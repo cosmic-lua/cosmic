@@ -3,6 +3,7 @@
 --- go on meanwhile.
 
 local Clock = require("cosmic.clock")
+local Compress = require("cosmic.compress")
 local Http = require("cosmic.http")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
@@ -131,17 +132,13 @@ local function test_a_refused_connection_fails_as_outside_a_run()
   Poll.run(function()
     local inside, inside_why = Http.get(url, { timeout_ns = WAIT })
     assert(inside == nil)
-    -- curl's text names the milliseconds the attempt took, which differ
-    -- between two attempts ("after 0 ms", "after 1 ms").
-    local inside_text = tostring(inside_why):gsub("after %d+ ms", "after N ms")
-    local outside_text = tostring(outside_why):gsub("after %d+ ms", "after N ms")
-    assert(inside_text == outside_text, inside_text .. " / " .. outside_text)
+    assert(tostring(inside_why) == tostring(outside_why), tostring(inside_why) .. " / " .. tostring(outside_why))
   end)
 end
 
 --- A connection the server resets (SO_LINGER 0) after reading the request
 --- fails with the errno's words from cosmic's
---- own table (patch/curl/), musl's, which are the same on Linux and macOS.
+--- own table, musl's, which are the same on Linux and macOS.
 --- The server is a raw socket, whose descriptor the test owns to reset.
 local function test_a_reset_connection_fails_with_the_same_words_on_every_os()
   local listener <close> = assert(raw.listen({ kind = "tcp", host = "127.0.0.1", port = 0 }, 4))
@@ -190,6 +187,89 @@ local function test_a_response_closed_by_another_task_ends_a_read_that_waits()
       assert(answer == "http: the response is closed", answer)
     end)
   end)
+end
+
+--- A second read of a response that waits would take the bytes of the
+--- next response on the connection: it is refused, and the first and the
+--- next request have their own.
+local function refuses_a_second_read(coding: string, first: string, opts: Http.OpenOptions)
+  Poll.run(function()
+    local server <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+    local asked = Poll.notifier()
+    Poll.spawn(function()
+      local conn <close> = assert(server:accept())
+      assert(head_of(conn) ~= nil)
+      assert(conn:write("HTTP/1.1 200 OK\r\nContent-Length: " .. tostring(#first) .. coding .. "\r\n\r\n"))
+      assert(asked:wait(WAIT))
+      assert(conn:write(first))
+      assert(head_of(conn) ~= nil)
+      assert(conn:write("HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nsecond"))
+    end)
+    local url = "http://127.0.0.1:" .. tostring(assert(server.address.port)) .. "/"
+    local response <close> = assert(Http.open(url, opts))
+    local reader = Poll.spawn(function()
+      assert(Stream.read_all(response) == "first")
+    end)
+    assert(Clock.sleep(Clock.ms(1)))
+    local got, why = response:read()
+    assert(got == nil and tostring(why) == "http: another read of the response has not ended", tostring(why))
+    local passed, refused = Stream.skip(response, 2)
+    assert(passed == nil and tostring(refused) == "http: another read of the response has not ended", tostring(refused))
+    asked:notify_all()
+    assert(reader:join())
+    assert(response:read() == false, "the end, once it is read")
+    assert(assert(Http.get(url, { timeout_ns = WAIT })).body == "second")
+  end)
+end
+
+local function test_a_second_read_that_waits_is_refused()
+  refuses_a_second_read("", "first", { timeout_ns = WAIT })
+end
+
+local function test_a_second_read_that_waits_is_refused_as_the_body_is_decoded()
+  refuses_a_second_read("\r\nContent-Encoding: gzip", assert(Compress.encode("gzip", "first")), { timeout_ns = WAIT, decompress = true })
+end
+
+--- A read its task's end cut short may have lost bytes of the body, so
+--- the next one does not go on as if it had them all.
+local function test_a_read_cut_short_closes_the_response()
+  Poll.run(function()
+    Net.with_loopback(function(conn: Net.Conn)
+      if head_of(conn) == nil then return end
+      assert(conn:write("HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n"))
+      local _, _ = Clock.sleep(Poll.MOST_NS)
+    end, function(port: integer)
+      local response <close> = assert(Http.open("http://127.0.0.1:" .. tostring(port) .. "/", { timeout_ns = WAIT }))
+      local reading = Poll.spawn(function() local _, _ = response:read() end)
+      assert(Clock.sleep(Clock.ms(1)))
+      reading:kill()
+      local got, why = response:read()
+      assert(got == nil and tostring(why) == "http: a read of the response was cut short", tostring(why))
+      local again, closed = response:read()
+      assert(again == nil and tostring(closed) == "http: the response is closed", tostring(closed))
+    end)
+  end)
+end
+
+--- The schemes a redirect may lead to are those of the call, whatever
+--- the caller writes to its list while the request waits, or waits to be
+--- sent again.
+local function test_a_redirect_list_changed_as_the_request_waits_changes_nothing()
+  local schemes: mut {string} = { "https" }
+  local answers: mut {string} = { "503 Busy", "302 Found" }
+  Poll.run(function()
+    Net.with_loopback(function(conn: Net.Conn)
+      if head_of(conn) == nil then return end
+      schemes[1] = "http"
+      local status = assert(table.remove(answers, 1))
+      assert(conn:write("HTTP/1.1 " .. status .. "\r\nLocation: /next\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"))
+    end, function(port: integer)
+      local got, why = Http.get("http://127.0.0.1:" .. tostring(port) .. "/", { timeout_ns = WAIT,
+        redirect_protocols = schemes, retry = { attempts = 2, backoff_ns = 1 } })
+      assert(got == nil and tostring(why):find("a redirect to http, a scheme", 1, true) ~= nil, tostring(why))
+    end)
+  end)
+  assert(#answers == 0, "the request went twice")
 end
 
 local function test_a_cancelled_task_ends_its_retry_pause()

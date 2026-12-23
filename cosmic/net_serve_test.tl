@@ -9,6 +9,7 @@ local Poll = require("cosmic.poll")
 local Stream = require("cosmic.stream")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
+local await = require("internal.build.await_fixture").await
 
 -- Each case gives [`Net.serve`] its listeners, and `on_ready` gets one address per
 -- listener, so `Array.at(addresses, n)` reads the nth listener the case named.
@@ -23,7 +24,7 @@ local function echo(conn: Net.Conn)
   for line in lines:each() do
     assert(conn:write(line .. "\n"))
   end
-  assert(lines:failure() == "", lines:failure())
+  assert(lines:failure() == nil, lines:failure())
 end
 
 --- The address a server listens at: a socket file at `path`, or, with none,
@@ -507,13 +508,9 @@ end
 
 --- Waits, in a task, until the listener at `address` is closed
 --- ([`released`]) -- the server that listened there has stopped --
---- failing after five seconds.
+--- failing if it never is.
 local function until_released(address: Net.Address)
-  local deadline = Clock.monotonic_ns() + Clock.seconds(5)
-  while not released(address) do
-    assert(Clock.monotonic_ns() < deadline, "the server did not stop")
-    assert(Clock.sleep(Clock.ms(1)))
-  end
+  await("the server to stop", function(): boolean return released(address) end)
 end
 
 --- SIGTERM stops a server as `stop` does: the listener closes at once,
@@ -916,6 +913,43 @@ local function test_a_task_whose_reads_never_wait_lets_the_others_run()
   assert(assert(read_when_other_ran) < size, "the other task ran only once every byte was read")
 end
 
+--- A cancelled task whose reads never have to wait is told of its cancel
+--- by the next one, which takes nothing; a shielded one reads on.
+local function test_a_cancel_ends_a_task_whose_reads_never_wait()
+  local size = 40000
+  local reads, reads_at_cancel = 0, -1
+  Net.with_loopback(function(conn: Net.Conn)
+    assert(conn:write(("x"):rep(size)))
+    assert(conn:shutdown("write"))
+  end, function(port: integer)
+    local conn <close> = assert(Net.connect(Net.tcp("127.0.0.1", port), { timeout_ns = Clock.seconds(5) }))
+    assert(conn:wait_gone(Clock.seconds(5)))
+    local shielded = ""
+    local reader = Poll.spawn(function()
+      while true do
+        local byte, why = conn:read(1)
+        if byte == nil then
+          assert(why.kind == "cancelled", tostring(why))
+          break
+        end
+        assert(byte ~= false, "the task read to the end")
+        reads = reads + 1
+      end
+      Poll.shielded(function() shielded = Test.chunk(conn, 1) end)
+    end)
+    -- Lets the reader begin, which then gives this task its turns.
+    while reads == 0 do assert(Clock.sleep(0)) end
+    reads_at_cancel = reads
+    reader:cancel()
+    assert(reader:join())
+    assert(shielded == "x", shielded)
+    -- What the cancelled read left is all there.
+    assert(#assert(Stream.read_all(conn)) == size - reads - 1)
+  end)
+  -- The read that gave way to the cancel had its byte already.
+  assert(reads <= reads_at_cancel + 1, tostring(reads - reads_at_cancel) .. " reads after the cancel")
+end
+
 --- The same of writes a peer's buffer always has room for.
 local function test_a_task_whose_writes_never_wait_lets_the_others_run()
   local size = 20000
@@ -957,4 +991,16 @@ local function test_a_read_keeps_the_timeout_set_before_it_however_long_its_task
     assert(other:join())
     assert(conn:shutdown("write"))
   end)
+end
+
+--- A server stopped as it listens is never said to be ready.
+local function test_a_server_stopped_in_on_listen_is_never_ready()
+  local ready = false
+  assert(Net.serve{
+    listeners = { Net.tcp("127.0.0.1", 0) },
+    serve = function(_conn: Net.Conn) end,
+    on_listen = function(_a: {Net.Address}, server: Net.Server) server:stop() end,
+    on_ready = function(_a: {Net.Address}, _s: Net.Server) ready = true end,
+  })
+  assert(not ready)
 end

@@ -145,7 +145,7 @@ local record test_state
     mut told: integer
     mut all: mut {string:integer}
     mut names: integer
-    --- Why a record of what one read was not kept, the first time one was not, or "": it only spares a later run
+    --- Why a record of what one read was not kept, or those kept were not read, the first time, or "": it only spares a later run
     --- the test, so no failure of the run.
     mut unkept: string
   end
@@ -179,6 +179,9 @@ local record test_state
     wholes: mut {string:string}
     --- The entries of the directory sealed databases are kept in, listed the first time one is looked up there.
     mut kept_listed?: {string}
+    --- What each module of the program's own database requires, by its path, read the first time a database is
+    --- narrowed ([`internal.build.test_key`]'s `library_of`).
+    mut library_requires?: {string:{string}}
   end
 
   --- Everything a finished job's verdict is recorded into.
@@ -194,31 +197,55 @@ local record test_state
     count: integer
   end
 
-  --- One table of hits of a module as a worker reported it, `from`, and the same lines placed at their source lines,
-  --- `to` ([`internal.build.test`]'s `place_hits`).
-  record Placed
-    from: {integer:boolean}
-    to: {integer:boolean}
-    --- Whether every line of `from` is in `to`.
-    whole: boolean
+  --- What a run has made of the hits its workers reported ([`internal.build.test_hits`]'s `take`).
+  record Taking
+    --- The lines the run's tests hit, by path.
+    hits: Coverage.Tally
+    --- The core's C where the tree is not cosmic's own: kept out of every record of the run.
+    unowned: Coverage.Hits
+    --- The text each module's lines are numbered in ([`internal.build.test_hits`]'s `identities`).
+    identities: {string:string}
+    --- What each table of lines [`worker.decode`] shares among the reports that held them came to, once folded into
+    --- `hits`. A run's own, since a table folded into another run's `hits` is not in this one's.
+    folded: mut {worker.Lines:FoldedLines}
+    --- Why the hits of a module could not be placed at its lines, by path.
+    unplaced: mut {string:string}
   end
 
-  --- A worker's hits with their lines placed ([`internal.build.test`]'s `place_hits`), and whether every line was: where one
-  --- was not, its test's row lacks lines it reached.
-  record Placing
-    hits: {string:{integer:boolean}}
-    whole: boolean
-  end
-
-  --- The hits of one load as a worker reported them, `from`, the one table [`worker.decode`] returns for every
-  --- report that spells them alike, once [`internal.build.test`] has placed them and folded them into the run's: whether
-  --- every line was placed (`whole`, [`Placing`]'s), and the part of a test's row they spell.
-  record LoadTaken
-    from: {string:{integer:boolean}}
-    whole: boolean
+  --- One module's lines, folded into a run's hits.
+  record FoldedLines
+    --- Its line of a test's row of hits.
     row: string
-    --- `row` packed as the shared verdicts keep it ([`internal.build.test`]'s `take_hits`).
+    --- `row` packed as the shared verdicts keep it ([`shared_verdicts.packed_line`]).
     packed: string
+    --- Whether every one of them is a line of the module: an instruction's number can be past the last.
+    whole: boolean
+  end
+
+  --- What a worker's load, or its test, came to, once taken.
+  record Taken
+    --- Its part of the test's row of hits, a line a module, and the same packed, each in parts to join. The parts
+    --- are strings every test that hit the same lines holds.
+    rows: {string}
+    packed: {string}
+    --- Whether every line was placed: where one was not, the test's row lacks lines it reached.
+    whole: boolean
+  end
+
+  --- The hits of one load, `from`, the one table [`worker.decode`] returns for every report that spells them alike,
+  --- and what they came to, each half of the row joined.
+  record LoadTaken
+    from: {string:worker.Lines}
+    row: string
+    packed: string
+    whole: boolean
+  end
+
+  --- Every module of the tree, the same by path, and the file of each declaration by its import path.
+  record Others
+    modules: {importer.Module}
+    by_path: {string:importer.Module}
+    declarations: {string:string}
   end
 
   record Recording
@@ -277,34 +304,24 @@ local record test_state
     --- carried rather than parsed back out of text a path may put
     --- spaces in.
     failed: mut {string:string}
-    hits: Coverage.Tally
-    --- Each test's own hits, encoded as it finishes. Kept as tables, every
-    --- test's lines would stay in memory until the run ends: hundreds of
-    --- megabytes.
-    by_test: mut {string: string}
-    --- Each test's row of `by_test` packed as the shared verdicts keep it, in its parts: its load's, which every test
-    --- of a worker shares, and its own, so a test holds only its own few lines twice. [`shared_verdicts.settle`]
-    --- writes them as they stand. `packs` holds each line packed, by the line as `spelled` holds it ([`internal.build.test`]'s
-    --- `take_hits`).
+    --- What the run has made of its workers' hits, the lines its tests hit among it.
+    taking: Taking
+    --- Each test's own row of hits, in parts to join, its load's and then a line a module its test hit. The parts are
+    --- strings every test that hit the same lines holds: joined, the rows of a run took hundreds of megabytes.
+    by_test: mut {string: {string}}
+    --- Each test's row of `by_test` packed as the shared verdicts keep it, in the same parts:
+    --- [`shared_verdicts.settle`] writes them as they stand.
     packed_by_test: mut {string: {string}}
-    packs: mut {string: string}
     --- Whether the tree is cosmic's own, whose C a test's hits can be
     --- read against ([`internal.build.dispatch_sites`]).
     own_tree: boolean
-    --- The core's C when the tree is not cosmic's own: its hits are kept
-    --- out of every record of the run (see `write_coverage`).
-    unowned: Coverage.Hits
-    --- The text each counted path's hit lines are numbered in, by path
-    --- ([`internal.build.test`]'s `identities`): what a test's row writes beside each
-    --- module's lines, and what a row's lines must still name to be credited.
-    identities: {string:string}
     --- The paths whose credited hits were dropped, each with why
     --- ([`internal.build.test_report`]'s `other_text` where they were numbered in
     --- another text or in a row too old to name one): what makes the coverage
     --- figure partial.
     stale: mut {string:string}
     --- The bytecode each module's instructions are numbered in, by path
-    --- ([`internal.build.test`]'s `code_identities` of the basis' `stripped`), made
+    --- ([`internal.build.test_hits`]'s `code_identities` of the basis' `stripped`), made
     --- the first time a row is spelled or credited; nil until then.
     mut codes?: {string:string}
     --- Whether a progress line has said where every test's time is.
@@ -339,6 +356,9 @@ local record test_state
     --- ([`importer.Result`]'s `fact_wraps`), summed over the tree: 0 for an unchecked run.
     fact_wraps: integer
     parameter_checks: integer
+    --- How many modules a checked run compiled without its checks, since no test it chose loads them
+    --- ([`importer.Result`]'s `unchecked`).
+    modules_unchecked: integer
     violation_met: mut {MetViolation}
     --- How many violations each test that met any reported, those its worker
     --- kept no record of included, and the seconds it ran.
@@ -425,8 +445,9 @@ local record test_state
     --- ([`declared_key.launcher_identity`]), which every key holds; nil
     --- where a host program does.
     mut launcher?: string
-    --- How this run keyed `launcher`, and `program` once a key held it ([`declared_key.launcher_seed`]), which a worker that may run this program
-    --- is given as COSMIC_TEST_LAUNCHER, so a `cosmic test` it starts reads none of the program to key it again.
+    --- How this run keyed `launcher`, and `program` once a key held it ([`declared_key.launcher_seed`]), which a worker
+    --- that may run this program is given as COSMIC_TEST_LAUNCHER, so a `cosmic test` it starts reads none of the
+    --- program to key it again.
     mut launcher_seed?: string
     --- The program in two parts ([`declared_key.program_parts`]), worked out the first time a test that runs it
     --- is to run; false where it cannot be (no artifact). And what this run says of the tests that run it
@@ -434,6 +455,8 @@ local record test_state
     mut program_parts?: declared_key.ProgramParts
     mut program_parts_tried?: boolean
     mut observed?: Observed
+    --- Whether this run takes account of those reads ([`internal.build.test_key`]'s `observes`), nil until asked.
+    mut observing?: boolean
     unkeyed: mut {string:string}
     --- Whether each module's workers can be kept from running this
     --- program (`can_forbid`), by module path.
@@ -458,46 +481,46 @@ local record test_state
     --- and the scratch directory it was made for: a later worker of the
     --- module takes it rebound to its own ([`test_sandbox.rebind`]).
     plans: mut {string:PlanMade}
-    --- A module's hit lines as a `hits_by_test` row holds them, and the
-    --- lines `take_hits` has folded into `hits`, each by the table
-    --- [`worker.decode`] shares among the reports that held them. Per run:
-    --- a table folded into another run's `hits` is not in this one's.
-    spelled: {{integer:boolean}:string} -- declared: key_type
-    folded: {{integer:boolean}:boolean} -- declared: key_type
-    --- The hits of the loads the latest workers reported, as taken ([`LoadTaken`]). Per run, as `folded` is.
+    --- The hits of the loads the latest workers reported, as taken ([`LoadTaken`]).
     loads_taken: mut {LoadTaken}
     --- Each line of the rows this run stood on from the shared cache, by the line as the row keeps it
-    --- ([`shared_verdicts.Found`]'s `kept`), once [`internal.build.test`] has folded it into `hits`: a line the rows repeat,
-    --- as most are, is read once.
+    --- ([`shared_verdicts.Found`]'s `kept`), once [`internal.build.test`] has folded it into `hits`: a line the rows
+    --- repeat, as most are, is read once.
     shared_folded: mut {string: SharedLine}
     --- The source line of each instruction of each module whose hits a
     --- worker of a pure store numbered by instruction, and the line each of
     --- its functions is defined on, by path, read from the projection as
-    --- each is first met; the tables of those hits placed
-    --- at their source lines, by path, a few of the latest each; and why
-    --- the hits of a module could not be placed, by path
-    --- ([`internal.build.test`]'s `place_hits`).
+    --- each is first met.
     instruction_lines: mut {string:{integer}}
     defined_lines: mut {string:{integer:integer}}
-    placed: mut {string:mut {Placed}}
-    unplaced: mut {string:string}
     --- The lines of the core's C that turn on the processor's features,
     --- made once a run when a test first needs them
     --- ([`internal.build.dispatch_sites`]). Nil until then; empty in a core without
     --- native coverage, which names no function.
     mut dispatched?: {dispatch_sites.Reach}
+    --- The text of the core's C as the run started ([`internal.build.c_functions`]'s `texts`), by path. Nil in a tree
+    --- whose tests are not held to it.
+    c_texts?: {string: string}
     --- Every module of the tree, by path, sorted: what a worker refuses a
     --- `require` of outside its closure ([`internal.build.test_worker`]).
     tree_names: mut {string}
+    --- The file of each declaration of the tree, by its import path; nil until the tests are keyed.
+    mut tree_declarations?: {string:string}
+    --- What each module of a project's tree requires that is no module of it, by its path: nil in cosmic's own tree,
+    --- which lacks none of what the program carries ([`internal.build.test_key`]'s `library_of`).
+    mut required_elsewhere?: {string:{string}}
     --- The address of the store of each module's import closure its
     --- workers are given at their build directory's cosmic.db, or attach unsandboxed
     --- ([`internal.build.closure_store`]'s `write`), by path, for every test and
-    --- example module of the tree that does not declare `store`; the
+    --- example module the run selected that does not declare `store`; the
     --- projection that store is derived from, its basis, and each store
     --- built or found this run, by address (`store_at`). A key holds a
     --- store by its bytes ([`declared_key.store_digest`]), the address
     --- only where it is and whether it must be written.
     stores: mut {string:string}
+    --- What a run of some modules needs to tell the others' stores from those no module names
+    --- ([`internal.build.test_key`]'s `sweep_others`); nil in a run of every one.
+    mut others?: Others
     --- What sealing the databases of the workers that run on one needs,
     --- made the first time one is: the directory they are written in, the
     --- program's own database written there (`sealing_for`); the reason
@@ -540,8 +563,8 @@ local record test_state
     --- which the key of a worker on a sealed database holds in place of the
     --- launcher (`seals`).
     mut core?: string
-    --- The digest of the program's modules the tree lacks (`extras_digest`).
-    mut extras?: string
+    --- The digests of the program's modules and of its declarations that the tree lacks (`library_digest`).
+    mut library?: { modules: string, declarations: string }
     --- What the shared verdicts keep of each address this run looked up
     --- ("" for none), the closure and kind each address was keyed for, and
     --- the addresses whose bytes it found to differ, said once each.

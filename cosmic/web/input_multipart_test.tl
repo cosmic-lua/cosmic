@@ -488,7 +488,7 @@ local function test_the_body_is_read_once_and_kept()
     assert(Input.form(req).value == assert(first.value).fields, "the form is its text parts")
     assert(Input.form(req).value == Input.form(req).value)
     local bytes, why = req:bytes()
-    assert(bytes == nil and why:find("already read") ~= nil, "the spent body is no empty body")
+    assert(bytes == nil and tostring(why):find("already read") ~= nil, "the spent body is no empty body")
     assert(assert(Input.multipart(req, { max_bytes = 5 }).invalid).status == 413, "held to a later, smaller limit")
     return Web.empty()
   end)
@@ -597,6 +597,58 @@ local function test_a_limit_failure_is_not_kept_for_a_reader_with_a_higher_limit
   assert(again_value.status == 413 and again_value.message:find("max_bytes = 65536", 1, true) ~= nil,
     "a body spent past a lower limit says whose limit it was")
   assert(#assert(Fs.list(tmp)) == 0)
+end
+
+--- A body that comes a byte at a time and, past `cut` of them, times out.
+local class Cut is Stream.Reader
+  whole: Stream.Reader
+  cut?: integer
+  mut passed: integer
+
+  function read(self, max?: integer): (string | false) | (nil, Failure)
+    if self.cut ~= nil and self.passed >= self.cut then
+      return nil, Failure.timeout("the body timed out")
+    end
+    local chunk, why = self.whole:read(max)
+    if chunk == nil then return nil, why end
+    if chunk ~= false then self.passed = self.passed + #chunk end
+    return chunk
+  end
+
+  function close(self): (true) | (nil, Failure)
+    return self.whole:close()
+  end
+end
+
+--- A reader of the bytes after a multipart read that the body's source
+--- ended is told what ended it, wherever that was, not that the body was read.
+local function test_a_later_reader_is_told_why_a_multipart_read_failed(tmp: string)
+  --- What `req:text()` says after a read of `text`, cut at `cut`.
+  local function text_after(text: string, max_bytes?: integer, cut?: integer): string
+    local told = ""
+    post(text, function(req: Web.Request): Web.Response
+      local body: Cut = { whole = Stream.from_string(text, 1), cut = cut, passed = 0, skip = nil }
+      req.raw.body = body
+      assert(Input.multipart(req, { dir = tmp, max_bytes = max_bytes }).invalid ~= nil)
+      local none, why = req:text()
+      assert(none == nil)
+      told = tostring(why)
+      return Web.empty()
+    end, nil, true)
+    return told
+  end
+  for _, part in ipairs({ field("email", ("e"):rep(500)), file("f", "a", ("x"):rep(500)) }) do
+    local text = body_of(part)
+    local at = assert(text:find("\r\n\r\n", 1, true)) + 3
+    -- In the part's head, at its first bytes, and past them.
+    for _, cut in ipairs({ at - 10, at, at + 200 }) do
+      local over, late = text_after(text, cut), text_after(text, nil, cut)
+      assert(over:find("max_bytes = " .. tostring(cut), 1, true) ~= nil, over)
+      assert(late:find("the body timed out", 1, true) ~= nil, late)
+    end
+  end
+  local told = text_after("no boundary")
+  assert(told:find("already read", 1, true) ~= nil, told)
 end
 
 local function test_trailing_blanks_in_parameters_cost_time_linear_in_their_run()

@@ -2,7 +2,9 @@ local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
 local Net = require("cosmic.net")
+local Testing = require("cosmic.clock.testing")
 local type Netstack = require("cosmic.netstack")
+local Poll = require("cosmic.poll")
 local Proxy = require("cosmic.tailnet.proxy")
 local Test = require("cosmic.test")
 
@@ -44,6 +46,7 @@ end
 local record Settings
   password?: string
   idle?: integer
+  head?: integer
   stats?: Proxy.Stats
 end
 
@@ -58,8 +61,9 @@ local function with_proxy(opts: Settings, body: function(port: integer, dialed: 
         return nil, Failure.new("tailnet: no node of the tailnet is named gone")
       end
       if host == "refused.example.com" then
-        return nil, Failure.new(host .. " is no name of the tailnet (the proxy reaches the tailnet alone)")
+        return nil, Failure.coded(host .. " is no name of the tailnet (the proxy reaches the tailnet alone)", -403)
       end
+      if host == "far.example.ts.net" then return nil, Failure.new("network is unreachable") end
       return Net.connect(Net.tcp("127.0.0.1", far), { timeout_ns = timeout_ns })
     end
     Net.with_loopback(function(conn: Net.Conn)
@@ -71,7 +75,7 @@ local function with_proxy(opts: Settings, body: function(port: integer, dialed: 
         status = function(): string return "the status page\n" end,
         home = function(): string return "the home page" end,
         own = function(host: string): boolean return host == "laptop" end,
-        stats = opts.stats, timeouts = { idle = opts.idle },
+        stats = opts.stats, timeouts = { idle = opts.idle, head = opts.head },
       })
     end, function(port: integer) body(port, dialed, logged) end)
   end)
@@ -265,6 +269,100 @@ local function test_a_wrong_socks5_password_is_refused()
   end)
 end
 
+local function test_a_refusal_names_the_proxy()
+  with_proxy({ password = "sesame" }, function(port: integer, _: {string}, logged: {string})
+    local bare <close> = client(port)
+    assert(bare:write("CONNECT wiki:443 HTTP/1.1\r\n\r\n"))
+    local asked = read_until(bare, "\r\n\r\n")
+    assert(asked:find('Basic realm="cosmic tailscale proxy"', 1, true) ~= nil, asked)
+    local socks <close> = client(port)
+    assert(socks:write("\5\1\0"))
+    local _, _ = read_to_end(socks)
+    assert(#logged == 1 and logged[1]!:find("the proxy's password needs username/password", 1, true) ~= nil,
+      table.concat(logged, "; "))
+  end)
+end
+
+local function test_a_request_begun_and_not_finished_is_refused()
+  with_proxy({ head = Clock.ms(200) }, function(port: integer, dialed: {string}, logged: {string})
+    local slow <close> = client(port)
+    assert(slow:write("CONNECT wiki:443 HT"))
+    local got, ended = read_to_end(slow)
+    assert(got:find("^HTTP/1.1 408 request not received within 200 milliseconds") ~= nil and ended, got)
+    local socks <close> = client(port)
+    assert(socks:write("\5\1\0\5\1"))
+    local answered, over = read_to_end(socks)
+    assert(answered == "\5\0" and over, Codec.hex(answered))
+    assert(#logged == 2 and #dialed == 0, table.concat(logged, "; "))
+  end)
+end
+
+local function test_an_unreachable_target_is_told_apart()
+  with_proxy({}, function(port: integer)
+    local conn <close> = client(port)
+    assert(conn:write("\5\1\0" .. "\5\1\0\3\18far.example.ts.net\0\22"))
+    local got, _ = read_to_end(conn)
+    assert(got:sub(1, 4) == "\5\0\5\3", Codec.hex(got))
+  end)
+end
+
+local function test_the_wait_starts_again_once_a_socks5_password_has_passed()
+  local _time <close> = Testing.hold()
+  with_proxy({ password = "sesame", head = Clock.seconds(2) }, function(port: integer)
+    local conn <close> = client(port)
+    assert(Clock.sleep(Clock.ms(1200)))
+    assert(conn:write("\5\1\2" .. "\1\1u\6sesame"))
+    assert(read_until(conn, "\5\2\1\0") == "\5\2\1\0")
+    -- Past the first wait, and within the second.
+    assert(Clock.sleep(Clock.ms(1200)))
+    assert(conn:write("\5\1\0\3\4wiki\0\22yo"))
+    assert(read_until(conn, "re yo"):find("re yo", 1, true) ~= nil)
+  end)
+end
+
+local function test_requests_split_at_every_byte()
+  with_proxy({ password = "sesame" }, function(port: integer)
+    for _, request in ipairs({ "\5\1\2" .. "\1\1u\6sesame" .. "\5\1\0\3\4wiki\0\22" .. "yo",
+        "CONNECT wiki:443 HTTP/1.1\r\nProxy-Authorization: Basic " .. Codec.base64("u:sesame") .. "\r\n\r\nyo" }) do
+      local conn <close> = client(port)
+      for i = 1, #request do
+        assert(conn:write(request:sub(i, i)))
+        assert(Clock.sleep(Clock.ms(1)))
+      end
+      assert(read_until(conn, "re "):find("re ", 1, true) ~= nil)
+    end
+  end)
+end
+
+local function test_a_hosts_name_does_not_choose_the_reply()
+  local record Case
+    host: string
+    why: string
+    reply: string
+  end
+  local missing <const> = "no node or service of the tailnet is named "
+  local cases: {Case} = {
+    { host = "unreachable.example.ts.net", why = missing .. "unreachable.example.ts.net", reply = "\4" },
+    { host = "refused", why = missing .. "refused", reply = "\4" },
+    { host = "refused.example", why = (missing .. "refused.exa"), reply = "\4" },
+    { host = "refused", why = "dial refused:22: Network is unreachable", reply = "\3" },
+    { host = "d", why = "100.64.0.3:22: Connection refused", reply = "\5" },
+    { host = "ref", why = "connection refused", reply = "\5" },
+  }
+  for _, case in ipairs(cases) do
+    Net.with_loopback(function(near: Net.Conn)
+      Proxy.serve(near, { dial = function(_: string, _: integer, _: integer): (Net.Conn) | (nil, Failure)
+        return nil, Failure.new(case.why)
+      end })
+    end, function(port: integer)
+      local asked <close> = client(port)
+      assert(asked:write("\5\1\0" .. "\5\1\0\3" .. string.char(#case.host) .. case.host .. "\0\22"))
+      local got, _ = read_to_end(asked)
+      assert(got:sub(1, 4) == "\5\0\5" .. case.reply, case.why .. ": " .. Codec.hex(got))
+    end)
+  end
+end
+
 local function test_a_half_close_passes_through()
   with_proxy({}, function(port: integer)
     local conn <close> = client(port)
@@ -383,5 +481,58 @@ local function test_a_dial_through_another_proxy()
     local _, why4 = either("gone.example.ts.net", 443, WAIT)
     assert(why3!.message == "stub" and #direct == 1 and direct[1] == "refused.example.com", tostring(why3))
     assert(why4!.message:find("is named gone", 1, true) ~= nil, tostring(why4))
+    -- a dial that failed on an HTTP answer of 403 is no such refusal
+    local forbidden = Proxy.or_direct(function(_: string, _: integer, _: integer): (Net.Conn) | (nil, Failure)
+      return nil, Failure.coded("the control server said 403", 403)
+    end, either)
+    local _, why5 = forbidden("refused.example.com", 443, WAIT)
+    assert(why5!.code == 403 and #direct == 1, tostring(why5))
+  end)
+end
+
+local function test_a_dial_through_a_proxy_with_a_password()
+  with_proxy({ password = "sesame" }, function(port: integer, _: {string})
+    local at = Net.tcp("127.0.0.1", port)
+    local conn <close> = assert(Proxy.through(at, "sesame")("hub", 443, WAIT))
+    assert(conn:write("hello"))
+    assert(read_until(conn, "re hello") == "re hello")
+    assert(Proxy.through(at, "wrong")("hub", 443, WAIT) == nil)
+    assert(Proxy.through(at)("hub", 443, WAIT) == nil)
+  end)
+end
+
+--- A tunnel's task that is killed ends both its connections: `cosmic
+--- tailscale run` kills those open as its program ends, and hung on one
+--- whose far side was still open.
+local function test_a_killed_tunnel_ends_both_sides()
+  local ended = false
+  Net.with_loopback(function(conn: Net.Conn)
+    local data, _ = conn:read(16)
+    ended = data == false or data == nil
+  end, function(far: integer)
+    local listener <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+    local outer <close> = assert(Net.connect(listener.address, { timeout_ns = WAIT }))
+    local near <close> = assert(listener:accept())
+    local stats: Proxy.Stats = { open = 0, served = 0, refused = 0, up = 0, down = 0 }
+    local tunnel = Poll.spawn(function()
+      Proxy.forward(near, "hub", far, { stats = stats,
+        dial = function(_: string, port: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)
+          return Net.connect(Net.tcp("127.0.0.1", port), { timeout_ns = timeout_ns })
+        end })
+    end)
+    local deadline = Clock.monotonic_ns() + Clock.seconds(5)
+    while stats.open == 0 do
+      assert(Clock.monotonic_ns() < deadline)
+      assert(Clock.sleep(Clock.ms(5)))
+    end
+    tunnel:kill()
+    while not ended do
+      assert(Clock.monotonic_ns() < deadline, "the far side is left open")
+      assert(Clock.sleep(Clock.ms(5)))
+    end
+    outer:set_timeout(WAIT)
+    local data, why = outer:read(16)
+    assert(data == false or (data == nil and why.kind ~= "timeout"), tostring(why))
+    assert(stats.open == 0)
   end)
 end

@@ -3,6 +3,7 @@
 --- response cannot do, the limits of a search, and both ways to listen. And [`Mdns.responder`],
 --- asked by a search and by queries written by hand.
 
+local HeldClock = require("cosmic.clock.testing")
 local Clock = require("cosmic.clock")
 local Dns = require("cosmic.dns")
 local Failure = require("cosmic.failure")
@@ -124,7 +125,8 @@ local function publishing(instances: {Mdns.Published},
     local responder <close> = assert(Mdns.responder(instances, { address = PUBLISHED_AT, port = 0,
       via = { LOOPBACK } }))
     local port = assert(responder.address.port)
-    local served, why = false, "never ran"
+    local served: true? = nil
+    local why: Failure? = Failure.new("never ran")
     local answering = Poll.spawn(function()
       served, why = responder:serve()
     end)
@@ -329,6 +331,7 @@ local function test_records_an_answer_leaves_out_are_asked_for()
 end
 
 local function test_a_record_that_never_comes_is_asked_for_three_times_at_most()
+  local _time <close> = HeldClock.hold()
   local name = fullname("Printer", HTTP)
   local address_questions, txt_questions = 0, 0
   local function reply(query: Dns.Message): {string}
@@ -346,8 +349,8 @@ local function test_a_record_that_never_comes_is_asked_for_three_times_at_most()
   end)
   -- Each asked for 100 ms after the SRV record, then 20 ms and 40 ms later; the 900 ms have room
   -- for more.
-  assert(address_questions >= 1 and address_questions <= 3, tostring(address_questions))
-  assert(txt_questions >= 1 and txt_questions <= 3, tostring(txt_questions))
+  assert(address_questions == 3, tostring(address_questions))
+  assert(txt_questions == 3, tostring(txt_questions))
 end
 
 local function test_an_instance_name_keeps_its_dots_spaces_and_letters()
@@ -386,13 +389,14 @@ end
 --- Outside a run, where the search holds the thread: the questions wait in the silent socket's
 --- buffer.
 local function test_a_search_nothing_answers_ends_at_its_time_limit_having_asked_again()
+  local _time <close> = HeldClock.hold()
   local silent <close> = assert(Net.datagram(Net.udp(LOOPBACK, 0)))
   local started = Clock.monotonic_ns()
   local found = assert(Mdns.browse(HTTP, { address = LOOPBACK, port = assert(silent.address.port),
     timeout_ns = Clock.ms(400), retry_ns = Clock.ms(50) }))
   local elapsed = Clock.monotonic_ns() - started
   assert(#found == 0)
-  assert(elapsed >= Clock.ms(400) and elapsed < Clock.seconds(10), tostring(elapsed))
+  assert(elapsed == Clock.ms(400), tostring(elapsed))
   local questions = 0
   while true do
     local packet, _ = silent:receive(0)
@@ -400,8 +404,8 @@ local function test_a_search_nothing_answers_ends_at_its_time_limit_having_asked
     assert(asks(assert(Dns.decode(packet.data)), HTTP, Dns.PTR))
     questions = questions + 1
   end
-  -- At 0, 50, 150 and 350 ms where nothing delays the search.
-  assert(questions >= 2 and questions <= 4, tostring(questions))
+  -- At 0, 50, 150 and 350 ms.
+  assert(questions == 4, tostring(questions))
 end
 
 local function test_a_time_limit_of_nothing_asks_nothing()
@@ -587,6 +591,7 @@ local function test_a_txt_record_of_odd_strings_is_kept_as_it_came()
 end
 
 local function test_found_is_called_once_for_each_instance_of_the_list()
+  local _time <close> = HeldClock.hold()
   local late = fullname("Late", HTTP)
   local function reply(query: Dns.Message): {string}
     if not asks(query, HTTP, Dns.PTR) then return {} end
@@ -1131,6 +1136,7 @@ end
 --- another's place, however slow the host: a name is asked for once, a tenth of a second after it
 --- comes, and again only after `retry_ns`, which is longer than the search.
 local function test_a_flood_of_pointers_to_nothing_has_64_names_asked_about()
+  local _time <close> = HeldClock.hold()
   local asked: Asked = { questions = 0, distinct = 0 }
   serving(flood_counting(asked), function(opts: Mdns.Options)
     local found = assert(Mdns.browse(HTTP, { ...opts, limit = 2, timeout_ns = Clock.seconds(1),
@@ -1147,6 +1153,7 @@ end
 --- are four for each instance the search may hold, 4 * (2 + 64), however many names were asked
 --- about.
 local function test_a_flood_of_pointers_to_nothing_draws_a_bounded_number_of_questions()
+  local _time <close> = HeldClock.hold()
   local asked: Asked = { questions = 0, distinct = 0 }
   serving(flood_counting(asked), function(opts: Mdns.Options)
     local found = assert(Mdns.browse(HTTP, { ...opts, limit = 2, timeout_ns = Clock.ms(700),
@@ -1224,6 +1231,7 @@ end
 --- real instance, which is named with no SRV record, has none. They are forgotten once their
 --- questions have had their time, and it is taken the next time it is named.
 local function test_names_that_wait_in_vain_are_forgotten_and_make_room()
+  local _time <close> = HeldClock.hold()
   local alone = fullname("Alone", HTTP)
   local pointers = 0
   local function reply(query: Dns.Message): {string}
@@ -1260,6 +1268,7 @@ end
 --- The largest limit there is: the count of questions a search may ask is worked out from it, and the
 --- records a response left out are still asked for.
 local function test_a_search_at_the_largest_limit_still_asks_for_what_is_missing()
+  local _time <close> = HeldClock.hold()
   local name = fullname("Printer", HTTP)
   local function reply(query: Dns.Message): {string}
     local out: mut {string} = {}
@@ -1290,6 +1299,7 @@ end
 --- The one instance the search may return has its place, with no TXT record and no address, so the search
 --- goes on. The names that come after can never be given a host: none is held, and none is asked about.
 local function test_a_search_that_holds_its_limit_takes_and_asks_for_no_new_name()
+  local _time <close> = HeldClock.hold()
   local name = fullname("Real", HTTP)
   local asked_for_nothing = 0
   local function reply(query: Dns.Message): {string}
@@ -1628,6 +1638,7 @@ end
 --- question that comes after that third question, and a repeat is sent eight times `retry_ns` or
 --- more after the one before it by then, whatever the host's speed.
 local function test_txt_only_keeps_an_instance_past_the_time_a_name_is_forgotten_at()
+  local _time <close> = HeldClock.hold()
   local name = fullname("Desk", INFO)
   local srv_questions, repeats_after = 0, 0
   local function reply(query: Dns.Message): {string}
@@ -1828,6 +1839,7 @@ end
 --- A member's query that arrived with fewer than 255 hops passed a router, so came from past the
 --- link (RFC 6762 section 11): it draws no response, and the same query with 255 hops does.
 local function test_a_responder_answers_no_member_query_from_past_the_link()
+  local _time <close> = HeldClock.hold()
   publishing(three_published(), function(_: Mdns.Options, _: Mdns.Options, port: integer)
     local member <close> = assert(Net.datagram(Net.udp("0.0.0.0", port), { shared = true }))
     assert(member:join(PUBLISHED_AT, LOOPBACK))
@@ -2036,7 +2048,8 @@ local function test_a_cancelled_tasks_responder_ends_with_cancelled_and_a_closed
   local good: {Mdns.Published} = { { service = "_http._tcp", name = "Web", host = "web.local", port = 80 } }
   Poll.run(function()
     local responder <close> = assert(Mdns.responder(good, { address = PUBLISHED_AT, port = 0, via = { LOOPBACK } }))
-    local served, why = true, "never ran"
+    local served: true? = true
+    local why: Failure? = Failure.new("never ran")
     local started = false
     local answering = Poll.spawn(function()
       started = true
@@ -2045,7 +2058,7 @@ local function test_a_cancelled_tasks_responder_ends_with_cancelled_and_a_closed
     while not started do assert(Clock.sleep(Clock.ms(1))) end
     answering:cancel()
     assert(answering:join(Clock.seconds(10)))
-    assert(not served and why == Poll.CANCELLED, why)
+    assert(not served and why ~= nil and why!.kind == "cancelled", why)
     -- Still open: a cancelled wait closes nothing, and another task may serve it.
     local asker <close> = assert(Net.datagram(Net.udp(LOOPBACK, 0)))
     local again = Poll.spawn(function()
@@ -2057,8 +2070,7 @@ local function test_a_cancelled_tasks_responder_ends_with_cancelled_and_a_closed
     assert(responder:close())
     assert(again:join(Clock.seconds(10)))
     assert(served, why)
-    local after, after_why = responder:serve()
-    assert(after and after_why == "", after_why)
+    assert(responder:serve())
   end)
 end
 

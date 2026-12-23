@@ -8,7 +8,7 @@ local function connect_head(input: string): Wire.Connect
 end
 
 local function socks_greeting(input: string, password?: boolean): Wire.SocksGreeting
-  return Wire.socks_greeting_reader(password):feed(input)
+  return Wire.socks_greeting_reader(if password == true then "the sandbox's token" else nil end):feed(input)
 end
 
 local function socks_auth(input: string): Wire.SocksAuth
@@ -21,6 +21,30 @@ end
 
 local function client_hello(input: string): Wire.Hello
   return Wire.hello_reader():feed(input)
+end
+
+--- What the relay says of `input`, sent `step` bytes at a time (whole where
+--- nil): the hello reader's status, or "hidden" for a hello the watch finds
+--- in what the reader called not TLS.
+local function relayed(input: string, step?: integer): string
+  local reader, watch = Wire.hello_reader(), Wire.hello_watch()
+  local status = "more"
+  local held = ""
+  local size = math.max(step or #input, 1)
+  for at = 1, #input, size do
+    local chunk = input:sub(at, at + size - 1)
+    if status == "more" then
+      held = held .. chunk
+      status = reader:feed(chunk).status
+      chunk = held
+    end
+    if status ~= "not_tls" then
+      if status ~= "more" then return status end
+    elseif watch:feed(chunk) ~= nil then
+      return "hidden"
+    end
+  end
+  return status
 end
 
 --- ClientHellos captured from clients that connected to a loopback
@@ -698,9 +722,9 @@ local function test_client_hello_caps_records_and_size()
   local early = client_hello(Fixture.records(over, sizes):sub(1, 12))
   assert(early.status == "more", early.status)
   -- A record of 16384 bytes is the most, and 16385 is refused on its header.
-  assert(client_hello("\22\3\1\64\0").status == "more")
-  assert(client_hello("\22\3\1\64\1").status == "malformed")
-  assert(client_hello("\22\3\1\0\0").status == "malformed")
+  assert(client_hello("\22\3\1\64\0\1").status == "more")
+  assert(client_hello("\22\3\1\64\1\1").status == "malformed")
+  assert(client_hello("\22\3\1\0\0").status == "not_tls")
 end
 
 local function test_client_hello_says_what_is_not_tls()
@@ -710,7 +734,7 @@ local function test_client_hello_says_what_is_not_tls()
     "SSH-2.0-OpenSSH_9.6\r\n",
     "\0\0\0\0",
     "\128\46\2\3\1",
-    "\128\46\1\2\1",
+    "\128\46\0\3\1",
     "\23\2hello",
     "\21xyz",
   }
@@ -731,36 +755,191 @@ local function test_client_hello_says_what_is_not_tls()
 end
 
 --- An SSLv2-format ClientHello is a hello with no server name, decided on
---- its first four bytes, however they come.
+--- its first three bytes, however they come.
 local function test_client_hello_sslv2_format_has_no_name()
   local input = "\128\46\1\3\1\0\21\0\0\0\16"
-  for cut = 0, 3 do
+  for cut = 0, 2 do
     assert(client_hello(input:sub(1, cut)).status == "more", tostring(cut))
   end
-  for cut = 4, #input do
+  for cut = 3, #input do
     local r = client_hello(input:sub(1, cut))
-    assert(r.status == "no_sni" and r.consumed == 4 and (r.reason or ""):find("SSLv2", 1, true) ~= nil, tostring(cut))
+    assert(r.status == "no_sni" and r.consumed == 3 and (r.reason or ""):find("SSLv2", 1, true) ~= nil, tostring(cut))
   end
   local reader = Wire.hello_reader()
-  assert(reader:feed("\128").status == "more" and reader:feed("\46\1").status == "more")
-  assert(reader:feed("\3").status == "no_sni")
+  assert(reader:feed("\128").status == "more" and reader:feed("\46").status == "more")
+  assert(reader:feed("\1").status == "no_sni")
 end
 
---- A TLS record that is no handshake, first: a server may skip it (an
---- alert, say) and read a hello after it, so a relay that passed it as
---- not TLS would never judge that hello's name.
-local function test_a_tls_record_before_the_hello_is_refused()
-  local hello = Fixture.records(Fixture.hello({ name = "evil.example" }))
-  for kind = 20, 24 do
-    if kind ~= 22 then
-      local input = string.char(kind, 3, 1, 0, 2, 1, 90) .. hello
-      local r = client_hello(input)
-      assert(r.status == "malformed", ("%d: %s"):format(kind, r.status))
-      assert(assert(r.reason):find("content type " .. tostring(kind) .. " before the ClientHello", 1, true), r.reason)
-      assert(client_hello(string.char(kind)).status == "more")
-      hello_splits_agree(input, "malformed")
+--- GnuTLS reads an SSLv2-format hello of any major version from 3, and s2n
+--- one of 0.33.
+local function test_an_sslv2_hello_of_any_version_has_no_sni()
+  for _, version in ipairs({ "\3\1", "\4\1", "\255\0", "\0\33", "\2\0" }) do
+    local r = client_hello("\128\34\1" .. version .. "\0\9")
+    assert(r.status == "no_sni", ("%q: %s"):format(version, r.status))
+  end
+end
+
+--- A binary message whose length, little end first, has 20 to 24 for its low
+--- byte begins as a TLS record does (790 as a handshake's of SSL 3), its
+--- request's id being the record's length and message.
+local function test_a_message_whose_length_begins_a_record_is_not_tls()
+  for _, length in ipairs({ 276, 278, 280, 788, 790, 1046, 5 * 65536 + 790 }) do
+    for _, id in ipairs({ 0, 1, 2, 4, 5, 9, 255, 256, 65536, 65539, 0x7fffffff }) do
+      local message = string.pack("<I4I4I4I4", length, id, 0, 2013) .. ("\0"):rep(length - 16)
+      local r = client_hello(message)
+      assert(r.status == "not_tls", ("%d %d: %s %s"):format(length, id, r.status, tostring(r.reason)))
+      assert(relayed(message) == "not_tls", ("%d %d: %s"):format(length, id, relayed(message)))
+      if length < 1000 then hello_splits_agree(message, "not_tls") end
     end
   end
+  -- MySQL's login of 278 bytes: its sequence number is in the record's length.
+  assert(client_hello("\22\1\0\1\141\166\255\25").status == "not_tls")
+  -- One shorter than the record it seems to begin is passed on at once.
+  assert(client_hello(string.pack("<I4I4I4", 790, 17, 0) .. ("x"):rep(9)).status == "not_tls")
+end
+
+--- Checks that a hello behind `before` is refused, however its bytes are
+--- split, and that `before` alone passes.
+local function hides_no_hello(before: string, hello: string)
+  local input = before .. hello
+  for _, step in ipairs({ #input, 1, 2, 3, 5, 7, 4096 }) do
+    if step >= 5 or #input < 1000 then
+      assert(relayed(input, step) == "hidden", ("%q in pieces of %d: %s"):format(before:sub(1, 40), step, relayed(input, step)))
+    end
+  end
+  assert(relayed(before) == "not_tls", ("%q: %s"):format(before:sub(1, 40), relayed(before)))
+end
+
+--- A handshake record that holds no hello is no way past the check: a hello
+--- after it, or after HelloRequests in it, is refused.
+local function test_a_handshake_message_before_the_hello_is_refused()
+  local message = Fixture.hello({ name = "evil.example" })
+  local hello = Fixture.records(message)
+  local request = "\0\0\0\0"
+  for _, before in ipairs({
+      "\22\3\1\0\0",
+      ("\22\4\1\0\0"):rep(2),
+      Fixture.records(request),
+      Fixture.records("\11\0\0\0"),
+  }) do
+    hides_no_hello(before, hello)
+    hides_no_hello(before, Fixture.records(message, nil, 0x0401))
+  end
+  hides_no_hello(Fixture.records("\0\0"), Fixture.records("\0\0" .. message))
+  for _, input in ipairs({ Fixture.records(request .. message), Fixture.records(request .. request .. message) }) do
+    assert(relayed(input) == "hidden" and relayed(input, 1) == "hidden")
+  end
+end
+
+--- s2n reads on past every record whose content type it does not know,
+--- whatever its version and length, and past some alerts; other servers skip
+--- an empty change_cipher_spec or a warning alert of any version. The relay
+--- judges no hello's name there, so it refuses one behind any records.
+local function test_a_hello_behind_any_records_is_refused()
+  local message = Fixture.hello({ name = "evil.example" })
+  local hello = Fixture.records(message)
+  local text = "GET / HTTP/1.1\r\nHost: svc.test\r\n\r\n"
+  local befores: {string} = {
+    "\25\0\0\0\0",
+    ("\0"):rep(5000),
+    ("\25\0\0\0\0"):rep(200),
+    "\24\4\1\0\3abc",
+    "\20\3\1\0\1\1",
+    "\20\3\255\0\0",
+    "\23\3\1\0\2hi",
+    "\21\3\1\0\2\1\90",
+    "\21\3\1\0\2\1\90\21\4\1\0\2\1\90",
+    "\21\0\0\0\1\1",
+    "\21\4\0\0\52\2\90" .. ("z"):rep(50),
+    "\127\0\0\255\255" .. ("\255"):rep(65535),
+    -- What reads as a record of "G", version "ET" and length " /".
+    text .. ("x"):rep(5 + 0x202f - #text),
+  }
+  for _, before in ipairs(befores) do
+    hides_no_hello(before, hello)
+  end
+  local before = "\25\0\0\0\0"
+  -- A hello of any version, one split after its first byte, one in an
+  -- overlong record, which Java reads, and one in SSLv2's format.
+  hides_no_hello(before, Fixture.records(message, nil, 0x7a7a))
+  hides_no_hello(before, Fixture.records(message, { 1 }))
+  hides_no_hello(before, "\22\3\1\255\255" .. message .. ("x"):rep(65535 - #message))
+  hides_no_hello(before, "\x80\x1c\1\3\3\0\3\0\0\0\x10\0\0\x2f" .. ("r"):rep(16))
+end
+
+--- A hidden hello is refused by its last byte, so no server was sent it
+--- whole, and a finding stands.
+local function test_a_hidden_hello_is_refused_before_its_end()
+  local before = "\25\0\0\0\0"
+  for _, hello in ipairs({
+      Fixture.records(Fixture.hello({ name = "evil.example" })),
+      Fixture.records(Fixture.hello({})),
+      Fixture.records("\1" .. Fixture.be(41, 3) .. "\3\3" .. ("r"):rep(32) .. "\0\0\2\0\47\1\0"),
+      "\x80\x1c\1\3\3\0\3\0\0\0\x10\0\0\x2f" .. ("r"):rep(16),
+  }) do
+    local watch = Wire.hello_watch()
+    assert(watch:feed(before) == nil and not watch:over())
+    local passed = 0
+    while watch:feed(hello:sub(passed + 1, passed + 1)) == nil do
+      passed = passed + 1
+      assert(passed < #hello, ("%q passed whole"):format(hello))
+    end
+    assert(watch:feed("more") ~= nil and not watch:over())
+  end
+end
+
+--- s2n and wolfSSL read a hello that bytes follow in its message, and s2n
+--- one of no compression method or of an old version, and one whose records
+--- others stand between. Go reads one of a session id past 32 bytes, and Java
+--- one whose extension runs past the length of them all.
+local function test_a_loose_hidden_hello_is_refused()
+  local before = "\25\0\0\0\0"
+  local good = Fixture.hello({ name = "evil.example" })
+  local body = good:sub(5)
+  local function message(text: string): string
+    return "\1" .. Fixture.be(#text, 3) .. text
+  end
+  hides_no_hello(before, Fixture.records(message(body .. "tail")))
+  hides_no_hello(before, Fixture.records(message((body:gsub("\0\47\1\0", "\0\47\0")))))
+  hides_no_hello(before, Fixture.records(message("\0\33" .. body:sub(3))))
+  hides_no_hello(before, Fixture.records(message(body:sub(1, 34) .. "\255" .. ("s"):rep(255) .. body:sub(36))))
+  hides_no_hello(before, Fixture.records(message(body:sub(1, 41) .. "\0\1" .. body:sub(44))))
+  hides_no_hello(before, Fixture.records(message(body:sub(1, 41) .. "\0\4\xfe\x0d\0\0tail")))
+  hides_no_hello(before, "\22\3\1\0\1" .. good:sub(1, 1) .. "\50\0\0\0\2zz" .. Fixture.records(good:sub(2), { 50 }))
+end
+
+--- Other protocols' bytes pass, whatever the walk through them lands on but
+--- a hello.
+local function test_the_watch_passes_what_is_no_hello()
+  local before = "\25\0\0\0\0"
+  local good = Fixture.hello({ name = "ok.example" })
+  local function changed(at: integer, bytes: string): string
+    return before .. Fixture.records(good:sub(1, at - 1) .. bytes .. good:sub(at + #bytes))
+  end
+  local numbers: mut {string} = {}
+  for i = 1, 3000 do
+    numbers[i] = string.pack("<i4", i * 7 % 30)
+  end
+  for _, input in ipairs({
+      -- Another message type, a session id past the message, and a message too short for its suites.
+      changed(1, "\2"), changed(39, "\255"), changed(2, "\0\0\40"),
+      -- Extensions past the message, and one of them past it.
+      changed(46, "\255\255"), changed(50, "\255\0"),
+      -- Near an SSLv2 hello: no cipher, a part of one, a long challenge, and lengths past the record or short of it.
+      before .. "\x80\x19\1\3\3\0\0\0\0\0\x10", before .. "\x80\x1c\1\3\3\0\4\0\0\0\x0f",
+      before .. "\x80\x2d\1\3\3\0\3\0\0\0\33", before .. "\x80\x1b\1\3\3\0\3\0\0\0\x10",
+      before .. "\x80\x1d\1\3\3\0\3\0\0\0\x10", before .. "\x80\x1c\2\3\3\0\3\0\0\0\x10",
+      ("GET / HTTP/1.1\r\n"):rep(2000), ("\0"):rep(100003), "SSH-2.0-client\r\n" .. ("\22\3\1"):rep(9000),
+      -- An array of small numbers.
+      before .. table.concat(numbers), before .. "\0" .. table.concat(numbers),
+  }) do
+    for _, step in ipairs({ #input, 7 }) do
+      assert(relayed(input, step) == "not_tls", ("%q: %s"):format(input:sub(1, 80), relayed(input, step)))
+    end
+  end
+  -- No server reads on past a first byte of 0x80 or more.
+  local watch = Wire.hello_watch()
+  assert(watch:feed(before .. "\x80\0\0") == nil and watch:over())
 end
 
 local function test_client_hello_refuses_broken_lengths()
@@ -776,7 +955,6 @@ local function test_client_hello_refuses_broken_lengths()
     says: string
   end
   local cases: mut {Case} = {
-    { input = records_of("\2" .. good:sub(2)), says = "not a ClientHello" },
     { input = records_of("\1\0\0\0"), says = "shorter than its fixed fields" },
     { input = records_of(Fixture.hello({ name = "a.example", session = 33 })), says = "session id" },
     { input = records_of("\1" .. be(40, 3) .. ("\3\3" .. ("r"):rep(32) .. "\32" .. ("s"):rep(5))), says = "session id past" },
@@ -1131,82 +1309,17 @@ local function test_a_plain_requests_response_is_told_to_close()
   assert(over == nil and tostring(too):find("longer than", 1, true) ~= nil, tostring(too))
 end
 
---- One TLS record: its content type, its minor version, its payload and its major version (3).
-local function tls_record(kind: integer, minor: integer, payload: string, major?: integer): string
-  return string.char(kind, major or 3, minor) .. string.pack(">s2", payload)
-end
-
---- OpenSSL 3 skips an empty record of type 20 whatever its minor version
---- and reads the hello after it, so no version or length lets a record
---- that a hello follows pass.
-local function test_a_record_before_a_hello_is_refused_whatever_its_version_and_length()
-  local hello = Fixture.records(Fixture.hello({ name = "evil.test" }))
-  local v2 = "\x80\x2e\1\3\1"
-  for kind = 20, 24 do
-    if kind ~= 22 then
-      for _, minor in ipairs({ 0, 1, 4, 5, 255 }) do
-        for _, size in ipairs({ 0, 1, 2, 300, 16384, 16640 }) do
-          local before = tls_record(kind, minor, ("\1"):rep(size))
-          for _, after in ipairs({ hello, before .. hello, v2 }) do
-            local r = client_hello(before .. after)
-            assert(r.status == "malformed" and
-                assert(r.reason):find(("content type %d before the ClientHello"):format(kind), 1, true) ~= nil,
-              ("%d %d %d: %s %s"):format(kind, minor, size, r.status, tostring(r.reason)))
-          end
-          assert(client_hello(before).status == "more", "what follows the record decides")
-        end
-      end
-    end
-  end
-end
-
---- Go's and Java's TLS servers skip a warning alert of any major version
---- and read the hello after it, so one is refused first or second, and
---- however the bytes are split.
-local function test_a_warning_alert_of_any_version_before_a_hello_is_refused()
-  local hello = Fixture.records(Fixture.hello({ name = "evil.test" }))
-  for _, major in ipairs({ 0, 2, 3, 4, 15, 16, 255 }) do
-    local alert = tls_record(21, 1, "\1\90", major)
-    for _, input in ipairs({ alert .. hello, tls_record(21, 1, "\1\90") .. alert .. hello,
-        alert .. tls_record(21, 1, "\1\90", 4) .. hello, tls_record(20, 9, "") .. alert .. hello }) do
-      assert(client_hello(input).status == "malformed", ("%d: %q"):format(major, input))
-      local reader = Wire.hello_reader()
-      local last: Wire.Hello = { status = "more", consumed = 0 }
-      for i = 1, #input do
-        last = reader:feed(input:sub(i, i))
-      end
-      assert(last.status == "malformed", ("%d, a byte at a time: %q"):format(major, input))
-    end
-  end
-  -- Nothing else of another major version is waited on.
-  for _, input in ipairs({ "\20\0", "\23\2", "\21\4\1\1", "\21\0\0\0\1", "\21\4\1\0\2\2" }) do
-    assert(client_hello(input).status == "not_tls", ("%q"):format(input))
-  end
-end
-
---- Java reads a hello from a record longer than TLS allows.
-local function test_a_hello_in_an_overlong_record_after_an_alert_is_refused()
-  for _, major in ipairs({ 3, 4 }) do
-    for _, size in ipairs({ 16385, 20000, 65535 }) do
-      local r = client_hello(tls_record(21, 1, "\1\90", major) .. tls_record(22, 1, "\1" .. ("\0"):rep(size - 1)))
-      assert(r.status == "malformed", ("%d %d: %s"):format(major, size, r.status))
-    end
-  end
-end
-
 --- A MongoDB message of 788 to 792 bytes begins with its length, little
 --- end first (14 03 00 00 to 18 03 00 00), then its request's number: the
---- header of a TLS record, but for what comes after the record. One of 790
---- reads as a handshake record, and is refused as a malformed hello.
+--- header of a TLS record, but for what comes after the record.
 local function test_a_length_prefixed_binary_message_is_not_tls()
   for size = 788, 792 do
-    if size ~= 790 then
-      for _, request in ipairs({ 0, 1, 2, 65, 255, 256, 70000 }) do
-        local message = string.pack("<I4I4I4I4", size, request, 0, 2013)
-        message = message .. ("\0"):rep(size - #message)
-        local r = client_hello(message)
-        assert(r.status == "not_tls", ("%d %d: %s %s"):format(size, request, r.status, tostring(r.reason)))
-      end
+    for _, request in ipairs({ 0, 1, 2, 65, 255, 256, 70000 }) do
+      local message = string.pack("<I4I4I4I4", size, request, 0, 2013)
+      message = message .. ("\0"):rep(size - #message)
+      local r = client_hello(message)
+      assert(r.status == "not_tls", ("%d %d: %s %s"):format(size, request, r.status, tostring(r.reason)))
+      assert(relayed(message) == "not_tls", ("%d %d: %s"):format(size, request, relayed(message)))
     end
   end
   -- A byte where the next record would start that is a handshake's, in what is no hello.
@@ -1225,11 +1338,11 @@ local function test_bytes_that_end_before_a_hello_does_are_judged_by_whether_one
     assert(reader:feed("more") == r and reader:ended() == r, "the result is final")
     return r
   end
-  for _, input in ipairs({ "\22", "\22\3\1", "\20", "\21\3\1\0\2\1\90", "\x80\x2e" }) do
+  for _, input in ipairs({ "\22", "\22\3\1", "\22\3\1\0\5", "\x80\x2e" }) do
     assert(ended(input).status == "not_tls", ("%q"):format(input))
   end
   local hello = Fixture.records(Fixture.hello({ name = "svc.test" }), { 40 })
-  for _, size in ipairs({ 5, 20, 45, 47, #hello - 1 }) do
+  for _, size in ipairs({ 6, 20, 45, 47, #hello - 1 }) do
     local r = ended(hello:sub(1, size))
     assert(r.status == "malformed" and assert(r.reason):find("ended before the ClientHello", 1, true) ~= nil, tostring(r.reason))
   end

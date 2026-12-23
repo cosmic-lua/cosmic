@@ -52,14 +52,7 @@ local function fake_of(tmp: string): string
   return (assert(Fake.build(searchable.open(tmp) .. "/fake", ChildPolicy.FAKE)))
 end
 
---- The directories a policy's `tmp` made that are still in the temporary directory.
-local function sandbox_directories(): {string}
-  local found: mut {string} = {}
-  for _, name in ipairs((assert(Fs.list(sys.getenv("TMPDIR") or "/tmp")))) do
-    if name:find("^cosmic%-sandbox%-") then found[#found + 1] = name end
-  end
-  return found
-end
+local sandbox_directories = ChildPolicy.sandbox_directories
 
 --- Where the platform has no sandbox (anything but Linux), a start under a
 --- policy is refused for that, naming the missing Landlock, seccomp or
@@ -120,10 +113,6 @@ local function test_env_beside_a_policy_raises(tmp: string)
   Test.raises(function()
     local _, _ = Child.start({ probe }, { timeout_ns = Child.FOREVER, policy = { grants = itself(probe) }, env = {} })
   end, "policy and env exclude each other")
-  local other, trouble = pcall(function()
-    local _, _ = Child.start({ probe }, { timeout_ns = Child.FOREVER, policy = {}, sandbox = { offline = true } })
-  end)
-  assert(not other and tostring(trouble):find("policy and sandbox", 1, true) ~= nil, tostring(trouble))
 end
 
 local function test_a_policy_that_is_not_met_fails_naming_the_field(tmp: string)
@@ -299,10 +288,9 @@ end
 --- is skipped (Test.skip) where the worker is not root, as in every
 --- sandboxed run, and where root can map, which is the host that runs the
 --- tests of a root caller in cosmic/child_policy_root_user_test.tl.
--- The TODO in cosmic/child_policy_root_user_test.tl, on requiring `root`, holds here too.
 local function test_a_root_caller_that_cannot_map_a_user_fails_naming_why()
   if sys.getuid() ~= 0 then
-    Test.skip("this worker is not root: a root run sandboxes its workers as users of their own")
+    Test.skip("this worker is not root: a root run sandboxes its workers as users of their own", "root")
     return
   end
   if confine.may_map_ids() then

@@ -14,6 +14,7 @@ local Members = require("internal.build.syntax_members")
 local Node = require("internal.build.syntax_node")
 local Places = require("internal.build.syntax_places")
 local Scopes = require("lang.scopes")
+local SourceParse = require("internal.build.source_parse")
 local Sqlite = require("cosmic.sqlite")
 local Stub = require("internal.build.syntax_stub")
 local SyntaxLinkText = require("internal.build.syntax_link_text")
@@ -33,6 +34,9 @@ local record Derivation
     --- The stub of a source that returns a value, nil for one that returns nothing (a test, as a rule): it is no module
     --- a checker reads in place of anything.
     stub: Stub.Made?
+    --- Each place its text requires a module, one for a line, as a reference to the module itself (`member` ""). A
+    --- `local schema`, which requires cosmic.sqlite with no `require` written, has no place and is none of these.
+    required: {Analyzer.Reference}
     --- The tests, the policy, the catalog, the docs, the examples, the references and the bound names.
     analysis: Analyzer.Analysis
     --- The links of its comments. A source that is generated from another (`mapped`) keeps none: they would name
@@ -102,7 +106,7 @@ function Derivation.rows_of(chunk: Ast.Chunk, source: string, file: string, mapp
     scoped = Node.scope(chunk, file)
     local analysed, why = Analyzer.analysis_of(chunk, scoped, source, file)
     if analysed == nil then
-      return nil, why
+      return nil, SourceParse.line(file, why)
     end
     found = analysed
   end
@@ -146,9 +150,23 @@ function Derivation.rows_of(chunk: Ast.Chunk, source: string, file: string, mapp
     end
     places = kept
   end
-  return { requires = Node.requires(chunk), globals = Globals.found(chunk), places = places,
+  local requires: mut {string} = {}
+  local required: mut {Analyzer.Reference} = {}
+  local seen: mut {string: boolean} = {}
+  for _, site in ipairs(Node.require_sites(chunk, true)) do
+    if seen[site.name] == nil then
+      seen[site.name] = true
+      requires[#requires + 1] = site.name
+    end
+    local place = site.name .. "\n" .. tostring(site.y)
+    if site.y > 0 and seen[place] == nil then
+      seen[place] = true
+      required[#required + 1] = { module = site.name, member = "", line = site.y }
+    end
+  end
+  return { requires = requires, required = required, globals = Globals.found(chunk), places = places,
     members = Members.found(chunk), stub = stub, analysis = analysis, links = links,
-    executable = Executable.joined(Executable.of_chunk(chunk)) }, ""
+    executable = Executable.joined(Executable.of_chunk(chunk, scoped)) }, ""
 end
 
 function Derivation.insert_stub(db: Sqlite.Handle, source_hash: string, file: string,
@@ -220,7 +238,7 @@ function Derivation.insert(db: Sqlite.Handle, source_hash: string, file: string,
                            mapped: boolean, given?: Stub.Made, known?: Derivation.Known): boolean, string
   local made, trouble = Derivation.rows_of(chunk, source, file, mapped, known)
   if made == nil then
-    return false, file .. ": " .. trouble
+    return false, trouble
   end
   local rows: Derivation.Rows = made
   local found = rows.analysis
@@ -273,11 +291,15 @@ function Derivation.insert(db: Sqlite.Handle, source_hash: string, file: string,
       return false, why
     end
   end
-  for ordinal, entry in ipairs(found.references) do
-    ok, why = put("INSERT INTO refs (source_hash, ordinal, module, member, line) VALUES (?1, ?2, ?3, ?4, ?5)",
-      { hash, { integer = ordinal }, text(entry.module), text(entry.member), { integer = entry.line } })
-    if not ok then
-      return false, why
+  local count = 0
+  for _, entries in ipairs({ found.references, rows.required }) do
+    for _, entry in ipairs(entries) do
+      count = count + 1
+      ok, why = put("INSERT INTO refs (source_hash, ordinal, module, member, line) VALUES (?1, ?2, ?3, ?4, ?5)",
+        { hash, { integer = count }, text(entry.module), text(entry.member), { integer = entry.line } })
+      if not ok then
+        return false, why
+      end
     end
   end
   for ordinal, entry in ipairs(found.bound) do
@@ -307,9 +329,7 @@ function Derivation.insert(db: Sqlite.Handle, source_hash: string, file: string,
       return false, why
     end
   end
-  -- TODO: keep a guide example's global at its Markdown line, once internal.build.doctest's generated source carries a line map
-  -- for every line of an example (it names only the line each example's block opens on, `-- line NAME N`): it is
-  -- kept at the generated module's own.
+  -- A declaration file's alone: the parser refuses a `global` in a program, an example of a guide included, at its own line.
   for ordinal, place in ipairs(rows.globals) do
     ok, why = put("INSERT INTO globals (source_hash, ordinal, line, column) VALUES (?1, ?2, ?3, ?4)",
       { hash, { integer = ordinal }, { integer = place.line }, { integer = place.column } })

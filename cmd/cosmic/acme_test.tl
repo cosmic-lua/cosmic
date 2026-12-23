@@ -106,6 +106,8 @@ end
 local function test_key_refuses_a_file_that_is_there_and_options_it_does_not_take()
   local world = new_world()
   world.files["account.pem"] = "kept"
+  -- What a refusal of a file says, not of the line.
+  local unusable: {string: boolean} = { ["there already"] = true }
   local cases: {{string}} = {
     { "key account.pem", "there already" },
     { "key", "key takes one file, not 0; usage: cosmic acme key [--rsa [--bits n]] <file>|-\n" },
@@ -124,9 +126,18 @@ local function test_key_refuses_a_file_that_is_there_and_options_it_does_not_tak
       words[#words + 1] = word
     end
     local ran = run(world, words)
-    assert(ran.code == 2 and ran.err:find(expected, 1, true) ~= nil, line .. ": " .. ran.err)
+    assert(ran.code == (if unusable[expected] == true then 5 else 2 end) and ran.err:find(expected, 1, true) ~= nil, line .. ": " .. ran.err)
   end
   assert(world.files["account.pem"] == "kept", "the file there is left as it was")
+end
+
+local function test_issue_keeps_the_permissions_of_a_chain_it_replaces(tmp: string)
+  local world = keyed()
+  local out = tmp .. "/chain.pem"
+  assert(Fs.write(out, "old", 0x180))
+  local ran = run(world, { "issue", "--account", "account.pem", "--key", "site.pem", "--directory", DIRECTORY,
+    "--webroot", "/var/www", "--agree-tos", "-o", out, "example.com" })
+  assert(ran.code == 0 and world.modes[out] == 0x180, ran.err)
 end
 
 local function test_issue_answers_http_01_from_the_webroot_and_writes_the_chain()
@@ -170,7 +181,7 @@ local function test_a_hook_that_fails_stops_the_issue_with_exit_1()
   world.hook_fails = true
   local ran = run(world, { "issue", "--account", "account.pem", "--key", "site.pem", "--directory", DIRECTORY,
     "--dns-hook", "/usr/local/bin/dns", "example.com" })
-  assert(ran.code == 1 and ran.out == "", ran.out)
+  assert(ran.code == 5 and ran.out == "", ran.out)
   assert(ran.err:find("^cosmic: acme: ") ~= nil and ran.err:find("exited 1", 1, true) ~= nil, ran.err)
 end
 
@@ -180,6 +191,9 @@ local function test_issue_refuses_a_line_or_a_key_it_cannot_use()
   world.files["ed25519.pem"] = Key.generate("ed25519"):pem()
   world.files["other.pem"] = assert(world.files["site.pem"])
   local base = "issue --account account.pem --key site.pem --directory " .. DIRECTORY
+  -- What a refusal of a file says, not of the line.
+  local unusable: {string: boolean} = { ["missing.pem: no such file"] = true, ["broken.pem: no private key"] = true,
+    ["ed25519.pem: an Ed25519 key"] = true, ["--key is the account's key"] = true, ["other.pem: holds a private key"] = true }
   local cases: {{string}} = {
     { base .. " --webroot /w", "issue names the certificate's DNS names" },
     { base .. " example.com", "one of --webroot (http-01) and --dns-hook (dns-01)" },
@@ -210,7 +224,7 @@ local function test_issue_refuses_a_line_or_a_key_it_cannot_use()
       words[#words + 1] = word
     end
     local ran = run(world, words)
-    assert(ran.code == 2 and ran.err:find(expected, 1, true) ~= nil, line .. ": " .. ran.err)
+    assert(ran.code == (if unusable[expected] == true then 5 else 2 end) and ran.err:find(expected, 1, true) ~= nil, line .. ": " .. ran.err)
   end
   assert(#world.server.log == 0, "nothing is sent for a line refused")
 end
@@ -249,7 +263,7 @@ local function test_a_chain_that_cannot_be_written_is_printed_instead()
   world.write_fails["chain.pem"] = true
   local ran = run(world, { "issue", "--account", "account.pem", "--key", "site.pem", "--directory", DIRECTORY,
     "--webroot", "/w", "-o", "chain.pem", "example.com" })
-  assert(ran.code == 2, ran.err)
+  assert(ran.code == 5, ran.err)
   assert(ran.err:find("chain.pem: read-only file system; the chain follows on standard output instead", 1, true) ~=
       nil, ran.err)
   assert(ran.out:find("BEGIN CERTIFICATE", 1, true) ~= nil, "the chain is not lost")
@@ -264,11 +278,11 @@ local function test_key_creates_its_file_exclusively(tmp: string)
   local made = assert(Fs.read(path))
   assert(Key.decode(made))
   assert((assert(Fs.stat(path)).mode & 0x1ff) == 0x180)
-  assert(acme.run({ "acme", "key", path }) == 2)
+  assert(acme.run({ "acme", "key", path }) == 5)
   assert(assert(Fs.read(path)) == made, "a key there was written over")
   local link = tmp .. "/link.pem"
   assert(Fs.symlink(tmp .. "/elsewhere.pem", link))
-  assert(acme.run({ "acme", "key", link }) == 2)
+  assert(acme.run({ "acme", "key", link }) == 5)
   assert(not assert(Fs.status(tmp .. "/elsewhere.pem")).exists, "a link was written through")
 end
 
@@ -287,7 +301,7 @@ local function test_a_hook_is_never_run_for_a_name_not_asked_for()
   end
   local ran = run(world, { "issue", "--account", "account.pem", "--key", "site.pem", "--directory", DIRECTORY,
     "--dns-hook", "/usr/local/bin/dns", "example.com" })
-  assert(ran.code == 1 and ran.err:find("evil.example, which was not asked for", 1, true) ~= nil, ran.err)
+  assert(ran.code == 5 and ran.err:find("evil.example, which was not asked for", 1, true) ~= nil, ran.err)
   assert(#world.hooks == 0, table.concat(world.hooks, "\n"))
 end
 
@@ -297,6 +311,6 @@ local function test_a_chain_for_another_key_is_never_written_over_out()
   world.server.leaf_spki = Key.generate("p256").public:spki()
   local ran = run(world, { "issue", "--account", "account.pem", "--key", "site.pem", "--directory", DIRECTORY,
     "--webroot", "/w", "-o", "chain.pem", "example.com" })
-  assert(ran.code == 1 and ran.err:find("not for the certificate's key", 1, true) ~= nil, ran.err)
+  assert(ran.code == 5 and ran.err:find("not for the certificate's key", 1, true) ~= nil, ran.err)
   assert(world.files["chain.pem"] == "the chain served now" and ran.out == "", ran.out)
 end

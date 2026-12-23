@@ -3,6 +3,7 @@
 --- writes Teal that names the record's types as the calling module spells them ([`spelling`]), and puts that text into
 --- the compile's input ([`spliced`]). What it writes is its own.
 local Ast = require("lang.ast")
+local BuildCodes = require("internal.build.build_codes")
 local Declarations = require("lang.declarations")
 local Driver = require("internal.build.driver")
 local Node = require("internal.build.syntax_node")
@@ -18,6 +19,18 @@ local record RecordCalls
     at: integer
     text: string
   end
+
+  --- What a resolver found of a source.
+  record Found
+    --- Each call's splice, the last in the source first; none where a call was refused.
+    splices: {Splice}
+    --- The first call refused, at its place in the file; nil where none was.
+    refusal?: Driver.Problem
+  end
+
+  --- What a resolver that refuses the call at `node` of the module `outcome` found: `msg` says what is wrong and `fix` what to
+  --- write.
+  refused: function(outcome: Driver.Outcome, node: Ast.Node, msg: string, fix: string): Found
 
   --- What a call's name stands for.
   record Target
@@ -60,7 +73,7 @@ local record RecordCalls
   --- A use of a member of a module that the build does not complete.
   record Stray
     member: string
-    line: integer
+    node: Ast.Node
   end
 
   --- The first use in `chunk` of a member `members` names of the module `module` that the build does not complete, or
@@ -88,14 +101,9 @@ local record RecordCalls
   --- two at one byte, the later in the list comes first in the text.
   spliced: function(source: string, splices: {Splice}): string
 
-  --- The byte of `source` that the byte `offset` of `spliced(source, splices)` was, from 1; nil where the byte is one a
-  --- splice put there. A place the build tells in the spliced text is the source's so. `splices` come ordered as
-  --- [`RecordCalls.spliced`] takes them, the greatest `at` first.
-  unspliced: function(splices: {Splice}, offset: integer): integer?
-
-  --- `edits` of `spliced(source, splices)`, moved to their places in `source`, each with the line and column it is on
-  --- there. An edit that touches a byte a splice put in is left out: the text it was about is not the source's.
-  unspliced_edits: function(source: string, edits: {Rewrite.Edit}, splices: {Splice}): {Rewrite.Edit}
+  --- `splices`, which come as [`RecordCalls.spliced`] takes them, the greatest `at` first, as the pieces it puts in the
+  --- text, in its order.
+  pieces: function(splices: {Splice}): {Rewrite.Splice}
 end
 
 local function required_name(call: Ast.Exp?): string?
@@ -323,7 +331,7 @@ function RecordCalls.stray_use(chunk: Ast.Chunk, source: string, module: string,
     if direct and node.kind == "Field" and called[node.last] == true then return end
     local at = Node.span(chunk, node).y
     if marked(lines[at] or "", marker) then return end
-    found = { member = name, line = at }
+    found = { member = name, node = node }
   end)
   return found
 end
@@ -331,6 +339,12 @@ end
 RecordCalls.required = required
 RecordCalls.marked = marked
 RecordCalls.resolve_name = resolve_name
+
+function RecordCalls.refused(outcome: Driver.Outcome, node: Ast.Node, msg: string, fix: string): RecordCalls.Found
+  local base = Node.base(node)
+  return { splices = {}, refusal = Driver.filed(outcome,
+    BuildCodes.problem("call_not_completed", outcome.chunk.tokens, base.first, base.last, msg, fix)) }
+end
 
 function RecordCalls.visible(outcome: Driver.Outcome, at: integer): {string: boolean}
   local visible: mut {string: boolean} = {}
@@ -340,50 +354,18 @@ function RecordCalls.visible(outcome: Driver.Outcome, at: integer): {string: boo
   return visible
 end
 
-function RecordCalls.unspliced(splices: {RecordCalls.Splice}, offset: integer): integer?
-  -- From the first splice in the source, the last in the list: each moves every byte after it by its length.
-  local moved = 0
-  for i = #splices, 1, -1 do
-    local splice = splices[i]!
-    -- The first byte the splice put in the spliced text.
-    local first = splice.at + moved + 1
-    if offset < first then
-      return offset - moved
-    elseif offset < first + #splice.text then
-      return nil
-    end
-    moved = moved + #splice.text
-  end
-  return offset - moved
-end
-
-function RecordCalls.unspliced_edits(source: string, edits: {Rewrite.Edit}, splices: {RecordCalls.Splice}): {Rewrite.Edit}
-  if #splices == 0 then return edits end
-  local out: mut {Rewrite.Edit} = {}
-  for _, e in ipairs(edits) do
-    local first = RecordCalls.unspliced(splices, e.offset)
-    -- The last byte of the place (for an empty place, the byte at it) must be the source's too, and as far from the
-    -- first: no splice put in between. An edit whose place holds a splice is left out even where it keeps the text.
-    local last = if e.length > 0 then RecordCalls.unspliced(splices, e.offset + e.length - 1) else first end
-    if first ~= nil and last ~= nil and (e.length == 0 or last - first == e.length - 1) then
-      local before = source:sub(1, first - 1)
-      local _, breaks = before:gsub("\n", "")
-      local line_start = (before:match(".*()\n") or 0) + 1
-      out[#out + 1] = { code = e.code, y = breaks + 1, x = first - line_start + 1, offset = first, length = e.length,
-        before = e.before, after = e.after, text = e.text }
-    end
-  end
-  return out
-end
-
-function RecordCalls.spliced(source: string, splices: {RecordCalls.Splice}): string
+function RecordCalls.pieces(splices: {RecordCalls.Splice}): {Rewrite.Splice}
   -- In the order of the text, the list is read from its end.
   local ordered: mut {Rewrite.Splice} = {}
   for i = #splices, 1, -1 do
     local splice = splices[i]!
     ordered[#ordered + 1] = { offset = splice.at + 1, length = 0, text = splice.text }
   end
-  return Rewrite.splice(source, ordered)
+  return ordered
+end
+
+function RecordCalls.spliced(source: string, splices: {RecordCalls.Splice}): string
+  return Rewrite.splice(source, RecordCalls.pieces(splices))
 end
 
 return RecordCalls

@@ -15,7 +15,7 @@ local STANDARD <const>: {string: string} = {
 --- The module `main` with its calls resolved, or nil and the refusal.
 local function resolved(main: string): string?, string
   local found = ProtobufSpecs.splices(Fixture.build_of({ ["main.tl"] = main }, STANDARD), "main", "main.tl", main)
-  if found.refusal ~= "" then return nil, found.refusal end
+  if found.refusal ~= nil then return nil, Fixture.said(found) end
   return RecordCalls.spliced(main, found.splices), ""
 end
 
@@ -60,8 +60,8 @@ local RECORD <const> = table.concat({
   "end",
   'local KIND = Schema.enum_of("Kind", { a = 0, b = -1 }, function(n: integer?): Kind? return nil end, ' ..
     "function(v: Kind): integer return 0 end)",
-  'local INNER = Schema.message_of("Inner", { n = 1 }, function(v: Inner): string?, string return "", "" end, ' ..
-    "function(m: Schema.Message): Inner?, string return nil, m end)",
+  'local INNER = Schema.message_of("Inner", { n = 1 }, function(v: Inner): (string) | (nil, Failure) return "" end, ' ..
+    "function(m: Schema.Message): (Inner) | (nil, Failure) return nil, m end)",
 }, "\n")
 
 local FIELDS <const> = "{ id = 1, name = Schema.string(2), ratio = Schema.float(3), on = 4, " ..
@@ -70,8 +70,8 @@ local FIELDS <const> = "{ id = 1, name = Schema.string(2), ratio = Schema.float(
 
 local function test_each_field_is_written_and_read_by_its_kind()
   local source, why = resolved(module_of(RECORD, 'Schema.message_of("R", ' .. FIELDS .. ")"))
-  has(source, why, "function pb_write(pb_v: R, pb_into?: Schema.Writing): string?, string")
-  has(source, why, "function pb_read(pb_m: Schema.Message, pb_l?: boolean): R?, string")
+  has(source, why, "function pb_write(pb_v: R, pb_into?: Schema.Writing): (string) | (nil, Schema.Failed)")
+  has(source, why, "function pb_read(pb_m: Schema.Message, pb_l?: boolean): (R) | (nil, Schema.Failed)")
   has(source, why, 'pb_b.put_int(pb_o, 1, pb_v.id)')
   has(source, why, 'pb_b.put_string(pb_o, 2, pb_v.name)')
   has(source, why, 'pb_b.put_float(pb_o, 3, pb_v.ratio)')
@@ -112,7 +112,7 @@ local function test_an_enum_is_refused_by_what_its_numbers_lack()
   refused(declared, 'Schema.enum_of("Kind", { a = 1, b = 2, c = 3 })', "c: the enum has no such value")
   refused(declared, 'Schema.enum_of("Kind", { a = 1, b = 1 })', "number 1 is a's too")
   refused(declared, 'Schema.enum_of("Kind", { a = 1, b = "x" })', "each value is written `Name = number`")
-  refused("local record Kind\nend", 'Schema.enum_of("Kind", {})', "it is no enum")
+  refused("local record Kind\nend", 'Schema.enum_of("Kind", {})', "it is no enum (call_not_completed): name an enum this module")
 end
 
 local function test_a_call_with_fewer_than_two_arguments_is_refused()
@@ -122,7 +122,7 @@ local function test_a_call_with_fewer_than_two_arguments_is_refused()
   refused('local enum Kind "a" "b" end', 'Schema.enum_of("Kind")', "Schema.enum_of: takes the name and a table of its values")
   refused(RECORD, "(function(...: any): any return Schema.message_of(...) end)()", "this call's arguments are not written out")
   local source, trouble = resolved(module_of(RECORD, 'nil\nlocal function f() return Schema.message_of("R") end\nC = f'))
-  assert(source == nil and trouble:find("main.tl:19: Schema.message_of: takes the name", 1, true) == 1, trouble)
+  assert(source == nil and trouble:find("main.tl:19:27: Schema.message_of: takes the name", 1, true) == 1, trouble)
 end
 
 local function test_a_short_call_marked_on_purpose_is_left()
@@ -145,8 +145,10 @@ local function test_a_message_is_refused_by_field()
   refused(one, 'Schema.message_of("R", { id = 1, name = Schema.field(2, { implicit = true }) })',
     "name: `implicit` is for a field declared `f: T`")
   refused(one, 'Schema.message_of("R", { id = Schema.field(1, { loud = true }), name = 2 })', '"loud" is no option')
-  refused(one, 'Schema.message_of("R", fields)', "its second argument must be a table written in the call")
-  refused('local enum R "a" end', 'Schema.message_of("R", {})', "it is no record")
+  refused(one, 'Schema.message_of("R", fields)', "its second argument must be a table written in the call " ..
+      '(call_not_completed): write the table out in the call: `Schema.message_of("R", { ... })`')
+  refused('local enum R "a" end', 'Schema.message_of("R", {})', "it is no record (call_not_completed): name a record this module")
+  refused(one, 'Schema.message_of("Missing", {})', "(call_not_completed): name a record this module declares above the call")
 end
 
 local DEFAULTED <const> = table.concat({
@@ -249,6 +251,11 @@ local function test_a_field_of_a_type_with_no_encoding_is_refused()
     "f: a list of lists has no encoding")
 end
 
+local function test_a_record_that_is_more_than_its_fields_is_refused_with_a_fix_of_the_record()
+  refused("local interface Named\n  name: string\nend\nlocal record R is Named\nend", 'Schema.message_of("R", { name = 1 })',
+    "implements an interface is no message (call_not_completed): declare the message as a record of fields alone")
+end
+
 local function test_an_enum_or_a_record_field_names_its_codec()
   local declared = 'local enum Kind "a" end\nlocal record Inner\nend\nlocal record R\n  kind?: Kind\n  inner?: Inner\nend'
   refused(declared, 'Schema.message_of("R", { kind = 1, inner = 2 })', "kind: an enum's entry names its codec")
@@ -323,7 +330,7 @@ local function test_a_record_of_many_required_messages_is_refused_and_a_record_o
   refused("local record Inner\nend\nlocal record R\n" .. table.concat(fields, "\n") .. "\nend",
     'Schema.message_of("R", { ' .. table.concat(numbers, ", ") .. " })", "151 required embedded messages")
   local source, why = resolved(module_of("local record R\nend", 'Schema.message_of("R", {})'))
-  has(source, why, "function pb_write(_pb_v: R, pb_into?: Schema.Writing): string?, string")
+  has(source, why, "function pb_write(_pb_v: R, pb_into?: Schema.Writing): (string) | (nil, Schema.Failed)")
 end
 
 local function test_a_module_that_does_not_bind_the_schema_module_has_nothing_to_resolve()
@@ -347,9 +354,9 @@ local function test_a_use_the_build_does_not_complete_is_refused_where_it_stands
   for _, route in ipairs(routes) do
     local text, line = route.text, route.line
     local found = ProtobufSpecs.splices(Fixture.build_of({ ["main.tl"] = text }, STANDARD), "main", "main.tl", text)
-    assert(#found.splices == 0 and found.line == line, tostring(found.line) .. " for " .. text)
-    assert(found.refusal:find("main.tl:" .. tostring(line) .. ":", 1, true) ~= nil and
-        found.refusal:find("read other than as a call written Schema.", 1, true) ~= nil, found.refusal .. " for " .. text)
+    local why = Fixture.said(found)
+    assert(#found.splices == 0 and why:find("main.tl:" .. tostring(line) .. ":", 1, true) == 1 and
+        why:find("read other than as a call written Schema.", 1, true) ~= nil, why .. " for " .. text)
   end
   -- on purpose, marked on its line; a direct call is the build's to complete, and a guide is not refused
   local marked = head .. "local f = Schema.message_of -- protobuf: unresolved on purpose\nreturn f\n"
@@ -357,5 +364,5 @@ local function test_a_use_the_build_does_not_complete_is_refused_where_it_stands
   assert(why == "", why)
   local guide = 'local function example()\n  local Schema = require("cosmic.protobuf.schema")\n  return Schema.enum_of\nend\n' ..
     "return example\n"
-  assert(ProtobufSpecs.splices(Fixture.build_of({ ["main.tl"] = guide }, STANDARD), "main", "guide.md", guide).refusal == "")
+  assert(ProtobufSpecs.splices(Fixture.build_of({ ["main.tl"] = guide }, STANDARD), "main", "guide.md", guide).refusal == nil)
 end

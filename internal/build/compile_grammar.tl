@@ -78,6 +78,7 @@ local record compile_grammar
     standard: Driver.Provider
     --- What a project's program may not say of a checked file ([`internal.build.project_refusals`]), which a standalone run refuses; the
     --- caller supplies it, since the seed that holds this module does not hold that one.
+    --- Each is at a place of the text its tree was read from, the byte `offset`, and is told at that of the file.
     refusals: function(chunk: Ast.Chunk, scoped: Scopes.Scoped): {compile_grammar.Problem}
   end
 
@@ -118,7 +119,7 @@ local record compile_grammar
   --- what [`lang.codegen`] writes of its syntax tree given what the checker concluded (the classes its table literals
   --- make, the values of the enums it tests, the kinds its type names resolved to, and with `facts` the wraps of the
   --- reads a test narrowed), and the tests it cannot write. The generator is told what the syntax of the text shows
-  --- ([`Driver.Outcome.never_false`]) and, for a module the checker kept the types of and found no error in, what the type
+  --- ([`Truthy.never_false`]) and, for a module the checker kept the types of and found no error in, what the type
   --- report shows ([`Truthy.typed`]): an `if` expression whose values are a name, a call, a field or an index that can be
   --- neither false nor nil is then `c and a or b`. With `counted` the test of a record, an interface or a userdata is written as the fork
   --- writes it, the test for a table (for userdata): the tree's own, which the `checked` markers hold as the checker's
@@ -284,7 +285,8 @@ function compile_grammar.emit(build: Driver.Build, result: Driver.Outcome, facts
   local wrap_count, check_count = 0, 0
   if facts == true then
     wraps = FactWraps.of(checked.narrowed, result.source.filename, result.chunk)
-    local made = BoundaryChecks.of(checked.boundaries, result.source.filename)
+    local made = BoundaryChecks.of(checked.boundaries, result.source.filename, result.scoped, result.source.module,
+      result.chunk)
     boundary_checks, return_checks, field_checks = made.functions, made.returns, made.fields
     for _ in pairs(wraps) do
       wrap_count = wrap_count + 1
@@ -294,7 +296,7 @@ function compile_grammar.emit(build: Driver.Build, result: Driver.Outcome, facts
     end
   end
   -- The type report is as true as the check: a module with an error, even one a marker holds, takes the syntax alone.
-  local truthy = result.never_false
+  local truthy = Truthy.never_false
   if #result.errors == 0 and next(checked.types) ~= nil then
     truthy = Truthy.typed(checked.types)
   end
@@ -444,7 +446,8 @@ function compile_grammar.compile(sources: {compile_grammar.Source}, facts?: bool
       end
       if not source.declaration then
         for _, p in ipairs(alone.refusals(result.chunk, result.scoped)) do
-          errors[#errors + 1] = p
+          local at = Driver.placed(result, p.offset, 0)
+          errors[#errors + 1] = problem(p.code, p.msg, p.fix, at.y, at.x, at.offset)
         end
       end
       table.sort(errors, function(a: compile_grammar.Problem, b: compile_grammar.Problem): boolean

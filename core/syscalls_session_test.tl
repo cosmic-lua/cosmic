@@ -5,8 +5,8 @@
 local TestSandboxFixture = require("internal.build.test_sandbox_fixture")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
-local confine = require("internal.build.confine")
 local Fake = require("cosmic.fake")
+local SyscallsFixture = require("internal.build.syscalls_fixture")
 -- Required, so the fake's main is of this test's closure.
 local _fake = require("internal.build.syscalls_session_fake")
 local test_child = require("internal.build.test_child")
@@ -18,14 +18,11 @@ Test.policy{
   grants = { { path = "o/bin", letters = "rx" } },
 }
 
+local root_fixture = require("internal.build.root_fixture")
 local type raw_process = require("internal.cosmic.process")
 local process = require("internal.cosmic.process")
 
-local function create(path: string): integer
-  local fd, trouble = sys.open(path, sys.O_CREAT | sys.O_RDWR | sys.O_TRUNC, 420)
-  assert(fd ~= nil, trouble)
-  return fd
-end
+local create = SyscallsFixture.create
 
 --- Runs the child `name` of this module, with `args` after it, in this program, in `tmp`: what it
 --- printed. The child starts a session of its own ([`sys.setsid`]) first, so a failure changes
@@ -72,7 +69,7 @@ test_child.register("autogroup", function(args: {string}): integer
   end
   local program = assert(reads[1])
   local before = read("/proc/self/autogroup")
-  local sandbox: raw_process.Sandbox = { unveil = { reads = reads }, offline = true }
+  local sandbox: raw_process.Sandbox = { unveil = root_fixture.of { reads = reads }, offline = true }
   local pid, trouble = process.spawn({ path = program, argv = { program, "autogroup" }, cwd = "/",
     sandbox = sandbox })
   if pid == nil then
@@ -108,12 +105,11 @@ local function test_a_confined_child_s_autogroup_is_not_its_parent_s(tmp: string
   if said:find("^refused ") ~= nil then
     Test.skip("the child could not start: " .. said)
   end
-  -- It set its own, where its /proc is its own and so writable, and, as
-  -- root, its init's.
+  -- It set its own, its /proc being its own and so writable, and, as root,
+  -- its init's.
   assert(said:find("kept\n$") ~= nil, said)
-  local own = confine.own_proc_given()
-  assert(not own or said:find(" nice 19\n", 1, true) ~= nil, said)
-  assert(not own or sys.getuid() ~= 0 or said:find("init-set\n", 1, true) ~= nil, said)
+  assert(said:find(" nice 19\n", 1, true) ~= nil, said)
+  assert(sys.getuid() ~= 0 or said:find("init-set\n", 1, true) ~= nil, said)
 end
 
 --- `setsid` makes a session whose leader is its own process group's: on every host, as this test

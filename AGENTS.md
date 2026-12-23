@@ -27,7 +27,8 @@ request, the checks a change needs, the pin), [`doc/testing.md`] (tests),
   stdlib change can break it without editing it. Its tests are the tree's:
   `bin/cosmic test ci`. `ci/fixtures/` runs only under the CI driver.
 - Run the tool only as [`bin/cosmic`], from any directory; never by its
-  path in the build directory. Where there is no tool, it boots first
+  path in the build directory, but for the checked core's tool
+  ([`doc/testing.md`]). Where there is no tool, it boots first
   (`COSMIC_AUTO_BOOT=0`, which CI sets, refuses, exit 3). A moved or copied checkout is
   booted again.
 
@@ -49,21 +50,21 @@ directory with the worktree.
    each with its fix, so run `bin/cosmic fix <file>` on a new file before
    any test or boot.
    Before pushing a change to what the tree checks
-   read, run `bin/cosmic check .`, as CI does: only the whole tree
+   read, run `bin/cosmic check .`: only the whole tree
    runs [`internal/build/tree_checks/`].
 3. A tool older than the tree rebuilds itself when a verb runs (`fix`,
    `test`, `docs` and the rest; not `--version`, `-e` or `-`, which note
-   on stderr that the tool is older than its checkout). A change to the core's C, `build.zig`, the launcher, the
+   on stderr that the tool is older than its checkout). A change to the core's C, `build.zig`, [`internal/build/vendor_libs.zig`], the launcher, the
    artifact format or a vendored pin or patch boots first. A failed boot
    stops the command: check its exit status, do not pipe it away.
 4. Test what you changed: `bin/cosmic test <their *_test.tl files>`.
    Before pushing, the full suite: `timeout 2700 bin/cosmic test` (about 8
    minutes fresh; [`doc/testing.md`] has timings).
-   A change to `build/reboot`, `build/identity`, the seed or the
-   startup handshake also needs `ci/run-local build self-rebuild` (about
-   3 minutes after the build; [`ci/README.md`]): CI's self-rebuild
+   A change to `internal/build/reboot`, `internal/build/identity`, the seed or the
+   startup handshake also needs `ci/run-local boot self-rebuild` (about
+   2 minutes after the boot; [`ci/README.md`]): CI's self-rebuild
    fixtures run on the new tool. Only the full [`ci/run-local`] run them
-   otherwise, in 45 minutes or more.
+   otherwise, in 55 minutes, or 20 on what the last run left.
 5. Commit, push and open the pull request as [`doc/contributing.md`] says.
 
 One `cosmic test`, rebuild or boot runs per checkout at a time; another
@@ -135,4 +136,5 @@ change that moves the pin takes up the TODOs it unblocks: `bin/cosmic todos list
 [`internal/build/flow.tl`]: internal/build/flow.tl
 [`internal/build/paths.tl`]: internal/build/paths.tl
 [`internal/build/tree_checks/`]: internal/build/tree_checks/init.tl
+[`internal/build/vendor_libs.zig`]: internal/build/vendor_libs.zig
 [`Test.policy`]: cosmic/test.tl

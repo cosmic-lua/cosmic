@@ -12,7 +12,7 @@
 --- on the relay's log, naming the remedy of a refusal
 --- ("not granted: --connect api.github.com:443"):
 ---
---- 1. The request is read by [`internal.cosmic.relay_wire`]'s readers. Within the
+--- 1. The request is read by [`internal.cosmic.proxy_front`]. Within the
 ---    `head` timeout and `header_bytes`, or it is refused saying so.
 --- 2. A host that is a name must be named by a grant of `host:port`, or of
 ---    `*:port`, `host:*` or `*:*`; the host matches exactly, as the reader
@@ -29,22 +29,21 @@
 ---    servers its starter read, under no `search` domain, so a grant
 ---    names the fully qualified host. The addresses
 ---    [`cosmic.relay.address`]'s `permitted` allows are the only ones
----    connected to, tried in the order received (step 4): never another.
+---    connected to (step 4): never another.
 ---    A loopback, private or metadata address is allowed only by a literal
 ---    grant of that address.
---- 4. The `connect` connects the first of them that accepts, one after
----    another within the one `connect` timeout, each given an equal share
----    of what is left, so with several addresses a slow but working first
----    one gets only its share (the `connect` timeout divided by their
----    number); the program is told of one failure, naming every address
----    tried, only when all failed, and its status is the last failure's.
+--- 4. The `connect` is given all of them and the one `connect` timeout,
+---    and races them ([`Relay.dial`]), so one that does not answer costs an
+---    attempt delay; the program is told of one failure, only when none
+---    was reached, naming the addresses that failed, and as a timeout
+---    where any did not answer in time.
 --- 5. The program is told it has succeeded, and the first bytes it sends
 ---    are read as a TLS ClientHello when they are one: a hello that
 ---    carries Encrypted Client Hello or encrypted SNI, one whose server
 ---    name differs from the requested host, one that is malformed, and one
 ---    with no server name on a TLS port (443 and 853, or `tls_ports`)
 ---    close the connection, with a TLS alert, and log why. So does a TLS
----    record that is no handshake where another record follows it: a server
+---    record that holds no hello, where one that may hold it follows: a server
 ---    may skip the first (a warning alert) and read a hello the relay would not. So does a
 ---    hello the program ends its side before finishing. Bytes that
 ---    are not TLS pass: ssh on port 22 and every other protocol, on any port.
@@ -115,18 +114,17 @@
 ---     local server = Relay.start({
 ---       http = http_listener, socks = socks_listener,
 ---       grants = { "api.github.com:443" },
----       connect = function(address, port, timeout_ns)
----         return Net.connect(Net.tcp(address, port), { timeout_ns = timeout_ns })
----       end,
+---       connect = Relay.dial,
 ---     })
 ---     server:wait()
 
 local Clock = require("cosmic.clock")
-local Codec = require("cosmic.codec")
 local Hash = require("cosmic.hash")
 local Log = require("cosmic.log")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
+local Front = require("internal.cosmic.proxy_front")
+local Tunnel = require("internal.cosmic.tunnel")
 local Config = require("internal.cosmic.relay_config")
 local Wire = require("internal.cosmic.relay_wire")
 local Address = require("cosmic.relay.address")
@@ -134,11 +132,11 @@ local Grant = require("cosmic.relay.grant")
 local String = require("cosmic.string")
 
 local record Relay
-  --- Connects to the numeric `address` and `port` the relay has checked,
-  --- waiting at most `timeout_ns`: the connection, or nil and why
-  --- ("Connection refused", [`Poll.TIMEOUT`], ...). The sandbox's is
-  --- [`Net.connect`] of the address.
-  type Connect = function(address: string, port: integer, timeout_ns: integer): Net.Conn?, string
+  --- Connects to `port` at one of the numeric `addresses`, all of which the
+  --- relay has checked, and none but them, waiting at most `timeout_ns`
+  --- for all of them: the connection, or nil and why. `host` is the name
+  --- they are of, for that why alone. The sandbox's is [`Relay.dial`].
+  type Connect = function(host: string, addresses: {string}, port: integer, timeout_ns: integer): Net.Conn?, string
 
   --- Connects to a routed target the relay has checked, `host` as the
   --- request named it (a name, or a numeric address without brackets),
@@ -299,14 +297,11 @@ local CHUNK <const> = 16384
 local TLS_ALERT <const> = "\21\3\3\0\2\2\40"
 
 local lower <const> = Wire.lower
-
---- `ns` in words: whole seconds, or milliseconds below one.
-local function span(ns: integer): string
-  if ns >= Clock.seconds(1) then
-    return String.counted(ns // Clock.seconds(1), "second")
-  end
-  return String.counted(ns // Clock.ms(1), "millisecond")
-end
+local span <const> = Front.span
+local target <const> = Front.target
+local read_before <const> = Front.read_before
+local send <const> = Front.send
+local refusal <const> = Front.refusal
 
 --- One grant of a name, as the relay matches it.
 local record NameGrant
@@ -344,12 +339,6 @@ local function name_granted(names: {NameGrant}, host: string, port: integer): bo
   return false
 end
 
---- `host:port`, an IPv6 host in brackets.
-local function target(host: string, port: integer): string
-  if host:find(":", 1, true) then host = "[" .. host .. "]" end
-  return host .. ":" .. tostring(port)
-end
-
 --- Whether `no_proxy` says to reach `host` on `port` directly.
 local function bypasses(no_proxy: {string}, host: string, port: integer): boolean
   for _, listed in ipairs(no_proxy) do
@@ -383,8 +372,8 @@ local record Running
   limits: HeldLimits
   tls_ports: {integer: boolean}
   log: function(line: string)
-  --- The SHA-256 of the spec's token, or nil where it has none.
-  token_digest?: string
+  --- What a request is held to, the spec's token among it.
+  terms: Front.Terms
   mut stopping: boolean
   --- Connections that have not authenticated yet, where there is a token.
   mut pending: integer
@@ -414,287 +403,21 @@ local record Request
   mut leftover: string
 end
 
---- Why a connection is refused, and what the program is told.
-local record Refusal
-  --- The reason, which names the remedy.
-  reason: string
-  --- The HTTP status of the CONNECT reply.
-  http: integer
-  --- The SOCKS5 reply code.
-  socks: Wire.SocksReply
-end
-
-local function refusal(reason: string, http: integer, socks: Wire.SocksReply): Refusal
-  return { reason = reason, http = http, socks = socks }
-end
-
---- Whether `given` is the token, compared in constant time: both are
---- hashed to a fixed length, and every byte of the digests is compared.
-local function is_token(run: Running, given: string): boolean
-  local have = Hash.sha256(given)
-  local want = assert(run.token_digest)
-  local diff = #have ~ #want
-  for i = 1, #want do
-    local given_byte, wanted_byte = have:byte(i), want:byte(i)
-    -- Digests of unequal length differ already, in `diff`.
-    if given_byte == nil or wanted_byte == nil then return false end
-    diff = diff | (given_byte ~ wanted_byte)
-  end
-  return diff == 0
-end
-
---- The password of a Basic `Proxy-Authorization` value, or nil and why not
---- (a reason that holds none of the value).
-local function basic_password(authorization: string?): string?, string
-  if authorization == nil then return nil, "no Proxy-Authorization" end
-  local scheme, rest = authorization:match("^(%S+)%s+(.*)$")
-  if scheme == nil or rest == nil or lower(scheme) ~= "basic" then
-    return nil, "Proxy-Authorization is not Basic"
-  end
-  local decoded, _ = Codec.unbase64(String.trim(rest))
-  if decoded == nil then return nil, "Proxy-Authorization is not base64" end
-  local password = decoded:match("^[^:]*:(.*)$")
-  if password == nil then return nil, "Proxy-Authorization is not user:password" end
-  return password, ""
-end
-
---- How a failure of connecting is told to the program.
-local function connect_failure(address: string, why: string): Refusal
-  local text = ("could not connect to %s: %s"):format(address, why)
-  local lowered = lower(why)
-  if why == Poll.TIMEOUT or lowered:find("timed out", 1, true) ~= nil then
-    return refusal(text, 504, "ttl_expired")
-  elseif lowered:find("refused", 1, true) then
-    return refusal(text, 502, "refused")
-  elseif lowered:find("unreachable", 1, true) then
-    return refusal(text, 502, "network_unreachable")
-  end
-  return refusal(text, 502, "host_unreachable")
-end
-
---- `conn`'s read within `deadline`: the bytes, or nil and why ("" at the end).
-local function read_before(conn: Net.Conn, deadline: integer, most: integer): string?, string
-  local left = deadline - Clock.monotonic_ns()
-  if left <= 0 then return nil, Poll.TIMEOUT end
-  conn:set_timeout(left)
-  local data, why = conn:read(most)
-  if data == nil then return nil, why.message end
-  if data == false then return nil, "" end
-  return data, ""
-end
-
---- Sends `text` to `conn`, waiting at most `ns`.
-local function send(conn: Net.Conn, text: string, ns: integer): boolean
-  conn:set_timeout(ns)
-  local ok, _ = conn:write(text)
-  return ok == true
-end
-
---- Ends a refused connection after its reply: the program's side is
---- shut and what it still sends read for a moment, so that the reply
---- is not lost to a reset that unread bytes make.
-local function close_refused(conn: Net.Conn)
-  local _, _ = conn:shutdown("write")
-  conn:set_timeout(Clock.ms(200))
-  for _ = 1, 2 do
-    local data, _ = conn:read(CHUNK)
-    if data == nil or data == false then break end
-  end
-  local _, _ = conn:close()
-end
-
---- The first wait of a connection, from its first read: with a token, the
---- head or greeting and its credential are one wait, the auth timeout's.
-local function first_wait(run: Running): integer
-  return if run.token_digest ~= nil then run.timeouts.auth else run.timeouts.head end
-end
-
---- The request of a CONNECT connection, or a refusal to reply with.
---- `first` is what was read of it already, within the wait that ends at
---- `deadline`.
-local function read_connect(run: Running, conn: Net.Conn, first: string, deadline: integer): Wire.Connect, string
-  local reader = Wire.connect_reader()
-  local limit = first_wait(run)
-  local cap = run.limits.header_bytes
-  local all = ""
-  local pending = first
-  while true do
-    local data: string?
-    local why = ""
-    if pending ~= "" then
-      data, why, pending = pending, "", ""
-    else
-      data, why = read_before(conn, deadline, CHUNK)
-    end
-    if data == nil then
-      if why == Poll.TIMEOUT then
-        return { status = "refused", consumed = 0, http_status = 408,
-          reason = ("%s not received within %s"):format(if run.token_digest ~= nil then "request and credential" else "request" end,
-            span(limit)) }, ""
-      end
-      return { status = "refused", consumed = 0, http_status = 0, reason = "the program closed before its request was whole" }, ""
-    end
-    all = all .. data
-    local answer = reader:feed(data)
-    if answer.status == "refused" then return answer, "" end
-    if answer.status == "done" then
-      if answer.consumed > cap then
-        return { status = "refused", consumed = 0, http_status = 431,
-          reason = ("request head longer than %s (the relay's cap)"):format(String.counted(cap, "byte")) }, ""
-      end
-      return answer, all:sub(answer.consumed + 1)
-    end
-    if #all >= cap then
-      return { status = "refused", consumed = 0, http_status = 431,
-        reason = ("request head longer than %s (the relay's cap)"):format(String.counted(cap, "byte")) }, ""
-    end
-  end
-end
-
---- A SOCKS5 request: what it asked, and the bytes after it; or why not.
-local record Socks
-  status: Wire.Status
-  reason: string
-  reply: Wire.SocksReply
-  host: string
-  kind: Wire.Kind
-  port: integer
-  leftover: string
-  --- Whether the program gets a reply at all.
-  answer: boolean
-end
-
---- The request of a SOCKS5 connection, or a refusal. `first` is what was
---- read of it already, within the wait that ends at `deadline`; with a
---- token, the request's own wait, the head timeout's, starts once the
---- credential has passed.
-local function read_socks(run: Running, conn: Net.Conn, authenticated: function(), first: string,
-                          deadline: integer): Socks
-  local tokened = run.token_digest ~= nil
-  local limit = first_wait(run)
-  local authing = tokened
-  local cap = run.limits.header_bytes
-  local function early(why: string, reply: Wire.SocksReply, answer: boolean): Socks
-    return { status = "refused", reason = why, reply = reply, answer = answer, host = "", kind = "name", port = 0, leftover = "" }
-  end
-  local function timed_out(): Socks
-    return early(("%s not received within %s"):format(
-      if authing then "greeting and credential" else "request" end, span(limit)),
-      "ttl_expired", false)
-  end
-  local greeting = Wire.socks_greeting_reader(run.token_digest ~= nil)
-  local all = ""
-  local greeted: Wire.SocksGreeting
-  local pending = first
-  while true do
-    local data: string?
-    local why = ""
-    if pending ~= "" then
-      data, why, pending = pending, "", ""
-    else
-      data, why = read_before(conn, deadline, CHUNK)
-    end
-    if data == nil then
-      if why == Poll.TIMEOUT then return timed_out() end
-      return early("the program closed before its request was whole", "failure", false)
-    end
-    all = all .. data
-    greeted = greeting:feed(data)
-    if greeted.status ~= "more" then break end
-    if #all >= cap then return early("greeting longer than the relay's cap", "failure", false) end
-  end
-  if greeted.status == "refused" then
-    if greeted.method == 255 then
-      local _ = send(conn, Wire.socks_method_reply(255), run.timeouts.head)
-    end
-    return early(assert(greeted.reason), "failure", false)
-  end
-  -- Whatever the greeting reader chose, a relay with a token serves nothing
-  -- but a client that has sent it.
-  if tokened and greeted.method ~= 2 then
-    local _ = send(conn, Wire.socks_method_reply(255), run.timeouts.head)
-    return early("not authenticated: the relay takes only username/password authentication", "failure", false)
-  end
-  if not send(conn, Wire.socks_method_reply(assert(greeted.method)), run.timeouts.head) then
-    return early("the program closed before its request was whole", "failure", false)
-  end
-  local rest = all:sub(greeted.consumed + 1)
-  if tokened then
-    local auth = Wire.socks_auth_reader()
-    local given: Wire.SocksAuth
-    local fed = ""
-    while true do
-      local data: string
-      if rest ~= "" then
-        data, rest = rest, ""
-      else
-        local got, why = read_before(conn, deadline, CHUNK)
-        if got == nil then
-          if why == Poll.TIMEOUT then return timed_out() end
-          return early("the program closed before its request was whole", "failure", false)
-        end
-        data = got
-      end
-      fed = fed .. data
-      given = auth:feed(data)
-      if given.status ~= "more" then
-        -- What follows the message is the request's.
-        rest = fed:sub(given.consumed + 1)
-        break
-      end
-    end
-    if given.status == "refused" then
-      local _ = send(conn, Wire.socks_auth_reply(false), run.timeouts.head)
-      return early("not authenticated: " .. assert(given.reason), "failure", false)
-    end
-    if not is_token(run, assert(given.password)) then
-      local _ = send(conn, Wire.socks_auth_reply(false), run.timeouts.head)
-      return early("not authenticated: the password is not the sandbox's token", "failure", false)
-    end
-    if not send(conn, Wire.socks_auth_reply(true), run.timeouts.head) then
-      return early("the program closed before its request was whole", "failure", false)
-    end
-    authenticated()
-    limit = run.timeouts.head
-    authing = false
-    deadline = Clock.monotonic_ns() + limit
-  end
-  local request = Wire.socks_request_reader()
-  local held = ""
-  while true do
-    local data: string
-    if rest ~= "" then
-      data, rest = rest, ""
-    else
-      local got, why = read_before(conn, deadline, CHUNK)
-      if got == nil then
-        if why == Poll.TIMEOUT then return timed_out() end
-        return early("the program closed before its request was whole", "failure", false)
-      end
-      data = got
-    end
-    held = held .. data
-    local answer = request:feed(data)
-    if answer.status == "refused" then
-      return early(assert(answer.reason), assert(answer.reply), true)
-    end
-    if answer.status == "done" then
-      local host, kind, port = answer.host, answer.kind, answer.port
-      if host == nil or kind == nil or port == nil then
-        return early("the request names no target", "failure", true)
-      end
-      return { status = "done", reason = "", reply = "succeeded", host = host, kind = kind,
-        port = port, leftover = held:sub(answer.consumed + 1), answer = true }
-    end
-    if #held >= cap then return early("request longer than the relay's cap", "failure", true) end
-  end
+--- How a failure of connecting to `address` is told to the program, `why`
+--- naming it already or not. The status is read from the rest of `why`,
+--- since the program chooses the name.
+local function connect_failure(address: string, why: string, label: string): Front.Refusal
+  local prefix = address .. ": "
+  local reason = if why:sub(1, #prefix) == prefix then why:sub(#prefix + 1) else why end
+  local text = ("could not connect to %s%s: %s"):format(label, address, reason)
+  return Front.unreached(text, reason)
 end
 
 --- The addresses chosen, in the order to try them, or the refusal that
 --- says why none was.
 local record Found
   addresses: {string}
-  refused?: Refusal
+  refused?: Front.Refusal
 end
 
 --- What a lookup in a task of its own found, which it hands back in a
@@ -764,7 +487,7 @@ local function address_of(run: Running, name: string, kind: Wire.Kind, port: int
     -- relay may connect to it (a proxy on loopback or a private network is the
     -- usual one) without the program being granted it, which would let the
     -- program ask the proxy for any host. Every address of its name is trusted
-    -- so, and tried in order; the decision line names the one connected to.
+    -- so, and raced; the decision line names the one reached.
     -- A name that resolves to a metadata or an unspecified address is not
     -- (no proxy is named so, and the answer is the DNS's, not the caller's):
     -- https_proxy, or a grant, must give that address itself.
@@ -782,7 +505,7 @@ local function address_of(run: Running, name: string, kind: Wire.Kind, port: int
   end
   local chosen, trouble = Address.permitted(answers, port, grants, run.own)
   if chosen == nil then
-    return { addresses = {}, refused = refusal(("%s: %s"):format(shown, trouble), 403, "not_allowed") }
+    return { addresses = {}, refused = refusal(("%s: %s"):format(shown, tostring(trouble)), 403, "not_allowed") }
   end
   local addresses: mut {string} = {}
   for i, answer in ipairs(chosen) do
@@ -791,41 +514,25 @@ local function address_of(run: Running, name: string, kind: Wire.Kind, port: int
   return { addresses = addresses }
 end
 
---- A connection made, with the address it was made to, or the refusal
---- that says why none could be.
-local record Connected
-  conn?: Net.Conn
-  address?: string
-  refused?: Refusal
+--- The sandbox's [`Connect`]: [`Net.dial`] of `addresses` alone, with no
+--- lookup.
+function Relay.dial(host: string, addresses: {string}, port: integer, timeout_ns: integer): Net.Conn?, string
+  local conn, why = Net.dial(host, port, { addresses = addresses, timeout_ns = timeout_ns })
+  if conn == nil then return nil, why.message end
+  return conn, ""
 end
 
---- Connects to the first of `addresses` on `port` that accepts, trying
---- them in order within `deadline`: each attempt is given an equal share of
---- the time left, the first of the connect timeout, so one that hangs
---- leaves the rest theirs. `label` names the destination in a failure
---- ("the upstream proxy " for one that is, else "") and `name` its host.
---- When all fail, one refusal names every address and why, with the
---- status of the last.
-local function connect_any(run: Running, addresses: {string}, port: integer, deadline: integer,
-                           label: string, name: string): Connected
-  local failures: mut {string} = {}
-  local last: Refusal?
-  for i, address in ipairs(addresses) do
-    local left = if i == 1 then run.timeouts.connect else deadline - Clock.monotonic_ns() end
-    if left <= 0 then
-      failures[#failures + 1] = ("%s: %s"):format(target(address, port), "no time left")
-      last = connect_failure(label .. target(address, port), Poll.TIMEOUT)
-      break
-    end
-    local conn, trouble = run.spec.connect(address, port, math.max(1, left // (#addresses - i + 1)))
-    if conn ~= nil then return { conn = conn, address = address } end
-    failures[#failures + 1] = ("%s: %s"):format(target(address, port), trouble)
-    last = connect_failure(label .. target(address, port), trouble)
+--- Where `conn` leads, for the log: the one of `addresses` it reached, or
+--- all of them where its peer reset it since, which leaves none to tell.
+local function reached(conn: Net.Conn, addresses: {string}, port: integer): string
+  local peer, _ = conn:peer()
+  local host = if peer ~= nil then peer.host else nil end
+  if host ~= nil then return target(host, port) end
+  local all: mut {string} = {}
+  for _, address in ipairs(addresses) do
+    all[#all + 1] = target(address, port)
   end
-  local refused = assert(last, "connect_any is given an address to try")
-  if #addresses == 1 then return { refused = refused } end
-  return { refused = refusal(("could not connect to %s%s: none of its addresses answered (%s)"):format(label,
-    target(name, port), table.concat(failures, "; ")), refused.http, refused.socks) }
+  return table.concat(all, " or ")
 end
 
 --- The part of a CONNECT through an upstream the relay reads: its status
@@ -907,128 +614,83 @@ local function judged(sniff: Sniff, seen: Wire.Hello, requested: string): boolea
   return true, ""
 end
 
---- Carries bytes between `client` and `far` until the connection ends;
---- `first` is what `far` sent already, and `sniff` the check on what
---- the client sends first. Returns why it ended.
-local function tunnel(run: Running, req: Request, client: Net.Conn, far: Net.Conn, first: string,
-                      sniff: Sniff?, closer?: Wire.ResponseCloser): string
-  local idle = run.timeouts.idle
-  local flow_ended: string = ""
-  local flow_stamp: integer = Clock.monotonic_ns()
-  local function end_with(why: string)
-    if flow_ended == "" then
-      flow_ended = why
-      local _, _ = client:close()
-      local _, _ = far:close()
-    end
+--- What the program sends, held until `sniff` lets its hello through. A
+--- hello refused is logged and counted, and the program sent an alert.
+local function hello_filter(run: Running, req: Request, client: Net.Conn, sniff: Sniff): Tunnel.Filter
+  local settled = false
+  --- Reads what is no hello for one behind it; nil once none can come.
+  local watch: Wire.HelloWatch? = nil
+  local requested = target(req.host, req.port)
+  local function refused(why: string, ending: string): string
+    run.log(("#%d %s %s: %s"):format(req.id, req.protocol, requested, why))
+    run.refused = run.refused + 1
+    local _ = send(client, TLS_ALERT, Clock.seconds(1))
+    return ending
   end
-  --- Pumps `from` to `to`; `check` is the sniff, for the client's side.
-  local function pump(from: Net.Conn, to: Net.Conn, pending: string, check: Sniff?, name: string,
-                      rewrite?: Wire.ResponseCloser)
-    -- The check stands until the hello is judged.
-    local sniff_pending: Sniff? = check
-    local function pass(given: string): boolean
-      flow_stamp = Clock.monotonic_ns()
-      local data = given
-      if rewrite ~= nil then
-        local out, why = rewrite:feed(given)
-        if out == nil then
-          end_with(tostring(why))
-          return false
-        end
-        if out == "" then return true end
-        data = out
-      end
-      if not send(to, data, idle) then
-        end_with(name .. ": the other side stopped taking bytes")
-        return false
-      end
-      return true
+  --- `data` to pass on, unless it shows a hello behind other records.
+  local function watched(data: string): string?, string
+    local reader = watch
+    if reader == nil then return data, "" end
+    local why = reader:feed(data)
+    if why ~= nil then
+      return nil, refused("refused a hidden TLS ClientHello: " .. why, "refused by the hello check")
     end
-    --- Acts on what the reader says of the held bytes: passes them on, or
-    --- ends the flow.
-    local function settle(sniffing: Sniff, seen: Wire.Hello): boolean
-      local ok, why = judged(sniffing, seen, target(req.host, req.port))
-      if not ok then
-        run.log(("#%d %s %s: %s"):format(req.id, req.protocol, target(req.host, req.port), why))
-        run.refused = run.refused + 1
-        local _ = send(client, TLS_ALERT, Clock.seconds(1))
-        end_with("refused by the hello check")
-        return false
-      end
-      local held = sniffing.held
-      sniff_pending = nil
-      return pass(held)
-    end
-    local function take(data: string): boolean
-      local sniffing = sniff_pending
-      if sniffing == nil then return pass(data) end
+    if reader:over() then watch = nil end
+    return data, ""
+  end
+  --- What to pass on, once the reader has decided on the held bytes.
+  local function settle(seen: Wire.Hello): string?, string
+    local ok, why = judged(sniff, seen, requested)
+    if not ok then return nil, refused(why, "refused by the hello check") end
+    settled = true
+    local data = sniff.held
+    sniff.held = ""
+    if seen.status == "not_tls" then watch = Wire.hello_watch() end
+    return watched(data)
+  end
+  return {
+    feed = function(data: string): string?, string
+      if settled then return watched(data) end
       -- The hello's time starts at the program's first byte: a client that
       -- waits for a server that speaks first is not on the clock.
-      if sniffing.deadline == 0 then
-        sniffing.deadline = Clock.monotonic_ns() + run.timeouts.head
+      if sniff.deadline == 0 then
+        sniff.deadline = Clock.monotonic_ns() + run.timeouts.head
       end
-      sniffing.held = sniffing.held .. data
-      local seen = sniffing.reader:feed(data)
-      if seen.status == "more" then return true end
-      return settle(sniffing, seen)
-    end
-    if pending ~= "" and not take(pending) then return end
-    while flow_ended == "" do
-      local left = idle - (Clock.monotonic_ns() - flow_stamp)
-      local hello_late = false
-      local sniffed_check = sniff_pending
-      if sniffed_check ~= nil and sniffed_check.deadline ~= 0 then
-        local remaining = sniffed_check.deadline - Clock.monotonic_ns()
-        if remaining < left then left, hello_late = remaining, true end
-      end
-      if left <= 0 then
-        if hello_late then
-          run.log(("#%d %s %s: refused a ClientHello not complete within %s"):format(req.id, req.protocol,
-            target(req.host, req.port), span(run.timeouts.head)))
-          run.refused = run.refused + 1
-          local _ = send(client, TLS_ALERT, Clock.seconds(1))
-          end_with("hello timed out")
-        else
-          end_with(("idle for %s"):format(span(idle)))
-        end
-        return
-      end
-      from:set_timeout(left)
-      local data, why = from:read(CHUNK)
-      if flow_ended ~= "" then return end
-      if data == false then
-        -- Bytes still held for the hello check go first: none follow that could complete a hello.
-        local ending = sniff_pending
-        if ending ~= nil and ending.held ~= "" and not settle(ending, ending.reader:ended()) then
-          return
-        end
-        -- The side has ended what it sends: the other hears it as a half-close.
-        local _, _ = to:shutdown("write")
-        return
-      end
-      if data == nil then
-        if why.kind ~= "timeout" then
-          end_with(name .. ": " .. tostring(why))
-          return
-        end
-      elseif not take(data) then
-        return
-      end
-    end
+      sniff.held = sniff.held .. data
+      local seen = sniff.reader:feed(data)
+      if seen.status == "more" then return "", "" end
+      return settle(seen)
+    end,
+    ended = function(): string?, string
+      if settled or sniff.held == "" then return "", "" end
+      -- No bytes follow that could complete a hello.
+      return settle(sniff.reader:ended())
+    end,
+    deadline = function(): integer
+      return if settled then 0 else sniff.deadline end
+    end,
+    late = function(): string
+      return refused("refused a ClientHello not complete within " .. span(run.timeouts.head), "hello timed out")
+    end,
+  }
+end
+
+--- Carries bytes between `client` and `far` until the connection ends;
+--- `first` is what `far` sent already, and `sniff` the check on what
+--- the client sends first.
+local function tunnel(run: Running, req: Request, client: Net.Conn, far: Net.Conn, first: string,
+                      sniff: Sniff?, closer?: Wire.ResponseCloser)
+  local why = Tunnel.run({
+    conn = client, name = "from the program", first = req.leftover,
+    filter = if sniff ~= nil then hello_filter(run, req, client, sniff) else nil end,
+  }, {
+    conn = far, name = "from the far side", first = first,
+    filter = Tunnel.through(closer),
+  }, run.timeouts.idle)
+  -- A refused hello has its own line; any other early end gets this one.
+  if why ~= Tunnel.ENDED and not why:find("hello", 1, true) then
+    run.log(("#%d %s %s: closed: %s"):format(req.id, req.protocol, target(req.host, req.port), why))
   end
-  local down = Poll.spawn(function() pump(far, client, first, nil, "from the far side", closer) end)
-  pump(client, far, req.leftover, sniff, "from the program")
-  local _, _ = down:join()
-  if flow_ended == "" then
-    flow_ended = "both sides ended"
-  elseif not flow_ended:find("hello", 1, true) then
-    -- A refused hello has its own line; any other early end gets this one.
-    run.log(("#%d %s %s: closed: %s"):format(req.id, req.protocol, target(req.host, req.port), flow_ended))
-  end
-  local _, _ = client:close()
-  local _, _ = far:close()
-  return flow_ended
 end
 
 --- Why a connection that arrives now is refused outright, or "".
@@ -1088,27 +750,21 @@ end
 local function serve_connection(run: Running, protocol: string, client: Net.Conn, id: integer, slot: Slot,
                                 over: string?)
   local req: Request = { id = id, protocol = protocol, client = client, host = "", kind = "name", port = 0, leftover = "" }
+  -- How the program speaks: of a mixed listener, as its first byte says, below.
+  local spoken: Front.Protocol = if protocol == "socks5" then "socks5" else "connect" end
   -- Why the connection is refused outright, "" when it is counted already,
   -- nil until it has authenticated.
   local admitted_over: string? = over
-  local function reject(why: Refusal, replied: boolean)
+  local function reject(why: Front.Refusal)
     run.refused = run.refused + 1
     local at = if req.host ~= "" then (" " .. target(req.host, req.port)) else "" end
-    run.log(("#%d %s%s: refused: %s"):format(id, protocol, at, why.reason))
-    if replied then
-      if protocol == "connect" then
-        local phrase = if why.http == 407 then "Proxy Authentication Required" else why.reason end
-        local _ = send(client, Wire.connect_refusal(why.http, phrase), run.timeouts.head)
-      else
-        local _ = send(client, Wire.socks_reply(why.socks), run.timeouts.head)
-      end
-    end
-    close_refused(client)
+    run.log(("#%d %s%s: refused: %s"):format(id, spoken, at, why.reason))
+    Front.refuse(client, spoken, why, run.terms)
   end
   local function authenticated()
     if admitted_over == nil then admitted_over = admit(run, slot) end
   end
-  local reading_until = Clock.monotonic_ns() + first_wait(run)
+  local reading_until = Clock.monotonic_ns() + run.terms.first_ns
   local sniffed = ""
   --- Whether the request is plain HTTP to an absolute URL, which is passed on with no CONNECT reply.
   local plain = false
@@ -1117,61 +773,38 @@ local function serve_connection(run: Running, protocol: string, client: Net.Conn
     if data == nil or data == "" then
       run.refused = run.refused + 1
       run.log(("#%d mixed: refused: %s"):format(id, if why == Poll.TIMEOUT then
-        ("nothing received within %s"):format(span(first_wait(run))) else
+        ("nothing received within %s"):format(span(run.terms.first_ns)) else
         "the program closed before its request was whole" end))
-      close_refused(client)
+      Front.close_refused(client)
       return
     end
     sniffed = data
-    protocol = if sniffed:byte(1) == 5 then "socks5" else "connect" end
-    req.protocol = protocol
+    spoken = Front.protocol(sniffed)
+    req.protocol = spoken
   end
-  if protocol == "connect" then
-    local head, rest = read_connect(run, client, sniffed, reading_until)
-    if head.status == "refused" then
-      local status = assert(head.http_status)
-      reject(refusal(assert(head.reason), if status == 0 then 400 else status end, "failure"), status ~= 0)
-      return
-    end
-    if run.token_digest ~= nil then
-      local password, why = basic_password(head.authorization)
-      if password == nil or not is_token(run, password) then
-        reject(refusal("not authenticated: " .. (if why ~= "" then why else "the password is not the sandbox's token" end),
-          407, "failure"), true)
-        return
-      end
-      authenticated()
-    end
-    local host, kind, port = head.host, head.kind, head.port
-    if host == nil or kind == nil or port == nil then
-      reject(refusal("the request names no target", 400, "failure"), true)
-      return
-    end
-    req.host, req.kind, req.port, req.leftover = host, kind, port, rest
-    local forward = head.forward
-    if forward ~= nil then
-      -- A plain request: the origin is sent its head in place of the client's, and no CONNECT reply.
-      plain = true
-      req.protocol = "http"
-      req.leftover = forward .. rest
-    end
-  else
-    local asked = read_socks(run, client, authenticated, sniffed, reading_until)
-    if asked.status == "refused" then
-      reject(refusal(asked.reason, 400, asked.reply), asked.answer)
-      return
-    end
-    req.host, req.kind, req.port, req.leftover = asked.host, asked.kind, asked.port, asked.leftover
+  local asked = Front.read(client, spoken, sniffed, reading_until, run.terms, authenticated)
+  local unread = asked.refused
+  if unread ~= nil then
+    reject(unread)
+    return
+  end
+  req.host, req.kind, req.port, req.leftover = asked.host, asked.kind, asked.port, asked.rest
+  local forward = asked.forward
+  if forward ~= nil then
+    -- A plain request: the origin is sent its head in place of the client's, and no CONNECT reply.
+    plain = true
+    req.protocol = "http"
+    req.leftover = forward .. asked.rest
   end
   local shown = target(req.host, req.port)
   local admission_over = admitted_over
   if admission_over == nil then
     -- A relay with a token has admitted nothing that did not authenticate.
-    reject(refusal("not authenticated", 407, "failure"), true)
+    reject(refusal("not authenticated", 407, "failure"))
     return
   end
   if admission_over ~= "" then
-    reject(refusal(admission_over, 503, "failure"), true)
+    reject(refusal(admission_over, 503, "failure"))
     return
   end
   -- Step 2: the grants, before anything is resolved.
@@ -1179,12 +812,12 @@ local function serve_connection(run: Running, protocol: string, client: Net.Conn
   if through ~= nil and (bypasses(through.no_proxy, req.host, req.port)) then through = nil end
   if req.kind == "name" then
     if not name_granted(run.names, req.host, req.port) then
-      reject(refusal("not granted: --connect " .. shown, 403, "not_allowed"), true)
+      reject(refusal("not granted: --connect " .. shown, 403, "not_allowed"))
       return
     end
   elseif not Address.granted(req.host, req.port, run.spec.grants) then
     reject(refusal(("not granted: --connect %s (a request by IP address needs that address granted literally)"):
-        format(shown), 403, "not_allowed"), true)
+        format(shown), 403, "not_allowed"))
     return
   end
   local route = run.spec.route
@@ -1193,7 +826,7 @@ local function serve_connection(run: Running, protocol: string, client: Net.Conn
   -- A routed name is the starter's to connect, and never reaches the upstream.
   if through ~= nil and not routed and req.kind == "name" and loopback_name(req.host) then
     reject(refusal(("%s is not relayed through the upstream proxy: it would name the proxy's own host, not the " ..
-      "sandbox's"):format(shown), 403, "not_allowed"), true)
+      "sandbox's"):format(shown), 403, "not_allowed"))
     return
   end
   -- Steps 3 and 4.
@@ -1205,7 +838,7 @@ local function serve_connection(run: Running, protocol: string, client: Net.Conn
     -- of what it routes to (a tailnet peer, another sandbox).
     local conn, trouble = route(req.host, req.port, run.timeouts.connect)
     if conn == nil then
-      reject(connect_failure(shown .. " (routed by the sandbox's starter)", trouble), true)
+      reject(connect_failure(shown .. " (routed by the sandbox's starter)", trouble, ""))
       return
     end
     run.live[id] = { client, conn }
@@ -1214,35 +847,30 @@ local function serve_connection(run: Running, protocol: string, client: Net.Conn
     local found = address_of(run, req.host, req.kind, req.port)
     local refused = found.refused
     if refused ~= nil then
-      reject(refused, true)
+      reject(refused)
       return
     end
-    local made = connect_any(run, found.addresses, req.port, Clock.monotonic_ns() + run.timeouts.connect, "",
-      req.host)
-    local made_refused = made.refused
-    if made_refused ~= nil then
-      reject(made_refused, true)
+    local conn, trouble = run.spec.connect(req.host, found.addresses, req.port, run.timeouts.connect)
+    if conn == nil then
+      reject(connect_failure(shown, trouble, ""))
       return
     end
-    local conn, address = assert(made.conn), assert(made.address)
     run.live[id] = { client, conn }
-    far, how = conn, "via " .. target(address, req.port)
+    far, how = conn, "via " .. reached(conn, found.addresses, req.port)
   else
     local up = through
     local found = address_of(run, up.host, "name", up.port, true)
     local refused = found.refused
     if refused ~= nil then
-      reject(refused, true)
+      reject(refused)
       return
     end
     local deadline = Clock.monotonic_ns() + run.timeouts.connect
-    local made = connect_any(run, found.addresses, up.port, deadline, "the upstream proxy ", up.host)
-    local made_refused = made.refused
-    if made_refused ~= nil then
-      reject(made_refused, true)
+    local conn, trouble = run.spec.connect(up.host, found.addresses, up.port, run.timeouts.connect)
+    if conn == nil then
+      reject(connect_failure(target(up.host, up.port), trouble, "the upstream proxy "))
       return
     end
-    local conn, address = assert(made.conn), assert(made.address)
     run.live[id] = { client, conn }
     local authorization = up.authorization
     local ask = ("CONNECT %s HTTP/1.1\r\nHost: %s\r\n%s\r\n"):format(shown, shown,
@@ -1250,11 +878,11 @@ local function serve_connection(run: Running, protocol: string, client: Net.Conn
     local rest, bad = upstream_connect(conn, ask, deadline, run.timeouts.connect)
     if rest == nil then
       local _, _ = conn:close()
-      reject(refusal(bad, 502, "failure"), true)
+      reject(refusal(bad, 502, "failure"))
       return
     end
     far, first = conn, rest
-    how = ("through the upstream proxy %s, which resolves %s"):format(target(address, up.port), req.host)
+    how = ("through the upstream proxy %s, which resolves %s"):format(reached(conn, found.addresses, up.port), req.host)
   end
   -- Step 5. A connection made after `stop` is closed, not served.
   if run.stopping then
@@ -1262,10 +890,8 @@ local function serve_connection(run: Running, protocol: string, client: Net.Conn
     return
   end
   if not plain then
-    local ok = send(client, if protocol == "connect" then Wire.connect_ok() else Wire.socks_reply("succeeded") end,
-      run.timeouts.head)
-    if not ok then
-      run.log(("#%d %s %s: the program went away before the reply"):format(id, protocol, shown))
+    if not Front.accept(client, spoken, run.timeouts.head) then
+      run.log(("#%d %s %s: the program went away before the reply"):format(id, spoken, shown))
       local _, _ = far:close()
       local _, _ = client:close()
       return
@@ -1284,7 +910,7 @@ end
 local function accept_loop(run: Running, listener: Net.Listener, protocol: string)
   while not run.stopping do
     if run.open >= run.limits.connections + REFUSING or
-        (run.token_digest ~= nil and run.pending >= run.limits.pre_auth) then
+        (run.terms.digest ~= nil and run.pending >= run.limits.pre_auth) then
       local ok, _ = Clock.sleep(Clock.ms(20))
       if not ok then return end
     else
@@ -1299,7 +925,7 @@ local function accept_loop(run: Running, listener: Net.Listener, protocol: strin
         local id = run.next_id
         local slot: Slot = { pre_auth = false, admitted = false }
         local over: string?
-        if run.token_digest ~= nil then
+        if run.terms.digest ~= nil then
           slot.pre_auth = true
           run.pending = run.pending + 1
         else
@@ -1399,7 +1025,13 @@ function Relay.start(spec: Relay.Spec): Relay.Serving
   local spec_token = spec.token
   local run: Running = {
     spec = spec, names = names, routed_names = routed_names, own = Address.own_addresses(spec.own_addresses or {}), timeouts = timeouts,
-    limits = limits, tls_ports = tls, token_digest = if spec_token ~= nil then Hash.sha256(spec_token) else nil end,
+    limits = limits, tls_ports = tls, terms = {
+      digest = if spec_token ~= nil then Hash.sha256(spec_token) else nil end, secret = "the sandbox's token",
+      realm = "cosmic sandbox", server = "the relay",
+      -- With a token, a request and its credential are one wait, the auth timeout's.
+      first_ns = if spec_token ~= nil then timeouts.auth else timeouts.head end, head_ns = timeouts.head,
+      cap = limits.header_bytes,
+    },
     log = function(line: string)
       -- A line carries what the program chose (a refused version, a resolver's
       -- words), so it is cut to a length and its control bytes shown as "?".

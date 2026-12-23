@@ -1,6 +1,17 @@
 --- [`internal.build.code_hash`]'s `identity`, the one way each identity of the code that reads names its modules: by name and
 --- code text, so that a comment or layout moves no key and an edit to the code does.
 local CodeHash = require("internal.build.code_hash")
+local Fs = require("cosmic.fs")
+local Sqlite = require("cosmic.sqlite")
+local Test = require("cosmic.test")
+local identity = require("internal.build.identity")
+local importer = require("internal.build.importer")
+local support = require("internal.build.test_support_fixture")
+local work = require("internal.build.work")
+local writer = require("internal.build.writer")
+
+Test.policy{ grants = { { path = "core/process.h", letters = "r" }, { path = "lang/prelude.d.tl", letters = "r" },
+  { path = "lang/stdlib.d.tl", letters = "r" } } }
 
 local function named_of(sources: {string:string}): function(name: string): string?, string
   return function(name: string): string?, string
@@ -60,4 +71,77 @@ end
 local function test_text_hash_is_of_the_code_text()
   assert(CodeHash.text_hash("return 1 -- one\n", "internal/build/a.tl") == CodeHash.text_hash("return   1\n", "internal/build/a.tl"),
     "a comment moved a module's code hash")
+end
+
+--- The text of a column of the rows `sql` finds in `db` for `name`.
+local function column(db: Sqlite.Handle, sql: string, name: string): {string}
+  local out: mut {string} = {}
+  for _, row in ipairs((assert(db:rows(sql, { { text = name } })))) do
+    out[#out + 1] = row:text(1)
+  end
+  return out
+end
+
+--- What the staged tree and the binary a build writes from it say of the code is the same, whatever the build makes a
+--- source from: a template is the Teal compiled from it, a C header the declaration generated from it, and neither
+--- holds an edge to a declaration, so every identity's walk reaches the same modules in both.
+local function test_the_staged_code_is_the_code_the_binary_carries(tmp: string)
+  local root = assert(Fs.absolute(tmp)) .. "/tree"
+  local files: {string:string} = {
+    ["lang/prelude.d.tl"] = assert(Fs.read("lang/prelude.d.tl")),
+    ["lang/stdlib.d.tl"] = assert(Fs.read("lang/stdlib.d.tl")),
+    ["core/process.h"] = assert(Fs.read("core/process.h")),
+    ["internal/build/raw.d.tl"] = "--- @kind binding\nlocal record raw\n  n: integer\nend\nreturn raw\n",
+    ["internal/build/page.tmpl"] = "{{type Page from internal.build.page_data}}{{mode text -}}\nTitle: {{.title}}\n",
+    ["internal/build/page_data.tl"] = "local record page_data\n  record Page\n    title: string\n  end\nend\nreturn page_data\n",
+    ["internal/build/stamps.tl"] = "local raw = require(\"internal.build.raw\")\n" ..
+      "local record stamps\nend\nlocal _ = raw\nreturn stamps\n",
+    ["internal/build/link_index.tl"] = "local raw = require(\"internal.build.raw\")\n" ..
+      "local record link_index\nend\nlocal _ = raw\nreturn link_index\n",
+    ["internal/build/writer.tl"] = "local page = require(\"internal.build.page\")\n" ..
+      "local process = require(\"internal.cosmic.process\")\nlocal raw = require(\"internal.build.raw\")\n" ..
+      "local record writer\nend\nlocal _, _, _ = page, process, raw\nreturn writer\n",
+  }
+  for path, text in pairs(files) do
+    assert(Fs.mkdirs(root .. "/" .. (assert(Fs.dirname(path)))))
+    assert(Fs.write(root .. "/" .. path, text))
+  end
+  local handle = assert(work.open(root))
+  assert(work.stage(handle, { own = true }))
+  assert(importer.derive(handle))
+  local identities = assert(identity.record_identities(handle.db))
+  local result = assert(importer.compile(handle, identities.compiler))
+  assert(#result.refused == 0, table.concat(result.refused, "\n"))
+  local projection = support.build_dir(root) .. "/cosmic.db"
+  assert(writer.write_result(handle, projection, result))
+  local binary = assert(Sqlite.open(projection))
+  local staged = CodeHash.staged(handle.db)
+
+  for _, name in ipairs({ "internal.build.page", "internal.cosmic.process", "internal.build.raw", "internal.build.writer" }) do
+    local carried = column(binary, "SELECT CAST(inflate(source) AS TEXT) FROM (SELECT path, source FROM decls " ..
+        "UNION ALL SELECT path, source FROM modules) WHERE path = ?1", name)
+    assert(#carried == 1, "the binary holds " .. tostring(#carried) .. " sources of " .. name)
+    assert(assert(staged.source(name)) == carried[1], name .. " is staged as another text than the binary carries")
+    local requires = column(binary, "SELECT requires FROM imports WHERE path = ?1 ORDER BY requires", name)
+    assert(table.concat((assert(staged.requires(name))), " ") == table.concat(requires, " "),
+      name .. " is staged with other requires than the binary records")
+  end
+  assert(assert(staged.source("internal.build.page")) ~= files["internal/build/page.tmpl"], "the template is staged raw")
+  local walked = table.concat((assert(identity.modules("writer", staged.requires))), " ")
+  assert(walked == "internal.build.identity internal.build.page internal.build.page_data internal.build.writer", walked)
+
+  assert(binary:close())
+  work.close(handle)
+
+  -- A declaration says what C the core's image holds, and is no code a walk reaches.
+  assert(Fs.write(root .. "/internal/build/raw.d.tl",
+    "--- @kind binding\nlocal record raw\n  n: integer\n  m: integer\nend\nreturn raw\n"))
+  handle = assert(work.open(root))
+  assert(work.stage(handle, { own = true }))
+  assert(importer.derive(handle))
+  local after = assert(identity.record_identities(handle.db))
+  assert(after.writer == identities.writer, "an edit to a declaration moved the writer's identity")
+  assert(after.stamper == identities.stamper, "an edit to a declaration moved the stamping code's identity")
+  assert(after.linker == identities.linker, "an edit to a declaration moved the links' code identity")
+  work.close(handle)
 end

@@ -158,6 +158,8 @@ local record test_key
     --- Every module of the tree, and those the run selected.
     modules: {Module}
     selected: {Module}
+    --- Whether it selected every test of the tree: no selector, no shard, and neither benchmarks nor deep fuzzing alone.
+    whole: boolean
     --- The projection the closure stores are derived from, the tree's root
     --- and whether it is cosmic's own.
     database: string
@@ -585,10 +587,19 @@ end
 function test_key.declaration_modules(db: Sqlite.Handle): {string:{string}}?, string
   local rows, trouble = db:rows("SELECT path, CAST(inflate(source) AS TEXT) FROM decls")
   if rows == nil then return nil, tostring(trouble) end
-  local requires: mut {string:{string}} = {}
+  local sources: mut {string:string} = {}
   for _, row in ipairs(rows) do
+    sources[row:text(1)] = row:text(2)
+  end
+  return test_key.modules_of_declarations(sources), ""
+end
+
+--- [`test_key.declaration_modules`], of the declarations whose text `sources` holds by import path.
+function test_key.modules_of_declarations(sources: {string:string}): {string:{string}}
+  local requires: mut {string:{string}} = {}
+  for name, source in pairs(sources) do
     -- A comment that spells a require names no module the declaration needs.
-    requires[row:text(1)] = closure_store.required_by((row:text(2):gsub("%-%-[^\n]*", "")))
+    requires[name] = closure_store.required_by((source:gsub("%-%-[^\n]*", "")))
   end
   local out: mut {string:{string}} = {}
   for name in pairs(requires) do
@@ -614,7 +625,7 @@ function test_key.declaration_modules(db: Sqlite.Handle): {string:{string}}?, st
       out[name] = modules
     end
   end
-  return out, ""
+  return out
 end
 
 --- What a closure follows of the projection beyond its modules' requires.
@@ -628,7 +639,7 @@ end
 --- The [`Edges`] of the projection at `path`.
 local function projection_edges(path: string): Edges?, string
   local opened, trouble = Sqlite.open(path)
-  if opened == nil then return nil, path .. ": " .. tostring(trouble) end
+  if opened == nil then return nil, tostring(trouble) end
   local db: Sqlite.Handle = opened
   local found, found_trouble = test_key.type_only_imports(db)
   local declared, declared_trouble = test_key.declaration_modules(db)
@@ -843,15 +854,15 @@ end
 --- The harness's epoch every key holds (internal/build/harness_epoch.tl), or
 --- the one COSMIC_TEST_HARNESS_EPOCH names in its place, for a test
 --- alone, which stands in for a bump without a binary of its own
---- (internal/build/sandboxed_verdicts_test.tl): a count, a dash and hex digits,
---- as the file's is, so the census and key-parts lines, which say it
+--- (internal/build/sandboxed_verdicts_test.tl): letters, digits and dashes, as
+--- the file's is, so the census and key-parts lines, which say it
 --- as one word, stay parseable. Nil and why for another.
 function test_key.epoch_of(): string?, string
   local named = Env.read("COSMIC_TEST_HARNESS_EPOCH") or ""
   if named == "" then return harness_epoch.epoch, "" end
-  if not named:match("^%d+%-%x+$") then
-    return nil, string.format("COSMIC_TEST_HARNESS_EPOCH is %q, not a count, a dash and " ..
-        "hex digits, as internal/build/harness_epoch.tl's `epoch` is", named)
+  if not named:match("^[%w%-]+$") then
+    return nil, string.format("COSMIC_TEST_HARNESS_EPOCH is %q, not letters, digits and " ..
+        "dashes, as internal/build/harness_epoch.tl's `epoch` is", named)
   end
   return named, ""
 end
@@ -896,8 +907,8 @@ end
 
 --- The word the census and key-parts lines say a key's harness parts
 --- as (`cosmic test --census`): its epoch and the workers' timeout, one
---- word, which ci/report.tl compares whole, so a bump from
---- the same count says a moved harness.
+--- word, which ci/report.tl compares whole, so a bump says
+--- a moved harness.
 function test_key.harness_word(epoch: string, timeout_ns: integer): string
   return string.format("e%s-t%d", epoch, timeout_ns)
 end
@@ -963,9 +974,7 @@ local function drop_shared(rec: Recording, trouble: string)
   local path = shared.path
   shared_verdicts.close(shared)
   rec.shared = nil
-  -- TODO: retire broken caches automatically once cache-wide lifetime
-  -- ownership and identity checks can exclude concurrent users and replacements.
-  log:complain("test: shared verdicts: " .. path .. ": " .. trouble ..
+  log:complain("test: shared verdicts: " .. path .. ": " .. trouble .. shared_sqlite.mend(path, trouble) ..
       "; running without them")
 end
 
@@ -1048,7 +1057,7 @@ local seals = test_key.seals
 --- program: "declared" where its module declares `tool`; "sealed" where
 --- it declares `lua` or `nests` and runs on a sealed database of its
 --- closure ([`sealed_for`]), which it may run the core on but which holds no
---- more of the program than its closure, so its key holds no more;
+--- more of the program than its closure and the library, which its key holds;
 --- "forbidden" where it is kept from running it ([`can_forbid`]), and
 --- "allowed" where it is not -- its module declares `nests` or `lua` and
 --- runs the program whole, or it cannot be -- which its key holds as if
@@ -1104,10 +1113,11 @@ local function reads_image(rec: Recording, m: Module): boolean
   return key_parts.reads_meta(rec.closures[m.path] or {}, "image_hash")
 end
 
---- What a sealed database carries of each module `db` holds, for the
---- digest of those a tree lacks ([`extras_digest`]): its path, source
+--- What a worker loads of each module `db`, a program's database, holds, for the
+--- digest of those a tree lacks ([`library_digest`]): its path, source
 --- hash, bytecode, the edges the checker follows from it (`decl_imports`)
---- and its stub, in order of path. Nil and why where `db` cannot be read.
+--- and its stub, in order of path; then each declaration it holds, by its
+--- source. Nil and why where `db` cannot be read.
 function test_key.extras_rows(db: Sqlite.Handle): {{string}}?, string
   local query = "SELECT path, lower(hex(source_hash)), lower(hex(sha256(chunk(bytecode)))), " ..
     "coalesce((SELECT group_concat(requires, ' ' ORDER BY requires) FROM decl_imports d " ..
@@ -1126,6 +1136,12 @@ function test_key.extras_rows(db: Sqlite.Handle): {{string}}?, string
   for i, row in ipairs(rows) do
     out[i] = row:texts()
   end
+  local declarations, trouble = db:rows(
+    "SELECT path, 'declaration', lower(hex(sha256(source))) FROM decls ORDER BY path")
+  if declarations == nil then return nil, tostring(trouble) end
+  for _, row in ipairs(declarations) do
+    out[#out + 1] = row:texts()
+  end
   return out, ""
 end
 
@@ -1143,49 +1159,62 @@ local function stamped_extras(spelled: string): {{string}}
   return out
 end
 
---- The digest of the modules of the program's own database that the tree
---- lacks -- the standard library, in a project's tree -- by the rows
---- [`test_key.extras_rows`] returns for each, which a sealed database
---- carries whole ([`base_fill`]) and so a key of a worker on one holds
---- ([`declared_of`]). Worked out once a run needs it, from the program's
---- own database, which sealing nothing reads, or from the rows the build
---- that wrote it kept ([`internal.build.stamps`]); "unread" where it cannot be.
-local function extras_digest(rec: Recording): string
-  local extras = rec.extras
-  if extras ~= nil then return extras end
-  local databases = Store.databases()
-  local stamped = Stamp.read("stamp_extras")
-  local rows: {{string}}? = nil
-  if stamped ~= nil then
-    rows = stamped_extras(stamped)
-  else
-    local binary = databases[#databases]
-    if binary ~= nil then
-      local held: {{string}}? = nil
-      local _ = artifact.copied(function(): boolean
-        local read, _ = test_key.extras_rows(binary)
-        held = read
-        return read ~= nil
-      end)
-      rows = held
+-- TODO: hold the program's own docs, catalog, examples, uses and links too. A worker of a project that is not sealed
+-- ([`test_key.seals`]) reads them from the program ([`cosmic.doc`]), and its key holds none of them unless it holds the
+-- whole program, as one that declares `tool` or is allowed the program does: a release that edits a guide alone leaves
+-- standing the verdict of a test that read it. In cosmic's own tree they move with every edit, so the fix is to hold
+-- the parts each worker tells it read ([`declared_key.program_parts`]). It waits on nothing.
+
+--- The digest of what the program's own database carries that the tree lacks -- the standard library, in a project's
+--- tree -- by the rows [`test_key.extras_rows`] returns: its modules, which a worker loads from the program or from its
+--- sealed database ([`base_fill`]), and, unless the worker is `sealed`, its declarations, which a sealed database holds
+--- none of but the closure's. Every key holds it ([`declared_of`]). Worked out once a run needs it, from the program's
+--- own database, which sealing nothing reads, or from the rows the build that wrote it kept
+--- ([`internal.build.stamps`]). Nil and why where they cannot be read.
+local function library_digest(rec: Recording, sealed: boolean): string?, string
+  local known = rec.library
+  if known == nil then
+    local databases = Store.databases()
+    local stamped = Stamp.read("stamp_extras")
+    local rows: {{string}}? = nil
+    local trouble = "the program carries no database"
+    if stamped ~= nil then
+      rows = stamped_extras(stamped)
+    else
+      local binary = databases[#databases]
+      if binary ~= nil then
+        local held: {{string}}? = nil
+        local _ = artifact.copied(function(): boolean
+          local read, read_trouble = test_key.extras_rows(binary)
+          held, trouble = read, read_trouble
+          return read ~= nil
+        end)
+        rows = held
+      end
     end
-  end
-  local digest = "unread"
-  if rows ~= nil then
+    if rows == nil then return nil, "the modules the program carries: " .. trouble end
     local in_tree: mut {string:boolean} = {}
     for _, name in ipairs(rec.tree_names) do
       in_tree[name] = true
     end
-    local lines: mut {string} = {}
+    local declared = rec.tree_declarations or {}
+    local modules: mut {string} = {}
+    local declarations: mut {string} = {}
     -- Told to a test that started this run as a read of none: the rows only name in this run's keys what its workers
     -- are given, each of which tells the modules it reads itself ([`artifact.copied`]).
     for _, row in ipairs(rows) do
-      if in_tree[row[1] or ""] ~= true then lines[#lines + 1] = table.concat(row, "\0") end
+      local name = row[1] or ""
+      if row[2] == "declaration" then
+        if declared[name] == nil then declarations[#declarations + 1] = table.concat(row, "\0") end
+      elseif in_tree[name] ~= true then
+        modules[#modules + 1] = table.concat(row, "\0")
+      end
     end
-    digest = hex_sha256(table.concat(lines, "\n"))
+    known = { modules = hex_sha256(table.concat(modules, "\n")),
+      declarations = hex_sha256(table.concat(declarations, "\n")) }
+    rec.library = known
   end
-  rec.extras = digest
-  return digest
+  return known.modules .. (if sealed then "" else " " .. known.declarations end), ""
 end
 
 --- The digest of the store `m`'s workers are given, which its key holds
@@ -1215,7 +1244,8 @@ local program_of = test_key.program_of
 
 --- A sandboxed test's key, over its declared inputs as they are now
 --- ([`internal.build.declared_key`]): nil for one that reads a link out of the
---- tree, which no key holds, said once in `rec.unkeyed`.
+--- tree, which no key holds, or where a digest of what it holds cannot be
+--- made, said once in `rec.unkeyed`.
 ---
 --- A key holds a file of the tree by its contents, and none of what a
 --- stat says of it but what its declared inputs' digests do, so a
@@ -1241,6 +1271,12 @@ local function declared_of(rec: Recording, m: Module, id: string, host?: string,
     rec.unkeyed[m.path] = store_trouble
     return nil
   end
+  local sealed = seals(rec, m)
+  local library, library_trouble = library_digest(rec, sealed)
+  if library == nil then
+    rec.unkeyed[m.path] = library_trouble
+    return nil
+  end
   local key, why = declared_key.compute(digests_of(rec), {
     id = id, group = m.path, runtime = rec.runtime,
     -- The pure store holds all of the closure a test can observe, and `closure_store` below holds its bytes; the
@@ -1254,7 +1290,7 @@ local function declared_of(rec: Recording, m: Module, id: string, host?: string,
     epoch = rec.epoch, timeout_ns = timeout_ns_of(rec, m),
     -- Held only where the key holds the program ([`declared_key.compute`]).
     program = if effective.tool or runs_tool then (program or program_of(rec)) else nil end,
-    launcher = if seals(rec, m) then (assert(rec.core) .. "\0" .. extras_digest(rec)) else rec.launcher end,
+    launcher = if sealed then assert(rec.core) else rec.launcher end, library = library,
     declaration = test_inputs.canonical(m.inputs), effective = effective,
     requires = rec.answered[m.path],
     environment = view_of(rec, m), runs_tool = runs_tool, program_rest = program ~= nil,
@@ -1278,12 +1314,16 @@ end
 -- A run that shares verdicts ([`shared_verdicts`]) shares what they read with them, so a checkout with no record of
 -- its own, as each of CI's is, stands on another's. Under COSMIC_TEST_OBSERVED=0 none does: the run says only what
 -- would have stood.
+-- A run that a test started takes no account of reads until some are kept ([`observes`]): it runs a fixture's tests,
+-- most of them once, and the program's parts would cost it more than they save.
 -- None stands where o/bin holds any other program, which its key would hold by its rest alone.
 -- A process that cannot tell what it read (core/coverage.c) is a read of every module: another program (`sh`, `git`),
 -- one killed, one its sandbox keeps from the directory of the reports.
--- TODO: the parts are digested once a run, not carried in the launcher's seed.
+--
+-- TODO: carry the parts in the launcher's seed ([`declared_key.launcher_seed`]), as the program's identity is, so that a
+-- run a test starts digests none and every run can take account of reads. It waits on nothing.
 
---- How long a row of `observed_verdicts` is kept: two weeks.
+--- How long a row of `observed_passes` is kept: two weeks.
 local observed_kept_ns <const> = 14 * 24 * 3600 * 1000000000
 
 --- Whether o/bin holds nothing but the program at `path`, or is not there: a key that holds only what a test read
@@ -1307,7 +1347,7 @@ local function parts_of(rec: Recording): declared_key.ProgramParts?
     rec.program_parts_tried = true
     local path = tool_of(rec)[1]
     if path ~= nil and bin_holds_alone(rec, path) then
-      local parts, _ = declared_key.program_parts(path)
+      local parts, _ = declared_key.program_parts(digests_of(rec), path)
       rec.program_parts = parts
     end
   end
@@ -1318,17 +1358,20 @@ end
 local function observed_of(rec: Recording): State.Observed
   local held = rec.observed
   if held ~= nil then return held end
-  local _, _ = rec.records:run("DELETE FROM observed_verdicts WHERE run_at_ns < ?1",
+  local _, _ = rec.records:run("DELETE FROM observed_passes WHERE run_at_ns < ?1",
     { { integer = rec.run_at_ns - observed_kept_ns } })
   local known: mut {string:State.ObservedPass} = {}
-  local rows, _ = rec.records:rows("SELECT rest_key, names, digest, run_at_ns, elapsed_ns FROM observed_verdicts")
+  -- One whose row of hits is gone credits none, and would leave what only its test reaches told as unreached: no such
+  -- pass is stood on. An older binary run in this checkout prunes those rows by the verdicts alone.
+  local rows, trouble = rec.records:rows("SELECT rest_key, names, digest, run_at_ns, elapsed_ns FROM observed_passes o " ..
+      "WHERE EXISTS (SELECT 1 FROM hits_by_test h WHERE h.ran_at_ns = o.run_at_ns AND h.test = o.test)")
   for _, row in ipairs(rows or {}) do
     known[row:text(1)] = { names = row:text(2), digest = row:text(3), run_at_ns = row:integer(4),
       elapsed_ns = row:integer(5) }
   end
   local stands = Env.read("COSMIC_TEST_OBSERVED") ~= "0"
   local made: State.Observed = { known = known, stands = stands, ran = 0, would = 0, told = 0, all = {}, names = 0,
-    unkept = "" }
+    unkept = if rows == nil then tostring(trouble) else "" end }
   rec.observed = made
   return made
 end
@@ -1371,6 +1414,30 @@ local record Observed
   mut read?: shared_verdicts.Read
 end
 
+--- Whether this run takes account of what its tests read of the program: every run but one given COSMIC_TEST_LAUNCHER,
+--- as one a test starts is ([`launcher_env`]). That one does where COSMIC_TEST_OBSERVED is set, and where an earlier run
+--- kept a test's reads, in this checkout or the shared verdicts, or it cannot be told: a failure must forget them
+--- ([`observed_keep`]), or a later run stands on the pass before it. Worked out once a run.
+local function observes(rec: Recording): boolean
+  local observing = rec.observing
+  if observing == nil then
+    observing = Env.read("COSMIC_TEST_LAUNCHER") == nil or Env.read("COSMIC_TEST_OBSERVED") ~= nil
+    if not observing then
+      local kept, shared = observed_of(rec), rec.shared
+      observing = next(kept.known) ~= nil or kept.unkept ~= "" or
+        (shared ~= nil and shared_verdicts.holds_reads(shared))
+    end
+    rec.observing = observing
+  end
+  return observing
+end
+
+--- The key of a test `m`'s `id` that runs the program, with the program's modules left out: `parts` is the program's.
+local function rest_key_of(rec: Recording, m: Module, id: string, parts: declared_key.ProgramParts): string?
+  -- The program's other paths (a core it relaunches) whole, as its key holds them.
+  return declared_of(rec, m, id, nil, declared_key.program_identity(digests_of(rec), tool_of(rec), parts.rest))
+end
+
 --- For a test `m`'s `id` that is to run: where it runs the program, its key with the program's modules left out,
 --- counted, and the pass it stands on where the modules it read when it last passed are as they were, counted too:
 --- the shared verdicts' only where the run `consult`s them and this checkout has none. No `rest_key` for a test
@@ -1381,12 +1448,10 @@ local function observed_lookup(rec: Recording, m: Module, id: string, may_stand:
   if not effective.tool and tool_use(rec, m) ~= "allowed" then return out end
   -- A host cache keeps what another test's processes made, and what they read to make it: what this one's tell is then
   -- not all their outcome turns on. Every other worker has a HOME of its own.
-  if #(effective.caches or {}) > 0 then return out end
+  if #(effective.caches or {}) > 0 or not observes(rec) then return out end
   local parts = parts_of(rec)
   if parts == nil then return out end
-  -- The program's other paths (a core it relaunches) whole, as its key holds them.
-  local rest_key = declared_of(rec, m, id, nil,
-    declared_key.program_identity(digests_of(rec), tool_of(rec), parts.rest))
+  local rest_key = rest_key_of(rec, m, id, parts)
   out.rest_key = rest_key
   if rest_key == nil or not may_stand then return out end
   local observed = observed_of(rec)
@@ -1403,10 +1468,19 @@ local function observed_lookup(rec: Recording, m: Module, id: string, may_stand:
   return out
 end
 
---- Keeps what a test that ran the program read, under its `rest_key`, where it `passed` as a verdict is kept;
+--- Forgets what the tests of `rest_keys` read when each last passed, in this checkout's `records`.
+function test_key.forget_reads(records: Sqlite.Handle, rest_keys: {string}): boolean, string
+  for _, rest_key in ipairs(rest_keys) do
+    local ok, trouble = records:run("DELETE FROM observed_passes WHERE rest_key = ?1", { text(rest_key) })
+    if not ok then return false, tostring(trouble) end
+  end
+  return true, ""
+end
+
+--- Keeps what the test `id`, which ran the program, read, under its `rest_key`, where it `passed` as a verdict is kept;
 --- and forgets what it read before where it read every module, failed, or told nothing.
-local function observed_keep(rec: Recording, rest_key: string, key: string?, passed: boolean, report: worker.Report?,
-                             elapsed_ns: integer)
+local function observed_keep(rec: Recording, id: string, rest_key: string, key: string?, passed: boolean,
+                             report: worker.Report?, elapsed_ns: integer)
   local observed = observed_of(rec)
   local loads = if report ~= nil then report.child_loads else nil end
   local parts = rec.program_parts
@@ -1420,7 +1494,7 @@ local function observed_keep(rec: Recording, rest_key: string, key: string?, pas
       observed.told = observed.told + 1
       observed.all[all] = (observed.all[all] or 0) + 1
     end
-    local _, _ = rec.records:run("DELETE FROM observed_verdicts WHERE rest_key = ?1", { text(rest_key) })
+    local _, _ = test_key.forget_reads(rec.records, { rest_key })
     local unread = rec.owed.unread or {}
     unread[#unread + 1] = rest_key
     rec.owed.unread = unread
@@ -1435,10 +1509,48 @@ local function observed_keep(rec: Recording, rest_key: string, key: string?, pas
     rec.owed.reads = reads
   end
   local kept, trouble = rec.records:run(
-    "INSERT OR REPLACE INTO observed_verdicts (rest_key, names, digest, run_at_ns, elapsed_ns) " ..
-      "VALUES (?1, ?2, ?3, ?4, ?5)",
-    { text(rest_key), text(names), text(digest), { integer = rec.run_at_ns }, { integer = elapsed_ns } })
+    "INSERT OR REPLACE INTO observed_passes (rest_key, test, names, digest, run_at_ns, elapsed_ns) " ..
+      "VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+    { text(rest_key), text(id), text(names), text(digest), { integer = rec.run_at_ns }, { integer = elapsed_ns } })
   if not kept and observed.unkept == "" then observed.unkept = tostring(trouble) end
+end
+
+--- Whether the test `id` of `m` may turn on the module `path`, written in `file`, by more than its own hits tell: it may
+--- read the file, or a store that holds its text, or a process it starts may run the module's code. None does where its
+--- worker is kept from running the program ([`hold_of`]), nor where the processes of its last pass told what they read
+--- of the program and `path` is not among it. Any other test may: one whose reads are not known, and any that runs a
+--- program that does not carry `path`, which it can only have been given as a file. A copy a test makes of its own
+--- process is not told here.
+function test_key.may_turn_on(rec: Recording, m: Module, id: string, path: string, file: string): boolean
+  local effective = assert(rec.effective[m.path])
+  if effective.files[file] == true or effective.store or effective.store_text == true then
+    return true
+  end
+  -- A closure that holds a module under `internal.build.reads` is given a store with the text of modules it need not import.
+  for _, name in ipairs(rec.closures[m.path] or {}) do
+    if name:find("internal.build.reads.", 1, true) == 1 then return true end
+  end
+  for _, read in ipairs(effective.reads) do
+    if read == "." or Fs.within(file, read) then return true end
+  end
+  if hold_of(rec, m) == "forbid" then return false end
+  if tool_use(rec, m) == "sealed" or #(effective.caches or {}) > 0 then return true end
+  local parts = parts_of(rec)
+  if parts == nil or parts.rows[path] == nil then return true end
+  local rest_key = rest_key_of(rec, m, id, parts)
+  if rest_key == nil then return true end
+  -- As this run left it: what a test that ran just now read is there, and no longer what one that failed did.
+  local row, _ = rec.records:one("SELECT names, digest FROM observed_verdicts WHERE rest_key = ?1", { text(rest_key) })
+  local names, digest = "", ""
+  if row ~= nil then
+    names, digest = row:text(1), row:text(2)
+  else
+    local _, read = observed_shared(rec, parts, rest_key)
+    if read == nil then return true end
+    names, digest = read.names, read.digest
+  end
+  if not unmoved(parts, names, digest) then return true end
+  return ("\n" .. names .. "\n"):find("\n" .. path .. "\n", 1, true) ~= nil
 end
 
 --- What this run says of its tests that run the program ([`observed_lookup`]), one line, or nil where none ran.
@@ -1465,7 +1577,7 @@ function test_key.observed_summary(rec: Recording): string?
     said = said .. "; " .. tostring(every) .. " read every module: " .. table.concat(reasons, ", ")
   end
   if observed.unkept ~= "" then
-    said = said .. "; a record of what one read was not kept: " .. observed.unkept
+    said = said .. "; a record of what one read was not kept, or not read back: " .. observed.unkept
   end
   return said
 end
@@ -1506,7 +1618,7 @@ local launch_only: {string:boolean} = {
 ---   pause one startup of a fixture runtime for a handshake and belong to
 ---   this process's own launch, not to every worker it starts;
 --- - what `launch_only` names; and
---- - COSMIC_TEST_NO_SHARED, COSMIC_TEST_FOREIGN_KERNEL and COSMIC_TEST_BAIL;
+--- - COSMIC_TEST_NO_SHARED, COSMIC_TEST_FOREIGN_KERNEL, COSMIC_TEST_ON_CHECKED and COSMIC_TEST_BAIL;
 --- - COSMIC_TEST_CHECK_TYPES and COSMIC_TEST_TYPES, which ask for a checked
 ---   run and tell its workers to report one;
 --- - COSMIC_TEST_BENCH, which tells a bench run's workers to time each bench, and COSMIC_TEST_BENCH_KEEP;
@@ -1533,6 +1645,7 @@ function test_key.worker_environment(environment: {string:string}): {string:stri
   -- that runs `cosmic test` says for itself what that run does.
   out.COSMIC_TEST_NO_SHARED = nil -- checked: map_field
   out["COSMIC_TEST_FOREIGN_KERNEL"] = nil
+  out["COSMIC_TEST_ON_CHECKED"] = nil
   out.COSMIC_TEST_BAIL = nil -- checked: map_field
   -- Nor whether this run compiles its tree with run-time checks, and its
   -- workers report them: a `cosmic test` a test starts compiles its tree
@@ -1635,41 +1748,58 @@ local function base_name(address: string): string
   return "base-" .. address .. ".db"
 end
 
---- The address of the closure store of each test and example module of
---- `modules` that does not declare `store`, by path, over the
---- projection `rec.projection` ([`closure_store.basis`]): every one the tree
---- has, selected or not, so a run that selects some leaves the others'
---- stores, and [`sweep_stores`] takes out only what no module names.
+--- What salts the address of every store: the code that writes a store, and the core that runs it -- SQLite
+--- and its bindings -- whose bytes it follows from too, so one address
+--- names one store's bytes wherever it is written, which a digest kept
+--- by address relies on ([`address_digest`]).
+local function salt_of(rec: Recording): string
+  return hex_sha256(rec.store_salt .. "\0" .. assert(rec.store_runtime))
+end
+
+--- The address of the closure store of a test or example module `m` whose closure is `names`, over `basis`: its own
+--- where it is `pure`, and otherwise that of every module of the same closure and `kind`
+--- ([`test_inputs.store_kind`]).
+local function address_of(rec: Recording, basis: closure_store.Basis, m: Module, names: {string},
+                          kind: test_inputs.StoreKind): string
+  if kind == "pure" then return closure_store.address(basis, names, salt_of(rec), m.path) end
+  if kind == "bare" then return closure_store.address(basis, names, salt_of(rec), nil, true) end
+  return closure_store.address(basis, names, salt_of(rec))
+end
+
+--- Whether a worker of `m` is given a store of its closure: it is a test or an example, and does not declare `store`.
+local function has_store(m: Module): boolean
+  local declared = m.inputs
+  return (m.kind == "test" or m.kind == "example") and not (declared ~= nil and declared.store)
+end
+
+--- The address of the closure store of each of `modules`, those the run selected, that is given one, by path, over
+--- the projection `rec.projection` ([`closure_store.basis`]). A run of one file addresses its store alone: the
+--- closure of every module of the tree is most of what such a run would take.
 local function address_stores(rec: Recording, modules: {Module},
                               by_path: {string:Module},
                               declarations: {string:string}): boolean, string
   local basis, trouble = closure_store.basis(projection_of(rec), rec.sandbox)
   if basis == nil then return false, trouble end
   rec.basis = basis
-  -- The code that writes a store, and the core that runs it -- SQLite
-  -- and its bindings -- whose bytes it follows from too: so one address
-  -- names one store's bytes wherever it is written, which a digest kept
-  -- by address relies on ([`address_digest`]).
-  local salt = hex_sha256(rec.store_salt .. "\0" .. assert(rec.store_runtime))
-  rec.base_store = closure_store.address(basis, {}, salt)
+  rec.base_store = closure_store.address(basis, {}, salt_of(rec))
   for _, m in ipairs(modules) do
-    local declared = m.inputs
-    if (m.kind == "test" or m.kind == "example") and
-        not (declared ~= nil and declared.store) then
+    if has_store(m) then
       local names = rec.closures[m.path] or
         test_inputs.modules(m, by_path, declarations, rec.type_only, rec.declared_modules)
       rec.closures[m.path] = names
       local effective = rec.effective[m.path]
+      local kind: test_inputs.StoreKind = "text"
       if effective ~= nil and effective.pure == true then
-        local address = closure_store.address(basis, names, salt, m.path)
-        rec.stores[m.path] = address
-        rec.store_owns[address] = m.path
+        kind = "pure"
       elseif effective ~= nil and effective.bare == true then
-        local address = closure_store.address(basis, names, salt, nil, true)
-        rec.stores[m.path] = address
+        kind = "bare"
+      end
+      local address = address_of(rec, basis, m, names, kind)
+      rec.stores[m.path] = address
+      if kind == "pure" then
+        rec.store_owns[address] = m.path
+      elseif kind == "bare" then
         rec.store_bare[address] = true
-      else
-        rec.stores[m.path] = closure_store.address(basis, names, salt)
       end
     end
   end
@@ -1692,15 +1822,16 @@ local function kept_parts(entry: string): (string, string, string) | (nil)
   return name, key, digest
 end
 
---- Takes out of the stores directory every entry no module of this run
---- names ([`address_stores`]): a closure edited since, or a module gone,
+--- Takes out of the stores directory every entry `stores`, the address of each module's
+--- store, does not name ([`address_stores`]): a closure edited since, or a module gone,
 --- leaves a store nothing will ask for again, and one cut short (a
 --- `.building` file) is written again from the start. A failure to
 --- take one out costs only room, and is said once.
-local function sweep_stores(rec: Recording)
+local function sweep_stores(rec: Recording, stores: {string:string})
   local directory = stores_directory(rec.root)
+  local now = Clock.now_ns() // 1000000000
   local named: mut {string:boolean} = {}
-  for _, address in pairs(rec.stores) do
+  for _, address in pairs(stores) do
     named[address .. ".db"] = true
   end
   named[base_name(assert(rec.base_store))] = true
@@ -1714,7 +1845,7 @@ local function sweep_stores(rec: Recording)
     local address = if of ~= nil then (of:gsub("%-compiler$", "")) else nil end
     local cut_short = entry:match("%.building$") ~= nil
     local st, _ = sys.lstat(kept .. "/" .. entry)
-    local fresh = cut_short and st ~= nil and Clock.now_ns() // 1000000000 - st.mtime < 3600
+    local fresh = cut_short and st ~= nil and now - st.mtime < 3600
     if not fresh and (address == nil or named[address .. ".db"] ~= true) then
       local _, _ = Fs.remove(kept .. "/" .. entry)
     end
@@ -1835,29 +1966,22 @@ local sealed_schema <const>: {string} = {
 --- sealed database from `program` (the program's own database) and
 --- `whole` (the projection the stores were written from), with
 --- `temp.extra` the program's modules that go along: what every worker loads
---- and every module the tree lacks (the standard library, in a project's
---- tree), which a worker's key holds by their digest ([`extras_digest`]).
+--- and every module the tree lacks ([`library_whole`]: the standard library, in a project's
+--- tree), which a worker's key holds by their digest ([`library_digest`]).
 --- They are the same for every closure of a run, so they are written once
 --- and each sealed database starts as a copy ([`closure_fill`]). The key and
 --- the tests of a module are left empty (the compile's, and the tree's own).
 --- A module's `imports` rows go along whatever they require; each sealed
 --- database keeps those whose module it holds. A standard-library module's
---- stub (build.stub), which a checker the worker runs reads in place of its
+--- stub ([`internal.build.syntax_stub`]), which a checker the worker runs reads in place of its
 --- source, and its `places` (what `cosmic lsp` responds to a go to
 --- definition of a standard-library symbol from) go along too. The time
 --- zones, CA roots and web assets go where the base holds the module that
---- reads them, else where a sealed database's closure does, as
---- [`Store.seal`] does: they are most of a small database's bytes.
--- TODO: carry only the standard library a closure requires, in a project's
--- tree, once the projection's `imports` rows record the requires of its
--- modules that name no module of the tree (today they are edges within the
--- tree alone, so what a closure requires of the library is not known without
--- parsing every module's source): every worker of a project's tree reads
--- the whole of the program's library through [`Store.bytecode`] and the
--- rest, as the artifact of a closure it replaced carried it.
+--- reads them, else where a sealed database's closure does: they are most of a small database's bytes.
+---
+--- The base of a run's narrowed databases ([`library_of`]) holds only what every worker loads: each of them then runs
+--- these statements again, with `temp.extra` the modules of the library its closure requires.
 local base_fill <const>: {string} = {
-  "INSERT OR IGNORE INTO temp.extra SELECT path FROM program.modules WHERE path NOT IN " ..
-    "(SELECT path FROM whole.modules)",
   "INSERT INTO main.modules SELECT path, file, kind, source_hash, X'', bytecode, '', " ..
     "source FROM program.modules WHERE path IN temp.extra ORDER BY path",
   "INSERT INTO main.stubs SELECT path, source FROM program.stubs WHERE path IN temp.extra ORDER BY path",
@@ -1868,6 +1992,10 @@ local base_fill <const>: {string} = {
   "INSERT INTO main.places SELECT module, ordinal, symbol, kind, line, column, length, plain " ..
     "FROM program.places WHERE module IN temp.extra ORDER BY module, ordinal",
 }
+
+--- Names in `temp.extra` every module of the program that the projection lacks.
+local library_whole <const> = "INSERT OR IGNORE INTO temp.extra SELECT path FROM program.modules WHERE path NOT IN " ..
+  "(SELECT path FROM whole.modules)"
 
 --- The statements that copy the program's tables of data into a sealed
 --- database, or its base, that holds the module reading each and none of
@@ -1881,10 +2009,10 @@ local data_fill <const>: {string} = {
     "WHERE path = 'cosmic.web.htmx') ORDER BY name",
   "INSERT INTO main.ca_roots SELECT sha256, label, der, distrust_after FROM program.ca_roots " ..
     "WHERE NOT EXISTS (SELECT 1 FROM main.ca_roots) AND EXISTS (SELECT 1 FROM main.modules " ..
-    "WHERE path = 'cosmic.http') ORDER BY sha256",
+    "WHERE path IN ('cosmic.http', 'internal.cosmic.trust')) ORDER BY sha256",
   "INSERT INTO main.ca_revoked SELECT kind, name, value FROM program.ca_revoked " ..
     "WHERE NOT EXISTS (SELECT 1 FROM main.ca_revoked) AND EXISTS (SELECT 1 FROM main.modules " ..
-    "WHERE path = 'cosmic.http') ORDER BY rowid",
+    "WHERE path IN ('cosmic.http', 'internal.cosmic.trust')) ORDER BY rowid",
 }
 
 --- The statements [`write_sealed`] runs on a copy of the run's base
@@ -1897,7 +2025,7 @@ local data_fill <const>: {string} = {
 --- module a project's compile resolves, so come from where its own row
 --- does: the closure's, which its store's digest holds, else the
 --- program's, which the key holds as it holds the module
---- ([`extras_digest`], or `epoch` for what every worker loads). Last, the
+--- ([`library_digest`], or `epoch` for what every worker loads). Last, the
 --- `imports` rows that require no module the database holds are dropped.
 local closure_fill <const>: {string} = {
   "DELETE FROM main.modules WHERE path IN (SELECT path FROM closure.modules)",
@@ -1966,6 +2094,82 @@ end
 --- written from: its bytes; the projection it was written beside, of which it holds what the tree lacks; and the
 --- modules of each walk of [`walked_stamps`] it holds as the program does ([`walk_alike`]).
 local bases: mut {string:{whole: string, bytes: string, alike: {string:{string}}}} = {}
+
+--- The name in [`bases`] of the base written from the program's database at `program`, one for narrowed databases
+--- apart.
+local function base_kind(program: string, narrowed: boolean): string
+  return program .. (if narrowed then "\0narrowed" else "" end)
+end
+
+--- Modules of the library that the core requires by name, so that a walk of the closure's requires misses them:
+--- [`cosmic.errors`] for an uncaught error's guidance (core/main.c), and [`cosmic.removed`] for what a removed name
+--- became (core/surface.c).
+local library_asked <const>: {string} = { "cosmic.errors", "cosmic.removed" }
+
+--- The module [`cosmic.child`] runs as a program of its own, by its name alone, for a child that is held to its
+--- connections.
+local library_relay <const> = "internal.cosmic.relay_main"
+
+--- The modules of the program that the sealed database of `m`'s worker holds beside its closure's and what every worker
+--- loads, sorted: each that the tree lacks and the closure requires, directly or not, with what the library reaches by
+--- name alone ([`library_asked`], [`library_relay`]).
+---
+--- Nil where it holds every one the tree lacks. A module that declares `lua` or `nests`, or whose worker is not
+--- sandboxed, may start this program again on that database, to run a chunk that requires any of them. A closure whose
+--- own modules require [`cosmic.store`] may read any of them, and the tables of data beside them, by name. Cosmic's own
+--- tree lacks none. And where the program's `imports` cannot be read, what the library requires is not known.
+---
+--- A test that has [`cosmic.fake.build`] seal a module it does not require, which that function's contract refuses,
+--- may find it, or part of its closure, missing.
+local function library_of(rec: Recording, sealing: Sealing, m: Module): {string}?
+  local roots, effective = rec.required_elsewhere, rec.effective[m.path]
+  if not rec.sandbox or roots == nil or effective == nil or effective.lua == true or effective.nests == true then
+    return nil
+  end
+  local requires = sealing.library_requires
+  if requires == nil then
+    local program, _ = Sqlite.open(sealing.program)
+    if program == nil then return nil end
+    local rows, _ = program:rows("SELECT m.path, coalesce(i.requires, '') FROM modules m " ..
+        "LEFT JOIN imports i ON i.path = m.path")
+    local _, _ = program:close()
+    if rows == nil then return nil end
+    local read: mut {string:mut {string}} = {}
+    for _, row in ipairs(rows) do
+      local list = read[row:text(1)] or {}
+      read[row:text(1)] = list
+      local required = row:text(2)
+      if required ~= "" then list[#list + 1] = required end
+    end
+    local starts = read["cosmic.child"]
+    if starts ~= nil then starts[#starts + 1] = library_relay end
+    requires = read
+    sealing.library_requires = read
+  end
+  local wanted: mut {string} = {}
+  for _, name in ipairs(library_asked) do
+    wanted[#wanted + 1] = name
+  end
+  for _, name in ipairs(rec.closures[m.path] or {}) do
+    for _, required in ipairs(roots[name] or {}) do
+      if required == "cosmic.store" then return nil end
+      wanted[#wanted + 1] = required
+    end
+  end
+  local in_tree: mut {string:boolean} = {}
+  for _, name in ipairs(rec.tree_names) do
+    in_tree[name] = true
+  end
+  local out: mut {string} = {}
+  for _, name in ipairs(closure_of(wanted, {}, function(name: string): {string}
+    return requires[name] or {}
+  end)) do
+    -- A name with no row is the core's own.
+    if requires[name] ~= nil and in_tree[name] ~= true then out[#out + 1] = name end
+  end
+  table.sort(out)
+  return out
+end
 
 --- What sealing the databases of this run's workers is made from
 --- ([`Sealing`]), made the first time one is wanted: this program's own
@@ -2076,7 +2280,8 @@ function test_key.drop_sealing(rec: Recording)
   local sealing = rec.sealing
   if sealing == nil then return end
   rec.sealing, rec.sealed = nil, {}
-  bases[sealing.program] = nil
+  bases[base_kind(sealing.program, false)] = nil
+  bases[base_kind(sealing.program, true)] = nil
   local gone, trouble = Fs.remove_tree(sealing.directory)
   if not gone then log:complain("test: " .. tostring(trouble)) end
 end
@@ -2200,7 +2405,7 @@ local program_stamps: mut {string:{string:string}} = {}
 --- refuses OFF). Nil and why where it cannot be opened.
 local function open_filling(path: string, attached: {{string}}): Sqlite.Handle?, string
   local opened, open_trouble = Sqlite.open(path, { writable = true })
-  if opened == nil then return nil, path .. ": " .. tostring(open_trouble) end
+  if opened == nil then return nil, tostring(open_trouble) end
   local db: Sqlite.Handle = opened
   local function fail(why: string): nil, string
     local _, _ = db:close()
@@ -2238,7 +2443,7 @@ end
 --- The tables of the program attached to `db` that a program from before them has no such table to carry.
 local function absent_of(db: Sqlite.Handle): {string:boolean}?, Failure
   local held, held_trouble = db:rows(
-    "SELECT name FROM program.sqlite_master WHERE name IN ('web_assets', 'stubs', 'places')")
+    "SELECT name FROM program.sqlite_master WHERE type = 'table' AND name IN ('web_assets', 'stubs', 'places')")
   if held == nil then return nil, held_trouble end
   local absent: mut {string:boolean} = { web_assets = true, stubs = true, places = true }
   for _, row in ipairs(held) do
@@ -2248,10 +2453,11 @@ local function absent_of(db: Sqlite.Handle): {string:boolean}?, Failure
 end
 
 --- Writes the base of the run's sealed databases ([`base_fill`], [`data_fill`]) from the program's own database
---- (`sealing`) and the projection `whole`, the modules every worker loads ([`worker.loads`]) going along, in the run's
---- directory, and returns its bytes and the modules of each walk it holds as the program does. Nil and why where it
---- cannot be written or read back.
-local function write_base(sealing: Sealing, whole: string): string?, {string:{string}}, string
+--- (`sealing`) and the projection `whole`, in the run's directory. It holds the modules every worker loads
+--- ([`worker.loads`]), and, unless it is for `narrowed` databases ([`library_of`]), every module the tree lacks.
+--- Returns its bytes and the modules of each walk it holds as the program does. Nil and why where it cannot be written
+--- or read back.
+local function write_base(sealing: Sealing, whole: string, narrowed: boolean): string?, {string:{string}}, string
   local path = sealing.directory .. "/base.db"
   local _, _ = Fs.remove(path)
   local db, open_trouble = open_filling(path, { { "program", sealing.program }, { "whole", whole } })
@@ -2270,6 +2476,10 @@ local function write_base(sealing: Sealing, whole: string): string?, {string:{st
       local inserted, insert_trouble = db:run(
         "INSERT OR IGNORE INTO temp.extra (path) VALUES (?1)", { { text = name } })
       if not inserted then return nil, insert_trouble end
+    end
+    if not narrowed then
+      local all, all_trouble = db:exec(library_whole)
+      if not all then return nil, Failure.new(tostring(all_trouble)) end
     end
     local absent, absent_trouble = absent_of(db)
     if absent == nil then return nil, absent_trouble end
@@ -2303,18 +2513,20 @@ end
 --- [`data_fill`]'s statements run over it, the meta
 --- rows the core on a database reads ([`test_key.sealed_meta`]), and the
 --- stamps of the program it holds the code of ([`test_key.sealed_stamps`]),
---- bound to its rows ([`internal.build.stamp`]'s `of`). Written aside and moved
+--- bound to its rows ([`internal.build.stamp`]'s `of`). `library`, where given, names the modules of the program it
+--- holds of those the tree lacks ([`library_of`]). Written aside and moved
 --- into place, so one at `out` is whole.
 local function write_sealed(sealing: Sealing, store: string, whole: string, out: string,
-                            with_compiler: boolean, with_image: boolean): boolean, string
+                            with_compiler: boolean, with_image: boolean, library?: {string}): boolean, string
   local meta, meta_trouble = test_key.sealed_meta(with_compiler, with_image, Store.meta)
   if meta == nil then return false, meta_trouble end
-  local base = bases[sealing.program]
+  local kind = base_kind(sealing.program, library ~= nil)
+  local base = bases[kind]
   if base == nil or base.whole ~= whole then
-    local bytes, alike, base_trouble = write_base(sealing, whole)
+    local bytes, alike, base_trouble = write_base(sealing, whole, library ~= nil)
     if bytes == nil then return false, "its base: " .. base_trouble end
     base = { whole = whole, bytes = bytes, alike = alike }
-    bases[sealing.program] = base
+    bases[kind] = base
   end
   local aside = out .. ".building"
   local _, _ = Fs.remove(aside)
@@ -2333,9 +2545,20 @@ local function write_sealed(sealing: Sealing, store: string, whole: string, out:
     local filled, fill_trouble = db:transact(function(): (true) | (nil, Failure)
       local absent, absent_trouble = absent_of(db)
       if absent == nil then return nil, absent_trouble end
+      if library ~= nil then
+        local ok, why = db:exec("CREATE TEMP TABLE extra (path TEXT PRIMARY KEY)")
+        if not ok then return nil, Failure.new(tostring(why)) end
+        for _, name in ipairs(library) do
+          local named, name_trouble = db:run("INSERT INTO temp.extra (path) SELECT ?1 WHERE NOT EXISTS " ..
+              "(SELECT 1 FROM main.modules WHERE path = ?1)", { { text = name } })
+          if not named then return nil, name_trouble end
+        end
+        local carried, carry_trouble = run_fill(db, base_fill, absent)
+        if not carried then return nil, carry_trouble end
+      end
       -- A pure closure store leaves out the tables of text-derived rows ([`internal.build.closure_store`]'s `write`).
       local carried, carried_trouble = db:rows(
-        "SELECT name FROM closure.sqlite_master WHERE name = 'places'")
+        "SELECT name FROM closure.sqlite_master WHERE type = 'table' AND name = 'places'")
       if carried == nil then return nil, carried_trouble end
       local left_out = #carried == 0
       local closed, closed_trouble = run_fill(db, closure_fill, absent,
@@ -2344,10 +2567,16 @@ local function write_sealed(sealing: Sealing, store: string, whole: string, out:
       local data, data_trouble = run_fill(db, data_fill, absent)
       if not data then return nil, data_trouble end
       if left_out then
-        -- A pure worker's database says so and holds no `places`, the closure's rows being withheld: a query of it fails,
-        -- as the readers of a missing text table refuse ([`internal.cosmic.symbols`]'s `refuse_withheld`).
-        for _, statement in ipairs({ "DROP TABLE main.places",
-            "INSERT INTO main.meta (key, value) VALUES ('pure_store', X'31')" }) do
+        -- A pure worker's database says so and holds none of the tables its closure store withholds: a query of one fails
+        -- and says what to declare, as the readers of a missing text table refuse ([`internal.cosmic.symbols`]'s
+        -- `refuse_withheld`).
+        local statements: mut {string} = { "DROP TABLE main.places",
+          "INSERT INTO main.meta (key, value) VALUES ('pure_store', X'31')" }
+        for _, name in ipairs(closure_store.withheld_names) do
+          local view = closure_store.withheld_view(name)
+          statements[#statements + 1] = view
+        end
+        for _, statement in ipairs(statements) do
           local done, done_trouble = db:exec(statement)
           if not done then return nil, Failure.new(tostring(done_trouble)) end
         end
@@ -2360,7 +2589,7 @@ local function write_sealed(sealing: Sealing, store: string, whole: string, out:
       end
       local program, program_trouble = Sqlite.open(sealing.program)
       if program == nil then
-        return nil, Failure.new(sealing.program .. ": " .. tostring(program_trouble))
+        return nil, program_trouble
       end
       local stamped = program_stamps[sealing.program]
       if stamped == nil then
@@ -2422,7 +2651,7 @@ end
 
 --- What a kept sealed database's name says of how it is made: moved when what [`write_sealed`] reads of its inputs
 --- changes in a way [`sealed_key`] does not digest (a new input), so no database kept before is taken.
-local sealed_kept_format <const> = "sealed-kept 1"
+local sealed_kept_format <const> = "sealed-kept 2"
 
 --- What the projection `whole` holds that a sealed database is made of: [`base_fill`] reads only the paths of its
 --- modules, so the SHA-256 of those, in order (internal/build/sealed_kept_test.tl holds that a module the tree gains moves
@@ -2432,7 +2661,7 @@ local function whole_digest(sealing: Sealing, whole: string): string?, string
   local kept = sealing.wholes[whole]
   if kept ~= nil then return kept, "" end
   local db, open_trouble = Sqlite.open(whole)
-  if db == nil then return nil, whole .. ": " .. tostring(open_trouble) end
+  if db == nil then return nil, tostring(open_trouble) end
   local rows, trouble = db:rows("SELECT path FROM modules ORDER BY path")
   local _, _ = db:close()
   if rows == nil then return nil, whole .. ": " .. tostring(trouble) end
@@ -2448,10 +2677,11 @@ end
 --- The key a sealed database is kept by between runs: the SHA-256 of all [`write_sealed`] makes it of. That is the
 --- program's own database, which holds the code that writes it (this module, [`worker.loads`] and the statements)
 --- and every row it copies; what it reads of the projection `whole` ([`whole_digest`]); the bytes of the closure
---- store at `store`; whether it holds the compiler's identity and the image's; and the meta rows it holds, which hold
---- the core that writes it. Nil and why where one of those cannot be read.
+--- store at `store`; the modules of the `library` it holds ([`library_of`]); whether it holds the compiler's identity
+--- and the image's; and the meta rows it holds, which hold the core that writes it. Nil and why where one of those
+--- cannot be read.
 local function sealed_key(rec: Recording, sealing: Sealing, store: string, whole: string, with_compiler: boolean,
-                          with_image: boolean): string?, string
+                          with_image: boolean, library?: {string}): string?, string
   local meta, meta_trouble = test_key.sealed_meta(with_compiler, with_image, Store.meta)
   if meta == nil then return nil, meta_trouble end
   local of_whole, whole_trouble = whole_digest(sealing, whole)
@@ -2459,6 +2689,7 @@ local function sealed_key(rec: Recording, sealing: Sealing, store: string, whole
   local of_store = declared_key.store_digest(digests_of(rec), store)
   if of_store == "missing" then return nil, store .. ": no closure store there" end
   local parts: mut {string} = { sealed_kept_format, sealing.program_digest, of_whole, of_store,
+    if library ~= nil then ("of " .. table.concat(library, "\n")) else "whole" end,
     if with_compiler then "compiler" else "" end, if with_image then "image" else "" end }
   for _, pair in ipairs(meta) do
     parts[#parts + 1] = pair[1] or ""
@@ -2551,9 +2782,10 @@ end
 --- where it is not there yet in the run's directory ([`sealing_for`]), once
 --- per closure store however many modules share it: the modules of its
 --- closure store, as its key holds it by its bytes, and the program's own
---- rows of what every worker loads and of what the tree lacks (the
---- standard library's, in a project's tree), which its key holds by the
---- harness's epoch and the runtime's identity. Nothing else of the
+--- rows of what every worker loads, which its key holds by the
+--- harness's epoch, and of what the tree lacks (the standard library's, in
+--- a project's tree) that it may read ([`library_of`]), which its key holds
+--- with the rest of it ([`library_digest`]). Nothing else of the
 --- program goes along, so no `Store` read, searcher or `require` of a
 --- worker or of a process it starts reaches a module its key does not hold.
 --- Nil where `m`'s worker is not sealed ([`seals`]), and nil and why where
@@ -2575,7 +2807,8 @@ local function sealed_for(rec: Recording, m: Module): string?, string
   local with_image = reads_image(rec, m)
   -- One made of the same inputs by a run before is copied in its place: the copy is the run's own, so a worker
   -- that could write to its database writes to none another run takes.
-  local key, _ = sealed_key(rec, sealing, store, projection_of(rec), with_compiler, with_image)
+  local library = library_of(rec, sealing, m)
+  local key, _ = sealed_key(rec, sealing, store, projection_of(rec), with_compiler, with_image, library)
   local kept_directory = if key ~= nil then kept_directory_of(rec.root) else nil end
   if key ~= nil and kept_directory ~= nil then
     local bytes = kept_bytes(sealing, kept_directory, name, key)
@@ -2588,7 +2821,7 @@ local function sealed_for(rec: Recording, m: Module): string?, string
       return path, ""
     end
   end
-  local written, trouble = write_sealed(sealing, store, projection_of(rec), path, with_compiler, with_image)
+  local written, trouble = write_sealed(sealing, store, projection_of(rec), path, with_compiler, with_image, library)
   if not written then return nil, "its sealed database: " .. trouble end
   if key ~= nil and kept_directory ~= nil then
     local bytes, _ = Fs.read(path)
@@ -2958,8 +3191,8 @@ function test_key.ask_host(rec: Recording, modules: {Module},
     local names = test_key.requirements(m)
     if #names > 0 then
       if host == nil then
-        -- COSMIC_TEST_PLATFORM=other, for a test of this runner alone, stands in
-        -- for a platform without Linux's requirements or a portable artifact on
+        -- COSMIC_TEST_PLATFORM=other, for a test of this runner and for CI's
+        -- run of tests as macOS runs them, stands in for a platform without Linux's requirements or a portable artifact on
         -- a host that has them: it makes modules not applicable, which keeps
         -- no verdict and fails no run.
         local linux: boolean? = nil
@@ -3053,10 +3286,21 @@ function test_key.gather(rec: Recording, from: Gather): string?
     rec.tree_names[#rec.tree_names + 1] = path
   end
   table.sort(rec.tree_names)
+  rec.tree_declarations = declarations
+  if not from.own_tree then
+    local elsewhere: mut {string:{string}} = {}
+    for path, m in pairs(by_path) do
+      local names: mut {string} = {}
+      for _, name in ipairs(m.requires) do
+        if by_path[name] == nil then names[#names + 1] = name end
+      end
+      if #names > 0 then elsewhere[path] = names end
+    end
+    rec.required_elsewhere = elsewhere
+  end
   -- A module the binary carries that is no module of the tree -- in a
-  -- project's tree, the standard library's -- is no key's either way
-  -- (the TODO above internal.build.test_worker's `refusal`): a worker may load
-  -- one.
+  -- project's tree, the standard library's -- every key holds
+  -- ([`library_digest`]): a worker may load one of those it is given ([`library_of`]).
   for name in pairs(rec.carried) do
     if by_path[name] == nil then rec.carried[name] = nil end
   end
@@ -3120,14 +3364,18 @@ function test_key.gather(rec: Recording, from: Gather): string?
     store_runtime = hex_sha256(store_runtime .. "\0" .. store_core)
   end
   rec.store_runtime = store_runtime
-  -- The store of each test module's closure, by its address, salted with
-  -- the core above, and none that no module names any longer.
+  -- The store of each selected module's closure, by its address, salted with
+  -- the core above. A whole run takes out every other here.
   rec.projection = from.database
-  local addressed, address_trouble = address_stores(rec, from.modules, by_path, declarations)
+  local addressed, address_trouble = address_stores(rec, selected_modules, by_path, declarations)
   if not addressed then
     return "test: the stores of the test modules' closures: " .. address_trouble
   end
-  sweep_stores(rec)
+  if from.whole then
+    sweep_stores(rec, rec.stores)
+  else
+    rec.others = { modules = from.modules, by_path = by_path, declarations = declarations }
+  end
   -- The compiler a checked run's modules were compiled by
   -- ([`importer.compile`]'s `checks`).
   local compiled_with = GrammarMode.tool(from.tool)
@@ -3207,17 +3455,15 @@ function test_key.runtime_of(): Runtime?, string
   return { identity = identity, runtime = identity .. " tables " .. tables }, ""
 end
 
---- `runtime` with the part a sandboxed run adds: whether it is held to
---- confining what it starts ([`confine.must_confine`]), which a test's
---- verdict turns on, and the code that makes a worker's policy. The
+--- `runtime` with the part a sandboxed run adds: the code that makes a worker's policy. The
 --- runtime holds what every worker's policy has alike, the isolation and
 --- the promises ([`test_policy.common`]), and that code (`made`, the
 --- digests of the harness's modules), so an edit to a grant runs the
 --- tests again without a bump of the epoch. A verdict so reached is kept
 --- apart from one reached without a sandbox, by a runtime of its own, so
 --- neither stands for the other.
-function test_key.sandboxed_runtime(runtime: string, made: {string:string}, held: boolean): string
-  return runtime .. " sandboxed" .. (if held then " must" else "" end) .. " policy " ..
+function test_key.sandboxed_runtime(runtime: string, made: {string:string}): string
+  return runtime .. " sandboxed policy " ..
     hashing.hex_sha256(test_policy.common() .. "\0" ..
         (made["internal.build.test_policy"] or "") .. "\0" .. (made["internal.build.test_sandbox"] or ""))
 end
@@ -3226,8 +3472,8 @@ end
 --- COSMIC_TEST_SANDBOX and the " sandboxed" mark of the other already
 --- tell these verdicts from a sandboxed run's; the tag says so in the key
 --- itself (internal/build/declared_unenforced_test.tl).
-function test_key.declared_runtime(runtime: string, held: boolean): string
-  return runtime .. " declared" .. (if held then " must" else "" end)
+function test_key.declared_runtime(runtime: string): string
+  return runtime .. " declared"
 end
 
 --- A finished test whose verdict waits to be kept ([`test_key.keep`]).
@@ -3384,7 +3630,7 @@ function test_key.lookup(rec: Recording, m: Module, id: string,
     local found, read = seen.elsewhere, seen.read
     if found ~= nil and read ~= nil then
       elsewhere, outcome = found, "share"
-      kept_as = { key = key, test = id, hits = "", packed = { found.kept }, elapsed_ns = found.elapsed_ns }
+      kept_as = { key = key, test = id, packed = { found.kept }, elapsed_ns = found.elapsed_ns }
       read_as = { rest_key = read.rest_key, names = read.names, digest = read.digest, verdict = key }
     end
   end
@@ -3563,13 +3809,13 @@ local function keep_now(rec: Recording, job: Job, judged: Judged, elapsed: integ
   -- A pass another run shared under its key goes too where it failed.
   if key ~= nil and not passed then
     rec.owed.failed[#rec.owed.failed + 1] = key
-  elseif passed and checked and held and judged.report ~= nil then
-    rec.owed.kept[#rec.owed.kept + 1] = { key = key, test = id, hits = rec.by_test[id], -- checked: index_may_be_nil, nil_not_allowed
-      packed = rec.packed_by_test[id], elapsed_ns = elapsed }
+  elseif key ~= nil and passed and checked and held and judged.report ~= nil then
+    rec.owed.kept[#rec.owed.kept + 1] = { key = key, test = id,
+      packed = assert(rec.packed_by_test[id], "a reported test's hits are taken"), elapsed_ns = elapsed }
   end
   local rest_key = job.rest_key
   if rest_key ~= nil then
-    observed_keep(rec, rest_key, key, passed and checked and held, judged.report, elapsed)
+    observed_keep(rec, id, rest_key, key, passed and checked and held, judged.report, elapsed)
   end
 end
 
@@ -3610,6 +3856,27 @@ function test_key.close_keying(rec: Recording, records: Sqlite.Handle, runs: boo
   hold_sample(rec, records, runs)
   drop_extraction(rec)
   declared_key.thaw(digests_of(rec))
+end
+
+--- Takes out the stores no module of the tree names, as this run addresses them, after a run of some of its modules
+--- ([`sweep_stores`]), which [`test_key.gather`] left: only where the run wrote a store, so that a run which wrote none
+--- addresses no module it did not select. What a run cut short wrote waits for the next that writes one, or the next
+--- of every module. A run of the other mode, sandboxed or checked, addresses every store apart, so it takes out this
+--- one's too, and each is written again.
+function test_key.sweep_others(rec: Recording)
+  local others, basis = rec.others, rec.basis
+  if others == nil or basis == nil or rec.written + rec.sealed_written == 0 then return end
+  local stores: mut {string:string} = {}
+  for _, m in ipairs(others.modules) do
+    if has_store(m) then
+      local names = rec.closures[m.path] or
+        test_inputs.modules(m, others.by_path, others.declarations, rec.type_only, rec.declared_modules)
+      local kind = test_inputs.store_kind(m, others.by_path, others.declarations, rec.type_only, rec.sandbox,
+        rec.declared_modules)
+      stores[m.path] = address_of(rec, basis, m, names, kind)
+    end
+  end
+  sweep_stores(rec, stores)
 end
 
 --- Keeps in the working database `records` what a sandboxed run hashed,
@@ -3886,18 +4153,21 @@ end
 --- a sandbox holds it, so that all it can write is its sandbox's /tmp, or its scratch directory alone where that
 --- is the host's (as it is for a module that declares `noexec`, whose /noexec is a bind of a directory in it),
 --- which its worker puts back between tests (the host caches a module declares apart, which every worker shares
---- as it is), it has no loopback, whose sockets one test would leave the next, a Landlock ruleset holds it (its
---- policy's, where it may run this program; one whose module declares `nests` has none), and this host's
---- Landlock scopes signals.
+--- as it is), a Landlock ruleset holds it (its policy's, where it may run this program; one whose module declares
+--- `nests` has none), and this host's Landlock scopes signals.
 ---
---- TODO: fork for a module that declares `loopback`, once a copy can be given a network namespace of its own, so
---- that no test meets the sockets an earlier one left closing.
+--- The tests of a module that declares `loopback` share its worker's network. A worker goes on to the next test only
+--- once the last left no process, and so no socket any process holds: what a test can meet of an earlier one's is a
+--- connection the kernel is still closing (TIME_WAIT), as in an unsandboxed run. A listener takes the port of one
+--- its server closed first all the same (core/socket.c's SO_REUSEADDR); one its client closed first holds only the
+--- port the kernel chose for that client.
+---
 --- TODO: fork in an unsandboxed run (macOS, COSMIC_TEST_SANDBOX=0), once a worker there can tell that a test left
 --- no process running, which a pid namespace of its own tells a sandboxed one.
 local function relay_for(s: Starting): Prepared?
   local declares = s.effective
   local scoped, _ = worker.forks_here()
-  if s.rec.sandbox and next(declares.network) == nil and declares.nests ~= true and scoped then
+  if s.rec.sandbox and declares.nests ~= true and scoped then
     local made_relay, relay_trouble = worker.relay()
     if made_relay == nil then
       return cannot("a stream for its worker's reports: " .. relay_trouble, false, nil)

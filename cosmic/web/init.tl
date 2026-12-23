@@ -56,7 +56,8 @@ local Request = require("cosmic.web.request")
 local Response = require("cosmic.web.response")
 local Route = require("cosmic.web.route")
 local Router = require("cosmic.web.router")
-local Testing = require("cosmic.web.testing")
+-- Only the type: the test clients load where a test asks for one.
+local type Testing = require("cosmic.web.testing")
 local Typed = require("cosmic.web.typed")
 local Shape = require("cosmic.shape")
 local Stream = require("cosmic.stream")
@@ -68,6 +69,7 @@ local Types = require("cosmic.web.types")
 local type Tailnet = require("cosmic.web.tailnet")
 -- Only the type: the login, and the client of the provider it carries,
 -- load where an app asks for it.
+local type Login = require("cosmic.web.login")
 local type Oidc = require("cosmic.web.oidc")
 local type Tls = require("cosmic.tls")
 local type StaticFiles = require("cosmic.web.static")
@@ -136,9 +138,9 @@ local record Web
   --- Responds to input that fails a typed route's specs.
   type InvalidHandler = Types.InvalidHandler
   --- A typed route's body slot.
-  type Body<B> = Types.Body<B>
+  type Body<B is Some> = Types.Body<B>
   --- A typed route's three slots.
-  type Input<P,Q,B> = Types.Input<P,Q,B>
+  type Input<P is Some, Q is Some, B is Some> = Types.Input<P,Q,B>
   --- An app driven in-process.
   type TestClient = Testing.Client
   --- A client of an app served on the loopback.
@@ -233,16 +235,16 @@ local record Web
   --- The body slot of a typed route that reads none.
   no_body: Types.Body<Types.None>
   --- A JSON body slot: see [`Typed.json_body`].
-  json_body: function<B>(t: Shape.Typed<B>): Types.Body<B>
+  json_body: function<B is Some>(t: Shape.Typed<B>): Types.Body<B>
   --- An urlencoded form body slot: see [`Typed.form_body`].
-  form_body: function<B>(t: Shape.Typed<B>): Types.Body<B>
+  form_body: function<B is Some>(t: Shape.Typed<B>): Types.Body<B>
   --- A multipart/form-data body slot: see [`Typed.multipart_body`].
-  multipart_body: function<B>(t: Shape.Typed<B>): Types.Body<B>
+  multipart_body: function<B is Some>(t: Shape.Typed<B>): Types.Body<B>
   --- The path, query and body specs of a typed route: see [`Typed.input`].
-  input: function<P,Q,B>(path: Shape.Typed<P>, query: Shape.Typed<Q>,
+  input: function<P is Some, Q is Some, B is Some>(path: Shape.Typed<P>, query: Shape.Typed<Q>,
       body: Types.Body<B>): Types.Input<P,Q,B>
   --- A handler that reads typed input before it runs, for a route to take: see [`Typed.typed`].
-  typed: function<P,Q,B>(input: Types.Input<P,Q,B>,
+  typed: function<P is Some, Q is Some, B is Some>(input: Types.Input<P,Q,B>,
       fn: function(Types.Request, P, Q, B): Types.Response): Types.TypedHandler
 
   --- Middleware writing one line per request: see [`Stack.access_log`].
@@ -284,9 +286,19 @@ local record Web
   --- Middleware of a login with an OpenID Connect provider: see
   --- [`Oidc.middleware`].
   oidc: function(opts: Oidc.Options): Types.Middleware
-  --- Middleware that requires a login of [`Web.oidc`]: see
-  --- [`Oidc.require_login`].
-  require_login: function(): Types.Middleware
+  --- Whose login [`Web.require_login`] takes.
+  type LoginBy = Login.By
+  --- Middleware that requires a login: of [`Web.oidc`] or of
+  --- [`Web.passkeys`], or of the one `by` names. A GET or HEAD that would
+  --- take HTML is sent to [`Web.oidc`]'s login path, to come back here
+  --- after; any other request with nobody logged in gets 401, as does each
+  --- where only [`Web.passkeys`] runs or `by` is "passkey", whose login is a
+  --- script of the app's own page. Put it inside the login's middleware, on
+  --- the app, a mount or a route. Where both run, a passkey counts for as
+  --- long as [`Web.passkeys`] says, also once the provider's login that
+  --- registered it is past [`Web.oidc`]'s `max_age`: name "oidc" where only
+  --- the provider may say who comes in.
+  require_login: function(by?: Login.By): Types.Middleware
 
   --- Who logged in with a passkey: see [`Passkeys.Identity`].
   type PasskeyIdentity = Passkeys.Identity
@@ -375,8 +387,8 @@ end
 Web.oidc = function(opts: Oidc.Options): Types.Middleware
   return require("cosmic.web.oidc").middleware(opts)
 end
-Web.require_login = function(): Types.Middleware
-  return require("cosmic.web.oidc").require_login()
+Web.require_login = function(by?: Login.By): Types.Middleware
+  return require("cosmic.web.login").require(by)
 end
 Web.require_client_cert = ClientCert.require
 Web.who = Identity.who
@@ -387,9 +399,16 @@ Web.passkey_store = function(db: Sqlite.Handle, opts?: Passkeys.StoreOptions): (
   return require("cosmic.web.passkeys").sqlite_store(db, opts)
 end
 Web.serve = App.serve
-Web.test_client = Testing.test_client
-Web.with_client = Testing.with_client
-Web.with_server = Testing.with_server
+Web.test_client = function(app: Types.App): Testing.Client
+  return require("cosmic.web.testing").test_client(app)
+end
+Web.with_client = function(app: Types.App, fn: function(client: Testing.Client))
+  require("cosmic.web.testing").with_client(app, fn)
+end
+Web.with_server = function(app: Types.App, fn: function(client: Testing.Loopback), opts?: Testing.ServerOptions)
+  -- A tail call, so that what [`with_server`] raises names the test that called it.
+  return require("cosmic.web.testing").with_server(app, fn, opts)
+end
 
 --- Compiles `routes` into a router without an app, for tests and for
 --- generated modules: `router:match(method, path)` says what an app would

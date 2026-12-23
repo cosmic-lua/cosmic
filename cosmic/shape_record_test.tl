@@ -3,13 +3,7 @@
 --- the build refuses is internal/build/shape_specs_test.tl's.
 local Json = require("cosmic.json")
 local Shape = require("cosmic.shape")
-
---- The node a record's spec describes.
-local function described<T>(spec: Shape.Spec<T>): Shape.Node
-  local describe = spec.describe
-  assert(describe ~= nil, "a spec that describes nothing")
-  return describe()
-end
+local ShapeFixture = require("internal.build.shape_fixture")
 
 local enum Level
   "debug"
@@ -63,7 +57,7 @@ local GOOD <const> = [[{
 }]]
 
 local function test_the_node_describes_the_fields()
-  local node = described(PROFILE.spec)
+  local node = ShapeFixture.described(PROFILE.spec)
   assert(node.kind == "record" and not node.optional)
   local fields = assert(node.fields)
   local names: mut {string} = {}
@@ -83,7 +77,7 @@ local function test_the_node_describes_the_fields()
     values[#values + 1] = tostring(value)
   end
   assert(level.kind == "one_of" and table.concat(values, ",") == "debug,info,warn")
-  local strict = described(PROFILE:strict().spec)
+  local strict = ShapeFixture.described(PROFILE:strict().spec)
   assert(strict.strict == true and assert(assert(strict.fields)["address"]).strict == true)
 end
 
@@ -122,17 +116,17 @@ local function test_a_value_that_breaks_the_record_is_refused_by_path()
   for _, case in ipairs(cases) do
     local profile, err = PROFILE:decode_into(case.json)
     assert(profile == nil, "accepted " .. case.json)
-    assert(err == case.error, ("wanted %q, got %q"):format(case.error, err))
+    assert(tostring(err) == case.error, ("wanted %q, got %q"):format(case.error, tostring(err)))
   end
   local value, _ = Json.decode(GOOD, { null_value = Json.null })
   local loud = (GOOD:gsub('"level": "info"', '"level": "loud"'))
   local broken, _ = Json.decode(loud, { null_value = Json.null })
   local _, level = PROFILE:into(broken)
-  assert(level == 'Profile: $.level: want one of "debug", "info", "warn", got "loud"', level)
+  assert(tostring(level) == 'Profile: $.level: want one of "debug", "info", "warn", got "loud"', level)
   local got1, why1 = Json.decode('{"deep": {"k": ["x"]}}')
   assert(got1 ~= nil, tostring(why1))
   local _, nested = INNER:into(got1)
-  assert(nested == 'Profile.Inner: $.deep.k[0]: want integer, got string', nested)
+  assert(tostring(nested) == 'Profile.Inner: $.deep.k[0]: want integer, got string', nested)
   assert(PROFILE:into(value) ~= nil)
 end
 
@@ -140,7 +134,7 @@ end
 --- JSON is the decoder's own message.
 local function test_a_syntax_error_does_not_carry_the_records_name()
   local profile, err = PROFILE:decode_into("{bad")
-  assert(profile == nil and err ~= "" and not err:find("^Profile: "), err)
+  assert(profile == nil and not err.message:find("^Profile: "), tostring(err))
 end
 
 local record Reach
@@ -174,16 +168,16 @@ local function test_a_union_of_records_is_the_one_whose_own_field_the_value_hold
   assert(first is Reach and first.path == "/tmp" and first.letters == "r")
   assert(second is Call and second.calls == "fork")
   local _, none = GRANTED:decode_into([[{"grants": [{"letters": "r"}]}]])
-  assert(none == 'Granted: $.grants[0]: want a record with one of the fields "calls", "path"', none)
+  assert(tostring(none) == 'Granted: $.grants[0]: want a record with one of the fields "calls", "path"', none)
   local _, missing = GRANTED:decode_into([[{"grants": [{"path": "/tmp"}]}]])
-  assert(missing == "Granted: $.grants[0].letters: missing", missing)
+  assert(tostring(missing) == "Granted: $.grants[0].letters: missing", missing)
   -- the fields of two records leave it none of them
   local _, both = GRANTED:decode_into([[{"grants": [{"path": "/tmp", "letters": "r", "calls": "fork"}]}]])
-  assert(both == 'Granted: $.grants[0]: holds both "calls" and "path", which tell different records apart; keep one', both)
+  assert(tostring(both) == 'Granted: $.grants[0]: holds both "calls" and "path", which tell different records apart; keep one', both)
   -- strict, a record of the union refuses a key it does not name
   local _, extra = GRANTED:strict():decode_into([[{"grants": [{"calls": "fork", "letters": "r"}]}]])
-  assert(extra == "Granted: $.grants[0].letters: unknown key", extra)
-  local node = described(GRANTED.spec)
+  assert(tostring(extra) == "Granted: $.grants[0].letters: unknown key", extra)
+  local node = ShapeFixture.described(GRANTED.spec)
   local grants = assert(node.fields)["grants"]
   local union = assert(assert(grants).of)
   assert(union.kind == "union" and table.concat(assert(union.by), ",") == "calls,path", union.kind)
@@ -191,7 +185,7 @@ end
 
 local function test_a_required_union_field_is_missing_where_absent_and_an_omittable_one_is_nil()
   local _, missing = SINGLE:decode_into("{}")
-  assert(missing == "Single: $.one: missing", missing)
+  assert(tostring(missing) == "Single: $.one: missing", missing)
   local single, why = SINGLE:decode_into([[{"one": {"calls": "fork"}}]])
   assert(single ~= nil and single.one is Call and single.maybe == nil, why)
 end

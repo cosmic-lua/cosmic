@@ -300,7 +300,7 @@ function verb.run_parsed(line: Flags.Parsed, streams?: verb.Io): integer
       refusals = function(chunk: Ast.Chunk, scoped: Scopes.Scoped): {Grammar.Problem}
         local found: mut {Grammar.Problem} = {}
         for _, at in ipairs(ProjectRefusals.places(chunk, scoped, Pipeline.kept)) do
-          found[#found + 1] = { code = "project_refusal", msg = at.text, fix = "", y = at.y, x = at.x, offset = 0 }
+          found[#found + 1] = { code = at.code, msg = at.msg, fix = at.fix, y = at.y, x = at.x, offset = at.offset }
         end
         return found
       end,
@@ -353,7 +353,7 @@ function verb.run_parsed(line: Flags.Parsed, streams?: verb.Io): integer
       if not bare.delivered(complain, to.out(code)) then return bare.undone end
     else
       local target = directory:gsub("/+$", "") .. "/" .. base_of(compiled.path):gsub("%.tl$", ".lua")
-      local ok, why = Fs.write(target, code)
+      local ok, why = Fs.write(target, code, Fs.output_mode(target))
       if not ok then
         complain(said(target, tostring(why)) .. ": name a directory this run can write in")
         return bare.undone

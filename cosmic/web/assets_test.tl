@@ -26,7 +26,7 @@ local function test_a_missing_or_malformed_path_is_a_miss_with_a_reason()
   for _, path in ipairs({ "b.txt", "", "/a.txt", "../a.txt", "x/../a.txt", "./a.txt", "a//b",
       "a.txt/", "a\\b", "a\0b" }) do
     local asset, why = source:get(path)
-    assert(asset == nil and why:find("no such asset", 1, true) ~= nil, path)
+    assert(asset == nil and tostring(why):find("no such asset", 1, true) ~= nil, path)
   end
 end
 
@@ -104,7 +104,7 @@ end
 local function test_directory_refuses_a_file_past_the_embedded_limit(tmp: string)
   assert(Fs.write(tmp .. "/big.bin", ("x"):rep(16 * 1024 * 1024 + 1)))
   local asset, why = Assets.directory(tmp):get("big.bin")
-  assert(asset == nil and why:find("16 MiB", 1, true) ~= nil)
+  assert(asset == nil and tostring(why):find("16 MiB", 1, true) ~= nil)
 end
 
 --- Calls `fn` as a program whose database records `main` as its main
@@ -215,7 +215,7 @@ local function test_directory_refuses_a_hidden_file_as_paths_does(tmp: string)
   assert(source:get("a.txt") ~= nil)
   for _, path in ipairs({ ".env", ".git/config" }) do
     local asset, why = source:get(path)
-    assert(asset == nil and why:find("hidden", 1, true) ~= nil, path)
+    assert(asset == nil and tostring(why):find("hidden", 1, true) ~= nil, path)
   end
 end
 
@@ -235,7 +235,7 @@ local function test_layered_answers_each_path_from_the_first_source_that_holds_i
   assert(assert(both:get("a.css")).data == "over")
   assert(assert(both:get("c.css")).data == "c")
   local none, why = both:get("d.css")
-  assert(none == nil and why:find("d.css", 1, true) ~= nil, why)
+  assert(none == nil and tostring(why):find("d.css", 1, true) ~= nil, why)
   assert(table.concat(both:paths(), ",") == "a.css,b.css,c.css", table.concat(both:paths(), ","))
   assert(not both:dynamic())
 end
@@ -255,7 +255,7 @@ local function test_only_answers_the_names_it_lists()
   local one = Assets.only(source, { "a.css", "missing.css" })
   assert(assert(one:get("a.css")).data == "a")
   local none, why = one:get("b.css")
-  assert(none == nil and why:find("b.css", 1, true) ~= nil, why)
+  assert(none == nil and tostring(why):find("b.css", 1, true) ~= nil, why)
   assert(table.concat(one:paths(), ",") == "a.css")
 end
 
@@ -265,7 +265,7 @@ local function test_under_refuses_a_prefix_without_a_slash_and_layered_says_why_
   assert(not ok and tostring(why):find("does not end in a slash", 1, true) ~= nil, tostring(why))
   assert(assert(Assets.under(source, ""):get("images/a.png")).data == "a")
   local _, missed = Assets.layered({ source, source }):get("/abs")
-  assert(missed:find("absolute", 1, true) ~= nil, missed)
+  assert(tostring(missed):find("absolute", 1, true) ~= nil, missed)
   local dynamic = Assets.layered({ source, { get = source.get, paths = source.paths,
     dynamic = function(_self: Assets.Source): boolean return true end } })
   assert(dynamic:dynamic() and not Assets.layered({ source }):dynamic())

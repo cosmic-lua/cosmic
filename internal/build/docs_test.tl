@@ -671,6 +671,47 @@ local function test_uses_of_a_typed_values_member_are_that_modules(dir: string)
   assert(db:close())
 end
 
+--- `cosmic uses` lists a use through a typed value, whatever the value is called: a method called on it, and a field
+--- read from it in the module that declares its type and in another.
+local function test_uses_through_a_typed_value_are_listed(dir: string)
+  local db = fixture.compiled(dir, {
+    ["box.tl"] = source(
+      "--- Boxes.",
+      "local record Box",
+      "  --- One box.",
+      "  record Item",
+      "    --- Its width.",
+      "    width: integer",
+      "    --- Widens it.",
+      "    widen: function(self: Item, by: integer): integer",
+      "  end",
+      "  --- Makes one.",
+      "  make: function(): Item",
+      "end",
+      "",
+      "function Box.make(): Box.Item",
+      "  return { width = 1, widen = function(self: Box.Item, by: integer): integer return self.width + by end }",
+      "end",
+      "",
+      "return Box"),
+    ["user.tl"] = source(
+      "local Box = require(\"box\")",
+      "local made = Box.make()",
+      "local user = { total = made:widen(2) + made.width }",
+      "print(user.total)"),
+  })
+  local function used(query: string): string
+    local out: mut {string} = {}
+    for _, use in ipairs((assert(Doc.uses(view({ db }), query)))) do
+      out[#out + 1] = use.from_file .. ":" .. tostring(use.line)
+    end
+    return table.concat(out, " ")
+  end
+  assert(used("box.Item.widen") == "user.tl:3", used("box.Item.widen"))
+  assert(used("box.Item.width") == "box.tl:15 user.tl:3", used("box.Item.width"))
+  assert(db:close())
+end
+
 --- A bare name that is a module and a verb finds the module, and the
 --- verb is a see-also line after it: `docs test` shows [`cosmic.test`], then
 --- points to [`cmd/cosmic/help/test.tl`].
@@ -846,8 +887,6 @@ local function test_the_index_marks_a_module_private_to_its_package(dir: string)
   local all = table.concat(shown, "\n")
   assert(all == table.concat({
     "app.internal.store  (internal to app/) A store.",
-    "cosmic.http  HTTP.",
-    "cosmic.http.server  A server.",
     "cosmic.web  The web.",
     "cosmic.web.secret  (private to cosmic/web/) Secrets.",
     "doc.guides.notes  A guide.",
@@ -859,6 +898,8 @@ local function test_the_index_marks_a_module_private_to_its_package(dir: string)
     "rules.returns.deep.leaf  (private to rules/returns/deep/) Leaf.",
     "rules.returns.open  Open.",
     "rules.returns.paths  (private to rules/returns/) Paths.",
+    "cosmic.http  HTTP.",
+    "cosmic.http.server  A server.",
   }, "\n"), all)
   local records = assert(docs.record_lines(both, {})).lines
   local marked = 0
@@ -1135,6 +1176,42 @@ local function test_a_search_does_not_match_the_entry_tag(dir: string)
   assert(table.concat(listed, ",") == "ledger", table.concat(listed, ","))
 end
 
+--- Nor does the tag rank a doc: a member whose tag alone says the words together, or says one as code, comes after one
+--- whose shown text says them.
+local function test_a_search_does_not_rank_by_the_entry_tag(dir: string)
+  local db = built(dir, {
+    ["lib/hosted.tl"] = source(
+      "--- Hosted calls.",
+      "local record Hosted",
+      "end",
+      "",
+      "--- A ledger, read. Reads it.",
+      "---",
+      "--- @entry a snippet that must read ledger rows, by `ledger`",
+      "function Hosted.alpha(): string",
+      "  return \"\"",
+      "end",
+      "",
+      "--- Goes over what the many clerks of the house have written, one by one, to read ledger rows, as `ledger` would.",
+      "function Hosted.beta(): string",
+      "  return \"\"",
+      "end",
+      "",
+      "return Hosted"),
+  })
+  for _, words in ipairs({ "read ledger", "ledger" }) do
+    local found = assert(Doc.lookup(view({ db }), words))
+    assert(#found == 2 and support.nth(found, 1).symbol == "beta", words .. ": " .. support.nth(found, 1).symbol)
+  end
+  -- A module leads for the word its first paragraph says, not for one its tag says there.
+  local module = database({
+    { "lib.port", "", "module", "", "Calls.\n@entry the zeppelin\n\n" .. string.rep("Much else is said here of other matters. ", 20) .. "A zeppelin.", "lib/port.tl", "1" },
+    { "lib.port", "fly", "function", "function fly()", "Flies a zeppelin.", "lib/port.tl", "9" },
+  }, {}, { "lib.port" })
+  local led = assert(Doc.lookup(view({ module }), "zeppelin"))
+  assert(#led == 2 and support.nth(led, 1).symbol == "fly", support.nth(led, 1).symbol)
+end
+
 --- A search stems its words, so "writing" finds a comment that says
 --- "Writes". When no member carries every word, the closest ones follow:
 --- those with at least half of them, and never on one word alone.
@@ -1200,6 +1277,61 @@ local function test_brief_lists_a_line_a_function(dir: string)
   assert(db:close())
 end
 
+--- The compact page of the module `query` names in `db`, in `most` bytes.
+local function compact(db: Sqlite.Handle, query: string, most: integer): string
+  local page, why = Doc.compact(view({ db }), query, most)
+  if page == nil then error(tostring(why)) end
+  if page == false then error("no compact page of " .. query) end
+  return page
+end
+
+--- A brief search lists a field a reader calls too: a generic one, an optional one and one typed by a name for a function,
+--- where the module hands it out, and a method; not a function a record only holds. The listing points at the first.
+local function test_brief_lists_the_fields_a_reader_calls(dir: string)
+  local db = built(dir, fs_tree({
+    ["lib/other.tl"] = source("--- Other.", "", "local record Other", "  type Hop = function(): integer", "end", "", "return Other"),
+    ["lib/called.tl"] = source("--- Typed.", "", "local Other = require(\"lib.other\")", "",
+      "--- A door.", "local record Door", "  --- Shuts.", "  shut: function(Door): boolean",
+      "  --- Swings.", "  swing: function(self: Door)", "end", "",
+      "function Door.shut(self: Door): boolean", "  return true", "end", "", "local record Called", "  type Fn = function(x: integer): integer",
+      "  record Box", "    --- Boxed turn.", "    turn: function(Box, x: integer): integer",
+      "    --- Reels.", "    mut reel: function(Box)", "  end",
+      "  record Options", "    --- Held turn.", "    turn?: function(x: integer): integer", "  end",
+      "  --- Generic turn.", "  turn: function<T>(x: T): T", "  --- Maybe spins.", "  spin?: function(): integer",
+      "  --- Named whirl.", "  whirl: Fn", "  --- Hops.", "  hop: Other.Hop", "  --- Maybe twirls.", "  twirl?: Fn", "  --- A plain number.", "  whirls: integer", "end", "",
+      "local function turn<T>(x: T): T", "  return x", "end", "",
+      "local exported: Called = { turn = turn, whirl = function(x: integer): integer return x end, whirls = 1 }",
+      "return exported"),
+  }))
+  local brief = assert(Doc.brief(view({ db }), { "turn" }))
+  local said = table.concat(brief.lines, "\n")
+  assert(said:find("lib.called Called.turn<T>(x: T): T -- Generic turn.", 1, true) ~= nil and
+      said:find("lib.called Called.Box.turn(Box, x: integer): integer -- Boxed turn.", 1, true) ~= nil and
+      said:find("Held turn", 1, true) == nil, said)
+  local spin = assert(Doc.listing(assert(Doc.brief(view({ db }), { "spin" }))))
+  assert(spin == "lib.called Called.spin?(): integer -- Maybe spins.\n(print(Host.docs(\"Called.spin\")) shows one whole)", spin)
+  local whirl = assert(Doc.listing(assert(Doc.brief(view({ db }), { "whirl" }))))
+  assert(whirl:find("lib.called Called.whirl: Fn -- Named whirl.", 1, true) == 1 and
+      whirl:find('Host.docs("Called.whirl")', 1, true) ~= nil and whirl:find("whirls", 1, true) == nil, whirl)
+  local twirl = assert(Doc.listing(assert(Doc.brief(view({ db }), { "twirl" }))))
+  assert(twirl == "lib.called Called.twirl?: Fn -- Maybe twirls.\n(print(Host.docs(\"Called.twirl\")) shows one whole)", twirl)
+  local reel = table.concat(assert(Doc.brief(view({ db }), { "reel" })).lines, "\n")
+  assert(reel == "lib.called Called.Box.reel(Box) -- Reels.", reel)
+  -- A method that the record declares and the module defines is one line.
+  local shut = table.concat(assert(Doc.brief(view({ db }), { "shut" })).lines, "\n")
+  assert(shut:find("shut", 1, true) ~= nil and shut:find("\n", 1, true) == nil, shut)
+  local swing = table.concat(assert(Doc.brief(view({ db }), { "swing" })).lines, "\n")
+  assert(swing == "lib.called Door.swing(self: Door) -- Swings.", swing)
+  local hop = assert(Doc.listing(assert(Doc.brief(view({ db }), { "hop" }))))
+  assert(hop:find("lib.called Called.hop: Other.Hop -- Hops.", 1, true) == 1, hop)
+  local generic = assert(Doc.listing({ lines = { "lib.called Called.turn<T>(x: T): T", "cosmic.fs Fs.read(): string" }, found = true, said = "" }))
+  assert(generic:find('Host.docs("Called.turn")', 1, true) ~= nil, generic)
+  local page = compact(db, "lib.called", 4000)
+  assert(page:find("\nCalled.turn<T>(x: T): T -- Generic turn.\nCalled.spin?(): integer -- Maybe spins.\n" ..
+      "Called.whirl: Fn -- Named whirl.\nCalled.hop: Other.Hop -- Hops.\nCalled.twirl?: Fn -- Maybe twirls.\n", 1, true) ~= nil, page)
+  assert(db:close())
+end
+
 --- A listing is a brief's lines and a pointer to the first function's page; a brief of modules alone has none, so
 --- Host.docs shows the module's page instead.
 local function test_a_listing_names_a_function_and_none_for_modules_alone(dir: string)
@@ -1211,14 +1343,6 @@ local function test_a_listing_names_a_function_and_none_for_modules_alone(dir: s
   assert(Doc.listing({ lines = { "cosmic.fs -- Files.", "cosmic.csv" }, found = true, said = "" }) == nil)
   assert(Doc.listing({ lines = {}, found = false, said = "" }) == nil)
   assert(db:close())
-end
-
---- The compact page of the module `query` names in `db`, in `most` bytes.
-local function compact(db: Sqlite.Handle, query: string, most: integer): string
-  local page, why = Doc.compact(view({ db }), query, most)
-  if page == nil then error(tostring(why)) end
-  if page == false then error("no compact page of " .. query) end
-  return page
 end
 
 --- A compact page is the first paragraph, a line a call and the types' names, in the bytes asked: the notes are cut and
@@ -1962,7 +2086,8 @@ end
 --- it ends in, and of nothing else with the same last name: a use is
 --- recorded without the module's own record (`write`, [`Writer.write`]).
 --- Written by hand: `Writer.add_file` is a use through a typed
---- value, which only a compile finds (see [`internal.build.docs_fixture`]).
+--- value, which only a compile finds, in a `cosmic.*` module, which
+--- [`internal.build.docs_fixture`] compiles none of.
 local function test_a_qualified_name_lists_only_its_own_uses()
   local db = database({}, {
     { "cosmic.fs", "write", "internal.build.boot", "internal/build/boot.tl", "10" },
@@ -2699,6 +2824,153 @@ local function test_a_public_type_lists_what_it_takes_from_another(dir: string)
   assert(#depth == 1 and support.nth(depth, 1).signature == "depth: integer", tostring(#depth))
 end
 
+--- The page of an alias lists the types nested in the one it stands for, each with a page of its own under the
+--- alias, through an alias of that alias too. It lists the members of that type's bases, each name once, and a
+--- generic method of a class among its methods. A method is found by its class and name with a `.`, as a link
+--- writes it.
+local function test_an_alias_page_lists_nested_types_and_generic_methods(dir: string)
+  local db = built(dir, {
+    ["cosmic/base.tl"] = source(
+      "--- Bases.",
+      "local class Box",
+      "  --- Its size.",
+      "  size: integer",
+      "",
+      "  --- Each thing, mapped.",
+      "  function map<T>(self, by: function(integer): T): T",
+      "    return by(self.size)",
+      "  end",
+      "",
+      "  --- Shuts it.",
+      "  function shut(self): boolean",
+      "    return true",
+      "  end",
+      "end",
+      "",
+      "--- An entry of the file's own.",
+      "local record Entry",
+      "  --- Its stripes.",
+      "  zebra: integer",
+      "end",
+      "",
+      "local record Base",
+      "  type Box = Box",
+      "  --- What closes.",
+      "  interface Closing",
+      "    --- Closes it.",
+      "    close: function(Base.Closing): boolean",
+      "    --- Says it, as what closes does.",
+      "    say: function(Base.Closing): string",
+      "  end",
+      "  --- What writes.",
+      "  interface Writer is Base.Closing",
+      "    --- Writes to it.",
+      "    write: function(Base.Writer, text: string): boolean",
+      "    --- Says it, as what writes does.",
+      "    say: function(Base.Writer): string",
+      "  end",
+      "  --- What does both, with a base of its base named again.",
+      "  interface Both is Base.Writer, Base.Closing end",
+      "  --- What does both, its bases on lines of their own.",
+      "  interface Split is",
+      "    Base.Writer, -- The first.",
+      "    Base.Closing",
+      "  end",
+      "  --- What writes, with a member on its line.",
+      "  interface Line is Base.Writer width: integer end",
+      "  --- What holds words.",
+      "  record List is",
+      "    {string}",
+      "    count: integer",
+      "  end",
+      "  --- One entry.",
+      "  record Entry",
+      "    --- Its path.",
+      "    path: string",
+      "    --- Its mark.",
+      "    record Mark",
+      "      --- How deep the mark is.",
+      "      depth: integer",
+      "    end",
+      "  end",
+      "end",
+      "",
+      "--- The stripes of an entry of the file's own.",
+      "function Base.own(): integer",
+      "  local entry: Entry = { zebra = 1 }",
+      "  return entry.zebra",
+      "end",
+      "",
+      "return Base"),
+    ["cosmic/user.tl"] = source(
+      "--- Users.",
+      "local B = require(\"cosmic.base\")",
+      "",
+      "local record User",
+      "  --- An entry, as the base has it.",
+      "  type Entry = B.Entry",
+      "  --- A writer, as the base has it.",
+      "  type Out = B.Writer",
+      "end",
+      "",
+      "return User"),
+    ["cosmic/third.tl"] = source(
+      "--- Thirds.",
+      "local type U = require(\"cosmic.user\")",
+      "",
+      "local record Third",
+      "  --- The user's entry.",
+      "  type Entry = U.Entry",
+      "end",
+      "",
+      "return Third"),
+  })
+  local looked = assert(docs.view({ db }, { true }))
+  local function page(query: string): string
+    local found = assert(Doc.lookup(looked, query))
+    assert(found.exact and #found == 1, query .. ": " .. tostring(#found))
+    return table.concat(assert(Doc.render(looked, support.nth(found, 1))), "\n")
+  end
+  for _, owner in ipairs({ "User", "Third" }) do
+    local entry = page(owner .. ".Entry")
+    assert(entry:find("  types:\n    record Mark -- Its mark.", 1, true) and not entry:find("zebra", 1, true), entry)
+    local mark = page(owner .. ".Entry.Mark")
+    assert(mark:find("cosmic." .. owner:lower() .. " " .. owner .. ".Entry.Mark ", 1, true) == 1 and
+        mark:find("  fields:\n    depth: integer -- How deep the mark is.", 1, true) ~= nil, mark)
+    local depth = page(owner .. ".Entry.Mark.depth")
+    assert(depth:find("How deep the mark is.", 1, true), depth)
+  end
+  -- An alias takes the members of the type's bases too, the nearest of a name.
+  local out = page("User.Out")
+  assert(out:find("  fields:\n    write: function(Base.Writer, text: string): boolean -- Writes to it.\n" ..
+      "    say: function(Base.Writer): string -- Says it, as what writes does.\n" ..
+      "    close: function(Base.Closing): boolean -- Closes it.", 1, true), out)
+  assert(not out:find("as what closes does", 1, true), out)
+  assert(page("User.Out.close"):find("Closes it.", 1, true), page("User.Out.close"))
+  assert(page("User.Out.say"):find("as what writes does", 1, true), page("User.Out.say"))
+  -- Of several bases that hand one name, the first does, to the page and to the member's own.
+  local both = page("Base.Both")
+  local _, closes = both:gsub("Closes it%.", "")
+  assert(closes == 1 and not both:find("as what closes does", 1, true), both)
+  assert(both:find("as what writes does", 1, true), both)
+  assert(page("Base.Both.close"):find("Closes it.", 1, true), page("Base.Both.close"))
+  assert(page("Base.Both.say"):find("as what writes does", 1, true), page("Base.Both.say"))
+  -- The base list ends where the source ends it, on whatever line.
+  local split = page("Base.Split")
+  assert(split:find("interface Split is Base.Writer, Base.Closing\n", 1, true), split)
+  assert(split:find("Closes it.", 1, true) and split:find("as what writes does", 1, true), split)
+  assert(page("Base.Split.close"):find("Closes it.", 1, true), page("Base.Split.close"))
+  local line = page("Base.Line")
+  assert(line:find("interface Line is Base.Writer\n", 1, true) and
+      line:find("Closes it.", 1, true), line)
+  local list = page("Base.List")
+  assert(list:find("record List is {string}\n", 1, true), list)
+  local box = page("Base.Box")
+  assert(box:find("  methods:\n    map<T>(by: function(integer): T): T -- Each thing, mapped.\n    shut(): boolean -- Shuts it.",
+    1, true), box)
+  assert(page("Box.shut") == page("Box:shut"), page("Box.shut"))
+end
+
 --- A type of one public module aliased or extended in another, under
 --- whatever name that module binds its module to (`B`, not `Base`), as
 --- `type Entry = B.Entry` and `record Item is B.Entry`: the page lists
@@ -2871,6 +3143,37 @@ local function test_a_project_s_public_module_is_not_the_library_s(dir: string)
   assert(text:find("cosmic.fs", 1, true) ~= nil and text:find("The project's queries", 1, true) == nil, text)
 end
 
+--- With no words a project's own modules come first, whatever their names, then the standard library's. The help pages
+--- of the `cosmic` verbs, which a binary carries as public, are not listed; cosmic's own tree lists them.
+local function test_a_project_lists_its_own_modules_then_the_library(dir: string)
+  local project = database({
+    { "zebra", "", "module", "", "Stripes.", "zebra.tl", "1" },
+    { "app.main", "", "module", "", "The program.", "app/main.tl", "1" },
+  }, {})
+  local binary = built(dir, {
+    ["cmd/cosmic/help/sql.tl"] = source("--- Runs SQL.", "--- @public", "", "local command = { about = \"x\" }", "", "return command"),
+    ["cosmic/fs.tl"] = source("--- Files.", "", "local record Fs", "end", "", "return Fs"),
+  })
+  local function listed(seen: Doc.View): string
+    local names: mut {string} = {}
+    for _, line in ipairs(assert(Doc.answer(seen, {})).lines) do
+      if line == "" then break end
+      names[#names + 1] = line:match("^%S+")!
+    end
+    local brief: mut {string} = {}
+    for _, line in ipairs(assert(Doc.brief(seen, {})).lines) do
+      brief[#brief + 1] = line:match("^%S+")!
+    end
+    local all = table.concat(names, " ")
+    assert(table.concat(brief, " ") == all, table.concat(brief, " "))
+    return all
+  end
+  local outside = listed((assert(docs.view({ project, binary }, { false, true }))))
+  assert(outside == "app.main zebra cosmic.fs", outside)
+  local own = listed(view({ binary }))
+  assert(own == "cmd.cosmic.help.sql cosmic.fs", own)
+end
+
 --- A guide that opens with front matter is a file for another program, so its page is the text as written, alone, to be
 --- kept in a file. The list of modules shows its description.
 local function test_a_guide_with_front_matter_is_printed_as_written(_: string)
@@ -2918,6 +3221,35 @@ local function test_a_public_source_lists_and_finds_a_user_guide(_: string)
   local lines = table.concat(assert(Doc.render(public, support.nth(found, 1))), "\n")
   assert(lines:find("## first step", 1, true) ~= nil, lines)
   assert(#assert(Doc.lookup(public, "portable-runtime")) == 0, "an internal guide is public")
+  local tree = assert(docs.view({ db }, { false }))
+  local hyphened = assert(Doc.lookup(tree, "portable-runtime"))
+  assert(hyphened.exact and #hyphened == 1 and
+      support.nth(hyphened, 1).module == "doc.guides.internal.portable-runtime", tostring(#hyphened))
+end
+
+--- A guide whose name has a hyphen is found by that name, as any module is by its last.
+local function test_a_guide_with_a_hyphen_in_its_name_is_found_by_it(_: string)
+  local db = database({
+    { "cosmic.fs", "", "module", "", "Files, on the command line.", "cosmic/fs.tl", "1" },
+    { "doc.guides.command-line", "", "module", "", "Options and verbs.", "doc/guides/command-line.md", "1" },
+  }, {}, { "cosmic.fs" })
+  for _, public in ipairs({ true, false }) do
+    local looked = assert(docs.view({ db }, { public }))
+    local found = assert(Doc.lookup(looked, "command-line"))
+    assert(found.exact and #found == 1 and support.nth(found, 1).module == "doc.guides.command-line", tostring(#found))
+    local exact = assert(Doc.exact(looked, "command-line"))
+    assert(#exact == 1 and support.nth(exact, 1).module == "doc.guides.command-line", tostring(#exact))
+  end
+end
+
+--- What each database covers is read by a lookup of each declaration in the docs, not by a scan of the docs.
+local function test_the_modules_a_view_owns_are_read_without_a_scan_of_the_docs(_: string)
+  local db = database({ { "cosmic.fs", "", "module", "", "Files.", "cosmic/fs.tl", "1" } }, {}, { "cosmic.fs" })
+  local steps = assert(db:rows("EXPLAIN QUERY PLAN " .. symbols.owned_modules("")))
+  for _, row in ipairs(steps) do
+    local step = row:text(row:count())
+    assert(step:find("SCAN docs", 1, true) == nil and step:find("SCAN d ", 1, true) == nil, step)
+  end
 end
 
 --- The helpers an example carries show between its requires and its

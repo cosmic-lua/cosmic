@@ -1,4 +1,4 @@
---- `cosmic uses <sym> [path...]`: every place that refers to a
+--- `cosmic uses [options] <symbol> [path...]`: every place that refers to a
 --- symbol, as file:line -- only those under the paths, when given --
 --- each link to it, in a comment or a Markdown file, marked `link`.
 --- A place is a read or a call of a member, through its module, an
@@ -9,6 +9,11 @@
 --- build writes for a call ([`Shape.record_of`]) reads at the call's
 --- line. An assignment to a member and a key of a table literal are not
 --- places.
+--- The symbol may be a module: [`cosmic.fs`] finds each `require` of it
+--- and each link to it, not the uses of its members. Its last name alone
+--- (`fs`) finds those of every module that ends in it, and every member
+--- called `fs`. A template
+--- requires what the code it compiles to does, cosmic.html as a rule.
 --- The symbol may be a file's path instead (doc/writing.md, or
 --- doc/writing.md#heading for one heading), which only links name. It
 --- builds the tree first, as `docs` does, and its summary says where it
@@ -21,16 +26,17 @@
 --- the place's fields) rather than text; the summary stays on standard
 --- error, and where nothing refers to the symbol it prints no line and
 --- exits 1, as without it. The tree is found as
---- `test` finds it
+--- `test` finds it.
 --- @public
 
 local Flags = require("cosmic.flags")
 
 local command: Flags.Command = {
   about = "every place that refers to a symbol",
-  usage = "<symbol> [path...] | --unused [path...]",
+  usage = "[options] <symbol> [path...] | --unused [path...]",
   examples = {
     { line = "Fs.read", about = "every place that refers to Fs.read" },
+    { line = "cosmic.fs", about = "every file that requires cosmic.fs, and each link to it" },
     { line = "--unused", about = "each exported function no other file uses, tests and main left out" },
   },
   spec = {

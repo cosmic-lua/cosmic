@@ -265,6 +265,8 @@ local function test_verify_jwt_refuses()
   refused(token({ exp = NOW - 1 }), "expired", { issuer = OPTS.issuer, audience = "client", now = NOW, leeway = 0 })
   refused(token({}, "exp"), "no exp")
   refused(token({ exp = "soon" }), "no number")
+  refused(token({ exp = 1e300 }), "no number")
+  refused(token({ nbf = -1e300 }), "no number")
   refused(token({ nbf = NOW + 61 }), "not valid yet")
   refused(token({ iat = NOW + 61 }), "issued in the future")
   refused(token({ iat = NOW + 1 }), "issued in the future",

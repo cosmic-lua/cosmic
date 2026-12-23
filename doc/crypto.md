@@ -31,10 +31,9 @@ has a list entry here that names it in backticks.
 
 ## tls
 
-[`cosmic.http`]'s client is curl over AWS-LC, but for a request with
-`dial` or `version = "2"`, which goes over [`cosmic.net`]'s. the TLS
-client and server of [`cosmic.net`] ([`cosmic.tls`]) use AWS-LC's libssl
-through [`core/tls.c`].
+the TLS client and server of [`cosmic.net`] ([`cosmic.tls`]), which
+[`cosmic.http`]'s client uses too, are AWS-LC's libssl through
+[`core/tls.c`].
 
 by default a connection takes TLS 1.3 and a hybrid ML-KEM group only,
 so it is quantum-safe or it fails. a peer that offers neither is
@@ -46,7 +45,7 @@ also takes TLS 1.2 and the classical groups, after the hybrid ones. a
 tailnet node's `certs` ([`cosmic.tailnet`]) keeps the two apart: `ca_classical` for
 its request to the CA, `classical` for what it serves.
 
-- **key exchange**: `COSMIC_TLS_HYBRID_GROUPS` in [`core/http.h`]:
+- **key exchange**: `COSMIC_TLS_HYBRID_GROUPS` in [`core/tls.c`]:
   X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024. two cosmic
   ends agree on X25519MLKEM768, ML-KEM-768 joined with X25519. a
   cosmic server picks a hybrid group from its own order, even for a
@@ -62,18 +61,19 @@ its request to the CA, `classical` for what it serves.
   quantum-safe: Grover's search halves a key's bits at most, and a
   256-bit key keeps 128 bits of margin.
 - **TLS 1.2 ciphers**: only with `classical`. ECDHE with AES-256-GCM or
-  ChaCha20-Poly1305 only (`COSMIC_TLS12_CIPHERS` in [`core/http.h`]),
-  for curl and [`core/tls.c`] alike. ECDHE is classical key exchange:
+  ChaCha20-Poly1305 only (`COSMIC_TLS12_CIPHERS` in [`core/tls.c`]). ECDHE is classical key exchange:
   not quantum-safe.
 - **signature algorithms**: AWS-LC's defaults less SHA-1
   (rsa_pkcs1_sha1, ecdsa_sha1), to sign with and to verify a peer's.
   SHA-1's collisions are practical. TLS 1.3 never agrees on SHA-1, so
   this matters for TLS 1.2.
-- **certificates**: the peer's chain is checked against Mozilla's root
-  bundle in the binary's own database. the signatures in a chain are
-  ECDSA or RSA, as the certificate authority chose. not quantum-safe,
-  but a signature only has to hold during the handshake, so a later
-  quantum computer cannot use a recording.
+- **certificates**: the peer's chain is checked against roots from
+  Mozilla's bundle in the binary's own database: by default those of the
+  authorities that issue for most of the web ([`Http.minimal_roots`]).
+  the signatures in a chain are ECDSA or RSA, as the certificate
+  authority chose. not quantum-safe, but a signature only has to hold
+  during the handshake, so a later quantum computer cannot use a
+  recording.
 - **pins**: [`cosmic.http`]'s `pin` and [`Tls.ClientOptions`]'s `pin`
   are the SHA-256 of the certificate's SubjectPublicKeyInfo.
   quantum-safe.
@@ -232,7 +232,6 @@ simulations and tests.
 [`Cipher.box_key`]: ../cosmic/cipher.tl
 [`Control.CAPABILITY_VERSION`]: ../cosmic/tailnet/control.tl
 [`Control.Options.cleartext_fallback`]: ../cosmic/tailnet/control.tl
-[`core/http.h`]: ../core/http.h
 [`core/tls.c`]: ../core/tls.c
 [`cosmic.acme`]: ../cosmic/acme.tl
 [`cosmic.cipher`]: ../cosmic/cipher.tl
@@ -258,6 +257,7 @@ simulations and tests.
 [`Hash.blake2s`]: ../cosmic/hash.tl
 [`Hash.hkdf`]: ../cosmic/hash.tl
 [`Hash.siphash`]: ../cosmic/hash.tl
+[`Http.minimal_roots`]: ../cosmic/http/init.tl
 [`Jose.Alg`]: ../cosmic/jose.tl
 [`Key.Alg`]: ../cosmic/key.tl
 [`Rand.entropy`]: ../cosmic/rand.tl

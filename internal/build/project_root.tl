@@ -2,15 +2,19 @@
 ---
 --- A tree is established where its build directory ([`internal.build.paths`])
 --- holds the projection, `cosmic.db`, and a working directory is in one
---- when that tree's last build also staged a source at or under it
---- (`build.db`'s `files`), or walked a file of the tool's own there (its
---- `tool`, which holds lang/check/init.tl). Nothing in the tree marks it: the climb asks
+--- when that tree's last build also staged a file at or under it: a source
+--- (`build.db`'s `files`), one of the tool's own (`tool`, which holds
+--- lang/check/init.tl) or one whose links are checked (`linked`: the prose
+--- of `doc/`). Nothing in the tree marks it: the climb asks
 --- the resolver of each ancestor in turn. `build.db` alone is left by a
---- run that failed, in the wrong directory too, so it names no tree; and
---- a new project made below a built tree has staged nothing there, so it
---- stays a root of its own. The working directory whose build directory
---- holds a projection is the tree; else the nearest ancestor that holds
---- one and staged the working directory is, never the home directory or
+--- run that failed, in the wrong directory too, so it names no tree.
+--- Any other directory is a root of its own: one made since that build,
+--- which may be a new project, and one that holds only scripts. The
+--- build reads those for TODOs (`scanned`), but it reads the files of a
+--- nested checkout too, so that table says nothing here. The working
+--- directory whose build directory holds a projection is the tree. Else the
+--- tree is the nearest ancestor with a projection, if its last build staged
+--- a file in the working directory; it is never the home directory or
 --- anything above it; and where none does, the working directory is the
 --- tree as before -- a first `cosmic test` starts a project where it is
 --- run. `COSMIC_TREE=<dir>` names the root instead, `.` for the working
@@ -45,29 +49,22 @@ function project_root.established(dir: string): boolean
   return found ~= nil and found.exists
 end
 
---- Whether `root`'s last build staged a source at `path` or under it,
---- `path` relative to `root`, or a file of the tool's own there (`tool`); nil and why when its `build.db` cannot be
---- read, which settles nothing either way.
--- TODO: climb from a directory the last build staged no Teal under --
--- prose alone (`doc/`, whose Markdown the walk skips), or one made
--- since -- which is now a root of its own: `cosmic fix` there fails
--- `../x.tl` as outside the project and builds it as one. The fix is
--- for the build to record the directories it walked, and to climb on
--- that record.
+--- Whether `root`'s last build staged a source, a file of the tool or one whose links are checked at `path` or under it,
+--- `path` relative to `root`; nil and why when its `build.db` cannot be read, which settles nothing either way.
 local function staged(root: string, path: string): boolean?, string
   local file = build_paths.resolve(root).working
   local db, open_trouble = Sqlite.open(file)
   if db == nil then return nil, tostring(open_trouble) end
   local rows, trouble = db:rows("SELECT 1 FROM (SELECT path FROM files UNION ALL " ..
-      "SELECT path FROM tool) WHERE path = ?1 OR " ..
+      "SELECT path FROM tool UNION ALL SELECT path FROM linked) WHERE path = ?1 OR " ..
       "substr(path, 1, length(?2)) = ?2 LIMIT 1", { { text = path }, { text = path .. "/" } })
   local _, _ = db:close()
   if rows == nil then return nil, file .. ": " .. tostring(trouble) end
   return #rows > 0, ""
 end
 
---- The nearest ancestor of `dir`, absolute, that a build established and
---- staged `dir` in, or nil: none does, or `dir` is at or above `home`,
+--- The nearest established ancestor of `dir`, absolute, where its last
+--- build staged a file at or under `dir`; or nil: it staged none, or `dir` is at or above `home`,
 --- or `dir` holds an established tree itself. The climb ends at `home`
 --- and at the filesystem root, neither of which is a tree. A second
 --- result says why when a tree was found but its database could not be

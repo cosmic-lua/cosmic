@@ -173,6 +173,16 @@ local function test_a_union_or_any_expected_fixes_a_parameter_no_argument_does()
     "arms_differ")
   assert(type_of("local function mp<V>(m: {string: V}): {string: V} return m end\n" ..
       "local v = mp({ [\"a\"] = 1, [\"b\"] = \"x\" })\n", "v") == "{string: integer | string}")
+  -- The arms of an `if` that is an item are united as items are, and so are the literals in a key.
+  local mark = "local function mark<T>(xs: {T}): {T} return xs end\nlocal on = #\"x\" > 0\n"
+  assert(type_of(mark .. "local v = mark({ if on then 1 else \"x\" end })\n", "v") == "{integer | string}")
+  assert(type_of(mark .. "local v = mark({ if on then { 1, \"x\" } else { 2 } end })\n", "v") ==
+      "{mut {integer | string} | mut {integer}}")
+  assert(type_of(mark .. "local v = mark({ if on then (if on then { 1 } else { \"s\" } end) else { true } end })\n", "v") ==
+      "{mut {boolean} | mut {integer} | mut {string}}")
+  refused(mark .. "local v = mark({ 1 })\nlocal w = if on then 1 else \"x\" end\n", "arms_differ")
+  assert(type_of("local function same<T>(x: T): T return x end\nlocal v = same({ [{ a = { 1, \"x\" } }] = 1 })\n", "v") ==
+      "mut {{ a: mut {integer | string} }: integer}")
   -- Nothing is settled as `any` past a bound, or where a function is passed and would take `any`.
   refused("local function show(x: any): string return type(x) end\nlocal function e2<T is Ordered>(): {T} return {} end\n" ..
       "print(show(e2()))\n", "cannot_infer")
@@ -187,6 +197,20 @@ local function test_a_union_or_any_expected_fixes_a_parameter_no_argument_does()
   -- Not where another argument may fix the parameter too: that one does, or the call is left to say it cannot.
   refused("local function show(x: any): string return type(x) end\nlocal xs: mut {integer} = { 1 }\n" ..
       "print(show(pick(empty(), xs)))\n", "cannot_infer")
+  -- A type that is known goes to each argument that is the parameter alone.
+  assert(type_of("local ys: mut {string} = pick(empty(), empty())\n", "ys") == "mut {string}")
+  refused("local ys: mut {string} = pick(empty(), 1)\n", "infer_conflict")
+  -- It flows through a call that returns the parameter in one of several lists, and through `assert` and `!`.
+  local maybe = "local function maybe<T is Some>(x: T, on: boolean): (T) | (nil, string)\n  if on then\n    return x\n  end\n" ..
+    "  return nil, \"off\"\nend\n"
+  assert(type_of(maybe .. "local ys: mut {string}? = maybe(empty(), true)\n", "ys") == "mut {string}?")
+  stands(maybe .. "local ys: mut {string} = maybe(empty(), true)!\nprint(#ys)\n", "0")
+  stands(maybe .. "local ys: mut {string} = assert(maybe(empty(), true))\nprint(#ys)\n", "0")
+  refused(maybe .. "local ys = maybe(empty(), true)\n", "cannot_infer")
+  local wide = "local function wrap<T>(a: T): (mut {T}) | (nil, string)\n  return { a }\nend\n"
+  assert(type_of(wide .. "local ys: mut {number} = wrap(1)!\n", "ys") == "mut {number}")
+  assert(type_of(wide .. "local ys: mut {number} = assert(wrap(1))\n", "ys") == "mut {number}")
+  refused(wide .. "local ys: mut {string} = wrap(1)!\n", "invariant_mut")
   -- Two members of the array kind leave it open.
   refused("local v: mut {integer} | mut {string} = empty()\n", "cannot_infer")
   refused("local function show(x: any): string return type(x) end\nlocal s = show(empty())\nlocal t = empty()\n",
@@ -438,7 +462,7 @@ local function test_an_invariant_position_requires_the_exact_type_and_a_function
   stands("local function show(a: Animal)\n  print(a.name)\nend\nlocal d: Dog = { name = \"d\" }\neach({ d }, show)\n", "d")
 end
 
--- The shape of [`cosmic.shape`]: a spec names the type of what it checks, so that no annotation chooses the type of a result
+-- A module like [`cosmic.shape`]: a spec names the type of what it checks, so that no annotation chooses the type of a result
 -- and a list whose elements may be missing cannot be an array.
 local SPEC <const> = [[
 local record Spec<T>
@@ -476,6 +500,14 @@ local function test_a_spec_gives_the_type_of_its_answer_and_a_list_of_optional_e
   -- a spec's `check` only returns its type, so it is covariant: a spec of a string is a spec of a string that may be nil,
   -- and its sparse list is a map of strings
   refused(SPEC .. "local xs = sparse_list(STR)\nlocal m: {integer: string}? = into(xs)\nprint(m)\n", "")
+end
+
+-- [`Shape.into`] says by nil that a value did not fit, so it takes no spec whose value may be nil.
+local function test_a_spec_whose_value_may_be_nil_is_refused_where_nil_says_failure()
+  local head = SPEC .. "local function fit<T is Some>(spec: Spec<T>): (T) | (nil, string)\n" ..
+    "  local out, why = spec.check(nil, \"$\")\n  if out == nil then return nil, why end\n  return out\nend\n"
+  stands(head .. "local n, _ = fit(INT)\nprint(n)\n", "nil")
+  refused(head .. "local n, _ = fit(optional(INT))\nprint(n)\n", "bound_unmet")
 end
 
 -- The check `record_of` takes is a function the checker types too: a call that passes one of its own, by whatever route it
@@ -527,7 +559,7 @@ local function test_a_generic_function_passed_to_a_callee_answers_a_type_and_not
   -- an overloaded callee whose type parameter the generic function leaves unsolved is no candidate
   refused(head .. "local co = coroutine.wrap(id)\nlocal v = co()\nlocal w: string = v\nprint(w)\n", "overload_none")
   refused(head .. "local co = coroutine.create(id)\nlocal ok, v = coroutine.resume(co)\nlocal w: string = v\nprint(ok, w)\n",
-    "overload_none")
+    "overload_none any_use")
   refused(head .. "local function getid(): function<T>(T): T\n  return id\nend\nlocal co = coroutine.wrap(getid())\n" ..
       "local v = co()\nlocal w: string = v\nprint(w)\n", "overload_none")
   -- a generic callee that takes its parameter from a type in the function's parameters says so, as on main: the
@@ -805,6 +837,45 @@ local function test_a_declaration_named_for_a_bound_takes_the_name_where_it_is_i
   assert(table.concat(r.before, " ") == "bound_not_interface", table.concat(r.before, " "))
 end
 
+--- A bound written with the name of a built-in one that a declaration took: the error names that declaration and its line.
+--- The parameter has no bound, so its values are not held to the built-in one.
+local function test_an_error_names_the_declaration_that_hides_a_built_in_bound()
+  local size = "local function size<K is Key, V>(m: {K: V}): integer\n  local n = 0\n" ..
+    "  for _ in pairs(m) do n = n + 1 end\n  return n\nend\nprint(size({ a = 1 }))\n"
+  local key = Programs.run("local Key = require(\"key\")\nlocal k: Key = { id = 1 }\nprint(k)\n" .. size,
+    { key = "local record Key\n  id: integer\nend\nreturn Key\n" })
+  assert(table.concat(key.before, " ") == "bound_not_interface key_type", table.concat(key.before, " "))
+  local e = Array.at(key.lowered.errors, 1)
+  assert(e.msg == "`K` is bounded by the `Key` declared on line 1, which is not an interface used with no type arguments " ..
+      "and hides the built-in bound `Key`", e.msg)
+  assert(e.fix == "rename that `Key` to bound `K` by the built-in bound, or bound `K` by an interface that takes no type " ..
+      "parameters, or write no bound", e.fix)
+  -- the map it keys is refused for that bound, and is not said to lack the one that is written
+  local m = Array.at(key.lowered.errors, 2)
+  assert(m.msg == "a map is not keyed by the type parameter `K`, whose bound is refused", m.msg)
+  assert(m.fix == "correct the bound of `K`: `Key` or an interface lets it key a map", m.fix)
+  for _, bound in ipairs({ "Ordered", "Numeric", "Key", "Some" }) do
+    local r = Programs.run("local record " .. bound .. "\n  id: integer\nend\nlocal function f<T is " .. bound ..
+        ">(t: T): T\n  return t\nend\nlocal v: " .. bound .. " = { id = 1 }\nprint(f(v).id)\n")
+    assert(table.concat(r.before, " ") == "bound_not_interface", bound .. ": " .. table.concat(r.before, " "))
+    assert(Array.at(r.lowered.errors, 1).msg:find("hides the built-in bound `" .. bound .. "`", 1, true) ~= nil, bound)
+    assert(#r.errors == 0, bound .. ": " .. Programs.codes(r))
+  end
+end
+
+--- The body of a method and of a function of a record has the bounds its signature gives.
+local function test_the_body_of_a_method_has_the_bounds_of_its_type_parameters()
+  local body = "<K is Key>(k: K): integer\n    local m: mut {K: integer} = {}\n    m[k] = 7\n    return m[k] or 0\n  end\n"
+  local method = "local class Box\n  function put<K is Key>(self, k: K): integer\n    local m: mut {K: integer} = {}\n" ..
+    "    m[k] = 7\n    return m[k] or 0\n  end\nend\nlocal b: Box = {}\nprint(b:put(\"a\"))\n"
+  local static = "local record Box\nend\nfunction Box.put" .. body .. "print(Box.put(\"a\"))\n"
+  for _, source in ipairs({ method, static }) do
+    stands(source, "7")
+    local r = Programs.run("local record Key\n  id: integer\nend\n" .. source)
+    assert(table.concat(r.before, " ") == "bound_not_interface key_type", table.concat(r.before, " "))
+  end
+end
+
 --- A bound is `Ordered` or `Numeric` only where written as the bound: an alias of one is a type, and refused, wherever
 --- the alias is declared.
 local function test_an_alias_of_a_builtin_bound_is_refused_even_when_declared_after_its_use()
@@ -858,6 +929,7 @@ local function test_an_unbounded_type_parameter_keys_no_map()
   local e = Array.at(r.lowered.errors, 1)
   assert(e.msg:find("the type parameter `K`, which `Key` does not bound", 1, true) ~= nil, e.msg)
   assert(e.fix:find("bound `K` by `Key` where it is declared (`<K is Key>`)", 1, true) ~= nil, e.fix)
+  assert(e.fix:find("A call that would infer `K` from this map is refused too (`cannot_infer`) until then", 1, true) ~= nil, e.fix)
   -- `Ordered` and `Numeric` hold `number`, a float key
   local ordered = Programs.run("local function f<T is Ordered>(m: {T: boolean}) print(m) end\n")
   assert(table.concat(ordered.before, " ") == "key_type", table.concat(ordered.before, " "))
@@ -989,6 +1061,11 @@ local SOME_HEAD <const> = "local function first<T is Some>(xs: {T}): (T) | (nil,
 local function test_a_type_parameter_bounded_by_some_is_never_nil()
   Programs.stands(SOME_HEAD .. "local v, why = first({ 3 })\nif v == nil then\n  error(why)\nend\n" ..
       "local w, _ = first({ { \"a\" } })\nprint(v + 1, w ~= nil, wrap(\"s\"))\n", "4\ttrue\ts")
+  -- An array of it holds the keys 1 to its length, so a counted loop, a length test and a nil test show its elements.
+  Programs.stands("local function last<T is Some>(d: T, xs: {T}): T\n  for i = 1, #xs do\n    d = xs[i]\n  end\n  return d\nend\n" ..
+      "local function second<T is Some>(d: T, ...: T): T\n  local xs = { ... }\n  if #xs >= 2 then\n    return xs[2]\n  end\n  return d\nend\n" ..
+      "local function at<K is Key>(d: K, xs: {K}, i: integer): K\n  if xs[i] ~= nil then\n    return xs[i]\n  end\n  return d\nend\n" ..
+      "print(last(0, { 4, 5 }), second(\"a\"), second(\"a\", \"b\", \"c\"), at(1, { 8 }, 1), at(1, { 8 }, 2))\n", "5\ta\tc\t8\t1")
   -- A closed source returns `false`, not a failure, beside its values.
   Programs.stands("local function next_of<T is Some>(xs: {T}, i: integer): (T | false) | (nil, string)\n" ..
       "  local x = xs[i]\n  if x == nil then\n    return false\n  end\n  return x\nend\n" ..
@@ -1009,6 +1086,61 @@ local function test_a_type_parameter_bounded_by_some_is_never_nil()
   local passed = Programs.run(SOME_HEAD .. "local function pass<U>(u: U): U\n  return wrap(u)\nend\n")
   local e = Array.at(passed.errors, 1)
   assert(e.code == "bound_unmet" and e.fix == "bound `U` by `Some` where it is declared (`<U is Some>`)", e.fix)
+end
+
+--- A type parameter is fixed by a function argument that answers a value or a failure, from the list that holds the value.
+local function test_a_type_parameter_is_fixed_by_a_function_of_two_lists()
+  local head = "local record A\n  n: integer\nend\n" ..
+    "local function use<T is Some>(read: function(integer): (T) | (nil, string)): T?\n  local v, _ = read(1)\n  return v\nend\n" ..
+    "local function some<V>(xs: {V}): {V}?\n  if #xs == 0 then return nil end\n  return xs\nend\n" ..
+    "local function all<T is Some>(read: function(integer): (T) | (nil, string)): {T}\n" ..
+    "  local v, _ = read(1)\n  if v == nil then return {} end\n  return { v }\nend\n" ..
+    "local function mine(n: integer): (A) | (nil, string)\n  if n == 0 then return nil, \"z\" end\n  return { n = n }\nend\n"
+  Programs.stands(head .. "local q = use(mine)\nif q ~= nil then print(q.n) end\n", "1")
+  Programs.stands(head .. "local xs = some(all(mine))\nif xs ~= nil then print(#xs) end\n", "1")
+  -- A function that only answers the value fixes it too, and one that only fails fixes nothing.
+  Programs.stands(head .. "local q = use(function(n: integer): integer return n end)\nprint(q)\n", "1")
+  Programs.refused(head .. "local q = use(function(_: integer): (nil, string) return nil, \"no\" end)\nprint(q)\n", "cannot_infer")
+  -- The values that name no parameter tell the lists apart: `true` and `false` here.
+  Programs.stands("local function got<T>(f: function(): (true, T) | (false, string)): T?\n  local ok, v = f()\n" ..
+      "  if ok then return v end\n  return nil\nend\nlocal function mine(): (true, integer) | (false, string) return true, 4 end\n" ..
+      "print(got(mine))\n", "4")
+  -- What another argument, or the type expected, says goes first: the lists only fill what nothing else does.
+  Programs.stands("local function attempt<T>(f: function(): (boolean, T), other: T): T\n  local ok, v = f()\n" ..
+      "  if ok then return v end\n  return other\nend\n" ..
+      "local function mine(): (true, integer) | (false, string) return true, 4 end\n" ..
+      "local function run(u: integer | string)\n  print(attempt(mine, u))\nend\nrun(1)\n", "4")
+  Programs.stands("local interface Animal\n  name: string\nend\nlocal class Dog is Animal\n  name: string\nend\n" ..
+      "local function second<T>(f: function(): (string?, T)): T\n  local _, v = f()\n  return v\nend\n" ..
+      "local function mine(): (string, Dog) | (nil, Animal)\n  local d: Dog = { name = \"d\" }\n  return nil, d\nend\n" ..
+      "local a: Animal = second(mine)\nprint(a.name)\n", "d")
+  -- The type found is held to the bound, and to the rest of the call.
+  Programs.refused(head .. "local q = use(function(n: integer): integer? return n end)\nprint(q)\n", "bound_unmet")
+  Programs.refused(head .. "local q: string? = use(mine)\nprint(q)\n", "not_assignable")
+  -- Two functions that disagree are both named, and a literal is held to what a function beside it answers.
+  local two = "local function either<T is Some>(f: function(): (T) | (nil, string), g: function(): (T) | (nil, string)): T?\n" ..
+    "  local v = f()\n  return if v ~= nil then v else g() end\nend\n" ..
+    "local function int(): (integer) | (nil, string) return 1 end\nlocal function text(): (string) | (nil, string) return \"a\" end\n"
+  Programs.says(two .. "print(either(int, text))\n", "infer_conflict", "is `integer` from argument 1 and `string` from argument 2",
+    "pass values of one type")
+  Programs.stands(two .. "print(either(int, int))\n", "1")
+  -- One written as an argument may be wider than the other, or disagree with it.
+  Programs.stands(two .. "print(either(int, function(): (number) | (nil, string) return 1.5 end))\n", "1")
+  Programs.stands(two .. "print(either(function(): (number) | (nil, string) return 1.5 end, int))\n", "1.5")
+  Programs.refused(two .. "print(either(int, function(): (string) | (nil, string) return \"a\" end))\n", "infer_conflict")
+  local orelse = head .. "local function orelse<T is Some>(f: function(integer): (T) | (nil, string), v: T): T\n  local got = f(0)\n" ..
+    "  return if got ~= nil then got else v end\nend\n"
+  Programs.stands(orelse .. "print(orelse(mine, { n = 3 }).n)\n", "3")
+  Programs.refused(orelse .. "print(orelse(mine, { n = \"x\" }).n)\n", "not_assignable")
+  -- One that holds `T`s may be wider than what the function answers.
+  Programs.stands(two .. "local function firstof<T is Some>(f: function(): (T) | (nil, string), vs: {T}): T\n  local got = f()\n" ..
+      "  return if got ~= nil then got else vs[1]! end\nend\nprint(firstof(int, { 1.5, 2.5 }))\n", "1")
+  -- It does not choose among overloads, which only a declaration file has: the one that fits without it is taken.
+  local lib = "local record lib\n  run: function<T is Some>(function(integer): (T) | (nil, string)): T\n" ..
+    "  run: function(any): string\nend\nreturn lib\n"
+  local r = Programs.run("local lib = require(\"lib\")\nlocal function mine(n: integer): (integer) | (nil, string)\n" ..
+      "  if n == 0 then return nil, \"z\" end\n  return n\nend\nlocal s = lib.run(mine)\nlocal t: string = s\nprint(t)\n", nil, { lib = lib })
+  assert(Programs.codes(r) == "", Programs.codes(r))
 end
 
 --- A test against `false` drops `false` where it fails: `T | false` is `T` there, so "none" as a value is taken apart

@@ -25,6 +25,7 @@ local Json = require("cosmic.json")
 local Shape = require("cosmic.shape")
 local Template = require("cosmic.template")
 local Test = require("cosmic.test")
+local TemplateHtml5libFixture = require("internal.build.template_html5lib_fixture")
 
 Test.policy{ grants = { { path = "vendor/html5lib-tokenizer/tokenizer", letters = "r" } } }
 
@@ -713,22 +714,9 @@ local URL_ATTRS <const>: {string: boolean} = {
   profile = true, icon = true, lowsrc = true, dynsrc = true, classid = true, ["xlink:href"] = true,
 }
 
---- What a slot is, from the Teal the template compiles to.
-local function kind_of(out: string): string
-  for _, kind in ipairs({ "text", "rtext", "ftext", "attr", "url", "part" }) do
-    if out:find("parts[#parts + 1] = _" .. kind .. "(", 1, true) then
-      return kind
-    end
-  end
-  error("no slot in " .. out)
-end
+local kind_of = TemplateHtml5libFixture.kind_of
 
---- The attributes whose value a slot may never be in, by name: handlers,
---- and the ones that hold code or a list of URLs.
-local function is_code(attr: string): boolean
-  return attr:sub(1, 2) == "on" or attr == "style" or attr == "srcdoc" or attr == "srcset" or
-    attr == "imagesrcset" or attr == "ping"
-end
+local is_code = TemplateHtml5libFixture.is_code
 
 --- Whether a slot of `kind` may stand where the tokenizer is in `state`
 --- (reading the attribute `attr`, when in a quoted value): in text, one

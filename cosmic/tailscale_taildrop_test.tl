@@ -216,49 +216,63 @@ local function test_a_listed_name_that_leaves_the_directory_fails_the_list(tmp: 
   assert(why == 'tailscale: files: the daemon names a file "../../etc/passwd"', why)
 end
 
+--- Runs `body` with a client of a daemon that sends `sent` for whatever it is asked, and ends the connection.
+local function against_bytes(tmp: string, sent: string, body: function(ts: Tailscale.Client))
+  served = served + 1
+  assert(Net.serve{
+    listeners = { Net.unix(tmp .. "/ts" .. tostring(served) .. ".sock") },
+    on_stop = function(_: Net.Server) end,
+    serve = function(conn: Net.Conn)
+      local _, _ = conn:read()
+      assert(conn:write(sent))
+      assert(conn:close())
+    end,
+    on_ready = function(addresses: {Net.Address}, server: Net.Server)
+      body(assert(Tailscale.connect({ socket = assert(Array.at(addresses, 1).path) })))
+      server:stop()
+    end,
+  })
+end
+
 --- A waiting file whose connection ends before the length the daemon
 --- named fails the read, after the bytes that came, so a part is never
 --- taken for the whole; and a read hands out no more than it is asked.
 local function test_a_file_cut_short_fails_the_read(tmp: string)
   local said: mut {string} = {}
-  assert(Net.serve{
-    listeners = { Net.unix(tmp .. "/ts.sock") },
-    on_stop = function(_: Net.Server) end,
-    serve = function(conn: Net.Conn)
-      local _, _ = conn:read()
-      assert(conn:write("HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nhello"))
-      assert(conn:close())
-    end,
-    on_ready = function(addresses: {Net.Address}, server: Net.Server)
-      local ts = assert(Tailscale.connect({ socket = assert(Array.at(addresses, 1).path) }))
-      local file <close> = assert(ts:open_file("a.txt"))
-      for _ = 1, 3 do
-        local got, why = file:read(3)
-        say(said, if got == nil then "refused " .. tostring(why.message:find("^tailscale: ") ~= nil) elseif got == false then "end" else got end)
-      end
-      server:stop()
-    end,
-  })
+  against_bytes(tmp, "HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nhello", function(ts: Tailscale.Client)
+    local file <close> = assert(ts:open_file("a.txt"))
+    for _ = 1, 3 do
+      local got, why = file:read(3)
+      say(said, if got == nil then "refused " .. tostring(why.message:find("^tailscale: ") ~= nil) elseif got == false then "end" else got end)
+    end
+  end)
   assert(table.concat(said, "|") == "hel|lo|refused true", table.concat(said, "|"))
+end
+
+--- The size of a waiting file is the Content-Length the daemon names, which has at most 18 digits past its leading
+--- zeros. A longer one is refused, though 19 digits may still fit an integer.
+local function test_a_file_length_past_18_digits_is_refused(tmp: string)
+  local size = 0
+  against_bytes(tmp, "HTTP/1.1 200 OK\r\nContent-Length: " .. ("9"):rep(18) .. "\r\n\r\n", function(ts: Tailscale.Client)
+    local file <close> = assert(ts:open_file("a.txt"))
+    size = file.size
+  end)
+  assert(size == 999999999999999999, tostring(size))
+  local long = "1" .. ("0"):rep(18)
+  local why = ""
+  against_bytes(tmp, "HTTP/1.1 200 OK\r\nContent-Length: " .. long .. "\r\n\r\n", function(ts: Tailscale.Client)
+    local _, trouble = ts:open_file("a.txt")
+    why = tostring(trouble)
+  end)
+  assert(why == "tailscale: files: the daemon names a length that is no size for a.txt: " .. long, why)
 end
 
 --- A refusal cut short still says what came of its reason.
 local function test_a_refusal_cut_short_keeps_its_reason(tmp: string)
   local said: mut {string} = {}
-  assert(Net.serve{
-    listeners = { Net.unix(tmp .. "/ts.sock") },
-    on_stop = function(_: Net.Server) end,
-    serve = function(conn: Net.Conn)
-      local _, _ = conn:read()
-      assert(conn:write("HTTP/1.1 403 Forbidden\r\nContent-Length: 30\r\n\r\nfile access denied"))
-      assert(conn:close())
-    end,
-    on_ready = function(addresses: {Net.Address}, server: Net.Server)
-      local ts = assert(Tailscale.connect({ socket = assert(Array.at(addresses, 1).path) }))
-      local _, why = ts:open_file("a.txt")
-      say(said, why)
-      server:stop()
-    end,
-  })
+  against_bytes(tmp, "HTTP/1.1 403 Forbidden\r\nContent-Length: 30\r\n\r\nfile access denied", function(ts: Tailscale.Client)
+    local _, why = ts:open_file("a.txt")
+    say(said, why)
+  end)
   assert(said[1] == "tailscale: /localapi/v0/files/a.txt: file access denied", said[1])
 end

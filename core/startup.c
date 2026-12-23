@@ -277,6 +277,22 @@ static void stamp_write (const char *path, const char *directory,
   if (!written || rename(temporary, path) != 0) unlink(temporary);
 }
 
+/* How old a stamp's modification time gets before a start sets it again. */
+#define STAMP_DATED_S (24 * 60 * 60)
+
+/* Dates the use of the cache entry whose stamp, at `path`, holds: the
+ * stamp's modification time, which internal/build/launcher_cores.tl
+ * retires an entry by. Set at most once a day, so most starts only look. Best
+ * effort: a cache this process cannot write keeps its date. */
+static void stamp_date (const char *path) {
+  struct stat stamp;
+  time_t now = time(NULL);
+  if (now == (time_t)-1 || lstat(path, &stamp) != 0 ||
+      now - stamp.st_mtime < STAMP_DATED_S)
+    return;
+  (void)utimensat(AT_FDCWD, path, NULL, AT_SYMLINK_NOFOLLOW);
+}
+
 /* Refuses the cache entry this core runs from, in the leaf `directory`, for
  * `reason`: removed with its stamp where this user owns the leaf, so the next
  * launch finds none and extracts it again, as the launcher repairs what it
@@ -572,7 +588,9 @@ bool cosmic_startup_adopt (const struct cosmic_startup *startup,
                "cached core to extract it again");
     return fail_adoption(artifact, core_fd, -1, error, corrupt);
   }
-  if (stamped && !fresh && !foreign_leaf)
+  if (fresh)
+    stamp_date(stamp);
+  else if (stamped && !foreign_leaf)
     stamp_write(stamp, stamp_directory, &core_stat);
 
   int physical_fd = cosmic_executable_fd();
@@ -638,7 +656,9 @@ bool cosmic_database_bind (struct cosmic_artifact *artifact, const char *path,
              "core_sha256 differs from this core's digest";
     return false;
   }
-  if (stamped && own_leaf && !fresh)
+  if (fresh)
+    stamp_date(stamp);
+  else if (stamped && own_leaf)
     stamp_write(stamp, stamp_directory, &core_stat);
   memcpy(artifact->logical_path, path, length + 1);
   return true;

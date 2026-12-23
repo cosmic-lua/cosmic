@@ -46,6 +46,40 @@ local function test_a_require_into_a_closed_directory_is_refused_at_it()
   assert(counts(inside) == "0", messages_of(nth(inside, 1)))
 end
 
+--- A member of a closed directory that says `--- @public` is open to every importer, as a build has it: the document that
+--- requires it is told its own faults and no refusal, and a bare name is told of it. An open document's text says it, not
+--- its file's.
+local function test_a_require_of_a_public_member_of_a_closed_directory_is_fine()
+  local root = project()
+  assert(Fs.mkdirs(root .. "/lib/priv"))
+  assert(Fs.write(root .. "/lib/priv/init.tl", EMPTY))
+  assert(Fs.write(root .. "/lib/priv/x.tl", "--- A count.\n--- @public\n\n" .. NUMBER))
+  assert(Fs.write(root .. "/lib/priv/kept.tl", NUMBER))
+  local text = 'local x = require("lib.priv.x")\nlocal n: string = x.n\nreturn n\n'
+  local fault = only(nth(served(root, { initialize(root), open(root, "main.tl", text) }), 1))
+  assert(fault.code == "not_assignable", fault.message)
+  -- The other require of the same document is still refused, at its own place.
+  local both = 'local x = require("lib.priv.x")\nlocal k = require("lib.priv.kept")\nreturn x.n + k.n\n'
+  local refused = only(nth(served(root, { initialize(root), open(root, "main.tl", both) }), 1))
+  assert(refused.message:find("lib.priv.kept is private to lib/priv/", 1, true) == 1, refused.message)
+  assert(edge(refused, "start").line == 1, tostring(edge(refused, "start").line))
+  local bare = only(nth(served(root, { initialize(root), open(root, "main.tl", 'local x = require("x")\nprint(x)\n') }), 1))
+  assert(bare.message:find("did you mean `lib.priv.x` (lib/priv/x.tl)?", 1, true) ~= nil, bare.message)
+  -- The document's own name among its requires leaves the refusal of another at its place.
+  local mine = 'local m = require("main")\nlocal k = require("lib.priv.kept")\nprint(m)\nreturn k.n\n'
+  local own = only(nth(served(root, { initialize(root), open(root, "main.tl", mine) }), 1))
+  assert(own.message:find("lib.priv.kept is private to", 1, true) == 1 and edge(own, "start").line == 1, own.message)
+  local edited = served(root, { initialize(root), open(root, "lib/priv/x.tl", "--- closed\n\n" .. NUMBER),
+    open(root, "main.tl", text), change(root, "lib/priv/x.tl", "--- @public\n\n" .. NUMBER) })
+  local of_main: mut {string} = {}
+  for _, one in ipairs(publications(edited)) do
+    if one.uri:sub(-8) == "/main.tl" then of_main[#of_main + 1] = messages_of(one.diagnostics) end
+  end
+  assert(#of_main == 2, table.concat(of_main, " | "))
+  assert(assert(of_main[1]):find("is private to lib/priv/", 1, true) ~= nil, of_main[1])
+  assert(assert(of_main[2]):find("is private to", 1, true) == nil, of_main[2])
+end
+
 --- A `require` is found as a build finds one: a name in long brackets,
 --- but not a field named `require`; with no parentheses it is no call.
 local function test_a_require_is_found_as_a_build_finds_it()
@@ -103,6 +137,37 @@ local function test_cosmics_own_library_never_requires_the_tool()
   assert(counts(test) == "0", messages_of(nth(test, 1)))
 end
 
+--- Cosmic's own tree is checked as its build checks it: an error that a marker of its line holds is none, in the document and
+--- in a module it requires, and its library requires its own internals. A project's marker holds nothing.
+local function test_cosmics_own_tree_is_held_by_its_markers()
+  local root = assert(Fs.mkdtemp("cosmic-lsp-"))
+  assert(Fs.mkdirs(root .. "/core"))
+  assert(Fs.mkdirs(root .. "/internal/build"))
+  assert(Fs.write(root .. "/internal/build/importer.tl", EMPTY))
+  assert(Fs.mkdirs(root .. "/cosmic"))
+  local threaded = "local record Held\n  co: thread? -- declared: thread_type\nend\nlocal h: Held = { co = nil }\nreturn h\n"
+  assert(Fs.write(root .. "/cosmic/held.tl", threaded))
+  assert(Fs.write(root .. "/cosmic/bare.tl", (threaded:gsub(" %-%- declared: thread_type", ""))))
+  local built = assert(tree.built_from(root))
+  --- What `text` is told as the file `name` of the tree.
+  local function told(name: string, text: string): string
+    return messages_of(nth(served(root, { initialize(root), open(root, name, text) }, nil, built), 1))
+  end
+  assert(told("cosmic/held.tl", threaded) == "", told("cosmic/held.tl", threaded))
+  local wrong = 'local n: integer = "a"'
+  assert(told("internal/build/one.tl", wrong .. " -- checked: not_assignable\nprint(n)\n") == "")
+  assert(told("internal/build/one.tl", wrong .. "\nprint(n)\n"):find("not_assignable", 1, true) ~= nil)
+  local outside = project()
+  local marked = only(nth(served(outside, { initialize(outside),
+    open(outside, "one.tl", wrong .. " -- checked: not_assignable\nprint(n)\n") }), 1))
+  assert(marked.code == "not_assignable", marked.message)
+  assert(told("internal/build/one.tl", 'local h = require("cosmic.held")\nprint(h)\n') == "")
+  local bare = told("internal/build/one.tl", 'local h = require("cosmic.bare")\nprint(h)\n')
+  assert(bare:find("cosmic.bare is refused (cosmic/bare.tl:2:", 1, true) == 1, bare)
+  local inside = told("cosmic/two.tl", 'local errors = require("internal.cosmic.errors")\nprint(errors)\n')
+  assert(inside:find("a project may require", 1, true) == nil, inside)
+end
+
 local function test_a_cycle_of_imports_is_refused_in_each_document_of_it()
   local root = project()
   assert(Fs.write(root .. "/a.tl", importing("b")))
@@ -155,9 +220,8 @@ local function test_a_global_an_earlier_text_declared_is_gone()
   })
   assert(counts(ran) == "1,1,1", counts(ran) .. "\n" .. messages_of(nth(ran, 2)) .. "\n" ..
       messages_of(nth(ran, 3)))
-  assert(messages_of(nth(ran, 3)) == "`global` declares a global, which only a declaration file does " ..
-      "(global_in_program): write `local`; a program's globals are exactly the ones a declaration file " ..
-      "(`.d.tl`) declares", messages_of(nth(ran, 3)))
+  assert(messages_of(nth(ran, 3)) == "`global` declares a global, which a program may not " ..
+      "(global_in_program): write `local`; a module shares a value by returning it for others to `require`", messages_of(nth(ran, 3)))
 end
 
 local function test_a_refused_type_require_is_worded_as_a_build_words_it()
@@ -506,7 +570,7 @@ end
 --- The two files of the language's globals are accepted when they are opened in cosmic's own tree, and a project's file at the
 --- same path is refused for the kind.
 local function test_the_language_files_are_accepted_in_the_own_tree_and_refused_in_a_project()
-  local text = "--- @kind language\ndo\nend\n"
+  local text = "--- @kind language\nglobal thing: integer\n"
   local root = assert(Fs.mkdtemp("cosmic-lsp-"))
   assert(Fs.mkdirs(root .. "/core"))
   assert(Fs.mkdirs(root .. "/internal/build"))

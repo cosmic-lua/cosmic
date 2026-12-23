@@ -35,7 +35,7 @@ end
 function tree_common.told_marks(file: string, judged: Ceilings.Judged, sink: Ceilings.Sink?): {string}
   local told: mut {string} = {}
   for _, line in ipairs(judged.lines) do
-    told[#told + 1] = line
+    told[#told + 1] = line.text
   end
   -- A caller that mends the stale markers does not tell them.
   if sink == nil or sink.mend ~= true then

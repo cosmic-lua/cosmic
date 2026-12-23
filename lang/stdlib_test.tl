@@ -55,6 +55,12 @@ local function test_a_move_of_elements_the_array_has_to_the_start_or_the_end_of_
   moves("local t = table\nt.move(xs, 1, #xs, 1, ys)\n", "")
 end
 
+local function test_a_range_of_a_global_array_is_held_as_one_of_a_local_is()
+  local head = "local function takes(...: string)\nend\n"
+  assert(Programs.codes(run(head .. "takes(table.unpack(arg, 1, #arg))\ntakes(table.unpack(arg, 2, math.min(3, #arg)))\n")) == "")
+  assert(Programs.codes(run(head .. "takes(table.unpack(arg, 1, 3))\n")) == "nil_not_allowed")
+end
+
 local function test_a_move_in_a_loop_over_the_length_of_the_array_keeps_the_read_optional()
   local head = "local xs: mut {integer} = { 1, 2 }\nlocal ys: mut {integer} = {}\nlocal total = 0\n"
   local read = "for i = 1, #xs do\n  total = total + xs[i]\nend\n"
@@ -167,19 +173,19 @@ local function test_a_function_that_answers_nil_where_lua_does_is_declared_so()
   -- `os.execute` always returns its three values, the status among them
   same("os", "execute", "function(string): boolean?, string, integer")
   same("os", "rename", "function(string, string): boolean?, string?, integer?")
-  -- a function of `debug` that takes a coroutine takes the typed one
-  same("debug", "getinfo", "function<T, U, V>(Coroutine<T, U, V>, (function(...: any): any...), p3?: string): debug.GetInfoTable",
-    "function<T, U, V>(Coroutine<T, U, V>, integer, p3?: string): debug.GetInfoTable?",
+  -- a function of `debug` that takes a coroutine takes a `Coroutine`
+  same("debug", "getinfo", "function(Coroutine, (function(...: any): any...), p3?: string): debug.GetInfoTable",
+    "function(Coroutine, integer, p3?: string): debug.GetInfoTable?",
     "function((function(...: any): any...), p2?: string): debug.GetInfoTable", "function(integer, p2?: string): debug.GetInfoTable?")
-  same("debug", "getlocal", "function<T, U, V>(Coroutine<T, U, V>, (function(...: any): any...), integer): string?",
-    "function<T, U, V>(Coroutine<T, U, V>, integer, integer): string?, any", "function((function(...: any): any...), integer): string?",
+  same("debug", "getlocal", "function(Coroutine, (function(...: any): any...), integer): string?",
+    "function(Coroutine, integer, integer): string?, any", "function((function(...: any): any...), integer): string?",
     "function(integer, integer): string?, any")
-  same("debug", "gethook", "function<T, U, V>(p1?: Coroutine<T, U, V>): ((function(debug.HookEvent, integer))?, integer)")
-  same("debug", "sethook", "function<T, U, V>(Coroutine<T, U, V>, (function(debug.HookEvent, integer)), string, p4?: integer)",
-    "function((function(debug.HookEvent, integer)), string, p3?: integer)")
-  same("debug", "setlocal", "function<T, U, V>(Coroutine<T, U, V>, integer, integer, any): string?",
+  same("debug", "gethook", "function(p1?: Coroutine): ((function(debug.HookEvent, integer?))?, integer)")
+  same("debug", "sethook", "function(Coroutine, (function(debug.HookEvent, integer?)), string, p4?: integer)",
+    "function((function(debug.HookEvent, integer?)), string, p3?: integer)")
+  same("debug", "setlocal", "function(Coroutine, integer, integer, any): string?",
     "function(integer, integer, any): string?")
-  same("debug", "traceback", "function<T, U, V>(Coroutine<T, U, V>, p2?: string, p3?: integer): string",
+  same("debug", "traceback", "function(Coroutine, p2?: string, p3?: integer): string",
     "function(p1?: string, p2?: integer): string", "function(any): any")
   -- no type of the language names a userdata, so the functions that take or return one say `debug.Userdata`
   same("debug", "getuservalue", "function(debug.Userdata, p2?: integer): any, boolean")
@@ -209,11 +215,11 @@ local function test_a_function_that_answers_nil_where_lua_does_is_declared_so()
   same("StandardLibrary", "rawget", "function<T is Key, U>({T: U}, T): U?", "function(any, any): any")
   -- the array of the values `table.pack` packs, and `table.unpack` of an array
   same("table", "pack", "function<T>(...: T): table.PackTable<T>", "function(...: any): table.PackTable<any>")
-  same("table", "unpack", "function<T>({T}, p2?: integer, p3?: integer): T...")
+  same("table", "unpack", "function<T>({T}, p2?: integer, p3?: integer): T?...")
   -- unchanged: the values past the first of a `select` and the captures of a match are tails, read `T?` as one value
   same("StandardLibrary", "select", "function<T>(integer, ...: T): T...", "function(integer, ...: any): any...",
     "function(string, ...: any): integer")
-  same("StandardLibrary", "next", "function<T is Key, U>({T: U}, p2?: T): T?, U?", "function<T>({T}, p2?: integer): integer?, T?")
+  same("StandardLibrary", "next", "function<T is Key, U>({T: U}, p2?: T): T?, U?")
   assert(#problems == 0, table.concat(problems, "\n"))
 end
 
@@ -313,6 +319,111 @@ local function test_a_gsub_callback_is_typed_by_the_number_of_captures_it_takes(
   })
 end
 
+--- How many captures a computed pattern has is not known, and `gsub` passes a function one string for each, or the whole
+--- match where there is none.
+local function test_a_gsub_function_of_a_computed_pattern_may_be_given_nil_after_its_first_string()
+  local head = "local s: string = \"abc\"\nlocal p = \"a\" .. s\n"
+  local _ = lines_have({
+    { source = "local s: string = \"abc\" local p = \"a\" .. s", codes = "" },
+    { source = "local a1 = s:gsub(p, function(): string return \"x\" end)", codes = "" },
+    { source = "local a2 = s:gsub(p, function(c: string): string return c end)", codes = "" },
+    { source = "local a3 = s:gsub(p, function(c: string, d: string?): string return c .. (d or \"\") end)", codes = "" },
+    { source = "local a4 = s:gsub(p, function(c: string, d: string?, e: string?): string return c .. (d or e or \"\") end)", codes = "" },
+    { source = "local a5 = s:gsub(p, function(c, d) return c .. d end)", codes = "nil_not_allowed" },
+  })
+  for _, params in ipairs({ "c: string, d: string", "c: string, d: string, e: string", "c: string, d: string?, e: string" }) do
+    local r = run(head .. "local b = s:gsub(p, function(" .. params .. "): string return c end)\nprint(b)\n")
+    assert(Programs.codes(r) == "nil_not_allowed", Programs.codes(r) .. " for " .. params)
+    local e = assert(r.errors[1])
+    assert(e.msg:find("may be called with nil as its argument", 1, true) ~= nil and e.fix:find("declare that parameter `string?`", 1, true) ~= nil,
+      e.msg .. e.fix)
+  end
+end
+
+--- A function given by name, by a field or as a literal is held to the strings `gsub` passes for each parameter it has.
+local function test_every_parameter_of_a_gsub_function_takes_what_the_captures_give()
+  local head = "local p = \"(%w)(%w)(%w)(%w)\" .. (arg[1] or \"\")\nlocal record M end\n"
+  local function says(source: string, codes: string)
+    local r = run(head .. source)
+    assert(Programs.codes(r) == codes, Programs.codes(r) .. " for " .. source)
+  end
+  for _, given in ipairs({
+      { params = "", codes = "" }, { params = "a: string", codes = "" }, { params = "a: string, b?: string", codes = "" },
+      { params = "a: string, b: string?, c: string?, d: string?, e: string?", codes = "" },
+      { params = "...: string", codes = "" }, { params = "a: string?, ...: string?", codes = "" },
+      { params = "a: string, b?: integer", codes = "not_assignable" },
+      { params = "a: string, b?: string, c?: string, d?: integer", codes = "not_assignable" },
+      { params = "a: string, ...: integer", codes = "not_assignable" }, { params = "...: integer", codes = "not_assignable" },
+      { params = "a: string, b: string", codes = "nil_not_allowed" },
+  }) do
+    local body = "(" .. given.params .. "): string return \"x\" end"
+    says("print(((\"abcd\"):gsub(p, function" .. body .. ")))\n", given.codes)
+    says("local function f" .. body .. "\nprint((string.gsub(\"abcd\", p, f)))\n", given.codes)
+    says("local function f" .. body .. "\nprint((string.gsub(\"abcd\", p, if #p > 0 then f else f end)))\n", given.codes)
+    says("function M.f" .. body .. "\nprint(((\"abcd\"):gsub(p, M.f, 1)))\n", given.codes)
+  end
+  says("print(((\"abcd\"):gsub(p, \"x\")))\nlocal t: {string: string} = {}\nprint(((\"abcd\"):gsub(p, t)))\n", "")
+end
+
+local function test_next_in_a_for_walks_a_map_and_says_what_walks_the_rest()
+  local head = "local record Row is {string}\n  size: integer\nend\nlocal record Plain\n  a: integer\nend\n" ..
+    "local enum E\n  \"a\"\n  \"b\"\nend\n"
+  local function told(given: string, fix: string)
+    local r = run(head .. "local function f(xs: " .. given .. ")\n  for k, v in next, xs do print(k, v) end\nend\nprint(f)\n")
+    local e = assert(r.errors[1], given)
+    assert(#r.errors == 1 and e.msg:find("`next` walks a map", 1, true) ~= nil and e.fix:find(fix, 1, true) ~= nil, e.msg .. e.fix)
+  end
+  told("{string}", "walk an array with `for i, v in ipairs(xs) do`")
+  told("{string}?", "test it for nil first, and walk an array with `for i, v in ipairs(xs) do`")
+  told("Row", "and read the named fields by name")
+  told("Plain", "read its fields by name")
+  told("E", "give `next` a map")
+  told("string", "give `next` a map")
+  assert(Programs.codes(run("local m: {string: integer} = {}\nfor k, v in next, m do print(k, v) end\n")) == "")
+end
+
+local function test_a_nil_that_a_function_given_meets_is_told_where_it_is()
+  local function told(source: string, msg: string, fix: string)
+    local r = run(source)
+    local e = assert(r.errors[1], source)
+    assert(#r.errors == 1 and e.code == "nil_not_allowed" and e.msg:find(msg, 1, true) ~= nil and e.fix:find(fix, 1, true) ~= nil,
+      e.code .. ": " .. e.msg .. ": " .. e.fix)
+  end
+  -- a function named, held to the overload of as many parameters
+  told("local p = \"a\" .. tostring(1)\nlocal function swap(c: string, d: string): string\n  return d .. c\nend\n" ..
+      "print((\"abc\"):gsub(p, swap))\n", "may be called with nil as its argument 2", "declare that parameter `string?`")
+  told("local function each(f: function(string?): string)\n  print(f(nil))\nend\neach(string.upper)\n",
+    "may be called with nil as its argument 1", "pass a function of your own")
+  told("local up = string.upper\nlocal function each(f: function(string?): string)\n  print(f(nil))\nend\neach(up)\n",
+    "may be called with nil as its argument 1", "pass a function of your own")
+  told("local fs: {function(string): string} = { string.upper }\nlocal gs: {function(string?): string} = fs\nprint(gs)\n",
+    "a function in it takes `string` where it may be called with nil", "give a value of type")
+  -- a nil deeper in the parameter is not the parameter's own
+  told("local function each(f: function(function(): string?))\n  f(function(): string? return nil end)\nend\n" ..
+      "each(function(get: function(): string) print(get()) end)\n", "a value in it that may be nil", "give a value of type")
+end
+
+local function test_a_metatable_read_back_may_hold_none_of_its_fields()
+  local _ = lines_have({
+    { source = "local meta = assert(getmetatable(\"text\"))", codes = "" },
+    { source = "local name: string = meta.__name", codes = "nil_not_allowed" },
+    { source = "local maybe: string? = meta.__name", codes = "" },
+  })
+end
+
+local function test_next_reads_a_map_and_no_array_nor_record()
+  local head = "local record Row is {string}\n  size: integer\nend\nlocal row: Row = { \"a\", size = 5 }\nlocal xs = { 1, 2 }\n" ..
+    "local by = { [\"a\"] = 1 }\n"
+  assert(Programs.codes(run(head .. "print(next(by), next(by, \"a\"))\n")) == "")
+  assert(Programs.codes(run(head .. "print(next(row, 1))\n")) ~= "", "a record's named fields are not its elements")
+  local array = run(head .. "if next(xs) == nil then print(1) end\n")
+  assert(Programs.codes(array) == "not_assignable", Programs.codes(array))
+  local walked = run(head .. "for i, v in next, xs do print(i, v) end\nfor i, v in next, row do print(i, v) end\n")
+  assert(Programs.codes(walked) == "not_assignable record_as_map", Programs.codes(walked))
+  assert(assert(walked.errors[1]).fix:find("ipairs(xs)", 1, true) ~= nil, assert(walked.errors[1]).fix)
+  assert(assert(array.errors[1]).fix:find("test an array with `#xs == 0`", 1, true) ~= nil, assert(array.errors[1]).fix)
+end
+
 local function test_a_gsub_call_refined_to_one_overload_is_checked_against_that_overload()
   -- With only callbacks declared, a pattern of one position capture leaves one overload, its callback taking the
   -- integer: the call is checked against it, not against the first one declared.
@@ -331,6 +442,49 @@ local function test_a_gsub_call_refined_to_one_overload_is_checked_against_that_
   assert(#r.before == 0, table.concat(r.before, " "))
   local got = Programs.codes(r)
   assert(got == "", "got " .. got)
+end
+
+local function test_a_gsub_of_one_table_overload_is_held_to_the_key_it_is_read_by()
+  -- With only one overload declared, the table is still read by the first capture, which `()` makes an integer.
+  local lines: mut {string} = {}
+  for line in (stdlib() .. "\n"):gmatch("([^\n]*)\n") do
+    if line:find("^    gsub: ") == nil or line:find("repl: {string:", 1, true) ~= nil then
+      lines[#lines + 1] = line
+    end
+  end
+  local function gsub(pattern: string): string
+    local source = "local m: {string: string} = { a = \"b\" }\nlocal s = (\"abc\"):gsub(\"" .. pattern .. "\", m)\nprint(s)\n"
+    local r = Programs.standard(prelude(), table.concat(lines, "\n"), source)
+    assert(#r.before == 0, table.concat(r.before, " "))
+    return Programs.codes(r)
+  end
+  assert(gsub("a") == "", gsub("a"))
+  assert(gsub("()") ~= "", "a position read as a key of strings")
+end
+
+local function test_an_iterator_called_directly_returns_nil_at_the_end()
+  local _ = lines_have({
+    { source = "local a: string? = io.lines(\"x\")()", codes = "" },
+    { source = "local b: string = io.lines(\"x\")()", codes = "nil_not_allowed" },
+    { source = "local c: string = (\"a\"):gmatch(\"a\")()", codes = "nil_not_allowed" },
+    { source = "local d, e = (\"a=1\"):gmatch(\"(%w)=(%w)\")()", codes = "" },
+    { source = "local f: string = d", codes = "nil_not_allowed" },
+    { source = "local step, words, start = ipairs({ \"a\" })", codes = "" },
+    { source = "local at, word = step(words, start)", codes = "" },
+    { source = "local word_text: string = word", codes = "nil_not_allowed" },
+    { source = "local code_of, letters, first = utf8.codes(\"a\")", codes = "" },
+    { source = "local place: integer = (code_of(letters, first))", codes = "nil_not_allowed" },
+    { source = "for byte, code in utf8.codes(\"a\") do local sum: integer = byte + code end", codes = "" },
+    { source = "local next_of, m, from = pairs({ [\"a\"] = 1 })", codes = "" },
+    { source = "local key: string = (next_of(m, from))", codes = "nil_not_allowed" },
+    { source = "local before_first: string = from", codes = "nil_not_allowed" },
+    { source = "for k, v in next_of, m, from do local sum: integer = #k + v end", codes = "" },
+    -- a `for` ends there, so its variables are never nil
+    { source = "for w in (\"a\"):gmatch(\"a\") do local s: string = w end", codes = "" },
+    { source = "for k, v in (\"a=1\"):gmatch(\"(%w)=(%w)\") do local s: string = k .. v end", codes = "" },
+    { source = "for l in io.lines(\"x\") do local s: string = l end", codes = "" },
+    { source = "for i, w in ipairs({ \"a\" }) do local seen: string = w local where: integer = i end", codes = "" },
+  })
 end
 
 local function test_collectgarbage_step_answers_whether_the_cycle_ended_and_a_setting_or_a_mode_the_previous_one()
@@ -391,14 +545,6 @@ local function test_table_sort_without_a_comparator_takes_numbers_and_strings_on
   assert(refusal.fix:find("pass a comparator", 1, true) ~= nil, refusal.fix)
 end
 
-local function test_the_typed_coroutine_records_can_be_written_against_the_real_declarations()
-  local r = lines_have({
-    { source = "local function body(h: Yielder<integer, nil>): string return \"done\" end", codes = "" },
-    { source = "local co: Coroutine<integer, string, nil> = coroutine.create(body)", codes = "" },
-  })
-  assert(#r.before == 0, table.concat(r.before, " "))
-end
-
 local function test_the_declaration_files_have_no_error_of_their_own()
   local found = Programs.declared(prelude(), stdlib())
   assert(#found == 0, table.concat(found, "\n"))
@@ -409,7 +555,7 @@ local function test_the_declaration_files_have_no_error_of_their_own()
   assert(broken[1] == "lang/prelude.d.tl: float_key", table.concat(broken, "\n"))
 end
 
-local function test_a_file_is_a_userdata_record_and_a_debug_function_takes_a_typed_coroutine()
+local function test_a_file_is_a_userdata_record_and_a_debug_function_takes_a_coroutine()
   local _ = lines_have({
     { source = "local made: FILE = {}", codes = "literal_shape" },
     { source = "local co = coroutine.create(function() end)", codes = "" },

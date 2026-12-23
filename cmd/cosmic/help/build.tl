@@ -84,14 +84,14 @@
 ---   status is 4.
 --- - An import cycle, a `global` in a declaration file, or a source that
 ---   cannot be read stops the whole tree, and nothing is written.
---- - A failure to write exits 1, and the refusal is still named.
+--- - A failure to write exits 5, and the refusal is still named.
 --- @public
 
 local Flags = require("cosmic.flags")
 
 local command: Flags.Command = {
   about = "write an executable per cmd/<name>/main.tl",
-  usage = "[path...]",
+  usage = "[options] [path...]",
   examples = {
     { line = "", about = "write an executable per program" },
     { line = "--host cmd/tally", about = "write one program, native to this system" },

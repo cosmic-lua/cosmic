@@ -24,17 +24,17 @@ local Test = require("cosmic.test")
 local String = require("cosmic.string")
 
 --- Every tree build.zig compiles C from: the core's own, the vendored
---- libraries' and the patches it applies to them, and build.zig itself,
---- which names them and passes the compiler's definitions.
+--- libraries' and the patches it applies to them, and build.zig and
+--- internal/build/vendor_libs.zig, which name them and pass the compiler's definitions.
 Test.policy{
   grants = {
     { path = "build.zig", letters = "r" },
+    { path = "internal/build/vendor_libs.zig", letters = "r" },
     { path = "core/", letters = "r" },
     { path = "patch/", letters = "r" },
     { path = "vendor/aws-lc/", letters = "r" },
     { path = "vendor/bzip2/", letters = "r" },
     { path = "vendor/cares/", letters = "r" },
-    { path = "vendor/curl/", letters = "r" },
     { path = "vendor/expat/", letters = "r" },
     { path = "vendor/lua/", letters = "r" },
     { path = "vendor/mimalloc/", letters = "r" },
@@ -50,8 +50,8 @@ Test.policy{
   },
 }
 
---- The vendored libraries build.zig compiles C from, each walked whole.
-local LIBRARIES <const> = { "aws-lc", "bzip2", "cares", "curl", "expat", "lua", "mimalloc", "miniz",
+--- The vendored libraries vendor_libs.zig compiles C from, each walked whole.
+local LIBRARIES <const> = { "aws-lc", "bzip2", "cares", "expat", "lua", "mimalloc", "miniz",
   "nanopb", "sha1dc", "simdutf", "sqlite", "sqlite-ext", "xz", "yyjson", "zstd" }
 
 --- The vendored trees build.zig patches that hold no C: the Teal
@@ -167,6 +167,7 @@ local function sites(): {string:{string}}
     end
   end
   scan("build.zig")
+  scan("internal/build/vendor_libs.zig")
   return found
 end
 
@@ -218,7 +219,7 @@ local function test_asking_keeps_what_a_line_at_a_time_would()
 end
 
 local function test_every_library_build_zig_compiles_is_walked()
-  local source = assert(Fs.read("build.zig"))
+  local source = assert(Fs.read("build.zig")) .. assert(Fs.read("internal/build/vendor_libs.zig"))
   local walked: mut {string:boolean} = {}
   for _, library in ipairs(LIBRARIES) do
     walked[library] = true
@@ -357,11 +358,11 @@ local function test_no_environment_variable_steers_dispatch()
 end
 
 --- zstd chooses its BMI2 code by the processor only under
---- DYNAMIC_BMI2, which build.zig defines as 0 for zstd's compile; the
+--- DYNAMIC_BMI2, which vendor_libs.zig defines as 0 for zstd's compile; the
 --- sites named for zstd read nothing on that ground alone.
 local function test_zstd_dispatch_is_compiled_out()
-  local build = assert(Fs.read("build.zig"))
-  assert(build:find('"-DDYNAMIC_BMI2=0"', 1, true) ~= nil, "build.zig no longer turns zstd's dispatch off")
+  local build = assert(Fs.read("internal/build/vendor_libs.zig"))
+  assert(build:find('"-DDYNAMIC_BMI2=0"', 1, true) ~= nil, "vendor_libs.zig no longer turns zstd's dispatch off")
   local macros = assert(Fs.read("vendor/zstd/lib/common/portability_macros.h"))
   assert(macros:find("#ifndef DYNAMIC_BMI2", 1, true) ~= nil, "zstd no longer takes DYNAMIC_BMI2 from outside")
 end

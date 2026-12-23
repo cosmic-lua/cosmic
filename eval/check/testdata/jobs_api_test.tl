@@ -5,7 +5,7 @@ local jobs = require("jobs")
 local function test_a_plan_fills_in_what_a_job_leaves_out()
   local plan, why = jobs.plan('{"b": {"cmd": ["/bin/true"]}}')
   assert(plan ~= nil, why)
-  local job: jobs.Job = plan.jobs["b"]
+  local job: jobs.Job = assert(plan.jobs["b"], "no job b")
   assert(job.name == "b", "name " .. tostring(job.name))
   assert(#job.cmd == 1 and job.cmd[1] == "/bin/true", "cmd")
   assert(#job.needs == 0, "needs")
@@ -19,9 +19,9 @@ local function test_a_plan_keeps_each_field()
   local plan, why = jobs.plan([[{"a": {"cmd": ["/bin/sh", "-c", "exit 0"], "timeout": 0.5,
     "retries": 2, "env": {"X": "1"}, "cwd": "/tmp", "needs": []}}]])
   assert(plan ~= nil, why)
-  local job = plan.jobs["a"]
+  local job = assert(plan.jobs["a"], "no job a")
   assert(job.cmd[3] == "exit 0", "cmd")
-  assert(job.timeout * 4 == 2, "timeout " .. tostring(job.timeout))
+  assert((job.timeout or 0) * 4 == 2, "timeout " .. tostring(job.timeout))
   assert(job.retries + 1 == 3 and math.type(job.retries) == "integer", "retries")
   assert(job.env["X"] == "1", "env")
   assert(job.cwd == "/tmp", "cwd")
@@ -72,9 +72,10 @@ local function test_a_plan_refuses_the_first_problem_exactly()
       "job a: needs unknown job ghost" },
   }
   for _, case in ipairs(cases) do
-    local plan, why = jobs.plan(case[1])
-    assert(plan == nil, "a plan for " .. case[1])
-    assert(why == case[2], case[1] .. " -> '" .. tostring(why) .. "', wanted '" .. case[2] .. "'")
+    local text, wanted = assert(case[1]), assert(case[2])
+    local plan, why = jobs.plan(text)
+    assert(plan == nil, "a plan for " .. text)
+    assert(why == wanted, text .. " -> '" .. tostring(why) .. "', wanted '" .. wanted .. "'")
   end
 end
 
@@ -93,5 +94,5 @@ local function test_status_holds_the_five_words()
   for _, status in ipairs(all) do
     seen[status] = true
   end
-  assert(seen["interrupted"] and #all == 5)
+  assert(seen["interrupted"] == true and #all == 5)
 end

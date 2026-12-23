@@ -42,9 +42,11 @@ Three facts shape the answer:
    repository that holds the project root (`Git.open(root, true)`, which
    reads no GIT_DIR: a git hook sets it, and the worktree would then be the
    project root, not the repository's top), reads HEAD and its commit, and
-   runs `status` once. Every program of that build carries the same stamp.
+   runs `status` once, and once in each submodule under the project
+   root that is checked out at its commit. Every program of that build
+   carries the same stamp.
    A program built with `--host` or `--arch`, and the copy written to
-   `--out`, carry the same database and so the same stamp.
+   `-o`, carry the same database and so the same stamp.
 3. **`+modified` means the files built may not be the commit's.** It is set
    when `status` shows any change under the project root: staged, unstaged,
    unmerged, untracked (not ignored), or a file whose change cosmic.git
@@ -54,13 +56,15 @@ Three facts shape the answer:
    gone, whatever `status` says of it: an ignored source, a file marked
    `--assume-unchanged` or `--skip-worktree`, one a sparse checkout left
    out, and one a link leads to, inside the repository or out of it.
-   Three clean checkouts are `+modified` for good, because nothing shows
+   A submodule where the build looks is held to the same rules, against the
+   commit the project's commit records for it; one the build reaches
+   that is not checked out at that commit is `+modified`.
+   Two clean checkouts are `+modified` for good, because nothing shows
    that what they build is the commit's: one whose sources git writes with
-   other line ends (`eol=crlf`), one with a link to an absolute path the
-   build reads through, and one with a submodule where the build looks,
-   since cosmic.git opens no submodule that git made. An ignored file the build
+   other line ends (`eol=crlf`), and one with a link to an absolute path the
+   build reads through. An ignored file the build
    does not read (`*.log`, `.env`) does not count, nor does a program an
-   earlier build wrote under the `--out` directory, nor a change outside
+   earlier build wrote under the `-o` directory, nor a change outside
    the project root that no link leads the build to.
 4. **`--stamp` fails where it cannot stamp.** Outside a git checkout, in a
    repository with no commit, or when git cannot be read, the build fails
@@ -131,7 +135,10 @@ Three facts shape the answer:
 - A build with `--stamp` takes one `status` more: it reads the index,
   stats every tracked file, and walks the worktree for untracked files.
   From a clean tree it also hashes each file the build reads.
-  Like `git status`, it may refresh the stat data in the index.
+  Like `git status`, it may refresh the stat data in the index. Where
+  that shows no change, each submodule under the project root that is
+  checked out at its commit takes a `status` too, and the list of files of
+  each submodule of the repository, checked out at its commit, is read.
 - Two builds of one commit from a clean tree are byte-identical, stamp
   included. Two builds of different commits differ in the stamp row, and
   in nothing else that the commit does not change.

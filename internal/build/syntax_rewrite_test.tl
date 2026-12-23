@@ -1,17 +1,14 @@
 --- Correctness probes for raw structural splices and comment-loss refusals in [`internal.build.syntax_rewrite`].
 local Array = require("cosmic.array")
 local Ast = require("lang.ast")
-local Match = require("internal.build.syntax_match")
 local Node = require("internal.build.syntax_node")
 local Rewrite = require("internal.build.syntax_rewrite")
 local Test = require("cosmic.test")
+local SyntaxFixture = require("internal.build.syntax_fixture")
 
 Test.policy{}
 
-local function pattern_ok(source: string): Match.Pattern
-  local pattern, why = Match.compile(source)
-  return (assert(pattern, why))
-end
+local pattern_ok = SyntaxFixture.pattern
 
 local function rewritten(source: string, pattern: string, replacement: string, keep?: function(Ast.Node): boolean):
     Rewrite.Result

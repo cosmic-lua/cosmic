@@ -528,15 +528,15 @@ end
 --- file under `patch/` that is no record, and the vendored tree, are not.
 local function test_own_tree_lists_a_patch_record_s_own_todos()
   local root = assert(Fs.mkdtemp("cosmic-todos-test-"))
-  assert(Fs.mkdirs(root .. "/patch/curl"))
-  assert(Fs.mkdirs(root .. "/vendor/curl"))
-  assert(Fs.write(root .. "/patch/curl/01-x.txt", record_text))
+  assert(Fs.mkdirs(root .. "/patch/lua"))
+  assert(Fs.mkdirs(root .. "/vendor/lua"))
+  assert(Fs.write(root .. "/patch/lua/01-x.txt", record_text))
   -- The same bytes elsewhere, staged first, are scanned as the record is:
   -- a file's TODOs are kept by its bytes alone.
   assert(Fs.mkdirs(root .. "/aaa"))
   assert(Fs.write(root .. "/aaa/copy.txt", record_text))
-  assert(Fs.write(root .. "/patch/curl/notes.md", text({ "# TODO: not a record" })))
-  assert(Fs.write(root .. "/vendor/curl/PIN", text({ "# TODO: upstream's pin" })))
+  assert(Fs.write(root .. "/patch/lua/notes.md", text({ "# TODO: not a record" })))
+  assert(Fs.write(root .. "/vendor/lua/PIN", text({ "# TODO: upstream's pin" })))
   local handle = assert(work.open(root))
   assert(work.stage(handle, { own = true }))
   local listed = assert(todos.list(handle.db, root)).todos
@@ -551,8 +551,8 @@ local function test_own_tree_lists_a_patch_record_s_own_todos()
   table.sort(seen)
   assert(table.concat(seen, "|") == "aaa/copy.txt:2: drop this once upstream takes it|" ..
       "aaa/copy.txt:9: ours, once ci/cosmic-driver.pin names a release carrying it|" ..
-      "patch/curl/01-x.txt:2: drop this once upstream takes it|" ..
-      "patch/curl/01-x.txt:9: ours, once ci/cosmic-driver.pin names a release carrying it",
+      "patch/lua/01-x.txt:2: drop this once upstream takes it|" ..
+      "patch/lua/01-x.txt:9: ours, once ci/cosmic-driver.pin names a release carrying it",
     table.concat(seen, "|"))
   local hits: mut {string} = {}
   for id in pairs((assert(todos.search(handle.db, "\"cosmic-driver.pin\"")))) do
@@ -560,7 +560,7 @@ local function test_own_tree_lists_a_patch_record_s_own_todos()
     assert(where, "a hit is a todo listed above")
     hits[#hits + 1] = where
   end
-  assert(#hits == 1 and hits[1] == "patch/curl/01-x.txt:9", table.concat(hits, " "))
+  assert(#hits == 1 and hits[1] == "patch/lua/01-x.txt:9", table.concat(hits, " "))
   assert(work.close(handle))
   assert(Fs.remove_tree(root))
 end
@@ -710,7 +710,7 @@ local function test_todos_refuses_a_held_database_of_another_schema(tmp: string)
     env = { COSMIC_BUILD_CACHE = "0", COSMIC_BUILD_HOME = assert(Env.get("COSMIC_BUILD_HOME")) } })
   assert(held:exec("ROLLBACK"))
   assert(held:close())
-  assert(result.code == 1, tostring(result.code) .. ": " .. result.stdout .. result.stderr)
+  assert(result.code == 5, tostring(result.code) .. ": " .. result.stdout .. result.stderr)
   assert(result.stderr:find("another tool's", 1, true), result.stderr)
   assert(not result.stdout:find("a.tl", 1, true), result.stdout)
 end
@@ -741,7 +741,7 @@ local function test_todos_reads_a_held_database_only_where_its_own_code_staged_i
   local other = invoke.run({ "todos", "list" }, { cwd = root, env = env })
   assert(held:exec("ROLLBACK"))
   assert(held:close())
-  assert(other.code == 1, tostring(other.code) .. ": " .. other.stdout .. other.stderr)
+  assert(other.code == 5, tostring(other.code) .. ": " .. other.stdout .. other.stderr)
   assert(other.stderr:find("was staged by the tool of boot hash another tool", 1, true), other.stderr)
   assert(not other.stdout:find("a.tl", 1, true), other.stdout)
 end
@@ -756,9 +756,21 @@ local function test_todos_takes_a_command_and_an_overlay_of_items(tmp: string)
   assert(Fs.write(root .. "/a.tl", text({ "-- TODO: tidy the data reader once the pin moves" })))
   local env = { COSMIC_BUILD_CACHE = "0", COSMIC_BUILD_HOME = assert(Env.get("COSMIC_BUILD_HOME")) }
   local bare = invoke.run({ "todos" }, { cwd = root, env = env })
-  assert(bare.code == 2 and bare.stderr:find("give a command", 1, true) ~= nil, bare.stderr)
   local alone = invoke.run({ "todos", "list" }, { cwd = root, env = env })
   assert(alone.code == 0 and alone.stdout:find("a.tl:1: ", 1, true) ~= nil, alone.stdout .. alone.stderr)
+  assert(bare.code == 0 and bare.stdout == alone.stdout, bare.stdout .. bare.stderr)
+  local oldest = invoke.run({ "todos", "--oldest" }, { cwd = root, env = env })
+  assert(oldest.code == 0 and oldest.stdout == alone.stdout, oldest.stdout .. oldest.stderr)
+  local json = invoke.run({ "todos", "--json" }, { cwd = root, env = env })
+  assert(json.code == 0 and json.stdout:find('^{"last":1,"line":1,"path":"a.tl","text":"[^\n]+"}\n$') ~= nil,
+    json.stdout .. json.stderr)
+  for _, word in ipairs({ "list", "a.tl" }) do
+    local late = invoke.run({ "todos", "--oldest", word }, { cwd = root, env = env })
+    assert(late.code == 2 and late.stdout == "" and late.stderr:find("name the command first", 1, true) ~= nil, late.stderr)
+  end
+  local mistyped = invoke.run({ "todos", "--oldset" }, { cwd = root, env = env })
+  assert(mistyped.code == 2 and mistyped.stderr:find("no such option: --oldset; did you mean --oldest?", 1, true) ~= nil,
+    mistyped.stderr)
   local added = invoke.run({ "todos", "--overlay", overlay, "add", "--title", "json-skip-bom", "--area", "json",
     "--source", "a test", "--what", "Decode skips a UTF-8 BOM at the start.",
     "--why", "Files from Windows tools start with one.", "--check", "cosmic/json_test.tl decodes a BOM file" },
@@ -779,6 +791,11 @@ local function test_todos_takes_a_command_and_an_overlay_of_items(tmp: string)
   assert(stale.code == 0 and stale.stdout:find("json-skip-bom", 1, true) ~= nil and
       stale.stdout:find("cosmic/json_test.tl; the tree has cosmic/json/json_test.tl", 1, true) ~= nil and
       stale.stdout:find("sandbox-hold-ports", 1, true) == nil, stale.stdout .. stale.stderr)
+  -- With `--json` the items are left out, so a search that finds no TODO finds nothing.
+  local lines = invoke.run({ "todos", "--overlay", overlay, "list", "--json" }, { cwd = root, env = env })
+  assert(lines.code == 0 and lines.stdout == json.stdout, lines.stdout .. lines.stderr)
+  local nothing = invoke.run({ "todos", "--overlay", overlay, "list", "--json", "windows" }, { cwd = root, env = env })
+  assert(nothing.code == 1 and nothing.stdout == "", nothing.stdout .. nothing.stderr)
   -- With no overlay, the TODOs alone are listed.
   assert(alone.stdout:find("json-skip-bom", 1, true) == nil, alone.stdout)
   local through_env = invoke.run({ "todos", "list" }, { cwd = root,

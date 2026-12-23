@@ -159,7 +159,7 @@ local function test_a_lone_file_may_not_require_a_library_module_its_directory_k
   local source = "local router = require(\"cosmic.web.router\")\nprint(router)\n"
   local code, why = Pipeline.lone("p.tl", source, project)
   assert(code == nil and why:find("p.tl:1:16: cosmic.web.router is private to its directory in the standard library, " ..
-      "and a project may not require it: require cosmic.web in its place, or ask that the module say `--- @public`", 1,
+      "and a project may not require it (project_refusal): require cosmic.web in its place, or ask that the module say `--- @public`", 1,
     true) ~= nil, tostring(why))
   local _, entry_why = Pipeline.lone("p.tl", "local web = require(\"cosmic.web\")\nprint(web)\n", project)
   assert(entry_why:find("is private to its directory", 1, true) == nil, entry_why)

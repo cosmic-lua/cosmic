@@ -213,7 +213,7 @@ local function test_a_zone_is_read_only()
   rawset(ny as {string:string}, "name", "X][!evil=1") -- checked: cast_refused
   assert(Time.format_rfc3339(0, ny, { zone_name = true }) ==
       "1969-12-31T19:00:00-05:00[America/New_York]")
-  rawset(ny as {string:any}, "name", nil) -- checked: array_of_optional, cast_refused*2
+  rawset(ny as {string:any}, "name", nil) -- checked: array_of_optional, cast_refused
   assert(ny.name == "America/New_York")
 end
 
@@ -760,15 +760,11 @@ local function test_local_zone_names_a_carried_zone(tmp: string)
   assert(lz(nil, missing, tmp .. "/timezone").name == "Asia/Kolkata")
   -- The link wins over /etc/timezone, which may be stale.
   assert(lz(nil, tmp .. "/linked", tmp .. "/timezone").name == "Europe/Berlin")
-  -- A link to a zone the binary does not carry, or /etc/timezone
-  -- naming none, is passed over.
-  assert(Fs.symlink(tmp .. "/share/zoneinfo/Nowhere/Nothing", tmp .. "/unknown"))
-  assert(lz(nil, tmp .. "/unknown", tmp .. "/timezone").name == "Asia/Kolkata")
   -- /etc/timezone's first line that is neither blank nor a comment.
   assert(Fs.write(tmp .. "/commented", "\239\187\191# written by hand\n\n\tAsia/Kolkata\r\n"))
   assert(lz(nil, tmp .. "/copied", tmp .. "/commented").name == "Asia/Kolkata")
   assert(Fs.write(tmp .. "/garbage", "../../etc/passwd\n"))
-  assert(rawequal(lz(nil, tmp .. "/unknown", tmp .. "/garbage"), Time.UTC))
+  assert(rawequal(lz(nil, tmp .. "/copied", tmp .. "/garbage"), Time.UTC))
 
   -- TZ set and empty, or ":", is UTC, as glibc, musl and tzcode have it,
   -- /etc/localtime or not.
@@ -801,6 +797,28 @@ local function test_local_zone_names_a_carried_zone(tmp: string)
     local z, why = Time.local_zone({ tz = tz, localtime = missing, timezone = missing })
     assert(z == nil and tostring(why):find("^time: ") ~= nil, tz)
   end
+end
+
+--- On a host in a zone the binary does not carry, the local zone fails rather than being UTC or
+--- another zone: the failure names the file, the zone and the way to a newer database.
+local function test_a_host_in_a_missing_zone_is_not_taken_for_utc(tmp: string)
+  local missing = tmp .. "/none"
+  assert(Fs.symlink("/usr/share/zoneinfo/Nowhere/Newly_Added", tmp .. "/linked"))
+  assert(Fs.write(tmp .. "/timezone", "Nowhere/Written\n"))
+  assert(Fs.write(tmp .. "/garbage", "../../etc/passwd\n"))
+  local function refused(localtime: string, timezone: string, file: string, name: string)
+    local none, why = Time.local_zone({ unset = true, localtime = localtime, timezone = timezone })
+    assert(none == nil, "a zone for " .. name)
+    assert(why.message:find(file .. ": no time zone " .. name .. ":", 1, true) ~= nil, why.message)
+    assert(why.message:find("`cosmic pack <this program> -o <copy> --refresh tzdata`", 1, true) ~= nil, why.message)
+  end
+  refused(tmp .. "/linked", missing, tmp .. "/linked", "Nowhere/Newly_Added")
+  refused(tmp .. "/linked", tmp .. "/garbage", tmp .. "/linked", "Nowhere/Newly_Added")
+  refused(missing, tmp .. "/timezone", tmp .. "/timezone", "Nowhere/Written")
+  -- The link's is the host's zone, whatever /etc/timezone still says.
+  refused(tmp .. "/linked", tmp .. "/timezone", tmp .. "/linked", "Nowhere/Newly_Added")
+  assert(Fs.write(tmp .. "/stale", "Asia/Kolkata\n"))
+  refused(tmp .. "/linked", tmp .. "/stale", tmp .. "/linked", "Nowhere/Newly_Added")
 end
 
 --- A date on a zone's calendar, and a date read as the first moment of

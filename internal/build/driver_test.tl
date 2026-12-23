@@ -10,10 +10,10 @@ local Node = require("internal.build.syntax_node")
 local Types = require("lang.types")
 local Programs = require("lang.check_programs")
 local TreeProgram = require("internal.build.tree_program")
+local Withheld = require("internal.build.withheld")
 local Scopes = require("lang.scopes")
 local StandardMeant = require("internal.build.standard_meant")
 local Test = require("cosmic.test")
-local Truthy = require("lang.truthy")
 local support = require("internal.build.test_support_fixture")
 
 Test.policy{}
@@ -110,6 +110,78 @@ local function test_two_modules_that_require_each_others_types_are_lowered_which
       local result = assert(build:result(name, true))
       assert(#result.errors == 0, name .. " after " .. first .. ": " .. codes_of(result.errors))
     end
+  end
+end
+
+--- What a build of `files` that lowers `first` before the others says of the types of the locals of `use.tl`, then the errors of each module.
+local function said_from(files: {{string}}, first: string): string
+  local build = build_of(files)
+  build:lower({ first })
+  local out: mut {string} = {}
+  local used = assert(build:result("use", true))
+  for _, stat in ipairs(used.chunk.body.stats) do
+    if stat.kind == "Local" and stat.types[1] ~= nil then
+      local t = assert(assert(used.lowered).types[Ast.base(assert(stat.types[1])).id])
+      out[#out + 1] = Types.display(t)
+    end
+  end
+  for _, name in ipairs({ "a", "c", "use" }) do
+    out[#out + 1] = name .. ":" .. codes_of(assert(build:result(name, true)).declared)
+  end
+  return table.concat(out, " ")
+end
+
+--- An alias of one module of a circle is a type of the other whichever module is asked for first, and never one that names nothing.
+local function test_declaration_files_that_require_each_other_have_the_same_types_from_each_side()
+  local function files(a: string, c: string): {{string}}
+    return {
+      { "a.d.tl", "local type C = require(\"c\")\nlocal record A\n" .. a .. "end\nreturn A\n" },
+      { "c.d.tl", "local type A = require(\"a\")\nlocal record C\n" .. c .. "end\nreturn C\n" },
+      { "use.tl", "local type A = require(\"a\")\nlocal type C = require(\"c\")\nlocal x: A.T? = nil\nlocal y: C.T? = nil\nreturn 1\n" },
+    }
+  end
+  local cases: {{string}} = {
+    { "  type T = C.S\n  type S = string\n", "  type T = A.S\n  type S = integer\n", "integer? string? a: c: use:" },
+    -- Through an alias of its own module, and one with a type parameter.
+    { "  type T = C.T\n  type S<K> = {K}\n", "  type U = A.S<integer>\n  type T = {string: U}\n",
+      "{string: {integer}}? {string: {integer}}? a: c: use:" },
+    -- An alias that reaches itself with no array between is refused once, where the circle closes.
+    { "  type T = C.T\n", "  type T = A.T\n", "invalid invalid a: c:alias_cycle use:" },
+  }
+  for _, case in ipairs(cases) do
+    for _, first in ipairs({ "a", "c", "use" }) do
+      local said = said_from(files(case[1]!, case[2]!), first)
+      assert(said == case[3], "from " .. first .. ": " .. said)
+    end
+  end
+  -- A chain of aliases that goes from one module to the other and back is held to the length of one in a module.
+  local a_links: mut {string} = { "  type T = C.L1\n" }
+  local c_links: mut {string} = { "  type T = integer\n" }
+  for i = 1, 149 do
+    a_links[#a_links + 1] = ("  type L%d = C.L%d\n"):format(i, i + 1)
+    c_links[#c_links + 1] = ("  type L%d = A.L%d\n"):format(i, i)
+  end
+  c_links[#c_links + 1] = "  type L150 = integer\n"
+  local long = said_from(files(table.concat(a_links), table.concat(c_links)), "a")
+  assert(long:find("type_too_deep", 1, true) ~= nil, long)
+  -- One that reaches itself through an array is a type, though the array is in one module and the use in the other.
+  local recursive = files("  type T = string | {C.T}\n", "  type T = A.T\n")
+  local from_a = said_from(recursive, "a")
+  assert(from_a == said_from(recursive, "c") and from_a:find("a: c: use:", 1, true) ~= nil, from_a)
+end
+
+--- What a module of a circle returns may be a value of what another returns, and that of a third, whatever their names.
+local function test_what_the_modules_of_a_circle_return_is_found_through_one_another()
+  for _, names in ipairs({ { "a", "b", "c" }, { "c", "b", "a" }, { "b", "c", "a" } }) do
+    local x, y, z = names[1]!, names[2]!, names[3]!
+    local build = build_of({
+      { x .. ".tl", "local type M = require(\"" .. y .. "\")\nlocal x: M = { n = 1 }\nreturn x\n" },
+      { y .. ".tl", "local type M = require(\"" .. z .. "\")\nlocal x: M.R = { n = 1 }\nreturn x\n" },
+      { z .. ".d.tl", "local type X = require(\"" .. x .. "\")\nlocal record Z\n  record R\n    n: integer\n  end\n  x: X\nend\nreturn Z\n" },
+      { "use.tl", "local type X = require(\"" .. x .. "\")\nlocal v: X = { n = 1 }\nreturn v\n" },
+    })
+    local errors = codes_of(assert(build:result("use", true)).errors)
+    assert(errors == "", table.concat(names, " ") .. ": " .. errors)
   end
 end
 
@@ -319,8 +391,13 @@ local FOUR_MARKED <const> = "local a: integer = 1.5 -- checked: not_assignable\n
 local function test_an_error_with_no_marker_is_refused_with_its_place_and_the_marker_it_lacks()
   local build = build_of({ { "m.tl", FOUR } })
   local result = assert(build:result("m", true))
-  local lines = build:held(result, true)
+  local held = build:held(result, true)
+  local lines = Driver.texts(held)
   assert(#lines == 10, table.concat(lines, "\n"))
+  -- Each error is told with its problem, and each count with what it counts.
+  local first, count = assert(held[1]), assert(assert(held[2]).count)
+  assert(assert(first.problem).code == "float_key" and assert(first.problem).y == 5 and first.count == nil and first.file == "m.tl")
+  assert(assert(held[2]).problem == nil and count.code == "float_key" and count.line == 5 and count.count == 1 and count.marked == 0)
   assert(support.nth(lines, 1):find("m.tl:5:", 1, true) and support.nth(lines, 1):find("(float_key)", 1, true), lines[1])
   assert(lines[2] == "m.tl: 1 error of float_key in its declarations on line 5, marked 0; follow the fix above rather than add a marker",
     lines[2])
@@ -331,21 +408,21 @@ end
 local function test_a_marker_on_the_line_of_an_error_holds_it_and_only_that_error()
   local build = build_of({ { "m.tl", FOUR_MARKED } })
   local result = assert(build:result("m", true))
-  assert(#build:held(result, true) == 0, table.concat(build:held(result, true), "\n"))
+  assert(#build:held(result, true) == 0, table.concat(Driver.texts(build:held(result, true)), "\n"))
   -- the marker of another stage holds nothing: `float_key` here is a finding of `declared`
   local wrong = build_of({ { "m.tl", (FOUR_MARKED:gsub("%-%- declared: float_key", "-- checked: float_key")) } })
-  local told = wrong:held(assert(wrong:result("m", true)), true)
+  local told = Driver.texts(wrong:held(assert(wrong:result("m", true)), true))
   assert(#told > 0 and table.concat(told, "\n"):find("(float_key)", 1, true) ~= nil, table.concat(told, "\n"))
   -- one marker less leaves that line refused
   local fewer = build_of({ { "m.tl", (FOUR_MARKED:gsub("local d: integer = 4.5 %-%- checked: not_assignable", "local d: integer = 4.5", 1)) } })
-  local left = fewer:held(assert(fewer:result("m", true)), true)
+  local left = Driver.texts(fewer:held(assert(fewer:result("m", true)), true))
   assert(#left == 2 and left[2]:find("on line 4, marked 0", 1, true) ~= nil, table.concat(left, "\n"))
 end
 
 --- A project holds no marker: its errors are refused whatever its text marks.
 local function test_a_project_is_held_by_no_marker()
   local build = build_of({ { "m.tl", FOUR_MARKED } })
-  local told = build:held(assert(build:result("m", true)), false)
+  local told = Driver.texts(build:held(assert(build:result("m", true)), false))
   assert(#told == 10, table.concat(told, "\n"))
   for _, line in ipairs(told) do
     assert(not line:find("marker", 1, true), "no marker to add in a project: " .. line)
@@ -355,12 +432,12 @@ end
 local function test_an_error_of_a_free_code_is_not_refused_in_its_stage_alone()
   local build = build_of({ { "m.tl", FOUR } })
   local result = assert(build:result("m", true))
-  local told = build:held(result, false, { checked = { "not_assignable" } })
+  local told = Driver.texts(build:held(result, false, { checked = { "not_assignable" } }))
   assert(#told == 2 and told[2]:find("float_key", 1, true) ~= nil, table.concat(told, "\n"))
   assert(#build:held(result, false, { checked = { "not_assignable" }, declared = { "float_key" } }) == 0)
   -- `float_key` is a finding of `declared` here: free in `checked` it is still refused, and a code free in a stage that
   -- does not have it frees nothing
-  local other = build:held(result, false, { checked = { "float_key", "not_assignable" } })
+  local other = Driver.texts(build:held(result, false, { checked = { "float_key", "not_assignable" } }))
   assert(#other == 2 and other[2]:find("1 error of float_key in its declarations", 1, true) ~= nil, table.concat(other, "\n"))
   assert(#build:held(result, false, { scoped = { "not_assignable" } }) == 10)
 end
@@ -378,7 +455,7 @@ end
 local function test_a_module_that_does_not_parse_is_refused_for_its_syntax_alone()
   local build = build_of({ { "m.tl", "local x = = 1\n" } })
   local result = assert(build:result("m", true))
-  local lines = build:held(result, true)
+  local lines = Driver.texts(build:held(result, true))
   assert(#lines >= 1, table.concat(lines, "\n"))
   assert(support.nth(lines, 1):find("m.tl:1:", 1, true), table.concat(lines, "\n"))
   for _, line in ipairs(lines) do
@@ -613,11 +690,11 @@ end
 
 local function test_a_module_whose_bodies_were_not_checked_is_told_so_by_held_and_a_declaration_file_is_not()
   local build = build_of({ { "m.tl", FOUR }, { "d.d.tl", "local record D\n  n: integer\nend\nreturn D\n" } })
-  local unchecked = build:held(assert(build:result("m", false)), true)
+  local unchecked = Driver.texts(build:held(assert(build:result("m", false)), true))
   assert(#unchecked >= 1, "told")
   assert(unchecked[#unchecked]:find("m.tl: its bodies were not checked", 1, true) ~= nil, table.concat(unchecked, "\n"))
   assert(#build:held(assert(build:result("d", false)), true) == 0)
-  local checked = build:held(assert(build:result("m", true)), true)
+  local checked = Driver.texts(build:held(assert(build:result("m", true)), true))
   assert(#checked > 2 and not checked[#checked]:find("not checked", 1, true))
 end
 
@@ -637,23 +714,16 @@ local function test_a_source_written_from_another_file_is_the_module_it_says_and
   -- a guide's findings are told under the file it comes from, and no marker holds them: the text the build writes from
   -- another file has none
   local result = assert(build:result("doc.guides.x", true))
-  local told = build:held(result, true)
+  local held = build:held(result, true)
+  local told = Driver.texts(held)
   assert(#told == 2 and told[1]:find("^doc/guides/x.md:4:") ~= nil, table.concat(told, "\n"))
+  assert(assert(held[1]).file == "doc/guides/x.md" and assert(assert(held[1]).problem).y == 4)
   -- a declaration written from a header is told under the header
   local declared = assert(build:result("cosmic.sys", false))
   assert(codes_of(declared.declared) == "float_key", codes_of(declared.errors))
-  local refused = build:held(declared, true)
+  local refused = Driver.texts(build:held(declared, true))
   assert(#refused == 2, table.concat(refused, "\n"))
   assert(assert(refused[2]):find("^core/sys.h: 1 error of float_key") ~= nil, table.concat(refused, "\n"))
-end
-
-local function test_every_source_tells_the_generator_what_is_never_false_and_the_text_the_checker_read()
-  local text = "local n = 3\nlocal s = n > 2 and 1 or 2\nreturn s\n"
-  -- a source is read as it is written, and the generator is told what the rule knows
-  local written = Driver.new({ globals = {}, adjust = nil, external = {}, types = false })
-  written:provide(Driver.files(Driver.index({ { "m.tl", text } }, nothing)))
-  local two = assert(written:parsed("m"))
-  assert(two.never_false == Truthy.never_false and two.text == text)
 end
 
 --- The Lua the generator writes of the module `m` of `text`.
@@ -661,7 +731,7 @@ local function lua_of(text: string): string
   local build = Driver.new({ globals = {}, adjust = nil, external = {}, types = false })
   build:provide(Driver.files(Driver.index({ { "m.tl", text } }, nothing)))
   local read = assert(build:parsed("m"))
-  return Codegen.generate(read.chunk, read.scoped, read.never_false).text
+  return Codegen.generate(read.chunk, read.scoped).text
 end
 
 --- The value `if c then (v as T) else "z"` gives for `v` of `value`, a lie about the type `T`: what the program gives is `v`.
@@ -967,26 +1037,6 @@ local function test_a_cycle_of_modules_keeps_the_errors_of_the_check_that_waited
   assert(build:result("a", true) == nil)
 end
 
-local function test_the_scratch_build_reads_a_module_without_lowering_it_in_the_build()
-  local build = build_of({
-    { "box.tl", RECORD },
-    { "use.tl", "local Box = require(\"box\")\nlocal b: Box = { n = 1 }\nreturn b\n" },
-  })
-  local scratch = build:scratch()
-  assert(scratch ~= build and build:scratch() == scratch, "one scratch build, made when first asked for")
-  scratch:lower({ "use" })
-  assert(assert(scratch:result("use", true)).lowered ~= nil)
-  scratch:retire_all(function(outcome: Driver.Outcome): boolean
-    return outcome.module == "box"
-  end)
-  assert(scratch:retired("use") and not scratch:retired("box"), "what the answer keeps is not retired")
-  scratch:retire_all()
-  assert(scratch:retired("box"))
-  -- nothing was met in this build
-  assert(build.program.modules["use"] == nil and build.program.modules["box"] == nil and not build:retired("use"))
-  assert(#assert(build:result("use", true)).errors == 0)
-end
-
 local function test_a_replacement_is_read_as_written_and_keeps_what_the_module_was()
   local files = { { "m_test.tl", "local function test_x()\nend\n" }, { "d.tl", "return 1\n" } }
   local build = Driver.new({ globals = {}, adjust = nil, external = {}, types = false })
@@ -1115,6 +1165,26 @@ end
 local function test_a_missing_module_with_no_candidate_gets_no_hint()
   local bare = { "use.tl", "local m = require(\"nope\")\nreturn m\n" }
   assert(refusal_of({ { "b/m.tl", "return 2\n" }, bare }, "use") == "the project has no module `nope`")
+end
+
+--- The fix of a `require` of a library the language declares: one a program has is a global to use directly, and one that
+--- `adjust` takes away (as a build does `io`) is not, though no catalog of the replacements is loaded here.
+local function test_a_withheld_library_is_never_said_to_be_used_directly()
+  assert(package.loaded["cosmic.removed"] == nil, "the catalog's words stand for the checker's, so this tests nothing")
+  local function fix_of(name: string): string
+    local index = Driver.index({ { "use.tl", "local m = require(\"" .. name .. "\")\nprint(m)\n" } }, nothing)
+    local build = Driver.new({
+      globals = { Driver.declarations("std", "std.d.tl", Programs.library, {}) },
+      adjust = Withheld.adjust, external = {}, types = false, library = { math = true, io = true },
+    })
+    build:provide(Driver.files(index))
+    local first = assert(assert(build:result("use", true)).errors[1])
+    assert(first.code == "require_unknown" and not first.removed, first.code)
+    return first.fix
+  end
+  assert(fix_of("math"):find("`math` is a global the language declares", 1, true) == 1, fix_of("math"))
+  assert(fix_of("io"):find("use it directly", 1, true) == nil, fix_of("io"))
+  assert(fix_of("io"):find("`cosmic docs` lists them", 1, true) ~= nil, fix_of("io"))
 end
 
 local function test_a_hint_names_only_what_the_file_may_require()

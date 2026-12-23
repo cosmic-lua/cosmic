@@ -84,13 +84,14 @@ local function test_a_parameter_declared_outside_the_library_is_recorded_and_pas
   assert(#met == 1 and assert(met[1]).kind == "parameter")
 end
 
---- A field written or a value returned in the library's code that its declaration refuses ends the call, as a
+--- A field written, a value returned or a local in the library's code that its declaration refuses ends the call, as a
 --- parameter does, and is recorded.
-local function test_a_field_or_return_in_the_library_raises_and_is_recorded()
+local function test_a_field_return_or_local_in_the_library_raises_and_is_recorded()
   worker.install_checks()
   for _, case in ipairs({
       { spec = "f;cosmic/boundary_hook_fake.tl:9;field;integer", says = "field violated at cosmic/boundary_hook_fake.tl:9" },
       { spec = "r;cosmic/boundary_hook_fake.tl:12;Fake.g;integer", says = "return value violated at cosmic/boundary_hook_fake.tl:12" },
+      { spec = "l;cosmic/boundary_hook_fake.tl:14;;x=integer", says = "local violated at cosmic/boundary_hook_fake.tl:14: local x is string" },
   }) do
     local before = #worker.violations()
     local ok, why = pcall(function() worker.cross(case.spec, "text") end)
@@ -99,12 +100,12 @@ local function test_a_field_or_return_in_the_library_raises_and_is_recorded()
   end
 end
 
---- A test under cosmic/ writes a wrong value on purpose, to see it refused, so a field it writes or a value it returns
---- is recorded and passes.
-local function test_a_field_or_return_in_a_library_test_is_recorded_and_passes()
+--- A test under cosmic/ writes a wrong value on purpose, to see it refused, so a field it writes, a value it returns or
+--- a local it declares is recorded and passes.
+local function test_a_field_return_or_local_in_a_library_test_is_recorded_and_passes()
   worker.install_checks()
   for _, spec in ipairs({ "f;cosmic/boundary_hook_fake_test.tl:9;field;integer",
-      "r;cosmic/boundary_hook_fake_test.tl:12;Fake.g;integer" }) do
+      "r;cosmic/boundary_hook_fake_test.tl:12;Fake.g;integer", "l;cosmic/boundary_hook_fake_test.tl:14;;x=integer" }) do
     local before = #worker.violations()
     worker.cross(spec, "text")
     assert(#met_since(before) == 1, spec)

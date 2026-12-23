@@ -29,7 +29,7 @@ end)
 --- The modules of the verbs ([`cmd/cosmic/verb_list.tl`]) and what only they read: `-e` loads the checker it
 --- checks its chunk with, and none of these.
 local verbs <const>: {string} = {
-  "internal.build.test", "cmd.cosmic.test", "internal.build.fix", "cmd.cosmic.fix", "internal.build.lsp", "internal.build.embed", "cmd.cosmic.build", "cmd.cosmic.lsp", "cmd.cosmic.sql",
+  "internal.build.test", "internal.build.test_selection", "cmd.cosmic.test", "internal.build.fix", "cmd.cosmic.fix", "internal.build.lsp", "internal.build.embed", "cmd.cosmic.build", "cmd.cosmic.lsp", "cmd.cosmic.sql",
   "cmd.cosmic.cache", "cmd.cosmic.json", "cmd.cosmic.hash", "cmd.cosmic.codec", "cmd.cosmic.archive", "cmd.cosmic.fetch", "cmd.cosmic.time",
   "cmd.cosmic.rand", "cmd.cosmic.compile", "cmd.cosmic.docs", "cmd.cosmic.uses", "cmd.cosmic.todos", "cmd.cosmic.bom", "cmd.cosmic.refresh", "cmd.cosmic.release",
   "cmd.cosmic.sandbox", "cmd.cosmic.version", "cmd.cosmic.help", "cmd.cosmic.verb_list", "cmd.cosmic.cli", "cosmic.flags",
@@ -64,10 +64,7 @@ local function evaluate(tmp: string, chunk: string, args?: {string}): Child.Resu
   return result
 end
 
---- Whether the child's stderr holds `text`.
-local function says(r: Child.Result, text: string): boolean
-  return (r.stderr or ""):find(text, 1, true) ~= nil
-end
+local says = tool_fixture.says
 
 --- The one-liner of the command-line guide takes the library as a file does, by a literal `require`.
 local function test_e_runs_a_chunk_that_requires_the_library(tmp: string)

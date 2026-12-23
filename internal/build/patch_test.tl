@@ -119,6 +119,8 @@ local function test_a_malformed_record_is_refused_by_name()
     { text = "file: a\nnote: n\n--- find\na\nb\n--- end\n", refusal = "no '--- replace' line" },
     { text = "file: a\nnote: n\n--- find\na\n--- replace\nb\n", refusal = "no '--- end' line" },
     { text = "file: a\nnote: n\n--- find\n--- replace\nb\n--- end\n", refusal = "the find block is empty" },
+    { text = record("a", "a", "b") .. "--- find\nc\n--- replace\nd\n--- end\n", refusal = "text after the '--- end' line" },
+    { text = record("a", "a", "b") .. "\n", refusal = "text after the '--- end' line" },
   }
   for _, case in ipairs(cases) do
     local parsed, err = Patch.parse(case.text, "bad.txt")
@@ -193,7 +195,7 @@ local function test_records_writing_the_same_bytes_name_the_same_tree(dir: strin
 end
 
 --- A prepared tree's use is dated in a sibling `<tree>.used`, before the tree is looked for, each time it is named --
---- found as well as written -- so internal/build/zig.tl's [`Zig.retire_unused`] keeps the trees builds still name.
+--- found as well as written -- so internal/build/retire.tl keeps the trees builds still name.
 local function test_a_prepared_tree_is_dated_each_time_it_is_named(dir: string)
   local root = dir .. "/root"
   checkout(root, { ["a.h"] = "one\n" })

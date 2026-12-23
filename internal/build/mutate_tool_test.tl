@@ -78,8 +78,8 @@ local function invoke(root: string, tmp: string, words: {string}): Ran
 end
 
 --- Each refusal is told: the one the test reaches caught, the one it does not survived, the one a comment accepts
---- accepted, and the one a comment accepts though the test reaches it caught all the same. The run fails, and the
---- file is as it was.
+--- accepted, and the one a comment accepts though the test reaches it caught all the same. A caught one is told as it is
+--- caught, and the rest at the end. The run fails, and the file is as it was.
 local function test_each_refusal_is_told_and_the_file_put_back(tmp: string)
   local root = project(tmp)
   local ran = invoke(root, tmp, { "--mutate", "suite/gate.tl" })
@@ -90,8 +90,8 @@ local function test_each_refusal_is_told_and_the_file_put_back(tmp: string)
     lines[#lines + 1] = line:match("^(suite/gate.tl:%d+ [%a ]+):") or line
   end
   assert(table.concat(lines, "\n") == table.concat({
-    "suite/gate.tl:5 caught", "suite/gate.tl:6 survived", "suite/gate.tl:8 accepted",
-    "suite/gate.tl:10 marked but caught" }, "\n"), said)
+    "suite/gate.tl:5 caught", "suite/gate.tl:10 marked but caught", "suite/gate.tl:6 survived",
+    "suite/gate.tl:8 accepted" }, "\n"), said)
   assert(ran.out:find("suite/gate.tl:6 survived: if n > 100 then return false, \"too big\" end", 1, true), said)
   assert(ran.out:find("suite/gate.tl:8 accepted: redundant: n > 100 refuses it first", 1, true), said)
   assert(ran.out:find("suite/gate.tl:5 caught: test: FAIL  suite.gate_test test_check", 1, true), said)
@@ -112,6 +112,32 @@ local function test_named_lines_alone_are_mutated(tmp: string)
   assert(refused.result.code == 2, refused.out .. refused.err)
   assert(refused.err:find("suite/gate.tl:4 is no refusal; 4 refusals there", 1, true), refused.err)
   assert(assert(Fs.read(root .. "/suite/gate.tl")) == GATE, "the run left the file changed")
+end
+
+--- One edit is tried in place of the refusals, whichever line the tests reached, and one whose text is not in the file
+--- once is refused before a test runs; the file, with what it holds that is not committed, stays as it was.
+local function test_one_edit_is_tried(tmp: string)
+  local root = project(tmp)
+  local function tried(words: {string}): Ran
+    local line: mut {string} = { "--mutate", "suite/gate.tl" }
+    for _, word in ipairs(words) do
+      line[#line + 1] = word
+    end
+    local ran = invoke(root, tmp, line)
+    assert(assert(Fs.read(root .. "/suite/gate.tl")) == GATE, "the run left the file changed")
+    return ran
+  end
+  local caught = tried({ "--old", "\"negative\"", "--new", "\"low\"" })
+  assert(caught.result.ok and caught.out:match("^suite/gate.tl:5 caught: [^\n]*test_check[^\n]*\n$") ~= nil,
+    caught.out .. caught.err)
+  local kept = tried({ "--old", "\"huge\"", "--new", "\"vast\"" })
+  assert(kept.result.code == 1 and kept.out:match("^suite/gate.tl:8 survived: [^\n]*\n$") ~= nil, kept.out .. kept.err)
+  local broken = tried({ "--old", "n < 0", "--new", "n <" })
+  assert(broken.result.code == 1 and broken.out:find("suite/gate.tl:5 not compiled: [^\n]*:5:%d+: ") == 1, broken.out)
+  local many = tried({ "--old", "return false", "--new", "return true" })
+  assert(many.result.code == 2 and many.out == "" and
+      many.err:find("suite/gate.tl holds the text of --old 4 times", 1, true) ~= nil, many.err)
+  assert(tried({ "--old", "x" }).result.code == 2)
 end
 
 --- A file a killed run left mutated is put back before the next run starts.
@@ -174,6 +200,42 @@ local function test_a_later_stage_judges_what_the_first_lets_through(tmp: string
     named.out .. named.err)
 end
 
+--- A stage runs once on the file as it is and once with every refusal that reached it off; after that only a test that
+--- failed there runs, on each refusal alone.
+local function test_a_stage_runs_once_for_all_the_refusals_it_lets_through(tmp: string)
+  local root = project(tmp)
+  local function door_test(name: string, claim: string): string
+    return "local Fs = require(\"cosmic.fs\")\nlocal door = require(\"suite.door\")\n\n" ..
+      "local function test_" .. name .. "()\n" ..
+      "  local told, _ = Fs.read([[" .. tmp .. "/" .. name .. "]])\n" ..
+      "  assert(Fs.write([[" .. tmp .. "/" .. name .. "]], (told or \"\") .. \"x\"))\n" ..
+      "  assert(" .. claim .. ")\nend\n"
+  end
+  local more: mut {string} = {}
+  for n = 11, 14 do
+    more[#more + 1] = "  if n == " .. tostring(n) .. " then return false, \"" .. tostring(n) .. "\" end\n"
+  end
+  local gate = GATE:gsub("  return true, \"\"\n", function(last: string): string
+    return table.concat(more) .. last
+  end)
+  assert(Fs.write(root .. "/suite/gate.tl", gate))
+  assert(Fs.write(root .. "/suite/gate_test.tl", "local gate = require(\"suite.gate\")\n\n" ..
+      "local function test_fine()\n  assert(gate.check(5))\nend\n"))
+  assert(Fs.write(root .. "/suite/door.tl", "local gate = require(\"suite.gate\")\n\nlocal record door\nend\n\n" ..
+      "function door.open(n: integer): boolean\n  local open, _ = gate.check(n)\n  return open\nend\n\n" ..
+      "return door\n"))
+  assert(Fs.write(root .. "/suite/door_fine_test.tl", door_test("fine", "door.open(5)")))
+  assert(Fs.write(root .. "/suite/door_low_test.tl", door_test("low", "not door.open(-1)")))
+  local ran = invoke(root, tmp, { "--mutate", "suite/gate.tl" })
+  local said = ran.out .. ran.err
+  assert(ran.out:find("suite/gate.tl:5 caught: test: FAIL  suite.door_low_test test_low", 1, true) == 1, said)
+  assert(ran.out:find("suite/gate.tl:6 survived", 1, true) ~= nil and
+      ran.out:find("suite/gate.tl:10 accepted", 1, true) ~= nil, said)
+  assert(assert(Fs.read(tmp .. "/fine")) == "xx", "the test no refusal turns on ran " .. assert(Fs.read(tmp .. "/fine")))
+  assert(assert(Fs.read(tmp .. "/low")) == ("x"):rep(2 + 8), "the test that failed ran " .. assert(Fs.read(tmp .. "/low")))
+  assert(assert(Fs.read(root .. "/suite/gate.tl")) == gate, "the run left the file changed")
+end
+
 --- An edit made to the file while a run goes is never written over: the run stops, and leaves the edit. The test makes
 --- it once, on the file as it is, so that a mutant written after it would show.
 local function test_an_edit_made_during_a_run_is_kept(tmp: string)
@@ -200,7 +262,7 @@ end
 local function test_a_mutant_undone_during_its_run_gets_no_verdict(tmp: string)
   local root = project(tmp)
   assert(Fs.write(root .. "/suite/gate_undo_test.tl", "local Fs = require(\"cosmic.fs\")\n" ..
-      "local _ = require(\"suite.gate\")\n\nlocal function test_undo()\n" ..
+      "local gate = require(\"suite.gate\")\n\nlocal function test_undo()\n  local _, _ = gate.check(5)\n" ..
       "  assert(Fs.write([[" .. root .. "/suite/gate.tl]], [==[\n" .. GATE .. "]==]))\nend\n"))
   local ran = invoke(root, tmp, { "--mutate", "suite/gate.tl:6" })
   assert(ran.result.code == 5 and ran.out == "", ran.out .. ran.err)
@@ -212,7 +274,7 @@ end
 local function test_an_edit_over_a_mutant_is_kept_with_the_original(tmp: string)
   local root = project(tmp)
   assert(Fs.write(root .. "/suite/gate_over_test.tl", "local Fs = require(\"cosmic.fs\")\n" ..
-      "local _ = require(\"suite.gate\")\n\nlocal function test_over()\n" ..
+      "local gate = require(\"suite.gate\")\n\nlocal function test_over()\n  local _, _ = gate.check(5)\n" ..
       "  local text = assert(Fs.read([[" .. root .. "/suite/gate.tl]]))\n" ..
       "  if text:find(\") and \" .. \"false\", 1, true) == nil then return end\n" ..
       "  assert(Fs.write([[" .. root .. "/suite/gate.tl]], text .. \"-- an edit\\n\"))\nend\n"))

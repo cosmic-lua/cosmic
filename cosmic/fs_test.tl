@@ -199,6 +199,12 @@ local function test_rename_failure_preserves_destination_and_cleans_its_temp(tmp
   assert(created ~= "" and not assert(Fs.status(created)).exists)
 end
 
+local function test_a_failed_rename_names_both_paths(tmp: string)
+  local ok, why = Fs.rename(tmp .. "/absent", tmp .. "/b")
+  assert(not ok and why.path == tmp .. "/absent" and why.errno == sys.ENOENT)
+  assert(tostring(why) == tmp .. "/absent: rename to " .. tmp .. "/b: No such file or directory", tostring(why))
+end
+
 --- A file begun with `create` is a stage of `write`: nothing is at the
 --- path until `close`, `abort` leaves the old file, and a failure is
 --- sticky and names the caller's path, never the temporary file's.
@@ -466,6 +472,23 @@ local function test_set_mtime_defaults_to_a_whole_second_and_checks_ns(tmp: stri
   assert(st.mtime == 4000 and st.mtime_ns == 0, tostring(st.mtime) .. "." .. tostring(st.mtime_ns))
   Test.raises(function() local _, _ = Fs.set_mtime(path, 4000, 1000000000) end, "fs: nanoseconds are outside [0, 1e9)")
   Test.raises(function() local _, _ = Fs.set_mtime(path, 4000, -1) end)
+end
+
+--- A file being written takes its time before it is at its path, and has
+--- it there; one that is closed takes none.
+local function test_a_staged_file_takes_its_mtime_before_close(tmp: string)
+  local path = tmp .. "/file"
+  local w = assert(Fs.create(path))
+  assert(w:write("contents"))
+  assert(w:set_mtime(2000, 123456789))
+  assert(not Fs.status(path)!.exists)
+  Test.raises(function() local _, _ = w:set_mtime(2000, 1000000000) end, "fs: nanoseconds are outside [0, 1e9)")
+  assert(w:close())
+  local st = assert(sys.stat(path))
+  assert(st.mtime == 2000 and st.mtime_ns == 123456789, tostring(st.mtime) .. "." .. tostring(st.mtime_ns))
+  local late, why = w:set_mtime(3000)
+  assert(late == nil and tostring(why) == path .. ": the file is closed", tostring(why))
+  assert(assert(sys.stat(path)).mtime == 2000)
 end
 
 local function test_chmod_sets_the_bits_stat_reads_back(tmp: string)
@@ -1147,6 +1170,37 @@ local function test_output_writes_a_fifo_in_place(tmp: string)
   -- `/dev/stdout` is the process's own: `create` refuses to replace it.
   local made, made_trouble = Fs.create("/dev/stdout")
   assert(made == nil and tostring(made_trouble):find("own descriptors", 1, true) ~= nil, tostring(made_trouble))
+end
+
+--- An output written again keeps the permissions of the file it replaces, unless the caller names a mode.
+local function test_output_keeps_the_mode_of_the_file_it_replaces(tmp: string)
+  local function mode_of(path: string): integer
+    return assert(Fs.stat(path)).mode & 0x1ff
+  end
+  local private = tmp .. "/private"
+  assert(Fs.write(private, "old", 0x180)) -- 0600
+  assert(Fs.write_output(private, "new"))
+  assert(assert(Fs.read(private)) == "new")
+  assert(mode_of(private) == 0x180, ("%o"):format(mode_of(private)))
+  -- A link is replaced by a file as private as the one it names.
+  assert(sys.symlink(private, tmp .. "/link"))
+  assert(Fs.write_output(tmp .. "/link", "by link"))
+  assert(assert(sys.lstat(tmp .. "/link")).kind == "file" and mode_of(tmp .. "/link") == 0x180)
+  assert(assert(Fs.read(private)) == "new")
+  -- A link whose file cannot be looked at is replaced by a file only its writer reads.
+  assert(sys.symlink("loop", tmp .. "/loop"))
+  assert(Fs.write_output(tmp .. "/loop", "x"))
+  assert(assert(sys.lstat(tmp .. "/loop")).kind == "file" and mode_of(tmp .. "/loop") == 0x180)
+  -- An executable stays one.
+  assert(Fs.write(tmp .. "/program", "old", 0x1c0)) -- 0700
+  assert(Fs.write_output(tmp .. "/program", "new"))
+  assert(mode_of(tmp .. "/program") == 0x1c0)
+  -- A mode given is the file's, and a new file gets the default, as `write` gives it.
+  assert(Fs.write_output(tmp .. "/program", "newer", 0x180))
+  assert(mode_of(tmp .. "/program") == 0x180)
+  assert(Fs.write(tmp .. "/plain", "x"))
+  assert(Fs.write_output(tmp .. "/made", "x"))
+  assert(mode_of(tmp .. "/made") == mode_of(tmp .. "/plain"))
 end
 
 --- Benches. A whole-file read and write of 1 MiB, and a directory of 1000 files listed, walked and stat'd, all in

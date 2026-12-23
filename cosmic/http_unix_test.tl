@@ -78,13 +78,17 @@ local Http = require("cosmic.http")
 local Clock = require("cosmic.clock")
 local Net = require("cosmic.net")
 return function(argv: {string}): integer
-  local got = assert(Http.get("http://files.test:8080/hello?x=1", { timeout_ns = Clock.seconds(60), via = Net.unix((argv[1] or "")) }))
-  local _, _ = Fs.put(Fs.stdout, tostring(got.status) .. " " .. got.body)
+  local versions: {Http.Version} = { "1.1", "2" }
+  for _, version in ipairs(versions) do
+    local got = assert(Http.get("http://files.test:8080/hello?x=" .. version, { timeout_ns = Clock.seconds(60),
+      via = Net.unix((argv[1] or "")), version = version }))
+    local _, _ = Fs.put(Fs.stdout, tostring(got.status) .. " " .. got.body .. "\n")
+  end
   return 0
 end
 ]])
-  assert(said == "200 body of /hello", said)
-  assert(seen == "/hello?x=1 @files.test:8080", seen)
+  assert(said == ("200 body of /hello\n"):rep(2), said)
+  assert(seen == "/hello?x=1.1 @files.test:8080|/hello?x=2 @files.test:8080", seen)
 end
 
 --- A caller that is no task sends a body larger than the socket holds
@@ -543,7 +547,7 @@ local function test_a_signal_is_the_readers_wherever_the_request_was_sent(tmp: s
     end
     local _ = past_head(conn)
     assert(conn:write("HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nabcd"))
-    local _ = conn:read()
+    local _, _ = conn:read()
   end, [[
 local Fs = require("cosmic.fs")
 local Http = require("cosmic.http")

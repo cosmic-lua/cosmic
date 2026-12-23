@@ -137,6 +137,9 @@ local record link_index
     resolved_by: string?
   end
 
+  --- The row of `meta` a tool's database names its library by ([`link_index.library_digest`]).
+  library_key: string
+
   --- A library of nothing: links name the projection's own symbols alone.
   mut none: Library
 end
@@ -145,19 +148,39 @@ link_index.none = {
   identity = "",
 }
 
+link_index.library_key = "library_docs"
+
+--- The digest of what a project's links may read of the library in `db` ([`add_library`]): the modules it covers, which
+--- are public, each row of its docs but the text and the line, which no link reads, and the names its modules bind. It
+--- holds the names every module binds, since a name may be followed through a module with no docs, so a new `require`
+--- in one moves it too. The builder of a tool's database records it there ([`internal.build.writer`]'s `carried`) under
+--- [`link_index.library_key`]. Nil and why where `db` cannot be read.
+function link_index.library_digest(db: Sqlite.Handle): string?, string
+  local row, trouble = db:one("SELECT lower(hex(sha256(" ..
+      "coalesce((SELECT group_concat(quote(path), char(10)) FROM (" .. symbols.owned_modules("") .. ")), '') " ..
+      "|| char(10, 10) || " ..
+      Stamp.joined("quote(path)", "public_modules", "path") .. " || char(10, 10) || " ..
+      Stamp.joined("quote(id) || ' ' || quote(module) || ' ' || quote(symbol) || ' ' || quote(source_symbol) || ' ' || " ..
+          "quote(file) || ' ' || quote(kind) || ' ' || quote(signature) || ' ' || quote(exported)", "docs", "id") ..
+      " || char(10, 10) || " ..
+      Stamp.joined("quote(path) || ' ' || quote(name) || ' ' || quote(requires)", "bound", "path, name") .. ")))")
+  if row == nil then return nil, tostring(trouble) end
+  return row:text(1), ""
+end
+
 --- The standard library of the binary running this build: its own
---- database, named by its `boot_hash`, which is over every file of the
---- tree it was built from ([`internal.build.identity.record_fingerprint`]), each
---- source whose docs it carries and the analyzer that read them
---- included. A binary with none carries no database, and no docs. What
+--- database, named by the digest of the docs a link reads there
+--- ([`link_index.library_digest`]), so a tool rebuilt with the same docs
+--- resolves a project's links to the same rows; or by its `boot_hash`,
+--- which is over every file of the tree it was built from
+--- ([`internal.build.identity.record_fingerprint`]), where it records none.
+--- A binary with neither carries no database, and no docs. What
 --- the store refuses (a test that does not declare `store`) is said as
 --- the library's.
--- TODO: sign a digest of the docs the binary carries rather than its
--- boot_hash, once writer.carried records one in meta: a binary whose
--- docs did not change rewrites a project's projection once.
 function link_index.running(): link_index.Library
+  local docs = Store.meta("library_docs")
   return {
-    identity = "binary " .. (Store.meta("boot_hash") or ""),
+    identity = if docs ~= nil then "library " .. docs else "binary " .. (Store.meta("boot_hash") or "") end,
     databases = function(): {Sqlite.Handle}?, string
       -- The binary's own is last, after any a process attached.
       local ok, all = pcall(Store.databases)
@@ -373,20 +396,27 @@ local record Listing
   --- The names in it, each in lower case, since a disk may find a file by another case of its name. Nil where it
   --- cannot be listed, or holds a name that is not ASCII, which a disk may find by yet other spellings.
   names?: {string:boolean}
+  --- The digest of the names as listed, where there are `names`.
+  digest?: string
+  --- Whether it lists what the digest it was asked with was of; it has neither of the above then.
+  same: boolean
 end
 
-local function listing_of(directory: string): Listing
+local function listing_of(directory: string, last?: string): Listing
   local status, _ = Fs.status(directory)
-  if status == nil then return { gone = false } end
-  if not status.is_dir then return { gone = true } end
+  if status == nil then return { gone = false, same = false } end
+  if not status.is_dir then return { gone = true, same = false } end
   local entries, _ = Fs.list(directory)
-  if entries == nil then return { gone = false } end
+  if entries == nil then return { gone = false, same = false } end
+  -- No name holds a slash.
+  local digest = Hash.hex_sha256(table.concat(entries, "/"))
+  if digest == last then return { gone = false, same = true } end
   local names: mut {string:boolean} = {}
   for _, name in ipairs(entries) do
-    if name:find("[\128-\255]") ~= nil then return { gone = false } end
+    if name:find("[\128-\255]") ~= nil then return { gone = false, same = false } end
     names[name:lower()] = true
   end
-  return { gone = false, names = names }
+  return { gone = false, names = names, digest = digest, same = false }
 end
 
 --- The directory and the name of `path` where the listing of the one can say that nothing is at the other: false for a
@@ -402,10 +432,11 @@ end
 --- Whether nothing is, now, at any of `names` (a line each) in `directory`, where an earlier call found nothing. Most
 --- of what a tree's links ask of the disk is a name that is no file's, a shortcut's looked for in the directory of the
 --- file that holds it and in the root, so a listing of each directory answers for thousands of stats. It says so only
---- of a name no entry has in any case; any other is looked at.
-local function still_absent(directory: string, names: string): boolean
-  local listing = listing_of(directory)
-  if listing.gone then return true end
+--- of a name no entry has in any case; any other is looked at. `last` is the digest of the last listing that held none
+--- of `names` in any case ([`none_listed`]): where the directory lists the same, no name is compared.
+local function still_absent(directory: string, names: string, last?: string): boolean
+  local listing = listing_of(directory, last)
+  if listing.gone or listing.same then return true end
   local entries = listing.names
   for name in names:gmatch("[^\n]+") do
     if entries == nil or entries[name:lower()] ~= nil then
@@ -414,6 +445,18 @@ local function still_absent(directory: string, names: string): boolean
     end
   end
   return true
+end
+
+--- The digest of what `directory` lists now where that holds none of `names` in any case, for [`still_absent`]; nil
+--- otherwise. It compares the names with the listing it digests, since a file may have come since each was looked for.
+local function none_listed(directory: string, names: {string}): string?
+  local listing = listing_of(directory)
+  local entries = listing.names
+  if entries == nil then return nil end
+  for _, name in ipairs(names) do
+    if entries[name:lower()] ~= nil then return nil end
+  end
+  return listing.digest
 end
 
 --- The memo an earlier [`link_index.pending`] kept under `fingerprint`, and
@@ -437,6 +480,8 @@ local function recalled(db: Database, fingerprint: string, unread?: boolean): li
   local matched, asked = false, false
   local kept_digest: string? = nil
   local kept_signed = ""
+  -- The digest of each directory's listing, whose rows ("a listing") come before the names ("absent").
+  local listed: mut {string:string} = {}
   for _, row in ipairs(kept) do
     local what, path, value, found = row:text(1), row:text(2), row:text(3), row:integer(4) == 1
     if what == "fingerprint" then
@@ -454,8 +499,10 @@ local function recalled(db: Database, fingerprint: string, unread?: boolean): li
         return nil, false, nil, ""
       end
       memo.kinds[path] = value
+    elseif what == "a listing" then
+      listed[path] = value
     elseif what == "absent" then
-      if not still_absent(path, value) then return nil, false, nil, "" end
+      if not still_absent(path, value, listed[path]) then return nil, false, nil, "" end
       if unread ~= true then
         for name in value:gmatch("[^\n]+") do
           memo.kinds[path .. "/" .. name] = ""
@@ -514,6 +561,8 @@ local function remember(db: Database, fingerprint: string, code: string, root: s
     for directory, names in pairs(absent) do
       table.sort(names)
       add("absent", directory, table.concat(names, "\n"))
+      local listed = none_listed(directory, names)
+      if listed ~= nil then add("a listing", directory, listed) end
     end
     for path, answer in pairs(memo.reals) do
       add("real", path, answer[1])
@@ -659,14 +708,14 @@ function link_index.digest(db: Database, root: string, library: link_index.Libra
   return pending.digest, ""
 end
 
---- The `docs` of the projection under `qualifier`, held in memory, with
+--- Adds to `out` the `docs` of the database under `qualifier`, with
 --- each module it covers ([`symbols.owned_modules`]) set in `held`.
-local function index_of(db: Database, qualifier: string,
-                        held: mut {string: boolean}): symbol_index.Index?, string
-  local out = symbol_index.new()
+--- `database` tells its rows from another's.
+local function add_docs(out: symbol_index.Index, db: Database, qualifier: string, database: integer,
+                        held: mut {string: boolean}): boolean, string
   local modules, modules_trouble = db:rows(symbols.owned_modules(qualifier))
   if modules == nil then
-    return nil, tostring(modules_trouble)
+    return false, tostring(modules_trouble)
   end
   for _, row in ipairs(modules) do
     symbol_index.module(out, row:text(1))
@@ -676,18 +725,14 @@ local function index_of(db: Database, qualifier: string,
     "SELECT module, symbol, source_symbol, file, kind, signature, exported, id FROM " ..
       qualifier .. "docs ORDER BY module, exported DESC, id")
   if rows == nil then
-    return nil, tostring(trouble)
+    return false, tostring(trouble)
   end
   for _, row in ipairs(rows) do
     symbol_index.add(out, { module = row:text(1), symbol = row:text(2), source_symbol = row:text(3),
       file = row:text(4), kind = row:text(5), signature = row:text(6), exported = row:integer(7) == 1,
-      shown = true, database = 1, id = row:integer(8) })
+      shown = true, database = database, id = row:integer(8) })
   end
-  local bound, bound_trouble = symbol_index.add_bound(out, db, qualifier)
-  if not bound then
-    return nil, bound_trouble
-  end
-  return out, ""
+  return symbol_index.add_bound(out, db, qualifier)
 end
 
 --- Adds to `index` the rows of `library`'s databases that `cosmic docs`
@@ -748,11 +793,12 @@ local record Answer
 end
 
 --- A function that resolves one of `pending`'s links against the `docs` of
---- the projection under `qualifier`: its [`Answer`], false where it names
+--- the projection under `qualifier`, and of the database under `beside`
+--- where that is given: its [`Answer`], false where it names
 --- no one thing, or nil and why. The symbols are read the first time a
 --- link is resolved, so a fill that resolves none reads none.
 local function resolving(db: Database, pending: link_index.Pending,
-                         qualifier: string): function(link_index.Raw): (Answer | boolean) | (nil, string)
+                         qualifier: string, beside?: string): function(link_index.Raw): (Answer | boolean) | (nil, string)
   local held: mut {string: boolean} = {}
   local index: symbol_index.Index = symbol_index.new()
   local resolver: link_resolve.Resolver? = nil
@@ -812,11 +858,14 @@ local function resolving(db: Database, pending: link_index.Pending,
   local root = pending.root
   return function(raw: link_index.Raw): (Answer | boolean) | (nil, string)
     if resolver == nil then
-      local indexed, index_trouble = index_of(db, qualifier, held)
-      if indexed == nil then
+      local indexed, index_trouble = add_docs(index, db, qualifier, 1, held)
+      -- The library's databases are numbered from 2.
+      if indexed and beside ~= nil then
+        indexed, index_trouble = add_docs(index, db, beside, 0, held)
+      end
+      if not indexed then
         return nil, index_trouble
       end
-      index = indexed
       resolver = link_resolve.resolver(remembering(root, pending.memo, symbols_of, member_of))
     end
     local using = assert(resolver)
@@ -856,6 +905,13 @@ local function resolving(db: Database, pending: link_index.Pending,
     end
     return false
   end
+end
+
+--- The row of `links` for `raw`, which names `answer`.
+local function row_of(raw: link_index.Raw, answer: Answer): link_index.Row
+  return { module = answer.module, symbol = answer.symbol, path = answer.path, anchor = answer.anchor,
+    from_file = raw.from_file, line = raw.line, column = raw.column, from_module = raw.from_module,
+    kind = answer.kind, form = raw.form, source = raw.source, text = raw.text }
 end
 
 --- Writes `rows` to the projection's `links` under `qualifier`, in key order.
@@ -1008,12 +1064,7 @@ function link_index.fill(db: Database, pending: link_index.Pending,
       now[key] = answer
     end
     if answer is Answer then
-      rows[#rows + 1] = {
-        module = answer.module, symbol = answer.symbol, path = answer.path, anchor = answer.anchor,
-        from_file = raw.from_file, line = raw.line, column = raw.column,
-        from_module = raw.from_module, kind = answer.kind, form = raw.form,
-        source = raw.source, text = raw.text,
-      }
+      rows[#rows + 1] = row_of(raw, answer)
     end
   end
   local written, write_trouble = write_rows(db, rows, qualifier)
@@ -1044,6 +1095,47 @@ function link_index.fill(db: Database, pending: link_index.Pending,
     end
   end
   return true, ""
+end
+
+--- Writes to the `links` of the database under `kept` each of `pending`'s links that names a symbol of a module whose
+--- rows that database holds, and the projection under `qualifier` lacks ([`internal.build.left_rows`]). Only a link
+--- that the projection takes for no symbol can: one it does not resolve, and one to the file of such a module, whose
+--- label may name a symbol of it. One that names a symbol of each stays the projection's. A link that such a
+--- module makes is among its own rows.
+function link_index.fill_kept(db: Database, pending: link_index.Pending, qualifier: string,
+                              kept: string): boolean, string
+  local modules, modules_trouble = db:rows("SELECT path, file FROM " .. kept .. "modules")
+  if modules == nil then return false, tostring(modules_trouble) end
+  if #modules == 0 then return true, "" end
+  local lacking: mut {string: boolean} = {}
+  local files: mut {string: boolean} = {}
+  for _, row in ipairs(modules) do
+    lacking[row:text(1)] = true
+    files[row:text(2)] = true
+  end
+  local found, trouble = db:rows("SELECT from_file, line, column, kind, path FROM " .. qualifier .. "links")
+  if found == nil then return false, tostring(trouble) end
+  local function place(file: string, line: integer, column: integer): string
+    return file .. "\0" .. tostring(line) .. "\0" .. tostring(column)
+  end
+  local settled: mut {string: boolean} = {}
+  for _, row in ipairs(found) do
+    if row:text(4) ~= "file" or files[row:text(5)] ~= true then
+      settled[place(row:text(1), row:integer(2), row:integer(3))] = true
+    end
+  end
+  local resolve = resolving(db, pending, qualifier, kept)
+  local rows: mut {link_index.Row} = {}
+  for _, raw in ipairs(pending.rows) do
+    if lacking[raw.from_module] ~= true and settled[place(raw.from_file, raw.line, raw.column)] ~= true then
+      local answer, why = resolve(raw)
+      if answer == nil then return false, why end
+      if answer is Answer and answer.kind == "symbol" and lacking[answer.module] == true then
+        rows[#rows + 1] = row_of(raw, answer)
+      end
+    end
+  end
+  return write_rows(db, rows, kept)
 end
 
 return link_index

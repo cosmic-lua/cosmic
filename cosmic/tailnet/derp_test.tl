@@ -9,11 +9,11 @@ local Cipher = require("cosmic.cipher")
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local Derp = require("cosmic.tailnet.derp")
+local DerpMap = require("cosmic.tailnet.derp_map")
 local DerpWire = require("internal.cosmic.derp_wire")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
-local Json = require("cosmic.json")
 local Key = require("cosmic.key")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
@@ -21,6 +21,8 @@ local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 local Tls = require("cosmic.tls")
 local derp_fixture = require("internal.build.derp_fixture")
+local TlsFixture = require("internal.build.tls_fixture")
+local CryptoFixture = require("internal.build.crypto_fixture")
 
 Test.policy{ cpu_features = true, loopback = { "127.0.0.1" }, grants = { { path = "testdata/tls", letters = "r" } } }
 
@@ -28,15 +30,7 @@ local function unhex(hex: string): string
   return (assert(Codec.unhex(hex)))
 end
 
---- `n` bytes counting up from `start`: the keys and nonce the Go
---- generator used.
-local function seq(n: integer, start: integer): string
-  local bytes: mut {string} = {}
-  for i = 0, n - 1 do
-    bytes[#bytes + 1] = string.char((start + i) % 256)
-  end
-  return table.concat(bytes)
-end
+local seq = CryptoFixture.counting
 
 local CLIENT <const> = assert(Key.secret("x25519", seq(32, 0x10)))
 local SERVER <const> = assert(Key.secret("x25519", seq(32, 0x40)))
@@ -583,7 +577,7 @@ end
 --- its host name asked for; a URL says itself how it is dialed.
 local function test_connect_to_a_node_in_the_clear()
   with_server(function(port: integer, server: derp_fixture.FakeDerp)
-    local function node(ipv4: string): Derp.Node
+    local function node(ipv4: string): DerpMap.Node
       return {
         name = "900a", region_id = 900, host_name = "derp.invalid", cert_name = "sha256-raw:ab", ipv4 = ipv4,
         ipv6 = "none", stun_port = -1, stun_only = false, derp_port = port, insecure_for_tests = false,
@@ -601,9 +595,33 @@ local function test_connect_to_a_node_in_the_clear()
   end)
 end
 
---- The fixture `name` of testdata/tls.
-local function fixture(name: string): string
-  return (assert(Fs.read("testdata/tls/" .. name)))
+--- A node that gives its IPv4 alone is dialed there while a name server
+--- that never answers is asked for its IPv6. Where it refuses, the address the name has is dialed.
+local function test_a_lookup_that_hangs_costs_a_known_address_no_time(tmp: string)
+  local silent <close> = assert(Net.datagram(Net.udp("127.0.0.1", 0)))
+  local servers: {Net.Endpoint} = { { host = "127.0.0.1", port = assert(silent.address.port) } }
+  with_server(function(port: integer, _server: derp_fixture.FakeDerp)
+    local function node(ipv4?: string, ipv6?: string, at?: integer): DerpMap.Node
+      return {
+        name = "900a", region_id = 900, host_name = "derp.test", ipv4 = ipv4, ipv6 = ipv6, stun_port = -1,
+        stun_only = false, derp_port = at or port, insecure_for_tests = false, can_port80 = false,
+      }
+    end
+    local began = Clock.monotonic_ns()
+    local opts: Derp.Options = { http = true, resolve = { servers = servers } }
+    local _client <close> = assert(Derp.connect(node("127.0.0.1"), CLIENT, opts))
+    assert(Clock.monotonic_ns() - began < Clock.seconds(3), "the dial waited on the lookup")
+    -- Nothing listens at the address given: the one looked up connects.
+    local hosts = tmp .. "/hosts"
+    assert(Fs.write(hosts, "127.0.0.1 derp.test\n"))
+    local _second <close> = assert(Derp.connect(node(nil, "::1"), CLIENT,
+      { http = true, resolve = { servers = servers, hosts_file = hosts } }))
+    -- With neither to connect to, the failure names both.
+    local none, why = Derp.connect(node("127.0.0.1", nil, 1), CLIENT,
+      { http = true, resolve = { servers = servers, timeout_ns = Clock.ms(50) } })
+    assert(none == nil and why.message:find("127.0.0.1", 1, true) ~= nil and
+        why.message:find("resolving derp.test: timed out", 1, true) ~= nil, tostring(why))
+  end)
 end
 
 --- The SHA-256 of the DER of the first certificate of `pem`, hex.
@@ -618,7 +636,7 @@ local function with_tls_server(body: function(port: integer))
   local server = derp_fixture.server({ notices = true })
   assert(Net.serve{
     listeners = { Net.tcp("127.0.0.1", 0) },
-    tls = Tls.certs(Tls.static({ { cert = fixture("a.pem"), key = fixture("a.key") } })),
+    tls = Tls.certs(Tls.static({ TlsFixture.pair("a") })),
     on_error = function(_: string) end,
     serve = function(conn: Net.Conn)
       if not conn:handshake() then return end
@@ -638,8 +656,8 @@ end
 --- dials nothing.
 local function test_connect_to_a_node_verifies_its_cert_name()
   with_tls_server(function(port: integer)
-    local trusting = assert(Tls.client({ roots = "none", ca = fixture("ca.pem"), classical = true }))
-    local function node(cert_name: string, ipv4?: string): Derp.Node
+    local trusting = assert(Tls.client({ roots = "none", ca = TlsFixture.read("ca.pem"), classical = true }))
+    local function node(cert_name: string, ipv4?: string): DerpMap.Node
       return {
         name = "900a", region_id = 900, host_name = "127.0.0.1", cert_name = cert_name, ipv4 = ipv4, ipv6 = "none",
         stun_port = -1, stun_only = false, derp_port = port, insecure_for_tests = false, can_port80 = false,
@@ -649,10 +667,10 @@ local function test_connect_to_a_node_verifies_its_cert_name()
     assert(client:close())
     local none, why = Derp.connect(node("derp.b.test"), Key.generate("x25519"), { tls = trusting })
     assert(none == nil and why.message ~= "")
-    local pinned = "sha256-raw:" .. pem_sha256(fixture("a.pem")):upper()
+    local pinned = "sha256-raw:" .. pem_sha256(TlsFixture.read("a.pem")):upper()
     client = assert(Derp.connect(node(pinned), Key.generate("x25519")))
     assert(client:close())
-    none, why = Derp.connect(node("sha256-raw:" .. pem_sha256(fixture("b.pem"))), Key.generate("x25519"))
+    none, why = Derp.connect(node("sha256-raw:" .. pem_sha256(TlsFixture.read("b.pem"))), Key.generate("x25519"))
     assert(none == nil and why!.message:find("is not the one its cert name gives", 1, true) ~= nil, tostring(why))
     none, why = Derp.connect(node(pinned, "none"), Key.generate("x25519"))
     assert(none == nil and why!.message:find("both IPv4 and IPv6", 1, true) ~= nil, tostring(why))
@@ -669,64 +687,4 @@ local function test_connect_fails_where_nothing_listens()
     client, why = Derp.connect("ftp://example.com", CLIENT)
     assert(client == nil and why!.message:find("https or http", 1, true) ~= nil)
   end)
-end
-
--- Tailscale's DERP map in the shape the control server sends, cut to two
--- regions, with the fields a node of a tailnet's own server uses.
-local MAP_JSON <const> = [[{
-  "HomeParams": {"RegionScore": {"1": 0.5, "900": 2}},
-  "Regions": {
-    "1": {"RegionID": 1, "RegionCode": "nyc", "RegionName": "New York City",
-      "Latitude": 40.7, "Longitude": -74.0, "Nodes": [
-        {"Name": "1f", "RegionID": 1, "HostName": "derp1f.tailscale.com", "IPv4": "199.38.181.104",
-         "IPv6": "2607:f740:f::bc", "CanPort80": true},
-        {"Name": "1g", "RegionID": 1, "HostName": "derp1g.tailscale.com", "STUNOnly": true}]},
-    "900": {"RegionID": 900, "RegionCode": "home", "RegionName": "Home", "Avoid": true,
-      "NoMeasureNoHome": true, "Nodes": [
-        {"Name": "900a", "RegionID": 900, "HostName": "10.0.0.5", "CertName": "sha256-raw:ABCD",
-         "DERPPort": 8443, "STUNPort": -1, "InsecureForTests": true, "STUNTestIP": "10.0.0.6",
-         "SomeFieldOfTomorrow": 1}]}
-  },
-  "omitDefaultRegions": true
-}]]
-
-local function test_map_reads_tailcfg()
-  local m = assert(Derp.map(MAP_JSON))
-  assert(m.omit_default_regions)
-  local scores = assert(assert(m.home_params).region_score)
-  assert(scores[1] == 0.5 and scores[900] == 2)
-  local regions = assert(m.regions)
-  local nyc = assert(regions[1])
-  assert(nyc.region_code == "nyc" and nyc.region_name == "New York City" and nyc.latitude == 40.7)
-  assert(not nyc.avoid and #nyc.nodes == 2)
-  local f = nyc.nodes[1]
-  assert(f.name == "1f" and f.host_name == "derp1f.tailscale.com" and f.ipv4 == "199.38.181.104")
-  assert(f.ipv6 == "2607:f740:f::bc" and f.can_port80 and f.derp_port == 0 and f.stun_port == 0)
-  assert(nyc.nodes[2].stun_only and not f.stun_only)
-  local home = assert(regions[900])
-  assert(home.avoid and home.no_measure_no_home and home.longitude == 0)
-  local a = home.nodes[1]
-  assert(a!.cert_name == "sha256-raw:ABCD" and a.derp_port == 8443 and a.stun_port == -1)
-  assert(a.insecure_for_tests and a.stun_test_ip == "10.0.0.6")
-end
-
-local function test_map_reads_a_decoded_value_and_an_update()
-  local value = Json.decode_object('{"DERPMap": {"Regions": {"2": {"RegionID": 2, "RegionCode": "sfo", ' ..
-      '"RegionName": "San Francisco", "Nodes": null}}}}')!
-  local m = assert(Derp.map(value["DERPMap"]!))
-  assert(m.home_params == nil and not m.omit_default_regions)
-  assert(#assert(m.regions)[2]!.nodes == 0)
-  local update = assert(Derp.map('{"HomeParams": {"RegionScore": {}}}'))
-  assert(update.regions == nil and next(assert(assert(update.home_params).region_score)) == nil)
-end
-
-local function test_map_refuses_what_does_not_fit()
-  local m, why = Derp.map('{"Regions": {"1": {"RegionID": 2, "RegionCode": "x", "RegionName": "x"}}}')
-  assert(m == nil and why.message ~= "")
-  m, why = Derp.map('{"Regions": {"1": {"RegionID": "one"}}}')
-  assert(m == nil and why!.message ~= "")
-  m, why = Derp.map('{"HomeParams": {"RegionScore": {"x": 1}}}')
-  assert(m == nil and why!.message ~= "")
-  m, why = Derp.map("[")
-  assert(m == nil and why!.message ~= "")
 end

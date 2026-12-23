@@ -9,6 +9,7 @@ local Signal = require("cosmic.signal")
 local Stream = require("cosmic.stream")
 local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
+local DeepPathFixture = require("internal.build.deep_path_fixture")
 
 --- The tests on TCP listen on the worker's own loopback; those of a unix
 --- socket make their own file.
@@ -285,7 +286,7 @@ local function test_a_closed_connection_says_so_and_closes_again()
   local ok, trouble = client:write("x")
   assert(not ok and tostring(trouble) == "net: the connection is closed", trouble)
   local shut, shut_trouble = client:shutdown("write")
-  assert(not shut and shut_trouble == "net: the connection is closed", shut_trouble)
+  assert(not shut and tostring(shut_trouble) == "net: the connection is closed", shut_trouble)
 end
 
 --- A peer that only sends is there, and stays so while what it sent
@@ -439,7 +440,7 @@ local function test_a_closed_connection_has_no_peer()
   local p <close> = pair()
   assert(p.client:close())
   local address, why = p.client:peer()
-  assert(address == nil and why == "net: the connection is closed", why)
+  assert(address == nil and tostring(why) == "net: the connection is closed", why)
 end
 
 --- A unix connection's peer is a "unix" address: a client's is its
@@ -478,7 +479,7 @@ local function test_a_closed_connection_has_no_own_address()
   local p <close> = pair()
   assert(p.client:close())
   local address, why = p.client:address()
-  assert(address == nil and why == "net: the connection is closed", why)
+  assert(address == nil and tostring(why) == "net: the connection is closed", why)
 end
 
 --- Each end of a unix connection names its own "unix" address: an
@@ -678,31 +679,9 @@ local function test_a_long_socket_bind_restores_the_working_directory_on_refusal
   end
 end
 
-local DEEP_PART <const> = string.rep("d", 200)
-local DEEP_LEVELS <const> = 24
+local enter_deep = DeepPathFixture.enter
 
---- A directory under `tmp` whose whole path is past any platform's
---- PATH_MAX, made and entered one component at a time, since no call
---- can name it whole.
-local function enter_deep(tmp: string)
-  assert(sys.chdir(tmp))
-  for _ = 1, DEEP_LEVELS do
-    local made, why, errno = sys.mkdir(DEEP_PART)
-    assert(made or errno == sys.EEXIST, why)
-    assert(sys.chdir(DEEP_PART))
-  end
-end
-
---- Removes what [`enter_deep`] made, deepest first, which the harness
---- could not: its own removal names each path whole.
-local function remove_deep(tmp: string)
-  enter_deep(tmp)
-  local _, _ = sys.unlink("s.sock")
-  for _ = 1, DEEP_LEVELS do
-    assert(sys.chdir(".."))
-    assert(sys.rmdir(DEEP_PART))
-  end
-end
+local remove_deep = DeepPathFixture.remove
 
 --- A relative name listened at from a working directory past PATH_MAX
 --- needs no whole path: the listener serves there, and close removes
@@ -790,6 +769,117 @@ local function test_in_a_run_a_waiting_read_ends_when_its_task_is_cancelled()
   assert(others == 3 and answer == Poll.CANCELLED, answer)
   assert(p.client:write("after"))
   assert(Test.chunk(p.accepted) == "after", "the connection is usable after the run")
+end
+
+--- A read whose wait has ended, but that is cancelled before it goes on, leaves the bytes for the next.
+local function test_a_read_cancelled_as_its_bytes_come_leaves_them()
+  local p <close> = pair()
+  local kind = ""
+  Poll.run(function()
+    -- Waits first, so the bytes wake it first, in the same turn.
+    local reading: Poll.Task?
+    local cancelling = Poll.spawn(function()
+      assert(Poll.readable(p.accepted.fd, Clock.seconds(5)))
+      assert(reading):cancel()
+    end)
+    assert(Clock.sleep(0))
+    local waiting = Poll.spawn(function()
+      local data, why = p.accepted:read()
+      assert(data == nil, "a cancelled task took bytes")
+      kind = why.kind
+    end)
+    reading = waiting
+    assert(Clock.sleep(0))
+    assert(p.client:write("left"))
+    assert(cancelling:join())
+    assert(waiting:join())
+  end)
+  assert(kind == "cancelled", kind)
+  assert(Test.chunk(p.accepted) == "left")
+end
+
+--- A cancelled task's accept fails though a connection is queued, which it
+--- leaves for the next call.
+local function test_a_cancelled_tasks_accept_leaves_a_queued_connection()
+  local server <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0), { timeout_ns = Clock.seconds(5) }))
+  local _client <close> = assert(Net.connect(server.address, { timeout_ns = Clock.seconds(5) }))
+  assert(Poll.readable(server.fd, Clock.seconds(5)))
+  local kind = ""
+  Poll.run(function()
+    local task = Poll.spawn(function()
+      local slept, _ = Clock.sleep(Clock.seconds(5))
+      assert(not slept)
+      local conn, why = server:accept()
+      assert(conn == nil, "a cancelled task took a connection")
+      kind = why.kind
+    end)
+    assert(Clock.sleep(0))
+    task:cancel()
+    assert(task:join())
+  end)
+  assert(kind == "cancelled", kind)
+  local _conn <close> = assert(server:accept(0))
+end
+
+--- So does one whose wait has ended, but that is cancelled before it goes on.
+local function test_an_accept_cancelled_as_its_connection_comes_leaves_it()
+  local server <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0), { timeout_ns = Clock.seconds(5) }))
+  local kind = ""
+  Poll.run(function()
+    -- Waits first, so the connection wakes it first, in the same turn.
+    local accepting: Poll.Task?
+    local cancelling = Poll.spawn(function()
+      assert(Poll.readable(server.fd, Clock.seconds(5)))
+      assert(accepting):cancel()
+    end)
+    assert(Clock.sleep(0))
+    local waiting = Poll.spawn(function()
+      local conn, why = server:accept()
+      assert(conn == nil, "a cancelled task took a connection")
+      kind = why.kind
+    end)
+    accepting = waiting
+    assert(Clock.sleep(0))
+    local _client <close> = assert(Net.connect(server.address, { timeout_ns = Clock.seconds(5) }))
+    assert(cancelling:join())
+    assert(waiting:join())
+  end)
+  assert(kind == "cancelled", kind)
+  local _conn <close> = assert(server:accept(0))
+end
+
+--- A task that takes one queued connection after another gives the others
+--- a turn, so one of them can cancel it.
+local function test_an_accept_that_never_waits_can_be_cancelled()
+  local server <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0), { timeout_ns = Clock.seconds(5) }))
+  local clients: mut {Net.Conn} = {}
+  for _ = 1, 20 do
+    local client = assert(Net.connect(server.address, { timeout_ns = Clock.seconds(5) }))
+    clients[#clients + 1] = client
+  end
+  local kind = ""
+  Poll.run(function()
+    local taking = Poll.spawn(function()
+      for _ = 1, #clients do
+        local conn, why = server:accept()
+        if conn == nil then
+          kind = why.kind
+          return
+        end
+        assert(conn:close())
+        -- Work that waits for nothing, far longer in all than a task may hold the run.
+        local began = Clock.monotonic_ns()
+        while Clock.monotonic_ns() - began < Clock.ms(5) do end
+      end
+    end)
+    assert(Clock.sleep(Clock.ms(1)))
+    taking:cancel()
+    assert(taking:join())
+  end)
+  assert(kind == "cancelled", kind)
+  for _, client in ipairs(clients) do
+    local _, _ = client:close()
+  end
 end
 
 --- A read waiting in a task whose connection another task closes ends

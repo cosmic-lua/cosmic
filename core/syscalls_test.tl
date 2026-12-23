@@ -19,6 +19,7 @@ local Test = require("cosmic.test")
 local unix_socket = require("internal.build.unix_socket")
 local type raw_process = require("internal.cosmic.process")
 local Fake = require("cosmic.fake")
+local SyscallsFixture = require("internal.build.syscalls_fixture")
 -- Required, so the fake's main is of this test's closure.
 local _fake = require("internal.build.syscalls_fake")
 
@@ -81,12 +82,7 @@ local function raises(fn: any, ...: any): string
   return tostring(why)
 end
 
---- Opens `path` for writing, creating it, and returns the descriptor.
-local function create(path: string): integer
-  local fd, trouble = sys.open(path, sys.O_CREAT | sys.O_RDWR | sys.O_TRUNC, 420)
-  assert(fd ~= nil, trouble)
-  return fd
-end
+local create = SyscallsFixture.create
 
 --- core_path names the core this process runs, by its real path, and opens nothing: no descriptor is left open past
 --- the ones open before it.
@@ -426,6 +422,30 @@ local function test_rename_replaces_the_destination(tmp: string)
   end
 end
 
+local function test_rename_new_replaces_nothing(tmp: string)
+  local fd = create(tmp .. "/a")
+  local _, _ = sys.write(fd, "new")
+  local _, _ = sys.close(fd)
+  local _, _ = sys.close(create(tmp .. "/b"))
+  assert(sys.symlink("nowhere", tmp .. "/link"))
+  for _, there in ipairs({ "/b", "/link" }) do
+    local got, got_why, got_errno = sys.rename_new(tmp .. "/a", tmp .. there)
+    failed_with(sys.EEXIST, got, got_why, got_errno)
+  end
+  assert(assert(sys.stat(tmp .. "/a")).size == 3 and assert(sys.stat(tmp .. "/b")).size == 0)
+  local moved, trouble = sys.rename_new(tmp .. "/a", tmp .. "/c")
+  assert(moved == true, trouble)
+  assert(assert(sys.stat(tmp .. "/c")).size == 3)
+  -- Only the host's own move takes a directory: links cannot stand in for it.
+  assert(sys.mkdir(tmp .. "/dir", 448))
+  moved, trouble = sys.rename_new(tmp .. "/dir", tmp .. "/moved")
+  assert(moved == true, trouble)
+  do
+    local got, got_why, got_errno = sys.rename_new(tmp .. "/a", tmp .. "/d")
+    failed_with(sys.ENOENT, got, got_why, got_errno)
+  end
+end
+
 local function test_chmod(tmp: string)
   local _, _ = sys.close(create(tmp .. "/a"))
   local changed, trouble = sys.chmod(tmp .. "/a", 384)
@@ -477,6 +497,24 @@ local function test_link_names_a_file_twice(tmp: string)
   assert(sys.symlink("a", tmp .. "/ln"))
   assert(sys.link(tmp .. "/ln", tmp .. "/ln2"))
   assert(assert(sys.lstat(tmp .. "/ln2")).kind == "link")
+end
+
+--- futimens sets the file a descriptor is open on, whatever its name has
+--- become, and leaves the time it is not given.
+local function test_futimens_sets_the_file_the_descriptor_holds(tmp: string)
+  local path = tmp .. "/f"
+  local fd = assert(sys.open(path, sys.O_WRONLY | sys.O_CREAT | sys.O_EXCL, 0x180))
+  assert(sys.rename(path, tmp .. "/moved"))
+  assert(sys.futimens(fd, 1000, 7, nil, nil))
+  assert(sys.futimens(fd, nil, nil, 2000))
+  local st = assert(sys.stat(tmp .. "/moved"))
+  assert(st.atime == 1000 and st.atime_ns == 7, tostring(st.atime) .. "." .. tostring(st.atime_ns))
+  assert(st.mtime == 2000 and st.mtime_ns == 0, tostring(st.mtime) .. "." .. tostring(st.mtime_ns))
+  raises(sys.futimens, fd, nil, nil, nil, nil)
+  raises(sys.futimens, fd, nil, nil, 2000, 1000000000)
+  assert(sys.close(fd))
+  local set, _, errno = sys.futimens(fd, nil, nil, 2000)
+  assert(not set and errno == sys.EBADF, tostring(errno))
 end
 
 --- lchown acts on a link itself, to what its owner is, or leaves either at
@@ -585,6 +623,66 @@ local function test_readdir_refuses_a_missing_path_and_a_file(tmp: string)
     local got, got_why, got_errno = sys.readdir(tmp .. "/a")
     failed_with(sys.ENOTDIR, got, got_why, got_errno)
   end
+end
+
+--- The directories of a directory, and its files of more than one name, whatever they are; no link, and no file of one
+--- name.
+local function test_linked_names_lists_directories_and_files_of_more_names(tmp: string)
+  local d = linked_directory(tmp, false)
+  assert(sys.link(d .. "/fifo", d .. "/.fifo-too"))
+  assert(sys.link(d .. "/file", tmp .. "/file-too"))
+  local found = assert(sys.linked_names(d))
+  assert(table.concat(found.dirs, " ") == "sub" and found.untold == 0, table.concat(found.dirs, " "))
+  local names: mut {string} = {}
+  for _, file in ipairs(found.files) do
+    names[#names + 1] = file.name
+    local st = assert(sys.lstat(d .. "/" .. file.name))
+    assert(file.dev == st.dev and file.ino == st.ino and file.nlink == 2, file.name)
+  end
+  table.sort(names)
+  assert(table.concat(names, " ") == ".fifo-too fifo file", table.concat(names, " "))
+end
+
+--- A name the table holds true is left out, whatever it is.
+local function test_linked_names_does_not_ask_a_name_to_skip(tmp: string)
+  local d = linked_directory(tmp, false)
+  assert(sys.link(d .. "/fifo", tmp .. "/fifo-too"))
+  assert(sys.link(d .. "/file", tmp .. "/file-too"))
+  local found = assert(sys.linked_names(d, { fifo = true, sub = true, none = true, file = false }))
+  assert(#found.dirs == 0 and #found.files == 1 and found.files[1]!.name == "file", tostring(#found.files))
+end
+
+--- Nor is one in a directory that may not be searched, where asking it would fail.
+local function test_linked_names_leaves_a_name_to_skip_that_cannot_be_asked(tmp: string)
+  if sys.geteuid() == 0 then Test.skip("root searches every directory") end
+  assert(sys.mkdir(tmp .. "/shut"))
+  local _, _ = sys.close(create(tmp .. "/shut/a"))
+  assert(sys.chmod(tmp .. "/shut", 256))
+  local skipped, why = sys.linked_names(tmp .. "/shut", { a = true })
+  assert(sys.chmod(tmp .. "/shut", 448))
+  assert(skipped ~= nil, why)
+  assert(skipped.untold == 0, "the skipped name was asked: " .. tostring(skipped.untold))
+end
+
+local function test_linked_names_refuses_a_missing_path_and_a_file(tmp: string)
+  local got, got_why, got_errno = sys.linked_names(tmp .. "/missing")
+  failed_with(sys.ENOENT, got, got_why, got_errno)
+  local _, _ = sys.close(create(tmp .. "/a"))
+  got, got_why, got_errno = sys.linked_names(tmp .. "/a")
+  failed_with(sys.ENOTDIR, got, got_why, got_errno)
+end
+
+--- A directory that may be read but not searched tells its directories alone, and that it could not tell more.
+local function test_linked_names_tells_of_a_directory_it_cannot_search(tmp: string)
+  if sys.geteuid() == 0 then Test.skip("root searches every directory") end
+  assert(sys.mkdir(tmp .. "/d"))
+  assert(sys.mkdir(tmp .. "/d/sub"))
+  local _, _ = sys.close(create(tmp .. "/d/a"))
+  assert(sys.chmod(tmp .. "/d", 256))
+  local found, why = sys.linked_names(tmp .. "/d")
+  assert(sys.chmod(tmp .. "/d", 448))
+  assert(found ~= nil, why)
+  assert(found.untold == sys.EACCES and #found.files == 0 and found.dirs[1] == "sub", tostring(found.untold))
 end
 
 local function test_chdir_and_getcwd(tmp: string)
@@ -1133,6 +1231,14 @@ local function test_every_path_call_refuses_an_embedded_nul(tmp: string)
     failed_with(sys.EINVAL, got, got_why, got_errno)
   end
   do
+    local got, got_why, got_errno = sys.rename_new(nul, tmp .. "/moved")
+    failed_with(sys.EINVAL, got, got_why, got_errno)
+  end
+  do
+    local got, got_why, got_errno = sys.rename_new(file, tmp .. "/moved\0x")
+    failed_with(sys.EINVAL, got, got_why, got_errno)
+  end
+  do
     local got, got_why, got_errno = sys.chmod(nul, 511)
     failed_with(sys.EINVAL, got, got_why, got_errno)
   end
@@ -1536,7 +1642,8 @@ local function test_the_process_calls_are_off_the_public_table()
       "ignore_sigpipe", "landlock_abi", "mdwe", "exit_watch",
       "fork",
       "guard_child_signals", "unguard_child_signals", "child_signal_read", "child_signal_fd",
-      "watch_signal", "unwatch_signal", "watched_signal_count", "watch_signal_fd" }) do
+      "watch_signal", "unwatch_signal", "watched_signal_count", "watch_signal_fd",
+      "epoll_closed", "epoll_end" }) do
     assert(public[name] == nil, "cosmic.sys." .. name .. " is public")
     assert(type(raw[name]) == "function", name .. " is not in the raw process table")
   end
@@ -1902,7 +2009,7 @@ local function test_an_errno_is_named_as_errno_h_names_it()
     { "ENOENT", sys.ENOENT }, { "EEXIST", sys.EEXIST }, { "EACCES", sys.EACCES },
     { "EINTR", sys.EINTR }, { "EAGAIN", sys.EAGAIN }, { "ENOTEMPTY", sys.ENOTEMPTY },
     { "EXDEV", sys.EXDEV }, { "EOPNOTSUPP", sys.EOPNOTSUPP }, { "EPERM", sys.EPERM },
-    { "ENOSPC", sys.ENOSPC }, { "EINVAL", sys.EINVAL },
+    { "ENOSPC", sys.ENOSPC }, { "EINVAL", sys.EINVAL }, { "ENOMEM", sys.ENOMEM },
   }
   for _, pair in ipairs(named) do
     local name, number = pair[1], pair[2]
@@ -2037,7 +2144,7 @@ local function test_spawn_refuses_a_field_it_does_not_take()
   refused(raises(process.spawn, { path = path, argv = argv, sandbox = { unveil = { read = { "/" } } } }),
     "sandbox: unveil: read is not one of its fields")
   refused(raises(process.spawn, { path = path, argv = argv,
-    sandbox = { unveil = { reads = { "/" }, binds = { { path = "/", writeable = true } } } } }),
+    sandbox = { unveil = { binds = { { path = "/", writeable = true } } } } }),
     "sandbox: a bind: writeable is not one of its fields")
   refused(raises(process.spawn, { path = path, argv = argv, credentials = { user = 1, group = 1, groups = { 1 } } }),
     "credentials: groups is not one of its fields")
@@ -2053,11 +2160,11 @@ local function test_spawn_credentials_reject_incomplete_and_reserved_ids()
       { user = 1, group = -1 }, { user = 4294967295, group = 1 },
       { user = 1.5, group = 1 } as raw_process.Credentials, -- checked: cast_refused
   } as {raw_process.Credentials}) do
-    local ok, why = pcall(process.spawn, { path = "/never-started", argv = { "/never-started" }, -- checked: overload_none
+    local ok, why = pcall(process.spawn, { path = "/never-started", argv = { "/never-started" },
       credentials = credentials })
     assert(not ok and tostring(why):find("credentials", 1, true) ~= nil, tostring(index) .. ": " .. tostring(why))
   end
-  local ok, why = pcall(process.spawn, { path = "/never-started", argv = { "/never-started" }, -- checked: overload_none
+  local ok, why = pcall(process.spawn, { path = "/never-started", argv = { "/never-started" },
     sandbox = { offline = true }, credentials = { user = 1, group = 1 } })
   assert(not ok and tostring(why):find("credentials: exclude", 1, true) ~= nil, tostring(why))
 end
@@ -2075,9 +2182,10 @@ end
 
 --- What spawn raises for `sandbox` taken as a raw table, malformed.
 local function refused_sandbox(fields: any): string
-  local ok, trouble = pcall(process.spawn, { path = "/missing", argv = { "/missing" }, -- checked: overload_none
-    sandbox = fields })
-  assert(not ok, "spawn took a malformed sandbox")
+  -- `pcall` in a chunk loaded as text, which no checker reads: the checker refuses a malformed `sandbox` where it reads the call.
+  local call = assert(load("return pcall(...)"))
+  local ok, trouble = call(process.spawn, { path = "/missing", argv = { "/missing" }, sandbox = fields })
+  assert(ok == false, "spawn took a malformed sandbox")
   return tostring(trouble)
 end
 
@@ -2085,9 +2193,8 @@ local function test_a_policys_sandbox_fields_are_checked_before_a_start()
   local function says(trouble: string, text: string)
     assert(trouble:find(text, 1, true), trouble)
   end
-  says(refused_sandbox({ strict = "yes" }), "strict must be a boolean")
   says(refused_sandbox({ proc = 1 }), "proc must be a boolean")
-  local excluded: raw_process.Sandbox = { proc = true, unveil = { reads = { "/" } } }
+  local excluded: raw_process.Sandbox = { proc = true, unveil = { binds = { { path = "/", idmap = false } } } }
   says(refused_sandbox(excluded), "proc and unveil exclude each other")
   says(refused_sandbox({ sockets = { "inet" } }), "sockets require promises")
   says(refused_sandbox({ promises = {}, sockets = { "packet" } }), "a socket family is") -- checked: literal_needs_type
@@ -2117,13 +2224,13 @@ local function test_a_policys_sandbox_fields_are_checked_before_a_start()
     "a relay port is 1 to 65535")
   says(refused_sandbox({ relay = { fd = 3, ports = { 1, 65536 } }, offline = true }),
     "a relay port is 1 to 65535")
-  says(refused_sandbox({ unveil = { tmp = 4096 } }), "unveil's tmp requires strict")
+  says(refused_sandbox({ unveil = { tmp = 4096 } }), "unveil's binds must be a list")
   says(refused_sandbox({ promises = {}, sockets = "inet" }), "sockets must be a list") -- checked: literal_needs_type
-  says(refused_sandbox({ unveil = { tmp = 0 } }), "unveil's tmp is a size in bytes")
-  says(refused_sandbox({ unveil = { tmp = "big" } }), "unveil's tmp is a size in bytes")
-  says(refused_sandbox({ unveil = { tmp_exec = 1 } }), "unveil's tmp_exec must be a boolean")
-  says(refused_sandbox({ unveil = { tmp_exec = true } }), "unveil's tmp_exec requires tmp")
-  says(refused_sandbox({ unveil = { host_proc = 1 } }), "unveil's host_proc must be a boolean")
+  local bound: {raw_process.Bind} = {}
+  says(refused_sandbox({ unveil = { binds = bound, tmp = 0 } }), "unveil's tmp is a size in bytes")
+  says(refused_sandbox({ unveil = { binds = bound, tmp = "big" } }), "unveil's tmp is a size in bytes")
+  says(refused_sandbox({ unveil = { binds = bound, tmp_exec = 1 } }), "unveil's tmp_exec must be a boolean")
+  says(refused_sandbox({ unveil = { binds = bound, tmp_exec = true } }), "unveil's tmp_exec requires tmp")
 end
 
 local function test_unveils_binds_are_checked_before_a_start()
@@ -2138,36 +2245,6 @@ local function test_unveils_binds_are_checked_before_a_start()
   says({ { path = "/x", at = "/" } }, "a bind is at an absolute name")
   says({ { path = "/x", at = "/.old/y" } }, "no name beneath /.old")
   says({ { path = "/x", at = "/y" }, { path = "/z", at = "/y" } }, "two paths are bound at one name")
-  -- Every name is checked once all are read: a bind and an `at`, or two
-  -- `at`s, at one name are refused, and so is an `at` of no path given.
-  local function unveil_says(unveil: any, text: string)
-    local trouble = refused_sandbox({ unveil = unveil })
-    assert(trouble:find(text, 1, true), trouble)
-  end
-  unveil_says({ binds = { { path = "/x", at = "/y" }, { path = "/z" } }, at = { ["/z"] = "/y" } },
-    "two paths are bound at one name")
-  unveil_says({ binds = { { path = "/x" }, { path = "/z" } }, at = { ["/x"] = "/y", ["/z"] = "/y" } },
-    "two paths are bound at one name")
-  unveil_says({ binds = { { path = "/x" } }, at = { ["/z"] = "/y" } }, "unveil's at names a path not unveiled")
-  -- One path given twice, which one `at` binds at a name, is that one path:
-  -- what is refused is the field read after it.
-  local twice = refused_sandbox({ unveil = { binds = { { path = "/x" }, { path = "/x" } }, at = { ["/x"] = "/y" } },
-    noexec_scratch = "yes" })
-  assert(twice:find("noexec_scratch must be a boolean", 1, true), twice)
-end
-
-local function test_noexec_scratch_requires_a_boolean_and_unveiling()
-  for _, trouble in ipairs({
-      refused_sandbox({ noexec_scratch = "yes" }),
-      refused_sandbox({ noexec_scratch = 1 }),
-      refused_sandbox({ noexec_scratch = { true } }),
-  }) do
-    assert(trouble:find("noexec_scratch must be a boolean", 1, true) ~= nil, trouble)
-  end
-  local ok, trouble = pcall(process.spawn, { path = "/missing", argv = { "/missing" }, -- checked: overload_none
-    sandbox = { noexec_scratch = true } })
-  assert(not ok and tostring(trouble):find("noexec_scratch requires unveil", 1, true) ~= nil,
-    tostring(trouble))
 end
 
 --- The C functions behind typed wrappers refuse a value of the wrong kind themselves: the wrappers declare the kind, so
@@ -2254,7 +2331,7 @@ local function test_epoll_closed_notes_only_numbers_a_set_holds()
     local ends = assert(sys.pipe())
     local ok, _, ctl_errno = sys.epoll_ctl(ends.reader, "add", ends.writer, sys.POLLIN, 0)
     local ready, _, wait_errno = sys.epoll_wait(ends.reader, 0)
-    local closed = sys.epoll_closed()
+    local closed = process.epoll_closed(-1)
     local _, _ = sys.close(ends.reader)
     local _, _ = sys.close(ends.writer)
     assert(not ok and ctl_errno == sys.ENOSYS and ready == nil and wait_errno == sys.ENOSYS)
@@ -2262,7 +2339,7 @@ local function test_epoll_closed_notes_only_numbers_a_set_holds()
     return
   end
   local epoll: integer = made
-  local _ = sys.epoll_closed()
+  local _ = process.epoll_closed(-1)
   local held, dropped, never = assert(sys.pipe()), assert(sys.pipe()), assert(sys.pipe())
   assert(sys.epoll_ctl(epoll, "add", held.reader, sys.POLLIN, 1))
   assert(sys.epoll_ctl(epoll, "add", dropped.reader, sys.POLLIN, 2))
@@ -2270,11 +2347,55 @@ local function test_epoll_closed_notes_only_numbers_a_set_holds()
   for _, fd in ipairs({ held.reader, dropped.reader, never.reader }) do
     local _, _ = sys.close(fd)
   end
-  local closed, then_closed = sys.epoll_closed(), sys.epoll_closed()
+  local closed, then_closed = process.epoll_closed(epoll), process.epoll_closed(epoll)
   for _, fd in ipairs({ held.writer, dropped.writer, never.writer, epoll }) do
     local _, _ = sys.close(fd)
   end
-  local _ = sys.epoll_closed()
+  local _ = process.epoll_closed(-1)
   assert(not (closed is boolean) and #closed == 1 and closed[1] == held.reader, "only the held number is noted")
   assert(then_closed == true, "a read empties the list")
+end
+
+--- `epoll_end` closes a number none of whose closes is noted. macOS has no epoll, so there a pipe's end stands for the
+--- instance, as this is what enters the call on that platform.
+local function test_epoll_end_closes_a_number_with_no_close_noted()
+  local ends = assert(sys.pipe())
+  local _ = process.epoll_closed(-1)
+  assert(process.epoll_end(ends.writer), "no close of the number is noted")
+  assert(sys.read(ends.reader, 1) == "", "the write end is closed")
+  assert(sys.close(ends.reader))
+  local _ = process.epoll_closed(-1)
+end
+
+--- An instance is the caller's to close until its number is closed or made another file's, another instance's too:
+--- `epoll_closed` says so as it reads, and `epoll_end` leaves such a number alone. `epoll_end`'s own close is not told
+--- of, so the next instance on the number is the caller's.
+local function test_an_epoll_instance_is_closed_only_while_it_is_the_callers()
+  local made, _, _ = sys.epoll_create()
+  if made == nil then
+    Test.skip("no epoll here")
+    return
+  end
+  local epoll: integer = made
+  local _ = process.epoll_closed(-1)
+  assert(process.epoll_end(epoll), "the caller's own is closed")
+  local again = assert(sys.epoll_create())
+  assert(again == epoll, "the least free number is taken again")
+  assert(process.epoll_closed(again) == true, "the caller's own close is not told of")
+  local ends = assert(sys.pipe())
+  assert(sys.dup2(ends.reader, again))
+  assert(not process.epoll_end(again), "the number is the program's")
+  assert(sys.write(ends.writer, "x") == 1)
+  assert(sys.read(again, 1) == "x", "a program's file on the number stays open")
+  assert(process.epoll_closed(again) == false, "the number is the program's")
+  assert(sys.close(again))
+  local _ = process.epoll_closed(-1)
+  local own = assert(sys.epoll_create())
+  assert(sys.close(own))
+  local theirs = assert(sys.epoll_create())
+  assert(theirs == own and not process.epoll_end(own), "a program's instance on the number stays open")
+  for _, fd in ipairs({ ends.reader, ends.writer, theirs }) do
+    assert(sys.close(fd))
+  end
+  local _ = process.epoll_closed(-1)
 end

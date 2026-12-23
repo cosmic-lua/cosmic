@@ -26,6 +26,8 @@ local record Host
   programs?: {string}
   secrets?: mut {string: string}
   last?: string
+  --- Whether the command is in a `run`.
+  inside?: boolean
 end
 
 --- A run of `argv` with `files` to read: its exit code, the plan it
@@ -48,8 +50,9 @@ local function run(argv: {string}, files?: {string: string}, host?: Host): integ
       said[#said + 1] = line
       return 7
     end,
-    join = function(state: string, to: string, port: integer, _: function(line: string)): integer
-      local line = ("join %s %s %d"):format(state, to, port)
+    inside = function(): boolean return h.inside == true end,
+    join = function(state: string?, to: string, port: integer, _: function(line: string)): integer
+      local line = ("join %s %s %d"):format(state or "inside", to, port)
       said[#said + 1] = line
       return bare.ok
     end,
@@ -165,6 +168,18 @@ local function test_connect_takes_a_host_and_a_port()
     local code2, _, said2 = run({ "tailscale", "connect", table.unpack(words) })
     assert(code2 == bare.refused and said2:find("usage: cosmic tailscale connect", 1, true) ~= nil, said2)
   end
+end
+
+--- In a `run`, `connect` goes through the run's proxy, unless the line
+--- names a node.
+local function test_connect_in_a_run()
+  local host: Host = { last = "laptop", inside = true }
+  local _, _, said = run({ "tailscale", "connect", "hub", "22" }, nil, host)
+  assert(said == "join inside hub 22", said)
+  local _, _, named = run({ "tailscale", "connect", "--state", "/s", "hub", "22" }, nil, host)
+  assert(named == "join /s hub 22", named)
+  local _, _, other = run({ "tailscale", "connect", "--hostname", "other", "hub", "22" }, nil, host)
+  assert(other:find("/other hub 22$") ~= nil, other)
 end
 
 local function test_forward_takes_ports()
@@ -430,7 +445,7 @@ local function test_a_cancelled_browser_is_ended()
   end)
   assert(#said == 0, table.concat(said, "; "))
   local pid = math.tointeger(tonumber((assert(Fs.read(pid_file, 64)):gsub("%s", ""))))!
-  assert(Proc.gone(pid), "the browser outlived the stop")
+  assert(Proc.gone(pid) == true, "the browser outlived the stop")
   assert(Fs.remove_tree(root))
 end
 

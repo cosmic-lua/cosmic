@@ -194,10 +194,12 @@ print(area({ kind = "square", side = 2 }))
 `s is Circle` tests the tag too: where `s` is the union, it runs as a test of `s.kind` against the strings of
 `Circle`'s tag, and narrows alike. `is` takes one type (`is_union`): test each record apart. A record that is
 the one table a value may be (`R | string`) is told by `type(v) == "table"`. Records with no field that every one types
-by an enum may be told apart by being there instead: each requires a fixed field, never nil, that no other member
+by a string literal or an enum may be told apart by being there instead: each requires a fixed field, never nil, that no other member
 declares. `g is Path` in `Path | Calls`, where only `Path` declares `path`, runs as `g.path ~= nil`, and a literal is
 the one member that declares every field it names. Where neither tells a record from the other tables a value may be,
 `is` is refused (`is_on_record`), and the fix is a tag field of a literal type in each record, or a field of its own.
+A union of two records that neither a tag nor a field of its own tells apart is refused already where its type is
+written (`untagged_union`).
 
 A test of a place against a string narrows it. Where `k == "a"` holds, `k` is `"a"`. Where it fails, an enum or a union
 of literals keeps its other strings, so a chain of tests over every string of an enum ends the function, and the
@@ -459,6 +461,9 @@ A test of the index says it for one read: in the block of `if i >= 1 and i <= #x
 local `i`. The condition and the block are held to the rule of the loop's body: they call only functions that run no
 code of the program, shorten nothing, and assign neither `xs` nor `i`.
 
+A test that finds an element (`if xs[i] ~= nil then`) says that `xs[i]` may be written too, until a call or a removal that
+may shorten `xs`, where the elements have no nil in their type and no function made before the test assigns `xs`: `xs[i], xs[j] = xs[j], xs[i]` swaps two elements that were tested.
+
 ```teal
 local heights = { 1.0, 4.0, 1.0, 4.0 }
 local function height(i: integer): number
@@ -550,10 +555,13 @@ section "discarding a failure on purpose".
 
 ## the last expression is the value
 
-An expression that is the last statement of a file's main chunk is its value, as if `return` stood before it: `p.items`
-or `x + 1` on the last line returns what `return p.items` or `return x + 1` would. It is the same in a file, in
-`cosmic -e` and in an agent's snippet. An expression anywhere else is not a statement and the compiler refuses it
-(`not_a_statement`): only a call or an assignment may stand there. A call on the last line is a call as before.
+An expression that is the last statement of a main chunk is its value, as if `return` stood before it: `x + 1` on the
+last line returns what `return x + 1` would. It starts with a name or a `(`: write `return` before a literal, a table or
+a `-`. This holds in `cosmic -e`, in an agent's snippet and in a file. But a file is a module, so what it returns must
+have a declaration: a record, class, interface or enum of the module, a function, or a local declared with its type. A
+bare `x + 1` or `p.items` is refused there (`export_not_declared`). An expression anywhere else is not a statement and
+the compiler refuses it (`not_a_statement`): only a call or an assignment may stand there. A call on the last line is a
+call as before.
 
 ## optionals are written T?
 
@@ -656,7 +664,9 @@ visits	1
 ```
 
 The record is below a declared record that has the same fields: a fixed field of the declared record takes a field of a
-type below its own, and a field it may leave out may be missing. A `mut` field of the declared record needs a `mut` field
+type below its own, and a field it may leave out may be missing. A field that the program assigns is no fixed field
+where a test may tell its values apart (a union, an optional, an enum, an interface, or a record that holds one of those), since
+the test would hold after the field changes. A `mut` field of the declared record needs a `mut` field
 of exactly its type, given in the literal and assigned through its local, since a write through the declared record
 changes the literal's record too. So a `mut` field the declared record may leave out (`mut note?: string`), which a
 write may set to nil, is not met by a literal's field, and neither is one the literal lacks.
@@ -835,13 +845,24 @@ end
 
 A `<close>` local is closed when its block ends, however it ends: by its
 last line, a `return` or an error. Closing calls its type's `__close`.
-A `<close>` local may hold nil, which closes nothing, so an opener's
-failure is lost unless its result goes through `assert` first:
+Lua closes nothing for nil, so an opener's failure would be lost, and a
+`<close>` local whose value may be nil is refused (`close_not_closable`).
+Take the value with `!` or `assert`, which raise the failure:
 `local child <close> = assert(Child.start(argv, opts))`. The same line holds a
 [`Signal.guard`], a [`cosmic.net`] socket, an [`Http.open`] response or
 a file [`Fs.open_read`] opened, whose descriptor is its `fd`:
 `local f <close> = assert(Fs.open_read(path))`. [`Fs.read`] reads a whole
-file without one.
+file without one. Where a failure is no error, test the value first:
+
+```teal
+local Fs = require("cosmic.fs")
+
+local opened = Fs.open_read("notes.txt")
+if opened ~= nil then
+  local file <close> = opened
+  print(file.fd)
+end
+```
 
 A type of your own is closable too: declare it a class whose body has
 `function __close(self)`, and make each value as a table literal.
@@ -938,8 +959,8 @@ parameter. The checker reads it from the fields, methods and listed interfaces, 
   stands for a `Sink<integer>`, since it takes every integer.
 - A parameter that is read and written (a `mut` field, a `mut {T}`, a map's key) is invariant: the arguments must be
   the same type, and the error says so.
-- A parameter that is not used is invariant, since an opaque declaration (`Coroutine<Y, R, S>`) or a tag type
-  (`Tagged<Meters>`) means it by its name alone.
+- A parameter that is not used is invariant, since a tag type (`Tagged<Meters>`)
+  means it by its name alone.
 
 The receiver of a class's method says nothing of the parameters, since a method is called on its own value. A function
 field counts each parameter, its first too, since `b.f(other)` may pass it another value.
@@ -1031,7 +1052,8 @@ which list the call returned.
 
 A type parameter with a bound is never nil, since no bound holds `nil`.
 `T is Some` says only that: it takes every type that is never nil, and
-gives the body nothing more. A generic function returns `(T) | (nil, E)`
+gives the body nothing more. So a counted loop and a length test show an
+element of a `{T}`. A generic function returns `(T) | (nil, E)`
 with it, and `(T | false) | (nil, E)` where "none" is a value. A type
 that may be nil, or a type parameter with no bound, meets no `Some`
 (`bound_unmet`).
@@ -1061,10 +1083,13 @@ print(n, s, none, why)
 3	fig	nil	empty
 ```
 
-The caller binds the results to locals and tests the first, the value.
-The test narrows the others. Where the value is nil, the failure is an `E`.
-Where the value is not nil, the failure is nil. An assignment to any of
-the locals ends this narrowing.
+The caller binds the results to locals and tests one, most often the
+value. The test narrows the others. Where the value is nil, the failure
+is an `E`. Where the value is not nil, the failure is nil. `if v`,
+`v == nil`, `v == true` or `v == false` on any of the locals rules out
+the lists that could not give it, and such a test of another local after
+it rules out more. An assignment to any of the
+locals ends this narrowing.
 
 - `if n then` tells the lists apart only where the value is never
   `false`. Where it may be `false` (a `boolean`), test `n ~= nil`.
@@ -1082,8 +1107,13 @@ the locals ends this narrowing.
   whose lists are told apart by `false`, as `pcall`'s are, has no such
   value (`alternatives_as_value`).
 - A call that may return a failure cannot be a statement on its own
-  (`failure_ignored`). Bind its results, or discard them on
-  purpose with `local _, _ = f()`.
+  (`failure_ignored`), and neither can `local _ = f()`: one name that
+  nothing reads drops the failure too. Bind its results, or discard
+  them on purpose with `local _, _ = f()`.
+- A call that is the last argument passes on whichever list it returns
+  where every parameter it fills is `any`: `print(f())` prints the
+  value, or `nil` and the failure. `pcall(f)` returns `true` before
+  each of the lists of `f`, or `false` and the error.
 
 ```teal
 local function parse(s: string): (integer) | (nil, string)

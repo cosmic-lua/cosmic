@@ -6,6 +6,7 @@ local Json = require("cosmic.json")
 local Sqlite = require("cosmic.sqlite")
 local String = require("cosmic.string")
 local sys = require("cosmic.sys")
+local Graded = require("eval.check.graded")
 local Grader = require("eval.check.grade")
 local Fake = require("cosmic.fake")
 local _ = require("eval.check.grade_fake")
@@ -72,25 +73,10 @@ local function test_a_failure_in_cosmic_is_one_a_line_of_stderr_opens_with()
   assert(not Grader.failed_in_cosmic("notes: no note 9 (cosmic)\n"))
 end
 
---- Grades the arena at `dir` for the task `name` with its lines --
---- written to stdout -- taken into a file there, and returns its
---- status and those lines. The hidden API tests are under
---- `dir`/testdata.
+--- Grades the arena at `dir`, whose hidden API tests are under `dir`/testdata.
 local function graded(name: string, dir: string, env?: {string:string},
                       deadline_ns?: integer): integer, string
-  local lines = dir .. "/graded.out"
-  local out = assert(sys.open(lines, sys.O_WRONLY | sys.O_CREAT | sys.O_TRUNC, 420))
-  local saved = assert(sys.dup(1))
-  assert(sys.dup2(out, 1))
-  assert(sys.close(out))
-  local ok, status = pcall(Grader.grade, name, dir, dir .. "/testdata", env, deadline_ns)
-  assert(sys.dup2(saved, 1))
-  assert(sys.close(saved))
-  if not ok then error(status, 0) end
-  if not status is integer then
-    error("Grader.grade answered " .. tostring(status) .. ", not an integer status", 0)
-  end
-  return status, (assert(Fs.read(lines)))
+  return Graded.run(name, dir, dir .. "/testdata", env, deadline_ns)
 end
 
 --- A build that fails leaves an earlier o/bin/notes where it was, and
@@ -354,24 +340,22 @@ local function test_a_hidden_test_runs_on_a_copy_and_reports_each_failure(dir: s
 end
 
 local function test_cosmic_test_steps_run_unsandboxed_whatever_the_caller_holds()
-  local held: {string:string} = { PATH = "/bin", COSMIC_TEST_SANDBOX = "1", COSMIC_SANDBOX = "must",
-    COSMIC_CI_REQUIRE_SANDBOX = "1" }
+  local held: {string:string} = { PATH = "/bin", COSMIC_TEST_SANDBOX = "1", COSMIC_CI_REQUIRE_SANDBOX = "1" }
   local env = Grader.unsandboxed(held)
   assert(env["COSMIC_TEST_SANDBOX"] == "0", tostring(env["COSMIC_TEST_SANDBOX"]))
-  assert(env["COSMIC_SANDBOX"] == nil and env["COSMIC_CI_REQUIRE_SANDBOX"] == nil, "a held run stayed")
+  assert(env["COSMIC_CI_REQUIRE_SANDBOX"] == nil, "a held run stayed")
   assert(env["PATH"] == "/bin", "the rest of the environment is kept")
-  assert(held["COSMIC_TEST_SANDBOX"] == "1" and held["COSMIC_SANDBOX"] == "must", "the input was changed")
+  assert(held["COSMIC_TEST_SANDBOX"] == "1" and held["COSMIC_CI_REQUIRE_SANDBOX"] == "1", "the input was changed")
   assert(Grader.unsandboxed({})["COSMIC_TEST_SANDBOX"] == "0")
 end
 
 --- A grader holding its tests to sandboxing still runs both `cosmic
 --- test` steps, the project's own and the hidden one, unsandboxed.
 local function test_both_cosmic_test_steps_get_the_unsandboxed_environment(dir: string)
-  local names = { "COSMIC_TEST_SANDBOX", "COSMIC_SANDBOX", "COSMIC_CI_REQUIRE_SANDBOX" }
-  local held: {string:string} = { COSMIC_TEST_SANDBOX = "1", COSMIC_SANDBOX = "must",
-    COSMIC_CI_REQUIRE_SANDBOX = "1" }
+  local names = { "COSMIC_TEST_SANDBOX", "COSMIC_CI_REQUIRE_SANDBOX" }
+  local held: {string:string} = { COSMIC_TEST_SANDBOX = "1", COSMIC_CI_REQUIRE_SANDBOX = "1" }
   graded_api(dir, {}, 0, held, names)
-  local expected = "COSMIC_TEST_SANDBOX=0\nCOSMIC_SANDBOX unset\nCOSMIC_CI_REQUIRE_SANDBOX unset\n"
+  local expected = "COSMIC_TEST_SANDBOX=0\nCOSMIC_CI_REQUIRE_SANDBOX unset\n"
   local seen = 0
   for n = 1, 8 do
     local out, _ = Fs.read(dir .. "/grades/1/check-" .. tostring(n) .. ".out")

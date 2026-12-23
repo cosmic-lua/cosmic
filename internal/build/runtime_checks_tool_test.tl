@@ -10,19 +10,12 @@ local Sqlite = require("cosmic.sqlite")
 local Test = require("cosmic.test")
 local artifact = require("internal.build.artifact")
 local build_paths = require("internal.build.paths")
+local CheckedRunFixture = require("internal.build.checked_run_fixture")
 
 --- The program itself, which this test starts.
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }
 
---- Whether a module of the database file at `path` holds `needle` in its bytecode, which the database stores
---- deflated: the file's own bytes show none of it.
-local function carries(path: string, needle: string): boolean
-  local db = assert(Sqlite.open(path))
-  local rows = assert(db:rows(
-    "SELECT count(*) FROM modules WHERE instr(chunk(bytecode), CAST(?1 AS BLOB)) > 0", { { text = needle } }))
-  assert(db:close())
-  return assert(rows[1]):integer(1) ~= 0
-end
+local carries = CheckedRunFixture.carries
 
 --- The module under test: `hello` takes nil out of `name` with an `assert`, and the checker takes the `assert` for what it
 --- is, so the read of `name` after it is wrapped in a call of `__fact` in a checked run.
@@ -100,14 +93,7 @@ local function invoke(root: string, tmp: string, words: {string}, extra?: {strin
   return assert(result, trouble), (assert(Fs.read(output)))
 end
 
---- The rows of `type_violations` the project's last checked run kept.
-local function violations(root: string): Sqlite.Rows
-  local db = assert(Sqlite.open(assert(build_paths.directory(root)) .. "/build.db"))
-  local rows = assert(db:rows(
-    "SELECT kind, site, target, declared, actual, count FROM type_violations ORDER BY site"))
-  assert(db:close())
-  return rows
-end
+local violations = CheckedRunFixture.violations
 
 --- A checked run reports the parameter that is false, at its caller, and passes the tests it passes without it; a run
 --- without the flag says nothing of types.
@@ -137,6 +123,44 @@ local function test_a_checked_run_reports_a_false_value_and_changes_no_verdict(t
   -- The same variable asks for the same.
   local variable, variable_text = invoke(root, tmp, { "test" }, { COSMIC_TEST_CHECK_TYPES = "1" })
   assert(variable.ok and variable_text:find("run-time types: 2 violations", 1, true) ~= nil, variable_text)
+end
+
+--- A checked run that names its tests compiles with the checks only the modules those may load: the file it ran on holds
+--- none in the rest, and what it finds in the ones it compiled is what a run of every test finds.
+local function test_a_checked_run_of_one_file_compiles_its_modules_alone_with_the_checks(tmp: string)
+  local root = project(tmp)
+  assert(Fs.write(root .. "/apart.tl", (greeting:gsub("greet", "apart"))))
+  assert(Fs.write(root .. "/apart_test.tl", (suite:gsub("greet", "apart"))))
+  local one, one_text = invoke(root, tmp, { "test", "--check-types", "greet_test.tl" })
+  assert(one.ok and one_text:find("test: 2 tests passed in ", 1, true) ~= nil, one_text)
+  assert(one_text:find("(none in 3 modules these tests do not load)", 1, true), one_text)
+  assert(one_text:find("run-time types: 2 violations, 2 distinct, at 2 places", 1, true), one_text)
+  -- Every test, so every module.
+  local all, all_text = invoke(root, tmp, { "test", "--check-types" })
+  assert(all.ok and all_text:find("test: 4 tests passed in ", 1, true) ~= nil, all_text)
+  assert(not all_text:find("(none in ", 1, true), all_text)
+  assert(all_text:find("run-time types: 4 violations, 4 distinct, at 4 places", 1, true), all_text)
+end
+
+--- A declaration whose text spells a require in a string is read as a test's key reads it, by the compile and the key
+--- both: the run goes on.
+local function test_a_checked_run_goes_on_where_a_declaration_spells_a_require(tmp: string)
+  local root = project(tmp)
+  assert(Fs.write(root .. "/apart.tl", (greeting:gsub("greet", "apart"))))
+  assert(Fs.write(root .. "/kinds.d.tl", table.concat({
+    "--- @kind binding",
+    "local record kinds",
+    "  enum Kind",
+    "    \"require('apart')\"",
+    "  end",
+    "end",
+    "return kinds",
+    "",
+  }, "\n")))
+  assert(Fs.write(root .. "/greet_test.tl", "local type kinds = require(\"kinds\")\n" .. suite ..
+      "\nlocal function test_no_kind()\n  local kind: kinds.Kind? = nil\n  assert(kind == nil)\nend\n"))
+  local ran, text = invoke(root, tmp, { "test", "--check-types", "greet_test.tl" })
+  assert(ran.ok and text:find("test: 3 tests passed in ", 1, true) ~= nil, text)
 end
 
 --- A second checked run stands on the first's verdicts, but for the test that met a violation: it runs again, so

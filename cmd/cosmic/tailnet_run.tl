@@ -13,15 +13,23 @@
 --- password drawn for that run and given to the program alone, in its
 --- environment. What the tailnet does not name goes out by the machine's
 --- own network, as a tool given a proxy sends it every connection.
+---
+--- OpenSSH reads no proxy variable, so `run` gives it a configuration
+--- file: the user's own, then a `ProxyCommand` that is `connect`, which
+--- finds the run's proxy in [`INSIDE`]. ssh keeps the first value it
+--- reads, so a `ProxyCommand` or `ProxyJump` of the user's wins (not one
+--- under `Match final`, which ssh reads last).
 
 local Failure = require("cosmic.failure")
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
+local Defer = require("cosmic.defer")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
+local Proc = require("cosmic.proc")
 local Proxy = require("cosmic.tailnet.proxy")
 local Rand = require("cosmic.rand")
 local RelayConfig = require("internal.cosmic.relay_config")
@@ -178,20 +186,19 @@ function shared.up(state: string, err: function(line: string)): boolean, Failure
   return true, Failure.new("")
 end
 
---- What [`shared.listen`] says where a process holds the node.
+--- What [`shared.lock`] says where a process holds the node.
 local HELD <const> = "a process holds this node"
 
---- Whether `why` is [`shared.listen`]'s where a process holds the node.
+--- Whether `why` is [`shared.lock`]'s where a process holds the node.
 function shared.taken(why: Failure): boolean
-  return why.message == HELD
+  return why.errno == sys.EAGAIN
 end
 
---- Listens at the node's socket, the state's directory made where it is
---- missing: the listener, or nil and why ([`shared.taken`] where a
---- process holds the node). The holder is known by a lock on the file
---- `lock` beside the socket, which its end lets go however it ends: a
---- socket file alone cannot tell a holder from what one left.
-function shared.listen(state: string): (Net.Acceptor) | (nil, Failure)
+--- Holds the node of `state` for this process, the directory made where it
+--- is missing: the descriptor whose closing lets it go, or nil and why
+--- ([`shared.taken`] where a process holds the node). The hold is a lock
+--- on the file `lock` in it, which the holder's end lets go however it ends.
+function shared.lock(state: string): (integer) | (nil, Failure)
   local made, why = Fs.mkdirs(state, 448)
   if made ~= nil then made, why = Fs.private_dir(state) end
   if made == nil then return nil, why! end
@@ -202,10 +209,19 @@ function shared.listen(state: string): (Net.Acceptor) | (nil, Failure)
   if not locked then
     local _, _ = sys.close(fd)
     if errno2 == sys.EAGAIN or sys.errno_name(errno2) == "ETIMEDOUT" then
-      return nil, Failure.new(HELD)
+      return nil, Failure.system(sys.EAGAIN, nil, HELD)
     end
     return nil, Failure.of_errno(errno2, unlocked, path)
   end
+  return fd
+end
+
+--- Listens at the node's socket, holding the node ([`shared.lock`], whose
+--- failures are its own): a socket file alone cannot tell a holder from
+--- what one left.
+function shared.listen(state: string): (Net.Acceptor) | (nil, Failure)
+  local fd, unlocked = shared.lock(state)
+  if fd == nil then return nil, unlocked end
   local listener, refused = Net.listen(shared.socket(state), { mode = 384, stale = "replace" })
   if listener == nil then
     local _, _ = sys.close(fd)
@@ -277,6 +293,60 @@ local function accepting(listener: Net.Acceptor, serve: function(conn: Net.Conn)
   end
 end
 
+--- The variable that names the proxy of the `run` a program is in, as
+--- `port:password`: what `connect` goes through there.
+local INSIDE <const> = "COSMIC_TAILSCALE_RUN"
+
+--- The dial through the proxy of the `run` this process is in; nil for none.
+local function inner(): Proxy.Dial?
+  local port, password = (Env.get(INSIDE) or ""):match("^(%d+):(%x+)$")
+  local number = math.tointeger(tonumber(port))
+  if number == nil then return nil end
+  return Proxy.through(Net.tcp("127.0.0.1", number), password)
+end
+
+--- Whether this process is in a `run`, whose proxy `connect` can use.
+function shared.inside(): boolean
+  return inner() ~= nil
+end
+
+--- `text` as one word of a shell; bare where it can be, as not every
+--- rsync reads quotes in `RSYNC_RSH`.
+local function quoted(text: string): string
+  if text:find("^[%w/._+-]+$") ~= nil then return text end
+  return "'" .. text:gsub("'", "'\\''") .. "'"
+end
+
+--- The configuration OpenSSH is given in a `run`: the user's and the
+--- machine's, then `connect` of the cosmic at `program` for a host they
+--- give no way to.
+function shared.ssh_config(program: string): string
+  return table.concat({
+    -- `-F` leaves both of these out.
+    "Include ~/.ssh/config",
+    "Include /etc/ssh/ssh_config",
+    "Match all",
+    -- ssh reads `%` in it.
+    "  ProxyCommand " .. quoted(program):gsub("%%", "%%%%") .. " tailscale connect %h %p",
+    "",
+  }, "\n")
+end
+
+--- The programs of OpenSSH that take `-F`.
+local OPENSSH <const>: {string: boolean} = { ssh = true, scp = true, sftp = true }
+
+--- `argv` with OpenSSH's configuration read from `config`, where it is a
+--- program of OpenSSH, and in `env` what has git and rsync do the same
+--- unless it names their ssh already. A `-F` of the user's comes later
+--- and wins.
+function shared.with_ssh(argv: {string}, env: mut {string: string}, config: string): {string}
+  local ssh = "ssh -F " .. quoted(config)
+  if env["GIT_SSH_COMMAND"] == nil and env["GIT_SSH"] == nil then env["GIT_SSH_COMMAND"] = ssh end
+  if env["RSYNC_RSH"] == nil then env["RSYNC_RSH"] = ssh end
+  if OPENSSH[Fs.basename(argv[1]!)] ~= true then return argv end
+  return { argv[1]!, "-F", config, table.unpack(argv, 2) }
+end
+
 --- Serves a proxy over `dial` for the one program `argv`, and runs it to
 --- its end with the proxy's variables: its status, as [`run`] gives it.
 --- `on_start` is given the program once it runs. Runs in a task.
@@ -306,8 +376,22 @@ function shared.launch(dial: Proxy.Dial, argv: {string}, err: function(line: str
   for name, value in pairs(RelayConfig.proxy_env({}, own.address.port, token)) do
     env[name] = value
   end
+  env[INSIDE] = tostring(own.address.port) .. ":" .. token
+  local command = argv
+  local program, _ = Proc.executable()
+  local dir, _ = Fs.mkdtemp("cosmic-tailscale-")
+  local _ <close> = Defer.new(function()
+    if dir ~= nil then
+      local _, _ = Fs.remove_tree(dir)
+    end
+  end)
+  if program ~= nil and dir ~= nil and Fs.write(dir .. "/ssh_config", shared.ssh_config(program)) ~= nil then
+    command = shared.with_ssh(argv, env, dir .. "/ssh_config")
+  else
+    err("cosmic: tailscale: ssh is given no way into the tailnet, as its configuration could not be written")
+  end
   -- In this process's group: the terminal's foreground, whose Ctrl-C it gets itself.
-  local started, unstarted = Child.start(argv, { timeout_ns = Child.FOREVER, env = env, process_group = false })
+  local started, unstarted = Child.start(command, { timeout_ns = Child.FOREVER, env = env, process_group = false })
   if started == nil then
     err("cosmic: tailscale: " .. tostring(unstarted))
     status = 126
@@ -565,19 +649,25 @@ function shared.forward(of: shared.Node, routes: {shared.Route}, err: function(l
 end
 
 --- Joins `io` (standard input and output) to `port` of `host` through
---- the process that runs the node of `state`: 0 once both sides have
---- ended, 1 where the connection failed, 5 where no process runs the node.
-function shared.connect(state: string, host: string, port: integer, err: function(line: string), io?: pipe.Io): integer
+--- the process that runs the node of `state`, or the `run` this process
+--- is in where nil: 0 once both sides have ended, 5 where the connection
+--- failed or no process runs the node.
+function shared.connect(state: string?, host: string, port: integer, err: function(line: string), io?: pipe.Io): integer
   local here = io or pipe.standard_io(0, 1)
-  local status: integer = bare.failed
+  local status: integer = bare.undone
   local ok, raised = pcall(Poll.within, function()
-    if not shared.up(state, err) then
+    local dial: Proxy.Dial? = nil
+    if state == nil then
+      dial = inner()
+    elseif shared.up(state, err) then
+      dial = Proxy.through(shared.socket(state))
+    end
+    if dial == nil then
       err("cosmic: tailscale: no `cosmic tailscale` runs this node now: start `cosmic tailscale proxy` or `browse` first")
-      status = bare.undone
       return
     end
     local where = bare.escape(host) .. ":" .. tostring(port)
-    local conn, why = Proxy.through(shared.socket(state))(host, port, CONNECT_NS)
+    local conn, why = dial(host, port, CONNECT_NS)
     if conn == nil then
       err("cosmic: tailscale: " .. where .. ": " .. bare.escape(tostring(why)))
       return

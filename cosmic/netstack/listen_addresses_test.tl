@@ -4,10 +4,12 @@
 --- hands out given straight to the other's `input`.
 
 local Clock = require("cosmic.clock")
+local Testing = require("cosmic.clock.testing")
 local Net = require("cosmic.net")
 local Netstack = require("cosmic.netstack")
 local Packet = require("cosmic.netstack.packet")
 local Poll = require("cosmic.poll")
+local await = require("internal.build.await_fixture").await
 
 local A4 <const> = "100.64.0.1"
 local B4 <const> = "100.64.0.2"
@@ -47,6 +49,7 @@ local function read_from(stack: Netstack.Stack, host: string, port: integer): st
 end
 
 local function test_a_listener_takes_connections_at_its_own_addresses_alone()
+  local _time <close> = Testing.hold()
   local a, b = pair()
   Poll.run(function()
     Poll.spawn(function() a:run() end)
@@ -78,11 +81,10 @@ local function test_a_listener_takes_connections_at_its_own_addresses_alone()
     -- Once closed, and its connections over (TIME-WAIT included), the
     -- stack takes nothing at the service's address.
     assert(service:close())
-    local deadline = Clock.monotonic_ns() + WAIT
-    while b.held[assert(Packet.address(VIP4))] ~= nil do
-      assert(Clock.monotonic_ns() < deadline, "the service's address is still held")
-      assert(Clock.sleep(Clock.ms(50)))
-    end
+    local address = assert(Packet.address(VIP4))
+    await("the service's address to be let go", function(): boolean
+      return b.held[address] == nil
+    end)
     local before = b.counts.dropped
     local gone, why2 = a:dial(VIP4, 80, { timeout_ns = Clock.ms(300) })
     assert(gone == nil and why2.kind == "timeout", why2 and why2.message)

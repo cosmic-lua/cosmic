@@ -15,11 +15,7 @@ Test.policy{ profiles = { "cosmic" } }
 --- day is the UTC one.
 local WHO <const>: Git.Person = { name = "Test", email = "test@example.com", time = 1767225900, tz = "-0800" }
 
---- Writes `text` at `root`/`path`, making its directories.
-local function put(root: string, path: string, text: string)
-  assert(Fs.mkdirs(Fs.dirname(root .. "/" .. path)))
-  assert(Fs.write(root .. "/" .. path, text))
-end
+local put = GitFixture.put
 
 --- An empty repository at `root`, as `git init` makes one.
 local function empty(root: string)
@@ -222,9 +218,133 @@ local function test_a_source_that_is_gone_counts(tmp: string)
   end
 end
 
---- A submodule where the build looks counts, checked out or not, in the project or where a link leads; one elsewhere, or
---- in a hidden directory, does not. cosmic.git adds none, so the commit and the index are written here.
-local function test_a_submodule_the_build_walks_into_counts(tmp: string)
+--- An index entry of `path`, its stat data zero.
+local function index_entry(path: string, oid: string, mode: string): string
+  return string.rep("\0", 24) .. string.pack(">I4", math.tointeger(tonumber(mode, 8))!) .. string.rep("\0", 12) ..
+    Codec.unhex(oid)! .. string.pack(">I2", #path) .. path .. string.rep("\0", 8 - (62 + #path) % 8)
+end
+
+--- Writes the index at `gitdir`/index: `count` entries, sorted by path.
+local function put_index(gitdir: string, count: integer, entries: string)
+  local index = "DIRC" .. string.pack(">I4I4", 2, count) .. entries
+  put(gitdir, "index", index .. Hash.digest("unsafe-sha1", index))
+end
+
+--- Links the submodule at `root`/`path` to its files at `gitdir`, as git does, but by absolute paths.
+local function link_submodule(root: string, path: string, gitdir: string)
+  put(root .. "/" .. path, ".git", "gitdir: " .. gitdir .. "\n")
+  put(gitdir, "config", "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tworktree = " ..
+      root .. "/" .. path .. "\n")
+end
+
+--- A repository at `root` whose one commit records the submodule `path`, checked out: the repository at `made`, moved
+--- there. cosmic.git adds no submodule, so the commit and the index are written here.
+local function with_submodule(root: string, path: string, made: string): string
+  local at, why = assert(Git.open(made, true)):head()
+  assert(at ~= nil and at ~= false, tostring(why))
+  empty(root)
+  assert(Fs.mkdirs(root .. "/.git/modules/" .. Fs.dirname(path)))
+  assert(Fs.mkdirs(Fs.dirname(root .. "/" .. path)))
+  assert(Fs.rename(made .. "/.git", root .. "/.git/modules/" .. path))
+  assert(Fs.rename(made, root .. "/" .. path))
+  link_submodule(root, path, root .. "/.git/modules/" .. path)
+  local dir, leaf = path:match("^(.-)/?([^/]*)$")
+  local entry = { "160000", leaf!, at }
+  if dir ~= "" then
+    entry = { "40000", dir!, GitFixture.loose(root, "tree", "160000 " .. leaf! .. "\0" .. Codec.unhex(at)!) }
+  end
+  local oid = GitFixture.loose_commit(root, { entry })
+  put(root, ".git/refs/heads/main", oid .. "\n")
+  put_index(root .. "/.git", 1, index_entry(path, at, "160000"))
+  return oid
+end
+
+--- A submodule checked out at the commit recorded for it, and one in that, is as clean as its files are: a change, a
+--- new file, an ignored source, a file gone or another commit in either makes the build `+modified`, and a log none.
+local function test_a_submodule_checked_out_is_read(tmp: string)
+  local top = assert(Fs.absolute(tmp))
+  local lib = committed(top)
+  put(lib, ".gitignore", "*.log\nmade*\n")
+  local repo = assert(Git.open(lib, true))
+  assert(repo:add({ ".gitignore" }))
+  assert(repo:commit({ message = "two", author = WHO, committer = WHO }))
+  with_submodule(top .. "/mid", "inner", lib)
+  local root = top .. "/super"
+  local oid = with_submodule(root, "app/sub", top .. "/mid")
+  link_submodule(root, "app/sub/inner", root .. "/.git/modules/app/sub/modules/inner")
+  local clean = "19700101-" .. oid
+  assert(commit_stamp.read(root .. "/app") == clean, commit_stamp.read(root .. "/app"))
+  local inner = root .. "/app/sub/inner"
+  local source = assert(Fs.read(inner .. "/app/cmd/hi/main.tl"))
+  put(inner, "x.log", "seen\n")
+  assert(commit_stamp.read(root .. "/app") == clean, "a log")
+  for path, text in pairs({ ["app/cmd/hi/main.tl"] = "return 1\n", ["new.tl"] = "return 1\n",
+      ["made.tl"] = "return 1\n", ["note.txt"] = "new\n" }) do
+    put(inner, path, text)
+    assert(commit_stamp.read(root .. "/app") == clean .. "+modified", path)
+    assert(Fs.remove(inner .. "/" .. path))
+    put(inner, "app/cmd/hi/main.tl", source)
+  end
+  assert(commit_stamp.read(root .. "/app") == clean, "all is back")
+  assert(Fs.remove(inner .. "/app/cmd/hi/main.tl"))
+  assert(commit_stamp.read(root .. "/app") == clean .. "+modified", "a source is gone")
+  put(inner, "app/cmd/hi/main.tl", source)
+  local moved = assert(Git.open(inner, true))
+  put(inner, "more.tl", "return 2\n")
+  assert(moved:add({ "more.tl" }))
+  local later = assert(moved:commit({ message = "three", author = WHO, committer = WHO }))
+  assert(commit_stamp.read(root .. "/app") == clean .. "+modified", "another commit")
+  -- The submodule is a project of its own too.
+  assert(commit_stamp.read(inner) == "20260101-" .. later)
+end
+
+--- A submodule outside the project counts where a link leads into it: a file there that is not the commit's, and one
+--- checked out at another commit or not at all, whose files the build then passes over. Its other files do not.
+local function test_a_link_into_a_submodule_counts(tmp: string)
+  local top = assert(Fs.absolute(tmp))
+  local lib = committed(top)
+  assert(Fs.symlink("app", lib .. "/cur"))
+  local repo = assert(Git.open(lib, true))
+  assert(repo:add({ "cur" }))
+  local at = assert(repo:commit({ message = "two", author = WHO, committer = WHO }))
+  local root = top .. "/super"
+  with_submodule(root, "lib", lib)
+  local link = GitFixture.loose(root, "blob", "../lib/cur")
+  assert(Fs.mkdirs(root .. "/project"))
+  assert(Fs.symlink("../lib/cur", root .. "/project/link"))
+  local oid = GitFixture.loose_commit(root, { { "160000", "lib", at },
+    { "40000", "project", GitFixture.loose(root, "tree", "120000 link\0" .. Codec.unhex(link)!) } })
+  put(root, ".git/refs/heads/main", oid .. "\n")
+  put_index(root .. "/.git", 2, index_entry("lib", at, "160000") .. index_entry("project/link", link, "120000"))
+  local clean = "19700101-" .. oid
+  local function stamp(): string?
+    return (commit_stamp.read(root .. "/project"))
+  end
+  assert(stamp() == clean, stamp())
+  put(root, "lib/new.tl", "return 1\n")
+  assert(stamp() == clean, "a new file where no link leads")
+  put(root, "lib/app/new.tl", "return 1\n")
+  assert(stamp() == clean .. "+modified", "a new file where the link leads")
+  assert(Fs.remove(root .. "/lib/app/new.tl"))
+  -- Another commit, which lacks what the link names.
+  local head = root .. "/.git/modules/lib/HEAD"
+  local was = assert(Fs.read(head))
+  assert(Fs.write(head, GitFixture.loose(root, "commit", "no commit of lib") .. "\n"))
+  assert(Fs.rename(root .. "/lib/app", root .. "/lib/gone"))
+  assert(stamp() == clean .. "+modified", "another commit")
+  put(root, "lib/app", "a file\n")
+  assert(stamp() == clean .. "+modified", "another commit, where the link leads to a file")
+  assert(Fs.remove(root .. "/lib/app"))
+  assert(Fs.write(head, was))
+  assert(stamp() == clean .. "+modified", "the directory is gone")
+  assert(Fs.remove_tree(root .. "/lib"))
+  assert(Fs.mkdirs(root .. "/lib"))
+  assert(stamp() == clean .. "+modified", "not checked out")
+end
+
+--- A submodule that is not checked out counts where the build looks, in the project or where a link leads; one
+--- elsewhere, or in a hidden directory, does not. cosmic.git adds none, so the commit and the index are written here.
+local function test_a_submodule_not_checked_out_counts(tmp: string)
   local function stamped(name: string, app: {{string}}, top: {{string}}, link?: string): boolean
     local root = tmp .. "/" .. name
     empty(root)
@@ -249,11 +369,9 @@ local function test_a_submodule_the_build_walks_into_counts(tmp: string)
     end
     local oid = GitFixture.loose_commit(root, entries)
     put(root, ".git/refs/heads/main", oid .. "\n")
-    local index = "DIRC" .. string.pack(">I4I4", 2, 1 + #app + #top)
+    local index = ""
     local function entry(path: string, oid_there: string, mode: string)
-      index = index .. string.rep("\0", 24) .. string.pack(">I4", math.tointeger(tonumber(mode, 8))!) ..
-        string.rep("\0", 12) .. Codec.unhex(oid_there)! .. string.pack(">I2", #path) .. path ..
-        string.rep("\0", 8 - (62 + #path) % 8)
+      index = index .. index_entry(path, oid_there, mode)
       -- The empty directory a clone leaves for one.
       if mode == "160000" then assert(Fs.mkdirs(root .. "/" .. path)) end
     end
@@ -264,7 +382,7 @@ local function test_a_submodule_the_build_walks_into_counts(tmp: string)
     for _, e in ipairs(top) do
       entry(e[2]!, e[3]!, e[1]!)
     end
-    put(root, ".git/index", index .. Hash.digest("unsafe-sha1", index))
+    put_index(root .. "/.git", 1 + #app + #top, index)
     local st = assert(assert(Git.open(root, true)):status())
     assert(#st.staged == 0 and #st.unstaged == 0 and #st.untracked == 0, name .. ": the index is not the commit's")
     local stamp = assert(commit_stamp.read(root .. "/app"))

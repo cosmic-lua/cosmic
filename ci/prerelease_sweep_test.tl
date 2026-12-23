@@ -1,8 +1,9 @@
 local Fs = require("cosmic.fs")
 local GithubApi = require("ci.github_api")
+local GithubApiFake = require("ci.github_api_fake")
 local PrereleaseSweep = require("ci.prerelease_sweep")
+local PrereleaseFixture = require("ci.prerelease_fixture")
 
-local base <const> = "https://api.test/repos/owner/repo"
 --- 2026-11-24T12:00:00Z, in seconds since the epoch.
 local noon <const> = 1795521600
 
@@ -10,25 +11,13 @@ local noon <const> = 1795521600
 --- `releases` for the list of releases, `status` (201 where nil) for a
 --- POST, and records each request as "METHOD path".
 local function fake(runs: string, releases: string, status?: integer, answers?: {string:string}): GithubApi.Client, {string}
-  local calls: mut {string} = {}
-  return {
-    base = "https://api.test",
-    send = function(request: GithubApi.Request): GithubApi.Reply?, string
-      local path = request.url:sub(#base + 1)
-      calls[#calls + 1] = request.method .. " " .. path
-      if request.method ~= "GET" then
-        return { status = status or 201, headers = {}, body = "" }, ""
-      end
-      local answer: string? = nil
-      if answers ~= nil then answer = answers[path] end
-      if answer ~= nil then return { status = 200, headers = {}, body = answer }, "" end
-      if path:find("^/releases") ~= nil then
-        return { status = 200, headers = {}, body = releases }, ""
-      end
-      return { status = 200, headers = {}, body = runs }, ""
-    end,
-    fetch = function(_url: string, _to: string): boolean, string return false, "no fetch" end,
-  }, calls
+  local made = GithubApiFake.new(function(method: string, path: string): GithubApi.Reply?
+    if method ~= "GET" then return GithubApiFake.reply("", status or 201) end
+    local answer = (answers or {})[path]
+    if answer ~= nil then return GithubApiFake.reply(answer) end
+    return GithubApiFake.reply(if path:find("^/releases") ~= nil then releases else runs end)
+  end, "repos/owner/repo")
+  return made.client, made.calls
 end
 
 --- A run of the list, as JSON: `by` started it.
@@ -47,13 +36,7 @@ local function run(id: integer, by: string, created: string, status: string, con
   return run_of(id, by, created, status, conclusion, attempt, "workflow_dispatch", "main")
 end
 
-local function runs_of(...: string): string
-  local items: mut {string} = {}
-  for _, item in ipairs({ ... }) do
-    items[#items + 1] = item
-  end
-  return '{"workflow_runs":[' .. table.concat(items, ",") .. "]}"
-end
+local runs_of = PrereleaseFixture.runs
 
 local bot <const> = "github-actions[bot]"
 

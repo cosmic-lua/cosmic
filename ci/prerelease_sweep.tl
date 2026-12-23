@@ -24,6 +24,7 @@ local Env = require("cosmic.env")
 local Failures = require("ci.failures")
 local Fs = require("cosmic.fs")
 local GithubApi = require("ci.github_api")
+local MainBranch = require("ci.main_branch")
 local Report = require("ci.report")
 local Shape = require("cosmic.shape")
 local String = require("cosmic.string")
@@ -44,6 +45,8 @@ local record PrereleaseSweep
   record FailedJob
     name: string
     said: {string}
+    --- Whether it said that the compiler refuses a file of the tree ([`Failures.UNBUILT`]).
+    unbuilt: boolean
   end
   --- What the failed jobs of a run said failed, as a set; `bare` where a
   --- job failed and said nothing.
@@ -109,9 +112,6 @@ local job_token_login <const> = "github-actions[bot]"
 --- How old a run the sweep still acts on may be, in seconds.
 local horizon <const> = 24 * 3600
 
---- The runs that test all four legs and so publish a prerelease.
-local full_events <const>: {string:boolean} = { schedule = true, workflow_dispatch = true }
-
 --- The runs of ci.yml on main, newest first as GitHub lists them.
 local function main_runs(c: PrereleaseSweep.Context): {RunItem}
   local text = assert(GithubApi.get(c.client, "repos/" .. c.repository ..
@@ -127,7 +127,7 @@ local function newest_started(c: PrereleaseSweep.Context, runs: {RunItem}): RunI
   for _, run in ipairs(runs) do
     local at = Report.seconds_of(run.created_at)
     local ours = run.triggering_actor.login == job_token_login and run.head_branch == "main" and
-      full_events[run.event] == true
+      MainBranch.is_full(run.event)
     if ours and at ~= nil and c.now - at < horizon and at > newest_at then
       newest, newest_at = run, at
     end
@@ -135,9 +135,9 @@ local function newest_started(c: PrereleaseSweep.Context, runs: {RunItem}): RunI
   return newest
 end
 
---- The error annotations of the failed jobs of the last attempt of the run `run_id`
---- (the lines `driver.tl failures` writes); `bare` where a job failed
---- with none (a runner lost, a time limit, a cancel).
+--- The error annotations (the lines `driver.tl failures` writes) of the
+--- failed jobs of the last attempt of the run `run_id`; `bare` where a job failed with none (a runner lost, a time
+--- limit, a cancel).
 function PrereleaseSweep.failed_messages(client: GithubApi.Client, repository: string,
                                          run_id: integer): PrereleaseSweep.Failed
   local text = assert(GithubApi.get(client, "repos/" .. repository .. "/actions/runs/" ..
@@ -149,6 +149,7 @@ function PrereleaseSweep.failed_messages(client: GithubApi.Client, repository: s
   for _, job in ipairs(assert(JOBS:decode_into(text)).jobs) do
     local ended = job.conclusion or "none"
     local lines: mut {string} = {}
+    local refused = false
     if ended == "failure" then
       local said = assert(GithubApi.get(client, "repos/" .. repository .. "/check-runs/" ..
           tostring(job.id) .. "/annotations?per_page=100"))
@@ -158,10 +159,11 @@ function PrereleaseSweep.failed_messages(client: GithubApi.Client, repository: s
         local said_why = note.message ~= nil and note.message:find("^Process completed with exit code") == nil
         if note.annotation_level == "failure" and note.message ~= nil and said_why then
           messages[note.message] = true
-          unbuilt = unbuilt or String.ends_with(note.title or "", Failures.UNBUILT)
+          refused = refused or String.ends_with(note.title or "", Failures.UNBUILT)
           lines[#lines + 1] = note.message
         end
       end
+      unbuilt = unbuilt or refused
       bare = bare or #lines == 0
     elseif ended ~= "success" and ended ~= "skipped" and ended ~= "neutral" then
       -- timed_out, cancelled, startup_failure: the runner's doing, so a re-run may help.
@@ -170,7 +172,7 @@ function PrereleaseSweep.failed_messages(client: GithubApi.Client, repository: s
     if ended == "success" then
       passed[job.name or ""] = true
     elseif ended ~= "skipped" and ended ~= "neutral" then
-      jobs[#jobs + 1] = { name = job.name or "", said = lines }
+      jobs[#jobs + 1] = { name = job.name or "", said = lines, unbuilt = refused }
     end
   end
   return { messages = messages, bare = bare, unbuilt = unbuilt, jobs = jobs, passed = passed }
@@ -186,7 +188,7 @@ local function repeats(c: PrereleaseSweep.Context, run: RunItem, runs: {RunItem}
   local earlier_at = 0
   for _, each in ipairs(runs) do
     local when = Report.seconds_of(each.created_at)
-    if each.id ~= run.id and each.conclusion == "failure" and full_events[each.event] == true and
+    if each.id ~= run.id and each.conclusion == "failure" and MainBranch.is_full(each.event) and
         when ~= nil and when < at and when > earlier_at then
       earlier, earlier_at = each, when
     end

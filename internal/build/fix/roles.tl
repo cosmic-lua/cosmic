@@ -12,6 +12,7 @@
 --- the author's spacing between two tokens of a region, since a type's spelling is not laid out yet.
 local Ast = require("lang.ast")
 local Lexer = require("lang.lexer")
+local Nodes = require("internal.build.fix.nodes")
 
 local record Roles
   --- The part a token plays in the spacing of its line. Each role is tight or loose before it and after it: the
@@ -70,8 +71,8 @@ local record Roles
     bodies: {integer: boolean}
   end
 
-  --- The roles of the tokens of `chunk`, a parse without errors.
-  of: function(chunk: Ast.Chunk): Roled
+  --- The roles of the tokens of the tree `listed` holds, a parse without errors.
+  of: function(listed: Nodes.Listed): Roled
 
   --- The role of token `i` of `roled`.
   role: function(roled: Roled, i: integer): Role
@@ -101,20 +102,19 @@ local MEMBER_KINDS <const>: {string: boolean} = {
   Error = true, EnumValue = true,
 }
 
---- The first and last token of the members of `node`, a declaration whose body is kept as the author wrote it (a record
---- or an enum: the alignment of its fields or its values is the author's). Empty for a body with no member or with
---- code in it, which is a method or a class.
-local function body_of(node: Ast.Node): {integer}
+--- The first and last token of the members among `kids`, the children of a declaration whose body is kept as the author
+--- wrote it (a record or an enum: the alignment of its fields or its values is the author's). Empty for a body with no
+--- member or with code in it, which is a method or a class.
+local function body_of(kids: {Ast.Node}): {integer}
   local members: mut {Ast.Node} = {}
   local code: mut {string} = {}
-  Ast.children(node, function(child: Ast.Node)
-    local base = child
+  for _, base in ipairs(kids) do
     if base.kind == "Method" or base.kind == "Class" then
       code[#code + 1] = base.kind
     elseif MEMBER_KINDS[base.kind] == true then
       members[#members + 1] = base
     end
-  end)
+  end
   local first, last = members[1], members[#members]
   if #code > 0 or first == nil or last == nil then
     return {}
@@ -129,8 +129,8 @@ local TYPE_KINDS <const>: {string: boolean} = {
   Rets = true,
 }
 
-function Roles.of(chunk: Ast.Chunk): Roles.Roled
-  local tokens = chunk.tokens
+function Roles.of(listed: Nodes.Listed): Roles.Roled
+  local tokens = listed.chunk.tokens
   local count = Lexer.count(tokens)
   -- Sparse while the tree is walked; the arrays are filled in token order at the end.
   local set: mut {integer: Roles.Role} = {}
@@ -207,13 +207,15 @@ function Roles.of(chunk: Ast.Chunk): Roles.Roled
     end
   end
 
-  -- The declarations whose bodies are kept, outermost first.
-  local bodies: mut {Ast.Node} = {}
-  -- The order of the walk is of no matter: no two nodes mark one token.
-  local queue: mut {Ast.Node} = { chunk }
-  for _, node in ipairs(queue) do
-    local base = node
-    if TYPE_KINDS[base.kind] == true then
+  -- The children of each declaration whose body is kept, outermost first.
+  local bodies: mut {{Ast.Node}} = {}
+  -- By place in the list: whether the node is a type or in one. What is in a type is of the type's region.
+  local typed: mut {boolean} = {}
+  for at, base in ipairs(listed.nodes) do
+    local within = typed[listed.parents[at] or 0] == true
+    typed[at] = within or TYPE_KINDS[base.kind] == true
+    if within then continue end
+    if typed[at] == true then
       -- The parentheses of a parenthesized type, `(T | U)`, are in no node: take them in.
       local first, last = base.first, base.last
       while first > 1 and last < count and Lexer.text(tokens, first - 1) == "(" and
@@ -224,14 +226,10 @@ function Roles.of(chunk: Ast.Chunk): Roles.Roled
         region_of[i] = first
       end
     else
-      local kids: mut {Ast.Node} = {}
-      Ast.children(node, function(child: Ast.Node)
-        kids[#kids + 1] = child
-        queue[#queue + 1] = child
-      end)
+      local kids = listed.kids[at]!
       note(base, kids)
       if base.kind == "Record" or base.kind == "Interface" or base.kind == "Enum" then
-        bodies[#bodies + 1] = node
+        bodies[#bodies + 1] = kids
       end
     end
   end
@@ -239,8 +237,8 @@ function Roles.of(chunk: Ast.Chunk): Roles.Roled
   -- A body is one region that no type inside it splits, and one inside another is the outer body's.
   local verbatim: mut {integer: boolean} = {}
   local held: mut {integer: boolean} = {}
-  for _, node in ipairs(bodies) do
-    local span = body_of(node)
+  for _, kids in ipairs(bodies) do
+    local span = body_of(kids)
     local first, last = span[1], span[2]
     if first ~= nil and last ~= nil and held[first] ~= true then
       for i = first, math.min(last, count) do

@@ -1,3 +1,4 @@
+local Failure = require("cosmic.failure")
 local Html = require("cosmic.html")
 local Url = require("cosmic.url")
 local Web = require("cosmic.web")
@@ -151,6 +152,21 @@ local function test_canonical_is_idempotent_and_always_one_leading_slash()
   end
 end
 
+--- A path of plain bytes is read a shorter way than one with an escape: the two read the same.
+local function test_a_plain_path_is_canonical_as_its_escaped_spelling_is()
+  local Router = require("cosmic.web.router")
+  for _, path in ipairs({ "/", "//", "/a", "/a/", "/a/b.c/d~e_f-g", "/a/b//", "//a", "/a//b", "/a/./b", "/a/.", "/.a/b",
+      "/a/...", "/a/b./", "/A/0/z9/" }) do
+    -- "/" itself has no byte to escape, and "." escaped is a "." still.
+    local escaped = path:gsub("[%w.]", function(byte: string): string
+      return ("%%%02X"):format(byte:byte()!)
+    end)
+    local plain, spelled = assert(Router.canonical(path)), assert(Router.canonical(escaped))
+    assert(plain.path == spelled.path and plain.trailing == spelled.trailing and plain.changed == spelled.changed, path)
+    assert(table.concat(plain.segments, "|") == table.concat(spelled.segments, "|"), path)
+  end
+end
+
 local function test_a_mount_hands_the_rest_to_its_routes_and_answers_its_own_404()
   local api = {
     Web.get("/", ok, { name = "root" }), Web.get("/items/:id", ok, { name = "item" }),
@@ -292,7 +308,7 @@ local function test_reverse_refuses_what_it_cannot_build()
   local function reason(name: string, params: {string: string | integer}): string
     local url, why = router:reverse(name, params)
     assert(url == nil)
-    return why
+    return tostring(why)
   end
   assert(reason("nope", {}):find("no route named", 1, true))
   assert(reason("item", {}):find("missing id", 1, true))
@@ -304,17 +320,17 @@ end
 
 local function test_a_mount_answers_reverse_through_its_resolver()
   local router = Web.router({ Web.mount_handler("/assets", ok, { name = "assets",
-    reverse = function(prefix: string, params: {string:string}): string?, string
-      if params["path"] == nil then return nil, "assets: a path is needed" end
-      return prefix .. "/" .. assert(params["path"]) .. ".v1", ""
+    reverse = function(prefix: string, params: {string:string}): (string) | (nil, Failure)
+      if params["path"] == nil then return nil, Failure.new("assets: a path is needed") end
+      return prefix .. "/" .. assert(params["path"]) .. ".v1"
     end }) })
   assert(router:reverse("assets", { path = "app.css" }) == "/assets/app.css.v1")
   assert(router:reverse("assets", { path = "app.css" }, { x = "1" }) == "/assets/app.css.v1?x=1")
   local none, why = router:reverse("assets", {})
-  assert(none == nil and why == "assets: a path is needed")
+  assert(none == nil and tostring(why) == "assets: a path is needed")
   local nested = Web.router({ Web.mount("/outer", { Web.mount_handler("/in", ok, { name = "in",
-    reverse = function(prefix: string, _params: {string:string}): string?, string
-      return prefix, ""
+    reverse = function(prefix: string, _params: {string:string}): (string) | (nil, Failure)
+      return prefix
     end }) }, { name = "outer" }) })
   assert(nested:reverse("outer:in") == "/outer/in", "the resolver is given the full prefix")
 end

@@ -76,10 +76,12 @@ local record Store
     --- loaded as given, which nothing checks. See [`Store.attach`].
     unchecked_bytecode?: boolean
     --- Whether to carry the data the sealed names call for: the time zones
-    --- for [`cosmic.time`], the CA roots for [`cosmic.http`] and the files
-    --- of [`cosmic.web.htmx`]. True by default; `false` leaves them out,
+    --- for [`cosmic.time`], the CA roots for [`cosmic.http`] and
+    --- [`cosmic.tls`], and the files of [`cosmic.web.htmx`]. True by default; `false` leaves them out,
     --- for a program that requires those modules but never reads the data
-    --- (a time zone by name, a TLS peer's roots, a served file).
+    --- (a time zone by name, a TLS peer's roots, a served file). The
+    --- closure of [`cosmic.net`] holds what reads the roots too, so a
+    --- program that dials no TLS peer saves about 330 KB with `false`.
     data?: boolean
   end
 
@@ -99,6 +101,14 @@ local record Store
     sha384: string
     --- The version of the library the file belongs to.
     version: string
+  end
+
+  --- A module's file and its text, from [`Store.module_source`].
+  record Source
+    --- The file, by its path from the root of the tree it was built in.
+    file: string
+    --- The file's Teal.
+    text: string
   end
 
   --- A module [`Store.seal`] is handed rather than finds: what a row of
@@ -306,6 +316,26 @@ end
 --- asks about the shipped tables (`docs`, `uses`, `catalog`) queries.
 function Store.databases(): {Sqlite.Handle}
   return borrowed()
+end
+
+--- The module `name` as the first database in search order holds it: the
+--- file it was compiled from and its Teal source, which an uncaught error's
+--- line is read from ([`Errors.position`]). Nil where none holds it with its
+--- source.
+function Store.module_source(name: string): Store.Source?
+  local found = store.observed_as({ name }, function(): {Store.Source}
+    for _, handle in ipairs(borrowed()) do
+      local rows, _ = handle:rows(
+        "SELECT ifnull(file, path), inflate(source) FROM main.modules WHERE path = ?1 AND length(source) > 0",
+        { { text = name } })
+      local row = if rows ~= nil then rows[1] else nil end
+      if row ~= nil then
+        return { { file = row:text(1), text = row:bytes(2) } }
+      end
+    end
+    return {}
+  end)
+  return found[1]
 end
 
 --- One time zone's TZif file (RFC 8536), by IANA name, from the copy
@@ -628,7 +658,7 @@ local function write_database(names: {string}, file: string, main: string?,
   end
   local out, open_trouble = Sqlite.open(file, { writable = true })
   if out == nil then
-    return false, file .. ": " .. tostring(open_trouble)
+    return false, tostring(open_trouble)
   end
   local db: Handle = out
   local function fill(): boolean, string
@@ -692,7 +722,8 @@ local function write_database(names: {string}, file: string, main: string?,
           end
         end
         zones = data and (zones or name == "cosmic.time")
-        roots = data and (roots or name == "cosmic.http")
+        -- internal.cosmic.trust reads them for cosmic.tls, which a program may hold without cosmic.http.
+        roots = data and (roots or name == "cosmic.http" or name == "internal.cosmic.trust")
         web = data and (web or name == "cosmic.web.htmx")
       end
       if script ~= nil then
@@ -795,7 +826,8 @@ end
 --- the names given go along. Nothing else of the store goes
 --- along -- no docs, tests, catalog or notices -- except the time zones,
 --- only when `names` holds [`cosmic.time`], and the CA roots, only when
---- it holds [`cosmic.http`]. `names` is taken as the whole program, so it
+--- it holds [`cosmic.http`] or [`cosmic.tls`]'s own reader of them (which the closure of that
+--- module has, and so that of [`cosmic.net`]). `names` is taken as the whole program, so it
 --- is usually [`Store.closure`]'s result: a module it requires but
 --- leaves out is one the program cannot load.
 ---

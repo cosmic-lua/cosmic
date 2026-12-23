@@ -4,15 +4,7 @@ local Stream = require("cosmic.stream")
 local Web = require("cosmic.web")
 local type WebSocket = require("cosmic.http.websocket")
 local Test = require("cosmic.test")
-
---- A sink that keeps its lines.
-local function recording(): Web.Sink, {string}
-  local lines: mut {string} = {}
-  local sink: Web.Sink = { line = function(_self: Web.Sink, text: string)
-    lines[#lines + 1] = text
-  end }
-  return sink, lines
-end
+local WebSinkFixture = require("internal.build.web_sink_fixture")
 
 local function hello(_req: Web.Request): Web.Response
   return Web.text("hello")
@@ -172,7 +164,7 @@ local function test_a_path_that_climbs_is_a_400_with_the_reason()
 end
 
 local function test_a_raise_is_a_500_that_tells_the_client_nothing()
-  local sink, lines = recording()
+  local recorded = WebSinkFixture.recording()
   local seen_status: integer? = nil
   local app = Web.app{
     routes = { Web.get("/boom", function(_req: Web.Request): Web.Response
@@ -185,22 +177,22 @@ local function test_a_raise_is_a_500_that_tells_the_client_nothing()
         return res
       end
     end },
-    sink = sink,
+    sink = recorded.sink,
   }
   local res = Web.test_client(app):get("/boom")
   assert(res.status == 500 and seen_status == 500, "the middleware outside sees the 500")
   assert(res.body:find("500 Internal Server Error", 1, true))
   assert(not res.body:find("secret", 1, true) and not res.body:find("traceback", 1, true), res.body)
   assert(not res.body:find("router_test", 1, true) and not res.body:find("app_test", 1, true))
-  local lines_1 = assert(lines[1], "expected lines[1]")
-  assert(#lines == 1 and lines[1]:find("GET /boom", 1, true) ~= nil and lines_1:find("secret detail", 1, true) ~= nil)
+  local lines_1 = assert(recorded.lines[1], "expected lines[1]")
+  assert(#recorded.lines == 1 and recorded.lines[1]:find("GET /boom", 1, true) ~= nil and lines_1:find("secret detail", 1, true) ~= nil)
   assert(lines_1:find("stack traceback", 1, true), "the sink has the stack")
   local json = Web.test_client(app):get("/boom", { headers = { accept = "application/json" } })
   assert(json.status == 500 and not json.body:find("secret", 1, true))
 end
 
 local function test_debug_shows_the_fault_and_its_stack_escaped()
-  local sink = recording()
+  local sink = WebSinkFixture.recording().sink
   local app = Web.app{
     routes = { Web.get("/boom", function(_req: Web.Request): Web.Response
       error("secret detail <b>")
@@ -225,7 +217,7 @@ local function test_debug_is_off_unless_asked_and_a_bad_response_is_a_fault_only
   local plain = Web.app{ routes = { Web.get("/bad", bad) } }
   assert(plain.spec.debug == false)
   assert(Test.raises(function() Web.test_client(plain):get("/bad") end):find("would answer 500", 1, true))
-  local debugging = Web.app{ routes = { Web.get("/bad", bad) }, debug = true, sink = recording() }
+  local debugging = Web.app{ routes = { Web.get("/bad", bad) }, debug = true, sink = WebSinkFixture.recording().sink }
   local res = Web.test_client(debugging):get("/bad")
   assert(res.status == 500 and res.body:find("cannot be sent", 1, true) ~= nil, res.body)
 end
@@ -238,7 +230,7 @@ local function test_abort_answers_its_status_and_detail_in_the_negotiated_form()
     Web.get("/down", function(_req: Web.Request): Web.Response
       return Web.abort(503)
     end),
-  }, sink = recording() }
+  }, sink = WebSinkFixture.recording().sink }
   local client = Web.test_client(app)
   local page = client:get("/gone")
   assert(page.status == 410 and page.body:find("removed &lt;b&gt;", 1, true) ~= nil and not page.body:find("<b>", 1, true))
@@ -298,7 +290,7 @@ local function test_error_pages_and_error_view_replace_the_default()
 end
 
 local function test_a_page_that_raises_falls_back_to_a_plain_500()
-  local sink = recording()
+  local sink = WebSinkFixture.recording().sink
   local app = Web.app{
     routes = { Web.get("/x", hello) },
     error_pages = { [404] = function(_req: Web.Request): Web.Response
@@ -344,55 +336,55 @@ local function test_trusted_hosts_loopback_is_every_name_of_this_machine()
 end
 
 local function test_access_log_writes_one_line_without_the_query()
-  local sink, lines = recording()
+  local recorded = WebSinkFixture.recording()
   local app = Web.app{
     routes = { Web.get("/items/:id", hello), Web.get("/stream", function(_req: Web.Request): Web.Response
       return Web.stream(require("cosmic.stream").from_string("abc"), "text/plain")
     end) },
-    middleware = { Web.access_log() }, sink = sink,
+    middleware = { Web.access_log() }, sink = recorded.sink,
   }
   local client = Web.test_client(app)
   client:get("/items/42?token=secret")
   client:get("/missing")
   client:get("/stream")
-  local lines_1 = assert(lines[1], "expected lines[1]")
-  assert(lines_1:find("^GET /items/42 200 %d+ms 5B client=127%.0%.0%.1$"), lines[1])
+  local lines_1 = assert(recorded.lines[1], "expected lines[1]")
+  assert(lines_1:find("^GET /items/42 200 %d+ms 5B client=127%.0%.0%.1$"), recorded.lines[1])
   assert(not lines_1:find("secret", 1, true))
-  local lines_2 = assert(lines[2], "expected lines[2]")
-  assert(lines_2:find("^GET /missing 404 ", 1) ~= nil, lines[2])
-  local lines_3 = assert(lines[3], "expected lines[3]")
-  assert(lines_3:find(" stream client=", 1, true), lines[3])
+  local lines_2 = assert(recorded.lines[2], "expected lines[2]")
+  assert(lines_2:find("^GET /missing 404 ", 1) ~= nil, recorded.lines[2])
+  local lines_3 = assert(recorded.lines[3], "expected lines[3]")
+  assert(lines_3:find(" stream client=", 1, true), recorded.lines[3])
 end
 
 local function test_access_log_options_choose_the_sink_format_and_what_to_skip()
-  local own, own_lines = recording()
-  local default, default_lines = recording()
+  local own_recorded = WebSinkFixture.recording()
+  local default_recorded = WebSinkFixture.recording()
   local app = Web.app{
     routes = { Web.get("/items", hello), Web.get("/health", hello), Web.get("/big", function(_req: Web.Request): Web.Response
       return Web.text(("x"):rep(3000))
     end) },
-    middleware = { Web.access_log({ sink = own, log_query = true, skip = function(req: Web.Request): boolean
+    middleware = { Web.access_log({ sink = own_recorded.sink, log_query = true, skip = function(req: Web.Request): boolean
       return req.path == "/health"
     end }) },
-    sink = default,
+    sink = default_recorded.sink,
   }
   local client = Web.test_client(app)
   client:get("/items?a=1")
   client:get("/health")
   client:get("/big")
-  assert(#own_lines == 2 and #default_lines == 0)
-  assert(own_lines[1]:find("^GET /items%?a=1 200 "), own_lines[1])
-  local own_lines_2 = assert(own_lines[2], "expected own_lines[2]")
-  assert(own_lines_2:find(" 2%.9KB ", 1), own_lines[2])
-  local formatted, formatted_lines = recording()
+  assert(#own_recorded.lines == 2 and #default_recorded.lines == 0)
+  assert(own_recorded.lines[1]:find("^GET /items%?a=1 200 "), own_recorded.lines[1])
+  local own_lines_2 = assert(own_recorded.lines[2], "expected own_recorded.lines[2]")
+  assert(own_lines_2:find(" 2%.9KB ", 1), own_recorded.lines[2])
+  local formatted_recorded = WebSinkFixture.recording()
   local custom = Web.app{
     routes = { Web.get("/items", hello) },
-    middleware = { Web.access_log({ sink = formatted, format = function(req: Web.Request, res: Web.Response, ns: integer): string
+    middleware = { Web.access_log({ sink = formatted_recorded.sink, format = function(req: Web.Request, res: Web.Response, ns: integer): string
       return ("%s %d %s"):format(req.method, res.status, if ns >= 0 then "timed" else "?" end)
     end }) },
   }
   Web.test_client(custom):get("/items")
-  assert(formatted_lines[1] == "GET 200 timed")
+  assert(formatted_recorded.lines[1] == "GET 200 timed")
 end
 
 local function test_a_missing_handler_or_bad_registration_raises_when_the_app_is_built()
@@ -407,7 +399,7 @@ local function test_url_for_resolves_names_on_the_app()
   local app = Web.app{ routes = { Web.get("/items/:id", hello, { name = "item" }) } }
   assert(app:url_for("item", { id = 3 }) == "/items/3")
   local none, why = app:url_for("nope")
-  assert(none == nil and why:find("no route named", 1, true) ~= nil, why)
+  assert(none == nil and tostring(why):find("no route named", 1, true) ~= nil, why)
 end
 
 local function test_stopping_starts_false()
@@ -427,11 +419,11 @@ end
 
 local function test_abort_from_app_middleware_is_answered_and_seen_by_the_middleware_outside()
   local trace: mut {string} = {}
-  local sink, lines = recording()
+  local recorded = WebSinkFixture.recording()
   local app = Web.app{
     routes = { Web.get("/", hello) },
     middleware = { Web.access_log(), tracing(trace, "A"), aborting(trace) },
-    sink = sink,
+    sink = recorded.sink,
   }
   local res = Web.test_client(app):get("/", { headers = { accept = "application/json" } })
   assert(res.status == 403, "answered, not raised")
@@ -440,7 +432,7 @@ local function test_abort_from_app_middleware_is_answered_and_seen_by_the_middle
   local body = assert(Json.to_object(value))
   assert(body["detail"] == "no entry" and body["status"] == 403)
   assert(table.concat(trace, " ") == "A abort /A", table.concat(trace, " "))
-  assert(#lines == 1 and lines[1]:find("^GET / 403 ") ~= nil, table.concat(lines, "|"))
+  assert(#recorded.lines == 1 and recorded.lines[1]:find("^GET / 403 ") ~= nil, table.concat(recorded.lines, "|"))
   assert(Web.test_client(app):get("/").status == 403, "an error page, negotiated like any")
 end
 
@@ -485,17 +477,17 @@ local function test_a_fault_in_app_middleware_still_reaches_the_server_not_the_m
 end
 
 local function test_access_log_escapes_control_bytes_of_the_query()
-  local sink, lines = recording()
+  local recorded = WebSinkFixture.recording()
   local app = Web.app{ routes = { Web.get("/", hello) }, middleware = { Web.access_log{ log_query = true } },
-    sink = sink }
+    sink = recorded.sink }
   local raw: Server.Request = { gone = function(): boolean return false end,
     wait_gone = function(_?: integer): boolean return false end, method = "GET", target = "/?a=1\r\nFAKE 200", path = "/",
     query = "a=1\r\nFAKE 200 line\127", version = "HTTP/1.1", headers = { host = "x" },
     body = Stream.from_string(""), length = 0 }
   assert(app.handle(raw).status == 200)
-  assert(#lines == 1 and not lines[1]:find("[\r\n\127]"), lines[1])
-  local lines_1 = assert(lines[1], "expected lines[1]")
-  assert(lines_1:find("?a=1%0D%0AFAKE 200 line%7F", 1, true), lines[1])
+  assert(#recorded.lines == 1 and not recorded.lines[1]:find("[\r\n\127]"), recorded.lines[1])
+  local lines_1 = assert(recorded.lines[1], "expected lines[1]")
+  assert(lines_1:find("?a=1%0D%0AFAKE 200 line%7F", 1, true), recorded.lines[1])
 end
 
 --- A page may open a socket from the app's own origin alone, by the scheme

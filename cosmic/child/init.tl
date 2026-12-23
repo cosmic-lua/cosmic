@@ -9,7 +9,7 @@
 --- runs the program with no shell, and options for the environment, the
 --- directory, the descriptors and a timeout. A bare name in `argv[1]` is
 --- not searched on PATH ([`Proc.find`] finds it), except under a
---- `policy` or a `sandbox`.
+--- `policy`.
 ---
 --- A child owns a new process group by default, and its Handle owns
 --- that group: once a wait, a timeout, or a close returns, no
@@ -20,8 +20,8 @@
 --- here and reaped here too, even on a host whose PID 1 never reaps.
 --- A descendant that leaves the group (`setsid`) leaves supervision
 --- with it. Start a child with `process_group = false` for one meant
---- to outlive the call that started it. A child started with a
---- `sandbox` that unveils, or one the test runner confines, starts a
+--- to outlive the call that started it. On Linux a child
+--- held to a `policy` whose `isolate` has "file" or "proc" starts a
 --- session, and so a group, of its own whatever `process_group` says, in
 --- a pid namespace of its own that ends when it does: nothing it starts
 --- outlives it there.
@@ -41,8 +41,8 @@
 --- captured pipe cannot hold up a wait.
 ---
 --- A child started with [`Child.start`] keeps running if a signal ends this process, which then never closes
---- its handle -- unless it asks for `ends_with_parent`, or a `sandbox` that unveils holds it, whose pid
---- namespace ends with this process. Only [`Child.run`] holds SIGHUP,
+--- its handle -- unless it asks for `ends_with_parent`, or a `policy` gives it a pid
+--- namespace of its own, which ends with this process. Only [`Child.run`] holds SIGHUP,
 --- SIGINT and SIGTERM for you. A supervisor takes a [`Signal.guard`] and asks
 --- `g:cancelled()` after each round of [`Child.wait_any`] or
 --- `h:try_wait`, which do not read the guard. Once one is caught, it
@@ -67,6 +67,8 @@
 --- done: its grace ([`Options.grace_ns`], 250 ms by default) and a second or
 --- so for each child that ignores SIGTERM, most of it waiting for its group
 --- to empty; a close in a finalizer holds the thread as long.
+--- [`Child.end_strays`] does not fail in a cancelled task: it goes on, and
+--- returns its count.
 ---
 --- A stream redirected to "stream" is the caller's to read or write
 --- while the child runs, through the handle's `stdout_stream`,
@@ -123,7 +125,6 @@ local by_path = Hold.by_path
 local without_database_fd = Hold.without_database_fd
 local database_holds = Hold.database_holds
 local effective_group = Hold.effective_group
-local grants_replaced = Hold.grants_replaced
 local holds_by_seatbelt = Hold.holds_by_seatbelt
 local copies_granted_core = Hold.copies_granted_core
 local isolated_unix = Hold.isolated_unix
@@ -135,7 +136,6 @@ local mapped_user = Hold.mapped_user
 local named = Hold.named
 local nest_descriptors = Hold.nest_descriptors
 local nest_unheld = Hold.nest_unheld
-local nests = Hold.nests
 local process_limit = Hold.process_limit
 local reached_by = Hold.reached_by
 local reaching = Hold.reaching
@@ -180,58 +180,11 @@ local record Result
   --- grants) died while the child ran, and the child was ended with SIGKILL
   --- for it, since its connections had no way out left; nil otherwise.
   relay_died?: boolean
-end
-
---- The paths a sandbox gives a child ([`Sandbox.unveil`]), each
---- absolute; at most 256 in all.
-local record Unveil
-  --- The files and directories the child has, read-only.
-  reads: {string}
-  --- The ones it has to change too.
-  writes?: {string}
-  --- For a path of `reads` or `writes`, by that path as given, the
-  --- absolute name it is bound at in the child's root instead of its
-  --- own: not /, and no link to it is made there. Nil for none.
-  at?: {string:string}
-  --- Where /proc is given and the kernel refuses the child a procfs of
-  --- its own (a container masking parts of /proc), whether its root
-  --- shows the host's /proc instead, read-only: the host's processes
-  --- and state. Nil or false fails the start there.
-  host_proc?: boolean
-end
-
---- What a child, and every process it starts, is held to from its exec
---- on: Linux, where unprivileged user namespaces are allowed. Elsewhere,
---- or where the kernel refuses one, the start fails, with no fallback.
-local record Sandbox
-  --- What alone of the filesystem the child has: a root of its own
-  --- holding these paths, each at the name it resolves to or the one
-  --- `at` gives it, a /proc of its own pid namespace where /proc is
-  --- given and the kernel allows one, and a /tmp of its own unless one
-  --- is given -- and nothing else. The child is pid 2 of a pid namespace
-  --- of its own, whose init ends when it does, ending whatever it left
-  --- running there; and it leads a session, and so a process group, of
-  --- its own whatever `process_group` says.
-  unveil?: Unveil
-  --- With `unveil`, fresh writable scratch at /noexec, mounted noexec:
-  --- files there cannot execute, including through aliases. Reading,
-  --- interpreting or copying their bytes elsewhere is still allowed.
-  --- No unveiled path or alias may occupy / or /noexec or beneath it.
-  --- This option does not change ordinary /tmp policy. Unsupported
-  --- creation fails.
-  noexec_scratch?: boolean
-  --- A network namespace of its own, with nothing but a loopback.
-  offline?: boolean
-  --- With `unveil` and `group`, the user the child runs as in place of
-  --- this process's root, as an unprivileged caller's child runs, and
-  --- so confines one of its own at any depth: this process must hold
-  --- CAP_SETUID, CAP_SETGID and CAP_SETFCAP where it and `group` are
-  --- mapped, and the start fails EPERM where it does not. Nil runs the
-  --- child as this process's own user. Not 0.
-  user?: integer
-  --- The group the child runs as with `user`, which each needs the
-  --- other, with no supplementary group. Not 0.
-  group?: integer
+  --- Why the file that is this process's standard output did not take all
+  --- that the child wrote, where [`cosmic.sandbox.held_run`] copied it (a
+  --- full disk); nil otherwise. The child may have exited 0 all the same,
+  --- since its own writes went into a pipe.
+  lost_output?: string
 end
 
 --- Where a child's stdin comes from, beside a descriptor number.
@@ -296,7 +249,8 @@ end
 --- What makes a connection a start's [`Options.routes`] routes: to
 --- `host` (a name, or a numeric address without brackets) at `port`,
 --- waiting at most `timeout_ns`. The connection, or nil and a
---- [`Failure`] saying why.
+--- [`Failure`], of which the program is told only whether it timed out, was
+--- refused or was unreachable: a dial that is to say more logs it.
 local type Dial = RelayRouteServe.Dial
 
 local record Options
@@ -325,6 +279,14 @@ local record Options
   --- More descriptors the child gets, by the number it sees them as
   --- (3 to 255): a descriptor of this process, or "capture". Every other
   --- descriptor above 2 is closed in the child.
+  ---
+  --- On Linux these, and 0 to 2, give more than their open flags say. A
+  --- file handed open for writing can be emptied and overwritten, one
+  --- opened with O_APPEND too (`nest` is handed such a file only where it is
+  --- open for reading too). A program that runs as the user who made a
+  --- pipe can open the pipe's other end through /proc/self/fd/N. Give a
+  --- program a pipe that no other process shares, and copy a log it may only
+  --- add to from that pipe.
   fds?: {integer:integer | string}
   --- How many bytes of each captured stream are kept, the newest ones,
   --- and how many unread bytes of each streamed one are held before the
@@ -373,8 +335,6 @@ local record Options
   --- asked to end (a server, a database) wants more; the wait ends as soon
   --- as the child exits, but a close in a finalizer holds the thread for it.
   grace_ns?: integer
-  --- What the child is held to (see [`Sandbox`]); nil for nothing.
-  sandbox?: Sandbox
   --- A [`cosmic.sandbox`] policy the child is held to, met or the start
   --- fails (nil, and a message naming what is missing and how to give it).
   --- The policy is merged ([`Sandbox.union`], which resolves its
@@ -400,7 +360,8 @@ local record Options
   ---   /dev/stderr into it, and, with `tmp`, a /tmp that is a tmpfs of 256
   ---   MiB, noexec unless a grant of "/tmp" with no `from` has the letters
   ---   `rwxc`, `TMPDIR` naming it (or a `set_env` TMPDIR beneath /tmp,
-  ---   which the program makes), gone with the sandbox. Landlock
+  ---   which the program makes, or one in a directory granted `w` and
+  ---   `c`), gone with the sandbox. Landlock
   ---   holds the same grants from inside, with the root's own /proc and
   ---   /tmp added to it; it cannot list the root's directories above a
   ---   grant. A `u` grant is held by Landlock ABI 9 where there is one;
@@ -461,9 +422,15 @@ local record Options
   ---     a directory, or a regular file not open for reading and writing:
   ---     /proc/self/fd/N would open what is beneath and above the one, or
   ---     reopen the other for what it was not opened for, which Landlock
-  ---     stopped. Pipes, sockets and devices are handed as ever.
-  ---   - Not held: Landlock's scoping (ABI 6) of abstract unix sockets; the
-  ---     size of a tmpfs the program mounts itself, which counts as its
+  ---     stopped. So is a socket, but for a unix stream or seqpacket one
+  ---     that is connected or listening: it stays in the network it was made
+  ---     in, so the program could connect or send with it to the host's
+  ---     services, an abstract unix name's among them. So is a device not
+  ---     open for reading and writing (but /dev/null, zero, full, random
+  ---     and urandom), and any descriptor opened with O_PATH, as a
+  ---     terminal's may be. A pipe is handed, as to every held program
+  ---     (`fds`).
+  ---   - Not held: the size of a tmpfs the program mounts itself, which counts as its
   ---     memory does, not as `tmp`'s; and a procfs it mounts in a pid
   ---     namespace of its own, which shows what the host's /proc shows a
   ---     user (cpuinfo, meminfo, version, the sysctls it may read; writes
@@ -472,7 +439,8 @@ local record Options
   ---   environment and `set_env` the ones set: the child's whole
   ---   environment, so `env` beside `policy` raises. `tmp` makes a fresh
   ---   directory the child may write, `TMPDIR` naming it (over a
-  ---   variable of the policy's), removed after the child is settled; under
+  ---   variable of the policy's, but a `set_env` TMPDIR in a directory
+  ---   granted `w` and `c` stays), removed after the child is settled; under
   ---   `isolate` file, the sandbox's own /tmp instead.
   --- - `limits` are rlimits on every process of the child: 1024 open
   ---   files (this process's own hard limit where that is lower) unless
@@ -488,6 +456,9 @@ local record Options
   ---   process's own hard RLIMIT_NPROC fails too. Under `isolate`, with
   ---   none given, it is 4096, where the kernel counts so and this
   ---   process's hard limit allows.
+  --- - On Linux the child's OOM score is raised above this process's where
+  ---   its /proc lets it be, so where memory runs out the kernel prefers to end
+  ---   a process of the sandbox, unless this one holds far more memory.
   --- - `fds` names the only descriptors above 2 the child gets, as it
   ---   always has.
   --- - `connect` may name nodes of the machine's tailnet: `tag:db:5432`
@@ -664,8 +635,7 @@ local record Options
   --- process Seatbelt already holds fails closed, as its profile is refused
   --- there, and nothing runs.
   ---
-  --- Not with `sandbox`, whose root of its own it does not build. Where
-  --- the platform has neither Landlock and seccomp nor Seatbelt the start
+  --- Where the platform has neither Landlock and seccomp nor Seatbelt the start
   --- fails. Nothing is printed about grants.
   policy?: Rules.Policy
   --- More policies the child is held to, as layers stacked on `policy`:
@@ -678,7 +648,7 @@ local record Options
   --- meets the file it names in another, and a grant whose name does not
   --- resolve is refused ([`Sandbox.real`]). An empty list is refused, as
   --- it would hold the child to nothing; so is a list whose layers name
-  --- different setup (`set_env`, `user`, `group`, `database`).
+  --- different setup (`set_env`, `user`, `group`, `database`, `mark`).
   ---
   ---     local base = { grants = { { path = "/srv", letters = "rwc" }, { calls = "fork" } } }
   ---     local tool = { grants = { { path = "/srv/data", letters = "r" } } }
@@ -695,11 +665,11 @@ local record Options
   --- read the file too. A policy that grants the program to write a
   --- directory above, one its user reaches only as this process's user
   --- does, lets it move or open the file's directory, though never write
-  --- the file. No effect where the program runs as this process's
+  --- the file: a caller that removes the directory after the run does so by
+  --- a descriptor of it, as its path may name another by then. No effect where the program runs as this process's
   --- user.
   own_database?: boolean
-  --- The IDs and privilege limits for this launch. Excludes `policy` and
-  --- sandbox unveil, offline, user and group. Child setup errors precede exec;
+  --- The IDs and privilege limits for this launch. Excludes `policy`. Child setup errors precede exec;
   --- a parent dumpability restoration error can follow exec and ends
   --- the owned child before reporting failure.
   credentials?: Credentials
@@ -727,11 +697,26 @@ local record Options
   --- tailscaled. The relay judges each connection against the grants as
   --- ever, then asks this process for it, which connects only to a
   --- target routed so ([`cosmic.sandbox.tailnet`]'s `routed`: a tailnet
-  --- address, or a name under the node's MagicDNS suffix). The node's
-  --- keys stay in this process. A start that routes a target runs in a
+  --- address, or a name under the node's MagicDNS suffix). A target of
+  --- the tailnet that is no peer of the node now -- the node's own, or a
+  --- Tailscale Service's name -- fails the start, unless `routes` has it;
+  --- so does a node that is not running. A `*` is the host's network
+  --- alone: it never goes through the node. The node's keys stay in this process. A start that routes a target runs in a
   --- task of [`Poll.run`], whose task serves the relay until the relay
-  --- ends. Giving both `tailscale` and `tailnet` fails the start.
+  --- ends. Why the node made no connection stays in this process, for
+  --- `route_failed`: neither the program nor `relay_log` is told more than
+  --- that it timed out, was refused or was unreachable. Giving both `tailscale` and
+  --- `tailnet` fails the start.
   tailnet?: TsStatus.Dialer
+  --- The MagicDNS suffix the node of `tailnet` must have, such as
+  --- `tail1234.ts.net`. The node has its suffix from the control server,
+  --- so one that lies could claim `github.com` as the tailnet's and have
+  --- a granted `api.github.com` go to a node of its own. With a suffix
+  --- here, a node with any other fails the start, and one that comes to
+  --- have another while the program runs makes no more connections. The
+  --- node is asked only for a policy with a `connect`. An empty suffix, one
+  --- that begins with a dot, or one with no `tailnet` or no policy, raises.
+  tailnet_suffix?: string
   --- Targets of the policy's `connect` whose connections this process
   --- makes, by the [`Dial`] each names, in place of the host's network:
   --- keyed by a target of `connect` with one host and one port (`db:5432`,
@@ -748,6 +733,15 @@ local record Options
   --- that routes a target runs in a task of [`Poll.run`], whose task
   --- serves the relay until the relay ends.
   routes?: {string: Dial}
+  --- Told why a connection this process was asked for, by `tailnet` or
+  --- `routes`, was not made: the target's host and port and the dial's own
+  --- failure, or what it raised. It runs in a task of the run once the
+  --- program is answered, what it raises is dropped, and while 64 calls of
+  --- it wait a further failure is not told, nor is one of a dial still
+  --- under way when the program ends. The program chooses when to ask, so
+  --- what is kept of these is for the caller to bound. One with neither
+  --- `tailnet` nor `routes` raises.
+  route_failed?: function(host: string, port: integer, failure: Failure)
 end
 
 --- What [`Handle.try_wait`] returns.
@@ -1229,7 +1223,6 @@ end
 --- What a shielded [`Clock.sleep`] returned, which a shield hands back to
 --- [`pump`] in a table.
 local record Delayed
-  mut paused?: boolean
   mut cancelled?: Failure
 end
 
@@ -1279,12 +1272,10 @@ local function pump(entries: mut {Entry}, timeout_ns: integer,
     if timeout_ns == 0 then return false, nil end
     local waited: Delayed = {}
     local function pause()
-      local paused, why = Clock.sleep(timeout_ns)
-      waited.paused = paused
+      local _, why = Clock.sleep(timeout_ns)
       if why ~= nil then waited.cancelled = why end
     end
     if in_run and cancellable ~= true then Poll.shielded(pause) else pause() end
-    if waited.paused == true then return false, nil end
     return false, waited.cancelled
   end
   local revents: {integer}? = nil
@@ -1679,13 +1670,24 @@ local class FeedWriter is Stream.Writer
   --- from the one the handle holds once it has been closed.
   fd: integer
   mut closed: boolean
-  mut into?: Stream.Writer
+  mut into?: Stream.FdWriter
+  --- The failure of a write that went in part: no later write goes after a part of one.
+  mut failed?: Failure
 
   function write(self, data: string): (true) | (nil, Failure)
     if self.closed then return refuse(closed_writer) end
     -- Only a settled child's stdin is closed from under its writer.
     if self.child._feed_fd ~= self.fd then return refuse(EXITED) end
-    return assert(self.into):write(data)
+    local failed = self.failed
+    if failed ~= nil then return nil, failed end
+    local into = assert(self.into)
+    local before = into:written()
+    local ok, why = into:write(data)
+    if not ok then
+      if into:written() > before then self.failed = why end
+      return nil, why
+    end
+    return true
   end
 
   function close(self): (true) | (nil, Failure)
@@ -1705,7 +1707,7 @@ local class FeedWriter is Stream.Writer
 end
 
 local function feed_writer(self: Handle, fd: integer): Stream.Writer
-  local w: FeedWriter = { child = self, fd = fd, closed = false, into = nil }
+  local w: FeedWriter = { child = self, fd = fd, closed = false, into = nil, failed = nil }
   -- A closure, for [`Stream.FdOptions.wait`] is called with no Writer.
   local function room(_fd: integer, _events: integer, _left: integer?): (true) | (nil, Failure)
     local why = interrupted(self)
@@ -1901,7 +1903,8 @@ local class Handle
   --- See `stdout_stream`.
   stderr_stream: Stream.Reader?
   --- A Writer to stdin, when it was "stream": [`Stream.to_fd`] over the
-  --- pipe, so a write goes out whole and a failure is sticky; its `close`
+  --- pipe, so a write goes out whole, and none goes after one that failed
+  --- with a part of it written; its `close`
   --- (or `abort`) closes the child's stdin, so the child reads end of
   --- file. A write fails once the child has closed its stdin, or has
   --- exited and nothing else holds it, and after a wait. A write the
@@ -2155,8 +2158,6 @@ local record Child
   type Dial = Dial
   type Credentials = Credentials
   type RelayLog = RelayLog
-  type Sandbox = Sandbox
-  type Unveil = Unveil
   type TryWait = TryWait
   type DrainOptions = DrainOptions
   type DrainKind = DrainKind
@@ -2234,6 +2235,18 @@ local function validate(argv: {string}, opts: Options)
       error("child: routes need a policy whose connect grants each routed target", 3)
     end
   end
+  if opts.route_failed ~= nil and opts.tailnet == nil and routes == nil then
+    error("child: route_failed is told of the connections of tailnet and routes: give one of them", 3)
+  end
+  local suffix = opts.tailnet_suffix
+  if suffix ~= nil then
+    if suffix == "" or suffix:sub(1, 1) == "." then
+      error("child: tailnet_suffix is empty or begins with a dot: give the tailnet's MagicDNS suffix, or leave it nil", 3)
+    end
+    if opts.tailnet == nil or (opts.policy == nil and opts.layers == nil) then
+      error("child: tailnet_suffix pins the node a policy's connect goes through: give tailnet and a policy", 3)
+    end
+  end
   local cwd = opts.cwd
   if cwd == "" then
     error("child: cwd is empty; leave it nil to start in this process's directory", 3)
@@ -2291,7 +2304,6 @@ local function validate(argv: {string}, opts: Options)
       error("child: policy and env exclude each other: the policy's env and set_env are the " ..
           "child's whole environment", 3)
     end
-    if opts.sandbox ~= nil then error("child: policy and sandbox exclude each other", 3) end
     if opts.credentials ~= nil then
       error("child: policy and credentials exclude each other: a policy's program never runs " ..
           "as root, and where this process is root the policy chooses its user", 3)
@@ -2303,28 +2315,6 @@ local function validate(argv: {string}, opts: Options)
     if user == nil or group == nil or
         user < 1 or user > 4294967294 or group < 1 or group > 4294967294 then
       error("child: credentials need integer user and group from 1 to 4294967294", 3)
-    end
-    local sandbox = opts.sandbox
-    if sandbox ~= nil and (sandbox.unveil ~= nil or sandbox.offline == true or
-        sandbox.user ~= nil or sandbox.group ~= nil) then
-      error("child: credentials exclude sandbox unveil, offline, user and group", 3)
-    end
-  end
-  local opts_sandbox = opts.sandbox
-  if opts_sandbox ~= nil then
-    local noexec_scratch = opts_sandbox.noexec_scratch
-    if noexec_scratch == true and opts_sandbox.unveil == nil then
-      error("child: noexec_scratch requires unveil", 3)
-    end
-  end
-  local sandbox = opts.sandbox
-  local unveil = sandbox and sandbox.unveil
-  if unveil ~= nil then
-    for _, list in ipairs({ unveil.reads or {}, unveil.writes or {} }) do -- checked: condition_type, literal_needs_type
-      for _, path in ipairs(list) do
-        without_nul(path, "an unveiled path")
-        if path:sub(1, 1) ~= "/" then error("child: an unveiled path must be absolute", 3) end -- untyped: call
-      end
     end
   end
 end
@@ -2486,13 +2476,10 @@ end
 
 --- Whether `opts.cwd` is given and missing as this process sees it --
 --- not there, rather than closed to it -- so that a start that failed
---- ENOENT or ENOTDIR failed on it. Not for a sandbox that unveils, whose
---- child finds the directory in a root of its own, where `at` may bind
---- it under another name.
+--- ENOENT or ENOTDIR failed on it.
 local function missing_cwd(opts: Options): boolean
   local cwd = opts.cwd
-  local sandbox = opts.sandbox
-  if cwd == nil or (sandbox ~= nil and sandbox.unveil ~= nil) then return false end
+  if cwd == nil then return false end
   local there, _, errno = sys.stat(cwd)
   return there == nil and (errno == sys.ENOENT or errno == sys.ENOTDIR)
 end
@@ -2564,20 +2551,28 @@ local function setup_of(p: Rules.Policy): Rules.Setup
   return p.setup or {}
 end
 
---- A path a root places, and whether it shows the host's file there.
+--- A path a root places, and whether it shows the host's file there; nil
+--- for its own empty /tmp, which holds what is placed beneath it and the
+--- links the root makes.
 local record Placed
   at: string
-  host: boolean
+  host: boolean?
 end
 
 --- The most links a path is followed through, as the kernel's MAXSYMLINKS.
 local MAX_LINKS <const> = 40
 
---- The places a root makes no link at: its own /tmp, /noexec, /proc and
+--- The places a root makes no link at: its own /tmp, /proc and
 --- /dev links into /proc (core/spawn.c's `unmirrored`, which also skips
 --- every place beneath /proc).
-local OWN_PLACES <const>: {string:boolean} = { ["/tmp"] = true, ["/noexec"] = true, ["/dev/fd"] = true,
+local OWN_PLACES <const>: {string:boolean} = { ["/tmp"] = true, ["/dev/fd"] = true,
   ["/dev/stdin"] = true, ["/dev/stdout"] = true, ["/dev/stderr"] = true, ["/proc"] = true }
+
+--- Whether `bind` is the root's own /proc, a procfs made there and not
+--- the host's (core/sandbox_root.c's `place_proc`).
+local function own_proc(bind: raw_process.Bind): boolean
+  return bind.path == "/proc" and bind.at == nil
+end
 
 --- The links the root `root` describes makes, each place to where it
 --- leads, as core/spawn.c's [`host_links`] makes them. `resolved` holds
@@ -2590,13 +2585,13 @@ local OWN_PLACES <const>: {string:boolean} = { ["/tmp"] = true, ["/noexec"] = tr
 --- on the way does not resolve, which fails the start.
 local function host_links(root: raw_process.Unveil, resolved: {string:string}): {string:string}?
   local function holds_an_at(place: string): boolean
-    for _, bind in ipairs(root.binds or {}) do
+    for _, bind in ipairs(root.binds) do
       if bind.at ~= nil and beneath(bind.at, place) then return true end
     end
     return false
   end
   local links: mut {string:string} = {}
-  for _, bind in ipairs(root.binds or {}) do
+  for _, bind in ipairs(root.binds) do
     local real = resolved[bind.path]
     if bind.at == nil and real ~= nil then
       local current = bind.path
@@ -2636,16 +2631,17 @@ end
 --- interpreter) is run by its name: each link on the way is the host's,
 --- in a bind at its real path, or one the root makes (the Lua
 --- [`host_links`] above). A
---- bind at another name, the sandbox's own /proc or /tmp, or a path the
---- root has not, shows another file.
+--- bind at another name, the sandbox's own /proc, or a path the root has
+--- not, shows another file; of its own /tmp only what is bound or linked
+--- beneath it is the host's.
 local function root_shows(root: raw_process.Unveil, name: string, real: string): boolean
   local placed: mut {Placed} = { { at = "/proc", host = false } }
-  if root.tmp ~= nil then placed[#placed + 1] = { at = "/tmp", host = false } end
+  if root.tmp ~= nil then placed[#placed + 1] = { at = "/tmp", host = nil } end
   local resolved: mut {string:string} = {}
-  for _, bind in ipairs(root.binds or {}) do
+  for _, bind in ipairs(root.binds) do
     if bind.at ~= nil then
       placed[#placed + 1] = { at = bind.at, host = false }
-    else
+    elseif not own_proc(bind) then
       local bound, _ = sys.realpath(bind.path)
       if bound == nil then return false end
       placed[#placed + 1] = { at = bound, host = true }
@@ -2739,9 +2735,9 @@ local function core_of(argv: {string}, opts: Options, merged: Rules.Policy, user
                        base: string?, reach: {Rules.Path}): (Proc.Relaunch | false) | (nil, Failure)
   local setup = merged.setup or {}
   local named_database = setup.database
-  local database: string = named_database and named_database.path -- checked: nil_not_allowed
+  local database = if named_database ~= nil then named_database.path else nil end
   local program: string?
-  if database ~= nil then -- checked: compare_disjoint
+  if database ~= nil then
     program = this_program(argv[1], opts.cwd) -- checked: index_may_be_nil
     if program == nil then
       return unplanned("database " .. database .. ": a program runs on a database only " ..
@@ -2752,11 +2748,11 @@ local function core_of(argv: {string}, opts: Options, merged: Rules.Policy, user
   end
   local found, relaunch_trouble = relaunch_of(user, database, named_database ~= nil and named_database.sha256 ~= nil)
   if found == nil and relaunch_trouble ~= "" then return unplanned(relaunch_trouble) end
-  if found == nil and database ~= nil then -- checked: compare_disjoint
+  if found == nil and database ~= nil then
     return unplanned("database " .. database .. ": this program is a host program, " ..
         "which has no core to start on a database")
   end
-  if found ~= nil and database ~= nil and program ~= nil then -- checked: compare_disjoint
+  if found ~= nil and database ~= nil and program ~= nil then
     -- The core a database program runs is the file it is started by only
     -- where this process is that core already, so there it is granted.
     local started, _ = Proc.relaunch()
@@ -2816,24 +2812,46 @@ local function granting_relaunch(policy: Rules.Policy, core: string, relaunch: P
   return core_grant
 end
 
+--- What [`tailnet_merged`] makes.
+local record Resolved
+  --- The policy, its tailnet targets resolved.
+  merged: Rules.Policy
+  --- The status of `opts.tailnet`'s node they were resolved by; nil where
+  --- the start has no node, or connects to nothing.
+  status?: TsStatus.Status
+end
+
 --- The policy a start holds once the tailnet targets of `joined` (a
---- merged policy the checks of its host let start) are resolved, or nil
---- and why: a policy that names the relay's own port is refused first, so
---- that the daemon is asked only of a policy that may start.
-local function tailnet_merged(joined: Rules.Policy, opts: Options): (Rules.Policy) | (nil, Failure)
+--- merged policy the checks of its host let start) are resolved, by one
+--- reading of its node's status, which its route is planned by too; or
+--- nil and why. A policy that names the relay's own port is refused
+--- first, so that the node is asked only of a policy that may start.
+local function tailnet_merged(joined: Rules.Policy, opts: Options): (Resolved) | (nil, Failure)
   local reserved = reserved_by_relay(joined)
   if reserved ~= "" then return nil, Failure.new(reserved) end
+  local Tailnet = require("cosmic.sandbox.tailnet")
   local source: TsStatus.Source? = opts.tailscale
-  local node = opts.tailnet
+  local node, suffix = opts.tailnet, opts.tailnet_suffix
+  local read: TsStatus.Status? = nil
   if node ~= nil then
     if source ~= nil then
       return nil, Failure.new("sandbox: tailscale and tailnet both name where the tailnet's nodes are found: give one")
     end
-    source = node
+    if #require("cosmic.sandbox").connects(joined) > 0 then
+      local status, trouble = node:status()
+      if status == nil then
+        return nil, Failure.within(trouble, "sandbox: the tailnet node's status")
+      end
+      local RoutePlan = require("internal.cosmic.route_plan")
+      local strange = RoutePlan.unready(status)
+      if strange == "" then strange = RoutePlan.unpinned(status, suffix) end
+      if strange ~= "" then return nil, Failure.new("sandbox: " .. strange) end
+      read, source = status, RoutePlan.read(status)
+    end
   end
-  local merged, unresolved = require("cosmic.sandbox.tailnet").policy(joined, source)
+  local merged, unresolved = Tailnet.policy(joined, source)
   if merged == nil then return nil, unresolved end
-  return merged
+  return { merged = merged, status = read }
 end
 
 --- The real path of the program a bare name runs, found on this process's
@@ -2944,16 +2962,20 @@ local function reruns_core(merged: Rules.Policy, core_grant: Rules.Path, base?: 
   return core ~= nil and reaching(core, runs_in, base) ~= ""
 end
 
---- Whether `chosen`, the TMPDIR a policy's `set_env` names under `tmp`,
---- stays: a normalized path beneath /tmp, with no empty, `.` or `..`
---- component, which the program makes in the /tmp it has. Any other value
---- is /tmp.
-local function tmpdir_kept(chosen?: string): boolean
-  if chosen == nil or chosen:find("^/tmp/[^/]") == nil then return false end
+--- Whether the TMPDIR `merged`'s `set_env` names under `tmp` stays: a
+--- normalized absolute path, with no empty, `.` or `..` component, that
+--- the grants let the program write and make files in, or, where `own` is
+--- true (`isolate` file), one beneath the /tmp it has, which it makes
+--- there. Any other value is the directory `tmp` makes.
+local function tmpdir_kept(merged: Rules.Policy, own: boolean): boolean
+  local chosen = (setup_of(merged).set_env or {})["TMPDIR"]
+  if chosen == nil or chosen:find("^/[^/]") == nil then return false end
   for part in chosen:gmatch("[^/]*") do
     if part == "." or part == ".." then return false end
   end
-  return chosen:find("//", 1, true) == nil and chosen:sub(-1) ~= "/"
+  if chosen:find("//", 1, true) ~= nil or chosen:sub(-1) == "/" then return false end
+  if own and chosen:find("^/tmp/") ~= nil then return true end
+  return require("cosmic.sandbox").allows(merged, chosen, "wc").ok
 end
 
 --- What [`held_to`] starts a relaunch `given` from under `nest` (`nest`
@@ -3163,7 +3185,7 @@ local function held_root(merged: Rules.Policy, base?: string, idmap: {integer: b
   -- The hash below is of that descriptor, so the root must bind from it.
   if database_bound ~= nil then
     local from_it = false
-    for _, bind in ipairs(made.binds or {}) do
+    for _, bind in ipairs(made.binds) do
       if bind.fd == database_bound then from_it = true end
     end
     if not from_it then
@@ -3228,8 +3250,8 @@ local function grants_of(merged: Rules.Policy, base?: string, file: boolean, cor
     end
   end
   if root ~= nil then
-    for _, read in ipairs(root.reads) do
-      if read == "/proc" then layer[#layer + 1] = { path = "/proc", access = "r" } end
+    for _, bind in ipairs(root.binds) do
+      if own_proc(bind) then layer[#layer + 1] = { path = "/proc", access = "r" } end
     end
     if root.tmp ~= nil then
       layer[#layer + 1] = { path = "/tmp", access = if root.tmp_exec == true then "rwxc" else "rwc" end }
@@ -3251,9 +3273,7 @@ local function count_refused(merged: Rules.Policy, nest: boolean, file: boolean,
   local made_tmp = if setup_of(merged).tmp == true and not file then 1 else 0 end
   local handed = (if nest then 0 else #grants end) + made_tmp
   local laid = if boots then #layer + made_tmp else 0 end
-  -- A root's reads, writes and binds are one list of spawn's (core/spawn.c `read_unveil`).
-  local unveiled = 0
-  if root ~= nil then unveiled = #root.reads + #(root.writes or {}) + #(root.binds or {}) end
+  local unveiled = if root ~= nil then #root.binds else 0 end
   local most_held = math.max(handed, laid, unveiled)
   if most_held > MAX_GRANTS then
     return "sandbox: grants: with the paths the start adds (the program's start files, its core, a " ..
@@ -3288,15 +3308,16 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
   if joined == nil then return nil, why end
   local trouble = unmet(joined)
   if trouble ~= "" then return unfit(trouble) end
-  local merged, unresolved = tailnet_merged(joined, opts)
-  if merged == nil then return nil, unresolved end
+  local resolved, unresolved = tailnet_merged(joined, opts)
+  if resolved == nil then return nil, unresolved end
+  local merged = resolved.merged
   local relayed = #require("cosmic.sandbox").connects(merged) > 0
   if not relayed and opts.routes ~= nil and next(opts.routes) ~= nil then
     return unfit(UNRELAYED_ROUTES)
   end
   local file = isolates(merged, "file")
   local proc = isolates(merged, "proc")
-  local nest = nests(merged)
+  local nest = require("cosmic.sandbox").nests(merged)
   local tmp_exec = false
   if file and setup_of(merged).tmp == true then
     local exec, tmp_trouble = own_tmp(merged)
@@ -3306,7 +3327,7 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
   -- The directory the root of `isolate` file is built around, and the one
   -- the program starts in there: the caller's (or `cwd`'s) real path, which
   -- is what the grants' names are relative to.
-  local base: string = opts.cwd -- checked: nil_not_allowed
+  local base = opts.cwd
   if file then
     local here, here_why = real_cwd(opts)
     if here == nil then return nil, here_why end
@@ -3331,7 +3352,7 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
   -- file, which holds every module of the tree, is none of the child's.
   local relaunch: Proc.Relaunch?
   local named_database = setup_of(merged).database
-  local database: string = named_database and named_database.path -- checked: nil_not_allowed
+  local database = if named_database ~= nil then named_database.path else nil end
   local core, relaunch_trouble = core_of(argv, opts, merged, user, base, require("cosmic.sandbox").paths(merged))
   if core == nil then return nil, relaunch_trouble end
   local found: Proc.Relaunch? = if core ~= false then core else nil end
@@ -3443,7 +3464,7 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
   if root ~= nil and link_name ~= nil and root_shows(root, link_name, link_real) then
     path = link_name
   end
-  if file and not holds_place(require("cosmic.sandbox").paths(merged), base) then
+  if file and not holds_place(require("cosmic.sandbox").paths(merged), (assert(base, "isolate file starts in a directory"))) then
     return unplanned("under isolate file the root holds only what is granted, so the " ..
         "directory the program starts in, " .. string.format("%q", base) .. ", must be at, " ..
         "beneath or above a grant: grant it, or start in a directory that is")
@@ -3501,17 +3522,17 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
   local sandbox: raw_process.Sandbox = { grants = if not nest then grants else nil end,
     resolved = if not nest then {} else nil end, promises = promises,
     rlimits = rlimits,
-    sockets = sockets, offline = inet or unix, online = online, strict = file or proc or inet or unix,
+    sockets = sockets, offline = inet or unix, online = online,
     whole = if setup_of(merged).whole == true then true else nil end,
     proc = proc and not file, user = if user ~= nil and drop == nil then user.uid else nil end,
     group = if user ~= nil and drop == nil then user.gid else nil end }
   if root ~= nil then
     sandbox.unveil = root -- checked: field_fixed
-    if setup_of(merged).tmp == true and not tmpdir_kept((setup_of(merged).set_env or {}).TMPDIR) then -- checked: map_field
+    if setup_of(merged).tmp == true and not tmpdir_kept(merged, true) then
       env.TMPDIR = "/tmp" -- checked: map_field
     end
   end
-  if relaunch ~= nil and database ~= nil then -- checked: compare_disjoint
+  if relaunch ~= nil and database ~= nil then
     -- A start that hands the database as a descriptor hashes that
     -- descriptor, which the core then reads; a `nest` start, which hands
     -- none, hashes the descriptor its root binds the database from.
@@ -3524,10 +3545,11 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
   local over_count = count_refused(merged, nest, file, boots, grants, layer, root)
   if over_count ~= "" then return nil, Failure.new(over_count) end
   return { path = path, env = env, tmp = "", wants_tmp = setup_of(merged).tmp == true and not file,
+    keeps_tmpdir = tmpdir_kept(merged, false),
     layer = if boots then layer else nil end,
     sandbox = sandbox, cwd = if file then base else nil end, user = user, drop = drop, nests = nest,
     argv = run_argv, fds = if relaunch ~= nil then relaunch.fds else nil end,
-    relay = if relayed then require("cosmic.sandbox").connects(merged) else nil end }
+    relay = if relayed then require("cosmic.sandbox").connects(merged) else nil end, tailnet_status = resolved.status }
 end
 
 --- A policy's start on macOS: the profile [`Seatbelt.compile`] makes of
@@ -3547,8 +3569,9 @@ local function held_by_seatbelt(argv: {string}, opts: Options, policy: Rules.Pol
   if joined == nil then return nil, why end
   local credentials = seatbelt_credentials(joined)
   if credentials ~= "" then return unplanned(credentials) end
-  local merged, unresolved = tailnet_merged(joined, opts)
-  if merged == nil then return nil, unresolved end
+  local resolved, unresolved = tailnet_merged(joined, opts)
+  if resolved == nil then return nil, unresolved end
+  local merged = resolved.merged
   -- The profile holds the addresses the tailnet targets resolved to.
   policy = require("cosmic.sandbox.tailnet").applied(policy, merged)
   local relayed = #require("cosmic.sandbox").connects(merged) > 0
@@ -3592,8 +3615,8 @@ local function held_by_seatbelt(argv: {string}, opts: Options, policy: Rules.Pol
     if real == nil then return nil, trouble! end
     path = real
   end
-  -- An xcrun shim of /usr/bin (git, python3, make, ...) cannot run under a
-  -- profile ([`Rules.loaders`]): the start runs the developer directory's
+  -- An xcrun shim of /usr/bin (git, python3, make, ...) needs more than
+  -- a start grants ([`Rules.loaders`]): the start runs the developer directory's
   -- tool the shim would run in its place, with the SDKROOT xcrun would set,
   -- argv as given; a script whose interpreter is a shim, the tool with the
   -- script ahead of its arguments.
@@ -3697,8 +3720,9 @@ local function held_by_seatbelt(argv: {string}, opts: Options, policy: Rules.Pol
     rlimits = profile.rlimits,
   }
   return { path = path, env = env, tmp = "", wants_tmp = setup_of(merged).tmp, tmp_parameter = profile.tmp, -- checked: nil_not_allowed*2
+    keeps_tmpdir = tmpdir_kept(merged, false),
     sandbox = sandbox, nests = false, seatbelt = true, argv = run_argv,
-    fds = if relaunch ~= nil then relaunch.fds else nil end, relay = if relayed then require("cosmic.sandbox").connects(merged) else nil end,
+    fds = if relaunch ~= nil then relaunch.fds else nil end, relay = if relayed then require("cosmic.sandbox").connects(merged) else nil end, tailnet_status = resolved.status,
     seatbelt_policy = policy, seatbelt_options = options }
 end
 
@@ -3747,6 +3771,8 @@ local record RelayRoute
   --- The relay's end, handed at [`ROUTE_FD`] and closed here once the
   --- relay holds it.
   theirs: RawSocket.Socket
+  --- Told why a connection was not made ([`Options.route_failed`]).
+  failed?: RelayRouteServe.Failed
   --- What makes each connection, refusing a target not routed.
   dial: RelayRouteServe.Dial
   --- Whether `mine` is served, and so closed by the task serving it.
@@ -3783,8 +3809,9 @@ local function seal_relay(): RelayProgram?, string
   local searchable, search_trouble = sys.chmod(dir, 0x1ed)
   if not searchable then return fail(dir .. ": " .. search_trouble) end
   local path = dir .. "/relay.db"
+  -- Without the CA roots, which its closure calls for: a relay passes bytes on and checks no peer.
   local sealed, digest, seal_trouble = pcall(function(): string?, string
-    local sealed_digest, why = Store.seal(names, path, { main = RELAY_MAIN })
+    local sealed_digest, why = Store.seal(names, path, { main = RELAY_MAIN, data = false })
     if sealed_digest == nil then return nil, tostring(why) end
     return sealed_digest, ""
   end)
@@ -3806,132 +3833,28 @@ local function relay_token(): string?, string
   end)), ""
 end
 
---- A target [`Options.routes`] routes, in canonical text, and its dial.
-local record OwnRoute
-  target: string
-  --- The key `routes` gave it by.
-  key: string
-  dial: Dial
-end
-
---- The targets of `connect` (the merged policy's) that `opts.routes`
---- names, in canonical text, each with its dial; nil and why where a key
---- is no such target, or names no host and port.
-local function own_routes(connect: {string}, opts: Options): ({OwnRoute}) | (nil, string)
-  local routes = opts.routes
-  local out: mut {OwnRoute} = {}
-  if routes == nil then return out end
-  local Grant = require("cosmic.relay.grant")
-  local granted: mut {string: boolean} = {}
-  for _, text in ipairs(connect) do
-    local parsed, _ = Grant.parse(text)
-    if parsed ~= nil then granted[parsed.text] = true end
-  end
-  local keys: mut {string} = {}
-  for key in pairs(routes) do
-    keys[#keys + 1] = key
-  end
-  table.sort(keys)
-  for _, key in ipairs(keys) do
-    if key:find("^tag:") or key:find("^user:") then
-      return nil, "routes \"" .. key .. "\" names tailnet nodes, which the tailnet option routes: route a host and port"
-    end
-    local parsed, why = Grant.parse(key)
-    if parsed == nil then return nil, "routes \"" .. key .. "\": " .. tostring(why) end
-    if parsed.kind == "any" or parsed.port == 0 then
-      return nil, "routes \"" .. key .. "\" names no single host and port: route each target by its own"
-    end
-    if granted[parsed.text] == nil then
-      return nil, "routes \"" .. key .. "\" is no connect target of the policy: grant it, or drop the route"
-    end
-    for _, before in ipairs(out) do
-      if before.target == parsed.text then
-        return nil, "routes \"" .. before.key .. "\" and \"" .. key .. "\" name one target: give it one route"
-      end
-    end
-    out[#out + 1] = { target = parsed.text, key = key, dial = routes[key]! }
-  end
-  return out
-end
-
---- The route the merged policy's `connect` needs: the targets
---- `opts.routes` names, and those the tailnet node `opts.tailnet` routes,
---- bound into `handover` (its descriptor at [`ROUTE_FD`], its config's
---- `routed` and `route_fd`, and its `close`, which closes both ends where
---- the route is not yet served): nil and "" where nothing is routed, or
---- nil and why.
-local function relay_route(connect: {string}, opts: Options, handover: RelayConfig.Handover): RelayRoute?, string
-  local Tailnet = require("cosmic.sandbox.tailnet")
-  local own_list, own_trouble = own_routes(connect, opts)
-  if own_list == nil then return nil, own_trouble end
-  local routed: mut {string} = {}
-  for _, own in ipairs(own_list) do
-    routed[#routed + 1] = own.target
-  end
-  local node = opts.tailnet
-  local through: {string} = {}
-  if node ~= nil then
-    local status, status_trouble = node:status()
-    if status == nil then return nil, "the tailnet node's status: " .. tostring(status_trouble) end
-    -- A target routed here is no tailnet node's, whatever its address.
-    local mine_listed: mut {string: boolean} = {}
-    for _, own in ipairs(own_list) do
-      mine_listed[own.target] = true
-    end
-    local others: mut {string} = {}
-    for _, text in ipairs(connect) do
-      local parsed, _ = require("cosmic.relay.grant").parse(text)
-      if parsed == nil or mine_listed[parsed.text] == nil then others[#others + 1] = text end
-    end
-    local stray = Tailnet.stray(others, status)
-    if #stray > 0 then
-      return nil, "connect \"" .. stray[1]! .. "\" is an address of the tailnet that no peer of the node has now, " ..
-        "which the relay would otherwise send to the host's network: name the node by its tag or name, or drop the target"
-    end
-    through = Tailnet.routed(others, status)
-    local listed: mut {string: boolean} = {}
-    for _, text in ipairs(routed) do
-      listed[text] = true
-    end
-    for _, text in ipairs(through) do
-      if listed[text] == nil then routed[#routed + 1] = text end
-    end
-  end
+--- The route the merged policy's `connect` needs, as
+--- [`internal.cosmic.route_plan`] plans it from the start's options and
+--- `status`, its node's as the start read it, bound into `handover` (its
+--- descriptor at [`ROUTE_FD`], its config's `routed` and `route_fd`, and
+--- its `close`, which closes both ends where the route is not yet
+--- served): nil and "" where nothing is routed, or nil and why.
+local function relay_route(connect: {string}, opts: Options, status: TsStatus.Status?,
+                           handover: RelayConfig.Handover): RelayRoute?, string
+  local plan, plan_trouble = require("internal.cosmic.route_plan").of(connect, { routes = opts.routes, node = opts.tailnet,
+    status = status, suffix = opts.tailnet_suffix })
+  if plan == nil then return nil, plan_trouble end
+  local routed = plan.routed
   if #routed == 0 then return nil, "" end
   if not Poll.in_task() then
-    local how = if #own_list == 0 then "goes through the tailnet node, which this process serves" else
+    local how = if plan.own == 0 then "goes through the tailnet node, which this process serves" else
       "is routed by this process, which serves" end
     return nil, "connect \"" .. routed[1]! .. "\" " .. how .. " the relay in a task of Poll.run: start the child in one"
   end
   local pair, pair_trouble = require("internal.cosmic.socket").pair()
   if pair == nil then return nil, "the relay's route: " .. pair_trouble end
   local mine, theirs = assert(pair[1]), assert(pair[2])
-  local route: RelayRoute = {
-    mine = mine, theirs = theirs, serving = false,
-    dial = function(host: string, port: integer, timeout_ns: integer): (Stream.Duplex) | (nil, Failure)
-      -- The relay's word is not taken: the target must be routed, by a
-      -- route of the start's first.
-      for _, own in ipairs(own_list) do
-        if Tailnet.routes({ own.target }, host, port) then
-          return own.dial(host, port, timeout_ns)
-        end
-      end
-      if node == nil or not Tailnet.routes(through, host, port) then
-        return nil, Failure.new("not routed: " .. host .. " port " .. tostring(port) .. " is no routed target of the policy")
-      end
-      -- A tailnet target is dialled at the address the node's map gives a
-      -- peer now, never at what a name might resolve to otherwise.
-      local current, current_trouble = node:status()
-      if current == nil then
-        return nil, Failure.within(current_trouble, "the tailnet node's status")
-      end
-      local address = Tailnet.peer_address(current, host)
-      if address == nil then
-        return nil, Failure.new("tailnet: " .. host .. " is no peer of the tailnet now")
-      end
-      return node:dial_duplex(address, port, timeout_ns)
-    end,
-  }
+  local route: RelayRoute = { mine = mine, theirs = theirs, serving = false, dial = plan.dial, failed = opts.route_failed }
   handover.fds[ROUTE_FD] = theirs:fd()
   handover.config.routed, handover.config.route_fd = routed, ROUTE_FD
   local closing = handover.close
@@ -3948,7 +3871,7 @@ end
 --- under Seatbelt (`seatbelt`), the listeners on the host's loopback and a
 --- token too. Nil and why, with nothing left running, where it
 --- cannot have them.
-local function prepare_relay(connect: {string}, opts: Options, seatbelt: boolean): RelayPrep?, string
+local function prepare_relay(connect: {string}, opts: Options, status: TsStatus.Status?, seatbelt: boolean): RelayPrep?, string
   local Relay = require("internal.cosmic.relay_config")
   local RelayStarter = require("internal.cosmic.relay_start")
   -- A descriptor given as the relay's log is the relay's standard error, on
@@ -3998,7 +3921,7 @@ local function prepare_relay(connect: {string}, opts: Options, seatbelt: boolean
   -- `program.digest` is the hex SHA-256 [`Store.seal`] hashed the file to,
   -- which is what `$.database.sha256` holds; [`Rules.union`] checks it anyway.
   local policy = RelayStarter.policy(program.path, program.digest, seatbelt)
-  local route, route_trouble = relay_route(connect, opts, handover)
+  local route, route_trouble = relay_route(connect, opts, status, handover)
   if route_trouble ~= "" then
     local _, _ = Fs.remove_tree(program.dir)
     handover.close()
@@ -4016,9 +3939,9 @@ local function serve_route(prep: RelayPrep)
   if route == nil then return end
   route.serving = true
   local _, _ = route.theirs:close()
-  local mine, dial = route.mine, route.dial
+  local mine, dial, failed = route.mine, route.dial, route.failed
   Poll.spawn(function()
-    require("internal.cosmic.relay_route").serve(mine:fd(), dial)
+    require("internal.cosmic.relay_route").serve(mine:fd(), dial, nil, failed)
     local _, _ = mine:close()
   end)
 end
@@ -4051,6 +3974,8 @@ end
 --- `how` ended it and `read_trouble` is why its output failed.
 local function relay_ended(relay: Handle, read_trouble: string, log: RelayLog | integer): string
   local ended, _ = end_or_kill(relay)
+  -- This process's task was cancelled as it waited; the relay did nothing.
+  if read_trouble == Poll.CANCELLED then return Poll.CANCELLED end
   local signal = if ended ~= nil then ended.signal else nil end
   local how = if signal ~= nil then "signal " .. tostring(signal) else
     "status " .. (if ended ~= nil and ended.code ~= nil then tostring(ended.code) else "unknown" end) end
@@ -4069,6 +3994,13 @@ local function relay_says(launch: RelayLaunch, wanted: string, log: RelayLog | i
     return false, (line:gsub("^error: ", ""))
   end
   return false, relay_ended(launch.handle, if read_trouble ~= nil then tostring(read_trouble) else "" end, log)
+end
+
+--- The failure of a start whose relay has `trouble`: of kind "cancelled"
+--- where the task that started it was.
+local function relay_refused(trouble: string): nil, Failure
+  if trouble == Poll.CANCELLED then return nil, Failure.cancelled("child: start: " .. trouble) end
+  return refuse("start: sandbox: relay: " .. trouble)
 end
 
 --- Waits for the relay to say it serves, which it does once the program's
@@ -4100,7 +4032,7 @@ local function resolved(layer: Rules.Policy, base: string): (Rules.Policy) | (ni
       grants[#grants + 1] = grant
     end
   end
-  return grants_replaced(merged, grants)
+  return { ...merged, grants = grants }
 end
 
 --- The policy `opts` holds a child to: `policy` met with each of
@@ -4170,7 +4102,7 @@ local function start_relay(held: Held, opts: Options,
     -- The relay starts first on the listening sockets the preparation
     -- bound, opens its database, which is then removed, and serves before
     -- the program exists, whose profile and environment name its port.
-    local made, relay_trouble = prepare_relay(held_relay, opts, true)
+    local made, relay_trouble = prepare_relay(held_relay, opts, held.tailnet_status, true)
     if made == nil then
       return nil, relay_trouble
     end
@@ -4222,7 +4154,7 @@ local function start_relay(held: Held, opts: Options,
     -- exists: the database is then removed, so no program can swap it
     -- while the relay opens it. The relay waits for the program's
     -- listeners on its end of this channel.
-    local made, relay_trouble = prepare_relay(held_relay, opts, false)
+    local made, relay_trouble = prepare_relay(held_relay, opts, held.tailnet_status, false)
     if made == nil then
       return nil, relay_trouble
     end
@@ -4251,11 +4183,35 @@ local function start_relay(held: Held, opts: Options,
   return { prep = prep, channel = channel, early = early }, ""
 end
 
+--- Which limit of `held`'s policy is above this process's own hard one, which a child may not raise: "" for none.
+--- [`Hold.process_limit`] has refused such a `processes` before the start. The rest are told by the start's own refusal,
+--- since a process with CAP_SYS_RESOURCE may raise them.
+local function over_hard_limit(held: Held): string
+  local rlimits = held.sandbox.rlimits or {}
+  for _, limit in ipairs({
+      { field = "open_files", name = "nofile", resource = sys.RLIMIT_NOFILE },
+      { field = "file_bytes", name = "fsize", resource = sys.RLIMIT_FSIZE },
+      { field = "cpu_seconds", name = "cpu", resource = sys.RLIMIT_CPU },
+  }) do
+    local wanted = rlimits[limit.name]
+    local own, _ = sys.getrlimit(limit.resource)
+    if wanted ~= nil and own ~= nil and own.hard < wanted then
+      return ": limits." .. limit.field .. " " .. tostring(wanted) .. " is above this process's own hard limit, " ..
+        tostring(own.hard) .. ", which a child cannot raise"
+    end
+  end
+  return ""
+end
+
 --- What [`start`] adds to `trouble`, spawn's refusal with `errno`, to say
 --- why it may have come: "" where it knows nothing to add. `path` is the
 --- file the start ran.
 local function spawn_hint(trouble: string, errno: integer, held: Held?, argv: {string}, opts: Options,
                           path: string?, slots: {integer:integer}): string
+  if held ~= nil and errno == sys.EPERM and trouble:find(":", 1, true) == nil then
+    local over = over_hard_limit(held)
+    if over ~= "" then return over end
+  end
   if held ~= nil and held.seatbelt == true and errno == sys.ENOSYS then
     return ": this system has no sandbox_init_with_parameters, which holds a " ..
       "policy's child by Seatbelt"
@@ -4385,16 +4341,6 @@ local function start(argv: {string}, opts: Options, pty?: Pty, serves_relay?: in
       made, why = held_to(argv, opts, policy, relays == true)
     end
     if made == nil then return nil, Failure.within(why!, "child: start") end
-    -- The program is told what it is held to ([`Sandbox.held`]), at the names it sees, against the directory it
-    -- starts in.
-    -- A value passed through or set by the policy is not left in its place: the start names it or nothing.
-    local base, _ = sys.realpath(opts.cwd or ".")
-    local text = if base ~= nil then require("cosmic.sandbox").held_text(policy, base, require("cosmic.sandbox").held()) else "" end
-    if text ~= "" then
-      made.env["COSMIC_SANDBOX_HELD"] = text
-    else
-      made.env["COSMIC_SANDBOX_HELD"] = nil
-    end
     held = made
   end
   local grouped = opts.process_group ~= false
@@ -4414,16 +4360,6 @@ local function start(argv: {string}, opts: Options, pty?: Pty, serves_relay?: in
     return refuse("start: sandbox: " .. slots_trouble)
   end
   local sandbox: raw_process.Sandbox? = nil
-  local opts_sandbox = opts.sandbox
-  if opts_sandbox ~= nil then
-    local given = opts_sandbox.unveil
-    sandbox = { offline = opts_sandbox.offline == true,
-      noexec_scratch = opts_sandbox.noexec_scratch == true, user = opts_sandbox.user,
-      group = opts_sandbox.group }
-    if given ~= nil then
-      sandbox.unveil = { reads = given.reads or {}, writes = given.writes or {}, at = given.at, host_proc = given.host_proc } -- checked: condition_type, field_fixed, literal_needs_type
-    end
-  end
   local credentials: raw_process.Credentials?
   local opts_credentials = opts.credentials
   if opts_credentials ~= nil then
@@ -4442,7 +4378,7 @@ local function start(argv: {string}, opts: Options, pty?: Pty, serves_relay?: in
     local relay, relay_trouble = start_relay(held, opts, begin_relay)
     if relay == nil then
       unwire(wiring, false)
-      return refuse("start: sandbox: relay: " .. relay_trouble)
+      return relay_refused(relay_trouble)
     end
     prep, channel, early = relay.prep, relay.channel, relay.early
     if channel ~= nil then
@@ -4469,7 +4405,7 @@ local function start(argv: {string}, opts: Options, pty?: Pty, serves_relay?: in
   if pty ~= nil and pty.streams[0] == true then
     terminal = if pty.name ~= nil then pty.name else true end
   end
-  local called, pid, trouble, errno = pcall(raw.spawn, { path = path, argv = run_argv, environment = env, cwd = cwd, -- checked: overload_none -- untyped: call
+  local called, pid, trouble, errno = pcall(raw.spawn, { path = path!, argv = run_argv, environment = env, cwd = cwd,
     stdin = slots[0], stdout = slots[1], stderr = slots[2], process_group = grouped, fds = extra, sandbox = sandbox, credentials = credentials, terminal = terminal, ends_with_parent = opts.ends_with_parent == true or (early ~= nil and held ~= nil and held.seatbelt == true) })
   if not called then
     unwire(wiring, false)
@@ -4492,9 +4428,10 @@ local function start(argv: {string}, opts: Options, pty?: Pty, serves_relay?: in
     end
     -- The errno stays the cause a caller tests; the words say the step
     -- and why it may have come.
-    local said = "child: start: " .. trouble .. spawn_hint(trouble, errno, held, argv, opts, path, slots)
-    if errno == nil or errno == 0 then return nil, Failure.new(said) end
-    return nil, Failure.system(errno, nil, said)
+    local reason, code = trouble, errno
+    local said = "child: start: " .. reason .. spawn_hint(reason, code, held, argv, opts, path, slots)
+    if code == 0 then return nil, Failure.new(said) end
+    return nil, Failure.system(code, nil, said)
   end
   local deadline: integer?
   local timeout = opts.timeout_ns
@@ -4540,7 +4477,7 @@ local function start(argv: {string}, opts: Options, pty?: Pty, serves_relay?: in
       kill_relay(relay.handle)
       local _, _ = sys.kill(target(h), sys.SIGKILL)
       local _, _ = end_or_kill(h)
-      return refuse("start: sandbox: relay: " .. serve_trouble)
+      return relay_refused(serve_trouble)
     end
   end
   return h
@@ -4641,7 +4578,7 @@ end
 ---
 --- It checks what a start checks of the policy and the program, and does
 --- what a start does to plan: it asks tailscaled for a tailnet target's
---- nodes, and for a cosmic child of a root caller it copies this program's
+--- nodes, or `opts.tailnet` for its status, and for a cosmic child of a root caller it copies this program's
 --- core into the shared directory a start runs it from, and gives an
 --- `own_database` to its user's group, as a start would.
 --- It does not check what a start checks at the spawn itself: the
@@ -4674,21 +4611,19 @@ function Child.layers(argv: {string}, opts: Options): (Rules.Layers) | (nil, Fai
     if held.layer ~= nil then boot[#boot + 1] = made end
   end
   local unveiled = sandbox.unveil ~= nil or sandbox.proc == true
-  -- What a strict unveiled child's ruleset is given of its own in the
-  -- child (core/sandbox_root.c's `own_rules`): its procfs to read, and
-  -- the tmpfs `tmp` mounts at /tmp.
-  if sandbox.strict == true and unveiled then
-    local unveil = sandbox.unveil
-    local own_proc = sandbox.proc == true
-    if unveil ~= nil then
-      for _, read in ipairs(unveil.reads) do
-        if read == "/proc" then own_proc = true end
-      end
+  -- What an unveiled child's ruleset is given of its own in the child
+  -- (core/sandbox_root.c's `own_rules`): its procfs to read, and the
+  -- tmpfs `tmp` mounts at /tmp.
+  local unveil = sandbox.unveil
+  local shows_proc = sandbox.proc == true
+  if unveil ~= nil then
+    for _, bind in ipairs(unveil.binds) do
+      if own_proc(bind) then shows_proc = true end
     end
-    if own_proc then landlock[#landlock + 1] = { path = "/proc", letters = "r" } end
-    if unveil ~= nil and unveil.tmp ~= nil then
-      landlock[#landlock + 1] = { path = "/tmp", letters = if unveil.tmp_exec == true then "rwxc" else "rwc" end }
-    end
+  end
+  if shows_proc then landlock[#landlock + 1] = { path = "/proc", letters = "r" } end
+  if unveil ~= nil and unveil.tmp ~= nil then
+    landlock[#landlock + 1] = { path = "/tmp", letters = if unveil.tmp_exec == true then "rwxc" else "rwc" end }
   end
   local last = if held.layer ~= nil then boot else landlock end
   local runs = held.layer == nil
@@ -4797,8 +4732,6 @@ function Child.start_on_pty(argv: {string}, opts: Options, pty: PtyOptions): (Pt
   local holding <close>: PtyHolder = { master = made.master, slave = made.slave, keep = false, keep_slave = false }
   if rows ~= nil and columns ~= nil then
     local sized, size_why = sys.setwinsize(made.master, rows, columns)
-    -- TODO: test this branch once the checked core has a fault point that
-    -- makes TIOCSWINSZ fail on a fresh master, or a platform refuses it.
     if not sized then return nil, Failure.new("child: pty size: " .. size_why) end
   end
   -- Darwin's start opens the slave by name to make it the controlling
@@ -4958,7 +4891,6 @@ local function run_checked(argv: {string}, opts: Options): (Result) | (nil, Fail
   end
   local cancellation = guard:cancelled()
   if cancellation ~= 0 then
-    -- TODO: test a signal caught after a clean wait, once Child.run lets a test act between its wait and this read of the guard: a child that exits first is seen exited before the guard, so no test reaches this branch with `waited` nil.
     if cleanup_trouble ~= nil then return nil, Failure.cancelled(cleanup_trouble.message) end
     if waited ~= nil then return nil, Failure.cancelled(waited.message) end
     if start_trouble ~= nil then return nil, Failure.cancelled(start_trouble.message) end

@@ -7,7 +7,9 @@
 --- * `place` is the place as the program writes it;
 --- * `strings`, `classes`, and `tag` and `tags` are what it concluded of an enum, of the classes (their tables, whose
 ---   metatable a value there has) and of the field and values that tell a union's members apart, each nil where it
----   concluded nothing (`tags` is the values joined by ",", a string constant a hook keeps the set of);
+---   concluded nothing (`tags` is the values joined by ",", a string constant a hook keeps the set of). Where no tag tells
+---   the members apart but a field each alone has does, `tag` is "" and `tags` those fields: a table
+---   there has one of them;
 --- * `at` is `<file>:<line>:<column>` of the read, since the place cannot be found from the call: a read at a `return`
 ---   is a tail call, which leaves no frame to ask.
 ---
@@ -23,14 +25,11 @@
 --- code before the worker installs the hook (the worker's own libraries) or in a process that defines none (a relay, a
 --- process a test starts) gets the value all the same.
 --
--- A checked run writes the facts and the checks of the parameters of a function ([`lang.boundary_checks`]): the fork's checks
--- of return values and record fields (its "r" and "f" specs of `__cosmic_tc`) went with it and are not written yet. They
--- reported and failed nothing, and the checker keeps nil out of every type itself, so what they could still report is what an
--- `any` or an unchecked binding lets through.
+-- A wrapped read is the result of a call, so an error Lua raises at it does not name the place: `x + 1` of a wrapped `x`
+-- says "attempt to perform arithmetic on a nil value" and no "(local 'x')". The hook, where there is one, raises first
+-- and names the place for a value that breaks what it checks. No test of the suite reads the name in the error of another.
 --
--- TODO: keep the name of the place in the error of a wrapped read, once a test of the suite is found to match one: the full
--- checked-narrowing run (`cosmic test --check-types`) shows none, but `x + 1` of a wrapped `x` says "attempt to perform
--- arithmetic on a nil value" and has lost "(local 'x')", as a call or an index does, for the operand is the result of a call.
+-- The checks of parameters, return values and record fields are [`lang.boundary_checks`]'s.
 local Ast = require("lang.ast")
 local Check = require("lang.check")
 local Lexer = require("lang.lexer")
@@ -332,7 +331,7 @@ function FactWraps.once(narrowed: {Check.Narrowed}, chunk: Ast.Chunk): {Check.Na
     if root ~= nil and root >= 0 then
       keys[id] = table.concat({
         tostring(root), n.text, table.concat(n.taken, ","), table.concat(n.strings or {}, ","),
-        table.concat(n.classes or {}, ","), n.tag or "", table.concat(n.tags or {}, ","),
+        table.concat(n.classes or {}, ","), n.tag or "", table.concat(n.tags or n.present or {}, ","),
       }, "\0")
     end
   end
@@ -355,9 +354,13 @@ function FactWraps.arguments(n: Check.Narrowed, at: string): string
   if classes ~= nil then
     table_classes = "{" .. table.concat(classes, ", ") .. "}"
   end
+  local tag, tags = n.tag, n.tags
+  if n.present ~= nil then
+    tag, tags = "", n.present
+  end
   return table.concat({
-    quoted(table.concat(n.taken, ",")), quoted(n.text), strings_or_nil(n.strings), table_classes, quoted_or_nil(n.tag),
-    joined_or_nil(n.tags), quoted(at),
+    quoted(table.concat(n.taken, ",")), quoted(n.text), strings_or_nil(n.strings), table_classes, quoted_or_nil(tag),
+    joined_or_nil(tags), quoted(at),
   }, ", ")
 end
 

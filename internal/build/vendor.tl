@@ -37,6 +37,13 @@
 --- bytes GitHub serves, and reach GitHub where a proxy refuses its archive
 --- URLs but allows clones. The PIN's digests check them as a download's.
 ---
+--- To move a PIN to another release, set its `version`, `url` and `strip`,
+--- set its digest to zeros, and run `bin/vendor <name>`: it refuses the tree
+--- and names the digest of the bytes it got. (The old digest would match the
+--- old release's cached download where both files have one name.) Hold the
+--- new one against what upstream publishes, or a download from another host,
+--- before it goes in the PIN, then run it again.
+---
 --- A PIN with a `file <name>` line vendors a single file that is not an
 --- archive at all (a `.pem`, say): its bytes become `<name>`, and every
 --- `keep` must match that name. Without a `file` line, an archive
@@ -290,34 +297,21 @@ end
 
 --- The commands that make GitHub's archive of `source`, each an argv, run
 --- in order: an empty repository at `scratch`, a fetch of the one ref at
---- depth 1 (a commit too: GitHub serves one by its name), then the two
---- forms GitHub's bytes take. GitHub serves some archives as `git archive
---- --format=tar.gz` (git's own gzip: sha1dc's and mimalloc's PINs) and
---- others as `git archive --format=tar` through `gzip -n` (yyjson's,
---- html5lib's and aws-lc's), so both are made: `<scratch>.git.tar.gz`, and
---- `<scratch>.tar` then `<scratch>.tar.gz` from GNU gzip (another gzip
---- writes other bytes). `tar.umask` is fixed so that no git configuration
+--- depth 1 (a commit too: GitHub serves one by its name), then `git archive
+--- --format=tar` as `<scratch>.tar`, through `gzip -n` to
+--- `<scratch>.tar.gz`: the bytes GitHub serves, which GNU gzip alone writes
+--- (`git archive --format=tar.gz` compresses with git's own, to other bytes
+--- GitHub serves nowhere). `tar.umask` is fixed so that no git configuration
 --- changes the modes. Git reaches GitHub where its archive URLs are refused
---- (a proxy that allows clones alone); the PIN's digests then check each
---- form as they would a download, and the form that matches is kept.
+--- (a proxy that allows clones alone); the PIN's digests then check the
+--- archive as they would a download.
 function Vendor.git_archive_commands(git: string, gzip: string, source: Vendor.GitArchive, prefix: string,
                                      scratch: string): {{string}}
-  local archive = { git, "-C", scratch, "-c", "tar.umask=0002", "archive" }
-  local function with(...: string): {string}
-    local argv: mut {string} = {}
-    for _, word in ipairs(archive) do
-      argv[#argv + 1] = word
-    end
-    for _, word in ipairs({ ... }) do
-      argv[#argv + 1] = word
-    end
-    return argv
-  end
   return {
     { git, "init", "-q", scratch },
     { git, "-C", scratch, "fetch", "-q", "--depth", "1", "--no-tags", source.remote, source.ref },
-    with("--format=tar.gz", "--prefix=" .. prefix, "-o", scratch .. ".git.tar.gz", "FETCH_HEAD"),
-    with("--format=tar", "--prefix=" .. prefix, "-o", scratch .. ".tar", "FETCH_HEAD"),
+    { git, "-C", scratch, "-c", "tar.umask=0002", "archive", "--format=tar", "--prefix=" .. prefix,
+      "-o", scratch .. ".tar", "FETCH_HEAD" },
     { gzip, "-n", "-f", scratch .. ".tar" },
   }
 end
@@ -328,11 +322,11 @@ local GIT_PLACES <const>: {string} = { "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FI
   "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_NAMESPACE" }
 
 --- Makes GitHub's archive of `source` as [`Vendor.git_archive_commands`]
---- says, in a scratch directory under `cache`, and moves to `path` the form
---- whose bytes hold every one of `digests`. `path` and "", or nil and why:
+--- says, in a scratch directory under `cache`, and moves it to `path` once
+--- its bytes hold every one of `digests`. `path` and "", or nil and why:
 --- a command that did not start or that failed, with what it wrote to
---- standard error, or no form that matches, with each form's sha256. No
---- scratch file is left behind, and bytes that match nothing never reach
+--- standard error, or bytes that do not match, with their sha256. No
+--- scratch file is left behind, and bytes that do not match never reach
 --- `path`.
 local function git_archive(source: Vendor.GitArchive, prefix: string, cache: string, path: string,
                            digests: {Vendor.Digest}): string?, string
@@ -341,13 +335,11 @@ local function git_archive(source: Vendor.GitArchive, prefix: string, cache: str
   local gzip, gzip_trouble = Proc.find("gzip")
   if gzip == nil then return nil, "gzip: " .. tostring(gzip_trouble) end
   local scratch = cache .. "/git-" .. Hash.hex_sha256(source.remote .. " " .. source.ref):sub(1, 16)
-  local forms = { scratch .. ".git.tar.gz", scratch .. ".tar.gz" }
+  local made = scratch .. ".tar.gz"
   local function clean()
     local _, _ = Fs.remove_tree(scratch)
     local _, _ = Fs.remove(scratch .. ".tar")
-    for _, form in ipairs(forms) do
-      local _, _ = Fs.remove(form)
-    end
+    local _, _ = Fs.remove(made)
   end
   clean()
   local env: mut {string:string} = {}
@@ -368,21 +360,17 @@ local function git_archive(source: Vendor.GitArchive, prefix: string, cache: str
         String.trim(result.stderr or ""))
     end
   end
-  local seen: mut {string} = {}
-  for _, form in ipairs(forms) do
-    if Vendor.matches(form, digests) then
-      local moved, move_trouble = Fs.rename(form, path)
-      clean()
-      if not moved then return nil, tostring(move_trouble) end
-      return path, ""
-    end
-    local bytes, unread = Fs.read(form)
-    seen[#seen + 1] = if bytes ~= nil then "sha256 " .. Hash.hex_sha256(bytes) else "unread: " .. tostring(unread) end
+  if Vendor.matches(made, digests) then
+    local moved, move_trouble = Fs.rename(made, path)
+    clean()
+    if not moved then return nil, tostring(move_trouble) end
+    return path, ""
   end
+  local bytes, unread = Fs.read(made)
   clean()
-  return nil, ("git archive of %s %s matches no digest of the PIN in either of GitHub's forms (git's gzip: " ..
-    "%s; gzip -n: %s). GitHub's bytes may be neither, or the ref moved: do not take a digest from these " ..
-    "bytes into the PIN"):format(source.remote, source.ref, seen[1], seen[2])
+  return nil, ("git archive of %s %s does not match the PIN: got %s. If the PIN's version did not change, the ref " ..
+    "moved, or the gzip on PATH is not GNU's: do not take this digest"):format(source.remote, source.ref,
+      if bytes ~= nil then "sha256 " .. Hash.hex_sha256(bytes) else "unread: " .. tostring(unread) end)
 end
 
 --- A glob as an anchored Lua pattern.
@@ -526,7 +514,7 @@ local function from_archive(tree: string, pin: Vendor.Pin, archive_path: string)
   end
   local entries, list_trouble = Archive.list(archive_path)
   if entries == nil then
-    return nil, archive_path .. ": " .. tostring(list_trouble)
+    return nil, archive_path .. ": " .. list_trouble.message
   end
   local files, keep_trouble = Vendor.kept(pin, entries)
   if files == nil then

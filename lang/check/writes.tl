@@ -50,11 +50,11 @@ local record Writes
   type Bound = Bound
 end
 
---- Whether `a` and `b` name the same place: a name, or fields of one.
+--- Whether `a` and `b` name the same place: a name, or fields of one. A global is one place, since no program assigns it.
 function Writes.same_place(a: Ast.Exp, b: Ast.Exp): boolean
   local x, y = peel(a), peel(b)
   if (x.kind == "Name") and (y.kind == "Name") then
-    return x.binding ~= nil and x.binding == y.binding
+    return x.binding == y.binding and (x.binding ~= nil or x.text == y.text)
   elseif (x.kind == "Field") and (y.kind == "Field") then
     return x.name == y.name and Writes.same_place(x.object, y.object)
   end
@@ -166,7 +166,8 @@ function Writes.value_at(ctx: Ctx, vals: Values, i: integer): Type?
   if held ~= nil then
     return held
   elseif several ~= nil then
-    return column(ctx, several, i)
+    -- The lists are those of the last value, after the values before it.
+    return column(ctx, several, i - #vals.types)
   elseif tail ~= nil then
     if tail.tag == "invalid" then
       return tail
@@ -398,19 +399,27 @@ function Writes.length_limit(to: Ast.Exp, var: integer, pending?: mut {Ast.Node}
   return found, inner
 end
 
+--- Whether the numeric loop `s` counts up from a literal of 1 or more, by a literal of 1 or more or by nothing: its
+--- index is then an integer of 1 or more, whatever the limit is.
+function Writes.counts_up(s: Ast.ForNum): boolean
+  local from = peel(s.from)
+  local step = s.step
+  if not (from.kind == "Integer" and from.value >= 1) then
+    return false
+  elseif step == nil then
+    return true
+  end
+  local given = peel(step)
+  return given.kind == "Integer" and given.value >= 1
+end
+
 --- The local `t` whose keys the numeric loop `s` counts by its form, whatever its body does: from a literal of 1 or more,
 --- with no step or a literal step of 1 or more, to a limit of at most `#t` ([`Writes.length_limit`]); nil for another form.
 --- The hint of a read the loop could not prove names what in the body stopped it ([`Writes.length_breaker`]).
 function Writes.counted_array(s: Ast.ForNum): Ast.Exp?
-  local from = peel(s.from)
   local step = s.step
-  if not ((from.kind == "Integer") and from.value >= 1) then
+  if not Writes.counts_up(s) then
     return nil
-  elseif step ~= nil then
-    local given = peel(step)
-    if not ((given.kind == "Integer") and given.value >= 1) then
-      return nil
-    end
   end
   local object, slack = Writes.length_limit(s.to, s.var.id, nil)
   if object == nil or not (object.kind == "Name") or object.binding == nil then
@@ -613,7 +622,12 @@ end
 --- call runs names the array ([`Writes.unreachable`] shows it only for a local made `{}`): such a body keeps the read `T?`
 --- now.
 function Writes.counted_read(ctx: Ctx, node: Ast.Index): boolean
-  local key = peel(node.key)
+  return Writes.counted_key(ctx, node.object, node.key)
+end
+
+--- Whether the key `at` is one that the array `object` has, by one of the proofs of [`Writes.counted_read`].
+function Writes.counted_key(ctx: Ctx, object: Ast.Exp, at: Ast.Exp): boolean
+  local key = peel(at)
   local name = key
   local offset = 0
   if (key.kind == "Binary") and (key.op == "+" or key.op == "-") then
@@ -631,7 +645,7 @@ function Writes.counted_read(ctx: Ctx, node: Ast.Index): boolean
     local span = loop.span
     -- `from + offset` wraps to a negative where the sum is past the largest integer, which refuses the read.
     if span ~= nil and name.binding == span.var and span.from + offset >= 1 and offset <= span.slack and
-        Writes.same_place(span.object, node.object) then
+        Writes.same_place(span.object, object) then
       return true
     end
   end
@@ -639,7 +653,7 @@ function Writes.counted_read(ctx: Ctx, node: Ast.Index): boolean
     return false
   end
   for _, range in ipairs(ctx.ranges) do
-    if name.binding == range.var and Writes.same_place(range.object, node.object) then
+    if name.binding == range.var and Writes.same_place(range.object, object) then
       return true
     end
   end
@@ -676,13 +690,25 @@ function Writes.stays_private(ctx: Ctx, parent: Ast.Node, child: Ast.Node): bool
   return false
 end
 
---- What the program does with each local that holds a table literal ([`Privacy`]), worked out the first time it is asked.
+--- Whether the name `child` of the node `parent` is assigned there, not read.
+local function is_target(parent: Ast.Node, child: Ast.Name): boolean
+  if parent.kind == "Assign" then
+    for _, target in ipairs(parent.targets) do
+      if target == child then
+        return true
+      end
+    end
+  end
+  return false
+end
+
+--- What the program does with each local that holds a table literal ([`Privacy`]), and where it reads others, worked out the first time it is asked.
 function Writes.privacy(ctx: Ctx): Privacy
   local held = ctx.privacy
   if held ~= nil then
     return held
   end
-  local made: Privacy = { literal = {}, empty = {}, escapes = {}, loops = {} }
+  local made: Privacy = { literal = {}, empty = {}, escapes = {}, loops = {}, last_reads = {} }
   local waiting: mut {Ast.Node} = { ctx.input.chunk }
   -- One visit for the whole walk, with the node whose children it is given in `parent`: a closure for each node was
   -- most of the walk's own time.
@@ -694,6 +720,9 @@ function Writes.privacy(ctx: Ctx): Privacy
         local list: mut {integer} = made.escapes[id] or {}
         made.escapes[id] = list
         list[#list + 1] = child.first
+      end
+      if id ~= nil and child.text:sub(1, 1) == "_" and not is_target(parent, child) then
+        made.last_reads[id] = math.max(made.last_reads[id] or 0, child.first)
       end
     end
     waiting[#waiting + 1] = child
@@ -940,7 +969,8 @@ end
 ---     the keys before it,
 ---   - at an integer `i` in the block of an `if` whose condition holds `i >= 1 and i <= #t` ([`Writes.ranges_of`]),
 --- overwrites an element and leaves the others where they are. A nil would take an element out of the middle, and a write at
---- the length (`t[#t] = v`) is at 0 where the array is empty, which is no key of an array.
+--- the length (`t[#t] = v`) is at 0 where the array is empty, which is no key of an array. A write at a key that a test shows
+--- to be there is [`Tests.overwrites`]'s.
 ---
 --- A write in a function made inside the loop (`saved = function() u[i] = 1 end`) or the block is refused only because the
 --- body of a function does not inherit `ctx.loops` or `ctx.ranges` ([`Functions.function_body`]), which hold the fill and the
@@ -977,18 +1007,18 @@ function Writes.leaves_no_hole(ctx: Ctx, vals: Values, p: Pending): boolean
       end
     end
   end
-  -- TODO: let the swap `t[i], t[j] = t[j], t[i]` stand, whose values are elements that are there, once the checker narrows a
-  -- read of an index (`if t[i] ~= nil`) to the element type: `t[i]` is `T?` after any test now, so the swap is refused.
   return false
 end
 
 --- Whether the assignment `s` calls a function between computing the key of its targets and writing them. Lua computes every
 --- target's table and key first, then the values, so a call in a value (or in a key of another target) may shorten an array
---- after `#t + 1` is computed, and the write then lands past the end. A function literal is no call: its body runs elsewhere.
+--- after `#t + 1` is computed, and the write then lands past the end. So may a comparison that may call a class's `__lt` or
+--- `__le` ([`Writes.plain_compare`]). A function literal is no call: its body runs elsewhere.
 function Writes.runs_code(s: Ast.Assign): boolean
   local calls: mut {boolean} = {}
   local function visit(node: Ast.Node)
-    if (node.kind == "Call") or (node.kind == "MethodCall") then
+    -- No local is known to be a number here: no binding has the id 0.
+    if (node.kind == "Call") or (node.kind == "MethodCall") or ((node.kind == "Binary") and not Writes.plain_compare(node, 0)) then
       calls[#calls + 1] = true
     elseif node.kind ~= "FunctionLit" then
       Ast.children(node, visit)
@@ -1004,15 +1034,15 @@ function Writes.runs_code(s: Ast.Assign): boolean
 end
 
 --- The `array_hole` error of a write at an index that may leave a hole in an array, whether the array is `mut` or a view
---- (a view's write is also a `view_written`, so one run names both). The statement has the values `vals`. The fix offers
---- the range test of [`Writes.ranges_of`] only where it would let the write stand: a value that is not nil written to a
---- local at an integer local.
-function Writes.report_hole(ctx: Ctx, vals: Values, p: Pending)
+--- (a view's write is also a `view_written`, so one run names both). The statement has the values `vals`. The fix offers a
+--- test only where it would let the write stand: a value that is not nil written to a local at an integer local, by a test
+--- of the element where `shown` says that it shows one ([`Tests.element_shown`]), else by the range test of [`Writes.ranges_of`].
+function Writes.report_hole(ctx: Ctx, vals: Values, p: Pending, shown: boolean)
   local target = p.target
   if Writes.is_append(target) then
-    report(ctx, "array_hole", target, subject(ctx, target) .. " is written by a statement that calls a function, which " ..
-        "may shorten the array " .. p.owner .. " after the key is computed and leave a hole",
-      "call first and write after: `local v = f()`, then `" .. text_of(ctx, target) .. " = v`", { show(ctx, p.base) })
+    report(ctx, "array_hole", target, subject(ctx, target) .. " is written by a statement that calls a function or " ..
+        "compares values of a class, which may shorten the array " .. p.owner .. " after the key is computed and leave a hole",
+      "take the value first and write after: `local v = <value>`, then `" .. text_of(ctx, target) .. " = v`", { show(ctx, p.base) })
   else
     local t = text_of(ctx, target.object)
     local key, object = peel(target.key), peel(target.object)
@@ -1021,9 +1051,10 @@ function Writes.report_hole(ctx: Ctx, vals: Values, p: Pending)
     if key.kind == "Name" and key.binding ~= nil and object.kind == "Name" and object.binding ~= nil and p.integral and
         written ~= nil and Writes.present(written) then
       local i = key.text
-      guard = "overwrite an element inside `if " .. i .. " >= 1 and " .. i .. " <= #" .. t .. " then` (a block that " ..
-        "calls no function but `math`'s, writes nil to no table, writes `" .. t .. "` at no other key and assigns " ..
-        "neither `" .. i .. "` nor `" .. t .. "`), "
+      guard = if shown then "overwrite an element inside `if " .. t .. "[" .. i .. "] ~= nil then`, with no call that may shorten `" ..
+          t .. "` between the test and the write, " else "overwrite an element inside `if " .. i .. " >= 1 and " .. i .. " <= #" .. t .. " then` (a block that " ..
+          "calls no function but `math`'s, writes nil to no table, writes `" .. t .. "` at no other key and assigns " ..
+          "neither `" .. i .. "` nor `" .. t .. "`), " end
     end
     report(ctx, "array_hole", target, subject(ctx, target) .. " may leave a hole in the array " .. p.owner,
       "append with `" .. t .. "[#" .. t .. " + 1] = v` or `table.insert`, " .. guard .. "remove with `table.remove`, " ..

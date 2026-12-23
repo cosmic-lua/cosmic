@@ -83,7 +83,7 @@ local DECLS <const> = "CREATE TABLE decls " .. [[(path TEXT PRIMARY KEY,
 -- rows and a program its project's.
 local PUBLIC_MODULES <const> = "CREATE TABLE public_modules (path TEXT PRIMARY KEY) WITHOUT ROWID"
 
--- The stub of each of the standard library's modules (internal.build.stub),
+-- The stub of each of the standard library's modules (internal.build.syntax_stub),
 -- raw-deflated like a source: what a project's checker is given in
 -- place of the module's source. Only cosmic's own projection
 -- and the tool fill it; a program has no checker to read it.
@@ -185,6 +185,9 @@ local DOCS <const> = "CREATE TABLE docs " .. [[(id INTEGER PRIMARY KEY,
                file TEXT NOT NULL,
                line INTEGER NOT NULL)]]
 
+-- Each place a module's code uses another's `symbol`, or requires the
+-- module itself: `symbol` is "" for a `require`, a declaration's too. A
+-- template's are those of the code it compiles to.
 local USES <const> = "CREATE TABLE uses " .. [[(module TEXT NOT NULL,
                      symbol TEXT NOT NULL,
                      from_module TEXT NOT NULL,

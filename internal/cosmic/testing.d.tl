@@ -56,44 +56,41 @@ local record testing
 
   --- The bytes, then the blocks, live on the core's own C heap: what
   --- its C allocated through core/memory.h and has not yet freed, and
-  --- what liblzma, bzlib, zstd and yyjson allocate through it. A library
-  --- that allocates with libc (curl) is not counted.
+  --- what liblzma, bzlib, zstd and yyjson allocate through it.
   c_heap: function(): integer, integer
 
   --- Arms the fault point `point` (core/fault.h) to fail once, after
   --- letting `skip` calls through it (default 0); with no `point`,
   --- disarms. Either way, returns whether the point armed before was
-  --- left unfired. The points are "curl_multi_init", "curl_easy_init",
-  --- "curl_multi_add_handle", "curl_multi_poll", "curl_multi_perform",
-  --- "curl_slist_append" and "curl_easy_setopt(CURLOPT_<NAME>)" for
-  --- each option core/http.c sets, and "json_malloc" for each block
+  --- left unfired. The points are "json_malloc" for each block
   --- yyjson allocates (core/json.c; not its reallocations); each makes
   --- its call report a failure of its library's own shape instead of
   --- being made. "readdir_d_type" is passed once per entry [`sys.readdir`]
-  --- lists, and makes that entry's type unknown, as a filesystem that
-  --- does not say leaves it, so the entry is asked with an lstat.
-  --- "renameat" fails a rename as a full disk would (ENOSPC), and "pread"
-  --- a [`sys.pread`] as a failing disk would (EIO). "spawn_pair_room"
-  --- leaves an unveiled start no room to record its init, as a nested
-  --- start that took the last would (core/spawn.c). "map_root" refuses
-  --- a start by root of a user namespace not the host's the map of its
-  --- root, as the kernel does once it gave CAP_SETFCAP up, so the child's
-  --- user stays unmapped (core/sandbox_root.c). "remove_root" fails the
-  --- removal of such a child's root as a process with no descriptor left
-  --- would (core/spawn.c).
+  --- or [`sys.linked_names`] lists, and makes that entry's type unknown,
+  --- as a filesystem that does not say leaves it, so the entry is asked
+  --- with an lstat.
+  --- "renameat" fails a rename and "write" a [`sys.write`] as a full disk
+  --- would (ENOSPC), and "pread" a [`sys.pread`] as a failing disk would
+  --- (EIO). "rename_new" has a [`sys.rename_new`] go without the host's
+  --- own move, as on a file system that lacks it. "spawn_pair_room" leaves an unveiled start no room to record
+  --- its init, as a nested start that took the last would (core/spawn.c).
+  --- "map_root" refuses a start by root of a user namespace not the host's
+  --- the map of its root, as the kernel does once it gave CAP_SETFCAP up,
+  --- so the child's user stays unmapped and its start fails
+  --- (core/sandbox_root.c).
+  --- "TIOCSWINSZ" fails a [`sys.setwinsize`] (EIO), and "restore_dumpable"
+  --- a start as this process is made dumpable, or not, again (EPERM,
+  --- core/spawn.c), as "abandon_start" does, leaving its sandbox to be
+  --- reaped by a later start or wait.
   fail_at: function(point?: string, skip?: integer): boolean
 
   --- The most bytes the Lua allocator and the core's own C heap
-  --- (core/memory.h and AWS-LC's blocks; not sqlite's, curl's or libc's
+  --- (core/memory.h and AWS-LC's blocks; not sqlite's or libc's
   --- own) gained together since the mark was reset, and what they have
   --- gained now, which is below 0 where more was freed than made; with
   --- `reset`, or on the first call, the mark starts again from 0. It
   --- counts through the state's allocator, so it needs no hook.
   heap_peak: function(reset?: boolean): integer, integer
-
-  --- How many HTTP transfers hold curl state: made by an open, and not
-  --- yet released by a close, a failure or the collector.
-  live_transfers: function(): integer
 
   --- How many stores of a request's own roots (`opts.roots`, `opts.ca`) core/trust.c has read, each the first time
   --- those exact roots were asked for, or again once dropped for newer ones.
@@ -124,8 +121,8 @@ local record testing
 
   --- Where AWS-LC seeds its random generator, real in every core: "os"
   --- (the kernel's getrandom or getentropy, which every cosmic build
-  --- uses) or "cpu jitter" (AWS-LC's jitter entropy, which build.zig
-  --- turns off). For a test that holds the seed to the kernel's.
+  --- uses) or "cpu jitter" (AWS-LC's jitter entropy, which
+  --- internal/build/vendor_libs.zig turns off). For a test that holds the seed to the kernel's.
   entropy_source: function(): string
 
   --- Calls `f` while this process has a second thread, which does
@@ -149,6 +146,23 @@ local record testing
   --- listing of every pid (proc_listallpids, Linux's /proc) names it. For
   --- a test that a Seatbelt profile hides other processes.
   process_seen: function(pid: integer): string?, string?, integer?, boolean
+
+  --- Puts these in the place of the functions of the same names of
+  --- [`cosmic.sys`], until [`release_waits`]; real in every core. Raises where some are in place
+  --- already. For [`cosmic.clock.testing`]. Code that took one of the
+  --- functions in a local before keeps the host's.
+  hold_waits: function(
+    clock_gettime: function(clock: integer): (integer) | (nil, string, integer),
+    nanosleep: function(ns: integer): (true) | (false, string, integer),
+    poll: function(fds: {integer}, events: {integer}, timeout_ms: integer): ({integer}) | (nil, string, integer),
+    epoll_wait: function(epfd: integer, timeout_ms: integer): ({integer}) | (nil, string, integer))
+
+  --- Puts back the functions [`hold_waits`] took out.
+  release_waits: function()
+
+  --- Whether this process has a child it has not reaped, running or
+  --- ended; real in every core. It reaps none.
+  has_child: function(): boolean
 
   --- The calls a sandbox's own setup makes, made raw in every core (not
   --- instruments), so a test can ask whether a program inside one is

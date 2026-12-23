@@ -71,9 +71,10 @@ local record inputs
   --- the same `dirs` for another command, the two share what each reads: what a header says is its text's and the
   --- directories', whatever the command defines.
   reader: function(root: string, dirs: {string}, command: {string}, beside?: inputs.Reader): inputs.Reader
-  --- The key for compiling `file` (an absolute path) with `command` under `install`, the zig the compiler runs from; nil
-  --- where it cannot be known.
-  key: function(reader: inputs.Reader, file: string, command: {string}, install: string): string?
+  --- The key for compiling `file` (an absolute path) with `command` under `install`, the zig the compiler runs from, and
+  --- the files the compile could read or that a probe (`__has_include`) finds, `file` among them, each by its path from
+  --- the reader's root; nil and no files where that cannot be known.
+  key: function(reader: inputs.Reader, file: string, command: {string}, install: string): string?, {string}
 end
 
 --- How a macro's text is defined, as a [`Define`] says.
@@ -316,7 +317,16 @@ local function targets_of(defines: {string: {inputs.Define}}, name: string, dept
   return out
 end
 
-function inputs.key(reader: inputs.Reader, file: string, command: {string}, install: string): string?
+--- `path` with each directory a `..` climbs out of taken out: an included name can climb (`../../internal.h`).
+local function climbed(path: string): string
+  while true do
+    local shorter, count = path:gsub("/[^/]+/%.%./", "/", 1)
+    if count == 0 then return path end
+    path = shorter
+  end
+end
+
+function inputs.key(reader: inputs.Reader, file: string, command: {string}, install: string): string?, {string}
   local entries: mut {string} = {}
   local seen: mut {string: boolean} = {}
   local stack: mut {string} = { file }
@@ -332,13 +342,15 @@ function inputs.key(reader: inputs.Reader, file: string, command: {string}, inst
   end
   -- The macros included through, by the file that includes through them.
   local pending: mut {inputs.Pending} = {}
+  -- What the probes found.
+  local probed: mut {string: boolean} = {}
   local pending_seen: mut {string: boolean} = {}
   while true do
     while #stack > 0 do
       local path = table.remove(stack) or file
       local header = header_of(reader, path)
       if header.unreadable then
-        return nil
+        return nil, {}
       end
       entries[#entries + 1] = keyed(reader, path) .. "=" .. header.hash
       for _, name in ipairs(header.system) do
@@ -352,6 +364,7 @@ function inputs.key(reader: inputs.Reader, file: string, command: {string}, inst
       end
       for _, written in ipairs(header.probes) do
         local at = resolved(reader, path, written:sub(2), written:sub(1, 1) == '"')
+        if at ~= nil then probed[at] = true end
         local mark = "has " .. written .. "=" .. (if at ~= nil then keyed(reader, at) else "-" end)
         if seen[mark] == nil then
           seen[mark] = true
@@ -380,7 +393,7 @@ function inputs.key(reader: inputs.Reader, file: string, command: {string}, inst
       local from, macro = entry.path, entry.macro
       local targets = targets_of(defines, macro, 0)
       if targets == nil then
-        return nil
+        return nil, {}
       end
       -- A macro defined nowhere (a word of a comment, a branch that is not taken) names no header.
       local mark = keyed(reader, from) .. " macro " .. macro .. "="
@@ -403,9 +416,20 @@ function inputs.key(reader: inputs.Reader, file: string, command: {string}, inst
       break
     end
   end
+  local read: mut {string} = {}
+  for path in pairs(probed) do
+    seen[path] = true
+  end
+  for path in pairs(seen) do
+    -- A name of `<` is a header of the compiler's own, and one of `has` a probe.
+    if path:sub(1, 1) == "/" then
+      local plain = climbed(path)
+      read[#read + 1] = if String.starts_with(plain, reader.root .. "/") then plain:sub(#reader.root + 2) else plain end
+    end
+  end
   table.sort(entries, function(a: string, b: string): boolean return a < b end)
   return Hash.hex_sha256("c inputs 3\0" .. install .. "\0" .. table.concat(command, "\0") .. "\0" ..
-      table.concat(entries, "\0"))
+      table.concat(entries, "\0")), read
 end
 
 return inputs

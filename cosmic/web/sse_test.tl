@@ -13,6 +13,7 @@ local Sse = require("cosmic.web.sse")
 local Test = require("cosmic.test")
 local Web = require("cosmic.web")
 local WebSocket = require("cosmic.http.websocket")
+local await = require("internal.build.await_fixture").await
 
 Test.policy{ loopback = { "127.0.0.1" } }
 
@@ -102,16 +103,6 @@ local function chunk(feed: Feed): string?
   return data
 end
 
---- Waits until `done` is true, for at most `WAIT_NS`.
-local function until_true(done: function(): boolean): boolean
-  local deadline = Clock.monotonic_ns() + WAIT_NS
-  while not done() do
-    if Clock.monotonic_ns() > deadline then return false end
-    assert(Clock.sleep(Clock.ms(5)))
-  end
-  return true
-end
-
 --- An app whose `/events/:topic` streams a hub's topic, resuming after the
 --- client's Last-Event-ID.
 local function hub_app(hub: Sse.Hub, opts?: Sse.EventStreamOptions, spec?: Web.AppSpec): Web.App
@@ -161,7 +152,7 @@ local function test_a_stream_sends_retry_events_and_heartbeats_then_ends_with_it
     assert(chunk(feed) == ": ping\n\n", "a heartbeat comes when no event does")
     source:close()
     assert(chunk(feed) == nil, "the stream ends cleanly with its source")
-    assert(until_true(function(): boolean return #closed == 1 end))
+    await("the stream to close", function(): boolean return #closed == 1 end)
     assert(closed[1] == "end")
   end)
 end
@@ -183,7 +174,7 @@ local function test_a_source_that_fails_ends_the_stream_and_says_why()
     local feed = open(client.host, "/s")
     assert(chunk(feed) == ":\n\n", "the reply begins at once even with nothing to send")
     assert(chunk(feed) == nil)
-    assert(until_true(function(): boolean return #closed == 1 end))
+    await("the stream to close", function(): boolean return #closed == 1 end)
     assert(closed[1] == "failed: database gone")
   end)
 end
@@ -417,8 +408,7 @@ local function test_a_hub_reaches_every_subscriber_of_a_topic_and_only_them()
     local feeds_1 = assert(feeds[1], "expected feeds[1]")
     local _, _ = feeds_1.conn:close()
     local _, _ = other.conn:close()
-    assert(until_true(function(): boolean return hub:subscribers() == 2 end),
-      "a gone client is noticed")
+    await("the gone client to be noticed", function(): boolean return hub:subscribers() == 2 end)
     assert(hub:subscribers("sport") == 0)
   end)
 end
@@ -511,12 +501,12 @@ local function test_the_stream_budget_answers_503_past_it_and_frees_a_slot_when_
     local two = open(client.host, "/events/t")
     assert(one.status == 200 and two.status == 200)
     -- A stream takes its slot at its body's first read, after its head is on the wire.
-    assert(until_true(function(): boolean return app.stream_count == 2 end))
+    await("two streams", function(): boolean return app.stream_count == 2 end)
     local over = open(client.host, "/events/t")
     assert(over.status == 503 and over.headers["retry-after"] == "5")
     assert(hub:subscribers() == 2, "a refused request holds no subscription")
     local _, _ = one.conn:close()
-    assert(until_true(function(): boolean return app.stream_count == 1 end))
+    await("one stream left", function(): boolean return app.stream_count == 1 end)
     assert(open(client.host, "/events/t").status == 200)
   end)
 end
@@ -542,9 +532,9 @@ local function test_one_client_holds_at_most_its_share_of_the_streams()
     assert(mapped.status == 503, "an IPv4-mapped address is its IPv4 address")
     assert(hub:subscribers() == 3, "a refused request holds no subscription")
     -- Every slot is taken before one is freed, or the count below is met by a stream yet to begin.
-    assert(until_true(function(): boolean return app.stream_count == 3 end))
+    await("three streams", function(): boolean return app.stream_count == 3 end)
     local _, _ = one.conn:close()
-    assert(until_true(function(): boolean return app.stream_count == 2 end))
+    await("two streams left", function(): boolean return app.stream_count == 2 end)
     assert(other.status == 200 and v4.status == 200)
     assert(from("2001:db8::2").status == 200, "a closed stream frees its client's slot")
   end)
@@ -589,7 +579,7 @@ local function test_a_client_s_websockets_count_with_its_streams()
     end
     local one = from("192.0.2.1", "/ws")
     assert(one.status == 101, tostring(one.status))
-    assert(until_true(function(): boolean return app.stream_count == 1 end))
+    await("one stream", function(): boolean return app.stream_count == 1 end)
     local over = from("192.0.2.1", "/ws")
     assert(over.status == 503 and over.headers["retry-after"] == "5", tostring(over.status))
     assert(seen[#seen] == 503, tostring(seen[#seen]))
@@ -597,10 +587,10 @@ local function test_a_client_s_websockets_count_with_its_streams()
     local two = from("192.0.2.2", "/ws")
     local three = from("192.0.2.3", "/events")
     assert(two.status == 101 and three.status == 200)
-    assert(until_true(function(): boolean return app.stream_count == 3 end))
+    await("three streams", function(): boolean return app.stream_count == 3 end)
     assert(from("192.0.2.4", "/ws").status == 503, "the app holds its most")
     local _, _ = one.conn:close()
-    assert(until_true(function(): boolean return app.stream_count == 2 end))
+    await("two streams left", function(): boolean return app.stream_count == 2 end)
     local again = from("192.0.2.1", "/ws")
     assert(again.status == 101, "a closed socket frees its client's share")
   end)
@@ -672,7 +662,7 @@ local function test_stopping_the_server_ends_every_stream_long_before_the_grace(
       assert(chunk(feed) == nil, "each stream ends with its last chunk")
     end
     assert(hub:subscribers() == 0)
-    assert(until_true(function(): boolean return #ended == 1 end))
+    await("the stream to end", function(): boolean return #ended == 1 end)
     assert(ended[1] == "end" and assert(queue, "the stream was opened"):closed())
   end)
   assert(Clock.monotonic_ns() - started < Clock.seconds(3), "the grace of 8 s was not waited out")
@@ -836,7 +826,7 @@ local function test_a_quiet_stream_ends_soon_after_its_client_leaves()
     assert(#closed == 0, "the stream ended while its client was there")
     local left_at = Clock.monotonic_ns()
     assert(feed.conn:close())
-    assert(until_true(function(): boolean return #closed == 1 end), "the stream never saw its client leave")
+    await("the stream to see its client leave", function(): boolean return #closed == 1 end)
     assert(closed[1] == "client", closed[1])
     assert(closed_at - left_at < Clock.seconds(1), tostring(closed_at - left_at))
     assert(assert(queue, "the stream was opened"):closed())
@@ -885,7 +875,7 @@ local function test_an_on_close_that_waits_runs_to_its_end_as_the_client_leaves(
     local feed = open(client.host, "/s")
     assert(feed.status == 200 and chunk(feed) ~= nil)
     assert(feed.conn:close())
-    assert(until_true(function(): boolean return #closed == 1 end), "on_close never ran to its end")
+    await("on_close to run to its end", function(): boolean return #closed == 1 end)
     assert(closed[1] == "client", closed[1])
   end)
 end

@@ -273,7 +273,7 @@ local function disposition_params(value: string): ({string:string}) | (nil, Fail
   end
   local params, why = Fields.params(value, head + 1, { strict = true })
   if params == nil then
-    return nil, Failure.new("multipart: a part's Content-Disposition: " .. why)
+    return nil, Failure.new("multipart: a part's Content-Disposition: " .. tostring(why))
   end
   return params
 end

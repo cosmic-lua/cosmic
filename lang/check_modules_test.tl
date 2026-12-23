@@ -29,6 +29,13 @@ local function accepted(source: string, modules?: {string: string}, declared?: {
   assert(#r.before == 0 and #r.errors == 0, table.concat(r.before, " ") .. why .. " in\n" .. source)
 end
 
+--- Checks that `source` has no error and prints `want`.
+local function stands(source: string, want: string, modules: {string: string})
+  local done = Programs.execute(source, false, modules)
+  local said = tostring(done.fault) .. " " .. Programs.codes(done.run) .. " in\n" .. source
+  assert(done.ran and done.fault == nil and table.concat(done.printed, ",") == want, said)
+end
+
 --- A class with methods, a static that takes a value of it first, a static that does not, and a constructor.
 local COUNTER <const> = [[
 local class Counter
@@ -406,8 +413,8 @@ local b: Box<integer> = BoxM.of(5)
 return b
 ]]
 
-local function test_a_function_of_a_generic_class_that_takes_a_value_of_it_is_not_yet_a_method()
-  refused("local Box = require(\"box\")\nlocal b = Box.of(3)\nlocal n = b:size()\n", "field_unknown", nil, { box = BOXMOD })
+local function test_a_function_of_a_generic_class_that_takes_a_value_of_it_is_a_method()
+  stands("local Box = require(\"box\")\nlocal b = Box.of(3)\nlocal n: integer = b:size()\nprint(n)\n", "1", { box = BOXMOD })
   accepted("local Box = require(\"box\")\nlocal b = Box.of(3)\nlocal n: integer = Box.size(b)\n", { box = BOXMOD })
 end
 
@@ -438,9 +445,10 @@ end
 return Pair
 ]]
 
-local function test_a_function_of_a_generic_record_that_takes_a_value_of_it_has_the_fix_of_a_record()
-  refused("local Pair = require(\"pair\")\nlocal p = Pair.of(1)\nlocal q = p:swap()\n", "field_unknown",
-    "declare `Pair` as a class, or declare `swap` as a function field", { pair = PAIR })
+local function test_a_function_of_a_generic_record_that_takes_a_value_of_it_is_called_as_a_method()
+  stands("local Pair = require(\"pair\")\nlocal p = Pair.of(1)\nlocal q: integer = p:swap().a\nprint(q)\n", "1", { pair = PAIR })
+  refused("local Pair = require(\"pair\")\nlocal p = Pair.of(1)\nlocal q: string = p:swap().a\n", "not_assignable", nil,
+    { pair = PAIR })
 end
 
 -- a function field the values hold --------------------------------------------------------------------------
@@ -536,10 +544,52 @@ local function test_a_field_of_the_table_read_as_the_module_loads_is_given_above
   -- a function statement that reads it runs only when called
   accepted("local record G\n  size: integer\n  get: function(): integer\nend\nfunction G.get(): integer\n  return G.size\nend\n" ..
       "G.size = 3\nreturn G\n")
-  -- a `mut` field may be given first in a block or a function, which no statement waits on
+  -- a `mut` field is given first by a statement of the module itself, which a block or a function may follow
   local counted = "local record M\n  size: integer\n  mut count: integer\nend\n"
-  accepted(counted .. "do\n  M.count = 1\nend\nlocal n: integer = M.count\nM.count = 2\nreturn M\n")
-  accepted(counted .. "local function c(): boolean\n  return false\nend\nif c() then\n  M.count = 1\nelse\n  M.count = 2\nend\n" ..
-      "local n: integer = M.count\nreturn M\n")
-  accepted(counted .. "local function reset()\n  M.count = 0\nend\nreset()\nM.count = M.count + 1\nreturn M\n")
+  accepted(counted .. "M.count = 0\ndo\n  M.count = 1\nend\nlocal n: integer = M.count\nreturn M\n")
+  accepted(counted .. "M.count = 0\nlocal function reset()\n  M.count = 0\nend\nreset()\nM.count = M.count + 1\nreturn M\n")
+  refused(counted .. "do\n  M.count = 1\nend\nlocal n: integer = M.count\nM.count = 2\nreturn M\n", "static_before_definition")
+  refused(counted .. "local function reset()\n  M.count = 0\nend\nreset()\nM.count = M.count + 1\nreturn M\n",
+    "static_before_definition")
+  -- a record that is not the module's table is held to the same
+  local late = "local record Late\n  mut n: integer\nend\n"
+  accepted(late .. "Late.n = 1\nlocal n = Late.n\n")
+  refused(late .. "local n = Late.n\nLate.n = 1\n", "static_before_definition", "`Late.n = ...`")
+  -- a function in a table the field is given runs only where a read of the field reaches it
+  local spec = "local record Spec\n  name: string\n  run: function(): string\nend\nlocal record M\n  mut spec: Spec\nend\n" ..
+    "M.spec = { name = \"m\", run = function(): string\n  return M.spec.name\nend }\n"
+  accepted(spec .. "local n = M.spec.run()\nreturn M\n")
+end
+
+local function test_a_field_no_statement_gives_the_table_is_not_read_of_it()
+  local limits = "local record Limits\n  most: integer\n  mut last: integer\n  run: function(integer): integer\n" ..
+    "  each: function(Limits): integer\n  maybe: integer?\nend\n"
+  local use = "local n = Limits."
+  refused(limits .. use .. "most\n", "field_unknown", "declare it `mut` and give it one with `Limits.most = ...`, or make it a local")
+  refused(limits .. use .. "most\nreturn Limits\n", "field_unknown", "give it one with `Limits.most = ...`, in a statement that is not")
+  refused(limits .. use .. "last\n", "field_unknown", "no statement of its module gives `Limits.last` a value as it loads")
+  refused(limits .. use .. "run(1)\n", "field_unknown", "define it with `function Limits.run(...)`")
+  refused(limits .. use .. "each({})\n", "field_unknown", "a function field of the values of")
+  refused(limits .. "do\n  Limits.last = 1\nend\n" .. use .. "last\n", "field_unknown", "not in a block or a function")
+  accepted(limits .. use .. "maybe\n")
+  -- by a string key, and of a record of a function, which no statement of the module names
+  refused(limits .. "local n = Limits[\"most\"]\n", "field_unknown", "gives `Limits.most` a value")
+  refused(limits .. "local n = Limits[\"last\"]\nLimits.last = 1\n", "static_before_definition")
+  local acc = "local function f(): integer\n  local record Acc\n    mut n: integer\n  end\n"
+  refused(acc .. "  return Acc.n\nend\n", "field_unknown", "give it one with `Acc.n = ...` above its first read")
+  accepted(acc .. "  Acc.n = 1\n  return Acc.n\nend\n")
+  accepted(limits .. "Limits[\"last\"] = 1\n" .. use .. "last\n")
+  -- a value the module has only later is one it may lack
+  refused(limits .. use .. "last\n", "field_unknown", "declare it `last: integer?`")
+  -- a `return` that may hand the table out first leaves the field out for the module that requires it
+  local early = "local record M\n  mut n: integer\nend\nif #\"x\" == 1 then\n  return M\nend\nM.n = 1\nreturn M\n"
+  refused("local M = require(\"m\")\nlocal n = M.n\n", "field_unknown", "no `return` above it", { m = early })
+  refused("local M = require(\"m\")\nlocal n = M.n\n", "field_unknown", nil, { m = "local record M\n  mut n: integer\nend\n" ..
+      "local A = M\nif #\"x\" == 1 then\n  return A\nend\nM.n = 1\nreturn M\n" })
+  -- the module itself reads it below the statement
+  accepted((early:gsub("return M\n$", "local n = M.n\nreturn M\n")))
+  accepted("local M = require(\"m\")\nlocal n = M.n\n", { m = (early:gsub("return M\nend", "return nil\nend")) })
+  accepted(limits .. "Limits.last = 1\nfunction Limits.run(n: integer): integer\n  return n\nend\nlocal n = Limits.run(Limits.last)\n")
+  -- a value of the record holds them all
+  accepted(limits .. "local function most(of: Limits): integer\n  return of.most + of.last\nend\n")
 end

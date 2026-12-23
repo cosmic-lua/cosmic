@@ -116,7 +116,8 @@ local requirers: {string: Restriction} = {
       "test.coverage_cache_test", "test.coverage_name_test" },
     why = "only the modules that load the Lua the compiler wrote read the class forms of patch/lua/, whose `@v` " ..
       "answers a metatable whatever `__metatable` says, and only those that check bytecode the tree dumped load it " ..
-      "(`load_binary`), which Lua does not check: any other module loads text with `load`, which refuses both",
+      "(`load_binary`), which Lua does not check, and only those that run a program call it from C: any other module loads " ..
+      "text with `load`, which refuses both",
   },
   ["internal.cosmic.globals"] = {
     files = { "cosmic.fuzz", "internal.build.load_module",

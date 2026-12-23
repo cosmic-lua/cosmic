@@ -22,7 +22,6 @@ Test.policy{
   env = {
     "COSMIC_FIXTURE_COMPILES",
     "COSMIC_FIXTURE_PRODUCT",
-    "COSMIC_FIXTURE_SHARED_COMPILES",
     "COSMIC_FIXTURE_SOURCE",
     "PATH",
     "HOME",
@@ -32,7 +31,6 @@ Test.policy{
     "COSMIC_VERDICT_CACHE",
     "COSMIC_AUTO_BOOT",
     "COSMIC_TEST_SANDBOX",
-    "COSMIC_SANDBOX",
     "COSMIC_TEST_HELD",
     "COSMIC_BOOTSTRAP", "COSMIC_BUILD_HOME",
     "COSMIC_ZIG",
@@ -64,21 +62,13 @@ Test.policy{
   requires = {
     "env:COSMIC_FIXTURE_COMPILES",
     "env:COSMIC_FIXTURE_PRODUCT",
-    "env:COSMIC_FIXTURE_SHARED_COMPILES",
     "env:COSMIC_FIXTURE_SOURCE",
   },
 }
 
--- What one stage's `docs` may take: the rebuild, the settling rebuild
--- where the case settles, and the command they re-enter. A compiler
--- case's stage compiles the whole tree cold once, in its settle, and the
--- first sharing case's edited stage once, in its rebuild. On a four-core
--- x86-64 host with an every-core product the longest stage, that sharing
--- case's (a cold rebuild of 97 s), took 101 s beside the file's other
--- tests, and a compiler case's edited stage 85 to 91 s: about 130 s on
--- the slowest leg (orchestration.tl's `fixed_point_test_timeout_ns`
--- scales it), and this keeps 1.6 times that. The driver bounds each test
--- and the file (orchestration.tl's `fixed_point_test_timeout_ns`).
+-- What one stage's `docs` may take: the rebuild, the settling rebuild where the case settles, and the command they
+-- re-enter. The longest compiles the tree cold once, in its settle. The driver bounds each test and the file
+-- (orchestration.tl's `fixed_point_test_timeout_ns`).
 local stage_timeout_ns <const> = Clock.seconds(210)
 
 --- What one rebuild said it compiled and took back, in the order the
@@ -99,7 +89,7 @@ local function rebuilds_in(err: string): {Rebuild}
 end
 
 --- A copy of the leg's compiles (COSMIC_FIXTURE_COMPILES, orchestration.tl's
---- `seed_compiles`) for one case's edited stage to take back
+--- `seed_compiles`) for one case's rebuilds to take back
 --- (COSMIC_BUILD_CACHE), in a directory of its own and 0700, since
 --- internal/build/shared_compiles.tl's `open` refuses a file in a directory another
 --- user could write, as a umask of 002 leaves the case's.
@@ -111,6 +101,21 @@ local function seeded_compiles(case_root: string): string
   return path
 end
 
+--- The stages of a case whose settle compiles the whole tree ([`run_fixed_point_case`]).
+local enum Cold
+  "none"
+  "edited"
+  "both"
+end
+
+--- What a rebuilt tool does to itself once entered, before the command: nothing, writes the stamps it lacks, or builds
+--- its database again ([`run_fixed_point_case`]).
+local enum Settle
+  "nothing"
+  "stamps"
+  "builds"
+end
+
 -- The fixed point of the self-rebuild. The tool a boot wrote (the
 -- product) is made stale by `edit` of `file` and rebuilt, then made stale
 -- again by undoing it and rebuilt once more. The result must be the
@@ -118,37 +123,24 @@ end
 -- that names the tree it is built from, which is the case's. The second
 -- rebuild is done by a tool the first built, so this holds only when a
 -- tool built by a rebuild compiles and writes what a boot does.
--- `settles` is whether the edit moves the writer's identity (`internal.build.identity`'s
--- `writer_modules`), the compiler's (`compiler_modules`) or the code that
--- works out the tool's stamps (`internal.build.identity`'s `stamper`): each
--- hashes a module's code text, so only an edit to its code moves them. Then each
--- rebuilt tool finds its database built by other code than its own and
--- builds it again once (`internal.build.reboot`). Outside all three, neither does.
+-- `settle` is what the edit makes each rebuilt tool do to itself (`internal.build.reboot`). An edit that moves the
+-- writer's identity (`internal.build.identity`'s `writer_modules`) or the compiler's (`compiler_modules`) leaves a
+-- tool whose database was built by other code than its own, which it builds again once. One that moves only the code
+-- that works out the tool's stamps (its `stamper`) leaves a tool without stamps, which it writes, building nothing.
+-- Each identity hashes its modules' code text, so an edit to a comment moves none; nor does an edit outside all three.
 --
--- `shares` is whether the case's rebuilds share compiles and parses with
--- the group's other sharing cases, through one file the driver names
--- afresh for each run (COSMIC_FIXTURE_SHARED_COMPILES) and nothing else
--- reads; otherwise they share none ([`Fixture.environment`]). A shared
--- row is keyed by the module's key, which holds the compiler's identity,
--- the module's source and its imports' keys (internal/build/shared_compiles.tl),
--- so a rebuild takes a row only where it would compile the same
--- sources under the same compiler's identity, and every row was
--- compiled cold in this run by another case's rebuild. Only a case whose
--- subject is the rebuild's way, not what a compiler compiles, shares:
--- see [`test_a_rebuilt_compiler_lands_on_the_booted_tool`] for why those
--- cases' settles compile cold. A case that shares none takes the leg's
--- compiles (COSMIC_FIXTURE_COMPILES, [`seeded_compiles`]) in its edited
--- stage alone, where the product rebuilds: those are the boot's compiles,
--- made under the product's compiler identity, so the rebuild takes back
--- what it would compile again identically, as any rebuild in a booted
--- checkout does, and compiles only what the edit moves; the settle after
--- it finds no row under the edited compiler's identity. Its undone stage
--- shares nothing, so its settle compiles the whole tree cold under the
--- product's identity: each settle must take nothing back, and the
--- seeded rebuild more than it compiles.
+-- `cold` says which stages' settles take back no compile and so compile the whole tree with the tool the stage's first
+-- rebuild wrote. Every other rebuild compiles only what the edit moves, as any rebuild in a booted checkout does: it
+-- takes the rest back from the leg's compiles (COSMIC_FIXTURE_COMPILES, [`seeded_compiles`]), which the boot made under
+-- the product's compiler identity, or from the checkout's own working database. What a rebuilt compiler compiles is one
+-- case's subject ([`test_a_rebuilt_compiler_lands_on_the_booted_tool`]): both its settles are cold. The two that
+-- redefine the compiler's identity compile cold under the redefined one, which no row stands under; undone, their
+-- settle takes the leg's compiles back, as their subject is the rebuild's way.
+--
+-- The trees hold no tests ([`Fixture.leave_out_tests`]): the tool carries none, and they would double each compile.
 local function run_fixed_point_case(tmp: string, name: string, file: string,
-                                    edit: function(string): string, settles: boolean,
-                                    shares: boolean)
+                                    edit: function(string): string, settle: Settle,
+                                    cold: Cold)
   local product = Fixture.required("COSMIC_FIXTURE_PRODUCT") .. "/cosmic"
   local case_root = tmp .. "/case-fixed-point-" .. name
   local tree = case_root .. "/tree"
@@ -156,6 +148,7 @@ local function run_fixed_point_case(tmp: string, name: string, file: string,
   Fixture.mkdir(diagnostics)
   -- The tree the product was booted from (COSMIC_FIXTURE_SOURCE).
   Fixture.source_tree(tree)
+  Fixture.leave_out_tests(tree)
   local program = BuildPaths.directory(tree) .. "/bin/cosmic"
   Fixture.mkdir(BuildPaths.directory(tree) .. "/bin")
   -- The product was booted in the checkout the driver built in: put in this copy, it is the tool a boot here
@@ -165,27 +158,23 @@ local function run_fixed_point_case(tmp: string, name: string, file: string,
 
   local path = tree .. "/" .. file
   local original = Fixture.read(path)
-  -- Each rebuild compiles in the one process (COSMIC_COMPILE_COPIES=1):
-  -- the runner already gives each case a processor of its own, so a
-  -- rebuild's copies (internal.build.compile_fanout, one a processor) only take
-  -- processors from the other cases. Four compiler cases' stages run at
-  -- once on a four-core host take 130 s with them and 78 s without.
+  -- Each rebuild compiles in the one process (COSMIC_COMPILE_COPIES=1): the runner already gives each case a processor
+  -- of its own, so a rebuild's copies (internal.build.compile_fanout, one a processor) only take processors from the
+  -- other cases.
   local base = Fixture.environment({
     COSMIC_PORTABLE_CACHE = case_root .. "/cache",
     COSMIC_COMPILE_COPIES = "1" })
-  local shared = base
-  if shares then
-    shared = Maps.with(base, { COSMIC_BUILD_CACHE = Fixture.required("COSMIC_FIXTURE_SHARED_COMPILES") })
-  end
+  local seeded = Maps.with(base, { COSMIC_BUILD_CACHE = seeded_compiles(case_root) })
   for _, stage in ipairs({ "edited", "undone" }) do
-    local values = shared
+    -- The edited stage's settle finds no row under an edited compiler's identity. Undone, that identity is the
+    -- product's again, whose rows the leg's compiles are, so a cold settle is given none; the rebuild before it takes
+    -- back the compiles of the checkout's own working database.
+    local compiles_cold = cold == "both" or (cold == "edited" and stage == "edited")
+    local values = if stage == "undone" and compiles_cold then base else seeded end
     if stage == "edited" then
       local edited = edit(original)
       assert(edited ~= original, name .. ": the edit changed nothing")
       Fixture.write(path, edited)
-      if not shares then
-        values = Maps.with(base, { COSMIC_BUILD_CACHE = seeded_compiles(case_root) })
-      end
     else
       Fixture.write(path, original)
     end
@@ -201,23 +190,24 @@ local function run_fixed_point_case(tmp: string, name: string, file: string,
         tostring(stale_lines) .. " stale-rebuild lines, want 1")
     local settled_lines = Fixture.count_occurrences(err,
       "the tool's database was built by other code than its own; building it again")
-    local want = if settles then 1 else 0 end
+    local want = if settle == "builds" then 1 else 0 end
     assert(settled_lines == want, name .. ": " .. stage .. ": built its " ..
         "database again " .. tostring(settled_lines) .. " times, want " ..
         tostring(want))
-    if not shares then
-      local made = rebuilds_in(err)
-      assert(#made == 1 + want, name .. ": " .. stage .. ": reported " ..
-          tostring(#made) .. " rebuilds, want " .. tostring(1 + want))
-      local first = assert(made[1])
-      if stage == "edited" then
-        assert(first.cached > first.compiled, name .. ": edited: the rebuild took back " ..
-            tostring(first.cached) .. " compiles of the leg's and made " .. tostring(first.compiled))
-      end
-      local settle = assert(made[#made])
-      if settles then
-        assert(settle.cached == 0, name .. ": " .. stage .. ": the settle took back " ..
-            tostring(settle.cached) .. " compiles, want none")
+    local stamped_lines = Fixture.count_occurrences(err, "stamped the rebuilt tool in ")
+    local want_stamped = if settle == "stamps" then 1 else 0 end
+    assert(stamped_lines == want_stamped, name .. ": " .. stage .. ": wrote only its stamps " ..
+        tostring(stamped_lines) .. " times, want " .. tostring(want_stamped))
+    local made = rebuilds_in(err)
+    assert(#made == 1 + want, name .. ": " .. stage .. ": reported " ..
+        tostring(#made) .. " rebuilds, want " .. tostring(1 + want))
+    for index, rebuild in ipairs(made) do
+      if index == 2 and compiles_cold then
+        assert(rebuild.cached == 0, name .. ": " .. stage .. ": the settle took back " ..
+            tostring(rebuild.cached) .. " compiles, want none")
+      else
+        assert(rebuild.cached > rebuild.compiled, name .. ": " .. stage .. ": rebuild " .. tostring(index) ..
+            " took back " .. tostring(rebuild.cached) .. " compiles and made " .. tostring(rebuild.compiled))
       end
     end
   end
@@ -250,34 +240,16 @@ local function coded(source: string): string
   return "local _ = \"a fixed-point fixture\"\n" .. source
 end
 
--- The runner starts a file's tests in the order they are declared, as
--- many at once as it has workers. The first case that shares compiles
--- (`outside`) fills the group's file; one that starts after it ends
--- takes the tree's compiles back and compiles only what its own edit
--- moves, while one that starts beside it compiles cold. So `outside` is
--- declared among the compiler cases, which take about twice as long,
--- and the other sharing cases after them: on three or four workers each
--- of those starts once `outside` has ended.
-
 -- `internal.build.plans` is in the compiler's identity (`internal.build.identity`'s
 -- `compiler_roots`) and not the writer's: each rebuilt tool compiles
 -- the whole tree again with its own compiler.
 --
--- This case and the two that redefine the compiler's identity share no
--- compiles with another case, and their settles take none back: what
--- they check is what a compiler compiles. (The edited stage's first
--- rebuild takes the leg's, the product's own: [`run_fixed_point_case`].)
--- The undone
--- stage ends on a tool whose compiler the edited compiler compiled,
--- compiling the whole tree again under the identity of the product's
--- compiler, and the product must come of it byte for byte. A sharing
--- case compiles the same sources under that same identity, so its rows
--- would stand in for that whole compile, and nothing the twice-rebuilt
--- compiler compiled would be checked. Nor would the second of the two
--- that redefine the identity alike compile under the redefined identity
--- what the first already had.
+-- What this case checks is what a compiler compiles, so neither settle takes a compile back. The undone stage ends on a
+-- tool whose compiler the edited compiler compiled, compiling the whole tree again under the identity of the product's
+-- compiler, and the product must come of it byte for byte. The leg's rows, made under that same identity, would stand
+-- in for that whole compile, and nothing the twice-rebuilt compiler compiled would be checked.
 local function test_a_rebuilt_compiler_lands_on_the_booted_tool(tmp: string)
-  run_fixed_point_case(tmp, "compiler", "internal/build/plans.tl", coded, true, false)
+  run_fixed_point_case(tmp, "compiler", "internal/build/plans.tl", coded, "builds", "both")
 end
 
 -- `internal.build.todos` is in neither identity, nor in the code a compile is
@@ -291,7 +263,7 @@ end
 -- change, so a require that brings it into one fails there and not only
 -- in this case, on Sunday's scheduled run.
 local function test_a_self_rebuild_lands_on_the_booted_tool(tmp: string)
-  run_fixed_point_case(tmp, "outside", "internal/build/todos.tl", commented, false, true)
+  run_fixed_point_case(tmp, "outside", "internal/build/todos.tl", commented, "nothing", "none")
 end
 
 -- An edit to how the compiler's identity is defined (`internal.build.identity`'s
@@ -301,12 +273,15 @@ end
 -- by the identity its own code takes (`internal.build.reboot`'s `into`), which is
 -- what the tool it writes carries, so each stage settles once. Keyed by
 -- the carried name instead, the settled tool would be unsettled still,
--- and refuse (exit 3).
+-- and refuse (exit 3). The edit widens the stamping code's identity
+-- (`stamper`) too: the settling tool carries the older name of its own
+-- stamping code, and stamps all the same (internal.build.stamps' `fill_own`).
 local function test_a_redefined_compiler_lands_on_the_booted_tool(tmp: string)
   run_fixed_point_case(tmp, "identity", "internal/build/identity.tl", function(source: string): string
-    local roots = TreeMarkers.compiler_roots_last
-    return at_marker(source, roots, roots.line .. " \"internal.build.clock\",")
-  end, true, false)
+    local roots, stamper = TreeMarkers.compiler_roots_last, TreeMarkers.stamper_walk
+    local widened = at_marker(source, roots, roots.line .. " \"internal.build.clock\",")
+    return at_marker(widened, stamper, "    return reach({ \"internal.build.stamps\", \"internal.build.todos\" }, requires)")
+  end, "builds", "edited")
 end
 
 -- One commit that moves both what the fingerprint covers and how the
@@ -323,22 +298,22 @@ local function test_a_redefined_fingerprint_and_compiler_land_on_the_booted_tool
     local zon, roots = TreeMarkers.tool_files_zon, TreeMarkers.compiler_roots_last
     local covered = at_marker(source, zon, zon.line .. "\n  [\"README.md\"] = true,")
     return at_marker(covered, roots, roots.line .. " \"internal.build.clock\",")
-  end, true, false)
+  end, "builds", "edited")
 end
 
 -- Staging, scans and transaction history do not define projection bytes,
 -- but internal.build.work is code the tool's stamps are worked out by (internal.build.stamps
 -- requires it through internal.build.importer): the stale tool writes a tool without
--- stamps, which builds its database again once, compiling nothing. That
+-- stamps, which writes them itself, building nothing. That
 -- internal.build.work is in neither the writer's identity nor the compiler's is
 -- internal/build/importer_test.tl's to hold (its tests of each identity's closure).
 local function test_a_staging_edit_settles_for_its_stamps_alone(tmp: string)
-  run_fixed_point_case(tmp, "staging", "internal/build/work.tl", commented, true, true)
+  run_fixed_point_case(tmp, "staging", "internal/build/work.tl", coded, "stamps", "none")
 end
 
 -- `internal.build.clock` is in the writer's identity and not the compiler's.
 local function test_a_rebuilt_writer_lands_on_the_booted_tool(tmp: string)
-  run_fixed_point_case(tmp, "writer", "internal/build/clock.tl", coded, true, true)
+  run_fixed_point_case(tmp, "writer", "internal/build/clock.tl", coded, "builds", "none")
 end
 
 -- An edit to what the tool's fingerprint covers (`internal.build.identity`'s
@@ -350,5 +325,5 @@ local function test_a_rebuilt_fingerprint_lands_on_the_booted_tool(tmp: string)
   run_fixed_point_case(tmp, "fingerprint", "internal/build/identity.tl", function(source: string): string
     local zon = TreeMarkers.tool_files_zon
     return at_marker(source, zon, zon.line .. "\n  [\"README.md\"] = true,")
-  end, true, true)
+  end, "builds", "none")
 end

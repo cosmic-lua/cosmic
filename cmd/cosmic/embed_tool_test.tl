@@ -29,6 +29,7 @@ local String = require("cosmic.string")
 local Clock = require("cosmic.clock")
 local support = require("internal.build.test_support_fixture")
 local verbs_fixture = require("cmd.cosmic.verbs_fixture")
+local ToolFixture = require("internal.build.tool_fixture")
 
 --- This program's database, which every executable's is joined from.
 --- The programs these tests run are built `--host`, so no launcher --
@@ -133,6 +134,8 @@ local function test_the_carried_database_holds_what_a_program_needs(tmp: string)
   assert(modules["cosmic.coverage_test"] == nil, "a stdlib test is not")
   assert(modules["internal.build.importer"] == nil, "the build is not")
   assert(modules["vendor.tl"] == nil, "the compiler is not")
+  assert(#rows_of(path, "SELECT path FROM modules WHERE length(key) > 0") == 0,
+    "no module's compile key is in, which only a build reads")
 
   local decls = rows_of(path, "SELECT path FROM decls WHERE path = 'cosmic.sys'")
   assert(#decls == 1, "the syscall declaration is in")
@@ -606,7 +609,8 @@ local function test_a_pages_module_named_by_a_local_is_carried(tmp: string)
 end
 
 --- A pages module named by a field of another module the program requires (`{ pages = Names.docs_module }`) is
---- carried and documented: the build reads the string that module binds the field to.
+--- carried and documented: the build reads the string that module binds the field to. So is one a third module names,
+--- read off a `require` with no local.
 local function test_a_pages_module_named_by_another_modules_field_is_carried(tmp: string)
   assert(Fs.mkdirs(tmp .. "/cmd/spam"))
   assert(Fs.write(tmp .. "/cmd/spam/main.tl", table.concat({
@@ -615,6 +619,7 @@ local function test_a_pages_module_named_by_another_modules_field_is_carried(tmp
     "return function(argv: {string}): integer",
     "  local commands: {string:Flags.Command} = { fry = { about = \"fry it\", run = function(_: Flags.Parsed): integer return 0 end } }",
     "  local ran, _ = Flags.dispatch(argv, 1, commands, \"spam\", { pages = Names.docs_module })",
+    "  local _, _ = Flags.dispatch(argv, 1, commands, \"spam\", { pages = require(\"names\").other })",
     "  if ran == nil then return 2 end",
     "  return ran.code",
     "end",
@@ -622,13 +627,19 @@ local function test_a_pages_module_named_by_another_modules_field_is_carried(tmp
   }, "\n")))
   assert(Fs.write(tmp .. "/names.tl", table.concat({
     "--- The names the program reads.",
+    'local Third = require("third")',
     "local record names",
     "  docs_module: string",
+    "  other: string",
     "end",
-    'local n: names = { docs_module = "by_module" }',
+    'local n: names = { docs_module = "by_module", other = Third.page }',
     "return n",
     "",
   }, "\n")))
+  assert(Fs.write(tmp .. "/third.tl", "--- Names a page.\nlocal record third\n  page: string\nend\n" ..
+      'local v: third = { page = "by_third" }\nreturn v\n'))
+  assert(Fs.write(tmp .. "/by_third.tl", "--- Named by a third module.\nlocal record m\n  --- Boils.\n  boil: integer\nend\n" ..
+      "local v: m = { boil = 1 }\nreturn v\n"))
   assert(Fs.write(tmp .. "/by_module.tl", "--- Named by another module.\nlocal record m\n  --- Fries.\n  fry: integer\nend\n" ..
       "local v: m = { fry = 1 }\nreturn v\n"))
   assert(embed.tree(tmp, true))
@@ -639,9 +650,10 @@ local function test_a_pages_module_named_by_another_modules_field_is_carried(tmp
   for _, row in ipairs(rows_of(path, "SELECT path FROM modules WHERE path NOT LIKE 'cosmic.%' AND path NOT LIKE 'internal.cosmic.%' ORDER BY path")) do
     modules[#modules + 1] = row:text(1)
   end
-  assert(table.concat(modules, " ") == "by_module cmd.spam.main names", table.concat(modules, " "))
-  local documented = rows_of(path, "SELECT count(*) FROM docs WHERE module = 'by_module' AND symbol = 'm.fry'")
-  assert(support.nth(documented, 1):integer(1) == 1, "it is documented")
+  assert(table.concat(modules, " ") == "by_module by_third cmd.spam.main names third", table.concat(modules, " "))
+  local documented = rows_of(path, "SELECT count(*) FROM docs WHERE (module = 'by_module' AND symbol = 'm.fry') " ..
+      "OR (module = 'by_third' AND symbol = 'm.boil')")
+  assert(support.nth(documented, 1):integer(1) == 2, "both are documented")
 end
 
 --- A test or example file is only a kind by its name: one the program
@@ -746,10 +758,7 @@ return function(): integer
 end
 ]]
 
-local function run_program(path: string): Child.Result
-  return (assert(Child.run({ path }, {
-    stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(30) })))
-end
+local run_program = ToolFixture.run_program
 
 --- `--host` writes this core itself with the program inside: the kernel
 --- runs it directly, and it names the same runtime identity as the core
@@ -837,11 +846,11 @@ end
   assert(assert(Fs.read(tmp .. "/native/digest")):sub(1, #core.bytes) == core.bytes, "this tool's core starts it")
   local again = invoke.run({ "pack", tmp .. "/native/digest", "-o", tmp .. "/native/digest", "--rebase",
     "--without", "launcher" }, { cwd = tmp, env = build_env() })
-  assert(again.code == 1, "a program is never written over itself")
+  assert(again.code == 5, "a program is never written over itself")
   assert(Fs.symlink(tmp .. "/native", tmp .. "/alias"))
   local aliased = invoke.run({ "pack", tmp .. "/native/digest", "-o", tmp .. "/alias/digest", "--rebase",
     "--without", "launcher" }, { cwd = tmp, env = build_env() })
-  assert(aliased.code == 1, "nor through a link to its directory")
+  assert(aliased.code == 5, "nor through a link to its directory")
 end
 
 --- A host program of this tool (its core and database, no portable prefix) refuses `build` of a portable program,
@@ -874,8 +883,8 @@ local function test_from_refuses_what_it_cannot_make_a_program_of(tmp: string)
   local function packed(words: {string}): integer
     return invoke.run(words, { cwd = tmp, env = build_env() }).code
   end
-  assert(packed({ "pack", tmp .. "/plain", "-o", tmp .. "/o", "--rebase", "--without", "launcher" }) == 1)
-  assert(packed({ "pack", tmp .. "/missing", "-o", tmp .. "/o", "--rebase", "--without", "launcher" }) == 1)
+  assert(packed({ "pack", tmp .. "/plain", "-o", tmp .. "/o", "--rebase", "--without", "launcher" }) == 5)
+  assert(packed({ "pack", tmp .. "/missing", "-o", tmp .. "/o", "--rebase", "--without", "launcher" }) == 5)
   assert(packed({ "pack", tmp .. "/plain", "--rebase" }) == 2, "needs -o")
   assert(build_verb.run({ "build", "--host", "--from", tmp .. "/plain", "-o", tmp .. "/o" }, tmp) == 2, "moved to pack")
   assert(Fs.read(tmp .. "/plain") == "not a program" and not assert(Fs.status(tmp .. "/o")).exists)
@@ -904,7 +913,7 @@ local function test_build_in_cosmic_s_own_tree_takes_out_alone(tmp: string)
   assert(assert(Fs.read(tmp .. "/dist/cosmic")) == assert(Fs.read(tool)), "the copy differs from the tool")
   assert(not assert(Fs.status(support.build_dir(root) .. "/bin/hello")).exists, "a program of the tree was built")
   assert(Fs.remove(tool))
-  assert(build_verb.run({ "build" }, root, own) == 1, "a tree with no tool answered for one")
+  assert(build_verb.run({ "build" }, root, own) == 5, "a tree with no tool answered for one")
 end
 
 --- A host program runs without checking its own core's digest, but the
@@ -960,8 +969,8 @@ end
     "and the guidance that matches it: " .. err)
 end
 
---- An error that is not a string is reported as a failure with nothing
---- beneath it: no line to name, and no message to find guidance for.
+--- An error that is not a string is reported as a failure with its line
+--- alone beneath it: it has no message to find guidance for.
 local function test_an_uncaught_error_that_is_no_string_says_it_failed(tmp: string)
   assert(Fs.mkdirs(tmp .. "/cmd/boom"))
   assert(Fs.write(tmp .. "/cmd/boom/main.tl", [[
@@ -974,14 +983,15 @@ end
   assert(names ~= nil and names[1] == "boom", trouble)
   local r = run_program(support.build_dir(tmp) .. "/bin/boom")
   assert(r.code == 1, "exit " .. tostring(r.code))
-  -- Its report is one line and nothing beneath it.
+  -- Its report is that and its line, with no guidance for a text it has not.
   local reported: mut {string} = {}
   for line in assert(r.stderr):gmatch("[^\n]+") do
     if line:sub(1, 8) == "cosmic: " then
       reported[#reported + 1] = line
     end
   end
-  assert(#reported == 1 and reported[1] == "cosmic: failed", tostring(r.stderr))
+  assert(#reported == 2 and reported[1] == "cosmic: failed" and
+      reported[2] == "cosmic: at cmd/boom/main.tl:3: error(failure)", tostring(r.stderr))
 end
 
 --- A [`cosmic.failure`] that nothing catches is reported by the text its
@@ -1028,6 +1038,26 @@ return lib
   local err = assert(r.stderr)
   assert(err:find('cosmic: at lib.tl:4: error("kaboom from lib")', 1, true),
     "the line is read back: " .. err)
+end
+
+--- The top level of a built program's main finds its words in `...`, as a file run's does; a module it requires finds its
+--- own name there.
+local function test_a_built_programs_main_finds_its_words_at_its_top_level(tmp: string)
+  assert(Fs.mkdirs(tmp .. "/cmd/words"))
+  assert(Fs.write(tmp .. "/named.tl", "print((...))\nlocal record Named\nend\nreturn Named\n"))
+  assert(Fs.write(tmp .. "/cmd/words/main.tl", [[
+local _ = require("named")
+print(select("#", ...), ...)
+return function(argv: {string}): integer
+  print(table.concat(argv, ","))
+  return 0
+end
+]]))
+  local names, trouble = embed.tree(tmp, true)
+  assert(names ~= nil and names[1] == "words", trouble)
+  local r = assert(Child.run({ support.build_dir(tmp) .. "/bin/words", "a", "b" },
+    { stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(30) }))
+  assert(r.code == 0 and r.stdout == "named\n2\ta\tb\na,b\n", tostring(r.stdout) .. tostring(r.stderr))
 end
 
 --- Joining the standard library and project in their fixed batches
@@ -1101,7 +1131,7 @@ local function test_stamp_outside_a_checkout_fails_the_build(tmp: string)
   if open_trouble == nil then Test.skip("the temporary directory is in a git checkout") end
   write_project(tmp)
   local built = invoke.run({ "build", "--host", "--stamp" }, { cwd = tmp, env = build_env() })
-  assert(built.code == 1, built.stdout .. built.stderr)
+  assert(built.code == 5, built.stdout .. built.stderr)
   assert(built.stderr:find("build without --stamp", 1, true) ~= nil, built.stderr)
   local there = assert(Fs.status(support.build_dir(tmp) .. "/bin/hello"))
   assert(not there.exists, "no program is written")
@@ -1555,7 +1585,7 @@ local function test_a_failure_to_write_outranks_a_refusal_and_names_it(tmp: stri
   assert(Fs.write(tmp .. "/shared_test.tl", 'local n: integer = "x"\nreturn n\n'))
   assert(Fs.write(support.build_dir(tmp) .. "/bin", "a file where the directory of executables goes"))
   local built = invoke.run({ "build", "--host" }, { cwd = tmp, env = build_env() })
-  assert(built.code == 1, tostring(built.code) .. built.stdout .. built.stderr)
+  assert(built.code == 5, tostring(built.code) .. built.stdout .. built.stderr)
   assert(built.stderr:find("shared_test.tl", 1, true) ~= nil, "the refusal was not named: " .. built.stderr)
   assert(built.stderr:find("/bin", 1, true) ~= nil, built.stderr)
 end
@@ -1623,7 +1653,7 @@ local function test_an_environment_failure_removes_no_executable(tmp: string)
   assert(first.code == 0, first.stderr)
   local bin = support.build_dir(tmp) .. "/bin"
   local again = build_on(host_only_tool({}), tmp, { "build", "-o", "dist" })
-  assert(again.code == 1 and again.stderr:find("-Dboot-cores=all", 1, true) ~= nil,
+  assert(again.code == 5 and again.stderr:find("-Dboot-cores=all", 1, true) ~= nil,
     tostring(again.code) .. again.stderr)
   assert(assert(Fs.status(bin .. "/one")).exists and assert(Fs.status(bin .. "/two")).exists, "an environment failure removed a program")
   assert(not assert(Fs.status(tmp .. "/dist")).exists, "-o was made for a build that wrote nothing")
@@ -1644,7 +1674,7 @@ local function test_a_portable_build_on_a_host_only_tool_boots_every_core(tmp: s
   local refusing: mut {string:string} = {}
   local refused = build_on(host_only_tool(refusing), tmp, { "build", "cmd/one" })
   assert(refusing["asked"] == "build cmd/one\n", tostring(refusing["asked"]))
-  assert(refused.code == 1 and refused.stderr:find("carries the host's core alone", 1, true) ~= nil,
+  assert(refused.code == 5 and refused.stderr:find("carries the host's core alone", 1, true) ~= nil,
     tostring(refused.code) .. refused.stderr)
 
   local host: mut {string:string} = { answer = "booted for a --host build" }
@@ -1801,6 +1831,7 @@ local Doc = require("cosmic.doc")
 local Flags = require("cosmic.flags")
 local Store = require("cosmic.store")
 local Test = require("cosmic.test")
+local Testing = require("cosmic.flags.testing")
 local Till = require("till")
 
 Test.policy { store_text = true }
@@ -1841,6 +1872,15 @@ end
 local function test_docs_finds_a_command_by_a_word_of_its_page()
   local ran = assert(Till.run({ "docs", "newest" }))
   assert(ran.help:find("Commands.journal", 1, true) ~= nil, ran.help)
+end
+
+local function test_a_check_of_the_commands_reads_their_pages()
+  local paged: Testing.Checks = { program = "till", documented = { pages = "commands" } }
+  local ring, journal, void = Commands.ring, Commands.journal, Commands.void
+  Testing.check({ ring = ring, journal = journal, void = void }, paged)
+  local given = { ring = ring, refund = { about = "give the money back" } }
+  Test.raises(function() Testing.check(given, paged) end, "till refund has no page")
+  Testing.check(given, { ...paged, plain = { refund = true } })
 end
 ]]
 
@@ -1951,18 +1991,63 @@ local function test_a_built_program_answers_help_and_docs_from_the_documentation
 end
 
 --- A type a public module aliases from a module the project keeps to
---- itself is carried with its own members, and so is a nested type an
---- alias names (`items.Crate.Lid`). The rest of that module is not,
---- including a type nested in an aliased one, which no page lists:
---- the alias's page lists them, built or run from its source, though no
---- query finds them on their own.
+--- itself is carried with all declared under it, and so is a nested type an
+--- alias names (`items.Crate.Lid`) and a class the module hands out through
+--- its record, under its own name or another (`items.Jar`), and a type that
+--- module names of another it keeps to itself in turn. The rest of that module is not. The alias's
+--- page lists them, built or run from its source, a type nested in the
+--- aliased one has a page of its own under the alias, and no query finds
+--- them by the private module's names.
 local function test_a_public_alias_carries_the_rows_of_the_private_type_it_names(tmp: string)
   write_till(tmp)
   assert(Fs.write(tmp .. "/cmd/till/main.tl", 'local _shop = require("shop")\n' .. till_main))
   assert(Fs.mkdirs(tmp .. "/shop"))
   assert(Fs.write(tmp .. "/shop/items.tl", table.concat({
     "--- Items, which only the shop reads, sequestered.",
+    'local deep = require("shop.deep")',
+    "",
+    "--- A pot, which the shop sells by the lid.",
+    "local class Pot",
+    "  --- Its name, as the potter wrote it.",
+    "  name: string",
+    "",
+    "  --- Lifts the lid off the pot.",
+    "  function open(self): string",
+    "    return self.name",
+    "  end",
+    "",
+    "  --- Hides the pot, which no page says.",
+    "  function _hide(self): string",
+    "    return self.name",
+    "  end",
+    "",
+    "  --- Names the pot on a label.",
+    "  function __tostring(self): string",
+    "    return self.name",
+    "  end",
+    "end",
+    "",
+    "--- An item of the file's own, of the name of the one it hands out.",
+    "local record Item",
+    "  --- Its stripes.",
+    "  zebra: string",
+    "end",
+    "",
+    "--- A jar, which the shop is handed under another name.",
+    "local class Jug",
+    "  --- How much it holds.",
+    "  volume: integer",
+    "",
+    "  --- Pours the jug out.",
+    "  function pour(self): integer",
+    "    return self.volume",
+    "  end",
+    "end",
+    "",
     "local record items",
+    "  type Pot = Pot",
+    "  type Jar = Jug",
+    "  type Bolt = deep.Bolt",
     "  --- An item on a shelf.",
     "  record Item",
     "    --- Its label, as the shelf shows it.",
@@ -1971,6 +2056,10 @@ local function test_a_public_alias_carries_the_rows_of_the_private_type_it_names
     "    record Tag",
     "      --- The tag's name, as a till prints it.",
     "      name: string",
+    "      --- A tag's ink.",
+    "      enum Ink",
+    "        \"red\"",
+    "      end",
     "    end",
     "  end",
     "  --- A crate, which no alias names, though one names its lid.",
@@ -1982,12 +2071,37 @@ local function test_a_public_alias_carries_the_rows_of_the_private_type_it_names
     "      --- How far the lid stands off the crate.",
     "      height: integer",
     "    end",
+    "    --- A lid, as the crate says it.",
+    "    type Top = Lid",
+    "  end",
+    "  --- A label of the item handed out, by the name of the file's own.",
+    "  type Ticket = Item",
+    "  --- A nail, a part.",
+    "  interface Nail is deep.Part",
+    "    --- Its point.",
+    "    point: integer",
+    "  end",
+    "  --- A knife, a tool and no more.",
+    "  interface Knife is deep.Tool end",
+    "  --- A rack, which no alias names.",
+    "  record Rack",
+    "    --- A rack's own lid.",
+    "    record Lid",
+    "      --- How long the rack's lid is.",
+    "      length: integer",
+    "    end",
     "  end",
     "  --- A shelf, which no alias names.",
     "  record Shelf",
     "    --- Its width.",
     "    width: integer",
     "  end",
+    "end",
+    "",
+    "--- The stripes of an item of the file's own.",
+    "function items.stripes(): string",
+    '  local item: Item = { zebra = "none" }',
+    "  return item.zebra",
     "end",
     "",
     "--- The first shelf.",
@@ -1998,6 +2112,61 @@ local function test_a_public_alias_carries_the_rows_of_the_private_type_it_names
     "return items",
     "",
   }, "\n")))
+  assert(Fs.write(tmp .. "/shop/deep.tl", table.concat({
+    "--- What the items are made of.",
+    "",
+    "--- A bolt of the file's own.",
+    "local record Bolt",
+    "  --- Its rust.",
+    "  rust: integer",
+    "end",
+    "",
+    "local record deep",
+    "  --- A weight.",
+    "  record Weight",
+    "    --- How heavy it is, in grams.",
+    "    grams: integer",
+    "  end",
+    "  --- What any part has.",
+    "  interface Part",
+    "    --- The number of the part.",
+    "    number: integer",
+    "    --- Fits it, by hand.",
+    "    fit: function(deep.Part): boolean",
+    "  end",
+    "  --- What cuts.",
+    "  interface Tool",
+    "    --- Its edge.",
+    "    edge: string",
+    "  end",
+    "  --- A bolt.",
+    "  record Bolt",
+    "    --- Its thread.",
+    "    record Thread",
+    "      --- How far apart the turns stand.",
+    "      pitch: integer",
+    "    end",
+    "    --- Which way it turns, by the weight beside it.",
+    "    type Size = Weight",
+    "    --- What no page says.",
+    "    record _Secret",
+    "      --- What no page says either.",
+    "      hush: string",
+    "    end",
+    "    --- Its girth, as the smith cut it.",
+    "    girth: integer",
+    "  end",
+    "end",
+    "",
+    "--- How rusty a bolt of the file's own is.",
+    "function deep.rust(): integer",
+    "  local bolt: Bolt = { rust = 1 }",
+    "  return bolt.rust",
+    "end",
+    "",
+    "return deep",
+    "",
+  }, "\n")))
   assert(Fs.write(tmp .. "/shop/init.tl", table.concat({
     "--- The shop, a closed directory's entry.",
     'local items = require("shop.items")',
@@ -2006,6 +2175,20 @@ local function test_a_public_alias_carries_the_rows_of_the_private_type_it_names
     "  type Item = items.Item",
     "  --- A lid the shop sells.",
     "  type Lid = items.Crate.Lid",
+    "  --- A pot the shop sells.",
+    "  type Pot = items.Pot",
+    "  --- The top the shop sells.",
+    "  type Top = items.Crate.Top",
+    "  --- The ticket the shop writes.",
+    "  type Ticket = items.Ticket",
+    "  --- The nail the shop sells.",
+    "  type Nail = items.Nail",
+    "  --- The knife the shop sells.",
+    "  type Knife = items.Knife",
+    "  --- A jar the shop sells.",
+    "  type Jar = items.Jar",
+    "  --- A bolt the shop sells.",
+    "  type Bolt = items.Bolt",
     "end",
     "",
     "--- The first item.",
@@ -2022,12 +2205,21 @@ local function test_a_public_alias_carries_the_rows_of_the_private_type_it_names
   local path = tmp .. "/carried.db"
   assert(Fs.write(path, database))
   local out: mut {string} = {}
-  for _, row in ipairs(rows_of(path, "SELECT module || ' ' || symbol FROM docs WHERE module = 'shop.items' ORDER BY id")) do
+  for _, row in ipairs(rows_of(path, "SELECT module || ' ' || symbol FROM docs WHERE module IN ('shop.items', 'shop.deep') ORDER BY id")) do
     out[#out + 1] = row:text(1)
   end
   local rows = table.concat(out, ", ")
-  assert(rows == "shop.items Item, shop.items Item.label, shop.items Crate.Lid, shop.items Crate.Lid.height",
-    "the aliased types and their own members alone: " .. rows)
+  assert(rows == "shop.deep Weight, shop.deep Weight.grams, " ..
+      "shop.deep Part, shop.deep Part.number, shop.deep Part.fit, shop.deep Tool, shop.deep Tool.edge, " ..
+      "shop.deep Bolt, shop.deep Bolt.Thread, shop.deep Bolt.Thread.pitch, shop.deep Bolt.Size, shop.deep Bolt.girth, " ..
+      "shop.items Pot, shop.items Pot.name, shop.items Pot.__tostring, shop.items Pot:open, " ..
+      "shop.items Jug, shop.items Jug.volume, shop.items Jug:pour, " ..
+      "shop.items Pot, shop.items Jar, shop.items Bolt, " ..
+      "shop.items Item, shop.items Item.label, shop.items Item.Tag, shop.items Item.Tag.name, " ..
+      "shop.items Item.Tag.Ink, shop.items Item.Tag.Ink.red, shop.items Crate.Lid, shop.items Crate.Lid.height, " ..
+      "shop.items Crate.Top, shop.items Ticket, shop.items Nail, shop.items Nail.point, " ..
+      "shop.items Knife",
+    "the aliased types and what is declared under them alone: " .. rows)
   -- Built or run from its source, the alias's page lists the member, and nothing finds those rows on their own.
   local function answer(words: {string}, sourced: boolean): integer, string, string
     if not sourced then
@@ -2044,9 +2236,26 @@ local function test_a_public_alias_carries_the_rows_of_the_private_type_it_names
   for _, sourced in ipairs({ false, true }) do
     local code, stdout, stderr = answer({ "docs", "shop.Item" }, sourced)
     assert(code == 0 and stdout:find("as the shelf shows it", 1, true) ~= nil, stdout .. stderr)
+    assert(stdout:find("  types:\n    record Tag -- A tag on an item.", 1, true) ~= nil, stdout)
+    for query, says in pairs({ ["Item.label"] = "as the shelf shows it", ["shop.Item.Tag"] = "as a till prints it", ["shop.Item.Tag.name"] = "as a till prints it",
+        ["shop.Item.Tag.Ink"] = "\"red\"", ["shop.Item.Tag.Ink.red"] = "\"red\"", ["shop.Pot.__tostring"] = "on a label",
+        ["shop.Pot"] = "as the potter wrote it", ["shop.Pot.open"] = "Lifts the lid",
+        ["shop.Jar"] = "How much it holds", ["shop.Jar.pour"] = "Pours the jug out", ["shop.Bolt"] = "as the smith cut it",
+        ["shop.Bolt.Thread.pitch"] = "How far apart", ["shop.Bolt.Size"] = "in grams",
+        ["shop.Bolt.Size.grams"] = "in grams", ["shop.Top"] = "stands off the crate",
+        ["shop.Top.height"] = "stands off the crate", ["shop.Ticket"] = "as the shelf shows it",
+        ["shop.Nail"] = "fit: function(deep.Part): boolean -- Fits it", ["shop.Nail.number"] = "number of the part",
+        ["shop.Knife"] = "edge: string -- Its edge", ["shop.Knife.edge"] = "Its edge" }) do
+      local found_code, found, found_err = answer({ "docs", query }, sourced)
+      assert(found_code == 0 and found:find("No exact", 1, true) == nil and found:find(says, 1, true) ~= nil,
+        query .. ": " .. found .. found_err)
+    end
+    local _, pot, _ = answer({ "docs", "shop.Pot" }, sourced)
+    assert(pot:find("  methods:\n    open(): string -- Lifts the lid off the pot.", 1, true) ~= nil and
+        pot:find("  metamethods:\n    function __tostring(self): string -- Names the pot on a label.", 1, true) ~= nil, pot)
     local lid_code, lid, lid_err = answer({ "docs", "shop.Lid" }, sourced)
     assert(lid_code == 0 and lid:find("stands off the crate", 1, true) ~= nil, lid .. lid_err)
-    for _, query in ipairs({ "Item.label", "sequestered", "shelf", "depth" }) do
+    for _, query in ipairs({ "Crate.depth", "sequestered", "shelf", "depth" }) do
       local missed, said, _ = answer({ "docs", query }, sourced)
       assert(missed == 2, query .. ": " .. said)
     end
@@ -2195,7 +2404,7 @@ end
 local function test_a_projects_test_of_its_help_reads_the_documentation_it_declares(tmp: string)
   write_till(tmp)
   local ran = verbs_fixture.run(tmp, { "test" })
-  assert(ran.code == 0 and ran.stdout:find("5 tests passed", 1, true) ~= nil, ran.stdout .. ran.stderr)
+  assert(ran.code == 0 and ran.stdout:find("6 tests passed", 1, true) ~= nil, ran.stdout .. ran.stderr)
 end
 
 --- A tool that carries a core for each of three systems, stood in by byte strings that no machine runs: it
@@ -2240,7 +2449,7 @@ local function test_arch_writes_the_native_program_with_that_systems_core(tmp: s
   assert(assert(artifact.split(made)).database == parts.database, "the database is the program's")
 
   local nothing = build_on(host_only_tool({}), tmp, { "build", "--arch", "linux-aarch64", "cmd/one" })
-  assert(nothing.code == 1 and nothing.stderr:find("--arch linux-aarch64", 1, true) ~= nil,
+  assert(nothing.code == 5 and nothing.stderr:find("--arch linux-aarch64", 1, true) ~= nil,
     tostring(nothing.code) .. nothing.stderr)
 
   -- A system the tool has no arm for is refused as a usage error, before the tree compiles.

@@ -16,6 +16,7 @@
 local Fs = require("cosmic.fs")
 local Clock = require("cosmic.clock")
 local Test = require("cosmic.test")
+local ChildPolicy = require("internal.build.child_policy_fixture")
 local confine = require("internal.build.confine")
 local nested_test_fixture = require("internal.build.nested_test_fixture")
 
@@ -25,15 +26,15 @@ local nested_test_fixture = require("internal.build.nested_test_fixture")
 Test.policy{
   profiles = { "cosmic", "proc" },
   grants = { { path = "o/bin", letters = "rx" }, { path = "/dev/urandom", letters = "r" }, { calls = "nest" } },
-  env = { "COSMIC_SANDBOX", "COSMIC_TEST_SANDBOX" },
+  env = { "COSMIC_TEST_SANDBOX" },
   requires = { "nest" },
 }
 
 --- Ends the running test as skipped ([`Test.skip`]) where the run that
 --- printed `text` held none of its workers, or could not start them under
 --- a policy for what this host refuses of one -- a Landlock ruleset, a
---- seccomp filter, a namespace, a /proc of its own, a root it cannot
---- build: a case of a sandboxed run then has nothing to check.
+--- seccomp filter, a namespace, a /proc of its own, the mounts of a
+--- root: a case of a sandboxed run then has nothing to check.
 --- The workers nest in this test's own sandbox, which a host may refuse:
 --- the kernel lets root nest one only two deep (core/sandbox_root.c's
 --- `map_ids`). CI's unprivileged runners nest them.
@@ -43,11 +44,8 @@ local function skip_if_unsandboxed(text: string)
   end
   local why = text:match("could not be supervised: (child: start: [^\n]*)")
   if why == nil then return end
-  for _, word in ipairs({ "Landlock", "seccomp", "namespace", "own /proc", "root could not be built",
-      "not implemented" }) do
-    if why:find(word, 1, true) then
-      Test.skip("a policy's start in this test's own sandbox: " .. why)
-    end
+  if ChildPolicy.unsandboxable(why) then
+    Test.skip("a policy's start in this test's own sandbox: " .. why)
   end
 end
 
@@ -69,7 +67,6 @@ local function environment(): mut {string:string}
   env["BASELINE_FILTERS"] = status:match("Seccomp_filters:\t(%d+)") or "0"
   env["COSMIC_VERDICT_CACHE"] = "0"
   env["COSMIC_TEST_ALL"] = nil
-  env["COSMIC_SANDBOX"] = nil
   env["COSMIC_TEST_SANDBOX"] = nil
   return env
 end

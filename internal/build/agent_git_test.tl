@@ -136,7 +136,7 @@ end
 local function forge_for(ref: string, asked: mut {string}): AgentGithub.Forge
   local advertised = pkt("# service=git-receive-pack\n") .. "0000" ..
     pkt(string.rep("0", 40) .. " capabilities^{}\0report-status atomic\n") .. "0000"
-  local function request(method: string, url: string, how: Http.RequestOptions): (Http.Body) | (nil, Failure)
+  local function request(method: string, url: string, how: Http.RequestOptions): (Http.Reply) | (nil, Failure)
     local line = method .. " " .. url .. " " .. tostring((how.headers or {})["Authorization"])
     asked[#asked + 1] = line
     return { status = 201, body = '{"number": 7, "html_url": "https://github.com/o/r/pull/7"}', headers = {} }

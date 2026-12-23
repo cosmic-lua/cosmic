@@ -203,23 +203,23 @@ local record Types
     header: function(self: Request, name: string): string?
     --- The body, read whole once and kept; also put back as
     --- `raw.body`, so a later reader of it sees the same bytes. Nil and
-    --- why when the read fails (the server then responds 413, 400 or 408
+    --- a Failure when the read fails (the server then responds 413, 400 or 408
     --- in place of the handler's reply), so a handler may `assert` it.
-    bytes: function(self: Request): string?, string
+    bytes: function(self: Request): (string) | (nil, Failure)
     --- The body as text: the `bytes` when they are valid UTF-8, else
-    --- nil and why.
-    text: function(self: Request): string?, string
+    --- nil and a Failure.
+    text: function(self: Request): (string) | (nil, Failure)
     --- The query string decoded by [`Url.decode_query`], once and kept;
-    --- nil and why for a malformed escape, which is a 400. A query is not
+    --- nil and a Failure for a malformed escape, which is a 400. A query is not
     --- read leniently.
-    query: function(self: Request): Url.Query?, string
+    query: function(self: Request): (Url.Query) | (nil, Failure)
     --- The offer the request's Accept header likes best, ties going to
     --- the offer earlier in `offers`; the first offer where the request
     --- sent no Accept; nil when it accepts none.
     accepts: function(self: Request, offers: {string}): string?
     --- The URL of the route named `name`: see [`App.url_for`].
     url_for: function(self: Request, name: string, params?: {string: string | integer},
-        query?: {string:string}): string?, string
+        query?: {string:string}): (string) | (nil, Failure)
     --- The value `req:set` stored under `key`, or nil.
     get: function<T>(self: Request, key: Key<T>): T?
     --- Stores `value` under `key` for the rest of the request.
@@ -227,9 +227,9 @@ local record Types
     --- "scheme://host[:port]" for building an absolute URL, only where the
     --- app has `trusted_hosts` (the Host header is the client's: a link made
     --- from it is open to host-header injection). It is made from the host
-    --- and port the header was validated to hold, lowercase. Nil and why
-    --- otherwise.
-    base_url: function(self: Request): string?, string
+    --- and port the header was validated to hold, lowercase. Nil and a
+    --- Failure otherwise.
+    base_url: function(self: Request): (string) | (nil, Failure)
   end
 
   --- Where an app writes its lines, and what [`Web.stderr_sink`] makes.
@@ -256,7 +256,7 @@ local record Types
     --- A mount of a handler: everything under the prefix is sent to it.
     fallback?: Handler
     --- A mount's reverse resolver: see [`Web.MountOptions.reverse`].
-    reverse?: function(prefix: string, params: {string:string}): string?, string
+    reverse?: function(prefix: string, params: {string:string}): (string) | (nil, Failure)
     --- The server's body limit for the leaf: [`RouteOptions.body_limit`].
     body_limit?: integer
     --- What a typed route binds, erased of its types; nil for a plain
@@ -302,9 +302,9 @@ local record Types
     middleware?: {Middleware}
     --- Resolves `url_for(<mount name>, params)` for a handler mount: the
     --- full URL, given the mount's full prefix (outer mounts included)
-    --- and the params as strings. Nil and why for params it cannot
+    --- and the params as strings. Nil and a Failure for params it cannot
     --- resolve.
-    reverse?: function(prefix: string, params: {string:string}): string?, string
+    reverse?: function(prefix: string, params: {string:string}): (string) | (nil, Failure)
   end
 
   --- What [`Web.router`] takes.
@@ -402,7 +402,7 @@ local record Types
 
   --- A route's body slot: see [`Web.json_body`], [`Web.form_body`] and
   --- [`Web.multipart_body`].
-  record Body<B>
+  record Body<B is Some>
     --- "json", "form", "multipart" or "none".
     kind: string
     --- The body's spec.
@@ -411,7 +411,7 @@ local record Types
 
   --- A route's three slots, which [`Web.typed`] binds before the
   --- handler runs: see [`Web.input`].
-  record Input<P,Q,B>
+  record Input<P is Some, Q is Some, B is Some>
     --- The path parameters' spec.
     path: Shape.Typed<P>
     --- The query's spec.
@@ -516,7 +516,7 @@ local record Types
     --- Whether the name is a mount's.
     mount?: boolean
     --- A mount's resolver.
-    resolve?: function(prefix: string, params: {string:string}): string?, string
+    resolve?: function(prefix: string, params: {string:string}): (string) | (nil, Failure)
   end
 
   --- Routes compiled for matching: see [`Web.router`].
@@ -527,12 +527,12 @@ local record Types
     --- `location`; "bad_path" the `detail`.
     match: function(self: Router, method: string, path: string): Outcome
     --- The URL of the route named `name`, filled with `params`, with
-    --- `query` appended in name order; nil and why for an unknown name, a
+    --- `query` appended in name order; nil and a Failure for an unknown name, a
     --- missing or extra parameter, or a mount without a reverse. A `:param`
     --- is escaped as [`Html.url_part`] does, a `*rest` split on "/" and
     --- each piece escaped.
     reverse: function(self: Router, name: string, params?: {string: string | integer},
-        query?: {string:string}): string?, string
+        query?: {string:string}): (string) | (nil, Failure)
 
     --- The root of the trie.
     root: Node
@@ -558,12 +558,12 @@ local record Types
     --- Called once before the listeners open, in a task of the server's
     --- event loop, so it may wait on [`cosmic.poll`] (an HTTP fetch, a
     --- child); returns the function that cleans up after the server
-    --- stops, or nil for none. Nil and why stops [`Web.serve`] before it
+    --- stops, or false for none. Nil and a Failure stops [`Web.serve`] before it
     --- listens. A task it spawns (a sweep on a timer) must end once the
     --- app stops, by `app:on_stop` or `app:stopping()`: the server's
     --- run, and so [`Web.serve`], waits for it, and the cleanup runs
     --- only after.
-    lifespan?: function(app: App): Shutdown?, string
+    lifespan?: function(app: App): (Shutdown | false) | (nil, Failure)
     --- Responds to a fault with a page holding its message and stack
     --- (false by default, never taken from the environment): it
     --- exposes source paths and values.
@@ -653,7 +653,7 @@ local record Types
     mut handle: function(raw: Server.Request): Response
     --- [`Router.reverse`] on the app's routes.
     url_for: function(self: App, name: string, params?: {string: string | integer},
-        query?: {string:string}): string?, string
+        query?: {string:string}): (string) | (nil, Failure)
     --- True once the server has begun to stop; false again when
     --- [`Web.serve`] starts. A long-lived response polls it.
     stopping: function(self: App): boolean

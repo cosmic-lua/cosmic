@@ -1,21 +1,16 @@
---- `cosmic fix --rename Old=new` in a project ([`internal.build.fix.rename`]): it renames a member or a field where it is
---- declared, at each place `cosmic uses` finds and at each key or write the checker then refuses, and the run builds
---- the tree after. Run in this process ([`cmd.cosmic.invoke`]), as cmd/cosmic/docs_project_test.tl runs its lookups.
-local Env = require("cosmic.env")
+--- `cosmic fix --rename Old=new` in a project ([`internal.build.fix.rename`]): it renames a member, a field or a method
+--- where it is declared, at each place `cosmic uses` finds and at each key, write or call the checker then refuses, and
+--- the run builds the tree after. Run in this process ([`cmd.cosmic.invoke`]), as cmd/cosmic/docs_project_test.tl runs its lookups.
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
-local invoke = require("cmd.cosmic.invoke")
+local ProjectFixture = require("cmd.cosmic.project_fixture")
 
 Test.policy{
   grants = { { path = "core", letters = "r" }, { path = "o/cosmic.db", letters = "r" } },
   env = { "COSMIC_TREE" },
 }
 
---- `cosmic <args>` in `dir`, built without the shared cache, which lives outside the test's own directory.
-local function cosmic(dir: string, args: {string}): invoke.Result
-  return invoke.run(args, { cwd = dir,
-    env = { COSMIC_BUILD_CACHE = "0", COSMIC_BUILD_HOME = assert(Env.get("COSMIC_BUILD_HOME")) } })
-end
+local cosmic = ProjectFixture.cosmic
 
 local function read(path: string): string
   return assert(Fs.read(path))
@@ -84,6 +79,114 @@ local function test_a_field_is_renamed_at_its_keys_and_writes(tmp: string)
   assert(shop:find("l.label, Cash.format(l.cents)", 1, true), shop)
   -- The parameter called name is no field.
   assert(shop:find("function Shop.line(name: string", 1, true), shop)
+end
+
+--- A method of a class is renamed in the class, in the links to it and at its calls in another module: on a value, on
+--- what a call of it gives, and past an argument that calls a method of the name on another class, which stays. The file of the class names the method nowhere else.
+local function test_a_method_of_a_class_is_renamed_at_its_calls(tmp: string)
+  local project = project_in(tmp)
+  assert(Fs.write(project .. "/pots.tl",
+    "--- A pot: [`Pot:open`] lifts its lid.\nlocal class Pot\n  mut lid: boolean\n\n" ..
+      "  --- Takes the lid off.\n  function open(self): Pot\n    self.lid = false\n    return self\n  end\n\n" ..
+      "  --- Puts it on where `lid` is true.\n  function put(self, lid: boolean): Pot\n    self.lid = lid\n" ..
+      "    return self\n  end\nend\n\n--- Kitchen things.\nlocal record Pots\n  type Pot = Pot\nend\n\nreturn Pots\n"))
+  assert(Fs.write(project .. "/jars.tl",
+    "--- A jar.\nlocal class Jar\n  full: boolean\n\n  --- Opens it.\n  function open(self): boolean\n" ..
+      "    return self.full\n  end\n\n  --- Shuts it.\n  function lift(self): boolean\n    return self.full\n  end\nend\n\n" ..
+      "--- Jars.\nlocal record Jars\n  type Jar = Jar\nend\n\nreturn Jars\n"))
+  assert(Fs.write(project .. "/cook.tl",
+    "local Jars = require(\"jars\")\nlocal Pots = require(\"pots\")\n\n--- Cooks.\n" ..
+      "local function cook(pot: Pots.Pot, jar: Jars.Jar): Pots.Pot\n" ..
+      "  local _ = pot:open():open()\n  return pot:put(jar:open()):open()\nend\n\nreturn cook\n"))
+  local result = cosmic(project, { "fix", "--rename", "Pot:open=lift" })
+  assert(result.code == 0, result.stdout .. result.stderr)
+  local pots = read(project .. "/pots.tl")
+  assert(pots:find("function lift(self): Pot", 1, true), pots)
+  assert(pots:find("A pot: [`Pot:lift`]", 1, true), pots)
+  assert(read(project .. "/jars.tl"):find("function open(self): boolean", 1, true) ~= nil)
+  local cook = read(project .. "/cook.tl")
+  assert(cook:find("local _ = pot:lift():lift()\n  return pot:put(jar:open()):lift()", 1, true), cook)
+end
+
+--- A method is renamed on `self` and on what a call gives, and a variable of its name stays. A call on a value that may be
+--- of another class with a method of the name stays too, and the build after names its line.
+local function test_a_rename_of_a_method_leaves_a_union_and_a_variable_of_the_name(tmp: string)
+  local project = project_in(tmp)
+  assert(Fs.write(project .. "/kitchen.tl",
+    "--- What opens.\nlocal interface Opens\n  open: function(o: Opens): boolean\nend\n\n" ..
+      "--- A pot.\nlocal class Pot\n  lid: boolean\n\n  --- Opens it.\n  function open(self): boolean\n    return self.lid\n  end\n\n" ..
+      "  --- Opens it twice.\n  function twice(self): boolean\n    return self:open() and self:open()\n  end\n\n" ..
+      "  --- Itself.\n  function same(self): Pot\n    return self\n  end\n\n" ..
+      "  --- Opens it by another.\n  function by(self): boolean\n    return self:same():open()\n  end\nend\n\n" ..
+      "--- A jar.\nlocal class Jar\n  lid: boolean\n\n  --- Opens it.\n  function open(self): boolean\n    return self.lid\n  end\n\n" ..
+      "  --- Lifts it.\n  function lift(self): boolean\n    return not self.lid\n  end\nend\n\n" ..
+      "--- Kitchen things.\nlocal record Kitchen\n  type Opens = Opens\n  type Pot = Pot\n  type Jar = Jar\nend\n\n" ..
+      "--- Opens either.\nfunction Kitchen.either(p: Pot | Jar): boolean\n  return p:open()\nend\n\n" ..
+      "--- Opens `it`.\nfunction Kitchen.use(it: Opens): boolean\n  return it:open()\nend\n\n" ..
+      "--- Uses `open`.\nfunction Kitchen.cook(open: Pot): boolean\n  return Kitchen.use(open)\nend\n\nreturn Kitchen\n"))
+  local result = cosmic(project, { "fix", "--rename", "Pot:open=lift" })
+  local said = result.stdout .. result.stderr
+  local kitchen = read(project .. "/kitchen.tl")
+  assert(kitchen:find("return self:lift() and self:lift()", 1, true), kitchen .. said)
+  assert(kitchen:find("function Kitchen.either(p: Pot | Jar): boolean\n  return p:open()", 1, true), kitchen)
+  assert(kitchen:find("return self:same():lift()", 1, true), kitchen)
+  local _, line = kitchen:match("^(.-)return p:open%(%)")!:gsub("\n", "")
+  assert(said:find("kitchen.tl:" .. tostring(line + 1) .. ":", 1, true) ~= nil, said)
+  assert(kitchen:find("return Kitchen.use(open)", 1, true), kitchen)
+  assert(result.code ~= 0, said)
+end
+
+--- On a line that names the field of two records, the one of the record is renamed and the other stays: no line is left.
+local function test_a_rename_tells_two_records_apart_on_one_line(tmp: string)
+  local project = project_in(tmp)
+  assert(Fs.write(project .. "/both.tl",
+    "--- Both.\nlocal record Both\n  --- A jar.\n  record Jar\n    name: string\n  end\n\n  --- A pot.\n  record Pot\n" ..
+      "    name: string\n  end\nend\n\n--- Their names.\nfunction Both.names(p: Both.Pot, j: Both.Jar): string\n" ..
+      "  return p.name .. j.name\nend\n\n--- The same over two lines.\n" ..
+      "function Both.over(p: Both.Pot, j: Both.Jar): string\n  local out = p\n    .name .. j.name\n  return out\nend\n\n" ..
+      "return Both\n"))
+  local result = cosmic(project, { "fix", "--rename", "Both.Pot.name=label" })
+  local said = result.stdout .. result.stderr
+  assert(result.code == 0, said)
+  assert(read(project .. "/both.tl"):find("return p.label .. j.name", 1, true) ~= nil, said)
+  assert(read(project .. "/both.tl"):find("%.label %.%. j%.name\n  return out") ~= nil, said)
+  assert(said:find("3 places in 1 file;", 1, true) ~= nil, said)
+end
+
+--- Two classes of one name, each with a method of the old name and the other of the new one: a call through the name of
+--- the class is not renamed in a file where that name is the other class's.
+local function test_a_rename_of_a_method_leaves_another_class_of_the_name(tmp: string)
+  local project = project_in(tmp)
+  local class_text = "--- A pot.\nlocal class Pot\n  name: string\n\n  --- Opens it.\n  function open(self): string\n" ..
+    "    return self.name\n  end\n"
+  assert(Fs.write(project .. "/pot.tl", class_text .. "end\n\nreturn Pot\n"))
+  assert(Fs.write(project .. "/garden.tl",
+    "local Kitchen = require(\"pot\")\n\n" .. class_text ..
+      "\n  --- Lifts it.\n  function lift(self): string\n    return self.name .. \"!\"\n  end\nend\n\n--- Garden.\n" ..
+      "local record Garden\n  type Pot = Pot\nend\n\n--- Opens both.\n" ..
+      "function Garden.both(k: Kitchen, g: Pot): string\n  return Kitchen.open(k) .. Pot.open(g)\nend\n\nreturn Garden\n"))
+  local result = cosmic(project, { "fix", "--rename", "pot.open=lift" })
+  local said = result.stdout .. result.stderr
+  assert(result.code == 0, said)
+  assert(read(project .. "/garden.tl"):find("return Kitchen.lift(k) .. Pot.open(g)", 1, true) ~= nil, said)
+end
+
+--- A project with a template: a call in a function given to the template is renamed.
+local function test_a_rename_of_a_method_reads_no_template_as_teal(tmp: string)
+  local project = project_in(tmp)
+  assert(Fs.write(project .. "/page.tmpl", "{{type Page from page_data}}{{mode text -}}\nTo open: {{.title}}\n"))
+  assert(Fs.write(project .. "/page_data.tl",
+    "--- A pot.\nlocal class Pot\n  lid: string\n\n  --- Takes the lid off.\n  function open(self): Pot\n" ..
+      "    return self\n  end\nend\n\n--- Data of a page.\nlocal record PageData\n  title: string\n" ..
+      "  show: function(Pot): string\nend\n\n--- The module.\nlocal record M\n  type Page = PageData\n" ..
+      "  type Pot = Pot\nend\n\nreturn M\n"))
+  assert(Fs.write(project .. "/cook.tl",
+    "local Page = require(\"page\")\n\n--- Cooks.\nlocal function cook(): string\n" ..
+      "  return Page.render({ title = \"a\", show = function(p) return p:open().lid end })\nend\n\nreturn cook\n"))
+  local result = cosmic(project, { "fix", "--rename", "Pot:open=lift" })
+  local said = result.stdout .. result.stderr
+  assert(result.code == 0, said)
+  assert(read(project .. "/cook.tl"):find("return p:lift().lid", 1, true) ~= nil, said)
 end
 
 --- A rename that names no member, no new name, a keyword or a name its record has already, is refused before anything

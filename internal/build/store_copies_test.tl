@@ -5,12 +5,11 @@
 
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
-local sys = require("cosmic.sys")
 local build_paths = require("internal.build.paths")
-local confine = require("internal.build.confine")
 local test_key = require("internal.build.test_key")
 local Test = require("cosmic.test")
 local nested = require("internal.build.nested_test_fixture")
+local SandboxedFixture = require("internal.build.sandboxed_fixture")
 
 --- What a sandboxed run of `cosmic test` needs of the host, the program it runs and roots of their own for its
 --- workers (`nests`), as internal/build/sandboxed_verdicts_test.tl's runs do.
@@ -18,13 +17,10 @@ Test.policy{
   profiles = { "cosmic", "proc" },
   grants = { { path = "o/bin", letters = "rx" }, { path = "/dev/urandom", letters = "r" },
     { path = "core/vector.c", letters = "r" }, { calls = "nest" } },
-  env = { "COSMIC_SANDBOX", "COSMIC_TEST_SANDBOX" },
+  env = { "COSMIC_TEST_SANDBOX" },
   -- Three cold runs of a suite of seventeen modules, each bounded at 90 s.
   timeout = 300,
 }
-
--- What these tests start is this very program.
-confine.confine({ reads = confine.itself() })
 
 --- How many test modules the suite has, each with a closure of its own: more than twice the stores a copy is
 --- forked for (`stores_per_copy`, 8), so a host of two processors or more writes them in two copies at least.
@@ -49,7 +45,6 @@ local function environment(home: string): mut {string:string}
   env["COSMIC_VERDICT_CACHE"] = home .. "/verdicts.db"
   env["COSMIC_TEST_ALL"] = nil
   env["COSMIC_TEST_NO_SHARED"] = nil
-  env["COSMIC_SANDBOX"] = nil
   env["COSMIC_TEST_SANDBOX"] = nil
   env["COSMIC_COMPILE_COPIES"] = nil
   env["COSMIC_TEST_STORE_COPIES_FAIL"] = nil
@@ -64,14 +59,7 @@ local function run(root: string, output: string, env: {string:string}): string
   return ran.text
 end
 
---- Ends the test as skipped where the run sandboxed no worker, so wrote no store.
-local function skip_if_unsandboxed(text: string)
-  if text:find("; sandboxed", 1, true) then return end
-  if assert(sys.uname()).sysname == "Linux" then
-    Test.skip(confine.unsandboxed_reason(text), "nest")
-  end
-  Test.skip("this platform sandboxes no worker")
-end
+local skip_if_unsandboxed = SandboxedFixture.skip_if_unsandboxed
 
 --- The bytes of each closure store the run under `env` left for `root`, by its name.
 local function stores(root: string, env: {string:string}): {string:string}

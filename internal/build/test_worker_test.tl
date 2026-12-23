@@ -2,6 +2,7 @@
 --- verdict ([`worker.invocation`], [`worker.judge`]), and the check of what a
 --- worker ran against what its test's key holds.
 
+local type Bench = require("cosmic.bench")
 local type Child = require("cosmic.child")
 local type Sandbox = require("cosmic.sandbox")
 local Clock = require("cosmic.clock")
@@ -11,10 +12,10 @@ local worker = require("internal.build.test_worker")
 local test_key = require("internal.build.test_key")
 local support = require("internal.build.test_support_fixture")
 
---- A worker's end, having written `report` to the report's descriptor.
-local function ended(report: worker.Report): Child.Result
+--- A worker's end, having written `report`, and the lines its test ran, to the report's descriptor.
+local function ended(report: worker.Report, test_ran?: {string:{integer:boolean}}): Child.Result
   return { ok = true, code = 0, timed_out = false, truncated = false,
-    captured = { [worker.report_fd] = worker.encode(report) } }
+    captured = { [worker.report_fd] = worker.encode(report, nil, test_ran) } }
 end
 
 --- A passing report whose worker loaded `modules`.
@@ -23,87 +24,103 @@ local function passing(modules: mut {string}): worker.Report
     load_hits = {}, test_hits = {}, modules = modules }
 end
 
+--- `text` with `line` written before its end.
+local function with_line(text: string, line: string): string
+  return (text:gsub("\nend\n$", "\n" .. line .. "\nend\n"))
+end
+
 local function test_a_report_carries_what_its_worker_loaded()
   local back = assert(worker.decode(worker.encode(passing({ "internal.build.a", "cosmic.fs", "string" }))))
   assert(#back.modules == 3 and back.modules[1] == "internal.build.a" and back.modules[3] == "string")
   -- A report of another shape, an older worker's, is none.
-  local older = worker.encode(passing({})):gsub("^cosmic%-test%-report%-6", "cosmic-test-report-5")
+  local older = worker.encode(passing({})):gsub("^cosmic%-test%-report%-7", "cosmic-test-report-6")
   assert(worker.decode(older) == nil)
+  assert(#assert(worker.decode(worker.encode(passing({})))).modules == 0)
+  -- A name is any text a test put in `package.loaded`.
+  local odd = assert(worker.decode(worker.encode(passing({ "a,b", "\0x\n" })))).modules
+  assert(#odd == 2 and odd[1] == "a,b" and odd[2] == "\0x\n")
+  -- The hex of "a" and "b"; then a name cut short, an empty name, no name, and what is no hex.
+  assert(table.concat(assert(worker.decode(with_line(worker.encode(passing({})), "modules 61,62"))).modules, " ") == "a b")
+  for _, bad in ipairs({ "61,6", "61,,62", "61,", ",61", "", "61, 62", "zz" }) do
+    assert(worker.decode(with_line(worker.encode(passing({})), "modules " .. bad)) == nil, bad)
+  end
 end
 
---- A line of hits another report held is not read again: the tables a
---- report holds for it are the ones the first did, which is how the runner
---- tells a module's load hits it has folded already.
+--- A report whose load ran `load_ran` and whose test ran `test_ran`, as text.
+local function report_text(load_ran: {string:{integer:boolean}}, test_ran: {string:{integer:boolean}}): string
+  return worker.encode(passing({}), load_ran, test_ran)
+end
+
+--- A line of hits another report held is not read again: the table a
+--- report holds for it is the one the first did, which is how the runner
+--- tells a module's lines it has folded already.
 local function test_a_line_of_hits_read_twice_is_one_table()
-  local function reported(loaded: {integer}, tested: {integer}): worker.Report
-    local report = passing({})
-    report.load_hits = { ["internal.build.a"] = { [support.nth(loaded, 1)] = true, [support.nth(loaded, 2)] = true } }
-    report.test_hits = { ["internal.build.a"] = { [support.nth(tested, 1)] = true } }
-    return report
-  end
-  local first = assert(worker.decode(worker.encode(reported({ 3, 5 }, { 7, 7 }))))
-  local second = assert(worker.decode(worker.encode(reported({ 3, 5 }, { 9, 9 }))))
-  assert(first.load_hits["internal.build.a"] == second.load_hits["internal.build.a"])
-  assert(first.test_hits["internal.build.a"] ~= second.test_hits["internal.build.a"])
+  local loaded: {string:{integer:boolean}} = { ["internal.build.a"] = { [3] = true, [5] = true } }
+  local first = assert(worker.decode(report_text(loaded, { ["internal.build.a"] = { [7] = true } })))
+  local second = assert(worker.decode(report_text(loaded, { ["internal.build.a"] = { [9] = true }, ["internal.build.b"] = { [9] = true } })))
   local first_loaded = assert(first.load_hits["internal.build.a"], "the first report has load hits for build.a")
   local first_tested = assert(first.test_hits["internal.build.a"], "the first report has test hits for build.a")
   local second_tested = assert(second.test_hits["internal.build.a"], "the second report has test hits for build.a")
-  assert(first_loaded[3] == true and first_loaded[5] == true)
-  assert(first_tested[7] == true and second_tested[9] == true)
-  local malformed = worker.encode(passing({})):gsub("\nend\n$", "\ntest-hit zz 1\nend\n")
-  assert(worker.decode(malformed) == nil)
+  assert(first_loaded == second.load_hits["internal.build.a"], "the same lines of a module were read into two tables")
+  assert(first_loaded.runs == "3,5" and first_loaded.largest == 5)
+  assert(first_tested.runs == "7" and second_tested.runs == "9" and second_tested.largest == 9)
+  assert(second.test_hits["internal.build.b"] ~= second_tested, "the lines of two modules were read into one table")
 end
 
---- A report's hits come back with each module's lines as a row spells them, the text the report wrote, which the
---- runner spells a row of without listing and sorting them; a text that wrote them out of order, or a run that
---- could be joined to the one before it, gives the lines but no such text.
+--- A report's hits come back as the text a row of hits writes. A text otherwise, out of order, with a run that could
+--- be joined to the one before it or a number with a leading zero, is one no worker writes, so no report, as is a
+--- malformed item, a run or runs of more lines than a report may name, and a line past the largest integer.
 local function test_a_reports_lines_come_back_as_a_row_spells_them()
-  local report = passing({})
-  report.test_hits = { ["internal.build.a"] = { [2] = true, [9] = true, [3] = true, [4] = true } }
-  report.load_hits = { ["internal.build.a"] = { [7] = true } }
-  local back = assert(worker.decode(worker.encode(report)))
-  local test_runs = assert(back.test_runs, "the test's lines come with their text")
-  local load_runs = assert(back.load_runs, "the load's lines come with their text")
-  assert(test_runs["internal.build.a"] == "2+2,9", test_runs["internal.build.a"])
-  assert(load_runs["internal.build.a"] == "7", load_runs["internal.build.a"])
-  -- Each module's largest line comes back too, whichever way its text was written.
-  assert(assert(back.test_largest)["internal.build.a"] == 9 and assert(back.load_largest)["internal.build.a"] == 7)
+  local back = assert(worker.decode(report_text({ ["internal.build.a"] = { [7] = true } },
+    { ["internal.build.a"] = { [2] = true, [9] = true, [3] = true, [4] = true } })))
+  local tested = assert(back.test_hits["internal.build.a"], "the test's lines are read")
+  local loaded = assert(back.load_hits["internal.build.a"], "the load's lines are read")
+  assert(tested.runs == "2+2,9" and tested.largest == 9, tested.runs)
+  assert(loaded.runs == "7" and loaded.largest == 7, loaded.runs)
   local hex = "696e7465726e616c2e6275696c642e62" -- "internal.build.b"
-  for _, spelled in ipairs({ "9,3+1", "3,4", "3+0", "3+1,5", "3+1,6", "03+1", "3+01", "3,3+1" }) do
-    local text = worker.encode(passing({})):gsub("\nend\n$", "\ntest-hit " .. hex .. " " .. spelled .. "\nend\n")
-    local read = assert(worker.decode(text), spelled)
+  local plain = worker.encode(passing({}))
+  local taken: {string:integer} = { ["0"] = 0, ["0,2"] = 2, ["0+1"] = 1, ["3+1,6"] = 6, ["1+1048575"] = 1048576,
+    ["1,9223372036854775807"] = math.maxinteger }
+  for spelled, largest in pairs(taken) do
+    local read = assert(worker.decode(with_line(plain, "test-hit " .. hex .. " " .. spelled)), spelled)
     local lines = assert(read.test_hits["internal.build.b"], "the lines of internal.build.b are read")
-    assert(lines[3] == true and (lines[4] == true) == (spelled ~= "3+0"), spelled)
-    local runs = assert(read.test_runs, spelled)["internal.build.b"]
-    assert(runs == (if spelled == "3+1,6" then spelled else nil end), spelled)
+    assert(lines.runs == spelled and lines.largest == largest, spelled .. ": " .. tostring(lines.largest))
   end
-  -- A line past the largest integer is no report, nor is one whose run would go past it.
-  for _, spelled in ipairs({ "9223372036854775807+1", "9223372036854775808" }) do
-    local text = worker.encode(passing({})):gsub("\nend\n$", "\ntest-hit " .. hex .. " " .. spelled .. "\nend\n")
-    assert(worker.decode(text) == nil, spelled)
+  for _, spelled in ipairs({ "9,3+1", "3,4", "0,1", "3+0", "3+1,5", "03+1", "3+01", "00", "3,3+1", "3,3",
+      "9223372036854775807+1", "9223372036854775808", "9223372036854775807,1", "1+1048576", "1+99999999999",
+      "0+1048575,1048577+1048575", "0,2+1048575",
+      "3-4", "2-1", "3+", "+3", "3,,4", "3,", ",3", "3++1", "3+1+1", "" }) do
+    for _, tag in ipairs({ "test-hit ", "load-hit " }) do
+      -- The second time a line is met it is no better known.
+      for _ = 1, 2 do
+        assert(worker.decode(with_line(plain, tag .. hex .. " " .. spelled)) == nil, tag .. spelled)
+      end
+    end
   end
-  local largest = worker.encode(passing({})):gsub("\nend\n$", "\ntest-hit " .. hex .. " 9223372036854775807,1\nend\n")
-  local descending = assert(worker.decode(largest))
-  assert(assert(descending.test_runs)["internal.build.b"] == nil, "a descending text is a row's")
-  assert(assert(descending.test_largest)["internal.build.b"] == math.maxinteger)
-  -- A load that writes a module twice has the lines and text of its last line.
-  local loaded = worker.encode(passing({})):gsub("\nend\n$", "\nload-hit " .. hex .. " 1+1\nload-hit " .. hex ..
-      " 5,3\nend\n")
-  local load_back = assert(worker.decode(loaded))
-  assert(assert(load_back.load_hits["internal.build.b"])[1] == nil and assert(load_back.load_runs)["internal.build.b"] == nil)
-  assert(assert(load_back.load_largest)["internal.build.b"] == 5)
-  -- A malformed item is no report.
-  for _, spelled in ipairs({ "3-4", "3+", "+3", "3,,4", "3,", ",3", "3++1", "3+1+1", "" }) do
-    local text = worker.encode(passing({})):gsub("\nend\n$", "\ntest-hit " .. hex .. " " .. spelled .. "\nend\n")
-    assert(worker.decode(text) == nil, spelled)
+  assert(worker.decode(with_line(plain, "test-hit zz 1")) == nil, "a path that is no hex was read")
+  -- A module written twice has the lines of its last line.
+  for _, tag in ipairs({ "test-hit ", "load-hit " }) do
+    local twice = with_line(with_line(plain, tag .. hex .. " 1+2"), tag .. hex .. " 5,9")
+    local last = assert(worker.decode(twice))
+    local lines = assert((if tag == "test-hit " then last.test_hits else last.load_hits end)["internal.build.b"])
+    assert(lines.runs == "5,9", lines.runs)
   end
-  -- A module written twice has the lines of its last line, and that line's text: none, where it wrote none so.
-  local twice = worker.encode(passing({})):gsub("\nend\n$", "\ntest-hit " .. hex .. " 1+2\ntest-hit " .. hex ..
-      " 9,5\nend\n")
-  local last = assert(worker.decode(twice))
-  local last_lines = assert(last.test_hits["internal.build.b"], "the last line of build.b is read")
-  assert(last_lines[9] == true and last_lines[1] == nil)
-  assert(assert(last.test_runs)["internal.build.b"] == nil)
+end
+
+--- The lines a report's hits name are bounded all together, over its modules, its load and its test: each line is a
+--- few bytes, and the runner spells out every one.
+local function test_a_report_that_names_more_lines_than_it_may_is_refused()
+  local plain = worker.encode(passing({}))
+  local half = " 1+524287"
+  local full = with_line(with_line(plain, "load-hit 61" .. half), "test-hit 62" .. half)
+  assert(worker.decode(full) ~= nil, "a report of as many lines as it may name was refused")
+  for _, tag in ipairs({ "test-hit", "load-hit" }) do
+    local report, why = worker.decode(with_line(full, tag .. " 63 7"))
+    assert(report == nil and why == "its hits name 1048577 lines, more than the 1048576 a report may", why)
+  end
+  -- Lines apart from those written together count as they do.
+  local apart, why = worker.decode(with_line(with_line(full, "asserted 1"), "test-hit 63 7"))
+  assert(apart == nil and why:find("its hits name 1048577 lines", 1, true) ~= nil, why)
 end
 
 --- The hits of a load reported again, the same lines of the same modules, are the one table the first report had
@@ -111,41 +128,41 @@ end
 --- line met apart from the rest is read into the report that holds it alone, and one that is no hit, or a line of
 --- another kind among them, is read as it is where it stands.
 local function test_the_hits_of_a_load_reported_again_are_one_table()
-  local function reported(loaded: integer, tested: integer): worker.Report
-    local report = passing({})
-    report.load_hits = { ["internal.build.a"] = { [3] = true, [loaded] = true }, ["internal.build.b"] = { [11] = true } }
-    report.test_hits = { ["internal.build.a"] = { [tested] = true } }
-    return report
+  local function text_of(loaded: integer, tested: integer): string
+    return report_text({ ["internal.build.a"] = { [3] = true, [loaded] = true }, ["internal.build.b"] = { [11] = true } },
+      { ["internal.build.a"] = { [tested] = true } })
   end
-  local first = assert(worker.decode(worker.encode(reported(5, 7))))
-  local again = assert(worker.decode(worker.encode(reported(5, 9))))
-  local other = assert(worker.decode(worker.encode(reported(6, 7))))
+  --- The lines `hits` holds of `path`, as text; "" where none.
+  local function runs(hits: {string:worker.Lines}, path: string): string
+    local lines = hits[path]
+    return if lines ~= nil then lines.runs else "" end
+  end
+  local first = assert(worker.decode(text_of(5, 7)))
+  local again = assert(worker.decode(text_of(5, 9)))
+  local other = assert(worker.decode(text_of(6, 7)))
   assert(first.load_hits == again.load_hits, "the same load was read into two tables")
   assert(first.load_hits ~= other.load_hits, "another load was read as the first")
-  assert(assert(other.load_hits["internal.build.a"])[6] == true and assert(other.load_hits["internal.build.a"])[5] == nil)
-  assert(assert(first.load_hits["internal.build.b"])[11] == true)
+  assert(runs(other.load_hits, "internal.build.a") == "3,6" and runs(first.load_hits, "internal.build.b") == "11")
   -- More loads than are remembered: the first is forgotten, and read again into what it held.
   for line = 100, 120 do
-    assert(worker.decode(worker.encode(reported(line, 7))))
+    assert(worker.decode(text_of(line, 7)))
   end
-  local late = assert(worker.decode(worker.encode(reported(5, 7))))
+  local late = assert(worker.decode(text_of(5, 7)))
   assert(late.load_hits ~= first.load_hits, "a load is remembered past the newest few")
-  assert(assert(late.load_hits["internal.build.a"])[5] == true and assert(late.load_hits["internal.build.a"])[3] == true)
-  assert(assert(late.load_hits["internal.build.b"])[11] == true and assert(late.test_hits["internal.build.a"])[7] == true)
+  assert(runs(late.load_hits, "internal.build.a") == "3,5" and runs(late.load_hits, "internal.build.b") == "11" and
+      runs(late.test_hits, "internal.build.a") == "7")
   -- A hit of the load written after the test's is the report's own: the table the next report shares lacks it.
-  local text = worker.encode(reported(5, 7))
+  local text = text_of(5, 7)
   -- 696e7465726e616c2e6275696c642e63 spells internal.build.c.
-  local apart = assert(worker.decode((text:gsub("\nend\n$", "\nload-hit 696e7465726e616c2e6275696c642e63 2\nend\n"))))
+  local apart = assert(worker.decode(with_line(text, "load-hit 696e7465726e616c2e6275696c642e63 2")))
   local shared = assert(worker.decode(text))
-  assert(assert(apart.load_hits["internal.build.c"])[2] == true and assert(apart.load_hits["internal.build.b"])[11] == true)
+  assert(runs(apart.load_hits, "internal.build.c") == "2" and runs(apart.load_hits, "internal.build.b") == "11")
   assert(shared.load_hits["internal.build.c"] == nil, "a line of one report was added to the table others share")
   assert(apart.load_hits ~= shared.load_hits)
-  assert(assert(apart.load_largest)["internal.build.c"] == 2)
-  assert(assert(shared.load_largest)["internal.build.c"] == nil, "a largest line of one report was added to others'")
   -- A line of another kind among the load's is read where it stands, and the hits around it are the report's.
   local among = assert(worker.decode((text:gsub("(\nload%-hit [^\n]*)", "%1\nloaded 0", 1))))
-  assert(among.loaded == false and assert(among.load_hits["internal.build.a"])[5] == true and
-      assert(among.load_hits["internal.build.b"])[11] == true)
+  assert(among.loaded == false and runs(among.load_hits, "internal.build.a") == "3,5" and
+      runs(among.load_hits, "internal.build.b") == "11")
   -- A hit of the load written after the report's end is text after it, as any line there is.
   local _, after_trouble = worker.decode(worker.encode(passing({})) .. "load-hit 696e7465726e616c2e6275696c642e63 2\n")
   assert(after_trouble == "text after the end of the report", after_trouble)
@@ -154,41 +171,27 @@ local function test_the_hits_of_a_load_reported_again_are_one_table()
     assert(worker.decode((text:gsub("(\nload%-hit [^\n]*)", "%1\nload-hit zz 1", 1))) == nil)
     assert(worker.decode((text:gsub("(\nload%-hit [^\n]*)", "%1\nload-hit", 1))) == nil)
   end
+  -- The line that is none is the one named, though its block is read as one.
+  for _, tag in ipairs({ "load-hit", "test-hit" }) do
+    local none, says = worker.decode((text:gsub("(\n" .. tag:gsub("%-", "%%-") .. " [^\n]*)", "%1\n" .. tag .. " zz 1", 1)))
+    assert(none == nil and says == "a malformed hit, or one of more than 1048576 lines: " .. tag .. " zz 1", says)
+  end
 end
 
 --- A module's lines are written as runs of consecutive lines, dense ones (a pure store's import, a line an
---- instruction) walked rather than sorted, and read back whole; a run that ends before it starts or is longer than
---- a chunk's instructions can be, an empty item or an empty list is no report.
-local function test_hits_are_written_as_runs_of_lines_and_read_back_whole()
-  local report = passing({})
+--- instruction) walked rather than sorted. A module none of whose lines was hit is not written, so what is written is
+--- never an empty list.
+local function test_hits_are_written_as_runs_of_lines()
   local dense: mut {integer:boolean} = {}
   for line = 16777217, 16777300 do
     dense[line] = true
   end
   dense[16777250] = nil
   local sparse: {integer:boolean} = { [1] = true, [2] = true, [900] = true, [40000] = true }
-  report.load_hits = { ["internal.build.a"] = dense, ["internal.build.b"] = sparse }
-  local text = worker.encode(report)
+  local text = report_text({ ["internal.build.a"] = dense, ["internal.build.b"] = sparse }, { ["internal.build.c"] = {} })
   assert(text:find(" 16777217%+32,16777251%+49\n") ~= nil, text)
   assert(text:find(" 1%+1,900,40000\n") ~= nil, text)
-  local back = assert(worker.decode(text))
-  local a = assert(back.load_hits["internal.build.a"])
-  local b = assert(back.load_hits["internal.build.b"])
-  local count = 0
-  for line in pairs(a) do
-    count = count + 1
-    assert(dense[line] == true, "a line was read that was not written: " .. tostring(line))
-  end
-  assert(count == 83 and a[16777250] == nil, "the dense lines were not read back whole")
-  assert(b[1] == true and b[2] == true and b[900] == true and b[40000] == true and b[3] == nil)
-  for _, bad in ipairs({ "2-1", "1,,2", ",1", "1,", "", "1+16777216", "1+99999999999" }) do
-    local malformed = text:gsub(" 1%+1,900,40000\n", " " .. bad .. "\n")
-    assert(worker.decode(malformed) == nil, "a malformed list of lines was read: " .. bad)
-  end
-  -- A module none of whose lines was hit is not written, so what is written is never an empty list.
-  local none = passing({})
-  none.test_hits = { ["internal.build.c"] = {} }
-  assert(not worker.encode(none):find("test-hit", 1, true), "a module with no line hit was written")
+  assert(not text:find("test-hit", 1, true), "a module with no line hit was written")
 end
 
 --- A pass whose worker ran a module of the tree the tool carries that
@@ -322,7 +325,7 @@ local function test_a_worker_is_started_as_its_command_line_says()
   assert(assert(options.env)["PATH"] == "/bin" and assert(options.env)["COVERAGE"] == "1")
   assert(assert(options.env)["COSMIC_COVERAGE_STARTUP"] == "1")
   assert(assert(options.fds)[worker.report_fd] == "capture" and assert(options.fds)[254] == 7)
-  assert(options.process_group == true and options.sandbox == nil and options.stdin == "null")
+  assert(options.process_group == true and options.policy == nil and options.stdin == "null")
   -- Held by its start's ruleset alone, or by none.
   for hold, flag in pairs({ mounts = "--worker", none = "--worker" } as {string:string}) do -- checked: cast_refused
     local held = worker.invocation({
@@ -460,9 +463,8 @@ end
 --- process unsuccessfully. Its report remains useful coverage, never a pass.
 local function test_a_report_passes_only_after_successful_process_shutdown()
   local report = passing({})
-  report.test_hits = { ["suite.tl"] = { [12] = true } }
   report.skipped = "unchecked"
-  local ran = ended(report)
+  local ran = ended(report, { ["suite.tl"] = { [12] = true } })
   local outcomes: {Child.Result} = { { ...ran, ok = false, code = 7 },
     { ...ran, ok = false, code = nil, signal = 9 }, { ...ran, ok = false } }
   for i, result in ipairs(outcomes) do
@@ -472,7 +474,7 @@ local function test_a_report_passes_only_after_successful_process_shutdown()
     local judged_report = judged.report
     assert(judged_report ~= nil)
     local suite_hits = assert(judged_report.test_hits["suite.tl"], "the judged report has test hits for suite.tl")
-    assert(suite_hits[12] == true)
+    assert(suite_hits.runs == "12")
     local ending = if i == 2 then "was killed by signal 9" else
       "exited with status " .. (if i == 1 then "7" else "0" end) end
     assert(judged.message:find(ending .. " after it reported", 1, true), judged.message)
@@ -564,4 +566,37 @@ local function test_where_a_timed_out_worker_waited_is_read_from_its_processes(t
       "orphan (pid 31) waited in the kernel at pipe_read, waiting to read a pipe", worker.waited(30, proc))
   assert(worker.waited(32, proc) == "", worker.waited(32, proc))
   assert(worker.waited(10, tmp .. "/none") == "")
+end
+
+--- A bench's `n` follows the rate of the batch before, or doubles where that says little. It has a greatest value.
+local function test_a_benchs_next_n_follows_its_rate()
+  local ms = 1000 * 1000
+  assert(worker.next_operations(10, 10 * ms, 50 * ms) == 60)
+  assert(worker.next_operations(10, 50 * ms - 1, 50 * ms) == 12)
+  assert(worker.next_operations(2, 50 * ms - 1, 50 * ms) == 3)
+  -- One operation, which a body may do on a smaller fixture, and a batch too short to measure.
+  assert(worker.next_operations(1, 5 * ms, 50 * ms) == 2)
+  assert(worker.next_operations(10, ms - 1, 50 * ms) == 20 and worker.next_operations(10, 0, 50 * ms) == 20)
+  assert(worker.next_operations(1 << 29, ms, 60000 * ms) == 1 << 30)
+end
+
+--- The batch that first takes the target is the first of those timed, not thrown away; `n` grows until it does.
+local function test_the_batch_that_sizes_a_bench_is_its_first_round(tmp: string)
+  local handed: mut {integer} = {}
+  local target = Clock.seconds(1) // 50
+  local timing = worker.time_bench(function(b: Bench.B)
+    handed[#handed + 1] = b.n
+    b.bytes = b.n
+    -- 10 us an operation, by the clock it is timed by.
+    local ends = Clock.monotonic_ns() + b.n * 10000
+    while Clock.monotonic_ns() < ends do end
+  end, tmp, target, 3)
+  assert(#timing.batches == 3 and timing.bytes == timing.n)
+  assert(timing.batches[1]! >= target, "the batch that sized the bench is not among those timed")
+  local of_size = 0
+  for i, n in ipairs(handed) do
+    if n == timing.n then of_size = of_size + 1 end
+    assert(i == 1 or n >= handed[i - 1]!, "a batch was smaller than the one before")
+  end
+  assert(handed[1] == 1 and of_size == 3, "the bench was called " .. tostring(of_size) .. " times at its size")
 end

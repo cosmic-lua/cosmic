@@ -213,10 +213,10 @@ local function test_the_lifespan_runs_at_the_first_request_and_cleans_up_on_clos
         db[#db + 1] = "request"
         return Web.text(#db .. "")
       end) },
-      lifespan = function(app: Web.App): Web.Shutdown?, string
+      lifespan = function(app: Web.App): (Web.Shutdown) | (nil, Failure)
         events[#events + 1] = "start"
         app.state[DB] = events
-        return function() events[#events + 1] = "stop" end, ""
+        return function() events[#events + 1] = "stop" end
       end,
     }
   end
@@ -239,20 +239,34 @@ local function test_the_lifespan_runs_at_the_first_request_and_cleans_up_on_clos
 end
 
 local function test_a_failed_lifespan_fails_the_first_request()
-  local app = Web.app{ routes = {}, lifespan = function(_app: Web.App): Web.Shutdown?, string
-    return nil, "no database"
+  local app = Web.app{ routes = {}, lifespan = function(_app: Web.App): (Web.Shutdown) | (nil, Failure)
+    return nil, Failure.new("no database")
   end }
   assert(Test.raises(function() Web.test_client(app):get("/") end):find("the lifespan failed: no database", 1, true))
+end
+
+local function test_a_lifespan_with_nothing_to_clean_up_answers_false()
+  local starts: integer = 0
+  local app = Web.app{ routes = { Web.get("/", function(_req: Web.Request): Web.Response
+    return Web.text("up")
+  end) }, lifespan = function(_app: Web.App): (Web.Shutdown | false) | (nil, Failure)
+    starts = starts + 1
+    return false
+  end }
+  Web.with_client(app, function(client: Web.TestClient)
+    assert(client:get("/"):text() == "up" and client:get("/").status == 200)
+  end)
+  assert(starts == 1)
 end
 
 local function test_a_lifespan_that_failed_is_run_again_by_the_next_request()
   local starts: integer = 0
   local app = Web.app{ routes = { Web.get("/", function(_req: Web.Request): Web.Response
     return Web.text("up")
-  end) }, lifespan = function(_app: Web.App): Web.Shutdown?, string
+  end) }, lifespan = function(_app: Web.App): (Web.Shutdown) | (nil, Failure)
     starts = starts + 1
-    if starts == 1 then return nil, "not yet" end
-    return function() end, ""
+    if starts == 1 then return nil, Failure.new("not yet") end
+    return function() end
   end }
   local client = Web.test_client(app)
   assert(Test.raises(function() client:get("/") end):find("the lifespan failed: not yet", 1, true))

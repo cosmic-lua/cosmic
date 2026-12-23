@@ -6,8 +6,6 @@
 --- fixtures), so it is keyed and runs offline. The program run as a process is cmd/cosmic/fetch_tool_test.tl's.
 
 local bare_fixture = require("internal.build.bare_fixture")
-local Client = require("internal.cosmic.http_client")
-local Array = require("cosmic.array")
 local Signal = require("cosmic.signal")
 local Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
@@ -18,16 +16,13 @@ local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Shape = require("cosmic.shape")
 local Test = require("cosmic.test")
-local Tls = require("cosmic.tls")
 local fetch = require("cmd.cosmic.fetch")
 local sys = require("cosmic.sys")
+local type Server = require("cosmic.http.server")
+local HttpsFixture = require("internal.build.https_fixture")
+local HttpReplyFixture = require("internal.build.http_reply_fixture")
 
 Test.policy{ loopback = { "127.0.0.1" }, grants = { { path = "testdata/tls", letters = "r" } } }
-
---- The fixture `name` of testdata/tls.
-local function fixture(name: string): string
-  return (assert(Fs.read("testdata/tls/" .. name)))
-end
 
 local url = "http://cosmic.test/data"
 
@@ -39,11 +34,7 @@ local record Head
 end
 local HEAD <const> = Shape.record_of("Head")
 
-local function reply(status: string, head: string, body?: string): string
-  body = body or ""
-  return "HTTP/1.1 " .. status .. "\r\n" .. head ..
-    "Content-Length: " .. tostring(#body) .. "\r\nConnection: close\r\n\r\n" .. body
-end
+local reply = HttpReplyFixture.whole
 
 --- Runs `fetch` with `words` after the verb, over `script`; `fail_out`
 --- makes every write to standard output fail.
@@ -105,6 +96,15 @@ local function test_a_matching_digest_delivers_the_body(tmp: string)
   assert(assert(Fs.read(path)) == "hello")
 end
 
+--- A private file that a fetch writes again stays private.
+local function test_a_file_written_over_keeps_its_permissions(tmp: string)
+  local path = tmp .. "/private.txt"
+  assert(Fs.write(path, "old", 0x180)) -- 0600
+  local filed = run({ url, "-o", path }, { reply("200 OK", "", "hello") })
+  assert(filed.code == 0 and assert(Fs.read(path)) == "hello", filed.err)
+  assert(assert(Fs.stat(path)).mode & 0x1ff == 0x180)
+end
+
 local function test_a_digest_mismatch_names_both_and_sends_nothing(tmp: string)
   local wrong = string.rep("0", 64)
   local right = Hash.hex_sha256("hello")
@@ -153,8 +153,9 @@ local function test_a_redirect_loop_fails()
 end
 
 local function test_head_prints_the_status_and_headers()
-  local ran = run({ "head", url }, { reply("200 OK", "X-One: 1\r\nA-Two: b\r\n", "body") })
+  local ran = run({ "head", url }, { reply("200 OK", "X-One: 1\r\nA-Two: b\r\nX-Turned: \u{202E}\u{E9}\r\n", "body") })
   assert(ran.code == 0, ran.err)
+  assert(ran.out:find("x-turned: \\xE2\\x80\\xAE\u{E9}\n", 1, true), ran.out)
   assert(ran.out:find("^HTTP 200\n"), ran.out)
   assert(ran.out:find("x-one: 1\n", 1, true) and ran.out:find("a-two: b\n", 1, true), ran.out)
   local a_two, x_one = ran.out:find("a-two", 1, true), ran.out:find("x-one", 1, true)
@@ -240,8 +241,8 @@ local function test_credentials_never_reach_a_message_or_the_json(tmp: string)
   assert(mismatch.code == 1 and not mismatch.err:find("hunter2", 1, true), mismatch.err)
   local json = run({ "head", "--json", secret }, { reply("200 OK", "") })
   assert(json.code == 0 and not json.out:find("hunter2", 1, true), json.out)
-  -- libcurl (since 8.23.0) leaves userinfo out of the effective URL, the URL's own and a redirect's
-  -- (CVE-2026-94266), so what the JSON shows is without it before `redact_url` sees it.
+  -- [`Http`] leaves userinfo out of a response's URL, so what the JSON shows is without it before
+  -- `redact_url` sees it.
   assert(json.out:find('"url": "http://cosmic.test/data"', 1, true), json.out)
   local moved = run({ "head", "--json", "http://cosmic.test/data" }, {
     reply("302 Found", "Location: http://user:hunter2@cosmic.test/final\r\n"), reply("200 OK", "") })
@@ -251,17 +252,11 @@ local function test_credentials_never_reach_a_message_or_the_json(tmp: string)
   assert(refused.code == 5 and not refused.err:find("hunter2", 1, true), refused.err)
 end
 
-local function test_head_escapes_control_bytes_in_header_values()
+local function test_head_refuses_control_bytes_in_header_values()
   local ran = run({ "head", url }, { reply("200 OK", "X-Evil: a\027[31mb\1c\127d\te\r\n") })
-  if Client.teal then
-    -- The client in Teal refuses such a header.
-    assert(ran.code == 5, ran.out)
-    assert(ran.err:find("header X-Evil holds a control byte", 1, true) ~= nil and not ran.err:find("\027", 1, true), ran.err)
-    return
-  end
-  assert(ran.code == 0, ran.err)
-  assert(not ran.out:find("\027", 1, true), "an escape byte reached the terminal")
-  assert(ran.out:find("x-evil: a\\x1B[31mb\\x01c\\x7Fd\te\n", 1, true), ran.out)
+  -- [`Http`] refuses such a header.
+  assert(ran.code == 5, ran.out)
+  assert(ran.err:find("header X-Evil holds a control byte", 1, true) ~= nil and not ran.err:find("\027", 1, true), ran.err)
 end
 
 local function test_a_truncated_body_fails_after_what_arrived()
@@ -279,32 +274,12 @@ local function test_sha256_on_standard_output_with_a_bad_status_sends_nothing()
   assert(ran.err:find("HTTP 404", 1, true), ran.err)
 end
 
---- Serves b.pem (a leaf for 127.0.0.1 signed by ca.pem) over TLS on
---- loopback, answering each request's path from `replies` (404 where
---- none), and runs `body` with the server's https URL in a task of its run.
-local function serving_tls(replies: {string:string}, body: function(base: string))
-  assert(Net.serve{
-    listeners = { Net.tcp("127.0.0.1", 0) },
-    tls = Tls.certs(Tls.static({ { cert = fixture("b.pem"), key = fixture("b.key") } })),
-    on_error = function(_: string) end,
-    serve = function(conn: Net.Conn)
-      if not conn:handshake() then return end
-      local seen = ""
-      while not seen:find("\r\n\r\n", 1, true) do
-        local chunk, _ = conn:read()
-        if chunk == nil or chunk == false then return end
-        seen = seen .. chunk
-      end
-      local path = seen:match("^%u+ (%S+)") or ""
-      local _, _ = conn:write(replies[path] or reply("404 Not Found", ""))
-    end,
-    on_ready = function(addresses: {Net.Address}, server: Net.Server)
-      local port = assert(Array.at(addresses, 1).port)
-      local ok, trouble: boolean, any = pcall(body, "https://127.0.0.1:" .. tostring(port))
-      server:stop()
-      assert(ok, tostring(trouble))
-    end,
-  })
+--- Runs `body` with the https origin of a server that answers each
+--- request's path from `replies` (404 where none).
+local function serving_tls(replies: {string: Server.Reply}, body: function(origin: string))
+  HttpsFixture.serving(function(req: Server.Request): Server.Reply
+    return replies[req.path] or { status = 404 }
+  end, body)
 end
 
 --- A real https start, trusting ca.pem alone: a redirect to http is
@@ -324,7 +299,7 @@ local function test_a_real_https_start_refuses_a_redirect_to_http_and_follows_on
   end
   local closed = "127.0.0.1:" .. tostring(closed_port())
   local plain = "http://" .. closed .. "/plain"
-  serving_tls({ ["/down"] = reply("302 Found", "Location: " .. plain .. "\r\n") }, function(base: string)
+  serving_tls({ ["/down"] = { status = 302, headers = { Location = plain } } }, function(base: string)
     local refused = fetched({ base .. "/down" })
     assert(refused.code == 5 and refused.out == "", tostring(refused.code) .. " " .. refused.err)
     assert(refused.err:find("refused a redirect from https to http", 1, true) ~= nil, refused.err)
@@ -336,7 +311,7 @@ local function test_a_real_https_start_refuses_a_redirect_to_http_and_follows_on
   -- Allowed, to a plaintext server of the run's own, the body arrives.
   local listener = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
   local open_url = "http://127.0.0.1:" .. tostring(assert(listener.address.port)) .. "/plain"
-  serving_tls({ ["/down"] = reply("302 Found", "Location: " .. open_url .. "\r\n") }, function(base: string)
+  serving_tls({ ["/down"] = { status = 302, headers = { Location = open_url } } }, function(base: string)
     local plaintext = Poll.spawn(function()
       local conn = assert(listener:accept())
       local seen = ""
@@ -354,8 +329,8 @@ local function test_a_real_https_start_refuses_a_redirect_to_http_and_follows_on
   end)
   assert(listener:close())
   serving_tls({
-    ["/a"] = reply("302 Found", "Location: /b\r\n"),
-    ["/b"] = reply("200 OK", "", "secure"),
+    ["/a"] = { status = 302, headers = { Location = "/b" } },
+    ["/b"] = { status = 200, body = "secure" },
   }, function(base: string)
     local ran = fetched({ base .. "/a" })
     assert(ran.code == 0 and ran.out == "secure", tostring(ran.code) .. " " .. ran.err)
@@ -373,12 +348,11 @@ local function test_an_https_start_limits_redirects_to_https_unless_allowed()
 end
 
 local function test_a_refused_downgrade_is_named_plainly()
-  local curl = 'Protocol "http" is disabled (in redirect)'
-  local said = fetch.refusal(curl, { "https" })
+  local why = "http: a redirect to http, a scheme opts.redirect_protocols does not allow"
+  local said = fetch.refusal(why, { "https" })
   assert(said:find("refused a redirect from https to http", 1, true) ~= nil, said)
   assert(said:find("--allow-downgrade", 1, true) ~= nil, said)
-  assert(fetch.refusal("http: a redirect to http, a scheme opts.redirect_protocols does not allow", { "https" }) == said)
-  assert(fetch.refusal(curl, nil) == curl, "a fetch not limited to https says what curl said")
+  assert(fetch.refusal(why, nil) == why, "a fetch not limited to https says what Http said")
   assert(fetch.refusal("Could not resolve host", { "https" }) == "Could not resolve host")
 end
 

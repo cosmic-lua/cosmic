@@ -32,12 +32,12 @@ runs on every target, `cosmic build` needs every release core.
 
 ## install
 
-cosmic publishes a prerelease for most commits on main after CI passes
-on them. A commit has none when its run was cancelled or GitHub did not
-let the job tag it. There are no version numbers. Each Monday the newest
-prerelease is promoted to the latest release (`releases/latest`). Pick a release
-from the [releases page](https://github.com/cosmic-lua/cosmic/releases)
-or with
+cosmic publishes a prerelease of main once the full CI run passes on Linux and
+macOS: each day that main has changed, and some hours after a change lands. So
+most commits have none of their own. There are no version numbers. Each Monday
+the newest prerelease is promoted to the latest release (`releases/latest`).
+Pick a release from the [releases
+page](https://github.com/cosmic-lua/cosmic/releases) or with
 
 ```sh
 gh release list -R cosmic-lua/cosmic
@@ -101,7 +101,7 @@ cosmic's code is Teal, typed Lua: see [teal-language.org](https://teal-language.
 The tool documents itself, in a release binary too:
 
 - `cosmic help` lists every verb, and `cosmic help <verb>` describes one.
-- `cosmic docs` lists the standard library and the guides, and
+- `cosmic docs` lists your modules, the standard library and the guides, and
   `cosmic docs <name or words>` shows one or searches them all.
 - `cosmic docs quickstart` is a tour of the standard library, and
   `cosmic docs project` builds a first project: its files, tests,

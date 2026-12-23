@@ -11,12 +11,13 @@
 
 local Child = require("cosmic.child")
 local Fs = require("cosmic.fs")
-local sys = require("cosmic.sys")
 local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 local Clock = require("cosmic.clock")
+local Zig = require("internal.build.zig")
 local rebuild_lock = require("internal.build.rebuild_lock")
 local support = require("internal.build.test_support_fixture")
+local await = require("internal.build.await_fixture").await
 
 --- The program itself, which holds the lock against this process,
 --- started only to run a chunk (`lua`).
@@ -60,6 +61,34 @@ if hold_ns < 0 then local _, _ = Fs.take(Fs.stdin, 1) else local _, _ = Clock.sl
 assert(Fs.write(dir .. "/let-go", ""))
 ]]
 
+--- Waits for the lock of the tree at `%q`, having said that it asks, and prints what it took.
+local waiter = [[
+local Clock = require("cosmic.clock")
+local Fs = require("cosmic.fs")
+local root = %q
+local lock = require("internal.build.rebuild_lock")
+print("asking")
+print((lock.take(root, Clock.seconds(20))))
+local _, _ = Fs.take(Fs.stdin, 1)
+]]
+
+--- Takes the lock of the tree at `%q`, sets its build directory aside once another run has had time to wait, as
+--- `cosmic cache clean` does, and where `%s` is true makes another, with a lock file.
+local cleaner = [[
+local Clock = require("cosmic.clock")
+local Fs = require("cosmic.fs")
+local root = %q
+local dir = require("internal.build.paths").required(root)
+assert(require("internal.build.rebuild_lock").take(root, 0) == "held")
+print("held")
+assert(Clock.sleep(Clock.ms(300)))
+assert(Fs.mkdirs(dir .. ".next"))
+assert(Fs.write(dir .. ".next/rebuild.lock", ""))
+assert(Fs.rename(dir, dir .. ".pruning-1"))
+-- A run that asks only now may have made the directory first.
+if %s then local _, _ = Fs.rename(dir .. ".next", dir) end
+]]
+
 --- Asks once for the flock of the lock file of the tree at `%q`, as a
 --- run taking the lock asks first, and prints "taken" or "refused".
 local probe = [[
@@ -76,7 +105,7 @@ local function start(script: string, root: string, hold_ns?: integer): Child.Han
   local started = Test.cosmic({ "-e", script:format(root, hold_ns or -1) },
     { timeout_ns = Child.FOREVER, stdin = "stream", stdout = "stream" })
   local child = assert(Child.start(started.argv, started.options))
-  local line, trouble = Stream.lines(child.stdout_stream as Stream.Reader):read() -- checked: cast_refused
+  local line, trouble = Stream.lines(assert(child.stdout_stream)):read()
   if line == nil or line == false then error(tostring(trouble)) end
   return child, line
 end
@@ -162,17 +191,6 @@ local function test_a_waiting_run_takes_the_lock_once_let_go(tmp: string)
   end
 end
 
---- Waits up to 20 s for `holds` to return true, checking every 20 ms,
---- and returns true once it has.
-local function await(what: string, holds: function(): boolean): boolean
-  local deadline = Clock.monotonic_ns() + Clock.seconds(20)
-  while not holds() do
-    assert(Clock.monotonic_ns() < deadline, "gave up waiting for " .. what)
-    assert(sys.nanosleep(Clock.ms(20)))
-  end
-  return true
-end
-
 --- Asks for the lock of the tree at the first `%q` by [`rebuild_lock.hold`]
 --- as the role `%q`, and prints what it returned.
 local holding = [[
@@ -209,7 +227,7 @@ local function test_a_handed_lock_lets_a_write_on_but_not_a_test_run(tmp: string
     local got, _ = Fs.read(tmp .. "/test.out")
     local text = got or ""
     return text:find("waiting for it", 1, true) ~= nil
-  end)
+  end, Clock.seconds(20))
   local running, _ = test_run:try_wait()
   rebuild_lock.release()
   local ran = assert(test_run:wait(Clock.seconds(20)))
@@ -220,4 +238,51 @@ local function test_a_handed_lock_lets_a_write_on_but_not_a_test_run(tmp: string
   assert(ok, tostring(failure) .. "\n" .. test_text)
   assert(running ~= nil and not running.finished, "a handed test run went on:\n" .. test_text)
   assert(ran.ok and test_text:find("\ntrue \n$") ~= nil, test_text)
+end
+
+--- A run whose build directory is set aside while it waits for the lock holds the lock of the directory that is there
+--- after: one it makes, or one another run made. Where it is slow to ask, it asks in that directory, and the wait is not
+--- tested.
+local function test_a_wait_that_ends_in_a_removed_directory_takes_the_lock_of_the_next(tmp: string)
+  for _, remade in ipairs({ false, true }) do
+    local root = tree(tmp .. "/" .. tostring(remade))
+    local dir = support.build_dir(root)
+    assert(rebuild_lock.take(root, 0) == "held")
+    local started = Test.cosmic({ "-e", waiter:format(root) },
+      { timeout_ns = Child.FOREVER, stdin = "stream", stdout = "stream" })
+    local child = assert(Child.start(started.argv, started.options))
+    local said = Stream.lines(assert(child.stdout_stream))
+    assert(said:read() == "asking")
+    assert(Clock.sleep(Clock.ms(300)))
+    assert(Fs.mkdirs(dir .. ".next"))
+    assert(Fs.write(dir .. ".next/rebuild.lock", ""))
+    assert(Fs.rename(dir, dir .. ".pruning-1"))
+    -- A child that asks only now may have made the directory first.
+    if remade then local _, _ = Fs.rename(dir .. ".next", dir) end
+    rebuild_lock.release()
+    local line, trouble = said:read()
+    assert(line is string and line:find("^held") ~= nil, tostring(line) .. " " .. tostring(trouble))
+    assert(assert(Fs.status(dir .. "/rebuild.lock.pid")).exists, "no holder is named in the directory")
+    assert(probed(root) == "refused", "the lock is held on a file that is gone")
+    finish(child)
+  end
+end
+
+--- So does a boot.
+local function test_a_boot_s_wait_that_ends_in_a_removed_directory_takes_the_lock_of_the_next(tmp: string)
+  for _, remade in ipairs({ false, true }) do
+    local root = tree(tmp .. "/" .. tostring(remade))
+    local dir = support.build_dir(root)
+    local started = Test.cosmic({ "-e", cleaner:format(root, tostring(remade)) },
+      { timeout_ns = Child.FOREVER, stdin = "stream", stdout = "stream" })
+    local child = assert(Child.start(started.argv, started.options))
+    assert(Stream.lines(assert(child.stdout_stream)):read() == "held")
+    local found = ""
+    local status = Zig.with_lock(dir, {}, function(_env: {string:string}): integer
+      found = probed(root)
+      return 7
+    end)
+    assert(status == 7 and found == "refused", tostring(status) .. " " .. found)
+    finish(child)
+  end
 end

@@ -113,8 +113,8 @@ local function test_three_lists_are_tied_by_the_one_that_is_nil()
     "  if k == 1 then\n    return true, 1\n  elseif k == 2 then\n    return false, \"c\"\n  end\n  return nil, \"no\"\nend\n"
   Programs.stands(head .. "local v, why = f(3)\nif v == nil then\n  print(#why)\nelse\n  print(v, why)\nend\n", "2")
   assert(Programs.type_of(head .. "local v, why = f(1)\nif v ~= nil then\n  local seen = why\nend\n", "seen") == "integer | string")
-  -- `false` is a value of the second list, so a test of truth tells nothing.
-  Programs.refused(head .. "local v, why = f(3)\nif v then\n  print(why)\nelse\n  print(#why)\nend\n", "condition_type operand_type")
+  -- `false` is a value of the second list, so a test of truth leaves two lists where it fails.
+  Programs.refused(head .. "local v, why = f(3)\nif v then\n  print(why + 1)\nelse\n  print(#why)\nend\n", "condition_type")
 end
 
 local function test_a_function_that_assigns_a_local_leaves_it_untied()
@@ -181,12 +181,13 @@ local function test_each_place_that_keeps_the_first_value_alone_takes_its_option
   -- A declared type takes the optional, or says that nil is left over.
   stands("local got: integer? = parse(\"4\")\nprint(got)\n", "4")
   refused("local got: integer = parse(\"4\")\nprint(got)\n", "nil_not_allowed")
-  -- A `<close>` local, which Lua lets be nil.
+  -- A `<close>` local, which is never nil: `!` raises where nothing was opened, and a test narrows.
   local closer = "local class C\n  function __close(self)\n    print(\"closed\")\n  end\nend\n" ..
     "local function open(on: boolean): (C) | (nil, string)\n  if on then\n    local c: C = {}\n    return c\n  end\n" ..
     "  return nil, \"off\"\nend\n"
-  Programs.stands(closer .. "do\n  local c <close> = open(true)\n  print(c ~= nil)\nend\n", "true,closed")
-  Programs.stands(closer .. "do\n  local c <close> = open(false)\n  print(c == nil)\nend\n", "true")
+  Programs.stands(closer .. "do\n  local c <close> = open(true)!\n  print(\"held\")\nend\n", "held,closed")
+  Programs.stands(closer .. "local c = open(false)\nif c ~= nil then\n  local held <close> = c\nend\nprint(c == nil)\n", "true")
+  Programs.says(closer .. "local c <close> = open(false)\n", "close_not_closable", "which may be nil", "`open(false)!`")
 end
 
 local function test_a_call_that_may_fail_is_no_statement()
@@ -195,8 +196,58 @@ local function test_a_call_that_may_fail_is_no_statement()
   -- Discarding both values says so on purpose, and binding them is how the failure is read.
   stands("local _, _ = parse(\"x\")\nprint(\"on\")\n", "on")
   stands("local _, _ = pcall(error, \"x\")\nprint(\"on\")\n", "on")
+  -- One name that nothing reads drops the failure as the statement does.
+  Programs.says(HEAD .. "local _ = parse(\"x\")\n", "failure_ignored", "given to `_` alone", "`local v, why = parse(\"x\")`")
+  refused("local _: integer? = nil\n_ = parse(\"x\")\n", "failure_ignored")
+  refused("local _n = parse(\"x\")\n", "failure_ignored")
+  refused("local _: integer? = parse(\"x\")\n", "failure_ignored")
+  refused("local _ = pcall(error, \"x\")\n", "failure_ignored")
+  refused("local _n: integer? = nil\n_n = parse(\"x\")\n", "failure_ignored")
+  -- An unused name is told the discard that stands, not a name that would be refused.
+  local warnings = Programs.run(HEAD .. "local unread = parse(\"x\")\n").result.warnings
+  local warned = warnings[#warnings]
+  assert(warned ~= nil and warned.fix:find("`local _, _ = parse(\"x\")`", 1, true) ~= nil, if warned ~= nil then warned.fix else "none" end)
+  -- A name that is read keeps the value, and a call of one list has no failure to drop.
+  stands("local _n = parse(\"4\")\nprint(_n)\n", "4")
+  stands("local _: integer? = nil\n_ = parse(\"4\")\nprint(_)\n", "4")
+  stands("local function g(): integer\n  return 1\nend\nlocal _ = g()\nprint(\"on\")\n", "on")
+  stands("local _ = assert(parse(\"4\"))\nprint(\"on\")\n", "on")
   -- A call of one list is a statement as before.
   stands("local function g(): integer\n  print(\"g\")\n  return 1\nend\ng()\n", "g")
+end
+
+--- A call in parentheses or before the last value keeps its first value alone, and a name that nothing reads after it drops
+--- that as a name of its own does.
+local function test_one_unread_name_drops_no_failure_beside_another_value()
+  Programs.says(HEAD .. "local _ = (parse(\"x\"))\n", "failure_ignored", "`parse(\"x\")` answers one of 2 lists",
+    "`local v, why = parse(\"x\")`")
+  refused("local _ = ((parse(\"x\")))\n", "failure_ignored")
+  refused("local _, x = parse(\"x\"), 1\nprint(x)\n", "failure_ignored")
+  refused("local x, _ = 1, (parse(\"x\"))\nprint(x)\n", "failure_ignored")
+  refused("local _, _n = parse(\"x\"), (flag(true))\n", "failure_ignored failure_ignored")
+  refused("local x, _ = 1, parse(\"x\")\nprint(x)\n", "failure_ignored")
+  refused("local x, _m: integer, integer? = 1, nil\nx, _m = 2, parse(\"x\")\nprint(x)\n", "failure_ignored")
+  refused("local _: integer? = nil\n_ = (parse(\"x\"))\n", "failure_ignored")
+  refused("local _: integer? = nil\nlocal x = 0\nx, _ = 1, (parse(\"x\"))\nprint(x)\n", "failure_ignored")
+  -- A read before the assignment reads another value.
+  refused("local _n: integer? = 1\nprint(_n)\n_n = parse(\"x\")\n", "failure_ignored")
+  refused("local _n: integer? = 1\nfor _ = 1, 2 do\n  print(_n)\nend\nfor _ = 1, 2 do\n  _n = parse(\"x\")\nend\n", "failure_ignored")
+  refused("for _ = 1, 2 do\n  local _n: integer? = 1\n  print(_n)\n  _n = parse(\"x\")\nend\n", "failure_ignored")
+  -- An `if` expression, the right of `or`, and `or nil` hand on what the call inside them kept.
+  refused("local n = 1\nlocal _ = if n > 0 then parse(\"x\") else 1 end\n", "failure_ignored")
+  refused("local n = 1\nlocal _ = if n > 0 then 1 elseif n > -1 then (parse(\"x\")) else parse(\"y\") end\n", "failure_ignored failure_ignored")
+  refused("local _ = parse(\"x\") or nil\n", "failure_ignored")
+  refused("local _ = parse(\"x\") or parse(\"y\")\n", "failure_ignored")
+  stands("local n = 1\nlocal _n = if n > 1 then parse(\"x\") else 1 end\nprint(_n)\n", "1")
+  -- One that a later statement, the next pass of a loop or a function reads is kept.
+  stands("local _, x = parse(\"x\"), 1\nprint(_, x)\n", "nil\t1")
+  stands("local _n: integer? = 1\nprint(_n)\n_n = parse(\"x\")\nprint(_n)\n", "1,nil")
+  stands("local _n: integer? = 1\nfor _ = 1, 2 do\n  print(_n)\n  _n = parse(\"x\")\nend\n", "1,nil")
+  stands("local _n: integer? = 1\nlocal function show()\n  print(_n)\nend\n_n = parse(\"4\")\nshow()\n", "4")
+  -- A named value, and a value of its own, drop nothing unseen; nor does one name for each value.
+  stands("local x, _, _ = 1, parse(\"x\")\nprint(x)\n", "1")
+  stands("local n, _ = parse(\"4\"), 1\nprint(n)\n", "4")
+  stands("local _ = (parse(\"4\") or 1)\nprint(\"on\")\n", "on")
 end
 
 local function test_the_fix_names_a_binding_the_checker_takes()
@@ -244,6 +295,28 @@ local function test_assert_passes_the_list_that_is_no_failure()
     "`assert` tells none of them apart")
   -- In `assert(x, f())`, `x` is what `assert` tests: the call is no value there.
   refused("print(assert(true, parse(\"x\")))\n", "alternatives_as_value")
-  -- Elsewhere a call that may fail is still no value.
-  refused("print(parse(\"4\"))\n", "alternatives_as_value")
+end
+
+local function test_a_call_that_may_fail_is_passed_whole_where_every_value_is_any()
+  -- `print` takes whichever list the call returns, the failure included, so none is dropped.
+  stands("print(parse(\"4\"))\n", "4")
+  stands("print(parse(\"x\"))\n", "nil\tnot a number: x")
+  stands("print(select(2, parse(\"x\")))\n", "not a number: x")
+  stands("local function show(...: any)\n  print(...)\nend\nshow(1, parse(\"4\"))\nshow(2, parse(\"x\"))\n",
+    "1\t4,2\tnil\tnot a number: x")
+  -- Where it is not the last argument, the first value alone is kept, as an optional.
+  stands("print(parse(\"4\"), 1)\n", "4\t1")
+  -- Where the lists differ in length and the parameters are counted, one of them does not fit.
+  refused("print(tostring(parse(\"4\")))\n", "alternatives_as_value")
+end
+
+--- The lists of a last value stand after the values before it, for the names given and for the values returned.
+local function test_a_last_value_of_several_lists_after_another_value_keeps_its_place()
+  refused("local x, v = 1, parse(\"7\")\nif v ~= nil then\n  print(v:upper(), x)\nend\n", "not_indexable")
+  stands("local x, v, why = 1, parse(\"7\")\nif v ~= nil then\n  print(v + x, why)\nend\n", "8\tnil")
+  refused("local x, v = \"\", 0\nx, v = 1, parse(\"7\")\nprint(x, v)\n", "not_assignable nil_not_allowed")
+  stands("local v: integer? = 0\nlocal x = 1\nx, v = 1, parse(\"7\")\nprint(x, v)\n", "1\t7")
+  refused("local function f(): (integer) | (nil, string)\n  return \"text\", parse(\"7\")\nend\nprint(f())\n", "not_assignable")
+  refused("local function f(): (string, integer) | (string, nil, string)\n  return 1, parse(\"7\")\nend\nprint(f())\n", "not_assignable")
+  stands("local function f(): (string, integer) | (string, nil, string)\n  return \"text\", parse(\"7\")\nend\nprint(f())\n", "text\t7")
 end

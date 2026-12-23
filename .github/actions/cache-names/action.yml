@@ -20,7 +20,7 @@
         "working-directory": ".",
         env: {
           LEG: "${{ inputs.leg }}",
-          VENDOR: "${{ hashFiles('bin/zig.pin', 'build.zig', 'internal/build/aws_lc.zig', 'build.zig.zon', 'internal/build/zig.tl', 'vendor/**', '!vendor/tzdata/**', '!vendor/cacert/**', '!vendor/onecrl/**', '!vendor/htmx/**', '!vendor/htmx-ext-sse/**', '!vendor/wpt-url/**', '!vendor/html5lib-tokenizer/**', '!vendor/wpt-html-parsing/**', 'patch/**', 'core/ares_config.h', 'core/curl_config.h', 'core/xz_config/**', 'core/darwin-compat/**', 'core/checked-libc/**') }}",
+          VENDOR: "${{ hashFiles('bin/zig.pin', 'build.zig', 'internal/build/aws_lc.zig', 'internal/build/vendor_libs.zig', 'build.zig.zon', 'internal/build/zig.tl', 'vendor/**', '!vendor/tzdata/**', '!vendor/cacert/**', '!vendor/onecrl/**', '!vendor/htmx/**', '!vendor/htmx-ext-sse/**', '!vendor/wpt-url/**', '!vendor/html5lib-tokenizer/**', '!vendor/wpt-html-parsing/**', 'patch/**', 'core/ares_config.h', 'core/bytes.h', 'core/chars.h', 'core/expat_config.h', 'core/simd_text.cpp', 'core/simd_text.h', 'core/xz_config/**', 'core/vendor_symbols.zig', 'core/darwin-compat/**', 'core/checked-libc/**') }}",
           CORE: "${{ hashFiles('core/*.c', 'core/*.h', 'core/*.zig', 'test/portable/*.c') }}",
         },
         run: "exec sh .github/scripts/cache-names.sh",
