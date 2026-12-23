@@ -71,21 +71,30 @@ function symbols.named_types(qualifier: string, public: string): string
       "t.symbol = substr(r.ref, length(b.name) + 2) WHERE NOT (t.source_symbol = t.symbol AND EXISTS (SELECT 1 " ..
       "FROM kinds h WHERE h.module = t.module AND h.symbol = t.symbol AND h.source_symbol <> h.symbol))"
   end
+  -- `bare.signature` up to the last `<` before its first `>`, the `<` included: what stands before type arguments that
+  -- hold none of their own.
+  local before = "substr(signature, 1, instr(signature, '>') - 1)"
+  local opened = "rtrim(" .. before .. ", replace(" .. before .. ", '<', ''))"
   local columns = "SELECT t.id, t.module, t.source_symbol "
   local source = "replace(d.source_symbol, ':', '.')"
   return "WITH RECURSIVE kinds AS MATERIALIZED (SELECT id, module, symbol, source_symbol, signature FROM " ..
     qualifier .. "docs WHERE symbol <> '' AND " ..
     "(kind IN ('record', 'interface', 'enum') OR signature GLOB 'type * = *')), " ..
-    -- Each name a declaration refers to: the one after `=`, less the `end` of a record that closes on an alias's line, or
-    -- each base after `is`. A piece of any other type (`function(): a.B, c.D`) may name one too, which no page asks for.
+    -- Each declaration that refers to another, less its type arguments and parameters, the innermost first: `Holds<string>`
+    -- names `Holds`, and the ` is ` of `State<T is Some>` lists no base.
+    "bare(id, signature) AS (SELECT id, signature FROM kinds WHERE signature GLOB 'type * = *' OR " ..
+    "signature GLOB '*record * is *' OR signature GLOB '*interface * is *' " ..
+    "UNION ALL SELECT id, substr(" .. opened .. ", 1, length(" .. opened .. ") - 1) || " ..
+    "substr(signature, instr(signature, '>') + 1) FROM bare WHERE signature GLOB '*<*>*'), " ..
+    -- Each name a declaration refers to: the one after `=` or each base
+    -- after `is`. A piece of any other type (`function(): a.B, c.D`) may name one too, which no page asks for.
     "split(id, ref, rest) AS (SELECT id, '', CASE WHEN signature GLOB 'type * = *' " ..
     "THEN substr(signature, instr(signature, ' = ') + 3) ELSE substr(signature, instr(signature, ' is ') + 4) END " ..
-    "|| ',' FROM kinds WHERE signature GLOB 'type * = *' OR signature GLOB '*record * is *' OR " ..
-    "signature GLOB '*interface * is *' " ..
+    "|| ',' FROM bare WHERE signature NOT GLOB '*<*>*' AND (signature GLOB 'type * = *' OR " ..
+    "signature GLOB '*record * is *' OR signature GLOB '*interface * is *') " ..
     "UNION ALL SELECT id, trim(substr(rest, 1, instr(rest, ',') - 1)), " ..
     "substr(rest, instr(rest, ',') + 1) FROM split WHERE rest <> ''), " ..
-    "refs AS MATERIALIZED (SELECT id, iif(ref GLOB '* end', substr(ref, 1, length(ref) - 4), ref) AS ref " ..
-    "FROM split WHERE ref <> ''), " ..
+    "refs AS MATERIALIZED (SELECT id, ref FROM split WHERE ref <> ''), " ..
     "named(id, module, source_symbol) AS (" ..
     columns .. "FROM kinds p JOIN refs r ON r.id = p.id " .. through("p.module") .. " AND " .. public ..
     " UNION " .. columns .. "FROM named n JOIN kinds t ON t.module = n.module " ..
