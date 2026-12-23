@@ -36,8 +36,9 @@ local record Analyzer
   --- the function's.
   record CatalogEntry
     symbol: string
-    --- The literal text of the returned message, its dynamic parts left out. An entry exists only when at least six
-    --- of its characters are letters.
+    --- The literal text of the returned message, each dynamic part left as one byte 1, so that
+    --- [`cosmic.errors`] can tell the pieces apart. An entry exists only when at least six of its characters are
+    --- letters.
     message: string
     line: integer
   end
@@ -169,14 +170,22 @@ local function next_place(chunk: Ast.Chunk, stats: {Ast.Stat}, index: integer, c
   return token.y, token.x
 end
 
+--- What stands in a cataloged message for a part the source does not write out.
+local HOLE <const> = "\1"
+
+--- `text`, or "" where it holds no literal part.
+local function literal(text: string): string
+  return if text:find("[^\1]") ~= nil then text else "" end
+end
+
 --- A `return nil, $MSG`-shaped statement's message expression, reduced to whatever of it is a literal: a plain string
 --- leaf reads as its own text, a `..` concatenation reads as both sides joined the same way, `a or b` as the first of
 --- the two with any text, a [`cosmic.failure`] constructor (`Failure.new($MSG)`, `Failure.at($MSG, ...)` and the like)
 --- reads as its message, `Failure.within(why, $CONTEXT)` as its context, `Failure.system(errno, path, $MSG)` and
 --- `Failure.of_errno(errno, $MSG)` as their message, `refuse(...)` as its argument with the most text,
---- `($FORMAT):format(...)` as the format without its directives, and anything else (another call, a variable)
---- contributes nothing. A message built entirely from such a case reduces to `""`, which nothing is
---- cataloged for.
+--- `($FORMAT):format(...)` as the format with each directive a [`HOLE`], and anything else (another call, a variable)
+--- contributes nothing, a [`HOLE`] beside literal text. A message built entirely from such a case reduces to `""`,
+--- which nothing is cataloged for.
 local function static_text(chunk: Ast.Chunk, node: Ast.Node?): string
   if node == nil then
     return ""
@@ -184,7 +193,8 @@ local function static_text(chunk: Ast.Chunk, node: Ast.Node?): string
     -- The message as the source means it, an escape decoded.
     return node.value
   elseif (node.kind == "Binary") and node.op == ".." then
-    return static_text(chunk, node.left) .. static_text(chunk, node.right)
+    local left, right = static_text(chunk, node.left), static_text(chunk, node.right)
+    return literal((if left == "" then HOLE else left end) .. (if right == "" then HOLE else right end))
   elseif (node.kind == "Binary") and node.op == "or" then
     local first = static_text(chunk, node.left)
     return if first ~= "" then first else static_text(chunk, node.right) end
@@ -214,9 +224,9 @@ local function static_text(chunk: Ast.Chunk, node: Ast.Node?): string
   elseif (node.kind == "MethodCall") and node.name == "format" then
     -- `%%` is the one directive that writes a character of its own.
     local text = static_text(chunk, node.object):gsub("%%([-+ #0-9.]*)(.)", function(flags: string, letter: string): string
-      return if flags == "" and letter == "%" then "%" else "" end
+      return if flags == "" and letter == "%" then "%" else HOLE end
     end)
-    return text
+    return literal(text)
   end
   return ""
 end
@@ -423,17 +433,21 @@ local function function_head(chunk: Ast.Chunk, lines: {string}, first: integer, 
   return head_text(chunk, lines, first, Node.base(body).first - 1)
 end
 
---- The signature of the type declaration `node`: its first line, or, where it lists the types it is, its head to the end
---- of that list, which may be on other lines or have members after it. The docs read the list from here
---- ([`internal.cosmic.alias_members`]).
+--- The signature of the type declaration `node`: all of one written on one line and of an alias, the head of one that lists
+--- the types it is, to the end of that list, which may be on other lines or have members after it, and the first line of
+--- any other. The docs read the list and an alias's target from here ([`internal.cosmic.alias_members`]).
 local function type_signature(chunk: Ast.Chunk, lines: {string}, node: Ast.Node): string
+  local base = Node.base(node)
   local declared = Node.declared(node)
   local supers: {Ast.TypeName} = if declared ~= nil then declared.supers else {} end
   local listed: Ast.Node? = supers[#supers]
   -- A record's array part comes before the interface it lists.
   if listed == nil and node.kind == "Record" then listed = node.array end
-  if listed == nil then return line_at(lines, line_of(chunk, node)) end
-  return head_text(chunk, lines, Node.base(node).first, Node.base(listed).last)
+  if listed ~= nil then return head_text(chunk, lines, base.first, Node.base(listed).last) end
+  if node.kind == "Alias" or token_at(chunk.tokens, base.last).yend == token_at(chunk.tokens, base.first).y then
+    return head_text(chunk, lines, base.first, base.last)
+  end
+  return line_at(lines, line_of(chunk, node))
 end
 
 --- The head of a function declaration `stat`.
@@ -694,43 +708,10 @@ local function catalog_of(chunk: Ast.Chunk, scoped: Scopes.Scoped, docs: {Analyz
   return out
 end
 
---- A record field's declaration on one line, however many the source spent on it: from the line its type starts on to
---- the end of its type. A comment inside the signature is left out, as it would swallow the words after it once the
---- lines are joined.
-local function field_signature(chunk: Ast.Chunk, lines: {string}, member: Ast.Member): string
-  local tokens = chunk.tokens
+--- A record member's declaration on one line, however many the source spent on it and whatever else its line holds.
+local function member_signature(chunk: Ast.Chunk, lines: {string}, member: Ast.Member): string
   local base = Node.base(member)
-  local start = base.first
-  if (member.kind == "FieldDecl") then
-    start = Node.base(member.type).first
-  end
-  local first, last = token_at(tokens, start), token_at(tokens, base.last)
-  if last.yend == first.y then
-    return line_at(lines, first.y)
-  end
-  -- Where a comment starts on each line the type spans.
-  local comment_at: mut {integer: integer} = {}
-  for at = start + 1, base.last do
-    for _, comment in ipairs(tokens.comments[at] or {}) do
-      if comment_at[comment.y] == nil then
-        comment_at[comment.y] = comment.x
-      end
-    end
-  end
-  local parts: mut {string} = {}
-  for line_no = first.y, last.yend do
-    local line = lines[line_no] or ""
-    local to = #line
-    if line_no == last.yend then
-      to = last.xend
-    end
-    local cut = comment_at[line_no]
-    if cut ~= nil and line_no ~= last.yend and cut - 1 < to then
-      to = cut - 1
-    end
-    parts[#parts + 1] = line:sub(1, to)
-  end
-  return String.trim((table.concat(parts, " "):gsub("%s+", " ")))
+  return head_text(chunk, lines, base.first, base.last)
 end
 
 --- The kind a type declaration is documented as.
@@ -760,7 +741,7 @@ local function members_docs(chunk: Ast.Chunk, lines: {string}, symbol: string, m
         if pass == (if meta then 2 else 1 end) then
           local name = symbol .. "." .. member.name.name
           table.insert(out, { symbol = name, source_symbol = name, exported = false,
-            kind = if meta then "metamethod" else "field" end, signature = field_signature(chunk, lines, member),
+            kind = if meta then "metamethod" else "field" end, signature = member_signature(chunk, lines, member),
             text = doc_text(member.doc), line = first_token(chunk, member.type).y })
         end
       elseif pass == 1 and nested ~= nil and ((member.kind == "Record") or (member.kind == "Interface") or (member.kind == "Class") or
@@ -772,7 +753,7 @@ local function members_docs(chunk: Ast.Chunk, lines: {string}, symbol: string, m
       elseif pass == 1 and nested ~= nil then
         local name = symbol .. "." .. nested.name.name
         table.insert(out, { symbol = name, source_symbol = name, exported = false, kind = "field",
-          signature = field_signature(chunk, lines, member), text = doc_text(nested.name.doc), line = line })
+          signature = member_signature(chunk, lines, member), text = doc_text(nested.name.doc), line = line })
       elseif (member.kind == "Method") then
         -- TODO: drop the metamethod half of this branch (`__x` is a method of a class), once the tree writes the
         -- `__close` of a metatable as the metamethod field the new checker takes: the tree writes it as a
@@ -1676,9 +1657,9 @@ local POLICY_FIX <const> = "correct the policy: `cosmic docs Test.Policy` lists 
 --- is held to the rules its own fields are ([`Test.needs_of`]'s), and read as the declaration it stands for.
 local function inputs_of(chunk: Ast.Chunk): ({PolicyRules.Declared}) | (nil, SourceParse.Problem)
   local tokens = chunk.tokens
-  --- The line a call's arguments start on: where a call is placed.
-  local function args_line(call: Ast.Call): integer
-    return token_at(tokens, Node.base(call.callee).last + 1).y
+  --- Where a call stands.
+  local function place_of(call: Ast.Call): Lexer.Place
+    return Lexer.span(tokens, Node.base(call).first, Node.base(call).last)
   end
   --- The refusal of the policy for `why`, at the tokens of `node`.
   local function refusal(node: Ast.Node, why: string, fix: string): SourceParse.Problem
@@ -1687,7 +1668,6 @@ local function inputs_of(chunk: Ast.Chunk): ({PolicyRules.Declared}) | (nil, Sou
   end
   local names: mut {string: boolean} = {}
   local found: Ast.Call? = nil
-  local found_line = 0
   local callees: mut {integer: boolean} = {}
   for _, stat in ipairs(chunk.body.stats) do
     if (stat.kind == "Local") then
@@ -1700,11 +1680,10 @@ local function inputs_of(chunk: Ast.Chunk): ({PolicyRules.Declared}) | (nil, Sou
       local call = stat.call
       if (call.kind == "Call") and names_policy(call.callee, names) then
         if found ~= nil then
-          return nil, refusal(call, "a module declares its policy once; line " .. tostring(found_line) .. " did already",
+          return nil, refusal(call, "a module declares its policy once; line " .. tostring(place_of(found).y) .. " did already",
             "put both in one call")
         end
         found = call
-        found_line = args_line(call)
         callees[Node.base(call.callee).id] = true
       end
     end
@@ -1743,7 +1722,7 @@ local function inputs_of(chunk: Ast.Chunk): ({PolicyRules.Declared}) | (nil, Sou
   if data == nil then
     return nil, refused_for(why)
   end
-  local declared, trouble = PolicyRules.declared(data, found_line)
+  local declared, trouble = PolicyRules.declared(data, place_of(found))
   if declared == nil then
     return nil, refused_for(trouble)
   end

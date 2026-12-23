@@ -1018,7 +1018,8 @@ check at the entry of a function for each typed parameter
 It hands the hook the values and the kinds the declared types admit. A
 value of another kind is a row of kind `parameter` at the line of the
 caller. So is a table that is no instance of the class a parameter
-declares, where the module declares the class above the function.
+declares. Each module names the classes of its top level to the run as it
+loads, so a check knows a class of any module by its name.
 
 A parameter declared under `cosmic/` or `internal/cosmic/` raises there,
 "parameter violated at <caller>: ...". So the first violation fails the
@@ -1047,10 +1048,13 @@ those not checked are:
 - an assignment to a `local` after its declaration
 - a value typed `any`, a type variable or `Coroutine`
 
-A check compares the kind of the value, and that an integer of an enum is
-one of its members. So it does not see a wrong element of an array, a
-string that its enum does not have, or a table of another class, but for a
-parameter of a class its own module declares above it.
+A check compares the kind of the value, that an integer of an enum is one
+of its members, and that a table is an instance of the class declared. So
+it does not see a wrong element of an array, a string that its enum does
+not have, or a table of another shape than its record's. A table of a
+metatable the run has no name for (one that a test made, or of a class
+whose module loaded before the hooks) passes for an instance of any
+class.
 
 The compile is keyed apart from an unchecked one
 ([`importer.checked_tool`]). cosmic's callers are typed Teal, so a module
@@ -1150,9 +1154,9 @@ one).
 
 CI runs the whole suite so in the `checked` job's `narrowing` phase
 (`cosmic-ci platform checked-narrowing`): whole
-on the scheduled run and a manual run of main, in three shares at once
-(`--check-types --shard I/3`, jobs `linux-x86_64-checked-narrowing-1` to
-`-3`) on a manual run of a branch, and one share of four on a train
+on the scheduled run and a manual run of main, in four shares at once
+(`--check-types --shard I/4`, jobs `linux-x86_64-checked-narrowing-1` to
+`-4`) on a manual run of a branch, and one share of four on a train
 (`linux-x86_64-checked-narrowing-2of4`), the next train the next. It stands on the
 checked verdicts of earlier runs, as the legs' suites stand on theirs
 (ci/README.md's "what runs where"). A pull request runs so the test modules it

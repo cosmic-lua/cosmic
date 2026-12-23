@@ -107,6 +107,17 @@ local numbers: {string: {integer}} = {
   ["delete_module"] = { 176, 106 },
   ["setxattr"] = { 188, 5 },
   ["fsetxattr"] = { 190, 7 },
+  ["getxattr"] = { 191, 8 },
+  ["lgetxattr"] = { 192, 9 },
+  ["fgetxattr"] = { 193, 10 },
+  ["listxattr"] = { 194, 11 },
+  ["llistxattr"] = { 195, 12 },
+  ["flistxattr"] = { 196, 13 },
+  ["getxattrat"] = { 464, 464 },
+  ["listxattrat"] = { 465, 465 },
+  ["inotify_init"] = { 253 },
+  ["inotify_init1"] = { 294, 26 },
+  ["inotify_add_watch"] = { 254, 27 },
   ["removexattr"] = { 197, 14 },
   ["tkill"] = { 200, 130 },
   ["futex"] = { 202, 98 },
@@ -256,6 +267,7 @@ local function verdict(value: integer): string
     if errno == 1 then return "EPERM" end
     if errno == 25 then return "ENOTTY" end
     if errno == 38 then return "ENOSYS" end
+    if errno == 95 then return "EOPNOTSUPP" end
     return "errno " .. tostring(errno)
   end
   return string.format("0x%x", value)
@@ -910,14 +922,13 @@ end
 --- Below Landlock ABI 3 nothing holds a truncation but the write right an
 --- open's access mode asks of Landlock, so a process not held by a domain
 --- that handles truncation (`truncate_held`) is refused truncate, and
---- O_TRUNC beside O_RDONLY or the access mode 3, which ask none, and could
+--- O_TRUNC beside O_RDONLY, which asks none, and could
 --- otherwise empty any file its user may write. What truncates only a file
 --- open to write stays.
 local function test_a_truncation_by_path_is_allowed_only_where_landlock_holds_it()
   local by_path = {
     call("truncate", "EPERM", 0, 0),
-    call("open", "EPERM", 0, O_TRUNC), call("open", "EPERM", 0, O_TRUNC | 3),
-    call("openat", "EPERM", -100, 0, O_TRUNC), call("openat", "EPERM", -100, 0, O_TRUNC | 3),
+    call("open", "EPERM", 0, O_TRUNC), call("openat", "EPERM", -100, 0, O_TRUNC),
     call("openat", "EPERM", -100, 0, O_CREAT | O_TRUNC, 0x1a4),
   }
   local held: mut {Case} = {}
@@ -928,7 +939,7 @@ local function test_a_truncation_by_path_is_allowed_only_where_landlock_holds_it
     call("ftruncate", "allow", 3, 0), call("creat", "allow", 0, 0x1a4),
     call("open", "allow", 0, O_TRUNC | 1), call("open", "allow", 0, O_TRUNC | 2),
     call("openat", "allow", -100, 0, O_TRUNC | 1), call("openat", "allow", -100, 0, O_TRUNC | 2),
-    call("openat", "allow", -100, 0, O_CREAT | O_TRUNC | 1, 0x1a4), call("openat", "allow", -100, 0, 3),
+    call("openat", "allow", -100, 0, O_CREAT | O_TRUNC | 1, 0x1a4),
     -- The mode is held to no special bit either way.
     call("openat", "EPERM", -100, 0, O_CREAT | O_TRUNC | 1, 0x9ed),
     call("open", "EPERM", 0, O_CREAT | O_TRUNC, 0x4ed),
@@ -950,6 +961,49 @@ local function test_a_truncation_by_path_is_allowed_only_where_landlock_holds_it
   -- No other hold stands in for it.
   holds_on_both({}, by_path, { scoped = true, unix_held = true, limits_held = true,
     pids_held = true, network_held = true, unix = true, inet = true })
+end
+
+--- An open to neither read nor write, the access mode 3, asks no right of
+--- Landlock and gives a descriptor of the file all the same: refused,
+--- whatever else is held.
+local function test_an_open_for_neither_reading_nor_writing_is_refused()
+  local promise_sets: {{string}} = { {}, { "fork", "jit", "fattr" }, { "setid" }, { "nest" } }
+  for _, promises in ipairs(promise_sets) do
+    for _, held in ipairs({ false, true }) do
+      holds_on_both(promises, {
+        call("open", "EPERM", 0, 3), call("openat", "EPERM", -100, 0, 3),
+        call("open", "EPERM", 0, 3 | O_CREAT, 0x1a4), call("openat", "EPERM", -100, 0, 3 | O_TRUNC),
+        call("open", "allow", 0, 0), call("openat", "allow", -100, 0, 1), call("openat", "allow", -100, 0, 2),
+      }, { truncate_held = held, names_held = held })
+    end
+  end
+end
+
+--- Landlock holds neither a watch nor a read of an extended attribute by
+--- path, so a process with no root of its own that shows its grants alone
+--- (`names_held`) has neither. An attribute of a file it opened it reads.
+local function test_watches_and_attributes_by_path_are_allowed_only_in_a_root_of_grants()
+  local refused = {
+    call("inotify_init", "ENOSYS"), call("inotify_init1", "ENOSYS", 0),
+    call("inotify_add_watch", "ENOSYS", 3, 0, 0x100),
+    call("getxattr", "EOPNOTSUPP"), call("lgetxattr", "EOPNOTSUPP"), call("getxattrat", "EOPNOTSUPP"),
+    call("listxattr", "EOPNOTSUPP"), call("llistxattr", "EOPNOTSUPP"), call("listxattrat", "EOPNOTSUPP"),
+  }
+  local allowed: mut {Case} = {}
+  for _, case in ipairs(refused) do
+    allowed[#allowed + 1] = call(case.name, "allow", table.unpack(case.args))
+  end
+  local opened = { call("fgetxattr", "allow", 3), call("flistxattr", "allow", 3) }
+  local promise_sets: {{string}} = { {}, { "fork", "jit", "fattr", "setid" }, { "nest" } }
+  for _, promises in ipairs(promise_sets) do
+    holds_on_both(promises, refused)
+    holds_on_both(promises, opened)
+    holds_on_both(promises, allowed, { names_held = true })
+    holds_on_both(promises, opened, { names_held = true })
+  end
+  -- No other hold stands in for it.
+  holds_on_both({}, refused, { scoped = true, unix_held = true, limits_held = true, pids_held = true,
+    network_held = true, truncate_held = true, unix = true, inet = true })
 end
 
 --- The program `restrict_self` adds where no grant gives `x`, over whatever
@@ -1021,7 +1075,7 @@ end
 
 --- Every number from 0 through the reviewed table's end, with every
 --- combination of promises, ends in a return the kernel accepts: allowed,
---- or refused as one of the four errnos, never off the end of the program.
+--- or refused as one of the errnos it names, never off the end of the program.
 local function test_every_call_gets_an_answer()
   for _, arch in ipairs(ARCHES) do
     for mask = 0, 15 do
@@ -1036,7 +1090,7 @@ local function test_every_call_gets_an_answer()
             { pid = 9, unix = unix, inet = inet }))
           for number = 0, process.PROMISE_CALLS_REVIEWED + 2 do
             local got = verdict(run(insns, audit_of(arch), number, {}))
-            assert(got == "allow" or got == "EPERM" or got == "ENOSYS" or got == "ENOTTY",
+            assert(got == "allow" or got == "EPERM" or got == "ENOSYS" or got == "ENOTTY" or got == "EOPNOTSUPP",
               arch .. " " .. tostring(number) .. " is " .. got)
           end
         end

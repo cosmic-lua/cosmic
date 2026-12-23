@@ -639,6 +639,8 @@ local record Run
   private: boolean
   used: Used
   mut problems: mut {Driver.Problem}
+  --- The functions told that their reason is no string ([`not_a_string`]), by name, as [`dotted`] reads it.
+  mistyped: mut {string: boolean}
   unplaced: mut {string}
   sites: mut {string: integer}
   --- The name the exemption tables key the code of each node under, by id.
@@ -695,6 +697,18 @@ local function declared_results(run: Run, rets: Ast.Rets?): {Types.Type}?
   return out
 end
 
+--- A name with its method colon read as a dot: `M.R:f` and `M.R.f` are one field.
+local function dotted(name: string): string
+  return (name:gsub(":", "."))
+end
+
+--- Reports that the reason of the function `name`, declared at the token `at`, is no `string`.
+local function not_a_string(run: Run, at: integer, name: string)
+  run.mistyped[dotted(name)] = true
+  report(run, "reason_not_string", at, name .. ": a failure's reason is exactly a string; this second result is not",
+    "declare it `string`, and return \"\" for it on success")
+end
+
 --- Rules 2 to 5 over a function [`check_function`] found fallible: `declared` its results, `effect` whether the first is
 --- a boolean, `value` whether it admits nil.
 local function rules_2_to_5(run: Run, fn: Ast.Node, parts: Parts, stand_in: boolean, declared: {Types.Type},
@@ -706,8 +720,7 @@ local function rules_2_to_5(run: Run, fn: Ast.Node, parts: Parts, stand_in: bool
     -- A boolean beside a count (`boolean, integer`) is two results, not a failure; beside a value that admits nil, an
     -- integer is an error code standing where the reason belongs.
     if (value and tag_of(second) == "integer") or holds(second, "string") then
-      report(run, "reason_not_string", at, name .. ": a failure's reason is exactly a string; this second result is not",
-        "declare it `string`, and return \"\" for it on success")
+      not_a_string(run, at, name)
     end
     return
   end
@@ -1931,6 +1944,12 @@ local function check_exports(run: Run, exported: {Exported})
       elseif said[key] ~= true then
         -- A field that may be one of several functions is told once.
         said[key] = true
+        if #results == 2 and not variadic and (tag_of(results[1]) == "boolean" or admits_nil(results[1])) and
+            holds(results[2], "string") then
+          -- A value and its reason once the reason is a string: no record is missing.
+          if run.mistyped[dotted(e.name)] ~= true then not_a_string(run, e.token, e.name) end
+          continue
+        end
         report(run, "results_not_a_record", e.token, e.name .. ": an exported function answers one result, or a value or an " ..
             "effect and its reason", "answer a record to hand back more")
       end
@@ -1944,11 +1963,6 @@ end
 local record Defined
   node: Ast.Node
   exported: Exported
-end
-
---- A name with its method colon read as a dot: `M.R:f` and `M.R.f` are one field.
-local function dotted(name: string): string
-  return (name:gsub(":", "."))
 end
 
 --- The function nodes that define the exported functions: a function statement named as one is exported (`function M.f`), and
@@ -2503,7 +2517,7 @@ function SyntaxContracts.check(subject: Subject, given?: Rules.Exemptions, decla
   local run: Run = {
     subject = subject, index = index_of(subject), exemptions = given or Rules.own_exemptions(), declared = declared or {},
     private = private == true,
-    used = { exempt = {}, parsing = {}, casts = {}, modes = {} }, problems = {}, unplaced = {}, sites = {}, scopes = {}, statics = {},
+    used = { exempt = {}, parsing = {}, casts = {}, modes = {} }, problems = {}, unplaced = {}, sites = {}, scopes = {}, statics = {}, mistyped = {},
   }
   run.scopes = scope_names(run.index, bound_names(subject))
   for _, n in ipairs(run.index.order) do

@@ -368,12 +368,12 @@ local function test_a_catalog_message_is_read_through_a_failure_constructor()
     "end"))
   assert(#found.catalog == 4, tostring(#found.catalog))
   assert(support.nth(found.catalog, 4).message == "the lock is held", support.nth(found.catalog, 4).message)
-  assert(support.nth(found.catalog, 1).message == "store: the key is ", support.nth(found.catalog, 1).message)
+  assert(support.nth(found.catalog, 1).message == "store: the key is \1", support.nth(found.catalog, 1).message)
   assert(support.nth(found.catalog, 2).message == "sessions: store", support.nth(found.catalog, 2).message)
-  assert(support.nth(found.catalog, 3).message == "child: start: ", support.nth(found.catalog, 3).message)
+  assert(support.nth(found.catalog, 3).message == "child: start: \1", support.nth(found.catalog, 3).message)
 end
 
---- A message built by `("..."):format(...)` is cataloged as its format without the directives, `%%` read as the `%` it
+--- A message built by `("..."):format(...)` is cataloged as its format with a byte 1 for each directive, `%%` read as the `%` it
 --- writes, whether it stands alone, in a constructor or in a `refuse`; a `refuse` that makes the Failure of a
 --- `return nil, refuse(...)` is read as one that returns both, and `why or Failure.new(...)` as the Failure it makes.
 local function test_a_catalog_message_is_read_through_a_format_and_a_refuse()
@@ -397,9 +397,9 @@ local function test_a_catalog_message_is_read_through_a_format_and_a_refuse()
   assert(#found.catalog == 5, tostring(#found.catalog))
   assert(support.nth(found.catalog, 5).message == "the entry is cut short", support.nth(found.catalog, 5).message)
   assert(support.nth(found.catalog, 4).message == "the count gave no row", support.nth(found.catalog, 4).message)
-  assert(support.nth(found.catalog, 1).message == "key:  holds  of 100% sure bytes at ", support.nth(found.catalog, 1).message)
-  assert(support.nth(found.catalog, 2).message == " is not an array", support.nth(found.catalog, 2).message)
-  assert(support.nth(found.catalog, 3).message == " text ends early", support.nth(found.catalog, 3).message)
+  assert(support.nth(found.catalog, 1).message == "key: \1 holds \1 of 100% sure bytes at \1", support.nth(found.catalog, 1).message)
+  assert(support.nth(found.catalog, 2).message == "\1 is not an array", support.nth(found.catalog, 2).message)
+  assert(support.nth(found.catalog, 3).message == "\1 text ends early", support.nth(found.catalog, 3).message)
 end
 
 --- A failure that a function returned by a top-level one gives is cataloged under the documented field of the type the
@@ -478,7 +478,7 @@ local function test_csv_parse_refusals_are_cataloged()
       "csv: after a closing quote, expected the delimiter or the end of the line" }) do
     assert(symbols[want] == "refused", want)
   end
-  assert(symbols["csv: the record has , the header "] == "refused", "the record count refusal")
+  assert(symbols["csv: the record has \1\1, the header \1"] == "refused", "the record count refusal")
 end
 
 --- A refusal through the chunk's [`Failure.refuser`] is cataloged with the prefix the refuser gives it, as a program

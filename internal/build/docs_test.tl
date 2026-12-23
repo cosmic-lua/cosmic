@@ -3090,6 +3090,122 @@ local function test_a_type_takes_members_through_a_required_module(dir: string)
     found("Shadow.Entry.path"))
 end
 
+--- A base with type arguments, one listed after an array part, and an alias of a type with arguments hand on what the
+--- type itself declares.
+local function test_a_type_takes_members_from_a_base_with_type_arguments(dir: string)
+  local db = built(dir, {
+    ["cosmic/hold.tl"] = source(
+      "--- Holds.",
+      "local record Hold",
+      "  --- Something that holds a value.",
+      "  interface Holds<T>",
+      "    --- What it holds.",
+      "    held: T",
+      "    --- Takes the value out.",
+      "    take: function(self: Holds<T>, wait: integer): T",
+      "  end",
+      "  --- Two values.",
+      "  interface Pair<A, B>",
+      "    --- The second.",
+      "    second: B",
+      "  end",
+      "end",
+      "",
+      "return Hold"),
+    ["cosmic/user.tl"] = source(
+      "--- Users.",
+      "local Hold = require(\"cosmic.hold\")",
+      "",
+      "local record User",
+      "  --- One of its own module.",
+      "  interface Near<T is string>",
+      "    --- How near.",
+      "    near: integer",
+      "  end",
+      "  --- A string, held.",
+      "  interface G is Hold.Holds<string>",
+      "  end",
+      "  --- Nested arguments, and a base after them.",
+      "  interface Both<T is string> is Hold.Pair<Hold.Holds<string>, integer>, Near<string>",
+      "  end",
+      "  --- A list that holds a string.",
+      "  record List is {string}, Hold.Holds<string>",
+      "  end",
+      "  --- The type under another name.",
+      "  type Alias = Hold.Holds<string>",
+      "end",
+      "",
+      "return User"),
+  })
+  local looked = assert(docs.view({ db }, { true }))
+  local function page(query: string): string
+    return table.concat(assert(Doc.render(looked, support.nth(assert(Doc.lookup(looked, query)), 1))), "\n")
+  end
+  for _, name in ipairs({ "User.G", "User.List" }) do
+    local shown = page(name)
+    assert(shown:find("  inherited fields:\n    held: T -- What it holds.", 1, true), shown)
+    assert(shown:find("  inherited methods:\n    take(wait: integer): T -- Takes the value out.", 1, true), shown)
+  end
+  local alias = page("User.Alias")
+  assert(alias:find("  fields:\n    held: T -- What it holds.", 1, true), alias)
+  local both = page("User.Both")
+  assert(both:find("    second: B -- The second.", 1, true) and both:find("    near: integer -- How near.", 1, true), both)
+  assert(#assert(Doc.lookup(looked, "User.G.held")) == 1)
+  -- What a public declaration names is found in SQL by the same rule.
+  local rows = assert(db:rows("SELECT d.source_symbol FROM docs d WHERE d.module = 'cosmic.hold' AND d.id IN (" ..
+      symbols.named_types("main.", "p.module = 'cosmic.user'") .. ") ORDER BY d.id"))
+  local named: mut {string} = {}
+  for _, row in ipairs(rows) do
+    named[#named + 1] = row:text(1)
+  end
+  assert(table.concat(named, " ") == "Hold.Holds Hold.Holds.held Hold.Holds.take Hold.Pair Hold.Pair.second",
+    table.concat(named, " "))
+end
+
+--- Each member of a type written on one line is shown as it is declared, not as the line.
+local function test_a_type_on_one_line_shows_each_member_alone(dir: string)
+  local db = built(dir, {
+    ["cosmic/line.tl"] = source(
+      "--- Lines.",
+      "local record Line",
+      "  --- A place.",
+      "  record Point x: integer mut y?: integer end",
+      "  --- What names it.",
+      "  record Names type P = Line.Point end",
+      "  --- A list, wrapped.",
+      "  type Points = {",
+      "    Line.Point -- one of them",
+      "  }",
+      "  interface Base plain: string end",
+      "  record Outer interface In is Line.Base end end",
+      "end",
+      "",
+      "return Line"),
+  })
+  local rows = assert(db:rows("SELECT symbol, signature FROM docs WHERE module = 'cosmic.line' AND symbol GLOB '[NP]*' ORDER BY id"))
+  local found: mut {string} = {}
+  for _, row in ipairs(rows) do
+    found[#found + 1] = row:text(1) .. " = " .. row:text(2)
+  end
+  local want = {
+    "Point = record Point x: integer mut y?: integer end",
+    "Point.x = x: integer",
+    "Point.y = mut y?: integer",
+    "Names = record Names type P = Line.Point end",
+    "Names.P = type P = Line.Point",
+    "Points = type Points = { Line.Point }",
+  }
+  assert(table.concat(found, "\n") == table.concat(want, "\n"), table.concat(found, "\n"))
+  local looked = assert(docs.view({ db }, { true }))
+  local page = table.concat(assert(Doc.render(looked, support.nth(assert(Doc.lookup(looked, "Names.P")), 1))), "\n")
+  assert(page:find("    x: integer", 1, true), page)
+  -- The base is the nested type's, not the outer record's.
+  page = table.concat(assert(Doc.render(looked, support.nth(assert(Doc.lookup(looked, "Line.Outer")), 1))), "\n")
+  assert(not page:find("plain", 1, true), page)
+  page = table.concat(assert(Doc.render(looked, support.nth(assert(Doc.lookup(looked, "Outer.In")), 1))), "\n")
+  assert(page:find("plain", 1, true), page)
+end
+
 --- A public source covers the modules its database records as public
 --- and no other, whatever they are named: a module of the library's
 --- namespace it does not record is not listed or found, and one of a

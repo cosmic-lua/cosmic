@@ -162,8 +162,8 @@ kernel                               Linux; macOS
     lua 5.5                          vendored, patched (patch/)
     sqlite3, its ext/misc functions  vendored, patched (patch/)
     miniz, yyjson                    vendored, patched (patch/)
-    bzip2, xz, zstd, c-ares, expat,  vendored pristine
-    nanopb, sha1dc, aws-lc
+    c-ares, expat, aws-lc            vendored, patched (patch/)
+    bzip2, xz, zstd, nanopb, sha1dc  vendored pristine
     regex                            the core's own C, a Pike VM
     argon2                           intended
     syscall table                    C, one function per syscall
@@ -485,9 +485,9 @@ reaches nothing its wrapper does not. what keeps a raw call off the
 public surface is that nothing names it: no type, no doc row. and
 nothing the checker accepts reaches it by accident.
 
-[`internal.cosmic.testing`] is the one exception. its five namespace
-calls (`mount`, `umount2`, `unshare`, `setns`, `chroot`) are real in
-every core, and have no [`cosmic.sys`] wrapper, because the sandbox
+[`internal.cosmic.testing`] is the one exception. its six namespace
+calls (`mount`, `umount2`, `pivot_root`, `unshare`, `setns`, `chroot`)
+are real in every core, and have no [`cosmic.sys`] wrapper, because the sandbox
 tests need them on every core. They grant nothing a program could not
 do by starting `mount` or `unshare`. the kernel, and the filter of any
 sandbox the caller is in, are what refuse them. Its `hold_waits` is real

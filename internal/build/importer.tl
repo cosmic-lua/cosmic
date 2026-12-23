@@ -139,6 +139,8 @@ local record importer
   --- on purpose hand one in ([`importer.telling`]); a lookup, which says a refusal in a line of its own, does not.
   record Outcome
     mut refused: boolean
+    --- Whether a file checked alone was refused for a `require` of a module that is not there; a tree's compile says none.
+    mut unfound?: boolean
     tell?: function(string)
     patience_ns?: integer
   end
@@ -401,10 +403,10 @@ local function analyzer_named(code?: importer.Code): string?, string
   return CodeHash.identity({
     names = modules, whole = true,
     head = (if code ~= nil then code.basis else Store.meta("runtime_basis") end) or "",
-    source = function(name: string): string?, string
+    hash = CodeHash.of(function(name: string): string?, string
       local source, _ = read.source(name)
       return source, ""
-    end,
+    end),
   })
 end
 
@@ -521,7 +523,7 @@ end
 --- source, a built tool by the source it carries.
 local function receivers_identity(db: Database): string?, string
   local read = if Store.booting() then CodeHash.staged(db) else CodeHash.carried(Store.source, Store.withheld) end
-  return CodeHash.identity({ names = CodeWalk.receivers_modules, whole = true, source = read.source })
+  return CodeHash.identity({ names = CodeWalk.receivers_modules, whole = true, hash = CodeHash.of(read.source) })
 end
 
 --- Forgets every compile, and the record-field uses found with it, when the code that finds those uses has changed since:
@@ -2241,7 +2243,7 @@ end
 --- compile cached with the one never serves a request for the other,
 --- nor for none.
 function importer.checked_tool(tool: string, wraps?: boolean): string
-  return Hash.hex_sha256(tool .. (if wraps == true then "\0fact-wraps\0parameter-checks\0return-checks\0field-checks\0class-checks\0counted" else "\0run-time-checks" end))
+  return Hash.hex_sha256(tool .. (if wraps == true then "\0fact-wraps\0parameter-checks\0return-checks\0field-checks\0class-names\0counted" else "\0run-time-checks" end))
 end
 
 --- What a compile that asked to be reused stood on, and what it made.
