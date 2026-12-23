@@ -54,7 +54,7 @@ local function test_a_train_runs_its_share_and_what_its_change_reaches()
     local whole = case.whole == true
     assert(code == 0, where)
     assert((said:find(quarter, 1, true) ~= nil) == (not whole), where)
-    assert((said:find('"shard": "4/4"}, ' .. NARROWING .. "]", 1, true) ~= nil) == whole, where)
+    assert((said:find('"shard": "6/6"}, ' .. NARROWING .. "]", 1, true) ~= nil) == whole, where)
     assert((said:find("join=run", 1, true) ~= nil) == whole, where)
     assert((said:find("alone=run", 1, true) ~= nil) == (case.alone == true), where)
   end
@@ -65,7 +65,7 @@ end
 local function test_what_it_cannot_tell_runs_whole()
   for _, broken in ipairs({ "fetch", "diff" }) do
     local said, code = chosen(SHARE, { "lang/x.tl" }, broken)
-    assert(code == 0 and said:find('"4/4"', 1, true) ~= nil and said:find("join=run", 1, true) ~= nil and
+    assert(code == 0 and said:find('"6/6"', 1, true) ~= nil and said:find("join=run", 1, true) ~= nil and
         said:find("alone", 1, true) == nil, broken .. ": " .. said)
   end
   local _, failed = chosen(SHARE, { "lang/x.tl" }, "log")

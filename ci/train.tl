@@ -287,10 +287,7 @@ local CHECKED_JOBS <const> = "^linux%-x86_64%-checked"
 --- Those of them that ran one, as ci/train_suites.tl names them.
 local SHARED_JOBS <const> = "^linux%-x86_64%-checked.*%-%dof%d$"
 --- The jobs a train runs only where its share is wide, or its change is.
-local WIDE_JOBS: {string:boolean} = {
-  ["linux-x86_64-checked-1"] = true, ["linux-x86_64-checked-2"] = true,
-  ["linux-x86_64-checked-3"] = true, ["linux-x86_64-checked-4"] = true,
-}
+local WIDE_JOBS <const> = "^linux%-x86_64%-checked%-%d$"
 --- The most error annotations GitHub keeps of a step.
 local MOST_KEPT <const> = 10
 --- The most commits a comment names.
@@ -1129,7 +1126,7 @@ end
 local function widened(share: TrainSuites.Share, failed: FailedJobs.Run): TrainSuites.Share
   local wide, gate_alone = share.wide, true
   for _, job in ipairs(failed.jobs) do
-    wide = wide or WIDE_JOBS[job.name] == true
+    wide = wide or job.name:find(WIDE_JOBS) ~= nil
     gate_alone = gate_alone and job.name == GATE
   end
   -- The gate fails alone where no share of a suite entered a C function: most often of the checked one, whose shares
