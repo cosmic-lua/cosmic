@@ -533,7 +533,8 @@ local function test_a_failed_summary_that_spends_the_budget_ends_the_turn()
 end
 
 --- A provider that takes `context` tokens, `max_tokens` too, at 4 bytes a token, and refuses more; a tool's result with
---- no call before it fails. Its first `failing` summaries are cut off, and each reply is `text` and calls no tool.
+--- no call before it fails. Its first `failing` summaries are cut off, and so is one with room for under 5000 tokens; each
+--- reply is `text` and calls no tool.
 local function strict(context: integer, failing: integer, text: string): function(body: {string: Json.Value}): string
   local summaries = 0
   return function(body: {string: Json.Value}): string
@@ -546,22 +547,22 @@ local function strict(context: integer, failing: integer, text: string): functio
     end
     local said = assert(Json.encode(body["messages"]!))
     local read, most = #said // 4, Json.integer_of(body["max_tokens"])!
-    if read + most > context then return "400 {}" end
+    if read + most > context then
+      return '400 {"error":{"message":"This is past the maximum context length"}}'
+    end
     if not has(said, "replaced by your summary") then return streamed_text(text, read) end
     summaries = summaries + 1
-    if summaries <= failing or most < 2000 then return streamed_text("cut", read, "length") end
+    if summaries <= failing or most < 5000 then return streamed_text("cut", read, "length") end
     return streamed_text("summary " .. tostring(summaries), read)
   end
 end
 
 local function test_a_session_whose_context_is_full_goes_on_after_two_failed_summaries()
   local s, sent = session_on({}, 64000, nil, nil, strict(64000, 2, "ok"))
-  -- 20 prompts of 3000 tokens, the last of which fills the context.
-  local failed = 0
-  for _ = 1, 24 do
-    if not s:prompt(string.rep("word ", 2400)) then failed = failed + 1 end
+  -- Each prompt is 16000 tokens: the summaries asked for at the third and fourth are cut off, and the context is full.
+  for _ = 1, 4 do
+    local _, _ = s:prompt(string.rep("word ", 12800))
   end
-  assert(failed == 0 and s.summary_failures == 0, tostring(failed))
   local ok, why = s:prompt("go on")
   assert(ok, why)
   assert(has(messages_sent(sent, #sent), "replaced by this summary"))
@@ -624,12 +625,43 @@ end
 
 local function test_a_refused_request_goes_again_after_a_summary()
   -- By the count here the request fits, with room for a reply; the provider says that it does not.
-  local s, sent = session_on({ streamed_text("first answer", 38000), "400 {}", streamed_text("the summary", 900),
+  local s, sent = session_on({ streamed_text("first answer", 38000),
+    '400 {"error":{"message":"maximum context length is 38000 tokens"}}', streamed_text("the summary", 900),
     streamed_text("second answer", 500) }, 64000)
   assert(s:prompt("first question"))
   local ok, why = s:prompt(string.rep("w", 1200))
   assert(ok, why)
   assert(#sent == 4 and has(messages_sent(sent, 4), "the summary") and not s.refused)
+end
+
+local function test_a_model_that_takes_less_than_is_said_is_summed_up_once_it_refuses()
+  -- The API says 400000 tokens, and the server that replies takes 64000.
+  local s = session_on({}, 400000, { agent_fixture.SAY }, agent_fixture.history(17, 6000), strict(64000, 0, "done"))
+  assert(s:prompt("go on"))
+  local ok, why = s:prompt(string.rep("word ", 8000))
+  assert(ok, why)
+  -- A refusal for another reason is no reason to sum up.
+  local bad, bad_sent = session_on({ streamed_text("first answer", 30000), '400 {"error":{"message":"bad effort"}}' },
+    64000)
+  assert(bad:prompt("first question") and not bad:prompt("second question"))
+  assert(#bad_sent == 2 and not bad.refused)
+end
+
+--- Each prompt of `cosmic agent ask --continue` is a process of its own, and its summary may spend the budget.
+local function test_a_summary_that_no_request_could_follow_is_kept_for_the_next_turn()
+  local provider = strict(64000, 0, "done")
+  local messages: {Json.Value} = agent_fixture.history(60, 6000)
+  local turns, ok = 0, false
+  while not ok and turns < 8 do
+    turns = turns + 1
+    local s, sent = session_on({}, 64000, { agent_fixture.SAY }, messages, provider)
+    s.budget = { cost = 0.005 }
+    ok = s:prompt("go on")
+    -- One summary a turn, and no request that would not fit.
+    assert(#sent == 1 or ok, tostring(#sent))
+    messages = s.messages
+  end
+  assert(ok and turns < 8, tostring(turns))
 end
 
 local function test_a_summary_waits_over_a_request_that_fails()

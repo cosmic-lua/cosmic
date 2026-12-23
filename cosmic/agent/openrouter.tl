@@ -34,8 +34,9 @@
 --- what came since. Where the conversation leaves no room in the context
 --- for a summary of 8000 tokens, or a summary was refused or cut off, it
 --- covers fewer of the oldest steps, and the next request sends the rest
---- whole; where that does not fit either, one more summary covers the
---- first and the steps after it. The context is read once a run from
+--- whole. Where that does not fit either, by the count here or as the
+--- provider says, further summaries each cover the one before and the
+--- steps after it. The context is read once a run from
 --- OpenRouter's list of the model's endpoints; where it cannot be (a
 --- router such as openrouter/auto has no one context), the limit is 100k
 --- tokens. A step larger than the context still fails, with the

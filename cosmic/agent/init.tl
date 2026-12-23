@@ -487,9 +487,9 @@ local record Agent
     --- its reply is kept headed by it, as a compaction block. It waits for a reply, over a request that fails. Nil where
     --- none waits.
     mut summed?: {text: string, from: integer}
-    --- How many summaries in a row were refused, cut off or empty: each more, the next may cover half as much.
+    --- How many summaries in a row were refused (HTTP 400), cut off or empty: each more, the next may cover half as much.
     mut summary_failures: integer
-    --- Whether the last request was refused, as one that does not fit the model's context is, however few tokens it
+    --- Whether the last request was refused as one that does not fit the model's context is, however few tokens it
     --- counts for here.
     mut refused: boolean
     --- The most each turn may spend ([`Agent.Budget`]); nil for no limit.
@@ -1551,8 +1551,8 @@ local function sum_up(s: Agent.Session, spent: Spent, cut: integer): boolean, in
     (asked.cache_write_1h or 0)
   spent.cost = spent.cost + (asked.cost or 0)
   local _, _ = keep_request(s, asked)
-  -- One not answered, or refused for what may pass, says nothing of how much it covered.
-  if asked.status == 200 or asked.status == 400 then s.summary_failures = s.summary_failures + 1 end
+  -- One not answered, or broken off, says nothing of how much it covered.
+  if reply ~= nil or asked.status == 400 then s.summary_failures = s.summary_failures + 1 end
   if reply == nil or reply["stop_reason"] == "max_tokens" then return false, asked.status end
   local words: mut {string} = {}
   for _, item in ipairs(Json.array_of(reply["content"]) or {}) do
@@ -1567,6 +1567,21 @@ local function sum_up(s: Agent.Session, spent: Spent, cut: integer): boolean, in
   return true, asked.status
 end
 
+--- What a provider says of a request that does not fit its model's context, each in its own words.
+local TOO_LONG <const>: {string} = { "context", "token", "too long", "too large", "length" }
+
+--- Whether `r`, a request of `s` that failed, was refused as one that does not fit: it says so, or by the count here it
+--- is one that a summary may help.
+local function too_long(s: Agent.Session, r: Sessions.Request): boolean
+  local compact_at = s.provider.compact_at
+  if r.status ~= 400 or compact_at == nil then return false end
+  local said = (r.reply or ""):lower()
+  for _, words in ipairs(TOO_LONG) do
+    if said:find(words, 1, true) ~= nil then return true end
+  end
+  return to_read(s) >= compact_at(s.context)
+end
+
 --- Whether the next request of `s`, which reads `reads` tokens, would leave its reply less than `room` of the model's
 --- context, or the last was refused.
 local function overfull(s: Agent.Session, reads: integer, room: integer): boolean
@@ -1575,14 +1590,16 @@ local function overfull(s: Agent.Session, reads: integer, room: integer): boolea
 end
 
 --- Whether `s`'s conversation is to be summed up before its next request: its provider's server compacts none, and that
---- request would read past [`Provider.compact_at`]. The first message the summary leaves out ([`cut_of`]), or nil.
+--- request would read past [`Provider.compact_at`], or was refused as too long. The first message the summary leaves out ([`cut_of`]), or nil.
 local function crowded(s: Agent.Session): integer?
   local compact_at = s.provider.compact_at
   -- One message is a prompt that nothing came before.
   if compact_at == nil or s.provider.summary == nil or #s.messages < 2 then return nil end
   local most, reads = compact_at(s.context), to_read(s)
   -- With a summary waiting, one more only where the request would not fit with it.
-  if reads < most or (s.summed ~= nil and not overfull(s, reads, LEAST_TOKENS)) then return nil end
+  if (reads < most and not s.refused) or (s.summed ~= nil and not overfull(s, reads, LEAST_TOKENS)) then
+    return nil
+  end
   local found = cut_of(s, reads)
   if found == nil then return nil end
   local cut, before = found.at, found.covers
@@ -1610,6 +1627,18 @@ local function learn_read(s: Agent.Session)
   end
 end
 
+--- Keeps the summary that waits in `s` as a message of its own, where no reply is to head: the next turn, in another
+--- process too, goes on from it rather than pay for it again.
+local function keep_summary(s: Agent.Session): boolean, string
+  local summed = s.summed
+  if summed == nil then return true, "" end
+  local added, why = add(s, { role = "assistant", carried = #s.messages - summed.from + 1,
+    content = Json.array({ { type = "compaction", content = summed.text } }) })
+  if not added then return false, why end
+  s.summed, s.read, s.read_to = nil, nil, nil
+  return true, ""
+end
+
 local function loop(s: Agent.Session): boolean, string
   local spent: Spent = { tokens = 0, cost = 0.0, turns = 0, started = Clock.monotonic_ns() }
   local budget = s.budget
@@ -1634,14 +1663,15 @@ local function loop(s: Agent.Session): boolean, string
     while cut ~= nil do
       local came, status = sum_up(s, spent, cut)
       if stopped(s) then return stop(s) end
-      -- Where the summary spent the budget, one request still goes: its reply keeps the summary, which the next turn
-      -- would else pay for again, and end the same way. One that failed leaves nothing to keep.
+      -- Where the summary spent the budget, one request still goes, unless it needs one more summary to fit.
       summary_over = spent_why(s, spent)
-      if not came and summary_over ~= nil then
+      local next_cut = crowded(s)
+      if summary_over ~= nil and (not came or next_cut ~= nil) then
         s.spent = true
-        return finish(s, false, summary_over .. "; the summary of the conversation failed")
+        local _, _ = keep_summary(s)
+        return finish(s, false, summary_over .. (if came then "; the conversation needs one more summary"
+          else "; the summary of the conversation failed" end))
       end
-      local next_cut = if summary_over == nil then crowded(s) else nil end
       if not came then
         -- A refused one cost nothing: one of fewer messages may fit. One cut off is worth another only where nothing
         -- else can be sent.
@@ -1659,14 +1689,15 @@ local function loop(s: Agent.Session): boolean, string
       local _, _ = keep_request(s, request)
       if stopped(s) then return stop(s) end
       if summary_over ~= nil then
-        -- The one request past the budget: resumed, the turn would pay for the summary again.
+        -- The one request past the budget: none more goes this turn, and the summary is kept for the next.
         s.spent = true
+        local _, _ = keep_summary(s)
         return finish(s, false, summary_over .. "; its last request failed: " .. why)
       end
       -- One refused, which cost nothing, may fit with more of the conversation summed up.
-      if request.status == 400 and not s.refused then
-        s.refused = true
-        if not summary_failed and spent_why(s, spent) == nil and crowded(s) ~= nil then continue end
+      s.refused = too_long(s, request)
+      if s.refused and not summary_failed and spent_why(s, spent) == nil and crowded(s) ~= nil then
+        continue
       end
       return false, why
     end
