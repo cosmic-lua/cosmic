@@ -652,6 +652,10 @@ local function test_a_c2n_handler_past_its_limit_is_ended()
   end
   with_server(control, 1, handle, "", function(url: string)
     local client = assert(Control.connect({ url = url, machine = machine, control_key = control.public }))
+    Test.raises(function()
+      local _, _ = client:poll({ node = node, disco = disco.public, hostname = "x", c2n_timeout_ns = -1,
+        on_netmap = function(_: ControlMap.NetMap) end })
+    end, "c2n_timeout_ns")
     local ended = Poll.notifier()
     local closer = Poll.spawn(function()
       assert(ended:wait(Clock.seconds(5)), "the handler was not ended")
