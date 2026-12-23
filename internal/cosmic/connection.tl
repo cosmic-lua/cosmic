@@ -617,9 +617,10 @@ local class SocketConn is Duplex
     if not self.open then return false, "net: the connection is closed" end
     local session, why = client:session(if self.carrier ~= nil then false else self.fd end, server_name)
     if session == nil then
-      self.read_failure = why
-      self.write_failure = why
-      return false, why
+      local said = tostring(why)
+      self.read_failure = said
+      self.write_failure = said
+      return false, said
     end
     self.session = session
     local done, failed = self:handshake()
@@ -631,9 +632,10 @@ local class SocketConn is Duplex
     end
     local accepted, refused = client:accepts(Tls.info(session))
     if not accepted then
-      self.read_failure = refused
-      self.write_failure = refused
-      return false, refused
+      local said = tostring(refused)
+      self.read_failure = said
+      self.write_failure = said
+      return false, said
     end
     return true, ""
   end
@@ -653,9 +655,10 @@ local class SocketConn is Duplex
     if config == nil then
       local loaded, why = certs:load()
       if not loaded then
-        self.read_failure = why
-        self.write_failure = why
-        return false, why
+        local said = tostring(why)
+        self.read_failure = said
+        self.write_failure = said
+        return false, said
       end
       config = assert(certs:config(), "tls: a load that succeeded left no configuration")
     end

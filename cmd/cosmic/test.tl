@@ -88,7 +88,7 @@ local function limits_of(parsed: Flags.Parsed, checked: boolean): State.Limits?,
   local function positive(value: string, what: string): integer?, string
     local number = math.tointeger(tonumber(value))
     if number == nil or number < 1 then
-      return nil, what .. " must be a positive whole number, not " .. value
+      return nil, what .. " must be a positive whole number, not " .. (if value == "" then "\"\"" else value end)
     end
     return number, ""
   end
@@ -179,7 +179,7 @@ local function mutation_run(root: string, asked: string, parsed: Flags.Parsed): 
   local absolute, absolute_trouble = Fs.absolute(file)
   if absolute == nil then
     log:complain("test: --mutate: " .. tostring(absolute_trouble))
-    return 2
+    return 5
   end
   if absolute:sub(1, #root + 1) ~= root .. "/" then
     log:complain("test: --mutate: " .. file .. " is not in the tree at " .. root)
@@ -220,12 +220,18 @@ local function options_of(argv: {string}): Read
   local root, root_trouble = Fs.absolute(".")
   if root == nil then
     log:complain("test: " .. tostring(root_trouble))
-    return { code = 1 }
+    return { code = 5 }
   end
   local parsed, parse_trouble = Flags.parse(argv, 2, assert(Verb.spec))
   if parsed == nil then
     log:complain("test: " .. parse_trouble)
     return { code = 2 }
+  end
+  for _, word in ipairs(parsed.words) do
+    if word == "" then
+      log:complain("test: an empty word names no test; name a file, a directory, a module or a test (test_x)")
+      return { code = 2 }
+    end
   end
   local mutated = parsed.values["--mutate"]
   -- A quiet run's one line is of a run of tests that says no more: these ask it to print something.
@@ -307,7 +313,7 @@ local function options_of(argv: {string}): Read
   local absent = TestSelection.absent(selectors, root)
   if #absent > 0 then
     log:complain(TestSelection.unmatched(absent, root))
-    return { code = 1 }
+    return { code = 5 }
   end
   local list = parsed.set["--list"] == true
   if list then

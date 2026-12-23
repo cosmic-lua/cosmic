@@ -96,7 +96,7 @@ end
 local host_limits <const>: {string} = {
   "No space left on device", "Operation not permitted", "Permission denied",
   "Invalid argument", "Function not implemented", "not implemented", "Landlock",
-  "seccomp", "namespace", "own /proc", "root could not be built",
+  "seccomp", "namespace", "own /proc",
 }
 
 --- Whether `trouble` names a limit of the host rather than a defect.

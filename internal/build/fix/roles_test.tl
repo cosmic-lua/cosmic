@@ -1,6 +1,7 @@
 --- [`internal.build.fix.roles`] over tiny sources: the part each token plays, read from the tree and not from its
 --- neighbours, and the regions that hold a type's tokens.
 local Lexer = require("lang.lexer")
+local Nodes = require("internal.build.fix.nodes")
 local Parser = require("lang.parser")
 local Roles = require("internal.build.fix.roles")
 
@@ -11,7 +12,7 @@ local function roles_of(source: string): string
   for _, err in ipairs(parsed.errors) do
     error(source .. ": " .. err.msg)
   end
-  local roled = Roles.of(parsed.chunk)
+  local roled = Roles.of(Nodes.of(parsed.chunk))
   local out: mut {string} = {}
   for i = 1, Lexer.count(lexed.tokens) - 1 do
     local region = Roles.region(roled, i)

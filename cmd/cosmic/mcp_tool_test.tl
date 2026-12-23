@@ -53,5 +53,5 @@ local function test_a_server_is_found_on_the_path(tmp: string)
   })
   local ran = assert(Child.run(started.argv, started.options))
   -- It answers nothing, so the verb fails, but it ran, with its words.
-  assert(ran.code == 1 and Fs.read(tmp .. "/ran") == "word\n", ran.stderr)
+  assert(ran.code == 5 and Fs.read(tmp .. "/ran") == "word\n", ran.stderr)
 end

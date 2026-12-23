@@ -1,7 +1,8 @@
 --- The check that a train's ref holds no cache ([`RefCaches.check`]).
 local Fs = require("cosmic.fs")
 local Env = require("cosmic.env")
-local Github = require("ci.github")
+local GithubApi = require("ci.github_api")
+local StepEnv = require("ci.step_env")
 local String = require("cosmic.string")
 local Shape = require("cosmic.shape")
 
@@ -19,10 +20,14 @@ local CACHE_LIST <const> = Shape.record_of("CacheList")
 
 --- How many caches `ref` holds in `repository`; nil where GitHub does
 --- not say.
-local function caches_of(host: Github.Host, repository: string, ref: string): integer?
-  local pages = Github.ask(host, "repos/" .. repository .. "/actions/caches?ref=" .. ref .. "&per_page=1", false,
-    LOOKUP_SECONDS)
-  local listed, _ = CACHE_LIST:decode_into((pages or {})[1] or "")
+local function caches_of(client: GithubApi.Client, step: StepEnv.Step, repository: string, ref: string): integer?
+  local text, why = GithubApi.object(client, "GET", "repos/" .. repository .. "/actions/caches?ref=" .. ref ..
+      "&per_page=1", nil, LOOKUP_SECONDS)
+  if text == nil then
+    step.print("lookup failed: " .. why)
+    return nil
+  end
+  local listed, _ = CACHE_LIST:decode_into(text)
   if listed == nil then return nil end
   local total = listed.total_count
   if total is integer then return total end
@@ -39,8 +44,9 @@ end
 --- nothing, every job that restores a cache waits on it, and the gate
 --- (`ci`) runs it again once every job has run. 1 where the ref holds one
 --- or GitHub does not say, 2 where the step names no branch other than
---- main or no repository, else 0.
-function RefCaches.check(env: {string:string}, host: Github.Host): integer
+--- main or no repository, else 0. With a nil `client` it asks nothing and
+--- is 1, for the reason `absent` gives ([`GithubApi.live`] returns the two).
+function RefCaches.check(env: {string:string}, step: StepEnv.Step, client?: GithubApi.Client, absent?: string): integer
   local ref, repository = env["GITHUB_REF"] or "", env["GITHUB_REPOSITORY"] or ""
   if ref == "refs/heads/main" or not ref:match("^refs/heads/[%w._/-]+$") or
       not repository:match("^[%w._-]+/[%w._-]+$") then
@@ -48,7 +54,11 @@ function RefCaches.check(env: {string:string}, host: Github.Host): integer
         "and a repository\n")
     return 2
   end
-  local count = caches_of(host, repository, ref)
+  if client == nil then
+    local _, _ = Fs.put(Fs.stderr, "ref-caches: " .. (absent or "no client") .. "\n")
+    return 1
+  end
+  local count = caches_of(client, step, repository, ref)
   if count == nil then
     local _, _ = Fs.put(Fs.stderr, "ref-caches: GitHub did not say which caches " .. ref ..
         " holds; this run stands on none it cannot vouch for\n")
@@ -60,13 +70,14 @@ function RefCaches.check(env: {string:string}, host: Github.Host): integer
         "push the train again under a name no run has had\n")
     return 1
   end
-  host.print("ref-caches: " .. ref .. " holds no cache of its own")
+  step.print("ref-caches: " .. ref .. " holds no cache of its own")
   return 0
 end
 
 function RefCaches.command(_argv: {string}): integer
   local env = Env.all()
-  return RefCaches.check(env, Github.live(env))
+  local client, absent = GithubApi.live(env)
+  return RefCaches.check(env, StepEnv.live(env), client, absent)
 end
 
 return RefCaches

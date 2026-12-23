@@ -70,6 +70,7 @@ local Ast = require("lang.ast")
 local Lexer = require("lang.lexer")
 local Scopes = require("lang.scopes")
 local SyntaxCodes = require("lang.syntax_codes")
+local Truthy = require("lang.truthy")
 
 local record Codegen
   --- What a refusal is, so that a reader does not parse its `msg`: one of [`SyntaxCodes.GeneratorCode`], whose rows say the
@@ -98,10 +99,10 @@ local record Codegen
   --- Writes `chunk`, a parse of a program that has no errors and is scoped as `scoped`
   --- ([`lang.scopes`]'s `build`), as Lua. `truthy` says of an expression whether it can be neither false nor nil;
   --- an `if` expression whose values all are is `c and a or b`, and any other is a function called on the spot, which
-  --- is right for a value that is false or nil. By default only what the syntax shows is truthy (a literal other
-  --- than `false` and `nil`, a table, a function, an arithmetic or a concatenation). `classes` names the class of each
-  --- table literal that makes a value of one, by the id of its node: [`lang.check`]'s [`Checked.literals`] with the
-  --- name of each class. `enums` gives the values of the enum a type node stands for, by the id of the node, and `v is E`
+  --- is right for a value that is false or nil. By default only what the syntax shows is truthy
+  --- ([`Truthy.never_false`]). `classes` names the class of each table literal that makes a value of one, by the id of
+  --- its node: [`lang.check`]'s [`Checked.literals`] with the name of each class.
+  --- `enums` gives the values of the enum a type node stands for, by the id of the node, and `v is E`
   --- is then a test of membership, `({["a"] = true, ...})[v] == true`, not for the kind (`type(v) ==
   --- "string"`): a string is no member of an enum for being a string, and a program that is told otherwise is wrong.
   --- `wraps` names, by the id of an expression, the arguments after its value of a call of `__fact` that wraps it:
@@ -226,7 +227,7 @@ local NO_TOKENS <const>: Lexer.Tokens = Lexer.lex("", "").tokens
 local G: State = {
   tokens = NO_TOKENS, scoped = { vars = {}, list = {}, resolved = {}, globals = {}, global_writes = {}, errors = {} },
   indent = 0, saved = {}, errors = {}, loops = {}, declarations = nil, matches = 0, body = nil,
-  truthy = function(_e: Ast.Exp): boolean return false end, guarded = nil, classes = {}, enums = {}, wraps = {}, kinds = {}, tags = {}, served = false,
+  truthy = Truthy.never_false, guarded = nil, classes = {}, enums = {}, wraps = {}, kinds = {}, tags = {}, served = false,
   checks = {}, returns = {}, fields = {}, spreads = {}, lists = {}, receivers = {},
   hidden = "", held_match = "", held_value = "",
 }
@@ -247,8 +248,11 @@ end
 --- Appends `s`, which may hold line breaks (a long string), and counts them.
 local function put_counted(out: Output, s: string)
   put(out, s)
-  local _, breaks = s:gsub("\n", "")
-  out.h = out.h + breaks
+  -- Almost every piece is a token on one line, which a plain find tells at half the cost of a gsub.
+  if s:find("\n", 1, true) ~= nil then
+    local _, breaks = s:gsub("\n", "")
+    out.h = out.h + breaks
+  end
 end
 
 --- A piece that is `s` alone, on line `y`.
@@ -292,28 +296,31 @@ local function parenthesize(out: Output)
   put(out, ")")
 end
 
---- A piece being flattened and the index of its next part.
-local record Walk
-  out: Output
-  mut at: integer
-end
-
 --- The text of `out` and what it holds, with an explicit stack: a chain of a hundred thousand operands nests that deep.
+--- The stack is two tables, the pieces around the one being read and the index of the next part of each, so that a piece
+--- makes no table.
 local function flatten(root: Output): string
   local pieces: mut {string} = {}
-  local stack: mut {Walk} = { { out = root, at = 1 } }
-  while #stack > 0 do
-    local walk = stack[#stack]
-    local part = walk.out.parts[walk.at]
+  local around: mut {integer: {string | Output}} = {}
+  local places: mut {integer: integer} = {}
+  local depth = 0
+  local parts: {string | Output} = root.parts
+  local at = 1
+  while true do
+    local part = parts[at]
     if part == nil then
-      stack[#stack] = nil
-    else
-      walk.at = walk.at + 1
-      if part is string then
-        pieces[#pieces + 1] = part
-      else
-        stack[#stack + 1] = { out = part, at = 1 }
+      if depth == 0 then
+        break
       end
+      parts, at = assert(around[depth]), assert(places[depth])
+      depth = depth - 1
+    elseif part is string then
+      pieces[#pieces + 1] = part
+      at = at + 1
+    else
+      depth = depth + 1
+      around[depth], places[depth] = parts, at + 1
+      parts, at = part.parts, 1
     end
   end
   return table.concat(pieces)
@@ -361,30 +368,6 @@ end
 local RESERVED_FIELDS <const>: mut {string: boolean} = {}
 for _, word in ipairs(Lexer.lua_words) do
   RESERVED_FIELDS[word] = true
-end
-
---- Whether the syntax of `e` shows it is neither false nor nil: a literal that is no `false` or `nil`, a table, a
---- function, an arithmetic or a concatenation (the language has no metamethod to make one give false), or
---- a parenthesized or cast one. A comparison and a `not` give false, and a name or a call can give anything.
-local function syntactically_truthy(e: Ast.Exp): boolean
-  local cur: Ast.Exp = e
-  while true do
-    if (cur.kind == "Paren") then
-      cur = cur.inner
-    elseif (cur.kind == "Cast") then
-      cur = cur.value
-    elseif (cur.kind == "Binary") then
-      local op = cur.op
-      return op ~= "or" and op ~= "and" and op ~= "<" and op ~= ">" and op ~= "<=" and op ~= ">=" and op ~= "~=" and
-        op ~= "=="
-    elseif (cur.kind == "Unary") then
-      return cur.op ~= "not"
-    elseif (cur.kind == "Boolean") then
-      return cur.value
-    else
-      return (cur.kind == "String") or (cur.kind == "Integer") or (cur.kind == "Float") or (cur.kind == "Table") or (cur.kind == "FunctionLit")
-    end
-  end
 end
 
 -- Types -------------------------------------------------------------------------------------------------------------
@@ -2066,6 +2049,17 @@ stat = function(s: Ast.Stat): Output
   return new(1)
 end
 
+--- `name`, or where a variable of the chunk begins with it, a longer name than any that does.
+local function unused_name(scoped: Scopes.Scoped, name: string): string
+  local longest = -1
+  for _, var in ipairs(scoped.list) do
+    if var.name:sub(1, #name) == name then
+      longest = math.max(longest, #var.name - #name)
+    end
+  end
+  return name .. ("_"):rep(longest + 1)
+end
+
 function Codegen.generate(chunk: Ast.Chunk, scoped: Scopes.Scoped, truthy?: function(e: Ast.Exp): boolean,
                           classes?: {integer: string}, enums?: {integer: {string}}, wraps?: {integer: string},
                           kinds?: {integer: string}, served?: boolean, checks?: {integer: string},
@@ -2083,7 +2077,7 @@ function Codegen.generate(chunk: Ast.Chunk, scoped: Scopes.Scoped, truthy?: func
   G.hidden = Scopes.unused_name(scoped, "__cosmic_")
   G.held_match, G.held_value = Scopes.unused_name(scoped, "__m"), Scopes.unused_name(scoped, "__v")
   G.served = served == true
-  G.truthy = truthy or syntactically_truthy
+  G.truthy = truthy or Truthy.never_false
   G.classes = classes or {}
   G.enums, G.wraps, G.kinds = enums or {}, wraps or {}, kinds or {}
   G.guarded = nil

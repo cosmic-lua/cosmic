@@ -23,12 +23,16 @@ local class Coder is Stream.Transform
   raw: raw_compress.Stream
 
   --- Feeds `chunk`; the output that is ready, at most `max_bytes` of
-  --- it for a decoder (1 MiB when not given).
+  --- it for a decoder (1 MiB when not given). Nil and a Failure for data
+  --- a decoder refuses, or where the codec fails or runs out of memory.
+  --- The stream is finished then: a later `update` or `finish` raises.
   function update(self, chunk: string, max_bytes?: integer): (string) | (nil, Failure)
     return self.raw:update(chunk, max_bytes)
   end
 
-  --- No more input: what is left. It raises while `pending` is true.
+  --- No more input: what is left. Nil and a Failure when a decoder's
+  --- data ended early, or as `update` says. It raises while `pending` is
+  --- true.
   function finish(self): (string) | (nil, Failure)
     return self.raw:finish()
   end
@@ -84,7 +88,8 @@ local record Compress
   --- While [`pending()`] is true, `update("")` returns the next piece
   --- without new input (it may return "" once, when the limit fell
   --- exactly at the end). An encoder returns all of its output and
-  --- is never pending. On corrupt data `update` returns nil and a
+  --- is never pending. On corrupt data, and where the codec's library
+  --- fails (it can be out of memory), `update` returns nil and a
   --- Failure, and the stream is finished.
   ---
   --- [`finish()`] says no more input follows and returns what is left:
@@ -99,8 +104,8 @@ local record Compress
   ---     ...                                   -- at end of input:
   ---     local last = assert(s:finish())       -- a small tail at most
   ---
-  --- A decoder's `finish` fails when the compressed data stopped
-  --- early ("truncated ... stream"). After `finish`, after an error,
+  --- `finish` fails as `update` does, and a decoder's also when the
+  --- compressed data stopped early ("truncated ... stream"). After `finish`, after an error,
   --- after a raise inside `update` or `finish` (out of memory: the
   --- codec may have taken input it can no longer account for), or
   --- once closed, `update` and `finish` throw. A stream is closeable:

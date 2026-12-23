@@ -807,6 +807,9 @@ return function(argv: {string}): integer
       timeout_ns = Child.FOREVER, stdout = "capture", stderr = "capture",
       policy = { setup = { database = { path = argv[1] or "" } },
         grants = { { connect = "localhost:5432" }, { connect = "localhost:5433" } } },
+      route_failed = function(host: string, at: integer, failure: Failure)
+        local _, _ = Fs.put(Fs.stderr, ("%s:%d %s\n"):format(host, at, tostring(failure)))
+      end,
       routes = { ["localhost:5432"] = function(_: string, _: integer, timeout_ns: integer): (Stream.Duplex) | (nil, Failure)
         local conn, failure = Net.connect(Net.tcp("127.0.0.2", port), { timeout_ns = timeout_ns })
         if conn == nil then return nil, failure end
@@ -847,6 +850,25 @@ local function test_a_routed_localhost_is_reached_behind_an_upstream_proxy(tmp: 
   assert(said["localhost:5432"] == "HTTP/1.1 200 Connection established", tostring(said["localhost:5432"]))
   assert(said["localhost:5432_echo"] == "echo:ping", tostring(said["localhost:5432_echo"]))
   assert(assert(said["localhost:5433"]):find("is not relayed through the upstream proxy", 1, true) ~= nil, said["localhost:5433"])
+end
+
+--- Why a routed connection was not made is told to the starter alone.
+local function test_a_failed_route_is_told_to_its_starter(tmp: string)
+  local script = tmp .. "/routed.tl"
+  assert(Fs.write(script, ROUTED))
+  -- A port nothing listens on.
+  local shut = assert(Net.listen(Net.tcp("127.0.0.2", 0)))
+  local port = assert(shut.address.port)
+  assert(shut:close())
+  local started = Test.cosmic({ "--standalone", script, sealed_client(tmp), tostring(port) },
+    { stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(60) })
+  local result = assert(Child.run(started.argv, started.options))
+  local told = result.stderr or ""
+  if not result.ok and ChildPolicy.unsandboxable(told) then Test.skip(told) end
+  assert(result.ok, "exit " .. tostring(result.code) .. ": " .. told)
+  assert(told:find("localhost:5432 ", 1, true) ~= nil and told:find("127.0.0.2:" .. tostring(port), 1, true) ~= nil, told)
+  local said = assert(result.stdout)
+  assert(said:find("connection refused", 1, true) ~= nil and said:find("127.0.0.2", 1, true) == nil, said)
 end
 
 --- A tailnet of two: this node, and `db`, tagged `tag:db`.

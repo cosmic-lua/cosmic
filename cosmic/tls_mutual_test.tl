@@ -131,7 +131,7 @@ local function test_certs_refuses_clients_without_roots()
     "opts.clients.ca must be")
   local certs = Tls.certs(Tls.static({ A }), { clients = { ca = "not a certificate" } })
   local ok, why = certs:load()
-  assert(not ok and why:find("the roots", 1, true) ~= nil, why)
+  assert(not ok and tostring(why):find("the roots", 1, true) ~= nil, why)
 end
 
 --- GET / over HTTPS from a client of `client` to `port`: the status

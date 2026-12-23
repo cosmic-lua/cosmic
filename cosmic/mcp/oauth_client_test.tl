@@ -4,6 +4,7 @@
 
 local Client = require("cosmic.mcp.client")
 local Clock = require("cosmic.clock")
+local Testing = require("cosmic.clock.testing")
 local Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
 local Hash = require("cosmic.hash")
@@ -201,7 +202,7 @@ end
 
 --- A client of `resource` whose `open` follows the authorization URL to its redirect, as a browser would, with
 --- `tamper` changing the redirect first where given; `opened` counts the sign-ins shown. With `disturbed`, requests that
---- are not the redirect come before the first one. That takes 5 s, half of a test's time: one test asks for it.
+--- are not the redirect come before the first one.
 local function client(resource: string, opened: mut {integer}, tamper?: function(string): string,
                       disturbed?: boolean): Client.Session
   return Client.http(resource, { timeout_ns = WAIT, oauth = { client_id = "test-client", timeout_ns = WAIT, wait_ns = WAIT,
@@ -211,7 +212,7 @@ local function client(resource: string, opened: mut {integer}, tamper?: function
         local got = assert(Http.request("GET", url, { timeout_ns = WAIT, follow = false }))
         local location = assert(got.headers["location"], got.body)
         if tamper ~= nil then location = tamper(location) end
-        -- Before the first redirect: a connection that sends nothing (held 5 s), a request at another path, and one with a forged
+        -- Before the first redirect: a connection that sends nothing, a request at another path, and one with a forged
         -- state; the listener responds to each and keeps waiting for the real one.
         if disturbed ~= true or opened[1] ~= 1 then
           local _, _ = Http.request("GET", location, { timeout_ns = WAIT })
@@ -223,14 +224,96 @@ local function client(resource: string, opened: mut {integer}, tamper?: function
         assert(stray.status == 404)
         local forged = assert(Http.request("GET", (location:gsub("state=[^&]*", "state=forged")), { timeout_ns = WAIT }))
         assert(forged.status == 400)
-        local _, _ = idle:close()
+        -- The silent connection held neither back: its 5 s are not up, so the listener has not closed it.
+        idle:set_timeout(0)
+        local _, open_why = idle:read(1)
+        assert(open_why ~= nil and open_why.kind == "timeout", tostring(open_why))
         local _, _ = Http.request("GET", location, { timeout_ns = WAIT })
+        local _, _ = idle:close()
       end)
       return true
     end } })
 end
 
+--- A redirect that came is read though more silent connections than the listener reads at once came just behind it,
+--- while `open` ran; and of two redirects read at once, one alone is told it signed in.
+--- Past the most it reads at once, the oldest is ended.
+local function test_a_redirect_is_read_among_many_connections()
+  local handle: (function(HttpServer.Request): HttpServer.Reply)? = nil
+  local seen: Seen = { signins = 0, refreshes = 0, last_scope = "", revoked = {}, issued = {},
+    no_s256 = false, refuse_refreshed = false }
+  local troubles = assert(HttpServer.serving({
+    handle = function(req: HttpServer.Request): HttpServer.Reply return assert(handle)(req) end,
+  }, function(address: Net.Address)
+    local base = "http://127.0.0.1:" .. tostring(address.port)
+    handle = serving(base, seen)
+    local conns: mut {Net.Conn} = {}
+    local function connect(port: integer): Net.Conn
+      local conn = assert(Net.connect(Net.tcp("127.0.0.1", port)))
+      conns[#conns + 1] = conn
+      return conn
+    end
+    local function signs_in(redirected: function(port: integer, target: string))
+      local session = Client.http(base .. "/mcp", { timeout_ns = WAIT, oauth = { client_id = "test-client",
+        timeout_ns = WAIT, wait_ns = WAIT, open = function(url: string): (true) | (nil, Failure)
+          local got = assert(Http.request("GET", url, { timeout_ns = WAIT, follow = false }))
+          local port, target = assert(got.headers["location"]):match("^http://127%.0%.0%.1:(%d+)(/.*)$")
+          redirected(assert(math.tointeger(tonumber(port))), assert(target))
+          return true
+        end } })
+      local said = assert(session:call("read", {}))
+      assert(assert(said.content[1]).text == "read for ada")
+    end
+    local rest = " HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"
+    signs_in(function(port: integer, target: string)
+      assert(connect(port):write("GET " .. target .. rest))
+      for _ = 1, 40 do
+        local _ = connect(port)
+      end
+    end)
+    signs_in(function(port: integer, target: string)
+      Poll.spawn(function()
+        local oldest = connect(port)
+        for _ = 1, 40 do
+          local _ = connect(port)
+        end
+        -- Ended for a newer one, well before its 5 s are up.
+        oldest:set_timeout(Clock.seconds(3))
+        local ended, kept = oldest:read(1)
+        assert(ended ~= nil, "the oldest connection was kept: " .. tostring(kept))
+        assert(connect(port):write("GET " .. target .. rest))
+      end)
+    end)
+    local settled = 0
+    local redirecting: Poll.Task? = nil
+    signs_in(function(port: integer, target: string)
+      redirecting = Poll.spawn(function()
+        local first, second = connect(port), connect(port)
+        assert(first:write("GET "))
+        assert(second:write("GET "))
+        -- Its response says that both were accepted before it.
+        local stray = assert(Http.request("GET", "http://127.0.0.1:" .. tostring(port) .. "/", { timeout_ns = WAIT }))
+        assert(stray.status == 404)
+        assert(first:write(target .. rest))
+        assert(second:write(target .. rest))
+        for _, conn in ipairs({ first, second }) do
+          conn:set_timeout(WAIT)
+          local said, _ = Stream.read_up_to(conn, 65536)
+          if (said or ""):find("Signed in", 1, true) ~= nil then settled = settled + 1 end
+        end
+      end)
+    end)
+    assert(assert(redirecting):join(WAIT))
+    assert(settled == 1, tostring(settled))
+    for _, conn in ipairs(conns) do
+      local _, _ = conn:close()
+    end
+  end))
+  assert(#troubles == 0, table.concat(troubles, "\n"))
+end
+
 local function test_a_client_signs_in_refreshes_and_steps_up()
+  local time <close> = Testing.hold()
   local handle: (function(HttpServer.Request): HttpServer.Reply)? = nil
   local seen: Seen = { signins = 0, refreshes = 0, last_scope = "", revoked = {}, issued = {},
     no_s256 = false, refuse_refreshed = false }
@@ -245,6 +328,8 @@ local function test_a_client_signs_in_refreshes_and_steps_up()
     -- The first call is refused 401; the client signs in for the scope the challenge names, and calls again.
     local said = assert(session:call("read", {}))
     assert(assert(said.content[1]).text == "read for ada")
+    -- The connection that sends nothing holds nothing up.
+    assert(time:passed() < Clock.seconds(1), tostring(time:passed()))
     assert(opened[1] == 1 and seen.signins == 1)
     -- A tool that needs more: 403, and a sign-in for what the token held and what the tool needs.
     local wrote = assert(session:call("write", {}))
@@ -291,6 +376,7 @@ end
 
 --- A sign-in shown to no one never comes back: the call fails once wait_ns passes, saying so.
 local function test_a_sign_in_that_never_comes_back_times_out()
+  local _time <close> = Testing.hold()
   local handle: (function(HttpServer.Request): HttpServer.Reply)? = nil
   local seen: Seen = { signins = 0, refreshes = 0, last_scope = "", revoked = {}, issued = {},
     no_s256 = false, refuse_refreshed = false }
@@ -312,6 +398,7 @@ end
 --- A sign-in wait ends at its time even where a connection that sends nothing was accepted just before it, and a
 --- call whose task is cancelled while it waits fails saying so.
 local function test_a_sign_in_wait_ends_at_its_time_or_its_cancel()
+  local _time <close> = Testing.hold()
   local handle: (function(HttpServer.Request): HttpServer.Reply)? = nil
   local seen: Seen = { signins = 0, refreshes = 0, last_scope = "", revoked = {}, issued = {},
     no_s256 = false, refuse_refreshed = false }
@@ -333,7 +420,7 @@ local function test_a_sign_in_wait_ends_at_its_time_or_its_cancel()
     local started_ns = Clock.monotonic_ns()
     local none, why = held:call("read", {})
     assert(none == nil and why.message:find("no sign-in came back in time", 1, true) ~= nil, tostring(why))
-    assert(Clock.monotonic_ns() - started_ns < Clock.seconds(5), "the wait outlived its time")
+    assert(Clock.monotonic_ns() - started_ns == Clock.ms(300), "the wait ended at another time")
     assert(assert(idle[1]):close())
     -- open is called just before the wait, with no yield between.
     local shown = false
@@ -606,6 +693,7 @@ end
 --- However the refresh under way ends, none of the requests waiting on it is left waiting: refused with several of them
 --- waiting, its request cancelled (which spends no refresh token for nothing) or its task killed.
 local function test_a_refresh_that_ends_early_leaves_no_request_waiting()
+  local _time <close> = Testing.hold()
   local asked, refused = 0, false
   local troubles = assert(HttpServer.serving({
     handle = function(_: HttpServer.Request): HttpServer.Reply

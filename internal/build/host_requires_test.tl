@@ -313,10 +313,14 @@ local function test_landlock_is_held_to_the_kernels_abi()
   assert(ask(host, "landlock:" .. tostring((abi + 1))).why:find("below", 1, true))
 end
 
---- `root` follows the run's user, and `proc` the mount.
+--- `root` follows the run's user where workers run unsandboxed, is absent where a sandbox makes each worker a user of
+--- its own, and `proc` follows the mount.
 local function test_root_and_proc_follow_the_host()
   local host = host_requires.new()
   assert((ask(host, "root").kind == "present") == (sys.getuid() == 0))
+  local held = ask(host_requires.new({ sandboxed_workers = true }), "root")
+  assert(held.kind == "skipped" and held.why:find(if sys.getuid() == 0 then "COSMIC_TEST_SANDBOX=0" else "not root" end, 1, true) ~= nil,
+    held.why)
   if assert(sys.uname()).sysname == "Linux" then
     assert((ask(host, "proc").kind == "present") == (assert(Fs.status("/proc/self")).is_dir))
   end

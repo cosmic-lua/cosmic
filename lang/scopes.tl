@@ -530,6 +530,16 @@ local SPACES <const>: {Scopes.Kind: Scopes.Space} = {
   alias = "type", import = "both",
 }
 
+--- What to write for a global of Lua 5.1 that the language has under another name or not at all.
+local LUA_51 <const>: {string: string} = {
+  unpack = "write `table.unpack(list)`, which gives the values of a list",
+  loadstring = "write `load(text)`, which compiles a chunk of text",
+  setfenv = "give a chunk its globals as the last argument of `load(text, name, \"t\", globals)`: those of a function cannot be " ..
+    "changed",
+  getfenv = "keep the table a chunk was given as its globals (`load(text, name, \"t\", globals)`): those of a function cannot " ..
+    "be read",
+}
+
 local KIND_WORDS <const>: {Scopes.Kind: string} = {
   ["local"] = "variable", ["function"] = "function", param = "parameter", loop = "loop variable",
   pattern = "match binding", typeparam = "type parameter", record = "record", interface = "interface",
@@ -1551,6 +1561,10 @@ local function unknown_errors()
       msg = quoted(name) .. " is not declared"
       fix = hint .. "declare it with `local " .. name .. " = ...` above this use, or require its module with " ..
         "`local " .. name .. " = require(\"...\")`; a program declares no globals of its own"
+    end
+    local old = LUA_51[name]
+    if old ~= nil and u.what == "variable" and later == nil then
+      fix = hint .. old
     end
     report(code, u.token, msg, fix, other)
   end
