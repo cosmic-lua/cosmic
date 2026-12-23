@@ -58,6 +58,7 @@ local Codec = require("cosmic.codec")
 local Defer = require("cosmic.defer")
 local Failure = require("cosmic.failure")
 local Front = require("internal.cosmic.proxy_front")
+local Tunnel = require("internal.cosmic.tunnel")
 local Hash = require("cosmic.hash")
 local Html = require("cosmic.html")
 local Ip = require("internal.cosmic.ip")
@@ -420,79 +421,20 @@ local record Run
   idle: integer
 end
 
---- Carries bytes both ways between `client` and `far` until both have
---- ended what they send, one fails, or no byte moves either way for
---- `run.idle`. A side that ends is passed on as a half-close. `first`
---- goes to `far` first; `answer`, where given, rewrites what `far` sends.
+--- Carries bytes both ways between `client` and `far` ([`Tunnel.run`]),
+--- counted in `run.stats`. `first` goes to `far` first; `answer`, where
+--- given, rewrites what `far` sends.
 local function carry(run: Run, client: Net.Conn, far: Net.Conn, first: string, answer?: Wire.ResponseCloser)
-  local stamp = Clock.monotonic_ns()
-  local over = false
   local stats = run.stats
-  local function pump(from: Net.Conn, to: Net.Conn, up: boolean, rewrite?: Wire.ResponseCloser)
-    while not over do
-      local left = run.idle - (Clock.monotonic_ns() - stamp)
-      if left <= 0 then
-        over = true
-        return
-      end
-      from:set_timeout(left)
-      local data, why = from:read(CHUNK)
-      if over then return end
-      if data == false then
-        local _, _ = to:shutdown("write")
-        return
-      end
-      if data == nil then
-        if why.kind ~= "timeout" then
-          over = true
-          return
-        end
-      else
-        local out: string = data
-        if rewrite ~= nil then
-          local rewritten, _ = rewrite:feed(data)
-          if rewritten == nil then
-            over = true
-            return
-          end
-          out = rewritten
-        end
-        stamp = Clock.monotonic_ns()
-        if out ~= "" and not send(to, out, run.idle) then
-          over = true
-          return
-        end
-        if up then stats.up = stats.up + #out else stats.down = stats.down + #out end
-      end
-    end
-  end
   stats.open, stats.served = stats.open + 1, stats.served + 1
-  local done = false
-  -- A kill ends this task alone: closing both sides fails what `down` waits for.
-  local _ <close> = Defer.new(function()
-    stats.open = stats.open - 1
-    if done then return end
-    over = true
-    local _, _ = far:close()
-    local _, _ = client:close()
-  end)
-  if first ~= "" and not send(far, first, run.idle) then return end
-  stats.up = stats.up + #first
-  local down = Poll.spawn(function()
-    pump(far, client, false, answer)
-    -- One side failing ends the other's wait, a write to the far side too.
-    if over then
-      local _, _ = client:close()
-      local _, _ = far:close()
-    end
-  end)
-  pump(client, far, true)
-  if over then
-    local _, _ = far:close()
-    local _, _ = client:close()
-  end
-  local _, _ = down:join()
-  done = true
+  local _ <close> = Defer.new(function() stats.open = stats.open - 1 end)
+  local _ = Tunnel.run({
+    conn = client, name = "from the client", first = first,
+    filter = Tunnel.through(nil, function(count: integer) stats.up = stats.up + count end),
+  }, {
+    conn = far, name = "from the far side",
+    filter = Tunnel.through(answer, function(count: integer) stats.down = stats.down + count end),
+  }, run.idle)
 end
 
 --- Whether `why` is [`Proxy.tailnet`]'s refusal of a host that is not

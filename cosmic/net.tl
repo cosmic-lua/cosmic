@@ -2409,7 +2409,7 @@ local function serving(spec: Net.ServeSpec): (true) | (nil, Failure)
         -- A stop or a signal during the load cut it short: no failure.
         if s.stopping then return end
         if not loaded then
-          s.unloaded = why
+          s.unloaded = tostring(why)
           stop(s)
           return
         end

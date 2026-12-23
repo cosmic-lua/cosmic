@@ -110,7 +110,10 @@ local function write(path: string, data: string) assert(Fs.write(path, data)) en
 --- A pull request's suites stand on main's verdicts as a train's do, so
 --- they run only the tests its change reaches, and a failure a train
 --- would meet shows on the pull request first.
-local standing_events: {string:boolean} = { push = true, pull_request = true }
+---
+--- `local` is ci/run-local's: it stands on the verdicts its own last runs of the checkout reached, keyed by
+--- declaration as the tree's tool keys them (COSMIC_CI_DECLARED_KEYS=1).
+local standing_events: {string:boolean} = { push = true, pull_request = true, ["local"] = true }
 
 --- Whether a suite in `env` stands on verdicts other runs reached, keyed
 --- by what its tests declare (internal/build/declared_key.tl) and shared through
@@ -428,8 +431,8 @@ local function request_for(c: Context, command: {string}, timeout: integer,
   end
   -- bin/zig shares one project cache among checkouts unless told otherwise
   -- (internal/build/zig.tl). A candidate uses the zig-cache under
-  -- COSMIC_ZIG_CACHE_SEED where CI restored it, else keeps its own in
-  -- its build directory, which the build phase seeds. zig keys what it
+  -- COSMIC_ZIG_CACHE_SEED where CI restored it or ci/run-local keeps it, else keeps its own in
+  -- its build directory. zig keys what it
   -- compiles by its own cache's path too, and CI puts the checkout at a
   -- path of the commit's own (ci/place_tree.tl), whose build
   -- directory is new with it, so a cache there would never be reused:
@@ -710,37 +713,12 @@ local self_rebuild_test_timeout_ns <const> = Clock.seconds(600)
 -- ([`seed_compiles`]), in seconds. The bound is above the case's own
 -- (`rebuild_timeout_ns` in fixtures/self_rebuild_test.tl, 270 s).
 local self_rebuild_per_test_timeout_s <const> = "300"
--- Each fixed-point test rebuilds the product twice from a fresh tree. The
--- compiler's three cases share no compiles with another case
--- (fixtures/fixed_point_test.tl says why): each takes the leg's compiles
--- back in its edited stage's first rebuild (COSMIC_FIXTURE_COMPILES) and
--- compiles the whole tree cold in each stage's settle, under the edited
--- compiler's identity and then the product's. On a four-core x86-64
--- host, with an every-core product and the tree of October 31 (1107
--- modules), they took 158 to 168 s beside the file's other tests, their
--- settles 58 to 61 s. The other four share one file of compiles made
--- afresh each run (COSMIC_FIXTURE_SHARED_COMPILES): the first compiles
--- the tree cold in 97 s, and the rest, started after it, only what their
--- edits move, in 32 to 36 s. So the file ends about when the last
--- compiler case does: 206 s on four workers. The x86-64 legs take 1.23
--- (linux-x86_64) to 1.28 (alpine-x86_64) times that host's time on a
--- cold rebuild (134 s on October 31 and 139 s on October 30, against
--- 109 s) and 1.30 to 1.35 times on a settle (84 to 87 s against 63 to 66
--- s). So on alpine-x86_64 the longest stage takes about 130 s, a
--- compiler case about 220 s and the file about 275 s. The bounds keep
--- 1.5 to 1.6 times that, as #2834 did for the suite's: the group's 440 s,
--- a test's 340 s, and a stage's 210 s (fixtures/fixed_point_test.tl),
--- which names a hung stage as long as the stage before it took under 130
--- s. The stage's 270 s, sized on October 9 from a first rebuild of 134 s
--- on a four-core x86-64 host, ended the compiler cases' edited stages on
--- alpine-x86_64 on October 30 and on both x86-64 legs on October 31,
--- where those stages compiled the tree cold twice and the identity
--- cases' parsed it again after.
--- The compiler cases still compile the whole tree cold, so the file's
--- cost follows the tree (about 5% a day the week of October 3) and these
--- bounds will be passed again. Each fixture says its time against its
--- bound, and warns from 75% of it ([`Orchestration.bound_lines`]), so the
--- growth shows on a run that passes.
+-- Each fixed-point test rebuilds the product twice from a fresh tree without its tests (fixtures/fixed_point_test.tl
+-- says why). Four settles compile that tree (970 modules on December 23, 2026) cold: both of the compiler case's and
+-- one of each identity case's; every other rebuild takes back what its edit leaves alone. So the file ends about when
+-- the compiler case does. Those settles' cost follows the tree, so these bounds can be passed again. Each fixture says
+-- its time against its bound, and warns from 75% of it ([`Orchestration.bound_lines`]), so the growth shows on a run
+-- that passes.
 local fixed_point_test_timeout_ns <const> = Clock.seconds(440)
 local fixed_point_per_test_timeout_s <const> = "340"
 --- The whole suite on the checked core: see [`checked_suite`]'s comment
@@ -1002,11 +980,8 @@ end
 --- to the next, nor the boot's work taken back. A child a fixture starts
 --- takes none ([`Fixture.environment`]): what a fresh tree compiles, and
 --- what the tool built from it compiles again (fixed_point_test's
---- compiler cases' settles, self_rebuild_test's docs verb), it must
---- compile and parse. The other self-rebuild cases, and the fixed-point
---- compiler cases' first rebuild, take a copy of the leg's
---- ([`seed_compiles`]), and the other fixed-point cases share a file of
---- their own, made afresh for each run (COSMIC_FIXTURE_SHARED_COMPILES).
+--- cold settles), it must compile and parse. The self-rebuild and fixed-point
+--- cases' other rebuilds take a copy of the leg's ([`seed_compiles`]).
 ---
 --- Where the leg promises (COSMIC_TEST_PROMISES), each COSMIC_FIXTURE_* variable `env` sets is promised too (`env:`
 --- NAME): a fixture requires each it reads, and the leg's run fails one whose variable the driver did not set, rather
@@ -1299,7 +1274,7 @@ local function checked_suite(c: Context, target: string, work: string,
   -- such as an assert's __FILE__, would move every key each run and
   -- stand on none. These are plain finds over the core already read
   -- above, some 35 ms for 38 MB. The tree root may be named under the
-  -- checkout's own zig cache (run-local's, in its build directory, whose vendored
+  -- checkout's own zig cache (where one is in its build directory, whose vendored
   -- trees' paths the core's assert strings hold; internal/build/vendor_libs.zig's
   -- `debug_dir`), which is no path CI's builds name.
   -- TODO: hold each compile unit's DW_AT_comp_dir to "." here, reading
@@ -1461,7 +1436,8 @@ local function snapshot(c: Context, diagnostics: string, label: string,
       not String.starts_with(destination, candidate .. "/"),
     "snapshot path must be outside candidate checkout")
   local out = destination .. "/" .. label
-  assert(not assert(Fs.status(out)).exists, "snapshot already exists: " .. out)
+  -- An earlier attempt's, where a phase is run again on the same work directory.
+  assert(Fs.remove_tree(out))
   mkdir(out)
   -- The file, and beside it what SQLite reads with it: a rollback
   -- journal, or the write-ahead log the working database is kept in
@@ -1549,6 +1525,8 @@ local function suite(c: Context, name: string, executable: string,
   local err = diagnostics .. "/" .. name .. "-test.err"
   local run = Orchestration.suite_run(env)
   local values = if name == "portable" then Orchestration.portable_promise(run.env) else run.env end
+  -- What an earlier attempt left: its boundary would otherwise pass for this run's.
+  assert(Fs.remove_tree(diagnostics .. "/" .. name .. "-boundary"))
   -- Its key parts said, as the checked suite's are, for its row.
   local words = with_census(run.words)
   local argv: mut {string} = { executable }
@@ -1633,33 +1611,39 @@ local function boot(p: PlatformContext): integer
   assert(not assert(Fs.status(BuildPaths.directory(root) .. "/build.db")).exists, "build requires fresh working database")
   -- zig's caches are used where CI restored them: its global cache
   -- (COSMIC_ZIG_GLOBAL_CACHE, internal/build/zig.tl) and the project cache, the
-  -- zig-cache under COSMIC_ZIG_CACHE_SEED (see `operation`). Only a
-  -- local run's is copied into the build directory, from the project cache
-  -- COSMIC_ZIG_CACHE_FROM names, a developer's shared one.
+  -- zig-cache under COSMIC_ZIG_CACHE_SEED (see `operation`). A
+  -- local run (ci/run-local) keeps its own there from run to run, and starts it, where there is none, as a copy of the
+  -- project cache COSMIC_ZIG_CACHE_FROM names, a developer's shared one.
   local seed = named("COSMIC_ZIG_CACHE_SEED")
   local from = named("COSMIC_ZIG_CACHE_FROM")
-  local cache = if seed then seed .. "/zig-cache" else from end
+  local cache = if seed then seed .. "/zig-cache" else nil end
+  if seed ~= nil and from ~= nil and not assert(Fs.status(seed .. "/zig-cache")).exists and
+      assert(Fs.status(from)).is_dir then
+    local source: string = from
+    local kept: string = seed
+    local copied = step(c, "start zig-cache", function(): boolean, string
+      -- Named only once whole: a copy cut off would hold manifests of outputs it lacks, which fail a build.
+      local partial = kept .. "/zig-cache.partial"
+      local cleared, unclear = Fs.remove_tree(partial)
+      if not cleared then return false, tostring(unclear) end
+      local copied_tree, copy_why = Fs.copy_tree(source, partial)
+      if not copied_tree then return false, tostring(copy_why) end
+      local named_it, unnamed = Fs.rename(partial, kept .. "/zig-cache")
+      if not named_it then return false, tostring(unnamed) end
+      return true, ""
+    end)
+    if copied ~= 0 then return copied end
+  end
   -- A cache named but absent costs a cold compile of vendor/ and core/
   -- (minutes) and fails nothing, so say so where the log shows it.
   if cache ~= nil and not assert(Fs.status(cache)).is_dir then
     local _, _ = Fs.put(Fs.stderr, "build: no zig-cache at " .. cache ..
         "; compiling from nothing\n")
   end
-  if seed == nil and from ~= nil and assert(Fs.status(from)).is_dir then
-    local source: string = from
-    mkdir(BuildPaths.directory(root))
-    local copied = step(c, "restore zig-cache", function(): boolean, string
-      local copied_tree, copy_why = Fs.copy_tree(source, BuildPaths.directory(root) .. "/zig-cache")
-      if not copied_tree then return false, tostring(copy_why) end
-      return true, ""
-    end)
-    if copied ~= 0 then return copied end
-  end
   -- A restore or a copy gives every file of zig's caches a new inode,
   -- which zig 0.17 reads as a changed C source (ci/zig_restat.tl).
   if cache then
-    local project = seed and cache or BuildPaths.directory(root) .. "/zig-cache"
-    local restat = ZigRestat.run(root, project, named("COSMIC_ZIG_GLOBAL_CACHE"))
+    local restat = ZigRestat.run(root, cache, named("COSMIC_ZIG_GLOBAL_CACHE"))
     local _, _ = Fs.put(Fs.stderr, restat.out .. restat.err)
   end
   -- What changes in CI's restored caches after this is what the build
@@ -1679,8 +1663,14 @@ local function boot(p: PlatformContext): integer
   -- a release is made of; a bare `boot` writes a tool of the host's core alone.
   -- A tree with a file the compiler refuses, be it a test alone, gets no tool
   -- (COSMIC_BOOT_WHOLE): the job cannot pass, so it ends here and not after its suite.
-  return checked(c, "core build and boot", { root .. "/bin/zig", "build", "cores", "boot", "-Dboot-cores=all" }, 0,
+  local unfinished = (seed or "") .. ".unfinished"
+  -- Left where a signal or a failure ends the build, whose cache ci/run-local then starts again.
+  if seed then assert(Fs.write(unfinished, "")) end
+  local s = checked(c, "core build and boot", { root .. "/bin/zig", "build", "cores", "boot", "-Dboot-cores=all" }, 0,
     nil, environment({ COSMIC_BOOT_WHOLE = "1" }))
+  -- 5 is a tree the compiler refuses, once the cores are built (above): the cache is whole.
+  if seed and (s == 0 or s == 5) then assert(Fs.remove(unfinished)) end
+  return s
 end
 
 --- The list, in the checkout, of the test modules whose code takes a
@@ -2173,6 +2163,31 @@ local function build_runtime(p: PlatformContext): integer
   return 0
 end
 
+--- Removes `names` of the work directory, what the phase `phase` makes, so that it can be run again, after a failure
+--- or by hand, on the same work directory: each of its setups refuses an output that is there. The build directory of
+--- the unpacked source ([`PlatformContext`]'s `fresh`) goes with the source.
+local function clear(p: PlatformContext, phase: string, names: {string}): integer
+  return step(p.operation, phase .. " clear", function(): boolean, string
+    for _, name in ipairs(names) do
+      local path = p.work .. "/" .. name
+      if path == p.fresh then
+        -- Even where the source is gone, as after a new `build`. The candidate's resolver names it, and resolves the
+        -- path, which must be there.
+        mkdir(path)
+        local built, unbuilt = Fs.remove_tree(BuildPaths.directory(path, nil, p.root))
+        if not built then return false, tostring(unbuilt) end
+      end
+      local removed, why = Fs.remove_tree(path)
+      if not removed then return false, tostring(why) end
+    end
+    return true, ""
+  end)
+end
+
+--- What `assemble` makes in the work directory.
+local assembled <const>: {string} = { "product", "product-setup", "contract", "launcher-setup", "prebuilt", "runtime",
+  "runtime-setup", "portable-source", "portable-source.tar", "portable-diagnostics" }
+
 local function phase_assemble(p: PlatformContext): integer
   local c = p.operation
   local root = p.root
@@ -2183,6 +2198,8 @@ local function phase_assemble(p: PlatformContext): integer
   local portable_d = p.portable_diagnostics
   local fresh = p.fresh
   local s = format_check(p)
+  if s ~= 0 then return s end
+  s = clear(p, "assemble", assembled)
   if s ~= 0 then return s end
   s = checked(c, "codesign verification",
     { root .. "/bin/verify-codesign",
@@ -2531,8 +2548,7 @@ local function phase_fixtures(p: PlatformContext): integer
   s = self_rebuild_fixture(p, source)
   if s ~= 0 then return s end
   -- The fixed-point regression is the slowest fixture on every leg
-  -- (about 275 s on the x86-64 legs: `fixed_point_test_timeout_ns` says
-  -- why), and what it checks, that the compiler compiles itself to
+  -- (`fixed_point_test_timeout_ns` says why), and what it checks, that the compiler compiles itself to
   -- itself, is the same on every platform. So no gating run runs it (ci.yml sets
   -- COSMIC_CI_FIXED_POINT=skip); main's Sunday scheduled run, and a
   -- dispatch with ci.yml's `fixed_point` input, run it on every leg.
@@ -2540,16 +2556,8 @@ local function phase_fixtures(p: PlatformContext): integer
     local _, _ = Fs.put(Fs.stderr, "fixture: fixed-point-regression: skipped on this leg " ..
         "(COSMIC_CI_FIXED_POINT=skip)\n")
   else
-    -- The compiles its sharing cases share, made afresh for each run.
-    local shared = work .. "/fixed-point-compiles"
-    s = step(c, "fixed-point compiles", function(): boolean, string
-      local removed, why = Fs.remove_tree(shared)
-      if not removed then return false, tostring(why) end
-      return true, ""
-    end)
-    if s ~= 0 then return s end
-    -- The leg's compiles, which the other cases' edited stages take back
-    -- (fixtures/fixed_point_test.tl's `seeded_compiles`).
+    -- The leg's compiles, which its rebuilds take back but where a case compiles cold (fixtures/fixed_point_test.tl's
+    -- `seeded_compiles`).
     local seed = work .. "/fixed-point-seed.db"
     s = step(c, "fixed-point compiles seed", function(): boolean, string
       if assert(Fs.status(seed)).exists then assert(Fs.remove(seed)) end
@@ -2560,7 +2568,6 @@ local function phase_fixtures(p: PlatformContext): integer
       fixed_point_test_timeout_ns, {
         COSMIC_FIXTURE_SOURCE = source,
         COSMIC_FIXTURE_PRODUCT = product,
-        COSMIC_FIXTURE_SHARED_COMPILES = shared .. "/cache.db",
         COSMIC_FIXTURE_COMPILES = seed,
         COSMIC_TEST_TIMEOUT = fixed_point_per_test_timeout_s,
       })
@@ -2632,15 +2639,8 @@ local function phase_self_rebuild(p: PlatformContext): integer
   local c = p.operation
   local root = p.root
   local product = p.product
-  -- What the phase makes, made again each time: a run by hand repeats it on the same work directory.
-  local s = step(c, "self-rebuild clear", function(): boolean, string
-    for _, name in ipairs({ "product", "product-setup", "prebuilt", "runtime", "runtime-setup", "portable-source",
-        "portable-source.tar", "fixture-source" }) do
-      local removed, why = Fs.remove_tree(p.work .. "/" .. name)
-      if not removed then return false, tostring(why) end
-    end
-    return true, ""
-  end)
+  local s = clear(p, "self-rebuild", { "product", "product-setup", "prebuilt", "runtime", "runtime-setup",
+    "portable-source", "portable-source.tar", "fixture-source" })
   if s ~= 0 then return s end
   s = checked(c, "checked build", { root .. "/bin/zig", "build", "sanitized", "-Dboot-cores=all" })
   if s ~= 0 then return s end

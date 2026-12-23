@@ -12,6 +12,7 @@ local rebuild_lock = require("internal.build.rebuild_lock")
 local Fake = require("cosmic.fake")
 local Json = require("cosmic.json")
 local _ = require("internal.build.tool_fake")
+local String = require("cosmic.string")
 local sys = require("cosmic.sys")
 local Clock = require("cosmic.clock")
 local Test = require("cosmic.test")
@@ -115,6 +116,16 @@ local function build_with_fake(tmp: string, script: string): Child.Result
   return (assert(h:wait(Clock.seconds(30))))
 end
 
+--- Whether the file at `path` holds `text` within twenty seconds.
+local function holds(path: string, text: string): boolean
+  local deadline = Clock.monotonic_ns() + Clock.seconds(20)
+  while Clock.monotonic_ns() < deadline do
+    if Fs.read(path) == text then return true end
+    assert(Clock.sleep(Clock.ms(20)))
+  end
+  return false
+end
+
 --- A Ctrl-C that reached zig and [`bin/zig`] both, which zig caught and
 --- exited cleanly from before [`bin/zig`] passed it on, is settled by
 --- zig's status, as bash settles it: [`bin/zig`] exits 0 rather than
@@ -143,6 +154,34 @@ local function test_run_reraises_a_signal_its_child_never_got(tmp: string)
   local result = build_with_fake(tmp, script)
   assert(result.signal == sys.SIGTERM,
     tostring(result.code) .. " " .. tostring(result.signal) .. ": " .. tostring(result.stderr))
+end
+
+--- A SIGINT sent to [`bin/zig`] alone ends what its child started too: the
+--- fake zig dies of it, as zig's maker does, and the compile it left
+--- running hears of it, as does the clang that one started. The test
+--- itself, of the same process group, is sent nothing.
+local function test_a_signal_passed_on_reaches_what_the_child_started(tmp: string)
+  local script = bare_root(tmp)
+  local probe = assert(Fake.build(tmp .. "/fake", "internal.build.tool_fake"))
+  assert(Fake.place(probe, tmp .. "/clang", assert(Json.encode_any({ trap = 0, sleep_ms = 20000,
+    started = tmp .. "/compiling", trapped = tmp .. "/clang-ended" }))))
+  assert(Fake.place(probe, tmp .. "/compile", assert(Json.encode_any({ trap = 0, sleep_ms = 20000,
+    starts = tmp .. "/clang", trapped = tmp .. "/ended" }))))
+  assert(Fake.place(probe, tmp .. "/zig-for-test", assert(Json.encode_any({
+    starts = tmp .. "/compile", sleep_ms = 20000 }))))
+  local started = Test.cosmic({ "--standalone", script, "build" }, { timeout_ns = Child.FOREVER,
+    env = { COSMIC_ZIG = "zig-for-test", PATH = tmp, XDG_CACHE_HOME = tmp .. "/cache" },
+    stdout = "capture", stderr = "capture", process_group = false,
+  })
+  local h <close> = assert(Child.start(started.argv, started.options))
+  assert(holds(tmp .. "/compiling", ""), "the compile never started")
+  assert(sys.kill(h.pid, sys.SIGINT))
+  local result = assert(h:wait(Clock.seconds(20)))
+  assert(result.signal == sys.SIGINT, tostring(result.code) .. " " .. tostring(result.stderr))
+  -- The SIGINT itself, and not the SIGTERM a fake's end sends what it started.
+  for _, ended in ipairs({ "/ended", "/clang-ended" }) do
+    assert(holds(tmp .. ended, tostring(sys.SIGINT)), ended .. ": the signal passed on did not end it")
+  end
 end
 
 --- A build of the boot step holds the checkout's rebuild lock while zig
@@ -184,6 +223,64 @@ local function test_a_boot_holds_the_lock_and_hands_it_on(tmp: string)
   assert(taken == "busy", "the boot's lock was taken under it: " .. tostring(taken) .. " " .. trouble)
   assert(rebuild_lock.take(root, 0, "test") == "held", "the boot left the lock held")
   rebuild_lock.release()
+end
+
+--- How `bin/zig build boot` from `script` ended, with `more` in its environment.
+local function booted(tmp: string, script: string, more: {string:string}): Child.Result
+  local env: mut {string:string} = { PATH = tmp, XDG_CACHE_HOME = tmp .. "/cache", COSMIC_BUILD_HOME = tmp .. "/builds" }
+  for name, value in pairs(more) do
+    env[name] = value
+  end
+  local started = Test.cosmic({ "--standalone", script, "build", "boot" }, { env = env,
+    stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(30) })
+  return (assert(Child.run(started.argv, started.options)))
+end
+
+--- A boot on a release's core that a source moved under is run again, whatever it ended with, and ends the boot
+--- itself. The stand-in for internal/build/seeded_boot.tl counts its runs in a file, and edits a source and fails in the first.
+local function test_a_seeded_boot_a_source_moved_under_is_run_again(tmp: string)
+  local script = bare_root(tmp)
+  assert(Fs.write(tmp .. "/root/internal/build/seeded_boot.tl", string.format([[
+local Fs = require("cosmic.fs")
+
+local record SeededBoot
+end
+
+function SeededBoot.main(_argv: {string}): integer
+  local runs = (Fs.read(%q) or "") .. "x"
+  assert(Fs.write(%q, runs))
+  if #runs > 1 then return 0 end
+  assert(Fs.write(%q, "edited"))
+  return 1
+end
+
+return SeededBoot
+]], tmp .. "/runs", tmp .. "/runs", tmp .. "/root/build.zig")))
+  local result = booted(tmp, script, {})
+  assert(result.code == 0, result.stderr)
+  assert(assert(Fs.read(tmp .. "/runs")) == "xx", result.stderr)
+  assert((result.stderr or ""):find("sources changed during the build: build.zig; building again", 1, true), result.stderr)
+end
+
+--- A mark an earlier boot's stage left does not make a boot that failed before its own stage one that refused the tree.
+local function test_a_boot_that_fails_forgets_an_earlier_refusal(tmp: string)
+  local script = bare_root(tmp)
+  local probe = assert(Fake.build(tmp .. "/fake", "internal.build.tool_fake"))
+  assert(Fake.place(probe, tmp .. "/zig-for-test", '{"code":1}'))
+  local environment = { COSMIC_ZIG = tmp .. "/zig-for-test" }
+  assert(booted(tmp, script, environment).code == 1)
+  local marks: mut {string} = {}
+  for _, path in ipairs(assert(Fs.walk(tmp .. "/builds"))) do
+    if String.ends_with(path, "/rebuild.lock") then
+      marks[#marks + 1] = tmp .. "/builds/" .. path:gsub("rebuild%.lock$", "carried.db.refused")
+    end
+  end
+  assert(#marks == 1, "one build directory was made")
+  for _, mark in ipairs(marks) do
+    assert(Fs.write(mark, ""))
+  end
+  local again = booted(tmp, script, environment)
+  assert(again.code == 1, tostring(again.code) .. ": " .. tostring(again.stderr))
 end
 
 local function test_other_subcommands_accept_cache_directories_not_yet_created(tmp: string)
