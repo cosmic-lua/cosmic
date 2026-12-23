@@ -198,7 +198,7 @@ last candidate, for a fixture edit. It remakes the product and the runtime, so r
 `internal/build/identity`, the seed or the startup handshake can pass the suite
 and `cosmic check` and still fail this fixture.
 
-Like gating CI, run-local sets `COSMIC_CI_FIXED_POINT=skip` unless the
+Like a pull request's CI, run-local sets `COSMIC_CI_FIXED_POINT=skip` unless the
 caller sets it, so `fixtures` skips the fixed-point regression, its
 slowest fixture. Any other value, such as `run`, runs it.
 
@@ -335,8 +335,7 @@ ci.yml, with its leg actions, runs:
 - `carry-find`, `carry-keys`: [`ci/carry.tl`]
 - `ref-caches`: [`ci/ref_caches.tl`]
 - `github-reach`: [`ci/github_reach.tl`]
-- `zig-prune`, `zig-restat` (fuzz.yml and tailnet-interop.yml run this one):
-  [`ci/zig_prune.tl`] and [`ci/zig_restat.tl`]
+- `zig-restat` (fuzz.yml and tailnet-interop.yml run it too): [`ci/zig_restat.tl`]
 - `ceilings-base`: [`ci/ceilings_base.tl`]
 - `leg-host-id`: [`ci/host_id.tl`]
 - `changed-paths`: [`ci/changed_paths.tl`]
@@ -428,7 +427,7 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
   train's passes, main moves to that very commit. It runs `linux-x86_64`, its native suite whole, and a pull request's `check`; the
   native suites of `linux-aarch64` and `alpine-x86_64`; `product`
   (linux-x86_64's assemble and regressions, the self-rebuild one among
-  them); and both phases of the checked job. A leg's suite job runs the
+  them, and the fixed-point one, which a pull request leaves out); and both phases of the checked job. A leg's suite job runs the
   credential proofs too.
   What only a whole leg runs is met after a change lands, on the daily run
   or a manual run, and holds up the prerelease: the portable suite, the comparison of the
@@ -503,7 +502,7 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
   verdicts main's pushes left, as a push does (`COSMIC_CI_EVENT`); a push
   keeps no row of the portable suite, so that suite runs nearly whole.
   macOS's leg and the checked suites stand on the last daily run's. Sunday's,
-  the weekly run, stands on none, runs the fixed-point regression, and
+  the weekly run, stands on none, runs the fixed-point regression on every leg, and
   builds zig's caches cold. A manual run with `every_test` stands on none
   either, and one with `fixed_point` runs that regression too. macOS
   keys its verdicts by the tree's path, which stays the leg's own in a
@@ -652,8 +651,7 @@ by its host, below) and its compiles and parses, each trimmed to the rows
 the run used since its start and named by their digest
 ([`ci/cache_trim.tl`]), so a run that reached only what it restored
 saves nothing new; the zig build outputs, once per vendor and core part
-and leg, pruned to what a current build reads first
-([`ci/zig_prune.tl`]), and apart (`<vendor>part-`) where assemble failed
+and leg, and apart (`<vendor>part-`) where assemble failed
 after the boot, so a red run still warms the next one; and the pinned zig and the driver's
 bootstrap, by their pins. A restore decides only how many tests stand,
 never whether a verdict or a compile is right: every row is keyed by its
@@ -748,7 +746,6 @@ the first tried once, with the clearing and sleeping step between them.
 [`ci/verdicts.tl`]: verdicts.tl
 [`ci/zig_copy.tl`]: zig_copy.tl
 [`ci/zig_mirrors.tl`]: zig_mirrors.tl
-[`ci/zig_prune.tl`]: zig_prune.tl
 [`ci/zig_restat.tl`]: zig_restat.tl
 [`Fixture.figure`]: fixture.tl
 [`fixtures/self_rebuild_test.tl`]: fixtures/self_rebuild_test.tl

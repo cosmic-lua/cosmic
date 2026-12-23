@@ -255,19 +255,15 @@
         # of their own (`checked`, "check the tree's format" below).
         COSMIC_CI_CHECKED_SUITE: "skip",
         COSMIC_CI_FORMAT: "skip",
-        # The slowest fixture, the same on every platform (some 275 s on
-        # the x86-64 legs): the weekly run (Sunday's) and a dispatch that
-        # asks for it (`fixed_point`) alone (phase_fixtures).
-        COSMIC_CI_FIXED_POINT: "${{ (github.event.schedule == '41 3 * * 0' || inputs.fixed_point) && 'run' || 'skip' }}",
+        # The slowest fixture, the same on every platform (some 200 s): a
+        # train's `product`, which ends minutes before its suites, and on
+        # every leg the weekly run (Sunday's) and a dispatch that asks for
+        # it (`fixed_point`). A pull request leaves it out (phase_fixtures).
+        COSMIC_CI_FIXED_POINT: "${{ (github.event.schedule == '41 3 * * 0' || inputs.fixed_point || github.event_name == 'push' && github.ref != 'refs/heads/main') && 'run' || 'skip' }}",
         # The self-driven fixture's boot of the tree by the product, which
         # proves it can be the next pin: the daily run and a manual run, not
         # a pull request or a train (some 2 min of the job).
         COSMIC_CI_SELF_BOOT: "${{ (github.event_name == 'pull_request' || github.event_name == 'push' && github.ref != 'refs/heads/main') && 'skip' || 'run' }}",
-        # The small fixtures run beside the self-driven one, within one
-        # worker budget of the leg's processors (phase_fixtures,
-        # `fixture_lanes`): the two Linux legs whose fixture step the
-        # one-test self-driven case idles.
-        COSMIC_CI_FIXTURE_BUDGET: "${{ (matrix.leg == 'linux-aarch64' || matrix.leg == 'alpine-x86_64') && 'run' || 'skip' }}",
         # A Linux leg runs its suites sandboxed, and fails where no worker can
         # be (orchestration.tl's `environment`); macOS cannot.
         COSMIC_CI_REQUIRE_SANDBOX: "${{ matrix.image && '1' || '0' }}",
@@ -528,13 +524,6 @@
           id: "assemble",
           if: "(matrix.part == 'all' || matrix.part == 'product') || (github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.part == 'suite')",
           run: "cosmic-ci platform assemble",
-        },
-        # What a save of zig's caches would carry that no build of this tree
-        # reads (ci/zig_prune.tl): only before main's save.
-        {
-          name: "prune the zig build outputs no step vouches for",
-          if: "always() && (steps.assemble.outcome == 'success' || steps.boot.outcome == 'success' && steps.assemble.outcome == 'failure' && !startsWith(steps.setup.outputs.build-matched-key, format('{0}part-{1}-', steps.setup.outputs.vendor, steps.setup.outputs.core))) && env.COSMIC_CI_SAVES == 'true' && (github.event.schedule == '41 3 * * 0' || !startsWith(steps.setup.outputs.build-matched-key, format('{0}full-', steps.setup.outputs.vendor)))",
-          run: "cosmic-ci zig-prune",
         },
         {
           name: "run runtime, launcher, rebuild, and identity regressions",
