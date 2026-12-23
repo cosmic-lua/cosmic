@@ -1560,19 +1560,21 @@ local function test_a_start_refused_for_memory_is_put_back_and_fails_no_test(tmp
   local root = tmp .. "/root"
   assert(Fs.mkdirs(root .. "/suite"))
   assert(Fs.mkdirs(tmp .. "/dirs"))
-  local two = "local function test_a() assert(true) end\nlocal function test_b() assert(true) end\n"
-  assert(Fs.write(root .. "/suite/one_test.tl", two))
-  assert(Fs.write(root .. "/suite/three_test.tl", two))
-  assert(Fs.write(root .. "/suite/two_test.tl", "local function test_alone() assert(true) end\n"))
+  assert(Fs.write(root .. "/suite/four_test.tl", "local function test_a() assert(true) end\n" ..
+      "local function test_b() assert(true) end\nlocal function test_c() assert(true) end\n" ..
+      "local function test_d() assert(true) end\n"))
+  assert(Fs.write(root .. "/suite/lone_test.tl", "local function test_alone() assert(true) end\n"))
   local env = environment(tmp .. "/cache/verdicts.db")
   env["TMPDIR"] = tmp .. "/dirs"
+  -- Three jobs start two workers for the four tests, two tests each, and then the lone test's.
   local words = { "--all", "--jobs", "3" }
   for _, refused in ipairs({ "2-2", "3-3" }) do
     env["COSMIC_TEST_REFUSED_STARTS"] = refused
     local text = run(root, tmp .. "/" .. refused .. ".out", env, words, true)
     skip_if_unsandboxed(text)
     assert(text:find("1 worker's start refused for memory and put back", 1, true), text)
-    assert(text:find("5 tests passed in 3 modules; 5 ran", 1, true), text)
+    assert(text:find("4 tests ran in copies of 2 workers", 1, true), text)
+    assert(text:find("5 tests passed in 2 modules; 5 ran", 1, true), text)
   end
   env["COSMIC_TEST_REFUSED_STARTS"] = "1-9"
   local stopped = run(root, tmp .. "/stopped.out", env, words, true)
