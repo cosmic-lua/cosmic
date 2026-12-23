@@ -50,7 +50,7 @@
 ---   ([`host_cpu`]); and, only for a module that declares `system`, what
 ---   the host has installed ([`system_identity`]): its packages, the
 ---   system it says it is, and the name it gives its system;
---- - the module's graph key ([`internal.build.positions`]' `graph_key`), over its
+--- - the module's graph key ([`internal.build.module`]'s `graph_key`), over its
 ---   import graph's kinds and sources, the standard library's included;
 --- - the compiler's identity ([`internal.build.identity`]'s `Identities`), as the
 ---   running tool names it, only where the module's import closure holds
@@ -256,7 +256,7 @@ local record declared_key
     --- What names the tests whose specs are the same but for `id`:
     --- their module's path.
     group: string
-    --- The module's `graph_key` ([`internal.build.positions`]): the sources of every
+    --- The module's `graph_key` ([`internal.build.module`]): the sources of every
     --- module it reaches, of which its compile key holds only what the module names. For a test given the pure store, "pure": the store's bytes
     --- are in `closure_store`, and the graph's key moves with a comment.
     module_key: string
@@ -393,7 +393,7 @@ declared_key.reads_compiler = key_parts.reads_compiler
 --- epoch (internal/build/harness_epoch.tl), which every key holds (above).
 --- internal/build/declared_key_pins_test.tl pins that graph key over a fixed
 --- tree, and fails, naming this, when an edit moves it.
-local version <const> = "declared-4"
+local version <const> = "declared-5"
 
 --- A file modified this recently may be modified again within the same
 --- timestamp tick, which `lstat` would not tell: hashed again rather

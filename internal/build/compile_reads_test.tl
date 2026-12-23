@@ -7,8 +7,8 @@ local ShapeKey = require("internal.build.shape_key")
 
 --- What gives the digest of each module of a tree of `texts`, by module; one named in `whole` is read whole, as a
 --- declaration is.
-local function digests(texts: {string: string}, whole?: string): function(slot: string, name: string): string?, string
-  return CompileReads.over(function(_: string, module: string): CompileReads.Source?, string
+local function digests(texts: {string: string}, whole?: string): function(name: string): string?, string
+  return CompileReads.over(function(module: string): CompileReads.Source?, string
     local text = texts[module]
     if text == nil then return nil, "" end
     local requires: mut {string} = {}
@@ -22,7 +22,7 @@ end
 
 --- The digest of the module `name` alone ([`digests`]).
 local function digest(texts: {string: string}, name: string, whole?: string): string
-  return (assert(digests(texts, whole)(name, name)))
+  return (assert(digests(texts, whole)(name)))
 end
 
 --- A library of parts that name one another, and none that another does not.
@@ -386,6 +386,6 @@ local function test_circles_of_parts_and_of_modules_have_one_digest_from_whereve
   end
   -- One walk that keeps what it made for the first says the same of the second as a walk begun there.
   local digest_of = digests(first)
-  assert((assert(digest_of("one", "one"))) == digest(first, "one"))
-  assert((assert(digest_of("three", "three"))) == digest(first, "three"))
+  assert((assert(digest_of("one"))) == digest(first, "one"))
+  assert((assert(digest_of("three"))) == digest(first, "three"))
 end
