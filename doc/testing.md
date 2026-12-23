@@ -730,7 +730,10 @@ with an Io that keeps each line it writes, and returns its status and
 both streams. [`Testing.check`] holds every command to the rules of
 help: a line of its own, examples that say what they do and that its
 options take, and `see` names that exist. Its checks ask for more: an
-example for every command, a section of the index, a page.
+example for every command, a section of the index. Given the
+`documented` that `main` gives [`cosmic.flags`], it takes the program's
+topics from there, and asks for a page for every command where
+`documented` names `pages`.
 
     local Testing = require("cosmic.flags.testing")
     local ran = Testing.capture(function(io: Flags.Io): integer
