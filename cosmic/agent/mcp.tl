@@ -162,7 +162,7 @@ local function server_of(name: string, entry: Json.Value): (AgentMcp.Server) | (
     local text, encode_why = Json.encode(stated)
     if text == nil then return nil, Failure.within(encode_why, about .. ".policy") end
     local decoded, why = PolicyJson.decode(text)
-    if decoded == nil then return nil, Failure.new(about .. ".policy: " .. why) end
+    if decoded == nil then return nil, Failure.new(about .. ".policy: " .. tostring(why)) end
     given = decoded
   end
   local merged, merge_why = Sandbox.union(default_policy(), given)

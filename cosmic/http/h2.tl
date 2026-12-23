@@ -1274,7 +1274,7 @@ local function request_fields(request: H2.Request): ({Hpack.Field}) | (nil, Fail
   for _, name in ipairs(names) do
     local value = headers[name]!
     local ok, why = Fields.sendable(name, value)
-    if not ok then return refuse(why!) end
+    if not ok then return refuse(tostring(why)) end
     local lower = name:lower()
     if CONNECTION_FIELDS[lower] == true or lower == "host" then
       return refuse("a request holds " .. lower .. ", which HTTP/2 does not send")

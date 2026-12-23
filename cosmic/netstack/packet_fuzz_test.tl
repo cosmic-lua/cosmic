@@ -94,7 +94,7 @@ local function fuzz_a_stack_takes_any_packet(): Fuzz.Target
       for _, out in ipairs(stack:packets()) do
         local header, why = Packet.parse(out)
         if header == nil then
-          return false, "the stack sent a packet that does not parse: " .. why
+          return false, "the stack sent a packet that does not parse: " .. tostring(why)
         end
         local at = CHECKSUM_AT[header.protocol]
         if at == nil then return false, "the stack sent protocol " .. tostring(header.protocol) end

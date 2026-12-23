@@ -774,7 +774,7 @@ end
 function wire.lines_trouble(lines: {wire.Line}): (true) | (nil, Failure)
   for _, line in ipairs(lines) do
     local fine, why = Fields.sendable(line.name, line.value)
-    if not fine then return nil, Failure.new(why) end
+    if not fine then return nil, why end
   end
   return true
 end
@@ -836,7 +836,7 @@ local function fields_of(headers: {string: string | {string}}): (string, integer
   if text == nil then
     if length == "unsendable" then
       local _, why = Fields.sendable(name, assert(headers[name]))
-      return nil, Failure.new(why!)
+      return nil, why!
     elseif length == "owned" then
       return nil, Failure.new(("header %s: the server writes it itself"):format(name))
     elseif length == "twice" then

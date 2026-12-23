@@ -1024,7 +1024,7 @@ local function unsendable(method: string?, headers: {string:string}): string
   end
   for name, value in pairs(headers) do
     local fine, why = Fields.sendable(name, value)
-    if not fine then return why! end
+    if not fine then return tostring(why) end
   end
   return ""
 end

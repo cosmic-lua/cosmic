@@ -181,14 +181,14 @@ local function test_a_source_route_or_a_misplaced_header_is_refused()
   local head = string.pack(">BBI2I2I2BBI2", 0x47, 0, 28, 0, 0x4000, 64, 6, 0) .. a4 .. b4 .. options
   head = head:sub(1, 10) .. string.pack(">I2", Packet.checksum(head)) .. head:sub(13)
   local _, why = Packet.parse(head)
-  assert(why == "an IPv4 source route", tostring(why))
+  assert(tostring(why) == "an IPv4 source route", tostring(why))
   -- The same source route behind an option whose length is 0, which once
   -- ended the walk before it: the bad option drops the packet.
   local hidden = string.pack("BBBB", 7, 0, 0, 0) .. options
   local behind = string.pack(">BBI2I2I2BBI2", 0x48, 0, 32, 0, 0x4000, 64, 6, 0) .. a4 .. b4 .. hidden
   behind = behind:sub(1, 10) .. string.pack(">I2", Packet.checksum(behind)) .. behind:sub(13)
   local _, malformed = Packet.parse(behind)
-  assert(malformed == "a malformed IPv4 option", tostring(malformed))
+  assert(tostring(malformed) == "a malformed IPv4 option", tostring(malformed))
   --- `options` (a multiple of 4 bytes) in an IPv4 header, its checksum filled.
   local function with(opts: string): string
     local h = string.pack(">BBI2I2I2BBI2", 0x40 | (5 + #opts // 4), 0, 20 + #opts, 0, 0x4000, 64, 6, 0) .. a4 .. b4 .. opts
@@ -197,7 +197,7 @@ local function test_a_source_route_or_a_misplaced_header_is_refused()
   -- An option past the header's end, and a kind with no length byte left.
   for _, bad in ipairs({ string.pack("BBBB", 7, 9, 0, 0), string.pack("BBBB", 1, 1, 1, 7) }) do
     local _, past = Packet.parse(with(bad))
-    assert(past == "a malformed IPv4 option", tostring(past))
+    assert(tostring(past) == "a malformed IPv4 option", tostring(past))
   end
   -- NOPs, an end and padding, and an option that fills the header, read.
   for _, good in ipairs({ string.pack("BBBB", 1, 1, 0, 0), string.pack("BBBBBBBB", 7, 8, 4, 0, 0, 0, 0, 0) }) do
@@ -211,14 +211,14 @@ local function test_a_source_route_or_a_misplaced_header_is_refused()
   -- A routing header (type 4) with one segment left, then no next header.
   local routing = string.pack("BBBB", 59, 0, 4, 1) .. string.rep("\0", 4)
   local _, routed = Packet.parse(v6(43, routing))
-  assert(routed == "an IPv6 routing header with segments left", tostring(routed))
+  assert(tostring(routed) == "an IPv6 routing header with segments left", tostring(routed))
   -- None left: this end is the last, and it reads on.
   local done = assert(Packet.parse(v6(43, string.pack("BBBB", 59, 0, 4, 0) .. string.rep("\0", 4))))
   assert(done.protocol == 59)
   -- Hop-by-hop options after a destination options header.
   local late = string.pack("BB", 0, 0) .. string.rep("\0", 6) .. string.pack("BB", 59, 0) .. string.rep("\0", 6)
   local _, misplaced = Packet.parse(v6(60, late))
-  assert(misplaced == "an IPv6 hop-by-hop header not first", tostring(misplaced))
+  assert(tostring(misplaced) == "an IPv6 hop-by-hop header not first", tostring(misplaced))
 end
 
 local function test_a_ping_whose_reply_is_past_the_mtu_is_dropped()
