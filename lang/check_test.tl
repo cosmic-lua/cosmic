@@ -240,6 +240,13 @@ local CASES <const>: {Case} = {
       "or discard them on purpose: `local _, _ = f()`",
   },
   {
+    code = "value_unused", at = { line = 2, column = 1 },
+    source = "local s = \"a\"\ns:upper()\nprint(s)\n",
+    msg = "`s:upper()` only answers a value and changes nothing, so as a statement it does nothing",
+    fix = "use the value (`local v = s:upper()`), delete the statement, or drop the value on purpose, where the call is " ..
+      "made to raise: `local _ = s:upper()`",
+  },
+  {
     -- A failure told by `nil` is raised by `!`, whose value may be false.
     code = "failure_ignored", at = { line = 2, column = 1 },
     source = "local f: function(): (boolean, integer) | (nil, string) = function() return true, 1 end\nf()\n",
@@ -2562,6 +2569,26 @@ local function test_a_call_of_math_given_numbers_leaves_a_fill_loop_a_fill_loop(
   expect_codes(head .. "local w = u\nfor i = 1, #u do\n  u[i] = pick()\nend\n", "array_hole")
   -- a function of `string` given strings runs no code of the program either
   expect_codes(head .. "for i = 1, #u do\n  u[i] = #string.upper(\"a\")\nend\n", "")
+end
+
+local function test_a_statement_that_only_computes_a_value_is_refused()
+  local head = "local s = \"a\"\nlocal n = 2.5\nlocal xs: mut {string} = { s }\n"
+  for _, call in ipairs({ "s:upper()", "s:gsub(\"a\", \"b\")", "string.format(\"%s\", s)", "math.max(n, 1.0)", "tostring(n)",
+      "table.concat(xs)", "ipairs(xs)", "type(xs)" }) do
+    expect_codes(head .. call .. "\nprint(n)\n", "value_unused")
+  end
+  -- one that raises, prints or writes a table does something, and a value dropped on purpose passes
+  -- as does one given what a call that does something answers
+  head = head .. "local function step(): integer\n  return 1\nend\n"
+  for _, call in ipairs({ "assert(n > 1)", "print(s)", "table.insert(xs, s)", "table.sort(xs)", "table.remove(xs)", "local _ = s:upper()", "tostring(table.remove(xs))",
+      "math.max(step(), 1)", "table.remove(xs)!:upper()", "type(step())",
+      "type(xs[1]!)" }) do
+    expect_codes(head .. call .. "\nprint(n)\n", "")
+  end
+  -- one that may run code of the program: `__tostring` of a class, a function given to `gsub`
+  expect_codes("local class C\n  function __tostring(self): string\n    return \"c\"\n  end\nend\nlocal c: C = {}\ntostring(c)\n" ..
+      "print(c)\n", "")
+  expect_codes(head .. "s:gsub(\"a\", function(m: string): string\n  print(m)\n  return m\nend)\nprint(n)\n", "")
 end
 
 local function test_no_metamethod_runs_in_the_body_of_a_fill_loop_while_three_refusals_stand()
