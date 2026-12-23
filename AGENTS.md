@@ -61,7 +61,7 @@ directory with the worktree.
    minutes fresh; [`doc/testing.md`] has timings).
    A change to `internal/build/reboot`, `internal/build/identity`, the seed or the
    startup handshake also needs `ci/run-local build self-rebuild` (about
-   3 minutes after the build; [`ci/README.md`]): CI's self-rebuild
+   2 minutes after the build; [`ci/README.md`]): CI's self-rebuild
    fixtures run on the new tool. Only the full [`ci/run-local`] run them
    otherwise, in 55 minutes, or 20 on what the last run left.
 5. Commit, push and open the pull request as [`doc/contributing.md`] says.

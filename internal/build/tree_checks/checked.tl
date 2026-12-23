@@ -184,6 +184,26 @@ function tree_checked.compiled(db: work_schema.Database, marking?: Ceilings.Mark
   return out
 end
 
+--- The modules of the `.d.tl` inputs of the working database `db`, in order of file: of those `only` names, where given.
+local function declaration_modules(db: work_schema.Database, only?: {string: boolean}): {string}?, string
+  local rows, trouble = db:rows("SELECT path, file FROM inputs WHERE " .. AnalysisSchema.declaration("kind") ..
+      " AND file GLOB '*.d.tl' ORDER BY file")
+  if rows == nil then return nil, tostring(trouble) end
+  local modules: mut {string} = {}
+  for _, row in ipairs(rows) do
+    if only == nil or only[row:text(2)] == true then modules[#modules + 1] = row:text(1) end
+  end
+  return modules, ""
+end
+
+--- The build of the inputs of `db` that lowers declarations and checks no body: of cosmic's own tree at `root` where `own`.
+local function declared_build(root: string, db: work_schema.Database, own: boolean): Pipeline.Built?, string
+  local options, trouble = Pipeline.options(root, own)
+  if options == nil then return nil, trouble end
+  options.types = false
+  return Pipeline.build(db, options)
+end
+
 --- The declaration files of the tree at `root`, cosmic's own, from the inputs of the working database `db`: a declaration
 --- file is compiled to nothing, so its scopes and declarations are held to its markers here, in the program the build
 --- reads ([`internal.build.pipeline`]). A declaration the build writes from a header holds no marker, and is left out. The
@@ -191,18 +211,10 @@ end
 --- Given `only` (files by their path under the root), it judges those files alone, and builds nothing where none is one.
 function tree_checked.declarations(root: string, db: work_schema.Database, marking?: Ceilings.Marking,
                                    only?: {string: boolean}): {string}
-  local rows, trouble = db:rows("SELECT path, file FROM inputs WHERE " .. AnalysisSchema.declaration("kind") ..
-      " AND file GLOB '*.d.tl' ORDER BY file")
-  if rows == nil then return { "reading the declaration files: " .. tostring(trouble) } end
-  local modules: mut {string} = {}
-  for _, row in ipairs(rows) do
-    if only == nil or only[row:text(2)] == true then modules[#modules + 1] = row:text(1) end
-  end
+  local modules, trouble = declaration_modules(db, only)
+  if modules == nil then return { "reading the declaration files: " .. trouble } end
   if #modules == 0 then return {} end
-  local options, options_trouble = Pipeline.options(root, true)
-  if options == nil then return { options_trouble } end
-  options.types = false
-  local built, built_trouble = Pipeline.build(db, options)
+  local built, built_trouble = declared_build(root, db, true)
   if built == nil then return { built_trouble } end
   local out: mut {string} = {}
   built.build:lower(modules)
@@ -220,6 +232,28 @@ function tree_checked.declarations(root: string, db: work_schema.Database, marki
           sink_of(marking))) do
         out[#out + 1] = line
       end
+    end
+  end
+  return out
+end
+
+--- The errors of the declaration files `only` names (each by its path under `root`) of a project at `root` that is not
+--- cosmic's own tree, from the inputs of its working database `db`: no compile reports them, since a declaration file is
+--- compiled to nothing, and a module that uses it is not told of them. A project has no markers, so each error is told: a
+--- list of lines for each file that has one. A project with no such file costs a query.
+function tree_checked.project_declarations(root: string, db: work_schema.Database, only: {string: boolean}): {{string}}
+  local modules, trouble = declaration_modules(db, only)
+  if modules == nil then return { { "reading the declaration files: " .. trouble } } end
+  if #modules == 0 then return {} end
+  local built, built_trouble = declared_build(root, db, false)
+  if built == nil then return { { built_trouble } } end
+  local out: mut {{string}} = {}
+  built.build:lower(modules)
+  for _, module in ipairs(modules) do
+    local result = built.build:result(module, false)
+    if result ~= nil then
+      local told = Driver.texts(built.build:held(result, false))
+      if #told > 0 then out[#out + 1] = told end
     end
   end
   return out

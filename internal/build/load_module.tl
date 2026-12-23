@@ -29,29 +29,9 @@ function LoadModule.load(name: string): any
   return value
 end
 
---- `require` of `name`, whose loader is called with `words`. Slot 2 of `searchers` is the store's (core/store.c's
---- `store_searcher`), whose second return is the name, or the raw module its loader is due. The loader goes through
---- `package.preload`, and by a tail call, so `require` itself calls and caches it: an `error("...", 2)` of the file
---- names no line of this module, as under a plain `require`.
-local RUN <const> = [[
-local name, words = ...
-local package = require("package")
-if not package.loaded[name] then
-  local loader, extra = package.searchers[2](name)
-  if type(loader) == "function" and extra == name then
-    package.preload[name] = function()
-      package.preload[name] = nil
-      return loader(table.unpack(words))
-    end
-  end
-end
-return require(name)
-]]
-
 function LoadModule.run(name: string, words: {string}): any
-  local chunk = assert(Compiled.load(RUN, "@internal.build.load_module#run", Globals.table()))
-  local value: any = chunk(name, words)
-  return value
+  Compiled.give_words(name, words)
+  return (LoadModule.load(name))
 end
 
 return LoadModule
