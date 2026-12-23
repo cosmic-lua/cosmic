@@ -1567,6 +1567,88 @@ local function test_an_add_replaces_a_directory_and_a_file(tmp: string)
   assert(#st.unstaged == 0)
 end
 
+--- The changes `status` tells at `root`, as `git status --porcelain -uall` tells them, one letter for each kind.
+local function told(root: string): string
+  local st = assert(assert(Git.open(root)):status())
+  local out: mut {string} = {}
+  for _, c in ipairs(st.staged) do
+    out[#out + 1] = "staged " .. c.kind .. " " .. c.path
+  end
+  for _, c in ipairs(st.unstaged) do
+    out[#out + 1] = c.kind .. " " .. c.path
+  end
+  for _, path in ipairs(st.untracked) do
+    out[#out + 1] = "untracked " .. path
+  end
+  return table.concat(out, ", ")
+end
+
+--- A directory that a link or a file replaced holds none of its files, wherever the link leads, and a file that a
+--- directory replaced is gone. Each path status lists can be given to `add`, which stages what git's does.
+local function test_what_replaces_a_directory_or_a_file(tmp: string)
+  local root = scratch(tmp)
+  assert(Fs.rename(root .. "/dir", tmp .. "/away"))
+  assert(Fs.symlink("../away", root .. "/dir"))
+  assert(Fs.remove_tree(root .. "/dir-x"))
+  put(root, "dir-x", "a file\n")
+  assert(Fs.remove(root .. "/a.txt"))
+  put(root, "a.txt/in", "x\n")
+  assert(told(root) == "deleted a.txt, deleted dir-x/c.txt, deleted dir/b.txt, untracked a.txt/in, untracked dir, " ..
+      "untracked dir-x", told(root))
+  local repo = assert(Git.open(root))
+  local diff = assert(repo:diff())
+  assert(diff:find("diff --git a/dir/b.txt b/dir/b.txt\ndeleted file mode 100644\n", 1, true) ~= nil, diff)
+  local made, why = repo:add({ "dir/other.txt" })
+  assert(made == nil and tostring(why):find("symbolic link", 1, true) ~= nil, tostring(why))
+  assert(repo:add({ "a.txt", "dir-x/c.txt", "dir/b.txt", "a.txt/in", "dir", "dir-x" }))
+  assert(told(root) == "staged deleted a.txt, staged added a.txt/in, staged added dir, staged added dir-x, " ..
+      "staged deleted dir-x/c.txt, staged deleted dir/b.txt", told(root))
+  -- With no file of the directory named, the file it replaced goes all the same.
+  local other = tmp .. "/other"
+  empty(other, "main")
+  put(other, "f", "x\n")
+  local second = assert(Git.open(other))
+  assert(second:add({ "f" }))
+  assert(Fs.remove(other .. "/f"))
+  assert(Fs.mkdirs(other .. "/f"))
+  assert(second:add({ "f" }))
+  assert(told(other) == "", told(other))
+end
+
+--- A path `git add -N` named is a file to add, which `diff` shows and a commit leaves out; it is told as deleted where
+--- its file is gone, and a path HEAD has as taken out of the index too.
+local function test_an_intent_to_add_is_told(tmp: string)
+  local root = scratch(tmp)
+  put(root, "new.txt", "n\n")
+  put(root, "z.txt", "z\n")
+  local repo = assert(Git.open(root))
+  assert(repo:add({ "new.txt", "z.txt" }))
+  local data = assert(Fs.read(root .. "/.git/index"))
+  -- The entries of a.txt, new.txt and z.txt marked so, as `git rm --cached a.txt; git add -N` leaves them.
+  local out: mut {string} = {}
+  local offset = 13
+  for _ = 1, string.unpack(">I4", data, 9) do
+    local nul = assert(data:find("\0", offset + 62, true))
+    local path = data:sub(offset + 62, nul - 1)
+    local entry = data:sub(offset, nul - 1)
+    if path == "a.txt" or path == "new.txt" or path == "z.txt" then
+      entry = entry:sub(1, 40) .. Codec.unhex("e69de29bb2d1d6434b8b29ae775ad8c2e48c5391")! ..
+        string.pack(">I2I2", 0x4000 | #path, 0x2000) .. path
+    end
+    out[#out + 1] = entry .. ("\0"):rep(8 - #entry % 8)
+    offset = offset + (nul - offset + 8) // 8 * 8
+  end
+  local body = "DIRC" .. string.pack(">I4", 3) .. data:sub(9, 12) .. table.concat(out)
+  assert(Fs.write(root .. "/.git/index", body .. Hash.digest("unsafe-sha1", body)))
+  assert(Fs.remove(root .. "/z.txt"))
+  assert(told(root) == "staged deleted a.txt, added a.txt, added new.txt, deleted z.txt", told(root))
+  local diff = assert(repo:diff())
+  assert(diff == "diff --git a/new.txt b/new.txt\nnew file mode 100644\nindex 0000000..8ba3a16\n--- /dev/null\n" ..
+      "+++ b/new.txt\n@@ -0,0 +1 @@\n+n\n", diff)
+  assert(repo:add({ "new.txt", "z.txt", "a.txt" }))
+  assert(told(root) == "staged added new.txt", told(root))
+end
+
 --- [`Git.valid_ref`] tells a ref name git takes from one it does not.
 local function test_valid_ref_is_gits_rule()
   for _, name in ipairs({ "HEAD", "refs/heads/main", "refs/heads/a.b/c-d", "refs/tags/v1" }) do
