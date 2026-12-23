@@ -39,7 +39,8 @@ local function test_a_require_into_a_closed_directory_is_refused_at_it()
   local text = 'local x = require("lib.priv.x")\nlocal n: integer = x.n\nreturn n\n'
   local refused = only(nth(served(root, { initialize(root), open(root, "main.tl", text) }), 1))
   assert(refused.message == "lib.priv.x is private to lib/priv/; only a file inside it may import " ..
-      "it (its entry is lib/priv/init.tl), or the module can say `--- @public`", refused.message)
+      "it (its entry is lib/priv/init.tl), or the module can say `--- @public`, " ..
+      "or `--- @tree` to be open to this tree's modules alone", refused.message)
   local start = edge(refused, "start")
   assert(start.line == 0 and start.character == 18, tostring(start.line) .. ":" .. tostring(start.character))
   local inside = served(root, { initialize(root), open(root, "lib/priv/y.tl", text) })

@@ -10,7 +10,7 @@
 ---     local status = assert(assert(Tailscale.connect()):status())
 ---     local connect = tailnet.resolved({ "tag:db:5432" }, status)
 ---     -- { "100.64.0.3:5432", "[fd7a:115c:a1e0::3]:5432" }
---- @public
+--- @tree
 
 local Address = require("cosmic.relay.address")
 local Failure = require("cosmic.failure")

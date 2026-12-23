@@ -1518,10 +1518,10 @@ end
 --- directory, one file a share, for the gate's join; a whole run, which checks them itself, writes none.
 local function test_a_share_names_where_it_writes_what_it_did_not_enter()
   local Orchestration = require("ci.orchestration")
-  assert(Orchestration.unentered("2/3", "/tmp/r") == "/tmp/r/unentered/share-2.txt")
-  assert(Orchestration.unentered(nil, "/tmp/r") == nil)
-  assert(Orchestration.unentered("2/3", nil) == nil)
-  assert(Orchestration.unentered("two", "/tmp/r") == nil)
+  assert(Orchestration.unentered("alpine-x86_64", "2/3", "/tmp/r") == "/tmp/r/unentered/alpine-x86_64/share-2.txt")
+  assert(Orchestration.unentered("a", nil, "/tmp/r") == nil)
+  assert(Orchestration.unentered("a", "2/3", nil) == nil)
+  assert(Orchestration.unentered("a", "two", "/tmp/r") == nil)
 end
 
 --- The checked suite and the others alike ([`suite_run`]): the words are

@@ -124,7 +124,7 @@ local function share(model: string, usage: {string: Json.Value}, total: {string:
   local named = word(total["canonicalModel"]) or model
   -- A model with no price in cosmic has this one's ratios, near enough for a share.
   local function price(of: {string: Json.Value}): number
-    return Agent.cost(named, of) or Agent.cost("claude-sonnet-5-5", of) or 0
+    return Agent.cost(named, of) or Agent.cost("claude-sonnet-5-6", of) or 0
   end
   local every = price({ input_tokens = whole(total["inputTokens"]), output_tokens = whole(total["outputTokens"]),
     cache_read_input_tokens = whole(total["cacheReadInputTokens"]),

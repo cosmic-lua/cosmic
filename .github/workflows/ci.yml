@@ -168,23 +168,25 @@
           id: "download",
           uses: "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333", # v8.0.2
           with: {
-            name: "carry-${{ matrix.leg }}",
+            # A leg whose suite the train ran in halves left one for each.
+            pattern: "carry-${{ matrix.leg }}*",
             path: "${{ runner.temp }}/carry",
             "run-id": "${{ needs.jobs.outputs.train }}",
             "github-token": "${{ github.token }}",
           },
         },
         {
-          name: "name the train's caches",
+          name: "join and name the train's caches",
           id: "keys",
-          run: "cosmic-ci carry-keys \"${{ matrix.leg }}\" \"${{ github.sha }}\" \"$RUNNER_TEMP/carry/carry-keys\"",
+          run: "cosmic-ci carry-join \"${{ matrix.leg }}\" \"${{ github.sha }}\" \"$RUNNER_TEMP/carry\"",
         },
         # To the paths the legs restore them to: a cache is found only under
         # the path it was saved from. An archive keeps no modes, and the
         # build refuses a cache another user may write.
         {
           name: "lay the train's caches out where the legs restore them",
-          run: "mv \"$RUNNER_TEMP/carry/verdicts\" \"$RUNNER_TEMP/carry/build-cache\" \"$RUNNER_TEMP/\" && chmod -R go-w \"$RUNNER_TEMP/verdicts\" \"$RUNNER_TEMP/build-cache\"",
+          env: {JOINED: "${{ steps.keys.outputs.dir }}"},
+          run: "mv \"$JOINED/verdicts\" \"$JOINED/build-cache\" \"$RUNNER_TEMP/\" && chmod -R go-w \"$RUNNER_TEMP/verdicts\" \"$RUNNER_TEMP/build-cache\"",
         },
         {
           name: "save the train's verdicts as main's",
@@ -209,10 +211,12 @@
     # A platform leg, whole (part `all`) or one part of it. A pull request
     # runs linux-x86_64's native suite in two halves (its longest job when
     # it was one: 8.3 min for 11.2) and, at once, `check` (the format
-    # check of what it changed and the root caller's tests) and `product`
+    # check of what it changed, the root caller's tests and the proof of
+    # ci/run-local where that changed) and `product`
     # (linux-x86_64's assemble and regressions, and the tests of the checked
-    # core the change reaches). A train runs the three parts, the native suites of
-    # the two other Linux legs and the checked jobs. A push to main runs
+    # core the change reaches). A train runs the three parts alike, the native
+    # suites of the two other Linux legs, alpine-x86_64's in halves too, and the
+    # checked jobs. A push to main runs
     # `check` and every Linux leg's suite, for the caches they save. A scheduled and a manual run have whole legs,
     # with the portable suite, the attestation and the product, whose bytes
     # the join compares. What only a whole leg runs (ci/README.md lists it)
@@ -414,7 +418,7 @@
           with: {
             name: "unentered-${{ matrix.name }}",
             path: "${{ runner.temp }}/unentered/",
-            "if-no-files-found": "warn",
+            "if-no-files-found": "${{ steps.release-suite.outcome == 'success' && 'error' || 'warn' }}",
             # A job run again writes its half's list again.
             overwrite: true,
             # A job may be run again some days later.
@@ -484,6 +488,16 @@
           "working-directory": ".",
           shell: "leg-shell --admin {0}",
           run: "sh .github/scripts/root-tests.sh",
+        },
+        # The proof a train's suites run above, where the pull request changed
+        # what it proves or that is not known, so a break fails before a train.
+        {
+          name: "prove the changed local runner as root",
+          if: "!cancelled() && steps.boot.outcome == 'success' && github.event_name == 'pull_request' && matrix.part == 'check'",
+          "working-directory": ".",
+          shell: "leg-shell --root {0}",
+          env: {COSMIC_CI_FORMAT_CHANGED: "${{ steps.changed.outputs.paths }}"},
+          run: "sh .github/scripts/run-local-proof.sh changed",
         },
         # What else a train or macOS alone would fail of a pull request's tests
         # (ci/changed_tests.tl): the test modules it changed, on a checked run
@@ -632,7 +646,7 @@
           if: "env.COSMIC_CI_CARRIES == 'true' && steps.verdicts-trim.outputs.digest != '' && steps.compiles-trim.outputs.digest != ''",
           shell: "sh",
           env: {VERDICTS: "${{ steps.verdicts.outputs.key }}${{ steps.verdicts-trim.outputs.digest }}-${{ github.sha }}", COMPILES: "compiles-${{ matrix.leg }}-${{ steps.compiles-trim.outputs.digest }}-${{ github.sha }}"},
-          run: "printf '%s\\n' \"$VERDICTS\" \"$COMPILES\" > \"$RUNNER_TEMP/carry-keys\"",
+          run: "printf '%s\\n' \"$VERDICTS\" \"$COMPILES\" \"shard $COSMIC_CI_SHARD\" > \"$RUNNER_TEMP/carry-keys\"",
         },
         {
           name: "upload the verdicts and compiles main takes from this train",
@@ -640,7 +654,7 @@
           "continue-on-error": true,
           uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9", # v7.0.2
           with: {
-            name: "carry-${{ matrix.leg }}",
+            name: "carry-${{ matrix.name }}",
             path: "${{ runner.temp }}/carry-keys\n${{ runner.temp }}/verdicts\n${{ runner.temp }}/build-cache\n",
             "if-no-files-found": "error",
             # A job run again uploads again.
@@ -751,7 +765,7 @@
     #   deadline (#4241, #4245).
     # A train runs one share of four of each phase, and the checked one whole
     # where it changes the core (ci/train_suites.tl). That, and both phases
-    # of a manual run of a branch, are three shares at once (`cosmic test
+    # of a manual run of a branch, are four shares at once (`cosmic test
     # --shard`), each its own job (two checked shares took 16.4 and 11.8
     # minutes, since tests are dealt by name, not time); a share saves
     # nothing. Elsewhere each phase is one job, whose checked run checks
@@ -843,7 +857,7 @@
         # fails for a function no share entered, as a whole run does.
         {
           name: "upload the C functions this share's tests did not enter",
-          if: "matrix.phase == 'checked' && matrix.shard != ''",
+          if: "matrix.phase == 'checked' && matrix.shard != '' && needs.jobs.outputs.join == 'run'",
           uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9", # v7.0.2
           with: {
             name: "unentered-${{ matrix.name }}",
@@ -968,17 +982,17 @@
           if: "github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'",
           uses: "./.github/actions/cosmic-driver",
         },
-        # A suite's shares, where a run holds them all (a pull request's
-        # halves of the native suite; of the checked suite, a train's that
+        # A suite's shares, where a run holds them all (the halves of a native
+        # suite on a pull request and a train; of the checked suite, a train's that
         # changes the core and a branch's manual run's) each wrote the C functions their
-        # tests did not enter: one in every list is one no test of the
-        # whole suite entered, which fails here as it fails a
+        # tests did not enter: one in every list of a suite is one no test of
+        # it entered, which fails here as it fails a
         # run of the suite whole (ci/unentered.tl). On a pull request it
         # runs whatever failed, so a red half hides no such function.
         {
           name: "download the C functions each share did not enter",
           id: "unentered-download",
-          if: "!cancelled() && (github.event_name == 'pull_request' || needs.checked.result == 'success' && needs.jobs.outputs.join == 'run')",
+          if: "!cancelled() && (github.event_name == 'pull_request' || needs.platform.result == 'success' && needs.checked.result == 'success' && (github.event_name == 'push' && github.ref != 'refs/heads/main' || needs.jobs.outputs.join == 'run'))",
           "continue-on-error": true,
           uses: "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333", # v8.0.2
           with: {pattern: "unentered-*", "merge-multiple": true, path: "${{ runner.temp }}/unentered"},
