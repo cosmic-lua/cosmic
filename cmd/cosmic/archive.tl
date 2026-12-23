@@ -375,14 +375,16 @@ local function plan_move(tree: string, dest: string, force: boolean, rel: string
   if names == nil then return fail(bare.undone, list_why) end
   for _, name in ipairs(names) do
     local child = if rel == "" then name else rel .. "/" .. name end
-    local staged, staged_why = sys.lstat(tree .. "/" .. child)
-    if staged == nil then return fail(bare.undone, tree .. "/" .. child .. ": " .. staged_why) end
     local target = dest .. "/" .. child
     local there, there_why, errno = sys.lstat(target)
     if there == nil then
       if errno ~= sys.ENOENT then return fail(bare.undone, target .. ": " .. there_why) end
       steps[#steps + 1] = { rel = child, replace = false, keep = false, mtime = 0, before = 0, backup = "" }
-    elseif staged.kind == "dir" then
+      continue
+    end
+    local staged, staged_why = sys.lstat(tree .. "/" .. child)
+    if staged == nil then return fail(bare.undone, tree .. "/" .. child .. ": " .. staged_why) end
+    if staged.kind == "dir" then
       if there.kind == "link" then
         return fail(bare.undone, why_of("archive: refusing to write through a symlink: " .. child .. "/"))
       elseif there.kind ~= "dir" then
@@ -464,21 +466,6 @@ local function apply_steps(tree: string, dest: string, aside: string, steps: {St
   return { why = trouble, whole = whole }
 end
 
---- The directories above `dir` that do not exist yet, deepest first.
-local function missing_above(dir: string): {string}
-  local out: mut {string} = {}
-  local at = dir
-  while true do
-    local present, _ = Fs.status(at)
-    if present == nil or present.is_dir then break end
-    out[#out + 1] = at
-    local up = Fs.dirname(at)
-    if up == at then break end
-    at = up
-  end
-  return out
-end
-
 --- The caps `extract` passes to [`Archive.extract`]: `--max-bytes` and `--max-entry-bytes`, or its defaults
 --- where nil.
 local record Limits
@@ -486,16 +473,27 @@ local record Limits
   max_entry_bytes?: integer
 end
 
+--- Makes the directory `dest` and says whether this process did: it did not
+--- where something is there, or where it cannot be made, which is for the
+--- caller to meet and say. The directories above it may be made even so.
+local function made_new(dest: string): boolean
+  local there, _, errno = sys.lstat(dest)
+  if there ~= nil or errno ~= sys.ENOENT then return false end
+  local parents, _ = Fs.mkdirs(Fs.dirname(dest))
+  if not parents then return false end
+  local made, _ = sys.mkdir(dest)
+  return made == true
+end
+
 --- An archive read once, as it arrives: unpacked into a staging
---- directory (inside `dest` when that exists, else beside it), with
---- every check `extract` makes of a file made as the members go by, and
---- moved into `dest` only when the stream has ended cleanly and every
---- check passed. A failure removes the staging directory and leaves
---- `dest` as it was, the directories above a `dest` it would have made
---- included.
+--- directory inside `dest`, with every check `extract` makes of a file
+--- made as the members go by, and moved into place only when the stream
+--- has ended cleanly and every check passed. A failure removes the
+--- staging directory, and `dest` too where this process made it, and
+--- leaves what `dest` held as it was. The directories above a `dest` made
+--- here stay, since another extraction may be about to use them.
 ---
---- What stays non-atomic: the move is one rename per path (one for the
---- whole tree when `dest` does not exist, which is all or nothing), and
+--- What stays non-atomic: the move is one rename per path, and
 --- a move that fails partway is undone, but a process killed in the
 --- middle of one leaves the paths moved so far, and a staging directory
 --- named `.cosmic-extract-*` to remove. The kernel has no rename of many
@@ -509,28 +507,21 @@ local function extract_streamed(file: string, source: Stream.Reader, dest: strin
   if reader == nil then return fail(bare.undone, trouble_of(file, file, tostring(open_why))) end
   local inner: Archive.Reader = reader
 
-  local dest_exists = false
-  local is_dir_status, _ = Fs.status(dest)
-  local is_dir = is_dir_status ~= nil and is_dir_status.is_dir
-  if is_dir == true then dest_exists = true end
-  local made: {string} = {}
-  local parent = if dest_exists then dest else Fs.dirname(dest) end
-  if not dest_exists then made = missing_above(parent) end
+  local made = made_new(dest)
   local function undo_made()
-    for _, dir in ipairs(made) do
-      local _, _ = sys.rmdir(dir)
-    end
+    -- Refused, and rightly, where another extraction is using it.
+    if made then local _, _ = sys.rmdir(dest) end
   end
-  local parents_made, parents_why = Fs.mkdirs(parent)
-  if not parents_made then
+  local dest_made, dest_why = Fs.mkdirs(dest)
+  if not dest_made then
     local _, _ = inner:close()
-    return fail(bare.undone, trouble_of(file, file, tostring(parents_why)))
+    return fail(bare.undone, trouble_of(file, file, tostring(dest_why)))
   end
-  local made_stage, stage_why = sys.mkdtemp(parent .. "/.cosmic-extract-XXXXXX")
+  local made_stage, stage_why = sys.mkdtemp(dest .. "/.cosmic-extract-XXXXXX")
   if made_stage == nil then
     local _, _ = inner:close()
     undo_made()
-    return fail(bare.undone, trouble_of(file, file, parent .. ": " .. stage_why))
+    return fail(bare.undone, trouble_of(file, file, dest .. ": " .. stage_why))
   end
   local stage: string = made_stage
   local tree = stage .. "/tree"
@@ -598,7 +589,7 @@ local function extract_streamed(file: string, source: Stream.Reader, dest: strin
   local written, extract_why = Archive.extract(watched, tree, {
     links = "create",
     filter = selected,
-    resolve_in = if dest_exists then dest else nil end,
+    resolve_in = dest,
     max_bytes = limits.max_bytes,
     max_entry_bytes = limits.max_entry_bytes,
   })
@@ -620,17 +611,6 @@ local function extract_streamed(file: string, source: Stream.Reader, dest: strin
   if clashes.count > 0 then return give_up(overwrite_refusal(dest, clashes)) end
   if written == nil then return give_up(fail(bare.undone, why_of(tostring(extract_why)))) end
 
-  if not dest_exists then
-    local moved, move_why = Fs.rename(tree, dest)
-    if not moved then
-      -- `dest` is a file or a directory that appeared since: say what
-      -- a direct extraction would have.
-      local made_dest, made_why = Fs.mkdirs(dest)
-      return give_up(fail(bare.undone, trouble_of(file, file, tostring(if made_dest then move_why else made_why end))))
-    end
-    local _, _ = Fs.remove_tree(stage)
-    return print_written(written, to)
-  end
   local steps: mut {Step} = {}
   local trouble = plan_move(tree, dest, force, "", steps, why_of)
   if trouble ~= nil then return give_up(trouble) end
@@ -645,18 +625,6 @@ local function extract_streamed(file: string, source: Stream.Reader, dest: strin
   end
   local _, _ = Fs.remove_tree(stage)
   return print_written(written, to)
-end
-
---- Makes the directory `dest` and says whether this process did: it did not
---- where something is there, or where it cannot be made, which is for the
---- caller to meet and say. The directories above it may be made even so.
-local function made_new(dest: string): boolean
-  local there, _, errno = sys.lstat(dest)
-  if there ~= nil or errno ~= sys.ENOENT then return false end
-  local parents, _ = Fs.mkdirs(Fs.dirname(dest))
-  if not parents then return false end
-  local made, _ = sys.mkdir(dest)
-  return made == true
 end
 
 local function extract(file: string, dest: string, force: boolean, members: {string}, limits: Limits,

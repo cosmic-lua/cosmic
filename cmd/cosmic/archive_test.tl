@@ -1057,7 +1057,8 @@ local function test_a_member_that_fails_mid_stream_leaves_the_destination_untouc
         local ran = run({ "extract", "-", "-C", dest }, bytes)
         assert(ran.code == 5 and ran.out == "", support.nth(pair, 1) .. ": " .. tostring(ran.code) .. ran.err)
         local seen = tree_of(case)
-        local want = if holds then "deep,deep/dest,deep/dest/mine.txt" else "" end
+        -- The directory above a new one stays: another extraction may be about to use it.
+        local want = if holds then "deep,deep/dest,deep/dest/mine.txt" else "deep" end
         assert(table.concat(seen, ",") == want, support.nth(pair, 1) .. " left " .. table.concat(seen, ","))
       end
     end
@@ -1067,10 +1068,62 @@ local function test_a_member_that_fails_mid_stream_leaves_the_destination_untouc
     file_member("b", string.rep("x", 200000)) }, true)))
   local ran = run({ "extract", "-", "-C", tmp .. "/cut/dest" }, whole:sub(1, #whole // 2))
   assert(ran.code == 5 and ran.err:find("standard input: ", 1, true) ~= nil, ran.err)
-  assert(not assert(Fs.status(tmp .. "/cut")).exists, "a truncated stream wrote " .. table.concat(tree_of(tmp .. "/cut"), ","))
+  assert(not assert(Fs.status(tmp .. "/cut/dest")).exists, "a truncated stream wrote " .. table.concat(tree_of(tmp .. "/cut"), ","))
   -- The same failure from a file leaves what was written before it.
   local direct = run({ "extract", tmp .. "/unsafe.tgz", "-C", tmp .. "/direct" })
   assert(direct.code == 5 and assert(Fs.read(tmp .. "/direct/first.txt")) == "1", direct.err)
+end
+
+--- A new directory whose name rename does not take (`new/.`), with a member named and with none.
+local function test_a_stream_goes_into_a_new_directory_named_with_a_dot(tmp: string)
+  local bytes = assert(Fs.read(make_tar(tmp .. "/d.tgz", SAMPLE, true)))
+  local whole = run({ "extract", "-", "-C", tmp .. "/whole/." }, bytes)
+  assert(whole.code == 0, whole.err)
+  assert(table.concat(tree_of(tmp .. "/whole"), ",") == "proj,proj/a.txt,proj/sub,proj/sub/b.txt,top.txt",
+    table.concat(tree_of(tmp .. "/whole"), ","))
+  local member = run({ "extract", "-", "-C", tmp .. "/member/.", "top.txt" }, bytes)
+  assert(member.code == 0, member.err)
+  assert(table.concat(tree_of(tmp .. "/member"), ",") == "top.txt", table.concat(tree_of(tmp .. "/member"), ","))
+end
+
+--- Runs `during` when it is first read, then reads `inner`.
+local class ReadsAfter is Stream.Reader
+  inner: Stream.Reader
+  during: function()
+  mut ran: boolean
+
+  function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
+    local chunk, why = self.inner:read(max_bytes)
+    if chunk == false and not self.ran then
+      self.ran = true
+      self.during()
+    end
+    if chunk == nil then return nil, why end
+    return chunk
+  end
+
+  function close(self): (true) | (nil, Failure) return self.inner:close() end
+end
+
+--- Two extractions from standard input into one new directory: the second runs whole while the first still reads.
+--- The first then adds its files, or fails and leaves the second's.
+local function test_two_streams_share_one_new_directory(tmp: string)
+  local one = assert(Fs.read(make_tar(tmp .. "/one.tar", { file_member("one.txt", "1") })))
+  local two = assert(Fs.read(make_tar(tmp .. "/two.tar", { file_member("two.txt", "2") })))
+  for name, whole in pairs({ good = true, cut = false }) do
+    local dest = tmp .. "/" .. name .. "/deep/dest"
+    local inner_code = -1
+    -- Cut inside the body, or before the blocks that end the archive.
+    local first: ReadsAfter = {
+      inner = Stream.from_string(one:sub(1, if whole then 1024 else 700 end)), ran = false, skip = nil,
+      during = function() inner_code = run({ "extract", "-", "-C", dest }, two).code end,
+    }
+    local ran = run({ "extract", "-", "-C", dest }, first)
+    assert(inner_code == 0, "the second extraction: " .. tostring(inner_code))
+    assert(ran.code == (if whole then 0 else 5 end), ran.err)
+    local held = table.concat(tree_of(dest), ",")
+    assert(held == (if whole then "one.txt,two.txt" else "two.txt" end), name .. ": " .. held)
+  end
 end
 
 local function test_a_stream_and_a_file_are_refused_alike(tmp: string)
