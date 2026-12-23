@@ -43,6 +43,9 @@
 --- 4. the results go back as the next user message, and it goes to 2
 --- 5. when the model ends its turn, the prompt is done
 ---
+--- A reply that fails before any piece of it comes is asked for once
+--- more; one that fails later, or twice in a row, ends the turn.
+---
 --- The model's replies are kept as they came, thinking included, so
 --- the next request continues them. There is no limit on turns, no
 --- approval of tool calls.
@@ -1355,6 +1358,12 @@ local function call(s: Agent.Session, r: Sessions.Request, warming?: integer, cu
     r.reply = table.concat(raw)
     return failed(stream_why)
   end
+  local broke = reply["failed"]
+  if broke is string then
+    r.reply = table.concat(raw)
+    counted(s, r, reply)
+    return failed(broke)
+  end
   local assembled, _ = Json.encode(reply)
   r.reply = assembled
   local reply_id = reply["id"]
@@ -1646,7 +1655,7 @@ local function loop(s: Agent.Session): boolean, string
   local summary_failed = false
   -- Whether one was cut off this turn.
   local cut_off_before = false
-  -- Whether the last request was sent once more, as its reply failed before any word or call.
+  -- Whether the last request was sent once more, as its reply failed before any piece of it came.
   local sent_again = false
   learn_context(s)
   learn_read(s)
@@ -1702,8 +1711,8 @@ local function loop(s: Agent.Session): boolean, string
         s.spent = true
         return finish(s, false, summary_over .. "; its last request failed: " .. why)
       end
-      -- A reply that began (its status is 200) and failed before any word or call showed and ran nothing: the same
-      -- request often does the next time.
+      -- A reply that began (its status is 200) and failed before any piece of it was told (a word or a call; the
+      -- Messages API's thinking too) showed and ran nothing: the same request often does the next time.
       if request.status == 200 and request.first_ms == nil and not sent_again and spent_why(s, spent) == nil then
         sent_again = true
         continue

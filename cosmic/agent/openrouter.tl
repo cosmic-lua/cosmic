@@ -596,8 +596,9 @@ local function message(read: Stream.Read, delta?: function(piece: Stream.Piece))
   local bad: mut {string: Json.Value} = {}
   if finish == "error" then
     local reason = native
-    return nil, "the stream failed: the model stopped with an error" ..
+    local why_failed = "the stream failed: the model stopped with an error" ..
       (if reason ~= nil and reason ~= "error" then " (" .. reason .. ")" else "" end)
+    return { failed = why_failed, usage = usage }, ""
   end
   local text = table.concat(words)
   if text ~= "" then content[#content + 1] = { type = "text", text = text } end

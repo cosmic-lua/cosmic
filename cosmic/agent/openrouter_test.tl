@@ -318,8 +318,8 @@ end
 local function test_a_model_that_stops_with_an_error_says_the_providers_reason()
   local wire = chunk('{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{"}}]},"finish_reason":"error",' ..
       '"native_finish_reason":"MALFORMED_FUNCTION_CALL"}]}') .. "data: [DONE]\n\n"
-  local m, why = OpenRouter.provider.message(reading(wire))
-  assert(m == nil and has(why, "stopped with an error (MALFORMED_FUNCTION_CALL)"), why)
+  local m = assert(OpenRouter.provider.message(reading(wire)))
+  assert(has(tostring(m["failed"]), "stopped with an error (MALFORMED_FUNCTION_CALL)") and m["content"] == nil)
 end
 
 --- A reply of `text` alone, as OpenRouter streams it, having read `read` tokens of input, ended for `finish` (stop).
@@ -327,6 +327,14 @@ local function streamed_text(text: string, read: integer, finish?: string): stri
   return chunk(assert(Json.encode({ id = "g", model = "x/y", choices = { { delta = { content = text },
     finish_reason = finish or "stop" } } }))) .. chunk('{"choices":[],"usage":{"prompt_tokens":' .. tostring(read) ..
         ',"completion_tokens":3,"cost":0.01}}') .. "data: [DONE]\n\n"
+end
+
+--- A streamed reply that calls SAY with `text`, having read `read` tokens.
+local function streamed_call(text: string, read: integer): string
+  return chunk(assert(Json.encode({ id = "g", model = "x/y", choices = { { delta = { tool_calls = { { index = 0, id = "c1",
+    ["function"] = { name = "say", arguments = assert(Json.encode({ text = text })) } } } },
+    finish_reason = "tool_calls" } } }))) .. chunk('{"choices":[],"usage":{"prompt_tokens":' .. tostring(read) ..
+        ',"completion_tokens":3}}') .. "data: [DONE]\n\n"
 end
 
 --- A session on OpenRouter whose API replies with each of `replies` in turn (a stream, or a status and body where it
@@ -404,11 +412,33 @@ local function test_a_model_that_fails_having_said_nothing_is_asked_once_more()
   local whole, whole_why = u:prompt("a question")
   assert(not whole and #u_sent == 1 and has(whole_why, "stopped with an error"), whole_why)
 
-  -- The second request would pass the budget: the turn ends with why the first failed.
-  local v, v_sent = session_on({ empty, streamed_text("an answer", 10) })
-  v.budget = { turns = 1 }
-  local ok, why = v:prompt("a question")
-  assert(not ok and #v_sent == 1 and has(why, "stopped with an error"), why)
+  -- Nor is one that began a call.
+  local half = chunk('{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"say","arguments":"{"}}]},' ..
+      '"finish_reason":"error"}]}')
+  local c, c_sent = session_on({ half, streamed_text("an answer", 10) }, nil, { agent_fixture.SAY })
+  assert(not c:prompt("a question") and #c_sent == 1)
+
+  -- A reply between them, and each of two failures is asked once more.
+  local r, r_sent = session_on({ empty, streamed_call("x", 10), empty, streamed_text("an answer", 10) }, nil,
+    { agent_fixture.SAY })
+  assert(r:prompt("a question"))
+  assert(#r_sent == 4)
+
+  -- What the failed request used counts: where it spent the budget, the turn ends with why it failed.
+  local dear = chunk('{"choices":[{"delta":{"content":""},"finish_reason":"error"}]}') ..
+    chunk('{"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":90,"cost":0.01}}') .. "data: [DONE]\n\n"
+  local budgets: {Agent.Budget} = { { turns = 1 }, { cost = 0.005 }, { tokens = 100 } }
+  for _, budget in ipairs(budgets) do
+    local v, v_sent = session_on({ dear, streamed_text("an answer", 10) })
+    v.budget = budget
+    local ok, why = v:prompt("a question")
+    assert(not ok and #v_sent == 1 and has(why, "stopped with an error"), why)
+  end
+
+  -- The user's stop as it failed ends the turn, unasked.
+  local w, w_sent = session_on({ empty, streamed_text("an answer", 10) })
+  w.stopping = function(): boolean return #w_sent > 0 end
+  assert(not w:prompt("a question") and #w_sent == 1 and w.stopped)
 end
 
 local function test_a_long_conversation_is_summed_up_and_sent_from_the_summary()
@@ -458,14 +488,6 @@ local function test_a_long_conversation_is_summed_up_and_sent_from_the_summary()
   local direct = agent_fixture.said(k.api, 1)
   assert(has(direct, '[{"content":[{"content":"the summary","type":"compaction"}],"role":"assistant"},' ..
       '{"content":"second question","role":"user"},') and not has(direct, "carried"), direct)
-end
-
---- A streamed reply that calls SAY with `text`, having read `read` tokens.
-local function streamed_call(text: string, read: integer): string
-  return chunk(assert(Json.encode({ id = "g", model = "x/y", choices = { { delta = { tool_calls = { { index = 0, id = "c1",
-    ["function"] = { name = "say", arguments = assert(Json.encode({ text = text })) } } } },
-    finish_reason = "tool_calls" } } }))) .. chunk('{"choices":[],"usage":{"prompt_tokens":' .. tostring(read) ..
-        ',"completion_tokens":3}}') .. "data: [DONE]\n\n"
 end
 
 local function test_a_model_of_a_small_context_is_summed_up_before_it_overflows()
