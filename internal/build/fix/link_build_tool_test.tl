@@ -115,11 +115,21 @@ local function test_fix_links_nothing_while_the_tree_does_not_build(tmp: string)
   local first = check(root)
   assert(first:find("would link", 1, true) ~= nil, first)
   assert(Fs.write(root .. "/b.tl", 'local x: integer = "no"\n\nreturn x\n'))
-  local started = Test.cosmic({ "fix", "a.tl" }, { cwd = root,
+  -- A path's link needs no symbol, and is held back too, whichever file is read first.
+  local path_text = "--- Kept in `doc/x.md`.\nlocal x = 1\n\nreturn x\n"
+  assert(Fs.mkdirs(root .. "/doc"))
+  assert(Fs.write(root .. "/doc/x.md", "# x\n"))
+  assert(Fs.write(root .. "/c.tl", path_text))
+  local readme = "# p\n\nSee [`other.thing`].\n"
+  assert(Fs.write(root .. "/README.md", readme))
+  local started = Test.cosmic({ "fix", "c.tl", "README.md", "a.tl" }, { cwd = root,
     stdout = "capture", stderr = "stdout", timeout_ns = Clock.seconds(60) })
   local result = assert(Child.run(started.argv, started.options))
   local out = assert(result.stdout)
   assert(not result.ok, out)
-  assert(out:find("1 plain reference not linked: the tree does not build", 1, true) ~= nil, out)
+  assert(out:find("2 plain references not linked: the tree does not build", 1, true) ~= nil, out)
+  assert(out:find("the definitions of 1 Markdown file not rewritten", 1, true) ~= nil, out)
   assert(Fs.read(root .. "/a.tl") == text, out)
+  assert(Fs.read(root .. "/c.tl") == path_text, out)
+  assert(Fs.read(root .. "/README.md") == readme, out)
 end
