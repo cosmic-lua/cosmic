@@ -676,13 +676,25 @@ function Writes.stays_private(ctx: Ctx, parent: Ast.Node, child: Ast.Node): bool
   return false
 end
 
---- What the program does with each local that holds a table literal ([`Privacy`]), worked out the first time it is asked.
+--- Whether the name `child` of the node `parent` is assigned there, not read.
+local function is_target(parent: Ast.Node, child: Ast.Name): boolean
+  if parent.kind == "Assign" then
+    for _, target in ipairs(parent.targets) do
+      if target == child then
+        return true
+      end
+    end
+  end
+  return false
+end
+
+--- What the program does with each local that holds a table literal ([`Privacy`]), and where it reads others, worked out the first time it is asked.
 function Writes.privacy(ctx: Ctx): Privacy
   local held = ctx.privacy
   if held ~= nil then
     return held
   end
-  local made: Privacy = { literal = {}, empty = {}, escapes = {}, loops = {} }
+  local made: Privacy = { literal = {}, empty = {}, escapes = {}, loops = {}, last_reads = {} }
   local waiting: mut {Ast.Node} = { ctx.input.chunk }
   -- One visit for the whole walk, with the node whose children it is given in `parent`: a closure for each node was
   -- most of the walk's own time.
@@ -694,6 +706,9 @@ function Writes.privacy(ctx: Ctx): Privacy
         local list: mut {integer} = made.escapes[id] or {}
         made.escapes[id] = list
         list[#list + 1] = child.first
+      end
+      if id ~= nil and child.text:sub(1, 1) == "_" and not is_target(parent, child) then
+        made.last_reads[id] = math.max(made.last_reads[id] or 0, child.first)
       end
     end
     waiting[#waiting + 1] = child

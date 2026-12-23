@@ -86,6 +86,7 @@ local type Type = Types.Type
 local type Fn = Types.Fn
 local type Alt = Types.Alt
 local type Decl = Types.Decl
+local type Scopes = require("lang.scopes")
 
 local Context = require("lang.check.context")
 local Naming = require("lang.check.naming")
@@ -826,19 +827,57 @@ local function no_value_fix(ctx: Ctx, values: {Ast.Exp}, n: integer, what: strin
   return "give " .. plural(n, "value") .. ", or remove the " .. what .. "s that have none"
 end
 
---- The one name `node` gives a value to and drops it by: a local that begins with `_` and nothing reads. Nil for any other
---- statement. A `<close>` local is read where its block ends.
-local function dropping_name(ctx: Ctx, node: Ast.Node): string?
+--- Whether the assignment `s` gives the local `held` a value that nothing reads: each read of it stands before `s`, in the
+--- function that declares it, and no loop that began after `held` was declared brings one round again.
+local function unread_after(ctx: Ctx, s: Ast.Node, held: Scopes.Var): boolean
+  if #held.captures > 0 or #held.reads == 0 then
+    return #held.reads == 0
+  end
+  local last = Writes.privacy(ctx).last_reads[held.id] or 0
+  if last >= s.first then
+    return false
+  end
+  for _, loop in ipairs(Writes.privacy(ctx).loops) do
+    if loop.first > held.declared and loop.first <= last and loop.last >= s.first then
+      return false
+    end
+  end
+  return true
+end
+
+--- The name that the statement `node` gives its value `i` to and drops it by: a local that begins with `_` and that nothing
+--- reads, or nothing after an assignment. Nil for any other. A `<close>` local is read where its block ends.
+local function dropping_name(ctx: Ctx, node: Ast.Node, i: integer): string?
   local id: integer? = nil
   if node.kind == "Local" then
-    local b = node.bindings[1]
+    local b = node.bindings[i]
     id = if b ~= nil and b.attr ~= "close" then b.id else nil end
   elseif node.kind == "Assign" then
-    local target = node.targets[1]
+    local target = node.targets[i]
     id = if target ~= nil and target.kind == "Name" then target.binding else nil end
   end
   local held = if id ~= nil then ctx.scoped.vars[id] else nil end
-  return if held ~= nil and held.name:sub(1, 1) == "_" and #held.reads == 0 then held.name else nil end
+  if held == nil or held.name:sub(1, 1) ~= "_" then
+    return nil
+  end
+  local unread = if node.kind == "Assign" then unread_after(ctx, node, held) else #held.reads == 0 end
+  return if unread then held.name else nil end
+end
+
+--- Reports each of `values`, given by the statement `node` to `n` names, that is a call whose lists of values one unread
+--- name drops: Lua keeps the first value alone of a call in parentheses, of one before the last value ([`Ctx.kept`]), and
+--- of the last value where no name is left to take the rest. `lists` are those of a last value given to locals; one given
+--- to a lone name is for [`check_counts`], and one given to other targets is refused where they are assigned.
+local function check_dropped(ctx: Ctx, node: Ast.Node, n: integer, lists: {Alt}?, values: {Ast.Exp})
+  for i, value in ipairs(values) do
+    local call = peel(value)
+    local expanded = call == value and i == #values
+    local several = if not expanded then ctx.kept[call.id] elseif i == n and n > 1 then lists else nil end
+    local dropped = if several ~= nil then dropping_name(ctx, node, i) else nil end
+    if several ~= nil and dropped ~= nil then
+      ValueLists.ignored(ctx, call, several, "given to " .. quoted(dropped) .. " alone it")
+    end
+  end
 end
 
 --- Checks that `n` names or targets are given `vals`, reporting the names left without a value and the values no name
@@ -849,7 +888,7 @@ local function check_counts(ctx: Ctx, node: Ast.Node, n: integer, vals: Values, 
   local open = vals.tail ~= nil or vals.lists ~= nil
   local several, last = vals.lists, vals.last
   if several ~= nil and last ~= nil and n == 1 and written == 1 then
-    local dropped = dropping_name(ctx, node)
+    local dropped = dropping_name(ctx, node, 1)
     if dropped ~= nil then
       ValueLists.ignored(ctx, last, several, "given to " .. quoted(dropped) .. " alone it")
       return false
@@ -1189,6 +1228,7 @@ local function local_statement(ctx: Ctx, s: Ast.Local)
   local reported = #ctx.errors
   local vals = values_of(ctx, s.values, wants, nil)
   local counted = check_counts(ctx, s, n, vals, s.values, "name")
+  check_dropped(ctx, s, n, vals.lists, s.values)
   for i, b in ipairs(s.bindings) do
     if unfilled[i] == true then
       declare_local(ctx, b.id, false)
@@ -1722,6 +1762,7 @@ local function assign_statement(ctx: Ctx, s: Ast.Assign)
     end
   end
   local vals = check_assignment(ctx, s)
+  check_dropped(ctx, s, #s.targets, nil, s.values)
   given_by(ctx, s)
   for i, target in ipairs(s.targets) do
     -- A nil at an index may take the last element of an array, whatever name the array has.
@@ -2826,6 +2867,7 @@ function Check.check(program: Declarations.Program, input: Declarations.Input, l
     covers = function(declared: Type, united: Type): boolean
       return declared == united
     end,
+    kept = {},
   }
   ctx.covers = function(declared: Type, united: Type): boolean
     return below(ctx, declared, united)

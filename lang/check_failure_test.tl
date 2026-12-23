@@ -216,6 +216,33 @@ local function test_a_call_that_may_fail_is_no_statement()
   stands("local function g(): integer\n  print(\"g\")\n  return 1\nend\ng()\n", "g")
 end
 
+--- A call in parentheses or before the last value keeps its first value alone, and a name that nothing reads after it drops
+--- that as a name of its own does.
+local function test_one_unread_name_drops_no_failure_beside_another_value()
+  Programs.says(HEAD .. "local _ = (parse(\"x\"))\n", "failure_ignored", "`parse(\"x\")` answers one of 2 lists",
+    "`local v, why = parse(\"x\")`")
+  refused("local _ = ((parse(\"x\")))\n", "failure_ignored")
+  refused("local _, x = parse(\"x\"), 1\nprint(x)\n", "failure_ignored")
+  refused("local x, _ = 1, (parse(\"x\"))\nprint(x)\n", "failure_ignored")
+  refused("local _, _n = parse(\"x\"), (flag(true))\n", "failure_ignored failure_ignored")
+  refused("local x, _ = 1, parse(\"x\")\nprint(x)\n", "failure_ignored")
+  refused("local _: integer? = nil\n_ = (parse(\"x\"))\n", "failure_ignored")
+  refused("local _: integer? = nil\nlocal x = 0\nx, _ = 1, (parse(\"x\"))\nprint(x)\n", "failure_ignored")
+  -- A read before the assignment reads another value.
+  refused("local _n: integer? = 1\nprint(_n)\n_n = parse(\"x\")\n", "failure_ignored")
+  refused("local _n: integer? = 1\nfor _ = 1, 2 do\n  print(_n)\nend\nfor _ = 1, 2 do\n  _n = parse(\"x\")\nend\n", "failure_ignored")
+  refused("for _ = 1, 2 do\n  local _n: integer? = 1\n  print(_n)\n  _n = parse(\"x\")\nend\n", "failure_ignored")
+  -- One that a later statement, the next pass of a loop or a function reads is kept.
+  stands("local _, x = parse(\"x\"), 1\nprint(_, x)\n", "nil\t1")
+  stands("local _n: integer? = 1\nprint(_n)\n_n = parse(\"x\")\nprint(_n)\n", "1,nil")
+  stands("local _n: integer? = 1\nfor _ = 1, 2 do\n  print(_n)\n  _n = parse(\"x\")\nend\n", "1,nil")
+  stands("local _n: integer? = 1\nlocal function show()\n  print(_n)\nend\n_n = parse(\"4\")\nshow()\n", "4")
+  -- A named value, and a value of its own, drop nothing unseen; nor does one name for each value.
+  stands("local x, _, _ = 1, parse(\"x\")\nprint(x)\n", "1")
+  stands("local n, _ = parse(\"4\"), 1\nprint(n)\n", "4")
+  stands("local _ = (parse(\"4\") or 1)\nprint(\"on\")\n", "on")
+end
+
 local function test_the_fix_names_a_binding_the_checker_takes()
   -- A method call, a protected call and a resumed coroutine are held alike.
   Programs.says("local class Tool\n  function run(self): (integer) | (nil, string)\n    return 1\n  end\nend\n" ..
