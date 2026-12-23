@@ -1195,7 +1195,6 @@ local class Client is Types.Source
   --- than 1.100 ignores the ask and answers with the node's grants, so
   --- such a daemon is a Failure instead. Raises where `service` is not
   --- `svc:` and a DNS label.
-  -- TODO: take the daemon's `proto` where a server tells TCP from UDP.
   function whois(self, address: string, service?: string): (WhoIs | false) | (nil, Failure)
     local target = "/localapi/v0/whois?addr=" .. Url.escape(address)
     if service ~= nil then
