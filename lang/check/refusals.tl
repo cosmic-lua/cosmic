@@ -341,7 +341,8 @@ function Refusals.refused(ctx: Ctx, node: Ast.Node, got: Type, want: Type, r: Re
     report(ctx, "invariant_mut", node, quoted(disp(r.sub)) .. " is not " ..
         quoted(disp(r.super)) .. " (" .. s .. " is " .. quoted(gm) .. ", where " .. quoted(wm) ..
         " is wanted" .. where .. "): a receiver could store another element type through a `mut` collection",
-      "pass a view" .. (if library then "" else ", or declare the receiver's type " .. quoted(g) .. " as the argument has it" end), shown)
+      if library then "declare " .. s .. " " .. quoted(w) .. " where it is made" else
+        "pass a view, or declare the receiver's type " .. quoted(g) .. " as the argument has it" end, shown)
   elseif code == "declaration_value" then
     local decl: Decl? = nil
     if from.tag == "named" then

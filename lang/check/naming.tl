@@ -231,8 +231,13 @@ end
 --- the declaration of one that lacks it.
 function Naming.or_declare(ctx: Ctx, members: {Type}, name: string): string
   for _, m in ipairs(members) do
-    if (m.tag == "named") and Naming.fixed(ctx, m.decl.module) then
-      local index = members_index(ctx, m.decl, m.value)
+    local text = Context.is_text(m)
+    local held = if text then ctx.program.globals["string"] else nil end
+    local decl = if held ~= nil then held.decl elseif (m.tag == "named") then m.decl else nil end
+    if decl == nil then
+      return ""
+    elseif text or Naming.fixed(ctx, decl.module) then
+      local index = members_index(ctx, decl, (m.tag == "named") and not text and m.value)
       if index == nil or index.by_name[name] == nil then
         return ""
       end

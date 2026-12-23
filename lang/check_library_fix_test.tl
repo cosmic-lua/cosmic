@@ -11,7 +11,9 @@ Test.policy{
 --- A module of a library: a record of options, a function that takes them and a union with a record of the library.
 local LIBRARY <const> = "local record Box\n  record Options\n    limit: integer\n    name: string?\n  end\n" ..
   "  record Plain\n    limit: integer\n  end\n  run: function(argv: {string}, options: Options): integer\n" ..
-  "  plain: function(options: Plain): integer\nend\nreturn Box\n"
+  "  plain: function(options: Plain): integer\n  vary: function(m: mut {string: string | integer})\n" ..
+  "  record Left\n    kind: \"left\"\n    stop: function(Left)\n  end\n" ..
+  "  record Right\n    kind: \"right\"\n    stop: function(Right)\n  end\nend\nreturn Box\n"
 
 --- The message and the fix of the one error of `source`, checked as `module` with `LIBRARY` as the module `library`.
 local function told(source: string, library?: string, module?: string): string, string
@@ -84,15 +86,27 @@ local function test_a_call_of_a_library_function_with_the_wrong_count_is_not_to_
 end
 
 local function test_a_member_of_a_union_the_program_cannot_edit_is_only_narrowed()
-  local source = "local type Box = require(\"cosmic.box\")\nlocal record Own\n  kind: \"own\"\nend\n" ..
-    "local function f(v: Box.Plain | Own): any\n  return v.kind\nend\nprint(f)\n"
+  local source = "local type Box = require(\"cosmic.box\")\nlocal record Own3\n  kind: \"own\"\nend\n" ..
+    "local function f(v: Box.Plain | Own3): any\n  return v.kind\nend\nprint(f)\n"
   local _, fix = told(source, "cosmic.box")
   assert(has(fix, "narrow the value") and not has(fix, "declare"), fix)
-  -- and where the member that comes first is the program's own and lacks the name too
+  -- and where the program's own member lacks the name too and comes first: a union sorts its members by a digest of their
+  -- names, which puts `Own3` before the library's
   local _, neither = told((source:gsub("v%.kind", "v.nothing")), "cosmic.box")
   assert(has(neither, "narrow the value") and not has(neither, "declare"), neither)
+  local text = "local record Own\n  a: integer\nend\nlocal function f(v: string | Own): any\n  return v.nothing\nend\nprint(f)\n"
+  local _, of_text = told(text)
+  assert(not has(of_text, "declare"), of_text)
   local _, own = told((source:gsub("cosmic%.box", "own.box")), "own.box")
   assert(has(own, "or declare `kind` in every member"), own)
+end
+
+local function test_a_method_of_every_library_member_with_the_wrong_count_is_not_to_declare_a_parameter()
+  local source = "local type Box = require(\"cosmic.box\")\nlocal function f(v: Box.Left | Box.Right)\n  v:stop(1)\nend\nprint(f)\n"
+  local _, fix = told(source, "cosmic.box")
+  assert(fix == "remove the extra argument", fix)
+  local _, own = told((source:gsub("cosmic%.box", "own.box")), "own.box")
+  assert(has(own, "or declare the parameter"), own)
 end
 
 local function test_pairs_of_an_array_says_ipairs()
@@ -109,6 +123,8 @@ local function test_an_argument_a_library_function_refuses_is_what_changes()
   assert(has(fraction, "math.floor(1.5)") and not has(fraction, "declare"), fraction)
   local _, view = told("local xs: {integer} = { 1 }\ntable.remove(xs)\n")
   assert(has(view, "where it is made") and not has(view, "declare that parameter"), view)
+  local _, vary = told("local Box = require(\"cosmic.box\")\nlocal m: mut {string: string} = {}\nBox.vary(m)\n", "cosmic.box")
+  assert(has(vary, "declare `m` `mut {string: ") and has(vary, "where it is made"), vary)
   local _, method = told("print((\"a\"):upper(1))\n")
   assert(method == "remove the extra argument", method)
   local _, builtin = told("print(ipairs(1))\n")
