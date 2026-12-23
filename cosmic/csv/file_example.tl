@@ -5,11 +5,12 @@ local CsvFile = require("cosmic.csv.file")
 local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
 
-local Example = {} -- checked: literal_needs_type
+local record Example
+end
 
 --- `read` gives a file's records, and names the file where it is not CSV.
 function Example.read()
-  local path = Fs.join(assert(Fs.mkdtemp("csv-")), "people.csv")
+  local path = assert(Fs.mkdtemp("csv-")) .. "/people.csv"
   assert(Fs.write(path, 'id,name\n1,"Smith, Ann"\n'))
   local records = CsvFile.read(path)!
   assert(#records == 2 and records[2]![2] == "Smith, Ann")
@@ -30,4 +31,4 @@ function Example.load()
   assert(db:close())
 end
 
-return Example -- checked: export_not_declared
+return Example

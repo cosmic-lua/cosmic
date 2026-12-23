@@ -1,7 +1,6 @@
 --- Proves CsvFile.read reads a CSV file's records in one call, as Csv.decode reads its text, and names the file where the
 --- file is missing or is not CSV.
 
-local Csv = require("cosmic.csv")
 local CsvFile = require("cosmic.csv.file")
 local Fs = require("cosmic.fs")
 

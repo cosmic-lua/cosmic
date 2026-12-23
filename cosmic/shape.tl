@@ -92,6 +92,7 @@
 ---       tags: {Tag}?
 ---     end
 ---     local ARTIST <const> = Shape.record_of("Artist"):lenient()
+--- @computes
 
 local Failure = require("cosmic.failure")
 local FieldPath = require("internal.cosmic.field_path")

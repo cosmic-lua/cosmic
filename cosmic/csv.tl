@@ -127,7 +127,7 @@ end
 
 local Array = require("cosmic.array")
 local Failure = require("cosmic.failure")
-local delimiter_of = require("internal.cosmic.csv_delimiter")
+local CsvDelimiter = require("internal.cosmic.csv_delimiter")
 local raw = require("internal.cosmic.csv")
 
 --- The failure of a text the core refused, by its fault, line and column,
@@ -153,7 +153,7 @@ end
 --- line, which counts the lines inside quoted fields, use [`Csv.records`].
 --- Text with no records is `{}`.
 function Csv.decode(text: string, opts?: Csv.Options): ({{string}}) | (nil, Failure)
-  local records, fault, line, column = raw.records(text, delimiter_of(opts and opts.delimiter))
+  local records, fault, line, column = raw.records(text, CsvDelimiter.of(opts and opts.delimiter))
   if records == nil then
     return refused(fault, line, column, 0, 0)
   end
@@ -170,7 +170,7 @@ end
 ---     local found = assert(Csv.records('id,name\n1\n2,Bob\n'))
 ---     assert(#found[2]!.fields == 1 and found[3]!.line == 3)
 function Csv.records(text: string, opts?: Csv.Options): ({Csv.Record}) | (nil, Failure)
-  local records, lines, line, column = raw.records(text, delimiter_of(opts and opts.delimiter))
+  local records, lines, line, column = raw.records(text, CsvDelimiter.of(opts and opts.delimiter))
   if records == nil then
     return refused(lines, line, column, 0, 0)
   end
@@ -205,7 +205,7 @@ end
 ---     assert(Csv.encode_field("a;b", { delimiter = ";" }) == '"a;b"')
 ---     assert(Csv.encode_field("", { quote_empty = true }) == '""')
 function Csv.encode_field(field: string, opts?: Csv.FieldOptions): string
-  local delimiter = delimiter_of(opts and opts.delimiter)
+  local delimiter = CsvDelimiter.of(opts and opts.delimiter)
   if type(field) ~= "string" then
     error("csv: a field is a string, not a " .. type(field), 2)
   end
@@ -226,7 +226,7 @@ end
 ---     local text = Csv.encode({ { "id", "note" }, { "1", 'say "hi", twice' } })
 ---     assert(text == 'id,note\n1,"say ""hi"", twice"\n')
 function Csv.encode(records: {{string}}, opts?: Csv.Options): string
-  local delimiter = delimiter_of(opts and opts.delimiter)
+  local delimiter = CsvDelimiter.of(opts and opts.delimiter)
   local line_end: Csv.LineEnd = "\n"
   if opts ~= nil and opts.line_end ~= nil then
     line_end = opts.line_end
@@ -285,7 +285,7 @@ end
 --- Text with no records has no columns, and a header alone has columns and
 --- no rows.
 function Csv.table(text: string, opts?: Csv.Options): (Csv.Table) | (nil, Failure)
-  local delimiter = delimiter_of(opts and opts.delimiter)
+  local delimiter = CsvDelimiter.of(opts and opts.delimiter)
   local head, fault, line, column = raw.records(text, delimiter, 1)
   if head == nil then
     return refused(fault, line, column, 0, 0)

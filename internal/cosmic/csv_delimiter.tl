@@ -1,10 +1,13 @@
 --- The delimiter that an option of [`cosmic.csv`] or [`cosmic.csv.file`] names, checked in one place.
 --- @computes
 
+local record CsvDelimiter
+end
+
 --- The delimiter an option names, `,` for nil. Raises, naming the caller of
 --- the function that calls this, when it is not one byte or is a quote or a
 --- line break.
-local function delimiter_of(named: string?): string
+function CsvDelimiter.of(named: string?): string
   if named == nil then
     return ","
   end
@@ -17,4 +20,4 @@ local function delimiter_of(named: string?): string
   return named
 end
 
-return delimiter_of
+return CsvDelimiter

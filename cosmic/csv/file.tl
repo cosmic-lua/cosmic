@@ -40,7 +40,7 @@ end
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
-local delimiter_of = require("internal.cosmic.csv_delimiter")
+local CsvDelimiter = require("internal.cosmic.csv_delimiter")
 
 --- What a function returns for a failure of this module: nil and a
 --- [`Failure`] under the module's name, about `path` when one is given.
@@ -159,7 +159,7 @@ function CsvFile.load(handle: Sqlite.Handle, name: string, source: CsvFile.Sourc
   if (source.path == nil) == (source.text == nil) then
     error("csv: load reads a path or a text, one of them", 2)
   end
-  local delimiter = delimiter_of(source.delimiter)
+  local delimiter = CsvDelimiter.of(source.delimiter)
   if delimiter == "\0" then
     error("csv: load's delimiter cannot be NUL, which SQL text cannot hold", 2)
   end
