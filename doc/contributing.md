@@ -262,21 +262,21 @@ it is closed. train.yml builds and lands the trains, from the pull requests
 that are ready and whose checks passed ([`ci/train.tl`]). a push to any other branch runs no CI: the checks above, run
 locally, are the branch's.
 
-a pull request runs three jobs. `check` runs `cosmic check` of what it
+a pull request runs four jobs. `check` runs `cosmic check` of what it
 changed, with the checks spanning files over the whole tree, the root
 caller's tests, and what of the change's tests the native suite does not say
 ([`ci/changed_tests.tl`]): the test modules it changed with `--check-types` and
 with `COSMIC_TEST_SANDBOX=0`. `product` runs linux-x86_64's assemble and
 regressions, and those tests of the checked core that load what the change changed.
-`linux-x86_64` runs the native suite, which stands on main's verdicts and
-so runs only the tests the change reaches. its last check is named `gate`,
+`linux-x86_64-1of2` and `linux-x86_64-2of2` run a half each of the native suite, which stands on main's verdicts and
+so runs only the tests the change reaches. each shows its own failures, whatever the other found. its last check is named `gate`,
 not `ci`, since these jobs are not enough to move main. a train takes a pull
 request that is ready once `gate` is green, so one that was reviewed before its push is
 opened ready; one still to be reviewed is opened with `--draft`. the trains comment on it only
 where one failed or could not take it, or main was merged into it, and the
 comment says why. where it puts the head off, push a fix, and it boards
 again. joining a train and landing leave no comment: the train's commit names the
-pull request, and the action closes it once main holds it. make it a draft again to keep a change from landing: the next step of the train action then drops its train, unless it holds suspects or the change at fault in it is looked for, and the others board the next. do not merge it by the button, and do not turn auto-merge
+pull request, and the action closes it once main holds it. make it a draft again to keep a change from landing: the next step of the train action then drops its train, unless it holds suspects, the change at fault in it is looked for or it stands on another train that still runs, and the others board the next. do not merge it by the button, and do not turn auto-merge
 on. start a next PR that depends on this one only once it has landed.
 
 a change under .github/workflows/ is put off with a comment, since the App that

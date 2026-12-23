@@ -761,12 +761,12 @@ function wire.lines(headers?: {string: string | {string}}, skip?: string): {wire
   local given = headers or {}
   local names: mut {string} = {}
   for name in pairs(given) do
-    if name:lower() ~= skip then names[#names + 1] = name end
+    if skip == nil or name:lower() ~= skip then names[#names + 1] = name end
   end
   table.sort(names)
   local out: mut {wire.Line} = {}
-  for _, name in ipairs(names) do
-    out[#out + 1] = { name = name, value = assert(given[name]) }
+  for i, name in ipairs(names) do
+    out[i] = { name = name, value = given[name]! }
   end
   return out
 end

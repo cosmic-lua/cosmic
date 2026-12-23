@@ -32,6 +32,19 @@ local function test_a_call_past_its_time_limit_is_stopped_and_the_handle_goes_on
   assert(db:close())
 end
 
+--- Rows that never end, each made in a few of SQLite's steps: only the time of the whole call can stop them.
+local function test_rows_are_read_under_one_time_limit()
+  local db = assert(Sqlite.open(":memory:"))
+  local endless = "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c) SELECT x FROM c"
+  db:time_limit(Clock.ms(50))
+  local rows, why = db:rows(endless)
+  assert(rows == nil and why.kind == "timeout" and why.code == Sqlite.INTERRUPT, tostring(why))
+  local statement <close> = assert(db:prepare(endless .. " LIMIT ?1"))
+  local none, statement_why = statement:rows({ -1 })
+  assert(none == nil and statement_why.kind == "timeout", tostring(statement_why))
+  assert(#assert(statement:rows({ 3 })) == 3, "a statement stopped part way runs again from its first row")
+end
+
 local function test_a_guards_signal_stops_a_call_under_a_time_limit()
   local db = assert(Sqlite.open(":memory:"))
   db:time_limit(Clock.seconds(60))

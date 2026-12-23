@@ -1,7 +1,7 @@
 #!/bin/sh
 # The steps of agent-eval.yml, under EVAL_DIR.
 #
-#     sh .github/scripts/agent-eval.sh prepare|round|guide|gather
+#     sh .github/scripts/agent-eval.sh prepare|round|guide|gather|tree-prepare|tree-round|tree-gather
 #
 # `prepare` boots this checkout's tool, keeps a copy of it as the round's
 # binary, and lays the fixture: this commit's tree.
@@ -17,16 +17,44 @@
 # the steps before it came, without the homes and the binaries, and the
 # report's totals in the run's summary. It prints the report, the failed
 # runs, the guide's transcripts and main's other runs in the job's log.
+#
+# The `tree-` steps run eval/tree with `cosmic agent` on two commits of main, EVAL_OLD and EVAL_NEW: EVAL_TASKS,
+# EVAL_REPS, at most EVAL_USD. Its runs last longer than an access token, so eval/signer.tl signs their requests in.
+# `tree-gather` prints runs.db in the log too, as base64 of gzip, so that the parts of a round can be put together.
 set -eu
 # A runner's steps run with umask 0, which bin/cosmic refuses for its build directory.
 umask 022
 
-case "${1-}" in
-prepare)
-  # The agent's sandbox makes user namespaces, which Ubuntu 24.04 refuses.
+# The agent's sandbox makes user namespaces, which Ubuntu 24.04 refuses.
+allow_namespaces() {
   if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
     sudo sysctl -qw kernel.apparmor_restrict_unprivileged_userns=0
   fi
+}
+
+# The artifact is public.
+drop_tokens() {
+  grep -rlaE 'sk-ant-[a-z0-9]+-[A-Za-z0-9_-]{20,}|eyJ[A-Za-z0-9_-]{20,}\.eyJ' "$1" | while IFS= read -r file; do
+    echo "agent-eval.sh: $file holds a token, and is not kept" >&2
+    rm "$file"
+  done
+}
+
+refuse() {
+  echo "agent-eval.sh: $1" >&2
+  exit 2
+}
+
+# The most one run may spend, in dollars.
+RUN_USD=0.25
+
+tree() {
+  eval/tree --arm "old=$EVAL_OLD" --arm "new=$EVAL_NEW" --out "$EVAL_DIR/tree" --tasks "$EVAL_TASKS" "$@"
+}
+
+case "${1-}" in
+prepare)
+  allow_namespaces
   bin/zig build boot
   mkdir -p "$EVAL_DIR/fixture"
   git archive HEAD | tar -x -C "$EVAL_DIR/fixture"
@@ -68,11 +96,7 @@ gather)
   if [ -d "$EVAL_DIR/guide" ]; then
     find "$EVAL_DIR/guide" -maxdepth 1 -type f -exec cp {} "$results/guide/" \;
   fi
-  # The artifact is public.
-  grep -rlaE 'sk-ant-[a-z0-9]+-[A-Za-z0-9_-]{20,}|eyJ[A-Za-z0-9_-]{20,}\.eyJ' "$results" | while IFS= read -r file; do
-    echo "agent-eval.sh: $file holds a token, and is not kept" >&2
-    rm "$file"
-  done
+  drop_tokens "$results"
   status=$(cat "$EVAL_DIR/status" 2>/dev/null || echo none)
   case $status in
   0 | 1) ;;
@@ -106,8 +130,66 @@ gather)
   done
   printf '\n::%s::\n' "$stop"
   ;;
+tree-prepare)
+  allow_namespaces
+  # Refused here, and not after an hour of building.
+  case $EVAL_USD in
+  *[!0-9.]* | "" | .* | *. | *.*.*) refuse "usd is dollars, such as 0.5" ;;
+  esac
+  awk "BEGIN { exit !($EVAL_USD >= $RUN_USD) }" || refuse "usd is less than the $RUN_USD that one run may spend"
+  case $EVAL_REPS in
+  *[!0-9]* | "" | 0*) refuse "reps is a whole number above 0" ;;
+  esac
+  for commit in "$EVAL_OLD" "$EVAL_NEW"; do
+    # A model is asked in what these commits hold, so they are main's.
+    git merge-base --is-ancestor "$commit" HEAD || refuse "not a commit of main: $commit"
+    # Before #6287 an agent counted a long prompt at a fifth of its price, and passed its limit.
+    git merge-base --is-ancestor d4ae3077 "$commit" || refuse "older than #6287, which holds a run to its limit: $commit"
+  done
+  # 1 is a task that is unfit, which no arm runs, and a crash's too: the round prepares what is missing.
+  tree --prepare || [ $? -eq 1 ]
+  ;;
+tree-round)
+  export PATH=/usr/local/bin:/usr/bin:/bin
+  status=0
+  tree --model haiku --reps "$EVAL_REPS" --run-usd "$RUN_USD" --round-usd "$EVAL_USD" --timeout 1200 || status=$?
+  # 1 is a crash's too, which leaves no report.
+  if [ "$status" -gt 1 ] || ! [ -s "$EVAL_DIR/tree/report.md" ]; then
+    echo "agent-eval.sh: the round is not whole (exit $status)" >&2
+    exit 3
+  fi
+  ;;
+tree-gather)
+  pkill -KILL -f "$EVAL_DIR/" || true
+  sleep 1
+  results=$EVAL_DIR/results
+  mkdir -p "$results"
+  for name in runs.db runs.db-wal report.md paid.txt runs; do
+    [ ! -e "$EVAL_DIR/tree/$name" ] || cp -R "$EVAL_DIR/tree/$name" "$results/"
+  done
+  # Of a round that was ended, the runs under way.
+  for db in "$EVAL_DIR"/tree/slots/*/home/.local/share/cosmic/agent/sessions.db*; do
+    [ -e "$db" ] || continue
+    slot=${db#"$EVAL_DIR/tree/slots/"}
+    mkdir -p "$results/unfinished/${slot%%/*}"
+    cp "$db" "$results/unfinished/${slot%%/*}/"
+  done
+  drop_tokens "$results"
+  stop=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+  echo "::stop-commands::$stop"
+  if [ -e "$results/report.md" ]; then
+    head -c 60000 "$results/report.md" >> "$GITHUB_STEP_SUMMARY"
+    cat "$results/report.md"
+  fi
+  for name in paid.txt runs.db runs.db-wal; do
+    [ -s "$results/$name" ] || continue
+    printf '\n===== %s\n' "$name"
+    gzip -9 < "$results/$name" | base64
+  done
+  printf '\n::%s::\n' "$stop"
+  ;;
 *)
-  echo "usage: agent-eval.sh prepare|round|guide|gather" >&2
+  echo "usage: agent-eval.sh prepare|round|guide|gather|tree-prepare|tree-round|tree-gather" >&2
   exit 2
   ;;
 esac
