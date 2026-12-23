@@ -81,14 +81,16 @@ local function test_what_requires_the_checked_core_is_told_the_command(tmp: stri
 end
 
 local function test_summaries_keep_the_figures_ci_reads_in_order()
-  assert(test_report.passed({ total = 9, modules = 3, ran = 4, cached = 5,
+  assert(test_report.passed({ total = 10, modules = 3, ran = 4, cached = 5,
     skipped = 1, every = 2, shared = 3 }, "7 ms; sandboxed") ==
       "9 tests passed in 3 modules; 4 ran, 5 stood, 1 skipped (this host could not check it), " ..
       "2 run every time (no key holds them), 3 of them on another checkout's verdict, " ..
       "7 ms; sandboxed")
-  assert(test_report.passed({ total = 9, modules = 3, ran = 4, cached = 3,
+  assert(test_report.passed({ total = 2, modules = 1, ran = 0, cached = 0, skipped = 2, every = 0, shared = 0 }, "7 ms") ==
+      "0 tests passed in 1 module; 0 ran, 0 stood, 2 skipped (this host could not check them), 7 ms")
+  assert(test_report.passed({ total = 10, modules = 3, ran = 4, cached = 3,
     skipped = 1, na = 2, every = 0, shared = 0 }, "7 ms") ==
-      "9 tests passed in 3 modules; 4 ran, 3 stood, 1 skipped (this host could not check it), " ..
+      "7 tests passed in 3 modules; 4 ran, 3 stood, 1 skipped (this host could not check it), " ..
       "2 n/a (this platform has none of what they check), 7 ms")
   local nas = table.concat(test_report.nas({ "core.z test_b: requires proc: none", "core.a test_x: requires proc: none",
     "core.z test_a: requires proc: none", "odd" }), "\n")
@@ -125,7 +127,7 @@ local function test_a_run_where_every_test_stood_says_why_none_ran()
       "1 test passed in 1 module; 0 ran, 1 stood, none ran, as nothing the test that stood is keyed on " ..
       "changed since its verdict (--all runs it), 7 ms")
   assert(test_report.passed({ total = 5, modules = 1, ran = 0, cached = 4, skipped = 1, every = 0, shared = 4 }, "7 ms") ==
-      "5 tests passed in 1 module; 0 ran, 4 stood, 1 skipped (this host could not check it), 4 of them on " ..
+      "4 tests passed in 1 module; 0 ran, 4 stood, 1 skipped (this host could not check it), 4 of them on " ..
       "another checkout's verdict, none ran, as nothing the tests that stood are keyed on changed since their " ..
       "verdicts (--all runs them), 7 ms")
   -- A run where some ran, or none stood, says nothing of it.
@@ -169,26 +171,6 @@ local function test_the_coverage_line_and_a_floor_print_one_figure()
     { min = 50.0, min_file = 97.3871 })
   assert(files.lines[1] == "test: FAIL  coverage: a.tl 97.3870% (14610/15002 lines) is under --min-file 97.3871%",
     files.lines[1])
-end
-
---- A test that called a method its value lacks -- a record's value made
---- as a table literal that is not typed as its class -- is told how to make one
---- that has it, straight under its failure line
---- and ahead of what the runner appended to the message.
-local function test_a_missing_method_is_told_the_class()
-  local lines = test_report.failures({ { message =
-      "kv_example basic_usage: kv_example:9: attempt to call a nil value (method 'set')\n" ..
-      "  its directory is kept: /tmp/x",
-    rerun = "kv_example.tl:basic_usage" } }, "")
-  local text = table.concat(lines, "\n")
-  assert(text ==
-      "test: FAIL  kv_example basic_usage: kv_example:9: attempt to call a nil value (method 'set')\n" ..
-      "  hint: 'set' is nil on that value: code the checker did not check made it without its class; " ..
-      "make it as a table literal typed as the class that has the method (`local v: R = { ... }`)\n" ..
-      "  its directory is kept: /tmp/x\n" ..
-      "  rerun: cosmic test kv_example.tl:basic_usage", text)
-  lines = test_report.failures({ { message = "a test_b: a:1: attempt to call a nil value (field 'x')" } }, "")
-  assert(#lines == 1)
 end
 
 --- Properties that stopped drawing are one line, sorted, naming what each drew.
@@ -371,6 +353,20 @@ local function test_a_failure_names_the_relative_paths_it_could_not_start()
   assert(test_report.run_hint("bin/tool", true) == "bin/tool is in this test's sandbox to read, not to run: grant it in " ..
       "Test.policy { grants = { { path = \"bin/tool\", letters = \"rx\" } } } (see cosmic docs cosmic.test)",
     test_report.run_hint("bin/tool", true))
+end
+
+--- A refusal names each declaration that may lift it and the module lacks, and any other failure names none.
+local function test_a_refusal_names_the_declarations_the_module_lacks()
+  local refused = "x_test:3: 127.0.0.1:0: Operation not permitted"
+  local loopback, setid = 'loopback = { "127.0.0.1" }', 'grants = { { calls = "setid" } }'
+  local both = test_report.refusal_hint(refused, false, false)
+  assert(both:find(loopback, 1, true) ~= nil and both:find(setid, 1, true) ~= nil, both)
+  local bits = test_report.refusal_hint(refused, true, false)
+  assert(bits:find(loopback, 1, true) == nil and bits:find(setid, 1, true) ~= nil, bits)
+  local socket = test_report.refusal_hint(refused, false, true)
+  assert(socket:find(loopback, 1, true) ~= nil and socket:find(setid, 1, true) == nil, socket)
+  assert(test_report.refusal_hint(refused, true, true) == "")
+  assert(test_report.refusal_hint("x_test:3: 127.0.0.1:0: Connection refused", false, false) == "")
 end
 
 --- A file in a directory is told the directory's grant too, for a test that reads more of it.

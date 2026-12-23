@@ -624,13 +624,14 @@ local function in_sandbox(effective: test_inputs.Effective, path: string): boole
   return false
 end
 
---- What the failure `message` of a sandboxed test gains for a file of the
+--- What the failure `message` of a sandboxed test gains for a refusal its module's
+--- policy may lift ([`test_report.refusal_hint`]), and for a file of the
 --- tree it says was not found: where the file is in the tree and the
 --- sandbox lacks it, because the module did not declare it, the grant to
 --- declare (one line each, led by a newline). A run that is not sandboxed
 --- finds the file, and a path that is not in the tree is the test's own to
 --- report.
-local function tree_note(rec: Recording, job: Job, message: string): string
+local function grant_note(rec: Recording, job: Job, message: string): string
   local effective = rec.effective[job.m.path]
   if not rec.sandbox or effective == nil then return "" end
   local lines: mut {string} = {}
@@ -662,6 +663,8 @@ local function tree_note(rec: Recording, job: Job, message: string): string
       lines[#lines + 1] = "\n  " .. test_report.run_hint(path, in_sandbox(effective, path))
     end
   end
+  local refused = test_report.refusal_hint(message, next(effective.network) ~= nil, effective.setid == true)
+  if refused ~= "" then lines[#lines + 1] = "\n  " .. refused end
   return table.concat(lines)
 end
 
@@ -892,7 +895,7 @@ local function finish(rec: Recording, job: Job, result: Child.Result?,
   test_key.keep(rec, job, judged, elapsed)
   job.passed = passed
   if not passed then
-    message = message .. tree_note(rec, job, message)
+    message = message .. grant_note(rec, job, message)
     local scratch = job.scratch
     if scratch ~= nil then
       message = message .. "\n  its directory is kept: " .. scratch .. "/real"
@@ -1319,7 +1322,7 @@ end
 --- on each whole record. False once the batch is over.
 local function follow(run: JobRun, batch: Batch, ready: boolean): boolean
   local handle = assert(batch.lead.handle)
-  local reading, recorded_ns = Clock.monotonic_ns(), run.own.recording_ns
+  local reading, read_cpu_ns, recorded_ns = Clock.monotonic_ns(), Clock.cpu_ns(), run.own.recording_ns
   -- A worker that relays profiles writes them to a stream its handle captures, which nothing else reads while the
   -- worker runs: read it now, or a worker that has written a pipe's worth waits for it ([`worker.keep_relayed`]).
   if batch.lead.profile_fd ~= nil then local _, _ = handle:try_wait() end
@@ -1403,7 +1406,9 @@ local function follow(run: JobRun, batch: Batch, ready: boolean): boolean
     end
   end
   batch.buffer = buffer:sub(at)
-  run.reading_ns = run.reading_ns + (Clock.monotonic_ns() - reading) - (run.own.recording_ns - recorded_ns)
+  -- No more than the CPU time spent since this reading began: a runner that is stopped or not scheduled as it reads is away.
+  run.reading_ns = run.reading_ns + math.min(Clock.cpu_ns() - read_cpu_ns,
+    Clock.monotonic_ns() - reading - (run.own.recording_ns - recorded_ns))
   if broken ~= "" then
     local _, _ = handle:close()
     over(run, batch, nil, broken, false)
@@ -3477,7 +3482,7 @@ local function report(ctx: Run): integer
     end
     log:say("test: " .. test_report.time(ctx.spent))
     local counts: test_report.Passed = { total = total, modules = #assert(ctx.selected_modules),
-      ran = tally.ran, cached = tally.cached, skipped = tally.skipped, unchecked = tally.unchecked, na = tally.na,
+      ran = tally.ran - tally.skipped, cached = tally.cached, skipped = tally.skipped, unchecked = tally.unchecked, na = tally.na,
       every = tally.every, shared = tally.shared }
     log:say("test: " .. test_report.passed(counts,
       clock.took(started) .. assert(ctx.sandbox_summary) .. assert(ctx.share_summary) .. floor_clause(ctx)))

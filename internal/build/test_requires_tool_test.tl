@@ -82,7 +82,7 @@ local function test_an_absent_path_skips_the_module_and_keeps_no_verdict(tmp: st
     local out, code = run(root, extra)
     assert(code == 0, out)
     assert(out:find("test: SKIP  prog_test: 2 tests, requires path:" .. outside(tmp) .. "/absent: ", 1, true), out)
-    assert(out:find("2 tests passed in 1 module; 2 ran, 0 stood, 2 skipped ", 1, true), out)
+    assert(out:find("0 tests passed in 1 module; 0 ran, 0 stood, 2 skipped ", 1, true), out)
     assert(not out:find("must not load", 1, true), out)
   end
 end
@@ -111,7 +111,7 @@ local function test_c() assert(true) end
     -- The module that applies runs once and then stands (a held run is keyed
     -- apart, and runs); the other has no verdict to stand on.
     if i <= 2 then
-      assert(out:find("3 tests passed in 2 modules; " .. (if i == 1 then "1 ran, 0 stood" else "0 ran, 1 stood" end) .. ", ",
+      assert(out:find("1 test passed in 2 modules; " .. (if i == 1 then "1 ran, 0 stood" else "0 ran, 1 stood" end) .. ", ",
         1, true), out)
     end
     assert(out:find(", 2 n/a (this platform has none of what they check), ", 1, true), out)
@@ -146,7 +146,7 @@ error("a module whose variable no worker is given must not load")
 ]]))
   out, code = run(root, { COSMIC_FIXTURE_DEMO = "given", SHLVL = "2" })
   assert(code == 0, out)
-  assert(out:find("3 tests passed in 2 modules; 2 ran, 0 stood, 1 n/a ", 1, true), out)
+  assert(out:find("2 tests passed in 2 modules; 2 ran, 0 stood, 1 n/a ", 1, true), out)
   assert(out:find("test: N/A  kept_test: 1 test, requires env:SHLVL: ", 1, true), out)
   assert(not out:find("must not load", 1, true), out)
 end

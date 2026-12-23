@@ -8,15 +8,17 @@ local Store = require("cosmic.store")
 local type Failure = require("cosmic.failure")
 local type Sqlite = require("cosmic.sqlite")
 
---- The modules an identity names ([`code_hash.identity`]) and where it reads their code.
+--- The modules an identity names ([`code_hash.identity`]) and what says their code.
 local record Named
   --- The modules, by name.
   names: {string}
-  --- A module's source; nil and "" for one with none, and nil and why for one the identity may not leave out (a
-  --- module a binary holds without its source).
-  source: function(name: string): string?, string
-  --- What the identity holds before the modules (the analyzer's runtime basis), if anything.
+  --- The hash of a module's code text ([`code_hash.text_hash`], [`code_hash.of`]); nil and "" for one with no source,
+  --- and nil and why for one the identity may not leave out (a module a binary holds without its source).
+  hash: function(name: string): string?, string
+  --- What the identity holds before the modules (the analyzer's runtime basis) and after them (the core's image), if
+  --- anything.
   head?: string
+  tail?: string
   --- Whether a module with no source names the binary whole ([`code_hash.whole`]) rather than being left out.
   whole?: boolean
 end
@@ -42,10 +44,10 @@ local record code_hash
   --- made from it (`derived`).
   staged: function(db: Sqlite.Handle): Reader
 
-  --- The identity of the code of `named.names`: a hash of `named.head`, then each module by its name and its code
-  --- text ([`internal.build.code_text`]), in the order of the names, so an edit to a comment or to layout moves none. A
-  --- module with no source (a native module) is left out, or where `named.whole` is set names the
-  --- binary whole ([`code_hash.whole`]). Nil and why where `named.source` refuses a module.
+  --- The identity of the code of `named.names`: a hash of `named.head`, then a line of each module's name and
+  --- the hash of its code text, in the order of the names, then `named.tail`, so an edit to a comment or to layout moves
+  --- none. A module with no source (a native module) is left out, or where `named.whole` is set names the
+  --- binary whole ([`code_hash.whole`]). Nil and why where `named.hash` refuses a module.
   identity: function(named: Named): string?, string
 
   --- The identity of a binary that carries no source to name its code by: `binary` and its boot hash, which is
@@ -55,6 +57,10 @@ local record code_hash
   --- The hash of `source`'s code text ([`internal.build.code_text`]), as a module at `path`: what [`code_hash.identity`] names a
   --- module by, and what [`internal.build.identity`] keeps in `code_hashes` for each.
   text_hash: function(source: string, path: string): string
+
+  --- A `hash` for [`code_hash.identity`] that reads each module through `source`: the [`code_hash.text_hash`] of the
+  --- text it returns, and nil and its reason where it returns none.
+  of: function(source: function(name: string): string?, string): (function(name: string): string?, string)
 end
 
 function code_hash.carried(source: function(name: string): (string) | (nil, Failure),
@@ -122,8 +128,15 @@ function code_hash.text_hash(source: string, path: string): string
   return Hash.hex_sha256(require("internal.build.code_text").of(source, path))
 end
 
+function code_hash.of(source: function(name: string): string?, string): (function(name: string): string?, string)
+  return function(name: string): string?, string
+    local text, trouble = source(name)
+    if text == nil then return nil, trouble end
+    return code_hash.text_hash(text, name), ""
+  end
+end
+
 function code_hash.identity(named: Named): string?, string
-  local code_text = require("internal.build.code_text")
   local parts: mut {string} = { named.head or "" }
   local names: mut {string} = {}
   for _, name in ipairs(named.names) do
@@ -131,16 +144,17 @@ function code_hash.identity(named: Named): string?, string
   end
   table.sort(names)
   for _, name in ipairs(names) do
-    local source, trouble = named.source(name)
-    if source ~= nil then
-      parts[#parts + 1] = name .. "\n" .. code_text.of(source, name)
+    local hash, trouble = named.hash(name)
+    if hash ~= nil then
+      parts[#parts + 1] = name .. " " .. hash
     elseif trouble ~= "" then
       return nil, trouble
     elseif named.whole == true then
       return code_hash.whole(), ""
     end
   end
-  return Hash.hex_sha256(table.concat(parts, "\n\0\n")), ""
+  parts[#parts + 1] = named.tail or ""
+  return Hash.hex_sha256(table.concat(parts, "\n")), ""
 end
 
 return code_hash

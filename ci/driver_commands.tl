@@ -6,12 +6,10 @@ local Compiles = require("ci.compiles")
 local Carry = require("ci.carry")
 local CeilingsBase = require("ci.ceilings_base")
 local ChangedPaths = require("ci.changed_paths")
-local Context = require("ci.context")
 local Failed = require("ci.failed")
 local Failures = require("ci.failures")
 local Find = require("ci.find")
 local Flags = require("cosmic.flags")
-local Fs = require("cosmic.fs")
 local Fuzz = require("ci.fuzz")
 local HandOver = require("ci.hand_over")
 local HostId = require("ci.host_id")
@@ -23,68 +21,17 @@ local Jobs = require("ci.jobs")
 local Orchestration = require("ci.orchestration")
 local PlaceTree = require("ci.place_tree")
 local Prerelease = require("ci.prerelease")
-local PrereleaseFollow = require("ci.prerelease_follow")
-local PrereleaseGate = require("ci.prerelease_gate")
-local PrereleaseSweep = require("ci.prerelease_sweep")
+local PrereleaseNext = require("ci.prerelease_next")
+local ProbeBranches = require("ci.probe_branches")
 local ReleasePromote = require("ci.release_promote")
 local Runs = require("ci.runs")
-local State = require("ci.state")
 local Train = require("ci.train")
 local Unentered = require("ci.unentered")
-local SuiteOutput = require("ci.suite_output")
 local RefCaches = require("ci.ref_caches")
 local Verdicts = require("ci.verdicts")
 local ZigCopy = require("ci.zig_copy")
 local ZigMirrors = require("ci.zig_mirrors")
 local ZigRestat = require("ci.zig_restat")
-
-local function clean(value: string): string
-  local without_pipes = value:gsub("|", "\\|")
-  local one_line = without_pipes:gsub("[\r\n]", " ")
-  return one_line
-end
-
-local function summarize(_argv: {string}): integer
-  local db_path = Context.database()
-  local lines: mut {string} = { "## Cosmic CI operations\n\n" }
-  local database_exists = assert(Fs.status(db_path)).exists
-  if not database_exists then
-    lines[#lines + 1] =
-      "Operation database unavailable: no operation ran (the self-check failed first).\n"
-  else
-    local db = State.open(db_path)
-    local rows = assert(db:rows([[
-      SELECT s.worker, s.run, s.attempt, s.phase,
-             COALESCE(c.status, 'incomplete'),
-             COALESCE(CAST(c.elapsed_ns / 1000000 AS TEXT), ''),
-             COALESCE(CAST(c.exit_code AS TEXT), ''),
-             COALESCE(CAST(c.signal AS TEXT), ''),
-             COALESCE(c.detail, '')
-        FROM operation_events s
-        LEFT JOIN operation_events c ON c.start_id = s.id AND c.event = 'complete'
-       WHERE s.event = 'start'
-       ORDER BY s.id
-    ]]))
-    local suites = State.suite_rows(db)
-    assert(db:close())
-    lines[#lines + 1] = "| Worker | Run | Attempt | Phase | Status | ms | Exit | Signal | Detail |\n"
-    lines[#lines + 1] = "|---|---|---|---|---:|---:|---:|---:|---|\n"
-    for _, row in ipairs(rows) do
-      local cells: mut {string} = {}
-      for i = 1, 9 do
-        cells[#cells + 1] = clean(row:as_text(i) or "")
-      end
-      lines[#lines + 1] = "| " .. table.concat(cells, " | ") .. " |\n"
-    end
-    -- Each suite's row (orchestration's `record_suite`).
-    if #suites > 0 then
-      lines[#lines + 1] = "\n## Cosmic CI suites\n\n"
-      lines[#lines + 1] = SuiteOutput.markdown(suites)
-    end
-  end
-  Context.summarize(table.concat(lines))
-  return 0
-end
 
 --- Each command: what it does and takes, for `driver.tl --help`, and
 --- its handler, which gets the words after the command. A command that
@@ -105,8 +52,6 @@ end
 local type Command = DriverCommands.Command
 
 local commands: {string:Command} = {
-  summarize = { about = "write the operations recorded so far as a table",
-    usage = "", handler = summarize },
   failures = { about = "say again what the job's failed commands said of why, at the end of its log",
     usage = "", handler = Failures.command },
   ["compiles-trim"] = { about = "trim the build cache to the compiles used since SINCE, digest it, and count those RESTORED lacks",
@@ -151,12 +96,10 @@ local commands: {string:Command} = {
     usage = "", handler = Prerelease.publish_command },
   ["prerelease-vendor-libs"] = { about = "publish the vendor library bundles a full run packed, or verify the release of their key",
     usage = "", handler = Prerelease.vendor_libs_command },
-  ["prerelease-follow"] = { about = "after a run of ci on main, start a full run or retry a failed one, so a prerelease follows main",
-    usage = "", handler = PrereleaseFollow.command },
-  ["prerelease-gate"] = { about = "hold the run publish would publish to a green full run of a commit in main's history",
-    usage = "", handler = PrereleaseGate.command },
-  ["prerelease-sweep"] = { about = "each hour, publish or retry the newest full run follow started, which fires no workflow_run",
-    usage = "", handler = PrereleaseSweep.command },
+  ["prerelease-next"] = { about = "start a full run of main or retry a failed one where due, and name a green one of main's history to publish",
+    usage = "", handler = PrereleaseNext.command },
+  ["probe-branches"] = { about = "each day, delete the claude/probe-* branches last pushed over a day ago",
+    usage = "", handler = ProbeBranches.command },
   ["release-promote"] = { about = "each Monday, make the newest prerelease the latest release",
     usage = "", handler = ReleasePromote.command },
   ["unentered-join"] = { about = "fail for a C function none of a suite's shares entered, from each share's list",
