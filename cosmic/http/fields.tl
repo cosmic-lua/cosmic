@@ -1,7 +1,7 @@
 --- The pieces of HTTP field grammar (RFC 9110 section 5.6) that the
---- server, its wire reader, the HTTP/2 client, multipart and the web
+--- server, its wire reader, the HTTP/2 client, multipart, MCP and the web
 --- framework all read:
---- a token, optional whitespace and a weight. Each is written once here,
+--- a token, optional whitespace, parameters, a media type and a weight. Each is written once here,
 --- so a fix to one is made once, and each runs in time linear in its
 --- text, whatever a client sends. It requires only the core's text
 --- bindings, which test a token and a value's bytes in C.
@@ -33,6 +33,14 @@ local record Fields
     --- Refuses a parameter it cannot read, a quote not closed and a name
     --- given twice, where a lenient read stops or keeps the last.
     strict?: boolean
+  end
+
+  --- A media type read by [`Fields.media_type`].
+  record MediaType
+    --- The lowercase `type/subtype`; "" where none was given.
+    essence: string
+    --- The parameters by lowercase name, a quoted value unquoted.
+    params: {string:string}
   end
 end
 
@@ -168,7 +176,7 @@ end
 --- the text's length.
 ---
 ---     local params = assert(Fields.params('text/html; Charset="utf-8"', 10))
----     assert(params.charset == "utf-8")
+---     assert(params["charset"] == "utf-8")
 function Fields.params(text: string, from?: integer, opts?: Fields.ParamsOptions): ({string:string}) | (nil, Failure)
   local strict = opts ~= nil and opts.strict == true
   local escapes = opts ~= nil and opts.escapes == true
@@ -202,6 +210,23 @@ function Fields.params(text: string, from?: integer, opts?: Fields.ParamsOptions
       params[key] = value
     end
   end
+end
+
+--- The media type `text` writes (a Content-Type's value, or one range of
+--- an Accept header): its essence and its parameters, read leniently as
+--- [`Fields.params`] reads them, a quoted string's escapes undone. A
+--- header not sent (nil) has the essence "" and no parameters. The
+--- essence runs to the first `;`: one with a space in it
+--- (`text/html charset=utf-8`) is no type that a reader takes.
+---
+---     local media = Fields.media_type("Text/HTML; charset=UTF-8")
+---     assert(media.essence == "text/html" and media.params["charset"] == "UTF-8")
+function Fields.media_type(text?: string): Fields.MediaType
+  if text == nil then return { essence = "", params = {} } end
+  local semicolon = text:find(";", 1, true)
+  -- Lenient: a header no parameter of which can be read still names its type.
+  local params = assert(Fields.params(text, semicolon or #text + 1, { escapes = true }))
+  return { essence = (Fields.trim(text, 1, semicolon and semicolon - 1):lower()), params = params }
 end
 
 --- The qvalue `text` writes (RFC 9110 12.4.2: `0` to `1`, three decimals
@@ -252,7 +277,7 @@ end
 ---
 ---     local headers: mut {string: string | {string}} = { vary = "cookie" }
 ---     Fields.vary(headers, "Accept-Encoding, Cookie")
----     assert(headers.vary == "cookie, Accept-Encoding")
+---     assert(headers["vary"] == "cookie, Accept-Encoding")
 function Fields.vary(headers: mut {string: string | {string}}, value: string)
   local had: mut {string:boolean} = {}
   local list: mut {string} = {}

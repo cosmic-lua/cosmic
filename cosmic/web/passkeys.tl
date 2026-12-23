@@ -8,7 +8,7 @@
 ---     local Web = require("cosmic.web")
 ---
 ---     local app = Web.app{
----       routes = { ... },
+---       routes = routes,
 ---       middleware = {
 ---         Session.middleware{ store = assert(SessionSqlite.store(db)) },
 ---         Web.passkeys{
@@ -18,6 +18,7 @@
 ---             -- Who may add a passkey now: the account logged in, or
 ---             -- one this browser is making. Never one named by the
 ---             -- request alone: a registration logs in as its user.
+---             return account_of(req)
 ---           end,
 ---         },
 ---       },
@@ -59,8 +60,10 @@
 --- passkey: removing one ([`Store.remove`]) logs out every session it
 --- logged in, at its next request, though the session and what else it
 --- holds stay. A login takes the place of one with [`Web.oidc`]; a
---- registration, whose user the app named, leaves it. The session is bound
---- ([`Handle:bind_subject`]) to the user handle in base64url.
+--- registration, whose user the app named, leaves it. While the session
+--- holds the login, [`cosmic.web.session.sqlite`] finds it by the user handle
+--- in base64url ([`SessionSqlite.destroy_subject`]), and by the provider's
+--- `sub` too where that login was left.
 ---
 --- [`Web.require_login`] takes a login of this one; with no [`Web.oidc`]
 --- beside it, a page that needs one gets 401, not a redirect, since the
@@ -74,6 +77,7 @@
 
 local Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
+local Fields = require("cosmic.http.fields")
 local Json = require("cosmic.json")
 local Identities = require("cosmic.web.identity")
 local Login = require("cosmic.web.login")
@@ -367,11 +371,9 @@ function Passkeys.middleware(opts: Passkeys.Options): Types.Middleware
   --- [`Web.oidc`] stays: a caller whose user may be another forgets it.
   local function log_in(session: Session.Handle, credential: Webauthn.Credential, verified: boolean)
     session:regenerate()
-    local handle = Codec.base64url(credential.user_handle)
     session:set(KEPT, {
-      user = handle, credential = Codec.base64url(credential.id), verified = verified, at = now(),
+      user = Codec.base64url(credential.user_handle), credential = Codec.base64url(credential.id), verified = verified, at = now(),
     })
-    session:bind_subject(handle)
   end
 
   local function register_begin(req: Types.Request): Types.Response
@@ -467,8 +469,7 @@ function Passkeys.middleware(opts: Passkeys.Options): Types.Middleware
       Session.of(req):invalidate()
       return Response.redirect(after_logout, { status = 303 })
     end
-    local kind = (req:header("content-type") or ""):match("^%s*([^;%s]+)")
-    if kind == nil or kind:lower() ~= "application/json" then
+    if Fields.media_type(req:header("content-type")).essence ~= "application/json" then
       return Response.problem(415, "this takes JSON")
     end
     if step == "/register/begin" then return register_begin(req) end

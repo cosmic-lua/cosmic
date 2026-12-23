@@ -1,9 +1,8 @@
 --- @public
 --- What `cosmic agent`'s tools are held to: a [`cosmic.sandbox`] policy, made
 --- from the working directory and the user's flags. run's worker runs under
---- it, as this program, needing no grant of it, and is refused the nest
---- promise (`cosmic docs cosmic.agent.worker`); so does what Host.bash runs,
---- with --commands.
+--- it, as this program, needing no grant of it (`cosmic docs
+--- cosmic.agent.worker`); so does what Host.bash runs, with --commands.
 ---
 ---     local p = assert(Policy.of("/work", { mode = "write", network = false, grants = {} }))
 ---     assert(Sandbox.permits(p, "/work/a.txt", "write"))
@@ -86,12 +85,17 @@
 --- As the rest of the home, it is there for the commands of the other
 --- sessions live meanwhile.
 ---
---- On Linux, commands may hold what they run to less (the nest
---- promise), so a test runner that sandboxes its tests runs. The price:
---- the root of its own alone holds files, not Landlock as well, and a
---- command may make namespaces and mounts of its own. macOS has no
---- nest: there a command that sandboxes itself again is refused. On
---- both, a command may make no unix socket.
+--- A command may not sandbox what it runs again: Landlock holds it,
+--- beside the root of its own on Linux, and no program under Landlock
+--- makes a root. `cosmic test` says so and runs its tests unsandboxed,
+--- held as the command is. Nor may a command make a unix socket.
+---
+--- On Linux, a command has a loopback of its own (127.0.0.1): it can
+--- start a server and call it, so the tests of one run. No service of
+--- the host is on it but one that --connect names by its address
+--- (127.0.0.1:PORT), which the relay reaches; a program that heeds the
+--- proxy variables then asks the relay for every port of 127.0.0.1, its
+--- own server's too.
 ---
 --- The repository is read alone: under --sandbox write, the working
 --- directory's .git is capped to r, so no command or snippet writes a
@@ -165,6 +169,7 @@ local Fs = require("cosmic.fs")
 local Git = require("cosmic.git")
 local Hash = require("cosmic.hash")
 local Json = require("cosmic.json")
+local PlantedLink = require("internal.cosmic.planted_link")
 local Sandbox = require("cosmic.sandbox")
 local sys = require("cosmic.sys")
 
@@ -181,7 +186,11 @@ local record Policy
     --- as `--connect 127.0.0.1:8123` lets a local server be; a name
     --- reaches public addresses alone.
     connect?: {string}
-    --- More paths, each with its letters of "rwxc".
+    --- More paths, each with its letters of "rwxc", relative to the working
+    --- directory or absolute. Each is granted by its real path, and refused
+    --- where it is reached through a link a snippet of an earlier run may
+    --- have planted: one beneath the working directory, the kept home or
+    --- another of these that leads out of it.
     grants: {Sandbox.Path}
     --- On macOS, the mark that finds the processes of the run's commands
     --- at its end ([`Sandbox.mark`]).
@@ -1260,6 +1269,34 @@ local function connect_of(config: Policy.Config): {string}
   return out
 end
 
+--- The grants of `config` in the working directory `root`, each by its real
+--- path, or nil and why one is refused. The start of a sandbox refuses a
+--- planted link too, and would meet none in a real path: so each is walked
+--- here, by the name it was given.
+local function opened_by(root: string, config: Policy.Config): {Sandbox.Path}?, string
+  local roots: mut {PlantedLink.Root} = { { real = root, writes = config.mode == "write" } }
+  if config.home ~= nil then
+    roots[#roots + 1] = { real = reached(config.home), writes = config.mode == "write" }
+  end
+  local function whole(path: string): string
+    return if path:sub(1, 1) == "/" then path else root .. "/" .. path end
+  end
+  for _, g in ipairs(config.grants) do
+    local real, _ = Fs.absolute(whole(g.path))
+    if real ~= nil then
+      roots[#roots + 1] = { real = real, writes = g.letters:find("[wc]") ~= nil }
+    end
+  end
+  local out: mut {Sandbox.Path} = {}
+  for _, g in ipairs(config.grants) do
+    local walked = PlantedLink.walk(whole(g.path), roots)
+    if walked.refused ~= "" then return nil, "--grant " .. g.path .. ": " .. walked.refused end
+    -- One that is not there keeps its name, which the start refuses.
+    out[#out + 1] = { path = walked.real or whole(g.path), letters = g.letters }
+  end
+  return out, ""
+end
+
 --- The policy `config` asks for in `cwd`: nil and "" for mode off, or
 --- nil and why where it cannot be made.
 function Policy.of(cwd: string, config: Policy.Config): Sandbox.Policy?, string
@@ -1271,6 +1308,8 @@ function Policy.of(cwd: string, config: Policy.Config): Sandbox.Policy?, string
   -- Each by its real name, which Seatbelt matches (macOS's /etc is /private/etc).
   local root, root_why = Fs.absolute(cwd)
   if root == nil then return nil, tostring(root_why) end
+  local opened, opened_why = opened_by(root, config)
+  if opened == nil then return nil, opened_why end
   local uncapped, uncapped_why = uncapped_in(root, config.uncapped)
   if uncapped == nil then return nil, uncapped_why end
   -- The working directory is granted whole, so one that holds what is kept
@@ -1318,7 +1357,7 @@ function Policy.of(cwd: string, config: Policy.Config): Sandbox.Policy?, string
     -- Where a command may write: the working directory, its kept home and what a grant opens to writes.
     local writable: mut {string} = { root }
     if config.home ~= nil then writable[#writable + 1] = reached(config.home) end
-    for _, g in ipairs(config.grants) do
+    for _, g in ipairs(opened) do
       if g.letters:find("[wc]") ~= nil then writable[#writable + 1] = reached(g.path) end
     end
     local unheld, unread = linked_caps(root .. "/.git", root, repository)
@@ -1420,7 +1459,7 @@ function Policy.of(cwd: string, config: Policy.Config): Sandbox.Policy?, string
       for _, dir in ipairs(repository) do
         if Fs.within(real, reached(dir)) then held = true end
       end
-      for _, g in ipairs(config.grants) do
+      for _, g in ipairs(opened) do
         local at = reached(g.path)
         if g.letters:find("[wc]") ~= nil and not held then
           if Fs.within(real, at) then
@@ -1447,7 +1486,7 @@ function Policy.of(cwd: string, config: Policy.Config): Sandbox.Policy?, string
     local real, _ = Fs.absolute(path)
     if real ~= nil then grants[#grants + 1] = { path = real, letters = "r" } end
   end
-  for _, g in ipairs(config.grants) do
+  for _, g in ipairs(opened) do
     for _, kept in ipairs(config.kept_out or {}) do
       local real, _ = Fs.absolute(kept)
       local held = real or kept
@@ -1500,7 +1539,7 @@ function Policy.of(cwd: string, config: Policy.Config): Sandbox.Policy?, string
       local at = root .. "/" .. name
       local status, _ = Fs.status(at)
       local writes: mut {string} = {}
-      for _, g in ipairs(config.grants) do
+      for _, g in ipairs(opened) do
         local real, _ = Fs.absolute(g.path)
         if g.letters:find("[wc]") ~= nil then writes[#writes + 1] = real or g.path end
       end
@@ -1587,16 +1626,19 @@ function Policy.of(cwd: string, config: Policy.Config): Sandbox.Policy?, string
   -- /proc is its own (no /proc/sys) reads too.
   local names, _ = sys.uname()
   local counts = linux and names ~= nil and Sandbox.counts_per_namespace(names.release)
-  -- calls nest: a command may hold what it runs to less (cosmic test does).
-  -- It needs a root of its own, so Linux alone, and gives up Landlock:
-  -- files are then held by that root alone.
-  local calls: {Sandbox.Promise} = if linux then { "fork", "fattr", "jit", "nest" } else { "fork", "fattr", "jit" } end
+  -- No nest, with which cosmic test would sandbox its tests here too: it gives up Landlock, and files are then held by the
+  -- root alone.
+  local calls: {Sandbox.Promise} = { "fork", "fattr", "jit" }
   for _, promise in ipairs(calls) do
     grants[#grants + 1] = { calls = promise }
   end
-  for _, target in ipairs(connect_of(config)) do
+  local targets = connect_of(config)
+  for _, target in ipairs(targets) do
     grants[#grants + 1] = { connect = target }
   end
+  -- A network of the command's own, with nothing in it but loopback: a test of a server runs. One that reaches a host has
+  -- such a network already, whose 127.0.0.1 a target may name. macOS has no network but the host's.
+  if linux and #targets == 0 then grants[#grants + 1] = { loopback = "127.0.0.1" } end
   for _, name in ipairs({ "system", "programs", "proc" }) do
     grants[#grants + 1] = { profile = name }
   end
@@ -2498,7 +2540,8 @@ function Policy.describe(p: Sandbox.Policy, home?: string): {string}
     end
   end
   local connect = Sandbox.connects(p)
-  out[#out + 1] = "network: " .. (if #connect > 0 then table.concat(connect, " ") else "none" end)
+  local alone = if #Sandbox.loopback(p) > 0 then "none but a loopback of the command's own" else "none" end
+  out[#out + 1] = "network: " .. (if #connect > 0 then table.concat(connect, " ") else alone end)
   out[#out + 1] = "grants (r reads, w writes, x runs, c creates and removes):"
   local grants: mut {Sandbox.Path} = {}
   for _, g in ipairs(Sandbox.paths(p)) do

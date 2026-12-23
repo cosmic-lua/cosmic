@@ -367,6 +367,8 @@ local function makes_candidate(phase: string): boolean
   return phase == "build" or phase == "boot"
 end
 
+-- TODO: check the orders a named run can get wrong before it starts (`portable` and `fixtures` after `assemble`),
+-- from one table of what each phase needs.
 local function execute(argv: {string}, program: string): integer
   local root = Fs.dirname(Fs.dirname((assert(Fs.absolute(program)))))
   local caller_env = current.env_all()
@@ -740,7 +742,7 @@ local function execute(argv: {string}, program: string): integer
       COSMIC_VERDICT_CACHE = state .. "/cache/verdicts/verdicts.db" }) do
     if env[name] == nil then driver_env[name] = value end
   end
-  -- Gating CI skips the fixed-point regression, its slowest fixture (ci.yml's
+  -- A pull request's CI skips the fixed-point regression, its slowest fixture (ci.yml's
   -- COSMIC_CI_FIXED_POINT). On a small host its compiles also outlast the per-test
   -- bound. A caller's value, even "", is kept: any value but "skip" runs it.
   if env["COSMIC_CI_FIXED_POINT"] == nil then driver_env["COSMIC_CI_FIXED_POINT"] = "skip" end

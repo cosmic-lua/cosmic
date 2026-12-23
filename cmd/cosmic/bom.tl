@@ -160,7 +160,7 @@ local function run(argv: {string}): integer
   end
   local none: {string:boolean | Flags.Option} = {}
   local parsed, parse_trouble = Flags.parse(argv, if named then 3 else 2 end, described.spec or none)
-  if parsed == nil then return refuse(parse_trouble) end
+  if parsed == nil then return refuse(tostring(parse_trouble)) end
   for _, word in ipairs(parsed.words) do
     if word == "" then return refuse("an empty word names no file") end
   end
@@ -196,7 +196,6 @@ verb.spec = {
   tests = { "internal.build.bom_test", "cmd.cosmic.bom_verb_test" },
   run = function(argv: {string}): integer return run(argv) end,
   bare = false,
-  takes = "a subcommand, `list` (the default), `licenses` or `cyclonedx [-o <path>]`, and the binary to read, this one unless a file is named",
   fresh = true,
   reads = true,
 }

@@ -161,7 +161,7 @@ local function test_a_scratch_directory_linked_into_the_checkout_is_refused(tmp:
   assert(#assert(Fs.list(linked)) == 0, "the driver wrote into the checkout")
 end
 
-local function test_provenance_failures_are_durable(tmp: string)
+local function test_provenance_refuses_products_that_differ(tmp: string)
   local base, project = command(tmp)
   local candidate = tmp .. "/candidate"
   assert(Fs.mkdirs(candidate))
@@ -1051,7 +1051,6 @@ local function test_only_a_leg_that_runs_the_checked_suite_runs_the_checked_cosm
       "[ \"$*\" = 'test --all core/a_test.tl' ] || exit 9; fi\n" ..
       "printf '%s\\n' \"$*|${COSMIC_TEST_NO_SHARED-unset}\" >> \"$0.argv\"\n" ..
       "printf '%s\\n' " ..
-      "'test: key parts: host kernel 01, host 02, system , runtime 04, compiler 05, harness 06' " ..
       "'test: 7 tests passed in 2 modules; 3 ran, 4 stood, 55 ms; sandboxed'; exit 0; fi\n" ..
       entry(checked) .. "exit 0\n"
     Fixture.write(fake .. "/o/sanitized/bin/cosmic",
@@ -1318,13 +1317,13 @@ local function platform_legs_and_env(): {string: {string: string}}, {string: str
 end
 
 --- The fixed-point regression, the slowest fixture on every leg, runs
---- only on the weekly scheduled run, Sunday's, and on a dispatch that
---- asks for it with `fixed_point` (COSMIC_CI_FIXED_POINT).
-local function test_the_fixed_point_fixture_runs_on_the_weekly_run_and_when_asked()
+--- on a train, so that no change that breaks it lands, on the weekly scheduled run, Sunday's, and on a dispatch that
+--- asks for it with `fixed_point` (COSMIC_CI_FIXED_POINT); not on a pull request or main's push.
+local function test_the_fixed_point_fixture_runs_on_a_train_the_weekly_run_and_when_asked()
   local _, env = platform_legs_and_env()
   local value = assert(env["COSMIC_CI_FIXED_POINT"], "ci.yml's platform job sets no COSMIC_CI_FIXED_POINT")
-  assert(value == "${{ (github.event.schedule == '41 3 * * 0' || inputs.fixed_point) && 'run' || 'skip' }}",
-    "the fixed-point fixture runs on more than the weekly run and an asking dispatch, or not on them: " .. value)
+  assert(value == "${{ (github.event.schedule == '41 3 * * 0' || inputs.fixed_point || github.event_name == 'push' && github.ref != 'refs/heads/main') && 'run' || 'skip' }}",
+    "the fixed-point fixture runs on more than a train, the weekly run and an asking dispatch, or not on them: " .. value)
 end
 
 --- The four whole legs, each of which runs the portable suite,
@@ -1443,7 +1442,7 @@ local function test_the_portable_suite_stands_on_the_local_suites_verdicts(tmp: 
     local executable = diagnostics .. "/cosmic-portable"
     Fixture.write(executable, [[#!/bin/sh
 if [ "$1" = test ]; then printf '%s\n' "$*" > "$SEEN.words"; env > "$SEEN.env"; fi
-if [ "$1" = help ]; then ls -ld "$COSMIC_PORTABLE_CACHE" > "$SEEN.help"; fi
+if [ "$1" = help ]; then ls -ld "$COSMIC_PORTABLE_CACHE" > "$SEEN.help"; exit "${HELP_STATUS:-0}"; fi
 exit 0
 ]], 493)
     assert(Fs.write(diagnostics .. "/portable-artifact.before.sha256",
@@ -1480,6 +1479,17 @@ exit 0
     local help = assert(Fs.read(seen .. ".help"))
     assert(help:find("^dr%-x%-%-%-%-%-%-") ~= nil, case.event .. ": the cache as the artifact ran on it: " .. help)
     assert(assert(Fs.stat(work .. "/suite-cores")).mode & 0x1ff == 0x1c0, case.event .. ": the cache was left read-only")
+    -- Where it cannot run there, the phase fails with its status, and the mode is put back all the same.
+    local failed = Fixture.call("portable-read-only-" .. case.event, append(base, { "platform", "portable" }), project,
+      tmp .. "/logs", context(fake, runner_temp, {
+        TARGET = "x86_64-linux-musl", SEEN = seen, HELP_STATUS = "7",
+        COSMIC_CI_EVENT = case.event, COSMIC_CI_REQUIRE_SANDBOX = "1",
+        COSMIC_VERDICT_CACHE = runner_temp .. "/verdicts/verdicts.db",
+        XDG_CACHE_HOME = tmp .. "/cache",
+      }))
+    assert(failed.result.code == 7, case.event .. ": a failing read-only run gave " .. tostring(failed.result.code) ..
+        ": " .. Fixture.read(failed.err))
+    assert(assert(Fs.stat(work .. "/suite-cores")).mode & 0x1ff == 0x1c0, case.event .. ": a failure left the cache read-only")
   end
 end
 
@@ -1617,8 +1627,7 @@ end
 
 --- The darwin suite is a phase of its own (`darwin-suite`, after
 --- the native suite's), which on the macOS leg, where it stands on
---- verdicts, runs the listed modules with a row of its own, "darwin",
---- and fails where they fail. The scheduled run's native suite, `--all`,
+--- verdicts, runs the listed modules, and fails where they fail. The scheduled run's native suite, `--all`,
 --- runs them already, as does a native suite where none stood (a core
 --- change's), and a Linux leg has none: there it does nothing.
 local function test_the_darwin_suite_runs_on_the_macos_legs_gating_runs_alone(tmp: string)

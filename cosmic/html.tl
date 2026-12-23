@@ -178,7 +178,8 @@ end
 --- [`cosmic.template`]'s generated code calls it; a program has `#t > 0`
 --- and `s ~= ""`.
 ---
----     Html.filled({}) -- false
+---     local none: {string} = {}
+---     Html.filled(none) -- false
 ---     Html.filled({ "a" }) -- true
 ---     Html.filled(0) -- true
 ---     Html.filled(Html.escape("")) -- false

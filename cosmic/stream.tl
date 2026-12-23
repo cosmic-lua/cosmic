@@ -872,6 +872,24 @@ function Stream.read_all(reader: Stream.Reader): (string) | (nil, Failure)
   end
 end
 
+--- Reads a Reader to its end when that is at most `n` (0 or more) bytes away, and
+--- says whether it went on past them: the stream's bytes and `false`,
+--- or its first `n` bytes and `true`. It reads at most the one byte past
+--- `n` that tells the two apart, which is dropped with a longer stream's
+--- rest. Nil and the Reader's own Failure when `reader` fails, as
+--- [`Stream.read_up_to`] gives it. `reader` is not closed.
+---
+---     local body, over = assert(Stream.read_at_most(reader, 1024))
+---     if over then print("longer than 1024 bytes") end
+function Stream.read_at_most(reader: Stream.Reader, n: integer): (string, boolean) | (nil, Failure)
+  -- No string is longer than `math.maxinteger`, and one more would wrap.
+  local most = if n < math.maxinteger then n + 1 else n end
+  local data, trouble = Stream.read_all(Stream.limit(reader, most))
+  if data == nil then return nil, trouble end
+  if #data > n then return data:sub(1, n), true end
+  return data, false
+end
+
 local class StickyWriter is Stream.Sticky
   writer: Stream.Writer
   name: string
@@ -1247,7 +1265,7 @@ end
 ---
 ---     local w = Stream.to_fd(fd, { nonblocking = true, timeout_ns = Clock.seconds(5) })
 ---     local ok, why = w:write(body)
----     if not ok and why.kind == "timeout" then print(w:written() .. " bytes went") end
+---     if not ok and why.kind == "timeout" then print(tostring(w:written()) .. " bytes went") end
 function Stream.to_fd(fd: integer, opts?: Stream.FdOptions): Stream.FdWriter
   local w: ToFdWriter = { fd = fd, options = fd_options(opts, 2),
     closed = false, failed = nil, went = 0 }

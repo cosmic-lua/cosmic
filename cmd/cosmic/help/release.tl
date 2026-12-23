@@ -69,12 +69,6 @@
 --- redirect must stay on https. Requests to GitHub take a classical key
 --- exchange, since GitHub offers no post-quantum one yet: the trust in a
 --- release, and GH_TOKEN, rest on it.
----
---- It prints no summary. It exits 0 when it did what was asked. It exits
---- 1 when none matches, or one fails verification. It exits 2 for a
---- command line that it refused, and 5 when the releases could not be
---- listed, one could not be fetched, or a file or its output could not be
---- written.
 --- @public
 
 local Flags = require("cosmic.flags")

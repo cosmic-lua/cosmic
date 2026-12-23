@@ -36,8 +36,7 @@ local record module
     --- compiler made of that graph it holds by the bytes it made.
     mut graph_key?: string
     --- The compiled Lua of a module [`internal.build.importer.compile`] made this
-    --- run, or copied from another checkout's compile or from one made
-    --- under another key for the same interfaces; none for a compile
+    --- run, or copied from another checkout's compile; none for a compile
     --- that stood in the cache, whose Lua it does not read back.
     mut lua?: string
     --- Its source's stub ([`internal.build.syntax_stub`]), which cosmic's own build holds

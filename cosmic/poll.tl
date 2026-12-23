@@ -1877,8 +1877,8 @@ end
 --- which its caller is in. Like [`Poll.run`] it returns nothing: `f`
 --- keeps what it made in a local of the caller's.
 ---
----     local function fetch_all(urls: {string}): {string}
----       local bodies: mut {string} = {}
+---     local function fetch_all(urls: {string}): {integer: string}
+---       local bodies: mut {integer: string} = {}
 ---       Poll.within(function()
 ---         local tasks: mut {Poll.Task} = {}
 ---         for i, url in ipairs(urls) do

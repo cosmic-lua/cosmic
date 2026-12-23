@@ -4,7 +4,7 @@
 --- [`lang.lexer_cover`], which asks that its tokens and comments tile it.
 local Array = require("cosmic.array")
 local Lexer = require("lang.lexer")
-local Speed = require("lang.speed")
+local CpuTime = require("lang.cpu_time")
 local Cover = require("lang.lexer_cover")
 
 --- The letter e with an acute accent, in UTF-8, so that this file holds
@@ -631,7 +631,7 @@ local function test_one_long_line_lexes_as_fast_as_the_same_tokens_on_lines_of_t
       local lexed = Lexer.lex(source, "t.tl")
       assert(Lexer.count(lexed.tokens) > 1 or #lexed.errors > 1)
     end
-    local ok, why = Speed.within(function()
+    local ok, why = CpuTime.within(function()
       lexes(own_lines)
     end, function()
       lexes(one_line)

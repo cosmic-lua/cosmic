@@ -12,6 +12,6 @@ end
 local function test_a_write_answers_whether_it_landed()
   local Log = require("cosmic.log")
   local log = Log.new("x")
-  local ok, trouble = log:say("a write to stdout")
-  assert(ok and trouble == "", trouble)
+  local why = log:say("a write to stdout")
+  assert(why == nil, why)
 end

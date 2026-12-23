@@ -130,9 +130,9 @@ line below it. [`internal/build/markers.tl`] has the rules.
   fixed. a marker written by hand for it (`-- <stage>: <code>`) is
   refused against the merge base, which held none of its code, and no
   file of counts exists to take a row.
-- a marker whose finding is gone is stale. `bin/cosmic fix .` removes
-  it, and `cosmic check` and the tree check name it. run `fix .` after
-  a change that removes findings and commit what it wrote.
+- a marker whose finding is gone is stale. `bin/cosmic fix` removes
+  it from the files it is given, and `cosmic check` names it. run `fix .`
+  after a change that removes findings elsewhere and commit what it wrote.
 - the markers only fall. the tree check `ceilings`
   ([`internal/build/ceilings_base.tl`]) counts each file's markers of each code and
   refuses a file that holds more than it did at the merge base with
@@ -239,8 +239,13 @@ removed lines in `git diff origin/main...HEAD | grep '^-.*TODO:'`.
   re-run the checks and the TODO listing, and review again if the
   merge conflicted. CI on a
   branch cut from an old main can fail on what main has since fixed.
-- `git push -u origin <branch>`, and open the PR as a draft (`gh pr create
-  --draft`): its check is a ready one's.
+- once its review is done and its findings are fixed,
+  `bin/cosmic ci/driver.tl hand-over --title "area: summary" --body FILE`
+  ([`ci/hand_over.tl`]) merges main, checks the tree, runs the changed tests with
+  `--check-types` and the whole suite, pushes the branch and opens the PR, ready for
+  a train; with `--draft` too, a draft. where a check fails it says which lines failed and pushes nothing.
+  without options it only checks: run that before the review, and a test whose inputs did not change
+  since is not run again. to open a PR it needs `GH_TOKEN`.
 - title it `area: summary`.
 - the description says what changed and why, how it was verified, what
   review found and what was done about it, and lists each TODO added
@@ -265,9 +270,9 @@ with `COSMIC_TEST_SANDBOX=0`. `product` runs linux-x86_64's assemble and
 regressions, and those tests of the checked core that load what the change changed.
 `linux-x86_64` runs the native suite, which stands on main's verdicts and
 so runs only the tests the change reaches. its last check is named `gate`,
-not `ci`, since these jobs are not enough to move main. once it is green
-and reviewed, mark the pull request ready (`gh pr ready`): that hands it to
-the next train, so keep it a draft until then. the trains comment on it only
+not `ci`, since these jobs are not enough to move main. a train takes a pull
+request that is ready once `gate` is green, so one that was reviewed before its push is
+opened ready; one still to be reviewed is opened with `--draft`. the trains comment on it only
 where one failed or could not take it, or main was merged into it, and the
 comment says why. where it puts the head off, push a fix, and it boards
 again. joining a train and landing leave no comment: the train's commit names the
@@ -287,8 +292,11 @@ its name. the second, once they passed, moves main to it: only where `ci`
 passed on that very commit, main did not move to anything else, and each pull request in it
 is open, no draft and still holds the commit that was tested, and never by force. where it refuses, it says why; build the train
 again. never push to main in any other way: GitHub does not stop an
-admin's push of an untested commit. the trains wait for one made by
-hand, but for the one it stands on, and the next closes its pull requests.
+admin's push of an untested commit. land it as soon as it passed and the train it
+stands on, if any, landed: the others wait for it some five minutes more, and one that
+lands first means that yours is to be built again. while its tests run no new train
+starts, but one that already runs beside it lands if it passes. the next train
+closes its pull requests.
 
 on a failure, find the cause, fix it in the worktree, re-run the checks
 and push. never skip or disable a test to get green.
@@ -431,6 +439,7 @@ the tool named can be older than the tree's generator.
 [`ci/bootstrap-files.txt`]: ../ci/bootstrap-files.txt
 [`ci/changed_tests.tl`]: ../ci/changed_tests.tl
 [`ci/cosmic-driver.pin`]: ../ci/cosmic-driver.pin
+[`ci/hand_over.tl`]: ../ci/hand_over.tl
 [`ci/README.md`]: ../ci/README.md
 [`ci/run-local`]: ../ci/run-local
 [`ci/train.tl`]: ../ci/train.tl

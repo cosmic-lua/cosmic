@@ -497,8 +497,9 @@ end
 --- One whose record of use is no longer `use`, what it was when listed, stays too. That is read under the lock a run
 --- records its use under ([`internal.build.paths`]' `gate`), so a run that records it later finds the directory gone and
 --- makes a new one. One that recorded it before the listing and waits for the rebuild lock makes a new one once the wait
---- ends ([`rebuild_lock.take`]). One that recorded it before, takes no lock and opens its first file there after
---- the processes were listed is not seen.
+--- ends ([`rebuild_lock.take`]). One that recorded it before and takes no lock has had the directory open since before
+--- it did ([`internal.build.paths`]' `enter`) and keeps it so until it enters another or ends
+--- ([`internal.build.work`]' `open`), so it is among the live processes, which are asked for after the listing.
 local function set_tree_aside(path: string, use: string, asker: host_holders.Asker, into: Removal): boolean
   local parent = Fs.dirname(path)
   local why = unsafe_parent(parent)

@@ -77,6 +77,12 @@ local function overview_of(module: string): (string | false) | (nil, string)
   return false
 end
 
+--- Whether this is a lean tool ([`internal.build.writer.lean_key`]), which holds no docs: one is asked for help only
+--- where it could not be built again ([`cmd.cosmic.dispatch`]).
+local function lean(): boolean
+  return require("cosmic.store").meta("lean") ~= nil
+end
+
 --- The full text of each verb's `cosmic help <verb>`, generated from
 --- the overview of the verb's own module ([`cmd.cosmic.help.run`],
 --- [`cmd.cosmic.help.test`], ...) so this wording is never a second,
@@ -96,13 +102,16 @@ local function verb_help(verbs: {string}): {string: string}
     local lines: mut {string} = {}
     if text == nil then
       lines[#lines + 1] = "(" .. module .. ": " .. trouble .. ")"
-    elseif text == false then
+    elseif text == false and not lean() then
       lines[#lines + 1] = "(" .. module .. ": not found)"
     else
       local command = command_of(verb)
       if command ~= nil then
         lines[#lines + 1] = require("cosmic.flags").help(command, typed_name(verb), page_width)
         lines[#lines + 1] = ""
+      end
+      if text == false then
+        text = "The rest is in the docs, which this tool lacks until it is rebuilt."
       end
       -- Each verb's text is laid out at help_width, whatever its source's breaks.
       lines[#lines + 1] = reflow.text(link_text.unlinked(text), help_width)
@@ -165,7 +174,7 @@ and the body of a record or enum, which is copied as read. Lining
 those up is the author's judgement, not the tool's.]]
 
 --- What each verb's own text says of its command line, after its
---- options: what it takes and how it ends, from the verb's spec
+--- options: how it ends, from the verb's spec
 --- (cmd/cosmic/verb_spec.tl) and wrapped here.
 --- @param verb the verb's name
 --- @param spec the verb's spec, or nil for a verb that has none (a file
@@ -179,7 +188,6 @@ local function spec_notes(verb: string, spec: verb_spec.Spec?): string
   if verb == "fix" then
     paragraphs[1] = fix_layout
   end
-  paragraphs[#paragraphs + 1] = reflow.wrapped("Takes " .. spec.takes .. ".", help_width)
   local exits = spec.exits
   if exits ~= nil then
     paragraphs[#paragraphs + 1] = reflow.wrapped(exits, help_width)
@@ -301,9 +309,9 @@ function help.page(argv: {string}, asked: string?, asked_subs?: {string}): integ
   end
   -- The staleness guard `test` applies: a fingerprint compare when the
   -- tool is fresh. A verb's help is this binary's own ([`verb_help`]), so an edit to it must
-  -- rebuild. A cache subcommand's help is this binary's alone, as above.
+  -- rebuild. A cache subcommand's help is this binary's alone, as above. A lean tool was held to the tree already.
   local cache_asked = asked == "cache" or (asked == nil and argv[2] == "cache")
-  local code = if cache_asked then nil else require("cmd.cosmic.stale").exit(argv, true) end
+  local code = if cache_asked or lean() then nil else require("cmd.cosmic.stale").exit(argv, true) end
   if code ~= nil then
     return code
   end
@@ -329,7 +337,7 @@ function help.page(argv: {string}, asked: string?, asked_subs?: {string}): integ
     end
     local parsed, parse_trouble = require("cosmic.flags").parse(line, 2, { ["--help"] = { about = "the index" }, ["-h"] = { about = "the index" } })
     if parsed == nil then
-      log:complain("help: " .. parse_trouble .. help_usage)
+      log:complain("help: " .. tostring(parse_trouble) .. help_usage)
       return 2
     end
     words = parsed.words
@@ -431,7 +439,6 @@ help.spec = {
     "rebuild itself.",
   reads = true,
   recheck_on_refusal = false,
-  takes = "a verb, or `exit`",
 }
 
 --- Every text `cosmic help` prints, by what asks for it: `""` is the

@@ -12,7 +12,7 @@
 --- not exist (the day its month lacks, a moment outside what the calendar
 --- holds, a result in a gap a zone skipped, under `--disambiguate
 --- reject`), 2 a command line, a time, a duration or a zone it cannot
---- read. So a local time a zone skipped or repeated that the user typed,
+--- read, 5 a failed write. So a local time a zone skipped or repeated that the user typed,
 --- read under `reject`, is bad input (2), while one an `add` lands in is
 --- a result that does not exist (1). cmd/cosmic/dispatch.tl's `bare` names
 --- the verb.
@@ -53,7 +53,7 @@
 local Verb = require("cmd.cosmic.help.time")
 local Failure = require("cosmic.failure")
 local Flags = require("cosmic.flags")
-local Json = require("cosmic.json")
+local type Json = require("cosmic.json")
 local Clock = require("cosmic.clock")
 local Time = require("cosmic.time")
 local bare = require("internal.build.bare")
@@ -331,12 +331,7 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
   end
   local function print_seen(seen: Seen, digits?: integer): integer
     if as_json then
-      local encoded, why = Json.encode(record_of(seen), { layout = "expanded" })
-      if encoded == nil then
-        complain(tostring(why))
-        return bare.refused
-      end
-      return written(encoded .. "\n")
+      return bare.print_json(to.out, complain, record_of(seen), "expanded")
     end
     return written(shown(seen, format, digits) .. "\n")
   end
@@ -454,23 +449,18 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
     value = if unit == "months" then (span.years or 0) * 12 + (span.months or 0) else Time.format_duration(span) end
   end
   if as_json then
-    local encoded, why = Json.encode({
+    return bare.print_json(to.out, complain, {
       unit = unit, value = value,
       from = record_of({ ns = first.ns, zone = calendar }),
       to = record_of({ ns = second.ns, zone = calendar }),
-    }, { layout = "expanded" })
-    if encoded == nil then
-      complain(tostring(why))
-      return bare.refused
-    end
-    return written(encoded .. "\n")
+    }, "expanded")
   end
   return written(tostring(value) .. "\n")
 end
 
 --- `cosmic time [subcommand] ...`: prints what it is asked and returns the
 --- exit code: 0 done, 1 an `add` with no result, 2 a command line or an input it
---- cannot read.
+--- cannot read, 5 a failed write.
 --- @param argv the command line, `time` at slot 1
 --- @param io where the text is written and the clock read; the process's own when nil
 function verb.run(argv: {string}, io?: verb.Io): integer
@@ -490,8 +480,7 @@ verb.spec = {
   run = function(argv: {string}): integer return verb.run(argv) end,
   parsed = function(read: verb_spec.Read): integer return run_read(read, standard) end,
   bare = true,
-  takes = "a subcommand and its times",
-  exits = "`time` prints its answer and nothing after, exiting 1 when an `add` has none.",
+  exits = "`time` prints its answer and nothing after; it exits 0 when it did, 1 when an `add` has no result, 2 when it refuses its command line, a time, a duration or a zone, 5 when a write fails.",
   passthrough = "its output is data for a pipe, so its exit status is the verdict (cmd/cosmic/time_test.tl)",
 }
 

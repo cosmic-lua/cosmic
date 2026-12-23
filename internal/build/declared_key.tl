@@ -50,7 +50,7 @@
 ---   ([`host_cpu`]); and, only for a module that declares `system`, what
 ---   the host has installed ([`system_identity`]): its packages, the
 ---   system it says it is, and the name it gives its system;
---- - the module's graph key ([`internal.build.positions`]' `graph_key`), over its
+--- - the module's graph key ([`internal.build.module`]'s `graph_key`), over its
 ---   import graph's kinds and sources, the standard library's included;
 --- - the compiler's identity ([`internal.build.identity`]'s `Identities`), as the
 ---   running tool names it, only where the module's import closure holds
@@ -99,7 +99,7 @@
 --- to (`vendor.tl`) is carried by its bytecode too. Whether a module compiles at all is
 --- no verdict of a test: a build that refuses one runs none. So what a
 --- worker runs of the tree is keyed exactly when it is of its closure,
---- and else stands under the epoch as the rest of the harness does;
+--- and else is in the harness's digest as the rest of the harness is;
 --- [`internal.build.test_worker`]'s `judge` fails a test whose worker loaded a
 --- module the tool carries that is of neither its closure nor the
 --- harness -- a top-level require added to internal.build.test_worker, a lazy
@@ -256,7 +256,7 @@ local record declared_key
     --- What names the tests whose specs are the same but for `id`:
     --- their module's path.
     group: string
-    --- The module's `graph_key` ([`internal.build.positions`]): the sources of every
+    --- The module's `graph_key` ([`internal.build.module`]): the sources of every
     --- module it reaches, of which its compile key holds only what the module names. For a test given the pure store, "pure": the store's bytes
     --- are in `closure_store`, and the graph's key moves with a comment.
     module_key: string
@@ -265,9 +265,10 @@ local record declared_key
     --- its `compiler` and `compiled_by` -- where the module's closure
     --- reads it ([`reads_compiler`]), and "" elsewhere.
     compiler: string
-    --- The harness's epoch (internal/build/harness_epoch.tl), which stands for
-    --- the code every worker runs, the tree's or not, and for the code
-    --- that computes this key.
+    --- The harness's epoch (internal/build/harness_epoch.tl) and the digest
+    --- of its code ([`internal.build.test_key`]'s `harness_part`): what every
+    --- worker runs of the tree beside its closure, what makes its sandbox,
+    --- and what computes this key.
     epoch: string
     --- The timeout its worker runs under, in nanoseconds.
     timeout_ns: integer
@@ -388,12 +389,12 @@ declared_key.reads_compiler = key_parts.reads_compiler
 --- bumped by hand for a fix to how one is computed by code no key
 --- holds by its code -- the build's, which computes a module's graph
 --- key ([`internal.build.importer`]) -- which would otherwise leave standing a
---- verdict kept under a key computed wrong. A change to this code moves
---- no key by itself: one that can alter a verdict bumps the harness's
---- epoch (internal/build/harness_epoch.tl), which every key holds (above).
+--- verdict kept under a key computed wrong. A change to this
+--- module's bytecode moves every key by itself, through the harness's
+--- digest (above).
 --- internal/build/declared_key_pins_test.tl pins that graph key over a fixed
 --- tree, and fails, naming this, when an edit moves it.
-local version <const> = "declared-4"
+local version <const> = "declared-5"
 
 --- A file modified this recently may be modified again within the same
 --- timestamp tick, which `lstat` would not tell: hashed again rather
@@ -408,12 +409,6 @@ local function signature(st: sys.Stat): string
   return tostring(st.size) .. " " .. tostring(st.mtime * 1000000000 + st.mtime_ns) .. " " ..
     tostring(st.ctime * 1000000000 + st.ctime_ns) .. " " .. tostring(st.ino) .. " " ..
     tostring(st.dev)
-end
-
---- What `stat` or `fstat` said of a file, as one line, the one a seed names a file by: its size, modification and
---- change times, inode and device, so a file with the same line is taken to have the same bytes.
-function declared_key.said(st: sys.Stat): string
-  return signature(st)
 end
 
 --- A run's digests of the tree at `root`, seeded with `remembered`, what

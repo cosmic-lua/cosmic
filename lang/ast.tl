@@ -77,10 +77,9 @@ local record Ast
     "decl"
   end
 
-  --- What every node holds besides its kind: each record declares `kind` as an enum of its own, and [`Node`] is told
-  --- apart by it. No value is in the enums of two records (`untagged_union` otherwise), a kind is never `mut`, and
-  --- [`Kind`] lists them all for the tables below (lang/ast_test.tl holds the two to agree). A record repeats these
-  --- fields, since a record lists the fields of an interface alike.
+  --- What every node holds besides its kind: each record declares `kind` as a string literal of its own, and [`Node`] is
+  --- told apart by it. No two records have one kind (`untagged_union` otherwise), a kind is never `mut`, and [`Kind`] lists
+  --- them all for the tables below (lang/ast_test.tl holds the two to agree).
   interface Base
     --- The indexes in [`Chunk.tokens`] of its first and last token.
     first: integer
@@ -90,14 +89,8 @@ local record Ast
     mut id: integer
   end
 
-  enum Chunk_kind
-    "Chunk"
-  end
   record Chunk is Base
-    kind: Chunk_kind
-    first: integer
-    mut last: integer
-    mut id: integer
+    kind: "Chunk"
     body: Block
     tokens: Lexer.Tokens
     requires: {Require}
@@ -119,713 +112,335 @@ local record Ast
     mut node: integer
   end
 
-  enum Block_kind
-    "Block"
-  end
   --- Its last token is the one that ended it: `end`, `else`, `elseif`,
   --- `until`, `}`-less, or the `$EOF$` of the chunk. `close` is that token's index.
   record Block is Base
-    kind: Block_kind
-    first: integer
-    mut last: integer
-    mut id: integer
+    kind: "Block"
     stats: {Stat}
     close: integer
   end
 
-  enum Local_kind
-    "Local"
-  end
   record Local is Base
-    kind: Local_kind
-    first: integer
-    mut last: integer
-    mut id: integer
+    kind: "Local"
     scope: Scope
     bindings: {Binding}
     types: {Type}
     values: {Exp}
   end
-  enum LocalFunction_kind
-    "LocalFunction"
-  end
   record LocalFunction is Base
-    kind: LocalFunction_kind
-    first: integer
-    mut last: integer
-    mut id: integer
+    kind: "LocalFunction"
     name: Binding
     typeparams: {TypeParam}
     fn: Fn
   end
-  enum Function_kind
-    "Function"
-  end
   --- `function R.m(...)`: `path` is `R` and `m`. Its `doc` is the doc comment of the statement.
   record Function is Base
-    kind: Function_kind
-    first: integer
-    mut last: integer
-    mut id: integer
+    kind: "Function"
     path: {Name}
     typeparams: {TypeParam}
     fn: Fn
     doc?: {Lexer.Comment}
   end
-  enum Assign_kind
-    "Assign"
-  end
   record Assign is Base
-    kind: Assign_kind
-    first: integer
-    mut last: integer
-    mut id: integer
+    kind: "Assign"
     targets: {Exp}
     values: {Exp}
   end
-  enum CallStat_kind
-    "CallStat"
-  end
   record CallStat is Base
-    kind: CallStat_kind
-    first: integer
-    mut last: integer
-    mut id: integer
+    kind: "CallStat"
     call: CallExp
   end
-  enum Return_kind
-    "Return"
-  end
   record Return is Base
-    kind: Return_kind
-    first: integer
-    mut last: integer
-    mut id: integer
+    kind: "Return"
     values: {Exp}
   end
-  enum Do_kind
-    "Do"
-  end
   record Do is Base
-    kind: Do_kind
-    first: integer
-    mut last: integer
-    mut id: integer
+    kind: "Do"
     body: Block
-  end
-  enum Break_kind
-    "Break"
   end
   record Break is Base
-    kind: Break_kind
-    first: integer
-    mut last: integer
-    mut id: integer
-  end
-  enum Continue_kind
-    "Continue"
+    kind: "Break"
   end
   record Continue is Base
-    kind: Continue_kind
-    first: integer
-    mut last: integer
-    mut id: integer
-  end
-  enum While_kind
-    "While"
+    kind: "Continue"
   end
   record While is Base
-    kind: While_kind
-    first: integer
-    mut last: integer
-    mut id: integer
+    kind: "While"
     cond: Exp
     body: Block
-  end
-  enum Repeat_kind
-    "Repeat"
   end
   record Repeat is Base
-    kind: Repeat_kind
-    first: integer
-    mut last: integer
-    mut id: integer
+    kind: "Repeat"
     body: Block
     cond: Exp
   end
-  enum If_kind
-    "If"
-  end
   record If is Base
-    kind: If_kind
-    first: integer
-    mut last: integer
-    mut id: integer
+    kind: "If"
     arms: {Arm}
     else_body?: Block
   end
-  enum Arm_kind
-    "Arm"
-  end
   record Arm is Base
-    kind: Arm_kind
-    first: integer
-    mut last: integer
-    mut id: integer
+    kind: "Arm"
     cond: Exp
     body: Block
   end
-  enum Match_kind
-    "Match"
-  end
   record Match is Base
-    kind: Match_kind
-    first: integer
-    mut last: integer
-    mut id: integer
+    kind: "Match"
     --- The value whose type the arms test.
     scrutinee: Exp
     arms: {MatchArm}
   end
-  enum MatchArm_kind
-    "MatchArm"
-  end
   record MatchArm is Base
-    kind: MatchArm_kind
-    first: integer
-    mut last: integer
-    mut id: integer
+    kind: "MatchArm"
     --- What the arm tests, nil for `| _`, which takes every value the arms before it leave.
     pat?: PatType
     body: Block
   end
-  enum PatType_kind
-    "PatType"
-  end
   --- The pattern of an arm of a `match`: the type the value is tested for, and the name it is bound to there.
   record PatType is Base
-    kind: PatType_kind
-    first: integer
-    mut last: integer
-    mut id: integer
+    kind: "PatType"
     type: Type
     name?: Binding
   end
-  enum ForNum_kind
-    "ForNum"
-  end
   record ForNum is Base
-    kind: ForNum_kind
-    first: integer
-    mut last: integer
-    mut id: integer
+    kind: "ForNum"
     var: Binding
     from: Exp
     to: Exp
     step?: Exp
     body: Block
   end
-  enum ForIn_kind
-    "ForIn"
-  end
   record ForIn is Base
-    kind: ForIn_kind
-    first: integer
-    mut last: integer
-    mut id: integer
+    kind: "ForIn"
     vars: {Binding}
     iterators: {Exp}
     body: Block
   end
 
-  enum Name_kind
-    "Name"
-  end
   record Name is Base
-    kind: Name_kind
-    first: integer
-    mut last: integer
-    mut id: integer
+    kind: "Name"
     text: string
     --- The id of the [`Binding`] it refers to, set by the scope builder.
     mut binding?: integer
   end
-  enum Nil_kind
-    "Nil"
-  end
   record Nil is Base
-    kind: Nil_kind
-    first: integer
-    mut last: integer
-    mut id: integer
-  end
-  enum Boolean_kind
-    "Boolean"
+    kind: "Nil"
   end
   record Boolean is Base
-    kind: Boolean_kind
-    first: integer
-    mut last: integer
-    mut id: integer
+    kind: "Boolean"
     value: boolean
   end
-  enum Integer_kind
-    "Integer"
-  end
   record Integer is Base
-    kind: Integer_kind
-    first: integer
-    mut last: integer
-    mut id: integer
+    kind: "Integer"
     value: integer
   end
-  enum Float_kind
-    "Float"
-  end
   record Float is Base
-    kind: Float_kind
-    first: integer
-    mut last: integer
-    mut id: integer
+    kind: "Float"
     value: number
   end
-  enum String_kind
-    "String"
-  end
   record String is Base
-    kind: String_kind
-    first: integer
-    mut last: integer
-    mut id: integer
+    kind: "String"
     --- The decoded contents.
     value: string
     long: boolean
   end
-  enum Vararg_kind
-    "Vararg"
-  end
   record Vararg is Base
-    kind: Vararg_kind
-    first: integer
-    mut last: integer
-    mut id: integer
-  end
-  enum Paren_kind
-    "Paren"
+    kind: "Vararg"
   end
   record Paren is Base
-    kind: Paren_kind
-    first: integer
-    mut last: integer
-    mut id: integer
+    kind: "Paren"
     inner: Exp
   end
-  enum FunctionLit_kind
-    "FunctionLit"
-  end
   record FunctionLit is Base
-    kind: FunctionLit_kind
-    first: integer
-    mut last: integer
-    mut id: integer
+    kind: "FunctionLit"
     fn: Fn
   end
-  enum Table_kind
-    "Table"
-  end
   record Table is Base
-    kind: Table_kind
-    first: integer
-    mut last: integer
-    mut id: integer
+    kind: "Table"
     items: {Item}
   end
-  enum Positional_kind
-    "Positional"
-  end
   record Positional is Base
-    kind: Positional_kind
-    first: integer
-    mut last: integer
-    mut id: integer
+    kind: "Positional"
     value: Exp
-  end
-  enum Spread_kind
-    "Spread"
   end
   --- `...value` in a table constructor: the record update `{ ...r, field = v }`.
   record Spread is Base
-    kind: Spread_kind
-    first: integer
-    mut last: integer
-    mut id: integer
+    kind: "Spread"
     value: Exp
-  end
-  enum Named_kind
-    "Named"
   end
   record Named is Base
-    kind: Named_kind
-    first: integer
-    mut last: integer
-    mut id: integer
+    kind: "Named"
     name: string
     value: Exp
-  end
-  enum Keyed_kind
-    "Keyed"
   end
   record Keyed is Base
-    kind: Keyed_kind
-    first: integer
-    mut last: integer
-    mut id: integer
+    kind: "Keyed"
     key: Exp
     value: Exp
   end
-  enum Field_kind
-    "Field"
-  end
   record Field is Base
-    kind: Field_kind
-    first: integer
-    mut last: integer
-    mut id: integer
+    kind: "Field"
     object: Exp
     name: string
   end
-  enum Index_kind
-    "Index"
-  end
   record Index is Base
-    kind: Index_kind
-    first: integer
-    mut last: integer
-    mut id: integer
+    kind: "Index"
     object: Exp
     key: Exp
   end
-  enum Call_kind
-    "Call"
-  end
   record Call is Base
-    kind: Call_kind
-    first: integer
-    mut last: integer
-    mut id: integer
+    kind: "Call"
     callee: Exp
     args: {Exp}
   end
-  enum MethodCall_kind
-    "MethodCall"
-  end
   record MethodCall is Base
-    kind: MethodCall_kind
-    first: integer
-    mut last: integer
-    mut id: integer
+    kind: "MethodCall"
     object: Exp
     name: string
     args: {Exp}
   end
-  enum Unary_kind
-    "Unary"
-  end
   record Unary is Base
-    kind: Unary_kind
-    first: integer
-    mut last: integer
-    mut id: integer
+    kind: "Unary"
     op: UnaryOp
     operand: Exp
   end
-  enum Binary_kind
-    "Binary"
-  end
   record Binary is Base
-    kind: Binary_kind
-    first: integer
-    mut last: integer
-    mut id: integer
+    kind: "Binary"
     op: BinaryOp
     left: Exp
     right: Exp
   end
-  enum IsTest_kind
-    "IsTest"
-  end
   record IsTest is Base
-    kind: IsTest_kind
-    first: integer
-    mut last: integer
-    mut id: integer
+    kind: "IsTest"
     value: Exp
     type: Type
-  end
-  enum Cast_kind
-    "Cast"
   end
   --- The transition form `e as T`. The checker refuses it.
   record Cast is Base
-    kind: Cast_kind
-    first: integer
-    mut last: integer
-    mut id: integer
+    kind: "Cast"
     value: Exp
     type: Type
   end
-  enum IfExp_kind
-    "IfExp"
-  end
   record IfExp is Base
-    kind: IfExp_kind
-    first: integer
-    mut last: integer
-    mut id: integer
+    kind: "IfExp"
     arms: {ExpArm}
     else_value: Exp
   end
-  enum ExpArm_kind
-    "ExpArm"
-  end
   record ExpArm is Base
-    kind: ExpArm_kind
-    first: integer
-    mut last: integer
-    mut id: integer
+    kind: "ExpArm"
     cond: Exp
     value: Exp
   end
 
-  enum Fn_kind
-    "Fn"
-  end
   --- A function's parameters, return list and body. `rets` is nil where the
   --- source has no return list.
   record Fn is Base
-    kind: Fn_kind
-    first: integer
-    mut last: integer
-    mut id: integer
+    kind: "Fn"
     params: {Param}
     rets?: Rets
     body: Block
-  end
-  enum Rets_kind
-    "Rets"
   end
   --- Two or more `lists` are a union of value lists. `variadic[i]` marks a
   --- trailing `T...` on `lists[i]`, so each list of a union has its own:
   --- `(true, T...) | (false, string)`.
   record Rets is Base
-    kind: Rets_kind
-    first: integer
-    mut last: integer
-    mut id: integer
+    kind: "Rets"
     lists: {{RType}}
     variadic: {boolean}
   end
-  enum Param_kind
-    "Param"
-  end
   --- `name` is nil for the rest parameter `...: T`, which has `variadic`.
   record Param is Base
-    kind: Param_kind
-    first: integer
-    mut last: integer
-    mut id: integer
+    kind: "Param"
     name?: Binding
     optional: boolean
     type?: Type
     variadic: boolean
   end
-  enum Binding_kind
-    "Binding"
-  end
   record Binding is Base
-    kind: Binding_kind
-    first: integer
-    mut last: integer
-    mut id: integer
+    kind: "Binding"
     name: string
     mut attr?: Attr
     mut doc?: {Lexer.Comment}
   end
 
-  enum TypeName_kind
-    "TypeName"
-  end
   record TypeName is Base
-    kind: TypeName_kind
-    first: integer
-    mut last: integer
-    mut id: integer
+    kind: "TypeName"
     path: {string}
     args: {Type}
   end
-  enum TypeBool_kind
-    "TypeBool"
-  end
   record TypeBool is Base
-    kind: TypeBool_kind
-    first: integer
-    mut last: integer
-    mut id: integer
+    kind: "TypeBool"
     value: boolean
-  end
-  enum TypeString_kind
-    "TypeString"
   end
   --- A string literal as a type, `"circle"`: the type of that one string.
   record TypeString is Base
-    kind: TypeString_kind
-    first: integer
-    mut last: integer
-    mut id: integer
+    kind: "TypeString"
     value: string
   end
-  enum TypeNil_kind
-    "TypeNil"
-  end
   record TypeNil is Base
-    kind: TypeNil_kind
-    first: integer
-    mut last: integer
-    mut id: integer
-  end
-  enum TypeError_kind
-    "TypeError"
+    kind: "TypeNil"
   end
   record TypeError is Base
-    kind: TypeError_kind
-    first: integer
-    mut last: integer
-    mut id: integer
-  end
-  enum TypeArray_kind
-    "TypeArray"
+    kind: "TypeError"
   end
   record TypeArray is Base
-    kind: TypeArray_kind
-    first: integer
-    mut last: integer
-    mut id: integer
+    kind: "TypeArray"
     element: Type
   end
-  enum TypeMap_kind
-    "TypeMap"
-  end
   record TypeMap is Base
-    kind: TypeMap_kind
-    first: integer
-    mut last: integer
-    mut id: integer
+    kind: "TypeMap"
     key: Type
     value: Type
-  end
-  enum TypeRecord_kind
-    "TypeRecord"
   end
   --- A record type written in braces, `{a: A, b?: B}`: two or more fields, each a [`PType`] with its name. Two
   --- written with the same fields are one type, wherever they are written.
   record TypeRecord is Base
-    kind: TypeRecord_kind
-    first: integer
-    mut last: integer
-    mut id: integer
+    kind: "TypeRecord"
     fields: {PType}
   end
-  enum TypeUnion_kind
-    "TypeUnion"
-  end
   record TypeUnion is Base
-    kind: TypeUnion_kind
-    first: integer
-    mut last: integer
-    mut id: integer
+    kind: "TypeUnion"
     members: {Type}
   end
-  enum TypeOptional_kind
-    "TypeOptional"
-  end
   record TypeOptional is Base
-    kind: TypeOptional_kind
-    first: integer
-    mut last: integer
-    mut id: integer
+    kind: "TypeOptional"
     inner: Type
-  end
-  enum TypeMut_kind
-    "TypeMut"
   end
   record TypeMut is Base
-    kind: TypeMut_kind
-    first: integer
-    mut last: integer
-    mut id: integer
+    kind: "TypeMut"
     inner: Type
   end
-  enum TypeFunction_kind
-    "TypeFunction"
-  end
   record TypeFunction is Base
-    kind: TypeFunction_kind
-    first: integer
-    mut last: integer
-    mut id: integer
+    kind: "TypeFunction"
     typeparams: {TypeParam}
     params: {PType}
     rets?: Rets
   end
-  enum PType_kind
-    "PType"
-  end
   --- A parameter of a function type. `name` is nil where only the type is written.
   record PType is Base
-    kind: PType_kind
-    first: integer
-    mut last: integer
-    mut id: integer
+    kind: "PType"
     name?: string
     optional: boolean
     variadic: boolean
     type: Type
   end
-  enum Narrows_kind
-    "Narrows"
-  end
   --- A return item `v is T` or `asserts v is T`.
   record Narrows is Base
-    kind: Narrows_kind
-    first: integer
-    mut last: integer
-    mut id: integer
+    kind: "Narrows"
     param: string
     type: Type
     asserts: boolean
   end
-  enum TypeParam_kind
-    "TypeParam"
-  end
   record TypeParam is Base
-    kind: TypeParam_kind
-    first: integer
-    mut last: integer
-    mut id: integer
+    kind: "TypeParam"
     name: Binding
     --- The bounds after `is`, `A & B`, in the order written; none where the parameter has none.
     constraints: {TypeName}
   end
 
-  enum Record_kind
-    "Record"
-  end
   --- `is` names the array part (`record Node is {Node}`) or the one interface.
   record Record is Base
-    kind: Record_kind
-    first: integer
-    mut last: integer
-    mut id: integer
+    kind: "Record"
     scope?: Scope
     name: Binding
     typeparams: {TypeParam}
@@ -833,28 +448,16 @@ local record Ast
     array?: Type
     members: {Member}
   end
-  enum Interface_kind
-    "Interface"
-  end
   record Interface is Base
-    kind: Interface_kind
-    first: integer
-    mut last: integer
-    mut id: integer
+    kind: "Interface"
     scope?: Scope
     name: Binding
     typeparams: {TypeParam}
     supers: {TypeName}
     members: {Member}
   end
-  enum Class_kind
-    "Class"
-  end
   record Class is Base
-    kind: Class_kind
-    first: integer
-    mut last: integer
-    mut id: integer
+    kind: "Class"
     scope?: Scope
     name: Binding
     typeparams: {TypeParam}
@@ -867,84 +470,48 @@ local record Ast
     --- and `<const>` locals of the same block joined with `..`.
     schema_value?: Exp
   end
-  enum Enum_kind
-    "Enum"
-  end
   record Enum is Base
-    kind: Enum_kind
-    first: integer
-    mut last: integer
-    mut id: integer
+    kind: "Enum"
     scope?: Scope
     name: Binding
     --- `enum E: integer`, whose values are named integers and whose name is also the table of them.
     numeric?: boolean
     values: {EnumValue}
   end
-  enum EnumValue_kind
-    "EnumValue"
-  end
   record EnumValue is Base
-    kind: EnumValue_kind
-    first: integer
-    mut last: integer
-    mut id: integer
+    kind: "EnumValue"
     --- The string of a string enum, or the name of a member of an integer enum.
     value: string
     --- The integer a member of an integer enum stands for.
     number?: integer
     doc?: {Lexer.Comment}
   end
-  enum TypeAlias_kind
-    "Alias"
-  end
   --- `type Name = T`, the draft's `Alias` kind. The record is [`TypeAlias`], which names no other type of the tree.
   record TypeAlias is Base
-    kind: TypeAlias_kind
-    first: integer
-    mut last: integer
-    mut id: integer
+    kind: "Alias"
     scope?: Scope
     name: Binding
     typeparams: {TypeParam}
     type: Type
   end
-  enum Import_kind
-    "Import"
-  end
   --- `type name = require("module")`.
   record Import is Base
-    kind: Import_kind
-    first: integer
-    mut last: integer
-    mut id: integer
+    kind: "Import"
     scope?: Scope
     name: Binding
     module: string
   end
-  enum FieldDecl_kind
-    "FieldDecl"
-  end
   record FieldDecl is Base
-    kind: FieldDecl_kind
-    first: integer
-    mut last: integer
-    mut id: integer
+    kind: "FieldDecl"
     name: Binding
     mut: boolean
     omittable: boolean
     type: Type
     doc?: {Lexer.Comment}
   end
-  enum Method_kind
-    "Method"
-  end
   --- A method of a class. `params` begins with `self`.
   record Method is Base
-    kind: Method_kind
-    first: integer
-    mut last: integer
-    mut id: integer
+    kind: "Method"
     name: Binding
     typeparams: {TypeParam}
     params: {Param}
@@ -952,24 +519,12 @@ local record Ast
     body: Block
     doc?: {Lexer.Comment}
   end
-  enum Userdata_kind
-    "Userdata"
-  end
   record Userdata is Base
-    kind: Userdata_kind
-    first: integer
-    mut last: integer
-    mut id: integer
-  end
-  enum Error_kind
-    "Error"
+    kind: "Userdata"
   end
   --- The tokens a failed production skipped; the parser reports why.
   record Error is Base
-    kind: Error_kind
-    first: integer
-    mut last: integer
-    mut id: integer
+    kind: "Error"
   end
 
   type Stat = Local | LocalFunction | Function | Assign | CallStat | Return | Do | Break | Continue |

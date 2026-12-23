@@ -39,6 +39,7 @@ local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Defer = require("cosmic.defer")
 local Failure = require("cosmic.failure")
+local Fields = require("cosmic.http.fields")
 local Http = require("cosmic.http")
 local Json = require("cosmic.json")
 local Poll = require("cosmic.poll")
@@ -1095,7 +1096,7 @@ end
 
 --- The response message to `id` in `got`, or nil and why there is none.
 local function http_response(got: Http.Reply, id: string, method: string): (wire.Message) | (nil, Failure)
-  local kind = ((got.headers["content-type"] or ""):match("^%s*([^;%s]+)") or ""):lower()
+  local kind = Fields.media_type(got.headers["content-type"]).essence
   local messages: {string} = {}
   if kind == "text/event-stream" then
     messages = Sse.events(got.body)
@@ -1174,7 +1175,7 @@ function McpClient.http(url: string, opts: McpClient.HttpOptions): McpClient.Ses
       refusal[response.status] = response.headers["www-authenticate"] or ""
       return nil, Failure.new("mcp: " .. req.method .. ": HTTP " .. tostring(response.status))
     end
-    local kind = ((response.headers["content-type"] or ""):match("^%s*([^;%s]+)") or ""):lower()
+    local kind = Fields.media_type(response.headers["content-type"]).essence
     if kind == "text/event-stream" and response.status // 100 == 2 then
       -- Read as it comes, so each notice of progress is given as it is sent.
       local found, bad = streamed_response(response, req)
@@ -1185,11 +1186,11 @@ function McpClient.http(url: string, opts: McpClient.HttpOptions): McpClient.Ses
       got = { status = response.status, headers = response.headers, body = "" }
       message = found
     else
-      local text, rwhy = Stream.read_up_to(response, Mcp.MAX_MESSAGE_BYTES + 1)
+      local text, over = Stream.read_at_most(response, Mcp.MAX_MESSAGE_BYTES)
       if text == nil then
-        return nil, Failure.within(rwhy, "mcp: " .. req.method)
+        return nil, Failure.within(over, "mcp: " .. req.method)
       end
-      if #text > Mcp.MAX_MESSAGE_BYTES then
+      if over then
         return nil, Failure.new("mcp: " .. req.method .. ": the answer is longer than a message may be")
       end
       got = { status = response.status, headers = response.headers, body = text }

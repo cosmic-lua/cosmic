@@ -6,6 +6,7 @@ local Testing = require("cosmic.clock.testing")
 local type Netstack = require("cosmic.netstack")
 local Poll = require("cosmic.poll")
 local Proxy = require("cosmic.tailnet.proxy")
+local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 
 Test.policy{ loopback = { "127.0.0.1" } }
@@ -63,7 +64,7 @@ local function with_proxy(opts: Settings, body: function(port: integer, dialed: 
       if host == "refused.example.com" then
         return nil, Failure.coded(host .. " is no name of the tailnet (the proxy reaches the tailnet alone)", -403)
       end
-      if host == "far.example.ts.net" then return nil, Failure.new("network is unreachable") end
+      if host == "far.example.ts.net" then return nil, Failure.system(sys.ENETUNREACH) end
       return Net.connect(Net.tcp("127.0.0.1", far), { timeout_ns = timeout_ns })
     end
     Net.with_loopback(function(conn: Net.Conn)
@@ -337,28 +338,28 @@ end
 local function test_a_hosts_name_does_not_choose_the_reply()
   local record Case
     host: string
-    why: string
+    why: Failure
     reply: string
   end
   local missing <const> = "no node or service of the tailnet is named "
   local cases: {Case} = {
-    { host = "unreachable.example.ts.net", why = missing .. "unreachable.example.ts.net", reply = "\4" },
-    { host = "refused", why = missing .. "refused", reply = "\4" },
-    { host = "refused.example", why = (missing .. "refused.exa"), reply = "\4" },
-    { host = "refused", why = "dial refused:22: Network is unreachable", reply = "\3" },
-    { host = "d", why = "100.64.0.3:22: Connection refused", reply = "\5" },
-    { host = "ref", why = "connection refused", reply = "\5" },
+    { host = "unreachable.example.ts.net", why = Failure.new(missing .. "unreachable.example.ts.net"), reply = "\4" },
+    { host = "refused", why = Failure.new(missing .. "refused"), reply = "\4" },
+    { host = "refused.example", why = Failure.new("connection refused"), reply = "\4" },
+    { host = "refused", why = Failure.system(sys.ENETUNREACH, nil, "dial refused:22"), reply = "\3" },
+    { host = "d", why = Failure.system(sys.ECONNREFUSED), reply = "\5" },
+    { host = "slow", why = Failure.timeout(), reply = "\6" },
   }
   for _, case in ipairs(cases) do
     Net.with_loopback(function(near: Net.Conn)
       Proxy.serve(near, { dial = function(_: string, _: integer, _: integer): (Net.Conn) | (nil, Failure)
-        return nil, Failure.new(case.why)
+        return nil, case.why
       end })
     end, function(port: integer)
       local asked <close> = client(port)
       assert(asked:write("\5\1\0" .. "\5\1\0\3" .. string.char(#case.host) .. case.host .. "\0\22"))
       local got, _ = read_to_end(asked)
-      assert(got:sub(1, 4) == "\5\0\5" .. case.reply, case.why .. ": " .. Codec.hex(got))
+      assert(got:sub(1, 4) == "\5\0\5" .. case.reply, tostring(case.why) .. ": " .. Codec.hex(got))
     end)
   end
 end
@@ -488,6 +489,36 @@ local function test_a_dial_through_another_proxy()
     local _, why5 = forbidden("refused.example.com", 443, WAIT)
     assert(why5!.code == 403 and #direct == 1, tostring(why5))
   end)
+end
+
+--- What another proxy answers of its own dial keeps its cause, and the
+--- host's name is not taken for one.
+local function test_a_dial_through_another_proxy_keeps_the_cause()
+  local record Case
+    host: string
+    why: Failure
+    kind: Failure.Kind
+    errno: integer
+  end
+  local cases: {Case} = {
+    { host = "db", why = Failure.system(sys.ECONNREFUSED, nil, "100.64.0.3:22: Connection refused"), kind = "system", errno = sys.ECONNREFUSED },
+    { host = "db", why = Failure.system(sys.ECONNREFUSED, nil, "connection refused"), kind = "system", errno = sys.ECONNREFUSED },
+    { host = "db", why = Failure.system(sys.ENETUNREACH), kind = "system", errno = sys.ENETUNREACH },
+    { host = "db", why = Failure.system(sys.EHOSTUNREACH), kind = "system", errno = sys.EHOSTUNREACH },
+    { host = "db", why = Failure.timeout(), kind = "timeout", errno = 0 },
+    { host = "refused", why = Failure.new("no node is named refused"), kind = "other", errno = 0 },
+  }
+  for _, case in ipairs(cases) do
+    Net.with_loopback(function(near: Net.Conn)
+      Proxy.serve(near, { dial = function(_: string, _: integer, _: integer): (Net.Conn) | (nil, Failure)
+        return nil, case.why
+      end })
+    end, function(port: integer)
+      local none, why = Proxy.through(Net.tcp("127.0.0.1", port))(case.host, 22, WAIT)
+      assert(none == nil and why!.kind == case.kind and why!.errno == case.errno, tostring(why))
+      assert(why!.message == tostring(case.why), tostring(why))
+    end)
+  end
 end
 
 local function test_a_dial_through_a_proxy_with_a_password()

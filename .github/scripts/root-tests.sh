@@ -5,7 +5,9 @@
 # user alone. A second run sandboxes
 # its workers and tests what holds them. The tool is the one the
 # build step made for the unprivileged runner (ci.yml's COSMIC_ROOT_TOOL);
-# root keeps its caches apart, so it re-owns nothing of the runner's.
+# root keeps its caches apart, so it re-owns nothing of the runner's, and
+# starts the compiles' as a copy of the runner's: the tool refuses a cache
+# another user owns, and would compile the whole tree again.
 # ci.yml runs it in the leg's admin container (`leg-shell --admin`), which
 # holds CAP_SYS_ADMIN and a /tmp that maps, so its idmapped mounts are made;
 # a start it refuses (a cache leaf, a core's mode) fails here.
@@ -18,6 +20,18 @@ export XDG_CACHE_HOME="$proof/cache"
 export COSMIC_PORTABLE_CACHE="$proof/cache/cores"
 export COSMIC_TEST_SANDBOX=0
 export COSMIC_VERDICT_CACHE=0
+if [ -f "${COSMIC_BUILD_CACHE-}" ]; then
+  mkdir -m 0700 "$proof/build-cache"
+  cp "$COSMIC_BUILD_CACHE" "$proof/build-cache/cache.db"
+  export COSMIC_BUILD_CACHE="$proof/build-cache/cache.db"
+fi
+# A root caller's child runs as a user of its own, in whose namespace the
+# runner is no one: it reaches the tool, and so starts it, only where every
+# user may search the tool's directory and the two above it (cosmic/trees/ID),
+# which the build makes 0700.
+tree=$(dirname "$(dirname "$tool")")
+trees=$(dirname "$tree")
+chmod go+x "$tree" "$trees" "$(dirname "$trees")"
 status=0
 # The leg whose promises (ci/capabilities.json's list, which
 # internal/build/workflows_test.tl holds this one to) fail a test that skips
@@ -29,7 +43,7 @@ timeout 900 "$tool" test cosmic/child_policy_cosmic_test.tl cosmic/child_policy_
   cosmic/child_policy_grants_test.tl cosmic/child_policy_overflow_link_test.tl \
   cosmic/child_policy_nest_test.tl:test_nest_hands_no_terminal_opened_for_its_path_alone \
   cosmic/child_policy_nest_test.tl:test_nest_hands_no_device_open_one_way \
-  cosmic/tailscale_owner_test.tl cosmic/child_layers_test.tl \
+  cosmic/tailscale_owner_test.tl cosmic/child_layers_test.tl cosmic/sandbox_caps_closed_test.tl \
   cmd/cosmic/sandbox_seal_tool_test.tl cmd/cosmic/sandbox_nest_tool_test.tl \
   cmd/cosmic/sandbox_test.tl:test_explain_prints_the_layers_and_starts_nothing \
   ci/bootstrap_test.tl:test_a_stamp_another_user_owns_is_not_taken \

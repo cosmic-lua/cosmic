@@ -12,7 +12,7 @@
 ---       }))
 ---       print(response.status, response.headers["content-type"])
 ---       while true do
----         local chunk = assert(response:read())
+---         local chunk = response:read()!
 ---         if chunk == false then break end
 ---         io.write(chunk)
 ---       end
@@ -25,7 +25,8 @@
 --- body streams for hours holds up no other: a body is read as the
 --- caller pulls it, and the window the server may send in is given back
 --- as it is read, so an unread body stops that stream alone. The run
---- does not end while a client is open: close it.
+--- does not end while a client is open: close it, or `pause` it
+--- where a later request may use it.
 ---
 --- A request fails with a [`Failure`] whose `code`, where the peer or
 --- this client ended the stream or the connection, is the HTTP/2 error
@@ -50,7 +51,11 @@ local Meter = require("cosmic.http.meter")
 local Poll = require("cosmic.poll")
 local Stream = require("cosmic.stream")
 local String = require("cosmic.string")
+local Waits = require("internal.cosmic.waits")
 local wire = require("cosmic.http.wire")
+
+-- Set as cosmic.poll loads.
+local parks <const> = assert(Waits.parks)
 
 local record H2
   --- One frame: its type, flags, stream and payload as sent, padding
@@ -420,6 +425,8 @@ local class Connection is h2_connection.Role<H2.Exchange>
   writer: Stream.Writer
   --- Internal: what the client shares with the server.
   core: h2_connection.Core<H2.Exchange>
+  --- Internal: the frames of `reader`.
+  frames: H2.Frames
   --- Internal: how many streams are open.
   mut active: integer
   --- Internal: the identifier the next stream takes.
@@ -427,7 +434,7 @@ local class Connection is h2_connection.Role<H2.Exchange>
   --- Internal: the pieces of bodies in `queue`, in order.
   mut loaded: mut {H2.Load}
   --- Internal: woken by each PING ACK.
-  pongs: Poll.Notifier
+  mut pongs: Poll.Notifier
   --- Internal: the payload of each PING waited on, true once echoed.
   mut answered: mut {string: boolean}
   --- Internal: how many PINGs `ping` sent, its next payload.
@@ -484,10 +491,64 @@ local class Connection is h2_connection.Role<H2.Exchange>
     -- Joined though the connection had failed: a writer still in a write
     -- to a stalled transport is cancelled here, not left to the run.
     local writer = self.writer_task
-    if writer ~= nil and Poll.in_task() then
-      local done, _ = writer:join(CLOSE_WAIT_NS)
+    if writer ~= nil then
+      -- No join can go on in a killed task's handler, nor in a coroutine
+      -- that is no task.
+      local done = false
+      if parks() then
+        local joined, _ = writer:join(CLOSE_WAIT_NS)
+        done = joined == true
+      end
       if not done then writer:cancel() end
     end
+    -- A paused client has no writer task to close them.
+    if self.core.stopping then
+      local _, _ = self.writer:close()
+      local _, _ = self.reader:close()
+    end
+  end
+
+  --- Ends the client at once, sending no GOAWAY and waiting for nothing:
+  --- for a `<close>` handler of a killed task, which cannot wait. The
+  --- transport is the caller's to end, since its `close` may wait.
+  function abort_connection(self)
+    Steps.fail_connection(self, Failure.new("h2: the client is closed"))
+    local writer = self.writer_task
+    if writer ~= nil then writer:cancel() end
+  end
+
+  --- Ends the client's tasks and keeps the connection open, so that the
+  --- run may end. True once it is paused: no request may be sent until
+  --- `resume`, and what the server sends is not read. False where the
+  --- client is to be closed instead: a stream is open, the connection
+  --- ended or is ending, what is queued was not written in a second, or
+  --- the caller is no task, or a cancelled one.
+  function pause(self): boolean
+    local core, reader, writer = self.core, self.reader_task, self.writer_task
+    if self.active > 0 or not self:usable() or reader == nil or writer == nil or not Poll.in_task() then
+      return false
+    end
+    core.stopping = true
+    core.room:notify_all()
+    reader:cancel()
+    local read, _ = reader:join(CLOSE_WAIT_NS)
+    if not read then return false end
+    -- The writer ends after the reader, whose last frame may be answered.
+    self.reader_task = nil
+    core.wake_writer:notify_all()
+    local written, _ = writer:join(CLOSE_WAIT_NS)
+    if not written then return false end
+    self.writer_task = nil
+    return core.failed == nil and not self.goaway
+  end
+
+  --- Starts the tasks of a paused client again, in the run of the
+  --- calling task.
+  function resume(self)
+    local core = self.core
+    core.wake_writer, core.room, self.pongs = Poll.notifier(), Poll.notifier(), Poll.notifier()
+    core.stopping = false
+    Steps.start(self)
   end
 
   --- Internal: this and each `on_` function is of [`h2_connection.Role`].
@@ -564,10 +625,25 @@ local class Connection is h2_connection.Role<H2.Exchange>
     return self.core.failed
   end
 
-  --- Whether a new request can be sent: the connection is open and the
-  --- server has sent no GOAWAY.
+  --- Whether a new request can be sent: the connection is open and not
+  --- paused, the server has sent no GOAWAY, and a stream identifier is
+  --- left.
   function usable(self): boolean
-    return self.core.failed == nil and not self.goaway
+    return self.core.failed == nil and not self.core.stopping and not self.goaway and self.next_id <= MOST_STREAM
+  end
+
+  --- Whether a new request would be sent at once: the client is usable
+  --- and has fewer streams open than the server takes, or than 100, the
+  --- least RFC 9113 asks a server to take, before the server has said.
+  function free(self): boolean
+    local core = self.core
+    return self:usable() and self.active < (if core.greeted then core.peer_streams else 100 end)
+  end
+
+  --- When the server's last frame was read, or the client made, on the
+  --- clock of [`Clock.monotonic_ns`].
+  function heard_ns(self): integer
+    return self.core.heard_ns
   end
 
   function __close(self)
@@ -642,6 +718,19 @@ local class ResponseReader is Stream.Reader
   --- was, or while it goes.
   function unsent(self): Failure?
     return self.exchange.unsent
+  end
+
+  --- Whether the stream ended as it should: the whole response came and
+  --- the server took the whole request, or asked for no more of it.
+  function complete(self): boolean
+    local x = self.exchange
+    return x.released and x.ended and x.failure == nil
+  end
+
+  --- Resets a stream that has not ended, with CANCEL. What came of the
+  --- body is still read, and then `why`.
+  function stop(self, why: Failure)
+    Steps.reset(self.client, self.exchange, H2.CANCEL, why)
   end
 
   --- Releases the body: a stream the server has not ended is reset
@@ -963,12 +1052,14 @@ end
 
 --- The writer task: writes what is queued, joined, each time it
 --- wakes, until the connection is finished and the queue empty; then
---- closes the stream.
+--- closes the stream. For a client that pauses it returns with the
+--- stream open.
 local function run_writer(c: Connection)
   local most = PIECE
   while true do
     if #c.core.queue == 0 then
       if c.finishing then break end
+      if c.core.stopping and c.reader_task == nil then return end
       local ok, _ = c.core.wake_writer:wait()
       if not ok then break end
     else
@@ -1123,6 +1214,18 @@ local function send_body(c: Connection, x: H2.Exchange, source: Stream.Reader?, 
   stop()
 end
 
+--- Resets the stream of a request whose task is killed as it waits for
+--- the response.
+local class Asking
+  client: Connection
+  mut exchange?: H2.Exchange
+
+  function __close(self)
+    local x = self.exchange
+    if x ~= nil then Steps.reset(self.client, x, H2.CANCEL, Failure.of_words(Poll.CANCELLED)) end
+  end
+end
+
 function Steps.send_request(c: Connection, request: H2.Request): (ResponseReader) | (nil, Failure)
   local fields, why = request_fields(request)
   if fields == nil then return nil, why end
@@ -1161,6 +1264,7 @@ function Steps.send_request(c: Connection, request: H2.Request): (ResponseReader
   elseif body ~= nil then
     x.sender = Poll.spawn(function() send_body(c, x, body, "") end)
   end
+  local asking <close>: Asking = { client = c, exchange = x }
   while not x.got_headers do
     local failure = x.failure
     if failure ~= nil then return nil, failure end
@@ -1170,10 +1274,17 @@ function Steps.send_request(c: Connection, request: H2.Request): (ResponseReader
       return nil, waited
     end
   end
+  asking.exchange = nil
   local r: ResponseReader = {
     exchange = x, client = c, status = x.status, headers = x.headers, stream = id, closed = false, skip = nil,
   }
   return r
+end
+
+--- Starts the tasks that write and read the connection.
+function Steps.start(c: Connection)
+  c.writer_task = Poll.spawn(function() run_writer(c) end)
+  c.reader_task = Poll.spawn(function() h2_connection.read(c.core, c, c.frames) end)
 end
 
 --- A client over a connection already open, `reader` what the server
@@ -1191,17 +1302,14 @@ function H2.client(reader: Stream.Reader, writer: Stream.Writer, opts?: H2.Clien
   if max_list < 1 then error("h2: max_header_list_bytes must be positive", 2) end
   local c: Connection = {
     reader = reader, writer = writer, core = h2_connection.new(false, max_list, CONNECTION_WINDOW, window),
-    active = 0, next_id = 1, loaded = {}, pongs = Poll.notifier(), answered = {}, pings_sent = 0, goaway = false,
+    frames = H2.frames(reader, READ_FRAME_SIZE), active = 0, next_id = 1, loaded = {}, pongs = Poll.notifier(), answered = {}, pings_sent = 0, goaway = false,
     finishing = false, reader_task = nil, writer_task = nil,
   }
   local settings = string.pack(">I2I4I2I4I2I4I2I4", SETTINGS_ENABLE_PUSH, 0, SETTINGS_INITIAL_WINDOW_SIZE, window,
     SETTINGS_MAX_HEADER_LIST_SIZE, max_list, SETTINGS_MAX_FRAME_SIZE, READ_FRAME_SIZE)
   enqueue(c.core, H2.PREFACE .. frame_bytes(H2.SETTINGS, 0, 0, settings))
   enqueue(c.core, frame_bytes(H2.WINDOW_UPDATE, 0, 0, string.pack(">I4", CONNECTION_WINDOW - START_WINDOW)))
-  c.writer_task = Poll.spawn(function() run_writer(c) end)
-  c.reader_task = Poll.spawn(function()
-    h2_connection.read(c.core, c, H2.frames(reader, READ_FRAME_SIZE))
-  end)
+  Steps.start(c)
   return c
 end
 

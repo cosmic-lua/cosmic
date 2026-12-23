@@ -1298,8 +1298,11 @@ int cosmic_grant_writers (const char *const *paths, const unsigned *flags, unsig
 
 /* Meets the file `st`, reached by the real path `walked`, on a walk of
  * grant `i`: where it is the file of a grant other than `i`, or that
- * grant's path, `way` is beneath that grant -- held, beneath the first
- * that writes; else granted, beneath the innermost. */
+ * grant's path, `way` is beneath that grant, the innermost so far, and
+ * held once any on the way writes. A link is bound to the innermost, and
+ * so to each whose directory is above it: were it bound to the first, a grant swapped
+ * for a link to a directory above would be met there, and would vouch
+ * for another grant's link to that same directory. */
 static void meet (struct grant_way *way, const struct grant_set *set, int i, const struct stat *st,
                   const char *walked) {
   const struct grant_writer *writers = set->file;
@@ -1345,8 +1348,8 @@ static void meet (struct grant_way *way, const struct grant_set *set, int i, con
       writes = named[k].writes;
     }
   }
-  if (found < 0 || way->held) return;
-  way->held = writes;
+  if (found < 0) return;
+  way->held = way->held || writes;
   way->granted = true;
   way->index = found;
   way->dev = st->st_dev;
@@ -1592,8 +1595,8 @@ static bool system_link (int dir, const struct stat *st) {
  *   only root writes may have put one there: a later policy cannot tell
  *   it from the system's;
  * - or its target has no `..` and, where it is absolute, lies beneath the
- *   grant it is beneath -- the first on the way that writes (told in
- *   `*above`, else -1), or else the innermost: the walk of the target is
+ *   innermost grant it is beneath (told in `*above` where one on the way
+ *   writes, else -1): the walk of the target is
  *   to pass through that grant's directory, met by the file it is, since
  *   another link on the way may spell its name otherwise. Past it the
  *   walk leaves only through links, each checked again; a second such
@@ -1637,9 +1640,9 @@ int cosmic_grant_open (const char *const *paths, const struct grant_set *set, in
     return -1;
   }
   size_t walked_length = 0;
-  /* The writer on the way (`held`, told in `*above`), and else the
-   * innermost grant on the way (`granted`): each the directory it is,
-   * met by the file. */
+  /* The innermost grant on the way (`granted`), the directory it is, met
+   * by the file, and whether one on the way writes (`held`, for which
+   * `*above` tells the innermost). */
   struct grant_way way = { .held = false, .granted = false, .skipped = false, .index = -1 };
   int dir;
   /* The directory a grant is in, as the last walk left it, where this
@@ -2031,7 +2034,8 @@ int grants_ruleset (const char *const *paths, const unsigned *letters, char *tar
    *   bound shows that file alone; its procfs is its pid namespace's, so
    *   /proc/N/root is the sandbox's own root, and /proc/self/fd/N its own
    *   descriptors. Its mounts are private (core/sandbox_root.c's `build_root`), and the host's
-   *   is detached from it by pivot_root, which no process the sandbox has
+   *   is detached from it, or beneath it (core/sandbox_root.c's
+   *   `enter_root`), which no process the sandbox has
    *   keeps open: a descriptor handed is checked (above), the rest are
    *   closed.
    *
@@ -2115,8 +2119,8 @@ int grants_ruleset (const char *const *paths, const unsigned *letters, char *tar
                  paths[i], refused, paths[above]);
       else if (number == ELOOP && above >= 0 && refused[0] != '\0')
         snprintf(message, room,
-                 "grant %s: reached through link %s, which leads out of grant %s and is not the system's "
-                 "(root's, in a directory only root writes), so a program an earlier sandbox held may have "
+                 "grant %s: reached through link %s, which leads out of grant %s and is not known to be the system's "
+                 "(root's, in a directory only root writes, beneath no grant of c), so a program an earlier sandbox held may have "
                  "put it there; grant the real path",
                  paths[i], refused, paths[above]);
       else if (number == ESTALE)

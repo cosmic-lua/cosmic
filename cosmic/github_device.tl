@@ -6,9 +6,9 @@
 ---     local opts = { timeout_ns = Clock.seconds(30) }
 ---     local code = assert(GithubDevice.start(client_id, opts))
 ---     print("enter " .. code.user_code .. " at " .. code.verification_uri)
----     local token: GithubDevice.Token
+---     local token: GithubDevice.Token? = nil
 ---     while token == nil do
----       Clock.sleep(Clock.seconds(code.interval))
+---       assert(Clock.sleep(Clock.seconds(code.interval)))
 ---       local got = assert(GithubDevice.poll(client_id, code.device_code, opts))
 ---       if got.token ~= nil then token = got.token end
 ---       if got.interval ~= nil then code.interval = got.interval end

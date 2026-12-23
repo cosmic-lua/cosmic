@@ -157,7 +157,7 @@ local function run(argv: {string}): integer
   voice.verb = "check"
   local parsed, trouble = Flags.parse(argv, 2, assert(Verb.spec))
   if parsed == nil then
-    voice.complain(trouble)
+    voice.complain(tostring(trouble))
     return 2
   end
   local files = parsed.words
@@ -193,7 +193,6 @@ verb.spec = {
   tests = { "cmd.cosmic.check_tool_test", "internal.build.fix.fix_test" },
   run = run,
   bare = false,
-  takes = "the files or directories to check",
 }
 
 return verb

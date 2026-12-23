@@ -252,10 +252,11 @@
         # of their own (`checked`, "check the tree's format" below).
         COSMIC_CI_CHECKED_SUITE: "skip",
         COSMIC_CI_FORMAT: "skip",
-        # The slowest fixture, the same on every platform (some 275 s on
-        # the x86-64 legs): the weekly run (Sunday's) and a dispatch that
-        # asks for it (`fixed_point`) alone (phase_fixtures).
-        COSMIC_CI_FIXED_POINT: "${{ (github.event.schedule == '41 3 * * 0' || inputs.fixed_point) && 'run' || 'skip' }}",
+        # The slowest fixture, the same on every platform (some 200 s): a
+        # train's `product`, which ends minutes before its suites, and on
+        # every leg the weekly run (Sunday's) and a dispatch that asks for
+        # it (`fixed_point`). A pull request leaves it out (phase_fixtures).
+        COSMIC_CI_FIXED_POINT: "${{ (github.event.schedule == '41 3 * * 0' || inputs.fixed_point || github.event_name == 'push' && github.ref != 'refs/heads/main') && 'run' || 'skip' }}",
         # The self-driven fixture's boot of the tree by the product, which
         # proves it can be the next pin: the daily run and a manual run, not
         # a pull request or a train (some 2 min of the job).
@@ -515,7 +516,6 @@
         },
         {
           name: "run the product suite from fresh tracked source",
-          id: "portable-suite",
           if: "matrix.part == 'all'",
           run: "cosmic-ci platform portable",
         },
@@ -584,7 +584,7 @@
           if: "always() && matrix.part != 'check' && steps.setup.outcome == 'success' && (env.COSMIC_CI_SAVES == 'true' || env.COSMIC_CI_CARRIES == 'true')",
           run: "cosmic-ci verdicts-trim ${{ job.status == 'success' && steps.setup.outputs.since || 'whole' }}",
         },
-        # The driver's records, the container's removal and the tree's
+        # A failed run's diagnostics, the container's removal and the tree's
         # move back (.github/actions/leg-teardown).
         {
           name: "tear down the leg",
@@ -843,7 +843,7 @@
           if: "always() && steps.setup.outcome == 'success' && env.COSMIC_CI_SAVES == 'true'",
           run: "cosmic-ci verdicts-trim ${{ job.status == 'success' && steps.setup.outputs.since || 'whole' }}",
         },
-        # The driver's records, the container's removal and the tree's
+        # A failed run's diagnostics, the container's removal and the tree's
         # move back (.github/actions/leg-teardown).
         {
           name: "tear down the leg",

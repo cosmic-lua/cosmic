@@ -19,13 +19,17 @@ local function source(...: string): string
   return table.concat({ ... }, "\n") .. "\n"
 end
 
+--- The module that the examples are of: a comment of it holds no block.
+local thing <const> = source("local record thing", "end", "return thing")
+
 --- What the check says of one example file paired with `cosmic.thing`.
 local function found_in(dir: string, example: string): {string}
   -- The check reads the example file from the tree, as `cosmic check` does.
   assert(Fs.mkdirs(dir .. "/cosmic"))
   assert(Fs.write(dir .. "/cosmic/thing_example.tl", example))
+  assert(Fs.write(dir .. "/cosmic/thing.tl", thing))
   local db = fixture.database(dir, {
-    ["cosmic/thing.tl"] = source("local record thing", "end", "return thing"),
+    ["cosmic/thing.tl"] = thing,
     ["cosmic/thing_example.tl"] = example,
   })
   return example_checks.run(db, dir, {})
@@ -332,6 +336,65 @@ local function test_a_marker_of_another_stage_holds_nothing(dir: string)
       nil, told)
 end
 
+--- What the check says of the doc comments of `cosmic/thing.tl`, whose text is `text`.
+local function found_in_comments(dir: string, text: string, kept?: example_checks.Kept): {string}
+  assert(Fs.mkdirs(dir .. "/cosmic"))
+  assert(Fs.write(dir .. "/cosmic/thing.tl", text))
+  local db = fixture.database(dir, { ["cosmic/thing.tl"] = text })
+  return example_checks.run(db, dir, {}, kept)
+end
+
+--- A module whose comment holds `lines` as an indented block, the first of them at line 3.
+local function with_block(...: string): string
+  local out: mut {string} = { "--- A thing.", "---" }
+  for _, line in ipairs({ ... }) do
+    out[#out + 1] = "---     " .. line
+  end
+  for _, line in ipairs({ 'local Json = require("cosmic.json")', "local record Thing", "end", "local _ = Json",
+      "return Thing" }) do
+    out[#out + 1] = line
+  end
+  return table.concat(out, "\n") .. "\n"
+end
+
+local function test_a_block_of_a_comment_that_does_not_compile_is_refused_at_its_place(dir: string)
+  local found = found_in_comments(dir, with_block("local x = '1'", "local doc = assert(Json.decode(x))"))
+  assert(#found == 1 and found[1]:find("^cosmic/thing%.tl:4:28: .*%(alternatives_as_value%)") ~= nil,
+    table.concat(found, "\n"))
+end
+
+local function test_a_block_of_a_comment_may_be_a_part_of_a_program(dir: string)
+  local found = found_in_comments(dir, with_block("local doc = Json.decode(text)!", "local function later() end",
+    "return serve(doc)"))
+  assert(#found == 0, table.concat(found, "\n"))
+end
+
+local function test_a_block_that_is_no_teal_is_text_unless_it_declares_a_local(dir: string)
+  local found = found_in_comments(dir, with_block("cosmic thing --all <file>", "THING_KEY   the key"))
+  assert(#found == 0, table.concat(found, "\n"))
+  found = found_in_comments(dir, with_block("local x = 1", "...", "print(x)"))
+  assert(#found > 0 and found[1]:find("^cosmic/thing%.tl:4:9: .*%(unexpected_token%)") ~= nil, table.concat(found, "\n"))
+end
+
+--- A block with no finding is kept under its text, wherever it stands; one with a finding is compiled each time, so it is
+--- told at its place.
+local function test_a_refused_block_that_moved_is_told_at_its_new_place(dir: string)
+  local memo = assert(Sqlite.memory())
+  local text = with_block('local doc = assert(Json.decode("1"))')
+  local function run(source_text: string): {string}
+    assert(check_memo.prepare(memo, "example"))
+    local lines = found_in_comments(dir, source_text, { memo = memo, salt = "one" })
+    check_memo.finish(memo, "example")
+    return lines
+  end
+  assert(assert(run(text)[1]):find("^cosmic/thing%.tl:3:") ~= nil)
+  assert(assert(run("--- More.\n" .. text)[1]):find("^cosmic/thing%.tl:4:") ~= nil)
+  local good_text = with_block('local doc = Json.decode("1")!')
+  assert(#run(good_text) == 0)
+  assert(assert(memo:rows("SELECT 1 FROM check_memo WHERE kind = 'example'"))[1] ~= nil)
+  assert(memo:close())
+end
+
 --- An example or a guide whose key the memo holds is not compiled again: its findings are the memo's, so a finding planted
 --- under its key is what the run says; under another salt it is compiled, and says what it finds.
 local function test_an_example_whose_key_stands_is_taken_from_the_memo(dir: string)
@@ -340,9 +403,10 @@ local function test_an_example_whose_key_stands_is_taken_from_the_memo(dir: stri
   assert(Fs.mkdirs(dir .. "/cosmic"))
   assert(Fs.mkdirs(dir .. "/doc/guides"))
   assert(Fs.write(dir .. "/cosmic/thing_example.tl", refusing))
+  assert(Fs.write(dir .. "/cosmic/thing.tl", thing))
   assert(Fs.write(dir .. "/doc/guides/fixture.md", source("# Fixture", "", "```teal", "print(Fs)", "```")))
   local db = fixture.database(dir, {
-    ["cosmic/thing.tl"] = source("local record thing", "end", "return thing"),
+    ["cosmic/thing.tl"] = thing,
     ["cosmic/thing_example.tl"] = refusing,
   })
   local function run(salt: string): {string}

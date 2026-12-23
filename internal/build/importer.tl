@@ -1038,7 +1038,7 @@ local function prepare_cache(handle: work.Handle): Cache?, string
     return nil, tostring(put_trouble)
   end
   local plan, plan_trouble = db:prepare(
-    "INSERT INTO plan (path, key, ordinal) VALUES (?1, ?2, ?3)")
+    "INSERT INTO plan (path, key, graph, ordinal) VALUES (?1, ?2, ?3, ?4)")
   if plan == nil then
     look:close()
     touch:close()
@@ -1088,9 +1088,9 @@ local function cached_stands(cache: Cache, key: string): boolean, string
   return true, ""
 end
 
---- Puts one compile, made by `tool`, in the cache under its key, and the module in
+--- Puts one compile of `m`, made by `tool`, in the cache under its `key`, and the module in
 --- this run's plan. A `refused` compile is kept for this run alone.
-local function remember(cache: Cache, tool: string, path: string, key: string, ordinal: integer,
+local function remember(cache: Cache, tool: string, m: Module, key: string, ordinal: integer,
                         lua: string?, bytecode: string?,
                         refused: boolean, fact_wraps: integer, parameter_checks: integer): boolean, string
   if lua ~= nil and bytecode ~= nil then
@@ -1100,7 +1100,7 @@ local function remember(cache: Cache, tool: string, path: string, key: string, o
       return false, tostring(put_trouble)
     end
   end
-  local planned, plan_trouble = cache.plan:run({ path, key, ordinal })
+  local planned, plan_trouble = cache.plan:run({ m.path, key, assert(m.graph_key), ordinal })
   if not planned then
     return false, tostring(plan_trouble)
   end
@@ -1335,7 +1335,7 @@ local function hold(c: Compiling, path: string, file: string, message: string)
   c.roots_by_file[file] = resting
 end
 
---- What the checker says of a file refused for a `global` alone ([`Mended`]), read with `local` in its place: the findings the
+--- What the checker says of a file that does not parse, read with the fixes of its syntax errors written in ([`Mended`]): the findings the
 --- next run would tell once the fix is made, to put under the parser's line; "" for none. Nothing is
 --- said where `stands` says no of a module it requires, whose own fault would be told as this one's.
 local function told_repaired(c: Compiling, one: Mended, stands: function(name: string, built: Pipeline.Built): boolean): string
@@ -1365,7 +1365,7 @@ local function told_repaired(c: Compiling, one: Mended, stands: function(name: s
     more = more:sub(#head + 1)
   end
   if more == "" then return "" end
-  return "\n" .. one.file .. ": with `local` written for `global`, as the fix says, the checker refuses this too\n" .. more
+  return "\n" .. require("internal.build.source_parse").repaired_heading(one.file) .. "\n" .. more
 end
 
 --- The file of `one`, a source that does not parse, that `row` names (its path, file, kind and origin), with its repaired text;
@@ -1908,7 +1908,7 @@ local function compile_one(c: Compiling, cache: Cache, ordinal: integer, m: Modu
     m.lua = lua
     result.fact_wraps = result.fact_wraps + fact_wraps
     result.parameter_checks = result.parameter_checks + parameter_checks
-    local kept, keep_trouble = remember(cache, if c.unchecked[m.path] == true then c.plain_tool else c.tool end, m.path, key, ordinal, lua,
+    local kept, keep_trouble = remember(cache, if c.unchecked[m.path] == true then c.plain_tool else c.tool end, m, key, ordinal, lua,
       bytecode, refused, fact_wraps, parameter_checks)
     if not kept then
       return false, m.file .. ": " .. keep_trouble
@@ -1921,7 +1921,7 @@ local function compile_one(c: Compiling, cache: Cache, ordinal: integer, m: Modu
   return true, ""
 end
 
---- Checks the repaired text of each file refused for a `global` alone ([`told_repaired`]), once the modules are compiled.
+--- Checks the repaired text of each file that does not parse and has one ([`told_repaired`]), once the modules are compiled.
 ---
 --- TODO: check the modules that require such a file against its repaired text too, once a source that does not parse
 --- has a place in the order the modules are compiled in ([`plans.ordered`] plans only what was derived): they are met
@@ -2377,15 +2377,15 @@ end
 --- The build the working database `db` holds the plan of, its modules in their order and under their keys as
 --- [`importer.compile`] returns them with every one cached, but with nothing only a write reads (the catalog, the
 --- static files, each module's Lua): for a caller that found nothing a build reads has moved since ([`internal.build.run_stamp`]'s `holds`),
---- so nothing is derived, compiled or written. It is the unchecked build of the compiler `tool`, which refused nothing.
---- Nil where the plan is not of the modules the database derives, under their keys: the caller builds.
+--- so nothing is derived, compiled or written, and no key is made: each stands as the plan has it. It is the unchecked build
+--- of the compiler `tool`, which refused nothing. Nil where the plan is not of the modules the database derives: the
+--- caller builds.
 function importer.last_build(db: Database, tool: string): importer.Result?
   tool = require("internal.build.code_identity").coded(tool)
   local modules, _ = plans.collect(db)
   if modules == nil then return nil end
-  local keys, _ = plans.dependency_keys(db, modules, tool)
-  local planned, _ = db:rows("SELECT path, key FROM plan ORDER BY ordinal")
-  if keys == nil or planned == nil or #planned ~= #modules then return nil end
+  local planned, _ = db:rows("SELECT path, key, graph FROM plan ORDER BY ordinal")
+  if planned == nil or #planned ~= #modules then return nil end
   local by_path: mut {string:Module} = {}
   for _, m in ipairs(modules) do
     by_path[m.path] = m
@@ -2393,9 +2393,9 @@ function importer.last_build(db: Database, tool: string): importer.Result?
   local main: string? = nil
   local ordered: mut {Module} = {}
   for _, row in ipairs(planned) do
-    local m, key = by_path[row:text(1)], keys[row:text(1)]
-    if m == nil or key == nil or key.key ~= row:text(2) then return nil end
-    m.key, m.graph_key = key.key, key.graph
+    local m = by_path[row:text(1)]
+    if m == nil then return nil end
+    m.key, m.graph_key = row:text(2), row:text(3)
     if m.kind == "main" then main = m.path end
     ordered[#ordered + 1] = m
   end

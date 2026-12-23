@@ -196,7 +196,7 @@ last candidate, for a fixture edit. It remakes the product and the runtime, so r
 `internal/build/identity`, the seed or the startup handshake can pass the suite
 and `cosmic check` and still fail this fixture.
 
-Like gating CI, run-local sets `COSMIC_CI_FIXED_POINT=skip` unless the
+Like a pull request's CI, run-local sets `COSMIC_CI_FIXED_POINT=skip` unless the
 caller sets it, so `fixtures` skips the fixed-point regression, its
 slowest fixture. Any other value, such as `run`, runs it.
 
@@ -336,12 +336,14 @@ The other workflows, by job, run:
 - fuzz.yml `fuzz`: `fuzz` and `fuzz-cancelled`, [`ci/fuzz.tl`]
 - ci-images.yml: `image-build` and `image-publish`, [`ci/images.tl`]
 - zig-mirrors.yml `check`: `zig-mirrors`, [`ci/zig_mirrors.tl`]
+- zig-mirrors.yml `copy`: `zig-copy`, [`ci/zig_copy.tl`]
 - bench.yml `bench`: `ceilings-base` and `zig-restat`
 - agent-eval.yml `eval`: `identity-run`, [`ci/identity.tl`]
 
 A person runs `failed` ([`ci/failed.tl`]: what
 the jobs of a red run said failed, and which tests main's newest full run
-failed too) and `train-by-hand` ([`ci/train.tl`]); `bin/cosmic check .` runs
+failed too), `hand-over` ([`ci/hand_over.tl`]: check a branch, push it and open
+its pull request) and `train-by-hand` ([`ci/train.tl`]); `bin/cosmic check .` runs
 `check-islands` ([`ci/islands.tl`]).
 
 ## the workflow
@@ -354,7 +356,7 @@ first and last steps through three composite actions:
 `.github/actions/leg-setup` (the container, the pinned zig, the zig
 build outputs and the driver), `.github/actions/leg-verdicts` (the
 host's name and main's verdicts) and
-`.github/actions/leg-teardown` (the driver's records, the container's
+`.github/actions/leg-teardown` (a failed run's diagnostics, the container's
 removal and the tree's move back). A composite action's status
 functions see only its own steps, so leg-teardown reads the job's
 status from an input (`job.status`).
@@ -401,7 +403,7 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
   train's passes, main moves to that very commit. It runs a pull request's `linux-x86_64` and `check`; the
   native suites of `linux-aarch64` and `alpine-x86_64`; `product`
   (linux-x86_64's assemble and regressions, the self-rebuild one among
-  them); and both phases of the checked job. A leg's suite job runs the
+  them, and the fixed-point one, which a pull request leaves out); and both phases of the checked job. A leg's suite job runs the
   credential proofs too.
   What only a whole leg runs is met after a change lands, on the daily run
   or a manual run, and holds up the prerelease: the portable suite, the comparison of the
@@ -476,7 +478,7 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
   verdicts main's pushes left, as a push does (`COSMIC_CI_EVENT`); a push
   keeps no row of the portable suite, so that suite runs nearly whole.
   macOS's leg and the checked suites stand on the last daily run's. Sunday's,
-  the weekly run, stands on none, runs the fixed-point regression, and
+  the weekly run, stands on none, runs the fixed-point regression on every leg, and
   builds zig's caches cold. A manual run with `every_test` stands on none
   either, and one with `fixed_point` runs that regression too. macOS
   keys its verdicts by the tree's path, which stays the leg's own in a
@@ -571,6 +573,8 @@ of them, and each item says what failed without it:
    `seccomp-profile.sh` narrows `.github/seccomp/default.json` (moby's
    default at a pinned commit, checked by its sha256) to allow just
    those seven, not `seccomp=unconfined`, which drops every other rule.
+   A sandbox started in a sandbox needs `chroot` too, which the default
+   allows with `CAP_SYS_CHROOT`, one of Docker's own.
    The container holds no extra capability. The root step (`root-tests.sh`)
    makes idmapped mounts, which need `CAP_SYS_ADMIN` in the host's user
    namespace and a file system that maps: it runs through
@@ -692,6 +696,7 @@ the first tried once, with the clearing and sleeping step between them.
 [`ci/find.tl`]: find.tl
 [`ci/fuzz.tl`]: fuzz.tl
 [`ci/github_reach.tl`]: github_reach.tl
+[`ci/hand_over.tl`]: hand_over.tl
 [`ci/host_id.tl`]: host_id.tl
 [`ci/identity.tl`]: identity.tl
 [`ci/images.tl`]: images.tl
@@ -716,6 +721,7 @@ the first tried once, with the clearing and sleeping step between them.
 [`ci/train_suites.tl`]: train_suites.tl
 [`ci/unentered.tl`]: unentered.tl
 [`ci/verdicts.tl`]: verdicts.tl
+[`ci/zig_copy.tl`]: zig_copy.tl
 [`ci/zig_mirrors.tl`]: zig_mirrors.tl
 [`ci/zig_restat.tl`]: zig_restat.tl
 [`Fixture.figure`]: fixture.tl

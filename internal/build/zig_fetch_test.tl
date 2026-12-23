@@ -58,14 +58,16 @@ local function test_a_raise_during_install_leaves_no_scratch_directory(tmp: stri
   assert(support.descriptors() == before, "a descriptor of the scratch stayed open")
 end
 
-local function test_sources_try_a_few_shuffled_mirrors_then_ziglang_org()
+local function test_sources_try_the_copy_then_a_few_shuffled_mirrors_then_ziglang_org()
   local mirrors = { "https://a", "https://b", "https://c", "https://d", "https://e", "https://f" }
   -- Swapping each place from the last down with the first rotates the
   -- list left by one: b c d e f a.
   local urls = ZigFetch.sources("0.16.0", "zig.tar.xz", mirrors, function(_: integer): integer
     return 1
   end)
+  local copy = "https://github.com/cosmic-lua/cosmic/releases/download/zig-0.16.0/zig.tar.xz"
   local want = {
+    copy,
     "https://b/zig.tar.xz?source=cosmic",
     "https://c/zig.tar.xz?source=cosmic",
     "https://d/zig.tar.xz?source=cosmic",
@@ -77,9 +79,9 @@ local function test_sources_try_a_few_shuffled_mirrors_then_ziglang_org()
   local kept = ZigFetch.sources("0.16.0", "zig.tar.xz", mirrors, function(n: integer): integer
     return n
   end)
-  assert(kept[1] == "https://a/zig.tar.xz?source=cosmic", kept[1])
+  assert(kept[2] == "https://a/zig.tar.xz?source=cosmic", kept[2])
   local few = ZigFetch.sources("0.16.0", "zig.tar.xz", { "https://m" })
-  assert(#few == 2 and few[1] == "https://m/zig.tar.xz?source=cosmic")
+  assert(#few == 3 and few[1] == copy and few[2] == "https://m/zig.tar.xz?source=cosmic")
 end
 
 --- What one scripted download returns: why it failed, nothing once it

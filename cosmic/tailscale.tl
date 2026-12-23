@@ -11,7 +11,7 @@
 ---     if who == nil then error(tostring(why)) end
 ---     if who ~= false then print(who.user.login_name, who.node.name, who.tagged) end
 ---     local status = assert(ts:status())
----     print(status.self.dns_name, #status.peers)
+---     print(status.self!.dns_name, #status.peers)
 ---
 --- [`Tailscale.connect`] finds the daemon but keeps no connection open:
 --- each call is one HTTP request to it, so a daemon that is down or
@@ -211,10 +211,14 @@ local PREFS <const> = Shape.record_of("WirePrefs")
 local PING <const> = Shape.record_of("WirePing")
 local NOTIFY <const> = Shape.record_of("WireNotify")
 
+--- The reason of an [`Answer`] that has a body.
+local NO_FAILURE <const> = Failure.new("")
+
 --- What a call of the LocalAPI came to: the body of a 2xx, or why not.
 local record Answer
   body?: string
-  reason: string
+  --- Why there is no body; [`NO_FAILURE`] where there is one.
+  reason: Failure
   --- The reply's status; 0 where there was none.
   status: integer
   --- The reply's headers; none where there was none.
@@ -239,24 +243,24 @@ end
 --- or why not: where the endpoint names its `owners`, one whose far end
 --- is another user's is refused before anything is sent to it, the
 --- token above all.
-local function dialed(endpoint: Endpoint, timeout_ns: integer?): Net.Conn?, string
+local function dialed(endpoint: Endpoint, timeout_ns: integer?): (Net.Conn) | (nil, Failure)
   local conn, why = Net.connect(endpoint.via, { timeout_ns = timeout_ns })
-  if conn == nil then return nil, "tailscale: " .. tostring(why) end
+  if conn == nil then return nil, Failure.within(why, "tailscale") end
   local owners = endpoint.owners
-  if owners == nil then return conn, "" end
+  if owners == nil then return conn end
   local owner, unknown = conn:peer_user()
   local names: mut {string} = {}
   for _, wanted in ipairs(owners) do
-    if owner == wanted then return conn, "" end
+    if owner == wanted then return conn end
     names[#names + 1] = if wanted == 0 then "root" else "user " .. tostring(wanted) end
   end
   local _, _ = conn:close()
   local where = tostring(endpoint.via.path or (tostring(endpoint.via.host) .. ":" .. tostring(endpoint.via.port)))
   if owner == nil then
-    return nil, "tailscale: cannot tell who listens at " .. where .. ", so nothing was sent: " .. tostring(unknown)
+    return nil, Failure.new("tailscale: cannot tell who listens at " .. where .. ", so nothing was sent: " .. tostring(unknown))
   end
-  return nil, "tailscale: " .. where .. " is held by user " .. tostring(owner) .. ", not " ..
-    table.concat(names, " or ") .. " as the daemon there would be, so nothing was sent"
+  return nil, Failure.new("tailscale: " .. where .. " is held by user " .. tostring(owner) .. ", not " ..
+      table.concat(names, " or ") .. " as the daemon there would be, so nothing was sent")
 end
 
 --- The records of a status, kept in [`cosmic.tailscale.node`], which
@@ -654,7 +658,7 @@ end
 
 --- The key and the chain of a `type=pair` reply: the key's PEM block
 --- first, then the certificates', as the daemon writes them.
-local function pair_of(text: string): CertPair?, string
+local function pair_of(text: string): (CertPair) | (nil, Failure)
   local key: string? = nil
   local certs: mut {string} = {}
   for block in text:gmatch("%-%-%-%-%-BEGIN [^\n]-%-%-%-%-%-.-%-%-%-%-%-END [^\n]-%-%-%-%-%-") do
@@ -665,9 +669,9 @@ local function pair_of(text: string): CertPair?, string
       key = block .. "\n"
     end
   end
-  if key == nil then return nil, "tailscale: cert: the reply holds no private key" end
-  if #certs == 0 then return nil, "tailscale: cert: the reply holds no certificate" end
-  return { cert = table.concat(certs), key = key }, ""
+  if key == nil then return nil, Failure.new("tailscale: cert: the reply holds no private key") end
+  if #certs == 0 then return nil, Failure.new("tailscale: cert: the reply holds no certificate") end
+  return { cert = table.concat(certs), key = key }
 end
 
 --- The daemon's states, by the number it sends (`ipn.State`).
@@ -681,9 +685,9 @@ local STATES <const>: {integer: State} = {
   [6] = "Running",
 }
 
-local function notify_of(line: string): Notify?, string
+local function notify_of(line: string): (Notify) | (nil, Failure)
   local wire, bad = NOTIFY:decode_into(line)
-  if wire == nil then return nil, "tailscale: watch-ipn-bus: " .. tostring(bad) end
+  if wire == nil then return nil, Failure.new("tailscale: watch-ipn-bus: " .. tostring(bad)) end
   local state = wire.State
   return {
     version = nonempty(wire.Version),
@@ -693,7 +697,7 @@ local function notify_of(line: string): Notify?, string
     login_finished = wire.LoginFinished ~= nil,
     session = nonempty(wire.SessionID),
     json = line,
-  }, ""
+  }
 end
 
 --- The most bytes of a reply's body: a status of a large tailnet runs
@@ -841,7 +845,7 @@ end
 --- over a connection of its own, which the reply holds, rather than
 --- through [`cosmic.http`], which cannot check who listens before it
 --- sends the token.
-local function exchange(endpoint: Endpoint, ask: Ask): Reply?, string
+local function exchange(endpoint: Endpoint, ask: Ask): (Reply) | (nil, Failure)
   local headers: mut {string: string} = {
     ["Host"] = HOST,
     ["Tailscale-Cap"] = CAPABILITY,
@@ -865,15 +869,16 @@ local function exchange(endpoint: Endpoint, ask: Ask): Reply?, string
     headers[name] = value
   end
   local request, bad = Message.format_request({ method = ask.method, target = ask.path, headers = headers, body = body })
-  if request == nil then return nil, "tailscale: " .. tostring(bad) end
+  if request == nil then return nil, Failure.new("tailscale: " .. tostring(bad)) end
   local conn, why = dialed(endpoint, ask.limit(false))
   if conn == nil then return nil, why end
   local reply: Reply = { status = 0, headers = {}, conn = conn, limit = ask.limit,
     steps = Message.response_steps({ body_bytes = ask.most }), chunk = "", at = 1, hungry = true, rest = "",
     ended = false, refused = nil, closed = false, skip = nil }
-  local function failed(reason: string | Failure): Reply?, string
+  local function failed(reason: string | Failure): (Reply) | (nil, Failure)
     local _, _ = reply:close()
-    return nil, "tailscale: " .. tostring(reason)
+    if reason is string then return nil, Failure.new("tailscale: " .. reason) end
+    return nil, Failure.within(reason, "tailscale")
   end
   conn:set_timeout(ask.limit(false))
   local wrote, refused = conn:write(request)
@@ -895,7 +900,7 @@ local function exchange(endpoint: Endpoint, ask: Ask): Reply?, string
       if not put then
         -- The daemon may have cut the write short by refusing the
         -- request: its refusal is the result, not the write's failure.
-        if reply:head() and reply.status >= 300 then return reply, "" end
+        if reply:head() and reply.status >= 300 then return reply end
         return failed(lost)
       end
     end
@@ -905,7 +910,7 @@ local function exchange(endpoint: Endpoint, ask: Ask): Reply?, string
   end
   local read, trouble = reply:head()
   if not read then return failed(trouble) end
-  return reply, ""
+  return reply
 end
 
 --- Why the daemon refused `path`, from the text of its reply.
@@ -920,10 +925,10 @@ local function refusal(path: string, status: integer, text: string): string
 end
 
 --- The reply to `ask`, its body yet to be read, or why it is no 2xx.
-local function opened(endpoint: Endpoint, ask: Ask): Reply?, string
+local function opened(endpoint: Endpoint, ask: Ask): (Reply) | (nil, Failure)
   local reply, why = exchange(endpoint, ask)
   if reply == nil then return nil, why end
-  if reply.status < 300 then return reply, "" end
+  if reply.status < 300 then return reply end
   -- What came of the reason is kept where the reply is cut short: a
   -- daemon that refuses an upload may close on it.
   local said = ""
@@ -935,7 +940,7 @@ local function opened(endpoint: Endpoint, ask: Ask): Reply?, string
     said = said .. piece
   end
   local _, _ = reply:close()
-  return nil, refusal(ask.path, reply.status, said)
+  return nil, Failure.new(refusal(ask.path, reply.status, said))
 end
 
 --- An [`Ask.limit`] that holds each wait to `wait_ns`, 0 for no limit.
@@ -948,15 +953,15 @@ end
 --- `method` sent to `path` at `endpoint`, with `extra` headers, and the
 --- whole reply, within `timeout_ns` (0 for no limit) in all.
 local function sent(endpoint: Endpoint, timeout_ns: integer, method: string, path: string, body?: string,
-                    extra?: {string: string}): Http.Reply?, string
+                    extra?: {string: string}): (Http.Reply) | (nil, Failure)
   local deadline = if timeout_ns == 0 then nil else Clock.monotonic_ns() + timeout_ns end
   local answered, why = exchange(endpoint, { method = method, path = path, headers = extra, body = body,
     most = REPLY_BYTES, limit = function(_: boolean): integer? return Clock.left(deadline) end })
   if answered == nil then return nil, why end
   local reply <close> = answered
   local text, trouble = Stream.read_all(reply)
-  if text == nil then return nil, "tailscale: " .. tostring(trouble) end
-  return { status = reply.status, body = text, headers = reply.headers }, ""
+  if text == nil then return nil, Failure.within(trouble, "tailscale") end
+  return { status = reply.status, body = text, headers = reply.headers }
 end
 
 --- `path`'s body, as [`sent`] has it, or why it is not one of a 2xx.
@@ -965,9 +970,9 @@ local function ok(endpoint: Endpoint, timeout_ns: integer, method: string, path:
   local got, why = sent(endpoint, timeout_ns, method, path, body, extra)
   if got == nil then return { reason = why, status = 0, headers = {} } end
   if got.status >= 300 then
-    return { reason = refusal(path, got.status, got.body), status = got.status, headers = got.headers }
+    return { reason = Failure.new(refusal(path, got.status, got.body)), status = got.status, headers = got.headers }
   end
-  return { body = got.body, reason = "", status = got.status, headers = got.headers }
+  return { body = got.body, reason = NO_FAILURE, status = got.status, headers = got.headers }
 end
 
 --- Why a status that names no node of the daemon's own is refused.
@@ -977,7 +982,7 @@ local NAMELESS <const> = "tailscale: status: the daemon names no node of its own
 local function me_of(endpoint: Endpoint, timeout_ns: integer): (WireMe) | (nil, Failure)
   local mine = ok(endpoint, timeout_ns, "GET", "/localapi/v0/status?peers=false")
   local text = mine.body
-  if text == nil then return nil, Failure.new(mine.reason) end
+  if text == nil then return nil, mine.reason end
   local status, unread = ME:decode_into(text)
   if status == nil then return nil, Failure.new("tailscale: status: " .. tostring(unread)) end
   return status
@@ -1092,7 +1097,7 @@ local class Events
       if line == false then return false end
       if line:find("%S") ~= nil then
         local notify, bad = notify_of(line)
-        if notify == nil then return nil, Failure.new(bad) end
+        if notify == nil then return nil, bad end
         return notify
       end
     end
@@ -1112,7 +1117,7 @@ end
 --- The events at `endpoint` that `mask` asks for, as [`Client.watch`]
 --- returns them: the connection is made, and the request sent, within
 --- `timeout_ns`; the reply, and each event, may take as long as they do.
-local function bus(endpoint: Endpoint, timeout_ns: integer, mask: integer): Events?, string
+local function bus(endpoint: Endpoint, timeout_ns: integer, mask: integer): (Events) | (nil, Failure)
   local sending = each(timeout_ns)
   local reply, why = opened(endpoint, { method = "GET", path = "/localapi/v0/watch-ipn-bus?mask=" .. tostring(mask),
     limit = function(replying: boolean): integer?
@@ -1120,7 +1125,7 @@ local function bus(endpoint: Endpoint, timeout_ns: integer, mask: integer): Even
     end })
   if reply == nil then return nil, why end
   local events: Events = { body = reply, lines = Stream.lines(reply, 64 * 1024 * 1024), closed = false }
-  return events, ""
+  return events
 end
 
 --- The events of the stream [`Client.serve`] files under: the daemon's
@@ -1164,7 +1169,7 @@ local class Client is Types.Source
   function request(self, method: string, path: string, body?: string): (Http.Reply) | (nil, Failure)
     if path:sub(1, 1) ~= "/" then error("tailscale: path must start with /", 2) end
     local got, why = sent(self.endpoint, self.timeout_ns, method, path, body)
-    if got == nil then return nil, Failure.new(why) end
+    if got == nil then return nil, why end
     return got
   end
 
@@ -1207,7 +1212,7 @@ local class Client is Types.Source
     local text = answer.body
     if text == nil then
       if answer.status == 404 then return false end
-      return nil, Failure.new(answer.reason)
+      return nil, answer.reason
     end
     -- Null kept as itself, so that a capability granted with no value
     -- stays a key of CapMap.
@@ -1255,7 +1260,7 @@ local class Client is Types.Source
   function status(self): (Status) | (nil, Failure)
     local answer = ok(self.endpoint, self.timeout_ns, "GET", "/localapi/v0/status")
     local text = answer.body
-    if text == nil then return nil, Failure.new(answer.reason) end
+    if text == nil then return nil, answer.reason end
     local wire, bad = STATUS:decode_into(text)
     if wire == nil then return nil, Failure.new("tailscale: status: " .. tostring(bad)) end
     return status_of(wire)
@@ -1265,7 +1270,7 @@ local class Client is Types.Source
   function prefs(self): (Prefs) | (nil, Failure)
     local answer = ok(self.endpoint, self.timeout_ns, "GET", "/localapi/v0/prefs")
     local text = answer.body
-    if text == nil then return nil, Failure.new(answer.reason) end
+    if text == nil then return nil, answer.reason end
     local wire, bad = PREFS:decode_into(text)
     if wire == nil then return nil, Failure.new("tailscale: prefs: " .. tostring(bad)) end
     return prefs_of(wire)
@@ -1295,9 +1300,9 @@ local class Client is Types.Source
     end
     local answer = ok(self.endpoint, o.timeout_ns or CERT_TIMEOUT_NS, "GET", "/localapi/v0/cert/" .. domain .. query)
     local text = answer.body
-    if text == nil then return nil, Failure.new(answer.reason) end
+    if text == nil then return nil, answer.reason end
     local pair, why = pair_of(text)
-    if pair == nil then return nil, Failure.new(why) end
+    if pair == nil then return nil, why end
     return pair
   end
 
@@ -1311,19 +1316,19 @@ local class Client is Types.Source
   ---
   ---     assert(Server.serve{ listeners = { Net.tcp(address, 443) }, tls = ts:certs(), handle = handle })
   function certs(self, domain?: string, opts?: Tls.CertsOptions): Tls.Certs
-    return Tls.certs(function(min_validity_ns?: integer): {Tls.Pair}?, string
+    return Tls.certs(function(min_validity_ns?: integer): ({Tls.Pair}) | (nil, Failure)
       local name = domain
       if name == nil then
         local status, why = self:status()
-        if status == nil then return nil, tostring(why) end
+        if status == nil then return nil, why end
         name = status.cert_domains[1]
         if name == nil then
-          return nil, "tailscale: the node has no name to get a certificate for: is HTTPS enabled for the tailnet?"
+          return nil, Failure.new("tailscale: the node has no name to get a certificate for: is HTTPS enabled for the tailnet?")
         end
       end
       local pair, why = self:cert(name, { min_validity_ns = min_validity_ns })
-      if pair == nil then return nil, tostring(why) end
-      return { { cert = pair.cert, key = pair.key } }, ""
+      if pair == nil then return nil, why end
+      return { { cert = pair.cert, key = pair.key } }
     end, opts)
   end
 
@@ -1337,7 +1342,7 @@ local class Client is Types.Source
     })
     local answer = ok(self.endpoint, self.timeout_ns, "POST", "/localapi/v0/ping?" .. query)
     local text = answer.body
-    if text == nil then return nil, Failure.new(answer.reason) end
+    if text == nil then return nil, answer.reason end
     local wire, bad = PING:decode_into(text)
     if wire == nil then return nil, Failure.new("tailscale: ping: " .. tostring(bad)) end
     local err = wire.Err
@@ -1361,7 +1366,7 @@ local class Client is Types.Source
   function file_targets(self): ({FileTarget}) | (nil, Failure)
     local answer = ok(self.endpoint, self.timeout_ns, "GET", "/localapi/v0/file-targets")
     local text = answer.body
-    if text == nil then return nil, Failure.new(answer.reason) end
+    if text == nil then return nil, answer.reason end
     -- Go writes a list of none as null.
     if text:match("^%s*null%s*$") ~= nil then return {} end
     local wire, bad = Shape.decode_into(text, Shape.list(FILE_TARGET.spec))
@@ -1383,8 +1388,9 @@ local class Client is Types.Source
   --- them, so a file need not fit in memory, and `body` must hold `size`
   --- bytes exactly. True once the peer has it all.
   ---
-  ---     local file <close> = assert(Stream.open("report.pdf"))
   ---     local size = assert(Fs.stat("report.pdf")).size
+  ---     local file = assert(Stream.open("report.pdf"))
+  ---     local _ <close> = Defer.new(function() local _, _ = file:close() end)
   ---     assert(ts:send_file(target.node.stable_id, "report.pdf", file, size))
   function send_file(self, to: string, name: string, body: Stream.Reader, size: integer,
                      opts?: FileOptions): (true) | (nil, Failure)
@@ -1401,7 +1407,7 @@ local class Client is Types.Source
     local reply, why = opened(self.endpoint, { method = "PUT",
       path = "/localapi/v0/file-put/" .. to .. "/" .. Url.escape(name), file = body, size = size,
       limit = each(o.timeout_ns or self.timeout_ns) })
-    if reply == nil then return nil, Failure.new(why) end
+    if reply == nil then return nil, why end
     local _, _ = reply:close()
     return true
   end
@@ -1419,7 +1425,7 @@ local class Client is Types.Source
     local path = "/localapi/v0/files/" .. (if seconds > 0 then "?waitsec=" .. tostring(seconds) else "" end)
     local answer = ok(self.endpoint, if self.timeout_ns == 0 then 0 else self.timeout_ns + seconds * 1000000000 end, "GET", path)
     local text = answer.body
-    if text == nil then return nil, Failure.new(answer.reason) end
+    if text == nil then return nil, answer.reason end
     if text:match("^%s*null%s*$") ~= nil then return {} end
     local wire, bad = Shape.decode_into(text, Shape.list(WAITING_FILE.spec))
     if wire == nil then return nil, Failure.new("tailscale: files: " .. tostring(bad)) end
@@ -1449,7 +1455,7 @@ local class Client is Types.Source
     local o: FileOptions = opts or {}
     local reply, why = opened(self.endpoint, { method = "GET", path = "/localapi/v0/files/" .. Url.escape(name),
       limit = each(o.timeout_ns or self.timeout_ns) })
-    if reply == nil then return nil, Failure.new(why) end
+    if reply == nil then return nil, why end
     local headers = reply.headers
     local length = headers["content-length"]
     if headers["transfer-encoding"] ~= nil or length == nil then
@@ -1471,7 +1477,7 @@ local class Client is Types.Source
       return nil, Failure.new("tailscale: no file may be named " .. string.format("%q", name))
     end
     local answer = ok(self.endpoint, self.timeout_ns, "DELETE", "/localapi/v0/files/" .. Url.escape(name))
-    if answer.body == nil then return nil, Failure.new(answer.reason) end
+    if answer.body == nil then return nil, answer.reason end
     return true
   end
 
@@ -1492,7 +1498,7 @@ local class Client is Types.Source
     if o.initial_state ~= false then mask = mask | 2 end
     if o.initial_status == true then mask = mask | (1 << 14) end
     local events, why = bus(self.endpoint, self.timeout_ns, mask)
-    if events == nil then return nil, Failure.new(why) end
+    if events == nil then return nil, why end
     return events
   end
 
@@ -1526,7 +1532,7 @@ local class Client is Types.Source
     end
     local config = foreground_of(spec, domain, port)
     local events, why = bus(self.endpoint, self.timeout_ns, SERVE_MASK)
-    if events == nil then return nil, Failure.new(why) end
+    if events == nil then return nil, why end
     local function failed(reason: string | Failure): (Serving) | (nil, Failure)
       local _, _ = events:close()
       if reason is string then return nil, Failure.new(reason) end

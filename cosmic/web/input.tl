@@ -5,13 +5,14 @@
 ---
 ---     local record Signup
 ---       email: string
----       age: integer | nil
+---       age: integer?
 ---       news: boolean
 ---     end
 ---     local SIGNUP <const> = Shape.record_of("Signup")
 ---
----     local form, bad = Input.form_into(req, SIGNUP, { secret = { "password" } })
----     if form == nil then
+---     local form = Input.form_into(req, SIGNUP, { secret = { "password" } })
+---     local signup, bad = form.value, form.invalid
+---     if signup == nil then
 ---       return render(req, bad)   -- bad.errors lists every field at once
 ---     end
 ---
@@ -84,14 +85,8 @@ local record Input
   --- What the readers and binders take: see [`Types.InputOptions`].
   type Options = Types.InputOptions
 
-  --- A Content-Type read by [`Input.media_type`].
-  record MediaType
-    --- The lowercase `type/subtype`; "" when the request sent no
-    --- Content-Type.
-    essence: string
-    --- The parameters by lowercase name, a quoted value unquoted.
-    params: {string:string}
-  end
+  --- A Content-Type read by [`Input.media_type`]: see [`Fields.MediaType`].
+  type MediaType = Fields.MediaType
 
   --- The urlencoded body once decoded, kept on the request by
   --- [`Input.form`] so that a middleware and the handler share one decode.
@@ -212,13 +207,7 @@ end
 --- @param req Types.Request The request
 --- @return Input.MediaType The media type and its parameters; `essence` is "" when none was sent
 function Input.media_type(req: Types.Request): Input.MediaType
-  local value = req.headers["content-type"]
-  if value == nil then return { essence = "", params = {} } end
-  local semicolon = value:find(";", 1, true)
-  local head = if semicolon == nil then value else value:sub(1, semicolon - 1) end
-  -- Lenient: a header no parameter of which can be read still names its type.
-  local params = assert(Fields.params(value, semicolon or #value + 1, { escapes = true }))
-  return { essence = (String.trim(head):lower()), params = params }
+  return Fields.media_type(req.headers["content-type"])
 end
 
 --- Whether the request has a body: a chunked one always does.
@@ -272,6 +261,10 @@ local function read_failed(why: Failure): Types.Invalid
   return stop(400, "body", "", "malformed", (tostring(why):gsub("^http: ", "")))
 end
 
+local function too_large(limit: integer): Types.Invalid
+  return stop(413, "body", "", "too_large", ("the body is over the limit, max_bytes = %d"):format(limit))
+end
+
 --- The body of `req` as text, read at most `limit` bytes, kept on the
 --- request, and put back for a later reader; nil and why when the body is
 --- the wrong kind, too long or unreadable.
@@ -283,10 +276,7 @@ local function body_text(req: Types.Request, kind: string, opts: Types.InputOpti
     if wrong ~= nil then return nil, wrong end
   end
   local length = req.raw.length
-  if length ~= nil and length > limit then
-    return nil, stop(413, "body", "", "too_large",
-      ("the body is over the limit, max_bytes = %d"):format(limit))
-  end
+  if length ~= nil and length > limit then return nil, too_large(limit) end
   local cached = req.body_text
   local data: string
   if cached ~= nil then
@@ -294,25 +284,23 @@ local function body_text(req: Types.Request, kind: string, opts: Types.InputOpti
   else
     local body_failure = req.body_failure
     if body_failure ~= nil then return nil, read_failed(body_failure) end
-    local read, why = Stream.read_all(Stream.limit(req.raw.body, limit + 1))
+    local read, over = Stream.read_at_most(req.raw.body, limit)
     if read == nil then
-      req.body_failure = why
-      return nil, read_failed(why)
+      req.body_failure = over
+      return nil, read_failed(over)
     end
     data = read
-    if #data <= limit then
-      req.body_text = data
-      req.raw.body = Stream.from_string(data)
-    else
+    if over then
       -- The stream is spent past the limit: a later reader, whatever its
       -- limit, must not take the truncated bytes for the body.
       req.body_failure = OVER_LIMIT
+      return nil, too_large(limit)
     end
+    req.body_text = data
+    req.raw.body = Stream.from_string(data)
   end
-  if #data > limit then
-    return nil, stop(413, "body", "", "too_large",
-      ("the body is over the limit, max_bytes = %d"):format(limit))
-  end
+  -- A body kept by an earlier reader may be over this one's limit.
+  if #data > limit then return nil, too_large(limit) end
   if not utf8.len(data) then
     return nil, stop(400, "body", "", "utf8", "the body is not valid UTF-8")
   end
@@ -337,11 +325,6 @@ local function multipart_failed(why: Failure, limit: integer, of_source: boolean
   end
   if of_source then return read_failed(why) end
   return stop(400, "body", "", "malformed", tostring(why))
-end
-
---- The charset a part's Content-Type names, lowercase; "" for none.
-local function part_charset(content_type: string): string
-  return content_type:lower():match(";%s*charset%s*=%s*\"?([^\";%s]*)") or ""
 end
 
 --- What a Reader that counts ([`counted`]) has done so far.
@@ -587,7 +570,7 @@ local function read_multipart(req: Types.Request, limit: integer, opts: Types.In
         pieces[#pieces + 1] = chunk
       end
       local value = table.concat(pieces)
-      local charset = part_charset(part.content_type)
+      local charset = (Fields.media_type(part.content_type).params["charset"] or ""):lower()
       if charset == "iso-8859-1" or charset == "latin1" then
         value = value:gsub("[\128-\255]", function(c: string): string
           return utf8.char(String.byte_at(c, 1))

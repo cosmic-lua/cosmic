@@ -11,6 +11,7 @@ local Failures = require("ci.failures")
 local Find = require("ci.find")
 local Flags = require("cosmic.flags")
 local Fuzz = require("ci.fuzz")
+local HandOver = require("ci.hand_over")
 local HostId = require("ci.host_id")
 local GithubReach = require("ci.github_reach")
 local Identity = require("ci.identity")
@@ -29,6 +30,7 @@ local Train = require("ci.train")
 local Unentered = require("ci.unentered")
 local RefCaches = require("ci.ref_caches")
 local Verdicts = require("ci.verdicts")
+local ZigCopy = require("ci.zig_copy")
 local ZigMirrors = require("ci.zig_mirrors")
 local ZigRestat = require("ci.zig_restat")
 
@@ -117,10 +119,15 @@ local commands: {string:Command} = {
     usage = "", handler = Images.build_command },
   ["image-publish"] = { about = "join one image's architectures under one tag",
     usage = "", handler = Images.publish_command },
+  ["zig-copy"] = { about = "publish this project's copy of the zig release bin/zig.pin names, where there is none yet",
+    usage = "", handler = ZigCopy.command },
   ["zig-mirrors"] = { about = "fail where internal/build/zig_fetch.tl's mirrors differ from those zig publishes",
     usage = "", handler = ZigMirrors.command },
   ["identity-run"] = { about = "run a command with a Claude access token, traded for the job's GitHub OIDC token and kept fresh in a file, for agent-eval.yml",
     usage = "-- EXECUTABLE [ARG...]", handler = Identity.command },
+  ["hand-over"] = { about = "merge main into this branch, check it, run its tests, and with --title and --body push it and open its pull request, ready for a train",
+    usage = "[--title TITLE --body FILE [--draft]]", spec = HandOver.spec(),
+    options = function(got: Flags.Parsed): integer return HandOver.command(got) end },
   failed = { about = "say what the failed jobs of a run of ci.yml said failed, and which tests main's newest full run failed too, from GitHub's API",
     usage = "RUN", handler = function(words: {string}): integer return Failed.command(words) end },
 }

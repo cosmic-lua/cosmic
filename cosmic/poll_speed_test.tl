@@ -1,4 +1,4 @@
---- The speed of a [`Poll.run`] turn, held to a ratio and never to a clock ([`lang.speed`]): a wait on one descriptor
+--- The speed of a [`Poll.run`] turn, held to a count of its work and never to a clock ([`lang.speed`]): a wait on one descriptor
 --- costs about as much with hundreds of others waited on, idle, as with none. On Linux the run watches its
 --- descriptors in an epoll set, and a poll costs what is ready, not every descriptor watched: an idle connection a
 --- server holds open adds nothing to the next request's poll.
@@ -45,7 +45,7 @@ local function test_a_wait_costs_about_the_same_with_hundreds_of_idle_descriptor
     pipes[#pipes + 1] = ends
     idle[#idle + 1] = ends.reader
   end
-  local ok, why = Speed.within(handoffs(ping, {}), handoffs(ping, idle), 2)
+  local ok, why = Speed.within(handoffs(ping, {}), handoffs(ping, idle), 1.5)
   for _, ends in ipairs(pipes) do
     local _, _ = sys.close(ends.reader)
     local _, _ = sys.close(ends.writer)

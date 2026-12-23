@@ -382,7 +382,7 @@ your home are shown as `~`:
 $ cosmic agent policy
 programs: none run without --commands: the sandbox lets no file but cosmic's own run, whatever x the grants below give
 home: ~/.cache/cosmic/agent/home, kept between sessions, 0.0 KB (cosmic agent policy clear-home empties it)
-network: none
+network: none but a loopback of the command's own
 grants (r reads, w writes, x runs, c creates and removes):
   rx    /bin
   rw    /dev/null
@@ -426,7 +426,9 @@ What the default sandbox holds:
   list them, so `ps`, `pgrep` and `top` fail on macOS, even for its own
   children. The agent also moves its keys and tokens out of its own
   environment as it starts.
-- **Network.** There is none.
+- **Network.** There is none. On Linux a command may use a loopback of
+  its own, so a server can be started and tested. The host's services
+  are not on it.
 
 The kernel holds it. On Linux, a command runs in a root of its own,
 where what was not granted is not there, in its own pid namespace. On
@@ -584,11 +586,12 @@ cosmic agent ask --continue --budget turns=6 'go on'
 > I added an [ignore] section to docs/configuration.md, in place of the line that said it was not documented yet. It reads: "## [ignore]" then "The `[ignore]` table lists file names tidy never moves." This directory holds only docs and no tidy source, so I could not check the key format or how tidy reads the table. The section gives no key syntax for that reason.
 
 `--model sonnet` costs less than the default, `opus`, and `--model haiku`
-costs least: its list price is a twentieth of sonnet's. A session keeps
-the model it used last, until `--model` names another. `--effort low`
-to `max` sets how hard the model thinks (default `low` for haiku, which
-cost a quarter more at `medium` on the same evals and passed no more, and
-`medium` for the rest).
+costs least: its input and output cost a twentieth of sonnet's, or a
+quarter for a prompt over 100,000 tokens. A session keeps the model it
+used last, until `--model` names another. `--effort low` to `max` sets
+how hard the model thinks (default `low` for haiku, which cost a quarter
+more at `medium` on the same evals and passed no more, and `medium` for
+the rest).
 
 ## sessions
 

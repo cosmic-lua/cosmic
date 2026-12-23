@@ -969,22 +969,11 @@ local function copy_of(list: {Type}): {Type}
   return out
 end
 
---- Whether `a`, a record, class or interface, has every field of the interface `b` and of the interfaces it lists as
---- they declare it: of exactly the type (a function field's receiver is `a`), `mut` exactly where it is, and
---- omittable exactly where it is, the rule a listing with `is` is held to ([`lang.declarations`]). Nil where it
---- does, else the refusal naming the first field it lacks.
-local function conforms(j: Relation.Judge, a: Named, b: Named, why: boolean, closure: Relation.Closure): Relation.Refusal?
-  local kind = a.decl.kind
-  if kind ~= "record" and kind ~= "class" and kind ~= "interface" and kind ~= "userdata" then
-    if not why then
-      return j.none
-    end
-    return { code = "not_listed", path = {}, sub = a, super = b, lists = copy_of(closure.list) }
-  end
-  defined(a)
+--- The interface `b` and those it lists, whose fields a type below `b` has, and the ids of them all: a function field takes
+--- as its receiver the interface that declares it, or one that interface lists.
+local function wanted_of(j: Relation.Judge, b: Named): {Named}, {integer: boolean}
   defined(b)
   local wanted: mut {Named} = { b }
-  -- A function field takes as its receiver the interface that declares it, or one that interface lists.
   local receivers: mut {integer: boolean} = { [b.id] = true }
   for _, x in ipairs(closure_of(j, b).list) do
     if (x.tag == "named") then
@@ -992,72 +981,44 @@ local function conforms(j: Relation.Judge, a: Named, b: Named, why: boolean, clo
       receivers[x.id] = true
     end
   end
+  return wanted, receivers
+end
+
+--- The fields the declaration of `n` declares itself.
+local function own_fields(n: Named): {Types.Field}
+  local body = n.decl.body
+  return if body ~= nil then body.fields else {} end
+end
+
+--- Whether a value of `sub` has every field of the interface `b` and of the interfaces it lists as they declare it: of
+--- exactly the type (a function field's receiver is the type that has it), `mut` exactly where it is, and omittable
+--- exactly where it is, the rule a listing with `is` is held to ([`lang.declarations`]). `sub` is a record, class or
+--- interface, and `havers` holds it alone, or it is a type variable and `havers` holds its bounds, one of which has each
+--- field: `T is Titled & Aged` is below an interface of `title` and `age`. `listed_by` is what `sub` lists. Nil where it does,
+--- else the refusal naming the first field it lacks.
+local function conforms(j: Relation.Judge, sub: Type, havers: {Type}, b: Named, why: boolean, listed_by: {Type}): Relation.Refusal?
+  local wanted, receivers = wanted_of(j, b)
   local bbody = b.decl.body
   if bbody ~= nil and bbody.array ~= nil then
     -- An interface with an array part, which only a store's caller can build (the grammar has none), is met only by a
     -- listing, which checks the part.
-    return { code = "not_listed", path = {}, sub = a, super = b, lists = copy_of(closure.list) }
+    return if why then { code = "not_listed", path = {}, sub = sub, super = b, lists = copy_of(listed_by) } else j.none end
   end
   for _, x in ipairs(wanted) do
-    local xbody = x.decl.body
-    local fields: {Types.Field} = if xbody ~= nil then xbody.fields else {} end
-    for _, f in ipairs(fields) do
-      local listed = Relation.as_listed(j.store, x, f.type, a)
-      local expected = if listed ~= nil then with_receiver_of(j.store, listed, receivers, a) else nil end
-      local found = supplied(j, a, f.name)
-      local ok = false
-      for _, s in ipairs(found) do
-        -- `invalid` stands for a mistake already reported, and for whatever type was meant.
-        local same = expected ~= nil and (s.type == expected or s.type.tag == "invalid" or expected.tag == "invalid")
-        if same and s.mut == (f.mut == true) and s.omittable == (f.omittable == true) then
-          ok = true
-          break
-        end
-      end
-      if not ok then
-        if not why then
-          return j.none
-        end
-        return {
-          code = "not_listed", path = {}, sub = a, super = b, lists = copy_of(closure.list),
-          field = { name = f.name, type = expected or f.type, mut = f.mut, omittable = f.omittable }, has_name = #found > 0,
-        }
-      end
-    end
-  end
-  return nil
-end
-
---- Whether the type variable `a`, bounded by `bounds`, conforms to the interface `b` through the fields of its interface
---- bounds together: each field of `b`, and of the interfaces it lists, is a field of one of them as [`conforms`] holds a
---- field. `T is Titled & Aged` is below an interface of `title` and `age`.
-local function conforms_through(j: Relation.Judge, a: Var, bounds: {Type}, b: Named, why: boolean): Relation.Refusal?
-  defined(b)
-  local wanted: mut {Named} = { b }
-  local receivers: mut {integer: boolean} = { [b.id] = true }
-  for _, x in ipairs(closure_of(j, b).list) do
-    if (x.tag == "named") then
-      wanted[#wanted + 1] = x
-      receivers[x.id] = true
-    end
-  end
-  local bbody = b.decl.body
-  if bbody ~= nil and bbody.array ~= nil then
-    return leaf(j, why, "variable", a, b)
-  end
-  for _, x in ipairs(wanted) do
-    local xbody = x.decl.body
-    local fields: {Types.Field} = if xbody ~= nil then xbody.fields else {} end
-    for _, f in ipairs(fields) do
-      local ok = false
-      local named = false
-      for _, bound in ipairs(bounds) do
-        if (bound.tag == "named") and not ok then
-          defined(bound)
-          local listed = Relation.as_listed(j.store, x, f.type, bound)
-          local expected = if listed ~= nil then with_receiver_of(j.store, listed, receivers, bound) else nil end
-          for _, s in ipairs(supplied(j, bound, f.name)) do
+    for _, f in ipairs(own_fields(x)) do
+      local ok, named = false, false
+      local shown = f.type
+      for _, haver in ipairs(havers) do
+        if (haver.tag == "named") and not ok then
+          defined(haver)
+          local listed = Relation.as_listed(j.store, x, f.type, haver)
+          local expected = if listed ~= nil then with_receiver_of(j.store, listed, receivers, haver) else nil end
+          if expected ~= nil and haver == sub then
+            shown = expected
+          end
+          for _, s in ipairs(supplied(j, haver, f.name)) do
             named = true
+            -- `invalid` stands for a mistake already reported, and for whatever type was meant.
             local same = expected ~= nil and (s.type == expected or s.type.tag == "invalid" or expected.tag == "invalid")
             if same and s.mut == (f.mut == true) and s.omittable == (f.omittable == true) then
               ok = true
@@ -1071,8 +1032,8 @@ local function conforms_through(j: Relation.Judge, a: Var, bounds: {Type}, b: Na
           return j.none
         end
         return {
-          code = "not_listed", path = {}, sub = a, super = b, lists = {},
-          field = { name = f.name, type = f.type, mut = f.mut, omittable = f.omittable }, has_name = named,
+          code = "not_listed", path = {}, sub = sub, super = b, lists = copy_of(listed_by),
+          field = { name = f.name, type = shown, mut = f.mut, omittable = f.omittable }, has_name = named,
         }
       end
     end
@@ -1088,20 +1049,10 @@ local function field_pairs(j: Relation.Judge, b: Named, a: Named): {Type}?
     return nil
   end
   defined(a)
-  defined(b)
-  local wanted: mut {Named} = { b }
-  local receivers: mut {integer: boolean} = { [b.id] = true }
-  for _, x in ipairs(closure_of(j, b).list) do
-    if (x.tag == "named") then
-      wanted[#wanted + 1] = x
-      receivers[x.id] = true
-    end
-  end
+  local wanted, receivers = wanted_of(j, b)
   local out: mut {Type} = {}
   for _, x in ipairs(wanted) do
-    local xbody = x.decl.body
-    local fields: {Types.Field} = if xbody ~= nil then xbody.fields else {} end
-    for _, f in ipairs(fields) do
+    for _, f in ipairs(own_fields(x)) do
       local listed = Relation.as_listed(j.store, x, f.type, a)
       local found = supplied(j, a, f.name)[1]
       if listed == nil or found == nil then
@@ -1254,7 +1205,11 @@ local function from_named(j: Relation.Judge, a: Named, b: Type, why: boolean): R
         end
       end
       -- A type that lists no interface of `b`'s declaration conforms to it by having its fields.
-      return conforms(j, a, b, why, closure)
+      local kind = a.decl.kind
+      if kind ~= "record" and kind ~= "class" and kind ~= "interface" and kind ~= "userdata" then
+        return if why then { code = "not_listed", path = {}, sub = a, super = b, lists = copy_of(closure.list) } else j.none end
+      end
+      return conforms(j, a, { a }, b, why, closure.list)
     end
     if not a.value and not b.value and a_body ~= nil and a_body.schema ~= nil and lists(closure_of(j, a), b) then
       -- A handle of a `local schema` is a handle of [`cosmic.sqlite`], whose class it lists.
@@ -1664,11 +1619,7 @@ local function from_var(j: Relation.Judge, a: Var, b: Type, why: boolean): Relat
     end
   end
   if #bounds > 1 and (b.tag == "named") and b.decl.kind == "interface" and #b.args == 0 then
-    local r = conforms_through(j, a, bounds, b, why)
-    if r == nil then
-      return nil
-    end
-    return r
+    return conforms(j, a, bounds, b, why, {})
   end
   return through(why, "bound", nil, (assert(first, "a type parameter with bounds has one")))
 end

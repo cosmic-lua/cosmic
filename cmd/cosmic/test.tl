@@ -242,7 +242,7 @@ local function options_of(argv: {string}): Read
   end
   local parsed, parse_trouble = Flags.parse(argv, 2, assert(Verb.spec))
   if parsed == nil then
-    log:complain("test: " .. parse_trouble)
+    log:complain("test: " .. tostring(parse_trouble))
     return { code = 2 }
   end
   for _, word in ipairs(parsed.words) do
@@ -452,7 +452,6 @@ verb.spec = {
   tests = { "internal.build.test_test", "internal.build.test_selection_test", "internal.build.test_selection_tool_test" },
   run = function(argv: {string}): integer return verb.run(argv) end,
   bare = false,
-  takes = "exact module names, source paths, directories and names of tests",
 }
 
 return verb

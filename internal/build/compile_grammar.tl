@@ -34,7 +34,6 @@
 --- The generator keeps state of its own, so this is not re-entrant, like [`lang.codegen`].
 
 local Ast = require("lang.ast")
-local Check = require("lang.check")
 local Codegen = require("lang.codegen")
 local Truthy = require("lang.truthy")
 local Declarations = require("lang.declarations")
@@ -43,7 +42,7 @@ local BoundaryChecks = require("lang.boundary_checks")
 local FactWraps = require("lang.fact_wraps")
 local Lexer = require("lang.lexer")
 local Scopes = require("lang.scopes")
-local Types = require("lang.types")
+local type Types = require("lang.types")
 local LibraryNames = require("internal.cosmic.library_names")
 
 local record compile_grammar
@@ -117,7 +116,7 @@ local record compile_grammar
 
   --- The Lua for `result`, a module of `build` that was lowered and checked with its bodies ([`Driver.Build.result`]):
   --- what [`lang.codegen`] writes of its syntax tree given what the checker concluded (the classes its table literals
-  --- make, the values of the enums it tests, the kinds its type names resolved to, and with `facts` the wraps of the
+  --- make, the types its type names stand for, and with `facts` the wraps of the
   --- reads a test narrowed), and the tests it cannot write. The generator is told what the syntax of the text shows
   --- ([`Truthy.never_false`]) and, for a module the checker kept the types of and found no error in, what the type
   --- report shows ([`Truthy.typed`]): an `if` expression whose values are a name, a call, a field or an index that can be
@@ -125,7 +124,7 @@ local record compile_grammar
   --- writes it, the test for a table (for userdata): the tree's own, which the `checked` markers hold as the checker's
   --- `is_on_record` and let no more of, so that the program is not refused for a test the fork wrote. Without it such a test
   --- is refused, as it is of a program that has no marker for it. With `served` the Lua is that of a build that serves every
-  --- module ([`Codegen.generate`]'s `served`: a type import never read as a value is not loaded), as the build's compile writes
+  --- module ([`Codegen.Inputs`]'s `served`: a type import never read as a value is not loaded), as the build's compile writes
   --- it; without it, that of a file compiled alone, as `cosmic compile` does.
   emit: function(build: Driver.Build, result: Driver.Outcome, facts?: boolean, counted?: boolean, served?: boolean): Emitted
 
@@ -152,52 +151,28 @@ end
 --- How many of a file's refusals the complaint lists.
 local REPORTED <const> = 20
 
---- What a test for a type of these tags writes: the word of `type(v)`, or `integer`, `true`, `false`, `nil`.
-local KINDS <const>: {string: string} = {
-  integer = "integer", number = "number", string = "string", boolean = "boolean",
-  ["true"] = "true", ["false"] = "false", ["nil"] = "nil",
-}
-
---- The word a test for the type `t` is written by, nil where the syntax says it.
-local function kind_of(t: Types.Type): string?
-  if (t.tag == "fn") then
-    return "function"
-  end
-  return KINDS[t.tag]
-end
-
---- What the checker concluded of the type names of `result`, for the generator, and the tests of it the Lua cannot tell.
-local function type_facts(program: Declarations.Program, result: Driver.Outcome, lowered: Declarations.Lowered,
-                          counted?: boolean): {integer: string}, {string}
-  local kinds: mut {integer: string} = {}
+--- The tests of `result` that the Lua cannot tell.
+local function untold_tests(program: Declarations.Program, result: Driver.Outcome, lowered: Declarations.Lowered,
+                            counted?: boolean): {string}
   local refused: mut {string} = {}
   local library = program.globals["table"]
   Ast.walk(result.chunk.body, function(node: Ast.Node): boolean
-    if (node.kind == "TypeName") then
-      local t = lowered.types[node.id]
-      if t ~= nil then
-        local word = kind_of(t)
-        if word ~= nil then
-          kinds[node.id] = word
-        end
-      end
-    elseif (node.kind == "IsTest") then
+    if (node.kind == "IsTest") then
       local t = lowered.types[node.type.id]
       local why: string?
       local checked = result.checked
       local tagged = checked ~= nil and checked.tags[node.type.id] ~= nil
       if t ~= nil and (t.tag == "named") and t.decl.kind ~= "enum" and not tagged and
           not (library ~= nil and library.decl == t.decl) then
-        local tested = node.type
-        if counted == true and (t.decl.kind == "record" or t.decl.kind == "interface" or t.decl.kind == "userdata") and
-            (tested.kind == "TypeName") then
-          -- The test of a record is the test for a table, as the fork writes it: the checker reports it (`is_on_record`) and
-          -- the `checked` markers hold it, so the tests the tree has are the ones this writes and no more.
-          kinds[tested.id] = if t.decl.kind == "userdata" then "userdata" else "table" end
-        elseif t.decl.kind ~= "class" then
+        -- Where `counted`, the test of a record is the test for a table, as the fork writes it: the checker reports it
+        -- (`is_on_record`) and the `checked` markers hold it, so the tests the tree has are the ones this writes and no more.
+        local held = counted == true and (t.decl.kind == "record" or t.decl.kind == "interface" or t.decl.kind == "userdata")
+        if t.decl.kind == "class" then
+          if t.decl.module ~= result.module then
+            why = "the class belongs to " .. t.decl.module .. ", whose table this module cannot reach"
+          end
+        elseif not held then
           why = "a " .. t.decl.kind .. " has no run-time tag to test"
-        elseif t.decl.module ~= result.module then
-          why = "the class belongs to " .. t.decl.module .. ", whose table this module cannot reach"
         end
       end
       local tokens, at = result.chunk.tokens, node.first
@@ -215,11 +190,11 @@ local function type_facts(program: Declarations.Program, result: Driver.Outcome,
     end
     return true
   end)
-  return kinds, refused
+  return refused
 end
 
 --- The Lua that reaches the table of the record `decl` at the token `at` of `result`'s text, for a method call of one of its
---- functions there ([`Codegen.generate`]'s `receivers`), or nil and why where none does. A record of this module is reached
+--- functions there ([`Codegen.Inputs`]'s `receivers`), or nil and why where none does. A record of this module is reached
 --- through the local that declares it, or the one that declares the record it is nested in; a record of another module,
 --- through the module's table: a local that requires it as a value, visible there and never assigned, or else `require`
 --- called there, which finds the module loaded.
@@ -273,32 +248,25 @@ function compile_grammar.emit(build: Driver.Build, result: Driver.Outcome, facts
   if checked == nil or lowered == nil then
     return { code = nil, trouble = "" }
   end
-  local classes: mut {integer: string} = {}
-  for id, decl in pairs(checked.literals) do
-    classes[id] = decl.name
-  end
-  local kinds, refusals = type_facts(build.program, result, lowered, counted)
-  local wraps: {integer: string}? = nil
-  local boundary_checks: {integer: string}? = nil
-  local return_checks: {integer: BoundaryChecks.Bound}? = nil
-  local field_checks: {integer: string}? = nil
+  local inputs = Codegen.inputs_of(checked, lowered)
+  local refusals = untold_tests(build.program, result, lowered, counted)
+  inputs.served = served
   local wrap_count, check_count = 0, 0
   if facts == true then
-    wraps = FactWraps.of(checked.narrowed, result.source.filename, result.chunk)
+    local wraps = FactWraps.of(checked.narrowed, result.source.filename, result.chunk)
     local made = BoundaryChecks.of(checked.boundaries, result.source.filename, result.scoped, result.source.module,
       result.chunk)
-    boundary_checks, return_checks, field_checks = made.functions, made.returns, made.fields
+    inputs.wraps, inputs.checks, inputs.returns, inputs.fields = wraps, made.functions, made.returns, made.fields
     for _ in pairs(wraps) do
       wrap_count = wrap_count + 1
     end
-    for _ in pairs(boundary_checks) do
+    for _ in pairs(made.functions) do
       check_count = check_count + 1
     end
   end
   -- The type report is as true as the check: a module with an error, even one a marker holds, takes the syntax alone.
-  local truthy = Truthy.never_false
   if #result.errors == 0 and next(checked.types) ~= nil then
-    truthy = Truthy.typed(checked.types)
+    inputs.truthy = Truthy.typed(checked.types)
   end
   -- A method call of a record's function is the call of it on the record's table.
   local receivers: mut {integer: string} = {}
@@ -326,9 +294,8 @@ function compile_grammar.emit(build: Driver.Build, result: Driver.Outcome, facts
     end
     table.sort(unreached)
   end
-  local generated = Codegen.generate(result.chunk, result.scoped, truthy, classes, Check.enums(lowered), wraps, kinds,
-    served == true, boundary_checks, checked.spreads, checked.tags, checked.lists, return_checks,
-    field_checks, receivers)
+  inputs.receivers = receivers
+  local generated = Codegen.generate(result.chunk, result.scoped, inputs)
   local lines: mut {string} = {}
   for _, e in ipairs(generated.errors) do
     lines[#lines + 1] = tostring(e.y) .. ":" .. tostring(e.x) .. ": " .. e.msg .. " (" .. e.code .. "): " .. e.fix

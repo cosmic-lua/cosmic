@@ -127,7 +127,7 @@ local function add(seen: Seen, t: Types.Type)
         end
       end
     elseif kind == "integer_enum" and not current.value then
-      -- A member is one of the enum's integers, so untyped code cannot pass 99 as a `State` and have [`State.name`]
+      -- A member is one of the enum's integers, so untyped code cannot pass 99 as a `State` and have [`lang.parser.State.name`]
       -- return nil.
       seen.found["integer"] = true
       local body = current.decl.body
