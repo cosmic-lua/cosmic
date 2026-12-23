@@ -53,6 +53,14 @@ local function test_what_failed_is_asked_of_one_native_leg()
   assert(Find.asked(run_of({ ["linux-x86_64"] = { C }, ["linux-aarch64"] = { D }, ci = { C } }, {}), points(), true) == nil)
 end
 
+--- A second question leaves out what the first held, and goes to a leg that failed something else.
+local function test_what_was_asked_is_not_asked_again()
+  local before = assert(Find.asked(run_of({ ["linux-x86_64"] = { C } }, {}), points(), false))
+  local asked = assert(Find.asked(run_of({ ["linux-x86_64"] = { C }, ["linux-aarch64"] = { C, D } }, {}), points(), false, before))
+  assert(asked.leg == "linux-aarch64" and #asked.tests == 1 and asked.tests[1] ~= before.tests[1], table.concat(asked.tests, " "))
+  assert(Find.asked(run_of({ ["linux-x86_64"] = { C } }, {}), points(), false, before) == nil)
+end
+
 --- The commit's message carries the question whole, and the first job makes the matrix of it.
 local function test_the_question_goes_by_the_commits_message()
   local asked = assert(Find.asked(run_of({ ["linux-aarch64"] = { C, D, "test: FAIL  a.b_test test_f: no" } }, {}), points(), false))

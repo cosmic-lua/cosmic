@@ -47,7 +47,8 @@
 ---   fault looked for: main and each of its commits run those tests, or only build, all at once
 ---   (ci/find.tl). A change they fail with, and passed before, is put off, with
 ---   a comment that says what failed, and the others board the next train.
----   Where that names none, a first failure has its jobs run again;
+---   Where that names none, a first failure has its jobs run again. Where the search had cut that
+---   first attempt short, and the second fails tests it did not ask about, those are looked for in the same way;
 --- - one that this did not settle, or whose push started no
 ---   run, is taken apart. Its pull requests become suspects, and the next trains hold a half
 ---   of the suspects each, until the one that fails is alone in a train. That one
@@ -207,6 +208,7 @@ local record RunsAnswer
   workflow_runs: {RunItem}
 end
 local RUNS <const> = Shape.record_of("RunsAnswer")
+local RUN <const> = Shape.record_of("RunItem")
 
 local record AppItem
   slug: string
@@ -1143,6 +1145,13 @@ local function run_of(c: Train.Context, name: string, sha: string, of?: string):
   return assert(RUNS:decode_into(text)).workflow_runs[1]
 end
 
+--- Whether the first attempt of `run`, one that ran again, was cancelled: what it did not run it did not say.
+local function cut_short(c: Train.Context, run: RunItem): boolean
+  if run.run_attempt < 2 then return false end
+  local text = assert(GithubApi.get(c.client, path_of(c, "actions/runs/" .. tostring(run.id) .. "/attempts/1")))
+  return assert(RUN:decode_into(text)).conclusion == "cancelled"
+end
+
 --- One branch of a train.
 local record Branch
   --- Without `refs/heads/`.
@@ -1494,15 +1503,20 @@ local function held_as(c: Train.Context, members: {Member}): Standing
   return standing(c, last.number, last.head)
 end
 
---- The branches that ask whose change failed a train ([`Find`]), or the one of the train `name`.
-local function finds(c: Train.Context, name?: string): {Branch}
-  local one = "find/" .. (name or ""):gsub("^train/run%-", "")
+--- The branch that asks whose change failed the train `name`, and the one that asks `again` for what else it failed.
+local function find_of(name: string, again?: boolean): string
+  return "find/" .. name:gsub("^train/run%-", "") .. (if again == true then "-again" else "" end)
+end
+
+--- The branches that ask whose change failed a train ([`Find`]), or the one `named` ([`find_of`]).
+local function finds(c: Train.Context, named?: string): {Branch}
+  local one = named or "find/"
   local pages = assert(GithubApi.pages(c.client, path_of(c, "git/matching-refs/heads/" .. one)))
   local found: mut {Branch} = {}
   for _, page in ipairs(pages) do
     for _, item in ipairs((assert(Shape.decode_into(page, Shape.list(REF.spec))))) do
-      local branch = item.ref:match("^refs/heads/(find/%d+%-%d+%-?%d*)$")
-      if branch ~= nil and (name == nil or branch == one) then
+      local branch = item.ref:match("^refs/heads/(find/%d+%-%d+%-?%d*)$") or item.ref:match("^refs/heads/(find/%d+%-%d+%-?%d*%-again)$")
+      if branch ~= nil and (named == nil or branch == one) then
         found[#found + 1] = { name = branch, sha = item.object.sha }
       end
     end
@@ -1514,6 +1528,8 @@ end
 local record Search
   --- What the step waits for before it can tell, "" for nothing.
   waiting: string
+  --- What was asked, once it was read.
+  asked?: Find.Asked
   --- Nil where nobody could tell.
   found?: Find.Found
   --- The run that says so.
@@ -1522,21 +1538,22 @@ end
 
 --- Looks for the change of the train `name` at `sha` whose run `failed`: asks for a run of find.yml, waits for it,
 --- then reads it. Where `early`, as its run goes on, only a test that two jobs failed, or a tree that one was refused, is worth asking about.
+--- `before` is what an earlier search of the train asked, for one more that asks only what that did not.
 local function searched(c: Train.Context, name: string, sha: string, members: {Member}, failed: PrereleaseSweep.Failed,
-                        early: boolean): Search
+                        early: boolean, before?: Find.Asked): Search
   local none: Search = { waiting = "" }
-  local branch = finds(c, name)[1]
+  local made = find_of(name, before ~= nil)
+  local branch = finds(c, made)[1]
   if branch == nil then
     local points: mut {Find.Point} = { { name = "main", sha = base_of(c, sha) } }
     for _, member in ipairs(members) do
       points[#points + 1] = { name = "#" .. tostring(member.number), sha = member.commit }
     end
-    local asked = Find.asked(failed, points, early)
+    local asked = Find.asked(failed, points, early, before)
     if asked == nil then return none end
     git(c, { "checkout", "--quiet", "--detach", "--force", sha })
     git(c, { "commit", "--no-verify", "--quiet", "--allow-empty",
       "--author=" .. APP_NAME .. " <" .. APP_EMAIL .. ">", "--message=" .. Find.message(name, asked) })
-    local made = "find/" .. name:gsub("^train/run%-", "")
     local ref = "refs/heads/" .. made
     assert(pushed(c, "HEAD:" .. ref, ref .. ":"), "the push of the search was refused: " .. ref)
     return { waiting = name .. " failed: " .. made .. " tests each of its changes" }
@@ -1552,7 +1569,7 @@ local function searched(c: Train.Context, name: string, sha: string, members: {M
     return { waiting = name .. " failed: its changes are tested in the run " .. tostring(run.id) .. ": " .. run.status }
   end
   if asked == nil then return none end
-  return { waiting = "", found = Find.read(asked, PrereleaseSweep.failed_messages(c.client, c.repository, run.id)), run = run }
+  return { waiting = "", asked = asked, found = Find.read(asked, PrereleaseSweep.failed_messages(c.client, c.repository, run.id)), run = run }
 end
 
 --- Puts off each change of the train `name` that `found` names in `run`, and frees the others.
@@ -1638,7 +1655,7 @@ local function settled(c: Train.Context, name: string, sha: string, pulls: {Pull
   -- Nothing waits for its first attempt then. One that failed goes on until it is known who is at fault: the change
   -- would fail the next train too. One off or held was taken apart by a step that stopped before the branch went.
   local fails = run ~= nil and (run.run_attempt > 1 or run.status == "completed") and run.conclusion ~= "success"
-  if past and held == "" and not fails and #finds(c, name) == 0 then return rebuilt() end
+  if past and held == "" and not fails and #finds(c, find_of(name)) == 0 then return rebuilt() end
   if run == nil then
     local at = Report.seconds_of(git(c, { "log", "-1", "--format=%cd", "--date=format-local:%Y-%m-%dT%H:%M:%SZ", sha }))
     if at ~= nil and c.now - at < STARTED_WITHIN then
@@ -1688,11 +1705,18 @@ local function settled(c: Train.Context, name: string, sha: string, pulls: {Pull
     return { over = true, said = name .. " does not build: " .. took_apart(c, name, members, run, pulls, share, "", aboard) }
   end
   -- One cancelled for its search waits for that first.
-  local final = run.run_attempt > 1 or fails_again(failed) or #finds(c, name) > 0
+  local final = run.run_attempt > 1 or fails_again(failed) or #finds(c, find_of(name)) > 0
   local broken = false
   -- Suspects were taken apart where no search told them apart. One off was put off by a step that stopped before the branch went.
   if final and #members > 1 and held ~= "suspect" then
     local search = searched(c, name, sha, members, failed, false)
+    -- One that named nobody asked of a first attempt it cut short: what the second fails besides is asked about too
+    -- before the train is halved. A first attempt that ran whole passed those tests, so they are flakes.
+    local first = search.found
+    if first ~= nil and #first.culprits == 0 and not first.main and cut_short(c, run) then
+      local more = searched(c, name, sha, members, failed, false, search.asked)
+      if more.waiting ~= "" or more.found ~= nil then search = more end
+    end
     if search.waiting ~= "" then
       return { over = false, said = search.waiting, failed = true, again = run.run_attempt == 1 }
     end
@@ -1920,7 +1944,7 @@ function Train.step(c: Train.Context): string
   for _, search in ipairs(finds(c)) do
     local wanted = false
     for _, train in ipairs(going) do
-      wanted = wanted or search.name == "find/" .. train.name:gsub("^train/run%-", "")
+      wanted = wanted or search.name == find_of(train.name) or search.name == find_of(train.name, true)
     end
     if not wanted then
       -- One that is not deleted is met again by the next step.
