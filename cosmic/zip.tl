@@ -263,7 +263,7 @@ local function dos_to_unix(date: integer, clock: integer): integer
     math.min((clock >> 5) & 0x3F, 59) * 60 + math.min((clock & 0x1F) * 2, 59)
 end
 
---- The same for the last moment written.
+--- The DOS date [`unix_to_dos`] made last, and its midnight: the entries written to an archive mostly share a date too.
 local last_unix: LastDay = { date = 0, midnight = 0 }
 
 --- Unix epoch seconds as a DOS date and time, to two seconds: a moment
