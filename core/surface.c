@@ -341,6 +341,7 @@ static void clear_field (lua_State *L, const char *table, const char *field) {
  * replaced it -- is only ever handed out for as much as it holds.
  */
 #define CACHE_SIZES 24         /* 40, 48, 56, 64, 80, ... 2048 KiB */
+#define CACHE_ABOVE (32 << 10) /* no block Lua asked for as this or less is kept */
 #define CACHE_BUDGET (8 << 20) /* bytes kept in all */
 /* Blocks kept per size: as many as the budget holds of the smallest, 204. */
 #define CACHE_DEPTH (CACHE_BUDGET / (5 << 13))
@@ -360,7 +361,7 @@ static size_t cache_size (int i) {
 /* The smallest entry that holds `n` bytes, or -1 when `n` is not a size
  * the cache keeps. */
 static int cache_fit (size_t n) {
-  if (n <= ((size_t)32 << 10) || n > cache_size(CACHE_SIZES - 1)) return -1;
+  if (n <= CACHE_ABOVE || n > cache_size(CACHE_SIZES - 1)) return -1;
   int i = 0;
   while (cache_size(i) < n) i++;
   return i;
@@ -375,8 +376,16 @@ static int cache_floor (size_t usable) {
   return i;
 }
 
-static void cache_release (void *block) {
-  if (block == NULL) return;
+/* Frees `block`, which Lua asked for as `osize` bytes, or keeps it.
+ * Nearly every block Lua frees is small, and asking the C library what
+ * each one holds is a tenth of the instructions of a loop that makes
+ * closures, so a small one is freed unasked. That frees the block of a
+ * buffer that shrank to a small size in place, too. */
+static void cache_release (void *block, size_t osize) {
+  if (osize <= CACHE_ABOVE) {
+    free(block);
+    return;
+  }
   size_t usable = COSMIC_USABLE_SIZE(block);
   int i = cache_floor(usable);
   if (i >= 0 && cache.count[i] < CACHE_DEPTH &&
@@ -401,13 +410,13 @@ static void *cache_take (int i) {
  * kind of object, not a size) to `nsize` bytes, nsize not 0. */
 static void *cached_resize (void *block, size_t osize, size_t nsize) {
   int fit = cache_fit(nsize);
+  if (block == NULL) return fit < 0 ? malloc(nsize) : cache_take(fit);
   if (fit < 0) return realloc(block, nsize);
-  if (block == NULL) return cache_take(fit);
   if (cache_floor(COSMIC_USABLE_SIZE(block)) == fit) return block;
   void *moved = cache_take(fit);
   if (moved == NULL) return realloc(block, nsize);
   memcpy(moved, block, osize < nsize ? osize : nsize);
-  cache_release(block);
+  cache_release(block, osize);
   return moved;
 }
 
@@ -427,7 +436,7 @@ static void *cached_alloc (void *unused, void *block, size_t osize,
                            size_t nsize) {
   (void)unused;
   if (nsize == 0) {
-    cache_release(block);
+    cache_release(block, osize);
     if (block != NULL) allocated -= (int64_t)osize;
     return NULL;
   }
@@ -656,6 +665,32 @@ static int open_compiled (lua_State *L) {
  * public modules that wrap them. */
 static const char internal_prefix[] = "internal.cosmic";
 
+/* The tool's modules that run a name, a text, a file or a store their
+ * caller chose as chunks of the tree, which are served the raw tables:
+ * one would hand them to a chunk that asks it. The checker refuses a
+ * project the same (internal/build/project_refusals.tl's `loaders`,
+ * which core/load_env_test.tl holds this list to). */
+static const char *const tree_loaders[] = {
+  "internal.build.load_module", "internal.build.standalone",
+  "internal.build.test_worker", "cmd.cosmic.agent_worker",
+  "cmd.cosmic.dispatch", "cmd.cosmic.eval", "cmd.cosmic.invoke",
+  "cmd.cosmic.main", NULL,
+};
+
+/* Whether `name` is a module served only to the tree's own code: one
+ * under `internal.cosmic`, one of `tree_loaders`, or `package` (its
+ * `loaded`, `preload` and `searchers` hold every raw table) and `_G`
+ * (which holds `package`), modules too by the names luaL_requiref gave
+ * them. */
+static bool tree_only (const char *name) {
+  size_t prefix = sizeof internal_prefix - 1;
+  if (strncmp(name, internal_prefix, prefix) == 0 &&
+      (name[prefix] == '\0' || name[prefix] == '.')) return true;
+  for (const char *const *loader = tree_loaders; *loader != NULL; loader++)
+    if (strcmp(name, *loader) == 0) return true;
+  return strcmp(name, LUA_LOADLIBNAME) == 0 || strcmp(name, LUA_GNAME) == 0;
+}
+
 /* Whether the tree's own code asked for the module that the running
  * surface_require is to load: a chunk named with '@', as the store and
  * the compiler name theirs and surface_load never does, whose own
@@ -669,11 +704,7 @@ static const char internal_prefix[] = "internal.cosmic";
  * drops the names of upvalues, `_ENV` among them (internal/build/lua_tail.tl),
  * so its globals are each a "field" to lua_getinfo. With no Lua function
  * below, the caller is the core's own C on the main thread, or a coroutine
- * whose body is `require` itself, which any chunk can make.
- *
- * TODO: refuse the tool's loaders of a name or a text its caller chose
- * (internal.build.load_module, internal.build.standalone) to a chunk that
- * `load` built: each runs it as a tree chunk, which this serves. */
+ * whose body is `require` itself, which any chunk can make. */
 static bool asked_by_tree (lua_State *L) {
   lua_Debug ar;
   int level = 1;
@@ -693,33 +724,25 @@ static bool asked_by_tree (lua_State *L) {
           strcmp(ar.namewhat, "field") == 0);
 }
 
-/* Lua's `require` (upvalue 1), except that a module under
- * `internal.cosmic` is served only where a tree chunk calls it
- * (asked_by_tree). The checker refuses such a `require` in a project's
- * code (internal/build/project_refusals.tl), but no checker read the text
- * a program hands to `load`, which may name any module through a
- * `require` its environment holds. A public module that requires its raw
- * table on such a chunk's behalf is its own caller, and is served. What
- * counts is the source a chunk carries, which a stripped dump drops ("=?",
- * refused) and bytecode attached unchecked may name as it likes; such
- * bytecode is trusted whole already. */
+/* Lua's `require` (upvalue 1), except that a module kept to the tree
+ * (tree_only) is served only where a tree chunk calls it (asked_by_tree).
+ * The checker refuses a `require` of one in a project's code
+ * (internal/build/project_refusals.tl), but no checker read the text a
+ * program hands to `load`, which may name any module through a `require`
+ * its environment holds. A public module that requires its raw table on
+ * such a chunk's behalf is its own caller, and is served. What counts is
+ * the source a chunk carries, which a stripped dump drops ("=?", refused)
+ * and bytecode attached unchecked may name as it likes; such bytecode is
+ * trusted whole already. */
 static int surface_require (lua_State *L) {
   const char *name = luaL_checkstring(L, 1);
-  size_t prefix = sizeof internal_prefix - 1;
-  bool internal = strncmp(name, internal_prefix, prefix) == 0 &&
-                  (name[prefix] == '\0' || name[prefix] == '.');
-  /* `package` (its `loaded`, `preload` and `searchers` hold every raw
-   * table) and `_G` (which holds `package`) are modules too, by the
-   * names luaL_requiref gave them. */
-  if (internal || strcmp(name, LUA_LOADLIBNAME) == 0 ||
-      strcmp(name, LUA_GNAME) == 0) {
-    if (!asked_by_tree(L))
-      return luaL_error(L, "require(\"%s\"): internal.cosmic, `package` and "
-                           "`_G` are the tool's own, served to its own code "
-                           "where that calls `require` directly, not to a "
-                           "chunk that load built nor through pcall: require "
-                           "the public module that wraps what it needs", name);
-  }
+  if (tree_only(name) && !asked_by_tree(L))
+    return luaL_error(L, "require(\"%s\"): internal.cosmic, `package`, `_G` "
+                         "and the tool's loaders are the tool's own, served "
+                         "to its own code where that calls `require` "
+                         "directly, not to a chunk that load built nor "
+                         "through pcall: require the public module that "
+                         "wraps what it needs", name);
   lua_pushvalue(L, lua_upvalueindex(1));
   lua_insert(L, 1);
   lua_call(L, lua_gettop(L) - 1, LUA_MULTRET);

@@ -9,8 +9,8 @@
  * refuses a function whose annotation is missing a slot. A binding
  * cannot exist without its type, and the C surface cannot grow without
  * a diff in this file -- or in core/process.h, which declares, in the
- * same grammar, the calls only [`cosmic.child`], [`cosmic.proc`] and
- * [`internal.build.confine`] are handed, as the raw [`internal.cosmic.process`].
+ * same grammar, the raw [`internal.cosmic.process`], which only cosmic's
+ * own tree is handed (doc/design.md says who requires it).
  *
  * Two shapes, and no third. An argument-shape error -- a degenerate
  * input no correct program passes -- raises. A failure a correct caller
@@ -445,6 +445,34 @@ COSMIC_SYSCALL(chmod, 2);
  * ---@return integer errno the error number, when ok is false
  */
 COSMIC_SYSCALL(chown, 3);
+
+/*
+ * --- A file of [`sys.linked_names`]: its name in the directory, and what
+ * --- `lstat` says of it.
+ * ---@class LinkedName
+ * ---@field name string its name there
+ * ---@field dev integer the device it is on
+ * ---@field ino integer its inode
+ * ---@field nlink integer how many names it has, 2 or more
+ */
+
+/*
+ * --- What [`sys.linked_names`] found in a directory.
+ * ---@class LinkedNames
+ * ---@field dirs {string} the names of the directories in it
+ * ---@field files {LinkedName} its files of more than one name
+ * ---@field untold integer 0, or the errno of the first entry that is there but could not be described, as in a directory that may be read but not searched
+ */
+
+/*
+ * --- Lists the directories in a directory, and its files that have more than one name (hard links), as `lstat` describes them; a symbolic link is neither. One call describes the whole directory and makes no table for a file of one name, so a walk of a large tree is cheap. A name of `skip` is left out unasked: asking a file another is mounted on may wait on that file system's server. An entry removed meanwhile is left out.
+ * ---@param path string the directory to list
+ * ---@param skip? {string:boolean} the names to leave out, each true
+ * ---@return LinkedNames|nil found what it holds, or nil on failure
+ * ---@return string error what went wrong, when found is nil
+ * ---@return integer errno the error number, when found is nil
+ */
+COSMIC_SYSCALL(linked_names, 2);
 
 /*
  * --- Lists a directory's entries, without `.` and `..`, each with what it is, as `lstat` names it (its `kind`): "link" for a symbolic link, which is never followed.
@@ -1071,6 +1099,22 @@ COSMIC_SYSCALL(readlink, 1);
 COSMIC_SYSCALL(utimensat, 5);
 
 /*
+ * --- Sets the access time, modification time, or both of the file a
+ * --- descriptor is open on, whatever its name has become, each given as
+ * --- [`cosmic.sys.utimensat`] takes it. A later write through the
+ * --- descriptor moves the modification time on.
+ * ---@param fd integer the descriptor of the file
+ * ---@param atime_s? integer the access time's seconds, or nil to keep it
+ * ---@param atime_ns? integer the nanoseconds after atime_s, default 0
+ * ---@param mtime_s? integer the modification time's seconds, or nil to keep it
+ * ---@param mtime_ns? integer the nanoseconds after mtime_s, default 0
+ * ---@return boolean ok false on failure
+ * ---@return string error what went wrong, when ok is false
+ * ---@return integer errno the error number, when ok is false
+ */
+COSMIC_SYSCALL(futimens, 5);
+
+/*
  * --- Flushes a descriptor's data and metadata to storage.
  * ---@param fd integer the descriptor to flush
  * ---@return boolean ok false on failure
@@ -1279,12 +1323,6 @@ COSMIC_SYSCALL(epoll_ctl, 5);
  * ---@return integer errno the error number, when ready is nil
  */
 COSMIC_SYSCALL(epoll_wait, 2);
-
-/*
- * --- The numbers an epoll instance is on or a set holds (`epoll_create`, `epoll_ctl` "add", until "del"; every number from 2^20) that were closed (`close`, a socket's close) or made another file's (`dup2`) since the last call, each once, in the order they were: the set keeps a closed descriptor's file while it is open elsewhere, and does not watch a file that took a number it watched, where `poll` goes by the number. Past 4096 numbers it is false instead: the caller makes its set again, and gives up rather than closes an instance it cannot tell is its own. The read empties the list for the whole process, so one caller keeps it: cosmic/poll.tl's run. A forked child starts with its parent's.
- * ---@return {integer}|boolean closed the numbers, oldest first; true where there are none, or false where more were closed than are kept
- */
-COSMIC_SYSCALL(epoll_closed, 0);
 
 /*
  * --- The numbers the calls above take and give back. They come from

@@ -7,6 +7,7 @@
 local Clock = require("cosmic.clock")
 local Cookies = require("cosmic.web.cookies")
 local Failure = require("cosmic.failure")
+local Fields = require("cosmic.http.fields")
 local Json = require("cosmic.json")
 local Message = require("cosmic.http.message")
 local Net = require("cosmic.net")
@@ -100,7 +101,8 @@ local record Testing
 
     --- One request over the connection; nil and a Failure when the server's reply
     --- cannot be read. One that times out or is cancelled while its body
-    --- goes out closes the connection.
+    --- goes out closes the connection. Raises on a request no client may
+    --- write, as one with a line break in a header: [`raw`] sends it.
     request: function(self: Loopback, method: string, path: string,
         opts?: Types.TestOptions): (Types.TestResponse) | (nil, Failure)
     --- A GET.
@@ -236,17 +238,13 @@ end
 --- A response from `lines`, header lines as `{name, value}` in order.
 local function response_of(status: integer, lines: {HeaderLine}, body: string): Response
   local headers: mut {string:string} = {}
-  local by_name: mut {string:{string}} = {}
+  local by_name: mut {string: mut {string}} = {}
   for _, line in ipairs(lines) do
     local name = line.name:lower()
-    local held = headers[name]
-    if held == nil then
-      headers[name] = line.value
-    else
-      headers[name] = held .. ", " .. line.value
-    end
-    by_name[name] = by_name[name] or {}
-    table.insert(by_name[name], line.value) -- checked: overload_none -- untyped: call
+    local held = by_name[name] or {}
+    held[#held + 1] = line.value
+    by_name[name] = held
+    headers[name] = Fields.join(name, held)
   end
   local response: Answered = { status = status, headers = headers, lines = by_name, body = body,
     ok = status >= 200 and status < 300, stream = nil, redirect_location = nil }
@@ -572,22 +570,20 @@ local record Sending
 end
 
 --- The next bytes of the reply, false at its end. The wait counts from the last write of `sending`, where one ended
---- meanwhile.
+--- meanwhile. It waits before each read, never in it: a read that comes after others in one turn of its task may give
+--- the sender a turn once it has the bytes, before they are known to end the connection.
 local function next_piece(lb: Testing.Loopback, sending: Sending): (string | false) | (nil, Failure)
-  while true do
-    local piece, why = lb.conn:read()
-    if piece ~= nil then return piece end
-    local limit_ns = lb.timeout_ns
-    if why.kind ~= "timeout" or limit_ns == nil then return nil, why end
-    while true do
-      -- What is left of the limit since the last write, and none where no write ended meanwhile.
-      local left = sending.moved_ns + limit_ns - Clock.monotonic_ns()
-      if left <= 0 then return nil, why end
-      local ready, ready_why = Poll.readable(lb.conn.fd, left)
-      if ready ~= nil then break end
-      if ready_why.kind ~= "timeout" then return nil, ready_why end
-    end
+  local limit_ns = lb.timeout_ns
+  local since = Clock.monotonic_ns()
+  while lb.conn.open do
+    local left: integer? = nil
+    if limit_ns ~= nil then left = math.max(since + limit_ns - Clock.monotonic_ns(), 0) end
+    local ready, why = Poll.readable(lb.conn.fd, left)
+    if ready then break end
+    if why.kind ~= "timeout" or sending.moved_ns <= since then return nil, why end
+    since = sending.moved_ns
   end
+  return lb.conn:read()
 end
 
 --- The reply to a request of `method`, read off the connection by
@@ -645,9 +641,13 @@ end
 --- How much of a request goes out in one write, after which the server's tasks and the reply's reader have a turn.
 local SEND_SLICE <const> = 64 * 1024
 
---- Writes `bytes` from `from` on, until `sending` is over.
+--- Writes `bytes` from `from` on, until `sending` is over: a write that waits for room by then still sends its slice.
 local function send_rest(conn: Net.Conn, bytes: string, from: integer, sending: Sending)
-  while from <= #bytes and not sending.over do
+  while from <= #bytes do
+    -- The reader of a reply that is there wakes first, since the poll sees to descriptors before sleeps.
+    local slept, _ = Clock.sleep(0)
+    if not slept then return end
+    if sending.over then return end
     local sent, why = conn:write(bytes:sub(from, from + SEND_SLICE - 1))
     if not sent then
       if why.kind ~= "cancelled" then sending.failure = why end
@@ -656,8 +656,6 @@ local function send_rest(conn: Net.Conn, bytes: string, from: integer, sending: 
     sending.moved_ns = Clock.monotonic_ns()
     from = from + SEND_SLICE
     if from > #bytes then sending.whole = true end
-    local slept, _ = Clock.sleep(0)
-    if not slept then return end
   end
 end
 
@@ -716,12 +714,15 @@ local function loopback_request(self: Testing.Loopback, method: string, path: st
                                 opts?: Options): (Response) | (nil, Failure)
   local prepared = prepare(method, path, opts or {})
   prepared.headers["host"] = self.host
-  local head: mut {string} = { ("%s %s HTTP/1.1"):format(method, prepared.target) }
-  for _, name in ipairs(sorted_names(prepared.headers)) do
-    local value = prepared.headers[name]
-    if value ~= nil then head[#head + 1] = name .. ": " .. value end
+  -- `prepare` gives the Content-Length where one is due, so an empty body adds none.
+  local bytes, why = Message.format_request({
+    method = method, target = prepared.target, headers = prepared.headers,
+    body = if prepared.body ~= "" then prepared.body else nil end,
+  })
+  if bytes == nil then
+    error("web: with_server: " .. tostring(why) .. "; send a request no client may send with `raw`", 2)
   end
-  return loopback_raw(self, table.concat(head, "\r\n") .. "\r\n\r\n" .. prepared.body, method)
+  return loopback_raw(self, bytes, method)
 end
 
 local function loopback_verb(method: string): function(Testing.Loopback, string, p3?: Options): (Response) | (nil, Failure)

@@ -43,14 +43,19 @@ local function test_a_failed_standard_output_write_exits_5(tmp: string)
     Test.skip("this worker has no /dev/full")
     return
   end
-  local full = assert(Fs.open_write("/dev/full")):release()
-  local started = Test.cosmic({ "codec", "hex" }, {
-    cwd = tmp, stdout = full, stderr = "capture", input = "abc", timeout_ns = Clock.seconds(30),
-  })
-  local result = assert(Child.run(started.argv, started.options))
-  assert(Fs.close(full))
-  assert(result.code == 5, tostring(result.code))
-  assert((result.stderr or ""):find("cosmic: codec: standard output: ", 1, true), result.stderr)
+  for _, words in ipairs({ { "codec", "hex" }, { "bom" }, { "bom", "--json" }, { "bom", "licenses" },
+      { "bom", "cyclonedx" } }) do
+    local full = assert(Fs.open_write("/dev/full")):release()
+    local started = Test.cosmic(words, {
+      cwd = tmp, stdout = full, stderr = "capture", input = "abc", timeout_ns = Clock.seconds(30),
+    })
+    local result = assert(Child.run(started.argv, started.options))
+    assert(Fs.close(full))
+    local line = table.concat(words, " ")
+    assert(result.code == 5, line .. ": " .. tostring(result.code))
+    assert((result.stderr or ""):find("cosmic: " .. words[1]! .. ": standard output: ", 1, true) ~= nil,
+      line .. ": " .. tostring(result.stderr))
+  end
 end
 
 local function test_help_names_the_verb_and_its_options(tmp: string)

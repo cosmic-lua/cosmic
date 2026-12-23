@@ -298,7 +298,7 @@ function alias_members.handed<T is alias_members.Declared>(source: alias_members
 end
 
 --- The members named `name` of the types `owners` stand for, or of their
---- bases, each as the owner's own member (`Handle.close` of
+--- bases, each as the owner's own member ([`Handle.close`] of
 --- [`cosmic.sqlite`] for the `close` of the record its `Handle`
 --- aliases). Where several types hand an owner that name, the first of
 --- them does: each base in the order written, with its own bases before

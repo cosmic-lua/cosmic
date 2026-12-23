@@ -33,12 +33,11 @@ local function test_a_module_of_the_tree_outside_the_closure_is_refused()
 end
 
 --- A module the worker loaded for itself is no way around it:
---- [`cmd/cosmic/dispatch.tl`], the program's entry, which starts the worker and
---- which no test's closure holds.
+--- [`internal.build.test_hold`], which this module's closure does not hold.
 local function test_a_module_the_worker_loaded_is_refused_too()
-  local ok, why = pcall(dynamic_require, "cmd.cosmic", "dispatch")
-  assert(not ok, "cmd.cosmic.dispatch loaded")
-  assert(tostring(why):find("module 'cmd.cosmic.dispatch' is outside the import closure",
+  local ok, why = pcall(dynamic_require, "internal.build", "test_hold")
+  assert(not ok, "internal.build.test_hold loaded")
+  assert(tostring(why):find("module 'internal.build.test_hold' is outside the import closure",
     1, true), tostring(why))
 end
 

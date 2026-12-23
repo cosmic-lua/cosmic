@@ -21,7 +21,7 @@
  * whichever core misses one internal/cosmic/testing.d.tl declares. */
 static const char *const instruments[] = {
   "fail_allocations", "allow_allocations", "open_statements", "open_descriptors", "socket_sigpipe", "socket_send_rights", "drop_capabilities",
-  "c_heap",           "fail_at",           "heap_peak",         "live_transfers",
+  "c_heap",           "fail_at",           "heap_peak",
   "executable_path",  "mountinfo_local_flock", "chosen_reads", "chosen_store", NULL,
 };
 

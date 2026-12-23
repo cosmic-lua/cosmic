@@ -4,15 +4,15 @@
 local Fuzz = require("cosmic.fuzz")
 local Lexer = require("lang.lexer")
 local Sources = require("internal.build.lexer_sources")
-local Trivia = require("internal.build.fix.trivia")
+local trivia_fixture = require("internal.build.fix.trivia_fixture")
 
-local function stream_of(source: string): Trivia.Stream, Lexer.Tokens
+local function stream_of(source: string): trivia_fixture.Stream, Lexer.Tokens
   local lexed = Lexer.lex(source, "f.tl")
-  return Trivia.of(source, lexed.tokens), lexed.tokens
+  return trivia_fixture.of(source, lexed.tokens), lexed.tokens
 end
 
 --- Item `i` of `list`, which is there.
-local function at(list: {Trivia.Item}, i: integer): Trivia.Item
+local function at(list: {trivia_fixture.Item}, i: integer): trivia_fixture.Item
   local item = assert(list[i], "there is no item " .. tostring(i))
   return item
 end
@@ -151,24 +151,9 @@ local function test_a_token_an_error_makes_is_an_item_too()
   assert(items("x -- a\n[[b") == "0 tok x; 0 trail -- a; 1 tok [[b; 0 eof", items("x -- a\n[[b"))
 end
 
-local function normal_breaks(text: string): string
-  local out: mut {string} = {}
-  local from = 1
-  while true do
-    local found = text:find("[\r\n]", from)
-    if found == nil then
-      out[#out + 1] = text:sub(from)
-      return table.concat(out)
-    end
-    out[#out + 1] = text:sub(from, found - 1) .. "\n"
-    local c, d = text:byte(found), text:byte(found + 1)
-    from = if (d == 10 or d == 13) and d ~= c then found + 2 else found + 1 end
-  end
-end
-
 --- The source written back from its stream: the `#!` line, then each item after its line breaks, or after one
 --- space where it follows another on a line.
-local function written(stream: Trivia.Stream): string
+local function written(stream: trivia_fixture.Stream): string
   local out: mut {string} = { stream.shebang or "" }
   for i, item in ipairs(stream.items) do
     local gap = if item.newlines > 0 then ("\n"):rep(item.newlines)
@@ -181,7 +166,7 @@ end
 
 --- Why the gaps of `stream` are not the source's own, or "": read from the bytes between the items and from the
 --- lexer's table of where each line begins, not from the stream.
-local function gaps_differ(source: string, stream: Trivia.Stream, tokens: Lexer.Tokens): string
+local function gaps_differ(source: string, stream: trivia_fixture.Stream, tokens: Lexer.Tokens): string
   local function line_of(offset: integer): integer
     local low, high = 1, #tokens.line
     while low < high do
@@ -204,7 +189,7 @@ local function gaps_differ(source: string, stream: Trivia.Stream, tokens: Lexer.
       return string.format("item %d: %q lies between the items", i, between)
     end
     local breaks = 0
-    for _ in normal_breaks(between):gmatch("\n") do
+    for _ in trivia_fixture.normal_breaks(between):gmatch("\n") do
       breaks = breaks + 1
     end
     local starts_line = if i == 1 then shebang == nil else previous_text:find("[\r\n]$") ~= nil end
@@ -228,10 +213,10 @@ end
 
 --- Why the stream of `source` does not give it back, or "". Written back, it is the source but for its line
 --- endings and the whitespace within lines; and lexed again, it has the same tokens, comments, lines and gaps.
-local function round_trip_of(source: string, stream: Trivia.Stream, tokens: Lexer.Tokens): string
+local function round_trip_of(source: string, stream: trivia_fixture.Stream, tokens: Lexer.Tokens): string
   local back = written(stream)
   local function bare(text: string): string
-    return (normal_breaks(text):gsub("[ \t\v\f]", ""))
+    return (trivia_fixture.normal_breaks(text):gsub("[ \t\v\f]", ""))
   end
   if bare(back) ~= bare(source) then
     return string.format("written back %q", back)

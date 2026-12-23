@@ -199,6 +199,12 @@ local function test_rename_failure_preserves_destination_and_cleans_its_temp(tmp
   assert(created ~= "" and not assert(Fs.status(created)).exists)
 end
 
+local function test_a_failed_rename_names_both_paths(tmp: string)
+  local ok, why = Fs.rename(tmp .. "/absent", tmp .. "/b")
+  assert(not ok and why.path == tmp .. "/absent" and why.errno == sys.ENOENT)
+  assert(tostring(why) == tmp .. "/absent: rename to " .. tmp .. "/b: No such file or directory", tostring(why))
+end
+
 --- A file begun with `create` is a stage of `write`: nothing is at the
 --- path until `close`, `abort` leaves the old file, and a failure is
 --- sticky and names the caller's path, never the temporary file's.
@@ -466,6 +472,23 @@ local function test_set_mtime_defaults_to_a_whole_second_and_checks_ns(tmp: stri
   assert(st.mtime == 4000 and st.mtime_ns == 0, tostring(st.mtime) .. "." .. tostring(st.mtime_ns))
   Test.raises(function() local _, _ = Fs.set_mtime(path, 4000, 1000000000) end, "fs: nanoseconds are outside [0, 1e9)")
   Test.raises(function() local _, _ = Fs.set_mtime(path, 4000, -1) end)
+end
+
+--- A file being written takes its time before it is at its path, and has
+--- it there; one that is closed takes none.
+local function test_a_staged_file_takes_its_mtime_before_close(tmp: string)
+  local path = tmp .. "/file"
+  local w = assert(Fs.create(path))
+  assert(w:write("contents"))
+  assert(w:set_mtime(2000, 123456789))
+  assert(not Fs.status(path)!.exists)
+  Test.raises(function() local _, _ = w:set_mtime(2000, 1000000000) end, "fs: nanoseconds are outside [0, 1e9)")
+  assert(w:close())
+  local st = assert(sys.stat(path))
+  assert(st.mtime == 2000 and st.mtime_ns == 123456789, tostring(st.mtime) .. "." .. tostring(st.mtime_ns))
+  local late, why = w:set_mtime(3000)
+  assert(late == nil and tostring(why) == path .. ": the file is closed", tostring(why))
+  assert(assert(sys.stat(path)).mtime == 2000)
 end
 
 local function test_chmod_sets_the_bits_stat_reads_back(tmp: string)

@@ -37,12 +37,18 @@ local function test_a_require_of_a_module_under_cosmic_internal_is_refused()
   refused("local ok, g = pcall(require, \"internal.cosmic.globals\")\nreturn ok, g\n", 1, "internal.cosmic.globals")
   refused("\nlocal g = require(\"internal/cosmic/globals\")\nreturn g\n", 2, "internal/cosmic/globals")
   refused("local g = require(\"internal.cosmic\")\nreturn g\n", 1, "internal.cosmic")
+  -- Each runs a name or a text it is handed as a chunk of the tree, which reaches them.
+  for _, name in ipairs(ProjectRefusals.loaders) do
+    refused("local l = require(\"" .. name .. "\")\nreturn l\n", 1, name)
+  end
+  refused("local ok, s = pcall(require, \"internal/build/standalone\")\nreturn ok, s\n", 1, "internal/build/standalone")
 end
 
 local function test_a_require_of_a_public_module_or_one_that_only_looks_like_the_internal_ones_is_accepted()
   accepted("local Fs = require(\"cosmic.fs\")\nreturn Fs\n")
   accepted("local ok, Fs = pcall(require, \"cosmic.fs\")\nreturn ok, Fs\n")
   accepted("local x = require(\"internal.cosmics\")\nreturn x\n")
+  accepted("local x = require(\"internal.build.loader\")\nreturn x\n")
   accepted("local x = require(\"mine.internal.cosmic.thing\")\nreturn x\n")
   accepted("local type T = require(\"cosmic.row\")\nreturn 1\n")
   -- a local of that name is the program's own, and a field is no global

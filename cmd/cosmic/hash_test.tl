@@ -23,7 +23,7 @@ local ShapeFixture = require("internal.build.shape_fixture")
 
 Test.policy{ cpu_features = true }
 
---- One member of `--json`'s array.
+--- One line of `--json`.
 local record Row
   path: string
   algorithm: string
@@ -31,9 +31,9 @@ local record Row
 end
 local ROW <const> = Shape.record_of("Row")
 
---- `--json`'s array, checked against [`Row`].
+--- `--json`'s lines, each checked against [`Row`].
 local function rows_of(text: string): {Row}
-  return ShapeFixture.list(text, ROW.spec)
+  return ShapeFixture.lines(text, ROW.spec)
 end
 
 --- One run: `words` after `cosmic hash`, and `stdin` standing in for
@@ -162,7 +162,7 @@ local function test_a_carriage_return_is_escaped_and_gnus_own_bytes_are_read(tmp
   local checked = run({ "check", "-a", "unsafe-md5", gnu }, nil)
   -- The names are relative to `tmp`, which this run is not in: each
   -- fails to open, named as the list escapes it.
-  assert(checked.code == 1 and checked.out:find("\\a\\rb: FAILED open or read", 1, true) ~= nil, checked.out)
+  assert(checked.code == 5 and checked.out:find("\\a\\rb: FAILED open or read", 1, true) ~= nil, checked.out)
   local absolute = file(tmp, "abs", "\\" .. abc("unsafe-md5") .. "  " .. prefix .. "/a\\rb\n")
   local found = run({ "check", "-a", "unsafe-md5", absolute })
   assert(found.code == 0 and found.out == "\\" .. prefix .. "/a\\rb: OK\n", found.out .. found.err)
@@ -192,7 +192,7 @@ end
 local function test_check_refuses_a_path_that_is_not_a_regular_file(tmp: string)
   local sums = file(tmp, "sums", abc("sha256") .. "  " .. tmp .. "\n" .. abc("sha256") .. "  /dev/zero\n")
   local ran = run({ "check", sums })
-  assert(ran.code == 1, ran.code)
+  assert(ran.code == 5, ran.code)
   assert(ran.out == tmp .. ": FAILED open or read\n/dev/zero: FAILED open or read\n", ran.out)
   assert(ran.err:find("not a regular file", 1, true), ran.err)
 end
@@ -200,7 +200,7 @@ end
 local function test_a_crlf_sums_file_leaves_the_cr_in_the_name(tmp: string)
   local a = file(tmp, "a", "abc")
   local ran = run({ "check", file(tmp, "crlf", abc("sha256") .. "  " .. a .. "\r\n") })
-  assert(ran.code == 1 and ran.out == "\\" .. a .. "\\r: FAILED open or read\n", ran.out)
+  assert(ran.code == 5 and ran.out == "\\" .. a .. "\\r: FAILED open or read\n", ran.out)
 end
 
 local function test_a_key_file_ending_in_a_newline_warns_and_keeps_it(tmp: string)
@@ -225,10 +225,10 @@ local function test_a_key_from_standard_input_with_a_dash(tmp: string)
   -- A sums file that lists "-" cannot hash it once standard input was the key.
   local sums = file(tmp, "sums", Codec.hex(Hash.hmac("sha256", "secret", "")) .. "  -\n")
   local listed = run({ "check", "--hmac-file", "-", sums }, "secret")
-  assert(listed.code == 1 and listed.err:find("standard input holds the key", 1, true) ~= nil, listed.err)
+  assert(listed.code == 5 and listed.err:find("standard input holds the key", 1, true) ~= nil, listed.err)
 end
 
-local function test_json_is_an_array_of_path_algorithm_digest(tmp: string)
+local function test_json_is_a_line_of_path_algorithm_digest_per_input(tmp: string)
   local a = file(tmp, "a", "abc")
   local ran = run({ "--json", "-a", "unsafe-sha1", a, "-" }, "abc")
   assert(ran.code == 0, ran.err)
@@ -315,7 +315,7 @@ local function test_check_reads_a_sums_file_from_stdin(tmp: string)
   assert(ran.code == 0 and ran.out == a .. ": OK\n", ran.out .. ran.err)
   -- A `-` entry cannot read the standard input that holds the list.
   local self = run({ "check", "-" }, abc("sha256") .. "  -\n")
-  assert(self.code == 1 and self.out == "-: FAILED open or read\n", self.out)
+  assert(self.code == 5 and self.out == "-: FAILED open or read\n", self.out)
   -- From a file, it reads standard input.
   local piped = run({ "check", file(tmp, "s", abc("sha256") .. "  -\n") }, "abc")
   assert(piped.code == 0 and piped.out == "-: OK\n", piped.out)

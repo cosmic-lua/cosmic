@@ -36,11 +36,11 @@ local function test_check_has_its_own_help(tmp: string)
   assert(broken.code == 2 and broken.err:find("name the algorithm with -a unsafe-md5", 1, true) ~= nil, broken.err)
 end
 
-local function test_check_exits_1_on_a_failure_and_2_on_a_usage_error(tmp: string)
+local function test_check_exits_5_on_a_missing_file_and_2_on_a_usage_error(tmp: string)
   assert(Fs.write(tmp .. "/a", "abc"))
   assert(Fs.write(tmp .. "/sums", ABC .. "  a\n" .. ABC .. "  b\n"))
   local checked = tool_fixture.cosmic(tmp, { "hash", "check", "sums" })
-  assert(checked.code == 1, checked.code)
+  assert(checked.code == 5, checked.code)
   assert(checked.out == "a: OK\nb: FAILED open or read\n", checked.out)
   assert(not checked.err:find("hash: FAIL", 1, true), checked.err)
   local usage = tool_fixture.cosmic(tmp, { "hash", "-a", "nope", "a" })

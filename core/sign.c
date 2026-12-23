@@ -30,7 +30,7 @@ _Noreturn static void raise_cleared (lua_State *L, const char *message) {
 }
 
 /* A secret read once and signed with many times: what [`cosmic.key`]
- * holds of an Ed25519 or RSA key beside the secret itself. Opaque to Lua,
+ * holds of an Ed25519, RSA or ML-DSA key beside the secret itself. Opaque to Lua,
  * so that neither half of a pair can be changed under a signature: an
  * Ed25519 signature under another public key than its secret's gives the
  * secret away. */
@@ -42,6 +42,7 @@ enum signing_key_kind {
   KEY_COLLECTED,
   KEY_ED25519,
   KEY_RSA,
+  KEY_MLDSA,
 };
 
 struct signing_key {
@@ -52,6 +53,8 @@ struct signing_key {
     /* NULL until it is read. The library keeps the key's Montgomery
      * values and its blinding in it. */
     RSA *rsa;
+    /* The key a seed expands to, at any of the levels; NULL until then. */
+    EVP_PKEY *mldsa;
   } as;
 };
 
@@ -78,8 +81,11 @@ static struct signing_key *checked_signing_key (lua_State *L,
 
 static int signing_key_gc (lua_State *L) {
   struct signing_key *key = luaL_checkudata(L, 1, SIGNING_KEY_TYPE);
+  /* Each wipes the secret it frees. */
   if (key->kind == KEY_RSA) {
     RSA_free(key->as.rsa);
+  } else if (key->kind == KEY_MLDSA) {
+    EVP_PKEY_free(key->as.mldsa);
   }
   OPENSSL_cleanse(&key->as, sizeof key->as);
   key->kind = KEY_COLLECTED;
@@ -541,32 +547,30 @@ static int mldsa_nid (lua_State *L, int arg) {
   return 0;
 }
 
-/* The key the seed at argument `arg` expands to under `nid`. Raises on
- * a seed of another length. The caller frees it before any Lua call
- * that can raise. */
-static EVP_PKEY *mldsa_import (lua_State *L, int nid, int arg) {
+/* mldsa_key(level, seed): the signing key a 32-byte seed expands to. */
+static int sign_mldsa_key (lua_State *L) {
+  int nid = mldsa_nid(L, 1);
   size_t size;
-  const char *seed = luaL_checklstring(L, arg, &size);
+  const char *seed = luaL_checklstring(L, 2, &size);
   if (size != mldsa_seed_size) {
     luaL_error(L, "sign: an ML-DSA seed is 32 bytes");
   }
-  EVP_PKEY *key = EVP_PKEY_pqdsa_new_raw_private_key(nid, (const uint8_t *)seed, size);
-  if (key == NULL) {
+  struct signing_key *key = new_signing_key(L, KEY_MLDSA);
+  key->as.mldsa = EVP_PKEY_pqdsa_new_raw_private_key(nid, (const uint8_t *)seed, size);
+  if (key->as.mldsa == NULL) {
     raise_cleared(L, "sign: expanding an ML-DSA seed failed");
   }
-  return key;
+  return 1;
 }
 
 /* The largest public key and signature of any parameter set (ML-DSA-87). */
 enum { mldsa_public_max = 2592, mldsa_signature_max = 4627 };
 
 static int sign_mldsa_public (lua_State *L) {
-  int nid = mldsa_nid(L, 1);
-  EVP_PKEY *key = mldsa_import(L, nid, 2);
+  const EVP_PKEY *key = checked_signing_key(L, KEY_MLDSA)->as.mldsa;
   uint8_t public[mldsa_public_max];
   size_t length = sizeof public;
   int ok = EVP_PKEY_get_raw_public_key(key, public, &length);
-  EVP_PKEY_free(key);
   if (!ok) {
     raise_cleared(L, "sign: exporting an ML-DSA public key failed");
   }
@@ -580,12 +584,10 @@ static int sign_mldsa_public (lua_State *L) {
 enum { mldsa_expanded_max = 4896 };
 
 static int sign_mldsa_expanded (lua_State *L) {
-  int nid = mldsa_nid(L, 1);
-  EVP_PKEY *key = mldsa_import(L, nid, 2);
+  const EVP_PKEY *key = checked_signing_key(L, KEY_MLDSA)->as.mldsa;
   uint8_t expanded[mldsa_expanded_max];
   size_t length = sizeof expanded;
   int ok = EVP_PKEY_get_raw_private_key(key, expanded, &length);
-  EVP_PKEY_free(key);
   if (!ok) {
     OPENSSL_cleanse(expanded, sizeof expanded);
     raise_cleared(L, "sign: exporting an ML-DSA private key failed");
@@ -606,12 +608,11 @@ static const char *mldsa_context (lua_State *L, int arg, size_t *size) {
 }
 
 static int sign_mldsa (lua_State *L) {
-  int nid = mldsa_nid(L, 1);
+  EVP_PKEY *key = checked_signing_key(L, KEY_MLDSA)->as.mldsa;
   size_t message_length;
   size_t context_length;
-  const char *message = luaL_checklstring(L, 3, &message_length);
-  const char *context = mldsa_context(L, 4, &context_length);
-  EVP_PKEY *key = mldsa_import(L, nid, 2);
+  const char *message = luaL_checklstring(L, 2, &message_length);
+  const char *context = mldsa_context(L, 3, &context_length);
   uint8_t signature[mldsa_signature_max];
   size_t length = sizeof signature;
   EVP_MD_CTX *md = EVP_MD_CTX_new();
@@ -620,7 +621,6 @@ static int sign_mldsa (lua_State *L) {
            EVP_PKEY_CTX_set1_signature_context_string(pctx, (const uint8_t *)context, context_length) &&
            EVP_DigestSign(md, signature, &length, (const uint8_t *)message, message_length);
   EVP_MD_CTX_free(md);
-  EVP_PKEY_free(key);
   if (!ok) {
     raise_cleared(L, "sign: ML-DSA signing failed");
   }
@@ -677,6 +677,7 @@ static const luaL_Reg module[] = {
   {"rsa_verify", sign_rsa_verify},
   {"rsa_pss", sign_rsa_pss},
   {"rsa_pss_verify", sign_rsa_pss_verify},
+  {"mldsa_key", sign_mldsa_key},
   {"mldsa_public", sign_mldsa_public},
   {"mldsa_expanded", sign_mldsa_expanded},
   {"mldsa", sign_mldsa},

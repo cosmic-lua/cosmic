@@ -24,6 +24,7 @@
 --- `cosmic: qr: ...`. Its `spec` (cmd/cosmic/verb_spec.tl) is `bare`.
 
 local Verb = require("cmd.cosmic.help.qr")
+local type Failure = require("cosmic.failure")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Qr = require("cosmic.qr")
@@ -39,7 +40,7 @@ local record verb
     --- Standard input: [`bare.stdin`].
     stdin: bare.Stdin
     --- Writes a file whole: [`Flags.write`].
-    write: function(path: string, data: string): boolean, string
+    write: function(path: string, data: string): (true) | (nil, Failure)
     --- Reads a file whole: [`Fs.read`].
     read: function(path: string): string?, string
   end
@@ -177,7 +178,7 @@ local function run_read(given: verb_spec.Read, to: verb.Io): integer
   if out == nil or out == "-" then return bare.written(complain, to.out(drawing)) end
   local ok, write_why = to.write(out, drawing)
   if not ok then
-    complain(write_why)
+    complain(tostring(write_why))
     return bare.undone
   end
   return bare.ok

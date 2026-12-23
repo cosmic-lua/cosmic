@@ -45,7 +45,12 @@ end
 
 --- Whether `why`, a start's failure, is the platform or the host giving no
 --- Landlock, seccomp, user namespace, root or idmapped mount (a container's
---- runtime may refuse one on a file system that supports it). A refusal
+--- runtime may refuse one on a file system that supports it). A root the
+--- host refuses (EPERM, EACCES) is told in those words by
+--- core/sandbox_root.c's message; one that fails by another errno names none
+--- of them but ENOSYS, a kernel with no such call, so the test fails: it is
+--- a path or a mount point of cosmic's own making, or, seldom, a limit such
+--- as fs.mount-max. A refusal
 --- of the policy itself (`sandbox: policy: `, which may name Landlock or a
 --- namespace in its remedy) is never the host's, so the test fails.
 --- @param why the start's failure
@@ -53,7 +58,7 @@ end
 function child_policy_fixture.unsandboxable(why: string): boolean
   if why:find("sandbox: policy: ", 1, true) then return false end
   for _, word in ipairs({ "Landlock", "seccomp", "not implemented", "namespace", "own /proc",
-      "root could not be built", "an idmapped mount of " }) do
+      "an idmapped mount of " }) do
     if why:find(word, 1, true) then return true end
   end
   return false

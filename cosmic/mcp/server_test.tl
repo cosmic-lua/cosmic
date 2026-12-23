@@ -552,6 +552,57 @@ local function duct(): Duct
   return { held = "", closed = false, notifier = Poll.notifier() }
 end
 
+--- A writer whose write lets the other tasks run halfway, as one to a full pipe does.
+local class HaltingWriter is Stream.Writer
+  duct: Duct
+
+  function write(self, data: string): (true) | (nil, Failure)
+    local half = #data // 2
+    self.duct.held = self.duct.held .. data:sub(1, half)
+    self.duct.notifier:notify_all()
+    local ok, why = Clock.sleep(Clock.ms(1))
+    if not ok then return nil, why end
+    self.duct.held = self.duct.held .. data:sub(half + 1)
+    self.duct.notifier:notify_all()
+    return true
+  end
+
+  function close(self): (true) | (nil, Failure)
+    self.duct.closed = true
+    self.duct.notifier:notify_all()
+    return true
+  end
+
+  function abort(self): (true) | (nil, Failure) return self:close() end
+end
+
+--- Requests made at once, and their answers, are each written whole though a write waits halfway.
+local function test_lines_written_at_once_are_not_mixed()
+  Poll.run(function()
+    local up, down = duct(), duct()
+    local server_in: DuctReader = { duct = up, skip = nil }
+    local server_out: HaltingWriter = { duct = down }
+    local served = Poll.spawn(function()
+      assert(adder():serve_stdio(server_in, server_out))
+    end)
+    local client_in: DuctReader = { duct = down, skip = nil }
+    local client_out: HaltingWriter = { duct = up }
+    local session = Client.stdio(client_in, client_out)
+    local callers: mut {Poll.Task} = {}
+    for i = 1, 8 do
+      callers[i] = Poll.spawn(function()
+        local said = assert(session:call("add", { a = i, b = 100 }))
+        assert(assert(said.content[1]).text == tostring(100 + i))
+      end)
+    end
+    for _, caller in ipairs(callers) do
+      assert(caller:join(Clock.seconds(20)))
+    end
+    assert(session:close())
+    assert(served:join(Clock.seconds(20)))
+  end)
+end
+
 --- The client hears progress over stdio as it comes, and a cancelled caller tells the server.
 local function test_a_stdio_client_hears_progress_and_cancels()
   local seen: mut {string} = {}

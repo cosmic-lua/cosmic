@@ -4,6 +4,7 @@ local Analyzer = require("internal.build.syntax_analyzer")
 local Node = require("internal.build.syntax_node")
 local SyntaxLinkText = require("internal.build.syntax_link_text")
 local Fs = require("cosmic.fs")
+local Template = require("cosmic.template")
 local Test = require("cosmic.test")
 local support = require("internal.build.test_support_fixture")
 
@@ -740,6 +741,31 @@ local function test_a_module_typed_as_another_record_has_a_row_without_a_doc()
   assert(module_row(lines("--- Boxes.", "", table.unpack(body))) == "local box: Box=Boxes.")
   -- A module that returns its record by its own name needs no row.
   assert(module_row(lines("local record Box", "  n: integer", "end", "return Box")) == nil)
+end
+
+--- A template's module documents what it takes and what it returns, by the path of each type's module, and none of the
+--- code it compiles to.
+local function test_a_template_documents_what_it_takes_and_renders()
+  local function documented(template: string): string
+    local source = assert(Template.compile(template, "pages/list.tmpl"))
+    local out: mut {string} = {}
+    for _, entry in ipairs(analyzed(source, "pages/list.tmpl").docs) do
+      assert(entry.exported, entry.symbol)
+      if entry.kind == "module" then
+        assert(entry.signature == "", entry.signature)
+        out[#out + 1] = entry.text
+      else
+        out[#out + 1] = tostring(entry.line) .. " " .. entry.symbol .. "=" .. entry.signature
+      end
+    end
+    return table.concat(out, "\n")
+  end
+  local html = documented("{{type List from site.lists}}\n<ul>{{range .items}}{{. | row}}{{end}}</ul>\n" ..
+      "{{define row Item}}<li>{{.name}}</li>{{end}}\n")
+  assert(html == "An HTML template.\n1 render=function render(d: site.lists.List): cosmic.html.SafeHtml\n" ..
+      "3 row=function row(d: site.lists.Item): cosmic.html.SafeHtml", html)
+  local plain = documented("{{type List from site.lists}}{{mode text}}\nNo slot.\n")
+  assert(plain == "A text template.\n1 render=function render(d: site.lists.List): string", plain)
 end
 
 --- A `TODO:` note is the maintainers', never documentation: a module whose opening run of `--` lines is one has no doc.

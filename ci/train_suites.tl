@@ -22,7 +22,7 @@
 --- cannot tell what changed since $BASE, the checked suite runs whole; where
 --- HEAD names no share, as a train pushed with git alone, both do.
 local ChangedPaths = require("ci.changed_paths")
-local Github = require("ci.github")
+local StepEnv = require("ci.step_env")
 
 local record TrainSuites
   --- What a train runs of the slow suites, as its commits name it.
@@ -78,7 +78,7 @@ end
 --- The first path HEAD changed since `base` that the core is built from, ""
 --- for none; nil, and why, where git cannot say.
 local function core_changed(git: ChangedPaths.Git, base: string): string?, string
-  if not Github.is_commit(base) then return nil, "no base on main" end
+  if not ChangedPaths.is_commit(base) then return nil, "no base on main" end
   if not git({ "fetch", "--quiet", "--no-tags", "--depth=1", "origin", base }, 60).ok then
     return nil, "could not fetch " .. base
   end
@@ -122,12 +122,12 @@ function TrainSuites.unshared(): string
   return "[" .. job("checked", 1, 1) .. ", " .. job("narrowing", 1, 1) .. "]"
 end
 
---- The step, in `env`, with `git` and `host`'s outputs and lines: 0, or 1
+--- The step, in `env`, with `git` and `step`'s outputs and lines: 0, or 1
 --- where git cannot read HEAD.
-function TrainSuites.choose(env: {string:string}, host: Github.Host, git: ChangedPaths.Git): integer
+function TrainSuites.choose(env: {string:string}, step: StepEnv.Step, git: ChangedPaths.Git): integer
   local message = git({ "log", "-1", "--format=%B", "HEAD" }, 60)
   if not message.ok then
-    host.print("jobs: git cannot read HEAD")
+    step.print("jobs: git cannot read HEAD")
     return 1
   end
   local alone = (env["GITHUB_REF"] or ""):find("^refs/heads/train/main%-") ~= nil
@@ -138,23 +138,23 @@ function TrainSuites.choose(env: {string:string}, host: Github.Host, git: Change
   end
   local share = TrainSuites.named(message.output)
   if core == nil then
-    host.print("the whole checked suite runs: " .. why)
+    step.print("the whole checked suite runs: " .. why)
   elseif share.wide then
-    host.print("the whole checked suite runs: HEAD asks for it")
+    step.print("the whole checked suite runs: HEAD asks for it")
   elseif core ~= "" then
-    host.print("the whole checked suite runs: " .. core .. " changed")
+    step.print("the whole checked suite runs: " .. core .. " changed")
   end
   local whole = share.number == 0 or share.wide or core ~= ""
   if share.number == 0 then
-    host.print("HEAD names no share of the checked suites: both run whole")
+    step.print("HEAD names no share of the checked suites: both run whole")
   else
-    host.print("this train's share of the checked suites: " .. tostring(share.number) .. " of " .. tostring(SHARES))
+    step.print("this train's share of the checked suites: " .. tostring(share.number) .. " of " .. tostring(SHARES))
   end
-  host.output("checked=" .. TrainSuites.matrix(share.number, whole))
-  if whole then host.output("join=run") end
+  step.output("checked=" .. TrainSuites.matrix(share.number, whole))
+  if whole then step.output("join=run") end
   if alone then
-    host.print("this is main alone, which runs every test")
-    host.output("alone=run")
+    step.print("this is main alone, which runs every test")
+    step.output("alone=run")
   end
   return 0
 end

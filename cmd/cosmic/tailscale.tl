@@ -47,9 +47,9 @@
 --- no daemon: they join a tailnet as a node of their own
 --- ([`cmd/cosmic/tailnet.tl`], loaded for them alone).
 ---
---- `--json` prints the result of `status`, `whois`, `ping`, `file
---- targets` or `file list` as JSON
---- object, the fields of [`cosmic.tailscale`]'s record. `--socket
+--- `--json` prints the result of `status`, `whois` or `ping` as a JSON
+--- object, the fields of [`cosmic.tailscale`]'s record, and `file targets`
+--- and `file list` as an object a line. `--socket
 --- <path>` names the daemon's socket, where it is not where
 --- [`Tailscale.connect`] looks; those that ask no daemon take neither.
 ---
@@ -644,16 +644,16 @@ local function file_targets(to: verb.Io, complain: function(line: string), ts: T
     return bare.undone
   end
   if parsed.set["--json"] == true then
-    local list: mut {Json.Value} = {}
+    local list: mut {string} = {}
     for _, target in ipairs(targets) do
       local node = target.node
       local value: {string: Json.Value} = {
         stable_id = node.stable_id, name = node.name, host_name = node.host_name, os = node.os,
         addresses = strings(node.addresses), peerapi_url = target.peerapi_url,
       }
-      list[#list + 1] = value
+      list[#list + 1] = json_line(value)
     end
-    return bare.written(complain, to.out(json_line(Json.array(list))))
+    return bare.written(complain, to.out(table.concat(list)))
   end
   local lines: mut {{string}} = {}
   for _, target in ipairs(targets) do
@@ -731,12 +731,12 @@ local function file_list(to: verb.Io, complain: function(line: string), ts: Tail
     return bare.undone
   end
   if parsed.set["--json"] == true then
-    local list: mut {Json.Value} = {}
+    local list: mut {string} = {}
     for _, file in ipairs(files) do
       local value: {string: Json.Value} = { name = file.name, size = file.size }
-      list[#list + 1] = value
+      list[#list + 1] = json_line(value)
     end
-    return bare.written(complain, to.out(json_line(Json.array(list))))
+    return bare.written(complain, to.out(table.concat(list)))
   end
   local lines: mut {{string}} = {}
   for _, file in ipairs(files) do
@@ -936,7 +936,7 @@ verb.spec = {
   bare = true,
   program_slot = verb.program_slot,
   takes = "status, whois, cert, ping, file, proxy, browse, run, connect or forward, and its options",
-  exits = "`tailscale` prints what the daemon answered, and nothing after; it exits 0 when it answered, 1 when the node is not running, no node has the address or name, the node has no name for a certificate, or a file waits on a name already there, 2 when it refuses its command line, 5 when the daemon could not be asked or refused, or a read or a write failed. Its proxy, browse and forward run until stopped: they exit 0 on a stop, 2 when they refuse the command line, 5 when the node could not join, the port could not be listened at, or the password file could not be read or its group or others may read it, and for browse when no browser is found or a managed policy sets its proxy. Its run exits with the program's status (126 where it cannot be run, 127 where it is not there), and connect 0 once the connection ended, 1 where it failed, 5 where no node runs.",
+  exits = "`tailscale` prints what the daemon answered, and nothing after; it exits 0 when it answered, 1 when the node is not running, no node has the address or name, the node has no name for a certificate, or a file waits on a name already there, 2 when it refuses its command line, 5 when the daemon could not be asked or refused, or a read or a write failed. Its proxy, browse and forward run until stopped: they exit 0 on a stop, 2 when they refuse the command line, 5 when the node could not join, the port could not be listened at, or the password file could not be read or its group or others may read it, and for browse when no browser is found or a managed policy sets its proxy. Its run exits with the program's status (126 where it cannot be run, 127 where it is not there), and connect 0 once the connection ended, 5 where it failed or no node runs.",
   passthrough = "its output is the daemon's answer, or it serves until stopped, so its exit status is the verdict (cmd/cosmic/tailscale_test.tl, cmd/cosmic/tailnet_test.tl)",
 }
 

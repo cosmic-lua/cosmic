@@ -149,7 +149,9 @@ end
 --- A root caller's program cannot change the program it runs, even under a grant to write all of a TMPDIR every user
 --- may search: neither write the file, change its mode, nor move its directory out of the run's cleanup.
 local function test_a_root_callers_program_cannot_change_its_own(tmp: string)
-  if sys.geteuid() ~= 0 then Test.skip("only a root caller's program runs as another user") end
+  if sys.geteuid() ~= 0 then
+    Test.skip("only a root caller's program runs as another user", "root")
+  end
   assert(Fs.write(tmp .. "/run.tl", [[
 local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
@@ -330,7 +332,7 @@ local function test_database_runs_a_sealed_file(tmp: string)
   assert(other.code == 125 and other.err:find("is not this program", 1, true) ~= nil, tostring(other.code) .. other.err)
 end
 
---- A database whose way the caller cannot search is refused, naming it.
+--- A database whose way the caller cannot search is a start that failed, naming it.
 local function test_a_database_the_caller_cannot_reach_is_refused(tmp: string)
   if sys.geteuid() == 0 then Test.skip("root searches every directory") end
   assert(Fs.mkdirs(tmp .. "/shut"))
@@ -338,7 +340,7 @@ local function test_a_database_the_caller_cannot_reach_is_refused(tmp: string)
   assert(sys.chmod(tmp .. "/shut", 0))
   local shut = cosmic(tmp, { "sandbox", "--database", tmp .. "/shut/p.db" })
   assert(sys.chmod(tmp .. "/shut", 448))
-  assert(shut.code == 2 and shut.err:find("shut", 1, true) ~= nil, tostring(shut.code) .. shut.err)
+  assert(shut.code == 125 and shut.err:find("shut", 1, true) ~= nil, tostring(shut.code) .. shut.err)
 end
 
 --- `--modules` seals exactly the modules it names, the first the main:

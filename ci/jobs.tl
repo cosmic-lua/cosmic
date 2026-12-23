@@ -12,12 +12,12 @@
 --- - `products=`, how many whole legs' products the gate compares.
 ---
 --- A train's share of the checked suites is ci/train_suites.tl's. A pull
---- request runs no `jobs`, which it would wait for: its two jobs are
+--- request runs no `jobs`, which it would wait for: its three jobs are
 --- [`Jobs.platform`]'s `pr`, which ci.yml spells
 --- (internal/build/workflows_test.tl compares them).
 local ChangedPaths = require("ci.changed_paths")
+local StepEnv = require("ci.step_env")
 local Env = require("cosmic.env")
-local Github = require("ci.github")
 local TrainSuites = require("ci.train_suites")
 
 local record Jobs
@@ -46,7 +46,8 @@ local MACOS <const>: Leg = { name = "macos-aarch64", runner = "macos-15", target
 --- caches, its verdicts, COSMIC_WORKER), `part` what of the leg it runs:
 --- `all`, `suite` (the native suite, its boundary, the sandbox probe and the
 --- credential proofs), `check` (the format check and the root caller's
---- tests) or `product` (assemble and the regressions).
+--- tests) or `product` (assemble and the regressions, and a pull request's
+--- `changed-core`).
 local function part_of(leg: Leg, part: string): string
   return ('{"name": "%s", "leg": "%s", "part": "%s", "runner": "%s", "target": "%s", "image": "%s"}'):format(
     if part == "all" or part == "suite" then leg.name else part end, leg.name, part, leg.runner, leg.target, leg.image)
@@ -78,7 +79,7 @@ function Jobs.platform(kind: string): string
     assert(kind == "pr" or kind == "train" or kind == "push", "no kind of run " .. kind)
     jobs[#jobs + 1] = part_of(X86_64, "suite")
     jobs[#jobs + 1] = part_of(X86_64, "check")
-    if kind == "train" then jobs[#jobs + 1] = part_of(X86_64, "product") end
+    if kind ~= "push" then jobs[#jobs + 1] = part_of(X86_64, "product") end
     if kind ~= "pr" then
       jobs[#jobs + 1] = part_of(AARCH64, "suite")
       jobs[#jobs + 1] = part_of(ALPINE_X86_64, "suite")
@@ -87,32 +88,32 @@ function Jobs.platform(kind: string): string
   return "[" .. table.concat(jobs, ", ") .. "]"
 end
 
---- The step, in `env`, with `git` and `host`'s outputs and lines: 0, or 1
+--- The step, in `env`, with `git` and `step`'s outputs and lines: 0, or 1
 --- where it cannot tell the run's jobs.
-function Jobs.choose(env: {string:string}, host: Github.Host, git: ChangedPaths.Git): integer
+function Jobs.choose(env: {string:string}, step: StepEnv.Step, git: ChangedPaths.Git): integer
   local event = env["GITHUB_EVENT_NAME"] or ""
   local on_main = env["GITHUB_REF"] == "refs/heads/main"
   if event == "push" then
-    host.output("platform=" .. Jobs.platform(if on_main then "push" else "train" end))
-    return if on_main then 0 else TrainSuites.choose(env, host, git) end
+    step.output("platform=" .. Jobs.platform(if on_main then "push" else "train" end))
+    return if on_main then 0 else TrainSuites.choose(env, step, git) end
   end
   if event ~= "schedule" and event ~= "workflow_dispatch" then
-    host.print("jobs: no jobs for a run on " .. event)
+    step.print("jobs: no jobs for a run on " .. event)
     return 1
   end
   local whole = event == "schedule" or on_main
   local macos = whole or env["MACOS"] == "true"
-  host.output("platform=" .. Jobs.platform(if macos then "full" else "dispatch" end))
-  host.output("products=" .. (if macos then "4" else "3" end))
-  host.output("checked=" .. (if whole then TrainSuites.unshared() else TrainSuites.matrix(0, true) end))
-  if not whole then host.output("join=run") end
+  step.output("platform=" .. Jobs.platform(if macos then "full" else "dispatch" end))
+  step.output("products=" .. (if macos then "4" else "3" end))
+  step.output("checked=" .. (if whole then TrainSuites.unshared() else TrainSuites.matrix(0, true) end))
+  if not whole then step.output("join=run") end
   return 0
 end
 
 --- `driver.tl jobs`, in the process's environment.
 function Jobs.command(_argv: {string}): integer
   local env = Env.all()
-  return Jobs.choose(env, Github.live(env), ChangedPaths.live_git(env))
+  return Jobs.choose(env, StepEnv.live(env), ChangedPaths.live_git(env))
 end
 
 return Jobs

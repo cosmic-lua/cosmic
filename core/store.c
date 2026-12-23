@@ -33,8 +33,8 @@
 #include "protobuf.h"
 #include "sign.h"
 #include "tls.h"
+#include "trust.h"
 #include "socket.h"
-#include "http.h"
 #include "json.h"
 #include "lexer.h"
 #include "guard.h"
@@ -275,7 +275,7 @@ static const struct raw_value {
   {"internal.cosmic.vector", cosmic_open_vector, 1},
   {"internal.cosmic.process", cosmic_open_process, 1},
   {"internal.cosmic.compress", cosmic_open_compress, 1},
-  {"internal.cosmic.http", cosmic_open_http, 1},
+  {"internal.cosmic.x509", cosmic_open_x509, 1},
   {"internal.cosmic.socket", cosmic_open_socket, 1},
   {"internal.cosmic.json", cosmic_open_json, 1},
   {"internal.cosmic.xml", cosmic_open_xml, 1},
