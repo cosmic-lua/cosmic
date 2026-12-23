@@ -53,6 +53,8 @@ local casts: {string: string} = {
     "_G is a record and rawset takes a map; the write is of a name the record does not declare",
   ["cosmic/time.tl:make_zone"] =
     "Teal's metatable record has no __metatable, which Lua reads; rawset takes a map",
+  ["cosmic/sqlite.tl:step_row"] = "as cells_of",
+  ["cosmic/sqlite.tl:all_rows"] = "as cells_of: a list of stored rows",
   ["cosmic/sqlite.tl:cells_of"] =
     "a stored row is a record with an array part for its slots, and the pinned release's grammar " ..
     "has no record with an array part that also implements Sqlite.Row",

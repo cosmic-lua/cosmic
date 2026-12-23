@@ -77,6 +77,9 @@ local DEFAULT_MESSAGE_BYTES <const> = 1024 * 1024
 --- The most bytes a receive out of time still reads of what has come.
 local MAX_LATE_BYTES <const> = 16 * 1024 * 1024
 
+--- The most bytes of a payload written in one write with its head.
+local JOINED_BYTES <const> = 8 * 1024
+
 --- The most frames a message received may come in.
 local MAX_FRAGMENTS <const> = 4096
 
@@ -385,8 +388,10 @@ local class Socket
       data = raw.mask(data, key)
     end
     self.conn:set_timeout(self.timeout_ns)
-    local ok, why = self.conn:write(head)
-    if ok and size > 0 then
+    -- One write for both, but where the join would copy much.
+    local joined = size <= JOINED_BYTES
+    local ok, why = self.conn:write(if joined then head .. data else head end)
+    if ok and not joined then
       -- Set again: a receive may have set its own as the first one waited.
       self.conn:set_timeout(self.timeout_ns)
       ok, why = self.conn:write(data)

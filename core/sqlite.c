@@ -2079,9 +2079,7 @@ static int statement_release (lua_State *L) {
  * slots a column: its kind ("integer", "number", "text", "blob" or
  * "null"), then its value (false for NULL). The table takes
  * `metatable`. cosmic/sqlite.tl's rows read it. */
-static int statement_row (lua_State *L) {
-  struct statement *s = checked_statement(L);
-  luaL_checktype(L, 2, LUA_TTABLE);
+static void push_row (lua_State *L, struct statement *s, int metatable) {
   int columns = sqlite3_data_count(s->stmt);
   lua_createtable(L, 2 * columns, 0);
   for (int i = 0; i < columns; i++) {
@@ -2102,7 +2100,7 @@ static int statement_row (lua_State *L) {
         int len = sqlite3_column_bytes(s->stmt, i);
         if (data == NULL && len > 0) {
           /* SQLite could not make the bytes: out of memory, not a value. */
-          return luaL_error(L, "sqlite: not enough memory");
+          luaL_error(L, "sqlite: not enough memory");
         }
         if (data == NULL) {
           lua_pushliteral(L, "");
@@ -2119,8 +2117,72 @@ static int statement_row (lua_State *L) {
     lua_rawseti(L, -3, 2 * i + 2);
     lua_rawseti(L, -2, 2 * i + 1);
   }
-  lua_pushvalue(L, 2);
+  lua_pushvalue(L, metatable);
   lua_setmetatable(L, -2);
+}
+
+static int statement_row (lua_State *L) {
+  struct statement *s = checked_statement(L);
+  luaL_checktype(L, 2, LUA_TTABLE);
+  push_row(L, s, 2);
+  return 1;
+}
+
+/* step_row(metatable): as step_result(), with the row a step stood on
+ * after "row", as row() builds it. */
+static int statement_step_row (lua_State *L) {
+  luaL_checktype(L, 2, LUA_TTABLE);
+  lua_settop(L, 2);
+  lua_pushvalue(L, 2);
+  lua_pushnil(L);
+  lua_replace(L, 2);
+  struct statement *s = checked_statement(L);
+  struct handle *h = s->owner;
+  begin_parkable_wait(L, h, 2);
+  if (s->rowed || !s->parkable) h->parks = false;
+  bool waits = !s->rowed && turn_taken(h, s);
+  int rc = SQLITE_BUSY;
+  if (!waits) {
+    rc = sqlite3_step(s->stmt);
+    settle(h, s, rc);
+    if (rc == SQLITE_ROW) {
+      s->rowed = true;
+      lua_pushvalue(L, lua_upvalueindex(6));
+      push_row(L, s, 3);
+      return 2;
+    }
+    if (rc == SQLITE_DONE) {
+      s->rowed = false;
+      lua_pushvalue(L, lua_upvalueindex(7));
+      return 1;
+    }
+  }
+  push_outcome(L, waits ? NULL : s->db, rc, h, 0);
+  return 1;
+}
+
+/* rest(metatable, out): appends the row the statement stands on, as
+ * row() builds it, and each row after it to the list `out`: "done", or
+ * the failure of the step that ended it, as step_result gives it. */
+static int statement_rest (lua_State *L) {
+  struct statement *s = checked_statement(L);
+  luaL_checktype(L, 2, LUA_TTABLE);
+  luaL_checktype(L, 3, LUA_TTABLE);
+  lua_settop(L, 3);
+  lua_Integer n = (lua_Integer)lua_rawlen(L, 3);
+  int rc = SQLITE_ROW;
+  while (rc == SQLITE_ROW) {
+    push_row(L, s, 2);
+    lua_rawseti(L, 3, ++n);
+    begin_wait(s->owner);
+    rc = sqlite3_step(s->stmt);
+  }
+  s->rowed = false;
+  if (rc == SQLITE_DONE) {
+    lua_pushvalue(L, lua_upvalueindex(7));
+    return 1;
+  }
+  push_outcome(L, s->db, rc, s->owner, 0);
   return 1;
 }
 
@@ -2170,6 +2232,8 @@ static const luaL_Reg statement_methods[] = {
   {"finalize", statement_finalize},
   {"release", statement_release},
   {"row", statement_row},
+  {"rest", statement_rest},
+  {"step_row", statement_step_row},
   {NULL, NULL},
 };
 

@@ -139,6 +139,11 @@ local record sqlite
     --- column, its kind then its value (`false` for NULL), with
     --- `metatable`. Empty where the statement stands on no row.
     row: function<T>(Statement, metatable: metatable<T>): T
+    --- As `step_result`, with the row after "row", as `row` gives it.
+    step_row: function<T>(Statement, metatable: metatable<T>): string | ExecResult, T?
+    --- The row the statement stands on and every row after it, each as
+    --- `row` gives it, appended to `out`: "done", or the failure.
+    rest: function<T>(Statement, metatable: metatable<T>, out: mut {T}): string | ExecResult
   end
 
   --- One database connection. Every call on a closed handle raises.

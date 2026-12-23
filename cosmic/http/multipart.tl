@@ -214,12 +214,12 @@ end
 --- Reads the two bytes after a delimiter: "end" for the closing `--`,
 --- "headers" for a line end.
 local function after_delimiter(p: Parser): (string) | (nil, Failure)
-  while #p.buf < 2 do
+  while #p.buf - p.at + 1 < 2 do
     if p.eof then return nil, Failure.new(TRUNCATED) end
     local ok, why = fill(p)
     if not ok then return nil, why end
   end
-  local two = p.buf:sub(1, 2)
+  local two = p.buf:sub(p.at, p.at + 1)
   if two == "--" then return "end" end
   if two == "\r\n" then return "headers" end
   return nil, Failure.new("multipart: a boundary is followed by neither -- nor a line end")
@@ -314,7 +314,7 @@ local function parse_headers(p: Parser, block: string, body: Stream.Reader): (Mu
     if lines > p.max_header_lines then
       return nil, Failure.new("multipart: a part has too many header lines")
     end
-    if line:find("[\r\n]") then
+    if line:find("\r", 1, true) ~= nil or line:find("\n", 1, true) ~= nil then
       return nil, Failure.new("multipart: a part header has a bare CR or LF")
     end
     if line:find("^[ \t]") then return nil, Failure.new("multipart: a part header is folded") end
@@ -372,24 +372,25 @@ end
 --- Reads the header block after a delimiter's line end and the part it
 --- describes; the buffer is left at the start of the body.
 local function read_part_headers(p: Parser, body: Stream.Reader): (Multipart.Part) | (nil, Failure)
-  local from = 1
+  local from = p.at
   while true do
     local at = p.buf:find("\r\n\r\n", from, true)
     if at ~= nil then
-      if at - 1 > p.max_header_bytes then
+      if at - p.at > p.max_header_bytes then
         return nil, Failure.new("multipart: a part's headers are longer than max_header_bytes")
       end
-      local block = p.buf:sub(3, at - 1)
-      p.buf = p.buf:sub(at + 4)
+      local block = p.buf:sub(p.at + 2, at - 1)
+      p.at = at + 4
       return parse_headers(p, block, body)
     end
-    if #p.buf > p.max_header_bytes + 4 then
+    local held = #p.buf - p.at + 1
+    if held > p.max_header_bytes + 4 then
       return nil, Failure.new("multipart: a part's headers are longer than max_header_bytes")
     end
     if p.eof then return nil, Failure.new(TRUNCATED) end
-    from = math.max(1, #p.buf - 2)
     local ok, why = fill(p)
     if not ok then return nil, why end
+    from = p.at + math.max(0, held - 3)
   end
 end
 
@@ -482,7 +483,7 @@ local class Parser is Multipart.Reader
       if not ok then return fail(self, why) end
     else
       -- "delimited": the delimiter is at `at` of the buffer.
-      self.buf, self.at = self.buf:sub(self.at + #self.delim), 1
+      self.at = self.at + #self.delim
     end
     local what, trouble = after_delimiter(self)
     if what == nil then return fail(self, trouble) end

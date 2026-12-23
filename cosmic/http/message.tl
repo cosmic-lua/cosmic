@@ -377,10 +377,17 @@ local function bound(name: string, value: integer?, default: integer): integer
   return value
 end
 
+--- The grammar of a reader with no options, by kind.
+local DEFAULTS <const>: mut {string: wire.Grammar} = {}
+
 --- `opts` as a [`wire.Grammar`] of a reader of `kind`; raises on a protocol
 --- that is no name and version, on `protocol` and `protocols` both or
 --- an empty list, and on a limit below 1.
 local function settings(opts: Message.Options?, kind: Message.Kind?): wire.Grammar
+  if opts == nil then
+    local held = DEFAULTS[kind or ""]
+    if held ~= nil then return held end
+  end
   local o: Message.Options = opts or {}
   local protocols = o.protocols or { o.protocol or "HTTP/1.1" }
   if o.protocols ~= nil and o.protocol ~= nil then
@@ -395,7 +402,7 @@ local function settings(opts: Message.Options?, kind: Message.Kind?): wire.Gramm
     accepted[protocol] = true
     if protocol == "HTTP/1.1" then accepted["HTTP/1.0"] = true end
   end
-  return {
+  local made: wire.Grammar = {
     accepted = accepted,
     head_bytes = bound("head_bytes", o.head_bytes, 64 * KIB),
     line_bytes = bound("line_bytes", o.line_bytes, 8 * KIB),
@@ -405,6 +412,8 @@ local function settings(opts: Message.Options?, kind: Message.Kind?): wire.Gramm
     lengthless = o.lengthless,
     kind = kind,
   }
+  if opts == nil then DEFAULTS[kind or ""] = made end
+  return made
 end
 
 --- The reader under all three: of `g.kind`, or of either kind.
@@ -651,12 +660,14 @@ end
 --- message of HTTP/1.1.
 local function written(first: string, fields: {Message.Field}, headers: {string: string | {string}},
                        body: string?, bodiless: boolean, chunkable: boolean): (string) | (nil, Failure)
-  local header_lines: mut {wire.Line} = {}
-  for _, field in ipairs(fields) do
-    header_lines[#header_lines + 1] = { name = field.name, value = field.value }
-  end
-  for _, line in ipairs(wire.lines(headers)) do
-    header_lines[#header_lines + 1] = line
+  local header_lines: {wire.Line} = wire.lines(headers)
+  if fields[1] ~= nil then
+    local all: mut {wire.Line} = {}
+    for i, field in ipairs(fields) do
+      all[i] = { name = field.name, value = field.value }
+    end
+    table.move(header_lines, 1, #header_lines, #all + 1, all)
+    header_lines = all
   end
   local sendable, trouble = wire.lines_trouble(header_lines)
   if not sendable then return nil, trouble end
@@ -664,7 +675,8 @@ local function written(first: string, fields: {Message.Field}, headers: {string:
   local coded = false
   for _, header in ipairs(header_lines) do
     local value = header.value
-    local lower = header.name:lower()
+    local size = #header.name
+    local lower = if size == 14 or size == 17 then header.name:lower() else "" end
     if lower == "content-length" then
       if given ~= nil then return nil, Failure.new("Content-Length is given twice") end
       given = wire.length_of(value)
@@ -701,7 +713,9 @@ local function written(first: string, fields: {Message.Field}, headers: {string:
     local length = "Content-Length: " .. tostring(#body)
     lines[#lines + 1] = length
   end
-  return table.concat(lines, "\r\n") .. "\r\n\r\n" .. (body or "")
+  lines[#lines + 1] = ""
+  lines[#lines + 1] = body or ""
+  return table.concat(lines, "\r\n")
 end
 
 --- `parts` as the bytes of a request, or nil and a [`Failure`] that

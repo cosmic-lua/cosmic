@@ -356,14 +356,10 @@ end
 
 local CANCELLED_WAIT <const> = "sqlite: the task was cancelled while it waited at a lock"
 
---- `statement` stepped once, as [`raw_sqlite.Statement.step_result`] does.
---- In a task of [`Poll.run`], a step that meets another connection's
---- lock before the run's first row waits by parking the task, so the
---- others run, and steps again, for as long as the handle waits
---- ([`Handle.busy_timeout`]); anywhere else the core waits, holding the thread.
-local function stepped(statement: raw_sqlite.Statement): string | raw_sqlite.ExecResult
-  local state = statement:step_result()
-  if state is string or state.parked ~= true then return state end
+--- `statement` stepped again as [`stepped`] says, after a step that
+--- parked with `parked`.
+local function waited(statement: raw_sqlite.Statement, parked: raw_sqlite.ExecResult): string | raw_sqlite.ExecResult
+  local state: string | raw_sqlite.ExecResult = parked
   local pause = pause_for(statement:wait_ns())
   while true do
     local turn = paused(pause)
@@ -376,17 +372,29 @@ local function stepped(statement: raw_sqlite.Statement): string | raw_sqlite.Exe
   end
 end
 
---- Steps `statement` once and gives `project` the row it stands on: the
---- projection, or `nil` and nil when the statement is done, or `nil` and
---- why when the step failed. [`Handle.rows`], [`Handle.map`] and
---- [`Handle.query`] all step through it, so they agree
---- on what a failure says.
-local function step_row<T>(statement: raw_sqlite.Statement,
-                           project: function(raw_sqlite.Statement): T): T?, Failure?
-  local state = stepped(statement)
-  if state is raw_sqlite.ExecResult then return nil, failed(state) end
+--- `statement` stepped once, as [`raw_sqlite.Statement.step_result`] does.
+--- In a task of [`Poll.run`], a step that meets another connection's
+--- lock before the run's first row waits by parking the task, so the
+--- others run, and steps again, for as long as the handle waits
+--- ([`Handle.busy_timeout`]); anywhere else the core waits, holding the thread.
+local function stepped(statement: raw_sqlite.Statement): string | raw_sqlite.ExecResult
+  local state = statement:step_result()
+  if state is string or state.parked ~= true then return state end
+  return waited(statement, state)
+end
+
+--- Steps `statement` once: the row it stands on, nil and nil when the
+--- statement is done, or nil and why when the step failed.
+local function step_row(statement: raw_sqlite.Statement): Row?, Failure?
+  local state, row = statement:step_row(stored_mt)
+  if row ~= nil then return row as Row, nil end -- checked: cast_refused
   if state == "done" then return nil, nil end
-  return project(statement), nil
+  if state is string then return cells_of(statement), nil end
+  if state.parked ~= true then return nil, failed(state) end
+  local after = waited(statement, state)
+  if after is raw_sqlite.ExecResult then return nil, failed(after) end
+  if after == "done" then return nil, nil end
+  return cells_of(statement), nil
 end
 
 -- How an object of this module is made: see the note on objects in
@@ -518,7 +526,7 @@ local class Query
       finish(self)
       return nil, closed
     end
-    local row, failure = step_row(self.statement, cells_of)
+    local row, failure = step_row(self.statement)
     if row ~= nil then return row end
     if failure == nil then
       self.ended = true
@@ -640,20 +648,15 @@ local function executed(handle: raw_sqlite.Handle, sql: string): Failure?
   return nil
 end
 
---- Every row of `statement` as `project` gives it, and the statement
---- released ([`raw_sqlite.Statement.release`]): the rows, or `nil` and why a step failed.
-local function each_row<T>(statement: raw_sqlite.Statement,
-                           project: function(raw_sqlite.Statement): T): ({T}) | (nil, Failure)
-  local out: mut {T} = {}
-  while true do
-    local row, failure = step_row(statement, project)
-    if row == nil then
-      statement:release()
-      if failure ~= nil then return nil, failure end
-      return out
-    end
-    out[#out + 1] = row
-  end
+--- Every row of `statement`, which has none taken yet: the rows, or nil
+--- and why a step failed. The first step may wait at a lock; the core
+--- reads the rest in one call.
+local function all_rows(statement: raw_sqlite.Statement): ({Row}) | (nil, Failure)
+  local state = stepped(statement)
+  local out: mut {Stored} = {}
+  if state == "row" then state = statement:rest(stored_mt, out) end
+  if state is raw_sqlite.ExecResult then return nil, failed(state) end
+  return out as {Row} -- checked: cast_refused
 end
 
 --- `values` bound to `statement`, which a [`Statement`] holds, or why
@@ -738,16 +741,10 @@ local class Statement
     local statement = self.statement
     local trouble = bound_to(statement, values)
     if trouble ~= nil then return nil, trouble end
-    local out: mut {Row} = {}
-    while true do
-      local row, failure = step_row(statement, cells_of)
-      if row == nil then
-        local _, _ = statement:reset()
-        if failure ~= nil then return nil, failure end
-        return out
-      end
-      out[#out + 1] = row
-    end
+    local out, failure = all_rows(statement)
+    local _, _ = statement:reset()
+    if out == nil then return nil, failure end
+    return out
   end
 
   --- The first row the statement yields, as [`Handle.one`] reads it: the
@@ -758,7 +755,7 @@ local class Statement
     local statement = self.statement
     local trouble = bound_to(statement, values)
     if trouble ~= nil then return nil, trouble end
-    local row, failure = step_row(statement, cells_of)
+    local row, failure = step_row(statement)
     local ended = rewound(statement, row ~= nil)
     if ended ~= nil then return nil, ended end
     if row ~= nil then return row end
@@ -881,7 +878,7 @@ local class Handle
   function one(self, sql: string, values?: {raw_sqlite.Param}): (Row) | (nil, Failure?)
     local statement, trouble = prepared(self.connection, sql, values, false, true)
     if statement == nil then return nil, trouble end
-    local row, failure = step_row(statement, cells_of)
+    local row, failure = step_row(statement)
     if row ~= nil then
       -- Stopped before its end, so in autocommit the statement commits at
       -- this reset, which returns a failure of the commit.
@@ -900,7 +897,10 @@ local class Handle
   function rows(self, sql: string, values?: {raw_sqlite.Param}): ({Row}) | (nil, Failure)
     local statement, trouble = prepared(self.connection, sql, values, false, true)
     if statement == nil then return nil, trouble end
-    return each_row(statement, cells_of)
+    local out, failure = all_rows(statement)
+    statement:release()
+    if out == nil then return nil, failure end
+    return out
   end
 
   --- Every row a query yields as `project` makes it: the list of what
