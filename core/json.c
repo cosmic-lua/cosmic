@@ -414,7 +414,7 @@ static enum problem push_value (struct decoding *d, yyjson_val *val,
 /* Sets each element of the array `val`, which `depth` others are open
  * around, in the table on top of the stack, from position `before` + 1;
  * or returns what decode refuses in one, the table left on top. */
-__attribute__((always_inline)) static inline enum problem set_elements (struct decoding *d, yyjson_val *val,
+static enum problem set_elements (struct decoding *d, yyjson_val *val,
                                          int depth, lua_Integer before) {
   size_t idx;
   size_t max;
@@ -431,7 +431,7 @@ __attribute__((always_inline)) static inline enum problem set_elements (struct d
 }
 
 /* Whether the key on top of the stack is in the table below it. */
-static inline bool has_key (lua_State *L) {
+static bool has_key (lua_State *L) {
   lua_pushvalue(L, -1);
   bool found = lua_rawget(L, -3) != LUA_TNIL;
   lua_pop(L, 1);
@@ -445,7 +445,7 @@ static inline bool has_key (lua_State *L) {
  * in the table before it goes in, one lookup more for each member, and a
  * member read as nil is set to `null_member`, and `*held` to true:
  * [`drop_nulls`] takes those out once the object is whole. */
-__attribute__((always_inline)) static inline enum problem set_members (struct decoding *d, yyjson_val *val,
+static enum problem set_members (struct decoding *d, yyjson_val *val,
                                         int depth, size_t repeat, bool check,
                                         bool *held) {
   lua_State *L = d->L;
