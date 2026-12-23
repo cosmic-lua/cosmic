@@ -651,12 +651,13 @@ end
 --- message of HTTP/1.1.
 local function written(first: string, fields: {Message.Field}, headers: {string: string | {string}},
                        body: string?, bodiless: boolean, chunkable: boolean): (string) | (nil, Failure)
-  local header_lines: mut {wire.Line} = {}
-  for _, field in ipairs(fields) do
-    header_lines[#header_lines + 1] = { name = field.name, value = field.value }
-  end
-  for _, line in ipairs(wire.lines(headers)) do
-    header_lines[#header_lines + 1] = line
+  local header_lines = wire.lines(headers)
+  if #fields > 0 then
+    local all: mut {wire.Line} = {}
+    for i, field in ipairs(fields) do
+      all[i] = { name = field.name, value = field.value }
+    end
+    header_lines = table.move(header_lines, 1, #header_lines, #all + 1, all)
   end
   local sendable, trouble = wire.lines_trouble(header_lines)
   if not sendable then return nil, trouble end
@@ -664,7 +665,9 @@ local function written(first: string, fields: {Message.Field}, headers: {string:
   local coded = false
   for _, header in ipairs(header_lines) do
     local value = header.value
-    local lower = header.name:lower()
+    -- Most names are told from the two looked for by their length alone.
+    local size = #header.name
+    local lower = if size == #"content-length" or size == #"transfer-encoding" then header.name:lower() else "" end
     if lower == "content-length" then
       if given ~= nil then return nil, Failure.new("Content-Length is given twice") end
       given = wire.length_of(value)
@@ -701,7 +704,10 @@ local function written(first: string, fields: {Message.Field}, headers: {string:
     local length = "Content-Length: " .. tostring(#body)
     lines[#lines + 1] = length
   end
-  return table.concat(lines, "\r\n") .. "\r\n\r\n" .. (body or "")
+  -- The blank line, and the body after it: one join copies the body once.
+  lines[#lines + 1] = ""
+  lines[#lines + 1] = body or ""
+  return table.concat(lines, "\r\n")
 end
 
 --- `parts` as the bytes of a request, or nil and a [`Failure`] that
