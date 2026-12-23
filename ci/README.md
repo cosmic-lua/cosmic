@@ -247,35 +247,25 @@ hand-over. See `.github/workflows/ci.yml` and its leg actions
 
 Orchestration copies `ci/` once per fixture into a separate, external
 fixture project, since each fixture needs a fresh working database; each runs
-on the pinned host `Proc.executable()` returns. Runner operation state is kept
-in a separately checked external database. The checked-in pin
+on the pinned host `Proc.executable()` returns. The checked-in pin
 (`cosmic-driver.pin`) is the production trust root; local development may
 preseed a temporary pin cache with a digest-verified locally built host, but
 that does not establish release publication or immutability.
 
 `platform` and `provenance` read their context from the environment
 rather than from positional arguments: `GITHUB_WORKSPACE` (the candidate
-checkout root), `GITHUB_RUN_ID`, `GITHUB_RUN_ATTEMPT`, `RUNNER_TEMP`,
+checkout root), `RUNNER_TEMP`,
 `COSMIC_WORKER` (the workflow sets this from `matrix.leg`, or to
 `provenance` for the join, in ci.yml's `ci` job), and, for `platform` only,
-`TARGET`. All driver state lives under `$RUNNER_TEMP/cosmic-ci/`: the operations database
-at `$RUNNER_TEMP/cosmic-ci/operations.db`, the platform work directory at
+`TARGET`. All driver state lives under `$RUNNER_TEMP/cosmic-ci/`, outside the candidate checkout: the platform work directory at
 `$RUNNER_TEMP/cosmic-ci/platform`, and the provenance products directory at
-`$RUNNER_TEMP/cosmic-ci/products`. `driver.tl summarize` needs only
-`RUNNER_TEMP`, since it runs whenever the driver bootstrapped, including
-after a failed self-check, when the rest of that contract may not hold; it
-appends the operations table to the file named by
-`GITHUB_STEP_SUMMARY` (or to stdout when that is unset); when the
-operations database does not exist yet it appends a note that it is
-unavailable and exits 0: no operation ran, which means the self-check
-failed first.
+`$RUNNER_TEMP/cosmic-ci/products`.
 
-[`Runner.phase`] owns the start and completion records of a platform or
-provenance phase. The orchestration callback chooses its work and returns
-an integer exit status; nested commands and in-process steps keep their
-own operation records. A returned failure keeps its status without another
-diagnostic. An exception records exit code 1 and its full text, also written
-to stderr. The operations database stays outside the candidate checkout.
+[`Runner.phase`] gives a platform or provenance phase's exit status. The
+orchestration callback chooses its work and returns an integer. A returned
+failure keeps its status without another diagnostic. An exception is exit
+code 1, its full text written to stderr. A nested command or in-process step
+that fails is named on stderr, with how it ended.
 
 A command that fails says why again where a reader finds it
 ([`ci/failures.tl`]): the lines of its output that say what failed
@@ -285,32 +275,24 @@ annotations and a block of the job's summary page, and are kept in
 `$RUNNER_TEMP/cosmic-ci/failures.txt`. A failed leg's step "say again what
 failed" (`driver.tl failures`) prints them just before the tree is moved
 back, so the log ends near the failure. The phases' build and check
-commands, as a suite does, keep their output in files beside the
-operations database (`said/`), which they say whole once they end. Each
-such command, and each suite and fixture, is named while it runs, in a file of `running/` beside the
-database, so a job cancelled or timed out under it still has the step
+commands, as a suite does, keep their output in files of
+`$RUNNER_TEMP/cosmic-ci/said/`, which they say whole once they end. Each
+such command, and each suite and fixture, is named while it runs, in a file of `running/` beside
+`said/`, so a job cancelled or timed out under it still has the step
 print the end of what that command said.
 
 Each suite a platform phase runs -- the native (`local`) suite, the
-checked and portable suites, and each fixture's `cosmic test` -- writes
-one row to the operations database's `suite_runs` table once it ends
-([`ci/suite_output.tl`] reads it from the suite's stdout): how it
-ended (`timeout` where the driver ended it, which keeps only the key
-parts; `fail` for any other nonzero exit, a passing summary notwithstanding;
-else `pass`, or `unreported` where it printed no summary), its exit
-status, its tests, `ran`, `stood`, `shared` and
-elapsed ms from `cosmic test`'s summary line, the key parts
-(host kernel, host, system, runtime, compiler, harness, ...) its
-`--census` key-parts line says, which every suite of the tree is run
-with, and, in `held`, what its `test: census:` line says the verdict
-cache it restored held: each set of key parts the cache's rows were
-kept under, and how many rows (`1994 rows under host kernel ...,
-harness e1t60000; 3 rows under no parts named`, or `no rows`). A
+checked and portable suites, and each fixture's `cosmic test` -- puts the
+tests it skipped, by reason, on the job's summary page
+([`ci/suite_output.tl`] reads them from the suite's stdout). Every suite of the
+tree is run with `--census`, so its log says its key parts and what the verdict
+cache it restored held: each set of key parts the cache's rows were kept under,
+and how many rows. A
 fixture that builds a checkout does not share its verdicts. Product,
 runtime, launcher and identity fixtures declare the artifacts they read;
 their keys follow those contents. The noexec fixture does too on Linux;
 its unsupported operation is omitted on macOS, where ordinary launcher
-coverage remains. `summarize` appends these rows as a second table.
+coverage remains.
 
 A fixture can leave figures with [`Fixture.figure`]. The job log shows them,
 each prefixed with the fixture's name, after the fixture runs. They appear
@@ -325,7 +307,6 @@ itself to.
 ci.yml, with its leg actions, runs:
 
 - `platform`, `provenance`: [`ci/orchestration.tl`]
-- `summarize`: [`ci/driver_commands.tl`]
 - `failures`: [`ci/failures.tl`]
 - `compiles-trim`, `verdicts-trim`: [`ci/compiles.tl`] and [`ci/verdicts.tl`],
   over [`ci/cache_trim.tl`]
@@ -343,9 +324,7 @@ ci.yml, with its leg actions, runs:
 
 The other workflows, by job, run:
 
-- prerelease.yml `follow`: `prerelease-follow`, [`ci/prerelease_follow.tl`]
-- prerelease.yml `sweep`: `prerelease-sweep`, [`ci/prerelease_sweep.tl`]
-- prerelease.yml `gate`: `prerelease-gate`, [`ci/prerelease_gate.tl`]
+- prerelease.yml `next`: `prerelease-next`, [`ci/prerelease_next.tl`]
 - prerelease.yml `publish`: `prerelease-stage`, `prerelease-publish` and
   `prerelease-vendor-libs`, [`ci/prerelease.tl`]
 - promote.yml `promote`: `release-promote`, [`ci/release_promote.tl`]
@@ -375,7 +354,7 @@ first and last steps through three composite actions:
 `.github/actions/leg-setup` (the container, the pinned zig, the zig
 build outputs and the driver), `.github/actions/leg-verdicts` (the
 host's name and main's verdicts) and
-`.github/actions/leg-teardown` (the driver's records, the container's
+`.github/actions/leg-teardown` (a failed run's diagnostics, the container's
 removal and the tree's move back). A composite action's status
 functions see only its own steps, so leg-teardown reads the job's
 status from an input (`job.status`).
@@ -436,7 +415,7 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
   No train runs macOS: five macOS runners serve every run, and nothing would
   land while jobs waited for one. A failure only macOS shows is met by main's
   next full run, and holds up the prerelease too. A green push to main starts
-  one where none started in six hours (`prerelease-follow`), beside the
+  one where none started in six hours (`prerelease-next`), beside the
   daily one.
   Of the checked suite and the checked narrowing suite, which repeat the
   native suite's tests on slower builds, a train runs one share of four each
@@ -481,9 +460,11 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
   At most two trains go at once ([`ci/train.tl`]). Where one is halved, the pull requests
   that were not on it ride one train, and a half of its own another, on top of
   that one; with no other to land, both halves go, each on main.
+  Where none is halved, what became ready since the first train left, or found no room in it, goes in the second, on
+  top of it, and need not wait for it to end. If the first does not land, the second is built again.
   While that is found out, a failed train that holds no suspects does not count as one of the two: the other pull requests ride
   a train of their own on main meanwhile, and it goes on where that one lands first. A second
-  failed one does keep them waiting, as main may be at fault, and so does a train made by hand on the failed one while that may still pass.
+  failed one does keep them waiting, as main may be at fault, and so does a second train, or one made by hand, that stands on the failed one while that may still pass.
 - **a push to main** runs what fills the caches: a train's `linux-x86_64` and `check`
   and the native suites of `linux-aarch64` and `alpine-x86_64`. Each suite
   saves its leg's zig outputs, and its verdicts and compiles where `carry` saved
@@ -496,7 +477,7 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
   the product) and the `checked` job's two phases, each whole. The gate
   compares the four products (`COSMIC_CI_PRODUCTS=4`), which
   prerelease.yml publishes: a prerelease is tested on all four legs, and
-  some hours behind main (`prerelease-follow`). The daily run and a manual run stand on the
+  some hours behind main (`prerelease-next`). The daily run and a manual run stand on the
   verdicts main's pushes left, as a push does (`COSMIC_CI_EVENT`); a push
   keeps no row of the portable suite, so that suite runs nearly whole.
   macOS's leg and the checked suites stand on the last daily run's. Sunday's,
@@ -663,7 +644,7 @@ takes that test's row out of the entry it saves.
 
 ### artifacts
 
-`ci-driver-<job>`, `portable-product-<job>` and
+`portable-product-<job>` and
 `platform-diagnostics-<job>` (named by the job, `matrix.name`, so the
 jobs of one leg keep theirs apart) are kept seven days. The `ci` join reads
 the products within the run, and prerelease.yml as the run completes;
@@ -712,7 +693,6 @@ the first tried once, with the clearing and sleeping step between them.
 [`ci/checks_seal.tl`]: checks_seal.tl
 [`ci/compiles.tl`]: compiles.tl
 [`ci/driver.tl`]: driver.tl
-[`ci/driver_commands.tl`]: driver_commands.tl
 [`ci/driver_fixture.tl`]: driver_fixture.tl
 [`ci/failed.tl`]: failed.tl
 [`ci/failures.tl`]: failures.tl
@@ -729,9 +709,7 @@ the first tried once, with the clearing and sleeping step between them.
 [`ci/orchestration.tl`]: orchestration.tl
 [`ci/place_tree.tl`]: place_tree.tl
 [`ci/prerelease.tl`]: prerelease.tl
-[`ci/prerelease_follow.tl`]: prerelease_follow.tl
-[`ci/prerelease_gate.tl`]: prerelease_gate.tl
-[`ci/prerelease_sweep.tl`]: prerelease_sweep.tl
+[`ci/prerelease_next.tl`]: prerelease_next.tl
 [`ci/ref_caches.tl`]: ref_caches.tl
 [`ci/release_promote.tl`]: release_promote.tl
 [`ci/run-local`]: run-local

@@ -10,6 +10,7 @@ local Sqlite = require("cosmic.sqlite")
 local Store = require("cosmic.store")
 local Test = require("cosmic.test")
 local searchable = require("internal.build.searchable")
+local ChildPolicy = require("internal.build.child_policy_fixture")
 
 Test.policy{
   profiles = { "cosmic" },
@@ -84,9 +85,9 @@ local function test_a_withheld_source_is_said_so_and_not_taken_for_absent(tmp: s
     cwd = tmp, env = Test.environment(), stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(120),
   })
   local ran = assert(Child.run(started.argv, started.options))
-  if ran.code == 125 and ((ran.stderr or ""):find("Landlock", 1, true) or (ran.stderr or ""):find("seccomp", 1, true) or
-      (ran.stderr or ""):find("not implemented", 1, true)) ~= nil then
-    Test.skip(ran.stderr or "")
+  local err = ran.stderr or ""
+  if ran.code == 125 and ChildPolicy.unsandboxable(err) then
+    Test.skip(err, ChildPolicy.need(err))
   end
   local out = ran.stdout or ""
   local function line(label: string): string
