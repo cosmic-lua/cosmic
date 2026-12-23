@@ -6,9 +6,9 @@
 --- started in. A worker whose module declares nothing that binds a host
 --- directory has such a root ([`internal.build.test_sandbox`]'s `own_scratch`: its
 --- scratch directory is a directory of the sandbox's own tmpfs, the tree
---- and the store files), and, with a `network` declared, a network
---- namespace of its own; a module that does not has its tests of a socket
---- file skipped there, naming the directories its root binds.
+--- and the store files), and, with `loopback` declared, a network
+--- namespace of its own. A module that binds a host directory has its tests of a socket
+--- file skipped there, naming the directories; one that declares no `loopback` has them fail.
 
 local type _net = require("cosmic.net")
 local Fs = require("cosmic.fs")
@@ -61,7 +61,7 @@ local function bound_directories(): {string}
 end
 
 --- Whether a TCP listener on the loopback is refused, as a worker's filter
---- refuses it where its module declares no `network`.
+--- refuses it where its module declares no `loopback`.
 local function listens_inet(): Probe
   local listener, why, errno = require("internal.cosmic.socket").listen({ kind = "tcp", host = "127.0.0.1", port = 0 }, 1)
   if listener == nil then
@@ -86,7 +86,7 @@ function unix_socket.refusal(dir: string): string?
   local reasons: mut {string} = {}
   local inet = listens_inet()
   if inet.refused then
-    reasons[#reasons + 1] = "its module declares no `network`, so it has no network namespace of " ..
+    reasons[#reasons + 1] = "its module declares no `loopback`, so it has no network namespace of " ..
       "its own, which a unix socket needs to be held"
   end
   local directories = bound_directories()
@@ -101,11 +101,17 @@ end
 
 --- Ends the running test as skipped ([`Test.skip`]) where the process
 --- cannot make a unix socket in `dir` ([`unix_socket.refusal`]); returns
---- where it can. Like every helper that skips for its test, it relies on
+--- where it can. A module that declares no `loopback` is refused by its own
+--- policy and not by the host, so its test fails, and the run names what to declare: a
+--- skip would leave it unrun on every host, with no run that says so. Like every helper that skips for its test, it relies on
 --- [`Test.skip`] raising under a runner, so nothing after it runs there; run
 --- outside a runner it returns and the test goes on, which is unsupported.
 --- @param dir a directory the process may make a socket file in
 function unix_socket.skip_if_refused(dir: string)
+  if listens(dir).refused and listens_inet().refused then
+    -- The run adds the declaration to write, as to any test refused so ([`internal.build.test_report`]'s `loopback_hint`).
+    error("the worker cannot make a unix socket: " .. sys.errno_message(sys.EPERM), 2)
+  end
   local why = unix_socket.refusal(dir)
   if why ~= nil then Test.skip(why) end
 end

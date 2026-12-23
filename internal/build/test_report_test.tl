@@ -373,6 +373,13 @@ local function test_a_failure_names_the_relative_paths_it_could_not_start()
     test_report.run_hint("bin/tool", true))
 end
 
+--- A refusal names the loopback declaration, and any other failure does not.
+local function test_a_refusal_names_the_loopback_declaration()
+  local said = test_report.loopback_hint("x_test:3: 127.0.0.1:0: Operation not permitted")
+  assert(said:find('declare Test.policy { loopback = { "127.0.0.1" } }', 1, true) ~= nil, said)
+  assert(test_report.loopback_hint("x_test:3: 127.0.0.1:0: Connection refused") == "")
+end
+
 --- A file in a directory is told the directory's grant too, for a test that reads more of it.
 local function test_a_file_in_a_directory_is_told_the_directory_grant()
   assert(test_report.tree_hint("a/b/c.txt") == "a/b/c.txt is not in this test's sandbox, though it is in the " ..

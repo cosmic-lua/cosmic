@@ -494,6 +494,15 @@ function test_report.unstarted_relative_paths(message: string): {string}
   return found
 end
 
+--- What a failure of a sandboxed test whose module declares no loopback address says where its `message` tells of a
+--- refusal (EPERM), "" otherwise: every socket of such a worker is refused. The errno is that of other refusals too, so
+--- the hint says what holds and not what the test did.
+function test_report.loopback_hint(message: string): string
+  if message:find(sys.errno_message(sys.EPERM), 1, true) == nil then return "" end
+  return "this test's module declares no loopback address, so its sandbox refuses every socket: if the test needs " ..
+    "one, declare Test.policy { loopback = { \"127.0.0.1\" } } (see cosmic docs cosmic.test)"
+end
+
 --- What a failure says of `path`, a file of the tree a test started that its sandbox does not let it run: the
 --- grant that lets it start the file. `readable` says the test declared it to read (`r`), so it is told it may read
 --- it and not run it; otherwise it is not in the sandbox at all.
