@@ -43,8 +43,14 @@
 --- Security: every URL of the flow must be https, or http to a loopback
 --- address; one on this machine (a loopback or unspecified address,
 --- `localhost` or a name under it) only where the endpoint is on it too.
---- The host is read, not looked up: a name that resolves to this machine,
---- its own name, and an address of its network interfaces are not caught.
+--- For an endpoint elsewhere, each request goes to a public address or
+--- fails, as [`Http.Options.public_only`] says: the server chooses the
+--- URLs, and may name a host that resolves into this machine's network. The
+--- endpoint's own host may be at any address and port, and so may those of
+--- [`McpOAuth.Options.private_hosts`]: list the authorization server there
+--- where it is on a private network, or reached through a proxy that the
+--- environment names. The authorization URL is the browser's to open, and
+--- is not looked up.
 --- The access token is sent only to the endpoint, and the refresh token
 --- only to the token endpoint of the issuer that gave it; no redirect is
 --- followed. The listener for the redirect responds to a request at another
@@ -115,6 +121,11 @@ local record McpOAuth
     scopes?: {string}
     --- Keeps tokens between runs; nil keeps them only in this session.
     store?: Store
+    --- The hosts besides the endpoint's own that the flow's requests may
+    --- reach at any address, each a name or an address with no port: an
+    --- authorization server on a private network. An endpoint on this
+    --- machine needs none.
+    private_hosts?: {string}
     --- How long each request of the flow may take (30 s).
     timeout_ns?: integer
     --- How long to wait for the person to sign in (5 minutes).
@@ -157,6 +168,23 @@ local function on_this_machine(host: string): boolean
   return true
 end
 
+--- Where the flow's requests may go, and for how long.
+local record Reach
+  --- Whether the endpoint is on this machine, and what it names may be too.
+  local_ok: boolean
+  --- For an endpoint elsewhere, the hosts that need not be at a public address.
+  private_hosts: {string}
+  timeout_ns: integer
+end
+
+--- What sends a request of the flow: [`Http.request`], to a public address or a host `reach` lists.
+local function sender(reach: Reach): Oauth.Request
+  if reach.local_ok then return Http.request end
+  return function(method: string, url: string, opts: Http.RequestOptions): (Http.Reply) | (nil, Failure)
+    return Http.request(method, url, { ...opts, public_only = true, private_hosts = reach.private_hosts })
+  end
+end
+
 --- `text`'s parts where it is a URL the flow may use: https, or http to a loopback address; no number that is no
 --- address in full, as a browser would read it as one; on this machine only where `local_ok` (the endpoint is too);
 --- no user, no fragment.
@@ -182,8 +210,8 @@ end
 
 --- The metadata document at `url`. Its `object` is nil where there is none: a 4xx, as many servers respond 401 or 403 for a
 --- path they do not serve, and the next URL is to be tried.
-local function fetch(url: string, timeout_ns: integer, what: string): (Oauth.Document) | (nil, Failure)
-  local got, why = Oauth.document(url, { timeout_ns = timeout_ns })
+local function fetch(url: string, reach: Reach, what: string): (Oauth.Document) | (nil, Failure)
+  local got, why = Oauth.document(url, { timeout_ns = reach.timeout_ns, request = sender(reach) })
   if got == nil then return nil, Failure.within(why, "mcp: oauth: " .. what) end
   if got.object == nil and got.status // 100 ~= 4 then
     return nil, Failure.new("mcp: oauth: " .. what .. ": HTTP " .. tostring(got.status) .. " from " .. url)
@@ -222,15 +250,15 @@ local function holds(resource: string, url: string, root: boolean): boolean
 end
 
 --- The protected resource metadata of the endpoint `url`: at `named`, or at its well-known URLs.
-local function resource_of(url: string, named: string?, timeout_ns: integer, local_ok: boolean):
+local function resource_of(url: string, named: string?, reach: Reach):
     (Resource) | (nil, Failure)
-  local parts, why = secure(url, "the endpoint", local_ok)
+  local parts, why = secure(url, "the endpoint", reach.local_ok)
   if parts == nil then return nil, why end
   local origin = Url.origin(parts.scheme, parts.host, parts.port)
   local at_root = origin .. "/.well-known/oauth-protected-resource"
   local tries: mut {string} = {}
   if named ~= nil then
-    local at, bad = secure(named, "resource_metadata", local_ok)
+    local at, bad = secure(named, "resource_metadata", reach.local_ok)
     if at == nil then return nil, bad end
     tries[1] = named
   else
@@ -241,7 +269,7 @@ local function resource_of(url: string, named: string?, timeout_ns: integer, loc
     tries[#tries + 1] = at_root
   end
   for _, each in ipairs(tries) do
-    local fetched, fwhy = fetch(each, timeout_ns, "protected resource metadata")
+    local fetched, fwhy = fetch(each, reach, "protected resource metadata")
     if fetched == nil then return nil, fwhy end
     local doc = fetched.object
     if doc ~= nil then
@@ -270,8 +298,8 @@ local record Issuer
 end
 
 --- The metadata of the authorization server `issuer`, its URLs tried in the order the spec gives.
-local function issuer_of(issuer: string, timeout_ns: integer, local_ok: boolean): (Issuer) | (nil, Failure)
-  local parts, why = secure(issuer, "the issuer", local_ok)
+local function issuer_of(issuer: string, reach: Reach): (Issuer) | (nil, Failure)
+  local parts, why = secure(issuer, "the issuer", reach.local_ok)
   if parts == nil then return nil, why end
   if parts.query ~= nil then
     return nil, Failure.new("mcp: oauth: the issuer " .. Json.quote(issuer) .. " has a query")
@@ -287,7 +315,7 @@ local function issuer_of(issuer: string, timeout_ns: integer, local_ok: boolean)
     origin .. "/.well-known/openid-configuration",
   } end
   for _, each in ipairs(tries) do
-    local fetched, fwhy = fetch(each, timeout_ns, "authorization server metadata")
+    local fetched, fwhy = fetch(each, reach, "authorization server metadata")
     if fetched == nil then return nil, fwhy end
     local doc = fetched.object
     if doc ~= nil then
@@ -307,9 +335,9 @@ local function issuer_of(issuer: string, timeout_ns: integer, local_ok: boolean)
       if not authorize is string or not token is string then
         return nil, Failure.new("mcp: oauth: the authorization server " .. issuer .. " names no authorization or token endpoint")
       end
-      local a, awhy = secure(authorize, "authorization_endpoint", local_ok)
+      local a, awhy = secure(authorize, "authorization_endpoint", reach.local_ok)
       if a == nil then return nil, awhy end
-      local t, twhy = secure(token, "token_endpoint", local_ok)
+      local t, twhy = secure(token, "token_endpoint", reach.local_ok)
       if t == nil then return nil, twhy end
       return { issuer = issuer, authorization_endpoint = authorize, token_endpoint = token,
         iss_required = doc["authorization_response_iss_parameter_supported"] == true }
@@ -499,18 +527,18 @@ local function tokens_of(got: Http.Reply, scopes: {string}, server: Issuer, reso
 end
 
 --- Posts the form `pairs_` to the token endpoint of `server`, as the client `client_id`.
-local function token_request(server: Issuer, pairs_: {Url.Pair}, client_id: string, timeout_ns: integer):
+local function token_request(server: Issuer, pairs_: {Url.Pair}, client_id: string, reach: Reach):
     (Http.Reply) | (nil, Failure)
-  local got, why = Oauth.post(server.token_endpoint, pairs_, { client_id = client_id, timeout_ns = timeout_ns })
+  local got, why = Oauth.post(server.token_endpoint, pairs_, { client_id = client_id,
+    timeout_ns = reach.timeout_ns, request = sender(reach) })
   if got == nil then return nil, Failure.within(why, "mcp") end
   return got
 end
 
 --- Signs in at `server` for `resource` with `scopes`: the person consents, and the code is traded for tokens.
 --- `endpoint` is the endpoint's URL: tokens whose `resource` is the endpoint itself keep none.
-local function sign_in(opts: McpOAuth.Options, endpoint: string, resource: string, server: Issuer, scopes: {string}):
-    (McpOAuth.Tokens) | (nil, Failure)
-  local timeout_ns = opts.timeout_ns or TIMEOUT_NS
+local function sign_in(opts: McpOAuth.Options, endpoint: string, resource: string, server: Issuer, scopes: {string},
+                       reach: Reach): (McpOAuth.Tokens) | (nil, Failure)
   local pkce, vwhy = Oauth.pkce()
   if pkce == nil then return nil, Failure.within(vwhy, "mcp") end
   local state, swhy = Oauth.random(16)
@@ -545,7 +573,7 @@ local function sign_in(opts: McpOAuth.Options, endpoint: string, resource: strin
     { name = "redirect_uri", value = redirect },
     { name = "code_verifier", value = pkce.verifier },
     { name = "resource", value = resource },
-  }, opts.client_id, timeout_ns)
+  }, opts.client_id, reach)
   if got == nil then return nil, twhy end
   return tokens_of(got, scopes, server, if resource ~= endpoint then resource else nil end)
 end
@@ -553,13 +581,21 @@ end
 --- The sign-in state of the endpoint `resource` (its URL, as the client uses it), signing in as `opts` says.
 function McpOAuth.new(resource: string, opts: McpOAuth.Options): McpOAuth.Auth
   if opts.client_id == "" then error("mcp: oauth: opts.client_id is empty", 2) end
-  local timeout_ns = opts.timeout_ns or TIMEOUT_NS
   local endpoint, ewhy = Url.parse(resource)
   if endpoint == nil then error("mcp: oauth: " .. ewhy.message, 2) end
   -- http, and URLs on this machine, only for an endpoint on this machine.
   local local_ok = on_this_machine(endpoint.host)
   local usable, uwhy = secure(resource, "the endpoint", local_ok)
   if usable == nil then error(uwhy.message, 2) end
+  local private_hosts: mut {string} = { endpoint.host }
+  for _, host in ipairs(opts.private_hosts or {}) do
+    -- One colon, or one past a bracket, is before a port.
+    if host == "" or host:find("^[^:]*:[^:]*$") ~= nil or host:find("]:", 1, true) ~= nil then
+      error("mcp: oauth: opts.private_hosts holds " .. Json.quote(host) .. ", which is no host with no port", 2)
+    end
+    private_hosts[#private_hosts + 1] = host
+  end
+  local reach: Reach = { local_ok = local_ok, private_hosts = private_hosts, timeout_ns = opts.timeout_ns or TIMEOUT_NS }
   local store = opts.store
   local tokens: McpOAuth.Tokens? = if store ~= nil then store.load(resource) else nil end
   -- Stored tokens for another resource are neither sent nor refreshed: this endpoint could replay them there.
@@ -596,7 +632,7 @@ function McpOAuth.new(resource: string, opts: McpOAuth.Options): McpOAuth.Auth
         { name = "grant_type", value = "refresh_token" },
         { name = "refresh_token", value = refresh },
         { name = "resource", value = held.resource or resource },
-      }, opts.client_id, timeout_ns)
+      }, opts.client_id, reach)
       got = body
     end
     -- A request cancelled while it refreshes still takes the answer: the server may have spent the refresh token
@@ -629,16 +665,16 @@ function McpOAuth.new(resource: string, opts: McpOAuth.Options): McpOAuth.Auth
     if status == 403 and said.error ~= "insufficient_scope" then
       return nil, Failure.new("mcp: oauth: the server refused the token (HTTP 403)")
     end
-    local found, why = resource_of(resource, said.resource_metadata, timeout_ns, local_ok)
+    local found, why = resource_of(resource, said.resource_metadata, reach)
     if found == nil then return nil, why end
-    local server, swhy = issuer_of(assert(found.authorization_servers[1]), timeout_ns, local_ok)
+    local server, swhy = issuer_of(assert(found.authorization_servers[1]), reach)
     if server == nil then return nil, swhy end
     local none: {string} = {}
     local wanted = said.scope or found.scopes or opts.scopes or none
     -- With the scopes already granted, so a new token does not lose them.
     local held = tokens
     if held ~= nil then wanted = union(held.scopes, wanted) end
-    local got, gwhy = sign_in(opts, resource, found.resource, server, wanted)
+    local got, gwhy = sign_in(opts, resource, found.resource, server, wanted, reach)
     if got == nil then return nil, gwhy end
     keep(got)
     return "signed_in"

@@ -593,6 +593,23 @@ local function test_a_remote_endpoint_cannot_aim_the_client_at_this_machine()
     local remedy, why = auth.challenged(401, 'Bearer resource_metadata="' .. named .. '"')
     assert(remedy == nil and why.message:find(said, 1, true) ~= nil, named .. ": " .. tostring(why))
   end
+  -- What a name resolves to is seen by the request: a URL off this machine's names goes to a public address, or to a
+  -- host listed. The endpoint's own may be anywhere.
+  local barred = "10.0.0.1 is a private address"
+  local bearer = 'Bearer resource_metadata="https://10.0.0.1:1/x"'
+  local remedy, why = auth.challenged(401, bearer)
+  assert(remedy == nil and why.message:find("^mcp: oauth: protected resource metadata: ") ~= nil and
+      why.message:find(barred, 1, true) ~= nil, tostring(why))
+  for resource, hosts in pairs({ ["https://mcp.example.com/mcp"] = { "10.0.0.1" }, ["https://10.0.0.1/mcp"] = { "other" } }) do
+    local listed = McpOAuth.new(resource, { client_id = "test-client", open = never, private_hosts = hosts, timeout_ns = Clock.ms(1) })
+    local none, past = listed.challenged(401, bearer)
+    assert(none == nil and past.message:find("private", 1, true) == nil, tostring(past))
+  end
+  for _, resource in ipairs({ "https://mcp.example.com/mcp", "http://127.0.0.1:1/mcp" }) do
+    Test.raises(function()
+      local _ = McpOAuth.new(resource, { client_id = "test-client", open = never, private_hosts = { "auth.internal:8443" } })
+    end, "no host with no port")
+  end
   -- An endpoint named so is on this machine too, and may name it.
   assert(McpOAuth.new("https://localhost:1/mcp", { client_id = "test-client", open = never }))
   local asked = 0
