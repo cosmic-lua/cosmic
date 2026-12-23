@@ -726,7 +726,8 @@ local function test_misses_finds_each_value_that_does_not_fit()
   assert(misses_of({ either = { dot = 1 }, rows = { 1 } }, FAULTY) == "")
 end
 
---- Benches of 10000 lines of JSON, some 1.8 MB: the text decoded, and the values it holds checked and copied by a spec.
+-- Benches of 10000 lines of JSON, some 1.8 MB: the text decoded, and the values it holds checked and copied by a spec.
+
 local ARTISTS <const> = Shape.list(ARTIST.spec)
 
 local function artist_lines(): string
