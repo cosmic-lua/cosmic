@@ -137,3 +137,24 @@ local function test_integer_failure_names_the_byte_at_fault()
   local _, long = Number.integer("99999999999999999999")
   assert(assert(long).column == nil)
 end
+
+local function test_wrapping_arithmetic_keeps_the_low_64_bits()
+  local top, bottom = math.maxinteger, math.mininteger
+  local cases: {{integer}} = {
+    -- a, b, sum, difference, product
+    { 2, 3, 5, -1, 6 },
+    { top, 1, bottom, top - 1, top },
+    { bottom, -1, top, bottom + 1, bottom },
+    { bottom, bottom, 0, 0, 0 },
+    { top, top, -2, 0, 1 },
+    { 0, bottom, bottom, bottom, 0 },
+    { 0x9e3779b97f4a7c15, 0xbf58476d1ce4e5b9, 0x5d8fc1269c2f61ce, 0xdedf324c6265965c, 0xd67411c46c86742d },
+  }
+  for _, case in ipairs(cases) do
+    local a, b = assert(case[1]), assert(case[2])
+    local at = ("%d and %d"):format(a, b)
+    assert(Number.wrapping_add(a, b) == case[3], at)
+    assert(Number.wrapping_sub(a, b) == case[4], at)
+    assert(Number.wrapping_mul(a, b) == case[5], at)
+  end
+end

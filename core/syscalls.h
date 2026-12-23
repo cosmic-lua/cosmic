@@ -735,6 +735,20 @@ COSMIC_SYSCALL(setrlimit, 3);
 COSMIC_SYSCALL(entropy, 1);
 
 /*
+ * --- Makes the state of a xoshiro256** generator from a seed, by splitmix64.
+ * ---@param seed integer the seed
+ * ---@return {integer} state the four state words
+ */
+COSMIC_SYSCALL(rand_seed, 1);
+
+/*
+ * --- Draws the next 64 bits of a xoshiro256** generator.
+ * ---@param state {integer} the four state words, which the call advances in place
+ * ---@return integer bits the bits
+ */
+COSMIC_SYSCALL(rand_bits, 1);
+
+/*
  * --- Draws `count` values from a xoshiro256** generator, as cosmic.rand's
  * --- seeded sources do. The generator is its four state words, an array
  * --- of four integers, which the call leaves as the draws advanced them. A value is what one single draw of that kind

@@ -12,7 +12,6 @@
 #include "crypto.h"
 #include "lauxlib.h"
 #include "meta.h"
-#include "pb_decode.h"
 #include "simd_text.h"
 
 #define MESSAGE_TYPE "cosmic.protobuf.message"
@@ -104,15 +103,44 @@ static void counted (char *into, size_t size, lua_Integer n, const char *noun) {
   snprintf(into, size, "%" PRId64 " %s%s", (int64_t)n, noun, n == 1 ? "" : "s");
 }
 
-/* Why a varint nanopb refused could not be read: `long_one` where it
- * holds more bits than it may. */
-static const char *varint_trouble (pb_istream_t *stream, const char *long_one) {
-  return strcmp(PB_GET_ERROR(stream), "varint overflow") == 0
-           ? long_one
-           : "the bytes end inside a varint";
+/* Bytes being read: those left are at[0..left). */
+struct input {
+  const char *at;
+  size_t left;
+};
+
+/* Reads a varint into `*value` and moves past it. NULL, or why there is
+ * none, where `*value` is as it was: the bytes end inside it, or it holds
+ * more than 64 bits, of which the tenth byte has the last alone. */
+static const char *read_varint (struct input *in, uint64_t *value) {
+  uint64_t bits = 0;
+  for (unsigned shift = 0; in->left > 0; shift += 7) {
+    unsigned char byte = (unsigned char)*in->at;
+    in->at += 1;
+    in->left -= 1;
+    if (shift == 63 && byte > 1) {
+      return "a varint holds more than 64 bits";
+    }
+    bits |= (uint64_t)(byte & 0x7f) << shift;
+    if (byte < 0x80) {
+      *value = bits;
+      return NULL;
+    }
+  }
+  return "the bytes end inside a varint";
 }
 
-static const char long_varint[] = "a varint holds more than 64 bits";
+/* Reads the little-endian integer of `width` bytes, which are left, and
+ * moves past it. */
+static uint64_t read_fixed (struct input *in, size_t width) {
+  uint64_t bits = 0;
+  for (size_t i = 0; i < width; i++) {
+    bits |= (uint64_t)(unsigned char)in->at[i] << (8 * i);
+  }
+  in->at += width;
+  in->left -= width;
+  return bits;
+}
 
 /* Reads the fields in `size` bytes at `offset` of `data`. With `m`,
  * they go into it from entry `*at`, each chained to the field before
@@ -122,23 +150,20 @@ static const char long_varint[] = "a varint holds more than 64 bits";
 static bool read_fields (const char *data, size_t offset, size_t size,
                          struct message *m, size_t *at, lua_Integer max_fields,
                          char why[why_size]) {
-  const pb_byte_t *base = (const pb_byte_t *)data;
-  pb_istream_t stream = pb_istream_from_buffer(base + offset, size);
+  struct input in = {data + offset, size};
   /* An entry is named by an int32_t, and a message has two slots for each. */
   if (max_fields > INT32_MAX / 2) {
     max_fields = INT32_MAX / 2;
   }
   for (;;) {
-    int64_t byte = (int64_t)((const pb_byte_t *)stream.state - base) + 1;
-    if (stream.bytes_left == 0) {
+    int64_t byte = (int64_t)(in.at - data) + 1;
+    if (in.left == 0) {
       return true;
     }
-    /* The key is read whole, not through pb_decode_tag, which takes one
-     * of more than 32 bits where they repeat its 32nd. */
     uint64_t key = 0;
-    if (!pb_decode_varint(&stream, &key)) {
-      snprintf(why, why_size, "protobuf: byte %" PRId64 ": %s", byte,
-               varint_trouble(&stream, long_varint));
+    const char *trouble = read_varint(&in, &key);
+    if (trouble != NULL) {
+      snprintf(why, why_size, "protobuf: byte %" PRId64 ": %s", byte, trouble);
       return false;
     }
     if (key >> 3 > (uint64_t)max_number) {
@@ -147,7 +172,7 @@ static bool read_fields (const char *data, size_t offset, size_t size,
                (int)max_number);
       return false;
     }
-    pb_wire_type_t wire = (pb_wire_type_t)(key & 7);
+    int wire = (int)(key & 7);
     uint32_t number = (uint32_t)(key >> 3);
     if (number == 0) {
       snprintf(why, why_size, "protobuf: byte %" PRId64 ": a field number of 0",
@@ -162,66 +187,47 @@ static bool read_fields (const char *data, size_t offset, size_t size,
     }
     uint64_t value = 0;
     size_t length = 0;
-    if (wire == PB_WT_VARINT) {
-      if (!pb_decode_varint(&stream, &value)) {
+    if (wire == wire_varint || wire == wire_len) {
+      trouble = read_varint(&in, &value);
+      if (trouble != NULL) {
         snprintf(why, why_size, "protobuf: byte %" PRId64 ": field %" PRIu32 ": %s",
-                 byte, number, varint_trouble(&stream, long_varint));
+                 byte, number, trouble);
         return false;
       }
-    } else if (wire == PB_WT_64BIT || wire == PB_WT_32BIT) {
-      size_t width = wire == PB_WT_64BIT ? 8 : 4;
-      if (stream.bytes_left < width) {
+    }
+    if (wire == wire_fixed64 || wire == wire_fixed32) {
+      size_t width = wire == wire_fixed64 ? 8 : 4;
+      if (in.left < width) {
         snprintf(why, why_size,
                  "protobuf: byte %" PRId64
                  ": the bytes end inside the %d bytes of field %" PRIu32,
                  byte, (int)width, number);
         return false;
       }
-      uint32_t four = 0;
-      bool read = width == 8 ? pb_decode_fixed64(&stream, &value)
-                             : pb_decode_fixed32(&stream, &four);
-      (void)read; /* The bytes are there. */
-      if (width == 4) {
-        value = four;
-      }
-    } else if (wire == PB_WT_STRING) {
-      uint32_t declared = 0;
-      if (!pb_decode_varint32(&stream, &declared)) {
-        /* A length of more than 32 bits passes the end as any other too long. */
-        if (strcmp(PB_GET_ERROR(&stream), "varint overflow") == 0) {
-          snprintf(why, why_size,
-                   "protobuf: byte %" PRId64 ": the length of field %" PRIu32
-                   " passes the end of the bytes",
-                   byte, number);
-        } else {
-          snprintf(why, why_size,
-                   "protobuf: byte %" PRId64 ": field %" PRIu32 ": %s", byte,
-                   number, "the bytes end inside a varint");
-        }
-        return false;
-      }
-      if (declared > stream.bytes_left) {
+      value = read_fixed(&in, width);
+    } else if (wire == wire_len) {
+      if (value > in.left) {
         snprintf(why, why_size,
                  "protobuf: byte %" PRId64 ": the length of field %" PRIu32
                  " passes the end of the bytes",
                  byte, number);
         return false;
       }
-      value = (uint64_t)((const pb_byte_t *)stream.state - base);
-      length = declared;
-      bool skipped = pb_read(&stream, NULL, length);
-      (void)skipped; /* The bytes are there. */
-    } else if ((int)wire == 3 || (int)wire == 4) {
+      length = (size_t)value;
+      value = (uint64_t)(in.at - data);
+      in.at += length;
+      in.left -= length;
+    } else if (wire == 3 || wire == 4) {
       snprintf(why, why_size,
                "protobuf: byte %" PRId64 ": field %" PRIu32
                " is a group (wire type %d), which is not read",
-               byte, number, (int)wire);
+               byte, number, wire);
       return false;
-    } else {
+    } else if (wire != wire_varint) {
       snprintf(why, why_size,
                "protobuf: byte %" PRId64 ": field %" PRIu32
                " has wire type %d, which the format does not have",
-               byte, number, (int)wire);
+               byte, number, wire);
       return false;
     }
     if (m != NULL) {
@@ -317,18 +323,18 @@ static int protobuf_decode_varint (lua_State *L) {
   lua_Integer start = luaL_checkinteger(L, 2);
   luaL_argcheck(L, start >= 1, 2, "no position");
   size_t offset = (lua_Unsigned)start - 1 > size ? size : (size_t)start - 1;
-  pb_istream_t stream =
-    pb_istream_from_buffer((const pb_byte_t *)data + offset, size - offset);
+  struct input in = {data + offset, size - offset};
   uint64_t value = 0;
-  if (!pb_decode_varint(&stream, &value)) {
+  const char *trouble = read_varint(&in, &value);
+  if (trouble != NULL) {
     lua_pushnil(L);
-    lua_pushfstring(L, "protobuf: %s", varint_trouble(&stream, long_varint));
+    lua_pushfstring(L, "protobuf: %s", trouble);
     return 2;
   }
   lua_createtable(L, 0, 2);
   lua_pushinteger(L, (lua_Integer)value);
   lua_setfield(L, -2, "value");
-  lua_pushinteger(L, (lua_Integer)(size - stream.bytes_left) + 1);
+  lua_pushinteger(L, (lua_Integer)(size - in.left) + 1);
   lua_setfield(L, -2, "next");
   return answer(L);
 }
@@ -636,13 +642,13 @@ static int repeated (lua_State *L, enum kind kind, uint8_t wire, size_t width) {
       push_one(L, kind, e->value);
       lua_rawseti(L, -2, ++found);
     } else if (e->wire == wire_len && width == 0) {
-      pb_istream_t stream = pb_istream_from_buffer(
-        (const pb_byte_t *)m->data + e->value, e->length);
-      while (stream.bytes_left > 0) {
+      struct input in = {m->data + e->value, e->length};
+      while (in.left > 0) {
         uint64_t value = 0;
-        if (!pb_decode_varint(&stream, &value)) {
+        const char *trouble = read_varint(&in, &value);
+        if (trouble != NULL) {
           snprintf(why, why_size, "protobuf: packed field %" PRId64 ": %s",
-                   (int64_t)number, varint_trouble(&stream, long_varint));
+                   (int64_t)number, trouble);
           return refuse(L, why);
         }
         push_one(L, kind, value);
@@ -657,15 +663,9 @@ static int repeated (lua_State *L, enum kind kind, uint8_t wire, size_t width) {
                  (int64_t)number, bytes, (int)width);
         return refuse(L, why);
       }
-      pb_istream_t stream = pb_istream_from_buffer(
-        (const pb_byte_t *)m->data + e->value, e->length);
-      while (stream.bytes_left > 0) {
-        uint64_t value = 0;
-        uint32_t four = 0;
-        bool read = width == 8 ? pb_decode_fixed64(&stream, &value)
-                               : pb_decode_fixed32(&stream, &four);
-        (void)read; /* The bytes are there. */
-        push_one(L, kind, width == 8 ? value : four);
+      struct input in = {m->data + e->value, e->length};
+      while (in.left > 0) {
+        push_one(L, kind, read_fixed(&in, width));
         lua_rawseti(L, -2, ++found);
       }
     }

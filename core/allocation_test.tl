@@ -1040,7 +1040,7 @@ local function test_hash_leaves_nothing_whenever_an_allocation_fails()
   assert_c_heap(bytes, blocks, "HMAC hashing under refusal")
 end
 
---- nanopb reads from the bytes it is given and allocates nothing. A message is one userdata that holds its
+--- A read of the bytes allocates nothing. A message is one userdata that holds its
 --- fields, and each value a binding returns is a string or a table of Lua's own, so a refusal of any raises and leaves no C memory.
 local function test_protobuf_leaves_nothing_whenever_an_allocation_fails()
   local inner = assert(Protobuf.writer():string(1, "a"):int(2, 7):encode())
