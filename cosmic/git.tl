@@ -2778,9 +2778,19 @@ local function wanted_tips(order: {string}, found: {string:string}): {string}
   return tips
 end
 
---- Whether commit `a` is newer than `b`: newer ones are walked first.
-local function newer(a: Git.Commit, b: Git.Commit): boolean
-  return a.committer.time > b.committer.time
+--- A commit to walk, the `turn`th put in the queue.
+local record Queued
+  commit: Git.Commit
+  turn: integer
+end
+
+--- Whether `a` is walked before `b`: the newer commit, and of those made
+--- in one second the one queued first, so that a tip's parent waits for
+--- the haves that may reach it.
+local function walked_before(a: Queued, b: Queued): boolean
+  local x, y = a.commit.committer.time, b.commit.committer.time
+  if x ~= y then return x > y end
+  return a.turn < b.turn
 end
 
 local class Repository is Git.Repo
@@ -4524,8 +4534,8 @@ local class Repository is Git.Repo
     local known: mut {string:Git.Commit} = {}
     local queued: mut {string:boolean} = {}
     -- A heap, as a store may have a ref at each of many thousand commits.
-    local queue: mut {integer:Git.Commit} = {}
-    local size = 0
+    local queue: mut {integer:Queued} = {}
+    local size, turns = 0, 0
     local function enqueue(oid: string): (true) | (nil, Failure)
       local c = known[oid]
       if c == nil then
@@ -4535,7 +4545,8 @@ local class Repository is Git.Repo
         c = read
       end
       size = size + 1
-      Heap.push(queue, size, c, newer)
+      turns = turns + 1
+      Heap.push(queue, size, { commit = c, turn = turns }, walked_before)
       queued[oid] = true
       return true
     end
@@ -4558,7 +4569,7 @@ local class Repository is Git.Repo
       if flags[oid] == 1 then interesting = interesting + 1 end
     end
     while interesting > 0 do
-      local c = Heap.pop(queue, size, newer)
+      local c = Heap.pop(queue, size, walked_before).commit
       size = size - 1
       queued[c.oid] = nil
       local f = flags[c.oid]!
@@ -4620,14 +4631,14 @@ local class Repository is Git.Repo
           if be ~= nil then
             if be.oid == e.oid then
               same = true
-            elseif be.mode == "40000" then
+            elseif is_tree_mode(be.mode) then
               subs[#subs + 1] = be.oid
             end
           end
         end
         if same then
           -- the base holds it, and so does the remote
-        elseif e.mode == "40000" then
+        elseif is_tree_mode(e.mode) then
           local ok, strouble = self:tree_objects(e.oid, subs, sent, into)
           if ok == nil then return nil, strouble end
         else

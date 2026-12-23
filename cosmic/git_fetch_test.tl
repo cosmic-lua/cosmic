@@ -513,11 +513,13 @@ local function test_fetch_cuts_and_deepens_the_history(tmp: string)
   assert(repo:rev("refs/remotes/origin/main") == THIRD and not repo:has(SECOND))
   assert(#assert(repo:log({ from = THIRD })) == 1)
   -- An uncut whose parents the pack lacks is refused, and the cut stays.
+  sent = {}
   local _, lacking = repo:fetch(URL, { "refs/heads/main" }, {
-    timeout_ns = Clock.seconds(30), depth = 5,
+    timeout_ns = Clock.seconds(30), depth = 5, sent = sent,
     script = { advertised_with(refs, CAPS), packed_after(pkt("unshallow " .. THIRD .. "\n") .. "0000", seal({}, 0)),
       packed_after(pkt("unshallow " .. THIRD .. "\n") .. "0000", seal({}, 0)) },
   })
+  assert(#sent == 3, "requests sent: " .. tostring(#sent))
   assert(tostring(lacking):find("uncut " .. THIRD .. " but sent no parents", 1, true) ~= nil, tostring(lacking))
   assert(Fs.read(root .. "/.git/shallow") == THIRD .. "\n")
   -- Its pack was never kept.
@@ -872,15 +874,15 @@ end
 local function test_fetch_looks_into_the_trees_a_pack_leaves_out(tmp: string)
   local zip = function(s: string): string return assert(Compress.encode("zlib", s)) end
   for _, case in ipairs({ { mode = "40000", reached = false }, { mode = "040000", reached = false },
-      { mode = "40000", reached = true } }) do
+      { mode = "40000", reached = true }, { mode = "040000", reached = true } }) do
     local reached = case.reached
     local root = tmp .. "/r" .. case.mode .. tostring(reached)
     empty(root)
     local gone = blob_oid("gone\n")
     local inner = loose(root, "tree", tree_entry("100644", "gone", gone))
-    local middle = loose(root, "tree", tree_entry("40000", "inner", inner))
+    local middle = loose(root, "tree", tree_entry(case.mode, "inner", inner))
     if reached then
-      local base = loose(root, "commit", commit_text(loose(root, "tree", tree_entry("40000", "was", middle)), {}))
+      local base = loose(root, "commit", commit_text(loose(root, "tree", tree_entry(case.mode, "was", middle)), {}))
       assert(Fs.mkdirs(root .. "/.git/refs/heads"))
       assert(Fs.write(root .. "/.git/refs/heads/main", base .. "\n"))
     end
@@ -950,6 +952,39 @@ local function test_fetch_takes_a_shallow_remotes_cut_where_parents_are_absent(t
   assert(Fs.read(tmp .. "/r/.git/shallow") == THIRD .. "\n")
 end
 
+--- Commits of one second: a have that reaches the tip's parent is walked
+--- before it, however many haves there are.
+local function test_pack_walks_commits_of_one_second(tmp: string)
+  local root = tmp .. "/r"
+  empty(root)
+  local tree = loose(root, "tree", "")
+  local function commit(message: string, parents: {string}): string
+    return loose(root, "commit", commit_text(tree, parents) .. message)
+  end
+  local base = commit("base", {})
+  local tip = commit("tip", { base })
+  local beside = commit("beside", { base })
+  local repo = assert(Git.open(root))
+  for place = 1, 12 do
+    local haves: mut {string} = {}
+    for i = 1, 12 do
+      haves[#haves + 1] = if i == place then beside else commit("apart " .. tostring(i), {}) end
+    end
+    local _, count = assert(repo:pack({ tip }, haves))
+    assert(count == 1, "the have at " .. tostring(place) .. ", objects packed: " .. tostring(count))
+  end
+end
+
+--- A pack holds what is beneath a tree whose mode has a zero before it.
+local function test_pack_goes_into_a_tree_of_a_padded_mode(tmp: string)
+  local root = tmp .. "/r"
+  empty(root)
+  local inner = loose(root, "tree", tree_entry("100644", "x", loose(root, "blob", "x\n")))
+  local tip = loose(root, "commit", commit_text(loose(root, "tree", tree_entry("040000", "d", inner)), {}))
+  local _, count = assert(assert(Git.open(root)):pack({ tip }, {}))
+  assert(count == 4, "objects packed: " .. tostring(count))
+end
+
 --- What a ref is at is taken for whole, with one request: HEAD on no
 --- branch, and a ref packed under a name that is a directory too.
 local function test_fetch_takes_what_a_ref_is_at_for_whole(tmp: string)
@@ -959,6 +994,8 @@ local function test_fetch_takes_what_a_ref_is_at_for_whole(tmp: string)
       packed = function(git: string)
         assert(Fs.mkdirs(git .. "/refs/heads/topic"))
         assert(Fs.write(git .. "/packed-refs", THIRD .. " refs/heads/topic\n"))
+        -- A HEAD that names no ref is passed over.
+        assert(Fs.write(git .. "/HEAD", "ref: refs/heads/a..b\n"))
       end,
   }) do
     local repo = killed_store(tmp .. "/" .. name, source, THIRD)
