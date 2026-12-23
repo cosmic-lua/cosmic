@@ -23,7 +23,7 @@ end
 
 --- Only a table literal gives a `pages`: an assignment to a field of that name is of another record.
 local function test_an_assigned_field_is_no_pages()
-  assert(named('State.pages = "a"\nf({ ["pages"] = "b" })\n') == "")
+  assert(named('State.pages = "a"\nf({ ["pages"] = "b" })\n') == "b")
 end
 
 --- The operators that pass a value on, an index by a string, and a local given its value after it is declared.
@@ -59,6 +59,20 @@ local function test_a_name_reached_through_several_steps_is_followed()
   assert(named(head .. "f({ pages = Names.other.docs_module })\n", modules) == "b")
   assert(named(head .. "local other = Names.other\nlocal page = other.docs_module\nf({ pages = page })\n", modules) == "b")
   assert(named('local own = { page = "c" }\nf({ pages = own.page })\n') == "c")
+end
+
+--- A module that returns another's table, whole or spread into its own, has its fields; so has one that assigns a field
+--- by its name in brackets.
+local function test_a_module_that_returns_anothers_table_has_its_fields()
+  local modules = {
+    third = 'return { page = "a" }\n',
+    whole = 'local Third = require("third")\nlocal v = Third\nreturn v\n',
+    spread = 'local Third = require("third")\nreturn { ...Third, own = "b" }\n',
+    late = 'local late = {}\nlate["page"] = "c"\nreturn late\n',
+  }
+  assert(named('f({ pages = require("whole").page })\n', modules) == "a")
+  assert(named('f({ pages = require("spread").page })\nf({ pages = require("spread").own })\n', modules) == "a b")
+  assert(named('f({ pages = require("late").page })\n', modules) == "c")
 end
 
 --- Names bound through each other end, and give every string on the way.

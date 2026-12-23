@@ -3,12 +3,13 @@
 --- closure of main.
 ---
 --- The value is followed through what the sources write: a local, a field of a table, a module a `require` of a literal
---- name reaches, either side of an `or` or an `and`, an arm of an `if`, and any chain of these
+--- name reaches, either side of an `or`, the last of an `and`, an arm of an `if`, and any chain of these
 --- (`require("names").pages`, `Names.a.b`, a field a module takes from a third). A name is told by its spelling alone: a
 --- local is every value a local of that name is given in the file, and a field every value that a table or an assignment
 --- in its module gives a field of that name. So the build may carry a module that the program never names, since it does
---- not know which value a name holds where it is read. What a function is given or returns is not followed, but for `!`,
---- `must` and `assert`.
+--- not know which value a name holds where it is read. Nothing else is followed: not what a function is given or
+--- returns (but for `!`, `must` and `assert`), what a loop steps through, an index that is no written string, or a string
+--- made of others.
 
 local Ast = require("lang.ast")
 local SyntaxNode = require("internal.build.syntax_node")
@@ -34,6 +35,8 @@ local record Bound
   --- The values it gives a `pages` in a table literal: a [`Flags.Documented`]'s fields are fixed, so no assignment
   --- gives one.
   starts: mut {Ast.Exp}
+  --- What it returns as a module, where it returns a value.
+  mut returned?: Ast.Exp
 end
 
 --- An expression reached, and what it may be: strings, and tables, each told by the file whose fields it has.
@@ -72,6 +75,8 @@ local function bound_in(source: string, file: string): Bound
   local out: Bound = { locals = {}, fields = {}, records = {}, starts = {} }
   local chunk, _ = SyntaxNode.parse(source, file, "tl")
   if chunk == nil then return out end
+  local last = chunk.body.stats[#chunk.body.stats]
+  if last ~= nil and last.kind == "Return" then out.returned = last.values[1] end
   SyntaxNode.walk(chunk, function(node: Ast.Node)
     if node.kind == "Local" then
       for index, binding in ipairs(node.bindings) do
@@ -85,11 +90,14 @@ local function bound_in(source: string, file: string): Bound
       if node.name == "pages" then out.starts[#out.starts + 1] = node.value end
     elseif node.kind == "Keyed" and node.key.kind == "String" then
       put(out.fields, node.key.value, node.value)
+      if node.key.value == "pages" then out.starts[#out.starts + 1] = node.value end
     elseif node.kind == "Assign" then
       for index, target in ipairs(node.targets) do
         local value = node.values[index]
         if value ~= nil and target.kind == "Field" then
           put(out.fields, target.name, value)
+        elseif value ~= nil and target.kind == "Index" and target.key.kind == "String" then
+          put(out.fields, target.key.value, value)
         elseif value ~= nil and target.kind == "Name" then
           put(out.locals, target.text, value)
         end
@@ -193,6 +201,9 @@ function PagesNamed.of(source: string, file: string, read: PagesNamed.Read): {st
       pass(reach(value.else_value, at), reached)
     elseif value.kind == "Table" then
       hold_table(reached, at)
+      for _, item in ipairs(value.items) do
+        if item.kind == "Spread" then pass(reach(item.value, at), reached) end
+      end
     elseif value.kind == "Name" then
       pass(named(locals, at.locals, value.text, at), reached)
       if at.records[value.text] == true then hold_table(reached, at) end
@@ -203,7 +214,11 @@ function PagesNamed.of(source: string, file: string, read: PagesNamed.Read): {st
     elseif value.kind == "Call" and value.callee.kind == "Name" then
       local called, given = value.callee.text, value.args[1]
       if called == "require" and given ~= nil and given.kind == "String" then
-        hold_table(reached, module_named(given.value))
+        -- The fields the module's own file writes, and those of what it returns, which another module may have made.
+        local place = module_named(given.value)
+        hold_table(reached, place)
+        local returned = place.returned
+        if returned ~= nil then pass(reach(returned, place), reached) end
       elseif (called == "must" or called == "assert") and given ~= nil then
         -- Each returns what it is given; the parser reads `x!` as `must(x)`.
         pass(reach(given, at), reached)
