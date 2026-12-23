@@ -8,7 +8,8 @@
 --- - `platform=` and `checked=`, the matrices of the jobs of those names, as
 ---   JSON. Main's push has no `checked`.
 --- - `join=run` where the run holds every share of the checked suite, whose
----   C functions the gate joins (ci/unentered.tl), as it does a pull request's.
+---   C functions the gate joins (ci/unentered.tl), as it does those of the
+---   native suites' halves.
 --- - `products=`, how many whole legs' products the gate compares.
 ---
 --- A train's share of the checked suites is ci/train_suites.tl's. A pull
@@ -68,7 +69,7 @@ end
 
 --- The platform job's matrix on a run of `kind`: a pull request's (`pr`), whose
 --- native suite, the longest job, is two at once, a
---- `train`'s, main's `push`, every leg whole (`full`: the scheduled run, a
+--- `train`'s, where alpine-x86_64's is too, main's `push`, every leg whole (`full`: the scheduled run, a
 --- manual run of main and one that asks for macOS), or another manual run
 --- (`dispatch`), which leaves macOS out.
 function Jobs.platform(kind: string): string
@@ -80,14 +81,17 @@ function Jobs.platform(kind: string): string
     if kind == "full" then jobs[#jobs + 1] = part_of(MACOS, "all", "") end
   else
     assert(kind == "pr" or kind == "train" or kind == "push", "no kind of run " .. kind)
-    for _, shard in ipairs(if kind == "pr" then { "1/2", "2/2" } else { "" } end) do
+    local shares: {string} = if kind == "push" then { "" } else { "1/2", "2/2" } end
+    for _, shard in ipairs(shares) do
       jobs[#jobs + 1] = part_of(X86_64, "suite", shard)
     end
     jobs[#jobs + 1] = part_of(X86_64, "check", "")
     if kind ~= "push" then jobs[#jobs + 1] = part_of(X86_64, "product", "") end
     if kind ~= "pr" then
       jobs[#jobs + 1] = part_of(AARCH64, "suite", "")
-      jobs[#jobs + 1] = part_of(ALPINE_X86_64, "suite", "")
+      for _, shard in ipairs(shares) do
+        jobs[#jobs + 1] = part_of(ALPINE_X86_64, "suite", shard)
+      end
     end
   end
   return "[" .. table.concat(jobs, ", ") .. "]"

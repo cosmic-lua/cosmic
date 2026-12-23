@@ -424,8 +424,8 @@ local function test_boot_makes_a_fresh_candidate(tmp: string)
 end
 
 --- A run keeps a record of itself in its state while it runs and removes it however it ends, and says its status
---- last. A record left by a run killed outright is said of at the next: a host restarted under it, its process
---- gone, or still running.
+--- last. A record left by a run killed outright is said of at the next: a host restarted under it, or its process
+--- killed.
 local function test_a_run_that_did_not_end_is_said_of_by_the_next(tmp: string)
   local root, env = checkout(tmp)
   local tried = trying(root, env, { "build" })
@@ -439,23 +439,49 @@ local function test_a_run_that_did_not_end_is_said_of_by_the_next(tmp: string)
   assert(next_run.diagnostic:find("the last run here (phases build, ", 1, true) ~= nil, next_run.diagnostic)
   assert(assert(Fs.status(state .. "/running")).exists == false)
   local record = "run-local\npid 7\nstarted 600\nboot b1\nphases \n"
-  local function never(_: integer): Local.Liveness return "gone" end
-  local function always(_: integer): Local.Liveness return "alive" end
-  local restarted = Local.unended(record, "b2", 1200, always)
+  local restarted = Local.unended(record, "b2", 1200)
   assert(restarted:find("^the last run here %(phases all, started 10 min ago%) did not end: the host restarted") ~=
       nil, restarted)
-  assert(Local.unended(record, "b1", 1200, never):find("its process 7 is gone", 1, true) ~= nil)
-  assert(Local.unended(record, "", 1200, always):find("it was cut off, or its process 7 still runs it", 1, true) ~= nil)
-  assert(Local.unended("not a record\n", "b1", 1200, always) == "")
+  assert(Local.unended(record, "b1", 1200):find("its process 7 was killed", 1, true) ~= nil)
+  assert(Local.unended(record, "b1", 1200):find("restarted", 1, true) == nil)
+  assert(Local.unended(record, "", 1200):find("its process 7 was killed.*, or the host restarted$") ~= nil)
+  assert(Local.unended("not a record\n", "b1", 1200) == "")
   -- A record that names phases or a boot in other bytes than a run writes is no run's: none of it is said.
-  assert(Local.unended("run-local\npid 7\nstarted 600\nboot b1\nphases \27[2J\n", "b1", 1200, never) == "")
-  -- A record another run wrote since is not removed when this one ends; a link or a FIFO there is not read.
+  assert(Local.unended("run-local\npid 7\nstarted 600\nboot b1\nphases \27[2J\n", "b1", 1200) == "")
+  -- A link or a FIFO there is not read.
   local state_now = assert(env["COSMIC_CI_LOCAL"])
   assert(sys.mkfifo(state_now .. "/running", 0x180))
   local past_fifo = trying(root, env, { "fixtures" })
   assert(past_fifo.ok and past_fifo.code == 0, past_fifo.raised .. past_fifo.diagnostic)
   assert(past_fifo.diagnostic:find("the last run here", 1, true) == nil, past_fifo.diagnostic)
   assert(assert(Fs.status(state_now .. "/running")).exists == false, "the run left its record")
+end
+
+--- A run holds its state to its end: one started beside it is refused before it touches anything there, and the next
+--- is not.
+local function test_a_run_beside_a_live_one_is_refused(tmp: string)
+  local root, env = checkout(tmp)
+  local seams = Local.calls()
+  local run = seams.child_run
+  local state = assert(env["COSMIC_CI_LOCAL"])
+  local beside: Tried = { ok = false, code = -1, diagnostic = "", raised = "" }
+  local record: Text = { value = "" }
+  seams.child_run = function(argv: {string}, options?: Child.Options): Child.Result?, string
+    if argv[2] == "ci/driver.tl" then
+      seams.child_run = run
+      beside = trying(root, env, { "build" })
+      record.value = Fs.read(state .. "/running") or ""
+    end
+    return run(argv, options)
+  end
+  local first = trying(root, env, { "build" })
+  seams.child_run = run
+  assert(first.ok and first.code == 0, first.raised .. first.diagnostic)
+  assert(beside.ok and beside.code == 2 and beside.diagnostic:find("its record names process " .. tostring(sys.getpid()) ..
+      ". Wait", 1, true) ~= nil, beside.raised .. beside.diagnostic)
+  assert(record.value ~= "", "the refused run removed the live one's record")
+  assert(assert(Fs.read(assert(env["TRACE"]))) == "build\n", "the refused run ran a phase")
+  assert(invoke(root, env, { "fixtures" }) == 0)
 end
 
 --- A fresh candidate builds in a fresh build directory: what the last one built, outside its worktree, goes when
@@ -546,12 +572,8 @@ local function test_a_run_stands_on_what_the_last_one_left(tmp: string)
   assert(invoke(root, Maps.with(bare, { NO_BOOT = "1" }), { "build" }) == 0)
   local _, before = assert(Fs.read(state .. "/zig-build/zig-cache/built")):gsub("\n", "")
   assert(before == 4, "a cache was dropped after a boot that ended")
-  -- A named phase makes no candidate and clears nothing, nor does a run beside one that still goes.
+  -- A named phase makes no candidate and clears nothing.
   assert(invoke(root, bare, { "fixtures" }) == 0)
-  local neighbour = assert(sys.getppid())
-  assert(Fs.write(state .. "/running", "run-local\npid " .. tostring(neighbour) .. "\nstarted 600\nboot \nphases \n"))
-  local _, beside = invoke(root, bare, { "build" })
-  assert(beside:find("still runs it", 1, true) ~= nil and not beside:find("removing the candidates'", 1, true), beside)
   local _, said = invoke(root, bare, { "build" })
   assert(said:find("the last boot on it did not end well", 1, true) ~= nil, said)
   local _, after = assert(Fs.read(state .. "/zig-build/zig-cache/built")):gsub("\n", "")
@@ -705,7 +727,17 @@ local function test_a_default_run_removes_the_state_of_a_checkout_that_is_gone(t
   assert(Fs.write(stuck .. "/held", "bytes\n"))
   assert(Fs.chmod(stuck, 0x16d))
   assert(Fs.write(base .. "/44.source", tmp .. "/also gone\n"))
+  -- One a run still holds is left too.
+  assert(Fs.mkdirs(base .. "/55"))
+  assert(Fs.write(base .. "/55.source", tmp .. "/gone but run\n"))
+  local live = assert(sys.open(base .. "/55", sys.O_RDONLY))
+  assert(sys.flock(live, "exclusive", 0))
   local code, said = invoke(root, Maps.without(env, { "COSMIC_CI_LOCAL" }), { "build" }, uid)
+  assert(Fs.close(live))
+  assert(said:find("could not remove the state of " .. tmp .. "/gone but run, which is gone", 1, true) ~= nil and
+      assert(Fs.status(base .. "/55.source")).exists and assert(Fs.status(base .. "/55")).exists, said)
+  assert(Fs.remove(base .. "/55.source"))
+  assert(Fs.remove_tree(base .. "/55"))
   if real ~= 0 then assert(Fs.chmod(stuck, 0x1ed)) end
   assert(code == 0, said)
   assert(said:find("removed the state of " .. tmp .. "/gone, which is gone", 1, true) ~= nil, said)

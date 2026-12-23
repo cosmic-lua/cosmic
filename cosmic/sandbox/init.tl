@@ -44,9 +44,7 @@
 --- `limits.processes` need. `connect` needs a network relay, which a
 --- child's start runs ([`Child.start`]): in the child's own network on
 --- Linux, and on macOS on the host's loopback behind a token. On macOS a
---- Seatbelt profile holds a child and the running process alike
---- ([`Seatbelt.compile`]); the module that writes it, [`cosmic.sandbox.seatbelt`],
---- is required by its own name.
+--- Seatbelt profile holds a child and the running process alike.
 
 local Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
@@ -1360,8 +1358,8 @@ end
 --- writable and executable, still runs what was written to it.
 ---
 --- On macOS, Seatbelt holds the process instead: the policy is compiled
---- as [`Child.start`]'s is ([`Seatbelt.compile`], whose refusals it
---- returns, a promise it cannot hold among them) and applied in this
+--- as [`Child.start`]'s is (its refusals are
+--- returned, a promise it cannot hold among them) and applied in this
 --- process after its limits, and a refused path fails with EPERM. A profile
 --- holds every thread, so another thread does not refuse it; a child or a
 --- descriptor does, as above. Beside the policy's own grants the profile

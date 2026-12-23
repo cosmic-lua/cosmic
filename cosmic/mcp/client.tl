@@ -273,9 +273,9 @@ end
 --- The most rounds a request that needs input is asked again, so a server that asks for ever ends it.
 local MAX_ROUNDS <const> = 10
 
---- The failure a server's error response says.
+--- The failure a server's error response says. A server on cosmic.mcp may say `mcp: ` itself.
 local function refused(err: wire.Error): Failure
-  local message = "mcp: " .. err.message
+  local message = if err.message:sub(1, 5) == "mcp: " then err.message else "mcp: " .. err.message end
   if err.code == Mcp.UNSUPPORTED_VERSION then
     message = message .. " (this client speaks " .. Mcp.VERSION .. ")"
   end

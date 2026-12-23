@@ -134,7 +134,8 @@ end
 --- directory from outside; a nested directory without one has no entry,
 --- so only a member opened as below is reached from outside it. A module whose opening doc block holds the line `--- @public`
 --- ([`internal.build.analysis_schema`]'s `public_tag`) is open to every importer, wherever it sits outside an `internal`
---- directory: the line opens a closed directory's module, never an internal one.
+--- directory: the line opens a closed directory's module, never an internal one. The line `--- @tree` (`tree_tag`) opens
+--- it in the same way, but to its own tree alone: a binary does not record the module as public.
 ---
 --- **An `internal` directory.** A module whose path has an `internal` directory component, `X/internal/...`, may be
 --- required only by modules under `X/` (the project's root for a top-level `internal/`), as Go has it,
@@ -202,7 +203,7 @@ end
 
 --- Who may require the module of `file` by the two rules of [`positions.check`] that hold in every project: nil when
 --- every importer may, else the directory a module must sit under to require it. `entries` are the tree's, as
---- [`positions.entries`] gives them. `public` says whether the module says `--- @public`, and is asked only of a module
+--- [`positions.entries`] gives them. `public` says whether the module says it is open, and is asked only of a module
 --- of a closed directory, since reading its source costs. The rules of cosmic's own tree alone (the library's layer, a
 --- test and test support) are not this one's.
 function positions.reach(file: string, entries: {string: string}, public: function(): boolean): positions.Reach?
@@ -283,7 +284,7 @@ function positions.violations(modules: {positions.Module}, standing: tree.Standi
     end
     if other ~= nil then
       local reach = positions.reach(other.file, entries, function(): boolean
-        return AnalysisSchema.declares_public(other.source)
+        return AnalysisSchema.declares_open(other.source)
       end)
       if reach ~= nil and not Fs.within(m.file, reach.within) then
         if reach.internal then
@@ -295,7 +296,8 @@ function positions.violations(modules: {positions.Module}, standing: tree.Standi
         local entry = if home_entry ~= nil then ("its entry is " .. home_entry) else
           (reach.within .. "/ has no init.tl entry") end
         return m.file .. ": " .. name .. " is private to " .. reach.within ..
-          "/; only a file inside it may import it (" .. entry .. "), or the module can say `--- @public`"
+          "/; only a file inside it may import it (" .. entry .. "), or the module can say `--- @public`, " ..
+          "or `--- @tree` to be open to this tree's modules alone"
       end
       if standing.own and is_test_side(other) and not is_test_side(m) then
         return m.file .. ": " .. name .. " is a test or test support; only a test or test " ..
