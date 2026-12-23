@@ -275,12 +275,14 @@ local function test_a_rename_of_an_interface_field_is_refused_where_a_type_below
   local said = result.stdout .. result.stderr
   assert(result.code ~= 0 and said:find("Dot has a member label already", 1, true) ~= nil, said)
   assert(read(project .. "/shapes.tl") == text)
+  -- The file of the type below names neither field.
+  assert(Fs.write(project .. "/marks.tl",
+    "--- Marks.\nlocal record Marks\n  --- Labelled.\n  interface Labelled\n    label: string\n  end\nend\n\nreturn Marks\n"))
   assert(Fs.write(project .. "/dot.tl",
-    "local Shapes = require(\"shapes\")\n\n--- A label.\nlocal interface Labelled\n  label: string\nend\n\n" ..
-      "--- Both.\nlocal interface Both is Shapes.Named, Labelled\nend\n\n--- A dot.\nlocal record Dot is Both\nend\n\n" ..
-      "return Dot\n"))
+    "local Marks = require(\"marks\")\nlocal Shapes = require(\"shapes\")\n\n--- Dots.\nlocal record Dots\n" ..
+      "  --- A dot.\n  interface Dot is Shapes.Named, Marks.Labelled\n  end\nend\n\nreturn Dots\n"))
   local inherited = cosmic(project, { "fix", "--rename", "Shapes.Named.name=label" })
-  assert(inherited.code ~= 0 and inherited.stderr:find("has a member label already", 1, true) ~= nil,
+  assert(inherited.code ~= 0 and inherited.stderr:find("Dot has a member label already", 1, true) ~= nil,
     inherited.stdout .. inherited.stderr)
   assert(read(project .. "/shapes.tl") == text)
 end

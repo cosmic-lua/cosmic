@@ -364,6 +364,17 @@ local function inherited_from(decl: Types.Decl, name: string, skip: {Types.Decl:
   return nil
 end
 
+--- Whether `text` may declare a type that lists an interface: `record R is I`, `class C<T> is I`.
+local function lists_any(text: string): boolean
+  for _, kind in ipairs({ "record", "class", "interface" }) do
+    local head = "%f[%w_]" .. kind .. "%s+[%a_][%w_]*%s*"
+    if text:find(head .. "%f[%w_]is%f[^%w_]") ~= nil or text:find(head .. "%b<>%s*is%f[^%w_]") ~= nil then
+      return true
+    end
+  end
+  return false
+end
+
 --- Why the field `old` of `record`, which the file `declared` declares, cannot be renamed to `new` in the types that have
 --- it from there, or nil. One that has `new` already would have two fields made one, and one that has `old` from another
 --- interface too would have it by both names: the build after may pass with either.
@@ -371,9 +382,8 @@ local function unfit(built: Pipeline.Built, declared: string, record: string, ol
   local build = built.build
   local due: mut {string} = {}
   for _, source in ipairs(built.index.sources) do
-    if source.filename == declared or source.dialect == "tl" and
-        (source.text:find("%f[%w_]" .. new .. "%f[^%w_]") ~= nil or
-            source.text:find("%f[%w_]" .. old .. "%f[^%w_]") ~= nil) then
+    -- A type below may be in a file that names neither field.
+    if source.filename == declared or (source.dialect == "tl" and lists_any(source.text)) then
       due[#due + 1] = source.module
     end
   end
