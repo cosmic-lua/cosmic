@@ -1,5 +1,6 @@
 --- The codes of what the build refuses beside the checker, and the rule behind each: the error-slot discipline
---- ([`internal.build.syntax_contracts`]), and what a project's program may not say ([`internal.build.project_refusals`]).
+--- ([`internal.build.syntax_contracts`]), what a project's program may not say ([`internal.build.project_refusals`]) and
+--- the calls the build completes ([`internal.build.syntax_record_calls`]).
 ---
 --- A refusal is a problem as an error of the checker is ([`internal.build.source_parse`]'s `Problem`): a place, a code, what is
 --- wrong and the change that fixes it. `cosmic docs <code>` shows the row ([`internal.build.error_catalog`]).
@@ -21,6 +22,8 @@ local record BuildCodes
     "call"
     -- what a project's program may not say
     "project_refusal"
+    -- a call the build completes from a declaration, and cannot
+    "call_not_completed"
   end
 
   --- A code and the rule behind it, as [`lang.check_codes`] holds one.
@@ -114,6 +117,13 @@ BuildCodes.catalog = {
       "globals and the loaded modules",
     why = "code that no checker read could reach the program that way",
     fix = "require a module by a literal name, and use the globals by their names",
+  },
+  {
+    code = "call_not_completed", rule = "a call the build completes from a declaration (`Shape.record_of`, `Schema.message_of`, " ..
+      "`Schema.enum_of`) names it with a literal, and the build can read that declaration",
+    why = "the build writes the check or the codec where the call stands, and a call left without it raises when it runs",
+    fix = "write the call as `Shape.record_of(\"Name\")`, `Schema.message_of(\"Name\", { field = 1 })` or " ..
+      "`Schema.enum_of(\"Name\", { value = 1 })`, with a declaration that the module can name",
   },
 }
 

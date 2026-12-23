@@ -3,6 +3,7 @@
 --- writes Teal that names the record's types as the calling module spells them ([`spelling`]), and puts that text into
 --- the compile's input ([`spliced`]). What it writes is its own.
 local Ast = require("lang.ast")
+local BuildCodes = require("internal.build.build_codes")
 local Declarations = require("lang.declarations")
 local Driver = require("internal.build.driver")
 local Node = require("internal.build.syntax_node")
@@ -18,6 +19,18 @@ local record RecordCalls
     at: integer
     text: string
   end
+
+  --- What a resolver found of a source.
+  record Found
+    --- Each call's splice, the last in the source first; none where a call was refused.
+    splices: {Splice}
+    --- The first call refused, at its place in the file; nil where none was.
+    refusal?: Driver.Problem
+  end
+
+  --- What a resolver that refuses the call at `node` of the module `outcome` found: `msg` says what is wrong and `fix` what to
+  --- write.
+  refused: function(outcome: Driver.Outcome, node: Ast.Node, msg: string, fix: string): Found
 
   --- What a call's name stands for.
   record Target
@@ -60,7 +73,7 @@ local record RecordCalls
   --- A use of a member of a module that the build does not complete.
   record Stray
     member: string
-    line: integer
+    node: Ast.Node
   end
 
   --- The first use in `chunk` of a member `members` names of the module `module` that the build does not complete, or
@@ -318,7 +331,7 @@ function RecordCalls.stray_use(chunk: Ast.Chunk, source: string, module: string,
     if direct and node.kind == "Field" and called[node.last] == true then return end
     local at = Node.span(chunk, node).y
     if marked(lines[at] or "", marker) then return end
-    found = { member = name, line = at }
+    found = { member = name, node = node }
   end)
   return found
 end
@@ -326,6 +339,12 @@ end
 RecordCalls.required = required
 RecordCalls.marked = marked
 RecordCalls.resolve_name = resolve_name
+
+function RecordCalls.refused(outcome: Driver.Outcome, node: Ast.Node, msg: string, fix: string): RecordCalls.Found
+  local base = Node.base(node)
+  return { splices = {}, refusal = Driver.filed(outcome,
+    BuildCodes.problem("call_not_completed", outcome.chunk.tokens, base.first, base.last, msg, fix)) }
+end
 
 function RecordCalls.visible(outcome: Driver.Outcome, at: integer): {string: boolean}
   local visible: mut {string: boolean} = {}

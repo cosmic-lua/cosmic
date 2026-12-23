@@ -44,6 +44,7 @@ local Ast = require("lang.ast")
 local Declarations = require("lang.declarations")
 local Driver = require("internal.build.driver")
 local type Derivation = require("internal.build.syntax_derivation")
+local ErrorRender = require("internal.build.error_render")
 local Hash = require("cosmic.hash")
 local Json = require("cosmic.json")
 local Node = require("internal.build.syntax_node")
@@ -583,7 +584,7 @@ local function checked_of(checker: Checker, document: Document): Checked
     local probed = program_with(checker, document, path, kind, text, parse)
     -- Where one call is refused, none is completed, and what they return has no type of its own.
     local found = syntax_read.splices(probed.build, document.name, text, path, function() end, true)
-    local splices = if found.refusal == "" then found.splices else none end
+    local splices = if found.refusal == nil then found.splices else none end
     local spliced = syntax_read.applied(text, splices)
     if #splices > 0 then held.respell(probed, spliced) end
     return checked({}, spliced, splices, probed.build:result(path, true, true), probed.build.program)
@@ -607,9 +608,12 @@ local function checked_of(checker: Checker, document: Document): Checked
   local resolution = syntax_read.splices(program.build, document.name, text, path, function()
     tally.whole_splices = tally.whole_splices + 1
   end)
-  if resolution.refusal ~= "" then
-    local refused = plan.refusal_of(resolution.refusal)
-    refusals[#refusals + 1] = { line = resolution.line, column = refused.column, message = refused.message } -- checked: view_written
+  local unresolved = resolution.refusal
+  if unresolved ~= nil then
+    local shown = { { text = ErrorRender.line(document.name, unresolved), file = document.name, problem = unresolved } }
+    for _, refusal in ipairs(syntax_read.refusals_of(shown)) do
+      refusals[#refusals + 1] = refusal -- checked: view_written
+    end
     return checked(refusals, text, none)
   end
   local splices = resolution.splices
