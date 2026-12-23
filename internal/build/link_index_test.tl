@@ -654,6 +654,21 @@ local function test_a_kept_digest_holds_only_for_its_root_and_its_rows(tmp: stri
   assert(work.close(handle))
 end
 
+--- A link that names nothing, though a symbol elsewhere has its last name, keeps the answers of a fill as any other
+--- does: the hint `cosmic fix` gives for it asks the disk for that symbol's file, and a fill makes no hint.
+local function test_a_link_that_would_get_a_hint_keeps_the_answers(tmp: string)
+  local root = assert(Fs.absolute(tmp)) .. "/project"
+  write_project(root, "greet.hello", "bye")
+  assert(Fs.write(root .. "/far.tl", source("local record far", "end", "", "function far.distant(): integer", "  return 1",
+    "end", "", "return far")))
+  assert(Fs.write(root .. "/lost.tl", source("-- Waves as [`gone.distant`] did.", "local record lost", "end", "return lost")))
+  local handle = assert(work.open(root))
+  build_links(handle, support.build_dir(root) .. "/cosmic.db")
+  same(rows(handle.db, "SELECT count(*) FROM link_fill"), { "1" })
+  same(rows(handle.db, "SELECT count(*) > 1 FROM link_fill_answers"), { "1" })
+  assert(work.close(handle))
+end
+
 --- What each link of a projection named is kept, and taken by a
 --- projection whose code, disk results and symbols are the same: an edit
 --- to a body, or one that moves lines, resolves no link, and its rows
