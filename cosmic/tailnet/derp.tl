@@ -712,8 +712,8 @@ end
 --- turn, until one connects. Nil and a [`Failure`]
 --- where none connects, TLS fails, or the login fails.
 ---
---- Looking the host up and connecting last at most 10 seconds together,
---- and each wait to secure and log in at most as long. No read of the
+--- Looking the host up, connecting and securing last at most 10 seconds
+--- together, and each wait to log in at most as long. No read of the
 --- upgrade's answer begins past 10 seconds from its request. Once logged
 --- in, a wait lasts at most [`Derp.DEAD_NS`], twice the span the server
 --- sends a keepalive in.
