@@ -918,7 +918,7 @@ local function test_the_watch_passes_what_is_no_hello()
   end
   local numbers: mut {string} = {}
   for i = 1, 3000 do
-    numbers[i] = string.pack("<i4", i * 7 % 30)
+    numbers[i] = string.pack("<i4", (i * 7) % 30)
   end
   for _, input in ipairs({
       -- Another message type, a session id past the message, and a message too short for its suites.
@@ -1180,7 +1180,7 @@ local function test_string_work_counts_a_reader_that_reads_its_buffer_again()
     end
   end)
   assert(once < 3 * #input, once)
-  assert(again > #input * #input / 4, again)
+  assert(again > (#input * #input) / 4, again)
 end
 
 local function test_a_hello_fed_a_byte_at_a_time_costs_its_length()

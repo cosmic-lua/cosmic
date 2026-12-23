@@ -152,7 +152,7 @@ end
 local function standard_io(input: integer, output: integer): sandbox_connect.Io
   local made = false
   local status, _ = sys.fd_status(output)
-  if status ~= nil and status & sys.O_NONBLOCK == 0 then
+  if status ~= nil and (status & sys.O_NONBLOCK) == 0 then
     local set, _ = sys.set_nonblocking(output, true)
     made = set == true
   end

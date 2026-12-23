@@ -34,7 +34,7 @@ local class Scripted is Connection.Carrier
     if not self.open then return nil, Failure.new("the connection is closed") end
     local rest = self.rest
     if rest == "" then return false end
-    local most = max_bytes or 64 * 1024
+    local most = max_bytes or (64 * 1024)
     self.rest = rest:sub(most + 1)
     return rest:sub(1, most)
   end

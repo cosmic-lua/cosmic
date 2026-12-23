@@ -105,7 +105,7 @@ local function test_a_directory_that_is_gone_is_made_again(tmp: string)
   assert(claimed == nil and trouble == directory .. "/rebuild.lock: its directory is gone", trouble)
   assert(rebuild_lock.take(root, 0) == "held")
   rebuild_lock.release()
-  assert(assert(sys.stat(directory)).mode & 0xfff == 0x1c0)
+  assert((assert(sys.stat(directory)).mode & 0xfff) == 0x1c0)
 end
 
 --- A process that holds a checkout's lock takes it again at once, as a

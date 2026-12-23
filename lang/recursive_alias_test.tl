@@ -135,7 +135,7 @@ local function test_a_refusal_names_the_alias_as_it_was_written()
   local w = world()
   local s = w.store
   local r = w.judge:refuse(s:array(s.integer, false), w.v)
-  assert(r ~= nil and r.code == "union_none", r and r.code or "none")
+  assert(r ~= nil and r.code == "union_none", (r and r.code) or "none")
   assert(r.super == w.v, Types.display(r.super))
   assert(r.sub == s:array(s.integer, false))
   local inner = w.judge:refuse(s:array(s:array(s.integer, false), false), w.v)
@@ -195,7 +195,7 @@ local function test_a_record_that_holds_itself_as_its_array_part_ends_the_compar
   assert(not below(w, s:array(node, false), w.v))
   assert(not below(w, s:optional(node), s:optional(w.v)))
   local r = w.judge:refuse(node, w.v)
-  assert(r ~= nil and r.sub == node and r.super == w.v, r and r.code or "none")
+  assert(r ~= nil and r.sub == node and r.super == w.v, (r and r.code) or "none")
   -- What the alias is below does not depend on what was asked first.
   assert(below(w, s.string, w.v) and below(w, s:array(s.string, false), w.v))
   assert(not below(w, node, w.v))

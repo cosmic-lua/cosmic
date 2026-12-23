@@ -265,7 +265,7 @@ function h2_connection.spend<X is h2_connection.Exchange>(c: h2_connection.Core<
     return nil
   end
   local now = Clock.monotonic_ns()
-  c.tokens = math.min(BUDGET_MOST, c.tokens + (now - c.tokens_at) * BUDGET_PER_SECOND / 1e9)
+  c.tokens = math.min(BUDGET_MOST, c.tokens + ((now - c.tokens_at) * BUDGET_PER_SECOND) / 1e9)
   c.tokens_at = now
   c.tokens = c.tokens - 1
   if c.tokens < 0 then
@@ -281,12 +281,12 @@ local spend <const> = h2_connection.spend
 --- where the padding is past it.
 local function unpadded(payload: string, flags: integer, kind: integer): string?
   local from, pad = 1, 0
-  if flags & PADDED ~= 0 then
+  if (flags & PADDED) ~= 0 then
     local given = payload:byte(1)
     if given == nil then return nil end
     from, pad = 2, given
   end
-  if kind == HEADERS and flags & PRIORITY_FLAG ~= 0 then from = from + 5 end
+  if kind == HEADERS and (flags & PRIORITY_FLAG) ~= 0 then from = from + 5 end
   if from - 1 + pad > #payload then return nil end
   return payload:sub(from, #payload - pad)
 end
@@ -318,7 +318,7 @@ local function add_block<X is h2_connection.Exchange>(c: h2_connection.Core<X>, 
     local parts = c.block_parts
     parts[#parts + 1] = text
   end
-  if flags & END_HEADERS ~= 0 then return end_block(c, role) end
+  if (flags & END_HEADERS) ~= 0 then return end_block(c, role) end
   return nil
 end
 
@@ -327,12 +327,12 @@ local function on_headers<X is h2_connection.Exchange>(c: h2_connection.Core<X>,
   if if c.serving then f.stream % 2 == 0 else role:idle(f.stream) end then
     return fault(PROTOCOL_ERROR, "HEADERS on a stream no client opened")
   end
-  if f.flags & PADDED ~= 0 and f.payload == "" then
+  if (f.flags & PADDED) ~= 0 and f.payload == "" then
     return fault(FRAME_SIZE_ERROR, "a padded HEADERS with no payload")
   end
   local text = unpadded(f.payload, f.flags, HEADERS)
   if text == nil then return fault(PROTOCOL_ERROR, "HEADERS's padding is past its payload") end
-  c.block_stream, c.block_ends = f.stream, f.flags & END_STREAM ~= 0
+  c.block_stream, c.block_ends = f.stream, (f.flags & END_STREAM) ~= 0
   return add_block(c, role, text, #f.payload, f.flags)
 end
 
@@ -340,7 +340,7 @@ local function on_continuation<X is h2_connection.Exchange>(c: h2_connection.Cor
   if c.block_stream == 0 or f.stream ~= c.block_stream then
     return fault(PROTOCOL_ERROR, "CONTINUATION outside a header block")
   end
-  if #f.payload == 0 and f.flags & END_HEADERS == 0 then
+  if #f.payload == 0 and (f.flags & END_HEADERS) == 0 then
     local spent = spend(c)
     if spent ~= nil then return spent end
   end
@@ -357,7 +357,7 @@ local function on_data<X is h2_connection.Exchange>(c: h2_connection.Core<X>, ro
   c.flow.receive_window = c.flow.receive_window - length
   local data = unpadded(f.payload, f.flags, DATA)
   if data == nil then return fault(PROTOCOL_ERROR, "DATA's padding is past its payload") end
-  local ends = f.flags & END_STREAM ~= 0
+  local ends = (f.flags & END_STREAM) ~= 0
   if data == "" and not ends then
     local spent = spend(c)
     if spent ~= nil then return spent end
@@ -367,7 +367,7 @@ end
 
 local function on_settings<X is h2_connection.Exchange>(c: h2_connection.Core<X>, role: h2_connection.Role<X>, f: h2_connection.Frame): h2_connection.Fault?
   if f.stream ~= 0 then return fault(PROTOCOL_ERROR, "SETTINGS on a stream") end
-  if f.flags & ACK ~= 0 then
+  if (f.flags & ACK) ~= 0 then
     if #f.payload ~= 0 then return fault(FRAME_SIZE_ERROR, "a SETTINGS ACK with a payload") end
     -- TODO: end the connection with SETTINGS_TIMEOUT when the peer does
     -- not ACK this side's SETTINGS in time (RFC 9113 6.5.3); a server
@@ -474,10 +474,10 @@ end
 local function on_ping<X is h2_connection.Exchange>(c: h2_connection.Core<X>, role: h2_connection.Role<X>, f: h2_connection.Frame): h2_connection.Fault?
   if f.stream ~= 0 then return fault(PROTOCOL_ERROR, "PING on a stream") end
   if #f.payload ~= 8 then return fault(FRAME_SIZE_ERROR, "a PING not 8 bytes long") end
-  if f.flags & ACK ~= 0 and role:on_pong(f.payload) then return nil end
+  if (f.flags & ACK) ~= 0 and role:on_pong(f.payload) then return nil end
   local spent = spend(c)
   if spent ~= nil then return spent end
-  if f.flags & ACK == 0 then enqueue(c, frame_bytes(PING, ACK, 0, f.payload)) end
+  if (f.flags & ACK) == 0 then enqueue(c, frame_bytes(PING, ACK, 0, f.payload)) end
   return nil
 end
 
@@ -545,7 +545,7 @@ function h2_connection.read<X is h2_connection.Exchange>(c: h2_connection.Core<X
       end
     elseif f == false then
       role:on_end()
-    elseif not c.greeted and (f.type ~= SETTINGS or f.flags & ACK ~= 0) then
+    elseif not c.greeted and (f.type ~= SETTINGS or (f.flags & ACK) ~= 0) then
       role:break_off(PROTOCOL_ERROR, "the " .. peer .. "'s first frame is not its SETTINGS")
     else
       c.greeted, c.heard_ns, quiet = true, Clock.monotonic_ns(), false

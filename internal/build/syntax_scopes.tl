@@ -188,7 +188,7 @@ function Lexical.in_scope(bindings: {Lexical.Binding}, y: integer, x: integer, h
   local out: mut {string: string} = {}
   local from: mut {string: integer} = {}
   for _, each in ipairs(bindings) do
-    local seen = each.from <= at or heading and each.head == line
+    local seen = each.from <= at or (heading and each.head == line)
     local prior = from[each.name]
     if seen and at <= each.to and (prior == nil or each.from >= prior) then
       out[each.name] = each.module

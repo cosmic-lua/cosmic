@@ -354,8 +354,8 @@ local function may_run_as(id: integer): boolean
   local _, _ = sys.close(fd)
   local caps = status:match("\nCapEff:%s+(%x+)") or "0"
   local low = math.tointeger(tonumber(caps:sub(-8), 16)) or 0
-  return status:match("\nUid:%s+%d+%s+(%d+)") == "0" and (low >> 6) & 1 == 1 and
-    (low >> 7) & 1 == 1 and (low >> 31) & 1 == 1 and maps_here("uid_map", 0) and
+  return status:match("\nUid:%s+%d+%s+(%d+)") == "0" and ((low >> 6) & 1) == 1 and
+    ((low >> 7) & 1) == 1 and ((low >> 31) & 1) == 1 and maps_here("uid_map", 0) and
     maps_here("uid_map", id) and maps_here("gid_map", 0) and maps_here("gid_map", id)
 end
 

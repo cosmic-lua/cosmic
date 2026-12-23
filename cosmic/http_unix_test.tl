@@ -363,7 +363,7 @@ local function test_a_body_goes_whole_though_the_answer_came_first(tmp: string)
       local _, _ = Clock.sleep(Clock.ms(100))
       return
     end
-    while count < 4 << 20 do
+    while count < (4 << 20) do
       local chunk = conn:read()
       if chunk == nil or chunk == false then break end
       count = count + #chunk
@@ -390,7 +390,7 @@ return function(argv: {string}): integer
   return 0
 end
 ]])
-  assert(#got == 2 and got[1] == 4 << 20 and got[2] == 4 << 20, tostring(got[1]) .. " " .. tostring(got[2]))
+  assert(#got == 2 and got[1] == (4 << 20) and got[2] == (4 << 20), tostring(got[1]) .. " " .. tostring(got[2]))
   assert(said:find("^202 ok|202 ok|http: the connection to files.test port 80 failed: the server answered, and took only part") ~= nil, said)
 end
 

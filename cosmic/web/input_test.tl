@@ -501,7 +501,7 @@ local function test_a_chunked_body_over_the_limit_is_413_without_reading_it_all(
   local status: integer = 0
   local app = Web.app{ routes = { Web.post("/x", function(req: Web.Request): Web.Response
     local bad = Input.form(req, { max_bytes = 25 }).invalid
-    status = bad and bad.status or 0
+    status = (bad and bad.status) or 0
     return Web.text("ok")
   end) } }
   local raw: Server.Request = { gone = function(): boolean return false end,
@@ -529,9 +529,9 @@ local function failing_body(why: Failure): integer, integer
   local second: integer = 0
   local app = Web.app{ routes = { Web.post("/x", function(req: Web.Request): Web.Response
     local bad = Input.form(req).invalid
-    first = bad and bad.status or 0
+    first = (bad and bad.status) or 0
     bad = Input.form(req, { max_bytes = 1 << 20 }).invalid
-    second = bad and bad.status or 0
+    second = (bad and bad.status) or 0
     return Web.text("ok")
   end) } }
   local raw: Server.Request = { gone = function(): boolean return false end,
@@ -579,7 +579,7 @@ local function test_a_body_read_over_the_limit_stays_failed_for_a_later_reader()
   local app = Web.app{ routes = { Web.post("/x", function(req: Web.Request): Web.Response
     statuses[1] = assert(Input.form(req, { max_bytes = 25 }).invalid).status
     local larger = Input.form(req, { max_bytes = 1 << 20 }).invalid
-    statuses[#statuses + 1] = larger and larger.status or 0
+    statuses[#statuses + 1] = (larger and larger.status) or 0
     local data = req:bytes()
     bytes_status = if data == nil then "failed" else "truncated" end
     return Web.text("ok")

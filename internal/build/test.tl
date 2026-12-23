@@ -653,7 +653,7 @@ local function grant_note(rec: Recording, job: Job, message: string): string
     while path:sub(1, 2) == "./" do path = path:sub(3) end
     local there_status, _ = Fs.status(rec.root .. "/" .. path)
     local stat = if there_status ~= nil then there_status.stat else nil end
-    local runnable = stat ~= nil and stat.mode & 73 ~= 0
+    local runnable = stat ~= nil and (stat.mode & 73) ~= 0
     local runs = false
     for _, granted in ipairs(effective.runs or {}) do
       local dir = granted:gsub("/+$", "")

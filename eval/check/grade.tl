@@ -608,7 +608,7 @@ end
 
 local function is_executable(path: string): boolean
   local st, _ = Fs.stat(path)
-  return st ~= nil and st.kind == "file" and st.mode & 0x49 ~= 0
+  return st ~= nil and st.kind == "file" and (st.mode & 0x49) ~= 0
 end
 
 --- `text` decoded as a [`Json.Value`], or nil and why. A `null` stays [`Json.null`], in a list
@@ -725,7 +725,7 @@ end
 --- Checks that the server, `what` (`<name> serve` by default), exits 0
 --- within 3 s of SIGTERM.
 local function stops(g: Grade, server: Child.Handle, what?: string)
-  what = what or g.name .. " serve"
+  what = what or (g.name .. " serve")
   local stopped, _ = server:stop()
   local result, _ = server:wait(Clock.seconds(3))
   if not stopped or result == nil or result.timed_out then
@@ -2511,7 +2511,7 @@ if root ~= nil and Store.source("internal.build.paths") ~= nil then print(requir
 ]], project }, { env = env, stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(30) })
   local answer: string? = nil
   if asked ~= nil and asked.ok then answer = (asked.stdout or ""):match("^(/[^\n]+)\n$") end
-  return answer or project .. "/o"
+  return answer or (project .. "/o")
 end
 
 --- `env` for a grade in the arena at `dir`: HOME and the cache home
@@ -2538,7 +2538,7 @@ function Grader.next_logs(dir: string): string?, string
   local names, _ = Fs.list(dir .. "/grades")
   local highest = 0
   for _, name in ipairs(names or {}) do
-    local n = name:match("^%d+$") and math.tointeger(tonumber(name)) or nil
+    local n = (name:match("^%d+$") and math.tointeger(tonumber(name))) or nil
     if n ~= nil and n > highest then highest = n end
   end
   local made, trouble = Fs.mkdirs(dir .. "/grades")

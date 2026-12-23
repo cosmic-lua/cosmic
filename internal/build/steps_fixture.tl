@@ -29,7 +29,7 @@ function steps_fixture.sockets_open(): integer?
       local got, _ = sys.fstat(fd)
       return got
     end)
-    if ok and stat ~= nil and stat.mode & 0xF000 == 0xC000 then count = count + 1 end
+    if ok and stat ~= nil and (stat.mode & 0xF000) == 0xC000 then count = count + 1 end
   end
   return Steps.print("sockets " .. tostring(count))
 end

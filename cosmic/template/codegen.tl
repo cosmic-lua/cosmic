@@ -519,7 +519,7 @@ local function run_length(body: {types.Node}, from: integer): integer, integer
   local slots, length = 0, 0
   for at = from, #body do
     local node = body[at]
-    if node == nil or node.kind ~= "text" and node.kind ~= "interp" then break end
+    if node == nil or (node.kind ~= "text" and node.kind ~= "interp") then break end
     if node.kind == "interp" then
       if slots == JOINED then break end
       slots = slots + 1

@@ -166,8 +166,8 @@ end
 --- Whether the code point `code` is a pictograph or a mark that
 --- joins or varies one: what GitHub leaves out of an anchor.
 local function pictograph(code: integer): boolean
-  return code >= 0x2190 and code <= 0x2BFF or code >= 0x1F000 and code <= 0x1FAFF or
-    code >= 0xFE00 and code <= 0xFE0F or code == 0x200D or code == 0x20E3
+  return (code >= 0x2190 and code <= 0x2BFF) or (code >= 0x1F000 and code <= 0x1FAFF) or
+    (code >= 0xFE00 and code <= 0xFE0F) or code == 0x200D or code == 0x20E3
 end
 
 --- A heading's anchor as GitHub makes it: lowercased, its punctuation
@@ -670,7 +670,7 @@ local function reachable(named: {link_resolve.Symbol}, dotted: string,
   local private: mut {link_resolve.Symbol} = {}
   for _, symbol in ipairs(named) do
     local full = symbol.module == dotted or dotted:sub(1, #symbol.module + 1) == symbol.module .. "."
-    if (symbol.alias_file or symbol.file) == from or full and symbol.private ~= true then
+    if (symbol.alias_file or symbol.file) == from or (full and symbol.private ~= true) then
       first[#first + 1] = symbol
     elseif full then
       spelled[#spelled + 1] = symbol
@@ -890,8 +890,8 @@ function link_resolve.meant(resolver: link_resolve.Resolver, from: string, conte
   end
   local root = resolver.context.root
   if target.kind == "symbol" then
-    if not in_tree or target.file ~= "" and target.file:sub(1, 2) ~= "o/" and
-        kind_at(resolver, root .. "/" .. target.file) == "file" then
+    if not in_tree or (target.file ~= "" and target.file:sub(1, 2) ~= "o/" and
+        kind_at(resolver, root .. "/" .. target.file) == "file") then
       return target
     end
     return nil

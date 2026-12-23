@@ -485,7 +485,7 @@ local function apply_call(ctx: Ctx, node: Ast.Call, ft: Type, expected: Type?): 
       -- A weak table: an empty literal with `{ __mode = ... }`, which only tells the collector what it may drop. It is
       -- the map that its place declares.
       local wanted = if expected ~= nil then ctx.store:non_nil(expected) else nil end
-      if wanted ~= nil and ((wanted.tag == "map") and wanted.mut or wanted == ctx.invalid) then
+      if wanted ~= nil and (((wanted.tag == "map") and wanted.mut) or wanted == ctx.invalid) then
         -- An invalid type was refused where it is written.
         if (ft.tag == "fn") and ctx.typed then
           ctx.callees[base_of(node).id] = ft
@@ -1856,8 +1856,8 @@ local function assign_statement(ctx: Ctx, s: Ast.Assign)
       local v = ctx.scoped.vars[id]
       local declared = ctx.vars[id]
       local t = vals ~= nil and value_at(ctx, vals, i) or nil -- checked: and_ternary
-      local given = t ~= nil and declared ~= nil and v ~= nil and PLACE_KINDS[v.kind] and not v.closure_assigned and -- checked: or_mix
-        value_narrowing(ctx, t, declared) or nil
+      local given = (t ~= nil and declared ~= nil and v ~= nil and PLACE_KINDS[v.kind] and not v.closure_assigned and -- checked: or_mix
+        value_narrowing(ctx, t, declared)) or nil
       if given ~= nil and declared ~= nil then
         ctx.flow = Flow.narrow(ctx.flow, id_key(ctx, id), given, declared)
       end
@@ -3093,7 +3093,7 @@ function Check.check(program: Declarations.Program, input: Declarations.Input, l
     if (top.kind == "Function") and #top.path == 2 then
       local binding = assert(top.path[1]).binding
       local entry = binding ~= nil and lowered.entries[binding] or nil -- checked: and_ternary
-      local decl = entry ~= nil and entry.decl or nil
+      local decl = (entry ~= nil and entry.decl) or nil
       if decl ~= nil then
         local names = ctx.pending[decl] or {}
         if names[assert(top.path[2]).text] ~= true then

@@ -455,7 +455,7 @@ local class Socket
     local _over <close> = Defer.new(function()
       self.closers = self.closers - 1
       if self.close_written then
-        self.deadline = self.deadline or Clock.monotonic_ns() + self.timeout_ns
+        self.deadline = self.deadline or (Clock.monotonic_ns() + self.timeout_ns)
       elseif self.closers == 0 then
         self.sent_close = false
       end
@@ -510,7 +510,7 @@ local class Socket
     if packed ~= 0 and not (packed == PACKED and self.codec ~= nil and (opcode == TEXT or opcode == BINARY)) then
       return self:fail(failed("a frame sets a reserved bit", 1002))
     end
-    if opcode > BINARY and opcode < CLOSE or opcode > PONG then
+    if (opcode > BINARY and opcode < CLOSE) or opcode > PONG then
       return self:fail(failed(("a frame has the unknown opcode %d"):format(opcode), 1002))
     end
     local masked = (b2 & 0x80) ~= 0
