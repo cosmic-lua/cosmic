@@ -300,12 +300,12 @@ local function answered(conn: Stream.Duplex, dial: Route.Dial, missed: function(
     return conn_made
   end)
   if not made or far == nil then
-    local why = failure or Failure.new(tostring(far))
+    local why = failure
     -- A raise is answered too: the relay holds the end it sent until an
     -- answer, so an unanswered close costs it its whole wait.
-    local _, _ = conn:write("no " .. (if made then told_of(why) else "route: the dial failed" end) .. "\n")
+    local _, _ = conn:write("no " .. (if made and why ~= nil then told_of(why) else "route: the dial failed" end) .. "\n")
     local _, _ = conn:close()
-    missed({ host = host, port = port, failure = why })
+    missed({ host = host, port = port, failure = why or Failure.new(tostring(far)) })
     return nil
   end
   local told, _ = conn:write("ok\n")

@@ -715,9 +715,10 @@ local record Options
   --- `routes`, was not made: the target's host and port and the dial's own
   --- failure, or what it raised. It runs in a task of the run once the
   --- program is answered, what it raises is dropped, and while 64 calls of
-  --- it wait a further failure is not told. The program chooses when to
-  --- ask, so what is kept of these is for the caller to bound. One with
-  --- neither `tailnet` nor `routes` raises.
+  --- it wait a further failure is not told, nor is one of a dial still
+  --- under way when the program ends. The program chooses when to ask, so
+  --- what is kept of these is for the caller to bound. One with neither
+  --- `tailnet` nor `routes` raises.
   route_failed?: function(host: string, port: integer, failure: Failure)
 end
 
