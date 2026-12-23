@@ -128,12 +128,20 @@ local record Git
     --- excludes, sorted, each file named as `git status -uall` names
     --- it. A nested repository is named once, as `dir/`.
     untracked: {string}
-    --- Tracked files whose changes it cannot tell: their attributes ask
+    --- Tracked files whose changes it cannot tell: they are larger than
+    --- 256 MiB, with the size the index records or none, or their attributes ask
     --- for a conversion git would run on the way in (a clean filter such
     --- as LFS, ident, a working-tree encoding, a line-ending conversion
     --- of a file with a carriage return), which this module does not.
     --- They are left out of `unstaged`, and `add` refuses them.
     filtered: {string}
+  end
+
+  record AddOptions
+    --- How long the call may take: once it passes, `add` fails with kind
+    --- "timeout". It is looked at before each path and each attributes
+    --- rule, so one file being read and stored may end late.
+    timeout_ns?: integer
   end
 
   record CommitOptions
@@ -344,8 +352,10 @@ local record Git
     diff: function(Repo, paths?: {string}): (string) | (nil, Failure)
     --- Stages files as `git add` does: each path, from the top of the
     --- worktree, is a file or a symbolic link to record, or a path no
-    --- longer there to record as deleted. A directory is refused.
-    add: function(Repo, paths: {string}): (true) | (nil, Failure)
+    --- longer there to record as deleted. A directory is refused, and so is a
+    --- file larger than 256 MiB, or one that an attributes file past 1 MiB
+    --- may say something of. A failure changes nothing in the index.
+    add: function(Repo, paths: {string}, opts?: AddOptions): (true) | (nil, Failure)
     --- Writes the index as a tree and returns its oid.
     write_tree: function(Repo): (string) | (nil, Failure)
     --- Commits the index on top of HEAD, moves HEAD's branch (or a
@@ -527,8 +537,8 @@ local ZERO_OID <const> = string.rep("0", 40)
 --- The most deltas one object may stand on: git's own default depth is
 --- 50, and pack-objects writes at most 4095.
 local MAX_DELTA_DEPTH <const> = 4095
---- The most directories deep an index's cache tree may go: a path of
---- 4096 bytes, the longest a system takes, has no more.
+--- The most directories deep a tree or an index's cache tree may go: a
+--- path of 4096 bytes, the longest a system takes, has no more.
 local MAX_TREE_DEPTH <const> = 2048
 --- The most bytes one object may expand to: a small zlib stream or
 --- delta can claim far more than it holds.
@@ -632,118 +642,121 @@ local POSIX_CLASSES <const>: {string:string} = {
   print = "[%g ]", punct = "%p", space = "%s", upper = "%u", xdigit = "%x",
 }
 
+--- Whether the bracket of the glob `p` that opens at `open` takes the character `ch`, and the position after its end:
+--- 0 for one left open, or with an unknown POSIX class.
+local function bracket_takes(p: string, open: integer, ch: string, fold: boolean): boolean, integer
+  local i = open + 1
+  local negate = p:sub(i, i) == "!" or p:sub(i, i) == "^"
+  if negate then i = i + 1 end
+  local matched = false
+  local first = true
+  while i <= #p do
+    local a = p:sub(i, i)
+    if a == "]" and not first then return ch ~= "/" and matched ~= negate, i + 1 end
+    first = false
+    local stop: integer? = if a == "[" and p:sub(i + 1, i + 1) == ":" then p:find(":]", i + 2, true) else nil end
+    if stop ~= nil then
+      local class = POSIX_CLASSES[p:sub(i + 2, stop - 1)]
+      if class == nil then return false, 0 end
+      -- Under ignorecase git lets [:upper:] and [:lower:] match a letter of either case.
+      if ch:find(class) ~= nil or (fold and (class == "%u" or class == "%l") and ch:find("%a") ~= nil) then
+        matched = true
+      end
+      i = stop + 2
+    else
+      if a == "\\" and i < #p then
+        i = i + 1
+        a = p:sub(i, i)
+      end
+      if p:sub(i + 1, i + 1) == "-" and i + 2 <= #p and p:sub(i + 2, i + 2) ~= "]" then
+        local b = p:sub(i + 2, i + 2)
+        if ch >= a and ch <= b then matched = true end
+        i = i + 3
+      else
+        if ch == a then matched = true end
+        i = i + 1
+      end
+    end
+  end
+  return false, 0
+end
+
 --- Whether `text` matches the glob `pattern` as git's wildmatch does
 --- with WM_PATHNAME: `*` and `?` stop at `/`, `**` bounded by `/`
 --- spans directories, `[...]` is a class (`!` or `^` negates, and
 --- `[:digit:]` and the other POSIX classes may appear in it), and `\`
 --- quotes. A bracket left open, or an unknown POSIX class, matches
 --- nothing, as in git. `fold` compares ASCII letters without case.
---- Results are kept by position, so a pattern of many stars stays
---- polynomial.
+---
+--- On a mismatch only the last `*`, then the last `**`, takes more of the
+--- text: what an earlier one took ends at the first place that what
+--- follows it matched, and no later place lets the rest match more. So
+--- the time is at most the pattern's length times the text's, however
+--- many stars a hostile pattern has.
 local function wildmatch(pattern: string, text: string, fold: boolean): boolean
   local p = if fold then pattern:lower() else pattern end
   local t = if fold then text:lower() else text end
-  local width = #t + 2
-  local memo: mut {integer:boolean} = {}
-  local function at(pi: integer, ti: integer): boolean
-    local key = pi * width + ti
-    local known = memo[key]
-    if known ~= nil then return known end
-    local result = false
+  local pi, ti = 1, 1
+  -- What follows the last `*` and the last `**/`, 0 for none, and where in the text each was last let end.
+  local star, star_end = 0, 1
+  local span, span_end = 0, 1
+  while true do
+    local ahead = false
     if pi > #p then
-      result = ti > #t
+      if ti > #t then return true end
     else
       local c = p:sub(pi, pi)
       if c == "*" then
-        local double = p:sub(pi + 1, pi + 1) == "*" and (pi == 1 or p:sub(pi - 1, pi - 1) == "/") and
-          (pi + 2 > #p or p:sub(pi + 2, pi + 2) == "/")
-        if double then
-          if pi + 2 > #p then
-            result = true
-          else
-            result = at(pi + 3, ti)
-            local k = ti
-            while not result and k <= #t do
-              if t:sub(k, k) == "/" then result = at(pi + 3, k + 1) end
-              k = k + 1
-            end
-          end
+        local after = pi
+        while p:sub(after, after) == "*" do after = after + 1 end
+        if after == pi + 2 and (pi == 1 or p:sub(pi - 1, pi - 1) == "/") and
+            (after > #p or p:sub(after, after) == "/") then
+          if after > #p then return true end
+          star, span, span_end = 0, after + 1, ti
+          pi = after + 1
         else
-          local next_pi = pi
-          while p:sub(next_pi, next_pi) == "*" do next_pi = next_pi + 1 end
-          local k = ti
-          while true do
-            if at(next_pi, k) then
-              result = true
-              break
-            end
-            if k > #t or t:sub(k, k) == "/" then break end
-            k = k + 1
-          end
+          star, star_end = after, ti
+          pi = after
         end
+        ahead = true
       elseif ti > #t then
-        result = false
+        -- The text is at its end, and the pattern asks for more.
       elseif c == "?" then
-        result = t:sub(ti, ti) ~= "/" and at(pi + 1, ti + 1)
+        if t:sub(ti, ti) ~= "/" then
+          pi, ti = pi + 1, ti + 1
+          ahead = true
+        end
       elseif c == "[" then
-        local ch = t:sub(ti, ti)
-        local i = pi + 1
-        local negate = p:sub(i, i) == "!" or p:sub(i, i) == "^"
-        if negate then i = i + 1 end
-        local matched = false
-        local first = true
-        local closed = false
-        local malformed = false
-        while i <= #p do
-          local a = p:sub(i, i)
-          if a == "]" and not first then
-            closed = true
-            break
-          end
-          first = false
-          local stop: integer? = if a == "[" and p:sub(i + 1, i + 1) == ":" then p:find(":]", i + 2, true) else nil end
-          if stop ~= nil then
-            local class = POSIX_CLASSES[p:sub(i + 2, stop - 1)]
-            if class == nil then
-              malformed = true
-              break
-            end
-            -- Under ignorecase git lets [:upper:] and [:lower:] match a letter of either case.
-            if ch:find(class) ~= nil or (fold and (class == "%u" or class == "%l") and ch:find("%a") ~= nil) then
-              matched = true
-            end
-            i = stop + 2
-          else
-            if a == "\\" and i < #p then
-              i = i + 1
-              a = p:sub(i, i)
-            end
-            if p:sub(i + 1, i + 1) == "-" and i + 2 <= #p and p:sub(i + 2, i + 2) ~= "]" then
-              local b = p:sub(i + 2, i + 2)
-              if ch >= a and ch <= b then matched = true end
-              i = i + 3
-            else
-              if ch == a then matched = true end
-              i = i + 1
-            end
-          end
+        local takes, after = bracket_takes(p, pi, t:sub(ti, ti), fold)
+        -- git's wildmatch gives up on the whole match (WM_ABORT_ALL): the pattern matches nothing.
+        if after == 0 then return false end
+        if takes then
+          pi, ti = after, ti + 1
+          ahead = true
         end
-        if not closed or malformed then
-          -- git's wildmatch gives up on the whole match (WM_ABORT_ALL): the pattern matches nothing.
-          result = false
-        else
-          result = ch ~= "/" and matched ~= negate and at(i + 1, ti + 1)
-        end
-      elseif c == "\\" and pi < #p then
-        result = t:sub(ti, ti) == p:sub(pi + 1, pi + 1) and at(pi + 2, ti + 1)
       else
-        result = t:sub(ti, ti) == c and at(pi + 1, ti + 1)
+        if c == "\\" and pi < #p then
+          pi = pi + 1
+          c = p:sub(pi, pi)
+        end
+        if t:sub(ti, ti) == c then
+          pi, ti = pi + 1, ti + 1
+          ahead = true
+        end
       end
     end
-    memo[key] = result
-    return result
+    if not ahead then
+      if star ~= 0 and star_end <= #t and t:sub(star_end, star_end) ~= "/" then
+        star_end = star_end + 1
+        pi, ti = star, star_end
+      else
+        local slash = if span ~= 0 then t:find("/", span_end, true) else nil end
+        if slash == nil then return false end
+        star, span_end = 0, slash + 1
+        pi, ti = span, span_end
+      end
+    end
   end
-  return at(1, 1)
 end
 
 --- A config: every value of each `section.key` (or
@@ -1168,8 +1181,14 @@ local function parse_ignore(text: string, base: string, into: mut {IgnoreRule})
   if text:sub(1, 3) == "\xEF\xBB\xBF" then text = text:sub(4) end
   for raw in (text .. "\n"):gmatch("([^\n]*)\n") do
     local line = raw:gsub("\r$", "")
-    -- Trailing spaces go, unless a backslash quotes the last one.
-    while line:sub(-1) == " " and line:sub(-2, -2) ~= "\\" do line = line:sub(1, -2) end
+    -- Trailing spaces go, but for a first one that a backslash quotes, itself not quoted by another.
+    local stop = #line
+    while line:byte(stop) == 0x20 do stop = stop - 1 end
+    if stop < #line then
+      local slashes = 0
+      while line:byte(stop - slashes) == 0x5C do slashes = slashes + 1 end
+      line = line:sub(1, stop + slashes % 2)
+    end
     if line ~= "" and line:sub(1, 1) ~= "#" then
       local negate = false
       if line:sub(1, 1) == "!" then
@@ -1227,9 +1246,27 @@ local record AttrRule
   settings: {AttrSetting}
 end
 
---- The settings of `words` (the line after its pattern), with a macro
---- replaced by the settings it stands for. `binary` is git's own.
-local function attr_settings(words: {string}, macros: {string:{AttrSetting}}): {AttrSetting}
+--- What an attributes file says.
+local record AttrFile
+  rules: {AttrRule}
+  --- The settings each macro it defines (`[attr]name settings`) stands for.
+  macros: {string:{AttrSetting}}
+  --- Whether it is past [`MAX_ATTRIBUTES`]: then nothing of it is here.
+  large: boolean
+end
+
+--- The most bytes of an attributes file this module reads. git passes over one of 100 MiB, whose rules take
+--- gigabytes; a path whose attributes a larger file than this may set is refused instead.
+local MAX_ATTRIBUTES <const> = 1 << 20
+
+--- The macro git defines itself.
+local BINARY <const>: {AttrSetting} = {
+  { name = "diff", how = "unset", value = "" }, { name = "merge", how = "unset", value = "" },
+  { name = "text", how = "unset", value = "" },
+}
+
+--- The settings of `words`, the line after its pattern; a macro is one by its name.
+local function attr_settings(words: {string}): {AttrSetting}
   local out: mut {AttrSetting} = {}
   for _, word in ipairs(words) do
     local how, name, value = "set", word, ""
@@ -1241,30 +1278,23 @@ local function attr_settings(words: {string}, macros: {string:{AttrSetting}}): {
       local n, v = word:match("^([^=]+)=(.*)$")
       if n ~= nil and v ~= nil then how, name, value = "value", n, v end
     end
-    local macro = if how == "set" then macros[name] else nil end
-    if macro ~= nil then
-      out[#out + 1] = { name = name, how = "set", value = "" }
-      for _, inner in ipairs(macro) do
-        out[#out + 1] = inner
-      end
-    elseif how == "set" and name == "binary" then
-      out[#out + 1] = { name = "diff", how = "unset", value = "" }
-      out[#out + 1] = { name = "merge", how = "unset", value = "" }
-      out[#out + 1] = { name = "text", how = "unset", value = "" }
-    else
-      out[#out + 1] = { name = name, how = how, value = value }
-    end
+    out[#out + 1] = { name = name, how = how, value = value }
   end
   return out
 end
 
---- The rules of an attributes file's text, for paths under `base`; the
---- macros it defines (`[attr]name settings`) go in `macros`. A pattern
---- git refuses (one ending in `/`, or with a negation) is left out, as
---- git leaves it out.
-local function parse_attributes(text: string, base: string, into: mut {AttrRule}, macros: mut {string:{AttrSetting}})
+--- What an attributes file's text says of paths under `base`; nil is a
+--- file that is not there. Macros are defined only in a file with no
+--- `base`. As git, it leaves out a line of 2048 bytes or more, and a
+--- pattern git refuses (one ending in `/`, or with a negation).
+local function parse_attributes(text: string?, base: string): AttrFile
+  local rules: mut {AttrRule} = {}
+  local macros: mut {string:{AttrSetting}} = {}
+  if text == nil then return { rules = rules, macros = macros, large = false } end
+  if #text > MAX_ATTRIBUTES then return { rules = rules, macros = macros, large = true } end
   if text:sub(1, 3) == "\xEF\xBB\xBF" then text = text:sub(4) end
   for raw in (text .. "\n"):gmatch("([^\n]*)\n") do
+    if #raw >= 2048 then continue end
     local line = raw:gsub("\r$", ""):gsub("^%s+", "")
     if line ~= "" and line:sub(1, 1) ~= "#" then
       local pattern, rest = line:match("^(%S+)%s*(.*)$")
@@ -1281,35 +1311,62 @@ local function parse_attributes(text: string, base: string, into: mut {AttrRule}
         words[#words + 1] = word
       end
       if pattern ~= nil and pattern:sub(1, 6) == "[attr]" then
-        macros[pattern:sub(7)] = attr_settings(words, macros)
+        if base == "" then macros[pattern:sub(7)] = attr_settings(words) end
       elseif pattern ~= nil and pattern:sub(-1) ~= "/" and pattern:sub(1, 1) ~= "!" and #words > 0 then
         local anchored = pattern:find("/", 1, true) ~= nil
         if pattern:sub(1, 1) == "/" then pattern = pattern:sub(2) end
-        local settings = attr_settings(words, macros)
-        into[#into + 1] = { pattern = pattern, anchored = anchored, base = base, settings = settings }
+        local settings = attr_settings(words)
+        rules[#rules + 1] = { pattern = pattern, anchored = anchored, base = base, settings = settings }
       end
     end
   end
+  return { rules = rules, macros = macros, large = false }
 end
 
---- The setting `rules` give the attribute `name` to `path`: the last
---- line that names it and whose pattern matches decides. Nil when none
---- does.
-local function attr_setting(rules: {AttrRule}, name: string, path: string, fold: boolean): AttrSetting?
-  for i = #rules, 1, -1 do
-    local r = rules[i]!
-    if path:sub(1, #r.base) == r.base then
-      local rel = path:sub(#r.base + 1)
-      local target = if r.anchored then rel else (rel:match("[^/]*$") or rel) end
-      if wildmatch(r.pattern, target, fold) then
-        for j = #r.settings, 1, -1 do
-          local setting = r.settings[j]!
-          if setting.name == name then return setting end
-        end
+--- The setting of each attribute that `files`, the lowest in rank first,
+--- give `path`: the last line that names it and whose pattern matches
+--- decides. A macro a line sets gives what it stands for, by the
+--- definition highest in rank, wherever a later line does not say. Each
+--- name is settled once, as in git, so macros that name each other take
+--- no more time than their own words. Nil and a Failure once `deadline`
+--- passes.
+local function attr_values(files: {AttrFile}, path: string, fold: boolean,
+                           deadline?: integer): ({string:AttrSetting}) | (nil, Failure)
+  local found: mut {string:AttrSetting} = {}
+  local function macro(name: string): {AttrSetting}?
+    for i = #files, 1, -1 do
+      local own = files[i]!.macros[name]
+      if own ~= nil then return own end
+    end
+    return if name == "binary" then BINARY else nil end
+  end
+  local function settle(settings: {AttrSetting})
+    -- The last is settled first, and what a macro stands for right after it.
+    local waiting: mut {AttrSetting} = table.move(settings, 1, #settings, 1, {})
+    while #waiting > 0 do
+      local setting = table.remove(waiting)!
+      if found[setting.name] == nil then
+        found[setting.name] = setting
+        local inner = if setting.how == "set" then macro(setting.name) else nil end
+        if inner ~= nil then table.move(inner, 1, #inner, #waiting + 1, waiting) end
       end
     end
   end
-  return nil
+  for i = #files, 1, -1 do
+    local rules = files[i]!.rules
+    for k = #rules, 1, -1 do
+      if deadline ~= nil and Clock.monotonic_ns() >= deadline then
+        return nil, Failure.timeout("git: timed out", path)
+      end
+      local r = rules[k]!
+      if path:sub(1, #r.base) == r.base then
+        local rel = path:sub(#r.base + 1)
+        local target = if r.anchored then rel else (rel:match("[^/]*$") or rel) end
+        if wildmatch(r.pattern, target, fold) then settle(r.settings) end
+      end
+    end
+  end
+  return found
 end
 
 ------------------------------------------------------------------
@@ -2158,8 +2215,9 @@ end
 --- directory on the way opened from the one above it and the file from
 --- the last ([`Fs.Dir`]): a link swapped in on the way after a check
 --- fails, so what is read lies in the tree. A process that serves a
---- sandboxed one reads by this what that one may change.
-local function read_beneath(top: string, path: string): (string) | (nil, Failure)
+--- sandboxed one reads by this what that one may change. With `limit`, at
+--- most that many bytes.
+local function read_beneath(top: string, path: string, limit?: integer): (string) | (nil, Failure)
   local real, why = sys.realpath(top)
   if real == nil then return nil, Failure.new(why, top) end
   local parts: mut {string} = {}
@@ -2174,21 +2232,27 @@ local function read_beneath(top: string, path: string): (string) | (nil, Failure
     if inner == nil then return nil, next_trouble end
     at = inner
   end
-  local data, read_trouble = at:read(parts[#parts]!)
+  local data, read_trouble = at:read(parts[#parts]!, limit)
   at:close()
   if data == nil then return nil, read_trouble end
   return data
 end
 
+--- The failure of a file larger than an object this module reads.
+local function too_large(path: string): Failure
+  return Failure.new("git: a file larger than 256 MiB, the most this module reads of one", path)
+end
+
 --- The attributes files read so far for one `add` or `status`.
 local record AttrCache
-  --- Rules of the files under the worktree, by directory (`""`, `src/`).
-  mut dirs: mut {string:{AttrRule}}
-  mut macros: mut {string:{AttrSetting}}
-  --- The global file's rules and the repository's own (info/attributes),
-  --- the lowest and the highest in rank; nil until read.
-  mut global?: {AttrRule}
-  mut info?: {AttrRule}
+  --- Those under the worktree, by directory (`""`, `src/`).
+  mut dirs: mut {string:AttrFile}
+  --- The global file and the repository's own (info/attributes), the
+  --- lowest and the highest in rank; nil until read.
+  mut global?: AttrFile
+  mut info?: AttrFile
+  --- When, on the monotonic clock, the work ends undone; nil for never.
+  deadline?: integer
 end
 
 ------------------------------------------------------------------
@@ -3500,8 +3564,15 @@ local class Repository is Git.Repo
   -- trees, the index and the worktree
   ----------------------------------------------------------------
 
-  --- Every blob, link and submodule under a tree, by path.
-  function flatten(self, tree_oid: string, prefix: string, into: mut {string:Recorded}): (true) | (nil, Failure)
+  --- Every blob, link and submodule under a tree, by path. `depth` is how
+  --- many directories the tree is in: one deeper than git goes by default
+  --- (core.maxTreeDepth) is refused, as git refuses it.
+  function flatten(self, tree_oid: string, prefix: string, into: mut {string:Recorded},
+                   depth?: integer): (true) | (nil, Failure)
+    local above = depth or 0
+    if above > MAX_TREE_DEPTH then
+      return refuse("a tree is more than " .. tostring(MAX_TREE_DEPTH) .. " directories deep")
+    end
     -- The tree's bytes are read here, not through parse_tree: its oids stay raw, and only a subtree's is spelled
     -- in hex, so a tree of thousands of files costs no hex round trip for each.
     local object, trouble = self:read_kind(tree_oid, "tree")
@@ -3519,7 +3590,7 @@ local class Repository is Git.Repo
       local oid = data:sub(nul + 1, nul + 20)
       at = nul + 21
       if mode == 0x4000 then
-        local ok, ftrouble = self:flatten(Codec.hex(oid), prefix .. name .. "/", into)
+        local ok, ftrouble = self:flatten(Codec.hex(oid), prefix .. name .. "/", into, above + 1)
         if not ok then return nil, ftrouble end
       else
         into[prefix .. name] = { mode = mode, oid = oid }
@@ -3550,8 +3621,11 @@ local class Repository is Git.Repo
       return { st = st, blob = target, recorded = { mode = 0xA000, oid = raw_of(oid) } }
     end
     if st.kind ~= "file" then return { st = st } end
-    local data, trouble = read_beneath(self.worktree, path)
+    -- A file that grows while it is read is no reason to take all of memory.
+    if st.size > MAX_OBJECT then return nil, too_large(path) end
+    local data, trouble = read_beneath(self.worktree, path, MAX_OBJECT + 1)
     if data == nil then return nil, trouble end
+    if #data > MAX_OBJECT then return nil, too_large(path) end
     local mode = 0x81A4
     if config_bool(self.config, "core.filemode", true) then
       if st.mode & 0x40 ~= 0 then mode = 0x81ED end
@@ -3583,15 +3657,11 @@ local class Repository is Git.Repo
     return false
   end
 
-  --- The attributes of `path` that make `add` record other bytes than
-  --- the file holds, as a reason in words; nil where git would record
-  --- `content` as it is. This module runs no filter, so a path git would
-  --- change by one is refused rather than hashed as it lies.
-  --- Reads into `cache` the global attributes file's rules and the
-  --- repository's own (info/attributes), once.
-  function attr_bases(self, cache: AttrCache)
-    if cache.global == nil then
-      local into: mut {AttrRule} = {}
+  --- Reads into `cache` the global attributes file and the repository's
+  --- own (info/attributes), once.
+  function attr_bases(self, cache: AttrCache): AttrFile, AttrFile
+    local users, info = cache.global, cache.info
+    if users == nil or info == nil then
       local file = config_get(self.config, "core.attributesfile")
       if file == nil then
         local xdg = Env.get("XDG_CONFIG_HOME")
@@ -3600,27 +3670,28 @@ local class Repository is Git.Repo
       end
       local text: string? = nil
       if file ~= nil then
-        local got, _ = Fs.read(expand_home(file))
+        local got, _ = Fs.read(expand_home(file), MAX_ATTRIBUTES + 1)
         text = got
       end
-      if text ~= nil then parse_attributes(text, "", into, cache.macros) end
-      cache.global = into
-      local own: mut {AttrRule} = {}
-      local info_text, _ = Fs.read(self.commondir .. "/info/attributes")
-      if info_text ~= nil then parse_attributes(info_text, "", own, cache.macros) end
-      cache.info = own
+      users = parse_attributes(text, "")
+      local info_text, _ = Fs.read(self.commondir .. "/info/attributes", MAX_ATTRIBUTES + 1)
+      info = parse_attributes(info_text, "")
+      cache.global = users
+      cache.info = info
     end
+    return users, info
   end
 
-  function filter_trouble(self, cache: AttrCache, path: string, content: string): string?
+  --- The attributes of `path` that make `add` record other bytes than
+  --- the file holds, as a reason in words; false where git would record
+  --- `content` as it is. This module runs no filter, so a path git would
+  --- change by one is refused rather than hashed as it lies. Nil and a
+  --- Failure once the cache's deadline passes.
+  function filter_trouble(self, cache: AttrCache, path: string, content: string): (string | false) | (nil, Failure)
     local fold = config_bool(self.config, "core.ignorecase", false)
     local autocrlf = (config_get(self.config, "core.autocrlf") or "false"):lower()
-    self:attr_bases(cache)
-    local rules: mut {AttrRule} = {}
-    local global_rules: {AttrRule} = cache.global or {}
-    for _, r in ipairs(global_rules) do
-      rules[#rules + 1] = r
-    end
+    local users, info = self:attr_bases(cache)
+    local files: mut {AttrFile} = { users }
     local dirs: mut {string} = { "" }
     local at = 0
     while true do
@@ -3632,27 +3703,21 @@ local class Repository is Git.Repo
     for _, dir in ipairs(dirs) do
       local found = cache.dirs[dir]
       if found == nil then
-        local own: mut {AttrRule} = {}
-        local full = if dir == "" then self.worktree else self.worktree .. "/" .. dir:sub(1, -2) end
         -- git reads no .gitattributes that is a symbolic link: its text would come from outside the tree.
-        local st, _ = sys.lstat(full .. "/.gitattributes")
-        if st ~= nil and st.kind == "file" then
-          local text, _ = Fs.read(full .. "/.gitattributes")
-          if text ~= nil then parse_attributes(text, dir, own, cache.macros) end
-        end
-        cache.dirs[dir] = own
-        found = own
+        local text, _ = read_beneath(self.worktree, dir .. ".gitattributes", MAX_ATTRIBUTES + 1)
+        found = parse_attributes(text, dir)
+        cache.dirs[dir] = found
       end
-      for _, r in ipairs(found) do
-        rules[#rules + 1] = r
-      end
+      files[#files + 1] = found
     end
-    local info_rules: {AttrRule} = cache.info or {}
-    for _, r in ipairs(info_rules) do
-      rules[#rules + 1] = r
+    files[#files + 1] = info
+    for _, file in ipairs(files) do
+      if file.large then return "an attributes file past 1 MiB, which this module does not read" end
     end
+    local settings, trouble = attr_values(files, path, fold, cache.deadline)
+    if settings == nil then return nil, trouble end
     local function setting(name: string): AttrSetting?
-      local found = attr_setting(rules, name, path, fold)
+      local found = settings[name]
       if found ~= nil and found.how == "unspecified" then return nil end
       return found
     end
@@ -3675,7 +3740,7 @@ local class Repository is Git.Repo
         return "working-tree-encoding " .. encoding.value .. ", which this module does not run"
       end
     end
-    if content:find("\r", 1, true) == nil then return nil end
+    if content:find("\r", 1, true) == nil then return false end
     -- A file with a carriage return is the only one a line-ending conversion changes on its way in. Git's auto mode
     -- (text=auto, core.autocrlf) leaves a file it takes for binary, one with a NUL or a lone CR.
     local binaryish = content:find("\0", 1, true) ~= nil or content:find("\r[^\n]") ~= nil or
@@ -3712,7 +3777,7 @@ local class Repository is Git.Repo
     if converts then
       return "a line-ending conversion (text, eol or core.autocrlf), which this module does not run"
     end
-    return nil
+    return false
   end
 
   --- How the worktree's `path` differs from its index entry, or nil
@@ -3743,6 +3808,11 @@ local class Repository is Git.Repo
     local same_stat = not smudged and e.mtime == st.mtime & U32 and e.mtime_ns == st.mtime_ns & U32 and
       e.size == st.size & U32 and e.ino == st.ino & U32 and e.ctime == st.ctime & U32
     if same_stat and not racy then return false end
+    if st.kind == "file" and st.size > MAX_OBJECT then
+      if e.size ~= 0 and e.size ~= st.size & U32 then return "modified" end
+      filtered[#filtered + 1] = e.path
+      return false
+    end
     local seen, trouble = self:hash_worktree(e.path, e.mode)
     if seen == nil then return nil, trouble end
     local now = seen.recorded
@@ -3759,9 +3829,13 @@ local class Repository is Git.Repo
       }
       return false
     end
-    if seen.blob ~= nil and not is_link and self:filter_trouble(attrs, e.path, seen.blob) ~= nil then
-      filtered[#filtered + 1] = e.path
-      return false
+    if seen.blob ~= nil and not is_link then
+      local why, ftrouble = self:filter_trouble(attrs, e.path, seen.blob)
+      if why == nil then return nil, ftrouble end
+      if why ~= false then
+        filtered[#filtered + 1] = e.path
+        return false
+      end
     end
     if e.size ~= 0 and e.size ~= st.size & U32 then return "modified" end
     if now.oid ~= e.oid then return "modified" end
@@ -3786,7 +3860,7 @@ local class Repository is Git.Repo
     local unstaged: mut {Git.Change} = {}
     local unmerged: mut {string} = {}
     local filtered: mut {string} = {}
-    local attrs: AttrCache = { dirs = {}, macros = {} }
+    local attrs: AttrCache = { dirs = {} }
     local fresh: mut {Entry} = {}
     local in_index: mut {string:boolean} = {}
     for _, e in ipairs(index.entries) do
@@ -4200,22 +4274,30 @@ local class Repository is Git.Repo
     return path
   end
 
-  function add(self, paths: {string}): (true) | (nil, Failure)
+  function add(self, paths: {string}, opts?: Git.AddOptions): (true) | (nil, Failure)
+    local limit = if opts ~= nil then opts.timeout_ns else nil end
+    local deadline = if limit ~= nil then Clock.monotonic_ns() + limit else nil end
     local lock, ltrouble = take_lock(self.config, self:index_path(), "")
     if lock == nil then return nil, ltrouble end
-    local ok, trouble = self:add_held(lock, paths)
-    if not ok then
-      drop_lock(lock)
-      return nil, trouble
-    end
+    -- Dropped where the work raises too, as it does with no memory left: a lock left there refuses each later `add`.
+    local held: string? = lock
+    local _ <close> = Defer.new(function()
+      local left = held
+      if left ~= nil then drop_lock(left) end
+    end)
+    local ok, trouble = self:add_held(lock, paths, nil, deadline)
+    if not ok then return nil, trouble end
+    held = nil
     return commit_lock(lock)
   end
 
   --- What `add` does with the index's lock held: the new index is
   --- written to `lock`, which the caller commits or drops. `written`,
   --- for a checkout, holds the new entry of each of `paths` whose file it
-  --- wrote and nothing touched since: none is read again.
-  function add_held(self, lock: string, paths: {string}, written?: {string:Entry}): (true) | (nil, Failure)
+  --- wrote and nothing touched since: none is read again. It ends with
+  --- nothing written once `deadline` passes.
+  function add_held(self, lock: string, paths: {string}, written?: {string:Entry},
+                    deadline?: integer): (true) | (nil, Failure)
     local index_file = self:index_path()
     local index, itrouble = read_index(index_file, self.gitdir)
     if index == nil then return nil, itrouble end
@@ -4230,7 +4312,7 @@ local class Repository is Git.Repo
         index.version = 4
       end
     end
-    local attrs: AttrCache = { dirs = {}, macros = {} }
+    local attrs: AttrCache = { dirs = {}, deadline = deadline }
     local drop: mut {string:boolean} = {}
     local put: mut {string:Entry} = {}
     local known: {string:Entry} = written or {}
@@ -4240,6 +4322,9 @@ local class Repository is Git.Repo
         drop[given] = true
         put[given] = ready
         continue
+      end
+      if deadline ~= nil and Clock.monotonic_ns() >= deadline then
+        return nil, Failure.timeout("git: timed out", given)
       end
       local path, ntrouble = self:index_name(given)
       if path == nil then return nil, ntrouble end
@@ -4252,9 +4337,13 @@ local class Repository is Git.Repo
         return nil, Failure.new("git: .gitmodules may not be a symbolic link", path)
       end
       if now ~= nil and st ~= nil and blob ~= nil then
-        local why: string? = nil
-        if now.mode ~= 0xA000 then why = self:filter_trouble(attrs, path, blob) end
-        if why ~= nil then
+        local why: string | false = false
+        if now.mode ~= 0xA000 then
+          local found, ftrouble = self:filter_trouble(attrs, path, blob)
+          if found == nil then return nil, ftrouble end
+          why = found
+        end
+        if why ~= false then
           return nil, Failure.new("git: not added: " .. path .. " needs " .. why, path)
         end
         local oid, wtrouble = self:write_object("blob", blob)
@@ -4532,8 +4621,8 @@ local class Repository is Git.Repo
   function commit(self, opts: Git.CommitOptions): (string) | (nil, Failure)
     local lock, ltrouble = take_lock(self.config, self:index_path(), "")
     if lock == nil then return nil, ltrouble end
+    local _ <close> = Defer.new(function() drop_lock(lock) end)
     local oid, trouble = self:commit_held(opts)
-    drop_lock(lock)
     if oid == nil then return nil, trouble end
     return oid
   end
@@ -6223,6 +6312,10 @@ local class Repository is Git.Repo
         if e.mode == "160000" or (was ~= nil and was.mode == "160000") then
           return refuse(path .. " is a submodule, which " .. verb .. " does not move")
         end
+        -- No call that names it would reach it once it is written.
+        if #self.worktree + 1 + #path > 4095 then
+          return refuse("a path would be longer than 4095 bytes in the worktree: " .. path:sub(1, 64) .. "...")
+        end
         writes[#writes + 1] = path
       end
     end
@@ -6319,10 +6412,7 @@ local class Repository is Git.Repo
     -- The attributes are the new tree's, as `add` reads them once its
     -- .gitattributes files are written: a filter one of them asks for
     -- is refused now, not by `add` after the worktree has moved.
-    local attrs: AttrCache = { dirs = {}, macros = {} }
-    -- In the order `add` reads them: the global and info files first, for
-    -- the macros they define, then each directory's from the top down.
-    self:attr_bases(attrs)
+    local attrs: AttrCache = { dirs = {} }
     local attr_dirs: mut {string} = {}
     local listed: mut {string:boolean} = {}
     for _, files in ipairs({ old, new }) do
@@ -6334,17 +6424,13 @@ local class Repository is Git.Repo
         end
       end
     end
-    table.sort(attr_dirs, function(a: string, b: string): boolean
-      if #a ~= #b then return #a < #b end
-      return a < b
-    end)
     for _, dir in ipairs(attr_dirs) do
-      local own: mut {AttrRule} = {}
+      local own = parse_attributes(nil, dir)
       local e = new[dir .. ".gitattributes"]
       if e ~= nil and (e.mode == "100644" or e.mode == "100755") then
         local text, ttrouble = self:read_kind(e.oid, "blob")
         if text == nil then return nil, ttrouble end
-        parse_attributes(text.data, dir, own, attrs.macros)
+        own = parse_attributes(text.data, dir)
       end
       attrs.dirs[dir] = own
     end
@@ -6358,8 +6444,9 @@ local class Repository is Git.Repo
           return refuse(path .. ": .gitmodules may not be a symbolic link")
         end
       else
-        local why = self:filter_trouble(attrs, path, blob.data)
-        if why ~= nil then
+        local why, ftrouble = self:filter_trouble(attrs, path, blob.data)
+        if why == nil then return nil, ftrouble end
+        if why ~= false then
           return refuse(path .. " needs " .. why .. ", which " .. verb .. " does not apply")
         end
       end
