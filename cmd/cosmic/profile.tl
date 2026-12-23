@@ -253,7 +253,7 @@ local function ranked(weights: {string: integer}, label: string, total: integer,
   end)
   local out: mut {string} = { ("%s, of %s sampled:"):format(label, ms_of_us(total)) }
   for n = 1, math.min(top, #names) do
-    local name = names[n] or ""
+    local name = names[n]!
     local us = weights[name] or 0
     out[#out + 1] = ("%6.2f%% %12s  %s"):format(100 * us / math.max(total, 1), ms_of_us(us), name)
   end
@@ -302,7 +302,7 @@ local function require_lines(processes: {verb.Process}, top: integer): {string}
   end)
   local out: mut {string} = { ("modules loaded (%d; wall, cpu, with what each required):"):format(#names) }
   for n = 1, math.min(top, #names) do
-    local name = names[n] or ""
+    local name = names[n]!
     out[#out + 1] = ("  %12s  %12s  %s"):format(ms_of_ns(wall[name] or 0), ms_of_ns(cpu[name] or 0), name)
   end
   return out

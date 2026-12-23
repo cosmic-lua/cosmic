@@ -63,11 +63,11 @@ local function called(id: string, model: string, call: string, name: string, inp
 end
 
 local function conversation(): {Json.Value}
-  local a, b = called("m1", "claude-sonnet-5-5", "t1", "Bash", { command = "bin/cosmic test x_test.tl" }, ("x"):rep(40), true)
+  local a, b = called("m1", "claude-sonnet-5-6", "t1", "Bash", { command = "bin/cosmic test x_test.tl" }, ("x"):rep(40), true)
   -- A message with two calls comes as two events of one id.
-  local c, d = called("m1", "claude-sonnet-5-5", "t2", "Read", { file_path = "/w/AGENTS.md" }, { { type = "text", text = "abcd" } }, false)
+  local c, d = called("m1", "claude-sonnet-5-6", "t2", "Read", { file_path = "/w/AGENTS.md" }, { { type = "text", text = "abcd" } }, false)
   local e, f = called("m2", "claude-haiku-5-5", "t3", "Grep", { pattern = "x" }, "ab", false)
-  return { { type = "system", subtype = "init", model = "claude-sonnet-5-5" }, a, b, c, d, e, f }
+  return { { type = "system", subtype = "init", model = "claude-sonnet-5-6" }, a, b, c, d, e, f }
 end
 
 local function test_a_transcript_says_what_the_run_and_its_subagents_spent()
@@ -78,8 +78,8 @@ local function test_a_transcript_says_what_the_run_and_its_subagents_spent()
   -- The main conversation has half of its model's tokens; the rest, and another model's, are its subagents'.
   events[#events + 1] = { type = "result", total_cost_usd = 0.5, duration_api_ms = 2500,
     usage = { input_tokens = 10, output_tokens = 100, cache_read_input_tokens = 1000, cache_creation_input_tokens = 50 },
-    modelUsage = { ["claude-sonnet-5-5"] = { inputTokens = 20, outputTokens = 200, cacheReadInputTokens = 2000,
-      cacheCreationInputTokens = 100, costUSD = 0.4, canonicalModel = "claude-sonnet-5-5" },
+    modelUsage = { ["claude-sonnet-5-6"] = { inputTokens = 20, outputTokens = 200, cacheReadInputTokens = 2000,
+      cacheCreationInputTokens = 100, costUSD = 0.4, canonicalModel = "claude-sonnet-5-6" },
       ["claude-haiku-5-5"] = { inputTokens = 1, outputTokens = 2, cacheReadInputTokens = 3, cacheCreationInputTokens = 4, costUSD = 0.1 } } }
   local spent = assert(Claude.spent(lines(events), 1))
   assert(spent.cost == 0.5 and math.abs(spent.subagents - 0.3) < 1e-9, tostring(spent.subagents))

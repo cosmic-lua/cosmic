@@ -55,6 +55,9 @@ local record Provider
     stream: boolean
     --- The id of the last reply, for a provider that diagnoses its cache; nil for none, "" to ask for it again.
     last_reply?: string
+    --- Whether thinking that came under other instructions or tools than the request has is dropped, not refused, by a
+    --- provider that binds it to them (the Messages API).
+    drops_thinking?: boolean
     --- What names the conversation, the same for each of its requests, for a provider that routes a conversation
     --- to the server that holds its cache (OpenRouter; the Messages API needs none); nil for a session kept nowhere.
     session?: string
@@ -88,7 +91,8 @@ local record Provider
   --- names; its reply's text becomes a compaction block, which the provider sends in place of what came before.
   summary?: function(input: Provider.Input): {string: Json.Value}
   --- The request's headers, from those the credential signs with.
-  headers: function(signed: {string: string}): {string: string}
+  --- With `drops_thinking`, those of a request whose [`Provider.Input`] says so.
+  headers: function(signed: {string: string}, drops_thinking: boolean): {string: string}
   --- The request's body.
   body: function(input: Provider.Input): {string: Json.Value}
   --- The message a streamed reply says, or nil and why. `delta` is told of each piece as it comes. Where the model
