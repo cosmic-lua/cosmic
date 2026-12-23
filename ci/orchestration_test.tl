@@ -2455,7 +2455,8 @@ end
 --- A pull request's `check` job runs the test modules it changed with type checks and unsandboxed, each from the
 --- tree's own tool, and its `product` job those of the checked core that the change reaches from the one assemble
 --- built. A change that reaches none starts nothing, nor does a list that cannot be read but for the
---- checked core's, all of which then run; a run that fails fails its phase.
+--- checked core's, all of which then run; a run that fails fails its phase. A search for a train's bad change runs the
+--- tests named as the suite of its worker does.
 local function test_the_changed_tests_run_on_what_only_a_train_has(tmp: string)
   local base, project = command(tmp)
   local fake, runner_temp = tmp .. "/tree", tmp .. "/runner-temp"
@@ -2470,12 +2471,15 @@ local function test_the_changed_tests_run_on_what_only_a_train_has(tmp: string)
       "('b_test', 'b_test.tl', 'test', deflate('Test.policy{ requires = { \"checked\" } }')); " ..
       "INSERT INTO imports VALUES ('b_test', 'a')"))
   assert(db:close())
-  local tool = "#!/bin/sh\nprintf '%s|%s|%s|%s|%s\\n' \"$*\" \"$COSMIC_TEST_SANDBOX\" \"$COSMIC_TEST_TIMEOUT\" " ..
+  local tool = "#!/bin/sh\ncase \",$COSMIC_TEST_PROMISES,\" in *,checked,*) echo x > \"$0.promised\" ;; esac\n" ..
+    "printf '%s|%s|%s|%s|%s\\n' \"$*\" \"$COSMIC_TEST_SANDBOX\" \"$COSMIC_TEST_TIMEOUT\" " ..
     "\"$COSMIC_TEST_LEG\" \"$COSMIC_TEST_PLATFORM\" >> \"$0.ran\"\n" ..
     "if [ -e unchecked ]; then :; else echo 'test: run-time types: 3 fact wraps and 2 parameter checks written in the compile'; fi\n" ..
     "if [ -e writes ]; then echo x >> written; fi\n"
   Fixture.write(fake .. "/o/bin/cosmic", tool, 493)
   Fixture.write(fake .. "/o/sanitized/bin/cosmic", tool .. "exit 3\n", 493)
+  Fixture.write(fake .. "/bin/zig", "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$0.ran\"\n", 493)
+  assert(Fs.write(fake .. "/b_test.tl", ""))
   for _, case in ipairs({
       { phase = "changed-types", listed = "a.tl\na_test.tl\n", ok = "yes",
           ran = "test --all --check-types a_test.tl|1|120|linux-x86_64|\n" },
@@ -2491,21 +2495,32 @@ local function test_the_changed_tests_run_on_what_only_a_train_has(tmp: string)
           ran = "test --all --check-types a_test.tl|1|120|linux-x86_64|\n" },
       { phase = "changed-unsandboxed", listed = "a_test.tl\n", ok = "no", mark = "writes",
           ran = "test --all a_test.tl|0||macos-aarch64|other\n" },
+      { phase = "named-suite", ok = "yes", ran = "test --all b_test.tl|1||linux-x86_64|\n" },
+      { phase = "named-suite", ok = "yes", worker = "linux-x86_64-checked-narrowing",
+          ran = "test --check-types --all b_test.tl|1|120|linux-x86_64-checked-narrowing|\n" },
+      { phase = "named-suite", ok = "no", worker = "linux-x86_64-checked",
+          ran = "test --all b_test.tl|1|120|linux-x86_64-checked|\n" },
   }) do
     if case.mark ~= nil then assert(Fs.write(fake .. "/" .. case.mark, "")) end
     local phase = assert(case.phase)
-    local ran_by = fake .. (if phase == "changed-core" then "/o/sanitized" else "/o" end) .. "/bin/cosmic.ran"
+    local ran_by = fake .. (if phase == "changed-core" or case.worker == "linux-x86_64-checked" then "/o/sanitized" else "/o" end) .. "/bin/cosmic.ran"
     local _, _ = Fs.remove(ran_by)
+    local promised = ran_by:gsub("ran$", "promised")
+    local _, _ = Fs.remove(promised)
     local list = tmp .. "/changed-paths"
     local _, _ = Fs.remove(list)
     if case.listed ~= nil then assert(Fs.write(list, case.listed)) end
     local outcome = Fixture.call(phase, append(base, { "platform", phase }), project, tmp .. "/logs",
-      context(fake, runner_temp, { TARGET = "x86_64-linux-musl", TMPDIR = tmp, COSMIC_WORKER = "linux-x86_64",
-        COSMIC_CI_REQUIRE_SANDBOX = "1", COSMIC_CI_EVENT = "pull_request", COSMIC_CI_FORMAT_CHANGED = list }))
+      context(fake, runner_temp, { TARGET = "x86_64-linux-musl", TMPDIR = tmp, COSMIC_WORKER = case.worker or "linux-x86_64",
+        COSMIC_CI_NAMED_TESTS = "b_test", COSMIC_CI_REQUIRE_SANDBOX = "1", COSMIC_CI_EVENT = "pull_request", COSMIC_CI_FORMAT_CHANGED = list }))
     assert(outcome.result.ok == (case.ok == "yes"), phase .. ": " .. Fixture.read(outcome.err))
     local ran, _ = Fs.read(ran_by)
     assert(ran == case.ran, phase .. " ran " .. tostring(ran))
+    -- The core of a checked run has no such instruments, whatever its leg promises.
+    assert(assert(Fs.status(promised)).exists == (ran ~= nil and ran:find("linux-x86_64-checked|", 1, true) ~= nil), phase .. "'s promises")
   end
+  -- Only the checked core's search builds it.
+  assert(Fixture.read(fake .. "/bin/zig.ran") == "build sanitized -Dboot-cores=all\n")
 end
 
 --- A suite stops starting tests its margin before the driver would end
