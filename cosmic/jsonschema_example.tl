@@ -56,7 +56,7 @@ end
 function Example.compile()
   local schema, why = JsonSchema.compile({ type = "string", maxLenght = 5 })
   print(why)
-  local email = assert(JsonSchema.compile({ type = "string", format = "email", ["x-owner"] = "shop" }))
+  local email = assert(JsonSchema.compile({ type = "string", title = "Email", format = "email", ["x-owner"] = "shop" }))
   assert(email:check("not an address"))
   assert(schema == nil and tostring(why):find("maxLenght", 1, true) ~= nil)
 end

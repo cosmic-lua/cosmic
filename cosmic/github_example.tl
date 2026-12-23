@@ -42,7 +42,8 @@ end
 --- it comes from outside the program, here the environment, and is never
 --- written in it.
 function Example.create_pull()
-  local token = Env.get("EXAMPLE_GITHUB_TOKEN") or ""
+  assert(Env.set("EXAMPLE_GITHUB_TOKEN", "the-token")) -- what starts the program does this
+  local token = assert(Env.get("EXAMPLE_GITHUB_TOKEN"))
   local repo = assert(Github.repository("https://github.com/octo/tool"))
   local sent = ""
   local opts: Github.Options = { timeout_ns = Clock.seconds(30),

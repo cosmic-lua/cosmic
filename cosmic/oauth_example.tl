@@ -49,19 +49,19 @@ function Example.tokens()
   local function trade(callback: string): (Oauth.Tokens) | (nil, Failure)
     local query, bad = Url.decode_query(callback)
     if query == nil then return nil, bad end
-    local function one(name: string): string?
-      local values = query.by_name[name] or {}
-      if #values ~= 1 then return nil end
-      return values[1]
+    local given: mut {string: string} = {}
+    for name, values in pairs(query.by_name) do
+      if #values ~= 1 then return nil, Failure.new("the callback repeats a parameter") end
+      given[name] = values[1]
     end
-    if not Hash.equal(one("state") or "", state) then
+    if not Hash.equal(given["state"] or "", state) then
       return nil, Failure.new("this sign-in was not begun here")
     end
-    local refused = one("error")
+    local refused = given["error"]
     if refused ~= nil then
-      return nil, Failure.new("the server refused: " .. Oauth.refusal(refused, one("error_description")))
+      return nil, Failure.new("the server refused: " .. Oauth.refusal(refused, given["error_description"]))
     end
-    local code = one("code") or ""
+    local code = given["code"] or ""
     if code == "" then return nil, Failure.new("the sign-in gave no code") end
     local got, why = Oauth.post("https://as.example.test/token", {
       { name = "grant_type", value = "authorization_code" },
@@ -78,7 +78,10 @@ function Example.tokens()
   local denied, denied_why = trade("error=access_denied&state=" .. state)
   print(denied_why) -- the server refused: "access_denied"
   assert(denied == nil and denied_why.message == 'the server refused: "access_denied"')
-  assert(trade("%zz") == nil and sent == "")
+  for _, bad in ipairs({ "%zz", "state=" .. state, "code=a&code=b&state=" .. state }) do
+    assert(trade(bad) == nil)
+  end
+  assert(sent == "")
   local tokens = assert(trade("code=the-code&state=" .. state))
   assert(sent:find("code=the-code", 1, true) ~= nil and sent:find("client_id=my-app", 1, true) ~= nil)
   assert(sent:find("code_verifier=" .. pkce.verifier, 1, true) ~= nil)
