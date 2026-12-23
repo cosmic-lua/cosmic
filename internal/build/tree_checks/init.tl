@@ -515,7 +515,7 @@ function tree_checks.whole(given: tree_checks.Whole): tree_checks.Found
   local _, _ = Fs.remove(paths.docs_check)
   if kept ~= nil then
     -- A run that failed keeps only what it found.
-    check_memo.finish(kept.db, RUN, nil, not ran)
+    check_memo.finish(kept.db, RUN, not ran)
     local _, _ = kept.db:close()
   end
   if not ran then error(found, 0) end

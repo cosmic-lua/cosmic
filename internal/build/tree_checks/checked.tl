@@ -78,8 +78,7 @@ function tree_checked.share_checks(): boolean, string
   end
   local coded: Coded = { code = nil, trouble = "" }
   Store.alone(function()
-    coded.code, coded.trouble = check_memo.code_of({ requires = check_memo.tool.requires, bytecode = check_memo.tool.bytecode,
-      holds = check_memo.tool.holds, source = check_memo.tool.source, core = core })
+    coded.code, coded.trouble = check_memo.code_of(core)
   end)
   local code = coded.code
   if code == nil then

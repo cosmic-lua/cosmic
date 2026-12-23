@@ -2,6 +2,7 @@
 --- moves with the salt, the dialect and the bytes, and a run keeps the rows it
 --- used.
 local Array = require("cosmic.array")
+local Held = require("cosmic.clock.testing")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
@@ -123,7 +124,7 @@ local function test_a_whole_run_drops_the_rows_of_a_kind_that_is_gone()
   assert(db:run("INSERT INTO check_memo (kind, key, value, used) VALUES ('gone', 'one', 'x', 1)"))
   check_memo.put(db, "markers", "one", "1")
   check_memo.put(db, "links", "one", "1")
-  check_memo.finish(db, "links", nil, true)
+  check_memo.finish(db, "links", true)
   assert(kinds_kept() == "gone links markers", kinds_kept())
   run_using(db, "links", { "one" })
   assert(kinds_kept() == "links markers", kinds_kept())
@@ -177,7 +178,7 @@ local function test_a_partial_run_drops_no_row()
   for _ = 1, 9 do
     assert(check_memo.prepare(db, "links"))
     assert(check_memo.get(db, "links", "one") == "1")
-    check_memo.finish(db, "links", nil, true)
+    check_memo.finish(db, "links", true)
   end
   assert(check_memo.get(db, "links", "two") == "2", "a partial run dropped a row it did not use")
   assert(db:close())
@@ -280,7 +281,8 @@ local function shared_run(path: string, now: integer, wrote: {string}, took: {st
   for _, key in ipairs(wrote) do
     check_memo.put(db, "links", key, string.rep("v", size or 1))
   end
-  check_memo.finish(db, "links", now)
+  local _time <close> = Held.hold({ wall_ns = now })
+  check_memo.finish(db, "links")
   assert(db:close())
   return found
 end
@@ -349,7 +351,7 @@ local function test_a_damaged_shared_file_is_emptied(tmp: string)
   assert(check_memo.prepare(db, "links"))
   assert(check_memo.get(db, "links", "key1") == nil)
   assert(empty(), "a lookup left the file damaged")
-  check_memo.finish(db, "links", 2 * day)
+  check_memo.finish(db, "links")
   assert(db:close())
   assert(stands())
   damage()
@@ -400,7 +402,7 @@ local function test_the_code_a_shared_row_is_held_under_is_the_closure_of_fix_an
     local graph: {string:{string}} = { ["internal.build.fix"] = { "internal.build.tree_checks", "cosmic.sys" },
       ["internal.build.tree_checks"] = { "lang.check" }, ["lang.check"] = { "lang.generics" }, ["lang.generics"] = {},
       ["internal.build.test"] = { "lang.check" } }
-    return check_memo.code_of({
+    return check_memo.code_of(image, {
       requires = function(name: string): ({string}) | (nil, Failure) return graph[name] or {} end,
       bytecode = function(name: string): (string) | (nil, Failure)
         if graph[name] == nil then
@@ -413,7 +415,6 @@ local function test_the_code_a_shared_row_is_held_under_is_the_closure_of_fix_an
       source = function(_: string): (string) | (nil, Failure)
         return nil, Failure.new("no source")
       end,
-      core = image,
     })
   end
   local base = assert(coded(nil, "core"))
@@ -451,10 +452,9 @@ local function test_a_salt_moves_with_the_code_each_module_loads(tmp: string)
       if name == "cosmic.sys" then return declared_text end
       return nil, Failure.new("no source")
     end,
-    core = "",
   }
-  local function salt(): string
-    return check_memo.salt_of(root, { "lang/check/", "lang/prelude.d.tl" }, "v", reads)
+  local function salt(core?: string): string
+    return check_memo.salt_of(root, { "lang/check/", "lang/prelude.d.tl" }, "v", core or "core", reads)
   end
   local base = salt()
   assert(base == salt())
@@ -467,17 +467,14 @@ local function test_a_salt_moves_with_the_code_each_module_loads(tmp: string)
   assert(salt() ~= loaded and salt() ~= base, "an edit to the directory's module left the salt as it was")
   edited = ""
   assert(salt() == base)
-  local cored: check_memo.Reads = { requires = reads.requires, bytecode = reads.bytecode, holds = reads.holds,
-    source = reads.source, core = "another core" }
-  assert(check_memo.salt_of(root, { "lang/check/", "lang/prelude.d.tl" }, "v", cored) ~= base,
-    "another core left the salt as it was")
+  assert(salt("another core") ~= base, "another core left the salt as it was")
   declared_text = "the declaration of cosmic.sys, edited"
   assert(salt() ~= base, "an edit to a declaration the tool holds left the salt as it was")
   declared_text = "the declaration of cosmic.sys"
   assert(Fs.write(root .. "/lang/prelude.d.tl", "-- two\n"))
   local declared = salt()
   assert(declared ~= base, "an edit to a declaration left the salt as it was")
-  assert(check_memo.salt_of(root, { "lang/check/", "lang/prelude.d.tl" }, "w", reads) ~= declared,
+  assert(check_memo.salt_of(root, { "lang/check/", "lang/prelude.d.tl" }, "w", "core", reads) ~= declared,
     "another version left the salt as it was")
   unread = "lang.types"
   local unnamed = salt()
@@ -534,7 +531,7 @@ local function test_buffered_writes_hold_no_lock_and_give_way_to_a_writer(tmp: s
   -- nothing holds the file: another run writes it at once
   assert(other:exec("BEGIN IMMEDIATE"))
   assert(other:exec("COMMIT"))
-  check_memo.finish(db, "links", nil, true)
+  check_memo.finish(db, "links", true)
   assert(check_memo.prepare(db, "links"))
   assert(check_memo.get(db, "links", "one") == "1", "the buffered row was not written at its finish")
   check_memo.put(db, "links", "two", "2")
@@ -544,19 +541,19 @@ local function test_buffered_writes_hold_no_lock_and_give_way_to_a_writer(tmp: s
   -- another run holds the write lock: the finish does not wait, and its row is dropped; a kind with nothing to write
   -- takes no lock at all
   assert(other:exec("BEGIN IMMEDIATE"))
-  check_memo.finish(db, "links", nil, true)
-  check_memo.finish(db, "tree-run", nil, true)
+  check_memo.finish(db, "links", true)
+  check_memo.finish(db, "tree-run", true)
   assert(other:exec("COMMIT"))
   -- the other kind on the same handle still goes in once the lock is free
-  check_memo.finish(db, "example", nil, true)
+  check_memo.finish(db, "example", true)
   check_memo.buffer_writes(false)
   assert(check_memo.prepare(db, "links"))
   assert(check_memo.get(db, "links", "two") == nil, "a row was written while another run held the lock")
   assert(check_memo.get(db, "links", "one") == "1")
-  check_memo.finish(db, "links", nil, true)
+  check_memo.finish(db, "links", true)
   assert(check_memo.prepare(db, "example"))
   assert(check_memo.get(db, "example", "three") == "3", "a kind finished after another's drop was not written")
-  check_memo.finish(db, "example", nil, true)
+  check_memo.finish(db, "example", true)
   assert(other:close())
   assert(db:close())
 end
