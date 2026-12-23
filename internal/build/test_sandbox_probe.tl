@@ -91,14 +91,16 @@ local function least_policy(program: string, scratch: string,
 end
 
 --- The words by which a failure names a part of a sandbox that a host may
---- lack or refuse, or the errno of a refused permission. A start names the
---- step that failed (core/sandbox_root.c's `staged_message`), so an errno
---- that a defect of cosmic's own may give too (ENOSPC, EINVAL) is the
---- host's only by the step beside it: a user namespace refused is, a root
---- that could not be built is not.
+--- lack or refuse, the errno of a refused permission, or an ENOSPC of a
+--- start that names no step (a namespace limit met as a root caller gives
+--- root up, or a full disk). A step that failed is named
+--- (core/sandbox_root.c's `staged_message`), and an EINVAL or ENOSPC of a
+--- root that could not be built is a defect: it may be one of cosmic's own,
+--- and no word tells it from a host whose root is one pivot_root(2)
+--- refuses to leave (an initramfs).
 local host_limits <const>: {string} = {
   "Operation not permitted", "Permission denied", "not implemented", "Landlock", "seccomp",
-  "namespace", "own /proc",
+  "namespace", "own /proc", "an idmapped mount of ", "start: No space left on device",
 }
 
 --- Whether `trouble` names a limit of the host rather than a defect.
@@ -112,17 +114,19 @@ end
 --- What a start refused with `trouble` says of this host.
 --- @param trouble the start's failure
 --- @param seccomp whether this host holds a child to a filter, and why
---- not ([`confine.seccomp_available`]), asked where the words alone name
---- no limit: a kernel built without filters fails a start with a bare EINVAL
+--- not ([`confine.seccomp_available`]), asked of a bare EINVAL alone, which
+--- a kernel built without filters fails a start with
 --- @return the failure, `broken` where it is no limit of the host
 function test_sandbox_probe.refused(trouble: string,
                                     seccomp: function(): boolean, string): test_sandbox_probe.Answer
   if host_limit(trouble) then
     return { ok = false, why = test_sandbox.refusal(trouble), broken = false }
   end
-  local filters, why = seccomp()
-  if not filters then
-    return { ok = false, why = "this host holds no child to a seccomp filter (" .. why .. ")", broken = false }
+  if trouble:find("start: Invalid argument", 1, true) ~= nil then
+    local filters, why = seccomp()
+    if not filters then
+      return { ok = false, why = "this host holds no child to a seccomp filter (" .. why .. ")", broken = false }
+    end
   end
   return { ok = false, why = trouble, broken = true }
 end

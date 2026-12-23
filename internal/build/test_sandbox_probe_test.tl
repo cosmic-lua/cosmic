@@ -28,6 +28,8 @@ local function test_what_the_host_refuses_is_its_limit()
       "child: start: this sandbox's root could not be built (Operation not permitted): it needs mounts in a user namespace",
       "child: start: this sandbox's own /proc was refused (Invalid argument): a container's runtime masks parts of /proc",
       "child: start: Function not implemented: a policy is held by Landlock and seccomp, which only Linux gives",
+      "child: start: an idmapped mount of /tmp/cosmic-sandbox-probe-x was refused (Invalid argument): the file system",
+      "child: start: No space left on device",
   }) do
     local answer = test_sandbox_probe.refused(said, filters)
     assert(not answer.ok and not answer.broken, said)
@@ -35,7 +37,7 @@ local function test_what_the_host_refuses_is_its_limit()
 end
 
 --- A kernel with no filters gives a start's own bare EINVAL, which names no
---- step: the host is asked.
+--- step: the host is asked, and of no other failure.
 local function test_a_bare_errno_is_the_hosts_only_where_it_has_no_filters()
   local said = "child: start: Invalid argument"
   assert(test_sandbox_probe.refused(said, filters).broken, "a host with filters")
@@ -43,4 +45,8 @@ local function test_a_bare_errno_is_the_hosts_only_where_it_has_no_filters()
     return false, "Invalid argument"
   end)
   assert(not answer.broken and answer.why:find("seccomp", 1, true) ~= nil, answer.why)
+  local other = test_sandbox_probe.refused("child: start: Too many open files", function(): boolean, string
+    error("asked of a failure that says nothing of filters")
+  end)
+  assert(other.broken and other.why == "child: start: Too many open files", other.why)
 end
