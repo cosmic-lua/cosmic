@@ -310,18 +310,31 @@ local function memo_path(whole: string): string
   return whole .. ".basis"
 end
 
+--- The identity of the code that makes a basis: the digests of the modules that read a source or a chunk for it, and
+--- of the Lua whose `string.dump` strips a chunk (`runtime_basis`). What one code found is taken by no other. Nil where the program holds no
+--- bytecode of one.
+local function memo_code(pure?: boolean): string?
+  local parts: mut {string} = { if pure == true then "basis-memo-6-pure" else "basis-memo-6" end }
+  for _, name in ipairs({ "internal.build.closure_store", "internal.build.lua_tail", "internal.cosmic.library_names" }) do
+    local code, _ = Store.bytecode(name)
+    if code == nil then return nil end
+    parts[#parts + 1] = Hash.hex_sha256(code)
+  end
+  parts[#parts + 1] = Store.meta("runtime_basis") or ""
+  return table.concat(parts, " ")
+end
+
 --- What says the projection at `whole` is the file a kept basis was made
---- of, and this code the code that made it: the file's size, inode,
---- modification and change times, the signature its writer recorded in it
---- ([`internal.build.writer`]'s `projected`), and the digest of this module's
---- bytecode. Nil where there is nothing to say it by, and nil too for a
+--- of: the file's size, inode, modification and change times, and the
+--- signature its writer recorded in it ([`internal.build.writer`]'s
+--- `projected`). Nil where there is nothing to say it by, and nil too for a
 --- file with no signature while it is younger than two seconds: a write
 --- inside the tick of the clock that stamped it would leave the rest as
 --- they were. The writer moves each projection into place whole, so one of
 --- other rows has another signature, and the basis read by the run that
 --- wrote it is kept for the next. `now_ns` is
 --- the time its age is held against, the clock's where nil.
-local function memo_token(whole: string, pure?: boolean, now_ns?: integer): string?
+local function memo_token(whole: string, now_ns?: integer): string?
   local st, _ = sys.stat(whole)
   if st == nil then return nil end
   local written = st.mtime * 1000000000 + st.mtime_ns
@@ -334,29 +347,36 @@ local function memo_token(whole: string, pure?: boolean, now_ns?: integer): stri
   if signature == "" and (now_ns or Clock.now_ns()) - math.max(written, changed) < 2000000000 then
     return nil
   end
-  local code, _ = Store.bytecode("internal.build.closure_store")
-  if code == nil then return nil end
-  return table.concat({ if pure == true then "basis-memo-5-pure" else "basis-memo-5" end, Hash.hex_sha256(code), st.size, st.ino, st.dev, written, changed, signature }, " ")
+  return table.concat({ st.size, st.ino, st.dev, written, changed, signature }, " ")
 end
 
---- What says which rows the projection at `whole` holds ([`memo_token`]), or nil where nothing does.
+--- What says which rows the projection at `whole` holds ([`memo_token`]) and which code reads them ([`memo_code`]), or
+--- nil where nothing does.
 function closure_store.identity(whole: string): string?
-  return memo_token(whole)
+  local code, token = memo_code(), memo_token(whole)
+  if code == nil or token == nil then return nil end
+  return code .. " " .. token
 end
 
---- Where a read of a kept basis is, and the basis it made.
+--- A basis kept beside a projection, and the [`memo_token`] of the projection it was made of.
+local record Kept
+  basis: closure_store.Basis
+  token: string
+end
+
+--- Where a read of a kept basis is, and what it made.
 local record Reading
   mut at: integer
-  mut basis: closure_store.Basis?
+  mut kept: Kept?
 end
 
---- The basis kept beside `whole` under `token`, or nil where none is, or
---- it is of another file or another code, or it is not whole.
-local function remembered(whole: string, token: string): closure_store.Basis?
+--- The basis kept beside `whole` that the code `code` ([`memo_code`]) made, of this projection or an earlier. Nil where
+--- none is, or it is of another code, or its body is not the one written.
+local function remembered(whole: string, code: string): Kept?
   local bytes, _ = Fs.read(memo_path(whole))
   if bytes == nil then return nil end
   local data: string = bytes
-  local reading: Reading = { at = 1, basis = nil }
+  local reading: Reading = { at = 1, kept = nil }
   local function next_string(): string
     local value: string
     value, reading.at = string.unpack("<s4", data, reading.at)
@@ -368,9 +388,11 @@ local function remembered(whole: string, token: string): closure_store.Basis?
     return value
   end
   -- The reading raises on a truncated file; `pcall`'s own results are all
-  -- that is taken of it, and the basis leaves by `reading`.
+  -- that is taken of it, and what is kept leaves by `reading`.
   local _, _ = pcall(function()
-    if next_string() ~= token then return end
+    if next_string() ~= code then return end
+    local token, digest = next_string(), next_string()
+    if Hash.hex_sha256(data:sub(reading.at)) ~= digest then return end
     local out: closure_store.Basis = {
       modules = {}, shared = next_string(), image = next_string(), kinds = {}, pairable = {}, decls = {}, decl_requires = {},
       pure = {}, stripped = {}, bytecode = {}, pure_decls = {}, texts = {}, text_edges = {}, type_requires = {}, sources = {}, edges = {},
@@ -427,19 +449,18 @@ local function remembered(whole: string, token: string): closure_store.Basis?
       out.edges[path] = required
     end
     if reading.at ~= #data + 1 then return end
-    reading.basis = out
+    reading.kept = { basis = out, token = token }
   end)
-  return reading.basis
+  return reading.kept
 end
 
---- Keeps `basis` beside `whole` under `token`, written aside and moved into
+--- Keeps `basis`, which the code `code` made, beside `whole` under `token`, written aside and moved into
 --- place so that what is there is whole. A failure costs the next run
 --- the work it would have saved, and nothing else.
-local function remember(whole: string, token: string, basis: closure_store.Basis)
+local function remember(whole: string, code: string, token: string, basis: closure_store.Basis)
   local parts: mut {string} = {}
   local function put_string(value: string) table.insert(parts, string.pack("<s4", value)) end
   local function put_count(value: integer) table.insert(parts, string.pack("<I4", value)) end
-  put_string(token)
   put_string(basis.shared)
   put_string(basis.image)
   -- In the order `pairs` has them: a reader takes them by name.
@@ -522,7 +543,8 @@ local function remember(whole: string, token: string, basis: closure_store.Basis
     end
   end
   local aside = memo_path(whole) .. "." .. tostring(Proc.pid()) .. ".building"
-  local written, _ = Fs.write(aside, table.concat(parts))
+  local body = table.concat(parts)
+  local written, _ = Fs.write(aside, string.pack("<s4s4s4", code, token, Hash.hex_sha256(body)) .. body)
   if written then
     local moved, _ = Fs.rename(aside, memo_path(whole))
     if moved then return end
@@ -531,8 +553,10 @@ local function remember(whole: string, token: string, basis: closure_store.Basis
 end
 
 --- The basis of the closure stores of the projection at `whole`, read from
---- every row of it.
-local function read_basis(whole: string, pure?: boolean): closure_store.Basis?, string
+--- every row of it. `earlier` is the basis this code made of another projection, or nil: to strip a chunk and to scan a
+--- test's source are most of the work, and a module whose chunk or own columns are as they were there takes what was
+--- found then.
+local function read_basis(whole: string, pure?: boolean, earlier?: closure_store.Basis): closure_store.Basis?, string
   local opened, trouble = Sqlite.open(whole)
   if opened == nil then return nil, tostring(trouble) end
   local db: Sqlite.Handle = opened
@@ -604,7 +628,10 @@ local function read_basis(whole: string, pure?: boolean): closure_store.Basis?, 
       kinds = {}, pairable = {}, decls = {}, decl_requires = {},
       pure = {}, stripped = {}, bytecode = {}, pure_decls = {}, texts = {}, text_edges = {}, type_requires = {}, sources = {}, edges = {},
     }
+    -- Each module's own columns, its source's digest among them, which begin its line.
+    local own: mut {string:string} = {}
     for _, row in ipairs(rows) do
+      own[row:text(1)] = row:text(2) .. "\t"
       local line: mut {string} = { row:text(2) }
       for i, digests in ipairs(carried) do
         line[#line + 1] = digests[if by_file[i] == true then row:text(3) else row:text(1) end] or ""
@@ -642,10 +669,20 @@ local function read_basis(whole: string, pure?: boolean): closure_store.Basis?, 
         basis.text_edges[row:text(1)] = closure_store.required_by(row:text(3))
       end
       local sourced, sourced_trouble = db:rows(
-        "SELECT path, CAST(inflate(source) AS TEXT) FROM modules WHERE kind IN ('test', 'example') ORDER BY path")
+        "SELECT path FROM modules WHERE kind IN ('test', 'example') ORDER BY path")
       if sourced == nil then return nil, tostring(sourced_trouble) end
       for _, row in ipairs(sourced) do
-        basis.type_requires[row:text(1)] = type_requires(row:text(2))
+        local path = row:text(1)
+        local before = if earlier ~= nil then earlier.type_requires[path] else nil end
+        local columns = assert(own[path])
+        if earlier ~= nil and before ~= nil and (earlier.modules[path] or ""):sub(1, #columns) == columns then
+          basis.type_requires[path] = before
+        else
+          local source, source_trouble = db:one("SELECT CAST(inflate(source) AS TEXT) FROM modules WHERE path = ?1",
+            { text(path) })
+          if source == nil then return nil, tostring(source_trouble) end
+          basis.type_requires[path] = type_requires(source:text(1))
+        end
       end
     end
     -- The modules a walk of the code that reads module text ([`internal.build.code_walk`]) can keep the source of
@@ -678,10 +715,16 @@ local function read_basis(whole: string, pure?: boolean): closure_store.Basis?, 
       end
       basis.pure[path] = table.concat(line, "\t")
       local code = row:blob(5)
-      basis.bytecode[path] = Hash.hex_sha256(code)
-      local stripped, why = lua_tail.stripped(code, path)
-      if stripped == nil then return nil, why end
-      basis.stripped[path] = Hash.hex_sha256(stripped)
+      local dumped = Hash.hex_sha256(code)
+      basis.bytecode[path] = dumped
+      local before = if earlier ~= nil and earlier.bytecode[path] == dumped then earlier.stripped[path] else nil end
+      if before ~= nil then
+        basis.stripped[path] = before
+      else
+        local stripped, why = lua_tail.stripped(code, path)
+        if stripped == nil then return nil, why end
+        basis.stripped[path] = Hash.hex_sha256(stripped)
+      end
     end
     for _, row in ipairs(decl_rows) do
       basis.decls[row:text(1)] = "decl " .. row:text(1) .. " " .. row:text(2) .. " " .. (declared[row:text(1)] or "") ..
@@ -702,7 +745,7 @@ end
 --- The basis of the closure stores of the projection at `whole`: read
 --- from the file beside it where an earlier run kept one of this very
 --- file ([`memo_token`]), which saves hashing every row of the
---- projection, some half a second for cosmic's own tree.
+--- projection. Where the projection has moved since, the kept one still saves most of the work ([`read_basis`]).
 ---
 --- `pure` makes it also what [`closure_store.address`] and [`closure_store.write`] take for
 --- the pure store (`pure`, `stripped`, `bytecode`, `pure_decls`); without it those are empty.
@@ -711,14 +754,13 @@ end
 --- nil: a test of what is kept of a file old enough names a later one,
 --- where it would otherwise wait the two seconds out.
 function closure_store.basis(whole: string, pure?: boolean, now_ns?: integer): closure_store.Basis?, string
-  local token = memo_token(whole, pure, now_ns)
-  if token ~= nil then
-    local kept = remembered(whole, token)
-    if kept ~= nil then return kept, "" end
-  end
-  local made, made_trouble = read_basis(whole, pure)
+  local code = memo_code(pure)
+  local token = memo_token(whole, now_ns)
+  local kept = if code ~= nil then remembered(whole, code) else nil end
+  if kept ~= nil and kept.token == token then return kept.basis, "" end
+  local made, made_trouble = read_basis(whole, pure, if kept ~= nil then kept.basis else nil end)
   if made == nil then return nil, made_trouble end
-  if token ~= nil then remember(whole, token, made) end
+  if code ~= nil and token ~= nil then remember(whole, code, token, made) end
   return made, ""
 end
 
