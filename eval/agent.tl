@@ -1773,8 +1773,9 @@ function Agent.spent_in(db: Sqlite.Handle, marker: string): Agent.Spent?
       sorts = sorts + 1
     end
   end
-  local first, _ = db:rows("SELECT coalesce(cache_read, 0) FROM requests WHERE session = ?1 AND status = 200 ORDER BY rowid " ..
-      "LIMIT 1", { { integer = id } })
+  -- A request whose stream failed at once is kept with status 200 and no usage, and sent again.
+  local first, _ = db:rows("SELECT cache_read FROM requests WHERE session = ?1 AND status = 200 AND cache_read IS NOT NULL " ..
+      "ORDER BY rowid LIMIT 1", { { integer = id } })
   local refusals, _ = db:rows("SELECT text FROM outputs WHERE session = ?1 AND tool = 'run' AND " ..
       "instr(text, 'The checker refused the snippet') = 1", { { integer = id } })
   local codes: mut {string: integer} = {}
