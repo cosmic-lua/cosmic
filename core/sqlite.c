@@ -2175,7 +2175,9 @@ static const luaL_Reg statement_methods[] = {
 
 /* Registers the type `name`, and its metatable under `key` too for
  * [`fast_udata`]. Its methods take the names of the values they answer as
- * upvalues, which [`cosmic_metatable`] gives none. */
+ * upvalues, which core/meta.h's cosmic_metatable gives none, so they are set
+ * after it: a raise between leaves a type with its `__gc`, and the next open
+ * sets them. */
 static void make_type (lua_State *L, const char *name, const luaL_Reg *methods,
                        lua_CFunction collect, const char *key) {
   cosmic_metatable(L, name, collect, NULL, NULL);
