@@ -1598,6 +1598,8 @@ end
 --- terminal, would run such a test again.
 local launch_only: {string:boolean} = {
   COSMIC_REBOOTED = true, COSMIC_REBOOTED_PROCESS = true, OLDPWD = true, SHLVL = true, _ = true,
+  -- Set by a tool from before COSMIC_REBOOTED_PROCESS.
+  COSMIC_REBOOTED_TOOL = true,
 }
 
 --- The environment a worker starts with: this process's, less
