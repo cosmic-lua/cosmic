@@ -223,7 +223,7 @@ local function test_a_program_written_to_tmpdir_runs_and_its_directory_goes_with
   end
   local first, second = Worker.new(), Worker.new()
   local one = temp_of(first)
-  assert(assert(Fs.stat(one)).mode & 0x1ff == 0x1c0 and assert(Fs.stat(one .. "/tmp")).mode & 0x1ff == 0x1c0, "open to its user alone")
+  assert((assert(Fs.stat(one)).mode & 0x1ff) == 0x1c0 and (assert(Fs.stat(one .. "/tmp")).mode & 0x1ff) == 0x1c0, "open to its user alone")
   assert(not assert(Fs.status(home .. "/agent-tmp.dead00")).exists, "one no agent holds is removed")
   assert(not assert(Fs.status(home .. "/agent-tmp.shut00")).exists, "one closed to its user is too")
   -- A command that makes its TMPDIR anew keeps it when another worker starts.

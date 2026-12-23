@@ -7,6 +7,7 @@
 ---     local FieldPath = require("internal.cosmic.field_path")
 ---     local rows = FieldPath.field(FieldPath.root, "rows")
 ---     print(FieldPath.field(FieldPath.index(rows, 2), "id")) -- $.rows[1].id
+--- @computes
 
 local record FieldPath
   --- The path of the value itself.

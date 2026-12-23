@@ -74,7 +74,7 @@ local function test_a_project_becomes_an_executable(tmp: string)
 
   local out = build_dir(tmp) .. "/bin/hello"
   local st = assert(Fs.stat(out))
-  assert(st.mode & 0x49 == 0x49, "the executable bit is set for everyone")
+  assert((st.mode & 0x49) == 0x49, "the executable bit is set for everyone")
   local bytes = assert(Fs.read(out))
   local prefix = assert(artifact.trusted_prefix())
   assert(bytes:sub(1, 10) == "#!/bin/sh\n",

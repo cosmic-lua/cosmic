@@ -764,7 +764,7 @@ local function test_each_head_of_one_input_is_read_as_the_first_is()
     -- One request's own limit on its body is not the next one's.
     if not bodied then assert(head.parser:limit_body(0) == nil) end
     -- A parser that reads a body is not the next head's: a task may hold the body's Reader still.
-    assert((input.spare ~= nil) == not bodied, head.path)
+    assert((input.spare ~= nil) == (not bodied), head.path)
     assert(body:drain(), head.path)
   end
   local over, ended = wire.read_head(input, LIMITS)

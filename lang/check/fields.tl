@@ -376,7 +376,7 @@ function Fields.member_read(ctx: Ctx, node: Ast.Node, t: Type, name: string): Ty
     local entry = ctx.program.globals["string"]
     local decl = entry ~= nil and entry.decl or nil -- checked: and_ternary
     local index = decl ~= nil and members_index(ctx, decl, false) or nil -- checked: and_ternary
-    local list = index ~= nil and index.by_name[name] or nil
+    local list = (index ~= nil and index.by_name[name]) or nil
     if list == nil then
       report(ctx, "field_unknown", node, (if is_enum(t) then tq(ctx, t) .. " is an enum, a string with no method " else
         "a string has no field " end) .. quoted(name),

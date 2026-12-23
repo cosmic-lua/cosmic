@@ -203,7 +203,7 @@ end
 --- The `length` bytes at `block` of a file of `payload` behind its header, where both are plain numbers.
 local function range(payload: string, block: string, length: string): string?
   local at, size = math.tointeger(tonumber(block)), math.tointeger(tonumber(length))
-  if at == nil or size == nil or at < 1 or size < 0 or at > 1 << 20 then return nil end
+  if at == nil or size == nil or at < 1 or size < 0 or at > (1 << 20) then return nil end
   local from = (at - 1) * BLOCK
   return payload:sub(from + 1, from + math.min(size, #payload))
 end
@@ -449,7 +449,7 @@ local function fuzz_a_damaged_cache_gives_the_core_or_a_refusal(tmp: string): Fu
       local before = state_of(leaf)
       local first = sys.lstat(entry)
       -- Nothing is wrong with the entry itself, whatever else is in the leaf.
-      local sound = first ~= nil and first.kind == "file" and first.mode & 0xfff == 0x140 and Fs.read(entry) == CORE
+      local sound = first ~= nil and first.kind == "file" and (first.mode & 0xfff) == 0x140 and Fs.read(entry) == CORE
       assert(Fs.chmod(leaf, assert(math.tointeger(tonumber(mode, 8)))))
       local env: mut {string:string} = { PATH = "/usr/bin:/bin" }
       env[if under_home then "HOME" else "COSMIC_PORTABLE_CACHE" end] = if under_home then home else leaf end
@@ -468,7 +468,7 @@ local function fuzz_a_damaged_cache_gives_the_core_or_a_refusal(tmp: string): Fu
       end
       -- A leaf under HOME may be given the sticky bit, and no leaf another bit.
       local given = assert(math.tointeger(tonumber(mode, 8)))
-      if left ~= given and not (under_home and left == given | 0x200) then
+      if left ~= given and not (under_home and left == (given | 0x200)) then
         return false, ("left mode %04o on a leaf of mode %s: %s"):format(left, mode, said)
       end
       if mode == "0500" and state_of(leaf) ~= before then
@@ -485,7 +485,7 @@ local function fuzz_a_damaged_cache_gives_the_core_or_a_refusal(tmp: string): Fu
         end
         -- A warm start, under HOME in a sticky leaf, reads neither mode: they are startup's to check.
         local warm = under_home and mode:sub(1, 1) == "1"
-        if not warm and there.mode & 0xfff ~= 0x140 then
+        if not warm and (there.mode & 0xfff) ~= 0x140 then
           return false, "ran an entry that is not 0500"
         end
         if not warm and not private then return false, "ran from a leaf others can write" end

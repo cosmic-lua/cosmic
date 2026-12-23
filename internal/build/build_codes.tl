@@ -1,7 +1,8 @@
 --- The codes of what the build refuses beside the checker, and the rule behind each: the error-slot discipline
 --- ([`internal.build.syntax_contracts`]), what a project's program may not say ([`internal.build.project_refusals`]),
---- the calls the build completes ([`internal.build.syntax_record_calls`]) and the policy of a test module
---- ([`internal.build.syntax_analyzer`], and [`internal.build.plans`] for one that stands in another module).
+--- the calls the build completes ([`internal.build.syntax_record_calls`]), the policy of a test module
+--- ([`internal.build.syntax_analyzer`], and [`internal.build.plans`] for one that stands in another module) and what a module
+--- that only computes may use ([`internal.build.computes`]).
 ---
 --- A refusal is a problem as an error of the checker is ([`internal.build.source_parse`]'s `Problem`): a place, a code, what is
 --- wrong and the change that fixes it. `cosmic docs <code>` shows the row ([`internal.build.error_catalog`]).
@@ -27,6 +28,8 @@ local record BuildCodes
     "call_not_completed"
     -- a policy the build cannot read as data, or one outside a test or example
     "policy_unread"
+    -- a module that says it only computes, and does more
+    "more_than_computes"
   end
 
   --- A code and the rule behind it, as [`lang.check_codes`] holds one.
@@ -138,6 +141,14 @@ BuildCodes.catalog = {
     why = "the build reads the policy as data, before the module runs, to key its tests and to hold them to it",
     fix = "write `Test.policy { ... }` as a statement at the module's top level, each field a literal; a module that is no test has none, " ..
       "and each test module that requires it declares what it reads",
+  },
+  {
+    code = "more_than_computes", rule = "a module that says `--- @computes` requires only modules that say it too, calls a " ..
+      "method of a record only where it requires the record's module, and uses no global that prints, loads code, reaches the " ..
+      "loaded modules or seeds the random numbers",
+    why = "a reader of untrusted bytes that can only compute has no file, process or network to misuse, and that holds only " ..
+      "where everything it reaches is held to it",
+    fix = "take the value or the function as a parameter, or move the code that does more to a module of its own",
   },
 }
 

@@ -219,7 +219,7 @@ function TreeProgram.collect_grown()
     return
   end
   if limit ~= nil then collectgarbage("collect") end
-  paced.limit = collectgarbage("count") * 3 / 2 + 64 * 1024
+  paced.limit = (collectgarbage("count") * 3) / 2 + 64 * 1024
 end
 
 local function globals_of(prelude: string?, stdlib: string?): TreeProgram.Globals

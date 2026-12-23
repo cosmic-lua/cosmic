@@ -396,7 +396,7 @@ local function test_write_escapes_and_refuses_wherever_a_character_stands()
   end
   for _, c in ipairs(cases) do
     local carried = c == "\u{FFFD}" or c == "\u{FEFF}" or c == "\u{1FFFF}" or
-      #c == 1 and (c:find("[\t\n\r]") ~= nil or c >= " " and c < "\x80")
+      (#c == 1 and (c:find("[\t\n\r]") ~= nil or (c >= " " and c < "\x80")))
     for _, before in ipairs({ 0, 1, 29, 30, 31, 32, 33, 64 }) do
       for _, after in ipairs({ 0, 1, 31, 40 }) do
         local head, tail = ("h"):rep(before), ("t"):rep(after)

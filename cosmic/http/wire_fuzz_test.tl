@@ -88,7 +88,7 @@ local function requests_of(fields: {string}): {Request}
       elseif letter == "e" then
         current.eol = text
       elseif letter == "h" then
-        local zero = text:find("\0", 1, true) or #text + 1
+        local zero = text:find("\0", 1, true) or (#text + 1)
         table.insert(current.headers, { text:sub(1, zero - 1), text:sub(zero + 1) })
       elseif letter == "f" then
         current.framing = text
@@ -705,13 +705,13 @@ local function fuzz_reply_header_lines_in_c_are_the_checked_lines(): Fuzz.Target
         for i = 1, many do
           -- Not in name order as they are added: 7 and MANY share no factor.
           if kind == "n" then
-            headers["X-N" .. tostring(i * 7 % MANY)] = tostring(i)
+            headers["X-N" .. tostring((i * 7) % MANY)] = tostring(i)
           else
             values[#values + 1] = tostring(i)
           end
         end
         if kind == "v" then headers["X-List"] = values end
-        local zero = rest:find("\0", 1, true) or #rest + 1
+        local zero = rest:find("\0", 1, true) or (#rest + 1)
         local name, value = rest:sub(1, zero - 1), rest:sub(zero + 1)
         if kind == "n" or kind == "v" then
           -- Added above.

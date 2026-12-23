@@ -178,7 +178,7 @@ end
 --- A region of one node on loopback, as control writes it. Its code is
 --- `r<id>` where `code` is nil.
 function derp_fixture.region(id: integer, derp_port: integer, stun_port: integer, code?: string): Json.Value
-  return { RegionID = id, RegionCode = code or "r" .. tostring(id), RegionName = "R", Nodes = { {
+  return { RegionID = id, RegionCode = code or ("r" .. tostring(id)), RegionName = "R", Nodes = { {
     Name = tostring(id) .. "a", RegionID = id, HostName = "127.0.0.1", IPv4 = "127.0.0.1", IPv6 = "none",
     DERPPort = derp_port, STUNPort = stun_port,
   } } }

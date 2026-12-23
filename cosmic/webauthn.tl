@@ -371,17 +371,17 @@ local function auth_data(data: string, expected: Webauthn.Expected): AuthData?, 
     return nil, "webauthn: the answer is for another relying party than " .. expected.rp_id
   end
   local flags = assert(data:byte(33))
-  if flags & UP == 0 then return nil, "webauthn: the user was not present" end
-  if expected.user_verification == true and flags & UV == 0 then
+  if (flags & UP) == 0 then return nil, "webauthn: the user was not present" end
+  if expected.user_verification == true and (flags & UV) == 0 then
     return nil, "webauthn: the user was not verified"
   end
-  if flags & BS ~= 0 and flags & BE == 0 then
+  if (flags & BS) ~= 0 and (flags & BE) == 0 then
     return nil, "webauthn: the credential is backed up but cannot be"
   end
   local count = (string.unpack(">I4", data, 34))
   local out: AuthData = { flags = flags, sign_count = count }
   local at = 38
-  if flags & AT ~= 0 then
+  if (flags & AT) ~= 0 then
     if #data < at + 17 then return nil, "webauthn: the attested credential data is short" end
     out.aaguid = data:sub(at, at + 15)
     local id_len = (string.unpack(">I2", data, at + 16))
@@ -398,7 +398,7 @@ local function auth_data(data: string, expected: Webauthn.Expected): AuthData?, 
     out.public_key = data:sub(key_at, first.next - 1)
     at = first.next
   end
-  if flags & ED ~= 0 then
+  if (flags & ED) ~= 0 then
     local ext, why = Cbor.decode_first(data, at, { max_depth = 16 })
     if ext == nil then return nil, "webauthn: the extensions: " .. tostring(why) end
     if ext.item.kind ~= "map" then return nil, "webauthn: the extensions are no map" end
@@ -681,10 +681,10 @@ function Webauthn.verify_registration(answer: {string: Json.Value}, user_handle:
     alg = alg,
     sign_count = data.sign_count,
     user_handle = user_handle,
-    backup_eligible = data.flags & BE ~= 0,
-    backed_up = data.flags & BS ~= 0,
+    backup_eligible = (data.flags & BE) ~= 0,
+    backed_up = (data.flags & BS) ~= 0,
     transports = strings(a.response, "transports"),
-    user_verified = data.flags & UV ~= 0,
+    user_verified = (data.flags & UV) ~= 0,
     aaguid = aaguid,
   }
 end
@@ -731,7 +731,7 @@ function Webauthn.verify_authentication(answer: {string: Json.Value}, credential
   end
   local data, refused = auth_data(data_bytes, expected)
   if data == nil then return nil, Failure.new(refused) end
-  if (data.flags & BE ~= 0) ~= credential.backup_eligible then
+  if ((data.flags & BE) ~= 0) ~= credential.backup_eligible then
     return nil, Failure.new("webauthn: the credential's backup eligibility changed")
   end
   local signature, wrong = bytes(a.response, "signature")
@@ -753,7 +753,7 @@ function Webauthn.verify_authentication(answer: {string: Json.Value}, credential
   if (count ~= 0 or credential.sign_count ~= 0) and count <= credential.sign_count then
     return nil, Failure.new("webauthn: the signature counter did not move up: the authenticator may be cloned")
   end
-  return { sign_count = count, backed_up = data.flags & BS ~= 0, user_verified = data.flags & UV ~= 0 }
+  return { sign_count = count, backed_up = (data.flags & BS) ~= 0, user_verified = (data.flags & UV) ~= 0 }
 end
 
 return Webauthn

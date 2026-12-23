@@ -352,10 +352,13 @@ end
 
 --- The doc block that opens `text`: its first lines up to the first one that does not begin with `--`, a blank line
 --- among them, each ended by a line feed, whatever line ends the file has. A tag outside it (in a string, a function's
---- doc, the code) says nothing. [`FILE_BLOCK`] is the same cut in SQL.
+--- doc, the code) says nothing. A `#!` line before the block is passed over. [`FILE_BLOCK`] is the same cut in SQL but
+--- for that line, which a declaration, the one file it is read of, does not have.
 local function leading_block(text: string): string
   local out: mut {string} = {}
   local at = 1
+  -- A `#!` line stands before the comment of a file run as a program.
+  if text:sub(1, 2) == "#!" then at = (text:find("\n", 1, true) or #text) + 1 end
   -- Read a line at a time, since a build asks this of every module it holds and most of a file is past its block.
   while text:sub(at, at + 1) == "--" do
     local stop = text:find("\n", at, true)
@@ -408,6 +411,19 @@ end
 --- Whether the source of a module holds [`analysis_schema.public_tag`] as a line of its own.
 function analysis_schema.declares_public(text: string): boolean
   return holds_line(text, public_tag)
+end
+
+local computes_tag <const> = "--- @computes"
+
+--- The line a module holds to say that it only computes, which a build holds it to ([`internal.build.computes`]). Like
+--- [`analysis_schema.public_tag`], a line of the module's doc block that the docs leave out.
+function analysis_schema.computes_tag(): string
+  return computes_tag
+end
+
+--- Whether the source of a module holds [`analysis_schema.computes_tag`] as a line of its own.
+function analysis_schema.declares_computes(text: string): boolean
+  return holds_line(text, computes_tag)
 end
 
 local tree_tag <const> = "--- @tree"

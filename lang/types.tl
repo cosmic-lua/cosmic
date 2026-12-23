@@ -861,7 +861,7 @@ local function parameter_name(names: Names, level: integer, index: integer): str
   local name = "P" .. tostring(index) .. (if level == 0 then "" else "_" .. tostring(level) end)
   if index < #NAME_LETTERS then
     local letter = NAME_LETTERS:sub(index + 1, index + 1)
-    name = level == 0 and letter or letter .. "_" .. tostring(level) -- checked: and_ternary
+    name = level == 0 and letter or (letter .. "_" .. tostring(level)) -- checked: and_ternary
   end
   local taken: {string: boolean} = names.taken or declared_names(names.root)
   names.taken = taken
@@ -1324,7 +1324,7 @@ show = function(t: Type, names: Names, parenthesized: boolean): string
   elseif (t.tag == "var") then
     local binder = names.binders[#names.binders - t.depth]
     local name = binder ~= nil and binder[t.index + 1] or nil -- checked: and_ternary
-    return name or "?" .. tostring(t.depth) .. "." .. tostring(t.index)
+    return name or ("?" .. tostring(t.depth) .. "." .. tostring(t.index))
   elseif (t.tag == "fn") then
     local text = show_fn(t, names)
     return if parenthesized then "(" .. text .. ")" else text end
@@ -2229,7 +2229,7 @@ local function fail(r: Reader, message: string): never
 end
 
 local function skip(r: Reader)
-  r.at = r.text:find("%S", r.at) or #r.text + 1
+  r.at = r.text:find("%S", r.at) or (#r.text + 1)
 end
 
 --- What comes next: "(", ")", a quote, "a" for an atom or "" at the end.

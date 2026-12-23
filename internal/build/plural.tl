@@ -13,7 +13,7 @@ end
 --- `singular`, or its plural, as `count` asks, for a line that prints the
 --- number itself (a format's `%d`).
 function plural.noun(count: integer, singular: string, several?: string): string
-  return if count == 1 then singular else several or singular .. "s" end
+  return if count == 1 then singular else several or (singular .. "s") end
 end
 
 return plural

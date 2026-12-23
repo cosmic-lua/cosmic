@@ -1957,6 +1957,17 @@ two more rules hold in every project:
   bare `cosmic docs` in the tree lists it, and a project may not
   require it.
 
+a module says in the same way, with the line `--- @computes`, that it
+only computes. it then requires only modules that say it too and an
+audited list of the C bindings, and uses no global that reaches a file,
+a process or the loader. each module answers for its own text, so the
+claim holds of all that it reaches, and [`cosmic.html`], [`cosmic.url`],
+[`cosmic.cbor`], [`cosmic.dns`] and the other readers of untrusted
+bytes are held to it. the claim is about code. a function that a caller
+passes in does what the caller's code does, and a memory fault in the C
+below is not contained: only a sandbox holds what a process may do.
+the rule is in [`internal.build.computes`].
+
 test support is a file of the top-level `test/` directory. in
 cosmic's own tree, a test or test support may be required only by a
 test or test support, since the tool carries neither. a module of the
@@ -2150,6 +2161,7 @@ with the status `proposed`.
 
 [`Child.start`]: ../cosmic/child/init.tl
 [`core/lexer.c`]: ../core/lexer.c
+[`cosmic.cbor`]: ../cosmic/cbor.tl
 [`cosmic.clock.testing`]: ../cosmic/clock/testing.tl
 [`cosmic.codec`]: ../cosmic/codec.tl
 [`cosmic.compress`]: ../cosmic/compress.tl
@@ -2193,6 +2205,7 @@ with the status `proposed`.
 [`Fs.status`]: ../cosmic/fs.tl
 [`Http.minimal_roots`]: ../cosmic/http/init.tl
 [`internal.build.compile_reads`]: ../internal/build/compile_reads.tl
+[`internal.build.computes`]: ../internal/build/computes.tl
 [`internal.build.identity.apart_from_tool`]: ../internal/build/identity.tl
 [`internal.build.pipeline`]: ../internal/build/pipeline.tl
 [`internal.build.refusals.uncarried_only`]: ../internal/build/refusals.tl

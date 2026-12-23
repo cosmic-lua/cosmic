@@ -135,7 +135,7 @@ local function test_the_shares_deal_each_test_once()
     table.sort(sizes)
     -- 900 tests: each share within a fifth of an even deal.
     local even = #ids // count
-    assert(support.nth(sizes, 1) >= even * 4 // 5 and support.nth(sizes, #sizes) <= even * 6 // 5,
+    assert(support.nth(sizes, 1) >= (even * 4) // 5 and support.nth(sizes, #sizes) <= (even * 6) // 5,
       "shares of " .. tostring(count) .. " are uneven: " .. tostring(support.nth(sizes, 1)) .. " to " ..
         tostring(support.nth(sizes, #sizes)))
   end

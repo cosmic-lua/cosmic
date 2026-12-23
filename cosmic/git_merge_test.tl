@@ -276,5 +276,5 @@ local function test_merge_in_a_shared_repository_where_setgid_is_refused(tmp: st
   local repo = assert(Git.open(s.root))
   local oid = assert(repo:merge(s.theirs[1]!, WHO))
   local dir = assert(Fs.stat(s.root .. "/.git/objects/" .. oid:sub(1, 2)))
-  assert(dir.mode & 0x1F8 == 0x1F8, string.format("%o", dir.mode & 0xFFF))
+  assert((dir.mode & 0x1F8) == 0x1F8, string.format("%o", dir.mode & 0xFFF))
 end

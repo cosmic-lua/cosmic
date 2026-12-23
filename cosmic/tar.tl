@@ -321,7 +321,7 @@ local function apply_pax(fields: {string:string}, f: Fields): (true) | (nil, Fai
       f.size = n
     elseif key == "mtime" then
       local seconds = tonumber(value)
-      if seconds ~= nil and seconds >= -2 ^ 63 and seconds < 2 ^ 63 then
+      if seconds ~= nil and seconds >= -(2 ^ 63) and seconds < 2 ^ 63 then
         f.mtime = math.floor(seconds)
       end
     elseif key == "uid" then
