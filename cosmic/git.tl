@@ -4525,8 +4525,8 @@ local class Repository is Git.Repo
   --- The commits `tips` reach and `haves` do not, each a commit oid. It
   --- walks newest first by committer time, as merge_base does, and
   --- stops once every commit left to visit is reached from a have: a
-  --- clock skew can then leave in a commit a have reaches, never leave
-  --- out one it does not.
+  --- clock skew, or commits of one second, can then leave in a commit a
+  --- have reaches, never leave out one it does not.
   function new_commits(self, tips: {string}, haves: {string}, cuts?: {string:boolean}): ({Git.Commit}) | (nil, Failure)
     local shallow = cuts or self:shallow_set()
     -- 1: reached from a tip; 2: reached from a have.
