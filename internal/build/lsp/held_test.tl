@@ -3,6 +3,7 @@
 --- is put in it, a module the stage did not list is found once it does, and a long session of edits holds no more than a
 --- short one.
 local Clock = require("cosmic.clock")
+local Types = require("lang.types")
 local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
 local Stream = require("cosmic.stream")
@@ -534,8 +535,8 @@ local function test_only_the_documents_asked_of_last_keep_their_results()
     assert(check.read(checker, document) ~= nil)
   end
   local first, second, last = assert(documents[1]), assert(documents[2]), assert(documents[10])
-  assert(first.kept == nil and first.parsed == nil and second.kept == nil, "the least recently asked kept its result")
-  assert(last.kept ~= nil and last.parsed ~= nil, "the most recently asked lost its result")
+  assert(first.kept == nil and second.kept == nil, "the least recently asked kept its result")
+  assert(last.kept ~= nil, "the most recently asked lost its result")
   assert(#checker.recent == 8, tostring(#checker.recent))
   -- Its diagnostics stand while nothing it read moved, so publishing them checks nothing.
   assert(#check.diagnose(checker, first, "utf-16") == 0)
@@ -615,30 +616,28 @@ local function test_an_open_dependency_edited_to_require_another_is_read_through
   assert(#told == 1, table.concat(told, "\n"))
 end
 
---- Guards against completion in a document being typed in finding nothing once other documents were asked of: the last text
---- that parsed stays while the current one does not.
-local function test_a_document_being_typed_in_keeps_the_last_text_that_parsed_when_evicted()
+--- Guards against completion in a text that does not parse reading a module it requires as it was: the probe's result
+--- stands only while what the parser recovers of its requires does.
+local function test_a_probe_of_a_broken_text_is_made_again_when_a_module_it_requires_changes()
   local root = helped()
   local checker = checker_at(root)
-  local typed = document_of(root, "main.tl", MAIN)
-  check.opened(checker, typed)
-  assert(check.read(checker, typed) ~= nil)
-  check.set_text(typed, MAIN .. "local m: integer = helper.\n")
-  local last = check.last(checker, typed)
-  assert(last ~= nil and last.text == MAIN, "no last text that parsed")
-  for n = 1, 9 do
-    local name = "e" .. tostring(n) .. ".tl"
-    local text = "local n: integer = " .. tostring(n) .. "\nreturn n\n"
-    assert(Fs.write(root .. "/" .. name, text))
-    local other = document_of(root, name, text)
-    check.opened(checker, other)
-    assert(check.read(checker, other) ~= nil)
+  local helper = document_of(root, "helper.tl", HELPER)
+  local main = document_of(root, "main.tl", 'local helper = require("helper")\nlocal n = helper.twice(2)\nprint(\n')
+  check.opened(checker, helper)
+  check.opened(checker, main)
+  local function typed(): string
+    local reading = assert(check.probe(checker, main, main.text))
+    local stat = assert(reading.outcome.chunk.body.stats[2])
+    assert(stat.kind == "Local")
+    return Types.display(assert(reading.outcome.types[assert(stat.values[1]).id]))
   end
-  assert(typed.kept == nil, "the document being typed in kept its result")
-  local after = check.last(checker, typed)
-  assert(after ~= nil and after.text == MAIN, "the last text that parsed was dropped")
-  check.closed(checker, typed)
-  assert(typed.parsed == nil)
+  assert(#check.diagnose(checker, main, "utf-16") > 0)
+  assert(typed() == "integer", typed())
+  local epoch = checker.epoch
+  check.probe(checker, main, main.text .. " ")
+  assert(checker.epoch == epoch, "a probe has every other document checked again")
+  check.set_text(helper, RETYPED)
+  assert(typed() == "string", typed())
 end
 
 --- A template an open document requires is read as the Teal it compiles to: the module its `type ... from` names is one the
