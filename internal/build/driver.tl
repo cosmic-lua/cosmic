@@ -105,7 +105,7 @@ local record Driver
     chunk: Ast.Chunk
     scoped: Scopes.Scoped
     --- Whether the text did not parse: it is lowered as far as its tree goes, for the modules that require it, and a
-    --- check counts nothing of it.
+    --- check counts nothing of it ([`Driver.Build.result`]'s `recovered` types it).
     broken: boolean
     --- What lowering made: nil until the module is lowered.
     mut lowered: Declarations.Lowered?
@@ -173,8 +173,10 @@ local record Driver
     mut lower: function(Build, names: {string})
     --- The result for `name`, lowered with what it requires. With `bodies` its bodies are checked too. nil where no
     --- provider has it. Call it for the modules you want, after [`Driver.Build.lower`] of all of them, since the
-    --- errors of a module's declarations include checks that waited for a module lowered later.
-    mut result: function(Build, name: string, bodies: boolean): Outcome?
+    --- errors of a module's declarations include checks that waited for a module lowered later. The bodies of a text that
+    --- does not parse are checked only with `recovered`, as far as the parser recovered its tree: for the types of a text
+    --- being typed, not for its errors.
+    mut result: function(Build, name: string, bodies: boolean, recovered?: boolean): Outcome?
     --- The lines that refuse `result`: its syntax errors, and for each stage the errors of a code on a line whose markers do not
     --- hold them, each with its place and fix and then the count on the line and what is marked. None where the module is
     --- held. The stages are those of the tree's checks, over the same text: a module is held to its `scoped`, `declared` and
@@ -1401,7 +1403,7 @@ function Driver.new(options: Driver.Options): Driver.Build
     return held
   end
 
-  build.result = function(self: Driver.Build, name: string, bodies: boolean): Driver.Outcome?
+  build.result = function(self: Driver.Build, name: string, bodies: boolean, recovered?: boolean): Driver.Outcome?
     local entry = prepare(name)
     if entry == nil then
       return nil
@@ -1412,7 +1414,7 @@ function Driver.new(options: Driver.Options): Driver.Build
     local lowered = result.lowered
     if bodies and not entry.bodies then
       entry.bodies = true
-      if source.dialect == "tl" and source.checked and not result.broken and lowered ~= nil then
+      if source.dialect == "tl" and source.checked and (not result.broken or recovered == true) and lowered ~= nil then
         local started = Clock.monotonic_ns()
         local checked = Check.check(build.program, entry.input, lowered, options.types)
         timing.check = timing.check + Clock.monotonic_ns() - started

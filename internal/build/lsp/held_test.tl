@@ -534,8 +534,8 @@ local function test_only_the_documents_asked_of_last_keep_their_results()
     assert(check.read(checker, document) ~= nil)
   end
   local first, second, last = assert(documents[1]), assert(documents[2]), assert(documents[10])
-  assert(first.kept == nil and first.parsed == nil and second.kept == nil, "the least recently asked kept its result")
-  assert(last.kept ~= nil and last.parsed ~= nil, "the most recently asked lost its result")
+  assert(first.kept == nil and second.kept == nil, "the least recently asked kept its result")
+  assert(last.kept ~= nil, "the most recently asked lost its result")
   assert(#checker.recent == 8, tostring(#checker.recent))
   -- Its diagnostics stand while nothing it read moved, so publishing them checks nothing.
   assert(#check.diagnose(checker, first, "utf-16") == 0)
@@ -613,32 +613,6 @@ local function test_an_open_dependency_edited_to_require_another_is_read_through
   check.stale(checker)
   local told = check.diagnose(checker, document, "utf-16")
   assert(#told == 1, table.concat(told, "\n"))
-end
-
---- Guards against completion in a document being typed in finding nothing once other documents were asked of: the last text
---- that parsed stays while the current one does not.
-local function test_a_document_being_typed_in_keeps_the_last_text_that_parsed_when_evicted()
-  local root = helped()
-  local checker = checker_at(root)
-  local typed = document_of(root, "main.tl", MAIN)
-  check.opened(checker, typed)
-  assert(check.read(checker, typed) ~= nil)
-  check.set_text(typed, MAIN .. "local m: integer = helper.\n")
-  local last = check.last(checker, typed)
-  assert(last ~= nil and last.text == MAIN, "no last text that parsed")
-  for n = 1, 9 do
-    local name = "e" .. tostring(n) .. ".tl"
-    local text = "local n: integer = " .. tostring(n) .. "\nreturn n\n"
-    assert(Fs.write(root .. "/" .. name, text))
-    local other = document_of(root, name, text)
-    check.opened(checker, other)
-    assert(check.read(checker, other) ~= nil)
-  end
-  assert(typed.kept == nil, "the document being typed in kept its result")
-  local after = check.last(checker, typed)
-  assert(after ~= nil and after.text == MAIN, "the last text that parsed was dropped")
-  check.closed(checker, typed)
-  assert(typed.parsed == nil)
 end
 
 --- A template an open document requires is read as the Teal it compiles to: the module its `type ... from` names is one the
