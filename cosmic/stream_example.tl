@@ -70,7 +70,7 @@ function Example.lines()
   for line in lines:each() do
     if line:sub(1, 5) == "warn:" then warnings = warnings + 1 end
   end
-  assert(lines:failure() == "", lines:failure())
+  assert(lines:failure() == nil, lines:failure())
   assert(reader:close())
   print(warnings)
   assert(warnings == 1)
@@ -90,7 +90,7 @@ function Example.rest()
     local stated = line:match("^Content%-Length: (%d+)\r$")
     if stated ~= nil then length = assert(math.tointeger(tonumber(stated))) end
   end
-  assert(lines:failure() == "", lines:failure())
+  assert(lines:failure() == nil, lines:failure())
   local body = assert(Stream.read_exact(lines:rest(), length))
   print(body)
   assert(body == "hello", body)

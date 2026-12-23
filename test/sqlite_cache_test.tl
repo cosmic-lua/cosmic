@@ -107,7 +107,9 @@ local function test_a_query_gives_its_statement_back()
   local sql = "SELECT name FROM t ORDER BY id"
   do
     local q <close> = assert(db:query(sql))
-    assert(assert(q:read()):text(1) == "a")
+    local row, trouble = q:read()
+    assert(row ~= nil, trouble)
+    assert(row ~= false and row:text(1) == "a")
   end
   local again <close> = assert(db:query(sql))
   local names: mut {string} = {}

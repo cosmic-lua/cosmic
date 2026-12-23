@@ -241,8 +241,10 @@ end
 local function test_a_query_and_its_each_give_rows_the_same_accessors()
   local db = assert(Sqlite.memory())
   local q <close> = assert(db:query("SELECT 5, 'x', NULL"))
-  local row = assert(q:read())
+  local row, trouble = q:read()
+  assert(row ~= nil, trouble)
+  assert(row ~= false)
   assert(row:integer(1) == 5 and row:text(2) == "x" and row:is_null(3) and row:count() == 3)
   local nothing, why = q:read()
-  assert(nothing == nil and why == nil)
+  assert(nothing == false and why == nil)
 end
