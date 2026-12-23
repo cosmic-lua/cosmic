@@ -113,6 +113,10 @@ local function test_a_lean_tool_that_is_not_built_again_answers_help(tmp: string
   assert(code == 0, "help test: exit " .. tostring(code) .. "\n" .. out .. err)
   assert(out:find("--show-output", 1, true) and out:find("lacks until it is rebuilt", 1, true) and
       not out:find("not found", 1, true), out)
+  for _, asked in ipairs({ "--help", "-h" }) do
+    local verb_code, verb_out, verb_err = invoke(own, checkout, tmp, { "test", asked })
+    assert(verb_code == 0 and verb_out == out, "test " .. asked .. ": exit " .. tostring(verb_code) .. "\n" .. verb_err)
+  end
   local refused, refused_out, refused_err = invoke(own, checkout, tmp, { "docs" })
   assert(refused == 3 and refused_out == "", tostring(refused) .. "\n" .. refused_out .. refused_err)
 end
