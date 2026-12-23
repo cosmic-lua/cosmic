@@ -119,6 +119,21 @@ local function test_pairs_of_an_array_says_ipairs()
   assert(fix == "`pairs` walks a map: walk an array with `for i, v in ipairs(xs) do`", fix)
 end
 
+local function test_a_field_a_library_holds_fixed_or_typed_is_not_to_be_declared()
+  local msg, held = told("math.pi = 3\n")
+  assert(has(msg, "`math.pi` is fixed") and has(held, "in a local of your own") and not has(held, "declare"), held)
+  local _, ran = told("local Box = require(\"cosmic.box\")\nprint((Box.run)())\n", "cosmic.box")
+  assert(has(ran, "pass the missing argument 1") and not has(ran, "declare"), ran)
+  local options = "local Box = require(\"cosmic.box\")\n"
+  local _, given = told(options .. "local o: Box.Options = { limit = \"a\", name = nil }\nprint(o)\n", "cosmic.box")
+  assert(has(given, "pass a value of type `integer`") and not has(given, "declar"), given)
+  local _, made = told(options .. "local o: Box.Options = { limit = 1, name = nil }\no.limit = 2\n", "cosmic.box")
+  assert(has(made, "make a new `Box.Options`") and not has(made, "declare"), made)
+  -- a program's own record is its to edit
+  local _, own = told("local record R\n  n: integer\nend\nlocal r: R = { n = 1 }\nr.n = 2\n")
+  assert(has(own, "declare `mut n: integer` in `R`, or make a new `R`"), own)
+end
+
 local function test_an_argument_a_library_function_refuses_is_what_changes()
   local _, wrong = told("print(string.upper({}))\n")
   assert(has(wrong, "string") and not has(wrong, "declar"), wrong)

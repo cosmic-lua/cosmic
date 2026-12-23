@@ -812,8 +812,10 @@ function TableLiterals.literal_record(ctx: Ctx, e: Ast.Table, n: Named): Type
         -- takes any value there, as a parameter declared `any` does.
         local lua_reads = n.decl.name == "metatable" and #n.decl.names == 1 and #n.args == 1 and
           (n.decl.module == "lang.prelude" or n.decl.module == "checker.prelude")
+        ctx.wanted_by = n.decl.module
         local _ = (if lua_reads then expect_argument else expect end)(ctx, value, v, want,
           " as the field " .. quoted(name) .. " of " .. owner)
+        ctx.wanted_by = ""
       end
       if field == nil and value ~= nil then
         ctx.lenient = ctx.lenient + 1
