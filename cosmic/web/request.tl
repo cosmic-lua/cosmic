@@ -292,7 +292,7 @@ local function forwarded_client(proxies: Types.Proxies, value: string?): string?
   local from = 1
   while true do
     local comma = value:find(",", from, true)
-    entries[#entries + 1] = String.trim(value:sub(from, (comma or #value + 1) - 1))
+    entries[#entries + 1] = String.trim(value:sub(from, (comma or (#value + 1)) - 1))
     if comma == nil then break end
     from = comma + 1
   end

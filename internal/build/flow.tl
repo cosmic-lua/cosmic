@@ -170,7 +170,7 @@ local function scan(text: string, comments: mut {string}): {string}
       if before ~= " " and before ~= "\n" then
         say("a # right after a token: put a space before it")
       end
-      local stop = text:find("\n", i, true) or n + 1
+      local stop = text:find("\n", i, true) or (n + 1)
       table.insert(comments, (text:sub(i, stop - 1):gsub("[ \t\r]+$", "")))
       i = stop
     elseif c == '"' or c == "'" then
@@ -207,7 +207,7 @@ local function scan(text: string, comments: mut {string}): {string}
       say("a " .. opening .. " comment, which YAML does not have: write #")
       -- Past the comment, so what it holds is not read as tokens.
       if opening == "//" then
-        i = text:find("\n", i, true) or n + 1
+        i = text:find("\n", i, true) or (n + 1)
       else
         local _, close = text:find("*/", i + 2, true)
         i = if close then close + 1 else n + 1 end
@@ -326,7 +326,7 @@ local function trivia(r: Reader): Trivia
         t.entries[#t.entries + 1] = ""
         t.lines[#t.lines + 1] = r.line
       end
-      local stop = text:find("\n", r.at, true) or #text + 1
+      local stop = text:find("\n", r.at, true) or (#text + 1)
       table.insert(t.entries, (text:sub(r.at, stop - 1):gsub("[ \t\r]+$", "")))
       t.lines[#t.lines + 1] = r.line
       r.at = stop

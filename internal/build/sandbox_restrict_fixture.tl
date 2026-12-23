@@ -76,7 +76,7 @@ function sandbox_restrict_fixture.in_child(chunk: string, opts?: sandbox_restric
   for name, value in pairs(Test.environment()) do
     env[name] = value
   end
-  for name, value in pairs(opts and opts.env or {}) do
+  for name, value in pairs((opts and opts.env) or {}) do
     env[name] = value
   end
   -- A policy's env and set_env are a held child's whole environment.

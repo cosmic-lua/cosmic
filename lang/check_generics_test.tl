@@ -728,11 +728,11 @@ local function test_a_bound_nothing_can_meet_does_not_say_declare_it()
   local handler = Programs.run(HEAD .. head .. "local ok, r = xpcall(print, note)\nprint(ok, r)\n")
   local h = handler.errors[1]
   assert(Programs.codes(handler) == "bound_unmet" and h ~= nil and h.msg:find("cannot satisfy the bound here", 1, true) ~= nil and
-      h.msg:find("does not declare", 1, true) == nil and h.fix:find("declare", 1, true) == nil, h and h.msg or Programs.codes(handler))
+      h.msg:find("does not declare", 1, true) == nil and h.fix:find("declare", 1, true) == nil, (h and h.msg) or Programs.codes(handler))
   local direct = Programs.run(HEAD .. head .. "local function label<T is Named>(x: T): string\n  return \"\"\nend\nprint(label(1))\n")
   local d = direct.errors[1]
   assert(Programs.codes(direct) == "bound_unmet" and d ~= nil and d.fix:find("declare", 1, true) == nil and
-      d.fix:find("pass a type that has the fields of `Named`", 1, true) ~= nil, d and d.fix or Programs.codes(direct))
+      d.fix:find("pass a type that has the fields of `Named`", 1, true) ~= nil, (d and d.fix) or Programs.codes(direct))
 end
 
 local function test_an_iterator_that_is_a_generic_function_is_solved_by_the_state_and_the_control_value()

@@ -1283,8 +1283,8 @@ local function test_a_job_passes_its_shell_to_its_actions()
       end
       for _, step in ipairs(if shell ~= nil then job.steps else {} end) do -- checked: literal_needs_type
         local uses = step.uses
-        local dir = uses is string and uses:match("^%./") and normal(uses) or nil
-        local file = dir and action_file(dir) or nil
+        local dir = (uses is string and uses:match("^%./") and normal(uses)) or nil
+        local file = (dir and action_file(dir)) or nil
         if dir ~= nil and file ~= nil then
           local inputs = read_as(ACTION, file, (assert(Fs.read(file)))).inputs or {}
           if inputs["shell"] ~= nil then
@@ -1474,7 +1474,7 @@ local function test_a_job_moves_its_tree_once_and_puts_it_back_once()
         -- last step it is) comes first.
         local bootstrap = 0
         for i, step in ipairs(steps) do
-          if step.id == "driver" and step.uses == DRIVER or step.id == "setup" and step.uses == LEG_SETUP then
+          if (step.id == "driver" and step.uses == DRIVER) or (step.id == "setup" and step.uses == LEG_SETUP) then
             bootstrap = i
           end
         end
@@ -2251,7 +2251,7 @@ local function test_each_kind_of_run_has_its_legs()
   for name, job in pairs(push) do
     local half = train[name] == nil
     for key, value in pairs(job) do
-      assert(half and (key == "name" or key == "shard") or assert(train[name] or train[name .. "-1of2"])[key] == value,
+      assert((half and (key == "name" or key == "shard")) or assert(train[name] or train[name .. "-1of2"])[key] == value,
         "a push runs " .. name .. " otherwise: " .. key)
     end
   end
@@ -2704,8 +2704,8 @@ local function test_a_run_of_a_change_runs_the_checked_phases_in_shares()
   end
   for _, kind in ipairs({ "train", "full", "dispatch" }) do
     for _, entry in ipairs(legs_of(checked, kind)) do
-      assert(entry["phase"] == "checked" and entry["worker"] == "linux-x86_64-checked" or
-          entry["phase"] == "narrowing" and entry["worker"] == "linux-x86_64-checked-narrowing",
+      assert((entry["phase"] == "checked" and entry["worker"] == "linux-x86_64-checked") or
+          (entry["phase"] == "narrowing" and entry["worker"] == "linux-x86_64-checked-narrowing"),
         "a checked job's phase and worker do not match: " .. tostring(entry["phase"]) .. " " .. tostring(entry["worker"]))
     end
   end
@@ -2733,10 +2733,10 @@ local function test_a_run_of_a_change_runs_the_checked_phases_in_shares()
       local phase = assert(entry["phase"])
       local like = manual[assert(entry["name"])] or assert(manual["linux-x86_64-checked-" .. (if phase == "narrowing" then "narrowing-" else "" end) .. "1"])
       for key, value in pairs(like) do
-        assert(entry[key] == value or like["name"] ~= entry["name"] and (key == "name" or key == "shard"),
+        assert(entry[key] == value or (like["name"] ~= entry["name"] and (key == "name" or key == "shard")),
           "a train runs " .. tostring(entry["name"]) .. " otherwise: " .. key)
       end
-      assert(entry["shard"] == "2/4" or whole_suite and phase == "checked", "a train runs another share: " .. tostring(entry["shard"]))
+      assert(entry["shard"] == "2/4" or (whole_suite and phase == "checked"), "a train runs another share: " .. tostring(entry["shard"]))
     end
   end
   local env = map_of(checked.env)
@@ -2780,7 +2780,7 @@ local function test_only_a_push_reports_the_check_main_requires()
   end
   for path, workflow in pairs(decoded_workflows()) do
     for name, job in pairs(workflow.jobs) do
-      assert(job == job_of(ci.jobs, "ci") or path == DIR .. "/ci.yml" and name == "ci" or (job.name or name) ~= "ci",
+      assert(job == job_of(ci.jobs, "ci") or (path == DIR .. "/ci.yml" and name == "ci") or (job.name or name) ~= "ci",
         path .. ": " .. name .. " reports a check named ci")
     end
   end

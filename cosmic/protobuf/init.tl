@@ -231,7 +231,7 @@ local function varint_bytes(value: integer): string
   local out: mut {string} = {}
   local rest = value
   while rest < 0 or rest >= 0x80 do
-    out[#out + 1] = string.char(rest & 0x7f | 0x80)
+    out[#out + 1] = string.char((rest & 0x7f) | 0x80)
     rest = rest >> 7
   end
   out[#out + 1] = string.char(rest)

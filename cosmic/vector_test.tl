@@ -358,7 +358,7 @@ local function test_the_collector_counts_the_corpus_buffers()
   local before = collectgarbage("count")
   local held = fill() - before
   -- The vectors alone are rows * dims * 4 bytes.
-  assert(held >= rows * dims * 4 / 1024, "the collector counted " .. tostring(held) .. " KB")
+  assert(held >= (rows * dims * 4) / 1024, "the collector counted " .. tostring(held) .. " KB")
   collectgarbage("collect")
   assert(collectgarbage("count") - before < held / 2, "the buffers were not released")
 end

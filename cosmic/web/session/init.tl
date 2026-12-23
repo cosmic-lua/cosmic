@@ -563,7 +563,7 @@ end
 --- @param opts Session.Options The store and the cookie
 --- @return Types.Middleware The middleware
 function Session.middleware(opts: Session.Options): Types.Middleware
-  local max_age = opts.max_age or 14 * DAY
+  local max_age = opts.max_age or (14 * DAY)
   if max_age < 1 then
     error("session: max_age is a number of seconds, at least 1", 0)
   end

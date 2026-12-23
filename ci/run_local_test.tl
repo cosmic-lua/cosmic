@@ -198,7 +198,7 @@ local function stand_in_git(seams: Local.Calls): function()
     for position = 4, #argv do
       words[#words + 1] = argv[position]
     end
-    local env: {string:string} = options and options.env or {}
+    local env: {string:string} = (options and options.env) or {}
     fake.calls[#fake.calls + 1] = { words = words, index = env["GIT_INDEX_FILE"] or "" }
     local input: string? = nil
     if options then input = options.input end
@@ -607,7 +607,7 @@ local function test_a_first_candidate_starts_with_the_checkouts_own_compiles(tmp
     local copy <close> = assert(Sqlite.open(to))
     local rows = assert(copy:rows("SELECT v FROM t"))
     assert(#rows == 1 and assert(rows[1]):text(1) == "first", "the state's own cache was replaced")
-    assert(assert(Fs.stat(to)).mode & 0x3f == 0, "others can open the copy")
+    assert((assert(Fs.stat(to)).mode & 0x3f) == 0, "others can open the copy")
   end
   -- One that cannot be copied costs time, not the run: a database whose later pages are no pages stops the copy half
   -- made, and a link to itself cannot be looked at.
@@ -668,7 +668,7 @@ local function test_state_paths_refuse_containment_and_symlink_roots(tmp: string
   local link = tmp .. "/state-link"
   assert(Fs.symlink(outside, link))
   assert(invoke(root, Maps.with(env, { COSMIC_CI_LOCAL = link }), { "build" }) == 2)
-  assert(assert(Fs.read(outside .. "/sentinel")) == "unchanged" and assert(Fs.stat(outside)).mode & 0x1ff == 0x1c0)
+  assert(assert(Fs.read(outside .. "/sentinel")) == "unchanged" and (assert(Fs.stat(outside)).mode & 0x1ff) == 0x1c0)
 end
 
 local function test_default_base_symlink_is_refused_before_mutation(tmp: string)
@@ -679,7 +679,7 @@ local function test_default_base_symlink_is_refused_before_mutation(tmp: string)
   assert(Fs.chmod(outside, 0x1c0))
   assert(Fs.symlink(outside, tmp .. "/cosmic-ci-local-0"))
   assert(invoke(root, Maps.without(env, { "COSMIC_CI_LOCAL" }), { "build" }, 0) == 2)
-  assert(assert(Fs.read(outside .. "/sentinel")) == "unchanged" and assert(Fs.stat(outside)).mode & 0x1ff == 0x1c0)
+  assert(assert(Fs.read(outside .. "/sentinel")) == "unchanged" and (assert(Fs.stat(outside)).mode & 0x1ff) == 0x1c0)
   assert(#assert(Fs.list(outside)) == 1, "refusal created state beneath symlink target")
 end
 
@@ -882,9 +882,9 @@ local function test_root_probe_grants_a_copy_without_mutating_cached_relaunch(tm
     if not options or not options.credentials then return run(words, options) end
     entered.value = entered.value + 1
     scratch.value = Fs.dirname(assert(words[1]))
-    assert(words[1] ~= launched.argv[1] and assert(Fs.stat(scratch.value)).mode & 0x1ff == 0x1c9)
+    assert(words[1] ~= launched.argv[1] and (assert(Fs.stat(scratch.value)).mode & 0x1ff) == 0x1c9)
     local file = assert(Fs.stat(assert(words[1])))
-    assert(file.uid == owner and file.mode & 0x1ff == 0x16d and file.size == original.size)
+    assert(file.uid == owner and (file.mode & 0x1ff) == 0x16d and file.size == original.size)
     assert(Hash.hex_sha256((assert(Fs.read(assert(words[1]))))) == digest)
     local option_fds, option_env = assert(options.fds), assert(options.env)
     local given = option_fds[slot]

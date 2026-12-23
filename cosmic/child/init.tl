@@ -1039,7 +1039,7 @@ local function exited(self: Handle, block?: boolean): raw_process.ChildStatus?, 
     -- rest of that exit, where looking again would spin through the
     -- wait, so a [`try_wait`] made after the watch fired reports the exit.
     local polled, _ = look_now({ self._exit_fd }, { sys.POLLIN }, 0)
-    if polled ~= nil and (polled[1] or 0) & sys.POLLIN ~= 0 then
+    if polled ~= nil and ((polled[1] or 0) & sys.POLLIN) ~= 0 then
       local waited, wait_trouble = raw.waitpid(self.pid, false)
       if waited == nil then
         unwatch(self)
@@ -3097,7 +3097,7 @@ local function share_database(path: string, user: MappedUser): string
   local own = sys.geteuid()
   local st, dir_trouble = sys.lstat(dir)
   if st == nil then return dir_trouble end
-  if st.kind ~= "dir" or st.uid ~= own or st.mode & 7 ~= 0 then
+  if st.kind ~= "dir" or st.uid ~= own or (st.mode & 7) ~= 0 then
     return "own_database needs a directory of this process's user that no other may search, which " .. dir .. " is not"
   end
   local at, file_trouble = sys.lstat(file)
@@ -3646,7 +3646,7 @@ local function held_by_seatbelt(argv: {string}, opts: Options, policy: Rules.Pol
   end
   -- The pty's slave, where stdin is on it, is the child's controlling
   -- terminal, which the profile grants and /dev/tty with it.
-  local terminal = pty ~= nil and pty.streams[0] and pty.name or nil -- checked: or_mix
+  local terminal = (pty ~= nil and pty.streams[0] and pty.name) or nil -- checked: or_mix
   -- This program, granted, and a program on a `database` run as their
   -- core, as Linux's start has them ([`core_of`]): the launcher would fork
   -- and unpack a core into a cache the profile does not grant. The profile

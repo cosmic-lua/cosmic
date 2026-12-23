@@ -559,8 +559,8 @@ local function network_or_skip(program: string)
   local result, _ = Child.run({ program, "resolve" }, { stdout = "capture", stderr = "capture", stdin = "null",
     timeout_ns = Clock.seconds(6) })
   if result == nil or not result.ok then
-    Test.skip("no name server answers a host program here: " .. brief((result and result.stdout or "") ..
-        (result and result.stderr or "")))
+    Test.skip("no name server answers a host program here: " .. brief(((result and result.stdout) or "") ..
+        ((result and result.stderr) or "")))
   end
 end
 

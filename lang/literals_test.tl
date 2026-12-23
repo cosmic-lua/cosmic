@@ -234,7 +234,7 @@ local function test_a_pack_format_the_walk_takes_is_the_one_lua_takes_and_the_ot
     local format = table.concat(pieces)
     local read = Literals.pack(format)
     local ok, why = pcall(string.packsize, at_widest(format))
-    assert((read.problem ~= nil) == not ok, format .. ": " .. tostring(why))
+    assert((read.problem ~= nil) == (not ok), format .. ": " .. tostring(why))
     if read.problem ~= nil then
       refused = refused + 1
     end
@@ -304,7 +304,7 @@ local function test_each_conversion_with_each_flag_width_and_precision_is_read_a
   for _, count in ipairs({ 20, 21, 22, 30 }) do
     local format = "%" .. string.rep("-", count) .. "d"
     local ok, why = pcall(string.format, format, 1) -- checked: overload_none
-    assert((Literals.format(format).problem ~= nil) == not ok, tostring(count) .. ": " .. tostring(why))
+    assert((Literals.format(format).problem ~= nil) == (not ok), tostring(count) .. ": " .. tostring(why))
   end
 end
 
@@ -316,7 +316,7 @@ local function test_the_default_alignment_of_a_bang_is_the_widest_of_the_build()
     local variable = format:find("s", 1, true) ~= nil
     local read = Literals.pack(format)
     assert((read.problem ~= nil) == (not ok and not has(tostring(why), "variable-length")), format .. ": " .. tostring(why))
-    assert(variable or (read.problem ~= nil) == not ok, format)
+    assert(variable or (read.problem ~= nil) == (not ok), format)
   end
   assert(Literals.pack("!i12").problem ~= nil and Literals.pack("!8i12").problem == nil and Literals.pack("!i16").problem == nil)
 end

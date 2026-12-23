@@ -645,7 +645,7 @@ local function test_a_train_with_no_run_is_taken_apart()
     w.git["log -1 --format=%cd --date=format-local:%Y-%m-%dT%H:%M:%SZ beef"] =
       if late then "1969-12-31T23:40:00Z\n" else "1970-01-01T00:10:00Z\n" end
     local said = step(w)
-    assert((said == "train/run-5-1 has no run of ci yet") == not late, said)
+    assert((said == "train/run-5-1 has no run of ci yet") == (not late), said)
     assert((at(w.api, "POST issues/1/comments") ~= nil) == late, table.concat(w.api, "|"))
   end
 end
@@ -813,7 +813,7 @@ local function test_a_test_two_jobs_fail_is_not_run_again()
       local where = "case " .. tostring(i) .. ": " .. said
       assert((at(w.api, "POST actions/runs/3/rerun-failed-jobs") ~= nil) == case.again, where)
       local next_step = if #members == 1 then "train/main-77-1 runs main alone first" else "find/5-1 tests each of its changes" end
-      assert((said:find(next_step, 1, true) ~= nil) == not case.again, where)
+      assert((said:find(next_step, 1, true) ~= nil) == (not case.again), where)
     end
   end
 end
@@ -1349,7 +1349,7 @@ local function test_a_list_that_is_cut_short_blames_nobody_for_the_rest()
     failed_job(w, 4, 9, "linux-x86_64", ten)
     local said = step(w)
     assert(assert(w.api[1]):find(if shared then "<!-- held aa1 " .. ALONE else "<!-- off aa1 -->" end, 1, true) ~= nil, said)
-    assert((assert(w.api[1]):find("could not be tested whole", 1, true) ~= nil) == not shared, w.api[1])
+    assert((assert(w.api[1]):find("could not be tested whole", 1, true) ~= nil) == (not shared), w.api[1])
   end
 end
 
@@ -1961,7 +1961,7 @@ local function test_a_train_that_passed_waits_only_for_one_made_by_hand_that_pas
     w.now = if case == "sits" then 1300 else 1000 end
     local said = Train.step(moving(w))
     assert((said:find("train/run-5-1 passed, and train/hand-2-900 goes first", 1, true) == 1) == waits, case .. ": " .. said)
-    assert((at(w.ran, TO_MAIN) ~= nil) == not waits, case .. ": " .. table.concat(w.ran, "\n"))
+    assert((at(w.ran, TO_MAIN) ~= nil) == (not waits), case .. ": " .. table.concat(w.ran, "\n"))
   end
 end
 

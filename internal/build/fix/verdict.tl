@@ -144,7 +144,7 @@ end
 local function private(path: string): boolean
   local st, _ = sys.lstat(path)
   if st == nil or st.kind ~= "file" then return false end
-  return st.uid == sys.getuid() and st.mode & 0x12 == 0
+  return st.uid == sys.getuid() and (st.mode & 0x12) == 0
 end
 
 function verdict.held(path: string, key: string): boolean

@@ -16,7 +16,7 @@ local function test_the_constructors_scale_a_count_to_nanoseconds()
   assert(Clock.seconds(0.1 + 0.2) == 300000000 and Clock.ms(0.1 + 0.2) == 300000)
   assert(Clock.minutes(0.1) == 6 * NS and Clock.hours(1 / 3) == 1200 * NS)
   -- The largest count each takes.
-  assert(Clock.seconds(math.maxinteger // NS) == math.maxinteger // NS * NS)
+  assert(Clock.seconds(math.maxinteger // NS) == (math.maxinteger // NS) * NS)
   assert(Clock.ms(-(math.maxinteger // 1000000)) == -(math.maxinteger // 1000000) * 1000000)
 end
 

@@ -136,8 +136,8 @@ function relay_wire_fixture.ipv6_bytes(text: string): string
     return out
   end
   local gap = text:find("::", 1, true)
-  local left = side(gap and text:sub(1, gap - 1) or text)
-  local right = gap and side(text:sub(gap + 2)) or {}
+  local left = side((gap and text:sub(1, gap - 1)) or text)
+  local right = (gap and side(text:sub(gap + 2))) or {}
   local all: mut {integer} = {}
   for _, g in ipairs(left) do
     all[#all + 1] = g
