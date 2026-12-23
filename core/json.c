@@ -170,8 +170,23 @@ static void prepend_key (struct path *p, const char *s, size_t n) {
   }
 }
 
+/* The code point of the character at `s`, `n` bytes from the end of its
+ * text, where a terminal would obey it or it turns the direction of the
+ * text around it: U+0080 to U+009F, the line separators and the bidi marks,
+ * as internal/cosmic/quoted.tl has them. 0 for any other character. */
+static unsigned terminal_character (const unsigned char *s, size_t n) {
+  if (n >= 2 && s[0] == 0xc2 && s[1] >= 0x80 && s[1] <= 0x9f) return s[1];
+  if (n >= 2 && s[0] == 0xd8 && s[1] == 0x9c) return 0x061c;
+  if (n < 3 || s[0] != 0xe2 || (s[2] & 0xc0) != 0x80) return 0;
+  unsigned low = s[2] & 0x3fu;
+  if (s[1] == 0x80 && (low == 0x0e || low == 0x0f || (low >= 0x28 && low <= 0x2e))) return 0x2000 + low;
+  if (s[1] == 0x81 && low >= 0x26 && low <= 0x29) return 0x2040 + low;
+  return 0;
+}
+
 /* Pushes `p` for a message, a JSON string as RFC 6901 writes a pointer
- * in JSON: `pointer "/users/2/name"`, or `pointer ending "..."` when the
+ * in JSON, a control character or a mark that turns text around as its
+ * \u escape: `pointer "/users/2/name"`, or `pointer ending "..."` when the
  * outermost segments were cut. */
 static void push_path (lua_State *L, const struct path *p) {
   luaL_Buffer b;
@@ -179,7 +194,13 @@ static void push_path (lua_State *L, const struct path *p) {
   luaL_addstring(&b, p->cut ? "pointer ending \"" : "pointer \"");
   for (size_t i = 0; i < p->len; i++) {
     unsigned char c = (unsigned char)p->text[i];
-    if (c == '"' || c == '\\') {
+    unsigned obeyed = terminal_character((const unsigned char *)p->text + i, p->len - i);
+    if (obeyed != 0) {
+      char escape[8];
+      snprintf(escape, sizeof escape, "\\u%04x", obeyed);
+      luaL_addstring(&b, escape);
+      i += obeyed < 0x800 ? 1 : 2;
+    } else if (c == '"' || c == '\\') {
       luaL_addchar(&b, '\\');
       luaL_addchar(&b, (char)c);
     } else if (c < 0x20 || c == 0x7f) {

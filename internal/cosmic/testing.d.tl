@@ -70,8 +70,9 @@ local record testing
   --- yyjson allocates (core/json.c; not its reallocations); each makes
   --- its call report a failure of its library's own shape instead of
   --- being made. "readdir_d_type" is passed once per entry [`sys.readdir`]
-  --- lists, and makes that entry's type unknown, as a filesystem that
-  --- does not say leaves it, so the entry is asked with an lstat.
+  --- or [`sys.linked_names`] lists, and makes that entry's type unknown,
+  --- as a filesystem that does not say leaves it, so the entry is asked
+  --- with an lstat.
   --- "renameat" fails a rename as a full disk would (ENOSPC), and "pread"
   --- a [`sys.pread`] as a failing disk would (EIO). "spawn_pair_room"
   --- leaves an unveiled start no room to record its init, as a nested

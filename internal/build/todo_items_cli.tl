@@ -9,8 +9,23 @@ local Sqlite = require("cosmic.sqlite")
 local plural = require("internal.build.plural")
 local Code = require("internal.build.todo_code")
 local Todos = require("internal.build.todo_items")
+local TerminalText = require("internal.build.terminal_text")
 
-local log = Log.new("todos")
+--- Says `line` on stdout, with what a terminal would act on in it escaped: it quotes a TODO of the tree or an item.
+local function say(line: string)
+  print(TerminalText.lines(line))
+end
+
+local raw <const> = Log.new("todos")
+
+--- The complaints of `cosmic todos`, escaped as [`say`]'s lines are.
+local log: Log.Logger = {
+  name = raw.name,
+  say = raw.say,
+  complain = function(self: Log.Logger, line: string): boolean, string
+    return raw.complain(self, TerminalText.lines(line))
+  end,
+}
 
 --- How the command reads the tree's TODOs: its rows, or nil and why.
 local type Reader = function(): ({Code.Row}) | (nil, string)
@@ -72,12 +87,12 @@ end
 
 local function show_all(found: {Todos.Todo})
   for _, todo in ipairs(found) do
-    print(Todos.format(todo))
+    say(Todos.format(todo))
   end
 end
 
 local function print_line(todo: Todos.Todo)
-  print(todo.title .. "  [" .. todo.kind .. ", " .. Todos.state(todo) .. "]  " .. todo.what)
+  say(todo.title .. "  [" .. todo.kind .. ", " .. Todos.state(todo) .. "]  " .. todo.what)
 end
 
 local function title_arg(got: Flags.Parsed, what: string): string?
@@ -105,7 +120,7 @@ local function on_title(got: Flags.Parsed, name: string, did: string, act: funct
     log:complain(title .. " is missing, or already " .. did)
     return Flags.FAILED
   end
-  print(did .. " " .. title)
+  say(did .. " " .. title)
   return 0
 end
 
@@ -164,10 +179,10 @@ local function do_all(got: Flags.Parsed, work: {Work}, did: string, counted: boo
       code = if count == nil then Flags.UNDONE elseif code == 0 then Flags.FAILED else code end
     else
       done = done + 1
-      if not counted then print(did .. " " .. each.title) end
+      if not counted then say(did .. " " .. each.title) end
     end
   end
-  if counted then print(did .. " " .. tostring(done) .. " of " .. plural.count(#work, "item")) end
+  if counted then say(did .. " " .. tostring(done) .. " of " .. plural.count(#work, "item")) end
   return code
 end
 
@@ -422,17 +437,17 @@ local function reconcile(db: Sqlite.Handle, dir: string, rows: {Code.Row}, relin
         if moved > 0 then
           tracked[at_row.key] = true
           claimed[at_row.key] = true
-          print(todo.title .. " [" .. state .. "]: relinked " .. key .. " to " .. at_row.key .. " at line " .. tostring(at_row.line))
+          say(todo.title .. " [" .. state .. "]: relinked " .. key .. " to " .. at_row.key .. " at line " .. tostring(at_row.line))
         end
       elseif live and at.state ~= "present" then
         drift = drift + 1
         local row = at.row
-        print(todo.title .. " [" .. state .. "]: its TODO " .. key .. " is " .. at.state ..
+        say(todo.title .. " [" .. state .. "]: its TODO " .. key .. " is " .. at.state ..
             (if row ~= nil then "; the tree now has " .. row.key .. " at line " .. tostring(row.line) else "" end) ..
             "; `cosmic todos relink " .. todo.title .. "` follows it, or `done` the item")
       elseif state == "done" and at.state == "present" then
         drift = drift + 1
-        print(todo.title .. " [done]: its TODO " .. key .. " is still in the tree")
+        say(todo.title .. " [done]: its TODO " .. key .. " is still in the tree")
       end
     end
   end
@@ -443,7 +458,7 @@ local function reconcile(db: Sqlite.Handle, dir: string, rows: {Code.Row}, relin
   local oldest = Code.oldest(loose)
   for index, row in ipairs(oldest) do
     if index > 10 then break end
-    print("no item  " .. Code.line(row, nil, 120))
+    say("no item  " .. Code.line(row, nil, 120))
   end
   log:complain(plural.count(drift, "item") .. " drifted from the tree; " .. plural.count(#loose, "TODO") .. " with no item")
   if drift > 0 then return Flags.FAILED end
@@ -702,7 +717,7 @@ local commands: {string:Flags.Command} = {
         log:complain("log nothing, `cosmic todos seen <title> --evidence ...` for a repeat sighting, or pass --distinct \"how yours differs\"")
         return Flags.FAILED
       end
-      print("logged " .. (got.values["--title"] or ""))
+      say("logged " .. (got.values["--title"] or ""))
       local rows = (if held["read"] ~= nil then code_rows() else nil end)
       if rows ~= nil then
         for _, row in ipairs(rows) do
@@ -807,9 +822,9 @@ local commands: {string:Flags.Command} = {
       else
         for _, todo in ipairs(found) do
           print_line(todo)
-          if got.set["--blocked"] == true then print("    blocked by " .. todo.blocked_by) end
+          if got.set["--blocked"] == true then say("    blocked by " .. todo.blocked_by) end
           for _, each in ipairs(gone[todo.title] or {}) do
-            print("    check names " .. each.path .. (if each.now ~= nil then "; the tree has " .. each.now else "" end))
+            say("    check names " .. each.path .. (if each.now ~= nil then "; the tree has " .. each.now else "" end))
           end
         end
       end
@@ -845,7 +860,7 @@ local commands: {string:Flags.Command} = {
         local matched = Code.match(rows, got.words, nil)
         for index, row in ipairs(matched) do
           if index > 15 then break end
-          print("code  " .. Code.line(row, logged[row.key], 140))
+          say("code  " .. Code.line(row, logged[row.key], 140))
         end
         if #matched > 15 then
           log:complain(plural.count(#matched - 15, "more code TODO") .. ": `cosmic todos code <words>`")
@@ -882,7 +897,7 @@ local commands: {string:Flags.Command} = {
           if rows ~= nil then
             local at = Code.state(rows, key, Todos.alike, todo.what)
             local row = at.row
-            print("code TODO " .. key .. ": " .. at.state ..
+            say("code TODO " .. key .. ": " .. at.state ..
                 (if row ~= nil then " at " .. row.path .. ":" .. tostring(row.line) else "" end))
           end
         end
@@ -941,7 +956,7 @@ local commands: {string:Flags.Command} = {
         log:complain("no item " .. title)
         return Flags.FAILED
       end
-      print("edited " .. title)
+      say("edited " .. title)
       return 0
     end,
   },
@@ -1170,7 +1185,7 @@ local commands: {string:Flags.Command} = {
         log:complain("no open items in " .. by .. " " .. name)
         return Flags.FAILED
       end
-      print(Todos.brief(name, items))
+      say(Todos.brief(name, items))
       return 0
     end,
   },
@@ -1188,7 +1203,7 @@ local commands: {string:Flags.Command} = {
         return Flags.UNDONE
       end
       for _, each in ipairs(found) do
-        print(string.format("%5.2f", each.score) .. "  " .. plural.count(each.count, "item") .. "  " .. each.label)
+        say(string.format("%5.2f", each.score) .. "  " .. plural.count(each.count, "item") .. "  " .. each.label)
       end
       return 0
     end,
@@ -1211,9 +1226,9 @@ local commands: {string:Flags.Command} = {
         open_of[row:text(1)] = tostring(row:integer(2)) .. " open, " .. tostring(row:integer(3)) .. " triaged"
       end
       for _, group in ipairs(Todos.GROUPS) do
-        print(group.name .. "  weight " .. tostring(group.weight) .. "  " .. (open_of[group.name] or "0 open") .. "  " .. group.about)
+        say(group.name .. "  weight " .. tostring(group.weight) .. "  " .. (open_of[group.name] or "0 open") .. "  " .. group.about)
       end
-      print("(no group)  " .. (open_of[""] or "0 open"))
+      say("(no group)  " .. (open_of[""] or "0 open"))
       return 0
     end,
   },
@@ -1246,7 +1261,7 @@ local commands: {string:Flags.Command} = {
         if got.set["--unblocked"] == true and todo.blocked_by ~= "" then keep = false end
         if keep then
           shown = shown + 1
-          print(string.format("%5.2f", Todos.score(todo)) .. "  " .. todo.group_name .. "  i" .. tostring(todo.impact) ..
+          say(string.format("%5.2f", Todos.score(todo)) .. "  " .. todo.group_name .. "  i" .. tostring(todo.impact) ..
               " " .. todo.effort .. "  " .. todo.title .. (if todo.blocked_by ~= "" then "  [blocked by " .. todo.blocked_by .. "]" else "" end) ..
               (if todo.part_of ~= "" then "  {" .. todo.part_of .. "}" else "" end))
         end
@@ -1260,7 +1275,7 @@ local commands: {string:Flags.Command} = {
     spec = {},
     run = function(_: Flags.Parsed): integer
       for _, area in ipairs(Todos.AREAS) do
-        print(area.name .. "  " .. area.about)
+        say(area.name .. "  " .. area.about)
       end
       return 0
     end,
@@ -1323,7 +1338,7 @@ local commands: {string:Flags.Command} = {
       local most = (if got.set["--full"] == true then 100000 else 140 end)
       for index, row in ipairs(ordered) do
         if index > top then break end
-        print(Code.line(row, logged[row.key], most))
+        say(Code.line(row, logged[row.key], most))
       end
       log:complain(tostring(math.min(top, #ordered)) .. " of " .. tostring(#ordered) .. " matching, " ..
           plural.count(#all, "TODO") .. " in the tree")
@@ -1422,7 +1437,7 @@ local commands: {string:Flags.Command} = {
         log:complain("pass --distinct \"how yours differs\" to log it anyway")
         return Flags.FAILED
       end
-      print("logged " .. (got.values["--title"] or "") .. " for " .. key)
+      say("logged " .. (got.values["--title"] or "") .. " for " .. key)
       return 0
     end,
   },
@@ -1503,7 +1518,7 @@ local commands: {string:Flags.Command} = {
         log:complain(title .. " already follows " .. target .. ", is closed, or was relinked meanwhile")
         return Flags.FAILED
       end
-      print("relinked " .. title .. " from " .. old .. " to " .. target)
+      say("relinked " .. title .. " from " .. old .. " to " .. target)
       return 0
     end,
   },
@@ -1525,7 +1540,7 @@ local commands: {string:Flags.Command} = {
         log:complain(tostring(why))
         return Flags.UNDONE
       end
-      print("wrote " .. target)
+      say("wrote " .. target)
       return 0
     end,
   },
@@ -1537,7 +1552,7 @@ again["line"] = function(argv: {string}): integer
     log:complain(why)
     return Flags.REFUSED
   end
-  if ran.help ~= "" then print(ran.help) end
+  if ran.help ~= "" then say(ran.help) end
   return ran.code
 end
 

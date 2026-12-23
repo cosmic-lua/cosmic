@@ -1450,6 +1450,72 @@ COSMIC_SYSCALL(readdir, 1) {
   return 1;
 }
 
+COSMIC_SYSCALL(linked_names, 2) {
+  const char *path = cosmic_path(L, 1);
+  if (path == NULL) return cosmic_fail(L, EINVAL);
+  bool skips = !lua_isnoneornil(L, 2);
+  if (skips) luaL_checktype(L, 2, LUA_TTABLE);
+  struct cosmic_guard *guard = cosmic_guard_push(L, release_dir);
+  DIR *dir = opendir(path);
+  if (dir == NULL) return cosmic_fail(L, errno);
+  guard->resource = dir;
+  /* As in `readdir` above. */
+  int fd = dirfd(dir);
+  if (fd < 0) return cosmic_fail(L, errno);
+  fcntl(fd, F_SETFD, FD_CLOEXEC);
+  lua_createtable(L, 0, 3);
+  int found = lua_gettop(L);
+  lua_newtable(L);
+  int dirs = found + 1;
+  lua_newtable(L);
+  int files = found + 2;
+  lua_Integer dir_count = 0, file_count = 0;
+  int untold = 0;
+  for (;;) {
+    errno = 0;
+    struct dirent *entry = readdir(dir);
+    if (entry == NULL) {
+      if (errno != 0) return cosmic_fail(L, errno);
+      break;
+    }
+    if (cosmic_dot_entry(entry->d_name)) continue;
+    if (skips) {
+      lua_pushstring(L, entry->d_name);
+      lua_rawget(L, 2);
+      bool skipped = lua_toboolean(L, -1);
+      lua_pop(L, 1);
+      if (skipped) continue;
+    }
+    unsigned char type = COSMIC_FAULT("readdir_d_type") ? DT_UNKNOWN : entry->d_type;
+    if (type == DT_LNK) continue;
+    struct stat st;
+    if (type != DT_DIR) {
+      if (fstatat(fd, entry->d_name, &st, AT_SYMLINK_NOFOLLOW) != 0) {
+        if (errno != ENOENT && untold == 0) untold = errno;
+        continue;
+      }
+      if (S_ISLNK(st.st_mode)) continue;
+      if (S_ISDIR(st.st_mode)) type = DT_DIR;
+    }
+    if (type == DT_DIR) {
+      lua_pushstring(L, entry->d_name);
+      lua_rawseti(L, dirs, ++dir_count);
+    } else if (st.st_nlink > 1) {
+      lua_createtable(L, 0, 4);
+      lua_pushstring(L, entry->d_name);
+      lua_setfield(L, -2, "name");
+      push_field(L, "dev", (lua_Integer)st.st_dev);
+      push_field(L, "ino", (lua_Integer)st.st_ino);
+      push_field(L, "nlink", (lua_Integer)st.st_nlink);
+      lua_rawseti(L, files, ++file_count);
+    }
+  }
+  lua_setfield(L, found, "files");
+  lua_setfield(L, found, "dirs");
+  push_field(L, "untold", untold);
+  return 1;
+}
+
 COSMIC_SYSCALL(getcwd, 0) {
   char room[PATH_MAX];
   if (getcwd(room, sizeof room) == NULL) {

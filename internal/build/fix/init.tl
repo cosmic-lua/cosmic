@@ -94,6 +94,7 @@ local Proc = require("cosmic.proc")
 local Markers = require("internal.build.markers")
 local Env = require("cosmic.env")
 local Sqlite = require("cosmic.sqlite")
+local TerminalText = require("internal.build.terminal_text")
 
 local logger = require("internal.build.logger")
 local progress = require("internal.build.progress")
@@ -2562,7 +2563,7 @@ local function report(ctx: Fix): integer
   for _, file in ipairs(unlaid) do
     voice.say("FAIL  not laid out  " .. file)
     local diff = unlaid_diff[file]
-    if diff ~= nil then log:say(diff) end
+    if diff ~= nil then log:say(TerminalText.lines(diff)) end
   end
   for _, line in ipairs(findings) do
     voice.say("FAIL  " .. ErrorRender.annotated(line, read))

@@ -19,6 +19,7 @@ local reboot = require("internal.build.reboot")
 local todos = require("internal.build.todos")
 local todo_scan = require("internal.build.todo_scan")
 local verb_spec = require("cmd.cosmic.verb_spec")
+local TerminalText = require("internal.build.terminal_text")
 local log = logger.log
 
 local record verb
@@ -315,7 +316,7 @@ function verb.run(argv: {string}, at?: string, seen?: reboot.Seen): integer
   local files: mut {string:boolean} = {}
   local file_count = 0
   for _, todo in ipairs(listed) do
-    local said, why = log:say(if as_json then json_line(todo) else todos.render(todo) end)
+    local said, why = log:say(if as_json then json_line(todo) else TerminalText.lines(todos.render(todo)) end)
     if not said then
       log:complain("todos: " .. bare.lost(why))
       return bare.undone

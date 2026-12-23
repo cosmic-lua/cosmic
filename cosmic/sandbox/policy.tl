@@ -1761,13 +1761,34 @@ local function mounts_beneath(tops: {string}, mounts: {Mount}): {string:mut {Mou
   return out
 end
 
+--- What a walk leaves out ([`names_beneath`]), as the names in each
+--- directory: the points of the mounts `by_point`, and the absolute paths
+--- `capped`. A mount's own files are read with it, and a file one is
+--- mounted on is not to be asked at all: its server may not answer.
+local function skipped_names(by_point: {string:Mount}, capped: {string}): {string:{string:boolean}}
+  local out: mut {string:mut {string:boolean}} = {}
+  local function add(path: string)
+    if path == "/" then return end
+    local dir = Fs.dirname(path)
+    local names: mut {string:boolean} = out[dir] or {}
+    names[Fs.basename(path)] = true
+    out[dir] = names
+  end
+  for point in pairs(by_point) do
+    add(point)
+  end
+  for _, path in ipairs(capped) do
+    add(path)
+  end
+  return out
+end
+
 --- The names at and beneath `root` of files with more than one, but for
---- those at or beneath a path of `points` or `capped` (`root` itself is
---- read), and the directories that cannot be read. No link is followed.
+--- those at or beneath a path of `skip` ([`skipped_names`]; `root` itself
+--- is read), and the directories that cannot be read. No link is followed.
 --- `mount` is the mount `root` is on, or nil where the mounts are not
 --- known (macOS).
-local function names_beneath(root: string, mount: Mount?, points: {string:boolean},
-                             capped: {string:boolean}): LinkedNames
+local function names_beneath(root: string, mount: Mount?, skip: {string:{string:boolean}}): LinkedNames
   local out: LinkedNames = { names = {}, unread = {} }
   local function unread(dir: string, errno: integer)
     if errno == sys.ENOENT or errno == sys.ENOTDIR then return end
@@ -1777,13 +1798,7 @@ local function names_beneath(root: string, mount: Mount?, points: {string:boolea
     local open = (errno ~= sys.EACCES and errno ~= sys.EPERM) or enters or (st ~= nil and st.uid == sys.geteuid())
     out.unread[#out.unread + 1] = { path = dir, on = on, open = open }
   end
-  local function seen(path: string)
-    local st, _, errno = sys.lstat(path)
-    if st == nil then
-      unread(Fs.dirname(path), errno)
-      return
-    end
-    if st.kind == "dir" or st.kind == "link" or st.nlink <= 1 then return end
+  local function seen(path: string, file: sys.LinkedName)
     local place = path
     if mount ~= nil then
       place = joined(mount.root, tail_of(path, mount.point))
@@ -1791,31 +1806,31 @@ local function names_beneath(root: string, mount: Mount?, points: {string:boolea
       -- macOS shows its data volume's directories at / too.
       place = place:sub(21)
     end
-    local on = if mount ~= nil then mount.dev else tostring(st.dev) end
-    local key = tostring(st.dev) .. ":" .. tostring(st.ino)
-    out.names[#out.names + 1] = { path = path, key = key, nlink = st.nlink, on = on, place = on .. " " .. place }
+    local on = if mount ~= nil then mount.dev else tostring(file.dev) end
+    local key = tostring(file.dev) .. ":" .. tostring(file.ino)
+    out.names[#out.names + 1] = { path = path, key = key, nlink = file.nlink, on = on, place = on .. " " .. place }
   end
   local pending: mut {string} = { root }
   while #pending > 0 do
     local dir = assert(table.remove(pending), "pending is not empty inside the loop")
-    local entries, _, errno = sys.readdir(dir)
-    if entries == nil then
-      if errno == sys.ENOTDIR and dir == root then
-        seen(dir)
-      else
-        unread(dir, errno)
+    local found, _, errno = sys.linked_names(dir, skip[dir])
+    if found ~= nil then
+      for _, name in ipairs(found.dirs) do
+        pending[#pending + 1] = joined(dir, "/" .. name)
+      end
+      for _, file in ipairs(found.files) do
+        seen(joined(dir, "/" .. file.name), file)
+      end
+      if found.untold ~= 0 then unread(dir, found.untold) end
+    elseif errno == sys.ENOTDIR and dir == root then
+      local st, _, file_errno = sys.lstat(dir)
+      if st == nil then
+        unread(Fs.dirname(dir), file_errno)
+      elseif st.kind ~= "dir" and st.kind ~= "link" and st.nlink > 1 then
+        seen(dir, { name = Fs.basename(dir), dev = st.dev, ino = st.ino, nlink = st.nlink })
       end
     else
-      for name, kind in pairs(entries) do
-        local path = joined(dir, "/" .. name)
-        if points[path] == nil and capped[path] == nil then
-          if kind == "dir" then
-            pending[#pending + 1] = path
-          elseif kind ~= "link" then
-            seen(path)
-          end
-        end
-      end
+      unread(dir, errno)
     end
   end
   return out
@@ -1859,11 +1874,10 @@ local function linked_name_meets_cap(grants: {rules.Path}, names: {string}, real
   end
   if #over == 0 then return nil end
   local by_point: mut {string:Mount} = {}
-  local points: mut {string:boolean} = {}
   for _, mount in ipairs(mounts) do
     by_point[mount.point] = mount
-    points[mount.point] = true
   end
+  local points = skipped_names(by_point, {})
   -- The directories each such grant writes, each with the mount it is on: its own, the mounts beneath it, and the
   -- host's paths those write in place. The file systems they are on are the only ones that matter.
   local under_grants = mounts_beneath(over_reals, mounts)
@@ -1917,7 +1931,6 @@ local function linked_name_meets_cap(grants: {rules.Path}, names: {string}, real
       end
     end
   end
-  local none: {string:boolean} = {}
   local places: mut {string:boolean} = {}
   local counts: mut {string:integer} = {}
   local function count(name: LinkedName)
@@ -1930,7 +1943,7 @@ local function linked_name_meets_cap(grants: {rules.Path}, names: {string}, real
   local shut_on: mut {string:Unread} = {}
   local function read_cap(root: string, mount: Mount?)
     if mount ~= nil and written_on[mount.dev] == nil then return end
-    local found = names_beneath(root, mount, points, none)
+    local found = names_beneath(root, mount, points)
     for _, name in ipairs(found.names) do
       count(name)
       inside[name.key] = name
@@ -1967,18 +1980,22 @@ local function linked_name_meets_cap(grants: {rules.Path}, names: {string}, real
   for at, i in ipairs(over) do
     local grant, path, real = grants[i]!, names[i]!, over_reals[at]!
     -- A cap named beneath the grant holds what the grant shows there.
-    local capped: mut {string:boolean} = {}
+    local capped: mut {string} = {}
     for _, cap_path in ipairs(cap_paths) do
-      if within(cap_path, path) then capped[joined(real, tail_of(cap_path, path))] = true end
+      if within(cap_path, path) then
+        local shown = joined(real, tail_of(cap_path, path))
+        capped[#capped + 1] = shown
+      end
     end
+    local skip = if #capped == 0 then points else skipped_names(by_point, capped) end
     local function reach(root: string, mount: Mount?): string?
       if mount ~= nil and outside[mount.dev] == nil and shut_on[mount.dev] == nil then
         return nil
       end
-      for shown in pairs(capped) do
+      for _, shown in ipairs(capped) do
         if within(root, shown) then return nil end
       end
-      local found = names_beneath(root, mount, points, capped)
+      local found = names_beneath(root, mount, skip)
       for _, name in ipairs(found.names) do
         local other = inside[name.key]
         -- A name in a place a cap holds is the capped name itself, shown by another mount, which is judged as one.
