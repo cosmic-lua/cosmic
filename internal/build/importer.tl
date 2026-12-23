@@ -139,6 +139,8 @@ local record importer
   --- on purpose hand one in ([`importer.telling`]); a lookup, which says a refusal in a line of its own, does not.
   record Outcome
     mut refused: boolean
+    --- Whether a file checked alone was refused for a `require` of a module that is not there; a tree's compile says none.
+    mut unfound?: boolean
     tell?: function(string)
     patience_ns?: integer
   end
