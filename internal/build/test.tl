@@ -118,7 +118,7 @@
 
 local Child = require("cosmic.child")
 local Doctest = require("internal.build.doctest")
-local type Failure = require("cosmic.failure")
+local Failure = require("cosmic.failure")
 local Signal = require("cosmic.signal")
 local Clock = require("cosmic.clock")
 local Coverage = require("cosmic.coverage")
@@ -934,28 +934,6 @@ local function sweep(rec: Recording, jobs: {Job}, ended?: boolean)
   end
 end
 
---- Starts one job's worker. False when it could not start, which is
---- recorded as that test's failure. What the worker is given is
---- [`test_key.prepare`]'s.
-local function launch(rec: Recording, job: Job): boolean
-  -- Set before anything can fail, since `finish` reckons the time from it.
-  job.started_ns = Clock.monotonic_ns()
-  local prepared = test_key.prepare(rec, job)
-  local command = prepared.command
-  if command == nil then
-    local _ = finish(rec, job, nil, prepared.trouble, prepared.refused, prepared.unavailable)
-    return false
-  end
-  local handle, start_trouble = Child.start(command.argv, command.options)
-  if handle == nil then
-    local _ = finish(rec, job, nil, tostring(start_trouble))
-    return false
-  end
-  job.handle = handle
-  job.profile_fd = command.profile_fd
-  return true
-end
-
 --- Some tests of one module, to start together: with `fork`, by one worker that runs each in a copy of itself
 --- where it can ([`test_key.prepare`]); otherwise the one test, by a worker of its own.
 local record Unit
@@ -1003,6 +981,12 @@ local record JobRun
   bail: boolean
   --- When the run stops starting jobs (`limits.deadline_ns`), or nil for never.
   stop_at?: integer
+  --- The most workers that run at once: `limits.jobs`, until a start is refused for memory ([`put_back`]), and how
+  --- many starts were.
+  mut most: integer
+  mut starved: integer
+  --- How many starts of a worker were tried.
+  mut starts: integer
   --- What this process spends on each worker between the tests: no other worker starts or is collected meanwhile.
   own: test_report.Spent
   --- When [`serve`]'s last wait ended: the time a worker's deadline is judged at.
@@ -1134,15 +1118,83 @@ local function bailing(run: JobRun): boolean
   return false
 end
 
+--- Why no worker can start in this process though none runs, for a start refused as `why` says: `id`'s. A process
+--- that holds as many mappings as Linux allows is refused another however much memory is free, so it is told how
+--- many it holds.
+local function starved_alone(id: string, why: string): string
+  local said = id .. ": its worker could not start, with no other running: " .. why
+  local maps, most = Fs.read("/proc/self/maps"), Fs.read("/proc/sys/vm/max_map_count")
+  if maps == nil or most == nil then return said end
+  local _, held = maps:gsub("\n", "")
+  return said .. " (the runner holds " .. plural.count(held, "mapping") .. " of the " .. most:gsub("%s+$", "") ..
+    " that vm.max_map_count allows)"
+end
+
+--- Whether `refused` is a worker's start refused for memory (ENOMEM), which says nothing of `job`'s test: `unit` is
+--- then put back, to start first. Fewer workers run from then on: as many as were running when it was refused,
+--- whose ends give their memory back. With none running nothing will, so the run stops, on an error of its own.
+local function put_back(run: JobRun, unit: Unit, job: Job, refused: Failure): boolean
+  if refused.errno ~= sys.ENOMEM then return false end
+  local rec, most = run.rec, #run.running + #run.batches
+  sweep(rec, { job }, true)
+  table.insert(run.pending, run.next_unit, unit)
+  run.starved = run.starved + 1
+  run.most = most
+  if most == 0 then
+    local said = starved_alone(job.id, refused.message)
+    rec.errors[#rec.errors + 1] = said
+    rec.stopped_by = "a worker's start was refused for memory"
+  end
+  return true
+end
+
+--- Starts the worker `command` names. COSMIC_TEST_REFUSED_STARTS ("2-3") has the run's second and third starts refused
+--- for memory instead, for the runner's own tests.
+local function start_worker(run: JobRun, command: worker.Command): (Child.Handle) | (nil, Failure)
+  run.starts = run.starts + 1
+  local first, last = (Env.read("COSMIC_TEST_REFUSED_STARTS") or ""):match("^(%d+)%-(%d+)$")
+  if first ~= nil and last ~= nil and run.starts >= assert(math.tointeger(tonumber(first))) and
+      run.starts <= assert(math.tointeger(tonumber(last))) then
+    return nil, Failure.of_errno(sys.ENOMEM, "Out of memory")
+  end
+  return Child.start(command.argv, command.options)
+end
+
+--- Starts one job's worker. False when it could not start, which is
+--- recorded as that test's failure, unless `unit`, which it stands in, is
+--- put back ([`put_back`]). What the worker is given is [`test_key.prepare`]'s.
+local function launch(run: JobRun, unit: Unit, job: Job): boolean
+  local rec = run.rec
+  -- Set before anything can fail, since `finish` reckons the time from it.
+  job.started_ns = Clock.monotonic_ns()
+  local prepared = test_key.prepare(rec, job)
+  local command = prepared.command
+  if command == nil then
+    local _ = finish(rec, job, nil, prepared.trouble, prepared.refused, prepared.unavailable)
+    return false
+  end
+  local handle, start_trouble = start_worker(run, command)
+  if handle == nil then
+    if not put_back(run, unit, job, start_trouble) then
+      local _ = finish(rec, job, nil, tostring(start_trouble))
+    end
+    return false
+  end
+  job.handle = handle
+  job.profile_fd = command.profile_fd
+  return true
+end
+
 --- Starts `unit`: its worker joins `running` or `batches`, or its failure to start is recorded.
 local function start_unit(run: JobRun, unit: Unit)
   local rec = run.rec
   local lead = assert(unit.jobs[1], "a unit holds a job")
   if not unit.fork or #unit.jobs < 2 or run.unforkable_modules[lead.m.path] == true then
     requeue(run, unit.jobs, false)
-    local job = assert(run.pending[run.next_unit]).jobs[1]
+    local alone = assert(run.pending[run.next_unit])
+    local job = assert(alone.jobs[1], "a unit holds a job")
     run.next_unit = run.next_unit + 1
-    if job ~= nil and launch(rec, job) then run.running[#run.running + 1] = job end
+    if launch(run, alone, job) then run.running[#run.running + 1] = job end
     return
   end
   local names: mut {string} = {}
@@ -1161,10 +1213,11 @@ local function start_unit(run: JobRun, unit: Unit)
     requeue(run, others, false)
     return
   end
-  local handle, start_trouble = Child.start(command.argv, command.options)
+  local handle, start_trouble = start_worker(run, command)
   if relay ~= nil then local _, _ = sys.close(relay.writer) end
   if handle == nil then
     if relay ~= nil then local _, _ = sys.close(relay.reader) end
+    if put_back(run, unit, lead, start_trouble) then return end
     local _ = finish(rec, lead, nil, tostring(start_trouble))
     requeue(run, others, false)
     return
@@ -1560,7 +1613,8 @@ local function say_observed(rec: Recording)
   if observed ~= nil then local _, _ = logger.summary("test", observed) end
 end
 
---- Runs every job, `limits.jobs` at a time, each to its verdict or its
+--- Runs every job, `limits.jobs` at a time (fewer once a start is
+--- refused for memory: [`put_back`]), each to its verdict or its
 --- deadline. A SIGHUP, SIGINT or SIGTERM `guard` catches ends every worker
 --- still running; the signal comes back as the return, for the caller
 --- to be ended by it when the guard closes. Without a guard, a signal
@@ -1591,11 +1645,12 @@ local function run_jobs(rec: Recording, jobs: {Job}, limits: State.Limits,
     served_ns = Clock.monotonic_ns(), away_ns = 0, reading_ns = 0,
     pending = units_of(jobs, limits), next_unit = 1, running = {}, batches = {}, unforkable_modules = {}, copies = 0,
     workers = 0, retirements = 0, refusals = 0, first_refusal = "", first_retirement = "", stop_at = limits.deadline_ns,
+    most = limits.jobs, starved = 0, starts = 0,
   }
   local cancelled = 0
   local phase = progress.phase("test", "running", "test")
   while run.next_unit <= #run.pending or #run.running + #run.batches > 0 do
-    while #run.running + #run.batches < limits.jobs and run.next_unit <= #run.pending and not bailing(run) do
+    while #run.running + #run.batches < run.most and run.next_unit <= #run.pending and not bailing(run) do
       -- The loop's own test holds `next_unit <= #pending`.
       local unit = assert(run.pending[run.next_unit], "next_unit is within pending")
       run.next_unit = run.next_unit + 1
@@ -1628,6 +1683,10 @@ local function run_jobs(rec: Recording, jobs: {Job}, limits: State.Limits,
   test_key.keep_waiting(rec)
   if cancelled == 0 and rec.tally.ran - ran_before < #jobs then
     rec.not_run = #jobs - (rec.tally.ran - ran_before)
+  end
+  if run.most > 0 and run.starved > 0 then
+    local _, _ = logger.summary("test", "memory: " .. plural.count(run.starved, "worker's start", "workers' starts") ..
+        " refused for memory and put back; at most " .. tostring(run.most) .. " ran at once after the last")
   end
   if run.workers + run.refusals > 0 then
     local said = "forks: " .. plural.count(run.copies, "test") .. " ran in copies of " ..
