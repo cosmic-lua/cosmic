@@ -34,9 +34,9 @@
 --- - While `chat` or `rpc` waits for a line, it sends the last request
 ---   again every 4.5 minutes, asking for no reply, for up to an hour
 ---   (`--keep-warm`). The API then keeps the conversation in its cache:
----   each such request costs 0.05x of the conversation's input price, and
----   the cache miss it saves costs 1.25x. rpc tells each as a request
----   event, with `"warm": true`.
+---   each such request costs 0.05x of the conversation's input price
+---   (0.1x with haiku), and the cache miss it saves costs 1.25x. rpc tells
+---   each as a request event, with `"warm": true`.
 --- - `serve` runs one session, as `rpc` does, and shows it as a web page on
 ---   this machine (`--port`, default 8765). It prints a URL with a secret
 ---   token: open it once, and the browser keeps a cookie. The page sends

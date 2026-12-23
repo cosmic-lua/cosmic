@@ -41,7 +41,6 @@
 #if defined(__linux__)
 #include <linux/netlink.h>
 #include <linux/rtnetlink.h>
-#include <netpacket/packet.h>
 #include <sys/syscall.h>
 /* fchmodat2 (Linux 6.6), whose number is the same on every target
  * here, as core/syscalls_fs.c has it. */
@@ -1815,30 +1814,16 @@ static void interfaces_release (void *resource) {
   freeifaddrs(resource);
 }
 
-/* The index of the interface `name` of `list`, 0 where the system names
- * none. Linux reads it from the interface's link-layer entry: its
- * if_nametoindex is an ioctl, which a sandboxed process's filter refuses.
- * A link with no hardware address (a tun device such as tailscale0 or a
- * WireGuard interface, ARPHRD_NONE) has no link-layer address in its
- * entry, since musl's getifaddrs gives one only from an IFLA_ADDRESS of at
- * most 24 bytes, so its index is
- * asked of the kernel by name over a NETLINK_ROUTE socket, which the
- * filter lets through wherever it lets getifaddrs's own through. An
+/* The index of the interface `name`, 0 where the system names none. Linux
+ * is asked over a NETLINK_ROUTE socket, which a sandboxed process's filter
+ * lets through wherever it lets getifaddrs's own through: if_nametoindex is
+ * an ioctl there, which the filter refuses, and getifaddrs gives no index
+ * for a link with no hardware address (a tun device such as tailscale0). An
  * address's entry may be named by its label, the interface's name and
  * then ":" and an alias ("eth0:1"), which is the interface's all the same. */
-static lua_Integer interface_named (const struct ifaddrs *list, const char *name) {
+static lua_Integer interface_named (const char *name) {
 #if defined(__linux__)
   size_t size = strcspn(name, ":");
-  for (const struct ifaddrs *entry = list; entry != NULL; entry = entry->ifa_next) {
-    if (entry->ifa_addr != NULL && entry->ifa_addr->sa_family == AF_PACKET &&
-        strncmp(entry->ifa_name, name, size) == 0 && entry->ifa_name[size] == '\0') {
-      return ((const struct sockaddr_ll *)entry->ifa_addr)->sll_ifindex;
-    }
-  }
-  /* TODO: give this a test that reaches it on every Linux leg, once a
-   * test's sandbox can make a link with no hardware address (a tun device):
-   * CI's links all have one, so only a host with such a link (tailscale0)
-   * enters it, through cosmic/net_multicast_test.tl. */
   if (size >= IFNAMSIZ) return 0;
   struct {
     struct nlmsghdr header;
@@ -1876,7 +1861,6 @@ static lua_Integer interface_named (const struct ifaddrs *list, const char *name
     return 0;
   return ((const struct ifinfomsg *)NLMSG_DATA(&reply.header))->ifi_index;
 #else
-  (void)list;
   return (lua_Integer)if_nametoindex(name);
 #endif
 }
@@ -1892,7 +1876,7 @@ COSMIC_SYSCALL(interfaces, 0) {
     lua_createtable(L, 0, 7);
     lua_pushstring(L, entry->ifa_name);
     lua_setfield(L, -2, "name");
-    lua_pushinteger(L, interface_named(list, entry->ifa_name));
+    lua_pushinteger(L, interface_named(entry->ifa_name));
     lua_setfield(L, -2, "index");
     lua_pushboolean(L, (entry->ifa_flags & IFF_UP) != 0);
     lua_setfield(L, -2, "up");

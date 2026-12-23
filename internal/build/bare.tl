@@ -11,6 +11,7 @@
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local TerminalText = require("internal.build.terminal_text")
+local type Json = require("cosmic.json")
 local type Stream = require("cosmic.stream")
 
 --- The pieces of a bare verb.
@@ -116,6 +117,21 @@ end
 function bare.written(complain: function(line: string), ok: boolean, why: string): integer
   if bare.delivered(complain, ok, why) then return bare.ok end
   return bare.undone
+end
+
+--- Writes `value` to standard output as JSON and a newline, and returns what [`bare.written`] does. A value JSON
+--- cannot hold writes nothing: it is complained about, saying why, and returns [`bare.undone`] too.
+--- @param out the run's `out` ([`bare.Io`])
+--- @param complain the run's complaint function
+--- @param value what to write: any value [`Json.encode_any`] takes
+--- @param layout the text's layout, compact when nil
+function bare.print_json(out: function(text: string): boolean, string, complain: function(line: string), value: any, layout?: Json.TextLayout): integer
+  local text, why = require("cosmic.json").encode_any(value, { layout = layout })
+  if text == nil then
+    complain("the answer cannot be written as JSON: " .. tostring(why))
+    return bare.undone
+  end
+  return bare.written(complain, out(text .. "\n"))
 end
 
 --- Standard input as a Reader: [`Flags.reader`]'s for "-", which refuses a terminal, where nothing would

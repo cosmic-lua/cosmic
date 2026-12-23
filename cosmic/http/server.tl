@@ -1680,7 +1680,7 @@ end
 ---
 --- A connection serves one request after another (keep-alive), and
 --- handles requests pipelined on it in order; it closes after a reply
---- to HTTP/1.0, to `Connection: close`, with `Reply.close`, and once the server is
+--- to HTTP/1.0, to `Connection: close`, with [`Reply.close`], and once the server is
 --- stopping; a 4xx or 5xx reply keeps it open (a handler wanting it
 --- closed says `close`), unless the request's body was left unread and
 --- could not be dropped (past `limits.body_bytes`, malformed, or slower

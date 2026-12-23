@@ -8,6 +8,7 @@
 --- @public
 
 local Failure = require("cosmic.failure")
+local PlantedLink = require("internal.cosmic.planted_link")
 local process = require("internal.cosmic.process")
 local rules = require("cosmic.sandbox.policy")
 local sys = require("cosmic.sys")
@@ -180,6 +181,16 @@ local function allow(text: mut {string}, fattr: boolean, letters: string, at: st
   end
 end
 
+--- Appends to `text` a deny that holds the path of parameter `name` where it
+--- is: `subpath` matches the directory itself and not only what is in it, so
+--- without this a grant of `c` lets the directory be removed, moved or
+--- replaced. A rename is a file-write-unlink of its source and a
+--- file-write-create of its target. Each is named, since an allow that names
+--- an operation beats a deny that does not.
+local function pin(text: mut {string}, name: string)
+  text[#text + 1] = '(deny file-write-unlink file-write-create (literal (param "' .. name .. '")))'
+end
+
 --- How many files must share their letters before [`patterns`] names them
 --- together: below it a rule each costs a few milliseconds in all.
 local PATTERN_LEAST <const> = 32
@@ -268,7 +279,11 @@ function Seatbelt.compile(policy: rules.Policy, options?: Seatbelt.Options): (Se
       return "one host path has two directory kinds"
     end
     directories[held.path] = held.directory
-    grants[#grants + 1] = { path = held.path, letters = letters }
+    -- `c` is of the names in a directory, so on a file it gives nothing, as
+    -- on Linux: a rule for it would let the program put a link at the file's
+    -- name, which the next start of the policy would resolve and grant.
+    local given = if held.directory then letters else (letters:gsub("c", "")) end
+    if given ~= "" then grants[#grants + 1] = { path = held.path, letters = given } end
     return ""
   end
   for _, name in ipairs(rules.profiles(policy)) do
@@ -426,11 +441,16 @@ function Seatbelt.compile(policy: rules.Policy, options?: Seatbelt.Options): (Se
     parameters[name] = grant.path
     allow(text, fattr, grant.letters, '(' .. (if directories[grant.path] == true then "subpath" else "literal" end) ..
         ' (param "' .. name .. '"))', serves ~= nil and grant.path ~= runs)
+    -- One beneath another grant of `c` too, as a mount point of Linux's
+    -- `isolate` file is held: a caller that resolves its grants' links
+    -- itself hides from [`Seatbelt.resolve`] one left at the name.
+    if grant.letters:find("c", 1, true) ~= nil then pin(text, name) end
   end
   local tmp: string?
   if setup.tmp == true then
     tmp = TMP_PARAMETER
     allow(text, fattr, "rwc", '(subpath (param "' .. tmp .. '"))')
+    pin(text, tmp)
   end
   local terminal = options and options.terminal
   if terminal ~= nil then
@@ -468,9 +488,7 @@ function Seatbelt.compile(policy: rules.Policy, options?: Seatbelt.Options): (Se
   -- program move a directory on the way aside, write the capped file at
   -- its new name and move it back, or make a new directory where it was:
   -- so no directory between a cap and a grant of `c` above it is removed
-  -- or renamed, nor one made at its name. A rename is a file-write-unlink
-  -- of its source and a file-write-create of its target. Each is named,
-  -- since an allow that names an operation beats a deny that does not.
+  -- or renamed, nor one made at its name.
   local pinned: mut {string:boolean} = {}
   local pins = 0
   for _, cap in ipairs(rules.caps(merged)) do
@@ -487,7 +505,7 @@ function Seatbelt.compile(policy: rules.Policy, options?: Seatbelt.Options): (Se
       pins = pins + 1
       local name = "CAP_DIR_" .. tostring(pins)
       parameters[name] = at
-      text[#text + 1] = '(deny file-write-unlink file-write-create (literal (param "' .. name .. '")))'
+      pin(text, name)
       at = parent_of(at)
     end
   end
@@ -569,89 +587,6 @@ function Seatbelt.grants(policy: rules.Policy): {rules.Path}
   return out
 end
 
---- A grant's real path, and whether it gives `w` or `c`.
-local record Root
-  real: string
-  writes: boolean
-end
-
---- Whether the link at `step`, in the directory `dir`, is the system's:
---- root's, in a directory root owns that no one else may write, as
---- core/sandbox_rules.c's [`system_link`] has it on Linux.
-local function system_link(step: string, dir: string): boolean
-  local link, _ = sys.lstat(step)
-  local parent, _ = sys.stat(dir)
-  return link ~= nil and parent ~= nil and link.uid == 0 and parent.uid == 0 and parent.mode & 18 == 0
-end
-
---- Walks `at`, an absolute path, a part at a time: "" and the real path it
---- reaches (nil where a part is not there, which the caller's realpath
---- refuses), or why it is refused. A link in a directory beneath one of
---- `roots` (each grant's real path) must not lead out of the outermost
---- grant that gives `w` or `c` above it, since a program a sandbox held
---- there may have planted it; beneath a grant that only reads, a link may
---- lead out of it only where it is the system's. A link beneath no grant
---- is the policy's own name, and followed. As Linux's
---- core/sandbox_rules.c's `cosmic_grant_open` walks a grant. The profile
---- names the real path the walk reached, so a link swapped after it names
---- nothing the profile grants; what a program that holds `w` there does
---- with its own directory after the start is its own.
-local function planted_link(at: string, roots: {Root}): (string, string?)
-  local here = "/"
-  for part in at:gmatch("[^/]+") do
-    if part == "." then
-      -- Nothing to walk.
-    elseif part == ".." then
-      local up, trouble = sys.realpath(here .. "/..")
-      if up == nil then
-        return "the parent of " .. string.format("%q", here) .. ": " .. trouble, nil
-      end
-      here = up
-    else
-      local step = if here == "/" then "/" .. part else here .. "/" .. part end
-      local stat, _ = sys.lstat(step)
-      if stat == nil then return "", nil end
-      if stat.kind == "link" then
-        local real, _ = sys.realpath(step)
-        -- A link nowhere (a loop, a target not there) is the caller's to refuse.
-        if real == nil then return "", nil end
-        -- The directory as the grants' real paths spell it (APFS folds case).
-        local real_dir, _ = sys.realpath(here)
-        local dir = real_dir or here
-        local writer, granted: string, string = "", ""
-        for _, root in ipairs(roots) do
-          if rules.within(dir, root.real) then
-            if root.writes and (writer == "" or #root.real < #writer) then writer = root.real end
-            if granted == "" or #root.real < #granted then granted = root.real end
-          end
-        end
-        local named = string.format("%q", step)
-        if writer ~= "" and not rules.within(real, writer) then
-          return "reached through the link " .. named .. ", which leads out of a grant that gives w or c (" ..
-            string.format("%q", writer) .. "): a program a sandbox held there may have put it there; grant the " ..
-            "real path", nil
-        end
-        if writer == "" and granted ~= "" and not rules.within(real, granted) and not system_link(step, here) then
-          return "reached through the link " .. named .. ", which leads out of the grant " ..
-            string.format("%q", granted) .. " and is not the system's (root's, in a directory only root " ..
-            "writes): a program a sandbox held may have put it there; grant the real path", nil
-        end
-        here = real
-      else
-        here = step
-      end
-    end
-  end
-  -- The real path in the spelling the disk has, which may differ from the
-  -- walk's in case alone: a link swapped in since the walk differs more.
-  local real, _ = sys.realpath(here)
-  if real == nil then return "", nil end
-  if real:lower() ~= here:lower() then
-    return string.format("%q", at) .. " changed while it was walked: a link was put on its way", nil
-  end
-  return "", real
-end
-
 --- What [`Seatbelt.compile`] needs of the host for `policy`: each grant's
 --- real path and kind, keyed as the policy gives the path, and, for the
 --- "system" and "programs" profiles, each path of them this host has. A
@@ -671,11 +606,11 @@ function Seatbelt.resolve(policy: rules.Policy, base?: string, core?: string, da
     return (here or ".") .. "/" .. at
   end
   -- Each grant's real path, beneath which a link may lead out of it.
-  local roots: mut {Root} = {}
+  local roots: mut {PlantedLink.Root} = {}
   for _, grant in ipairs(rules.paths(policy)) do
     local real, _ = sys.realpath(from_base(grant.path))
     if real ~= nil then
-      local root: Root = { real = real, writes = grant.letters:find("[wc]") ~= nil }
+      local root: PlantedLink.Root = { real = real, writes = grant.letters:find("[wc]") ~= nil }
       roots[#roots + 1] = root
     end
   end
@@ -684,9 +619,9 @@ function Seatbelt.resolve(policy: rules.Policy, base?: string, core?: string, da
   local function look(name: string, at: string, walk?: boolean): string
     local walked: string? = nil
     if walk == true then
-      local planted, reached = planted_link(from_base(at), roots)
-      if planted ~= "" then return planted end
-      walked = reached
+      local reached = PlantedLink.walk(from_base(at), roots)
+      if reached.refused ~= "" then return reached.refused end
+      walked = reached.real
     end
     local real = walked
     if real == nil then
