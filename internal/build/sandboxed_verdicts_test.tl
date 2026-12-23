@@ -37,6 +37,8 @@ Test.policy{
   grants = { { path = "o/bin", letters = "rx" }, { path = "/dev/urandom", letters = "r" },
     { path = "core/vector.c", letters = "r" }, { calls = "nest" } },
   env = { "COSMIC_TEST_SANDBOX" },
+  -- The filter that holds this test's sockets holds those of the runs it starts too.
+  loopback = { "127.0.0.1" },
   -- Each test runs `cosmic test` once to several times, each run bounded at 60 s: on a loaded runner the
   -- default 10 s ended a test that was still working.
   timeout = 120,
@@ -176,6 +178,63 @@ local function test_a_run_reaches_the_same_keys_from_the_tools_stamps_as_without
   assert(without:find("(0 compiled, ", 1, true) ~= nil and without:find(" parsed", 1, true) == nil, without)
 end
 
+--- A run of a tree in which nothing a build reads has moved since the last one takes the build that one left, and
+--- looks at no compile; a run after a file is added builds again.
+local function test_a_run_nothing_moved_for_takes_the_last_build(tmp: string)
+  local _, said, root = seeded(tmp)
+  -- With no compile kept, here or in the cache every checkout shares, a build would compile every module again.
+  local db = assert(Sqlite.open(support.build_dir(root) .. "/build.db", { writable = true }))
+  assert(db:exec("DELETE FROM compiled"))
+  assert(db:close())
+  local again = said("0 ran, 3 stood")
+  assert(again:find("(0 compiled, ", 1, true) ~= nil and again:find("another checkout; ", 1, true) == nil, again)
+  local one = said("0 ran, 1 stood", { "suite/plain_test.tl" })
+  assert(one:find("(0 compiled, ", 1, true) ~= nil, one)
+  assert(Fs.write(root .. "/suite/more_test.tl", "local function test_more()\n  assert(#\"a\" == 1)\nend\n"))
+  local _ = said("1 ran, 3 stood")
+  local _ = said("0 ran, 4 stood")
+end
+
+--- A run of one file that writes no closure store leaves every one there; one that writes a store, its file edited,
+--- leaves those of the modules it did not select and takes out what no module names, as a run of the whole suite does.
+local function test_a_run_of_one_file_leaves_the_stores_of_the_others(tmp: string)
+  local _, said, root = seeded(tmp)
+  -- A module given each of the other kinds of store ([`test_inputs.store_kind`]).
+  for name, policy in pairs({ program = "profiles = { \"cosmic\" }", source = "store_text = true" }) do
+    assert(Fs.write(root .. "/suite/" .. name .. "_test.tl", "local Test = require(\"cosmic.test\")\n\nTest.policy { " ..
+        policy .. " }\n\nlocal function test_" .. name .. "()\n  assert(#\"a\" == 1)\nend\n"))
+  end
+  said("2 ran, 3 stood")
+  local directory = support.build_dir(root) .. "/stores"
+  local function listed(): {string}
+    local entries: mut {string} = {}
+    for i, entry in ipairs(assert(Fs.list(directory))) do
+      entries[i] = entry
+    end
+    table.sort(entries)
+    return entries
+  end
+  local seeded_stores = listed()
+  local all = table.concat(seeded_stores, " ")
+  local stray = directory .. "/" .. ("0"):rep(64) .. ".db"
+  assert(Fs.write(stray, ""))
+  said("0 ran, 1 stood", { "suite/plain_test.tl" })
+  assert(#listed() == #seeded_stores + 1, "a run that wrote no store swept: " .. table.concat(listed(), " "))
+  local plain = assert(Fs.read(root .. "/suite/plain_test.tl"))
+  assert(Fs.write(root .. "/suite/plain_test.tl", "local _edited = 1\n" .. plain))
+  said("1 ran, 0 stood", { "suite/plain_test.tl" })
+  local after = listed()
+  local kept = 0
+  for _, entry in ipairs(after) do
+    if all:find(entry, 1, true) ~= nil then kept = kept + 1 end
+  end
+  assert(#after == #seeded_stores and kept == #seeded_stores - 1,
+    "a run that wrote a store left " .. table.concat(after, " ") .. " of " .. all)
+  assert(Fs.write(stray, ""))
+  said("0 ran, 5 stood")
+  assert(table.concat(listed(), " ") == table.concat(after, " "), "a whole run left " .. table.concat(listed(), " "))
+end
+
 --- A run that runs no test writes a closure store again, to hold it to its digest, where the row that says what the last
 --- sample was of names another projection or other digests; and writes none after a sample of the same.
 local function test_a_standing_run_samples_a_store_only_where_one_may_have_moved(tmp: string)
@@ -227,7 +286,7 @@ Test.policy { loopback = { HOSTS } }
 
 local function test_refused()
   local response, trouble = Http.open("http://127.0.0.1:1/", { timeout_ns = Clock.seconds(60), connect_timeout_ns = Clock.seconds(2) })
-  assert(response == nil and tostring(trouble) ~= "")
+  assert(response == nil and tostring(trouble):find("onnection refused", 1, true) ~= nil, tostring(trouble))
   if PROBE then local ns, _ = Fs.readlink("/proc/self/ns/net") error("NAME in " .. tostring(ns) .. " |") end
 end
 ]]

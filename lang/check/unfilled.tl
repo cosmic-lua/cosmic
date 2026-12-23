@@ -183,7 +183,9 @@ end
 local own_schemas = Unfilled.own_schemas
 
 --- Walks quietly (`ctx.quiet`), ahead of the walk that reports, and leaves each local that was unfilled before as it was: the
---- walk that reports then reaches a read before a store first.
+--- walk that reports then reaches a read before a store first. The SQL it sends ends no reads of a schema for the walk that
+--- reports either: the first pass of a loop runs the SQL before a change of the schema on the schema as it was declared.
+--- SQL that a condition keeps out of that pass is held to the declared schema all the same, in a loop or out of one.
 function Unfilled.quietly(ctx: Ctx, walk: function())
   local before: mut {integer: Ast.Table} = {}
   if ctx.unfilled_n > 0 then
@@ -192,7 +194,7 @@ function Unfilled.quietly(ctx: Ctx, walk: function())
     end
   end
   ctx.quiet = ctx.quiet + 1
-  walk()
+  own_schemas(ctx, walk)
   ctx.quiet = ctx.quiet - 1
   for id, lit in pairs(before) do
     Unfilled.declare(ctx, id, lit)

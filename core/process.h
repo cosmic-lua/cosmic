@@ -38,15 +38,16 @@
  * root (one each, far below `fs.mount-max`). The largest closure of the tree
  * held 476 paths when this was raised from 512 to 4096. macOS holds a
  * policy's grants by Seatbelt parameters instead, [`SEATBELT_PARAMETER_MAX`],
- * one a grant, which a pipe of their own carries, so the most is the same. */
+ * at most one a grant, which a pipe of their own carries, so the most is the
+ * same. */
 #define UNVEIL_MAX 4096
 
 /* The most parameters a Seatbelt profile takes (`Seatbelt`'s
- * `parameters`): a grant's path is one each, and a start hands them to the
- * child over a pipe of their own ([`cosmic_trampoline`]), so none is
+ * `parameters`): a grant's path is at most one each, and a start hands them
+ * to the child over a pipe of their own ([`cosmic_trampoline`]), so none is
  * bounded by argv. It is [`UNVEIL_MAX`], the most grants a start takes, and
- * 8 more for what the profile adds beside them: ROOT, the terminal's TTY
- * and the temporary directory's TMP. */
+ * 8 more for what the profile adds beside them: ROOT, the terminal's TTY,
+ * the temporary directory's TMP and the run's MARK. */
 #define SEATBELT_PARAMETER_MAX (UNVEIL_MAX + 8)
 
 /* How many descriptors `spawn` places above the highest it hands a
@@ -103,16 +104,15 @@ void cosmic_process_entered (void);
 
 /* Whether the innermost open [`Signal.guard`] has yet to read a
  * SIGHUP, SIGINT or SIGTERM caught since it opened or last read (`child_signal_read`):
- * a wait of core/http.c's asks it each round, so a signal ends a read
- * or an open that no data would. It reads the signal without taking
+ * a wait asks it each round, so a signal ends one that nothing else
+ * would. It reads the signal without taking
  * it, so the guard's holder still sees it. */
 bool cosmic_signal_caught (void);
 
 /* The longest a wait sleeps before it asks again whether a guard caught
  * a signal. A signal that lands between that question and the sleep
  * only sets the guard's flag, so a sleep with no bound could outlast
- * it forever; each slice bounds how late it is seen, as core/http.c's
- * one-second polls and cosmic.child's do. */
+ * it forever; each slice bounds how late it is seen, as cosmic.child's do. */
 #define COSMIC_WAIT_SLICE_MS 100
 
 /* The deadline, on the monotonic clock in milliseconds, of a wait of `timeout`
@@ -340,14 +340,13 @@ COSMIC_SYSCALL(spawn, 1);
 COSMIC_SYSCALL(landlock_abi, 0);
 
 /*
- * --- Ends every process of this user, but this one, that a Seatbelt profile holds and lets read `marked` and not `unmarked`: the processes one run's profiles hold where each grants `marked` (cosmic.sandbox's `Mark`), those that left the run's process group and session among them, which nothing else on macOS finds. Each round stops all it finds (SIGSTOP), then kills (SIGKILL) each one still marked, and lets one no longer marked (a pid taken by another process meanwhile) go on (SIGCONT); rounds go on until one finds none, and at most 64. The count is of the kills sent: one not yet gone at the next round is counted again. A process another user owns, or not held by a profile (whose every read is allowed), is never one of them. macOS only: ENOSYS elsewhere and where the system has no `sandbox_check`; EAGAIN where processes are still found after 64 rounds, and the error of a stop refused (EPERM) where one is.
- * ---@param marked string the path the run's profiles let their processes read
- * ---@param unmarked string a path beside it that they do not
+ * --- Ends every process of this user, but this one, that a Seatbelt profile holds and lets look up the Mach service `mark`, and not every one: the processes one run's profiles hold where each allows that name (cosmic.sandbox's `Setup.mark`), those that left the run's process group and session among them, which nothing else on macOS finds. Each round stops all it finds (SIGSTOP), then kills (SIGKILL) each one still marked, and lets one no longer marked (a pid taken by another process meanwhile) go on (SIGCONT); rounds go on until one finds none, and at most 64. The count is of the kills sent: one not yet gone at the next round is counted again. A process another user owns, or not held by a profile (whose every lookup is allowed), is never one of them. macOS only: ENOSYS elsewhere and where the system has no `sandbox_check`; EAGAIN where processes are still found after 64 rounds, and the error of a stop refused (EPERM) where one is.
+ * ---@param mark string the name of a service the run's profiles let their processes look up, and no other's do
  * ---@return integer|nil ended how many processes were killed, or nil on failure
  * ---@return string error what went wrong, when ended is nil
  * ---@return integer errno the error number, when ended is nil
  */
-COSMIC_SYSCALL(seatbelt_end_marked, 2);
+COSMIC_SYSCALL(seatbelt_end_marked, 1);
 
 /*
  * --- The memory-deny-write-execute setting this process is held to (PR_GET_MDWE): 0 for none, or its bits, 1 (PR_MDWE_REFUSE_EXEC_GAIN) among them, as `spawn` sets for a child with `promises` and no `jit`. Once set it is kept across fork and exec and never cleared.
@@ -520,7 +519,7 @@ COSMIC_SYSCALL(unix_socket, 0);
 COSMIC_SYSCALL(guard_child_signals, 0);
 
 /*
- * --- Closes one open guard. The last close restores the dispositions the first open found and closes the wake pipe; any other hands the waits of core/http.c to the guard now innermost, which has read up to `read_to`. With no guard open it closes nothing.
+ * --- Closes one open guard. The last close restores the dispositions the first open found and closes the wake pipe; any other hands the core's waits to the guard now innermost, which has read up to `read_to`. With no guard open it closes nothing.
  * ---@param read_to integer the stamp the guard innermost after this close last read; unread by the last close
  * ---@return integer|nil stamp the stamp as the guard closed, or nil when the dispositions could not be restored
  * ---@return string error what went wrong, when stamp is nil
@@ -529,7 +528,7 @@ COSMIC_SYSCALL(guard_child_signals, 0);
 COSMIC_SYSCALL(unguard_child_signals, 1);
 
 /*
- * --- The stamp now. When `innermost`, the innermost guard has read it, and the waits of core/http.c are no longer ended by the signals it counts.
+ * --- The stamp now. When `innermost`, the innermost guard has read it, and the core's waits are no longer ended by the signals it counts.
  * ---@param innermost boolean whether the innermost open guard reads it
  * ---@return integer stamp the stamp
  */
@@ -540,6 +539,20 @@ COSMIC_SYSCALL(child_signal_read, 1);
  * ---@return integer fd the descriptor, or -1
  */
 COSMIC_SYSCALL(child_signal_fd, 0);
+
+/*
+ * --- The numbers an epoll instance is on or a set holds ([`cosmic.sys`]'s `epoll_create`, `epoll_ctl` "add", until "del"; every number from 2^20) that were closed (`close`, a socket's close) or made another file's (`dup2`) since the last call, each once, in the order they were: the set keeps a closed descriptor's file while it is open elsewhere, and does not watch a file that took a number it watched, where its `poll` goes by the number. Past 4096 numbers it is false instead: the caller makes its set again, and gives up rather than closes an instance it cannot tell is its own. The read empties the list for the whole process, so one caller keeps it, cosmic/poll.tl's run, and none is public. A forked child starts with its parent's.
+ * ---@param epfd integer the caller's own epoll instance, or -1 for none
+ * ---@return {integer}|boolean closed the numbers, oldest first; true where there are none; false where `epfd` is one of them, or more were closed than are kept, so that the instance is not the caller's to close, and it makes another for all it watches
+ */
+COSMIC_SYSCALL(epoll_closed, 1);
+
+/*
+ * --- Closes the epoll instance `epfd` of the run that made it, a close `epoll_closed` does not tell of, unless its number was closed or made another file's since `epoll_closed` last read them, or more numbers were than are kept: then a program may own it. It takes no memory, so it is not refused any.
+ * ---@param epfd integer the instance, from [`cosmic.sys`]'s `epoll_create`
+ * ---@return boolean closed whether it was closed
+ */
+COSMIC_SYSCALL(epoll_end, 1);
 
 /*
  * --- Whether the innermost open guard has yet to read a signal caught since it opened or last read (`child_signal_read`), as the core's own waits ask: false while no guard is open. It reads the signal without taking it.

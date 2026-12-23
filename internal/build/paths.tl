@@ -27,7 +27,8 @@ local Hash = require("cosmic.hash")
 local Project = require("cosmic.project")
 local sys = require("cosmic.sys")
 
-local cache_dir, dirname, mkdirs, put = Fs.cache_dir, Fs.dirname, Fs.mkdirs, Fs.put
+local cache_dir = Fs.cache_dir
+local dirname, mkdirs, put = Fs.dirname, Fs.mkdirs, Fs.put
 local stat, mkdir, getuid = sys.stat, sys.mkdir, sys.getuid
 local hex_sha256 = Hash.hex_sha256
 local project_directory = Project.directory
@@ -257,8 +258,8 @@ local function recorded(out: string, record: string): boolean, string
   return true, ""
 end
 
---- The lock [`prepare`] takes shared, and [`internal.build.cache_lifetime`] exclusive to set a directory aside, by its
---- name in the base.
+--- The lock [`prepare`] takes shared, and [`internal.build.cache_lifetime`] and [`internal.build.cache_places`]
+--- exclusive to set a directory aside, by its name in the base.
 local GATE <const> = ".pruning.lock"
 
 --- How long one waits for the other, in milliseconds: each holds it for a few system calls.
@@ -285,8 +286,8 @@ end
 --- gone. It is written whole beside the rest, and a failure to record it,
 --- in a directory a sandbox holds read-only, is no failure to prepare.
 --- The directory is made and its use recorded under the [`gate`], so that
---- pass has either set the directory before aside, and this makes a new
---- one, or reads the record this writes and leaves the directory, whether
+--- pass (and `cosmic cache clean`) either set the old directory aside
+--- before, and this makes a new one, or reads the record this writes and leaves the directory, whether
 --- or not the caller goes on to take a lock. A gate not had in time, or in
 --- a base held read-only, is gone without.
 function paths.prepare(root: string, environment?: {string:string}): string?, string

@@ -28,6 +28,9 @@ local FILE_CHECKS: {FileCheck} = {
   { word = "loaders", of = function(file: string, text: string): {string}
     return tree_readers.text_loaders(file, text)
   end },
+  { word = "cache names", of = function(file: string, text: string): {string}
+    return tree_readers.cache_names(file, text)
+  end },
   { word = "sent descriptors", of = function(file: string, text: string): {string}
     return tree_readers.descriptor_senders(file, text)
   end },
@@ -75,7 +78,7 @@ function tree_scans.run(root: string, memo?: Sqlite.Handle, declared?: string): 
   end
   local sources, trouble = tree_common.sources_of(root)
   if sources == nil then
-    if kept ~= nil then check_memo.finish(kept, KIND, nil, true) end
+    if kept ~= nil then check_memo.finish(kept, KIND, true) end
     out[#out + 1] = "reading the sources: " .. trouble
     return out
   end

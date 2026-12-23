@@ -30,7 +30,7 @@
 --- ([`internal.build.tree_checks`]), and that every public example and user-guide example compiles as shown, alone
 --- ([`internal.build.example_checks`]). A tree that does not build fails, since the checks need its projection, and a note on the
 --- standard library fails the run instead of being a note. A run over some paths of cosmic's own tree makes the few of
---- these that cost it seconds -- the doc references, the public and rendered docs of the Teal files named -- and holds their
+--- these that cost it seconds -- the doc references, the public and rendered docs of the Teal files named, and the docs searches -- and holds their
 --- markers to the merge base.
 ---
 --- `--changed` names the paths that changed since the whole tree passed
@@ -69,7 +69,7 @@ local Landed = require("internal.build.landed")
 local FixRead = require("internal.build.fix.read")
 local ReadMemo = require("internal.build.fix.read_memo")
 local ReadFan = require("internal.build.fix.read_fan")
-local MemoFan = require("internal.build.fix.memo_fan")
+local MemoFan = require("internal.build.memo_fan")
 local FixRewrites = require("internal.build.fix.rewrites")
 local Format = require("internal.build.fix.format")
 local link_files = require("internal.build.link_files")
@@ -1040,7 +1040,7 @@ end
 --- A shorter list is looked up whole.
 local sampled <const> = 32
 
---- Works out, in copies of this process ([`internal.build.fix.memo_fan`]), the verdict of each of `files` that `kept`
+--- Works out, in copies of this process ([`internal.build.memo_fan`]), the verdict of each of `files` that `kept`
 --- does not hold, and keeps it, so that [`fix.links`] then resolves none of them. `opened` runs in a copy, which can use
 --- no database this process opened: it gives what the copy resolves against and recalls reads by, as [`fix.links`]
 --- takes them. Where a sample of the files finds most of them held, none is worked out here: to read and look up each file
@@ -1962,7 +1962,7 @@ function fix.read_teal(given: fix.TealGiven): fix.TealRead
     end
   end
   if reads_kept then
-    check_memo.finish(assert(memo), READS, nil, not (picked.whole == true and picked.every == nil and #failures == 0 and not given.failed), true)
+    check_memo.finish(assert(memo), READS, not (picked.whole == true and picked.every == nil and #failures == 0 and not given.failed), true)
   end
   if kept ~= nil then
     laid.finish(kept, picked.whole == true and picked.every == nil and #failures == 0 and not given.failed)
@@ -2253,10 +2253,29 @@ local function named_files_of(root: string, files: {string}): {string: string}
   return out
 end
 
+--- In a project that is not cosmic's own tree, the errors of the declaration files the run names
+--- ([`tree_checks.project_declarations`]), after its build: one failure for each file.
+local function hold_project_declarations(ctx: Fix, root: string)
+  local named: mut {string: boolean} = {}
+  local files = assert(ctx.picked).files
+  local real = named_files_of(root, files)
+  for _, file in ipairs(files) do
+    -- A link to a file outside the project is an input by the name it has in it.
+    local path = real[file] or under(root, file)
+    if path ~= nil and String.ends_with(file, ".d.tl") then named[path] = true end
+  end
+  if next(named) == nil then return end
+  local failures = copied(assert(ctx.failures))
+  for _, lines in ipairs(tree_checks.project_declarations(root, named)) do
+    failures[#failures + 1] = table.concat(lines, "\n" .. voice.verb .. ": FAIL  ")
+  end
+  ctx.failures = failures
+end
+
 --- Over the whole of cosmic's own tree, what only the whole tree can settle ([`tree_checks.whole`]), and the stale
 --- markers it found removed where the run mends; over some paths of it, the checks that cost a few seconds
 --- ([`tree_checks.named`]). A finding is the tree's, not a file's, so it
---- is counted apart.
+--- is counted apart. In any other project, the errors of its declaration files.
 local function run_tree_checks(ctx: Fix)
   local picked = assert(ctx.picked)
   local root = assert(ctx.root)
@@ -2278,6 +2297,9 @@ local function run_tree_checks(ctx: Fix)
         findings[#findings + 1] = line
       end
     end
+  end
+  if not assert(ctx.standing).own and ctx.unbuilt == nil then
+    hold_project_declarations(ctx, root)
   end
   local ci = ctx.ci
   if ci ~= nil then
@@ -2421,7 +2443,7 @@ local function check_links(ctx: Fix)
       kept, reads)
     close_reads()
     if memo ~= nil then
-      check_memo.finish(memo, "links", nil, not whole)
+      check_memo.finish(memo, "links", not whole)
       local _, _ = memo:close()
     end
     source.close()

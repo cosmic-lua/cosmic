@@ -50,11 +50,11 @@ local record Writes
   type Bound = Bound
 end
 
---- Whether `a` and `b` name the same place: a name, or fields of one.
+--- Whether `a` and `b` name the same place: a name, or fields of one. A global is one place, since no program assigns it.
 function Writes.same_place(a: Ast.Exp, b: Ast.Exp): boolean
   local x, y = peel(a), peel(b)
   if (x.kind == "Name") and (y.kind == "Name") then
-    return x.binding ~= nil and x.binding == y.binding
+    return x.binding == y.binding and (x.binding ~= nil or x.text == y.text)
   elseif (x.kind == "Field") and (y.kind == "Field") then
     return x.name == y.name and Writes.same_place(x.object, y.object)
   end
@@ -166,7 +166,8 @@ function Writes.value_at(ctx: Ctx, vals: Values, i: integer): Type?
   if held ~= nil then
     return held
   elseif several ~= nil then
-    return column(ctx, several, i)
+    -- The lists are those of the last value, after the values before it.
+    return column(ctx, several, i - #vals.types)
   elseif tail ~= nil then
     if tail.tag == "invalid" then
       return tail
@@ -398,19 +399,27 @@ function Writes.length_limit(to: Ast.Exp, var: integer, pending?: mut {Ast.Node}
   return found, inner
 end
 
+--- Whether the numeric loop `s` counts up from a literal of 1 or more, by a literal of 1 or more or by nothing: its
+--- index is then an integer of 1 or more, whatever the limit is.
+function Writes.counts_up(s: Ast.ForNum): boolean
+  local from = peel(s.from)
+  local step = s.step
+  if not (from.kind == "Integer" and from.value >= 1) then
+    return false
+  elseif step == nil then
+    return true
+  end
+  local given = peel(step)
+  return given.kind == "Integer" and given.value >= 1
+end
+
 --- The local `t` whose keys the numeric loop `s` counts by its form, whatever its body does: from a literal of 1 or more,
 --- with no step or a literal step of 1 or more, to a limit of at most `#t` ([`Writes.length_limit`]); nil for another form.
 --- The hint of a read the loop could not prove names what in the body stopped it ([`Writes.length_breaker`]).
 function Writes.counted_array(s: Ast.ForNum): Ast.Exp?
-  local from = peel(s.from)
   local step = s.step
-  if not ((from.kind == "Integer") and from.value >= 1) then
+  if not Writes.counts_up(s) then
     return nil
-  elseif step ~= nil then
-    local given = peel(step)
-    if not ((given.kind == "Integer") and given.value >= 1) then
-      return nil
-    end
   end
   local object, slack = Writes.length_limit(s.to, s.var.id, nil)
   if object == nil or not (object.kind == "Name") or object.binding == nil then
@@ -613,7 +622,12 @@ end
 --- call runs names the array ([`Writes.unreachable`] shows it only for a local made `{}`): such a body keeps the read `T?`
 --- now.
 function Writes.counted_read(ctx: Ctx, node: Ast.Index): boolean
-  local key = peel(node.key)
+  return Writes.counted_key(ctx, node.object, node.key)
+end
+
+--- Whether the key `at` is one that the array `object` has, by one of the proofs of [`Writes.counted_read`].
+function Writes.counted_key(ctx: Ctx, object: Ast.Exp, at: Ast.Exp): boolean
+  local key = peel(at)
   local name = key
   local offset = 0
   if (key.kind == "Binary") and (key.op == "+" or key.op == "-") then
@@ -631,7 +645,7 @@ function Writes.counted_read(ctx: Ctx, node: Ast.Index): boolean
     local span = loop.span
     -- `from + offset` wraps to a negative where the sum is past the largest integer, which refuses the read.
     if span ~= nil and name.binding == span.var and span.from + offset >= 1 and offset <= span.slack and
-        Writes.same_place(span.object, node.object) then
+        Writes.same_place(span.object, object) then
       return true
     end
   end
@@ -639,7 +653,7 @@ function Writes.counted_read(ctx: Ctx, node: Ast.Index): boolean
     return false
   end
   for _, range in ipairs(ctx.ranges) do
-    if name.binding == range.var and Writes.same_place(range.object, node.object) then
+    if name.binding == range.var and Writes.same_place(range.object, object) then
       return true
     end
   end
@@ -676,13 +690,25 @@ function Writes.stays_private(ctx: Ctx, parent: Ast.Node, child: Ast.Node): bool
   return false
 end
 
---- What the program does with each local that holds a table literal ([`Privacy`]), worked out the first time it is asked.
+--- Whether the name `child` of the node `parent` is assigned there, not read.
+local function is_target(parent: Ast.Node, child: Ast.Name): boolean
+  if parent.kind == "Assign" then
+    for _, target in ipairs(parent.targets) do
+      if target == child then
+        return true
+      end
+    end
+  end
+  return false
+end
+
+--- What the program does with each local that holds a table literal ([`Privacy`]), and where it reads others, worked out the first time it is asked.
 function Writes.privacy(ctx: Ctx): Privacy
   local held = ctx.privacy
   if held ~= nil then
     return held
   end
-  local made: Privacy = { literal = {}, empty = {}, escapes = {}, loops = {} }
+  local made: Privacy = { literal = {}, empty = {}, escapes = {}, loops = {}, last_reads = {} }
   local waiting: mut {Ast.Node} = { ctx.input.chunk }
   -- One visit for the whole walk, with the node whose children it is given in `parent`: a closure for each node was
   -- most of the walk's own time.
@@ -694,6 +720,9 @@ function Writes.privacy(ctx: Ctx): Privacy
         local list: mut {integer} = made.escapes[id] or {}
         made.escapes[id] = list
         list[#list + 1] = child.first
+      end
+      if id ~= nil and child.text:sub(1, 1) == "_" and not is_target(parent, child) then
+        made.last_reads[id] = math.max(made.last_reads[id] or 0, child.first)
       end
     end
     waiting[#waiting + 1] = child

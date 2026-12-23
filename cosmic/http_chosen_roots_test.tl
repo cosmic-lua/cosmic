@@ -153,8 +153,7 @@ local function test_a_new_connection_reads_no_roots_again()
   end)
 end
 
---- A client of [`Tls.client`] reads its roots once too, into a store
---- apart from curl's of the same bytes, and holds a chain to a root
+--- A client of [`Tls.client`] reads its roots once too, and holds a chain to a root
 --- that signed itself: a leaf among the roots ends none.
 local function test_a_tls_client_reads_the_same_roots_once()
   local ca = TlsFixture.read("client-ca.pem") .. TlsFixture.read("ca.pem")
@@ -165,7 +164,7 @@ local function test_a_tls_client_reads_the_same_roots_once()
   end
   assert(testing.chosen_reads() == before)
   assert(testing.chosen_store(ca) == 2)
-  assert(testing.chosen_reads() == before + 1, "curl's store of the same bytes is its own")
+  assert(testing.chosen_reads() == before)
   assert(testing.chosen_store(TlsFixture.read("b.pem")) == 1)
   serving(function(base: string)
     local port = assert(math.tointeger(tonumber((base:match(":(%d+)")))))

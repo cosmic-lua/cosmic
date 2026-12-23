@@ -32,7 +32,7 @@ local Der = require("internal.cosmic.der")
 local Failure = require("cosmic.failure")
 -- The raw module behind it; see cosmic/store.tl for why it is off the
 -- public surface.
-local http = require("internal.cosmic.http")
+local raw_x509 = require("internal.cosmic.x509")
 
 local record X509
   --- The digest a signature is over, or "none" for a key that signs the
@@ -114,7 +114,7 @@ local NS <const> = 1000000000
 ---     local ok, why = X509.verify(chain, { anchors = { root } })
 function X509.verify(chain: {string}, opts: X509.VerifyOptions): (true) | (nil, Failure)
   if #opts.anchors == 0 then error("x509: opts.anchors names at least one certificate", 2) end
-  -- mutation: redundant: http.verify_chain (core/trust.c) raises the same for an empty chain
+  -- mutation: redundant: raw_x509.verify_chain (core/trust.c) raises the same for an empty chain
   if #chain == 0 then error("x509: the chain holds its leaf at least", 2) end
   local host = opts.host
   -- One that starts with a dot would match a leaf of any name under it.
@@ -122,7 +122,7 @@ function X509.verify(chain: {string}, opts: X509.VerifyOptions): (true) | (nil, 
     return nil, Failure.new("x509: opts.host has an empty label, which no certificate names")
   end
   local at = (opts.at_ns or Clock.now_ns()) // NS
-  local ok, why = http.verify_chain(chain, opts.anchors, at, opts.host, opts.code_signing == true)
+  local ok, why = raw_x509.verify_chain(chain, opts.anchors, at, opts.host, opts.code_signing == true)
   if not ok then return nil, Failure.new("x509: " .. why) end
   return true
 end
@@ -138,7 +138,7 @@ end
 ---
 ---     assert(X509.check_signature(leaf, "sha256", message, signature))
 function X509.check_signature(cert: string, digest: X509.Digest, message: string, signature: string): boolean
-  return http.verify_signature(cert, digest, message, signature)
+  return raw_x509.verify_signature(cert, digest, message, signature)
 end
 
 --- The DER ECDSA-Sig-Value (RFC 3279) of `raw`, R then S as big-endian
@@ -284,7 +284,7 @@ end
 ---     local cert = assert(X509.decode(chain[1]))
 ---     assert(cert.version == 3 and not cert.ca)
 function X509.decode(der: string): (X509.Certificate) | (nil, Failure)
-  local readable, unread = http.check_certificate(der)
+  local readable, unread = raw_x509.check_certificate(der)
   if not readable then return nil, Failure.new("x509: " .. unread) end
   local outer = Der.sequence_of(der)
   local tbs = if outer == nil then nil else outer[1] end
@@ -296,7 +296,7 @@ function X509.decode(der: string): (X509.Certificate) | (nil, Failure)
   local first = fields[1]
   if first ~= nil and first.tag == 0xa0 then
     local number = Der.read(first.content, 1)
-    -- mutation: redundant: http.check_certificate (AWS-LC) refuses such a version first
+    -- mutation: redundant: raw_x509.check_certificate (AWS-LC) refuses such a version first
     if number == nil or number.tag ~= 0x02 or #number.content ~= 1 then
       return nil, Failure.new("x509: the version is not an INTEGER")
     end
@@ -308,7 +308,7 @@ function X509.decode(der: string): (X509.Certificate) | (nil, Failure)
   local names = if subject ~= nil and subject.tag == 0x30 then attributes(subject.content) else nil end
   if names == nil then return nil, Failure.new("x509: the subject is not a Name") end
   local spki = fields[at + 5]
-  -- mutation: redundant: http.check_certificate (AWS-LC) refuses a certificate with no SubjectPublicKeyInfo first
+  -- mutation: redundant: raw_x509.check_certificate (AWS-LC) refuses a certificate with no SubjectPublicKeyInfo first
   if spki == nil or spki.tag ~= 0x30 then
     return nil, Failure.new("x509: no SubjectPublicKeyInfo")
   end

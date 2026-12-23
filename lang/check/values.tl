@@ -176,6 +176,7 @@ function ValueLists.kept_value(ctx: Ctx, node: Ast.Node, alts: {Alt}): Type
     local optional = ValueLists.optional_first(ctx, alts)
     if optional ~= nil then
       ctx.spare[base_of(node).id] = true
+      ctx.kept[base_of(node).id] = alts
       return optional
     end
   end

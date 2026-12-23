@@ -31,6 +31,11 @@ local scratch = GitFixture.scratch
 
 local empty = GitFixture.empty
 
+--- Writes `data` as a loose object of `kind` in the store at `root` and
+--- returns its oid.
+local loose = GitFixture.loose
+local loose_commit = GitFixture.loose_commit
+
 --- Makes the repository at `root` one a group shares.
 local function share(root: string)
   local config = assert(Fs.read(root .. "/.git/config"))
@@ -508,10 +513,13 @@ local function test_fetch_cuts_and_deepens_the_history(tmp: string)
   assert(repo:rev("refs/remotes/origin/main") == THIRD and not repo:has(SECOND))
   assert(#assert(repo:log({ from = THIRD })) == 1)
   -- An uncut whose parents the pack lacks is refused, and the cut stays.
+  sent = {}
   local _, lacking = repo:fetch(URL, { "refs/heads/main" }, {
-    timeout_ns = Clock.seconds(30), depth = 5,
-    script = { advertised_with(refs, CAPS), packed_after(pkt("unshallow " .. THIRD .. "\n") .. "0000", seal({}, 0)) },
+    timeout_ns = Clock.seconds(30), depth = 5, sent = sent,
+    script = { advertised_with(refs, CAPS), packed_after(pkt("unshallow " .. THIRD .. "\n") .. "0000", seal({}, 0)),
+      packed_after(pkt("unshallow " .. THIRD .. "\n") .. "0000", seal({}, 0)) },
   })
+  assert(#sent == 3, "requests sent: " .. tostring(#sent))
   assert(tostring(lacking):find("uncut " .. THIRD .. " but sent no parents", 1, true) ~= nil, tostring(lacking))
   assert(Fs.read(root .. "/.git/shallow") == THIRD .. "\n")
   -- Its pack was never kept.
@@ -582,7 +590,8 @@ local function test_a_refused_fetch_leaves_the_pack_another_process_keeps(tmp: s
     if case.locked then assert(Fs.write(lock, "")) end
     local none, refused = assert(Git.open(root)):fetch(URL, { "refs/heads/main" }, {
       timeout_ns = Clock.seconds(30), depth = 1,
-      script = { advertised_with({ { "refs/heads/main", case.ref } }, CAPS), packed_after(case.lines .. "0000", pack) },
+      script = { advertised_with({ { "refs/heads/main", case.ref } }, CAPS), packed_after(case.lines .. "0000", pack),
+        packed_after(case.lines .. "0000", pack) },
     })
     assert(none == nil and tostring(refused):find(case.says, 1, true) ~= nil, tostring(refused))
     assert(assert(Fs.status(lock)).exists == case.locked, "shallow.lock after: " .. case.says)
@@ -765,6 +774,354 @@ local function test_fetch_from_a_shallow_remote(tmp: string)
     script = { advertised_with({ { "HEAD", THIRD }, { "refs/heads/main", THIRD } }, CAPS, pkt("shallow " .. SECOND .. "\n")) },
   })
   assert(got ~= nil and not whole:is_shallow(), tostring(why))
+end
+
+--- The store a killed fetch leaves: `oid` with its tree, uncut, its
+--- parents absent, and no ref at it.
+local function killed_store(root: string, source: Git.Repo, oid: string): Git.Repo
+  empty(root)
+  assert(Fs.write(root .. "/.git/shallow", oid .. "\n"))
+  assert(assert(Git.open(root)):index_pack(cut_pack(source, oid)))
+  assert(Fs.remove(root .. "/.git/shallow"))
+  return assert(Git.open(root))
+end
+
+local function tree_entry(mode: string, name: string, oid: string): string
+  return mode .. " " .. name .. "\0" .. Codec.unhex(oid)!
+end
+
+local function commit_text(tree: string, parents: {string}): string
+  local lines: mut {string} = { "tree " .. tree }
+  for _, p in ipairs(parents) do
+    lines[#lines + 1] = "parent " .. p
+  end
+  lines[#lines + 1] = "author Test <test@example.com> 1767225900 +0000"
+  lines[#lines + 1] = "committer Test <test@example.com> 1767225900 +0000"
+  return table.concat(lines, "\n") .. "\n\nmade\n"
+end
+
+--- A commit in the store without its parents is no history to move a ref
+--- to: the fetch asks for all of it, and is refused, with no ref moved and
+--- no pack kept, where the remote still leaves the parents out.
+local function test_fetch_asks_again_for_a_commit_without_its_history(tmp: string)
+  local source = assert(Git.open(scratch(tmp)))
+  local refs = advertised_with({ { "HEAD", THIRD }, { "refs/heads/main", THIRD } }, CAPS)
+  local repo = killed_store(tmp .. "/r", source, THIRD)
+  local packs = #assert(Fs.list(tmp .. "/r/.git/objects/pack"))
+  local none, why = repo:fetch(URL, { "refs/heads/main" }, {
+    timeout_ns = Clock.seconds(30), remote = "origin", script = { refs, packed(seal({}, 0)) },
+  })
+  assert(none == nil and tostring(why):find("object " .. SECOND .. " is not in the store", 1, true) ~= nil, tostring(why))
+  assert(repo:rev("refs/remotes/origin/main") == nil, "a ref moved to a commit without its parents")
+  assert(#assert(Fs.list(tmp .. "/r/.git/objects/pack")) == packs, "a refused pack was kept")
+  local sent: mut {string} = {}
+  local got, trouble = repo:fetch(URL, { "refs/heads/main" }, {
+    timeout_ns = Clock.seconds(30), remote = "origin", sent = sent,
+    script = { refs, packed((assert(source:pack({ THIRD }, {})))) },
+  })
+  assert(got ~= nil, tostring(trouble))
+  assert(sent[2]!:find("want " .. THIRD, 1, true) ~= nil and sent[2]!:find("have ", 1, true) == nil, sent[2]!)
+  assert(repo:rev("refs/remotes/origin/main") == THIRD and #assert(repo:log({ from = THIRD })) == 3)
+end
+
+--- A commit without its history, named as a have, has the remote leave
+--- that history out: the pack is not kept, and the second request names
+--- only what a ref reaches.
+local function test_fetch_names_no_have_without_its_history(tmp: string)
+  local source = assert(Git.open(scratch(tmp)))
+  local repo = killed_store(tmp .. "/r", source, SECOND)
+  local sent: mut {string} = {}
+  local got, why = repo:fetch(URL, { "refs/heads/main" }, {
+    timeout_ns = Clock.seconds(30), remote = "origin", sent = sent,
+    script = { advertised_with({ { "HEAD", THIRD }, { "refs/heads/main", THIRD }, { "refs/tags/v0", SECOND } }, CAPS),
+      packed((assert(source:pack({ THIRD }, { SECOND })))), packed((assert(source:pack({ THIRD }, {})))) },
+  })
+  assert(got ~= nil, tostring(why))
+  assert(#sent == 3 and sent[2]!:find("have " .. SECOND, 1, true) ~= nil and sent[3]!:find("have ", 1, true) == nil,
+    table.concat(sent, "\n"))
+  assert(#assert(repo:log({ from = "refs/remotes/origin/main" })) == 3 and got.tags["refs/tags/v0"] == SECOND)
+end
+
+--- A deeper fetch uncuts a commit a ref is at: the ref does not make its
+--- parent's history whole.
+local function test_fetch_looks_past_a_cut_it_takes_out(tmp: string)
+  local source = assert(Git.open(scratch(tmp)))
+  local root = tmp .. "/r"
+  killed_store(root, source, SECOND)
+  assert(Fs.write(root .. "/.git/shallow", THIRD .. "\n"))
+  local repo = assert(Git.open(root))
+  assert(repo:index_pack(cut_pack(source, THIRD)))
+  assert(Fs.mkdirs(root .. "/.git/refs/heads"))
+  assert(Fs.write(root .. "/.git/refs/heads/main", THIRD .. "\n"))
+  local refs = advertised_with({ { "HEAD", THIRD }, { "refs/heads/main", THIRD } }, CAPS)
+  local uncut = pkt("unshallow " .. THIRD .. "\n") .. "0000"
+  local none, why = repo:fetch(URL, { "refs/heads/main" }, {
+    timeout_ns = Clock.seconds(30), remote = "origin", depth = 5,
+    script = { refs, packed_after(uncut, seal({}, 0)), packed_after(uncut, seal({}, 0)) },
+  })
+  assert(none == nil and tostring(why):find("object " .. FIRST .. " is not in the store", 1, true) ~= nil, tostring(why))
+  assert(Fs.read(root .. "/.git/shallow") == THIRD .. "\n", "the refused fetch took the cut out")
+  local got, trouble = repo:fetch(URL, { "refs/heads/main" }, {
+    timeout_ns = Clock.seconds(30), remote = "origin", depth = 5,
+    script = { refs, packed_after(uncut, seal({}, 0)), packed_after(uncut, (assert(source:pack({ SECOND }, {})))) },
+  })
+  assert(got ~= nil, tostring(trouble))
+  assert(not repo:is_shallow() and #assert(repo:log({ from = THIRD })) == 3)
+end
+
+--- A pack may name a tree the store holds: one with a part missing is
+--- refused, and named by a ref's history, it is not looked into.
+local function test_fetch_looks_into_the_trees_a_pack_leaves_out(tmp: string)
+  local zip = function(s: string): string return assert(Compress.encode("zlib", s)) end
+  for _, case in ipairs({ { mode = "40000", reached = false }, { mode = "040000", reached = false },
+      { mode = "40000", reached = true }, { mode = "040000", reached = true } }) do
+    local reached = case.reached
+    local root = tmp .. "/r" .. case.mode .. tostring(reached)
+    empty(root)
+    local gone = blob_oid("gone\n")
+    local inner = loose(root, "tree", tree_entry("100644", "gone", gone))
+    local middle = loose(root, "tree", tree_entry(case.mode, "inner", inner))
+    if reached then
+      local base = loose(root, "commit", commit_text(loose(root, "tree", tree_entry(case.mode, "was", middle)), {}))
+      assert(Fs.mkdirs(root .. "/.git/refs/heads"))
+      assert(Fs.write(root .. "/.git/refs/heads/main", base .. "\n"))
+    end
+    local top = tree_entry(case.mode, "now", middle)
+    local top_oid = Codec.hex(Hash.digest("unsafe-sha1", "tree " .. tostring(#top) .. "\0" .. top))
+    local parents: {string} = if reached then { assert(Git.open(root)):rev("HEAD")! } else {} end
+    local commit = commit_text(top_oid, parents)
+    local tip = Codec.hex(Hash.digest("unsafe-sha1", "commit " .. tostring(#commit) .. "\0" .. commit))
+    local pack = packed(seal({ entry_header(1, #commit) .. zip(commit), entry_header(2, #top) .. zip(top) }, 2))
+    local repo = assert(Git.open(root))
+    local got, why = repo:fetch(URL, { "refs/heads/main" }, {
+      timeout_ns = Clock.seconds(30), remote = "origin",
+      script = { advertised({ { "HEAD", tip }, { "refs/heads/main", tip } }), pack, pack },
+    })
+    if reached then
+      assert(got ~= nil and repo:rev("refs/remotes/origin/main") == tip, tostring(why))
+    else
+      assert(got == nil and tostring(why):find("object " .. gone .. " is not in the store", 1, true) ~= nil, tostring(why))
+      assert(not repo:has(tip), "a refused pack was kept")
+    end
+  end
+end
+
+--- A followed tag on an object the store had is set only where the store
+--- holds all such tags reach, though a ref's own history end early; one
+--- the pack brings is set still.
+local function test_fetch_follows_no_tag_without_its_history(tmp: string)
+  local source = assert(Git.open(scratch(tmp)))
+  for _, partial in ipairs({ false, true }) do
+    local root = tmp .. "/r" .. tostring(partial)
+    empty(root)
+    assert(assert(Git.open(root)):index_pack((assert(source:pack({ FIRST }, {})))))
+    local tree = assert(source:commit_info(FIRST)).tree
+    local child = loose(root, "commit", commit_text(tree, { FIRST }))
+    local broken = loose(root, "commit", commit_text(tree, { ZERO }))
+    assert(Fs.mkdirs(root .. "/.git/refs/heads"))
+    assert(Fs.write(root .. "/.git/refs/heads/broken", broken .. "\n"))
+    local refs: mut {{string}} = { { "HEAD", SECOND }, { "refs/heads/main", SECOND }, { "refs/tags/child", child },
+      { "refs/tags/new", SECOND } }
+    if partial then
+      refs[#refs + 1] = { "refs/tags/partial", loose(root, "commit", commit_text(tree, { FIRST, ZERO })) }
+    end
+    local repo = assert(Git.open(root))
+    local got, why = repo:fetch(URL, { "refs/heads/main" }, {
+      timeout_ns = Clock.seconds(30), remote = "origin",
+      script = { advertised_with(refs, CAPS), packed((assert(source:pack({ SECOND }, {})))),
+        packed((assert(source:pack({ SECOND }, {})))) },
+    })
+    assert(got ~= nil, tostring(why))
+    assert(got.tags["refs/tags/new"] == SECOND and got.tags["refs/tags/partial"] == nil, "tags")
+    assert((got.tags["refs/tags/child"] == child) == not partial, "the tag on what the store had")
+    assert((repo:rev("refs/tags/child") == child) == not partial and repo:rev("refs/tags/partial") == nil)
+  end
+end
+
+--- A shallow remote's cut at a commit the store holds without its parents
+--- is the store's cut too.
+local function test_fetch_takes_a_shallow_remotes_cut_where_parents_are_absent(tmp: string)
+  local source = assert(Git.open(scratch(tmp)))
+  local repo = killed_store(tmp .. "/r", source, THIRD)
+  local got, why = repo:fetch(URL, { "refs/heads/main" }, {
+    timeout_ns = Clock.seconds(30), remote = "origin",
+    script = { advertised_with({ { "HEAD", THIRD }, { "refs/heads/main", THIRD } }, CAPS, pkt("shallow " .. THIRD .. "\n")),
+      packed(cut_pack(source, THIRD)) },
+  })
+  assert(got ~= nil and repo:rev("refs/remotes/origin/main") == THIRD, tostring(why))
+  assert(Fs.read(tmp .. "/r/.git/shallow") == THIRD .. "\n")
+end
+
+--- Commits of one second: a have that reaches the tip's parent is walked
+--- before it, however many haves there are.
+local function test_pack_walks_commits_of_one_second(tmp: string)
+  local root = tmp .. "/r"
+  empty(root)
+  local tree = loose(root, "tree", "")
+  local function commit(message: string, parents: {string}): string
+    return loose(root, "commit", commit_text(tree, parents) .. message)
+  end
+  local base = commit("base", {})
+  local tip = commit("tip", { base })
+  local beside = commit("beside", { base })
+  local repo = assert(Git.open(root))
+  for place = 1, 12 do
+    local haves: mut {string} = {}
+    for i = 1, 12 do
+      haves[#haves + 1] = if i == place then beside else commit("apart " .. tostring(i), {}) end
+    end
+    local _, count = assert(repo:pack({ tip }, haves))
+    assert(count == 1, "the have at " .. tostring(place) .. ", objects packed: " .. tostring(count))
+  end
+end
+
+--- A pack holds what is beneath a tree whose mode has a zero before it.
+local function test_pack_goes_into_a_tree_of_a_padded_mode(tmp: string)
+  local root = tmp .. "/r"
+  empty(root)
+  local inner = loose(root, "tree", tree_entry("100644", "x", loose(root, "blob", "x\n")))
+  local tip = loose(root, "commit", commit_text(loose(root, "tree", tree_entry("040000", "d", inner)), {}))
+  local _, count = assert(assert(Git.open(root)):pack({ tip }, {}))
+  assert(count == 4, "objects packed: " .. tostring(count))
+end
+
+--- What a ref is at is taken for whole, with one request: HEAD on no
+--- branch, and a ref packed under a name that is a directory too.
+local function test_fetch_takes_what_a_ref_is_at_for_whole(tmp: string)
+  local source = assert(Git.open(scratch(tmp)))
+  for name, write in pairs({
+      head = function(git: string) assert(Fs.write(git .. "/HEAD", THIRD .. "\n")) end,
+      packed = function(git: string)
+        assert(Fs.mkdirs(git .. "/refs/heads/topic"))
+        assert(Fs.write(git .. "/packed-refs", THIRD .. " refs/heads/topic\n"))
+        -- A HEAD that names no ref is passed over.
+        assert(Fs.write(git .. "/HEAD", "ref: refs/heads/a..b\n"))
+      end,
+  }) do
+    local repo = killed_store(tmp .. "/" .. name, source, THIRD)
+    write(tmp .. "/" .. name .. "/.git")
+    local sent: mut {string} = {}
+    local got, why = repo:fetch(URL, { "refs/heads/main" }, {
+      timeout_ns = Clock.seconds(30), sent = sent,
+      script = { advertised_with({ { "HEAD", THIRD }, { "refs/heads/main", THIRD } }, CAPS) },
+    })
+    assert(got ~= nil and #sent == 1, name .. ": " .. tostring(why))
+  end
+end
+
+--- A ref at an object the store lacks does not make it held: the tip is
+--- asked for.
+local function test_fetch_asks_for_a_tip_a_dangling_ref_is_at(tmp: string)
+  local source = assert(Git.open(scratch(tmp)))
+  local root = tmp .. "/r"
+  local repo = killed_store(root, source, SECOND)
+  assert(Fs.write(root .. "/.git/packed-refs", THIRD .. " refs/heads/topic\n"))
+  local got, why = repo:fetch(URL, { "refs/heads/main" }, {
+    timeout_ns = Clock.seconds(30),
+    script = { advertised_with({ { "HEAD", THIRD }, { "refs/heads/main", THIRD }, { "refs/tags/v0", SECOND } }, CAPS),
+      packed((assert(source:pack({ THIRD }, { SECOND })))), packed((assert(source:pack({ THIRD }, {})))) },
+  })
+  assert(got ~= nil and #assert(repo:log({ from = THIRD })) == 3, tostring(why))
+end
+
+--- The trees of a commit the store holds with no ref at it are looked
+--- into, but for those a ref's history shares, met at the commit's parent
+--- or at a commit that a ref reaches.
+local function test_fetch_looks_into_the_trees_of_a_held_commit(tmp: string)
+  for _, reached in ipairs({ false, true }) do
+    local root = tmp .. "/r" .. tostring(reached)
+    empty(root)
+    local gone = blob_oid("gone\n")
+    local part = loose(root, "tree", tree_entry("100644", "gone", gone))
+    local old = commit_text(loose(root, "tree", tree_entry("40000", "was", part)), {}):gsub("1767225900", "1767225800")
+    local base = loose(root, "commit", old)
+    local tip = loose(root, "commit", commit_text(loose(root, "tree", tree_entry("40000", "now", part)), { base }))
+    if reached then
+      -- main is at a child of `base`, so the walk meets `base` from both.
+      local main = loose(root, "commit", (commit_text(loose(root, "tree", ""), { base })))
+      assert(Fs.mkdirs(root .. "/.git/refs/heads"))
+      assert(Fs.write(root .. "/.git/refs/heads/main", main .. "\n"))
+    end
+    local repo = assert(Git.open(root))
+    local got, why = repo:fetch(URL, { "refs/heads/main" }, {
+      timeout_ns = Clock.seconds(30), remote = "origin",
+      script = { advertised({ { "HEAD", tip }, { "refs/heads/main", tip } }), packed(seal({}, 0)) },
+    })
+    if reached then
+      assert(got ~= nil and repo:rev("refs/remotes/origin/main") == tip, tostring(why))
+    else
+      assert(got == nil and tostring(why):find("object " .. gone .. " is not in the store", 1, true) ~= nil, tostring(why))
+    end
+    if reached then
+      -- A pack's commit on `base` itself, which a ref reaches and is not at.
+      local zip = function(text: string): string return assert(Compress.encode("zlib", text)) end
+      local top = tree_entry("40000", "then", part)
+      local commit = commit_text(Codec.hex(Hash.digest("unsafe-sha1", "tree " .. tostring(#top) .. "\0" .. top)), { base })
+      local oid = Codec.hex(Hash.digest("unsafe-sha1", "commit " .. tostring(#commit) .. "\0" .. commit))
+      got, why = repo:fetch(URL, { "refs/heads/main" }, {
+        timeout_ns = Clock.seconds(30), remote = "origin",
+        script = { advertised({ { "HEAD", oid }, { "refs/heads/main", oid } }),
+          packed(seal({ entry_header(1, #commit) .. zip(commit), entry_header(2, #top) .. zip(top) }, 2)) },
+      })
+      assert(got ~= nil and repo:rev("refs/remotes/origin/main") == oid, tostring(why))
+    end
+  end
+end
+
+--- The remote leaves out what a have should reach, though the store lacks
+--- it: a pack that names what neither holds is asked for again, whole.
+local function test_fetch_asks_again_for_what_a_have_should_reach(tmp: string)
+  local source = assert(Git.open(scratch(tmp)))
+  local repo = killed_store(tmp .. "/r", source, SECOND)
+  local side = loose(source.worktree, "commit", commit_text(assert(source:commit_info(FIRST)).tree, { FIRST }))
+  local sent: mut {string} = {}
+  local got, why = repo:fetch(URL, { "refs/heads/side" }, {
+    timeout_ns = Clock.seconds(30), remote = "origin", sent = sent,
+    script = { advertised_with({ { "refs/heads/side", side }, { "refs/tags/v0", SECOND } }, CAPS),
+      packed((assert(source:pack({ side }, { SECOND })))), packed((assert(source:pack({ side }, {})))) },
+  })
+  assert(got ~= nil and #sent == 3 and repo:rev("refs/remotes/origin/side") == side, tostring(why))
+  assert(#assert(repo:log({ from = side })) == 2)
+end
+
+--- New commits are walked newest first, whatever the order the refs come
+--- in: what a have reaches is not taken for new because the tip's side
+--- was walked to its end before.
+local function test_pack_walks_commits_newest_first(tmp: string)
+  local root = tmp .. "/r"
+  empty(root)
+  local tree = loose(root, "tree", "")
+  local function commit(time: integer, parent?: string): string
+    local text = commit_text(tree, if parent ~= nil then { parent } else {} end)
+    return loose(root, "commit", (text:gsub("1767225900", tostring(1767225900 + time))))
+  end
+  local trunk: string? = nil
+  for i = 1, 40 do
+    trunk = commit(i, trunk)
+  end
+  local tip, other = trunk, trunk
+  for i = 1, 40 do
+    tip = commit(100 + 2 * i, tip)
+    other = commit(101 + 2 * i, other)
+  end
+  -- Haves on histories of their own, their dates spread over the rest.
+  local haves: mut {string} = { other! }
+  for i = 1, 60 do
+    haves[#haves + 1] = commit(200 + (i * 37) % 61, commit((i * 53) % 197))
+  end
+  local _, count = assert(assert(Git.open(root)):pack({ tip! }, haves))
+  assert(count == 40, "objects packed: " .. tostring(count))
+end
+
+--- A pack leaves out what a have reaches as far as it can be read: a have
+--- whose own history ends early stops no pack.
+local function test_pack_takes_a_have_without_its_history(tmp: string)
+  local source = assert(Git.open(scratch(tmp)))
+  local repo = killed_store(tmp .. "/r", source, THIRD)
+  local first, count = source:pack({ FIRST }, {})
+  assert(repo:index_pack(assert(first)))
+  local pack, sent = repo:pack({ FIRST }, { THIRD })
+  assert(pack ~= nil and sent == count, tostring(sent))
 end
 
 --- Tags: by default with a remote, each tag on an object the store then
@@ -1256,11 +1613,6 @@ local function test_fast_forward_refuses_a_file_and_a_directory_at_one_path(tmp:
   assert(got == nil and tostring(why):find("both a file and a directory", 1, true) ~= nil, tostring(why))
   assert(Fs.readlink(root .. "/a") == nil and repo:head() == false)
 end
-
---- Writes `data` as a loose object of `kind` in the store at `root` and
---- returns its oid.
-local loose = GitFixture.loose
-local loose_commit = GitFixture.loose_commit
 
 --- A fast-forward to a hostile tree is refused before anything is
 --- written: a `.` or `..` part; `.git` in another case, with a trailing

@@ -217,6 +217,39 @@ local function test_an_end_is_no_refusal()
   assert(cut.status == 0 and cut.why ~= "")
 end
 
+--- What gives `head`, then fails each read as a wait that ran out does, in words of its own.
+local class Stalled is Stream.Reader
+  mut head: string
+
+  function read(self, _max_bytes?: integer): (string | false) | (nil, Failure)
+    local head = self.head
+    if head == "" then return nil, Failures.timeout("the peer sent nothing in time") end
+    self.head = ""
+    return head
+  end
+
+  function close(self): (true) | (nil, Failure)
+    return true
+  end
+end
+
+--- A read that timed out is told by its failure's kind, whatever its words: a head it cuts short is refused with 408,
+--- and a body keeps the failure, which every later read returns.
+local function test_a_timeout_is_told_by_its_kind()
+  local cut: Stalled = { head = "GET / HTTP/1.1\r\nHo", skip = nil }
+  local head, late = wire.read_head(wire.input(cut), LIMITS)
+  assert(head == nil and late.status == 408, "the head was not refused with 408")
+  local stalled: Stalled = { head = "PUT / HTTP/1.1\r\nHost: h\r\nContent-Length: 2\r\n\r\na", skip = nil }
+  local input = wire.input(stalled)
+  local body = wire.body(input, assert(wire.read_head(input, LIMITS)))
+  assert(Test.chunk(body) == "a" and body.failure == nil)
+  for _ = 1, 2 do
+    local got, why = body:read()
+    assert(got == nil and why.kind == "timeout" and rawequal(why, body.failure), tostring(why))
+  end
+  assert(body.state == "failed", body.state)
+end
+
 --- The body of `text`, a whole request, read whole: the bytes, and how
 --- the body stands after.
 local function body_of(text: string, limits?: wire.Limits): string, string

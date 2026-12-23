@@ -14,7 +14,6 @@ local Withheld = require("internal.build.withheld")
 local Scopes = require("lang.scopes")
 local StandardMeant = require("internal.build.standard_meant")
 local Test = require("cosmic.test")
-local Truthy = require("lang.truthy")
 local support = require("internal.build.test_support_fixture")
 
 Test.policy{}
@@ -727,21 +726,12 @@ local function test_a_source_written_from_another_file_is_the_module_it_says_and
   assert(assert(refused[2]):find("^core/sys.h: 1 error of float_key") ~= nil, table.concat(refused, "\n"))
 end
 
-local function test_every_source_tells_the_generator_what_is_never_false_and_the_text_the_checker_read()
-  local text = "local n = 3\nlocal s = n > 2 and 1 or 2\nreturn s\n"
-  -- a source is read as it is written, and the generator is told what the rule knows
-  local written = Driver.new({ globals = {}, adjust = nil, external = {}, types = false })
-  written:provide(Driver.files(Driver.index({ { "m.tl", text } }, nothing)))
-  local two = assert(written:parsed("m"))
-  assert(two.never_false == Truthy.never_false and two.text == text)
-end
-
 --- The Lua the generator writes of the module `m` of `text`.
 local function lua_of(text: string): string
   local build = Driver.new({ globals = {}, adjust = nil, external = {}, types = false })
   build:provide(Driver.files(Driver.index({ { "m.tl", text } }, nothing)))
   local read = assert(build:parsed("m"))
-  return Codegen.generate(read.chunk, read.scoped, read.never_false).text
+  return Codegen.generate(read.chunk, read.scoped).text
 end
 
 --- The value `if c then (v as T) else "z"` gives for `v` of `value`, a lie about the type `T`: what the program gives is `v`.
@@ -1045,26 +1035,6 @@ local function test_a_cycle_of_modules_keeps_the_errors_of_the_check_that_waited
   build:retire("a")
   build:retire("b")
   assert(build:result("a", true) == nil)
-end
-
-local function test_the_scratch_build_reads_a_module_without_lowering_it_in_the_build()
-  local build = build_of({
-    { "box.tl", RECORD },
-    { "use.tl", "local Box = require(\"box\")\nlocal b: Box = { n = 1 }\nreturn b\n" },
-  })
-  local scratch = build:scratch()
-  assert(scratch ~= build and build:scratch() == scratch, "one scratch build, made when first asked for")
-  scratch:lower({ "use" })
-  assert(assert(scratch:result("use", true)).lowered ~= nil)
-  scratch:retire_all(function(outcome: Driver.Outcome): boolean
-    return outcome.module == "box"
-  end)
-  assert(scratch:retired("use") and not scratch:retired("box"), "what the answer keeps is not retired")
-  scratch:retire_all()
-  assert(scratch:retired("box"))
-  -- nothing was met in this build
-  assert(build.program.modules["use"] == nil and build.program.modules["box"] == nil and not build:retired("use"))
-  assert(#assert(build:result("use", true)).errors == 0)
 end
 
 local function test_a_replacement_is_read_as_written_and_keeps_what_the_module_was()

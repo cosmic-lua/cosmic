@@ -1674,8 +1674,8 @@ local function fan_out(c: Compiling, shared: importer.Shared)
         -- No hints: what a copy is refused it does not keep, and the build says it with them.
         local made, make_trouble = require("internal.build.pipeline").generate(m, made_built,
           checks and unchecked[m.path] ~= true, judged)
-        -- A copy lowers the modules its own require, most of them another copy's to compile, which nothing here
-        -- would retire: it forgets each but those it has yet to compile, and holds what the build does alone.
+        -- A copy lowers the modules its own require, most of them another copy's to compile: it forgets each but those
+        -- it has yet to compile, and says with them which the next compile need not hold.
         require("internal.build.pipeline").forget(made_built, rest)
         if made == nil then say(m, make_trouble) else say(m) end
         if made == nil or made.refused then return nil end
@@ -1858,8 +1858,8 @@ local function compile_one(c: Compiling, cache: Cache, ordinal: integer, m: Modu
     else
       made_generated, generate_trouble = require("internal.build.pipeline").generate(m, assert(reading.built),
         checks and c.unchecked[m.path] ~= true, judged, hints)
-      -- The build has lowered what `m` requires, most of which stands and is never written here, so nothing else would
-      -- let go of its syntax: a few modules that reach the whole tree would hold it all.
+      -- The build has lowered what `m` requires, most of which stands and is never written here: a few modules that
+      -- reach the whole tree would hold it all. The next compile is told with them which it need not hold.
       require("internal.build.pipeline").forget(assert(reading.built), c.awaited)
     end
     if made_generated == nil then
@@ -2238,7 +2238,7 @@ end
 --- compile cached with the one never serves a request for the other,
 --- nor for none.
 function importer.checked_tool(tool: string, wraps?: boolean): string
-  return Hash.hex_sha256(tool .. (if wraps == true then "\0fact-wraps\0parameter-checks\0return-checks\0field-checks\0counted" else "\0run-time-checks" end))
+  return Hash.hex_sha256(tool .. (if wraps == true then "\0fact-wraps\0parameter-checks\0return-checks\0field-checks\0class-checks\0counted" else "\0run-time-checks" end))
 end
 
 --- What a compile that asked to be reused stood on, and what it made.
@@ -2369,6 +2369,37 @@ end
 function importer.compile_for(handle: work.Handle, tool: string, target: string,
                               shared?: importer.Shared, outcome?: importer.Outcome): importer.Result?, string
   return consuming_compile(handle, require("internal.build.code_identity").coded(tool), false, shared, nil, nil, target, outcome)
+end
+
+--- The build the working database `db` holds the plan of, its modules in their order and under their keys as
+--- [`importer.compile`] returns them with every one cached, but with nothing only a write reads (the catalog, the
+--- static files, each module's Lua): for a caller that found nothing a build reads has moved since ([`internal.build.run_stamp`]'s `holds`),
+--- so nothing is derived, compiled or written. It is the unchecked build of the compiler `tool`, which refused nothing.
+--- Nil where the plan is not of the modules the database derives, under their keys: the caller builds.
+function importer.last_build(db: Database, tool: string): importer.Result?
+  tool = require("internal.build.code_identity").coded(tool)
+  local modules, _ = plans.collect(db)
+  if modules == nil then return nil end
+  local keys, _ = plans.dependency_keys(db, modules, tool)
+  local planned, _ = db:rows("SELECT path, key FROM plan ORDER BY ordinal")
+  if keys == nil or planned == nil or #planned ~= #modules then return nil end
+  local by_path: mut {string:Module} = {}
+  for _, m in ipairs(modules) do
+    by_path[m.path] = m
+  end
+  local main: string? = nil
+  local ordered: mut {Module} = {}
+  for _, row in ipairs(planned) do
+    local m, key = by_path[row:text(1)], keys[row:text(1)]
+    if m == nil or key == nil or key.key ~= row:text(2) then return nil end
+    m.key, m.graph_key = key.key, key.graph
+    if m.kind == "main" then main = m.path end
+    ordered[#ordered + 1] = m
+  end
+  return {
+    modules = ordered, tool = tool, main = main, refused = {}, left_out = {}, compiled = 0, cached = #ordered,
+    shared = 0, fact_wraps = 0, parameter_checks = 0, parses = { parsed = 0, shared = 0 },
+  }
 end
 
 --- Compiles a self-build after deriving its sources and recording its

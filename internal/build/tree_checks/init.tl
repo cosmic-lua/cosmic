@@ -3,7 +3,7 @@
 --- module, no two doc anchors sharing a name, every
 --- reader of the compiler's identity named, every reader of a meta row
 --- a key leaves out named in internal/build/meta_keys.tl, every familiar command
---- finding what stands in for it, every docs query a compile advertises
+--- finding what stands in for it, every shared cache one that `cosmic cache` lists, every docs query a compile advertises
 --- resolved, no module that words a failure absent from the error
 --- catalog, every exported function used somewhere or naming its
 --- caller (`@entry`), every quieted method one a module declares, every member
@@ -110,6 +110,9 @@ local checks: {Check} = {
   end },
   { name = "doc references", run = function(_on: Build, shown: Build, g: Given): {string}
     return docs_checks.references(shown, g.help)
+  end },
+  { name = "docs searches", run = function(_on: Build, shown: Build, _g: Given): {string}
+    return docs_checks.searches(shown)
   end },
   { name = "public docs", run = function(on: Build, _s: Build, _g: Given): {string}
     return tree_docs.public_docs(on)
@@ -515,7 +518,7 @@ function tree_checks.whole(given: tree_checks.Whole): tree_checks.Found
   local _, _ = Fs.remove(paths.docs_check)
   if kept ~= nil then
     -- A run that failed keeps only what it found.
-    check_memo.finish(kept.db, RUN, nil, not ran)
+    check_memo.finish(kept.db, RUN, not ran)
     local _, _ = kept.db:close()
   end
   if not ran then error(found, 0) end
@@ -650,6 +653,7 @@ end
 
 --- The checks of the tree that cost a run of some paths in cosmic's own tree at `root` a few seconds, over the files
 --- `named` (each to its path under `root`): the public docs, rendered docs and doc references of those files,
+--- what the docs searches find,
 --- and what their markers hold ([`marker_findings`]).
 --- A file outside them, the help, and what only every file can tell wait for a run of the whole tree. With `fresh`, the
 --- caller has just built the projection from the tree as it stands (`fresh`), and it is opened as it is.
@@ -702,6 +706,10 @@ function tree_checks.named(root: string, standing: tree_standing.Standing, named
     for _, line in ipairs(docs_checks.rendered(carried, nil, paths)) do
       findings[#findings + 1] = "rendered docs: " .. line
     end
+    -- An answer is ranked among every public doc, so an edit of any may move it.
+    for _, line in ipairs(docs_checks.searches(carried)) do
+      findings[#findings + 1] = "docs searches: " .. line
+    end
   end
   if carried ~= nil then
     local _, _ = carried:close()
@@ -711,6 +719,17 @@ function tree_checks.named(root: string, standing: tree_standing.Standing, named
     findings[#findings + 1] = line
   end
   return findings
+end
+
+--- The errors of the declaration files `named` (each by its path under `root`) of a project at `root` that is not
+--- cosmic's own tree, a list of lines for each file that has one ([`tree_checked.project_declarations`]), over the working
+--- database its build has just written.
+function tree_checks.project_declarations(root: string, named: {string: boolean}): {{string}}
+  local working, trouble = Sqlite.open(build_paths.resolve(root).working, { schema = work_schema.Database })
+  if working == nil then return { { "reading the declaration files: " .. tostring(trouble) } } end
+  local lines = tree_checked.project_declarations(root, working, named)
+  local _, _ = working:close()
+  return lines
 end
 
 return tree_checks

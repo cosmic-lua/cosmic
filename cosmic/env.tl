@@ -12,7 +12,7 @@ local record Env
     "COSMIC_AUTO_BOOT"
     --- "1" has a boot write no tool from a tree with any refused file, a test's among them, as CI does.
     "COSMIC_BOOT_WHOLE"
-    --- The nonce of the session file a replaced `cosmic lsp` hands its successor.
+    --- The path of the session file a replaced `cosmic lsp` hands its successor.
     "COSMIC_LSP_HANDOFF"
     --- "0" turns the build's caches off.
     "COSMIC_BUILD_CACHE"
@@ -77,7 +77,7 @@ local record Env
     "COSMIC_TEST_LAUNCHER"
     --- The CI leg's name.
     "COSMIC_TEST_LEG"
-    --- "1" stands on no shared verdict.
+    --- "1" stands on no shared verdict, "unsandboxed" on none where no worker is sandboxed.
     "COSMIC_TEST_NO_SHARED"
     --- For a test of the runner, and CI's run of changed tests as macOS runs
     --- them: "other" stands in for another platform.
@@ -99,6 +99,10 @@ local record Env
     --- How many times slower than the tree's reference host this host runs a test, a whole number: each test's
     --- deadline is that many times its seconds.
     "COSMIC_TEST_SLOWDOWN"
+    --- Where a run writes which lines of the module COSMIC_TEST_REACHED_FILE names, by its file, each test reached:
+    --- `cosmic test --mutate` sets both for the runs it starts.
+    "COSMIC_TEST_REACHED"
+    "COSMIC_TEST_REACHED_FILE"
     --- Where a share of the whole suite writes the C functions its tests did not enter.
     "COSMIC_TEST_UNENTERED"
     --- The shared verdict cache.

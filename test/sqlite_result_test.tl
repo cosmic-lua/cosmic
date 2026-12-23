@@ -133,10 +133,8 @@ local function test_corrupt_and_not_database_have_codes_independent_of_text(tmp:
   assert(schema == nil and corrupt.code == Sqlite.CORRUPT, tostring(corrupt))
   assert(db:close())
   assert(Fs.write(path, "not a database"))
-  db = assert(open(path))
-  local read, foreign = Sqlite.borrowed(db):rows("SELECT * FROM sqlite_schema")
-  assert(read == nil and foreign.code == Sqlite.NOTADB, tostring(foreign))
-  assert(db:close())
+  local opened, foreign = open(path)
+  assert(opened == nil and foreign.code == Sqlite.NOTADB, tostring(foreign))
 end
 
 local function test_busy_and_locked_are_distinct_and_no_operation_is_retried(tmp: string)

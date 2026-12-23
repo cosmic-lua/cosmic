@@ -53,7 +53,7 @@ function eval.run(argv: {string}, name?: string): integer
     slot = slot + 1
     given = argv[slot]
   end
-  local returned = loaded(table.unpack(arguments))
+  local returned = require("internal.build.standalone").call(loaded, table.unpack(arguments))
   -- A table is an answer, not a status: it is printed as JSON, as an agent's snippet hands back what it returns. A
   -- status (nothing, a number, text) loads no JSON.
   if not (returned == nil or returned is number or returned is string) then

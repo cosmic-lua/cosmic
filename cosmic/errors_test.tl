@@ -4,7 +4,12 @@
 --- (cosmic/errors_example.tl shows it over the binary's own catalog).
 local Errors = require("cosmic.errors")
 local Sqlite = require("cosmic.sqlite")
+local Store = require("cosmic.store")
 local Test = require("cosmic.test")
+local source_run = require("internal.cosmic.source_run")
+
+-- The place of an error is read from this module's own source.
+Test.policy{ store_text = true }
 
 --- A catalog row: its message, its own guidance (nil to take the doc
 --- comment of `symbol` in `module` instead), and where it was found.
@@ -105,6 +110,58 @@ local function test_a_row_with_words_the_message_lacks_is_passed_over()
   assert(Errors.guidance_in(numbered, "zorb: bad at line 1, column 2") == nil, "numbers are no evidence")
   local most = Errors.guidance_in(both, "the zorblax quuxifier name holds a byte")
   assert(most ~= nil and most:find("Stray.", 1, true) ~= nil, "five of six words fit: " .. tostring(most))
+end
+
+--- A row that shares only the words of a comparison with a message is no match, and those words still tell one row from
+--- another where a word beside them is shared too.
+local function test_the_words_of_a_comparison_are_not_enough()
+  local db = catalog({ row(" zorblax: want , got ", "One."), row("zorb: truncated: skipping ", "Skipping.", 13),
+    row("zorb: truncated: wanted , got ", "Truncated.", 14) })
+  assert(Errors.guidance_in(db, "x: want 1, got 2") == nil)
+  assert(Errors.guidance_in(catalog({ row(": want , got ", "Bare.") }), "x: want 1, got 2") == nil)
+  local one = Errors.guidance_in(db, "quuxifier zorblax: want 1, got 2")
+  assert(one ~= nil and one:find("One.", 1, true) ~= nil, tostring(one))
+  local truncated = Errors.guidance_in(db, "zorb: truncated: wanted 8, got 3")
+  assert(truncated ~= nil and truncated:find("Truncated.", 1, true) ~= nil, tostring(truncated))
+end
+
+--- Where functions word a failure alike, punctuation aside, each is named, one with two such rows once,
+--- and past three their number is told.
+local function test_functions_that_share_a_message_are_each_named()
+  local function from(module: string, symbol: string, line: integer, words?: string): Row
+    return { message = words or "the zorblax is zero", text = nil, module = module, symbol = symbol,
+      file = module .. ".tl", line = line }
+  end
+  local message = "zorb: the zorblax is zero"
+  local prove, verify = from("zorb", "Zorb.prove", 48), from("zorb", "Zorb.verify", 53, ": The zorblax is zero, ")
+  local other = from("zorb", "Zorb.other", 70, "the zorblax is not zero")
+  local said = Errors.guidance_in(catalog({ prove, verify, from("zorb", "Zorb.prove", 60), other }), message)
+  assert(said == "cosmic: from Zorb.prove (zorb.tl:48) or Zorb.verify (zorb.tl:53)\n", tostring(said))
+  local many = Errors.guidance_in(catalog({ prove, verify, from("quux", "Quux.a", 1), from("quux", "Quux.b", 2),
+    from("quux", "Quux.c", 3) }), message)
+  assert(many == "cosmic: from Zorb.prove (zorb.tl:48) or Zorb.verify (zorb.tl:53) or Quux.a (quux.tl:1) or 2 more\n",
+    tostring(many))
+end
+
+--- In a program run from its source, only the functions of the modules the program carries are named.
+local function test_functions_the_program_does_not_carry_are_not_named()
+  local function from(module: string, symbol: string): Row
+    return { message = "the zorblax is zero", text = nil, module = module, symbol = symbol, file = module .. ".tl",
+      line = 1 }
+  end
+  local db = catalog({ from("lib", "Lib.a"), from("other", "Other.a"), from("cmd.spam.near", "Near.a") })
+  assert(db:exec([[
+    CREATE TABLE modules (path TEXT, kind TEXT, file TEXT);
+    INSERT INTO modules VALUES ('cmd.spam.main', 'module', 'cmd/spam/main.tl'), ('lib', 'module', 'lib.tl'),
+      ('other', 'module', 'other.tl'), ('cmd.spam.near', 'module', 'cmd/spam/near.tl');
+    CREATE TABLE imports (path TEXT, requires TEXT);
+    INSERT INTO imports VALUES ('cmd.spam.main', 'lib');
+  ]]))
+  local before = source_run.main
+  source_run.main = "cmd.spam.main"
+  local said = Errors.guidance_in(db, "zorb: the zorblax is zero")
+  source_run.main = before
+  assert(said == "cosmic: from Lib.a (lib.tl:1) or Near.a (cmd.spam.near.tl:1)\n", tostring(said))
 end
 
 --- A row with no guidance of its own prints one line naming its
@@ -214,4 +271,36 @@ local function test_trace_refuses_a_level_below_one()
   Test.raises(function() Errors.trace(nil, 0) end, "level must be at least 1")
   Test.raises(function() Errors.trace(nil, -1) end)
   assert(Errors.trace(nil, 1000) == "stack traceback:")
+end
+
+--- The words of an errno a message ends with match no row by themselves, so a row is told only for the words before them.
+local function test_a_row_is_matched_by_more_than_an_errno()
+  local db = catalog({ row("no such project directory"), row("the vault could not be opened: Permission denied") })
+  assert(Errors.guidance_in(db, "/me/project/a.txt: No such file or directory") == nil)
+  assert(Errors.guidance_in(db, "/me/a.txt: Permission denied") == nil)
+  assert(Errors.guidance_in(db, "t.tl:3: the vault could not be opened: Permission denied") ==
+      "cosmic: from Zorb.frob (zorb.tl:12); cosmic docs Zorb.frob\n")
+end
+
+--- Where an error was raised is told from the message where it names a module the store holds, from where it was raised
+--- otherwise, and not twice.
+local function test_the_place_of_an_error_is_told_once()
+  local here = assert(Store.module_source("cosmic.errors_test"))
+  assert(here.file == "cosmic/errors_test.tl", here.file)
+  local said = Errors.position("cosmic.errors_test:4: boom")
+  assert(said ~= nil and said:find("cosmic: at cosmic/errors_test.tl:4: ", 1, true) == 1, tostring(said))
+  assert(Errors.position("cosmic.errors_test:4: boom", "main:9") == "cosmic: at main:9\n", "the program's line")
+  assert(Errors.position("main:2: boom", "main:9") == nil, "the message's line of the chunk")
+  assert(Errors.position("/nope: No such file", "cosmic.errors_test:4") == said, "the place it was raised")
+  assert(Errors.position("port:80: refused", "chunk:3") == "cosmic: at chunk:3\n", "a word and a number are no place")
+  assert(Errors.position("chunk:3: boom", "chunk:3") == nil, "the message says it")
+  assert(Errors.position("boom") == nil)
+  assert(Errors.position("cosmic.errors_test:99999: boom", "cosmic.errors_test:99999") == nil, "no such line")
+  -- Lua cuts the front of a long name in a message.
+  local long = "/a/very/long/" .. ("d"):rep(50) .. "/z:4:q.tl"
+  assert(Errors.position("..." .. long:sub(-56) .. ":3: boom", long .. ":9") == "cosmic: at " .. long .. ":3\n",
+    "the line of the cut name")
+  assert(Errors.position("..." .. ("x"):rep(56) .. ":8: boom", "main:9") == nil, "the cut name of another chunk")
+  assert(Errors.position("... and 3 more", "main:9") == "cosmic: at main:9\n", "three dots alone are no cut name")
+  assert(Errors.position("... at 10:30: late", "main:9") == "cosmic: at main:9\n", "a time is no line of a cut name")
 end

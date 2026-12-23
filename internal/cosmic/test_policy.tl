@@ -135,6 +135,7 @@ local KINDS <const>: {string:string} = {
 --- its `setup`, and what that holds.
 local SETUP <const>: {string:boolean} = {
   setup = true, set_env = true, set_env_digests = true, tmp = true, user = true, group = true, database = true,
+  mark = true,
 }
 
 local names: mut {string} = {}

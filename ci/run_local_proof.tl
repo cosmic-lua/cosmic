@@ -42,7 +42,7 @@ local function prove(argv: {string}): integer
     return table.concat(names, "\n")
   end
   local initial_scratch = runtime_scratch()
-  local account = assert(Proc.user("nobody"))
+  local account = assert(Proc.user("daemon"))
   assert(account.uid ~= 0 and account.gid ~= 0)
   local scratch = assert(sys.mkdtemp("/tmp/cosmic-local-proof.XXXXXX"))
   local ok, why = pcall(function(): boolean
@@ -61,7 +61,16 @@ local function prove(argv: {string}): integer
 set -eu
 [ "$(id -u)" = "$PROOF_UID" ] && [ "$(id -g)" = "$PROOF_GID" ]
 grep -Eq '^Groups:[[:space:]]*$' /proc/self/status
-[ "$(cat "$COSMIC_ZIG_CACHE_FROM/entry")" = seeded ] && [ -w "$COSMIC_ZIG_CACHE_FROM/entry" ]
+if [ -n "$COSMIC_ZIG_CACHE_FROM" ]; then
+  [ "$(cat "$COSMIC_ZIG_CACHE_FROM/entry")" = seeded ] && [ -w "$COSMIC_ZIG_CACHE_FROM/entry" ]
+else
+  [ -w "$COSMIC_ZIG_CACHE_SEED/zig-cache" ]
+  printf 'kept\n' >> "$GITHUB_WORKSPACE/kept"
+fi
+if [ -n "${PROOF_BOOTS-}" ]; then
+  mkdir -p "$COSMIC_ZIG_CACHE_SEED/zig-cache" "$GITHUB_WORKSPACE/o/bin"
+  : > "$GITHUB_WORKSPACE/o/bin/cosmic"
+fi
 [ -r "$SSL_CERT_FILE" ] && [ "$(cat "$SSL_CERT_FILE")" = ca-proof ]
 [ "$GIT_CONFIG_COUNT" = 2 ] && [ "$GIT_CONFIG_KEY_0" = proof.keep ]
 [ "$GIT_CONFIG_VALUE_0" = original ] && [ "$GIT_CONFIG_KEY_1" = safe.directory ]
@@ -102,7 +111,7 @@ printf 'error: fixture phase\n'
     end
     env["GIT_AUTHOR_NAME"], env["GIT_COMMITTER_NAME"] = "Local proof", "Local proof"
     env["GIT_AUTHOR_EMAIL"], env["GIT_COMMITTER_EMAIL"] = "proof@example.invalid", "proof@example.invalid"
-    env["COSMIC_CI_LOCAL"], env["COSMIC_CI_LOCAL_USER"] = state, "nobody"
+    env["COSMIC_CI_LOCAL"], env["COSMIC_CI_LOCAL_USER"] = state, "daemon"
     env["COSMIC_ZIG_CACHE"], env["SSL_CERT_FILE"] = private .. "/seed", private .. "/ca"
     env["PROOF_UID"], env["PROOF_GID"] = tostring(account.uid), tostring(account.gid)
     env["PROOF_CORE_SHA"] = cache_digest
@@ -185,12 +194,22 @@ printf 'error: fixture phase\n'
     assert(states == 1)
     good(run({ "fixtures" }))
     assert(assert(Fs.stat(shared_cache)).uid == account.uid)
+    -- Once a candidate has booted on a zig cache of its own, the next has that and not root's, which its user cannot
+    -- read; the copy made for the first is gone.
+    local booting = scratch .. "/booting"
+    env["COSMIC_CI_LOCAL"], env["PROOF_BOOTS"] = booting, "1"
+    good(run({ "build" }))
+    assert(missing(booting .. "/candidate/kept") and missing(booting .. "/zig-build.unfinished"))
+    good(run({ "build" }))
+    assert((assert(Fs.read(booting .. "/candidate/kept"))) == "kept\n" and missing(booting .. "/zig-seed"))
+    assert(assert(Fs.stat(booting .. "/zig-build")).uid == account.uid)
+    env["PROOF_BOOTS"] = nil
     env["COSMIC_CI_LOCAL"] = state
     env["COSMIC_CI_LOCAL_USER"] = "root"
     assert(run({ "later" }).code == 2)
     env["COSMIC_CI_LOCAL_USER"] = "cosmic-proof-account-does-not-exist"
     assert(run({ "later" }).code == 2)
-    env["COSMIC_CI_LOCAL_USER"] = "nobody"
+    env["COSMIC_CI_LOCAL_USER"] = "daemon"
     env["GIT_CONFIG_COUNT"] = "invalid"
     assert(run({ "later" }).code == 2)
     assert((assert(Fs.read(candidate .. "/phases"))) == "build\nfixtures\nfixtures\nfailure\n")

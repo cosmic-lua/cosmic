@@ -29,12 +29,12 @@ local record Shape
   record Spec<T>
     check: function(value: any): (true, T) | (false, Miss)
   end
-  record Typed<T>
+  record Typed<T is Some>
     spec: Spec<T>
     name: string
     make: function(mode: Shape.Mode): Spec<T>
     node: Node
-    into: function(self: Typed<T>, value: any): T?, string
+    into: function(self: Typed<T>, value: any): (T) | (nil, string)
   end
   record Build
     object: function(value: any, names: {string}, mode: Shape.Mode): (true, {any: any}) | (false, Miss)
@@ -48,7 +48,7 @@ local record Shape
   end
   build: Build
   integer: Spec<integer>
-  record_of: function<T>(name: string, make?: function(mode: Mode): Spec<T>, node?: Node): Typed<T>
+  record_of: function<T is Some>(name: string, make?: function(mode: Mode): Spec<T>, node?: Node): Typed<T>
 end
 return Shape
 ]],

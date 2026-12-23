@@ -72,6 +72,7 @@ local function linking_tree(dir: string): Sqlite.Handle
     ["cosmic/raw.d.tl"] = source(
       "--- Raw calls, which [`cosmic.fs.read`] wraps.",
       "--- @kind binding",
+      "local type Fs = require(\"cosmic.fs\")",
       "local record raw",
       "  --- Opens.",
       "  open: function(path: string): integer",
@@ -126,9 +127,11 @@ local function test_uses_lists_links_to_a_symbol_and_a_file(dir: string)
     "cosmic/fs.tl:6 link cosmic.fs write #",
     "internal/build/boot.tl:8 link cosmic.fs write #",
   })
-  same(listed("cosmic.fs"), { "internal/build/boot.tl:3 link cosmic.fs  #" })
+  -- A module's own: each `require` of it, and each link.
+  local module = { "cosmic/raw.d.tl:3 cosmic.fs  #", "internal/build/boot.tl:1 cosmic.fs  #", "internal/build/boot.tl:3 link cosmic.fs  #" }
+  same(listed("cosmic.fs"), module)
   -- A module's last name, as `cosmic docs` reads a bare name.
-  same(listed("fs"), { "internal/build/boot.tl:3 link cosmic.fs  #" })
+  same(listed("fs"), module)
   same(listed("doc/meta.md#every-example-runs"), {
     "cosmic/fs.tl:7 link   doc/meta.md#every-example-runs",
   })
@@ -158,7 +161,7 @@ local function test_a_page_counts_the_links_to_its_symbol(dir: string)
   local module = page("cosmic.fs")
   assert(module:find("(1 use, 2 links)", 1, true) ~= nil, module)
   assert(module:find("(2 links)", 1, true) ~= nil, module)
-  assert(module:find("\n  linked from 1 place; cosmic uses cosmic.fs", 1, true) ~= nil, module)
+  assert(module:find("\n  used in 2 places and linked from 1; cosmic uses cosmic.fs", 1, true) ~= nil, module)
   assert(db:close())
 end
 

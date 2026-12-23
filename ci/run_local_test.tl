@@ -255,7 +255,14 @@ set -eu
 phase=$3
 printf '%s\n' "$phase" >> "$TRACE"
 printf '%s\n' "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$TARGET" "$COSMIC_ZIG_CACHE_FROM" "$COSMIC_ZIG_GLOBAL_CACHE" "$XDG_CACHE_HOME" \
-  "fixed_point=${COSMIC_CI_FIXED_POINT-}" "core_salt=${COSMIC_CORE_SALT-}" > "$TRACE.env"
+  "fixed_point=${COSMIC_CI_FIXED_POINT-}" "core_salt=${COSMIC_CORE_SALT-}" \
+  "event=${COSMIC_CI_EVENT-unset}" "declared=${COSMIC_CI_DECLARED_KEYS-unset}" \
+  "verdicts=${COSMIC_VERDICT_CACHE-unset}" "unheld=${COSMIC_TEST_NO_SHARED-unset}" \
+  "zig=${COSMIC_ZIG_CACHE_SEED-unset}" > "$TRACE.env"
+printf '%s' "from=$COSMIC_ZIG_CACHE_FROM named=$COSMIC_ZIG_CACHE" > "$TRACE.seed"
+mkdir -p "$COSMIC_ZIG_CACHE_SEED/zig-cache"
+[ -z "${NO_BOOT-}" ] || printf '' > "$COSMIC_ZIG_CACHE_SEED.unfinished"
+printf '%s\n' "$GITHUB_WORKSPACE" >> "$COSMIC_ZIG_CACHE_SEED/zig-cache/built"
 printf '%s\n' "$PWD" > "$TRACE.cwd"
 if [ "$phase" = fail ]; then
   printf 'error: selected phase failed\n'
@@ -403,6 +410,18 @@ local function test_named_rerun_refreshes_ci_but_keeps_candidate(tmp: string)
   assert(assert(Fs.read(assert(env["TRACE"]))) == "build\nfixtures\n")
 end
 
+--- `boot` makes a fresh candidate as `build` does, and asks the driver for no suite.
+local function test_boot_makes_a_fresh_candidate(tmp: string)
+  local root, env = checkout(tmp)
+  local state = assert(env["COSMIC_CI_LOCAL"])
+  assert(invoke(root, env, { "boot" }) == 0)
+  assert(assert(Fs.read(state .. "/candidate/tracked")) == "old\n")
+  assert(Fs.write(root .. "/tracked", "later\n"))
+  assert(invoke(root, env, { "boot", "self-rebuild" }) == 0)
+  assert(assert(Fs.read(state .. "/candidate/tracked")) == "later\n", "the last candidate was kept")
+  assert(assert(Fs.read(assert(env["TRACE"]))) == "boot\nboot\nself-rebuild\n")
+end
+
 --- A run keeps a record of itself in its state while it runs and removes it however it ends, and says its status
 --- last. A record left by a run killed outright is said of at the next: a host restarted under it, its process
 --- gone, or still running.
@@ -467,6 +486,8 @@ local function test_phases_that_would_stop_part_way_are_refused_first(tmp: strin
   assert(Local.missing_phase({ "build", "local-boundary", "assemble" }) == "")
   assert(Local.missing_phase({ "assemble", "fixtures" }) == "", "a rerun on the last candidate was refused")
   assert(Local.missing_phase({ "build", "self-rebuild" }) == "")
+  assert(Local.missing_phase({ "boot", "assemble", "fixtures" }) == "", "a candidate with no suite needs no boundary")
+  assert(Local.missing_phase({ "build", "boot", "assemble" }) == "")
   assert(Local.missing_phase({ "local-boundary", "build", "assemble" }) ~= "")
   assert(Local.missing_phase({ "build", "local-boundary", "build", "assemble" }) ~= "", "a second build kept the boundary")
   assert(Local.missing_phase({ "build", "darwin-suite", "sandbox", "assemble" }) ~= "")
@@ -518,6 +539,45 @@ local function test_fixed_point_is_skipped_unless_the_caller_runs_it(tmp: string
   assert(assert(Fs.read(trace)):find("\nfixed_point=run\n", 1, true), "the caller's COSMIC_CI_FIXED_POINT was replaced")
   assert(invoke(root, Maps.with(unset, { COSMIC_CI_FIXED_POINT = "" }), { "build" }) == 0)
   assert(assert(Fs.read(trace)):find("\nfixed_point=\n", 1, true), "the caller's empty COSMIC_CI_FIXED_POINT was replaced")
+end
+
+--- A run stands on the verdicts, and builds on the zig cache, that the checkout's last run left in its state, though
+--- its candidate is a fresh one; a caller's COSMIC_CI_EVENT, even empty, is kept.
+local function test_a_run_stands_on_what_the_last_one_left(tmp: string)
+  local root, env = checkout(tmp)
+  local bare = Maps.without(env, { "COSMIC_CI_EVENT", "COSMIC_CI_DECLARED_KEYS", "COSMIC_VERDICT_CACHE",
+    "COSMIC_TEST_NO_SHARED" })
+  local state = assert(env["COSMIC_CI_LOCAL"])
+  local trace = assert(env["TRACE"]) .. ".env"
+  assert(invoke(root, bare, { "build" }) == 0)
+  local first = assert(Fs.read(trace))
+  assert(first:find("\nevent=local\ndeclared=1\nverdicts=[^\n]*/private state/cache/verdicts/verdicts%.db\nunheld=unsandboxed\n") ~= nil, first)
+  assert(first:find("\nzig=[^\n]*/private state/zig%-build\n") ~= nil, first)
+  assert(invoke(root, bare, { "build" }) == 0)
+  local again = assert(Fs.read(trace))
+  assert(again:match("\nevent=.*$") == first:match("\nevent=.*$"), "a second run was given other caches")
+  -- The kept cache is the one built in, and what it was started from is not read again: root's may be one the driver's
+  -- user cannot.
+  assert(assert(Fs.read(assert(env["TRACE"]) .. ".seed")) == "from= named=", "a second run was given the seed")
+  local _, builds = assert(Fs.read(state .. "/zig-build/zig-cache/built")):gsub("\n", "")
+  assert(builds == 2, "the second candidate lost the first one's zig cache")
+  assert(invoke(root, Maps.with(bare, { COSMIC_CI_EVENT = "" }), { "build" }) == 0)
+  assert(assert(Fs.read(trace)):find("\nevent=\n", 1, true) ~= nil, "the caller's empty COSMIC_CI_EVENT was replaced")
+  -- A boot that did not end is not built on: the cache starts again from the seed.
+  assert(invoke(root, Maps.with(bare, { NO_BOOT = "1" }), { "build" }) == 0)
+  local _, before = assert(Fs.read(state .. "/zig-build/zig-cache/built")):gsub("\n", "")
+  assert(before == 4, "a cache was dropped after a boot that ended")
+  -- A named phase makes no candidate and clears nothing, nor does a run beside one that still goes.
+  assert(invoke(root, bare, { "fixtures" }) == 0)
+  local neighbour = assert(sys.getppid())
+  assert(Fs.write(state .. "/running", "run-local\npid " .. tostring(neighbour) .. "\nstarted 600\nboot \nphases \n"))
+  local _, beside = invoke(root, bare, { "build" })
+  assert(beside:find("still runs it", 1, true) ~= nil and not beside:find("removing the candidates'", 1, true), beside)
+  local _, said = invoke(root, bare, { "build" })
+  assert(said:find("the last boot on it did not end well", 1, true) ~= nil, said)
+  local _, after = assert(Fs.read(state .. "/zig-build/zig-cache/built")):gsub("\n", "")
+  assert(after == 1, "a boot that did not end left its cache")
+  assert(assert(Fs.read(assert(env["TRACE"]) .. ".seed")) == "from=" .. tmp .. "/seed named=", "the seed was not named again")
 end
 
 local function test_phase_failure_stops_and_preserves_its_status(tmp: string)
@@ -640,6 +700,29 @@ local function test_root_account_refusal_creates_no_state(tmp: string)
   for _, name in ipairs({ "root", "cosmic-user-that-does-not-exist-95672" }) do
     assert(invoke(root, Maps.with(env, { COSMIC_CI_LOCAL_USER = name }), { "build" }, 0) == 2)
     assert(assert(Fs.status(assert(env["COSMIC_CI_LOCAL"]))).exists == false and assert(Fs.status(assert(env["TRACE"]))).exists == false)
+  end
+end
+
+--- Root drops to "daemon" unless told otherwise, and to no account with an overflow id, user's or group's, which a
+--- sandbox refuses for its user: the run ends before it makes anything, at the default place of its state too.
+local function test_root_drops_to_daemon_and_to_no_overflow_id(tmp: string)
+  local root, env = checkout(tmp)
+  local bare = Maps.without(env, { "COSMIC_CI_LOCAL_USER", "SUDO_USER", "COSMIC_CI_LOCAL" })
+  local seams = Local.calls()
+  local original = seams.proc_user
+  for _, ids in ipairs({ { 65534, 65532 }, { 65532, 65534 }, { 65535, 65532 } }) do
+    local asked: Text = { value = "" }
+    seams.proc_user = function(name: string): Proc.User?, string
+      asked.value = name
+      return { uid = assert(ids[1]), gid = assert(ids[2]) }, ""
+    end
+    local tried = trying(root, bare, { "build" }, 0)
+    seams.proc_user = original
+    assert(tried.ok and tried.code == 2, tried.diagnostic .. tried.raised)
+    assert(asked.value == "daemon", asked.value)
+    assert(tried.diagnostic:find("an overflow id", 1, true) ~= nil and
+        tried.diagnostic:find("COSMIC_CI_LOCAL_USER", 1, true) ~= nil, tried.diagnostic)
+    assert(assert(Fs.status(tmp .. "/cosmic-ci-local-0")).exists == false, "a state was made before the refusal")
   end
 end
 

@@ -93,6 +93,7 @@
 ---     end
 ---     local ARTIST <const> = Shape.record_of("Artist"):lenient()
 
+local Failure = require("cosmic.failure")
 local FieldPath = require("internal.cosmic.field_path")
 local Json = require("cosmic.json")
 
@@ -190,7 +191,7 @@ local record Shape
   end
 
   --- A [`Spec`] and the record `T` it was built from, which [`record_of`] returns. Its `into` and [`decode_into`] return a `T`.
-  record Typed<T>
+  record Typed<T is Some>
     --- The record's shape: what [`record_of`] builds for the fields it declares.
     spec: Spec<T>
     --- The record's name, as [`record_of`] was given it. A failure of
@@ -201,9 +202,9 @@ local record Shape
     --- What the build read of the record's fields.
     node: Node
     --- [`into`] over `spec`, returning a `T`.
-    into: function(self: Typed<T>, value: any): T?, string
+    into: function(self: Typed<T>, value: any): (T) | (nil, Failure)
     --- [`decode_into`] over `spec`, returning a `T`.
-    decode_into: function(self: Typed<T>, text: string, opts?: Json.DecodeOptions): T?, string
+    decode_into: function(self: Typed<T>, text: string, opts?: Json.DecodeOptions): (T) | (nil, Failure)
     --- This record's shape, refusing every key a record in it does not name (`{"prot": 8080}` fails with `$.prot: unknown
     --- key` where the record has `port`), for a config file where a misspelled key should fail rather than vanish.
     strict: function(self: Typed<T>): Typed<T>
@@ -246,35 +247,36 @@ local record Shape
   MOST_MISSES: integer
 
   --- `value` checked against `spec`, as a new value holding what the spec
-  --- names, and "". nil and the first thing that did not fit, named by
-  --- its path, when it does not. The result's type is the spec's, which
-  --- follows from how the spec was built.
+  --- names. nil and the first thing that did not fit, named by its path,
+  --- when it does not. The result's type is the spec's, which follows from
+  --- how the spec was built. A spec whose value may
+  --- be nil ([`optional`], `any`) does not compile here, since nil says the
+  --- value did not fit: call its `check`.
   --- @param value any The decoded value
   --- @param spec Spec<T> The shape it must have
   --- @return T The value, typed
-  --- @return string "" or what did not fit
-  into: function<T>(value: any, spec: Spec<T>): T?, string
+  --- @return Failure What did not fit
+  into: function<T is Some>(value: any, spec: Spec<T>): (T) | (nil, Failure)
 
-  --- The JSON `text` holds, checked against `spec` as `into` does, and
-  --- "". nil and a message when it does not: [`Json.decode`]'s own, naming
+  --- The JSON `text` holds, checked against `spec` as `into` does. nil and
+  --- a [`Failure`] when it does not: [`Json.decode`]'s own, which names
   --- the line and column, when the text is not JSON, or `into`'s, naming
   --- the path to the first value that does not fit, when it is JSON of
   --- another shape. `opts` are [`Json.decode`]'s, forwarded as they are
   --- (`json5`, `null_value`, `max_depth`). The result's type is the spec's,
   --- as `into`'s is. Text that is `null` decodes to [`Json.null`], a
-  --- missing value, so for a required spec it returns nil and
-  --- `$: missing`, and for an optional one nil and "".
+  --- missing value, so it returns nil and `$: missing`.
   ---
   ---     local SERVER <const> = Shape.record_of("Server")
   ---     local server, err = decode_into(text, SERVER.spec)
-  ---     -- server.port == 8080; with "port": "x", err is
+  ---     -- server.port == 8080; with "port": "x", err.message is
   ---     -- '$.port: want integer, got string'
   --- @param text string The JSON text
   --- @param spec Spec<T> The shape it must have
   --- @param opts Json.DecodeOptions What [`Json.decode`] takes
   --- @return T The value, typed
-  --- @return string "" or what was wrong with the text
-  decode_into: function<T>(text: string, spec: Spec<T>, opts?: Json.DecodeOptions): T?, string
+  --- @return Failure What was wrong with the text
+  decode_into: function<T is Some>(text: string, spec: Spec<T>, opts?: Json.DecodeOptions): (T) | (nil, Failure)
 
   --- A list whose every element has shape `of`: a table whose every key
   --- is a positive integer, the empty table included, returned as `{A}`. An index
@@ -352,7 +354,7 @@ local record Shape
   --- @param make function(mode: Mode): Spec<T> What the build wrote
   --- @param node Node What the build read off the record
   --- @return Typed<T> The spec and the record it checks
-  record_of: function<T>(name: string, make?: function(mode: Mode): Spec<T>, node?: Node): Typed<T>
+  record_of: function<T is Some>(name: string, make?: function(mode: Mode): Spec<T>, node?: Node): Typed<T>
 
   --- What the generated code calls.
   build: Build
@@ -534,15 +536,15 @@ local function trust<T>(v: any): T
   return v as T -- checked: cast_refused
 end
 
-local function into<T>(value: any, spec: Shape.Spec<T>): T?, string
+local function into<T is Some>(value: any, spec: Shape.Spec<T>): (T) | (nil, Failure)
   local fits, found = spec.check(value)
-  if not fits then return nil, worded(found) end
-  return found, ""
+  if not fits then return nil, Failure.new(worded(found)) end
+  return found
 end
 
-local function decode_into<T>(text: string, spec: Shape.Spec<T>, opts?: Json.DecodeOptions): T?, string
+local function decode_into<T is Some>(text: string, spec: Shape.Spec<T>, opts?: Json.DecodeOptions): (T) | (nil, Failure)
   local decoded, trouble = Json.decode(text, opts)
-  if decoded == nil then return nil, tostring(trouble) end
+  if decoded == nil then return nil, trouble end
   return into(decoded, spec)
 end
 
@@ -704,22 +706,16 @@ local function one_of(...: string): Shape.Spec<string>
   }
 end
 
---- `failure` of a [`Typed`], led by the record's name; "" stays "".
-local function named<T>(self: Shape.Typed<T>, failure: string): string
-  if failure == "" then return "" end
-  return self.name .. ": " .. failure
-end
-
-local function typed_into<T>(self: Shape.Typed<T>, value: any): T?, string
+local function typed_into<T is Some>(self: Shape.Typed<T>, value: any): (T) | (nil, Failure)
   local out, failed = into(value, self.spec)
-  if failed ~= "" then return nil, named(self, failed) end
-  return out, ""
+  if out == nil then return nil, Failure.within(failed, self.name) end
+  return out
 end
 
-local function typed_decode_into<T>(self: Shape.Typed<T>, text: string,
-                                    opts?: Json.DecodeOptions): T?, string
+local function typed_decode_into<T is Some>(self: Shape.Typed<T>, text: string,
+                                            opts?: Json.DecodeOptions): (T) | (nil, Failure)
   local decoded, trouble = Json.decode(text, opts)
-  if decoded == nil then return nil, tostring(trouble) end
+  if decoded == nil then return nil, trouble end
   return typed_into(self, decoded)
 end
 
@@ -1034,7 +1030,7 @@ local function spec_for<T>(make: function(mode: Shape.Mode): Shape.Spec<T>, node
     end }
 end
 
-local function typed_strict<T>(self: Shape.Typed<T>): Shape.Typed<T>
+local function typed_strict<T is Some>(self: Shape.Typed<T>): Shape.Typed<T>
   if self.lenienter == self then
     error("shape: " .. self.name .. " is lenient, and a record is not strict as well", 2)
   end
@@ -1053,7 +1049,7 @@ local function typed_strict<T>(self: Shape.Typed<T>): Shape.Typed<T>
   return strict
 end
 
-local function typed_lenient<T>(self: Shape.Typed<T>): Shape.Typed<T>
+local function typed_lenient<T is Some>(self: Shape.Typed<T>): Shape.Typed<T>
   if self.stricter == self then
     error("shape: " .. self.name .. " is strict, and a record is not lenient as well", 2)
   end
@@ -1070,7 +1066,7 @@ local function typed_lenient<T>(self: Shape.Typed<T>): Shape.Typed<T>
   return lenient
 end
 
-local function record_of<T>(name: string, make?: function(mode: Shape.Mode): Shape.Spec<T>, node?: Shape.Node):
+local function record_of<T is Some>(name: string, make?: function(mode: Shape.Mode): Shape.Spec<T>, node?: Shape.Node):
     Shape.Typed<T>
   if make == nil or node == nil then
     error(("shape: record_of(%q) was not resolved: the build writes a record's check from a call written as " ..

@@ -39,7 +39,7 @@ test narrowed a place, at a typed parameter, and at most returns and
 writes of a record's field. [`doc/testing.md`] has the limits. Of the
 open programs:
 
-- it fails the fixed field and the unpacked range.
+- it fails the fixed field.
 - it reports the comparator and both computed patterns, and fails
   nothing.
 - it misses the coroutine, because it does not check a parameter of the
@@ -137,36 +137,6 @@ cosmic next_field.tl
 
 ```output
 string	number
-```
-
-### table.unpack spreads nil for a range outside the array
-
-Todo `lang-unpack-with-a-range-may-give-nil`. One value of
-`table.unpack` is a `T?`. The values that it spreads into a `...: T` or
-an array literal are each a `T`, and a range that begins before the
-array or ends after it gives nil.
-
-```teal file=unpack_range.tl
-local function kinds(...: integer)
-  local given = { ... }
-  for i = 1, #given do
-    local n: integer = given[i]
-    print(type(n))
-  end
-end
-
-kinds(table.unpack({ 7, 8, 9 }, 0, 3))
-```
-
-```sh
-cosmic unpack_range.tl
-```
-
-```output
-nil
-number
-number
-number
 ```
 
 ### a comparator of table.sort that shortens the array is given nil
@@ -394,6 +364,53 @@ cosmic first_store_kind.tl
 
 ```output
 function
+```
+
+### table.unpack spreads nil for a range outside the array
+
+The values of `table.unpack` with a range are each a `T?`, but for a
+range that the checker can place within the array. So the array below,
+unpacked from 0, is refused where a `...: integer` takes it.
+
+```teal file=unpack_range.tl
+local function kinds(...: integer)
+  local given = { ... }
+  for i = 1, #given do
+    local n: integer = given[i]
+    print(type(n))
+  end
+end
+
+kinds(table.unpack({ 7, 8, 9 }, 0, 3))
+```
+
+```sh
+cosmic unpack_range.tl # exits 4
+```
+
+```output
+```
+
+```teal file=unpack_whole.tl
+local function kinds(...: integer)
+  local given = { ... }
+  for i = 1, #given do
+    local n: integer = given[i]
+    print(type(n))
+  end
+end
+
+kinds(table.unpack({ 7, 8, 9 }, 1))
+```
+
+```sh
+cosmic unpack_whole.tl
+```
+
+```output
+number
+number
+number
 ```
 
 [`doc/design.md`]: ../../design.md

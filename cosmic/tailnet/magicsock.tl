@@ -65,6 +65,7 @@ local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local Cipher = require("cosmic.cipher")
 local Derp = require("cosmic.tailnet.derp")
+local DerpMap = require("cosmic.tailnet.derp_map")
 local Disco = require("cosmic.tailnet.disco")
 local Failure = require("cosmic.failure")
 local Ip = require("internal.cosmic.ip")
@@ -552,7 +553,7 @@ local function sorted_keys<K is Key & Ordered, V>(map: {K: V}): {K}
 end
 
 --- Whether `region` can be home: a DERP server, not to be avoided.
-local function homes(region: Derp.Region): boolean
+local function homes(region: DerpMap.Region): boolean
   if region.avoid or region.no_measure_no_home then return false end
   for _, node in ipairs(region.nodes) do
     if not node.stun_only then return true end
@@ -664,7 +665,7 @@ local class Socket
   --- Internal: the port the UDP sockets were last bound at.
   mut port: integer
   --- Internal: the DERP map.
-  mut derp_map?: Derp.Map
+  mut derp_map?: DerpMap.Map
   --- Internal: the home region.
   mut home: integer
   --- Internal: the DERP connections by region.
@@ -1704,19 +1705,12 @@ local class Socket
     return math.max(DERP_ROOM - #c.queue, 0)
   end
 
-  --- Takes the DERP map control sent ([`Derp.map`]). As in a netmap
-  --- after the first, a field that is nil (`regions`, `home_params`)
-  --- keeps its value. Connections to regions the map no longer has are
-  --- closed, and a STUN round starts, to pick a home.
-  function set_derp_map(self, map: Derp.Map)
-    local old = self.derp_map
-    local merged: Derp.Map = {
-      regions = map.regions or (if old ~= nil then old.regions else nil end),
-      home_params = map.home_params or (if old ~= nil then old.home_params else nil end),
-      omit_default_regions = map.omit_default_regions,
-    }
-    self.derp_map = merged
-    local regions = merged.regions or {}
+  --- Takes the DERP map of the last netmap, whole. Connections to
+  --- regions the map no longer has are closed, and a STUN round starts,
+  --- to pick a home.
+  function set_derp_map(self, map: DerpMap.Map)
+    self.derp_map = map
+    local regions = map.regions or {}
     for id, c in pairs(self.derps) do
       if regions[id] == nil then self:close_conn(c) end
     end
@@ -1804,7 +1798,7 @@ local class Socket
   function home_up(self): boolean
     if self.home == 0 then
       local map = self.derp_map
-      local regions: {integer: Derp.Region} = if map ~= nil then map.regions or {} else {} end
+      local regions: {integer: DerpMap.Region} = if map ~= nil then map.regions or {} else {} end
       for _, region in pairs(regions) do
         if homes(region) then return false end
       end

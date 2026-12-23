@@ -331,6 +331,16 @@ COSMIC_SYSCALL(remove_tree, 1);
 COSMIC_SYSCALL(rename, 2);
 
 /*
+ * --- Moves a name to one that is not there yet: EEXIST where `to` is there, a link included, with nothing moved. A file system that has no such move takes a hard link and an unlink instead, so there a crash between the two can leave both names, a directory is refused (EPERM, also for one moved into itself), and so is any name where there are no hard links either.
+ * ---@param from string the name to move
+ * ---@param to string where to move it
+ * ---@return boolean ok false on failure
+ * ---@return string error what went wrong, when ok is false
+ * ---@return integer errno the error number, when ok is false
+ */
+COSMIC_SYSCALL(rename_new, 2);
+
+/*
  * --- Opens the directory `path` names, reached with no link anywhere on it, its last part included: a link met is ELOOP, a part that is no directory ENOTDIR. Each part is opened from the one before it, so a link a process swaps in on the path meanwhile is met, not followed. The descriptor is for the *at calls below (`openat`, `fstatat`, `mkdirat`, `renameat`, `unlinkat`, `rmdirat`, `symlinkat`), which act on one name in it; on Linux it is an O_PATH descriptor, which reads nothing itself.
  * ---@param path string the directory
  * ---@return integer|nil fd the descriptor, or nil on failure
@@ -1333,12 +1343,6 @@ COSMIC_SYSCALL(epoll_ctl, 5);
  * ---@return integer errno the error number, when ready is nil
  */
 COSMIC_SYSCALL(epoll_wait, 2);
-
-/*
- * --- The numbers an epoll instance is on or a set holds (`epoll_create`, `epoll_ctl` "add", until "del"; every number from 2^20) that were closed (`close`, a socket's close) or made another file's (`dup2`) since the last call, each once, in the order they were: the set keeps a closed descriptor's file while it is open elsewhere, and does not watch a file that took a number it watched, where `poll` goes by the number. Past 4096 numbers it is false instead: the caller makes its set again, and gives up rather than closes an instance it cannot tell is its own. The read empties the list for the whole process, so one caller keeps it: cosmic/poll.tl's run. A forked child starts with its parent's.
- * ---@return {integer}|boolean closed the numbers, oldest first; true where there are none, or false where more were closed than are kept
- */
-COSMIC_SYSCALL(epoll_closed, 0);
 
 /*
  * --- The numbers the calls above take and give back. They come from

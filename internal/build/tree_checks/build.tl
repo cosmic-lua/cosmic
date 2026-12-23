@@ -226,7 +226,7 @@ function tree_build.legs(root: string): {string:{string}}?, string
   local text, read_trouble = Fs.read(path)
   if text == nil then return nil, tostring(read_trouble) end
   local capabilities, shape_trouble = Shape.decode_into(text, CAPABILITIES.spec)
-  if capabilities == nil then return nil, path .. ": " .. shape_trouble end
+  if capabilities == nil then return nil, path .. ": " .. tostring(shape_trouble) end
   return capabilities.legs, ""
 end
 
@@ -430,7 +430,7 @@ function tree_build.projection(root: string, standing: tree_standing.Standing,
   if written and read ~= nil then read(handle.db) end
   local signed = writer.signed()
   local made_key = if written and not writer.held() and signed.signature ~= "" and #result.left_out == 0 then
-    run_stamp.key(handle.db, root, standing.own, tool, run_stamp.whole, signed.links) else nil end
+    run_stamp.key_of(tool, run_stamp.whole, signed.rows, signed.links) else nil end
   local closed, close_trouble = work.close(handle)
   if made_key ~= nil then
     run_stamp.mark(handle.dir, made_key, run_stamp.whole, signed.signature)

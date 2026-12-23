@@ -33,7 +33,7 @@ end
 --- Read through [`PolicyJson.setup_written`], so no caller changes it.
 local SETUP_WRITTEN <const>: {string:string} = {
   set_env = "digest", set_env_digests = "digest", database = "checked", tmp = "plain", user = "plain",
-  group = "plain", whole = "plain",
+  group = "plain", whole = "plain", mark = "plain",
 }
 
 --- How [`PolicyJson.encode`] writes the setup field `name` -- "digest",
@@ -82,7 +82,7 @@ local DATABASE <const> = FieldPath.field(FieldPath.field(FieldPath.root, "setup"
 ---     print(why) -- sandbox: $.grants[0].letters: "xr" is not in the order of "rwxcu", each letter once: "rx"
 function PolicyJson.decode(json: string): Sandbox.Policy?, string
   local policy, why = Shape.decode_into(json, POLICY.spec)
-  if policy == nil then return nil, "sandbox: " .. why end
+  if policy == nil then return nil, "sandbox: " .. tostring(why) end
   local database = (policy.setup or {}).database
   if database ~= nil and database.sha256 == nil then
     return nil, "sandbox: " .. FieldPath.field(DATABASE, "sha256") .. ": missing"

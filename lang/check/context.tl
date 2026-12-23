@@ -126,6 +126,8 @@ local record Privacy
   escapes: mut {integer: mut {integer}}
   --- The first and last token of each loop.
   loops: mut {Privacy.Span}
+  --- The first token of the last read of each local whose name begins with `_`, by the id of the binding.
+  last_reads: mut {integer: integer}
 end
 
 --- What a numeric loop `for i = 1, #t do` whose body leaves the length of `t` alone knows: `i` is a key `t` has for as long
@@ -176,6 +178,16 @@ local record Lost
   node: Ast.Node
   --- Whether a range test was stopped, not a loop.
   ranged?: boolean
+end
+
+--- A range given to `table.unpack` that may reach past the array: what of it is inside, for the fix to leave.
+local record Ranged
+  --- Whether each key is one integer that the call shows, given by no function of the program.
+  plain: boolean
+  --- Whether the first key is 1 or more.
+  starts: boolean
+  --- Whether the last key is at most the length of the array.
+  ends: boolean
 end
 
 --- A loop being walked: where its `break`s and `continue`s leave from.
@@ -392,6 +404,11 @@ local record Ctx
   --- The range tests of the arms of `if` being walked that their condition or block stopped from proving the keys of
   --- the array they test ([`Writes.range_tests`]), innermost last: what the hint of a read at the index tested names.
   mut lost_ranges: mut {Lost}
+  --- The indexes, by id of the binding, of the loops that count up from 1 or more, over `ipairs` or by number: each is an integer
+  --- of 1 or more for as long as it lives, since nothing assigns it.
+  positive: mut {integer: boolean}
+  --- The calls of `table.unpack`, by the id of the node, whose range may reach past the array ([`Calls.unpacked`]).
+  ranged: mut {integer: Ranged}
   --- The key of each local's place, by id.
   keys: mut {integer: string}
   --- The edges of the `and`s and `or`s evaluated, by the id of the node.
@@ -457,6 +474,8 @@ local record Ctx
   --- The statement that drops every value of the call on purpose, by the id of the one local that a call which may return a
   --- failure is given to: what the warning of one that nothing reads names.
   discards: mut {integer: string}
+  --- The lists of each call whose first value alone was kept, by the id of its node ([`ValueLists.kept_value`]).
+  kept: mut {integer: {Types.Alt}}
   --- The result columns of each call of `rows` or `one` on a handle of a `local schema` with literal SQL
   --- that SQLite prepares against it, by the id of the call.
   call_columns: mut {integer: {Sql.Column}}
@@ -509,6 +528,7 @@ local record Context
   type Guarded = Guarded
   type Edges = Edges
   type Tie = Tie
+  type Ranged = Ranged
   type BodyFills = BodyFills
   type Frame = Frame
   type Ctx = Ctx

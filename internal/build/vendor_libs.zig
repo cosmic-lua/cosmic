@@ -104,9 +104,8 @@ pub const lua_checks = [_][]const u8{ "-DLUAI_ASSERT", "-DLUA_USE_APICHECK" };
 /// the project cache's `cosmic-vendor/`, in their `assert` strings and
 /// type names. Each directory is named by its contents, so those paths
 /// are the same from every checkout at one cache path, which CI's is
-/// (COSMIC_ZIG_CACHE_SEED); a checkout's own `zig-cache`, in its build
-/// directory, names that
-/// checkout, as run-local's does.
+/// (COSMIC_ZIG_CACHE_SEED), and run-local's from run to run; a checkout's
+/// own `zig-cache`, in its build directory, names that checkout.
 // TODO: compile musl's debug information with `.` for its directory,
 // or strip it alone, once zig's libc build takes our flags (zig 0.17
 // builds it in the global cache with none of ours, keyed without the
@@ -212,144 +211,6 @@ const cares_sources = [_][]const u8{
     "util/ares_uri.c",
 };
 
-/// curl's sources that hold code under core/curl_config.h on at least
-/// one target here. What vendor/curl's PIN prunes (every non-HTTP(S)
-/// protocol, every TLS backend but OpenSSL's, NTLM/Kerberos/SASL, the
-/// Windows- and AmigaOS-only files) is not named, and neither is any
-/// file the configuration empties: cookies, HSTS, Alt-Svc, DoH, .netrc,
-/// PSL, the GSSAPI/SSPI/NTLM/AWS/HTTP-signature auth files, the
-/// threaded and getaddrinfo resolvers (c-ares resolves), and the Apple
-/// helpers. hostcheck.c is in: curl's OpenSSL backend matches the host
-/// name against the certificate itself, with Curl_cert_hostcheck. A
-/// file that becomes non-empty after a curl_config.h change has to be
-/// added back, or the link says which symbol it misses.
-///
-/// `socks.c` is in, despite SOCKS proxying being out of scope: its
-/// `Curl_cft_socks_proxy`/`Curl_cf_socks_proxy_insert_after` are
-/// referenced unconditionally by `cf-setup.c`/`curl_trc.c` (the proxy
-/// connection filter chain is wired up generically, whichever proxy
-/// type ends up chosen at runtime) -- HTTP proxying through
-/// HTTPS_PROXY, the thing this tree actually wants, needs the same
-/// file present to link, whether or not a caller ever asks for a
-/// `socks5://` proxy URL. `vquic/vquic.c` is in for the same reason:
-/// `Curl_conn_may_http3` is referenced from `http.c`/
-/// `cf-https-connect.c` regardless of HTTP/3 support; without
-/// `USE_NGTCP2`/`USE_NGHTTP3`/`USE_QUICHE` defined (none are, and none
-/// of those libraries are vendored) the file's own `#else` branch
-/// compiles to a five-line stub that always returns
-/// `CURLE_NOT_BUILT_IN`.
-const curl_sources = [_][]const u8{
-    "api.c",
-    "bufq.c",
-    "bufref.c",
-    "cf-h1-proxy.c",
-    "cf-haproxy.c",
-    "cf-https-connect.c",
-    "cf-ip-happy.c",
-    "cf-setup.c",
-    "cf-socket.c",
-    "cfilters.c",
-    "conncache.c",
-    "connect.c",
-    "content_encoding.c",
-    "creds.c",
-    "cshutdn.c",
-    "curl_addrinfo.c",
-    "curl_memrchr.c",
-    "curl_share.c",
-    "curl_trc.c",
-    "curlx/base64.c",
-    "curlx/dynbuf.c",
-    "curlx/inet_ntop.c",
-    "curlx/inet_pton.c",
-    "curlx/nonblock.c",
-    "curlx/strcopy.c",
-    "curlx/strdup.c",
-    "curlx/strerr.c",
-    "curlx/strparse.c",
-    "curlx/timediff.c",
-    "curlx/timeval.c",
-    "curlx/wait.c",
-    "curlx/warnless.c",
-    "curlx/win32-fopen.c",
-    "cw-out.c",
-    "cw-pause.c",
-    "dynhds.c",
-    "easy.c",
-    "easygetopt.c",
-    "easyoptions.c",
-    "escape.c",
-    "formdata.c",
-    "frzn_strs.c",
-    "getenv.c",
-    "getinfo.c",
-    "hash.c",
-    "headers.c",
-    "hmac.c",
-    "http.c",
-    "http1.c",
-    "http2.c",
-    "http_chunks.c",
-    "http_digest.c",
-    "http_proxy.c",
-    "idn.c",
-    "if2ip.c",
-    "llist.c",
-    "md5.c",
-    "mime.c",
-    "mprintf.c",
-    "multi.c",
-    "multi_ev.c",
-    "multi_ntfy.c",
-    "parsedate.c",
-    "peer.c",
-    "progress.c",
-    "protocol.c",
-    "proxy.c",
-    "ptrarray.c",
-    "rand.c",
-    "ratelimit.c",
-    "request.c",
-    "select.c",
-    "sendf.c",
-    "setopt.c",
-    "sha256.c",
-    "slist.c",
-    "socketpair.c",
-    "socks.c",
-    "splay.c",
-    "strcase.c",
-    "strequal.c",
-    "strerror.c",
-    "transfer.c",
-    "u32_ptrset.c",
-    "u8_strset.c",
-    "uint-bset.c",
-    "uint-spbset.c",
-    "uint-table.c",
-    "url.c",
-    "urlapi.c",
-    "vauth/cram.c",
-    "vauth/digest.c",
-    "vauth/vauth.c",
-    "vdns/asyn-ares.c",
-    "vdns/asyn-base.c",
-    "vdns/cf-dns.c",
-    "vdns/dnscache.c",
-    "vdns/hostip.c",
-    "version.c",
-    "vquic/vquic.c",
-    "vtls/cipher_suite.c",
-    "vtls/hostcheck.c",
-    "vtls/keylog.c",
-    "vtls/openssl.c",
-    "vtls/vtls.c",
-    "vtls/vtls_config.c",
-    "vtls/vtls_scache.c",
-    "vtls/x509asn1.c",
-    "ws.c",
-};
-
 /// The configuration headers the vendored libraries read from core/, each
 /// copied into a directory of its own in the zig cache, named by its
 /// contents. A module's include directory is part of every compile's flags,
@@ -357,7 +218,6 @@ const curl_sources = [_][]const u8{
 /// compiles when it changes.
 pub const ConfigHeaders = struct {
     ares: std.Build.LazyPath,
-    curl: std.Build.LazyPath,
     xz: std.Build.LazyPath,
     expat: std.Build.LazyPath,
     darwin_compat: std.Build.LazyPath,
@@ -368,7 +228,6 @@ pub const ConfigHeaders = struct {
 fn configHeaders(b: *std.Build) ConfigHeaders {
     return .{
         .ares = configFile(b, "core/ares_config.h"),
-        .curl = configFile(b, "core/curl_config.h"),
         .xz = configFile(b, "core/xz_config/config.h"),
         .expat = configFile(b, "core/expat_config.h"),
         .darwin_compat = darwinCompat(b).path(b, "darwin-compat"),
@@ -420,7 +279,6 @@ pub const Sources = struct {
     xz: std.Build.LazyPath,
     zstd: std.Build.LazyPath,
     cares: std.Build.LazyPath,
-    curl: std.Build.LazyPath,
     yyjson: std.Build.LazyPath,
     simdutf: std.Build.LazyPath,
     expat: std.Build.LazyPath,
@@ -449,7 +307,6 @@ pub fn sourcesOf(b: *std.Build, trees: []const u8) Sources {
         .xz = patched(b, trees, "xz"),
         .zstd = patched(b, trees, "zstd"),
         .cares = patched(b, trees, "cares"),
-        .curl = patched(b, trees, "curl"),
         .yyjson = patched(b, trees, "yyjson"),
         .simdutf = patched(b, trees, "simdutf"),
         .expat = patched(b, trees, "expat"),
@@ -522,8 +379,8 @@ fn vendorPart(
 /// instrumented, and never carry debug information even where the core's
 /// own C does (a first link), so no core's build compiles them again.
 /// Each is a library of its own ([`vendorPart`]), with the include
-/// directories it reads: an edit to core/curl_config.h compiles curl
-/// again, and to core/ares_config.h c-ares.
+/// directories it reads: an edit to core/ares_config.h compiles
+/// c-ares again.
 pub fn vendorLibraries(
     b: *std.Build,
     target_record: Target,
@@ -542,7 +399,6 @@ pub fn vendorLibraries(
     const xz = sources.xz;
     const zstd = sources.zstd;
     const cares = sources.cares;
-    const curl = sources.curl;
     const yyjson = sources.yyjson;
     const simdutf = sources.simdutf;
     const expat = sources.expat;
@@ -971,34 +827,9 @@ pub fn vendorLibraries(
         .flags = &cares_flags,
     });
 
-    // curl: HTTP and HTTPS only (every other protocol's sources are
-    // already gone from vendor/curl's PIN), DNS through the c-ares just
-    // built (USE_ARES) rather than curl's own thread-pool or plain
-    // getaddrinfo() resolver, TLS through AWS-LC's libssl with curl's
-    // OpenSSL backend (USE_OPENSSL) rather than any of the half-dozen
-    // other backends curl supports. No zlib (no Content-Encoding
-    // decompression), no HTTP/2, no cookies -- see core/curl_config.h for
-    // the full rationale. vtls/openssl.c reads AWS-LC's public headers.
-    const curl_flags = [_][]const u8{
-        "-std=c11",        debug_dir,
-        "-DHAVE_CONFIG_H", "-DBUILDING_LIBCURL",
-        "-D_GNU_SOURCE",   "-D_DEFAULT_SOURCE",
-    };
-    vendorPart(b, &libraries, configuration, target, "curl", &.{
-        sources.aws_lc.path(b, "include"),
-        cares.path(b, "include"),
-        curl.path(b, "lib"),
-        curl.path(b, "include"),
-        config.curl,
-    }).addCSourceFiles(.{
-        .root = curl.path(b, "lib"),
-        .files = &curl_sources,
-        .flags = &curl_flags,
-    });
-
     // AWS-LC: libssl, then the libcrypto it calls, so a link that reads
-    // the archives in order finds libssl's references in the next one,
-    // as curl's are found in libssl. The files and flags are AWS-LC's own CMake build's
+    // the archives in order finds libssl's references in the next one. The
+    // files and flags are AWS-LC's own CMake build's
     // (internal/build/aws_lc.zig). CPU jitter entropy is off on every target (its
     // macOS source needs CoreServices.h, which zig's headers lack): the
     // DRBG's seed is the kernel's, getrandom() on Linux and getentropy()
@@ -1079,7 +910,7 @@ pub fn vendorLibraries(
     // compile copies were seen at 3 GB where their live heaps were a
     // third of that. mimalloc returns freed pages to the kernel. zig's
     // libc exports malloc and the rest weakly, so mimalloc's own, built
-    // with MI_MALLOC_OVERRIDE, are what Lua, SQLite, curl and libc's
+    // with MI_MALLOC_OVERRIDE, are what Lua, SQLite and libc's
     // own C call; core/entry.c references mimalloc, so the archive's
     // one object is linked. MI_SECURE=4 keeps its free lists encoded,
     // shuffled and slow to reuse, and checks a canary at the end of each
@@ -1162,9 +993,9 @@ pub fn emitted(b: *std.Build, compiles: []const *std.Build.Step.Compile) []const
 /// in the build directory's `vendor-libs/<target>/` and in a bundle a
 /// prerelease publishes (internal/build/vendor_libs.tl).
 pub const vendor_library_names = [_][]const u8{
-    "sqlite",     "sqlite-ext", "yyjson", "simdutf", "expat", "lua",  "miniz",      "sha1dc",
-    "nanopb",     "bzip2",      "xz",     "zstd",    "cares", "curl", "aws-lc-ssl", "aws-lc-crypto",
-    "aws-lc-asm", "mimalloc",
+    "sqlite",   "sqlite-ext", "yyjson", "simdutf", "expat", "lua",        "miniz",         "sha1dc",
+    "nanopb",   "bzip2",      "xz",     "zstd",    "cares", "aws-lc-ssl", "aws-lc-crypto", "aws-lc-asm",
+    "mimalloc",
 };
 
 /// Hardens every C and C++ file a release core's module compiles, the

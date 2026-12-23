@@ -19,7 +19,8 @@ Test.policy{ profiles = { "cosmic" }, grants = {
 } }
 
 --- The module under test: `take` declares a string and an optional integer, `half` an integer, `boxed` an integer it
---- writes to a record's integer field, and `loose` an `any` and a variadic, which no check is made of.
+--- writes to a record's integer field, `owned` an instance of a class of the module, and `loose` an `any` and a variadic,
+--- which no check is made of.
 local LIB <const> = table.concat({
   "local function take(name: string, count?: integer): string",
   "  return tostring(name) .. tostring(count)",
@@ -48,15 +49,29 @@ local LIB <const> = table.concat({
   "  return tostring(call(f))",
   "end",
   "",
+  "local class Own",
+  "  n: integer",
+  "end",
+  "",
+  "local function owned(own?: Own): integer?",
+  "  return if own ~= nil then own.n else nil end",
+  "end",
+  "",
+  "local function sound(): integer?",
+  "  return owned({ n = 3 })",
+  "end",
+  "",
   "local record Lib",
   "  take: function(string, count?: integer): string",
   "  half: function(integer): integer",
   "  loose: function(any, ...: integer): any",
   "  boxed: function(integer): Box",
   "  apply: function(function(string): string): string",
+  "  owned: function(own?: Own): integer?",
+  "  sound: function(): integer?",
   "end",
   "",
-  "local lib: Lib = { take = take, half = half, loose = loose, boxed = boxed, apply = apply }",
+  "local lib: Lib = { take = take, half = half, loose = loose, boxed = boxed, apply = apply, owned = owned, sound = sound }",
   "return lib",
   "",
 }, "\n")
@@ -65,7 +80,8 @@ local LIB <const> = table.concat({
 --- one row each at the line of the call, and the functions run on: `half` of the float returns a float, one more row, at
 --- its `return`; `boxed` of a float is two more, one at the chunk that calls it and one at the write to the field; and
 --- `apply` calls the function literal it is given, whose parameter takes its type from `apply`'s, with an integer, one
---- more row at the chunk that calls it. The calls are made by chunks of Lua text, which a
+--- more row at the chunk that calls it; `owned` of a table that is no instance of the class it declares is one. The calls
+--- are made by chunks of Lua text, which a
 --- program of the checker's grammar may `load` and pass a function to (an argument of `...: any`): the chunk is not
 --- checked against the types of the function it calls, as a library written in C would not be.
 local SUITE <const> = table.concat({
@@ -73,6 +89,7 @@ local SUITE <const> = table.concat({
   "",
   "local function test_a_sound_call_passes()",
   "  assert(Lib.take(\"a\") == \"anil\" and Lib.take(\"b\", 2) == \"b2\" and Lib.half(7) == 3)",
+  "  assert(Lib.sound() == 3 and Lib.owned() == nil)",
   "  assert(Lib.loose(\"x\", 1, 2) == \"x\" and Lib.loose(nil) == nil)",
   "end",
   "",
@@ -83,6 +100,8 @@ local SUITE <const> = table.concat({
   "  assert(tostring(half(Lib.half)) == \"0.0\")",
   "  local boxed = assert(load(\"local boxed = ...; return boxed(2.5).count\", \"=boxed_sender\"))",
   "  assert(tostring(boxed(Lib.boxed)) == \"2.5\")",
+  "  local owned = assert(load(\"local owned = ...; return owned({ n = 4 })\", \"=owned_sender\"))",
+  "  assert(tostring(owned(Lib.owned)) == \"4\")",
   "  assert(Lib.apply(function(s) return tostring(s) end) == \"7\")",
   "end",
   "",
@@ -111,7 +130,7 @@ local function test_a_checked_run_reports_the_parameter_that_is_false_at_the_cal
   local checked, text = invoke(root, tmp, { "--check-types" })
   assert(checked.ok, text)
   assert(text:find("test: 2 tests passed in ", 1, true) ~= nil, text)
-  assert(text:find("run-time types: 6 violations, 6 distinct, at 6 places", 1, true) ~= nil, text)
+  assert(text:find("run-time types: 7 violations, 7 distinct, at 7 places", 1, true) ~= nil, text)
 
   local rows = violations(root)
   local seen: mut {string} = {}
@@ -119,9 +138,10 @@ local function test_a_checked_run_reports_the_parameter_that_is_false_at_the_cal
     seen[#seen + 1] = table.concat(row:as_texts(), " | ")
   end
   local want = {
-    "parameter | apply_sender:1 | parameter s of function (boundary_test.tl:15) | string | integer | 1",
-    "parameter | boundary_test.tl:10 | parameter name of take (lib.tl:1) | string | integer | 1",
-    "parameter | boundary_test.tl:12 | parameter n of half (lib.tl:5) | integer | float | 1",
+    "parameter | apply_sender:1 | parameter s of function (boundary_test.tl:18) | string | integer | 1",
+    "parameter | boundary_test.tl:11 | parameter name of take (lib.tl:1) | string | integer | 1",
+    "parameter | boundary_test.tl:13 | parameter n of half (lib.tl:5) | integer | float | 1",
+    "parameter | boundary_test.tl:17 | parameter own of owned (lib.tl:32) | class Own|nil | table | 1",
     "parameter | boxed_sender:1 | parameter n of boxed (lib.tl:17) | integer | float | 1",
     "field | lib.tl:19 | field Box.count | integer | float | 1",
     "return | lib.tl:6 | return value 1 of half | integer | float | 1",

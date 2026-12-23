@@ -617,12 +617,12 @@ function Serve.main(command: {string}, port: integer, say: function(line: string
         -- A line past the most `lines` holds ends the read with the rest unread, and a
         -- child left writing to a pipe nobody reads never ends: stop it first.
         local cut = lines:failure()
-        if cut ~= "" then local _, _ = child:stop() end
+        if cut ~= nil then local _, _ = child:stop() end
         local result = child:wait()
         if signalled ~= nil then return end
         local ended = if result ~= nil then ("the rpc process ended, code " .. tostring(result.code)) else "the rpc process ended" end
-        built.finish(if cut ~= "" then ("its output stopped: " .. cut .. "; " .. ended) else ended end)
-        code = if result ~= nil and result.code ~= nil and cut == "" then result.code else 5 end
+        built.finish(if cut ~= nil then ("its output stopped: " .. tostring(cut) .. "; " .. ended) else ended end)
+        code = if result ~= nil and result.code ~= nil and cut == nil then result.code else 5 end
         -- The page reads the exit event before the server goes.
         local _, _ = Clock.sleep(Serve.LINGER_NS)
         server:stop()

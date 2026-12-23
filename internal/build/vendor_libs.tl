@@ -99,12 +99,12 @@ local record VendorLibs
 end
 
 VendorLibs.libraries = { "sqlite", "sqlite-ext", "yyjson", "simdutf", "expat", "lua", "miniz", "sha1dc",
-  "nanopb", "bzip2", "xz", "zstd", "cares", "curl", "aws-lc-ssl", "aws-lc-crypto", "aws-lc-asm", "mimalloc" }
+  "nanopb", "bzip2", "xz", "zstd", "cares", "aws-lc-ssl", "aws-lc-crypto", "aws-lc-asm", "mimalloc" }
 
-VendorLibs.trees = { "aws-lc", "bzip2", "cares", "curl", "expat", "lua", "mimalloc", "miniz", "nanopb",
+VendorLibs.trees = { "aws-lc", "bzip2", "cares", "expat", "lua", "mimalloc", "miniz", "nanopb",
   "sha1dc", "simdutf", "sqlite", "sqlite-ext", "xz", "yyjson", "zstd" }
 
-VendorLibs.core = { "core/ares_config.h", "core/bytes.h", "core/chars.h", "core/curl_config.h",
+VendorLibs.core = { "core/ares_config.h", "core/bytes.h", "core/chars.h",
   "core/darwin-compat/", "core/expat_config.h", "core/simd_text.cpp", "core/simd_text.h", "core/xz_config/config.h" }
 
 VendorLibs.records = "x86_64-linux-musl\tLinux\tx86_64\n" ..
@@ -431,7 +431,7 @@ function VendorLibs.main(argv: {string}): integer
       (verb == "pack" and (#argv == 5 or #argv == 6)) then
     local manifest, trouble = Flags.read(argv[3]!)
     if manifest == nil then
-      say(argv[3]! .. ": " .. trouble)
+      say(argv[3]! .. ": " .. tostring(trouble))
       return 1
     end
     local text: string?

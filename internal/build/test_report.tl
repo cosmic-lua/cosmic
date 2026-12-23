@@ -3,6 +3,8 @@
 --- The runner decides outcomes and exit codes independently of these strings.
 
 local Errors = require("cosmic.errors")
+local Fs = require("cosmic.fs")
+local Proc = require("cosmic.proc")
 local String = require("cosmic.string")
 local sys = require("cosmic.sys")
 local plural = require("internal.build.plural")
@@ -301,8 +303,25 @@ end
 
 --- The not applicable tests (`<module> <test>: <why>`), counted in one line for each module and reason, sorted: a
 --- module requires what this platform never has, and its tests share that. An entry of another form is its own line.
-function test_report.nas(nas: {string}): {string}
-  return counted(nas, "test: N/A  ", false)
+--- Where some require the checked core and the tool running is a checkout's own, a last line says how to run them.
+--- @param tool the tool running, [`bin/cosmic`] of a build directory (which holds a `build.db`) where a checkout built it
+function test_report.nas(nas: {string}, tool?: string): {string}
+  local lines: mut {string} = {}
+  local checked = false
+  for _, line in ipairs(counted(nas, "test: N/A  ", false)) do
+    lines[#lines + 1] = line
+    if line:find("requires checked", 1, true) ~= nil then checked = true end
+  end
+  if checked then
+    local own, _ = Proc.executable()
+    local build_dir = Fs.dirname(Fs.dirname(tool or own or ""))
+    local database, _ = sys.stat(build_dir .. "/build.db")
+    if database ~= nil then
+      lines[#lines + 1] = "  hint: the checked core runs what requires checked: bin/zig build sanitized, then " ..
+        shell_word(build_dir .. "/sanitized/bin/cosmic") .. " test FILE"
+    end
+  end
+  return lines
 end
 
 --- `failures` with the tests of each module that failed to load folded into one failure of that module: each of its

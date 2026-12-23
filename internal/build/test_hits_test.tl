@@ -18,7 +18,8 @@ end
 local function read(hits: {string:string}): {string:worker.Lines}
   local out: mut {string:worker.Lines} = {}
   for path, runs in pairs(hits) do
-    out[path] = { runs = runs, largest = assert(raw_text.runs_end(runs, 1 << 24), runs) }
+    local largest, count = raw_text.runs_end(runs, 1 << 24)
+    out[path] = { runs = runs, largest = assert(largest, runs), count = assert(count, runs) }
   end
   return out
 end
@@ -103,7 +104,14 @@ local function test_the_lines_a_text_spells_are_the_ones_folded()
       largest = math.max(largest, line)
     end
     local spelled = raw_text.runs(set)
-    assert(raw_text.runs_end(spelled, 1 << 24) == largest, spelled)
+    local last, count = raw_text.runs_end(spelled, 1 << 24)
+    local size = 0
+    for _ in pairs(set) do
+      size = size + 1
+    end
+    assert(last == largest and count == size, spelled)
+    -- As many as it names, and not one fewer.
+    assert(raw_text.runs_end(spelled, size) == largest and raw_text.runs_end(spelled, size - 1) == nil, spelled)
     local back: mut {integer:boolean} = {}
     assert(raw_text.add_runs(back, spelled) == nil)
     for line = -1, 61 do
@@ -408,4 +416,19 @@ local function test_a_row_of_hits_holds_its_modules_in_the_order_of_their_paths(
     texts) .. row_of({ ["internal.build.b"] = "9", ["internal.build.a"] = "8" }, texts)
   assert(row == "internal.build.a " .. text .. "\t2\n" .. "internal.build.a.z " .. text .. "\t4\n" .. "internal.build.b " .. text .. "\t3\n" ..
       "internal.build.c " .. text .. "\t1\n" .. "internal.build.a " .. text .. "\t8\n" .. "internal.build.b " .. text .. "\t9\n", row)
+end
+
+--- One module's lines are read from a row, those of its load and of its test, whether the row writes lines or distances;
+--- none where it names another text, and an empty set where it does not name the module.
+local function test_the_lines_of_one_module_are_read_from_a_row()
+  local texts = { ["a.b"] = "0123456789abcdef", ["a.bc"] = "1123456789abcdef" }
+  local row = "a.b 0123456789abcdef\t1,3+2\na.bc 1123456789abcdef\t7\na.b 0123456789abcdef\t9\n"
+  local function told(from: string, path: string, of: {string:string}): string
+    local lines = TestHits.lines_in(from, path, of, no_lines, {})
+    return if lines == nil then "unknown" else raw_text.runs(lines) end
+  end
+  assert(told(row, "a.b", texts) == "1,3+2,9", told(row, "a.b", texts))
+  assert(told(row, "a.bc", texts) == "7" and told(row, "b", texts) == "")
+  assert(told(row, "a.b", { ["a.b"] = "f123456789abcdef" }) == "unknown")
+  assert(told("lines as distances\na.b 0123456789abcdef\t2,3+1\n", "a.b", texts) == "2,5+1")
 end

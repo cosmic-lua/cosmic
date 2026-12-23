@@ -2,6 +2,7 @@
 
 local test_report = require("internal.build.test_report")
 local Array = require("cosmic.array")
+local Fs = require("cosmic.fs")
 
 local function test_a_selector_is_printed_as_one_shell_word()
   local function shell_word(word: string): string
@@ -66,6 +67,19 @@ local function test_a_pass_with_no_assert_is_told_of_skip()
   assert(#test_report.unchecked({}) == 0)
 end
 
+--- The command is of the checkout's own build directory, and a tool of none is given no command.
+local function test_what_requires_the_checked_core_is_told_the_command(tmp: string)
+  local tool = tmp .. "/bin/cosmic"
+  local checked = { "core.z test_c: requires checked" }
+  local line = "test: N/A  core.z: 1 test, requires checked"
+  assert(table.concat(test_report.nas(checked, tool), "\n") == line)
+  assert(Fs.write(tmp .. "/build.db", ""))
+  local told = table.concat(test_report.nas(checked, tool), "\n")
+  assert(told == line .. "\n  hint: the checked core runs what requires checked: bin/zig build sanitized, then " ..
+      tmp .. "/sanitized/bin/cosmic test FILE", told)
+  assert(#test_report.nas({ "core.z test_a: requires proc: none" }, tool) == 1)
+end
+
 local function test_summaries_keep_the_figures_ci_reads_in_order()
   assert(test_report.passed({ total = 9, modules = 3, ran = 4, cached = 5,
     skipped = 1, every = 2, shared = 3 }, "7 ms; sandboxed") ==
@@ -77,8 +91,8 @@ local function test_summaries_keep_the_figures_ci_reads_in_order()
       "9 tests passed in 3 modules; 4 ran, 3 stood, 1 skipped (this host could not check it), " ..
       "2 n/a (this platform has none of what they check), 7 ms")
   local nas = table.concat(test_report.nas({ "core.z test_b: requires proc: none", "core.a test_x: requires proc: none",
-    "core.z test_a: requires proc: none", "core.z test_c: requires checked", "odd" }), "\n")
-  assert(nas == "test: N/A  core.a: 1 test, requires proc: none\ntest: N/A  core.z: 1 test, requires checked\n" ..
+    "core.z test_a: requires proc: none", "odd" }), "\n")
+  assert(nas == "test: N/A  core.a: 1 test, requires proc: none\n" ..
       "test: N/A  core.z: 2 tests, requires proc: none\ntest: N/A  odd", nas)
   assert(test_report.failed(2, 9, 1, "7 ms") ==
       "2 of 9 tests failed, 1 infrastructure error, 7 ms")
@@ -158,10 +172,10 @@ local function test_the_coverage_line_and_a_floor_print_one_figure()
 end
 
 --- A test that called a method its value lacks -- a record's value made
---- as a table literal, never given the record as its metatable -- is
---- told how to make one that has it, straight under its failure line
+--- as a table literal that is not typed as its class -- is told how to make one
+--- that has it, straight under its failure line
 --- and ahead of what the runner appended to the message.
-local function test_a_missing_method_is_told_the_metatable()
+local function test_a_missing_method_is_told_the_class()
   local lines = test_report.failures({ { message =
       "kv_example basic_usage: kv_example:9: attempt to call a nil value (method 'set')\n" ..
       "  its directory is kept: /tmp/x",
@@ -169,9 +183,8 @@ local function test_a_missing_method_is_told_the_metatable()
   local text = table.concat(lines, "\n")
   assert(text ==
       "test: FAIL  kv_example basic_usage: kv_example:9: attempt to call a nil value (method 'set')\n" ..
-      "  hint: 'set' is nil on that value: either it was made as a table literal, " ..
-      "which gets none of R's methods (make it with `setmetatable({ ... }, { __index = R })`), " ..
-      "or R declares 'set' and nothing defines `function R:set`\n" ..
+      "  hint: 'set' is nil on that value: code the checker did not check made it without its class; " ..
+      "make it as a table literal typed as the class that has the method (`local v: R = { ... }`)\n" ..
       "  its directory is kept: /tmp/x\n" ..
       "  rerun: cosmic test kv_example.tl:basic_usage", text)
   lines = test_report.failures({ { message = "a test_b: a:1: attempt to call a nil value (field 'x')" } }, "")
