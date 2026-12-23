@@ -49,9 +49,9 @@ local function difference(a: Json.Value?, b: Json.Value?, at: string): string?
   return nil
 end
 
---- Every way of reading that a large text may be read in pieces under.
+--- Options a large text is read in pieces under.
 local WAYS <const>: {Json.DecodeOptions} = {
-  {}, { null_value = Json.null }, { duplicate_keys = true }, { null_value = Json.null, big_numbers = true },
+  {}, { lone_surrogates = true }, { null_value = Json.null }, { duplicate_keys = true }, { null_value = Json.null, big_numbers = true },
   { lone_surrogates = true, duplicate_keys = true, max_depth = 8 },
 }
 
@@ -114,12 +114,13 @@ local function test_a_large_text_reads_as_it_does_whole()
     ["a lone string"] = long,
     ["lone surrogates"] = '["\\ude00",' .. rows .. ',"\\ud83d","' .. ("x"):rep(PAST_A_PIECE) .. '\\udbff"]',
     ["a long key"] = "{" .. members .. ',"\\u0061' .. ("x"):rep(PAST_A_PIECE) .. '" : 1, "b":2}',
+    ["an element whose document outgrows the memory lent to it"] = "[" .. rows .. ',{"k":[' .. ("1,"):rep(15000) .. "1]}]",
     ["a long number"] = "[" .. rows .. ",0." .. ("1"):rep(PAST_A_PIECE) .. ",1]",
     ["space around small elements"] = "[" .. rows .. "," .. space .. "1" .. space .. "," .. space .. "[" .. space ..
       "]" .. space .. ", null" .. space .. "]",
     ["space around small members"] = "{" .. members .. "," .. space .. '"a"' .. space .. ":" .. space .. "null" .. space ..
       ',"b":{"c":1}' .. space .. "}",
-    ["more large containers nested than are read in pieces"] = ("["):rep(5) .. ('{"a":['):rep(15) .. rows ..
+    ["large containers nested deep"] = ("["):rep(5) .. ('{"a":['):rep(15) .. rows ..
       ("]}"):rep(15) .. ("]"):rep(5),
   }
   for what, text in pairs(texts) do
@@ -134,6 +135,9 @@ local function test_a_large_text_is_refused_as_it_is_whole()
   local texts: {string: string} = {
     ["no close"] = "[" .. rows,
     ["the wrong close"] = "[" .. rows .. "}",
+    ["the wrong close of a small element"] = "[" .. rows .. ',{"a":1],2]',
+    ["a small element and a large one, no comma"] = "[" .. rows .. ",[1] " .. large .. "]",
+    ["a small element after a long space, then another"] = "{" .. members .. ',"a":' .. (" "):rep(PAST_A_PIECE) .. "[1] [2]}",
     ["the wrong close of a large element"] = "[[" .. rows .. "},1]",
     ["text after"] = "[" .. rows .. "] 1",
     ["a literal misspelled before a long space"] = "[" .. rows .. ",nul" .. (" "):rep(PAST_A_PIECE) .. "]",
@@ -155,6 +159,37 @@ local function test_a_large_text_is_refused_as_it_is_whole()
   for what, text in pairs(texts) do
     agrees(text, false, what)
   end
+end
+
+--- One comma to a byte is no JSON, and gets no table with room for as many elements.
+local function test_commas_alone_take_little_memory()
+  local first = '"' .. ("x"):rep(PAST_A_PIECE) .. '"'
+  for what, text in pairs({
+      ["an object"] = '{"a":' .. first .. (","):rep(LARGE) .. "}",
+      ["an array"] = "[" .. first .. (","):rep(LARGE) .. "]",
+  }) do
+    collectgarbage()
+    collectgarbage("stop")
+    local before = collectgarbage("count")
+    local value = Json.decode(text)
+    local grown = (collectgarbage("count") - before) * 1024
+    collectgarbage("restart")
+    assert(value == nil, what .. " read")
+    assert(grown < 12 * #text, ("%s of %d bytes took %d"):format(what, #text, math.floor(grown)))
+  end
+end
+
+local function test_large_records_read_as_they_do_alone()
+  local rows = "[" .. many(ROW:gsub("\n", " "), LARGE) .. "]"
+  local values = assert(Json.decode_lines(rows .. "\n1\n" .. rows .. "\n"))
+  assert(#values == 3 and values[2] == 1)
+  local alone = Json.decode(rows)
+  for _, i in ipairs({ 1, 3 }) do
+    local found = difference(values[i], alone, "")
+    assert(found == nil, tostring(found))
+  end
+  local none, why = Json.decode_lines(rows .. "\n" .. rows .. "]")
+  assert(none == nil and tostring(why):find("line 2, column " .. tostring(#rows + 1), 1, true) ~= nil, tostring(why))
 end
 
 local function test_a_key_twice_in_a_large_object_is_found_across_its_pieces()
@@ -186,7 +221,8 @@ end
 --- then that mostly breaks it.
 local function gen_large(src: Fuzz.Source): string
   local small: {string} = { "1", "null", "-2.5e3", '""', '"a\\\\"', '"\\"]"', "[]", '{"a":[{}]}', "[1,[2],3]", " true ",
-    '"\xc3\xa9\\u00e9"', "18446744073709551616", '"\\ud83d"', (" "):rep(PAST_A_PIECE) .. "null" .. (" "):rep(PAST_A_PIECE) }
+    '"\xc3\xa9\\u00e9"', "18446744073709551616", '"\\ud83d"', (" "):rep(PAST_A_PIECE) .. "null" .. (" "):rep(PAST_A_PIECE),
+    "[" .. ("1,"):rep(15000) .. "1]" }
   local function run(object: boolean, bytes: integer, salt: string): string
     local parts: mut {string} = {}
     local length = 0

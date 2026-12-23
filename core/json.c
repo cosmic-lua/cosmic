@@ -225,6 +225,9 @@ struct decoding {
   /* The stack slot holding the array metatable, which every array the
    * value holds is given. */
   int array_index;
+  /* The stack slot holding the `struct scratch` a large text is read with,
+   * or nil until one is. */
+  int scratch_index;
   int max_depth;
   /* Whether a number no Lua number holds exactly as an integer, or at
    * all, decodes as its text rather than the nearest float. */
@@ -1024,11 +1027,12 @@ static int refused (lua_State *L) {
 
 /* A yyjson document takes 16 bytes for each key and value, and holds a
  * copy of the text. So that a large text's is never whole beside the Lua
- * values, its outer arrays and objects are cut at commas into pieces, each
- * read as a small array or object and turned into Lua values before the
- * next. yyjson reads every byte, so it still decides what is JSON: a cut
- * decides only where a piece ends. A text refused in pieces is read again
- * whole, which finds the failure decode names and its place. */
+ * values, its large arrays and objects are found first, then cut at commas
+ * into pieces, each read as a small array or object and turned into Lua
+ * values before the next. yyjson reads every byte, so it still decides what
+ * is JSON: a cut decides only where a piece ends. A text refused in pieces
+ * is read again whole, which finds the failure decode names and its
+ * place. */
 
 /* The bytes a text has at least to be read in pieces; the bytes after
  * which a piece ends at the next comma; and the most a piece holds. */
@@ -1036,11 +1040,14 @@ static int refused (lua_State *L) {
 #define PIECE_ENOUGH (16 * 1024)
 #define PIECE_MOST (32 * 1024)
 
-/* How many large containers may stand one in another around most of the
- * text. A text with more is read whole, for the time it would take. */
-#define LARGE_NESTED 16
+/* An array or object in a text. */
+struct container {
+  const char *open;
+  const char *close;
+  size_t commas; /* its own, not those of what it holds */
+};
 
-/* The memory each piece is read in, in turn. */
+/* The memory a large text is read with, each piece in turn. */
 struct scratch {
   /* A piece's document, unless it needs more. Freed and allocated again
    * for each piece it would cost the heap two system calls or more a
@@ -1048,6 +1055,8 @@ struct scratch {
   _Alignas(16) char values[256 * 1024];
   /* The text of a piece between two brackets, and yyjson's padding. */
   char text[PIECE_MOST + 2 + YYJSON_PADDING_SIZE];
+  /* The containers open around where [`find_large`] is. */
+  struct container opened[MAX_DEPTH];
 };
 
 /* A yyjson allocator that lends `values` of the struct scratch `ctx`. A
@@ -1078,10 +1087,10 @@ struct pieces {
   bool lone_surrogates;
   const char *end;
   struct scratch *scratch;
-  /* The bytes that may still be looked through to count the elements of a
-   * container too large for a piece. One inside another is looked through
-   * for both, so a deep text would cost its length times its depth. */
-  size_t spare;
+  /* The containers too large for a piece that are still to be read, in the
+   * order they open. */
+  const struct container *large;
+  const struct container *large_end;
 };
 
 typedef unsigned char bytes64 __attribute__((vector_size(64)));
@@ -1111,62 +1120,139 @@ static inline uint64_t escaped_bytes (uint64_t slashes, bool *carried) {
   return escaped;
 }
 
-/* Where to cut the elements from `at`, inside a container: at its closing
- * bracket, or a comma of its own. It is the first of these `enough` bytes
- * on or later, or else the last before `most` bytes, or NULL when there is
- * none. Adds to `*commas` the container's own passed on the way. In text
- * that is not JSON it finds something or nothing: yyjson then refuses the
- * piece, or the walk what stands beside it. */
-static const char *find_cut (const char *at, const char *end, size_t enough,
-                             size_t most, size_t *commas) {
-  if ((size_t)(end - at) < most) most = (size_t)(end - at);
+static const char *skip_space (const char *at, const char *end) {
+  while (at < end && (*at == ' ' || *at == '\t' || *at == '\n' || *at == '\r')) at++;
+  return at;
+}
+
+/* What a scan carries from one block of a text to the next: begun as
+ * zeros outside a string. */
+struct scan {
+  bool escaped; /* whether the next block's first byte is */
+  uint64_t in_string; /* every bit set when the last block ended in one */
+};
+
+/* The brackets and commas of a block that are in no string. */
+struct marks {
+  uint64_t opens;
+  uint64_t closes;
+  uint64_t commas;
+};
+
+/* Scans the block of up to 64 bytes at `at`. */
+static inline struct marks scan_block (struct scan *scan, const char *at,
+                                       const char *end) {
+  bytes64 block = {0};
+  memcpy(&block, at, end - at < 64 ? (size_t)(end - at) : 64);
+  uint64_t quotes = where_equal(block, '"');
+  uint64_t slashes = where_equal(block, '\\');
+  if (slashes != 0 || scan->escaped) quotes &= ~escaped_bytes(slashes, &scan->escaped);
+  /* Each bit becomes the parity of the quotes up to it: 1 from a string's
+   * opening quote to before its closing one. */
+  uint64_t inside = quotes;
+  for (int shift = 1; shift < 64; shift *= 2) inside ^= inside << shift;
+  inside ^= scan->in_string;
+  scan->in_string = inside >> 63 != 0 ? ~(uint64_t)0 : 0;
+  /* `[` and `{`, and `]` and `}`, differ in bit 5 alone. */
+  bytes64 folded = block | 0x20;
+  struct marks marks = {
+    where_equal(folded, '{') & ~inside,
+    where_equal(folded, '}') & ~inside,
+    where_equal(block, ',') & ~inside,
+  };
+  return marks;
+}
+
+/* Where to cut the elements from `at`, inside a container: at the comma or
+ * the closing bracket after one. It is the first of these `enough` bytes on
+ * or later, or else the last before `end` or PIECE_MOST bytes; or, where
+ * those bytes hold none, just past an array or object that is the only
+ * element in them; or NULL. In text that is not JSON it finds something or
+ * nothing: yyjson then refuses the piece, or the walk what stands beside
+ * it. */
+static const char *find_cut (const char *at, const char *end, ptrdiff_t enough) {
+  if (end - at > PIECE_MOST) end = at + PIECE_MOST;
   const char *cut = NULL;
   size_t open = 0;
-  bool carried = false;
-  uint64_t in_string = 0; /* every bit set when the last block ended in one */
-  for (size_t i = 0; i < most; i += 64) {
-    bytes64 block = {0};
-    memcpy(&block, at + i, most - i < 64 ? most - i : 64);
-    uint64_t quotes = where_equal(block, '"');
-    uint64_t slashes = where_equal(block, '\\');
-    if (slashes != 0 || carried) quotes &= ~escaped_bytes(slashes, &carried);
-    /* Each bit becomes the parity of the quotes up to it: 1 from a
-     * string's opening quote to before its closing one. */
-    uint64_t inside = quotes;
-    for (int shift = 1; shift < 64; shift *= 2) inside ^= inside << shift;
-    inside ^= in_string;
-    in_string = inside >> 63 != 0 ? ~(uint64_t)0 : 0;
-    /* `[` and `{`, and `]` and `}`, differ in bit 5 alone. */
-    bytes64 folded = block | 0x20;
-    uint64_t opens = where_equal(folded, '{') & ~inside;
-    uint64_t closes = where_equal(folded, '}') & ~inside;
-    size_t closed = (size_t)__builtin_popcountll(closes);
+  struct scan scan = {false, 0};
+  for (const char *block = at; block < end; block += end - block < 64 ? end - block : 64) {
+    struct marks m = scan_block(&scan, block, end);
+    size_t closed = (size_t)__builtin_popcountll(m.closes);
     if (open > closed) { /* inside one element throughout */
-      open += (size_t)__builtin_popcountll(opens) - closed;
+      open += (size_t)__builtin_popcountll(m.opens) - closed;
       continue;
     }
-    uint64_t between = where_equal(block, ',') & ~inside;
-    if (open == 0 && (opens | closes) == 0 && i + 64 <= enough) {
-      if (between != 0) cut = at + i + 63 - __builtin_clzll(between);
-      *commas += (size_t)__builtin_popcountll(between);
+    if (open == 0 && (m.opens | m.closes) == 0 && block - at + 64 <= enough) {
+      if (m.commas != 0) cut = block + 63 - __builtin_clzll(m.commas);
       continue;
     }
-    for (uint64_t marks = opens | closes | between; marks != 0; marks &= marks - 1) {
-      uint64_t mark = marks & (~marks + 1);
-      const char *here = at + i + __builtin_ctzll(marks);
-      if ((mark & opens) != 0) {
+    for (uint64_t left = m.opens | m.closes | m.commas; left != 0; left &= left - 1) {
+      uint64_t mark = left & (~left + 1);
+      const char *here = block + __builtin_ctzll(left);
+      if ((mark & m.opens) != 0) {
         open++;
-      } else if (open > 0) {
-        if ((mark & closes) != 0) open--;
-      } else {
+      } else if (open == 0) {
         cut = here;
-        if ((mark & closes) != 0) return cut;
-        ++*commas;
-        if ((size_t)(here - at) >= enough) return cut;
+        if ((mark & m.closes) != 0 || here - at >= enough) return cut;
+      } else if ((mark & m.closes) != 0 && --open == 0 && cut == NULL) {
+        cut = here + 1;
       }
     }
   }
   return cut;
+}
+
+static int compare_opens (const void *a, const void *b) {
+  const struct container *x = a, *y = b;
+  return (x->open > y->open) - (x->open < y->open);
+}
+
+/* Finds the containers too large for a piece in the text whose outermost
+ * one opens at `at`, that one always among them, and pushes the userdata
+ * that holds them for `p->large`. Returns false, having pushed one too,
+ * when the text is refused already: its brackets do not match, nest past
+ * the limit or have more than space after the last. */
+static bool find_large (struct pieces *p, const char *at) {
+  lua_State *L = p->d->L;
+  struct container *opened = p->scratch->opened;
+  size_t open = 0, found = 0, room = 32;
+  struct container *large = lua_newuserdatauv(L, room * sizeof *large, 0);
+  struct scan scan = {false, 0};
+  for (; at < p->end; at += p->end - at < 64 ? p->end - at : 64) {
+    struct marks m = scan_block(&scan, at, p->end);
+    for (uint64_t left = m.opens | m.closes; left != 0; left &= left - 1) {
+      uint64_t before = (left & (~left + 1)) - 1;
+      const char *here = at + __builtin_ctzll(left);
+      if (open > 0) opened[open - 1].commas += (size_t)__builtin_popcountll(m.commas & before);
+      m.commas &= ~before;
+      if (*here == '[' || *here == '{') {
+        if (open == (size_t)p->d->max_depth) return false;
+        opened[open++] = (struct container){here, NULL, 0};
+        continue;
+      }
+      if (open == 0) return false;
+      struct container *c = &opened[--open];
+      if ((*c->open == '{') != (*here == '}')) return false;
+      c->close = here;
+      if (open > 0 && here - c->open < PIECE_MOST) continue;
+      if (found == room) {
+        struct container *more = lua_newuserdatauv(L, 2 * room * sizeof *large, 0);
+        memcpy(more, large, room * sizeof *large);
+        lua_replace(L, -2);
+        large = more;
+        room *= 2;
+      }
+      large[found++] = *c;
+      if (open == 0) {
+        qsort(large, found, sizeof *large, compare_opens);
+        p->large = large;
+        p->large_end = large + found;
+        return skip_space(here + 1, p->end) == p->end;
+      }
+    }
+    if (open > 0) opened[open - 1].commas += (size_t)__builtin_popcountll(m.commas);
+  }
+  return false;
 }
 
 /* The end of the string that opens at `at`, past its closing quote; or
@@ -1181,11 +1267,6 @@ static const char *string_end (const char *at, const char *end) {
     while (slash[-1] == '\\') slash--;
     if ((quote - slash) % 2 == 0) return quote + 1;
   }
-}
-
-static const char *skip_space (const char *at, const char *end) {
-  while (at < end && (*at == ' ' || *at == '\t' || *at == '\n' || *at == '\r')) at++;
-  return at;
 }
 
 /* Reads the `n` bytes at `s`, PIECE_MOST at most, as the elements of an
@@ -1244,22 +1325,39 @@ static bool push_scalar (struct pieces *p, const char **from) {
   return pushed;
 }
 
-/* Pushes the array or object that opens at `*from`, `depth` others open
- * around it, and moves `*from` past its closing bracket; or returns false
- * when it is refused, what it pushed left on the stack. */
+static bool push_in_pieces (struct pieces *p, const char **from, int depth);
+
+/* Pushes the value at `*from` that ends no piece of the container around
+ * it, `depth` others open around the value, and moves `*from` past it; or
+ * returns false when it is refused, what it pushed left on the stack. */
+static bool push_alone (struct pieces *p, const char **from, int depth) {
+  const char *at = *from;
+  if (p->large < p->large_end && at == p->large->open) {
+    return push_in_pieces(p, from, depth);
+  }
+  if (at == p->end || (*at != '[' && *at != '{')) return push_scalar(p, from);
+  /* It is small, but much space is around it. */
+  const char *cut = find_cut(at, p->end, 0);
+  if (cut == NULL) return false;
+  yyjson_val *piece = read_piece(p, false, at, (size_t)(cut - at));
+  if (piece == NULL || yyjson_get_len(piece) != 1) return false;
+  if (push_value(p->d, unsafe_yyjson_get_first(piece), depth) != NO_PROBLEM) return false;
+  cosmic_guard_release(p->guard);
+  *from = cut;
+  return true;
+}
+
+/* Pushes the array or object that opens at `*from`, the first of
+ * `p->large`, `depth` others open around it, and moves `*from` past its
+ * closing bracket; or returns false when it is refused, what it pushed left
+ * on the stack. */
 static bool push_in_pieces (struct pieces *p, const char **from, int depth) {
   struct decoding *d = p->d;
   lua_State *L = d->L;
-  if (depth >= d->max_depth) return false;
   luaL_checkstack(L, 5, "JSON nests too deeply");
-  const char *at = *from;
+  const struct container *c = p->large++;
+  const char *at = c->open;
   bool object = *at == '{';
-  size_t commas = 0;
-  const char *close = find_cut(at + 1, p->end, SIZE_MAX, p->spare, &commas);
-  if (close == NULL || *close != (object ? '}' : ']')) return false;
-  /* Nothing but space may follow the outermost, or the text is refused. */
-  if (depth == 0 && skip_space(close + 1, p->end) != p->end) return false;
-  p->spare -= (size_t)(close - at);
   bool check = object && !d->duplicate_keys;
   bool held = false;
   lua_Integer count = 0;
@@ -1267,8 +1365,10 @@ static bool push_in_pieces (struct pieces *p, const char **from, int depth) {
     /* yyjson reads a text that opens on white space with a reader for
      * indented text, which is slower on any other. */
     at = skip_space(at + 1, p->end);
-    size_t passed = 0;
-    const char *cut = find_cut(at, close + 1, PIECE_ENOUGH, PIECE_MOST, &passed);
+    /* No cut lies past where the next large container opens. */
+    const char *end = c->close + 1;
+    if (p->large < p->large_end && p->large->open < end) end = p->large->open;
+    const char *cut = find_cut(at, end, PIECE_ENOUGH);
     size_t size = 1;
     yyjson_val *piece = NULL;
     if (cut != NULL) {
@@ -1279,10 +1379,13 @@ static bool push_in_pieces (struct pieces *p, const char **from, int depth) {
        * missing. */
       if (size == 0 && (count > 0 || *cut == ',')) return false;
     }
-    /* The table waits for elements that read, so that commas alone, which
-     * are not JSON, get none with room for as many. */
     if (count == 0) {
-      int room = commas < INT32_MAX ? (int)commas + 1 : INT32_MAX;
+      /* Room for every element, but not for more than such a text has when
+       * it is JSON: an element and its comma take 2 bytes, and a member 8
+       * where there are many, its key like no other. */
+      size_t most = (size_t)(c->close - c->open) / (object ? 8 : 2);
+      if (most > INT32_MAX - 1) most = INT32_MAX - 1;
+      int room = (int)(c->commas < most ? c->commas : most) + 1;
       lua_createtable(L, object ? 0 : room, object ? room : 0);
       if (!object) {
         lua_pushvalue(L, d->array_index);
@@ -1297,27 +1400,23 @@ static bool push_in_pieces (struct pieces *p, const char **from, int depth) {
       cosmic_guard_release(p->guard);
       at = cut;
     } else {
-      /* The element is too large for a piece, or the space after it is. */
       if (object) {
         if (*at != '"' || !push_scalar(p, &at) || (check && has_key(L))) return false;
         at = skip_space(at, p->end);
         if (at == p->end || *at != ':') return false;
         at = skip_space(at + 1, p->end);
       }
-      if (at == p->end) return false;
-      bool pushed = *at == '[' || *at == '{' ? push_in_pieces(p, &at, depth + 1)
-                                             : push_scalar(p, &at);
-      if (!pushed) return false;
+      if (!push_alone(p, &at, depth + 1)) return false;
       if (object) {
         set_member(L, check, &held);
       } else {
         lua_rawseti(L, -2, count + 1);
       }
-      at = skip_space(at, p->end);
     }
     count += (lua_Integer)size;
-  } while (at < close && *at == ',');
-  if (at != close) return false;
+    at = skip_space(at, p->end);
+  } while (at < c->close && *at == ',');
+  if (at != c->close) return false;
   if (held) drop_nulls(L);
   *from = at + 1;
   return true;
@@ -1336,11 +1435,14 @@ static bool push_large (struct decoding *d, const struct reading *r,
   p.flags = r->flags;
   p.lone_surrogates = r->lone_surrogates;
   p.end = r->text + r->len;
-  p.spare = r->len > SIZE_MAX / LARGE_NESTED ? SIZE_MAX : r->len * LARGE_NESTED;
   const char *at = skip_space(r->text, p.end);
   if (at == p.end || (*at != '[' && *at != '{')) return false;
-  p.scratch = lua_newuserdatauv(L, sizeof *p.scratch, 0);
-  if (push_in_pieces(&p, &at, 0)) {
+  if (lua_isnil(L, d->scratch_index)) {
+    lua_newuserdatauv(L, sizeof *p.scratch, 0);
+    lua_replace(L, d->scratch_index);
+  }
+  p.scratch = lua_touserdata(L, d->scratch_index);
+  if (find_large(&p, at) && push_in_pieces(&p, &at, 0)) {
     lua_remove(L, -2);
     return true;
   }
@@ -1432,6 +1534,8 @@ static int json_decode (lua_State *L) {
   lua_settop(L, 10);
   luaL_getmetatable(L, ARRAY_TYPE);
   d.array_index = lua_gettop(L);
+  lua_pushnil(L);
+  d.scratch_index = lua_gettop(L);
   /* Building the value allocates, and an allocation can raise: the
    * guard frees the document then, and on every return. */
   struct cosmic_guard *guard = cosmic_guard_push(L, release_doc);
@@ -1491,6 +1595,8 @@ static int json_decode_lines (lua_State *L) {
   lua_settop(L, 12);
   luaL_getmetatable(L, ARRAY_TYPE);
   d.array_index = lua_gettop(L);
+  lua_pushnil(L);
+  d.scratch_index = lua_gettop(L);
   lua_newtable(L);
   lua_pushvalue(L, d.array_index);
   lua_setmetatable(L, -2);

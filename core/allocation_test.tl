@@ -1229,9 +1229,10 @@ local function test_json_leaves_nothing_whenever_an_allocation_fails()
   -- An object too large for a set of its keys on the C stack, whose
   -- keys go through a Lua table, holding a key twice.
   local wide_text = assert(Json.encode_any(wide)):gsub("}$", ',"key1":0}')
-  -- A text large enough to be read in pieces, though it holds few values, two of them too long for a piece.
+  -- A text large enough to be read in pieces, though it takes few allocations: two strings are too long for a piece,
+  -- and an array needs more than the memory lent to a piece's document.
   local long = '"' .. ("x"):rep(40 * 1024) .. '"'
-  local large_text = '{"a": [1, ' .. long .. ', null], "b": ' .. long .. ', "c": null' .. (" "):rep(256 * 1024) .. "}"
+  local large_text = '{"a": [1, ' .. long .. ', null], "b": ' .. long .. ', "d": [' .. ("1,"):rep(15000) .. '1], "c": null' .. (" "):rep(256 * 1024) .. "}"
   collectgarbage("collect")
   local bytes, blocks = testing.c_heap()
   local ended = AllocationFixture.under_every_failure(function()
