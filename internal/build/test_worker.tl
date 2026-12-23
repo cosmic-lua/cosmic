@@ -336,7 +336,8 @@ local record worker
 
   install_checks: function()
   hooks_held: function(): boolean
-  time_bench: function(fn: function(...: any): (any...), directory: string, target_ns: integer,
+  next_operations: function(n: integer, took_ns: integer, target_ns: integer): integer
+  time_bench: function(fn: function(Bench.B), directory: string, target_ns: integer,
     rounds: integer): Timing
   --- Crosses a boundary by hand, as the Lua of a checked function does by calling the `__cosmic_tc` that [`install_checks`]
   --- defines ([`lang.boundary_checks`]): `text` is the spec ("p" parameters, "r" return values, "f" a field written) and
@@ -1016,13 +1017,28 @@ end
 --- The most operations a bench's batch is sized to: a body that ignores its `n` never reaches the target.
 local most_operations <const> = 1 << 30
 
---- Times the bench `fn` ([`internal.build.test_names`]'s `bench_*`): doubles the `n` it is handed from 1 until a batch takes
---- `target_ns`, then times `rounds` batches of that `n`. A batch's clock starts after a full collection, and again
+--- The shortest batch whose rate sizes the next ([`worker.next_operations`]): one shorter is mostly noise.
+local measured_ns <const> = 1000 * 1000
+
+--- The `n` to try after a batch of `n` took `took_ns`, under `target_ns`: what the batch's rate says takes the target
+--- and a fifth more, so that noise seldom leaves the next short of it. It is twice `n` where the batch's rate says little:
+--- a batch under [`measured_ns`], or one of a single operation, which a body may run on a smaller fixture.
+function worker.next_operations(n: integer, took_ns: integer, target_ns: integer): integer
+  local wanted = n * 2.0
+  if n > 1 and took_ns >= measured_ns then
+    wanted = math.max(n * 1.2 * target_ns / took_ns, n + 1)
+  end
+  return math.floor(math.min(wanted, most_operations))
+end
+
+--- Times the bench `fn` ([`internal.build.test_names`]'s `bench_*`): hands it a growing `n` from 1
+--- ([`worker.next_operations`]) until a batch takes `target_ns`, then times batches of that `n`, `rounds` of them with
+--- the one that took it. A batch's clock starts after a full collection, and again
 --- at each `b.reset()` the body calls, so the work before its loop is not counted. Each batch is handed an empty
 --- directory of its own under `directory`, removed after it, so a body that sets up files there finds none of the
 --- last batch's. Raises what the body raised.
 --- Inlined here, not in cosmic.bench, since a worker loads only the harness's modules ([`worker.loads`]).
-function worker.time_bench(fn: function(...: any): (any...), directory: string, target_ns: integer,
+function worker.time_bench(fn: function(Bench.B), directory: string, target_ns: integer,
                            rounds: integer): worker.Timing
   local function batch(n: integer): integer, integer
     local dir = directory .. "/bench-batch"
@@ -1040,17 +1056,19 @@ function worker.time_bench(fn: function(...: any): (any...), directory: string, 
     return took, b.bytes
   end
   local n = 1
-  while (batch(n)) < target_ns do
-    n = n * 2
-    if n > most_operations then
-      error(string.format("with b.n doubled to %d, one call took under %d ns: does its body run b.n times?",
+  local took, bytes = batch(n)
+  while took < target_ns do
+    if n >= most_operations then
+      error(string.format("with b.n raised to %d, one call took under %d ns: does its body run b.n times?",
         most_operations, target_ns), 0)
     end
+    n = worker.next_operations(n, took, target_ns)
+    took, bytes = batch(n)
   end
-  local batches: mut {integer} = {}
-  local bytes = 0
-  for round = 1, rounds do
-    batches[round], bytes = batch(n)
+  local batches: mut {integer} = { took }
+  while #batches < rounds do
+    took, bytes = batch(n)
+    batches[#batches + 1] = took
   end
   return { n = n, bytes = bytes, batches = batches }
 end
@@ -3035,7 +3053,7 @@ function worker.run(argv: {string}): integer
         if bench and report.passed and target_ns ~= nil and round_count ~= nil then
           local timing: worker.Timing? = nil
           body = function(...: any): (any...)
-            timing = worker.time_bench(fn, tmp, target_ns, round_count)
+            timing = worker.time_bench(function(b: Bench.B) fn(b) end, tmp, target_ns, round_count)
           end
           local timed = confine.call(under_hold, nil, own, sandboxed)
           if timed.ok and timing ~= nil then
