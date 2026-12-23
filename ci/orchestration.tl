@@ -1823,7 +1823,7 @@ local function phase_changed_unsandboxed(p: PlatformContext): integer
 end
 
 --- The test modules that need the checked core and load what a pull request changed ([`ChangedTests.checked`]), on that
---- core, which `assemble` built: all of them where what changed is not known, as for a change to the core. The run
+--- core, which the boot built: all of them where what changed is not known, as for a change to the core. The run
 --- promises what the checked job's leg does, so it fails where the core is not the checked one. A failure may be
 --- main's: a train runs only a share of the checked suite.
 local function phase_changed_core(p: PlatformContext): integer

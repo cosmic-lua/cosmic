@@ -2754,7 +2754,7 @@ local function test_a_run_of_a_change_runs_the_checked_phases_in_shares()
   assert(step_with_id(checked.steps, "boot").run == "cosmic-ci platform boot ${{ matrix.phase == 'checked' && 'checked' || '' }}" and
       step_with_id(job_of(ci_workflow().jobs, "platform").steps, "boot").run ==
       "cosmic-ci platform boot ${{ matrix.part == 'product' && 'checked' || '' }}",
-    "a job that needs the checked core does not build it in its boot")
+    "`product` or a checked suite's job boots without the checked core it needs")
   assert(param(step_named(checked.steps, "tear down the leg"), "diagnostics") ==
       "${{ runner.temp }}/cosmic-ci/platform/${{ matrix.phase == 'checked' && 'checked' || 'local' }}-diagnostics",
     "a phase keeps another phase's diagnostics")
