@@ -122,8 +122,8 @@ Every verb exits with one of these codes:
   1  the answer is no: a test failed, a file needs a fix, nothing was found,
      two digests differ
   2  the command line was refused: a verb, an option or a word it does not take
-  3  the tool is older than the tree, and did not rebuild itself
-     (`COSMIC_AUTO_BOOT=0`, or a rebuild that failed)
+  3  the tool is missing or older than the tree, and no build made it anew
+     (`COSMIC_AUTO_BOOT=0`, or a build that failed)
   4  the code to build, test or run does not compile; `check` and `fix`, which
      are asked whether it does, give 1
   5  it could not be done: a file that is not there or cannot be read or

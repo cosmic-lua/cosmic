@@ -91,15 +91,15 @@ local PHRASES <const>: {string: string} = {
   own = "one of this host's own addresses",
   special = "a special-purpose address",
   discard = "a discard-only address",
-  mapped = "an IPv4-mapped address, which the relay does not decode",
-  nat64 = "a NAT64 address, which the relay does not decode",
+  mapped = "an IPv4-mapped address, which cosmic does not decode",
+  nat64 = "a NAT64 address, which cosmic does not decode",
   nonglobal = "an IPv6 address outside 2000::/3, the global unicast range",
-  compatible = "an IPv4-compatible address, which the relay does not decode",
-  translated = "an IPv4-translated (SIIT) address, which the relay does not decode",
-  ["6to4"] = "a 6to4 address, which carries an IPv4 address the relay does not decode",
-  teredo = "a Teredo address, which carries IPv4 addresses the relay does not decode",
+  compatible = "an IPv4-compatible address, which cosmic does not decode",
+  translated = "an IPv4-translated (SIIT) address, which cosmic does not decode",
+  ["6to4"] = "a 6to4 address, which carries an IPv4 address cosmic does not decode",
+  teredo = "a Teredo address, which carries IPv4 addresses cosmic does not decode",
   nat64local = "a local-use NAT64 address, whose prefix length, and so the IPv4 address it " ..
-    "carries, the relay cannot know",
+    "carries, cosmic cannot know",
 }
 
 --- The bytes of the numeric address `address`, most significant first: 4
@@ -271,6 +271,24 @@ end
 --- The most bytes of an address a refusal repeats.
 local SHOWN <const> = 64
 
+--- What `address`, numeric text, is where it is of a class refused here,
+--- as "a loopback address", and "" where it is a public one: the classes
+--- alone, no grant asked. Text that is no address is "no numeric address".
+---
+---     print(relay_address.refused("10.0.0.1", {})) -- a private address
+--- @param address string The numeric address text
+--- @param own {{integer}} The host's own addresses, from [`own_addresses`]
+--- @return string The class in words, or ""
+function relay_address.refused(address: string, own: {{integer}}): string
+  local bytes = relay_address.parse(address)
+  if bytes == nil then return "no numeric address" end
+  local class = classify(bytes, own)
+  if class == nil then return "" end
+  local phrase = PHRASES[class]
+  if phrase == nil then error("relay: no phrase names the class " .. class) end
+  return phrase
+end
+
 --- Whether the relay may connect to the numeric `address` on `port`.
 --- Returns `true` and "" when allowed, and `false` and a reason when
 --- refused, one that names the class and the remedy, a literal grant:
@@ -293,10 +311,8 @@ function relay_address.check(address: string, port: integer, grants: {string},
     return false, "\"" .. shown .. "\" is not a numeric address"
   end
   if granted(bytes, port, grants) then return true, "" end
-  local class = classify(bytes, own)
-  if class then
-    local phrase = PHRASES[class]
-    if phrase == nil then error("relay: no phrase names the class " .. class) end
+  local phrase = relay_address.refused(address, own)
+  if phrase ~= "" then
     return false, address .. " is " .. phrase .. ": grant it literally with --connect " ..
       target(address, port)
   end

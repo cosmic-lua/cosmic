@@ -1382,7 +1382,10 @@ static void read_credentials (lua_State *L, struct spawn_options *o) {
  * in it: the buffers `struct spawn_plan` points into, which last
  * until the child has started or failed to. */
 struct spawn_root {
+  /* The directory's name, "" for none, and a descriptor of it, by which it
+   * is removed ([`remove_root_dir`]). */
   char root_dir[PATH_MAX];
+  int root_fd;
   char *resolved;
   char **resolved_paths;
   struct sandbox_file_id *resolved_ids;
@@ -1941,6 +1944,15 @@ static int resolve_root (const char **path_given, const char **cwd_given, struct
     if (length < 0 || (size_t)length >= sizeof r->root_dir) prepare_error = ENAMETOOLONG;
     else if (mkdtemp(r->root_dir) == NULL) prepare_error = errno;
     if (prepare_error) r->root_dir[0] = '\0';
+    else r->root_fd = open(r->root_dir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (!prepare_error && r->root_fd < 0) {
+      /* TODO: remove one a program moved before this open, which no
+       * descriptor names yet, and start on another; waits on a system
+       * that makes a directory and opens it in one step. */
+      prepare_error = errno;
+      rmdir(r->root_dir);
+      r->root_dir[0] = '\0';
+    }
   }
   *path_given = path;
   *cwd_given = cwd;
@@ -1963,12 +1975,22 @@ static const char *stage_name (int stage) {
 }
 #endif
 
+/* Removes the empty directory a root was made at, where there is one, by
+ * the name it has now: a program granted the directory above may have
+ * moved it. */
+static void remove_root_dir (struct spawn_root *r) {
+  if (r->root_dir[0] == '\0') return;
+  (void)cosmic_remove_held(r->root_fd, r->root_dir);
+  close(r->root_fd);
+  r->root_dir[0] = '\0';
+}
+
 /* What `spawn` returns once the child has started or failed to: it
  * reads the errno the child wrote to `status_read` before its exec, if
- * it wrote one, closes `status_read` and removes the empty `root_dir`.
+ * it wrote one, closes `status_read` and removes the root's directory.
  * `pid` is the child running the program (an unveiled start's
  * program), or -1. */
-static int spawn_answer (lua_State *L, int status_read, pid_t pid, const char *root_dir,
+static int spawn_answer (lua_State *L, int status_read, pid_t pid, struct spawn_root *root,
                          const struct spawn_options *o, const char *idmap_path) {
 #if !defined(__linux__)
   (void)idmap_path;
@@ -1998,10 +2020,7 @@ static int spawn_answer (lua_State *L, int status_read, pid_t pid, const char *r
   }
 #endif
   close(status_read);
-  /* TODO: remove it where the program has moved it, which a grant of a
-   * private TMPDIR lets it do in this moment (it is empty); waits on a
-   * removal by descriptor here. */
-  if (root_dir[0] != '\0') rmdir(root_dir);
+  remove_root_dir(root);
   if (received != 0 || read_error != 0 || pid < 0) {
     if (pid > 0) cosmic_reap(pid);
 #if defined(__linux__)
@@ -2266,6 +2285,7 @@ COSMIC_SYSCALL(spawn, 1) {
   root.resolved_ids = tail_ids;
   root.given_names = tail_given;
   root.root_dir[0] = '\0';
+  root.root_fd = -1;
   root.resolved = NULL;
   root.link_places = root.link_targets = NULL;
   root.link_text = NULL;
@@ -2282,7 +2302,6 @@ COSMIC_SYSCALL(spawn, 1) {
     }
   }
 #endif
-  char *root_dir = root.root_dir;
   char **resolved_paths = root.resolved_paths, **given_names = root.given_names;
   int unmap_root = 0;
 #if defined(__linux__)
@@ -2421,7 +2440,7 @@ COSMIC_SYSCALL(spawn, 1) {
 #endif
     close(status_read);
     close(status_write);
-    if (root_dir[0] != '\0') rmdir(root_dir);
+    remove_root_dir(&root);
     if (envp != COSMIC_ENVIRON) cosmic_free(envp);
     cosmic_free(argv);
     free_root(&root);
@@ -2453,7 +2472,7 @@ COSMIC_SYSCALL(spawn, 1) {
     .proc_only = o.proc_only, .tmp_bytes = o.tmp_bytes, .tmp_exec = o.tmp_exec, .unix_guard = unix_guard,
     .unveiled_unix = unveiled_unix,
     .sockets = o.sockets,
-    .unveiled_noexec = o.unveiled_noexec, .root_dir = root_dir,
+    .unveiled_noexec = o.unveiled_noexec, .root_dir = root.root_dir,
     .resolved_paths = resolved_paths, .given_names = given_names, .link_places = root.link_places,
     .link_targets = root.link_targets, .link_count = root.link_count, .bound_at = o.unveiled_at,
     .unveiled_writable = o.unveiled_writable, .unveil_count = o.unveil_count,
@@ -2539,7 +2558,7 @@ COSMIC_SYSCALL(spawn, 1) {
         if (!ended && program > 0 && waitpid(program, &ignored, WNOHANG) != 0) program = -1;
       }
       if (!ended && sandbox_room()) pairs[pair_count++] = (struct sandbox_pair){ init, program, true };
-      if (root_dir[0] != '\0') rmdir(root_dir);
+      remove_root_dir(&root);
     } else if (pid > 0) {
       if (process_group) kill(-pid, SIGKILL);
       kill(pid, SIGKILL);
@@ -2557,7 +2576,7 @@ COSMIC_SYSCALL(spawn, 1) {
   if (pid < 0) {
     if (told_in[0] != '\0') (void)unlink(told_in);
     close(status_read);
-    if (root_dir[0] != '\0') rmdir(root_dir);
+    remove_root_dir(&root);
     return cosmic_fail(L, fork_error);
   }
   /* An unveiled child has ended once it started its program, which is
@@ -2584,7 +2603,7 @@ COSMIC_SYSCALL(spawn, 1) {
       /* A program that never started has said why, which spawn_answer
        * reports. */
       if (program > 0) {
-        if (root_dir[0] != '\0') rmdir(root_dir);
+        remove_root_dir(&root);
         close(status_read);
         return cosmic_fail(L, ENOMEM);
       }
@@ -2592,7 +2611,7 @@ COSMIC_SYSCALL(spawn, 1) {
 #endif
   }
 
-  int answered = spawn_answer(L, status_read, pid, root_dir, &o, idmap_path);
+  int answered = spawn_answer(L, status_read, pid, &root, &o, idmap_path);
   bool started = !lua_isnil(L, -answered);
   if (!started && told_in[0] != '\0') (void)unlink(told_in);
   if (started && !vouched) cosmic_observe_started(L, path);

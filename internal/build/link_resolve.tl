@@ -578,9 +578,6 @@ end
 --- Why a name of the module `module`, a module of the tree, names nothing where what the symbols hold is an earlier
 --- build's ([`Context.stale`]) and the module is new or changed since that build ([`Context.since`]): the name may be one it
 --- declares now. A name that a module with the same text lacks fails for its own reason.
---
--- TODO: say this in a check of cosmic's own whole tree too, once a run whose tree check builds tells [`Context.stale`] why
--- that build failed: `link_context` in internal/build/fix/init.tl learns it only from a build made for the links.
 local function stale_for(resolver: link_resolve.Resolver, module: string?): string?
   local stale, since = resolver.context.stale, resolver.context.since
   if stale == nil or since == nil or module == nil then return nil end

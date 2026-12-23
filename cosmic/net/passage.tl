@@ -481,14 +481,14 @@ local class Gate
   --- Internal: passes `conn` to the child, unless `serving` has ended, and
   --- carries it until both directions end; with `whois`, telling the
   --- child who it comes from. True once it was carried, or `serving` or
-  --- the child ended; false and why where it could not be passed.
-  function pass(self, conn: Net.Conn, serving: Serving, whois?: function(conn: Net.Conn): (Tailscale.WhoIs | false) | (nil, Failure)): boolean, string
+  --- the child ended; nil and why where it could not be passed.
+  function pass(self, conn: Net.Conn, serving: Serving, whois?: function(conn: Net.Conn): (Tailscale.WhoIs | false) | (nil, Failure)): (true) | (nil, Failure)
     local told: string? = nil
     if whois ~= nil then
       local who, who_why = whois(conn)
       if who == nil then
-        if serving.ended then return true, "" end
-        return false, "whois: " .. tostring(who_why)
+        if serving.ended then return true end
+        return nil, Failure.new("whois: " .. tostring(who_why))
       end
       if who == false or who.own then
         told = "null"
@@ -498,17 +498,17 @@ local class Gate
         told = Encoder.whois_encode(who)
       end
     end
-    if serving.ended then return true, "" end
+    if serving.ended then return true end
     local peer, _ = conn:peer()
     local at, _ = conn:address()
     local inside, handed_why = self:handed(peer, at, told)
     if inside == nil then
-      if serving.ended or self.gone or self.closed then return true, "" end
-      return false, tostring(handed_why)
+      if serving.ended or self.gone or self.closed then return true end
+      return nil, handed_why
     end
     if serving.ended then
       local _, _ = inside:close()
-      return true, ""
+      return true
     end
     serving.live[inside], serving.live[conn] = true, true
     inside:set_timeout(IDLE_NS)
@@ -521,7 +521,7 @@ local class Gate
     serving.backs[back] = nil
     local _, _ = inside:close()
     serving.live[inside], serving.live[conn] = nil, nil
-    return true, ""
+    return true
   end
 
   --- Accepts connections at `listener` and passes each to the child, in a
@@ -588,7 +588,8 @@ local class Gate
               end
               if admitted and not serving.ended then
                 local ran, why = xpcall(function()
-                  passed, trouble = self:pass(conn, serving, whois)
+                  local carried, unpassed = self:pass(conn, serving, whois)
+                  passed, trouble = carried == true, if carried == true then "" else tostring(unpassed) end
                 end, traced)
                 if not ran then passed, trouble = serving.ended, tostring(why) end
               end

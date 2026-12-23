@@ -458,32 +458,29 @@ local function test_a_broken_link_fails_in_each_kind_of_file(tmp: string)
 end
 
 --- A run over part of the tree builds the project before it reads what
---- a link names, and only once; a whole run reads the projection it
---- just wrote; a run that meets no symbol link opens nothing.
+--- a link names, and only once; a run that meets no symbol link opens nothing.
 local function test_links_read_symbols_from_a_build_made_when_needed(tmp: string)
   local root = assert(Fs.absolute(tmp))
   assert(Fs.write(root .. "/a.md", "[`m.one`] [`m.two`]\n"))
   assert(Fs.write(root .. "/b.md", "[b](b.md)\n"))
-  for _, whole in ipairs({ false, true }) do
-    local rebuilt = { value = 0 }
-    local opened = { value = 0 }
-    local source = fix.link_context(root, whole, true,
-      function(_: string): boolean, string
-        rebuilt.value = rebuilt.value + 1
-        return true, ""
-      end,
-      function(): docs.Sources
-        opened.value = opened.value + 1
-        return { handles = {}, public = {}, opened = {} }
-      end)
-    fix.links(source.context, { root .. "/b.md" })
-    assert(opened.value == 0 and rebuilt.value == 0, "a file with no symbol link opened the databases")
-    local found = fix.links(source.context, { root .. "/a.md" })
-    source.close()
-    assert(#found.broken == 2, table.concat(found.broken, "\n"))
-    assert(opened.value == 1, "opened " .. tostring(opened.value) .. " times")
-    assert(rebuilt.value == (if whole then 0 else 1 end), (if whole then "whole" else "part" end) .. ": rebuilt " .. tostring(rebuilt.value))
-  end
+  local rebuilt = { value = 0 }
+  local opened = { value = 0 }
+  local source = fix.link_context(root, true,
+    function(_: string): boolean, string
+      rebuilt.value = rebuilt.value + 1
+      return true, ""
+    end,
+    function(): docs.Sources
+      opened.value = opened.value + 1
+      return { handles = {}, public = {}, opened = {} }
+    end)
+  fix.links(source.context, { root .. "/b.md" })
+  assert(opened.value == 0 and rebuilt.value == 0, "a file with no symbol link opened the databases")
+  local found = fix.links(source.context, { root .. "/a.md" })
+  source.close()
+  assert(#found.broken == 2, table.concat(found.broken, "\n"))
+  assert(opened.value == 1, "opened " .. tostring(opened.value) .. " times")
+  assert(rebuilt.value == 1, "rebuilt " .. tostring(rebuilt.value))
 end
 
 --- A build made to resolve a link that fails is kept, for the run to
@@ -492,7 +489,7 @@ local function test_links_keep_why_their_build_failed(tmp: string)
   local root = assert(Fs.absolute(tmp))
   assert(Fs.write(root .. "/a.md", "[`m.one`]\n"))
   for _, case in ipairs({ { ok = false, want = "a.tl: the compiler refused it" }, { ok = true } }) do
-    local source = fix.link_context(root, false, true,
+    local source = fix.link_context(root, true,
       function(_: string): boolean, string
         return case.ok, if case.ok then "" else "a.tl: the compiler refused it" end
       end,
@@ -509,7 +506,7 @@ end
 local function test_a_link_into_a_module_the_build_refused_says_it_did_not_build(tmp: string)
   local root = assert(Fs.absolute(tmp))
   assert(Fs.write(root .. "/a.md", "[`m.one`] [`lib.two`] [`fine.three`]\n"))
-  local source = fix.link_context(root, false, true,
+  local source = fix.link_context(root, true,
     function(_: string): boolean, string return false, "m.tl: the compiler refused it" end,
     function(): docs.Sources return { handles = {}, public = {}, opened = {} } end,
     function(): {string} return { "m.tl", "lib/init.tl" } end)
@@ -526,7 +523,7 @@ end
 local function test_a_link_into_a_refused_file_apart_from_the_tool_says_it_did_not_build(tmp: string)
   local root = assert(Fs.absolute(tmp))
   assert(Fs.write(root .. "/a.md", "[`scratch.one`] [`fine.three`]\n"))
-  local source = fix.link_context(root, false, true,
+  local source = fix.link_context(root, true,
     function(_: string): boolean, string return true, "" end,
     function(): docs.Sources return { handles = {}, public = {}, opened = {} } end,
     function(): {string} return { "scratch.tl" } end)
@@ -545,7 +542,7 @@ local function test_a_link_checked_against_the_last_build_is_not_known_yet(tmp: 
   assert(Fs.write(root .. "/a.md", "[`fresh.thing`]\n"))
   assert(Fs.write(root .. "/fresh.tl", "--- Fresh.\nlocal record fresh\nend\nreturn fresh\n"))
   local function said(ok: boolean): string
-    local source = fix.link_context(root, false, true,
+    local source = fix.link_context(root, true,
       function(_: string): boolean, string
         return ok, if ok then "" else "typed.tl: the compiler refused it" end
       end,
@@ -593,7 +590,7 @@ local function test_links_to_symbols_wait_for_a_build(tmp: string)
   assert(Fs.write(root .. "/a.md", "[`m.one`] [`m.two`] [gone](gone.md)\n"))
   assert(Fs.write(root .. "/b.tl", 'local M = require("m")\n\n--- See [`M.three`].\n' ..
       "local function f(): integer return M.three() end\n\nreturn f\n"))
-  local source = fix.link_context(root, false, false,
+  local source = fix.link_context(root, false,
     function(_: string): boolean, string return true, "" end,
     function(): docs.Sources return { handles = {}, public = {}, opened = {} } end)
   local found = fix.links(source.context, { root .. "/a.md", root .. "/b.tl" })
