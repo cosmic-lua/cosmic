@@ -9,8 +9,8 @@
 ---   Each stream gets a pipe of its own, so `> f 2>&1` keeps each stream's order but not their order between them.
 --- * A pipe, a device, a file open for both and a socket are the program's as they are. A directory is refused,
 ---   as [`Child.start`] refuses it, and so is, under "nest", a socket that can still reach a new address (any but a
----   unix stream or seqpacket one that is connected or listening). Descriptors above 2 are handed only as the start's
----   `fds` names them.
+---   unix stream or seqpacket one that is connected or listening), a device open one way (but /dev/null and its
+---   like), and any descriptor opened with O_PATH. Descriptors above 2 are handed only as the start's `fds` names them.
 ---
 --- The copy needs no other process, so any program can run one, a `cosmic build` one included. Once the program has
 --- ended, its outputs are copied until every holder of the pipe's other end has closed it: a descendant that left the

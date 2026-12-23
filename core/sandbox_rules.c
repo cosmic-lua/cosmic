@@ -760,6 +760,36 @@ bool root_shows_no_socket (char *const *resolved, const char *const *at, int cou
 #define SO_DOMAIN 39
 #endif
 
+/* Why a process with no ruleset (a `nest` one) is not handed `fd`, which
+ * is no socket, or NULL. It may open /proc/self/fd/N, which gives it the
+ * file anew, for what `fd` was not opened for:
+ *
+ * - One opened with O_PATH was opened for nothing. isatty is false for a
+ *   terminal's, so the start's refusal of terminals does not see it.
+ * - A device open for less than both is opened for the rest. The null,
+ *   zero, full, random and urandom devices hold nothing of anyone's, and
+ *   a standard stream is often one of them open one way.
+ *
+ * A directory or a regular file is refused before the start
+ * (cosmic/child/hold.tl's `nest_descriptors`).
+ *
+ * TODO: refuse or relay an end of a pipe, once a run needs a nest program
+ * kept from the other end: the program may open that one the same way,
+ * where the pipe's owner may. */
+static const char *reopened_for_more (int fd) {
+  struct stat st;
+  int flags = fcntl(fd, F_GETFL);
+  if (flags < 0) return errno == EBADF ? NULL : "cannot be looked at";
+  if ((flags & O_PATH) != 0) return "is opened with O_PATH";
+  if (fstat(fd, &st) != 0) return "cannot be looked at";
+  if ((!S_ISCHR(st.st_mode) && !S_ISBLK(st.st_mode)) || (flags & O_ACCMODE) == O_RDWR) return NULL;
+  if (S_ISCHR(st.st_mode) && major(st.st_rdev) == 1) {
+    unsigned int device = minor(st.st_rdev);
+    if (device == 3 || device == 5 || device == 7 || device == 8 || device == 9) return NULL;
+  }
+  return "is a device not open for reading and writing";
+}
+
 /* 0 where descriptor `fd` (the process's `named`), handed to a process
  * held by a ruleset of Landlock ABI `abi` (0 for none), reaches no
  * address the hold does not govern; else EOPNOTSUPP, with why in
@@ -782,7 +812,8 @@ bool root_shows_no_socket (char *const *resolved, const char *const *at, int cou
  *   below ABI 6, and below ABI 9 a socket file anywhere the root shows
  *   one: `unix_tmp` is a root that shows none ([`root_shows_no_socket`]).
  *
- * A descriptor that is no socket is left be. Below each of those ABIs the
+ * A descriptor that is no socket is left be, but under `nest`
+ * ([`reopened_for_more`]). Below each of those ABIs the
  * rest of a hold has a stand-in -- the filter holds truncation (ABI 3),
  * device ioctls (ABI 5) and signals (ABI 6), and a `u` grant is refused
  * (ABI 9) -- so a handed socket is what a start cannot hold whole. This is
@@ -794,12 +825,22 @@ int cosmic_whole_descriptor (int fd, int named, long abi, int inet, int unix_tmp
   socklen_t size = sizeof family;
   const char *why = NULL;
   if (getsockopt(fd, SOL_SOCKET, SO_DOMAIN, &family, &size) != 0) {
-    if (errno == ENOTSOCK) return 0;
-    if (errno == EBADF) {
-      /* Closed, or opened with O_PATH, which leads to a socket file all
-       * the same: a connect to /proc/self/fd/N reaches it. */
-      struct stat st;
-      if (fstat(fd, &st) != 0 || !S_ISSOCK(st.st_mode) || (!nest && abi >= LANDLOCK_ABI_RESOLVE_UNIX)) return 0;
+    int trouble = errno;
+    struct stat st;
+    /* EBADF is a closed one, or one opened with O_PATH, which leads to a
+     * socket file all the same: a connect to /proc/self/fd/N reaches it. */
+    bool socket_file = trouble == EBADF && fstat(fd, &st) == 0 && S_ISSOCK(st.st_mode);
+    if ((trouble == ENOTSOCK || trouble == EBADF) && !socket_file) {
+      const char *more = nest ? reopened_for_more(fd) : NULL;
+      if (more == NULL) return 0;
+      snprintf(message, room,
+               "descriptor %d %s: calls \"nest\" gives Landlock up, so the program could open it again through "
+               "/proc/self/fd/%d for what it was not opened for; hand it a pipe, or a device opened O_RDWR",
+               named, more, named);
+      return EOPNOTSUPP;
+    }
+    if (socket_file) {
+      if (!nest && abi >= LANDLOCK_ABI_RESOLVE_UNIX) return 0;
       why = "is a socket file opened with O_PATH, whose connects Landlock holds from ABI 9";
     } else {
       why = "is a socket whose family cannot be told";
