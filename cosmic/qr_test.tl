@@ -115,7 +115,7 @@ local function test_the_level_and_mask_are_in_the_format_information()
   for level, bits in pairs(levels) do
     for mask = 0, 7 do
       local code = assert(Qr.encode("format", { level = level, mask = mask }))
-      assert(code.mask == mask and Fixture.format(code) == (bits << 3) | mask, ("%s%d"):format(level, mask))
+      assert(code.mask == mask and Fixture.format(code) == ((bits << 3) | mask), ("%s%d"):format(level, mask))
     end
   end
 end
@@ -374,7 +374,7 @@ local function vector_rows(v: Vector): {{boolean}}
     local cells: mut {boolean} = { false, false }
     for x = 0, #v.rows - 1 do
       local digit = assert(math.tointeger(tonumber(hex:sub(x // 4 + 1, x // 4 + 1), 16)))
-      cells[#cells + 1] = (digit >> (3 - x % 4)) & 1 == 1
+      cells[#cells + 1] = ((digit >> (3 - x % 4)) & 1) == 1
     end
     cells[#cells + 1] = false
     cells[#cells + 1] = false

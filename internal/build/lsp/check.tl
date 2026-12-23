@@ -603,14 +603,14 @@ local function checked_of(checker: Checker, document: Document): Checked
     end
     return checked(refusals)
   end
-  local reading = held.built(program, document.name, text, path, kind == "test")
+  local function text_of(name: string): string?
+    local listed_as = checker.source.modules[name]
+    if listed_as == nil then return nil end
+    return source.text_of(checker.source, listed_as.file, check.open_files(checker))
+  end
+  local reading = held.built(program, document.name, text, path, kind == "test", text_of)
   local compiled = syntax_read.generated(assert(subject), reading, importer_hints(checker), planned.requires,
-    function(name: string): boolean return checker.source.modules[name] ~= nil end,
-    function(name: string): string?
-      local listed_as = checker.source.modules[name]
-      if listed_as == nil then return nil end
-      return source.text_of(checker.source, listed_as.file, check.open_files(checker))
-    end)
+    function(name: string): boolean return checker.source.modules[name] ~= nil end, text_of)
   for _, refusal in ipairs(compiled.refusals) do
     refusals[#refusals + 1] = refusal -- checked: view_written
   end

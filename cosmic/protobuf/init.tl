@@ -37,6 +37,7 @@
 --- and messages nest `max_depth` deep at most: past either, the result is nil and why. A decode costs time and
 --- memory in proportion to the bytes and copies none of them: an embedded message is read in place when it is
 --- asked for.
+--- @computes
 
 local Failure = require("cosmic.failure")
 local Raw = require("internal.cosmic.protobuf")
@@ -230,7 +231,7 @@ local function varint_bytes(value: integer): string
   local out: mut {string} = {}
   local rest = value
   while rest < 0 or rest >= 0x80 do
-    out[#out + 1] = string.char(rest & 0x7f | 0x80)
+    out[#out + 1] = string.char((rest & 0x7f) | 0x80)
     rest = rest >> 7
   end
   out[#out + 1] = string.char(rest)

@@ -272,7 +272,7 @@ function Seatbelt.compile(policy: rules.Policy, options?: Seatbelt.Options): (Se
   end
   local grants: mut {rules.Grant} = {}
   local directories: mut {string:boolean} = {}
-  local paths = options and options.paths or {}
+  local paths = (options and options.paths) or {}
   local function add(path: string, letters: string): string
     local held = paths[path]
     if held == nil then
@@ -675,7 +675,7 @@ function Seatbelt.resolve(policy: rules.Policy, base?: string, core?: string, da
     end
   end
   local policy_database = setup.database
-  for _, name in ipairs({ core or "", database or "", policy_database and policy_database.path or "" }) do
+  for _, name in ipairs({ core or "", database or "", (policy_database and policy_database.path) or "" }) do
     if name ~= "" then
       local trouble = look(name, name, true)
       if trouble ~= "" then return refuse(string.format("%q", name) .. ": " .. trouble) end

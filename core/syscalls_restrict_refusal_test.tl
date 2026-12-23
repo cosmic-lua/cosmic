@@ -12,7 +12,7 @@ local function test_unix_socket_creation_reports_the_hosts_permission()
   if fd ~= nil then
     local flags = assert(sys.fd_flags(fd))
     assert(sys.close(fd))
-    assert(flags & sys.FD_CLOEXEC ~= 0)
+    assert((flags & sys.FD_CLOEXEC) ~= 0)
   else
     assert(type(why) == "string" and why ~= "")
     assert(errno == sys.EPERM or errno == sys.EACCES or errno == sys.EAFNOSUPPORT or

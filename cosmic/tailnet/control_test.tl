@@ -85,12 +85,12 @@ local function serve_h2(noise: Noise.Conn, handle: function(p: Peer, r: Request)
       local _ = why
       break
     end
-    if f.type == H2.SETTINGS and f.flags & H2.ACK == 0 then
+    if f.type == H2.SETTINGS and (f.flags & H2.ACK) == 0 then
       send(p, H2.SETTINGS, H2.ACK, 0, "")
-    elseif f.type == H2.PING and f.flags & H2.ACK == 0 then
+    elseif f.type == H2.PING and (f.flags & H2.ACK) == 0 then
       send(p, H2.PING, H2.ACK, 0, f.payload)
     elseif f.type == H2.HEADERS then
-      assert(f.flags & H2.END_HEADERS ~= 0)
+      assert((f.flags & H2.END_HEADERS) ~= 0)
       local headers: mut {string: string} = {}
       -- A field sent twice is joined, as HTTP joins it.
       for _, field in ipairs(assert(decoder:decode(f.payload))) do
@@ -99,11 +99,11 @@ local function serve_h2(noise: Noise.Conn, handle: function(p: Peer, r: Request)
       end
       open[f.stream] = { stream = f.stream, headers = headers, body = "" }
       parts[f.stream] = {}
-      if f.flags & H2.END_STREAM ~= 0 then handle(p, open[f.stream]!) end
+      if (f.flags & H2.END_STREAM) ~= 0 then handle(p, open[f.stream]!) end
     elseif f.type == H2.DATA then
       local list = parts[f.stream]!
       list[#list + 1] = f.payload
-      if f.flags & H2.END_STREAM ~= 0 then
+      if (f.flags & H2.END_STREAM) ~= 0 then
         local r = open[f.stream]!
         handle(p, { stream = r.stream, headers = r.headers, body = table.concat(list) })
       end

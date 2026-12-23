@@ -2,6 +2,7 @@
 --- as IP packets of protocol 99, as Go's `net/packet` writes them: the
 --- ping of `tailscale ping --tsmp` and its pong, which the peer's
 --- Tailscale answers and not its IP stack.
+--- @computes
 
 -- TODO: the other messages: a reject, which tells a peer why its
 -- connection was dropped (its filter, its shields), and a node's disco

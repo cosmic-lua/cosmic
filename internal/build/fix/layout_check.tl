@@ -357,7 +357,7 @@ function Check.respaced(source: string, seed: integer): string
         dropped[item.y] = item.x - 1
       else
         state = next_state(state)
-        out[#out + 1] = GAPS[state // 65536 % #GAPS + 1] or " "
+        out[#out + 1] = GAPS[(state // 65536) % #GAPS + 1] or " "
       end
       out[#out + 1] = item.text
       if item.kind == "token" then
@@ -406,7 +406,7 @@ function Check.reindented(source: string, seed: integer): string
         pending = {}
       else
         state = next_state(state)
-        local margin = MARGINS[state // 65536 % #MARGINS + 1] or ""
+        local margin = MARGINS[(state // 65536) % #MARGINS + 1] or ""
         margins[i] = margin
         if item.kind == "token" then
           longer[item.y] = #margin - (item.x - 1)
@@ -503,7 +503,7 @@ function Check.rebroken(source: string, seed: integer): string
   return toggled(source, function(_: trivia_fixture.Item): boolean
     local drawn = next_state(state[1] or seed)
     state[1] = drawn
-    return drawn // 65536 % 3 == 0
+    return (drawn // 65536) % 3 == 0
   end, false)
 end
 

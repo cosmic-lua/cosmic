@@ -88,7 +88,7 @@ local function test_many_requests_share_one_connection_at_once()
 end
 
 local function test_a_body_larger_than_every_window_is_read_and_echoed()
-  local big = ("0123456789abcdef"):rep(128 * 1024 // 16 * 5) -- 640 KiB: past a stream's window and half the connection's
+  local big = ("0123456789abcdef"):rep(((128 * 1024) // 16) * 5) -- 640 KiB: past a stream's window and half the connection's
   local said = with_client({ limits = { body_bytes = 4 * 1024 * 1024 }, handle = function(req: Server.Request): Server.Reply
     local got = assert(Stream.read_all(req.body))
     return { status = 200, headers = { ["Content-Type"] = "application/octet-stream" }, body = got }

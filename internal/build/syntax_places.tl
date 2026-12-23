@@ -57,7 +57,7 @@ local function collector(chunk: Ast.Chunk, text?: string): {Places.Found}, funct
   local out: mut {Places.Found} = {}
   -- The first byte of the first "\n\r": a line that starts after it is numbered differently by the protocol.
   local doubled = 0
-  if text ~= nil then doubled = text:find("\n\r", 1, true) or #text + 1 end
+  if text ~= nil then doubled = text:find("\n\r", 1, true) or (#text + 1) end
   local ascii: mut {integer:boolean} = {}
   --- Whether line `y` is plain ([`Places.Found`]'s `plain`).
   local function plain_line(y: integer): boolean

@@ -123,7 +123,7 @@ local function model_delta(base: string, delta: string): string?
       at = at + 1
       value = value | ((c & 0x7F) << shift)
       shift = shift + 7
-    until c & 0x80 == 0
+    until (c & 0x80) == 0
     sizes[#sizes + 1] = value
   end
   if sizes[1] ~= #base then return nil end
@@ -132,10 +132,10 @@ local function model_delta(base: string, delta: string): string?
     local op = delta:byte(at)!
     at = at + 1
     if op == 0 then return nil end
-    if op & 0x80 ~= 0 then
+    if (op & 0x80) ~= 0 then
       local offset, size = 0, 0
       for bit = 0, 6 do
-        if op & (1 << bit) ~= 0 then
+        if (op & (1 << bit)) ~= 0 then
           local c = delta:byte(at)
           if c == nil then return nil end
           at = at + 1

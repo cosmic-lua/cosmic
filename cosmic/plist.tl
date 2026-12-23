@@ -246,7 +246,7 @@ local function date_text(date: number): string?
   local days = seconds // 86400
   local rest = seconds - days * 86400
   local year, month, day = civil_from_days(days)
-  return ("%04d-%02d-%02dT%02d:%02d:%02dZ"):format(year, month, day, rest // 3600, rest % 3600 // 60, rest % 60)
+  return ("%04d-%02d-%02dT%02d:%02d:%02dZ"):format(year, month, day, rest // 3600, (rest % 3600) // 60, rest % 60)
 end
 
 --- A real as Python's `repr` writes one: the fewest digits that read back to it, as a decimal from 0.0001 to
@@ -325,7 +325,7 @@ local function integer_of(text: string): Plist.Value?
   else
     if body:find("^%d+$") == nil then return nil end
     local digits = body:gsub("^0+", "")
-    if #digits > 20 or #digits == 20 and digits > "18446744073709551615" then return nil end
+    if #digits > 20 or (#digits == 20 and digits > "18446744073709551615") then return nil end
     -- One of 19 digits or 20 may be past the largest Lua integer, though half of it is not.
     if #digits < 19 then
       magnitude = math.tointeger(tonumber(digits)) or 0
@@ -399,7 +399,7 @@ local function unsigned_at(data: string, pos: integer, size: integer): integer
   local n = 0
   for at = pos, pos + size - 1 do
     local byte: integer = string.unpack("B", data, at)
-    n = n << 8 | byte
+    n = (n << 8) | byte
   end
   return n
 end
@@ -427,7 +427,7 @@ local function length_of(b: Binary, index: integer, at: integer, low: integer): 
   end
   if not within(b, at + 1, 1) then return nil, refuse(index, "ends before its length") end
   local marker: integer = string.unpack("B", b.data, at + 2)
-  if marker >> 4 ~= 1 or marker & 15 > 3 then
+  if (marker >> 4) ~= 1 or (marker & 15) > 3 then
     return nil, refuse(index, "has a length that is not an integer")
   end
   local size = 1 << (marker & 15)
@@ -451,7 +451,7 @@ local function from_utf16(data: string, first: integer, units: integer): string?
       local low: integer = string.unpack(">I2", data, first + 2 * i)
       if low < 0xDC00 or low > 0xDFFF then return nil end
       i = i + 1
-      unit = 0x10000 + (unit - 0xD800 << 10) + (low - 0xDC00)
+      unit = 0x10000 + ((unit - 0xD800) << 10) + (low - 0xDC00)
     elseif unit >= 0xDC00 and unit <= 0xDFFF then
       return nil
     end
@@ -470,7 +470,7 @@ local function to_utf16(text: string): string, integer
       units = units + 1
     else
       local rest = code - 0x10000
-      put(out, string.pack(">I2I2", 0xD800 | rest >> 10, 0xDC00 | rest & 0x3FF))
+      put(out, string.pack(">I2I2", 0xD800 | (rest >> 10), 0xDC00 | (rest & 0x3FF)))
       units = units + 2
     end
   end
@@ -558,7 +558,7 @@ local function read_scalar(b: Binary, index: integer, at: integer, high: integer
     if uid < 0 then return nil, refuse(index, "is a UID of 2^63 or more") end
     return { kind = "uid", uid = uid }, ""
   end
-  return nil, refuse(index, ("has a marker no property list has (0x%02X)"):format(high << 4 | low))
+  return nil, refuse(index, ("has a marker no property list has (0x%02X)"):format((high << 4) | low))
 end
 
 --- The functions that read a binary object, which call each other.
@@ -964,7 +964,7 @@ local function write_xml(w: Writing, out: mut {string}, value: Plist.Value, leve
   elseif kind == "data" then
     local data = value.data or ""
     -- The lines `plistlib` writes: 76 columns less the indent at 8 columns a tab, and 16 at least.
-    local per_line = math.max(16, 76 - 8 * level) // 4 * 3
+    local per_line = (math.max(16, 76 - 8 * level) // 4) * 3
     write(w, out, indent .. "<data>\n")
     for at = 1, #data, per_line do
       write(w, out, indent .. Codec.base64(data:sub(at, at + per_line - 1)) .. "\n")
@@ -1151,9 +1151,9 @@ end
 
 --- The fewest bytes, of 1, 2, 4 and 8, that hold a count.
 local function width_of(count: integer): integer
-  if count < 1 << 8 then return 1 end
-  if count < 1 << 16 then return 2 end
-  if count < 1 << 32 then return 4 end
+  if count < (1 << 8) then return 1 end
+  if count < (1 << 16) then return 2 end
+  if count < (1 << 32) then return 4 end
   return 8
 end
 
@@ -1198,7 +1198,7 @@ local function object_bytes(node: Node, ref_size: integer): string
   elseif kind == "uid" then
     local uid = value.uid or 0
     local width = width_of(uid)
-    return string.pack(">BI" .. tostring(width), 0x80 | width - 1, uid)
+    return string.pack(">BI" .. tostring(width), 0x80 | (width - 1), uid)
   end
   local refs = node.refs or {}
   local parts: mut {string} = { if kind == "array" then sized(0xA0, #refs) else sized(0xD0, #refs // 2) end }

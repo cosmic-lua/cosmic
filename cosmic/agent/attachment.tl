@@ -86,7 +86,7 @@ Attachment.SESSION_MAX = 24 * 1024 * 1024
 
 Attachment.LIMITS = {
   -- The API takes 5 MiB of base64, which is 3/4 of that in bytes.
-  image = { max_bytes = 5 * 1024 * 1024 * 3 // 4, max_count = 20, max_total = 20 * 1024 * 1024, noun = "image",
+  image = { max_bytes = (5 * 1024 * 1024 * 3) // 4, max_count = 20, max_total = 20 * 1024 * 1024, noun = "image",
     size = "3.75 MiB, which is 5 MiB in base64, the API's most",
     convert = "it is none of PNG, JPEG, GIF or WebP (convert it, for example to PNG)" },
   audio = { max_bytes = 10 * 1024 * 1024, max_count = 5, max_total = 20 * 1024 * 1024, noun = "clip",
@@ -206,7 +206,7 @@ function Attachment.fits_session(messages: {Json.Value}, items: {Attachment.Item
   local held = Attachment.carried(messages)
   local adding = 0
   for _, item in ipairs(items) do
-    adding = adding + (#item.data + 2) // 3 * 4
+    adding = adding + ((#item.data + 2) // 3) * 4
   end
   if held + adding <= Attachment.SESSION_MAX then return true, "" end
   if held == 0 then

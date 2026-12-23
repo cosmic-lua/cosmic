@@ -55,7 +55,7 @@ local function within(text: string): {integer: boolean}
       end
       at = last + 1
     elseif comment then
-      at = text:find("\n", from, true) or #text + 1
+      at = text:find("\n", from, true) or (#text + 1)
     elseif mark == "\"" or mark == "'" then
       while at <= #text and text:sub(at, at) ~= mark and text:sub(at, at) ~= "\n" do
         -- An escaped line end stays, for the count of lines.

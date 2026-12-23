@@ -35,7 +35,7 @@ local function test_an_install_a_seed_holds_is_copied(tmp: string)
   assert(Fs.write(from .. "/lib/std/std.zig", "std"))
   local zig, trouble = ZigFetch.install(cache, cache .. "/" .. name, "0.1.0", "x86_64-linux", "abc", tmp .. "/seed")
   assert(zig == cache .. "/" .. name .. "/zig", trouble)
-  assert(Fs.stat(cache .. "/" .. name .. "/zig")!.mode & 0x49 == 0x49, "the copy runs")
+  assert((Fs.stat(cache .. "/" .. name .. "/zig")!.mode & 0x49) == 0x49, "the copy runs")
   assert(table.concat(assert(Fs.list(cache .. "/" .. name)), " ") == "lib zig")
   assert(Fs.read(cache .. "/" .. name .. "/lib/std/std.zig") == "std")
 end

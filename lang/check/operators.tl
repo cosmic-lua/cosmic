@@ -182,7 +182,7 @@ function Operators.ordered(ctx: Ctx, node: Ast.Binary, left: Type, right: Type)
   if l.tag == "invalid" or r.tag == "invalid" or l.tag == "never" or r.tag == "never" then
     return
   end
-  if number(l) and number(r) or all_text(l) and all_text(r) then
+  if (number(l) and number(r)) or (all_text(l) and all_text(r)) then
     return
   end
   -- Two values of one parameter bounded by `Ordered` are both numbers or both strings; one bounded by `Numeric` is a number.
@@ -376,10 +376,67 @@ function Operators.logical(ctx: Ctx, node: Ast.Binary, left: Type, expected: Typ
   return result
 end
 
+--- The operators by how a reader groups them. `mixed` compares these names.
+local FAMILY <const>: {string: string} = {
+  ["or"] = "or", ["and"] = "and", ["<"] = "compare", [">"] = "compare", ["<="] = "compare", [">="] = "compare",
+  ["~="] = "compare", ["=="] = "compare", ["|"] = "bits", ["~"] = "bits", ["&"] = "bits", ["<<"] = "bits",
+  [">>"] = "bits", [".."] = "join", ["+"] = "add", ["-"] = "add", ["*"] = "multiply", ["/"] = "multiply",
+  ["//"] = "multiply", ["%"] = "multiply", ["^"] = "power",
+}
+
+--- The families that stand without parentheses as an operand of an operator of a family: the order that arithmetic is
+--- taught with, a comparison of what is computed, and a condition made of comparisons.
+local BARE <const>: {string: {string: boolean}} = {
+  ["or"] = { compare = true }, ["and"] = { compare = true },
+  compare = { join = true, add = true, multiply = true, power = true },
+  add = { add = true, multiply = true, power = true },
+  multiply = { power = true },
+  -- `..` takes no number, so its own refusal (`concat_type`) tells these, with a `tostring( )` that shows the order.
+  join = { add = true, multiply = true, power = true },
+}
+
+--- The operators whose operands group either way with one result, so `a op b op c` needs no parentheses. `+` and `-` are
+--- in [`BARE`].
+local ASSOCIATIVE <const>: {string: boolean} = {
+  ["or"] = true, ["and"] = true, ["|"] = true, ["~"] = true, ["&"] = true, [".."] = true, ["*"] = true,
+}
+
+--- Reports `inner`, an operand of the operator `op`, of the family `outer` (nil for a unary operator), with no
+--- parentheses around it, where the order of the two operators is one that a reader must remember. The rewrite writes
+--- the parentheses that Lua reads there, so the meaning stays.
+local function mixed(ctx: Ctx, op: string, outer: string?, inner: Ast.Exp)
+  local other: string
+  if inner.kind == "Binary" then
+    other = inner.op
+    local family = FAMILY[other]
+    if outer ~= nil and family ~= nil then
+      local bare = BARE[outer]
+      if (other == op and ASSOCIATIVE[op] == true) or (bare ~= nil and bare[family] == true) then
+        return
+      end
+    end
+  elseif (inner.kind == "Unary" and inner.op == "not") or inner.kind == "IsTest" then
+    other = if inner.kind == "IsTest" then "is" else "not" end
+    if outer == nil or op == "and" or op == "or" then return end
+  else
+    return
+  end
+  report(ctx, "mixed_operators", inner, "`" .. other .. "` and `" .. op .. "` stand together with no parentheses: " ..
+      subject(ctx, inner) .. " is read first",
+    "write `(" .. text_of(ctx, inner) .. ")`, as `cosmic fix` does, or put the parentheses where you mean them", nil, nil,
+    { before = "(", after = ")" })
+end
+
 --- A binary expression whose left operand has type `left`.
 function Operators.binary(ctx: Ctx, node: Ast.Binary, left: Type, expected: Type?): Type
   local store = ctx.store
   local op = node.op
+  -- An `and` that is refused (a ternary, say) is put right first: its own rewrite takes the `or` with it.
+  local family = FAMILY[op]
+  if op ~= "or" or left.tag ~= "invalid" then
+    mixed(ctx, op, family, node.left)
+  end
+  mixed(ctx, op, family, node.right)
   if op == "or" or op == "and" then
     return Operators.logical(ctx, node, left, expected)
   end
@@ -425,6 +482,8 @@ end
 --- A unary expression whose operand has type `operand`.
 function Operators.unary(ctx: Ctx, node: Ast.Unary, operand: Type): Type
   local op = node.op
+  -- `^` alone binds tighter than a sign or a `not`, so no other operator is the operand of one without parentheses.
+  mixed(ctx, op, nil, node.operand)
   if op == "not" then
     local _ = condition_kind(ctx, node.operand, operand, nil, "not")
     return ctx.store.boolean
@@ -435,7 +494,7 @@ function Operators.unary(ctx: Ctx, node: Ast.Unary, operand: Type): Type
     if c == 3 then
       return operand
     end
-    return c == 1 and ctx.store.integer or c == 2 and ctx.store.number or ctx.invalid -- checked: and_ternary, or_mix
+    return if c == 1 then ctx.store.integer elseif c == 2 then ctx.store.number else ctx.invalid end
   end
   return Operands.integer_operand(ctx, node.operand, operand, "~") and ctx.store.integer or ctx.invalid -- checked: and_ternary
 end

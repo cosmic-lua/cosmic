@@ -20,6 +20,7 @@
 ---
 --- Nothing here raises on its text: a function that fails returns `nil`
 --- and why, under the module's name.
+--- @computes
 
 local Failure = require("cosmic.failure")
 local Ip = require("internal.cosmic.ip")
@@ -152,7 +153,7 @@ function Url.segments(path: string): ({string}) | (nil, Failure)
   local out: mut {string} = {}
   local at = 2
   while at <= #path do
-    local slash = path:find("/", at, true) or #path + 1
+    local slash = path:find("/", at, true) or (#path + 1)
     if slash > at then
       local piece, why = unescape(path:sub(at, slash - 1), at - 1)
       if piece == nil then
@@ -192,7 +193,7 @@ end
 --- @return Query | nil The pairs, in order and by name
 --- @return Failure | nil Why it was refused
 function Url.decode_query(text: string, opts?: Url.QueryOptions): (Url.Query) | (nil, Failure)
-  local max_pairs = opts and opts.max_pairs or 1000
+  local max_pairs = (opts and opts.max_pairs) or 1000
   local max_bytes = opts and opts.max_bytes
   local lenient = opts ~= nil and opts.lenient == true
   local check_utf8 = opts == nil or opts.utf8 ~= false
@@ -307,8 +308,8 @@ local function read_host(text: string, first: integer, plain: integer, last: int
     host, colon = inner, last - #tail + 1
   else
     if colon <= last then
-      colon = math.min(text:find(":", colon, true) or last + 1, last + 1)
-      if (text:find(":", colon + 1, true) or last + 1) <= last then
+      colon = math.min(text:find(":", colon, true) or (last + 1), last + 1)
+      if (text:find(":", colon + 1, true) or (last + 1)) <= last then
         return refuse("the host holds more than one ':'; an IPv6 address goes in brackets, as http://[::1]/")
       end
     end
@@ -567,7 +568,7 @@ function Url.parse(text: string): (Url.Parts) | (nil, Failure)
     if authority:find("\\", 1, true) then
       return refuse("the authority holds a '\\', which a browser reads as '/'; escape it with Url.escape")
     end
-    if after_user ~= 0 and (text:find("@", after_user, true) or authority_end + 1) <= authority_end then
+    if after_user ~= 0 and (text:find("@", after_user, true) or (authority_end + 1)) <= authority_end then
       return refuse("the authority holds more than one '@'; escape the user info with Url.escape")
     end
   end

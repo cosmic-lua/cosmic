@@ -255,7 +255,7 @@ local function options_of(read: verb_spec.Read): Read
   if parsed.set["--quiet"] == true then
     for _, flag in ipairs({ "--bench", "--census", "--check-types", "--list", "--mutate", "--show-output" }) do
       if parsed.set[flag] == true or parsed.values[flag] ~= nil or
-          flag == "--check-types" and Env.read("COSMIC_TEST_CHECK_TYPES") == "1" then
+          (flag == "--check-types" and Env.read("COSMIC_TEST_CHECK_TYPES") == "1") then
         local asked = if parsed.set[flag] == true or parsed.values[flag] ~= nil then flag else "COSMIC_TEST_CHECK_TYPES=1" end
         log:complain("test: " .. asked .. " asks for output that --quiet leaves out: ask for one")
         return { code = 2 }

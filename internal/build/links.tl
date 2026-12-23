@@ -357,15 +357,15 @@ function links.rewrite(reader: links.Reader, resolver: link_resolve.Resolver, fi
   local by_label: mut {string: {Brackets}} = {}
   local label_target: mut {string: string} = {}
   local refused: mut {string: boolean} = {}
-  local blocks = facts ~= nil and facts.blocks or reader.blocks(kind, body, file) -- checked: and_ternary
+  local blocks = if facts ~= nil then facts.blocks else reader.blocks(kind, body, file) end
   for _, block in ipairs(blocks) do
     local defined: mut {string: boolean} = {}
-    if block.text:find("]:", 1, true) ~= nil then -- untyped: call
+    if block.text:find("]:", 1, true) ~= nil then
       for _, link in ipairs(link_text.parse(block.text)) do
         if link.form == "definition" then defined[link_text.label_key(link.label or "")] = true end
       end
     end
-    local starts = block.starts or {} -- checked: literal_needs_type
+    local starts = block.starts or {}
     local spans = link_text.plain_spans(block.text)
     local block_lines: mut {string} = {}
     if kind == "c" and #spans > 0 then
@@ -375,7 +375,8 @@ function links.rewrite(reader: links.Reader, resolver: link_resolve.Resolver, fi
     end
     for _, span in ipairs(spans) do
       local key = link_text.label_key(span.written)
-      local at = if (starts[span.line] or 0) > 0 then starts[span.line] + span.column - 1 else 0 end
+      local start = starts[span.line] or 0
+      local at = if start > 0 then start + span.column - 1 else 0 end
       -- A C header's `---` and `--` lines are the Teal declaration of
       -- its bindings ([`internal.build.gen_syscalls`]): their names are that
       -- declaration's, not the header's, so their spans stay as written.
@@ -404,7 +405,7 @@ function links.rewrite(reader: links.Reader, resolver: link_resolve.Resolver, fi
           table.insert(by_label[key], { open = at, close = at + #span.written }) -- checked: overload_none -- untyped: call
           inserts[at] = "["
           inserts[at + #span.written] = "]"
-          out.linked[#out.linked + 1] = file .. ":" .. (block.line + span.line - 1) ..
+          out.linked[#out.linked + 1] = file .. ":" .. tostring(block.line + span.line - 1) ..
             ": link: " .. span.written .. " would link to " .. said
         end
       end

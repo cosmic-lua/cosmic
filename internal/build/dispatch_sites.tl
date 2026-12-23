@@ -210,7 +210,7 @@ end
 
 --- The last line of `span`, in `lines`, its file's.
 local function last_of(span: c_functions.Span, lines: {string}): integer
-  return math.min(math.max(span.first, (span.stop or #lines + 1) - 1), #lines)
+  return math.min(math.max(span.first, (span.stop or (#lines + 1)) - 1), #lines)
 end
 
 --- The name `span`'s key ends in.

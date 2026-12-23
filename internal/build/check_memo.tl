@@ -290,7 +290,7 @@ local function private(path: string): boolean, string
   if st.kind == "link" then return false, path .. ": a symbolic link" end
   if st.kind ~= "file" then return false, path .. ": not a file" end
   if st.uid ~= sys.getuid() then return false, path .. ": owned by another user" end
-  if st.mode & 0x12 ~= 0 then return false, path .. ": writable by its group or others" end
+  if (st.mode & 0x12) ~= 0 then return false, path .. ": writable by its group or others" end
   return true, ""
 end
 
@@ -718,17 +718,17 @@ function check_memo.decode(text: string): {{string}}
   local size = #text
   local at = 1
   -- Where the next `\\` is, found again only once a line passes it, so that a memo with none is searched once.
-  local escape = text:find("\\", 1, true) or size + 1
+  local escape = text:find("\\", 1, true) or (size + 1)
   -- Where the next tab is, kept as the escape is, so that a line without one does not search the rest of the text.
-  local tab = text:find("\t", 1, true) or size + 1
+  local tab = text:find("\t", 1, true) or (size + 1)
   while at <= size + 1 do
-    local stop = text:find("\n", at, true) or size + 1
-    if escape < at then escape = text:find("\\", at, true) or size + 1 end
+    local stop = text:find("\n", at, true) or (size + 1)
+    if escape < at then escape = text:find("\\", at, true) or (size + 1) end
     local escaped = escape < stop
     local fields: mut {string} = {}
     local from = at
     while true do
-      if tab < from then tab = text:find("\t", from, true) or size + 1 end
+      if tab < from then tab = text:find("\t", from, true) or (size + 1) end
       local last = if tab < stop then tab - 1 else stop - 1 end
       local field = text:sub(from, last)
       if escaped then field = (field:gsub("\\(.)", UNESCAPES)) end

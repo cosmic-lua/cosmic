@@ -36,7 +36,7 @@ local function system_link(step: string, dir: string): boolean
   while true do
     local held, _ = sys.lstat(at)
     if held == nil or held.kind ~= "dir" or held.uid ~= 0 then return false end
-    if held.mode & 18 ~= 0 and (at == dir or held.mode & 512 == 0) then return false end
+    if (held.mode & 18) ~= 0 and (at == dir or (held.mode & 512) == 0) then return false end
     if at == "/" or at == "." then return at == "/" end
     at = Fs.dirname(at)
   end

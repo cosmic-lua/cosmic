@@ -197,7 +197,7 @@ local function span(n: number, unit_ns: integer, name: string): integer
     -- A count like 1.005 has no exact binary form, so its product is
     -- only near a whole number: within a few units in the last place.
     local scaled = n * unit_ns
-    local whole = if scaled >= -2 ^ 63 and scaled < 2 ^ 63 then math.floor(scaled + 0.5) else nil end
+    local whole = if scaled >= -(2 ^ 63) and scaled < 2 ^ 63 then math.floor(scaled + 0.5) else nil end
     if whole == nil or math.abs(scaled - whole) > math.abs(scaled) * 2 ^ -50 then
       error(("clock: %s(%s) is not a whole number of nanoseconds an integer holds"):format(name,
         tostring(n)), 3)

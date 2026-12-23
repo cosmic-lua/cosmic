@@ -1901,6 +1901,19 @@ int cosmic_open_process (lua_State *L) {
   return 1;
 }
 
+/* What an errno is called and says, apart from the calls that give one:
+ * [`cosmic.failure`] reads both, and most modules require it, so with these
+ * in the table of every system call no decoder could be shown to reach none. */
+int cosmic_open_errnos (lua_State *L) {
+  static const luaL_Reg module[] = {
+    {"name", cosmic_sys_errno_name},
+    {"message", cosmic_sys_errno_message},
+    {NULL, NULL},
+  };
+  luaL_newlib(L, module);
+  return 1;
+}
+
 /* The calls, and the numbers a caller passes back in, which come from
  * this libc, so a Teal module never carries a platform's constant of its
  * own. */

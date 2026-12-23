@@ -9,6 +9,7 @@
 --- that is only read back. A program escapes with [`cosmic.html`], whose
 --- types say what a string has been escaped for.
 --- @public
+--- @computes
 
 local type raw_html = require("internal.cosmic.html")
 local raw = require("internal.cosmic.html")

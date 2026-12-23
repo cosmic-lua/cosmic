@@ -59,7 +59,7 @@ local function test_replace_waits_for_another_at_it(tmp: string)
     local server <close> = assert(Net.listen(Net.unix(path), { stale = "replace", mode = 0x180 }))
     listened = true
     assert(waited:join())
-    assert(assert(sys.lstat(path)).mode & 0x1ff == 0x180)
+    assert((assert(sys.lstat(path)).mode & 0x1ff) == 0x180)
     local bits = assert(Stream.read_all(said))
     assert(bits == tostring(0x1c0) .. "\n", bits)
     local _conn <close> = assert(Net.connect(server.address))
@@ -85,7 +85,7 @@ local function test_a_cancel_ends_the_wait_for_another(tmp: string)
     assert(listening:join())
   end)
   assert(sys.close(fd))
-  assert(assert(sys.lstat(path)).mode & 0x1ff == 0x1c0)
+  assert((assert(sys.lstat(path)).mode & 0x1ff) == 0x1c0)
 end
 
 --- Outside a task a caught signal ends the wait too, and no name is

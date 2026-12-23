@@ -1042,7 +1042,7 @@ local function entry(digests: declared_key.Digests, path: string, follow: boolea
   local st, _ = (if follow then sys.stat else sys.lstat end)(path)
   if st == nil then return "missing", "missing" end
   if st.kind == "file" then
-    local runnable = st.mode & 73 ~= 0 -- 0o111
+    local runnable = (st.mode & 73) ~= 0 -- 0o111
     return "file", (if runnable then "file+x " else "file " end) ..
       (if programs == true and rest == true then ("program rest " .. program_rest(digests, path, st))
         elseif programs == true then ("program " .. program(digests, path, st)) else contents(digests, path, st) end)
@@ -1167,7 +1167,7 @@ end
 local function projection(digests: declared_key.Digests, path: string): string
   local st, _ = sys.stat(path)
   if st == nil or st.kind ~= "file" then return tree(digests, path) end
-  local runnable = st.mode & 73 ~= 0 -- 0o111
+  local runnable = (st.mode & 73) ~= 0 -- 0o111
   return (if runnable then "file+x " else "file " end) ..
     remembered(digests, "projection-v3\0" .. path, st, function(data: string): string
       local carried, _ = carried_digest(data, held_meta)

@@ -404,7 +404,7 @@ local function test_the_first_failure_of_an_object_does_not_change()
   local held: mut {string} = {}
   for i = 1, 40 do
     named[#named + 1] = ('"m%02d":{"type":"integer"}'):format(41 - i)
-    held[#held + 1] = ('"m%02d":%s'):format(i * 7 % 41, if i * 7 % 41 < 5 then "1" else '"x"' end)
+    held[#held + 1] = ('"m%02d":%s'):format((i * 7) % 41, if (i * 7) % 41 < 5 then "1" else '"x"' end)
   end
   local properties = '"properties":{' .. table.concat(named, ",") .. "}"
   local all = "{" .. table.concat(held, ",")

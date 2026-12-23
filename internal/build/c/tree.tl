@@ -172,12 +172,12 @@ local function header(at: Cursor, rest: string): Header
   if rest:sub(pos, pos + 1) == " <" then
     -- The range is balanced: `<<built-in>:1:1, col:5>` nests one.
     local _, stop = rest:find("^%b<>", pos + 1)
-    stop = stop or pos + 1
+    stop = stop or (pos + 1)
     local range = rest:sub(pos + 2, stop - 1)
     local from = 1
     while true do
       local comma = range:find(", ", from, true)
-      local f, l, c = located(at, range:sub(from, (comma or #range + 1) - 1))
+      local f, l, c = located(at, range:sub(from, (comma or (#range + 1)) - 1))
       if file == nil and f ~= nil then
         file, line, col = f, l, c
       end
@@ -218,7 +218,7 @@ local function moved(at: Cursor, dump: string, kind_end: integer, stop: integer)
   local from = 1
   while true do
     local comma = range:find(", ", from, true)
-    local _, _, _ = located(at, range:sub(from, (comma or #range + 1) - 1))
+    local _, _, _ = located(at, range:sub(from, (comma or (#range + 1)) - 1))
     if comma == nil then break end
     from = comma + 2
   end
@@ -259,7 +259,7 @@ function tree.parse(dump: string, root?: string): {tree.Node}
   -- Where the next position that names a line is, at or after the last place it was asked from.
   local moves_at = 0
   while pos <= size do
-    local stop = dump:find("\n", pos, true) or size + 1
+    local stop = dump:find("\n", pos, true) or (size + 1)
     local from = pos
     pos = stop + 1
     if stop > from then
@@ -268,7 +268,7 @@ function tree.parse(dump: string, root?: string): {tree.Node}
       if not keeping and nested and dump:byte(from + 1) ~= 45 then
         -- A line of a dropped declaration only has to move the cursor. A position that moves it holds a line and a
         -- column, `:4:12`, and most lines have none: the next one in the dump is found once for all the lines before it.
-        if moves_at < from then moves_at = dump:find(":%d+:%d", from) or size + 1 end
+        if moves_at < from then moves_at = dump:find(":%d+:%d", from) or (size + 1) end
         if moves_at < stop then
           local dash = dump:find("-", from, true) or stop
           if dash < stop then moved(at, dump, dump:find("%s", dash) or stop, stop) end

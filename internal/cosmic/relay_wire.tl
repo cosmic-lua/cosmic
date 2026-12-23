@@ -42,6 +42,7 @@
 --- Clients that send ECH as GREASE (Chrome and other BoringSSL-based clients
 --- do, to a server that offers none) are indistinguishable from real ones, so
 --- the relay's policy for that status decides whether they connect.
+--- @computes
 
 local String = require("cosmic.string")
 local Failure = require("cosmic.failure")
@@ -598,7 +599,7 @@ function relay_wire.connect_reader(): relay_wire.ConnectReader
           i = i + 1
         else
           local special = chunk:find(SPECIAL, i)
-          local last = (special or size + 1) - 1
+          local last = (special or (size + 1)) - 1
           if last >= i then
             local excess_at = st.line_start + MAX_LINE
             local line_hit = st.seen + last >= excess_at
@@ -1766,7 +1767,7 @@ function relay_wire.hello_watch(first?: relay_wire.Hello): relay_wire.HelloWatch
           end
           if size < at + 4 then break end
           -- A run of zeros is many empty records: they are passed at once.
-          local zeros = if kind == 0 then (data:find("[^\0]", at) or size + 1) - at else 0 end
+          local zeros = if kind == 0 then (data:find("[^\0]", at) or (size + 1)) - at else 0 end
           if zeros >= 5 then
             at = at + zeros - zeros % 5
           else

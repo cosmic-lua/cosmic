@@ -397,10 +397,10 @@ local function run_read(given: verb_spec.Read, to: verb.Io): integer
     end
   end
   if failed > 0 then
-    complain(tostring(failed) .. " of " .. tostring(#sums.entries) .. " computed " .. (if failed == 1 then "checksum" else "checksums" end) .. " did NOT match")
+    complain(tostring(failed) .. " of " .. tostring(#sums.entries) .. " computed " .. plural.noun(failed, "checksum") .. " did NOT match")
   end
   if unread > 0 then
-    complain(tostring(unread) .. " listed " .. (if unread == 1 then "file" else "files" end) .. " could not be read")
+    complain(plural.count(unread, "listed file") .. " could not be read")
   end
   if failed > 0 then return bare.failed end
   return if unread > 0 or #sums.bad > 0 then bare.undone else bare.ok end

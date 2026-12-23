@@ -255,7 +255,7 @@ local function edited(draw: function(integer): integer, lines: {string}, permill
     local r = draw(1000)
     if r <= permille / 3 then
       -- removed
-    elseif r <= permille * 2 / 3 then
+    elseif r <= (permille * 2) / 3 then
       out[#out + 1] = line .. " -- x"
     elseif r <= permille then
       out[#out + 1] = "  new line " .. tostring(draw(1000000000))

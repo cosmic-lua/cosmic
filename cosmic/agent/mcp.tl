@@ -122,7 +122,7 @@ local function server_of(name: string, entry: Json.Value): (AgentMcp.Server) | (
     return nil, Failure.new(about .. ": give one of command and url")
   end
   if url ~= nil then
-    if not (url is string) or url:sub(1, 8) ~= "https://" and url:sub(1, 7) ~= "http://" then
+    if not (url is string) or (url:sub(1, 8) ~= "https://" and url:sub(1, 7) ~= "http://") then
       return nil, Failure.new(about .. ".url: want an http:// or https:// URL")
     end
     if fields["policy"] ~= nil or fields["sandbox"] ~= nil then

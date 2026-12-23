@@ -17,8 +17,8 @@ function searchable.open(dir: string): string
   local above = dir
   while above ~= "/" and above ~= "." do
     local st, _ = sys.stat(above)
-    if st ~= nil and st.mode & 1 == 0 then
-      local _, _ = sys.chmod(above, st.mode & 4095 | 5)
+    if st ~= nil and (st.mode & 1) == 0 then
+      local _, _ = sys.chmod(above, (st.mode & 4095) | 5)
     end
     above = Fs.dirname(above)
   end
@@ -29,7 +29,7 @@ end
 function searchable.enter(dir: string)
   local st, _ = sys.stat(dir)
   if st ~= nil then
-    local _, _ = sys.chmod(dir, st.mode & 4095 | 1)
+    local _, _ = sys.chmod(dir, (st.mode & 4095) | 1)
   end
 end
 
@@ -39,7 +39,7 @@ end
 function searchable.share(path: string): string
   local st, _ = sys.stat(path)
   if st ~= nil then
-    local _, _ = sys.chmod(path, st.mode & 4095 | (if st.kind == "dir" then 7 else 6 end))
+    local _, _ = sys.chmod(path, (st.mode & 4095) | (if st.kind == "dir" then 7 else 6 end))
   end
   return path
 end

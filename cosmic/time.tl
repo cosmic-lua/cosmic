@@ -325,7 +325,7 @@ local function civil_at(s: integer, n: integer): Time.Civil
   local d = civil_from_days(days)
   return {
     year = d.year, month = d.month, day = d.day,
-    hour = into // 3600, minute = into % 3600 // 60, second = into % 60, ns = n,
+    hour = into // 3600, minute = (into % 3600) // 60, second = into % 60, ns = n,
     weekday = (days + 3) % 7 + 1, yday = days - days_from_civil(d.year, 1, 1) + 1,
     offset = 0, abbreviation = "UTC", dst = false,
   }
@@ -757,7 +757,7 @@ end
 --- seconds after when it has any, as local mean time does.
 local function offset_text(offset: integer): string
   local a = math.abs(offset)
-  local text = ("%s%02d:%02d"):format(if offset < 0 then "-" else "+" end, a // 3600, a % 3600 // 60)
+  local text = ("%s%02d:%02d"):format(if offset < 0 then "-" else "+" end, a // 3600, (a % 3600) // 60)
   if a % 60 ~= 0 then text = text .. (":%02d"):format(a % 60) end
   return text
 end
@@ -765,7 +765,7 @@ end
 --- `offset` rounded to the nearest whole minute, which is all an RFC 3339
 --- offset can say.
 local function whole_minutes(offset: integer): integer
-  return (offset + 30) // 60 * 60
+  return ((offset + 30) // 60) * 60
 end
 
 --- A POSIX TZ string as a [`Posix`], or nil and why: `EST5EDT`,
@@ -1543,7 +1543,7 @@ end
 local function whole_months(from: integer, to: integer, zone: Time.Zone?): integer
   local a_s, b_s = local_seconds(from, zone), local_seconds(to, zone)
   local a_day, b_day = a_s // DAY, b_s // DAY
-  local a_time, b_time = a_s % DAY * NS + from % NS, b_s % DAY * NS + to % NS
+  local a_time, b_time = (a_s % DAY) * NS + from % NS, (b_s % DAY) * NS + to % NS
   if b_day > a_day and b_time < a_time then
     b_day = b_day - 1
   elseif b_day < a_day and b_time > a_time then
@@ -2059,7 +2059,7 @@ function Time.format_duration(d: Time.Duration): string
   local nanos = if ns < 0 then -(ns % -NS) else ns % NS end
   local whole = if ns < 0 then (ns + nanos) // -NS else ns // NS end
   put(whole // 3600, "h")
-  put(whole % 3600 // 60, "m")
+  put((whole % 3600) // 60, "m")
   local seconds = whole % 60
   if seconds ~= 0 or nanos ~= 0 then
     local text = ("%d"):format(seconds)
