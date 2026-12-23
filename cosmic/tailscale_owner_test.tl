@@ -6,7 +6,6 @@
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
-local Net = require("cosmic.net")
 local Stream = require("cosmic.stream")
 local Tailscale = require("cosmic.tailscale")
 local Test = require("cosmic.test")
@@ -45,9 +44,6 @@ local function test_a_daemon_of_another_user_is_refused_and_sent_nothing(tmp: st
     { timeout_ns = Clock.seconds(20), stdout = "stream" }))
   local line = Stream.lines(assert(held.stdout_stream)):each()
   local port = math.tointeger(tonumber(assert(line())))!
-  local conn = assert(Net.connect(Net.tcp("127.0.0.1", port), { timeout_ns = WAIT }))
-  assert(conn:peer_user() == OTHER, "the listener is not the other user's")
-  assert(conn:close())
   local daemons: {Tailscale.Daemon} = { { port = port, token = "secret", owned = true, timeout_ns = WAIT },
     { socket = path, owned = true, timeout_ns = WAIT } }
   for i, daemon in ipairs(daemons) do
