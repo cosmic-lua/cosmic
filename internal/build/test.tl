@@ -3481,7 +3481,7 @@ local function report(ctx: Run): integer
     local counts: test_report.Passed = { total = total, modules = #assert(ctx.selected_modules),
       ran = tally.ran, cached = tally.cached, skipped = tally.skipped, unchecked = tally.unchecked, na = tally.na,
       every = tally.every, shared = tally.shared }
-    local _, _ = log:say("test: " .. test_report.passed(counts,
+    log:say("test: " .. test_report.passed(counts,
       clock.took(started) .. assert(ctx.sandbox_summary) .. assert(ctx.share_summary) .. floor_clause(ctx)))
     -- A floor not met fails the run as a failing test does: status 1.
     if floor_clause(ctx) ~= "" then return 1 end
@@ -3519,7 +3519,7 @@ local function report(ctx: Run): integer
   end
   if counted ~= nil then log:say("test: " .. counted) end
   log:say("test: " .. test_report.time(ctx.spent))
-  local _, _ = log:say("test: " .. test_report.failed(#failures + #refused, total + #refused,
+  log:say("test: " .. test_report.failed(#failures + #refused, total + #refused,
     #errors, clock.took(started) .. assert(ctx.sandbox_summary) .. assert(ctx.share_summary) ..
       (if #errors == 0 then floor_clause(ctx) else "" end), rec.not_run, rec.stopped_by))
   -- A refused module outranks a failing test: the tests ran on a tree that did not compile. With no test failed, what

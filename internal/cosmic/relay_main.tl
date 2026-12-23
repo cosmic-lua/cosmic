@@ -115,7 +115,7 @@ local function serve(config: Config.Config): integer
   end
   local logger = Log.new("relay")
   local log = function(line: string)
-    local _, _ = logger:complain(line)
+    logger:complain(line)
   end
   if config.log == "null" then log = function(_: string) end end
   local run: Run = { status = 1, ended = false }
