@@ -420,7 +420,9 @@ local record Options
   ---     services, an abstract unix name's among them. So is a device not
   ---     open for reading and writing (but /dev/null, zero, full, random
   ---     and urandom), and any descriptor opened with O_PATH, as a
-  ---     terminal's may be. Pipes are handed as ever.
+  ---     terminal's may be. A pipe is handed, though the program may open
+  ---     its other end so, and so is a file open for both with O_APPEND,
+  ---     which it may open without.
   ---   - Not held: the size of a tmpfs the program mounts itself, which counts as its
   ---     memory does, not as `tmp`'s; and a procfs it mounts in a pid
   ---     namespace of its own, which shows what the host's /proc shows a

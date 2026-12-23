@@ -203,8 +203,8 @@ end
 local function test_nest_hands_no_descriptor_opened_for_its_path_alone(tmp: string)
   local named = start_handed(tmp, assert(sys.open("/dev/null", O_PATH)))
   assert(named:find("descriptor 0 is opened with O_PATH", 1, true), named)
-  assert(start_handed(tmp, assert(sys.open("/dev/null", sys.O_RDONLY))) == "")
   assert(start_handed(tmp, assert(sys.open("/dev/null", sys.O_WRONLY))) == "")
+  assert(start_handed(tmp, assert(sys.open("/dev/null", sys.O_RDONLY))) == "")
 end
 
 --- isatty is false for a terminal's descriptor opened with O_PATH.
@@ -220,13 +220,23 @@ local function test_nest_hands_no_terminal_opened_for_its_path_alone(tmp: string
   assert(why:find("descriptor 0 is opened with O_PATH", 1, true), why)
 end
 
+--- A terminal whose other end is closed is a device that isatty says is none.
+--- The null device's like, which a sandboxed worker's root does not show, are
+--- handed as it is.
 local function test_nest_hands_no_device_open_one_way(tmp: string)
-  -- The kernel's log: a device most users may read, which a sandboxed
-  -- worker's root does not show.
-  local device, trouble = sys.open("/dev/kmsg", sys.O_RDONLY)
-  if device == nil then Test.skip("/dev/kmsg: " .. trouble) end
-  local why = start_handed(tmp, assert(device))
+  local opened, trouble = sys.openpty()
+  if opened == nil then Test.skip("no pty: " .. trouble) end
+  local pty = assert(opened)
+  local device = assert(sys.open("/proc/self/fd/" .. tostring(pty.slave), sys.O_RDONLY))
+  local _, _ = sys.close(pty.slave)
+  local _, _ = sys.close(pty.master)
+  assert(not sys.isatty(device))
+  local why = start_handed(tmp, device)
   assert(why:find("descriptor 0 is a device not open for reading and writing", 1, true), why)
+  for _, name in ipairs({ "zero", "full", "random", "urandom" }) do
+    local refused = start_handed(tmp, assert(sys.open("/dev/" .. name, sys.O_RDONLY)))
+    assert(refused == "", name .. ": " .. refused)
+  end
 end
 
 --- A descriptor this runtime retains of its own -- the artifact and the core
