@@ -1695,6 +1695,7 @@ COSMIC_SYSCALL(link, 2) {
   if (existing == NULL) return cosmic_fail_effect(L, EINVAL);
   const char *path = cosmic_path(L, 2);
   if (path == NULL) return cosmic_fail_effect(L, EINVAL);
+  if (COSMIC_FAULT("link")) return cosmic_fail_effect(L, EOPNOTSUPP);
   /* linkat with no flag links a link itself, as Linux's link(2) does and
    * macOS's follows; one spelling gives both hosts the same call. */
   if (linkat(AT_FDCWD, existing, AT_FDCWD, path, 0) != 0) {
