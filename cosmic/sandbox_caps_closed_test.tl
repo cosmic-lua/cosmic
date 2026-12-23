@@ -127,7 +127,6 @@ local function lay_out(base: string)
   assert(Fs.write(base .. "/up/kept/file", "kept"))
   assert(Fs.write(base .. "/up/plain/file", "plain"))
   assert(Fs.write(base .. "/up/far/file", "kept"))
-  assert(sys.link(base .. "/up/far/file", base .. "/free/file"))
   assert(Fs.write(base .. "/up/tied/file", "kept"))
   assert(sys.link(base .. "/up/tied/file", base .. "/up/pair/file"))
 end
@@ -156,6 +155,8 @@ test_child.register("hidden", function(args: {string}): integer
   end
   searchable.open(base)
   lay_out(base)
+  -- Only where it is asked of: a name not found is told in each other case too.
+  if args[4] == "up/far" then assert(sys.link(base .. "/up/far/file", base .. "/free/file")) end
   local at = if case == "within" then "up/at" elseif case == "on" or case == "above" then "up" else "shown" end
   local why = overlaid(base, if case == "above" then "up/at" else "up" end, at)
   local over: mut {string} = {}
