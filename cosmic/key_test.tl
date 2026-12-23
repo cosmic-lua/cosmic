@@ -707,7 +707,6 @@ local function signs(b: Bench.B, alg: Key.Alg)
   end
 end
 
-local function bench_sign_p256(b: Bench.B) signs(b, "p256") end
 local function bench_sign_ml_dsa_44(b: Bench.B) signs(b, "ml-dsa-44") end
 local function bench_sign_ml_dsa_65(b: Bench.B) signs(b, "ml-dsa-65") end
 local function bench_generate_ml_dsa_65(b: Bench.B)

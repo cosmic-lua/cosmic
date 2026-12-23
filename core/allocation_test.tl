@@ -1075,8 +1075,8 @@ local function test_p256_signing_leaves_nothing_whenever_an_allocation_fails()
   assert_c_heap(bytes, blocks, "P-256 signing under refusal")
 end
 
---- So with the ML-DSA bindings, whose signing key holds the key its seed
---- expands to.
+--- So with the ML-DSA bindings, whose signing key, freed by the collector,
+--- holds the key its seed expands to.
 local function test_mldsa_signing_leaves_nothing_whenever_an_allocation_fails()
   local seed = string.rep("s", 32)
   collectgarbage("collect")
