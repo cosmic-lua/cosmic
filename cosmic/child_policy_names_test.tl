@@ -26,11 +26,14 @@ Test.policy{
   requires = { "nest" },
 }
 
+--- Linux's errno for a file without the attribute asked for.
+local ENODATA <const> = 61
+
 --- For each path, whether the child may watch it and read an attribute of
---- it, `call:path=result` a line, a result being "ok" or the errno's name.
+--- it, and open a file in it for neither reading nor writing, `call:path=result` a line, a result being "ok" or the errno's name.
 test_child.register("looks by path", function(paths: {string}): integer
   local named: {integer: string} = { [sys.ENOENT] = "ENOENT", [sys.ENOSYS] = "ENOSYS",
-    [sys.EOPNOTSUPP] = "EOPNOTSUPP", [sys.EACCES] = "EACCES" }
+    [sys.EOPNOTSUPP] = "EOPNOTSUPP", [sys.EACCES] = "EACCES", [sys.EPERM] = "EPERM" }
   local function say(label: string, ok: boolean, _why?: string, errno?: integer)
     print(label .. "=" .. (if ok then "ok" else (named[errno or -1] or tostring(errno)) end))
   end
@@ -39,6 +42,9 @@ test_child.register("looks by path", function(paths: {string}): integer
     say("watch:" .. path, watched, watch_why, watch_errno)
     local read, read_why, read_errno = testing.path_attribute(path, "user.none")
     say("attribute:" .. path, read, read_why, read_errno)
+    -- Opened neither to read nor to write, the access mode 3.
+    local fd, open_why, open_errno = sys.open(path .. "/file", 3)
+    say("open:" .. path, fd ~= nil, open_why, open_errno)
   end
   return 0
 end)
@@ -48,6 +54,8 @@ local function test_only_a_root_of_grants_gives_watches_and_attributes_by_path(t
   local work, other = base .. "/work", base .. "/other"
   assert(Fs.mkdirs(work))
   assert(Fs.mkdirs(other))
+  assert(Fs.write(work .. "/file", "a"))
+  assert(Fs.write(other .. "/file", "b"))
   local words = test_child.words(work, "cosmic.child_policy_names_test", "looks by path", { work, other })
   --- What the child says under `isolate`, or nil where this host cannot hold it.
   local function said_under(isolate: {Sandbox.Isolate}): string?
@@ -74,6 +82,7 @@ local function test_only_a_root_of_grants_gives_watches_and_attributes_by_path(t
     for _, path in ipairs({ work, other }) do
       has(said, "watch:" .. path .. "=ENOSYS")
       has(said, "attribute:" .. path .. "=EOPNOTSUPP")
+      has(said, "open:" .. path .. "=EPERM")
     end
   end
   -- Its own root: both work, and the ungranted path is not there.
@@ -82,4 +91,7 @@ local function test_only_a_root_of_grants_gives_watches_and_attributes_by_path(t
   has(said, "watch:" .. work .. "=ok")
   has(said, "watch:" .. other .. "=ENOENT")
   has(said, "attribute:" .. other .. "=ENOENT")
+  -- The file system answers for the granted one: no such attribute (a tmpfs may keep none, EOPNOTSUPP).
+  local _, _, errno = testing.path_attribute(work, "user.none")
+  if errno == ENODATA then has(said, "attribute:" .. work .. "=" .. tostring(ENODATA)) end
 end

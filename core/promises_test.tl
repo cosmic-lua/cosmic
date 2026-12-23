@@ -915,14 +915,13 @@ end
 --- Below Landlock ABI 3 nothing holds a truncation but the write right an
 --- open's access mode asks of Landlock, so a process not held by a domain
 --- that handles truncation (`truncate_held`) is refused truncate, and
---- O_TRUNC beside O_RDONLY or the access mode 3, which ask none, and could
+--- O_TRUNC beside O_RDONLY, which asks none, and could
 --- otherwise empty any file its user may write. What truncates only a file
 --- open to write stays.
 local function test_a_truncation_by_path_is_allowed_only_where_landlock_holds_it()
   local by_path = {
     call("truncate", "EPERM", 0, 0),
-    call("open", "EPERM", 0, O_TRUNC), call("open", "EPERM", 0, O_TRUNC | 3),
-    call("openat", "EPERM", -100, 0, O_TRUNC), call("openat", "EPERM", -100, 0, O_TRUNC | 3),
+    call("open", "EPERM", 0, O_TRUNC), call("openat", "EPERM", -100, 0, O_TRUNC),
     call("openat", "EPERM", -100, 0, O_CREAT | O_TRUNC, 0x1a4),
   }
   local held: mut {Case} = {}
@@ -933,7 +932,7 @@ local function test_a_truncation_by_path_is_allowed_only_where_landlock_holds_it
     call("ftruncate", "allow", 3, 0), call("creat", "allow", 0, 0x1a4),
     call("open", "allow", 0, O_TRUNC | 1), call("open", "allow", 0, O_TRUNC | 2),
     call("openat", "allow", -100, 0, O_TRUNC | 1), call("openat", "allow", -100, 0, O_TRUNC | 2),
-    call("openat", "allow", -100, 0, O_CREAT | O_TRUNC | 1, 0x1a4), call("openat", "allow", -100, 0, 3),
+    call("openat", "allow", -100, 0, O_CREAT | O_TRUNC | 1, 0x1a4),
     -- The mode is held to no special bit either way.
     call("openat", "EPERM", -100, 0, O_CREAT | O_TRUNC | 1, 0x9ed),
     call("open", "EPERM", 0, O_CREAT | O_TRUNC, 0x4ed),
@@ -955,6 +954,22 @@ local function test_a_truncation_by_path_is_allowed_only_where_landlock_holds_it
   -- No other hold stands in for it.
   holds_on_both({}, by_path, { scoped = true, unix_held = true, limits_held = true,
     pids_held = true, network_held = true, unix = true, inet = true })
+end
+
+--- An open to neither read nor write, the access mode 3, asks no right of
+--- Landlock and gives a descriptor of the file all the same: refused,
+--- whatever else is held.
+local function test_an_open_for_neither_reading_nor_writing_is_refused()
+  local promise_sets: {{string}} = { {}, { "fork", "jit", "fattr" }, { "setid" }, { "nest" } }
+  for _, promises in ipairs(promise_sets) do
+    for _, held in ipairs({ false, true }) do
+      holds_on_both(promises, {
+        call("open", "EPERM", 0, 3), call("openat", "EPERM", -100, 0, 3),
+        call("open", "EPERM", 0, 3 | O_CREAT, 0x1a4), call("openat", "EPERM", -100, 0, 3 | O_TRUNC),
+        call("open", "allow", 0, 0), call("openat", "allow", -100, 0, 1), call("openat", "allow", -100, 0, 2),
+      }, { truncate_held = held, names_held = held })
+    end
+  end
 end
 
 --- Landlock holds neither a watch nor a read of an extended attribute by

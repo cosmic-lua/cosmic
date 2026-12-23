@@ -101,11 +101,10 @@ unsigned cosmic_promise_named (const char *name);
  *   queueing among them, which reach nothing of the host's.
  * - `COSMIC_HELD_TRUNCATE`: the process is in a Landlock domain that
  *   handles LANDLOCK_ACCESS_FS_TRUNCATE (ABI 3). truncate is then allowed,
- *   and open and openat with O_TRUNC in any access mode. Without it
+ *   and open and openat with O_TRUNC beside O_RDONLY. Without it
  *   nothing holds a truncation by path but the right to write that an
  *   open's access mode asks: truncate is refused, and so is O_TRUNC
- *   beside O_RDONLY or the access mode 3, which ask no write right of
- *   Landlock. ftruncate, creat and O_TRUNC beside O_WRONLY or O_RDWR stay,
+ *   beside O_RDONLY, which asks no write right of Landlock. ftruncate, creat and O_TRUNC beside O_WRONLY or O_RDWR stay,
  *   since each truncates only a file opened to write.
  * - `COSMIC_HELD_NAMES`: the process is in a root of its own that shows
  *   only what it was granted. inotify is then allowed, and so are the calls

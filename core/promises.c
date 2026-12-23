@@ -27,8 +27,8 @@
  * `jit`, `fattr`, `nest`) and the basics every program has, for a sandbox
  * whose paths Landlock holds (or, under `nest`, whose root does): a call that opens, creates or changes a file is a
  * basic, since which files it reaches is Landlock's to say. Landlock does
- * not cover the calls that only look (stat, access, readlink, statfs);
- * only a root of the program's own that leaves the files out (`isolate
+ * not cover the calls that only look (stat, access, readlink, statfs,
+ * file_getattr); only a root of the program's own that leaves the files out (`isolate
  * file`) hides what they would report. Nor does it cover a file's extended
  * attributes by path, or inotify, which tell more than that: what an
  * attribute holds, and the names a directory's files get. The filter
@@ -197,8 +197,9 @@ enum rule {
   RULE_SOCKET_UNIX_INET,
   RULE_SOCKET_INET_ROUTE,
   RULE_SOCKET_UNIX_INET_ROUTE,
-  /* open and openat: never a special mode bit, and O_TRUNC only where
-   * the access mode writes; the `_TRUNCATE` ones take O_TRUNC in any. */
+  /* open and openat: never a special mode bit or the access mode 3, and
+   * O_TRUNC only where the access mode writes; the `_TRUNCATE` ones take
+   * O_TRUNC beside O_RDONLY too. */
   RULE_OPEN,
   RULE_OPENAT,
   RULE_OPEN_TRUNCATE,
@@ -239,9 +240,11 @@ struct grant {
  *   ruleset -- that make a unix socket harmless (COSMIC_HELD_UNIX)
  *   or the caller names the families (`sockets`).
  * - vmsplice.
- * - truncate, and open and openat with O_TRUNC beside O_RDONLY or the
- *   access mode 3, unless a Landlock ruleset that handles truncation holds
- *   the process (COSMIC_HELD_TRUNCATE).
+ * - truncate, and open and openat with O_TRUNC beside O_RDONLY, unless a
+ *   Landlock ruleset that handles truncation holds the process
+ *   (COSMIC_HELD_TRUNCATE).
+ * - open and openat with the access mode 3, which opens a file neither to
+ *   read nor to write, so that Landlock asks no right for it.
  * - The never-allowed set (ptrace, bpf, io_uring, ...), which no table names.
  *
  * `clone3` and `openat2` fail with ENOSYS: the filter cannot read the
@@ -332,9 +335,10 @@ static const struct grant basics[] = {
   /* Files: Landlock holds the paths, and the filter holds a mode to none
    * with a setuid or setgid bit. truncate, and O_TRUNC in an
    * access mode that does not write, wait on COSMIC_HELD_TRUNCATE. The
-   * extended attributes are read of a file opened to read (an O_PATH
-   * descriptor is refused, EBADF), which Landlock holds; by path they wait
-   * on COSMIC_HELD_NAMES. */
+   * extended attributes are read of a file opened to read or to write,
+   * which Landlock holds: an open for neither, the access mode 3, is
+   * refused, and an O_PATH descriptor reads none (EBADF). By path they
+   * wait on COSMIC_HELD_NAMES. */
   R(open, OPEN), R(openat, OPENAT), R(creat, MODE1), R(openat2, ENOSYS),
   A(stat), A(fstat), A(lstat), A(newfstatat), A(statx), A(statfs), A(fstatfs),
   A(access), A(faccessat), A(faccessat2), A(readlink), A(readlinkat),
@@ -838,17 +842,19 @@ static void rule_block (struct builder *b, enum rule rule, uint32_t pid, enum co
     case RULE_OPEN_TRUNCATE:
     case RULE_OPENAT_TRUNCATE: {
       uint32_t flags = rule == RULE_OPEN || rule == RULE_OPEN_TRUNCATE ? 1 : 2;
-      if (rule == RULE_OPEN || rule == RULE_OPENAT) {
-        /* O_TRUNC beside O_RDONLY, or beside the access mode 3, which
-         * reads and writes neither: Landlock below ABI 3 asks such an
-         * open for no write right, yet the kernel truncates the file. */
+      bool truncates = rule == RULE_OPEN_TRUNCATE || rule == RULE_OPENAT_TRUNCATE;
+      /* The access mode 3, which reads and writes neither: Landlock asks
+       * no right of such an open, yet its descriptor is of the file. */
+      load(&k, DATA_ARGUMENT(flags) + DATA_LOW);
+      mask(&k, O_ACCMODE_BITS);
+      test(&k, OP_EQ, O_ACCMODE_BITS, JUMP_DENY, truncates && setid ? JUMP_ALLOW : JUMP_NEXT);
+      if (!truncates) {
+        /* O_TRUNC beside O_RDONLY: Landlock below ABI 3 asks such an open
+         * for no write right, yet the kernel truncates the file. */
         load(&k, DATA_ARGUMENT(flags) + DATA_LOW);
         mask(&k, O_TRUNC_BIT | O_ACCMODE_BITS);
-        test(&k, OP_EQ, O_TRUNC_BIT, JUMP_DENY, JUMP_NEXT);
-        test(&k, OP_EQ, O_TRUNC_BIT | O_ACCMODE_BITS, JUMP_DENY,
-             setid ? JUMP_ALLOW : JUMP_NEXT);
+        test(&k, OP_EQ, O_TRUNC_BIT, JUMP_DENY, setid ? JUMP_ALLOW : JUMP_NEXT);
       }
-      /* With `setid` the truncating rules are RULE_ALLOW (program_for). */
       if (setid) break;
       /* A mode is read only where the call creates a file. */
       load(&k, DATA_ARGUMENT(flags) + DATA_LOW);
@@ -1042,8 +1048,6 @@ static size_t program_for (struct cosmic_insn *out, enum cosmic_arch arch,
      * flags and file type. */
     for (int call = 0; call < CALL_COUNT; call++)
       if (rules[call] == RULE_MODE1 || rules[call] == RULE_MODE2) rules[call] = RULE_ALLOW;
-    if (rules[CALL_open] == RULE_OPEN_TRUNCATE) rules[CALL_open] = RULE_ALLOW;
-    if (rules[CALL_openat] == RULE_OPENAT_TRUNCATE) rules[CALL_openat] = RULE_ALLOW;
   }
 
   /* The calls this architecture has a number for, in number order. */
