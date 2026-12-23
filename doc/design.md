@@ -294,8 +294,7 @@ are two headers in the same grammar:
   [`cosmic.child`], [`cosmic.proc`], [`cosmic.poll`], [`cosmic.signal`],
   [`cosmic.sandbox`] and [`cosmic.http.h1`] do. in internal/build, what
   starts, holds or runs a test's worker does, with
-  [`internal/build/compile_fanout.tl`] and
-  [`internal/build/sandbox_probe.tl`]. so do tests, their fixtures and
+  [`internal/build/compile_fanout.tl`]. so do tests, their fixtures and
   their fakes.
 
 the annotation grammar is LuaCATS: `---@param`, `---@return`,
@@ -1262,10 +1261,7 @@ each worker sandboxed where the kernel can (above), so a test cannot
 reach the network by accident. it says how it holds the workers as it
 starts (`test: sandbox: ...`). CI requires the fence: where
 `COSMIC_CI_REQUIRE_SANDBOX=1`, `cosmic test` fails where no sandbox
-can hold a worker, rather than run it unsandboxed. CI's Linux legs
-also run [`internal/build/sandbox_probe.tl`]. it reports in Markdown what the
-host can hold a child to, and CI writes that report to the run's
-summary. intended: `cosmic build` and `cosmic test` fence their own
+can hold a worker, rather than run it unsandboxed. intended: `cosmic build` and `cosmic test` fence their own
 processes with the sandbox core, so a build cannot read outside its
 tree. intended: the sandbox's conformance matrix runs on every lane
 ("the sandbox", below).
@@ -2196,7 +2192,6 @@ with the status `proposed`.
 [`internal/build/embed.tl`]: ../internal/build/embed.tl
 [`internal/build/markers.tl`]: ../internal/build/markers.tl
 [`internal/build/positions.tl`]: ../internal/build/positions.tl
-[`internal/build/sandbox_probe.tl`]: ../internal/build/sandbox_probe.tl
 [`internal/build/vendor_libs.zig`]: ../internal/build/vendor_libs.zig
 [`Json.TextLayout`]: ../cosmic/json.tl
 [`lang.boundary_checks`]: ../lang/boundary_checks.tl

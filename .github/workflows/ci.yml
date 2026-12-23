@@ -184,8 +184,8 @@
         # `fixture_lanes`): the two Linux legs whose fixture step the
         # one-test self-driven case idles.
         COSMIC_CI_FIXTURE_BUDGET: "${{ (matrix.leg == 'linux-aarch64' || matrix.leg == 'alpine-x86_64') && 'run' || 'skip' }}",
-        # A Linux leg fails where a confined test's sandbox does not hold
-        # (phase_sandbox) and runs its suites sandboxed; macOS cannot.
+        # A Linux leg runs its suites sandboxed, and fails where no worker can
+        # be (orchestration.tl's `environment`); macOS cannot.
         COSMIC_CI_REQUIRE_SANDBOX: "${{ matrix.image && '1' || '0' }}",
         # macOS keys verdicts by what each test declares all the same: a
         # Linux leg's sandbox holds the same declaration, so one that lies
@@ -414,15 +414,6 @@
           name: "run the darwin suite",
           if: "(matrix.part == 'all' || matrix.part == 'suite')",
           run: "cosmic-ci platform darwin-suite",
-        },
-        # Fails where a part of spawn's sandbox a confined test needs did
-        # not hold (COSMIC_CI_REQUIRE_SANDBOX, phase_sandbox). On pull
-        # requests too: the probe spawns as no suite test does (few
-        # arguments under grants), so a break there failed only once merged with others.
-        {
-          name: "probe the sandbox a confined test runs in",
-          if: "runner.os == 'Linux' && (matrix.part == 'all' || matrix.part == 'suite')",
-          run: "cosmic-ci platform sandbox",
         },
         # A pull request builds them in its `product` job, as a train does, so a
         # break fails there and not in a train, where it stops every

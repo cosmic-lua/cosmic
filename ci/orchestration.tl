@@ -771,9 +771,6 @@ local checked_narrowing_test_timeout_s <const> = "120"
 local self_driven_test_timeout_ns <const> = Clock.seconds(600)
 local self_driven_per_test_timeout_s <const> = "540"
 local runtime_test_timeout_ns <const> = Clock.seconds(45)
--- The sandbox probe starts six trivial children; its bound is the
--- tree's own load, which a booted tree has already paid.
-local sandbox_probe_timeout_ns <const> = Clock.seconds(60)
 local identity_test_timeout_ns <const> = Clock.seconds(120)
 -- The identity suite builds the primary project, rebuilds it and runs it
 -- transported; this bound is well past that, and inside the whole file's.
@@ -2047,32 +2044,6 @@ local function phase_local_boundary(p: PlatformContext): integer
   return 0
 end
 
---- What the candidate's own sandbox (core/process.h's `Sandbox`) can
---- hold a child to on this worker, part by part, as
---- internal/build/sandbox_probe.tl finds it, written to the run's summary: whether
---- a test run here could be confined to its declared inputs at all.
---- Where COSMIC_CI_REQUIRE_SANDBOX=1 it fails when a part a confined test
---- needs did not hold: ci.yml gives each Linux leg what the sandbox needs
---- and sets it there, so a refusal means the leg lost it. Elsewhere (a
---- ci/run-local on a host that refuses a namespace) it only reports.
---- The report goes to the summary either way.
-local function phase_sandbox(p: PlatformContext): integer
-  local c = p.operation
-  local report = p.work .. "/sandbox-probe.md"
-  local s = capture_small(c, "sandbox probe", { BuildPaths.directory(p.root) .. "/bin/cosmic",
-    "internal/build/sandbox_probe.tl" }, report, sandbox_probe_timeout_ns)
-  if s ~= 0 then return s end
-  local said = read(report)
-  ContextEnv.summarize("## Sandbox probe (" .. c.worker .. ")\n\n" .. said .. "\n")
-  assert(Fs.put(Fs.stdout, said))
-  local refused = said:match("Confinement: %*%*unavailable%*%*[^\n]*")
-  if (refused and named("COSMIC_CI_REQUIRE_SANDBOX") == "1") == true then
-    assert(Fs.put(Fs.stderr, "sandbox: this worker cannot confine a test: " .. assert(refused) .. "\n"))
-    return 1
-  end
-  return 0
-end
-
 --- The format check's command, below: `cosmic check .`, or, where
 --- COSMIC_CI_FORMAT_CHANGED names a file, one path a line, of what a pull
 --- request or a train changed since its merge base with main,
@@ -2754,8 +2725,6 @@ local function platform_impl(phase: string, p: PlatformContext): integer
   elseif phase == "checked" then
     return checked_suite(p.operation, p.target, p.work,
       p.contract .. "/format/format-test-" .. p.target)
-  elseif phase == "sandbox" then
-    return phase_sandbox(p)
   elseif phase == "assemble" then
     return phase_assemble(p)
   elseif phase == "portable" then

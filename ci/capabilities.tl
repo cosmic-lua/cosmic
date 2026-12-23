@@ -22,9 +22,8 @@
 --- - Every Linux leg's kernel (an Ubuntu 24.04 runner's) lists a
 ---   process's children in /proc, CONFIG_PROC_CHILDREN.
 --- - Every Linux leg holds Landlock; the bare `landlock` (ABI 1 or
----   later) is promised. The sandbox probe's "Landlock ABI" row in each
----   leg's summary says the ABI its kernel gives, the N up to which a
----   leg can promise `landlock:N` in the change that first requires it.
+---   later) is promised. A change that first requires a later one promises
+---   `landlock:N`, and a leg whose kernel gives less fails and names the ABI it has.
 --- - Every leg boots every core (`-Dboot-cores=all`,
 ---   ci.orchestration), so the modules that need a tool of the
 ---   portable programs run on all of them (`all_cores`).
