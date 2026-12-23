@@ -1,6 +1,7 @@
 --- cosmic.http.multipart: browser-shaped bodies, the delimiter split across
 --- reads, and each way a hostile body is refused.
 
+local Bench = require("cosmic.bench")
 local Clock = require("cosmic.clock")
 local Multipart = require("cosmic.http.multipart")
 local Stream = require("cosmic.stream")
@@ -351,3 +352,16 @@ local function test_a_closed_parser_hands_out_no_more_of_a_part()
   local data, why = first.body:read()
   assert(data == nil and tostring(why):find("closed") ~= nil, why)
 end
+
+--- Forms of `parts` files of `size` bytes, each read whole.
+local function read_forms(b: Bench.B, parts: integer, size: integer)
+  local one = part('form-data; name="f"; filename="cat.png"', ("\1\2\3xabyz"):rep(size // 8), "Content-Type: image/png\r\n")
+  local text = one:rep(parts) .. close_it()
+  b.reset()
+  for _ = 1, b.n do
+    assert(#assert(parse(text, 16384)) == parts)
+  end
+end
+
+local function bench_read_20_small_parts(b: Bench.B) read_forms(b, 20, 32) end
+local function bench_read_a_part_of_1_mib(b: Bench.B) read_forms(b, 1, 1024 * 1024) end
