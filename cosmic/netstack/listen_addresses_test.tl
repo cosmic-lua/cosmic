@@ -5,30 +5,16 @@
 
 local Clock = require("cosmic.clock")
 local Net = require("cosmic.net")
-local Netstack = require("cosmic.netstack")
+local type Netstack = require("cosmic.netstack")
 local Packet = require("cosmic.netstack.packet")
 local Poll = require("cosmic.poll")
+local NetstackFixture = require("internal.build.netstack_fixture")
 
 local A4 <const> = "100.64.0.1"
 local B4 <const> = "100.64.0.2"
 local VIP4 <const> = "100.100.0.5"
 local VIP6 <const> = "fd7a:115c:a1e0::5"
 local WAIT <const> = Clock.seconds(10)
-
---- Two stacks, each sending to the other.
-local function pair(): Netstack.Stack, Netstack.Stack
-  local a, b: Netstack.Stack?, Netstack.Stack? = nil, nil
-  local made_a = assert(Netstack.new({
-    addresses = { A4, "fd7a:115c:a1e0::1" },
-    output = function(packet: string) assert(b):input(packet) end,
-  }))
-  local made_b = assert(Netstack.new({
-    addresses = { B4, "fd7a:115c:a1e0::2" },
-    output = function(packet: string) assert(a):input(packet) end,
-  }))
-  a, b = made_a, made_b
-  return made_a, made_b
-end
 
 --- Accepts one connection on `listener` and writes `word` to it.
 local function answer(listener: Netstack.Listener, word: string)
@@ -47,7 +33,8 @@ local function read_from(stack: Netstack.Stack, host: string, port: integer): st
 end
 
 local function test_a_listener_takes_connections_at_its_own_addresses_alone()
-  local a, b = pair()
+  local stacks = NetstackFixture.pair()
+  local a, b = stacks.a, stacks.b
   Poll.run(function()
     Poll.spawn(function() a:run() end)
     Poll.spawn(function() b:run() end)
@@ -93,7 +80,8 @@ local function test_a_listener_takes_connections_at_its_own_addresses_alone()
 end
 
 local function test_a_service_address_takes_tcp_alone()
-  local a, b = pair()
+  local stacks = NetstackFixture.pair()
+  local a, b = stacks.a, stacks.b
   Poll.run(function()
     local _service <close> = assert(b:listen(53, { addresses = { VIP4 } }))
     local _socket <close> = assert(b:datagram(53))
@@ -111,7 +99,7 @@ local function test_a_service_address_takes_tcp_alone()
 end
 
 local function test_listen_refuses_bad_addresses()
-  local _, b = pair()
+  local b = NetstackFixture.pair().b
   local function refusal(addresses: {string}): string
     local listener, why = b:listen(80, { addresses = addresses })
     assert(listener == nil)
@@ -137,7 +125,8 @@ end
 --- port, queued or accepted, alone; and a connection taken at a service
 --- address lasts past its listener, to the peer's FIN.
 local function test_closing_a_listener_leaves_the_others_connections()
-  local a, b = pair()
+  local stacks = NetstackFixture.pair()
+  local a, b = stacks.a, stacks.b
   Poll.run(function()
     Poll.spawn(function() a:run() end)
     Poll.spawn(function() b:run() end)

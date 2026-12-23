@@ -9,33 +9,19 @@ local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Http = require("cosmic.http")
 local Net = require("cosmic.net")
-local Netstack = require("cosmic.netstack")
+local type Netstack = require("cosmic.netstack")
 local Poll = require("cosmic.poll")
 local Server = require("cosmic.http.server")
 local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 local Tls = require("cosmic.tls")
+local NetstackFixture = require("internal.build.netstack_fixture")
 
 Test.policy{ grants = { { path = "testdata/tls", letters = "r" } }, loopback = { "127.0.0.1" } }
 
 --- The fixture `name` of testdata/tls.
 local function fixture(name: string): string
   return (assert(Fs.read("testdata/tls/" .. name)))
-end
-
---- Two stacks, each sending to the other, at addresses of their own.
-local function pair(): Netstack.Stack, Netstack.Stack
-  local a, b: Netstack.Stack?, Netstack.Stack? = nil, nil
-  local made_a = assert(Netstack.new({
-    addresses = { "100.64.1.1" },
-    output = function(packet: string) assert(b):input(packet) end,
-  }))
-  local made_b = assert(Netstack.new({
-    addresses = { "100.64.1.2" },
-    output = function(packet: string) assert(a):input(packet) end,
-  }))
-  a, b = made_a, made_b
-  return made_a, made_b
 end
 
 --- What a test asks of the server and the client.
@@ -56,7 +42,8 @@ end
 --- Serves `setup.handle` at each of `setup.ports` of b, and runs
 --- `setup.client` in a task of the same run; stops all once it returns.
 local function served(setup: Setup)
-  local a, b = pair()
+  local stacks = NetstackFixture.pair()
+  local a, b = stacks.a, stacks.b
   local listening: mut {Netstack.Listener} = {}
   for _, port in ipairs(setup.ports) do
     listening[#listening + 1] = assert(b:listen(port))
@@ -95,7 +82,7 @@ local function to_b(a: Netstack.Stack, asked: mut {string}): function(host: stri
   return function(host: string, port: integer): (Net.Conn) | (nil, Failure)
     local line = host .. ":" .. tostring(port)
     asked[#asked + 1] = line
-    return a:dial("100.64.1.2", port, { timeout_ns = Clock.seconds(10) })
+    return a:dial("100.64.0.2", port, { timeout_ns = Clock.seconds(10) })
   end
 end
 
@@ -121,7 +108,7 @@ local function test_a_request_goes_over_a_dialed_stack_connection()
     end,
   })
   assert(table.concat(asked, ",") == "peer.test:80,peer.test:80", table.concat(asked, ","))
-  assert(table.concat(seen, ",") == "POST /echo peer.test 100.64.1.1,GET /big peer.test 100.64.1.1",
+  assert(table.concat(seen, ",") == "POST /echo peer.test 100.64.0.1,GET /big peer.test 100.64.0.1",
     table.concat(seen, ","))
 end
 
@@ -415,7 +402,7 @@ local function test_a_connection_kept_from_an_earlier_run_gives_way_to_a_new_one
   local asked = 0
   local dial = function(_: string, port: integer): (Net.Conn) | (nil, Failure)
     asked = asked + 1
-    return assert(current):dial("100.64.1.2", port, { timeout_ns = Clock.seconds(10) })
+    return assert(current):dial("100.64.0.2", port, { timeout_ns = Clock.seconds(10) })
   end
   for round = 1, 2 do
     served({
@@ -495,7 +482,7 @@ end
 local function test_a_timeout_is_not_hidden_by_a_kept_connection_given_up()
   local current: Netstack.Stack? = nil
   local dial = function(_: string, port: integer): (Net.Conn) | (nil, Failure)
-    return assert(current):dial("100.64.1.2", port, { timeout_ns = Clock.seconds(10) })
+    return assert(current):dial("100.64.0.2", port, { timeout_ns = Clock.seconds(10) })
   end
   for round = 1, 2 do
     served({
@@ -1081,11 +1068,12 @@ local function test_a_connection_of_an_ended_run_is_not_used_though_it_looks_ope
   local current: Netstack.Stack? = nil
   local dial = function(_: string, port: integer): (Net.Conn) | (nil, Failure)
     asked = asked + 1
-    return assert(current):dial("100.64.1.2", port, { timeout_ns = Clock.seconds(5) })
+    return assert(current):dial("100.64.0.2", port, { timeout_ns = Clock.seconds(5) })
   end
   for round = 1, 2 do
     Poll.run(function()
-      local a, b = pair()
+      local stacks = NetstackFixture.pair()
+      local a, b = stacks.a, stacks.b
       current = a
       local listener = assert(b:listen(80))
       local tasks = {
@@ -1189,12 +1177,13 @@ local function test_a_connection_is_of_the_run_that_dialed_it()
   local stack: Netstack.Stack? = nil
   local dial = function(_: string, port: integer): (Net.Conn) | (nil, Failure)
     asked = asked + 1
-    return assert(stack):dial("100.64.1.2", port, { timeout_ns = Clock.seconds(5) })
+    return assert(stack):dial("100.64.0.2", port, { timeout_ns = Clock.seconds(5) })
   end
   local opened: Http.Response? = nil
   local function round(client: function())
     Poll.run(function()
-      local a, b = pair()
+      local stacks = NetstackFixture.pair()
+      local a, b = stacks.a, stacks.b
       stack = a
       local listener = assert(b:listen(80))
       local tasks = {

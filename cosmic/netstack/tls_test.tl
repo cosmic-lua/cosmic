@@ -6,11 +6,11 @@
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local Net = require("cosmic.net")
-local Netstack = require("cosmic.netstack")
 local Poll = require("cosmic.poll")
 local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 local Tls = require("cosmic.tls")
+local NetstackFixture = require("internal.build.netstack_fixture")
 
 Test.policy{ grants = { { path = "testdata/tls", letters = "r" } } }
 
@@ -31,25 +31,11 @@ local function trusting(): Tls.Client
   return (assert(Tls.client({ roots = "none", ca = fixture("ca.pem") })))
 end
 
---- Two stacks, each sending to the other.
-local function pair(): Netstack.Stack, Netstack.Stack
-  local a, b: Netstack.Stack?, Netstack.Stack? = nil, nil
-  local made_a = assert(Netstack.new({
-    addresses = { "100.64.0.1" },
-    output = function(packet: string) assert(b):input(packet) end,
-  }))
-  local made_b = assert(Netstack.new({
-    addresses = { "100.64.0.2" },
-    output = function(packet: string) assert(a):input(packet) end,
-  }))
-  a, b = made_a, made_b
-  return made_a, made_b
-end
-
 --- Runs `server` on each connection to port 443 of b, and `client` with
 --- a connection a dialed to it, in one run; closes both stacks after.
 local function over_stacks(server: function(conn: Net.Conn), client: function(conn: Net.Conn))
-  local a, b = pair()
+  local stacks = NetstackFixture.pair()
+  local a, b = stacks.a, stacks.b
   Poll.run(function()
     Poll.spawn(function() a:run() end)
     Poll.spawn(function() b:run() end)
@@ -171,7 +157,8 @@ local function test_a_shutdown_right_after_a_large_write_ends_cleanly()
 end
 
 local function test_a_dialed_connections_timeout_bounds_its_handshake()
-  local a, b = pair()
+  local stacks = NetstackFixture.pair()
+  local a, b = stacks.a, stacks.b
   Poll.run(function()
     Poll.spawn(function() a:run() end)
     Poll.spawn(function() b:run() end)
@@ -240,7 +227,8 @@ end
 --- Net.serve serves a stack's listener of `listening` over TLS where
 --- `tls` is given, the handshake at the connection's first read.
 local function test_net_serve_serves_a_stack_listener_over_tls()
-  local a, b = pair()
+  local stacks = NetstackFixture.pair()
+  local a, b = stacks.a, stacks.b
   local said: mut {string} = {}
   assert(Net.serve{
     listeners = {},
