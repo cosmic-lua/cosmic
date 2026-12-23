@@ -1387,7 +1387,7 @@ local function epoll_of(loop: Loop): integer?
   end
   if epoll >= 0 then
     loop.epoll = -1
-    local _, _ = sys.close(epoll)
+    local _ = process.epoll_end(epoll)
   end
   -- Each instance is the run's as soon as it is made, with nothing between that may be refused memory: a run that ends
   -- there closes it.
@@ -1406,10 +1406,8 @@ local function epoll_of(loop: Loop): integer?
   for place = 1, count do
     local fd = assert(held[place])
     held[place] = -1
-    local _, _ = sys.close(fd)
+    local _ = process.epoll_end(fd)
   end
-  -- The run's own closes, which the next poll would read as a program's close of the new instance's number.
-  local _ = process.epoll_closed(-1)
   local made = loop.epoll
   if made < 0 then
     loop.epoll_none, loop.dirty = true, {}

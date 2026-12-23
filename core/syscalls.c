@@ -1239,8 +1239,7 @@ static void watch_bit (int fd, bool on) {
 /* The watched numbers closed since `epoll_closed` last read them, each
  * once until it is watched again, at most CLOSED_MOST: `closed_count`
  * past that says more were closed than are kept. A run's own close of
- * its instance (`epoll_end`) is left out, and a number is dropped as a
- * new instance takes it (`epoll_create`). */
+ * its instance (`epoll_end`) is left out. */
 #define CLOSED_MOST 4096
 static int closed_numbers[CLOSED_MOST];
 static int closed_count;
@@ -1269,13 +1268,18 @@ COSMIC_SYSCALL(epoll_closed, 1) {
   /* Told in one value, as the list is emptied: a failure between the two
    * would leave the caller to close what it cannot tell is another's. */
   lua_Integer epfd = luaL_checkinteger(L, 1);
-  bool kept = closed_count <= CLOSED_MOST && (epfd < 0 || epfd > INT_MAX || still_open((int)epfd));
-  if (closed_count == 0 || !kept) {
-    lua_pushboolean(L, kept);
+  luaL_argcheck(L, epfd >= -1 && epfd <= INT_MAX, 1, "a descriptor, or -1 for none");
+  if (closed_count == 0) {
+    lua_pushboolean(L, 1);
+    return 1;
+  }
+  /* Made first: what it runs may close more. */
+  lua_createtable(L, closed_count <= CLOSED_MOST ? closed_count : 0, 0);
+  if (!still_open((int)epfd)) {
+    lua_pushboolean(L, 0);
     closed_count = 0;
     return 1;
   }
-  lua_createtable(L, closed_count, 0);
   for (int i = 0; i < closed_count; i++) {
     lua_pushinteger(L, closed_numbers[i]);
     lua_rawseti(L, -2, i + 1);
@@ -1288,7 +1292,8 @@ COSMIC_SYSCALL(epoll_end, 1) {
   int epfd = cosmic_checkfd(L, 1);
   bool own = still_open(epfd);
   if (own) {
-    /* Its own close is no news to the next run. */
+    /* Its own close is no news to the run: the next instance most often
+     * takes the number. */
     int count = closed_count;
     cosmic_fd_closed(epfd);
     closed_count = count;
@@ -1314,14 +1319,6 @@ COSMIC_SYSCALL(epoll_create, 0) {
     fd = high;
   }
   watch_bit(fd, true);
-  /* A close noted of the number was of the file before, and must not be
-   * read as one of this instance. */
-  for (int i = 0; closed_count <= CLOSED_MOST && i < closed_count; i++) {
-    if (closed_numbers[i] != fd) continue;
-    closed_count--;
-    memmove(&closed_numbers[i], &closed_numbers[i + 1], (size_t)(closed_count - i) * sizeof closed_numbers[0]);
-    break;
-  }
   lua_pushinteger(L, fd);
   return 1;
 #else

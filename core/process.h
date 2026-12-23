@@ -541,12 +541,12 @@ COSMIC_SYSCALL(child_signal_fd, 0);
 /*
  * --- The numbers an epoll instance is on or a set holds ([`cosmic.sys`]'s `epoll_create`, `epoll_ctl` "add", until "del"; every number from 2^20) that were closed (`close`, a socket's close) or made another file's (`dup2`) since the last call, each once, in the order they were: the set keeps a closed descriptor's file while it is open elsewhere, and does not watch a file that took a number it watched, where its `poll` goes by the number. Past 4096 numbers it is false instead: the caller makes its set again, and gives up rather than closes an instance it cannot tell is its own. The read empties the list for the whole process, so one caller keeps it, cosmic/poll.tl's run, and none is public. A forked child starts with its parent's.
  * ---@param epfd integer the caller's own epoll instance, or -1 for none
- * ---@return {integer}|boolean closed the numbers, oldest first; true where there are none; false where `epfd` is one of them, or more were closed than are kept, so that the instance is not the caller's to close
+ * ---@return {integer}|boolean closed the numbers, oldest first; true where there are none; false where `epfd` is one of them, or more were closed than are kept, so that the instance is not the caller's to close, and it makes another for all it watches
  */
 COSMIC_SYSCALL(epoll_closed, 1);
 
 /*
- * --- Closes the epoll instance `epfd` as the run that made it ends, unless its number was closed or made another file's since `epoll_closed` last read them, or more numbers were than are kept: then a program may own it. It takes no memory, so it is not refused any.
+ * --- Closes the epoll instance `epfd` of the run that made it, a close `epoll_closed` does not tell of, unless its number was closed or made another file's since `epoll_closed` last read them, or more numbers were than are kept: then a program may own it. It takes no memory, so it is not refused any.
  * ---@param epfd integer the instance, from [`cosmic.sys`]'s `epoll_create`
  * ---@return boolean closed whether it was closed
  */

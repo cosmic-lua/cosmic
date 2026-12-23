@@ -2306,8 +2306,9 @@ local function test_epoll_closed_notes_only_numbers_a_set_holds()
   assert(then_closed == true, "a read empties the list")
 end
 
---- An instance is the caller's to close until its number is closed or made another file's: `epoll_closed` says so as it
---- reads, `epoll_end` leaves such a number alone, and a new instance on a number noted before is not taken for closed.
+--- An instance is the caller's to close until its number is closed or made another file's, another instance's too:
+--- `epoll_closed` says so as it reads, and `epoll_end` leaves such a number alone. `epoll_end`'s own close is not told
+--- of, so the next instance on the number is the caller's.
 local function test_an_epoll_instance_is_closed_only_while_it_is_the_callers()
   local made, _, _ = sys.epoll_create()
   if made == nil then
@@ -2316,22 +2317,24 @@ local function test_an_epoll_instance_is_closed_only_while_it_is_the_callers()
   end
   local epoll: integer = made
   local _ = process.epoll_closed(-1)
-  assert(sys.close(epoll))
+  assert(process.epoll_end(epoll), "the caller's own is closed")
   local again = assert(sys.epoll_create())
   assert(again == epoll, "the least free number is taken again")
-  assert(process.epoll_closed(again) == true, "the close was of the instance before")
+  assert(process.epoll_closed(again) == true, "the caller's own close is not told of")
   local ends = assert(sys.pipe())
   assert(sys.dup2(ends.reader, again))
   assert(not process.epoll_end(again), "the number is the program's")
   assert(sys.write(ends.writer, "x") == 1)
   assert(sys.read(again, 1) == "x", "a program's file on the number stays open")
   assert(process.epoll_closed(again) == false, "the number is the program's")
-  for _, fd in ipairs({ ends.reader, ends.writer, again }) do
-    local _, _ = sys.close(fd)
-  end
+  assert(sys.close(again))
+  local _ = process.epoll_closed(-1)
   local own = assert(sys.epoll_create())
-  assert(process.epoll_end(own))
-  local ok, _, _ = sys.close(own)
-  assert(not ok, "the caller's own instance was closed")
+  assert(sys.close(own))
+  local theirs = assert(sys.epoll_create())
+  assert(theirs == own and not process.epoll_end(own), "a program's instance on the number stays open")
+  for _, fd in ipairs({ ends.reader, ends.writer, theirs }) do
+    assert(sys.close(fd))
+  end
   local _ = process.epoll_closed(-1)
 end
