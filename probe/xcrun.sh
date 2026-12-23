@@ -5,17 +5,23 @@ local Clock = require("cosmic.clock")
 local sys = require("cosmic.sys")
 local dev = assert(sys.realpath("/var/db/xcode_select_link"))
 local tmp = assert(sys.realpath("/tmp")) .. "/xw"
-local _ = sys.mkdir(tmp, 448)
+local _, _ = sys.mkdir(tmp, 448)
 local app = dev:match("^(.*%.app)/") or dev
 local function try(name: string, argv: {string}, extra: {string:string}, tmpdir: boolean)
   local started = Clock.monotonic_ns()
-  local env: {string:string} = { PATH = "/usr/bin:/bin", HOME = tmp }
-  for k, v in pairs(extra) do env[k] = v end
+  local env: mut {string:string} = { PATH = "/usr/bin:/bin", HOME = tmp }
+  for k, v in pairs(extra) do
+    env[k] = v
+  end
   local r, why = Child.run(argv, { cwd = tmp, stdout = "capture", stderr = "capture", stdin = "null", timeout_ns = Clock.seconds(40),
     policy = { grants = { { profile = "system" }, { profile = "programs" }, { calls = "fork" }, { path = app, letters = "rx" }, { path = tmp, letters = "rwc" } },
       setup = { set_env = env, tmp = tmpdir } } })
   print("== " .. name, (Clock.monotonic_ns() - started) // 1000000, "ms")
-  if r == nil then print("no start: " .. tostring(why)) else print(r.code, r.signal, r.timed_out, (r.stdout or ""):sub(1, 600), (r.stderr or ""):sub(1, 1500)) end
+  if r == nil then
+    print("no start: " .. tostring(why))
+  else
+    print(r.code, r.signal, r.timed_out, (r.stdout or ""):sub(1, 600), (r.stderr or ""):sub(1, 1500))
+  end
 end
 for _, t in ipairs({ false, true }) do
   print("---- tmp", t)
