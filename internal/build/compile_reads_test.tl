@@ -216,7 +216,7 @@ end
 local function test_what_takes_a_template_reads_only_the_types_its_code_names_of_the_safe_values()
   local safe = "local record Html\n  type SafeHtml = string\n  type SafeAttr = string\n  type SafeUrl = string\n  type SafeUrlPart = string\n" ..
     "  type SafeJson = string\n  type SafeSelector = string\n  type SafeTrigger = string\n  type SafeResourceUrl = string\nend\n" ..
-    "function Html.filled(v: string): boolean return v ~= \"\" end\nfunction Html.join(v: string): string return v end\nreturn Html\n"
+    "function Html.join(v: string): string return v end\nreturn Html\n"
   local joined = safe:gsub("join%(v: string", "join(v: integer")
   local slots = "local record Slots\nend\nfunction Slots.filled(v: string): boolean return v ~= \"\" end\nreturn Slots\n"
   for _, module in ipairs({ "cosmic.template", "cosmic.template.html" }) do
