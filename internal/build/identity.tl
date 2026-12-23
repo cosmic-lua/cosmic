@@ -36,9 +36,13 @@ local record identity
   end
 
   --- What a compile and a verdict are functions of, beyond their own
-  --- inputs. All three are computed over the tree being built and carried
+  --- inputs. All are computed over the tree being built and carried
   --- by its portable projection, so a tool always names what it actually
   --- is.
+  ---
+  --- All but `runtime_basis` hold only modules a walk over `require` reaches, as the binary records them
+  --- ([`CodeHash.staged`]). None is a declaration of a C module (`.d.tl`), which is no code: what it decides of the Lua
+  --- that a module compiles to is in that module's compile key.
   ---
   --- `compiler` is what turns source into bytecode: the build's own
   --- modules a compile or a parse runs to decide what it stores
@@ -71,7 +75,7 @@ local record identity
   --- `stamper` is the code that works out the stamps a tool's database
   --- carries ([`internal.build.stamps`]): that module and everything it requires
   --- ([`identity.modules`]), each by its code text, and the core
-  --- image. A tool writes stamps into the database of a tree only where the
+  --- image. A stale tool that rebuilds a tree writes stamps into its database only where the
   --- tree's stamping code is its own by this identity, so an edit to a
   --- comment in it has no rebuilt tool write its database again.
   record Identities
@@ -377,14 +381,14 @@ local core_sources <const> = "(path GLOB 'core/*' AND NOT path GLOB 'core/*.tl')
 --- functions they add (`deflate`, `sha256`, the vector functions), the hashes, the compressors, and the decoders the
 --- rows of the CA roots and revocations are parsed with (JSON, base64), and the store and regular expressions the
 --- writer's modules call, with what they include that holds code (regex.c's tables of Unicode, the inline helpers of
---- bytes.h, chars.h, guard.h and text.h). A C-only edit to one of them moves [`identity.writer_code`] and the links'
+--- bytes.h, chars.h, guard.h, meta.h, text.h and words.h). A C-only edit to one of them moves [`identity.writer_code`] and the links'
 --- code identity (`links_image`), so no projection is reused and no link stays resolved across it; an edit to any other
 --- core C file does not.
 local projection_core <const> = "path IN (" ..
   "'core/compress.c', 'core/compress.h', 'core/crypto.c', 'core/crypto.h', 'core/hash.c', 'core/hash.h', " ..
   "'core/json.c', 'core/json.h', 'core/regex.c', 'core/regex.h', 'core/regex_unicode.c', " ..
-  "'core/simd_text.cpp', 'core/simd_text.h', 'core/bytes.h', 'core/chars.h', 'core/guard.h', 'core/text.h', " ..
-  "'core/sqlite.c', 'core/sqlite.h', 'core/store.c', 'core/store.h', 'core/vector.c', 'core/vector.h', " ..
+  "'core/simd_text.cpp', 'core/simd_text.h', 'core/bytes.h', 'core/chars.h', 'core/guard.h', 'core/meta.h', 'core/text.h', " ..
+  "'core/words.h', 'core/sqlite.c', 'core/sqlite.h', 'core/store.c', 'core/store.h', 'core/vector.c', 'core/vector.h', " ..
   "'core/vfs.c', 'core/vfs.h')"
 
 --- The row of `meta` [`identity.record_fingerprint`] writes beside `image_hash`: the same hash with the core's own C
@@ -396,8 +400,8 @@ local links_image <const> = "links_image"
 
 --- The rest of what the image hash holds beside the seed: how the core is built (build.zig, the zig pin) and laid out,
 --- and the vendored trees' pins and patches -- the SQLite, zlib and zstd whose bytes a projection holds.
-local image_rest <const> = "path IN ('build.zig', 'internal/build/aws_lc.zig', 'build.zig.zon', " ..
-  "'bin/zig', 'bin/zig.pin', 'internal/build/artifact.tl', 'internal/build/launcher.tl', " ..
+local image_rest <const> = "path IN ('build.zig', 'internal/build/aws_lc.zig', 'internal/build/vendor_libs.zig', " ..
+  "'build.zig.zon', 'bin/zig', 'bin/zig.pin', 'internal/build/artifact.tl', 'internal/build/launcher.tl', " ..
   "'internal/build/patch.tl', 'internal/build/tree.tl', 'internal/build/seed.txt') OR " ..
   "path GLOB 'vendor/*/PIN' OR " ..
   "path GLOB 'patch/*'"
@@ -564,41 +568,6 @@ local pins <const> =
   "ORDER BY path) FROM tool WHERE path = 'vendor/lua/PIN' " ..
   "OR path IN ('lang/prelude.d.tl', 'lang/stdlib.d.tl') OR path GLOB 'patch/lua/*'), '')"
 
---- What a module of the tree in the working database requires, as
---- `requires` holds of its source: the walks of the identities ([`identity.modules`]) take over it.
-local function requires_in(db: Database): CodeWalk.Requires
-  -- Every module's names are read at the first walk's first step: a query
-  -- for each of the some three hundred modules a walk reaches took a tenth
-  -- of a second a build.
-  local held: mut {{string:{string}}} = {}
-  return function(name: string): ({string}) | (nil, Failure)
-    local all = held[1]
-    if all == nil then
-      local rows, rows_trouble = db:rows(
-        "SELECT DISTINCT i.path, r.name FROM inputs i " ..
-          "JOIN requires r ON r.source_hash = i.source_hash ORDER BY i.path, r.name")
-      if rows == nil then return nil, rows_trouble end
-      local read: mut {string:mut {string}} = {}
-      for _, row in ipairs(rows) do
-        local list = read[row:text(1)] or {}
-        read[row:text(1)] = list
-        local second = row:text(2)
-        list[#list + 1] = second
-      end
-      held[1] = read
-      all = read
-    end
-    local found = all[name]
-    local required: mut {string} = {}
-    if found ~= nil then
-      for i, item in ipairs(found) do
-        required[i] = item
-      end
-    end
-    return required
-  end
-end
-
 -- The lexer is the seed's (lang/lexer.tl is in internal/build/seed.txt), which the image hash covers, and internal.build.code_text, which
 -- is not: the key is both, the image hash and the hash of the running tool's own internal.build.code_text bytecode. A rebuild
 -- that changes neither lexes alike, so its cached code hashes stand. The boot hash, which moves with every module of
@@ -620,8 +589,7 @@ identity.lexed_by = function(): string?
 end
 
 --- The hash of the code of each of `names` the tree holds, by path: the hash of a module's code text
---- ([`internal.build.code_text`]), so that an edit to a comment or to layout moves no identity, and of a declaration's source.
---- Then `extra`, an SQL expression.
+--- ([`internal.build.code_text`]), so that an edit to a comment or to layout moves no identity. Then `extra`, an SQL expression.
 ---
 --- A module's hash is kept in `code_hashes` by its source's hash and the key of the tool that lexed it, whose
 --- lexer the hash is of ([`identity.lexed_by`]), so a build of an unchanged tree lexes nothing. A write of new hashes
@@ -636,7 +604,7 @@ local function hash_of(db: Database, names: {string}, extra: string): string?, s
   end
   -- A source is read only where no code hash is kept for it.
   local rows, trouble = db:rows("SELECT i.path, i.file, i.source_hash, coalesce(c.code_hash, ''), " ..
-      "CASE WHEN c.code_hash IS NULL AND i.file NOT GLOB '*.d.tl' THEN i.source END FROM inputs i " ..
+      "CASE WHEN c.code_hash IS NULL THEN i.source END FROM inputs i " ..
       "LEFT JOIN code_hashes c ON c.source_hash = i.source_hash AND c.by = ?1 WHERE i.path IN (" ..
       table.concat(slots, ", ") .. ") ORDER BY i.path, i.file", values)
   if rows == nil then
@@ -652,11 +620,7 @@ local function hash_of(db: Database, names: {string}, extra: string): string?, s
   for _, row in ipairs(rows) do
     local file, source_hash = row:text(2), row:text(3)
     local code_hash = row:text(4)
-    if file:match("%.d%.tl$") ~= nil then
-      -- A declaration's comments are data: its leading block names its kind (`--- @kind`), which the build reads.
-      -- Its hash is its source's, and no row of `code_hashes`, which holds the code hashes of modules alone.
-      code_hash = Hash.hex_sha256("source\n" .. source_hash)
-    elseif code_hash == "" then
+    if code_hash == "" then
       code_hash = CodeHash.text_hash(row:text(5), file)
       found[source_hash] = code_hash
       missed = true
@@ -760,7 +724,7 @@ local writer_left_out <const>: {string:string} = {
 --- The modules the writer's identity holds, sorted, as `requires`
 --- returns what a module of the tree requires: every one `require`
 --- reaches from `writer_roots`, the standard library's included (down
---- to the SQLite binding that vacuums a projection and the codec that
+--- to [`cosmic.sqlite`], which vacuums a projection, and the codec that
 --- decodes the CA roots into it), except what a root itself requires
 --- that `writer_left_out` names. internal/build/importer_test.tl's
 --- `test_the_writer_modules_are_closed_under_require` holds that list
@@ -866,8 +830,7 @@ end
 --- ([`internal.build.pipeline`], [`internal.build.parse_derive`]), keyed as it says. What
 --- it leaves out only stages (internal.build.work),
 --- fingerprints, reports (internal.cosmic.symbols' hints, in a refusal's message,
---- which no compile keeps), fails a whole build before any key is looked
---- up (internal.build.positions), or finds the host's caches (internal.build.caches,
+--- which no compile keeps), or finds the host's caches (internal.build.caches,
 --- internal/build/zig.tl): an edit to one compiles and parses nothing again.
 --- importer_test's `test_the_compiler_modules_are_closed_under_require`
 --- checks the closed semantic boundary and classifies the coordinator's
@@ -875,7 +838,7 @@ end
 function identity.compiler_identity(db: Database): string?, string
   local compiler = assert(recorded[1])
   assert(compiler.key == "compiler", "the compiler's identity is the first recorded")
-  return identity_of(db, compiler, requires_in(db))
+  return identity_of(db, compiler, CodeHash.staged(db).requires)
 end
 
 --- The code that finds the links of the files as the tree holds it, recorded nowhere: [`CodeHash.identity`] of each
@@ -952,7 +915,7 @@ end
 --- closure would otherwise stop at its roots, and keys
 --- made under that identity would match no later build's.
 function identity.record_identities(db: Database): identity.Identities?, string
-  local requires = requires_in(db)
+  local requires = CodeHash.staged(db).requires
   local found: mut {string:string} = {}
   local rows: mut {MetaRow} = {}
   for _, each in ipairs(recorded) do

@@ -33,9 +33,6 @@ local record Ceilings
   --- The pseudo code of a call the checker gave no function ([`internal.build.syntax_contracts`]'s `untyped`), the one finding of the
   --- stage `untyped`: a marker (`-- untyped: call`) names it as it names a code of the checker.
   mut untyped_code: string
-  --- The words of that finding: what it is and what to do.
-  mut untyped_message: string
-  mut untyped_fix: string
 
   --- A place where a finding and a marker disagree, for the check that tells it and the fix that mends it.
   type Spot = Markers.Spot
@@ -55,11 +52,35 @@ local record Ceilings
     sink?: Sink
   end
 
+  --- How many errors of one code a line has, where its markers do not hold them.
+  record Count
+    file: string
+    line: integer
+    code: string
+    --- Where the errors are (`bodies`).
+    what: string
+    count: integer
+    --- How many the markers of the line hold, nil in a file that no marker holds (a project's).
+    marked?: integer
+  end
+
+  --- A line of a refusal: one of the errors, or how many there are.
+  record Line
+    text: string
+    --- The error it tells, by its place in the errors given; nil for a line that counts them.
+    error?: integer
+    --- What it counts; nil for a line that tells an error.
+    count?: Count
+  end
+
+  --- The words that count errors: `at` says where they are, "on line N" where it is not given.
+  counted: function(count: Count, at?: string): string
+
   --- What [`Ceilings.marked`] found of one file.
   record Judged
     --- The refusals, listed: each finding that has no marker, with its place, message and fix, then a line that says how many
     --- there are at the line and what the marker holds.
-    lines: {string}
+    lines: {Line}
     --- The findings no marker holds, by line and code.
     unmarked: {Spot}
     --- The markers that hold what the line lacks, by line and code.
@@ -79,8 +100,16 @@ local record Ceilings
 end
 
 Ceilings.untyped_code = "call"
-Ceilings.untyped_message = "a call the checker gave no function, which no rule of the discipline judged"
-Ceilings.untyped_fix = "type what it calls through"
+
+function Ceilings.counted(count: Ceilings.Count, at?: string): string
+  local marked = count.marked
+  local tail = "; follow the fix above"
+  if marked ~= nil then
+    tail = ", marked " .. tostring(marked) .. tail .. " rather than add a marker"
+  end
+  return count.file .. ": " .. String.counted(count.count, "error") .. " of " .. count.code .. " in its " .. count.what ..
+    " " .. (at or "on line " .. tostring(count.line)) .. tail
+end
 
 function Ceilings.holds(stage: Ceilings.Stage, file: string, text: string, codes: {string}): {integer: {string: integer}}
   local wanted: mut {string: boolean} = {}
@@ -106,7 +135,7 @@ end
 
 function Ceilings.marked(stage: Ceilings.Stage, file: string, text: string, errors: {Ceilings.Finding}, codes: {string},
                          what: string, markerless?: boolean): Ceilings.Judged
-  local out: mut {string} = {}
+  local out: mut {Ceilings.Line} = {}
   local unmarked: mut {Markers.Spot} = {}
   local stale: mut {Markers.Spot} = {}
   local wanted: mut {string: boolean} = {}
@@ -115,10 +144,10 @@ function Ceilings.marked(stage: Ceilings.Stage, file: string, text: string, erro
   end
   -- What the markers hold, by line and code: those of this stage's codes alone.
   local held = Ceilings.holds(stage, file, text, codes)
-  -- The findings, by line and code, in the order of the lines.
-  local found: mut {integer: mut {string: mut {Ceilings.Finding}}} = {}
+  -- The findings, by line and code, each by its place in `errors`, in the order of the lines.
+  local found: mut {integer: mut {string: mut {integer}}} = {}
   local lines: mut {integer} = {}
-  for _, e in ipairs(errors) do
+  for i, e in ipairs(errors) do
     if wanted[e.code] == true then
       local on = found[e.y] or {}
       if found[e.y] == nil then
@@ -127,7 +156,7 @@ function Ceilings.marked(stage: Ceilings.Stage, file: string, text: string, erro
       end
       local list = on[e.code] or {}
       on[e.code] = list
-      list[#list + 1] = e
+      list[#list + 1] = i
     end
   end
   table.sort(lines)
@@ -139,15 +168,14 @@ function Ceilings.marked(stage: Ceilings.Stage, file: string, text: string, erro
         local marked_n = (held[line] or {})[code] or 0
         local allowed = marked_n
         if #list > allowed then
-          for _, e in ipairs(list) do
-            out[#out + 1] = file .. ":" .. tostring(e.y) .. ":" .. tostring(e.x) .. ": " .. e.msg .. " (" .. code .. "): " .. e.fix
+          for _, i in ipairs(list) do
+            local e = assert(errors[i])
+            out[#out + 1] = { error = i, text = file .. ":" .. tostring(e.y) .. ":" .. tostring(e.x) .. ": " .. e.msg ..
+                " (" .. code .. "): " .. e.fix }
           end
-          local tail = "; follow the fix above"
-          if markerless ~= true then
-            tail = ", marked " .. tostring(allowed) .. tail .. " rather than add a marker"
-          end
-          out[#out + 1] = file .. ": " .. String.counted(#list, "error") .. " of " .. code .. " in its " .. what ..
-            " on line " .. tostring(line) .. tail
+          local count: Ceilings.Count = { file = file, line = line, code = code, what = what, count = #list,
+            marked = if markerless == true then nil else allowed end }
+          out[#out + 1] = { count = count, text = Ceilings.counted(count) }
           unmarked[#unmarked + 1] = { file = file, line = line, stage = tostring(stage), code = code, count = #list - allowed }
         end
       end

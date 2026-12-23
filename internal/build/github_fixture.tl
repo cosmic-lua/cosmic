@@ -35,7 +35,7 @@ end
 
 --- Options whose `request` answers each request with the next of `replies` and appends what it was sent to `sent`.
 function github_fixture.fake(replies: {github_fixture.Reply}, sent: mut {github_fixture.Sent}): Github.Options
-  local function request(method: string, url: string, how: Http.RequestOptions): (Http.Body) | (nil, Failure)
+  local function request(method: string, url: string, how: Http.RequestOptions): (Http.Reply) | (nil, Failure)
     local reply = replies[#sent + 1]
     local body: {string: Json.Value} = {}
     local given = how.body

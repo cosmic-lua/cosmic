@@ -16,6 +16,7 @@
 #include "crypto.h"
 #include "csv.h"
 #include "memory.h"
+#include "meta.h"
 #include "process.h"
 #include "regex.h"
 #include "sqlite3.h"
@@ -26,8 +27,8 @@
 #define NULL_KEY "cosmic.sqlite.NULL"
 
 /* How many databases a connection opened here may attach until it raises
- * the limit: SQLite's own default, well below the ceiling build.zig
- * compiles in (SQLITE_MAX_ATTACHED). */
+ * the limit: SQLite's own default, well below the ceiling
+ * internal/build/vendor_libs.zig compiles in (SQLITE_MAX_ATTACHED). */
 #define ATTACHED_DEFAULT 10
 
 /* How long a handle waits at another connection's lock until it is told
@@ -808,27 +809,21 @@ static const struct function functions[] = {
 };
 
 /* The entry points of SQLite's own extensions, from vendor/sqlite-ext/
- * and compiled into the core (build.zig). Each takes a connection, a
+ * and compiled into the core (vendor_libs.zig). Each takes a connection, a
  * slot for an error message, and a loader's table, which a compiled-in
  * extension ignores. */
 typedef int (*extension_init)(sqlite3 *, char **,
                               const sqlite3_api_routines *);
 int sqlite3_basexx_init (sqlite3 *, char **, const sqlite3_api_routines *);
-int sqlite3_compress_init (sqlite3 *, char **, const sqlite3_api_routines *);
 int sqlite3_decimal_init (sqlite3 *, char **, const sqlite3_api_routines *);
-int sqlite3_ieee_init (sqlite3 *, char **, const sqlite3_api_routines *);
 int sqlite3_series_init (sqlite3 *, char **, const sqlite3_api_routines *);
-int sqlite3_sha_init (sqlite3 *, char **, const sqlite3_api_routines *);
-int sqlite3_shathree_init (sqlite3 *, char **, const sqlite3_api_routines *);
 int sqlite3_totype_init (sqlite3 *, char **, const sqlite3_api_routines *);
 int sqlite3_uint_init (sqlite3 *, char **, const sqlite3_api_routines *);
 int sqlite3_uuid_init (sqlite3 *, char **, const sqlite3_api_routines *);
 
 static const extension_init extensions[] = {
-  sqlite3_basexx_init, sqlite3_compress_init, sqlite3_decimal_init,
-  sqlite3_ieee_init, sqlite3_series_init,
-  sqlite3_sha_init, sqlite3_shathree_init, sqlite3_totype_init,
-  sqlite3_uint_init, sqlite3_uuid_init,
+  sqlite3_basexx_init, sqlite3_decimal_init, sqlite3_series_init,
+  sqlite3_totype_init, sqlite3_uint_init, sqlite3_uuid_init,
 };
 
 int cosmic_sqlite_functions (sqlite3 *db) {
@@ -904,6 +899,26 @@ static const char *immutable_uri (lua_State *L, const char *path,
   return lua_tostring(L, -1);
 }
 
+/* Whether the file `db` opened holds bytes that do not begin as a database
+ * does. Read through SQLite's own descriptor, since closing another of the
+ * file would drop the locks this process holds on it. It takes no lock, so
+ * a writer part way through a file's first transaction can be met: a true
+ * answer is only a cause to ask SQLite itself. */
+static bool foreign_header (sqlite3 *db) {
+  static const char magic[] = "SQLite format 3"; /* 16 bytes with its NUL */
+  char head[sizeof magic];
+  sqlite3_file *file = NULL;
+  sqlite3_int64 size = 0;
+  if (sqlite3_file_control(db, "main", SQLITE_FCNTL_FILE_POINTER, (void *)&file) != SQLITE_OK ||
+      file == NULL || file->pMethods == NULL)
+    return false;
+  if (file->pMethods->xFileSize(file, &size) != SQLITE_OK || size == 0) return false;
+  int rc = file->pMethods->xRead(file, head, (int)sizeof head, 0);
+  /* A short read fills the rest with zeros. */
+  if (rc != SQLITE_OK && rc != SQLITE_IOERR_SHORT_READ) return false;
+  return memcmp(head, magic, sizeof head) != 0;
+}
+
 static int open_database (lua_State *L, bool result) {
   size_t path_len;
   const char *path = luaL_checklstring(L, 1, &path_len);
@@ -957,12 +972,20 @@ static int open_database (lua_State *L, bool result) {
   /* The program's own file named through a descriptor of it
    * (/proc/self/fd/<n>) opens here, past cosmic.sys's `open` refusal
    * (core/syscalls_fs.c's `artifact_through_descriptor`): harmless, since
-   * SQLite finds no database at the launcher's "#!" and refuses it
-   * (SQLITE_NOTADB) without writing, and the database the program carries
+   * SQLite finds no database at the launcher's "#!" and the open refuses
+   * it (SQLITE_NOTADB) without writing, and the database the program carries
    * lies past that header, where only core/vfs.c's offset reaches it.
    * TODO: refuse it here too, through the same check, if a portable
    * artifact ever begins with its database. */
   int rc = sqlite3_open_v2(name, &h->db, flags, NULL);
+  /* SQLite opens any file, and refuses one that is no database at its first
+   * read. The read is made here for a file that looks like none, with no
+   * busy handler yet, so it waits at no lock; what else it meets is left
+   * for the caller's own first statement. It is not made for every file: it
+   * takes a lock, and in WAL mode makes a -shm file. */
+  if (rc == SQLITE_OK && foreign_header(h->db) &&
+      sqlite3_exec(h->db, "PRAGMA schema_version", NULL, NULL, NULL) == SQLITE_NOTADB)
+    rc = SQLITE_NOTADB;
   /* Another process may hold the file's lock: two builds of one tree, or a
    * reader meeting a writer's commit. Wait for it rather than failing, as
    * [`handle_busy_timeout`] waits, so a guard's signal stops the wait. */
@@ -1113,6 +1136,20 @@ static int handle_reads_only (lua_State *L) {
   drop_cached(h);
   h->reads_only = true;
   return cosmic_done(L);
+}
+
+/* csv_text(name, text): holds `text` for a `csv` table made with
+ * `held=name` to read, or lets go of it where `text` is nil, which does not
+ * fail. False and why where there is no memory for the copy. */
+static int handle_csv_text (lua_State *L) {
+  struct handle *h = checked_handle(L);
+  const char *name = luaL_checkstring(L, 2);
+  size_t size = 0;
+  const char *text = luaL_optlstring(L, 3, NULL, &size);
+  luaL_argcheck(L, text == NULL || memchr(text, 0, size) == NULL, 3, "a text with no NUL expected");
+  int rc = cosmic_csv_hold(h->db, name, text, size);
+  luaL_argcheck(L, rc != SQLITE_MISUSE, 2, "a name of at most 52 bytes expected");
+  return rc == SQLITE_OK ? cosmic_done(L) : failed_effect(L, NULL, rc);
 }
 
 static int handle_busy_timeout (lua_State *L) {
@@ -1511,6 +1548,34 @@ static int handle_wal_result (lua_State *L) {
   lua_setfield(L, -2, "mode");
   lua_pushboolean(L, temporary);
   lua_setfield(L, -2, "temporary");
+  return 1;
+}
+
+/* Empties the main database in place, however damaged its pages are:
+ * SQLite's SQLITE_DBCONFIG_RESET_DATABASE, which its next VACUUM reads as
+ * no schema and no content. The schema is read first, its failure
+ * ignored, as sqlite3.h asks of a connection just opened. The VACUUM takes
+ * SQLite's own locks, so another connection's transaction ends before it
+ * or fails it as busy. */
+static int handle_erase_result (lua_State *L) {
+  struct handle *h = checked_handle(L);
+  if (h->borrowed)
+    return luaL_error(L, "sqlite: cannot erase the database of a borrowed handle");
+  /* One budget for both statements. */
+  begin_wait(h);
+  if (h->parked_on != NULL) {
+    turn_taken(h, NULL);
+    push_outcome(L, NULL, SQLITE_BUSY, h, 0);
+    return 1;
+  }
+  drop_cached(h);
+  (void)sqlite3_exec(h->db, "SELECT 1 FROM sqlite_schema LIMIT 1", NULL, NULL, NULL);
+  int rc = sqlite3_db_config(h->db, SQLITE_DBCONFIG_RESET_DATABASE, 1, (int *)NULL);
+  if (rc == SQLITE_OK) rc = sqlite3_exec(h->db, "VACUUM", NULL, NULL, NULL);
+  /* Cleared before anything here can raise: left set, the handle's next
+   * VACUUM would erase again. It moves no error state of the connection. */
+  (void)sqlite3_db_config(h->db, SQLITE_DBCONFIG_RESET_DATABASE, 0, (int *)NULL);
+  push_outcome(L, h->db, rc, h, 0);
   return 1;
 }
 
@@ -2074,12 +2139,14 @@ static const luaL_Reg handle_methods[] = {
   {"last_insert_rowid", handle_last_insert_rowid},
   {"limit", handle_limit},
   {"busy_timeout", handle_busy_timeout},
+  {"csv_text", handle_csv_text},
   {"wait_ns", handle_wait_ns},
   {"time_limit", handle_time_limit},
   {"reads_only", handle_reads_only},
   {"in_transaction", handle_in_transaction},
   {"read_only", handle_read_only},
   {"wal_result", handle_wal_result},
+  {"erase_result", handle_erase_result},
   {"prepare_result", handle_prepare_result},
   {"prepare_cached_result", handle_prepare_cached_result},
   {NULL, NULL},
@@ -2106,13 +2173,17 @@ static const luaL_Reg statement_methods[] = {
   {NULL, NULL},
 };
 
+/* Registers the type `name`, and its metatable under `key` too for
+ * [`fast_udata`]. Its methods take the names of the values they answer as
+ * upvalues, which core/meta.h's cosmic_metatable gives none, so they are set
+ * after it: a raise between leaves a type with its `__gc`, and the next open
+ * sets them. */
 static void make_type (lua_State *L, const char *name, const luaL_Reg *methods,
                        lua_CFunction collect, const char *key) {
-  luaL_newmetatable(L, name);
+  cosmic_metatable(L, name, collect, NULL, NULL);
+  luaL_getmetatable(L, name);
   lua_pushvalue(L, -1);
   lua_rawsetp(L, LUA_REGISTRYINDEX, key);
-  lua_pushcfunction(L, collect);
-  lua_setfield(L, -2, "__gc");
   lua_newtable(L);
   static const char *const words[] = {"integer", "number", "text", "blob", "null", "row", "done"};
   for (int i = 0; i < 7; i++) lua_pushstring(L, words[i]);

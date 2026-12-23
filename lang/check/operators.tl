@@ -69,6 +69,12 @@ function Operators.disjoint_fix(ctx: Ctx, node: Ast.Binary, left: Type, right: T
     shown, other, subject_node = right, left, node.right
   end
   if other.tag == "nil" and shown.tag ~= "nil" then
+    -- A local narrowed to `nil` is compared with a value written there: `ok == true` where `ok` is nil.
+    local written, empty = peel(subject_node), if left.tag == "nil" then node.left else node.right end
+    if peel(empty).kind ~= "Nil" and (written.kind == "Boolean" or written.kind == "String" or written.kind == "Integer" or
+        written.kind == "Float" or written.kind == "Unary" or written.kind == "Binary") then
+      return "remove the test: " .. quoted(text_of(ctx, empty)) .. " is nil here"
+    end
     return quoted(text_of(ctx, subject_node)) .. " is never nil: remove the test, or give it a type that admits nil (`" ..
       show(ctx, shown) .. "?`) where it is made"
   end
@@ -561,6 +567,10 @@ function Operators.if_expression(ctx: Ctx, node: Ast.IfExp, expected: Type?): Ty
       end
       local _ = expect(ctx, node.else_value, types[#types], expected, " as an arm of this `if`") -- checked: index_may_be_nil
       return expected
+    end
+    if ctx.united_literals[node.id] == true then
+      -- An item of a literal united as given to a type parameter ([`TableLiterals.unite`]): its arms make their union.
+      return ctx.store:union(types)
     end
     report(ctx, "arms_differ", node, "the arms of this `if` have no common type: " .. listed(type_names(ctx, types)),
       "type the result: `local name: " .. show(ctx, types[1]) .. " = if ... end`, or make the arms one type") -- checked: index_may_be_nil

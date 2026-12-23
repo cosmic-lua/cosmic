@@ -612,7 +612,7 @@ local rules_of: mut {Time.Zone:Rules} = setmetatable({}, { __mode = "k" })
 local function make_zone(name: string, rules: Rules): Time.Zone
   rules.name = name
   local zone: Time.Zone = {}
-  local hidden: metatable<Time.Zone> = { -- checked: literal_missing
+  local hidden: metatable<Time.Zone> = {
     __index = function(_: Time.Zone, key: string): any
       if key == "name" then return name end -- checked: any_use
       return nil -- checked: any_use
@@ -882,24 +882,6 @@ local function parse_posix(tz: string): Posix?, string
   return p, ""
 end
 
---- The big-endian unsigned 32-bit integer at `at` in `s`.
-local function u32(s: string, at: integer): integer
-  return (String.byte_at(s, at) << 24) | (String.byte_at(s, at + 1) << 16) |
-    (String.byte_at(s, at + 2) << 8) | String.byte_at(s, at + 3)
-end
-
---- The big-endian signed 32-bit integer at `at` in `s`.
-local function i32(s: string, at: integer): integer
-  local n = u32(s, at)
-  return if n >= 0x80000000 then n - 0x100000000 else n end
-end
-
---- The big-endian signed 64-bit integer at `at` in `s`: the shift wraps
---- into the sign as two's complement does.
-local function i64(s: string, at: integer): integer
-  return (u32(s, at) << 32) | u32(s, at + 4)
-end
-
 --- The six counts of a TZif header, as RFC 8536 names them with `cnt` cut
 --- off.
 local record Counts
@@ -920,10 +902,8 @@ local function tzif_counts(data: string, at: integer): Counts?, string
   if data:sub(at, at + 3) ~= "TZif" then
     return nil, ("expected \"TZif\" at byte %d"):format(at)
   end
-  return {
-    isut = u32(data, at + 20), isstd = u32(data, at + 24), leap = u32(data, at + 28),
-    time = u32(data, at + 32), type = u32(data, at + 36), char = u32(data, at + 40),
-  }, ""
+  local isut, isstd, leaps, times, types, chars = string.unpack(">I4I4I4I4I4I4", data, at + 20)
+  return { isut = isut, isstd = isstd, leap = leaps, time = times, type = types, char = chars }, ""
 end
 
 --- A TZif file (RFC 8536, versions 1 through 4) as [`Rules`], or nil and
@@ -975,7 +955,7 @@ local function parse_tzif(data: string): Rules?, string
   local transitions: mut {integer} = {}
   local previous: integer? = nil
   for i = 1, times do
-    local t = if size == 8 then i64(data, at) else i32(data, at) end
+    local t = if size == 8 then string.unpack(">i8", data, at) else string.unpack(">i4", data, at) end
     if previous ~= nil and t <= previous then
       return nil, ("transition %d at byte %d is not after the one before it"):format(i, at)
     end
@@ -1008,7 +988,7 @@ local function parse_tzif(data: string): Rules?, string
   end
   local abbreviations: mut {integer:string} = {}
   for i = 1, types do
-    local offset, dst, name = i32(data, at), String.byte_at(data, at + 4), String.byte_at(data, at + 5)
+    local offset, dst, name = string.unpack(">i4", data, at), String.byte_at(data, at + 4), String.byte_at(data, at + 5)
     if offset < -89999 or offset > 93599 then
       return nil, ("local time type %d's offset %d is not -89999 through 93599"):format(i - 1, offset)
     end
@@ -1269,19 +1249,17 @@ local function written_name(path: string): string?
   return nil
 end
 
---- The host's zone when `TZ` is unset: the carried zone the
---- /etc/localtime link names, else the one /etc/timezone names, else UTC.
---- TODO: say so when the host names a zone this binary does not carry
---- -- one IANA added since its database was built -- rather than taking
---- UTC in silence: [`local_zone`] returns no reason on this path today;
---- a warning, or a way to ask why, would carry `NEWER_ZONES`.
-local function host_zone(localtime: string, timezone: string): Time.Zone
-  local function carried(name: string?): Time.Zone?
-    if name == nil then return nil end
-    local zone, _ = zone_of(name)
-    return zone
-  end
-  return carried(linked_name(localtime)) or carried(written_name(timezone)) or Time.UTC
+--- The host's zone when `TZ` is unset: the one the /etc/localtime link
+--- names, else the one /etc/timezone names, else UTC. Nil and why where the
+--- binary does not carry the zone named: the link's is never passed over for
+--- /etc/timezone's, which may be stale.
+local function host_zone(localtime: string, timezone: string): Time.Zone?, string
+  local path, name = localtime, linked_name(localtime)
+  if name == nil then path, name = timezone, written_name(timezone) end
+  if name == nil then return Time.UTC, "" end
+  local zone, why = zone_of(name)
+  if zone == nil then return nil, path .. ": " .. why end
+  return zone, ""
 end
 
 --- `rest`, a name that is no path, less a `posix/` or `right/` before it.
@@ -1310,8 +1288,7 @@ local unset_local: mut {Time.Zone} = {}
 --- With `TZ` unset, the zone is the one the /etc/localtime link names by
 --- where it points (`.../zoneinfo/Europe/Berlin`), else the one the
 --- first line of /etc/timezone names, else UTC. An /etc/localtime that is
---- a copy rather than a link, or is missing, gives UTC unless
---- /etc/timezone says otherwise, and never a failure.
+--- a copy rather than a link, or is missing, names no zone.
 ---
 --- With `TZ` set:
 ---
@@ -1327,9 +1304,12 @@ local unset_local: mut {Time.Zone} = {}
 ---   named with no rules takes the United States', `M3.2.0,M11.1.0`, as
 ---   glibc does.
 ---
---- Nil and a [`Failure`] only for a `TZ` it cannot use: a `:Name` or path naming no
---- zone the binary carries, or a bare `TZ` that is neither a carried zone
---- nor a POSIX TZ string.
+--- Nil and a [`Failure`] where the host names a zone the binary does not carry,
+--- one IANA added since its tz database was built, say: UTC in its place would be
+--- a wrong time with nothing to show it. The link, /etc/timezone and a `TZ` of
+--- `:Name` or a path each fail so, and /etc/timezone is not read where the link
+--- names a zone. A bare `TZ` that is neither a carried zone nor a POSIX TZ string
+--- fails too.
 ---
 --- `opts.tz` stands in for `TZ` (nil reads the environment's, unless
 --- `opts.unset` reads as though it were unset), `opts.localtime` for
@@ -1355,7 +1335,9 @@ function Time.local_zone(opts?: Time.LocalOptions): (Time.Zone) | (nil, Failure)
   if tz ~= nil and tz:gsub("^:", "") == "" then
     zone = Time.UTC
   elseif tz == nil then
-    zone = host_zone(localtime, timezone)
+    local why: string
+    zone, why = host_zone(localtime, timezone)
+    if zone == nil then return refuse(why) end
   elseif tz:sub(1, 1) == ":" or tz:sub(1, 1) == "/" then
     local name = tz_name((tz:gsub("^:", "")))
     if name == nil then
@@ -1576,7 +1558,7 @@ end
 --- The whole years, months and days from `from` to `to` on the calendar
 --- of `zone`, UTC's by default, and the rest as `ns`: a [`Duration`]
 --- whose fields are all of one sign, negative when `to` is earlier, and
---- which [`add_calendar`] adds back to `to` exactly, as
+--- which [`add_calendar`] adds to `from` to give `to` exactly, as
 --- `add_calendar(from, between(from, to, zone), zone, { overflow =
 --- "clamp", disambiguation = "compatible" })`. The months are Java's
 --- `ChronoUnit.MONTHS.between` (January 31 to February 29 is 0 months;
@@ -1825,7 +1807,8 @@ end
 --- [`parse_rfc3339`]'s moment, with the zone the text names: its RFC
 --- 9557 suffix's -- for an offset, `[+05:30]`, a zone always that offset,
 --- named "+05:30" -- else its offset's, a zone named for it the same way
---- (`+05:30`), or UTC for `Z` and `-00:00`.
+--- (`+05:30`), or UTC for `Z` and `-00:00`. Nil and a [`Failure`] for
+--- any text [`parse_rfc3339`] refuses.
 function Time.parse_rfc3339_zoned(text: string): (Time.Zoned) | (nil, Failure)
   local zoned, why = parse(text)
   if zoned == nil then return refuse(why) end

@@ -57,6 +57,9 @@
 --- with `skip`, which ends it: the run counts it skipped rather than
 --- passed. What the host must have for the module to run at all is
 --- declared as `requires` in a policy.
+---
+--- A test of code that waits (a timeout, a retry, a timer) holds the clock with
+--- `cosmic.clock.testing`: it then does not wait, and reads the exact time that passed.
 
 -- The core's own `trace`, which cosmic.errors wraps: not cosmic.errors,
 -- which would bring cosmic.sqlite and cosmic.store into every worker
@@ -66,6 +69,7 @@ local errors = require("internal.cosmic.errors")
 local TestPolicy = require("internal.cosmic.test_policy")
 -- What `cosmic` and `environment` take: every worker loads these
 -- already, and internal/build/harness_epoch.tl's `library` names each.
+local Failure = require("cosmic.failure")
 local Proc = require("cosmic.proc")
 local sys = require("cosmic.sys")
 local type Child = require("cosmic.child")
@@ -139,7 +143,7 @@ local record Test
     --- a cache holds, could start a program of its own.
     mut lua?: boolean
     --- Whether the tests confine a process in a root of its own: a
-    --- `sandbox` that unveils ([`cosmic.child`]), or a `cosmic test` they
+    --- `policy` with `isolate` ([`cosmic.child`]), or a `cosmic test` they
     --- start whose workers are sandboxed. A sandboxed worker whose
     --- module does not declare it is held by a Landlock ruleset, under
     --- which the kernel refuses every mount, and a root of its own is
@@ -497,12 +501,12 @@ end
 --- declares with [`Test.policy`].
 --- @param given any What `policy` was handed, or the build read of it
 --- @return Needs|nil The `needs` it stands for
---- @return string Why there is none, naming the field
-function Test.needs_of(given: any): Test.Needs?, string
+--- @return Failure Why there is none, naming the field
+function Test.needs_of(given: any): (Test.Needs) | (nil, Failure)
   local policy, why = policy_of(given)
-  if policy == nil then return nil, why end
+  if policy == nil then return nil, Failure.new(why) end
   local found, trouble = TestPolicy.declared(policy)
-  if found == nil then return nil, trouble end
+  if found == nil then return nil, Failure.new(trouble) end
   local function listed(list: mut {string}): mut {string}?
     return if #list > 0 then list else nil end
   end
@@ -516,7 +520,7 @@ function Test.needs_of(given: any): Test.Needs?, string
     nests = flag(found.nests), setid = flag(found.setid), noexec = flag(found.noexec), store = flag(found.store),
     system = flag(found.system), cpu_features = flag(found.cpu_features),
     store_text = flag(found.store_text), timeout = found.timeout,
-  }, ""
+  }
 end
 
 --- Declares what this module's tests are held to and read beyond their
@@ -574,7 +578,7 @@ end
 function Test.policy(policy: Test.Policy)
   local needs, trouble = Test.needs_of(policy)
   if needs == nil then
-    error("test: policy " .. trouble, 2)
+    error("test: policy " .. tostring(trouble), 2)
   end
   declare(needs)
 end
@@ -707,8 +711,8 @@ end
 --- would show it. A [`Test.skip`] inside `fn` is caught like any raise. The
 --- call counts as a call to `assert`.
 ---
----     local why = Test.raises(function() Http.open(url, { timeout_ns = -5 }) end, "timeout_ns")
----     assert(why:find("negative", 1, true))
+---     local why = Test.raises(function() local _, _ = Http.open(url, { timeout_ns = -5 }) end, "timeout_ns")
+---     assert(why:find("must be between 0 and", 1, true))
 --- @param fn the call that must raise
 --- @param says text the message must hold; none checks only that it raised
 function Test.raises(fn: function(), says?: string): string
@@ -801,8 +805,7 @@ end
 --- one declares in its `requires` instead; outside a runner, where a
 --- skip does nothing, it raises. Any other failure, an executable or
 --- core that cannot be reopened, is a defect and raises. A test that
---- only starts this program uses [`Test.cosmic`], which starts it
---- either way.
+--- only starts this program uses [`Test.cosmic`].
 ---
 ---     local relaunch = Test.relaunch()
 ---     if relaunch.artifact == nil then Test.skip("this program is no portable artifact") return end
@@ -810,7 +813,7 @@ end
 function Test.relaunch(): Proc.Relaunch
   local found, trouble = Proc.relaunch()
   if found ~= nil then return found end
-  if trouble.message ~= Proc.NO_ARTIFACT then
+  if trouble.errno ~= sys.ENOSYS then
     error("test: relaunch: " .. tostring(trouble), 2)
   end
   local reason = "this process has nothing to relaunch: " .. tostring(trouble)
@@ -838,8 +841,9 @@ local handshake: {string} = {
 --- makes no core cache under XDG_CACHE_HOME or HOME, nor checks the one
 --- COSMIC_PORTABLE_CACHE names, stamps no core `.verified-`, and needs
 --- no PATH, HOME or TMPDIR to start. A test of any of that starts the
---- program itself, by [`Proc.executable`]. An executable or core that
---- cannot be reopened is a defect and raises.
+--- program itself, by [`Proc.executable`]. A program that cannot start
+--- again ([`Proc.relaunch`]) raises, and so do an `env` beside a policy
+--- and a descriptor of `opts.fds` that the relaunch hands the child.
 ---
 ---     local started = Test.cosmic({ "-e", "print(1)" }, { stdout = "capture", timeout_ns = Clock.seconds(30) })
 ---     local ran = assert(Child.run(started.argv, started.options))
@@ -852,6 +856,19 @@ function Test.cosmic(args: {string}, opts?: Child.Options): Test.Start
   local given: Child.Options = opts or { timeout_ns = -1 }
   -- A start with layers is held as one with a policy is.
   local held = given.policy ~= nil or given.layers ~= nil
+  -- What relaunch_command refuses of these options is refused here first, so that the raise names the caller's line.
+  if held and given.env ~= nil then
+    error("test: cosmic: env beside a policy: the policy's env and set_env are the child's whole environment", 2)
+  end
+  local relaunch = if held then nil else (Proc.relaunch()) end
+  if relaunch ~= nil then
+    for number in pairs(given.fds or {}) do
+      if relaunch.fds[number] ~= nil then
+        error("test: cosmic: descriptor " .. tostring(number) ..
+            " is the one the relaunch hands the program its artifact, core or database as", 2)
+      end
+    end
+  end
   local argv, found_env, fds = Proc.relaunch_command(args, given.env, given.fds, false, held)
   if argv == nil then
     error("test: cosmic: " .. tostring(found_env), 2)

@@ -1,38 +1,25 @@
---- The proxy that the environment names for a request, in the client in
---- Teal and in curl: which hosts go through it, what it is sent, and
+--- The proxy that the environment names for a request: which hosts go through it, what it is sent, and
 --- what a request makes of its refusals. The proxies here are the test's
 --- own, on this machine, and the TLS fixtures are testdata/tls's.
 
 local Clock = require("cosmic.clock")
-local Client = require("internal.cosmic.http_client")
 local Codec = require("cosmic.codec")
 local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
-local Fs = require("cosmic.fs")
 local Http = require("cosmic.http")
 local Ip = require("internal.cosmic.ip")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Proxy = require("cosmic.http.proxy")
 local Test = require("cosmic.test")
-local Tls = require("cosmic.tls")
+local TlsFixture = require("internal.build.tls_fixture")
 
 Test.policy{ grants = { { path = "testdata/tls", letters = "r" } }, loopback = { "127.0.0.1" } }
 
 --- Every variable that names a proxy, or the hosts that need none.
 local VARIABLES <const> = { "http_proxy", "https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY", "no_proxy", "NO_PROXY" }
 
---- The fixture `name` of testdata/tls.
-local function fixture(name: string): string
-  return (assert(Fs.read("testdata/tls/" .. name)))
-end
-
---- The TLS of a server with A's pair (localhost, *.a.test).
-local function certs(): Tls.Certs
-  local made = Tls.certs(Tls.static({ { cert = fixture("a.pem"), key = fixture("a.key") } }))
-  assert(made:load())
-  return made
-end
+local certs = TlsFixture.certs
 
 --- Runs `call` with the variables of `set` alone naming proxies.
 local function with(set: {string:string}, call: function(), from?: integer)
@@ -173,39 +160,35 @@ local function serve(conn: Net.Conn, asked: Asked)
   end
 end
 
---- Runs `call` once through each client, with the ports of a server that
+--- Runs `call` with the ports of a server that
 --- is every kind of proxy and the origin behind them, one in the clear
 --- and one over TLS, and what the proxies saw.
 local function served(call: function(clear: integer, secure: integer, asked: Asked))
-  for _, teal in ipairs({ true, false }) do
-    local asked: Asked? = nil
-    local said: mut {string} = {}
-    assert(Net.serve({
-      listeners = { Net.tcp("127.0.0.1", 0) },
-      clear = { Net.tcp("127.0.0.1", 0) },
-      tls = certs(),
-      serve = function(conn: Net.Conn) serve(conn, asked!) end,
-      grace_ns = 0,
-      on_error = function(trouble: string) said[#said + 1] = trouble end,
-      on_ready = function(addresses: {Net.Address}, server: Net.Server)
-        local secure, clear = assert(addresses[1]!.port), assert(addresses[2]!.port)
-        local made: Asked = { origin = secure, clear = clear, refusal = nil, login = nil, code = nil, seen = {} }
-        asked = made
-        Poll.spawn(function()
-          Client.teal = teal
-          local ok, why = pcall(call, clear, secure, made)
-          Client.teal = false
-          server:stop()
-          assert(ok, (if teal then "teal: " else "curl: " end) .. tostring(why) .. "\n" .. table.concat(said, "\n"))
-        end)
-      end,
-    }))
-  end
+  local asked: Asked? = nil
+  local said: mut {string} = {}
+  assert(Net.serve({
+    listeners = { Net.tcp("127.0.0.1", 0) },
+    clear = { Net.tcp("127.0.0.1", 0) },
+    tls = certs(),
+    serve = function(conn: Net.Conn) serve(conn, asked!) end,
+    grace_ns = 0,
+    on_error = function(trouble: string) said[#said + 1] = trouble end,
+    on_ready = function(addresses: {Net.Address}, server: Net.Server)
+      local secure, clear = assert(addresses[1]!.port), assert(addresses[2]!.port)
+      local made: Asked = { origin = secure, clear = clear, refusal = nil, login = nil, code = nil, seen = {} }
+      asked = made
+      Poll.spawn(function()
+        local ok, why = pcall(call, clear, secure, made)
+        server:stop()
+        assert(ok, tostring(why) .. "\n" .. table.concat(said, "\n"))
+      end)
+    end,
+  }))
 end
 
 --- Gets `url`, trusting the fixtures' CA.
-local function get(url: string): (Http.Body) | (nil, Failure)
-  return Http.get(url, { timeout_ns = Clock.seconds(20), roots = "none", ca = fixture("ca.pem") })
+local function get(url: string): (Http.Reply) | (nil, Failure)
+  return Http.get(url, { timeout_ns = Clock.seconds(20), roots = "none", ca = TlsFixture.read("ca.pem") })
 end
 
 local function test_an_https_request_goes_through_connect_and_the_proxy_sees_no_header_of_it()
@@ -215,7 +198,7 @@ local function test_an_https_request_goes_through_connect_and_the_proxy_sees_no_
       local proxy = (if tls then "https://us%40er:pass@localhost:" else "http://us%40er:pass@127.0.0.1:" end) ..
         tostring(if tls then secure else clear end)
       with({ https_proxy = proxy }, function()
-        local got = assert(Http.get("https://node.a.test/x", { timeout_ns = Clock.seconds(20), roots = "none", ca = fixture("ca.pem"),
+        local got = assert(Http.get("https://node.a.test/x", { timeout_ns = Clock.seconds(20), roots = "none", ca = TlsFixture.read("ca.pem"),
           headers = { ["X-Secret"] = "secret-1" } }))
         assert(got.status == 200 and got.body == "origin node.a.test nil", got.body)
       end)
@@ -294,8 +277,7 @@ local function test_a_socks5_proxy_carries_both_schemes_and_is_given_the_name()
         local got = assert(get("http://localhost/"))
         assert(got.body == "origin localhost nil", got.body)
       end)
-      -- curl may choose the other address of this machine.
-      assert(asked.seen[3] == "127.0.0.1 80" or (not Client.teal and asked.seen[3] == "::1 80"), asked.seen[3])
+      assert(asked.seen[3] == "127.0.0.1 80", asked.seen[3])
     end
     with({ all_proxy = "socks5h://user:hunter2@127.0.0.1:" .. tostring(port) }, function()
       local got, why = get("https://other.a.test/")
@@ -328,7 +310,6 @@ local function test_a_kept_connection_serves_its_own_proxy_alone()
 end
 
 local function test_a_proxy_that_is_no_url_or_of_another_scheme_fails_and_names_its_variable()
-  Client.teal = true
   local cases: {string:string} = { ["socks4://hunter2.test:1"] = "socks4", ["http://a b:hunter2@x"] = "holds no URL of a proxy",
     ["http://bob:77#hunter2@x.test"] = "holds no URL of a proxy", ["http://bob:77/hunter2@x.test"] = "holds no URL of a proxy",
     ["http://u:hunter2%zz@x.test"] = "%25", ["http://u:hunter2@x.test:0"] = "port 0" }
@@ -340,7 +321,6 @@ local function test_a_proxy_that_is_no_url_or_of_another_scheme_fails_and_names_
       assert(tostring(why):find("hunter2", 1, true) == nil, tostring(why))
     end)
   end
-  Client.teal = false
 end
 
 --- [`Proxy.of`]'s choice for `url`'s scheme and `host`, as the variable
@@ -357,7 +337,7 @@ local function chosen(set: {string:string}, scheme: string, host: string): strin
   return out
 end
 
-local function test_the_environment_chooses_as_for_curl()
+local function test_the_environment_chooses_as_curl_does()
   local set = { http_proxy = "p.test", HTTPS_PROXY = "https://q.test", all_proxy = "socks5://r.test:9" }
   assert(chosen(set, "http", "a.test") == "http_proxy http 1080", chosen(set, "http", "a.test"))
   assert(chosen(set, "https", "a.test") == "HTTPS_PROXY https 443", chosen(set, "https", "a.test"))
@@ -397,12 +377,33 @@ local function test_no_proxy_names_hosts_and_networks()
   assert(not through("::ffff:10.0.0.1", "::ffff:10.0.0.1"))
 end
 
---- What the client in Teal makes of `call`.
-local function teal(call: function())
-  Client.teal = true
-  local ok, why = pcall(call)
-  Client.teal = false
-  assert(ok, tostring(why))
+--- A server that drops the connection in the TLS handshake costs the
+--- request that address alone: the name's next is tried. A certificate
+--- that does not verify is the host's answer, and ends the request.
+local function test_a_request_whose_handshake_is_dropped_tries_the_names_next_address()
+  local presented = certs()
+  for _, way in ipairs({ "1.1", "2", "proxy" }) do
+    for _, dropped in ipairs({ true, false }) do
+      local taken = 0
+      Net.with_loopback(function(conn: Net.Conn)
+        taken = taken + 1
+        if not dropped then local _, _ = conn:serve_tls(presented) end
+      end, function(port: integer)
+        local at = "localhost:" .. tostring(port)
+        local through = way == "proxy"
+        with(if through then { https_proxy = "https://" .. at } else {} end, function()
+          local got, why = Http.get("https://" .. (if through then "node.a.test" else at end) .. "/",
+            { timeout_ns = Clock.seconds(10), roots = "none", ca = TlsFixture.read(if dropped then "ca.pem" else "b.pem" end),
+              version = if way == "2" then "2" else nil end })
+          local said = tostring(why)
+          local lead = if through then ("http: the proxy at localhost port %d, which https_proxy names: "):format(port) else "http: cannot connect: " end
+          assert(got == nil and said:find(lead .. at .. ": 127.0.0.1: tls: ", 1, true) == 1, said)
+          assert((said:find("; ::1: ", 1, true) ~= nil) == dropped and (said:find("is not trusted", 1, true) == nil) == dropped, said)
+        end)
+      end)
+      assert(taken == 1, way .. ": " .. tostring(taken) .. " connections")
+    end
+  end
 end
 
 --- An https proxy that is not trusted is sent nothing, not on a
@@ -415,7 +416,7 @@ local function test_an_https_proxy_is_held_to_whom_each_request_trusts()
         assert(get(scheme .. "://node.a.test/"))
         local before = #asked.seen
         local others: {Http.GetOptions} = {
-          { timeout_ns = Clock.seconds(20) }, { timeout_ns = Clock.seconds(20), roots = "none", ca = fixture("client-ca.pem") },
+          { timeout_ns = Clock.seconds(20) }, { timeout_ns = Clock.seconds(20), roots = "none", ca = TlsFixture.read("client-ca.pem") },
         }
         for _, opts in ipairs(others) do
           local got, why = Http.get(scheme .. "://node.a.test/", opts)
@@ -433,7 +434,7 @@ local function test_a_kept_connection_is_not_shared_by_other_roots()
   served(function(clear: integer, _: integer, asked: Asked)
     asked.seen = {}
     with({ https_proxy = "http://127.0.0.1:" .. tostring(clear) }, function()
-      local ca = fixture("ca.pem")
+      local ca = TlsFixture.read("ca.pem")
       assert(Http.get("https://node.a.test/", { timeout_ns = Clock.seconds(20), ca = ca }))
       assert(Http.get("https://node.a.test/", { timeout_ns = Clock.seconds(20), ca = ca, roots = {} }))
       assert(Env.with("COSMIC_CA_ROOTS", "mozilla", function()
@@ -458,7 +459,6 @@ end
 
 local function test_bytes_a_proxy_sends_after_its_answer_are_not_the_origins()
   served(function(clear: integer, _: integer, asked: Asked)
-    if not Client.teal then return end
     asked.refusal = "HTTP/1.1 200 OK\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nevil"
     with({ https_proxy = "http://127.0.0.1:" .. tostring(clear) }, function()
       local got, why = get("https://node.a.test/")
@@ -475,7 +475,6 @@ end
 --- The way of each hop is its own host's.
 local function test_a_redirect_from_this_machine_goes_through_the_proxy()
   served(function(clear: integer, _: integer, _: Asked)
-    if not Client.teal then return end
     with({ http_proxy = "http://192.0.2.1:9" }, function()
       local got, why = Http.get("http://127.0.0.1:" .. tostring(clear) .. "/to?http://node.a.test/",
         { timeout_ns = Clock.seconds(5) })
@@ -486,10 +485,8 @@ local function test_a_redirect_from_this_machine_goes_through_the_proxy()
 end
 
 local function test_port_0_fails_a_redirects_too()
-  teal(function()
-    local got, why = Http.get("http://127.0.0.1:0/", { timeout_ns = Clock.seconds(20) })
-    assert(got == nil and tostring(why):find("port 0", 1, true) ~= nil, tostring(why))
-  end)
+  local none, why = Http.get("http://127.0.0.1:0/", { timeout_ns = Clock.seconds(20) })
+  assert(none == nil and tostring(why):find("port 0", 1, true) ~= nil, tostring(why))
   served(function(clear: integer, _: integer, _: Asked)
     local got, _ = get("http://127.0.0.1:" .. tostring(clear) .. "/to?http://127.0.0.1:0/")
     assert(got == nil)
@@ -499,10 +496,8 @@ end
 --- The system reads such a number as an address, which no rule here
 --- would know for this machine's.
 local function test_a_host_that_is_a_number_but_no_address_is_refused()
-  Client.teal = true
   for _, host in ipairs({ "127.1", "2130706433", "0x7f000001", "0177.0.0.1", "127.0.0.0x1", "1.2.3.4.5" }) do
     local got, why = Http.get("http://" .. host .. "/", { timeout_ns = Clock.seconds(20) })
     assert(got == nil and tostring(why):find("no address in full", 1, true) ~= nil, host .. ": " .. tostring(why))
   end
-  Client.teal = false
 end

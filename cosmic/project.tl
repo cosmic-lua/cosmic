@@ -11,6 +11,7 @@
 ---     local projection = location.directory .. "/cosmic.db"
 
 local Env = require("cosmic.env")
+local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local sys = require("cosmic.sys")
@@ -73,14 +74,18 @@ end
 --- `root` is no directory, COSMIC_BUILD_HOME is set but not absolute, or
 --- the base or the directory is not this user's alone.
 function Project.directory(root: string, environment?: {string:string}):
-    Project.Location?, string
-  if root == "" then return nil, "project root is empty" end
-  local canonical, root_trouble = sys.realpath(root)
-  if canonical == nil then return nil, "project root " .. root .. ": " .. root_trouble end
-  local root_stat, root_stat_trouble = sys.stat(canonical)
-  if root_stat == nil then return nil, canonical .. ": " .. root_stat_trouble end
+    (Project.Location) | (nil, Failure)
+  if root == "" then return nil, Failure.new("project root is empty") end
+  local canonical, root_trouble, root_errno = sys.realpath(root)
+  if canonical == nil then
+    return nil, Failure.system(root_errno, nil, "project root " .. root .. ": " .. root_trouble)
+  end
+  local root_stat, root_stat_trouble, stat_errno = sys.stat(canonical)
+  if root_stat == nil then
+    return nil, Failure.system(stat_errno, nil, canonical .. ": " .. root_stat_trouble)
+  end
   if root_stat.kind ~= "dir" then
-    return nil, canonical .. ": the project root is not a directory"
+    return nil, Failure.new(canonical .. ": the project root is not a directory")
   end
   local given: string
   if environment ~= nil then
@@ -95,28 +100,28 @@ function Project.directory(root: string, environment?: {string:string}):
       { environment = environment, make = false })
     if selected == nil then
       return { directory = "", none = "no build directory for " .. canonical .. ": " ..
-          tostring(home_trouble) .. "; set COSMIC_BUILD_HOME to an absolute directory" }, ""
+          tostring(home_trouble) .. "; set COSMIC_BUILD_HOME to an absolute directory" }
     end
     home = selected
   elseif given:sub(1, 1) ~= "/" then
-    return nil, "COSMIC_BUILD_HOME=" .. given .. " is not an absolute path"
+    return nil, Failure.new("COSMIC_BUILD_HOME=" .. given .. " is not an absolute path")
   else
     home = given
   end
   local where = if cache then "build directory base " else "COSMIC_BUILD_HOME " end
   local base, base_trouble = named(home)
-  if base == nil then return nil, where .. base_trouble end
+  if base == nil then return nil, Failure.new(where .. base_trouble) end
   local valid, trust_trouble = trusted(base)
-  if not valid then return nil, where .. trust_trouble end
+  if not valid then return nil, Failure.new(where .. trust_trouble) end
   local output = (base:gsub("/+$", "")) .. "/" .. Hash.hex_sha256(canonical)
   if Fs.within(output, canonical) then
     return { directory = "", none = "the build directory " .. output ..
         " is inside the project root " .. canonical ..
-        "; set COSMIC_BUILD_HOME to a directory outside it" }, ""
+        "; set COSMIC_BUILD_HOME to a directory outside it" }
   end
   local output_valid, output_trouble = trusted(output)
-  if not output_valid then return nil, "build directory " .. output_trouble end
-  return { directory = output, none = "" }, ""
+  if not output_valid then return nil, Failure.new("build directory " .. output_trouble) end
+  return { directory = output, none = "" }
 end
 
 return Project

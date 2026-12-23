@@ -1,6 +1,7 @@
 local BuildPaths = require("ci.build_paths")
 local Clock = require("cosmic.clock")
 local Fixture = require("ci.fixture")
+local Fs = require("cosmic.fs")
 local sys = require("cosmic.sys")
 
 local Test = require("cosmic.test")
@@ -16,7 +17,10 @@ local Test = require("cosmic.test")
 --- on its closure alone would lack.
 Test.policy{
   profiles = { "cosmic" },
-  grants = { { path = "o/bin", letters = "rx" } },
+  -- The zig a boot runs, and zig's caches, stay the host's: an unsandboxed worker that declares no host cache gets a
+  -- HOME of its own, where the boot would install zig again. [`test_the_product_installs_zig`] names an empty
+  -- cache.
+  grants = { { path = "o/bin", letters = "rx" }, { path = "/cache/zig", letters = "rwxc" } },
   env = {
     "COSMIC_FIXTURE_PRODUCT",
     "COSMIC_FIXTURE_SOURCE",
@@ -29,7 +33,6 @@ Test.policy{
     "COSMIC_VERDICT_CACHE",
     "COSMIC_AUTO_BOOT",
     "COSMIC_TEST_SANDBOX",
-    "COSMIC_SANDBOX",
     "COSMIC_TEST_HELD",
     "COSMIC_BOOTSTRAP", "COSMIC_BUILD_HOME",
     "COSMIC_ZIG",
@@ -78,6 +81,10 @@ Test.policy{
 -- self-driven bounds say the runs), so its bound is 360 s.
 local boot_timeout_ns <const> = Clock.seconds(360)
 
+-- An install is one download of about 55 MB, from a few mirrors in turn and then ziglang.org. The bound leaves room for
+-- two mirrors that trickle to their own limit of 180 s (internal/build/zig_fetch.tl).
+local install_timeout_ns <const> = Clock.seconds(420)
+
 --- `product` as a tool built from the tree at `tree`, which it runs a file of: the product is built from the checkout
 --- CI booted it in, and a file of a copy of that tree at another path is run by a tool built from that copy or it
 --- reads the tree as a project. Written under `tmp`; returns its path.
@@ -100,6 +107,8 @@ local function test_the_product_boots_its_own_tree_to_itself(tmp: string)
   Fixture.mkdir(diagnostics)
   -- The tree the product was booted from (COSMIC_FIXTURE_SOURCE).
   Fixture.source_tree(tree)
+  -- Without its tests: the tool the boot writes carries none.
+  Fixture.leave_out_tests(tree)
 
   Fixture.succeeded("self-driven-boot", Fixture.call_with_environment(
     "self-driven-boot", { tree .. "/bin/zig", "build", "boot", "-Dboot-cores=all" }, tree,
@@ -114,7 +123,7 @@ local function test_the_product_boots_its_own_tree_to_itself(tmp: string)
   assert(Fixture.stripped(written, tmp .. "/stripped.db") == Fixture.stripped(product, tmp .. "/stripped.db"),
     "the tool a boot the product drove wrote is not the product but for the path it was built from")
 
-  -- CI's boot of a tree with a refused file, a test alone, writes no tool and exits 5 (ci/orchestration.tl's
+  -- CI's boot of a tree with a refused file, a test alone, writes no tool and exits 4 (ci/orchestration.tl's
   -- `TREE_REFUSED`); a boot of one's own writes it.
   Fixture.write(tree .. "/internal/build/zz_refused_test.tl",
     "local function test_refused()\n  local x: integer = \"no\"\n  assert(x)\nend\n")
@@ -124,8 +133,46 @@ local function test_the_product_boots_its_own_tree_to_itself(tmp: string)
       COSMIC_PORTABLE_CACHE = tmp .. "/portable-cache",
       COSMIC_BOOT_WHOLE = "1",
     }), Clock.seconds(120))
-  assert(refused.result.code == 5, "a tree with a refused test: exit status was " .. tostring(refused.result.code) ..
-      ", want 5: " .. Fixture.read(refused.err))
+  assert(refused.result.code == 4, "a tree with a refused test: exit status was " .. tostring(refused.result.code) ..
+      ", want 4: " .. Fixture.read(refused.err))
+end
+
+--- The product, as the next pin, fetches and unpacks the zig bin/zig.pin names on a host that has none: `bin/zig
+--- version` on an empty cache, which installs the release first (internal/build/zig_fetch.tl) and prints what it is. That
+--- a release of another sha256 is refused is internal/build/zig_fetch_test.tl's to hold. It needs the network, so it runs
+--- where the product's boot does and nowhere else.
+local function test_the_product_installs_zig(tmp: string)
+  if Fixture.required("COSMIC_FIXTURE_SELF_BOOT") == "skip" then
+    Test.skip("a pull request and a train leave the product's install of zig to the daily run (COSMIC_FIXTURE_SELF_BOOT=skip)")
+  end
+  local source = Fixture.required("COSMIC_FIXTURE_SOURCE")
+  local cache = tmp .. "/cache"
+  assert(sys.mkdir(cache, 0x1c0))
+  local outcome = Fixture.call_with_environment(
+    "zig-install", { source .. "/bin/zig", "version" }, source, tmp .. "/logs", Fixture.environment({
+      COSMIC_BOOTSTRAP = Fixture.required("COSMIC_FIXTURE_PRODUCT") .. "/cosmic",
+      COSMIC_PORTABLE_CACHE = tmp .. "/portable-cache",
+      COSMIC_ZIG = "",
+      XDG_CACHE_HOME = cache,
+    }), install_timeout_ns)
+  local pinned = assert(Fixture.read(source .. "/bin/zig.pin"):match("^version (%S+)\n"), "bin/zig.pin names no version")
+  local installed = 0
+  local installs = cache .. "/cosmic/zig"
+  if assert(Fs.status(installs)).exists then
+    for _, name in ipairs((assert(Fs.list(installs)))) do
+      local path = installs .. "/" .. name
+      if name:sub(1, #pinned + 1) == pinned .. "-" and assert(Fs.stat(path)).kind == "dir" and
+          assert(Fs.status(path .. "/zig")).exists then
+        installed = installed + 1
+      end
+    end
+  end
+  -- Before anything can fail: a failed test's directory is uploaded, and an install is over 600 MB.
+  assert(Fs.remove_tree(cache))
+  local captured = Fixture.succeeded("zig-install", outcome)
+  assert(Fixture.read(captured.out) == pinned .. "\n", "the zig the product installed says it is " ..
+      Fixture.read(captured.out) .. ", want " .. pinned)
+  assert(installed == 1, "the product installed " .. tostring(installed) .. " zigs into an empty cache, want 1")
 end
 
 --- The caller prepares terminals before confinement; no policy grants

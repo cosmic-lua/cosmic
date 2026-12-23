@@ -4,7 +4,7 @@
  * how a test reaches the paths a Lua call takes when an allocation
  * fails, and the counted C heap (core/memory.h) that draws from the
  * same count; a count of the statements left open on the store's
- * databases and of the HTTP transfers alive; and the fault points of
+ * databases; and the fault points of
  * core/fault.h. Every other core carries core/testing.c, which reports
  * its configuration's name and registers the same instruments as
  * stand-ins that raise, so the table internal/cosmic/testing.d.tl
@@ -33,5 +33,10 @@ void cosmic_add_test_thread (lua_State *L);
  * scrubbed, or of what a held process sees of another, runs on any core.
  * Defined in core/syscalls.c, beside the scrub. */
 void cosmic_add_start_memory (lua_State *L);
+
+/* Adds `hold_waits`, `release_waits` and `has_child` to the table on top
+ * of the stack: every core's, as cosmic.clock.testing, a module for any
+ * program's tests, stands on them. Defined in core/syscalls.c. */
+void cosmic_add_held_waits (lua_State *L);
 
 #endif

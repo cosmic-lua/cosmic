@@ -11,7 +11,8 @@
 --- construction, as [`cosmic/fs.tl`] is. See [`positions.check`].
 ---
 --- The module shape comes from [`internal.build.module`]; this check is a
---- whole-plan gate, outside the identity of a cached compile.
+--- whole-plan gate, which no compile's key holds; what a module's place says of it
+--- alone ([`positions.closed`]) is in the key of its compile.
 
 local Fs = require("cosmic.fs")
 local AnalysisSchema = require("internal.build.analysis_schema")
@@ -46,6 +47,12 @@ local record positions
     --- The modules of the library's namespace that a database of it carries and leaves out of the public ones it
     --- records, each set: those a closed directory keeps.
     kept: {string: boolean}
+  end
+
+  --- What is told of a require of a module the standard library keeps: what is wrong, and what to do.
+  record Kept
+    msg: string
+    fix: string
   end
 end
 
@@ -187,6 +194,12 @@ function positions.entries(files: {string}): {string: string}
   return entries
 end
 
+--- Whether the module of `file` is private to a directory unless it says `--- @public`: what [`positions.reach`] says of it by
+--- its place alone.
+function positions.closed(file: string, entries: {string: string}): boolean
+  return positions.reach(file, entries, function(): boolean return false end) ~= nil
+end
+
 --- Who may require the module of `file` by the two rules of [`positions.check`] that hold in every project: nil when
 --- every importer may, else the directory a module must sit under to require it. `entries` are the tree's, as
 --- [`positions.entries`] gives them. `public` says whether the module says `--- @public`, and is asked only of a module
@@ -231,12 +244,12 @@ end
 
 --- What is said of a project's require of the module `name` that `library` keeps: that it is private to its directory,
 --- and what to require in its place. Nil where the binary records nothing (`library` is nil) or does not keep it.
-function positions.kept(name: string, library: positions.Library?): string?
+function positions.kept(name: string, library: positions.Library?): positions.Kept?
   if library == nil or library.kept[name] ~= true or library.public[name] == true then
     return nil
   end
-  return name .. " is private to its directory in the standard library, and a project may not require it: " ..
-    instead(name, library.public) .. "ask that the module say `--- @public`"
+  return { msg = name .. " is private to its directory in the standard library, and a project may not require it",
+    fix = instead(name, library.public) .. "ask that the module say `--- @public`" }
 end
 
 --- Every breach [`positions.check`] would name, one per `require` that breaks a rule, in module order and then
@@ -265,7 +278,7 @@ function positions.violations(modules: {positions.Module}, standing: tree.Standi
     if other == nil and not standing.own then
       local kept = positions.kept(name, library)
       if kept ~= nil then
-        return m.file .. ": " .. kept
+        return m.file .. ": " .. kept.msg .. ": " .. kept.fix
       end
     end
     if other ~= nil then

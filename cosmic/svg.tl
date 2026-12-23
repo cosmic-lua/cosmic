@@ -63,7 +63,7 @@ function Svg.num(x: number): string
   if x ~= x or x == math.huge or x == -math.huge then
     error("svg: " .. tostring(x) .. " is no number an attribute can hold", 2)
   end
-  if x == math.floor(x) and math.abs(x) < 1e15 then
+  if math.abs(x) < 1e15 and x == math.floor(x) then
     return ("%d"):format(math.floor(x))
   end
   local s = ("%.15g"):format(x)

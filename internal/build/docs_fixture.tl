@@ -29,15 +29,9 @@ end
 --- its own under a directory one test shares.
 local written: integer = 0
 
---- The shipped database the tree `files` would build to, written as a
---- file of its own under `dir` and opened read-only. `files` maps each file's path
---- in the tree ([`cosmic/fs.tl`], [`cosmic/fs_example.tl`], `app/main.tl`,
---- [`core/syscalls.h`]) to its contents; a path decides a module's import
---- path and kind as it does in a tree. Nothing is compiled, so a source
---- need not type-check, and every module the tree holds is planned; the
---- projection names as its compiler (`compiled_by`) the one a build in
---- this process compiles under ([`rebuild.compiled_by`]), as a build's does.
-function docs_fixture.database(dir: string, files: {string: string}): build_schema.Build
+--- A working database that holds the tree `files`: the path of each file, from the root, to its contents. The root is
+--- named `dir`, where no file is written. `own` says whether the tree stands in for cosmic's own.
+local function staged(dir: string, files: {string: string}, own: boolean): work.Handle
   local db = assert(Sqlite.memory({ schema = work_schema.Database }))
   local paths: mut {string} = {}
   for path in pairs(files) do
@@ -51,15 +45,35 @@ function docs_fixture.database(dir: string, files: {string: string}): build_sche
         "VALUES (?1, length(CAST(?2 AS BLOB)), 0, 0, 0, lower(hex(sha256(?2))), ?2)",
       { { text = path }, { blob = files[path] } }))
   end
-  local handle: work.Handle = { db = db, root = dir, dir = build_paths.required(dir), run = 1, inside = false, standing = { own = true } }
+  return { db = db, root = dir, dir = build_paths.required(dir), run = 1, inside = false, standing = { own = own } }
+end
+
+--- Writes `result`, made from `handle`, as a file of its own under `dir`, and opens it read-only. A link
+--- that names no file or symbol of the tree is dropped, one to the binary's standard library too: such a row would move
+--- with the binary.
+local function projected(handle: work.Handle, dir: string, result: importer.Result): build_schema.Build
+  written = written + 1
+  local path = dir .. "/cosmic-" .. tostring(written) .. ".db"
+  assert(writer.write_result(handle, path, result, nil, link_index.none))
+  assert(handle.db:close())
+  return (assert(Sqlite.open(path, { schema = build_schema.Build })))
+end
+
+--- The shipped database the tree `files` would build to, written as a
+--- file of its own under `dir` and opened read-only. `files` maps each file's path
+--- in the tree ([`cosmic/fs.tl`], [`cosmic/fs_example.tl`], `app/main.tl`,
+--- [`core/syscalls.h`]) to its contents; a path decides a module's import
+--- path and kind as it does in a tree. Nothing is compiled, so a source
+--- need not type-check, and every module the tree holds is planned; the
+--- projection names as its compiler (`compiled_by`) the one a build in
+--- this process compiles under ([`rebuild.compiled_by`]), as a build's does.
+function docs_fixture.database(dir: string, files: {string: string}): build_schema.Build
+  local handle = staged(dir, files, true)
+  local db = handle.db
   assert(importer.derive(handle))
   -- [`internal.build.importer.compile`] plans each module under its key, beside
   -- its compile; this stands in for both, planning every module with
   -- nothing compiled, which no table the fixture is for reads.
-  -- TODO: a use through a typed value (`w:add_file(...)`, which
-  -- [`internal.build.syntax_receivers`] finds) is recorded only while a module compiles,
-  -- so no fixture has one; plan through [`importer.compile`] once it can
-  -- compile a tree staged without a root on disk.
   assert(db:exec(
     "INSERT INTO plan (path, key, ordinal) SELECT path, source_hash, " ..
       "row_number() OVER (ORDER BY path) FROM inputs " ..
@@ -67,19 +81,24 @@ function docs_fixture.database(dir: string, files: {string: string}): build_sche
   assert(db:exec(
     "INSERT INTO compiled (key, tool, lua, bytecode, seen) " ..
       "SELECT key, '', '', '', 0 FROM plan"))
-  written = written + 1
-  local path = dir .. "/cosmic-" .. tostring(written) .. ".db"
-  -- A fixture's tree stands in for cosmic's own, whose links name its
-  -- own standard library and not the binary's. Its result names the
-  -- compiler a build in this process names, though nothing was compiled,
-  -- so a lookup takes the projection for its own code's
-  -- ([`writer.other_code`]).
-  assert(writer.write_result(handle, path, {
+  -- The result names the compiler a build in this process names,
+  -- though nothing was compiled, so a lookup takes the projection for
+  -- its own code's ([`writer.other_code`]).
+  return projected(handle, dir, {
     modules = {}, tool = rebuild.compiled_by(), refused = {}, left_out = {}, compiled = 0, cached = 0, shared = 0, fact_wraps = 0, parameter_checks = 0,
     parses = { parsed = 0, shared = 0 },
-  }, nil, link_index.none))
-  assert(db:close())
-  return (assert(Sqlite.open(path, { schema = build_schema.Build })))
+  })
+end
+
+--- The shipped database the project `files` builds to, as [`docs_fixture.database`] gives one, with each module checked
+--- and compiled: so it also holds what is recorded only then, a use through a typed value (`w:add_file(...)`, which
+--- [`internal.build.syntax_receivers`] finds). Each source must type-check, and the tree is a project and not cosmic's
+--- own, whose compile reads the checker's declarations from the root on disk.
+function docs_fixture.compiled(dir: string, files: {string: string}): build_schema.Build
+  local handle = staged(dir, files, false)
+  local result = assert(importer.compile(handle, rebuild.compiled_by()))
+  assert(#result.refused == 0, table.concat(result.refused, "\n"))
+  return projected(handle, dir, result)
 end
 
 return docs_fixture

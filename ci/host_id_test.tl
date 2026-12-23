@@ -35,8 +35,8 @@ local VECTORS <const> = Shape.list(VECTOR.spec)
 
 local function vectors(): {Vector}
   local text = assert(Fs.read("ci/testdata/host_features/vectors.json"))
-  local found, trouble: {Vector}?, string = Shape.decode_into(text, VECTORS)
-  assert(found ~= nil, trouble)
+  local found, trouble = Shape.decode_into(text, VECTORS)
+  assert(found ~= nil, tostring(trouble))
   return found
 end
 

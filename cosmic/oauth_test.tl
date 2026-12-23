@@ -7,7 +7,7 @@ local Http = require("cosmic.http")
 local Oauth = require("cosmic.oauth")
 local Url = require("cosmic.url")
 
-local function reply(status: integer, body: string): Http.Body
+local function reply(status: integer, body: string): Http.Reply
   local headers: {string: string} = {}
   return { status = status, body = body, headers = headers }
 end
@@ -30,8 +30,8 @@ local record Seen
   headers: {string: string}
 end
 
-local function sender(seen: mut {Seen}, answer: Http.Body): Oauth.Request
-  return function(method: string, url: string, how: Http.RequestOptions): (Http.Body) | (nil, Failure)
+local function sender(seen: mut {Seen}, answer: Http.Reply): Oauth.Request
+  return function(method: string, url: string, how: Http.RequestOptions): (Http.Reply) | (nil, Failure)
     assert(method == "POST" and how.follow == false)
     local form: mut {string: string} = {}
     local given = how.body

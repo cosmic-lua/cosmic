@@ -34,7 +34,7 @@ local function resolved(files: {string: string}): string?, string
   local main = files["main.tl"]
   assert(main ~= nil, "the project holds main.tl")
   local found = ShapeSpecs.splices(build_of(files), "main", "main.tl", main)
-  if found.refusal ~= "" then return nil, found.refusal end
+  if found.refusal ~= nil then return nil, Fixture.said(found) end
   return ShapeSpecs.spliced(main, found.splices), ""
 end
 
@@ -104,12 +104,12 @@ local function test_each_field_kind_is_read_through_its_own_check()
   has(source, why, "Shape.build.map(sh_s1, Shape.build.list(sh_s1, Shape.number))")
   has(source, why, "Shape.Spec<Inner>")
   has(source, why, "Shape.Spec<Level>")
-  has(source, why, 'if sh_v == "debug" then return "debug", "" end if sh_v == "warn" then return "warn", "" end')
-  has(source, why, 'Shape.build.not_one_of(sh_p, sh_v, "debug", "warn")')
+  has(source, why, 'if sh_v == "debug" then return true, "debug" end if sh_v == "warn" then return true, "warn" end')
+  has(source, why, 'Shape.build.not_one_of(sh_v, "debug", "warn")')
   -- the record is built field by field, and the node describes its fields in byte order
-  has(source, why, 'return { ["a"] = sh_v')
+  has(source, why, '= { ["a"] = sh_v')
   has(source, why, '{ kind = "record", optional = false, fields = {')
-  has(source, why, 'Shape.build.object(sh_value, sh_path, { "a", "b", "i", "inner", "level", "list", "map", "maybe", "n", "o", "omitted", "s" }, sh_s1)')
+  has(source, why, 'Shape.build.object(sh_value, { "a", "b", "i", "inner", "level", "list", "map", "maybe", "n", "o", "omitted", "s" }, sh_s1)')
   has(source, why, '{ kind = "one_of", optional = false, values = { "debug", "warn" } }')
 end
 
@@ -280,6 +280,9 @@ local function test_a_name_that_is_no_record_is_refused()
   assert(nested == nil and nested_trouble:find('has no field "Inner"', 1, true) ~= nil, nested_trouble)
   local value, value_trouble = of_record("local R = 1", 'Shape.record_of("R")')
   assert(value == nil and value_trouble:find("names no record declared above it", 1, true) ~= nil, value_trouble)
+  local enum, enum_trouble = of_record('local enum R "a" end', 'Shape.record_of("R")')
+  assert(enum == nil and enum_trouble:find("it is an enum, not a record (call_not_completed): call Shape.one_of", 1, true) ~= nil,
+    enum_trouble)
 end
 
 local function test_a_module_the_caller_does_not_require_is_refused()
@@ -355,8 +358,8 @@ end
 local function test_an_enum_value_with_an_escape_is_read_as_the_value_it_spells()
   local source, why = of_record('local enum Level "a\\nb" "c" end\nlocal record R\n  level: Level\nend')
   has(source, why, [[if sh_v == "a\
-b" then return "a\
-b", "" end if sh_v == "c" then return "c", "" end]])
+b" then return true, "a\
+b" end if sh_v == "c" then return true, "c" end]])
 end
 
 local function test_a_call_over_several_lines_is_resolved()
@@ -431,7 +434,7 @@ local function test_the_splices_are_the_last_first_and_a_refusal_names_its_line(
     "",
   }, "\n")
   local found = ShapeSpecs.splices(build_of({ ["main.tl"] = source }), "main", "main.tl", source)
-  assert(found.refusal == "" and found.line == 0, found.refusal)
+  assert(found.refusal == nil, Fixture.said(found))
   assert(#found.splices == 2, tostring(#found.splices))
   local last, first = assert(found.splices[1]), assert(found.splices[2])
   assert(last.at > first.at, "the last in the source comes first")
@@ -445,9 +448,7 @@ local function test_the_splices_are_the_last_first_and_a_refusal_names_its_line(
   local computed = (source:gsub('record_of%("B"%)', 'record_of("B" .. "")'))
   local unread = ShapeSpecs.splices(build_of({ ["main.tl"] = computed }), "main", "main.tl", computed)
   assert(#unread.splices == 0, "a refused call splices none")
-  assert(unread.line == 8, tostring(unread.line))
-  assert(unread.refusal:find("main.tl:8: Shape.record_of: the name must be a string literal", 1, true) ~= nil,
-    unread.refusal)
+  assert(Fixture.said(unread):find("main.tl:8:38: Shape.record_of: the name must be a string literal", 1, true) == 1, Fixture.said(unread))
 end
 
 --- A call that already passes a check and a node is left as it is: what a program passes there is a function and data the
@@ -463,7 +464,7 @@ local function test_a_call_with_more_than_the_name_is_left_as_written()
     "",
   }, "\n")
   local found = ShapeSpecs.splices(build_of({ ["main.tl"] = source }), "main", "main.tl", source)
-  assert(#found.splices == 0 and found.refusal == "", found.refusal)
+  assert(#found.splices == 0 and found.refusal == nil, Fixture.said(found))
 end
 
 --- `record_of` read any way but as a call written `Shape.record_of("Name")` has no check from the build, and raises when it
@@ -472,8 +473,8 @@ local function test_record_of_read_any_other_way_is_refused_unless_it_says_it_is
   local head = 'local Shape = require("cosmic.shape")\nlocal record A\n  a: string\nend\n'
   local function refusal(text: string): string
     local found = ShapeSpecs.splices(build_of({ ["main.tl"] = text }), "main", "main.tl", text)
-    if found.refusal ~= "" then assert(#found.splices == 0, "a refused module splices none") end
-    return found.refusal
+    if found.refusal ~= nil then assert(#found.splices == 0, "a refused module splices none") end
+    return Fixture.said(found)
   end
   local routes: {{string | integer}} = {
     { head .. "local f = Shape.record_of\nreturn f\n", 5 },
@@ -489,10 +490,10 @@ local function test_record_of_read_any_other_way_is_refused_unless_it_says_it_is
   for _, route in ipairs(routes) do
     local text, line = tostring(route[1]), route[2]
     local found = ShapeSpecs.splices(build_of({ ["main.tl"] = text }), "main", "main.tl", text)
-    assert(#found.splices == 0 and found.line == line, tostring(found.line) .. " for " .. text)
-    assert(found.refusal:find("main.tl:" .. tostring(line) .. ":", 1, true) ~= nil and
-        found.refusal:find("record_of: read other than as a call", 1, true) ~= nil and
-        found.refusal:find("Bind cosmic.shape at the module's top level", 1, true) ~= nil, found.refusal .. " for " .. text)
+    local why = Fixture.said(found)
+    assert(#found.splices == 0 and why:find("main.tl:" .. tostring(line) .. ":", 1, true) == 1 and
+        why:find("record_of: read other than as a call", 1, true) ~= nil and
+        why:find("(call_not_completed): bind cosmic.shape at the module's top level", 1, true) ~= nil, why .. " for " .. text)
   end
   -- on purpose, marked on its line
   local marked = head .. 'return Shape["record_of"]("A") -- record_of: unresolved on purpose\n'
@@ -506,7 +507,7 @@ local function test_record_of_read_any_other_way_is_refused_unless_it_says_it_is
   assert(refusal(head .. use .. "   -- record_of: unresolved on purpose  \n") == "")
   -- the code of a guide is a function's, whose `Shape` the build does not find: a guide is not refused for it
   local guide = 'local function example()\n  local Shape = require("cosmic.shape")\n  return Shape.record_of("A")\nend\nreturn example\n'
-  assert(ShapeSpecs.splices(build_of({ ["main.tl"] = guide }), "main", "guide.md", guide).refusal == "")
+  assert(ShapeSpecs.splices(build_of({ ["main.tl"] = guide }), "main", "guide.md", guide).refusal == nil)
   -- a field of another table with the name is no use of it, and a direct call is the build's to complete
   assert(refusal(head .. "local other = { record_of = print }\nreturn other.record_of(\"A\")\n") == "")
   assert(refusal(head .. 'return Shape.record_of("A")\n') == "")
@@ -518,7 +519,7 @@ local function test_a_module_that_only_names_record_of_is_not_lowered()
   local main = 'local Lib = require("lib")\n-- Shape.record_of("R") is how a record is checked\nreturn Lib\n'
   local build = build_of({ ["main.tl"] = main, ["lib.tl"] = "local record Lib\n  n: integer\nend\nreturn Lib\n" })
   local found = ShapeSpecs.splices(build, "main", "main.tl", main)
-  assert(found.refusal == "" and #found.splices == 0, found.refusal)
+  assert(found.refusal == nil and #found.splices == 0, Fixture.said(found))
   assert(build.program.modules["lib"] == nil, "lowered what a module that splices nothing requires")
   assert(build.program.modules["main"] == nil, "lowered a module that splices nothing")
 end

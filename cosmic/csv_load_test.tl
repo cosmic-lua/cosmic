@@ -99,6 +99,9 @@ local function test_a_csv_table_refuses_what_it_is_not_given(tmp: string)
     { "", "give filename= or data=" },
     { "data='a', filename='b'", "give filename= or data=" },
     { "data='a', data='b'", "given twice" },
+    { "held=a", "no text is held as 'a'" },
+    { "held=" .. ("a"):rep(60), "no text is held as 'a" },
+    { "data='a', held=a", "'held=a' is given twice" },
     { "data='a', header=yes", "'header=yes' is not filename=, data= or delimiter=" },
     { "data='a', delimiter='ab'", "the delimiter is one byte" },
     { "data='a', delimiter=''", "the delimiter is one byte" },
@@ -116,6 +119,44 @@ local function test_a_csv_table_refuses_what_it_is_not_given(tmp: string)
   assert(quoted(db, "SELECT c0 FROM temp.w") == "a")
   assert(db:exec("CREATE VIRTUAL TABLE temp.x USING csv( data = \"\"\"a'\"\"|c\" , delimiter = |)"), "spaces, and quotes of either kind")
   assert(quoted(db, "SELECT c0, c1 FROM temp.x") == "a'|c")
+  assert(db:close())
+end
+
+--- `load` has the connection hold its text, which a table made anew finds: here because another connection changed the
+--- file's schema, which has SQLite read the temp schema again too.
+local function test_a_csv_table_made_anew_reads_its_held_text(tmp: string)
+  local path = tmp .. "/held.db"
+  local db = assert(Sqlite.open(path, { writable = true }))
+  assert(db.connection:csv_text("t", "a,b\n1,2\n"))
+  assert(db:exec("CREATE VIRTUAL TABLE temp.x USING csv(held=t)"))
+  local other = assert(Sqlite.open(path, { writable = true }))
+  assert(other:exec("CREATE TABLE more (a)"))
+  assert(quoted(db, "SELECT count(*) FROM main.more") == "0")
+  assert(quoted(db, "SELECT c0, c1 FROM temp.x") == "a|b;1|2")
+  assert(db.connection:csv_text("t"))
+  assert(quoted(db, "SELECT c0, c1 FROM temp.x") == "a|b;1|2")
+  local ok, why = db:exec("CREATE VIRTUAL TABLE temp.y USING csv(held=t)")
+  assert(not ok and tostring(why):find("no text is held as 't'", 1, true) ~= nil, tostring(why))
+  Test.raises(function() local _ = db.connection:csv_text("t", "a\0") end, "no NUL")
+  assert(db.connection:csv_text(("t"):rep(52), "a"))
+  Test.raises(function() local _ = db.connection:csv_text(("t"):rep(53), "a") end, "at most 52 bytes")
+  assert(other:close())
+  assert(db:close())
+end
+
+--- A text loads whatever length of SQL the handle takes, and the handle holds none once a load has ended, well or not.
+local function test_load_lets_go_of_its_text()
+  local db = assert(Sqlite.memory())
+  local _ = db:limit("sql_length", 2000)
+  local text = "a,b\n" .. ("1,2\n"):rep(2000)
+  assert(assert(Csv.load(db, "t", { text = text })).count == 2000)
+  assert(Csv.load(db, "u", { text = text .. "3\n" }) == nil)
+  -- Each test runs in a process of its own, so its loads are the first.
+  for n = 1, 100 do
+    local held = "cosmic_csv_load_" .. tostring(n)
+    local ok, why = db:exec("CREATE VIRTUAL TABLE temp.x USING csv(held=" .. held .. ")")
+    assert(not ok and tostring(why):find("no text is held as '" .. held .. "'", 1, true) ~= nil, tostring(why))
+  end
   assert(db:close())
 end
 
@@ -235,12 +276,12 @@ local function test_a_quote_fault_mid_record_is_named()
 end
 
 --- A number too small for a real is 0.0, and -0.0 is 0.0, as `cosmic
---- sql` reads them; one too large stays text.
+--- sql` reads them; one too large stays text. `atan2` tells -0.0 from 0.0.
 local function test_load_types_underflow_and_negative_zero_as_sql_does()
   local db = assert(Sqlite.memory())
   assert(assert(Csv.load(db, "t", { text = "a,b,c\n1e-400,-0.0,1e400\n" })).count == 1)
-  local got = quoted(db, "SELECT typeof(a), a, hex(ieee754_to_blob(b)), typeof(c) FROM t")
-  assert(got == "real|0.0|0000000000000000|text", got)
+  local got = quoted(db, "SELECT typeof(a), a, atan2(b, -1) > 0, typeof(c) FROM t")
+  assert(got == "real|0.0|1|text", got)
   assert(db:close())
 end
 

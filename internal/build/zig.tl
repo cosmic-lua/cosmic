@@ -7,7 +7,8 @@
 --- embedded standard library and never the tree it sits in, so it
 --- requires `cosmic.*` modules only. It runs the output directory resolver
 --- ([`internal/build/paths.tl`]) the same way; before a build, [`internal/build/patch.tl`],
---- which patches the vendored trees (`patch`); and, when the pinned zig is not installed yet,
+--- which patches the vendored trees (`patch`); once a day, [`internal/build/retire.tl`], which removes what no run uses
+--- any more; and, when the pinned zig is not installed yet,
 --- [`internal/build/zig_fetch.tl`], which fetches it; nothing else of the tree is
 --- loaded. So a bootstrap older or newer than the tree, a core edit
 --- nobody has booted yet, or a syntax error elsewhere in the tree cannot
@@ -54,8 +55,9 @@
 --- ([`Zig.snapshot`]): a source edited while zig compiles can land in one
 --- of a step's inputs and not another's (two links of one core, say),
 --- and the failure that follows names neither. When the snapshots differ
---- this says which files moved and exits 1, even when zig succeeded,
---- since what it wrote may mix the two versions. The child stays in this
+--- this says which files moved and builds again, even when zig succeeded,
+--- since what it wrote may mix the two versions, and gives up after three
+--- such builds ([`Zig.watched`]). The child stays in this
 --- terminal's process group, so a Ctrl-C reaches zig itself. This
 --- process catches SIGHUP, SIGINT and SIGTERM while zig runs, passes on one zig
 --- has not acted on, and waits for zig to exit before it ends as zig
@@ -93,7 +95,17 @@ local record Zig
     host: string
   end
 
+  --- How a watched build ended ([`Zig.watched`]).
+  record Watched
+    --- Its last run's exit status, 1 for a run that passed but raced an edit.
+    status: integer
+    --- Whether a source moved while its last run ran.
+    moved: boolean
+  end
+
   PATCHED_TREE: string
+  --- The name of a manifest of patched trees, below.
+  MANIFEST: string
 end
 
 local log = Log.new("bin/zig")
@@ -324,16 +336,12 @@ function Zig.resolve(name: string, path: string): (string) | (nil, integer)
   return nil, 127
 end
 
---- How long an install, or a patched library beside one, lives after the last run that used it: a pin or record set
---- another checkout still names is used by that checkout's runs, which date it again.
-local UNUSED_S <const> = 30 * 24 * 3600
-
 --- The pattern of a tree internal/build/patch.tl writes, `<name>-<key>`, the key a sha256 in hex, for
---- [`Zig.retire_unused`]: not its manifests, its scratch or a stamp.
+--- [`internal/build/retire.tl`]: not its scratch or a stamp.
 Zig.PATCHED_TREE = "^[%w_.%-]+%-" .. string.rep("%x", 64) .. "$"
 
---- How long a pass over a directory spares it after the one before.
-local SPARED_S <const> = 24 * 3600
+--- The pattern of a manifest of those trees ([`patch`]), a file dated by its own modification time.
+Zig.MANIFEST = "^manifest%-" .. string.rep("%x", 64) .. "%.tsv$"
 
 --- The file whose modification time is the last use of `path` ([`Zig.mark_used`]): a sibling, so the directory's own
 --- bytes are left as installed.
@@ -341,7 +349,7 @@ local function used_stamp(path: string): string
   return path .. ".used"
 end
 
---- Dates the use of the install or patched library at `path` now, for [`Zig.retire_unused`]. A stamp that cannot be
+--- Dates the use of the install or patched library at `path` now, for [`internal/build/retire.tl`]. A stamp that cannot be
 --- written is no failure: the directory then lives on its last date.
 function Zig.mark_used(path: string)
   local stamp = used_stamp(path)
@@ -351,85 +359,20 @@ function Zig.mark_used(path: string)
   local _, _ = sys.utimensat(stamp, nil, nil, now, 0)
 end
 
---- How old the stamp at `stamp` is on `now`, in seconds; nil where there is none or it is no regular file.
-local function stamp_age(stamp: string, now: integer): integer?
-  local st, _ = sys.lstat(stamp)
-  if st == nil or st.kind ~= "file" then return nil end
-  return now - st.mtime
-end
+--- How long a pass over a directory spares it after the one before, as [`internal/build/retire.tl`] has it.
+local SPARED_S <const> = 24 * 3600
 
---- Removes from `dir` each directory whose name `pattern` matches, but `keep`, that no run has used for thirty days
---- ([`Zig.mark_used`]), with its stamp: the installs no pin names any more under the zig cache, the patched libraries
---- no record set names beside an install, or the patched vendor trees no build names. A directory with no stamp is
---- dated now, so one from before stamps lives thirty days from the first pass that sees it. One is renamed aside before
---- it is removed and put back at once if a run dated it in the meantime, so a run that dates its use before it reads
---- the directory finds it, unless its read falls in the moment between that rename and the putting back, which only a
---- directory unused for thirty days can see. One a pass that died left aside is removed once that pass's pid is gone,
---- and a stamp whose directory is gone once it is thirty days old. A pass runs at most once a day per `dir`, dated by
---- `dir/.retired`, and only once `now` (seconds) is past that. Nothing here fails a run: what cannot be removed stays.
---- Returns the names it removed.
-function Zig.retire_unused(dir: string, keep: string, pattern: string, now: integer): {string}
-  local removed: mut {string} = {}
-  local pass = dir .. "/.retired"
-  local last = stamp_age(pass, now)
-  if last ~= nil and last >= 0 and last < SPARED_S then return removed end
-  local fd, _ = sys.open(pass, sys.O_WRONLY | sys.O_CREAT | sys.O_NOFOLLOW, 0x1a4)
-  if fd ~= nil then local _, _ = sys.close(fd) end
-  local _, _ = sys.utimensat(pass, nil, nil, now, 0)
-  local names, _ = Fs.list(dir)
-  for _, name in ipairs(names or {}) do
-    local path = dir .. "/" .. name
-    local base, aside_pid = name:match("^(.+)%.retiring%-(%d+)$")
-    if base ~= nil and aside_pid ~= nil then
-      -- A pass in another pid namespace sharing the cache looks gone: only an aside an hour old, far past the moment a
-      -- pass holds one between its rename and its recheck, is another's to remove.
-      local pid = math.tointeger(tonumber(aside_pid)) or 0
-      local st, _ = sys.lstat(path)
-      if base:match(pattern) ~= nil and pid > 0 and pid <= 0x7fffffff and pid ~= Proc.pid() and st ~= nil and
-          now - st.ctime > 3600 then
-        local alive, _, errno = sys.kill(pid, 0)
-        if not alive and errno == sys.ESRCH then
-          local _, _ = Fs.remove_tree(path)
-        end
-      end
-    elseif name:match("%.used$") ~= nil then
-      -- A stamp whose directory is gone (removed by hand, or never written) goes once it is as old as one retired.
-      local of = name:sub(1, -6)
-      local age = stamp_age(path, now)
-      if of ~= keep and of:match(pattern) ~= nil and age ~= nil and age > UNUSED_S then
-        -- A run may date and write it meanwhile; its tree, then with no stamp, is dated by the next pass.
-        local there, _, errno = sys.lstat(dir .. "/" .. of)
-        if there == nil and errno == sys.ENOENT then
-          local _, _ = Fs.remove(path)
-        end
-      end
-    elseif name ~= keep and name:match(pattern) ~= nil then
-      local st, _ = sys.lstat(path)
-      local stamp = used_stamp(path)
-      local age = stamp_age(stamp, now)
-      if st ~= nil and st.kind == "dir" then
-        if age == nil then
-          Zig.mark_used(path)
-        elseif age > UNUSED_S then
-          local aside = path .. ".retiring-" .. tostring(Proc.pid())
-          local moved, _ = sys.rename(path, aside)
-          if moved then
-            local again = stamp_age(stamp, now)
-            if again ~= nil and again > UNUSED_S then
-              local gone, _ = Fs.remove_tree(aside)
-              if gone then
-                local _, _ = Fs.remove(stamp)
-                removed[#removed + 1] = name
-              end
-            else
-              local _, _ = sys.rename(aside, path)
-            end
-          end
-        end
-      end
-    end
+--- Has [`internal/build/retire.tl`], run standalone from `root`, remove from `dir` what `dirs` and `files` name, but `keep`, and
+--- no run has dated for thirty days: the installs no pin names any more under the zig cache, the patched libraries no
+--- record set names beside an install, or the patched vendor trees and manifests no build names. That starts a
+--- process, so only where no pass ran in the day before, which that script asks too. Its failure is none of this run's.
+local function retire(root: string, dir: string, dirs: string, files: string, keep: string)
+  local last, _ = sys.lstat(dir .. "/.retired")
+  local now = Clock.now_ns() // Clock.seconds(1)
+  if last ~= nil and last.kind == "file" and now - last.mtime >= 0 and now - last.mtime < SPARED_S then
+    return
   end
-  return removed
+  local _, _ = standalone(root, "internal/build/retire.tl", { dir, dirs, files, keep })
 end
 
 --- How many of a pin's sha256 hex digits name its install. The name
@@ -449,7 +392,7 @@ local INSTALL_SHA_DIGITS <const> = 16
 --- does not names a new install rather than finding the old one in
 --- place. Nil and why when the pin names no sha256 for `host`, or one
 --- that is not 64 hex digits.
--- An install no pin names any more is removed once no run has used it for thirty days ([`Zig.retire_unused`]).
+-- An install no pin names any more is removed once no run has used it for thirty days ([`retire`]).
 function Zig.install_name(pin: Zig.Pin, host: string): string?, string
   local sha256 = pin.shas[host]
   if sha256 == nil then
@@ -537,7 +480,7 @@ end
 --- for. Builds that start at once before it exists each copy it, and all
 --- but the first to finish discard theirs.
 -- A `lib-<key>` no record set names any more (each record edit leaves the one before, 234 MB for zig 0.17) is removed
--- once no run has used it for thirty days ([`Zig.retire_unused`]).
+-- once no run has used it for thirty days ([`retire`]).
 -- TODO: drop patch/zig-lib/ and this function's call once bin/zig.pin
 -- names a zig whose library carries its fixes (cosmic-lua/zig's branches
 -- cache-same-contents-hit and build-root-path, not yet sent upstream).
@@ -579,7 +522,7 @@ local function patched_lib(root: string, install: string): string?, string
   end
   local made = made_status.exists
   if made then
-    local _ = Zig.retire_unused(install, Fs.basename(out), "^lib%-%x+$", Clock.now_ns() // Clock.seconds(1))
+    retire(root, install, "^lib%-%x+$", "", Fs.basename(out))
     return out, ""
   end
   local result, trouble = standalone(root, "internal/build/patch.tl",
@@ -621,7 +564,7 @@ local function locate(root: string): Located?, string
   if zig == nil then
     return nil, install_trouble
   end
-  local _ = Zig.retire_unused(cache, Fs.basename(install.path), "^%d", Clock.now_ns() // Clock.seconds(1))
+  retire(root, cache, "^%d", "", Fs.basename(install.path))
   return { zig = zig, install = install.path }, ""
 end
 
@@ -722,8 +665,11 @@ function Zig.exec_status(number: integer): integer
   return 126
 end
 
---- The top-level files a build reads: CI's cache key names these.
+--- The files outside the trees below that a build reads: CI's cache key
+--- names some, and a boot reads the pinned release's name and fetcher.
 local watched_files: {string:boolean} = {
+  ["bin/cosmic-bootstrap"] = true,
+  ["ci/cosmic-driver.pin"] = true,
   ["bin/zig.pin"] = true,
   ["build.zig"] = true,
   ["build.zig.zon"] = true,
@@ -742,11 +688,11 @@ local watched_trees: {string:boolean} = {
 }
 
 --- Whether a walk of the root passes by `entry` (bare name `name`):
---- anything hidden, `o`, the checkout-local build directory older tools
---- wrote, and `ci/` and `eval/`, which this walk leaves out (this file
---- runs standalone and cannot require internal/build/identity.tl).
+--- anything hidden, `o` and `ci/o`, the build directories older tools
+--- wrote, and `eval/`, which no build reads (this file runs standalone and
+--- cannot require internal/build/identity.tl, whose rule this is).
 local function unwatched(entry: string, name: string, _kind: Fs.Kind): boolean
-  return name:sub(1, 1) == "." or entry == "o" or entry == "ci" or entry == "eval"
+  return name:sub(1, 1) == "." or entry == "o" or entry == "ci/o" or entry == "eval"
 end
 
 --- Whether a build reads the file at `path`, relative to the root:
@@ -837,11 +783,136 @@ end
 local MS <const> = Clock.ms(1)
 local POLL_NS <const> = Clock.ms(20)
 local PASS_ON_NS <const> = Clock.ms(250)
+--- When a build first says what it is at, and how long after that it says so again.
+local FIRST_NOTE_NS <const> = Clock.seconds(30)
+local NOTE_NS <const> = Clock.minutes(1)
 
 --- What [`Zig.run`] shares with the function that watches its child.
 local record Signals
   --- The last signal taken but not yet passed on to the child, 0 when none.
   mut pending: integer
+end
+
+--- The parent of each process of this host, by pid: Linux's /proc, and
+--- what `ps` lists elsewhere, with each one's command line if `commanded`. nil where
+--- neither can be read, as where a signal this process was sent ended the
+--- `ps`.
+local function parents(commanded: boolean): {integer:integer}?, {integer:string}?
+  local found: mut {integer:integer} = {}
+  local names, _ = Fs.list("/proc")
+  for _, name in ipairs(names or {}) do
+    local pid = if name:match("^%d+$") ~= nil then math.tointeger(tonumber(name)) else nil end
+    if pid ~= nil then
+      -- A process gone since the listing has no file to read. Its name, in
+      -- parentheses, may hold any byte: the last `)` ends it.
+      local text, _ = Fs.read("/proc/" .. name .. "/stat")
+      local parent = math.tointeger(tonumber((text or ""):match("^.*%) %a (%d+) ")))
+      if parent ~= nil then found[pid] = parent end
+    end
+  end
+  if next(found) ~= nil then return found, nil end
+  local listed, _ = Child.run({ "/bin/ps", "-axww", "-o", if commanded then "pid=,ppid=,command=" else "pid=,ppid=" end }, { stdout = "capture", stderr = "null",
+    timeout_ns = Clock.seconds(5) })
+  if listed == nil or not listed.ok then return nil, nil end
+  local commands: mut {integer:string} = {}
+  for own, above, command in (listed.stdout or ""):gmatch("[ \t]*(%d+)[ \t]+(%d+)([^\n]*)") do
+    local pid, parent = math.tointeger(tonumber(own)), math.tointeger(tonumber(above))
+    if pid ~= nil and parent ~= nil then
+      found[pid] = parent
+      commands[pid] = command
+    end
+  end
+  return found, commands
+end
+
+--- What the command lines `commands`, a build's processes, are at, most telling first, for a person who waits: nil for
+--- none it knows. zig shows its steps on a terminal alone, and names none that is not finished.
+function Zig.doing(commands: {string}): string?
+  local at: mut {string} = {}
+  local function add(what: string, pattern: string)
+    for _, command in ipairs(commands) do
+      if (command .. " "):find(pattern) ~= nil then
+        at[#at + 1] = what
+        return
+      end
+    end
+  end
+  add("linking the vendored libraries (a minute or two)", "zig ld%.lld .*%-%-lto%-obj%-path=")
+  add("compiling the tree's Teal (a minute or two)", "cosmic%-core .*%-%-boot ")
+  add("compiling C", "zig clang .* %-c ")
+  if #at == 0 then return nil end
+  return table.concat(at, ", ")
+end
+
+--- The command line of each process descended from `pid`, its words joined by spaces.
+function Zig.descended(pid: integer): {string}
+  local above, listed = parents(true)
+  local found: mut {string} = {}
+  if above == nil then return found end
+  for each in pairs(above) do
+    -- The steps up to `pid` are bounded: a pid used again while the list was read could make a circle of parents.
+    local at: integer? = each
+    for _ = 1, 32 do
+      at = if at ~= nil then above[at] else nil end
+      if at == pid then
+        -- nil for a process that has ended since.
+        local command = if listed ~= nil then listed[each] else (Fs.read("/proc/" .. tostring(each) .. "/cmdline")) end
+        if command ~= nil then
+          local words = command:gsub("[%z\n]", " ")
+          found[#found + 1] = words
+        end
+        break
+      end
+    end
+  end
+  return found
+end
+
+--- SIGSTOP and SIGCONT on Linux; macOS numbers them 17 and 19.
+-- TODO: take both from [`cosmic.sys`], which names neither yet, once ci/cosmic-driver.pin names a release that does.
+local SIGSTOP <const> = 19
+local SIGCONT <const> = 18
+
+--- Sends `signal` to the child `pid` and to every process descended from
+--- it. `zig build` execs its maker at zig's own pid, and the maker exits
+--- on a signal at once: one sent to it alone leaves the compiles it
+--- started building on to their end, with no parent. Each process is
+--- stopped before its children are looked for, so it starts none that is
+--- missed, and goes on once the signal is with all of them. The rest of
+--- this process group, a pipeline's `tee` or the script that ran this, is
+--- sent nothing. Where the processes cannot be listed, asked
+--- three times, those found by then are signalled. This process ended by
+--- SIGKILL in the middle leaves the ones it stopped as they are.
+function Zig.signal_tree(pid: integer, signal: integer)
+  local name, _ = sys.uname()
+  local darwin = name ~= nil and name.sysname == "Darwin"
+  local stop, go_on = if darwin then 17 else SIGSTOP end, if darwin then 19 else SIGCONT end
+  local held: mut {integer} = { pid }
+  local _, _ = sys.kill(pid, stop)
+  local seen: mut {integer:boolean} = { [pid] = true }
+  local failed = 0
+  while failed < 3 do
+    local above = parents(false)
+    if above == nil then failed = failed + 1 end
+    local grew = above == nil
+    -- Each pass takes the children of what is held; a grandchild waits
+    -- for the pass after its parent's.
+    for child, parent in pairs(above or {}) do
+      if seen[parent] == true and seen[child] ~= true then
+        seen[child] = true
+        held[#held + 1] = child
+        local _, _ = sys.kill(child, stop)
+        grew = true
+      end
+    end
+    if not grew then break end
+  end
+  for _, each in ipairs(held) do
+    local _, _ = sys.kill(each, signal)
+  end
+  for _, each in ipairs(held) do
+    local _, _ = sys.kill(each, go_on)
+  end
 end
 
 --- Runs `argv` (`argv[1]` an exact path) to its end in this process
@@ -851,7 +922,8 @@ end
 --- process outlives the child whatever it is sent. A terminal's Ctrl-C
 --- reaches the child directly, since it shares this group. A signal sent
 --- to this process alone does not, so one the child has not acted on by
---- exiting within a quarter second is passed on to it; the delay keeps a
+--- exiting within a quarter second is passed on to it and to every
+--- process it started ([`Zig.signal_tree`]); the delay keeps a
 --- child the terminal already interrupted from being interrupted twice.
 ---
 --- A child ended by SIGHUP, SIGINT or SIGTERM ends this process with the same
@@ -863,7 +935,10 @@ end
 --- too, and one it caught cleanly within the quarter second looks here
 --- just like a SIGINT sent to this process alone. A terminal never sends
 --- SIGTERM.
-function Zig.run(argv: {string}, env?: {string:string}): integer
+---
+--- With `noted`, a run that goes on says what it is at ([`Zig.doing`]) after half a minute and each minute from then:
+--- the link of the vendored libraries alone is over a minute in which zig says nothing.
+function Zig.run(argv: {string}, env?: {string:string}, noted?: boolean): integer
   local opened, guard_trouble = Signal.guard()
   if opened == nil then
     log:complain("signal guard: " .. tostring(guard_trouble))
@@ -879,6 +954,8 @@ function Zig.run(argv: {string}, env?: {string:string}): integer
       return nil, tostring(trouble)
     end
     local pass_on_at = 0
+    local started = Clock.monotonic_ns()
+    local note_at = started + FIRST_NOTE_NS
     while true do
       local state, wait_trouble = h:try_wait()
       if state == nil then
@@ -899,18 +976,14 @@ function Zig.run(argv: {string}, env?: {string:string}): integer
         signals.pending = taken
       end
       if signals.pending ~= 0 and now >= pass_on_at then
-        -- TODO: this reaches zig's own pid alone -- `zig build` execs its
-        -- maker there, which exits on it -- so the compile jobs the
-        -- maker started outlive it, orphaned, and build on to the end
-        -- (a SIGINT sent to bin/zig alone mid-build leaves them). Pass
-        -- it on to zig's descendants as well -- or to this whole process
-        -- group with kill(0, signal), weighing that it also reaches the
-        -- rest of a pipeline such as `| tee`, and that this same guard
-        -- catches the signal sent to the group: such a fix must drop its
-        -- own reflected signal rather than take it as a new one and pass
-        -- it on again every PASS_ON_NS.
-        local _, _ = h:stop(signals.pending)
+        Zig.signal_tree(h.pid, signals.pending)
         signals.pending = 0
+      end
+      if noted == true and now >= note_at then
+        note_at = now + NOTE_NS
+        local what = Zig.doing(Zig.descended(h.pid))
+        log:complain("still building after " .. tostring((now - started) // Clock.seconds(1)) .. " s" ..
+            (if what ~= nil then ": " .. what else "" end))
       end
       local _, _ = sys.nanosleep(POLL_NS)
     end
@@ -961,25 +1034,24 @@ end
 --- did not move as they were, so it costs what the edit did.
 local MOST_BUILDS <const> = 3
 
---- `build` between two snapshots of `root`: zig's own status, unless
---- a source moved while it ran, which runs it again, up to
---- [`MOST_BUILDS`] runs in all, and then says so and fails. A snapshot
+--- Runs `step`, a whole build of `root`, between two snapshots of it:
+--- the step's own status, and whether a source moved while its last run
+--- ran. One that did runs the step again, up to [`MOST_BUILDS`]
+--- runs in all, and then this says so and fails. A step that failed is
+--- run again too: it may have failed on a file half written, or on two
+--- that do not match, and where the edit is at fault the next run says
+--- so of the tree as it stands. One a signal ended is not. A snapshot
 --- that cannot be taken first leaves the build unwatched rather than
---- stopped. `command` makes the command line for each run, and `run` runs
---- it and returns its status ([`Zig.run`] in zig's own environment).
-function Zig.watched_build(root: string, command: function(): {string}?,
-                           run: function({string}): integer): integer
+--- stopped. A step that returns `idle`, where given, built nothing, so it
+--- raced nothing and is not run again.
+function Zig.watched(root: string, step: function(): integer, idle?: integer): Zig.Watched
   local runs = 0
   while true do
     runs = runs + 1
     local before, _ = Zig.snapshot(root)
-    local argv = command()
-    if argv == nil then
-      return 1
-    end
-    local status = run(argv)
-    if before == nil or status > 128 then
-      return status
+    local status = step()
+    if before == nil or status > 128 or status == idle then
+      return { status = status, moved = false }
     end
     local after, trouble = Zig.snapshot(root)
     local moved: {string}
@@ -989,15 +1061,12 @@ function Zig.watched_build(root: string, command: function(): {string}?,
       moved = Zig.changed(before, after)
     end
     if #moved == 0 then
-      return status
+      return { status = status, moved = false }
     end
-    -- A build that failed is reported as it failed, not run again for
-    -- an edit that may be what it failed on.
-    local again = status == 0 and runs < MOST_BUILDS
+    local again = runs < MOST_BUILDS
     log:complain(Zig.race_report(moved, again))
     if not again then
-      if status == 0 then return 1 end
-      return status
+      return { status = if status == 0 then 1 else status end, moved = true }
     end
   end
 end
@@ -1010,8 +1079,8 @@ end
 --- configuration without changing with the checkout.
 --- build.zig compiles every vendored file from these directories, each
 --- named by its contents, so its path is the same from every checkout.
---- A tree no build dated for thirty days is removed ([`Zig.retire_unused`]): patch.tl dates each it names before it
---- looks for it, so the ones this build uses are never among them.
+--- A tree or a manifest no build dated for thirty days is removed ([`retire`]): patch.tl dates each tree it names
+--- before it looks for it, so the ones this build uses are never among them.
 local function patch(root: string, project: string): string?, string
   local made, make_trouble = Fs.mkdirs(project .. "/cosmic-vendor")
   if not made then return nil, tostring(make_trouble) end
@@ -1026,8 +1095,12 @@ local function patch(root: string, project: string): string?, string
     return nil, "internal/build/patch.tl failed"
   end
   local text = result.stdout or ""
-  local _ = Zig.retire_unused(directory .. "/cosmic-vendor", "", Zig.PATCHED_TREE, Clock.now_ns() // Clock.seconds(1))
-  local manifest = directory .. "/cosmic-vendor/manifest-" .. Hash.hex_sha256(text) .. ".tsv"
+  local name = "manifest-" .. Hash.hex_sha256(text) .. ".tsv"
+  local manifest = directory .. "/cosmic-vendor/" .. name
+  -- Dated before it is read, so no pass beside this run retires it between the read and zig's.
+  local now = Clock.now_ns() // Clock.seconds(1)
+  local _, _ = sys.utimensat(manifest, nil, nil, now, 0)
+  retire(root, directory .. "/cosmic-vendor", Zig.PATCHED_TREE, Zig.MANIFEST, name)
   local stored, _ = Fs.read(manifest)
   if stored == text then return manifest, "" end
   local written, write_trouble = Fs.write(manifest, text)
@@ -1156,6 +1229,9 @@ local class Lock
   end
 end
 
+--- Asks for both halves of `lock` on `path`, waiting up to `wait_ns` in all: "held", "busy", or "gone" where `path` is
+--- no longer the file asked for, as `cosmic cache clean` sets a build directory aside under its lock. Nil and why
+--- where it cannot be asked for.
 local function take(lock: Lock, path: string, wait_ns: integer): string?, string
   local started = Clock.monotonic_ns()
   local flocked, trouble, errno = sys.flock(lock.fd, "exclusive", Clock.ceil(wait_ns, MS))
@@ -1163,6 +1239,9 @@ local function take(lock: Lock, path: string, wait_ns: integer): string?, string
     if sys.errno_name(errno) == "ETIMEDOUT" then return "busy", "" end
     return nil, path .. ": " .. trouble
   end
+  local own, _ = sys.fstat(lock.fd)
+  local st, _ = sys.stat(path)
+  if own == nil or st == nil or own.dev ~= st.dev or own.ino ~= st.ino then return "gone", "" end
   local kind, kind_trouble = sys.flock_kind(lock.fd)
   if kind == nil then return nil, path .. ": " .. kind_trouble end
   if kind == "apart" then
@@ -1172,7 +1251,7 @@ local function take(lock: Lock, path: string, wait_ns: integer): string?, string
       db = lock_db
     else
       local opened, db_trouble = Sqlite.open(path, { writable = true })
-      if opened == nil then return nil, path .. ": " .. tostring(db_trouble) end
+      if opened == nil then return nil, path .. ": " .. db_trouble.message end
       lock.db = opened
       db = opened
     end
@@ -1182,25 +1261,24 @@ local function take(lock: Lock, path: string, wait_ns: integer): string?, string
   return "held", ""
 end
 
---- Takes the boot's lock, or accepts a parent's handoff only when it
---- names the held descriptor's inode. One wait budget covers both halves.
---- Both are let go when the callback ends, including on an exception.
-function Zig.with_lock(output: string, environment: {string:string},
-                       run: function({string:string}): integer): integer
-  local out = output
-  local made, made_trouble = Fs.mkdirs(out)
+--- Runs `run` under the lock of the build directory `out`, as [`Zig.with_lock`] says; nil where that directory is gone
+--- once the lock is had, or was before it was asked for.
+local function under_lock(out: string, environment: {string:string},
+                          run: function({string:string}): integer): integer?
+  local made, made_trouble = Fs.mkdirs(out, 0x1c0)
   if not made then
     log:complain(out .. ": " .. tostring(made_trouble))
     return 1
   end
   local path = out .. lock_name
-  local fd, open_trouble = sys.open(path, sys.O_RDWR | sys.O_CREAT, 0x1a4)
+  local fd, open_trouble, open_errno = sys.open(path, sys.O_RDWR | sys.O_CREAT, 0x1a4)
   if fd == nil then
+    if open_errno == sys.ENOENT then return nil end
     log:complain(path .. ": " .. open_trouble)
     return 1
   end
   local descriptor: integer = fd
-  local function hold(lock: Lock): integer
+  local function hold(lock: Lock): integer?
     local taken, trouble = take(lock, path, 0)
     local handed = false
     if taken == "busy" then
@@ -1231,6 +1309,7 @@ function Zig.with_lock(output: string, environment: {string:string},
       log:complain(trouble)
       return 1
     end
+    if taken == "gone" then return nil end
     if not handed then
       local aside = out .. holder_name .. "." .. tostring(Proc.pid())
       local written, _ = Fs.write(aside, tostring(Proc.pid()) .. "\nrebuild\n")
@@ -1247,12 +1326,27 @@ function Zig.with_lock(output: string, environment: {string:string},
   return hold(lock)
 end
 
+--- Takes the boot's lock, or accepts a parent's handoff only when it
+--- names the held descriptor's inode. One wait budget covers both halves.
+--- Both are let go when the callback ends, including on an exception.
+--- A build directory that is gone once the wait ends is made again, and its lock asked for, three times in all.
+function Zig.with_lock(output: string, environment: {string:string},
+                       run: function({string:string}): integer): integer
+  for _ = 1, 3 do
+    local status = under_lock(output, environment, run)
+    if status ~= nil then return status end
+  end
+  log:complain(output .. ": the lock taken is not the one in the build directory, three times in a row; run the command again")
+  return 1
+end
+
 --- The exit status of a boot that ended where its stage refused the tree,
---- a seeded boot's or zig's ([`Zig.stage_refused`]), having said why: one
---- no other way out of bin/zig gives (a zig build exits 1, and the pinned
---- release's refusal of this file exits 4), so internal/build/reboot.tl can
---- tell it says the findings.
-Zig.refused_status = 5
+--- a seeded boot's or zig's ([`Zig.stage_refused`]), having said why:
+--- internal/build/exit_status.tl's `uncompiled`, what every verb exits with
+--- for code that does not compile. The pinned release exits with it too
+--- where it refuses this file; the mark the stage leaves tells
+--- internal/build/reboot.tl the two apart.
+Zig.refused_status = 4
 
 --- The mark internal/build/boot.tl's `--stage` leaves in the build directory where the tree's checker refused the
 --- tree, by its name there (internal/build/paths.tl's [`Layout.refused`], which internal/build/zig_test.tl holds this
@@ -1267,20 +1361,33 @@ function Zig.stage_refused(output: string): boolean
 end
 
 --- What the exit status `status` of internal/build/seeded_boot.tl means
---- for the boot: 0 (booted) and [`Zig.refused_status`] where its stage
---- refused the tree (seeded_boot's `refused`, 3: zig would refuse it too)
---- end it; any other leaves it to zig, nil.
-function Zig.seeded_status(status: integer): integer?
+--- for the boot, `moved` saying whether a source moved while its last run
+--- ran ([`Zig.watched`]): 0 (booted) and [`Zig.refused_status`] where its
+--- stage refused the tree (seeded_boot's `refused`, 3: zig would refuse it
+--- too) end it, and so does 1 where a source kept moving, which a longer
+--- boot with zig would meet too; any other leaves it to zig, nil.
+function Zig.seeded_status(status: integer, moved: boolean): integer?
   if status == 0 then return 0 end
+  if moved then return 1 end
   if status == 3 then return Zig.refused_status end
   return nil
+end
+
+--- The status of internal/build/seeded_boot.tl where no release's core is the tree's: it built nothing.
+local unmatched_status <const> = 4
+
+--- What [`seeded`] shares with the function that boots under the lock.
+local record Race
+  --- Whether a source moved while the last run of the boot ran.
+  mut moved: boolean
 end
 
 --- Boots the tree at `root` on the core of a release whose C is the
 --- tree's, where `given` is a plain boot and there is such a release, with
 --- no zig (internal/build/seeded_boot.tl, which says what it did). It runs before a zig is looked for, so a boot it
 --- makes fetches none, and holds the build directory's lock as a build
---- does. Anything else leaves the boot to zig: a boot that is not plain,
+--- does. A source that moves while it runs runs it again, asking anew whether the tree's C is the release's
+--- ([`Zig.watched`]). Anything else leaves the boot to zig: a boot that is not plain,
 --- no such release, a step that failed. Returns the boot's exit status
 --- where it ends here: 0 where it booted, and [`Zig.refused_status`]
 --- where the tree's checker refused the tree, which a boot with zig, of
@@ -1302,15 +1409,20 @@ local function seeded(root: string, given: {string}): integer?
     environment[name] = value
   end
   local project = Zig.project_cache(output, environment)
+  local race: Race = { moved = false }
   local status = Zig.with_lock(output, environment, function(env: {string:string}): integer
-    -- A patch that fails is the zig build's to say, which patches again.
-    local manifest, _ = patch(root, project)
-    if manifest == nil then return 1 end
-    local result, _ = standalone(root, "internal/build/seeded_boot.tl", { root, output, manifest }, env)
-    if result == nil then return 1 end
-    return result.code or 1
+    local ended = Zig.watched(root, function(): integer
+      -- A patch that fails is the zig build's to say, which patches again.
+      local manifest, _ = patch(root, project)
+      if manifest == nil then return 1 end
+      local result, _ = standalone(root, "internal/build/seeded_boot.tl", { root, output, manifest }, env)
+      if result == nil then return 1 end
+      return Child.shell_status(result)
+    end, unmatched_status)
+    race.moved = ended.moved
+    return ended.status
   end)
-  return Zig.seeded_status(status)
+  return Zig.seeded_status(status, race.moved)
 end
 
 --- The whole entry point over `argv`, the words after this script's own
@@ -1405,11 +1517,13 @@ function Zig.enter(argv: {string}, script: string): integer
     local function build(env?: {string:string}): integer
       local whole, _ = Fs.absolute(program)
       local zig_env = Zig.build_environment(shared, whole or program, env or environment)
-      return Zig.watched_build(root, function(): {string}?
+      local built = Zig.watched(root, function(): integer
+        -- A mark left by an earlier stage would say this run's refused the tree when it never ran.
+        if Zig.boots(given) then local _, _ = Fs.remove(output .. refused_name) end
         local manifest, patch_trouble = patch(root, project)
         if manifest == nil then
           log:complain(patch_trouble)
-          return nil
+          return 1
         end
         local options: mut {string} = { "-Dpatched=" .. manifest,
           -- Keyed in zig's configuration cache as an option (build.zig
@@ -1434,17 +1548,15 @@ function Zig.enter(argv: {string}, script: string): integer
             given, Proc.cpu_count(), options)) do
           build_argv[#build_argv + 1] = a
         end
-        return build_argv
-      end, function(words: {string}): integer
-        return Zig.run(words, zig_env)
+        -- On a terminal zig shows its steps itself.
+        return Zig.run(build_argv, zig_env, not Proc.is_tty(2))
       end)
+      -- Nor is a refusal of a tree that has moved since one of the tree as it stands.
+      if built.moved and Zig.boots(given) then local _, _ = Fs.remove(output .. refused_name) end
+      return built.status
     end
     if Zig.boots(given) then
-      local booted = Zig.with_lock(output, environment, function(env: {string:string}): integer
-        -- A mark left by an earlier boot's stage would say this one's refused the tree when it never ran.
-        local _, _ = Fs.remove(output .. refused_name)
-        return build(env)
-      end)
+      local booted = Zig.with_lock(output, environment, build)
       if booted ~= 0 and Zig.stage_refused(output) then return Zig.refused_status end
       return booted
     end

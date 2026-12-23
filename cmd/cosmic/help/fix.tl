@@ -24,12 +24,14 @@
 ---   (`module.member`), one symbol. In Markdown it also writes, at the
 ---   file's end, the definitions GitHub needs to show the link.
 ---
---- `--rename Old=new` first renames a module's member, or a field of a
---- record a module declares, where it is declared and at each place
---- `cosmic uses` finds: code through the module, an alias or a typed
---- value, and links. The run then lays out and builds the tree as
---- ever, so a place `uses` does not see, a write to a field or a key
---- of a table literal, fails the build at its line.
+--- `--rename Old=new` first renames a module's member, a field of a
+--- record a module declares, or a method of a class (`Pot:open=lift`),
+--- where it is declared and at each place that names it: code through
+--- the module, an alias or a typed value, a write to a field, a key of
+--- a table literal, and links. The run then lays out and builds the
+--- tree as ever, so a place it missed fails the build at its line.
+--- It renames nothing in a code block of a Markdown file, and does not
+--- say so: search those for the old name.
 ---
 --- Links and their definitions are all that it writes to a Markdown or
 --- Zig file: it never reflows or re-indents one. `cosmic check` is the
@@ -51,7 +53,7 @@ local Flags = require("cosmic.flags")
 
 local command: Flags.Command = {
   about = "format source files and check the tree",
-  usage = "[path...]",
+  usage = "[options] [path...]",
   examples = {
     { line = "tally.tl", about = "lay out a file and check the tree" },
     { line = "", about = "lay out and check the whole tree" },
@@ -61,8 +63,8 @@ local command: Flags.Command = {
     ["--check"] = { moved = "`cosmic check` checks and writes nothing" },
     ["--changed"] = { about = "in cosmic's own tree, lay out only the paths named, which " ..
         "changed since the whole tree passed; what spans files still covers it all" },
-    ["--rename"] = { value = "old=new", about = "first rename a module's member or a record's field (Money.format=render) " ..
-        "where it is declared and at each place `cosmic uses` finds; a write or a table key it does not see fails the build" },
+    ["--rename"] = { value = "old=new", about = "first rename a module's member, a record's field or a class's " ..
+        "method (Money.format=render) where it is declared and used; a place it does not see fails the build" },
   },
 }
 

@@ -17,6 +17,7 @@ local Test = require("cosmic.test")
 Test.policy{
   grants = {
     { path = "internal/build/launcher_test.tl", letters = "r" },
+    { path = "internal/build/launcher_fuzz_test.tl", letters = "r" },
     { path = "core/launcher_cache_test.tl", letters = "r" },
     { path = "core/launcher_cache_warm_test.tl", letters = "r" },
     { path = "cosmic/signal_ignored_test.tl", letters = "r" },
@@ -293,8 +294,8 @@ local function test_the_modules_that_run_the_launcher_grant_its_programs()
       end
     end
   end
-  held({ "internal/build/launcher_test.tl", "core/launcher_cache_test.tl", "core/launcher_cache_warm_test.tl",
-    "internal/build/portable_cost_tool_test.tl" }, programs)
+  held({ "internal/build/launcher_test.tl", "internal/build/launcher_fuzz_test.tl", "core/launcher_cache_test.tl",
+    "core/launcher_cache_warm_test.tl", "internal/build/portable_cost_tool_test.tl" }, programs)
   held({ "cosmic/signal_ignored_test.tl", "internal/build/test_policy_plan_portable_tool_test.tl" }, warm_programs)
 end
 

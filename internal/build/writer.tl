@@ -27,6 +27,7 @@ local Store = require("cosmic.store")
 local identity = require("internal.build.identity")
 local type importer = require("internal.build.importer")
 local bom = require("internal.build.bom")
+local LeftRows = require("internal.build.left_rows")
 local link_index = require("internal.build.link_index")
 local onecrl = require("internal.build.onecrl")
 local roots = require("internal.build.roots")
@@ -36,6 +37,7 @@ local symbols = require("internal.cosmic.symbols")
 local work = require("internal.build.work")
 local bind = require("internal.build.bind")
 local rebuild_lock = require("internal.build.rebuild_lock")
+local run_inputs = require("internal.build.run_inputs")
 local LibraryNames = require("internal.cosmic.library_names")
 
 local record writer
@@ -45,6 +47,9 @@ local record writer
     signature: string
     --- The digest of the links it signed ([`link_index.pending`]).
     links: string
+    --- The digest of the working rows it was made from ([`run_inputs.digest`]), taken before its transaction ended;
+    --- "" where there is none.
+    rows: string
   end
 
   --- The row of `meta` a lean write ([`writer.write_result`]'s `lean`) adds to its projection, and the tool carries:
@@ -220,6 +225,14 @@ local insert_uses =
   "JOIN refs r ON r.source_hash = i.source_hash " ..
   "ORDER BY r.module, r.member, p.path, r.line"
 
+--- The places a declaration requires a module: uses with no symbol. A declaration's other uses are of types, which
+--- [`insert_uses`] leaves out.
+local insert_declared_requires <const> =
+  "INSERT OR IGNORE INTO out.uses (module, symbol, from_module, from_file, line) " ..
+  "SELECT r.module, r.member, i.path, i.file, r.line " ..
+  "FROM inputs i JOIN refs r ON r.source_hash = i.source_hash AND r.member = '' " ..
+  "WHERE " .. AnalysisSchema.declaration("i.kind") .. " ORDER BY r.module, i.path, r.line"
+
 --- The record-field uses build.receivers found while each planned
 --- module was compiled, kept under the compile's key: `w:add_file(...)`
 --- on a [`Zip.Writer`] is a use of `Writer.add_file` in [`cosmic.zip`].
@@ -271,7 +284,7 @@ local insert_examples =
   "WHERE x.module IS NOT NULL " ..
   "ORDER BY x.module, x.file, e.line"
 
---- The stub (build.stub) of each planned `cosmic.*` module, in
+--- The stub ([`internal.build.syntax_stub`]) of each planned `cosmic.*` module, in
 --- cosmic's own tree, where the planned modules are its standard library;
 --- a project's `cosmic.*` module, were it to have one, is no binary's.
 --- [`internal.build.pipeline`]'s `generate` has held each to its source's type.
@@ -334,9 +347,7 @@ local unstubbed_modules =
 --- each planned module: every literal `return nil, ...` under a
 --- top-level function. The guidance a match prints, where `text` is
 --- left NULL here, is a line naming that function ([`Errors.guidance`]). `id` is left for SQLite to assign, in this SELECT's own
---- deterministic order -- the hand-authored rows below claim the low
---- ids first, so this always continues after them the same way on
---- every build.
+--- deterministic order, the same on every build.
 local insert_catalog_extracted =
   "INSERT INTO out.catalog (kind, module, symbol, message, text, file, " ..
   "line) SELECT 'error', p.path, c.symbol, c.message, NULL, " ..
@@ -427,7 +438,8 @@ local insert_typed_uses_reusing <const> =
   "ORDER BY r.module, r.member, p.path, r.line"
 
 --- The uses of the modules that stand, which both statements above
---- left out: each is a row of the base, whichever of the two wrote it.
+--- left out: each is a row of the base, whichever of the two wrote it. No
+--- declaration stands, so its rows are read anew ([`insert_declared_requires`]).
 local carry_uses <const> =
   "INSERT OR IGNORE INTO out.uses (module, symbol, from_module, from_file, line) " ..
   "SELECT module, symbol, from_module, from_file, line FROM prev.uses " ..
@@ -476,16 +488,10 @@ local function signature_sql(metadata?: string): string
     "char(10) || ?2 || char(10) || ?3 || char(10) || ?4)))"
 end
 
--- TODO: digest the source of cosmic.mime in place of its bytecode, so that a
--- process whose modules carry run-time checks (`cosmic test --check-types`)
--- signs a projection as the tool does:
--- internal/build/rebuild_lock_tool_test.tl's test_a_waiting_projection_keeps_its_compiled_snapshot
--- fails in a checked run for it. It waits on the change to every signature,
--- which writes every projection again once.
-
 --- The digest of the [`cosmic.mime`] this writer runs, which the `type`,
---- `gzip` and `zstd` of a `payload` row come from: the signature holds it,
---- so an edit to that module writes the rows again.
+--- `gzip` and `zstd` of a `payload` row come from: a compressed pair is kept
+--- under it ([`fill_payload`]). The signature needs none of it: the writer's
+--- identity it holds covers that module's source ([`identity.writer_modules`]).
 local function mime_digest(): string
   local bytecode, _ = Store.bytecode("cosmic.mime")
   return Hash.hex_sha256(bytecode or "")
@@ -496,8 +502,7 @@ end
 local function signed(handle: work.Handle, result: importer.Result, pending: link_index.Pending,
                       binary: string): string?, string
   local row, trouble = handle.db:one(signature_sql(),
-    { text(result.main or ""), text("portable-v1"), text(binary .. "\n" .. mime_digest()),
-      text(pending.digest) })
+    { text(result.main or ""), text("portable-v1"), text(binary), text(pending.digest) })
   if row == nil then
     if trouble ~= nil then return nil, tostring(trouble) end
     return nil, "the signature query answered no row"
@@ -512,8 +517,7 @@ end
 local function code_signed(handle: work.Handle, result: importer.Result, pending: link_index.Pending,
                            code: string): string?, string
   local row, trouble = handle.db:one(signature_sql("('compiler', 'runtime_basis', 'receivers')"),
-    { text(result.main or ""), text("portable-v1"), text(code .. "\n" .. mime_digest()),
-      text(pending.digest) })
+    { text(result.main or ""), text("portable-v1"), text(code), text(pending.digest) })
   if row == nil then
     if trouble ~= nil then return nil, tostring(trouble) end
     return nil, "the signature query answered no row"
@@ -834,9 +838,9 @@ end
 local function extraction(reusing: boolean): {string}
   if reusing then
     return { insert_catalog_extracted, insert_docs_reusing, insert_uses_reusing,
-      insert_typed_uses_reusing, carry_uses, insert_examples }
+      insert_typed_uses_reusing, carry_uses, insert_declared_requires, insert_examples }
   end
-  return { insert_catalog_extracted, insert_docs, insert_uses, insert_typed_uses, insert_examples }
+  return { insert_catalog_extracted, insert_docs, insert_uses, insert_typed_uses, insert_declared_requires, insert_examples }
 end
 
 --- Fills `temp.reused` ([`make_reused`]) from the base, and returns
@@ -1082,7 +1086,7 @@ local function project(handle: work.Handle,
   -- pin's, a tool file, so `boot_hash`, which the signature covers,
   -- moves when one does. It also carries its standard
   -- library's stubs (`insert_stubs`): a stub is a function of its
-  -- module's source, which the module's key holds, and of build.stub,
+  -- module's source, which the module's key holds, and of internal.build.syntax_stub,
   -- which the compiler's identity in `meta` holds. The places of those
   -- sources (`insert_places`, `insert_members`) are a function of the source and of
   -- internal.build.syntax_places and internal.build.syntax_members, the code of the tool, which `boot_hash` holds.
@@ -1146,7 +1150,7 @@ local function project(handle: work.Handle,
       return false, tostring(unstubbed_trouble)
     end
     if #unstubbed > 0 then
-      return false, unstubbed[1]:text(1) .. ": the projection holds no stub of it (build/stub.tl)"
+      return false, unstubbed[1]:text(1) .. ": the projection holds no stub of it (internal/build/syntax_stub.tl)"
     end
   end
   local carried_main, main_trouble = db:run(
@@ -1271,12 +1275,13 @@ end
 
 local last_signed = ""
 local last_links = ""
+local last_rows = ""
 
 --- What the last [`writer.write_result`] signed, of the projection it wrote or found already written: what a file run
 --- keys and keeps ([`internal.build.run_stamp`]), taken from the write rather than worked out again from a disk or a file that
 --- may have moved since.
 function writer.signed(): writer.Signed
-  return { signature = last_signed, links = last_links }
+  return { signature = last_signed, links = last_links, rows = last_rows }
 end
 
 --- The signature of the projection at `out` where it is the one this write would make but for the rows that name the core
@@ -1361,6 +1366,15 @@ local function reuse(handle: work.Handle, out_path: string, aside: string, resul
   return true, ""
 end
 
+--- Takes the project's rebuild lock for a write of `out`, waiting for it unless `reader` ([`writer.write_result`])
+--- asks, and returns whether this call took it: false where `out` is outside the build directory, or the lock is held
+--- by this run already. Nil where it could not be taken, with "" where another run holds it and `reader` waits for none.
+local function hold_lock(handle: work.Handle, out: string, reader: string?): boolean?, string
+  if not Fs.within(out, build_paths.resolve(handle.root).directory) then return false, "" end
+  if reader ~= nil then return rebuild_lock.try_hold(handle.root, "write", reader) end
+  return rebuild_lock.hold(handle.root, "write", out)
+end
+
 --- Writes an already-compiled result into a fresh host-independent database
 --- and leaves it at `out`, unless the file there already is that projection.
 --- The attached in-memory projection is filled before the working transaction
@@ -1388,7 +1402,13 @@ function writer.write_result(handle: work.Handle, out: string,
   reader_held = false
   last_signed = ""
   last_links = ""
+  last_rows = ""
   local db = handle.db
+  -- The modules a build refused or left out have no rows in what it writes; those a tree's own projection lacks are
+  -- kept beside it ([`internal.build.left_rows`]).
+  local partial = #result.left_out > 0 or #result.refused > 0
+  local layout = build_paths.under(handle.dir)
+  local is_projection = out == layout.projection
   if not handle.inside then
     local begun, begin_trouble = work.begin(handle)
     if not begun then return false, begin_trouble end
@@ -1412,11 +1432,23 @@ function writer.write_result(handle: work.Handle, out: string,
   if lean == true then
     signature = lean_signature(signature)
   end
+  local rows = run_inputs.digest(db) or ""
   if projected_signature(out) == signature then
     local committed, commit_trouble = work.commit(handle)
     if not committed then return false, commit_trouble end
     last_signed = signature
     last_links = pending.digest
+    last_rows = rows
+    if is_projection and not partial then
+      LeftRows.drop(layout)
+    elseif is_projection and LeftRows.outdated(db, layout) then
+      -- A module left out is in no signature, so its file may be gone while the projection stands.
+      local took, _ = hold_lock(handle, out, reader)
+      if took ~= nil then
+        local _, _ = LeftRows.again(db, layout, pending)
+        if took then rebuild_lock.release() end
+      end
+    end
     return true, ""
   end
   -- What the projection holds less the rows that name the core, for a write by the tree's own writer: a C-only edit
@@ -1483,30 +1515,23 @@ function writer.write_result(handle: work.Handle, out: string,
   -- above, so a holder waiting for that database is not waited on in
   -- turn. A reader takes it only where it is free: the run holding it
   -- writes a projection of its own.
-  local took = false
-  local directory = build_paths.resolve(handle.root).directory
-  if Fs.within(out, directory) then
-    local taken, lock_trouble: boolean?, string
-    if reader ~= nil then
-      taken, lock_trouble = rebuild_lock.try_hold(handle.root, "write", reader)
-      if taken == nil and lock_trouble == "" then
-        local _, _ = db:exec("DETACH out")
-        reader_held = true
-        return true, ""
-      end
-    else
-      taken, lock_trouble = rebuild_lock.hold(handle.root, "write", out)
+  local took, lock_trouble = hold_lock(handle, out, reader)
+  if took == nil then
+    local _, _ = db:exec("DETACH out")
+    if reader ~= nil and lock_trouble == "" then
+      reader_held = true
+      return true, ""
     end
-    if taken == nil then
-      local _, _ = db:exec("DETACH out")
-      return false, lock_trouble
-    end
-    took = taken
+    return false, lock_trouble
   end
   local _, _ = Fs.remove(out .. ".building")
   local ok, trouble = true, ""
   if reusing then
     ok, trouble = reuse(handle, out, out .. ".reusing", result, signature, by, code_signature)
+  end
+  -- Kept only for what reads the documentation, so a failure costs the modules left out their pages, not the write.
+  if ok and partial and is_projection then
+    local _, _ = LeftRows.keep(db, layout, pending)
   end
   if ok then
     local vacuumed, vacuum_why = db:run("VACUUM out INTO ?1", { text(out .. ".building") })
@@ -1525,6 +1550,7 @@ function writer.write_result(handle: work.Handle, out: string,
   if ok and reusing then
     ok, trouble = rebase(handle, standing, signature)
   end
+  if ok and is_projection and not partial then LeftRows.drop(layout) end
   if took then
     rebuild_lock.release()
   end
@@ -1533,6 +1559,7 @@ function writer.write_result(handle: work.Handle, out: string,
   end
   last_signed = signature
   last_links = pending.digest
+  last_rows = rows
   return true, ""
 end
 
@@ -1589,38 +1616,16 @@ local apart_required <const> = dropped_modules ..
   "SELECT file FROM whole.modules WHERE path IN carried AND " .. identity.apart_from_tool_sql("file") .. " AND " ..
   tool_tree .. " ORDER BY file"
 
---- The public declarations that can name an internal type through a
---- module binding: the `signature` of each public alias (`type Handle =
---- raw_sqlite.Handle`) or declaration with bases (`record Options is
---- raw_http.Options`), beside each module `requires` its module binds,
---- and the `name` it binds it to ([`internal.build.syntax_analyzer`]'s `Bound`). It follows
---- `dropped` as one more common table expression, materialized so that
---- it is computed once, not for each internal doc row
---- [`carried_internal_types`] asks about.
-local carried_alias_signatures <const> =
-  ", alias_signatures AS MATERIALIZED (" ..
-  "SELECT b.requires, b.name, p.signature FROM whole.docs p " ..
-  "JOIN whole.bound b ON b.path = p.module WHERE " ..
-  symbols.public_only("p.module", true) .. " AND " .. symbols.alias_signature("p.signature") .. ") "
-
 --- The condition under which a doc row `d` of a library module that is
 --- not public (`internal.cosmic.*`, or a closed directory's own) is a
---- nested type -- [`sqlite.Handle`] -- or a member of one
---- ([`Handle.exec`]) that a public declaration reaches
---- ([`symbols.reached_by_alias`]): an alias
---- (`type Handle = raw_sqlite.Handle`) or a base (`record Options is
---- raw_http.Options`), whose page lists them, through the name its
---- module binds `d`'s to ([`internal.build.syntax_analyzer`]'s `Bound`). [`symbols.shown_docs`]
---- still hides these rows from every public query; only that page's
---- resolution ([`cosmic.doc`]) reads them. Written as a join, which
---- looks each doc row's module up among the aliases once: an `EXISTS` that
---- scans them for each of the several hundred internal rows took most of a
---- second of every tool rebuild.
+--- type a public declaration names -- [`sqlite.Handle`] -- or is declared
+--- under one ([`Handle.exec`]), at any depth ([`symbols.named_types`]).
+--- [`symbols.shown_docs`] still hides these rows from every public query;
+--- only the resolution of that declaration's page ([`cosmic.doc`]) reads
+--- them.
 local carried_internal_types =
-  "d.id IN (SELECT d.id FROM whole.docs d " ..
-  "JOIN alias_signatures a ON a.requires = d.module WHERE " ..
-  LibraryNames.where("d.module") .. " AND d.module NOT IN (SELECT path FROM main.public_modules) AND d.symbol <> '' AND " ..
-  symbols.reached_by_alias("d", "a") .. ")"
+  LibraryNames.where("d.module") .. " AND d.module NOT IN (SELECT path FROM main.public_modules) AND " ..
+  "d.id IN (" .. symbols.named_types("whole.", symbols.public_only("p.module", true)) .. ")"
 
 --- Copies a projection's rows into a fresh schema of the same shape,
 --- leaving out each row `dropped_modules` names. Both schemas come from
@@ -1673,7 +1678,7 @@ local carry: {string} = {
   -- `dropped` names it, but its own row -- the guide's prose -- is what
   -- `cosmic docs quickstart` shows.
   --
-  dropped_modules .. carried_alias_signatures ..
+  dropped_modules ..
     "INSERT INTO main.docs (module, symbol, source_symbol, exported, " ..
     "kind, signature, text, file, line) SELECT module, symbol, " ..
     "source_symbol, exported, kind, signature, text, file, line " ..
@@ -1768,6 +1773,12 @@ function writer.carried(whole: string, out: string,
     if not made then
       return false, tostring(refused)
     end
+    -- What a project's projection signs of this tool's library ([`link_index.running`]).
+    local library, library_trouble = link_index.library_digest(db)
+    if library == nil then return false, library_trouble end
+    local recorded, record_trouble = db:run("INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)",
+      { text(link_index.library_key), text(library) })
+    if not recorded then return false, tostring(record_trouble) end
     if finish ~= nil then
       local finished, finish_trouble = finish(db)
       if not finished then

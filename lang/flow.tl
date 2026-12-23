@@ -38,9 +38,10 @@ local record Flow
 
   --- The facts of a state, by place: the id of a local, then `.` and the field for each step of a path. They are
   --- levels of tables that are never changed, the oldest first, each at least twice the size of the next, and a newer
-  --- level's fact of a place stands for an older one's: a narrowing adds a level of one fact and merges the levels no
-  --- larger than it, as a binary counter carries, so it costs about the log of the facts held, and a lookup reads each
-  --- level once. A removal makes one level of what is left.
+  --- level's fact of a place stands for an older one's: a narrowing adds a level of one fact and merges the levels under
+  --- twice its size, as a binary counter carries, so a run of them costs about the log of the facts held
+  --- each, and a lookup reads each level once. A removal makes again the levels that hold what it removes, and shares each other one that is still at
+  --- least twice the size of the next; one that removes a large share of the facts makes one level of the rest.
   record Facts
     --- The levels, the oldest first.
     levels: {{string: Fact}}
@@ -285,58 +286,10 @@ local function one_level(t: {string: Flow.Fact}, count: integer): Flow.Facts
   return { levels = { t }, sizes = { count }, roots = { roots_of(t) }, count = count }
 end
 
---- `facts` with `key` narrowed to `fact`, where `held` says whether it held a fact of `key`.
-local function put(facts: Flow.Facts, key: string, fact: Flow.Fact, held: boolean): Flow.Facts
-  local levels: mut {{string: Flow.Fact}} = {}
-  local sizes: mut {integer} = {}
-  local roots: mut {{integer: boolean}} = {}
-  for _, level in ipairs(facts.levels) do
-    levels[#levels + 1] = level
-  end
-  for _, n in ipairs(facts.sizes) do
-    sizes[#sizes + 1] = n
-  end
-  for _, r in ipairs(facts.roots) do
-    roots[#roots + 1] = r
-  end
-  local top: {string: Flow.Fact} = { [key] = fact }
-  local size = 1
-  local top_roots: mut {integer: boolean} = { [Flow.root(key)] = true }
-  while #levels > 0 and sizes[#levels]! <= size do
-    top, size = merged(levels[#levels]!, top)
-    local n = 0
-    for r in pairs(roots[#roots]!) do
-      top_roots[r] = true
-      n = n + 1
-    end
-    visited = visited + n
-    levels[#levels] = nil
-    sizes[#sizes] = nil
-    roots[#roots] = nil
-  end
-  levels[#levels + 1] = top
-  sizes[#sizes + 1] = size
-  roots[#roots + 1] = top_roots
-  return { levels = levels, sizes = sizes, roots = roots, count = facts.count + (if held then 0 else 1 end) }
-end
-
---- `facts` without the places of `doomed`, which it holds, as one level.
-local function drop(facts: Flow.Facts, doomed: {string}): Flow.Facts
-  local out: mut {string: Flow.Fact} = {}
-  for k, v in pairs(flat(facts)) do
-    out[k] = v
-  end
-  for _, k in ipairs(doomed) do
-    out[k] = nil
-  end
-  visited = visited + facts.count
-  return one_level(out, facts.count - #doomed)
-end
-
-local function copy_gone(gone: {string: Scopes.Place}): {string: Scopes.Place}
-  local out: mut {string: Scopes.Place} = {}
+local function copy_unset(unset: {integer: boolean}): mut {integer: boolean}
+  local out: mut {integer: boolean} = {}
   local n = 0
-  for k, v in pairs(gone) do
+  for k, v in pairs(unset) do
     out[k] = v
     n = n + 1
   end
@@ -344,10 +297,103 @@ local function copy_gone(gone: {string: Scopes.Place}): {string: Scopes.Place}
   return out
 end
 
-local function copy_unset(unset: {integer: boolean}): {integer: boolean}
-  local out: mut {integer: boolean} = {}
+--- The levels of a [`Flow.Facts`] being made, the oldest first.
+local record Stack
+  levels: mut {{string: Flow.Fact}}
+  sizes: mut {integer}
+  roots: mut {{integer: boolean}}
+end
+
+--- Puts `level`, a table no one writes of `size` facts, at least one, rooted in `rooted`, on `stack`, merged with the levels
+--- there that are under twice its size.
+local function push(stack: Stack, level: {string: Flow.Fact}, size: integer, rooted: {integer: boolean})
+  local levels, sizes, roots = stack.levels, stack.sizes, stack.roots
+  while #levels > 0 and sizes[#levels]! < 2 * size do
+    local both = copy_unset(roots[#roots]!)
+    local n = 0
+    for r in pairs(rooted) do
+      both[r] = true
+      n = n + 1
+    end
+    visited = visited + n
+    rooted = both
+    level, size = merged(levels[#levels]!, level)
+    levels[#levels] = nil
+    sizes[#sizes] = nil
+    roots[#roots] = nil
+  end
+  levels[#levels + 1] = level
+  sizes[#sizes + 1] = size
+  roots[#roots + 1] = rooted
+end
+
+--- `facts` with `key` narrowed to `fact`, where `held` says whether it held a fact of `key`.
+local function put(facts: Flow.Facts, key: string, fact: Flow.Fact, held: boolean): Flow.Facts
+  local stack: Stack = { levels = {}, sizes = {}, roots = {} }
+  for i, level in ipairs(facts.levels) do
+    stack.levels[#stack.levels + 1] = level
+    stack.sizes[#stack.sizes + 1] = facts.sizes[i]!
+    stack.roots[#stack.roots + 1] = facts.roots[i]!
+  end
+  push(stack, { [key] = fact }, 1, { [Flow.root(key)] = true })
+  return { levels = stack.levels, sizes = stack.sizes, roots = stack.roots,
+    count = facts.count + (if held then 0 else 1 end) }
+end
+
+--- How many of the places of `doomed` `level` holds.
+local function held_of(level: {string: Flow.Fact}, doomed: {string}): integer
   local n = 0
-  for k, v in pairs(unset) do
+  for _, k in ipairs(doomed) do
+    if level[k] ~= nil then
+      n = n + 1
+    end
+  end
+  visited = visited + #doomed
+  return n
+end
+
+--- `level` without the places of `doomed`, in a new table.
+local function less(level: {string: Flow.Fact}, doomed: {string}): {string: Flow.Fact}
+  local out: mut {string: Flow.Fact} = {}
+  local n = 0
+  for k, v in pairs(level) do
+    out[k] = v
+    n = n + 1
+  end
+  visited = visited + n
+  for _, k in ipairs(doomed) do
+    out[k] = nil
+  end
+  return out
+end
+
+--- `facts` without the places of `doomed`, which it holds, each named once.
+local function drop(facts: Flow.Facts, doomed: {string}): Flow.Facts
+  local count = facts.count - #doomed
+  if count == 0 then
+    return NONE
+  elseif #doomed * #facts.levels >= facts.count then
+    -- To ask each level for each place costs more than to make one level of all.
+    return one_level(less(flat(facts), doomed), count)
+  end
+  local stack: Stack = { levels = {}, sizes = {}, roots = {} }
+  for i, level in ipairs(facts.levels) do
+    local held = held_of(level, doomed)
+    local size = facts.sizes[i]! - held
+    if held == 0 then
+      push(stack, level, size, facts.roots[i]!)
+    elseif size > 0 then
+      local rest = less(level, doomed)
+      push(stack, rest, size, roots_of(rest))
+    end
+  end
+  return { levels = stack.levels, sizes = stack.sizes, roots = stack.roots, count = count }
+end
+
+local function copy_gone(gone: {string: Scopes.Place}): {string: Scopes.Place}
+  local out: mut {string: Scopes.Place} = {}
+  local n = 0
+  for k, v in pairs(gone) do
     out[k] = v
     n = n + 1
   end
@@ -446,22 +492,20 @@ local function without(f: Flow.State, id: integer, why: Scopes.Place?): Flow.Sta
     return f
   end
   local doomed: mut {string} = {}
-  -- A level that names no fact of `id` holds none to remove, so most removals read only the levels' roots.
-  local named = false
-  for _, r in ipairs(f.facts.roots) do
-    if r[id] == true then
-      named = true
-      break
-    end
-  end
+  -- A level that names no fact of `id` holds none to remove, so most removals read only the levels' roots. Two levels may
+  -- hold a fact of one place.
+  local once: mut {string: boolean} = {}
   local walked = #f.facts.roots
-  if named then
-    for k in pairs(flat(f.facts)) do
-      if is_rooted(k, id) then
-        doomed[#doomed + 1] = k
+  for i, r in ipairs(f.facts.roots) do
+    if r[id] == true then
+      for k in pairs(f.facts.levels[i]!) do
+        if is_rooted(k, id) and once[k] ~= true then
+          once[k] = true
+          doomed[#doomed + 1] = k
+        end
       end
+      walked = walked + f.facts.sizes[i]!
     end
-    walked = walked + f.facts.count
   end
   local doomed_lens: mut {string} = {}
   for k in pairs(f.lens) do
@@ -527,7 +571,7 @@ function Flow.assign(f: Flow.State, id: integer, why: Scopes.Place?): Flow.State
   local g = without(f, id, why)
   if g.unset[id] == true then
     local unset = copy_unset(g.unset)
-    unset[id] = nil -- checked: view_written
+    unset[id] = nil
     return made(g.live, g.facts, g.paths, g.lens, unset, g.unsets - 1, g.gone)
   end
   return g
@@ -540,7 +584,7 @@ function Flow.declare(f: Flow.State, id: integer, unset: boolean): Flow.State
     return g
   end
   local out = copy_unset(g.unset)
-  out[id] = unset or nil -- checked: or_mix, view_written
+  out[id] = unset or nil -- checked: or_mix
   return made(g.live, g.facts, g.paths, g.lens, out, g.unsets + (if unset then 1 else -1 end), g.gone)
 end
 
@@ -549,7 +593,7 @@ function Flow.assigned(f: Flow.State, id: integer): Flow.State
     return f
   end
   local unset = copy_unset(f.unset)
-  unset[id] = nil -- checked: view_written
+  unset[id] = nil
   return made(f.live, f.facts, f.paths, f.lens, unset, f.unsets - 1, f.gone)
 end
 

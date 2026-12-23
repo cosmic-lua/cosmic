@@ -4,6 +4,7 @@
 --- serves HTTP/2 a frame at a time, as Go's control server and headscale
 --- do, and checks each request the client sends.
 local Clock = require("cosmic.clock")
+local Testing = require("cosmic.clock.testing")
 local Codec = require("cosmic.codec")
 local Compress = require("cosmic.compress")
 local Control = require("cosmic.tailnet.control")
@@ -234,7 +235,6 @@ local function test_register_and_poll_the_map()
     }))
     assert(reg.auth_url == "" and reg.machine_authorized and reg.user_id == 1)
     assert(reg.login_name == "test@example.com" and reg.display_name == "Test")
-    assert(client:challenge() == "chalpub:" .. string.rep("ab", 32))
     local maps: mut {ControlMap.NetMap} = {}
     local updater: Poll.Task? = nil
     assert(client:poll({
@@ -292,7 +292,6 @@ local function test_interactive_login_returns_the_url()
     local second = assert(client:register({ node = node, old_node = old.public, hostname = "cosmic",
       followup = first.auth_url }))
     assert(second.auth_url == "" and second.machine_authorized and second.user_id == 4)
-    assert(client:challenge() == "")
     assert(client:close())
   end)
 end
@@ -326,6 +325,36 @@ local function test_refusals()
   with_server(control, 1, function(_: Peer, _: Request) end, "", function(url: string)
     local client, why = Control.connect({ url = url, machine = machine, control_key = TailKey.generate().public })
     assert(client == nil and why.message:find("no attempt reached the server", 1, true) ~= nil, why!.message)
+  end)
+end
+
+--- A server that sends GOAWAY but leaves the map poll open takes no more
+--- requests: the first it refuses ends the client, and the poll with it.
+local function test_a_request_refused_after_goaway_ends_the_client()
+  local control, machine, node, disco = TailKey.generate(), TailKey.generate(), TailKey.generate(), TailKey.generate()
+  local self_json = ('{"Node":{"ID":1,"Key":"%s","Addresses":[]}}'):format(TailKey.public_text("node", node.public))
+  local handle = function(p: Peer, r: Request)
+    -- A request sent before the GOAWAY was read is not answered.
+    if r.headers[":path"] ~= "/machine/map" then return end
+    respond(p, r.stream, 200, message(self_json), true)
+    send(p, H2.GOAWAY, 0, 0, string.pack(">I4I4", r.stream, H2.NO_ERROR))
+  end
+  with_server(control, 1, handle, "", function(url: string)
+    local client = assert(Control.connect({ url = url, machine = machine, control_key = control.public }))
+    local mapped = Poll.notifier()
+    local poll = Poll.spawn(function()
+      local _, _ = client:poll({ node = node, disco = disco.public, hostname = "x", compress = true,
+        on_netmap = function(_: ControlMap.NetMap)
+          mapped:notify_all()
+        end })
+    end)
+    assert(mapped:wait(LIMIT))
+    -- The GOAWAY follows the map: a request sent before it is read is
+    -- refused by it, and one after is not sent.
+    local ok, why = client:set_dns(node.public, "_acme-challenge.wiki.example.ts.net", "TXT", "abc", LIMIT)
+    assert(ok == nil and why.code == H2.REFUSED_STREAM, why!.message)
+    assert(poll:join(LIMIT), "the map poll outlived the connection's use")
+    assert(client:close())
   end)
 end
 
@@ -407,8 +436,25 @@ local function test_set_dns_asks_control_for_the_record()
     table.concat(seen, ","))
 end
 
+--- A map message that is no JSON object fails the poll.
+local function test_a_map_message_that_does_not_read_fails_the_poll()
+  local control, machine, node, disco = TailKey.generate(), TailKey.generate(), TailKey.generate(), TailKey.generate()
+  for _, text in ipairs({ "[]", "not json" }) do
+    with_server(control, 1, function(p: Peer, r: Request)
+      respond(p, r.stream, 200, message(text), true)
+    end, "", function(url: string)
+      local client = assert(Control.connect({ url = url, machine = machine, control_key = control.public }))
+      local ok, why = client:poll({ node = node, disco = disco.public, hostname = "x", watchdog_ns = LIMIT,
+        on_netmap = function(_: ControlMap.NetMap) error("no map") end })
+      assert(ok == nil and why.message:find("a map message is not a JSON object", 1, true) ~= nil, tostring(why))
+      assert(client:close())
+    end)
+  end
+end
+
 --- A map stream that goes quiet past the watchdog fails, as Go's does.
 local function test_a_quiet_map_stream_trips_the_watchdog()
+  local _time <close> = Testing.hold()
   local control, machine, node, disco = TailKey.generate(), TailKey.generate(), TailKey.generate(), TailKey.generate()
   local self_json = ('{"Node":{"ID":1,"Key":"%s","Addresses":[]}}'):format(TailKey.public_text("node", node.public))
   local handle = function(p: Peer, r: Request)
@@ -423,7 +469,7 @@ local function test_a_quiet_map_stream_trips_the_watchdog()
         maps = maps + 1
       end })
     assert(ok == nil and why!.message:find("no map message came") ~= nil, why!.message)
-    assert(maps == 1 and Clock.monotonic_ns() - started < LIMIT)
+    assert(maps == 1 and Clock.monotonic_ns() - started == Clock.ms(300))
     assert(client:close())
   end)
   -- Closing the client from `on_netmap` ends the poll as asked, not as a failure.
@@ -523,16 +569,19 @@ end
 --- A server that answers PINGs but never the map request fails the poll
 --- in the watchdog's time, as Go's watchdog covers the request too.
 local function test_an_unanswered_map_request_trips_the_watchdog()
+  local _time <close> = Testing.hold()
   local control, machine, node, disco = TailKey.generate(), TailKey.generate(), TailKey.generate(), TailKey.generate()
   with_server(control, 1, function(_: Peer, _: Request) end, "", function(url: string)
     local client = assert(Control.connect({ url = url, machine = machine, control_key = control.public }))
     local result = ""
+    local started = Clock.monotonic_ns()
     local poller = Poll.spawn(function()
       local ok, why = client:poll({ node = node, disco = disco.public, hostname = "x", watchdog_ns = Clock.ms(300),
         on_netmap = function(_: ControlMap.NetMap) error("no map") end })
       result = if ok == nil then why.message else "true" end
     end)
     assert(poller:join(LIMIT), "the poll did not end")
+    assert(Clock.monotonic_ns() - started == Clock.ms(300), "the poll did not end at the watchdog's time")
     assert(result:find("did not answer the map request", 1, true) ~= nil, result)
     assert(client:close())
   end)
@@ -586,7 +635,7 @@ local function test_c2n_requests_are_answered()
         seen[#seen + 1] = request.method .. " " .. request.target .. " " .. request.body
         if request.target == "/boom" then error("boom") end
         if request.target == "/hang" then
-          local _ = Clock.sleep(LIMIT * 10)
+          local _, _ = Clock.sleep(LIMIT * 10)
         end
         if request.target == "/bad" then return { status = 42 } end
         return { status = 200, headers = { ["Content-Type"] = "application/json" }, body = '{"ok":true}' }
@@ -608,4 +657,56 @@ local function test_c2n_requests_are_answered()
     assert(client:close())
   end)
   assert(Clock.monotonic_ns() - started < LIMIT)
+end
+
+--- A to-be-closed value that tells `notifier` its scope ended.
+local class Ended
+  notifier: Poll.Notifier
+
+  function __close(self)
+    self.notifier:notify_all()
+  end
+end
+
+--- A c2n handler past its limit is ended, its `<close>` run, and control
+--- gets no answer to its request.
+local function test_a_c2n_handler_past_its_limit_is_ended()
+  local control, machine, node, disco = TailKey.generate(), TailKey.generate(), TailKey.generate(), TailKey.generate()
+  local self_json = ('{"Node":{"ID":1,"Key":"%s","Addresses":["100.64.0.1/32"]}}'):format(
+    TailKey.public_text("node", node.public))
+  local function ping(path: string): string
+    return message(('{"PingRequest":{"URL":"https://unused%s","Types":"c2n","Payload":"%s"}}'):format(path,
+      Codec.base64("GET " .. path .. " HTTP/1.1\r\n\r\n")))
+  end
+  local posted: mut {string} = {}
+  local handle = function(p: Peer, r: Request)
+    local path = r.headers[":path"]!
+    if path ~= "/machine/map" then posted[#posted + 1] = path end
+    respond(p, r.stream, 200, if path == "/machine/map" then message(self_json) .. ping("/hang") else "" end,
+      path == "/machine/map")
+  end
+  with_server(control, 1, handle, "", function(url: string)
+    local client = assert(Control.connect({ url = url, machine = machine, control_key = control.public }))
+    Test.raises(function()
+      local _, _ = client:poll({ node = node, disco = disco.public, hostname = "x", c2n_timeout_ns = -1,
+        on_netmap = function(_: ControlMap.NetMap) end })
+    end, "c2n_timeout_ns")
+    local ended = Poll.notifier()
+    local closer = Poll.spawn(function()
+      assert(ended:wait(Clock.seconds(5)), "the handler was not ended")
+      -- Time for an answer, which would be wrong, to be posted.
+      assert(Clock.sleep(Clock.ms(300)))
+      assert(client:close())
+    end)
+    local ok, why = client:poll({ node = node, disco = disco.public, hostname = "x", watchdog_ns = LIMIT,
+      c2n_timeout_ns = Clock.ms(100), on_netmap = function(_: ControlMap.NetMap) end,
+      on_c2n = function(_: Message.Request): Message.ResponseParts
+        local _ <close>: Ended = { notifier = ended }
+        local _, _ = Clock.sleep(LIMIT * 10)
+        return { status = 200 }
+      end })
+    assert(ok == true, why and why.message)
+    assert(closer:join(LIMIT))
+  end)
+  assert(#posted == 0, table.concat(posted, ","))
 end

@@ -124,9 +124,8 @@ local function test_the_groups_name_every_verb_once_and_nothing_else()
   assert(#Cli.order == #verb_list.order, "Cli.order is verb_list.order")
 end
 
---- `cosmic help exit` gathers each bare verb's clause with the others', in the
---- order of [`Cli.order`], so a clause that leans on its neighbours ("instead", "likewise")
---- says something else there than in its own module.
+--- `cosmic help <verb>` prints each bare verb's clause, in the
+--- page of that verb alone, so a clause leans on no other verb's ("instead", "likewise").
 local function test_a_spec_prose_stands_by_itself()
   for _, spec in ipairs(verb_list.specs()) do
     for _, prose in ipairs({ spec.takes, spec.exits or "" }) do
@@ -141,12 +140,14 @@ end
 --- Every verb's help shows at least one example, each saying what it does,
 --- and each example's options are ones the verb takes, so an example cannot
 --- name an option that is gone. A file run, `--standalone`, `-e` and
---- `--version` read their own lines, with no spec. `bom` reads its own too: a
---- line that names no subcommand runs `list`, which is also typed by its name, and
+--- `--version` read their own lines, with no spec. `bom` and `todos`
+--- read their own too: a line that names no subcommand runs `list`, which is also typed by its name, and
 --- a [`Flags.Command`] has no subcommand that runs both ways.
 local function test_every_verb_has_examples_its_options_take()
   Testing.check(Cli.verbs, { program = "cosmic", examples = true,
-    own_lines = { run = true, standalone = true, eval = true, version = true, bom = true } })
+    own_lines = { run = true, standalone = true, eval = true, version = true, bom = true, todos = true } })
+  -- `todos` reads `--overlay` ahead of the command, which no such reading knows: its commands' lines are held alone.
+  Testing.check(assert(assert(Cli.verbs["todos"]).subcommands), { program = "cosmic todos" })
 end
 
 --- A verb that runs at its tree's root is a listed verb: a key that names none would leave the verb it meant where it

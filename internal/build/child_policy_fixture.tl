@@ -45,7 +45,12 @@ end
 
 --- Whether `why`, a start's failure, is the platform or the host giving no
 --- Landlock, seccomp, user namespace, root or idmapped mount (a container's
---- runtime may refuse one on a file system that supports it). A refusal
+--- runtime may refuse one on a file system that supports it). A root the
+--- host refuses (EPERM, EACCES) is told in those words by
+--- core/sandbox_root.c's message; one that fails by another errno names none
+--- of them but ENOSYS, a kernel with no such call, so the test fails: it is
+--- a path or a mount point of cosmic's own making, or, seldom, a limit such
+--- as fs.mount-max. A refusal
 --- of the policy itself (`sandbox: policy: `, which may name Landlock or a
 --- namespace in its remedy) is never the host's, so the test fails.
 --- @param why the start's failure
@@ -53,10 +58,27 @@ end
 function child_policy_fixture.unsandboxable(why: string): boolean
   if why:find("sandbox: policy: ", 1, true) then return false end
   for _, word in ipairs({ "Landlock", "seccomp", "not implemented", "namespace", "own /proc",
-      "root could not be built", "an idmapped mount of " }) do
+      "an idmapped mount of " }) do
     if why:find(word, 1, true) then return true end
   end
   return false
+end
+
+--- The requirement a skip for `why`, a refusal [`child_policy_fixture.unsandboxable`] says is the host's, stands for
+--- ([`Test.skip`]'s `need`), so that a CI leg that promises it fails rather than skip what it no longer checks. A
+--- refusal of an idmapped mount, a namespace or a root is of `nest`, which promises a sandbox of a start's own.
+--- @param why the start's failure
+--- @return the requirement
+function child_policy_fixture.need(why: string): string
+  -- Before the namespace its remedy names.
+  if why:find("own /proc", 1, true) ~= nil then return "own_proc" end
+  if why:find("Landlock is not available", 1, true) ~= nil then return "landlock" end
+  -- A kernel with an older Landlock lacks no more than the version, which a leg that promises `landlock` never did.
+  local version = why:match("Landlock ABI (%d+)")
+  if version ~= nil then return "landlock:" .. version end
+  -- What a start says of ENOSYS, whichever of the two the kernel lacks.
+  if why:find("held by Landlock and seccomp", 1, true) ~= nil then return "sandbox" end
+  return "nest"
 end
 
 --- Runs the case `args` in `program` under `policy`, starting in `cwd`: its output
@@ -75,7 +97,7 @@ function child_policy_fixture.under(program: string, policy: Sandbox.Policy, cwd
     { timeout_ns = Child.FOREVER, policy = policy, cwd = cwd, stdout = "capture", stderr = "stdout", fds = fds })
   if result == nil then
     assert(child_policy_fixture.unsandboxable(tostring(why)), "the start was refused: " .. tostring(why))
-    Test.skip(tostring(why))
+    Test.skip(tostring(why), child_policy_fixture.need(tostring(why)))
     error("Test.skip ends the test where it is called")
   end
   return { code = result.code or -1, said = result.stdout or "" }
@@ -93,9 +115,9 @@ function child_policy_fixture.refused(program: string, policy: Sandbox.Policy, c
     local _, _ = handle:wait()
     return ""
   end
-  -- A refusal of the policy itself is the result; the host's is a skip.
-  if child_policy_fixture.unsandboxable(tostring(why)) and not why.message:find("^child: start: sandbox: ") then
-    Test.skip(tostring(why))
+  -- A refusal of the policy itself, which no system call gave, is the result; the host's is a skip.
+  if why.errno ~= 0 and child_policy_fixture.unsandboxable(tostring(why)) then
+    Test.skip(tostring(why), child_policy_fixture.need(tostring(why)))
   end
   return tostring(why)
 end
@@ -156,5 +178,24 @@ function child_policy_fixture.with(grants: {Sandbox.Grant}, ...: Sandbox.Grant):
 end
 
 child_policy_fixture.FAKE = "internal.build.child_policy_fake"
+
+--- The directories a policy's `tmp` made that are still in the temporary directory.
+function child_policy_fixture.sandbox_directories(): {string}
+  local found: mut {string} = {}
+  for _, name in ipairs((assert(Fs.list(sys.getenv("TMPDIR") or "/tmp")))) do
+    if name:find("^cosmic%-sandbox%-") then found[#found + 1] = name end
+  end
+  return found
+end
+
+--- The user ids a `Uid:` line of /proc/self/status lists, as a fake prints them for `status-field Uid`: real,
+--- effective, saved and filesystem.
+function child_policy_fixture.uids(said: string): {integer}
+  local found: mut {integer} = {}
+  for number in said:gmatch("%d+") do
+    found[#found + 1] = assert(math.tointeger(tonumber(number)))
+  end
+  return found
+end
 
 return child_policy_fixture

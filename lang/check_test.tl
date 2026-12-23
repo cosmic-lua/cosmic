@@ -642,7 +642,7 @@ local CASES <const>: {Case} = {
     source = "local Sqlite = require(\"cosmic.sqlite\")\nlocal schema S \"CREATE TABLE t (x\"\nprint(Sqlite, S)\n",
     modules = { ["cosmic.sqlite"] = "local record Handle\n  run: function(Handle, string, ?{integer}): boolean\n  rows: function(Handle, string): boolean\nend\n" ..
         "local record Schema\n  ddl: string\nend\nlocal record Options\n  schema?: Schema\nend\nlocal record Sqlite\n" ..
-        "  schema: function(string): Schema\n  memory: function(?Options): Handle\nend\nreturn Sqlite\n" },
+        "  schema: function(string): Schema\n  memory: function(?Options): Handle\nend\nSqlite.memory = error()\nreturn Sqlite\n" },
     msg = "SQLite refuses the DDL of the schema `S`: incomplete input", fix = "write DDL that SQLite runs, and that creates the tables alone",
   },
   {
@@ -651,7 +651,7 @@ local CASES <const>: {Case} = {
       "local db = Sqlite.memory({ schema = S })\nprint(db:rows(\"SELECT y FROM t\"))\n",
     modules = { ["cosmic.sqlite"] = "local record Handle\n  run: function(Handle, string, ?{integer}): boolean\n  rows: function(Handle, string): boolean\nend\n" ..
         "local record Schema\n  ddl: string\nend\nlocal record Options\n  schema?: Schema\nend\nlocal record Sqlite\n" ..
-        "  schema: function(string): Schema\n  memory: function(?Options): Handle\nend\nreturn Sqlite\n" },
+        "  schema: function(string): Schema\n  memory: function(?Options): Handle\nend\nSqlite.memory = error()\nreturn Sqlite\n" },
     msg = "`db` is a handle of the schema `S`, and SQLite refuses this SQL against it: no such column: y",
     fix = "name only the tables and columns the schema creates, in SQL that SQLite reads",
   },
@@ -661,7 +661,7 @@ local CASES <const>: {Case} = {
       "local db = Sqlite.memory({ schema = S })\nprint(db:run(\"INSERT INTO t VALUES (?1)\", { 1, 2 }))\n",
     modules = { ["cosmic.sqlite"] = "local record Handle\n  run: function(Handle, string, ?{integer}): boolean\n  rows: function(Handle, string): boolean\nend\n" ..
         "local record Schema\n  ddl: string\nend\nlocal record Options\n  schema?: Schema\nend\nlocal record Sqlite\n" ..
-        "  schema: function(string): Schema\n  memory: function(?Options): Handle\nend\nreturn Sqlite\n" },
+        "  schema: function(string): Schema\n  memory: function(?Options): Handle\nend\nSqlite.memory = error()\nreturn Sqlite\n" },
     msg = "the SQL binds 1 value, and 2 are given", fix = "give 1 value, one for each parameter, in order",
   },
   {
@@ -671,7 +671,7 @@ local CASES <const>: {Case} = {
     modules = { ["cosmic.sqlite"] = "local record Row\n  text: function(Row, integer): string\nend\nlocal record Handle\n" ..
         "  one: function(Handle, string): Row\nend\nlocal record Schema\n  ddl: string\nend\nlocal record Options\n" ..
         "  schema?: Schema\nend\nlocal record Sqlite\n  schema: function(string): Schema\n  memory: function(?Options): Handle\n" ..
-        "end\nreturn Sqlite\n" },
+        "end\nSqlite.memory = error()\nreturn Sqlite\n" },
     msg = "column 1 is t.x, declared INTEGER in a STRICT table, so `text` raises on each of its cells", fix = "read it with `integer(1)`",
   },
   {
@@ -1109,7 +1109,7 @@ local w: integer = M.count
 }
 
 local MODULES <const>: {string: string} = {
-  m = "local record M\n  count: integer\nend\nfunction M.f(a: integer): integer\n  return a\nend\nreturn M\n",
+  m = "local record M\n  count: integer\nend\nfunction M.f(a: integer): integer\n  return a\nend\nM.count = 1\nreturn M\n",
 }
 
 --- The first error of `source` with `code`; fails, printing what `source` reported, when it has none.
@@ -1376,7 +1376,7 @@ end
 local up = ("a"):upper()
 local count = m.count
 local pick = m.f(1)
-]], { m = "local record M\n  count: integer\nend\nfunction M.f(a: integer): integer\n  return a\nend\nreturn M\n" })
+]], { m = "local record M\n  count: integer\nend\nfunction M.f(a: integer): integer\n  return a\nend\nM.count = 1\nreturn M\n" })
   assert(#r.before == 0 and #r.errors == 0, Programs.codes(r) .. (r.errors[1] ~= nil and r.errors[1].msg or "")) -- checked: and_ternary
   local got = shown(r, { "item", "rest", "first", "i", "j", "k", "x", "up", "count", "pick" })
   local want: {string: string} = {
@@ -1726,6 +1726,11 @@ local function test_a_write_through_a_union_takes_a_field_every_member_declares_
   expect_codes(union("mut x: string", "x: string") .. "  u.x = \"wrong\"\nend\n", "field_fixed")
   expect_codes(union("mut x: string", "mut x: integer") .. "  u.x = \"wrong\"\nend\n", "field_fixed")
   expect_codes(union("mut x: string", "mut y: string") .. "  u.x = \"wrong\"\nend\n", "field_unknown")
+  -- An index by the field's name in quotes is the same write.
+  expect_codes(alike .. "  u[\"x\"] = \"ok\"\nend\n", "")
+  expect_codes(alike .. "  u[\"x\"] = 1\nend\n", "not_assignable")
+  expect_codes(union("mut x: string", "x: string") .. "  u[\"x\"] = \"wrong\"\nend\n", "field_fixed")
+  expect_codes(union("mut x: string", "mut y: string") .. "  u[\"x\"] = \"wrong\"\nend\n", "field_unknown")
   -- A class member, and a generic one whose field is the same type once its argument is put in.
   local mixed = "local enum AK \"a\" end\nlocal enum CK \"c\" end\nlocal enum BK \"b\" end\n" ..
     "local record A\n  kind: AK\n  mut x: string\nend\nlocal class C\n  kind: CK\n  mut x: string\nend\n" ..
@@ -1835,6 +1840,38 @@ local function test_a_write_to_an_array_that_leaves_no_hole_stands()
   expect_codes(head .. "for n = 1, #xs do\n  for m = 1, 2 do\n    xs[n] = m\n  end\nend\n", "")
 end
 
+local function test_a_write_at_a_key_a_test_shows_to_be_there_stands()
+  local head = "local xs: mut {integer} = {3, 1, 2}\nlocal v: integer = 3\nlocal function shrink(): integer\n  table.remove(xs)\n  return 7\nend\n"
+  local function put(test: string, body: string): string
+    return codes_of(head .. "local function put(t: mut {integer}, i: integer, j: integer)\n  if " .. test .. " then\n    " .. body ..
+        "\n  end\nend\n")
+  end
+  assert(put("t[i] ~= nil and t[j] ~= nil", "t[i], t[j] = t[j], t[i]") == "")
+  assert(put("t[i] ~= nil", "t[i] = v") == "")
+  assert(put("t[2] ~= nil", "t[1], t[2] = t[2], t[1]") == "")
+  assert(put("#t > 0", "t[#t] = v") == "")
+  -- a swap leaves both elements there
+  assert(put("t[i] ~= nil and t[j] ~= nil", "t[i], t[j] = t[j], t[i]\n    t[j] = v") == "")
+  -- one key tested, another array, a nil, and a key that is not the one tested
+  assert(put("t[i] ~= nil", "t[i], t[j] = v, v") == "array_hole")
+  assert(put("t[i] ~= nil", "xs[i] = v") == "array_hole")
+  assert(has(put("t[i] ~= nil", "t[i] = nil"), "array_hole"))
+  assert(put("t[i] ~= nil", "i = j\n    t[i] = v") == "array_hole")
+  assert(put("t[2] ~= nil", "t[3] = v") == "array_hole")
+  -- a call, a removal and an alias may shorten the array between the test and the write, as may a call in the statement once
+  -- its key is computed, whatever a test after that call shows
+  assert(put("t[i] ~= nil", "local _ = shrink()\n    t[i] = v") == "array_hole")
+  assert(put("t[i] ~= nil", "t[i] = shrink()") == "array_hole")
+  assert(put("t[i] ~= nil", "t[#t] = nil\n    t[i] = v") == "array_hole")
+  assert(put("t[i] ~= nil", "xs[#xs] = nil\n    t[i] = v") == "array_hole")
+  assert(put("t[1] ~= nil", "t[#t], i = shrink(), assert(t[1])") == "array_hole")
+  -- a function made there may run when the array is shorter
+  assert(put("t[i] ~= nil", "local f = function() t[i] = v end\n    f()") == "array_hole")
+  -- an array whose elements may be nil may have no element where the key is
+  assert(has(codes_of("local function put<T>(t: mut {T}, i: integer, v: T)\n  if t[i] ~= nil then\n    t[i] = v\n  end\nend\n"),
+    "array_hole"))
+end
+
 local function test_a_write_that_may_leave_a_hole_is_refused_with_its_fix()
   local head = "local xs: mut {integer} = {}\nlocal i: integer = 1\nlocal v: integer = 3\nlocal m: integer? = nil\n"
   expect_codes(head .. "xs[2] = v\n", "array_hole")
@@ -1873,25 +1910,42 @@ local function test_an_append_in_a_statement_that_calls_stands_only_for_a_table_
   assert(holes("local fs: mut {function(): integer} = {}\nfs[#fs + 1] = function(): integer\n  return #tostring(1)\nend\n") == "")
   -- a statement with no call is an append whatever names the table
   assert(holes(shrinks .. "xs[#xs + 1] = 1 + #xs\n") == "")
-  -- near misses: a parameter, a field and a local that a closure reads may be named from the call
-  assert(holes("local function put(out: mut {string})\n  out[#out + 1] = tostring(1)\nend\n") == "array_hole")
-  assert(holes("local record Box\n  mut items: mut {string}\nend\nlocal box: Box = { items = {} }\nbox.items[#box.items + 1] = tostring(1)\n") == "array_hole")
-  assert(holes("local out: mut {string} = {}\nlocal function pop()\n  table.remove(out)\nend\nout[#out + 1] = tostring(1)\n") == "array_hole")
+  -- a call that runs no code of the program shortens nothing, whatever names the table
+  assert(holes("local function put(out: mut {string}, i: integer)\n  out[#out + 1] = tostring(i)\nend\n") == "")
+  assert(holes("local function put(rows: mut {{string}}, i: integer)\n  rows[#rows + 1] = { tostring(i), (\"x\"):rep(i) }\nend\n") == "")
+  assert(holes("local record Box\n  mut items: mut {string}\nend\nlocal box: Box = { items = {} }\n" ..
+      "box.items[#box.items + 1] = tostring(1)\n") == "")
+  -- one given a value whose `__tostring` the program wrote runs it
+  assert(holes("local class Loud\n  n: integer\n  function __tostring(self): string\n    return \"loud\"\n  end\nend\n" ..
+      "local function put(out: mut {string}, v: Loud)\n  out[#out + 1] = tostring(v)\nend\n") == "array_hole")
+  -- a comparison of two values of a class runs its `__lt` or `__le`; one of numbers or strings runs nothing
+  local ordered = "local class V\n  n: integer\n  function __lt(self, other: V): boolean\n    return self.n < other.n\n  end\nend\n"
+  assert(holes(ordered .. "local function put(out: mut {boolean}, a: V, b: V)\n  out[#out + 1] = a < b\nend\n") == "array_hole")
+  assert(holes(ordered .. "local function put(out: mut {{boolean}}, a: V, b: V)\n  out[#out + 1] = { not (a > b) }\nend\n") == "array_hole")
+  assert(holes(ordered .. "local function put(a: V, b: V)\n  local out: mut {boolean} = {}\n  out[#out + 1] = a < b\nend\n") == "")
+  assert(holes("local function put(out: mut {boolean}, a: integer, b: integer, s: string)\n  out[#out + 1] = a < b\n" ..
+      "  out[#out + 1] = s <= \"b\"\nend\n") == "")
+  local calls = "local function text(i: integer): string\n  return (\"x\"):rep(i)\nend\n"
+  -- near misses, with a call that runs code of the program: a parameter, a field and a local that a closure reads may be
+  -- named from the call
+  assert(holes(calls .. "local function put(out: mut {string})\n  out[#out + 1] = text(1)\nend\n") == "array_hole")
+  assert(holes(calls .. "local record Box\n  mut items: mut {string}\nend\nlocal box: Box = { items = {} }\nbox.items[#box.items + 1] = text(1)\n") == "array_hole")
+  assert(holes(calls .. "local out: mut {string} = {}\nlocal function pop()\n  table.remove(out)\nend\nout[#out + 1] = text(1)\n") == "array_hole")
   -- a local made from a call, or from another name, may be held by something else
-  assert(holes("local function make(): mut {string}\n  return {}\nend\nlocal out = make()\nout[#out + 1] = tostring(1)\n") == "array_hole")
+  assert(holes(calls .. "local function make(): mut {string}\n  return {}\nend\nlocal out = make()\nout[#out + 1] = text(1)\n") == "array_hole")
   -- a local the program let out before the write, in the statement, or in a loop that holds it
   local escapes = "local keep: mut {mut {string}} = {}\nlocal out: mut {string} = {}\n"
-  assert(holes(escapes .. "keep[1] = out\nout[#out + 1] = tostring(1)\n") == "array_hole")
-  assert(holes(escapes .. "local function hold(a: mut {string}): string\n  keep[1] = a\n  return \"\"\nend\nout[#out + 1] = hold(out)\n") == "array_hole")
-  assert(holes(escapes .. "for i = 1, 2 do\n  out[#out + 1] = tostring(i)\n  keep[1] = out\nend\n") == "array_hole")
+  assert(holes(calls .. escapes .. "keep[1] = out\nout[#out + 1] = text(1)\n") == "array_hole")
+  assert(holes(calls .. escapes .. "local function hold(a: mut {string}): string\n  keep[1] = a\n  return \"\"\nend\nout[#out + 1] = hold(out)\n") == "array_hole")
+  assert(holes(calls .. escapes .. "for i = 1, 2 do\n  out[#out + 1] = text(i)\n  keep[1] = out\nend\n") == "array_hole")
   -- a loop over the local as a list reads it as `ipairs` does, and lets it out no more
   local looped = "local out: mut {string} = {}\nlocal ys: mut {string} = {}\n"
-  assert(holes(looped .. "for _, s in ipairs(out) do\n  ys[#ys + 1] = s\nend\nout[#out + 1] = tostring(1)\n") == "")
-  assert(holes(looped .. "for s in out do\n  ys[#ys + 1] = s\nend\nout[#out + 1] = tostring(1)\n") == "")
-  assert(holes(escapes .. "for s in out do\n  keep[1] = out\nend\nout[#out + 1] = tostring(1)\n") == "array_hole")
-  assert(holes(looped .. "for s in (out) do\n  ys[#ys + 1] = s\nend\nout[#out + 1] = tostring(1)\n") == "array_hole")
+  assert(holes(calls .. looped .. "for _, s in ipairs(out) do\n  ys[#ys + 1] = s\nend\nout[#out + 1] = text(1)\n") == "")
+  assert(holes(calls .. looped .. "for s in out do\n  ys[#ys + 1] = s\nend\nout[#out + 1] = text(1)\n") == "")
+  assert(holes(calls .. escapes .. "for s in out do\n  keep[1] = out\nend\nout[#out + 1] = text(1)\n") == "array_hole")
+  assert(holes(calls .. looped .. "for s in (out) do\n  ys[#ys + 1] = s\nend\nout[#out + 1] = text(1)\n") == "array_hole")
   -- one let out after the write, and outside any loop that holds it, is not yet out when the write runs
-  assert(holes(escapes .. "out[#out + 1] = tostring(1)\nkeep[1] = out\n") == "")
+  assert(holes(calls .. escapes .. "out[#out + 1] = text(1)\nkeep[1] = out\n") == "")
   -- a read of the table by the code of the statement reaches it in the call that may shorten it
   local own = "local xs: mut {integer} = {1, 2, 3}\n"
   assert(holes(own .. "xs[#xs + 1] = table.remove(xs) or 0\n") == "array_hole")
@@ -1899,14 +1953,15 @@ local function test_an_append_in_a_statement_that_calls_stands_only_for_a_table_
   assert(holes(own .. "local function g(a: mut {integer}): integer\n  table.remove(a)\n  return 1\nend\nxs[#xs + 1] = g(xs)\n") == "array_hole")
   assert(holes("local record Bag\n  mut items: mut {integer}\n  drop: function(self: Bag): integer\nend\nlocal xs: mut {integer} = {1, 2, 3}\nlocal bag: Bag = { items = xs, drop = function(self: Bag): integer\n  table.remove(self.items)\n  return 1\nend }\nxs[#xs + 1] = bag:drop()\n") == "array_hole")
   -- a local assigned again may be another table
-  assert(holes("local out: mut {string} = {}\nout = {}\nout[#out + 1] = tostring(1)\n") == "array_hole")
+  assert(holes(calls .. "local out: mut {string} = {}\nout = {}\nout[#out + 1] = text(1)\n") == "array_hole")
 end
 
 local function test_a_loop_over_the_keys_of_an_array_writes_them_only_while_it_leaves_the_length_alone()
   local head = "local xs: mut {integer} = {}\nlocal v: integer = 3\nlocal m: integer? = nil\n" ..
     "local function shrink(): integer?\n  xs[#xs] = nil\n  return nil\nend\n"
   local function in_loop(header: string, body: string): string
-    return codes_of(head .. header .. "\n" .. body .. "\nend\n")
+    return codes_of("local class Guard\n  function __close(self)\n  end\nend\nlocal guard: Guard = {}\n" .. head .. header .. "\n" ..
+        body .. "\nend\n")
   end
   assert(in_loop("for n = 1, #xs do", "  xs[n] = v") == "")
   -- a nil may take an element out of the middle
@@ -1925,7 +1980,7 @@ local function test_a_loop_over_the_keys_of_an_array_writes_them_only_while_it_l
   assert(has(in_loop("for n = 1, #xs do", "  local ys: mut {integer} = xs\n  ys[#ys] = nil\n  xs[n] = v"), "array_hole"))
   -- a generic `for` calls its iterator, and a `<close>` local its `__close`, neither of which is a call to read
   assert(has(in_loop("for n = 1, #xs do", "  xs[n] = v\n  for _ in shrink do\n  end"), "array_hole"))
-  assert(has(in_loop("for n = 1, #xs do", "  xs[n] = v\n  local closing <close> = nil"), "array_hole"))
+  assert(has(in_loop("for n = 1, #xs do", "  xs[n] = v\n  local closing <close> = guard"), "array_hole"))
   -- the index of an inner loop is no key of the array the outer one counts
   assert(has(in_loop("for n = 1, #xs do", "  for k = 1, 2 do\n    xs[k] = v\n  end"), "array_hole"))
   -- a loop that counts something else, or from before the first key, or past the end, or backwards
@@ -1997,11 +2052,18 @@ local function test_a_write_inside_a_range_test_of_its_index_overwrites_only_whi
     "array_hole"))
 end
 
-local function test_the_fix_of_a_write_that_may_leave_a_hole_shows_the_range_test_of_its_index()
-  local e = first_error("local xs: mut {integer} = {}\nlocal function put(id: integer)\n  xs[id] = 1\nend\n", "array_hole")
+local function test_the_fix_of_a_write_that_may_leave_a_hole_shows_a_test_of_its_index()
+  local said = first_error("local xs: mut {integer} = {}\nlocal function put(id: integer)\n  xs[id] = 1\nend\n", "array_hole")
+  assert(has(said.fix, "overwrite an element inside `if xs[id] ~= nil then`, with no call that may shorten `xs`"), said.fix)
+  -- a local that a function assigns keeps no fact of its elements, so the test is of the range
+  local reset = first_error("local xs: mut {integer} = {}\nlocal function reset()\n  xs = {}\nend\nreset()\n" ..
+      "local function put(id: integer)\n  xs[id] = 1\nend\nput(1)\n", "array_hole")
+  assert(has(reset.fix, "`if id >= 1 and id <= #xs then`"), reset.fix)
+  -- a nil element says nothing of the key, so the test is of the range
+  local e = first_error("local xs: mut {any} = {}\nlocal function put(id: integer)\n  xs[id] = 1\nend\n", "array_hole")
   assert(has(e.fix, "overwrite an element inside `if id >= 1 and id <= #xs then`"), e.fix)
   assert(has(e.fix, "calls no function but `math`'s, writes nil to no table"), e.fix)
-  -- where the range test could not let the write stand, the fix does not offer it
+  -- where no test could let the write stand, the fix does not offer it
   local function fix_of(source: string): string
     return first_error(source, "array_hole").fix
   end
@@ -2097,7 +2159,8 @@ end
 
 -- An array holds the keys 1 to `#t`, so a test of its length against a literal shows the elements a read of it names, until
 -- code runs that may shorten an array.
-local LENGTH_HEAD <const> = "local xs: {integer} = { 1, 2, 3 }\nlocal ys: {integer} = {}\nlocal zs: mut {integer} = { 1, 2 }\n" ..
+local LENGTH_HEAD <const> = "local class Guard\n  function __close(self)\n  end\nend\nlocal guard: Guard = {}\n" ..
+  "local xs: {integer} = { 1, 2, 3 }\nlocal ys: {integer} = {}\nlocal zs: mut {integer} = { 1, 2 }\n" ..
   "local function touch()\nend\nlocal function none(): integer?\n  return nil\nend\nlocal n: integer = 0\n"
 
 local function reads(body: string, want: string)
@@ -2107,6 +2170,83 @@ end
 
 local function reads_after(between: string, want: string)
   reads("if #zs > 0 then\n" .. between .. "  n = zs[1]\nend\n", want)
+end
+
+--- `table.unpack` gives nil for a key outside the array, so its values are `T` only where the range is shown to be inside.
+local function test_table_unpack_gives_the_element_type_only_where_its_range_is_inside_the_array()
+  local head = "local function takes(...: integer)\nend\nlocal xs: {integer} = { 7, 8, 9 }\nlocal k = 2\n"
+  local function gives(body: string, want: string)
+    expect_codes(head .. body, want)
+  end
+  local inside = {
+    "xs", "xs, 1", "xs, 2", "xs, 1, #xs", "xs, 2, #xs - 1", "xs, math.max(k, 1)", "xs, 1, math.min(k, #xs)",
+    "xs, 2, math.min(9, #xs - 1, k)", "{ 7, 8 }, 2",
+  }
+  for _, args in ipairs(inside) do
+    gives("takes(table.unpack(" .. args .. "))\n", "")
+    gives("local up = table.unpack\ntakes(5, up(" .. args .. "))\n", "")
+  end
+  local outside = {
+    "xs, 0", "xs, -1", "xs, k", "xs, k + 1", "xs, 0, 3", "xs, 1, 3", "xs, 1, k", "xs, 1, #xs + 1", "xs, 1, #xs - k",
+    "xs, 1, math.max(k, #xs)", "xs, math.min(k, 1)", "xs, 1, -#xs", "{ 7, 8, 9 }, 0, 3", "{ 7, 8 }, 1, #xs",
+  }
+  for _, args in ipairs(outside) do
+    gives("takes(table.unpack(" .. args .. "))\n", "nil_not_allowed")
+    gives("local up = table.unpack\ntakes(5, up(" .. args .. "))\n", "nil_not_allowed")
+  end
+  -- the index of a loop that counts up from 1 or more, and one that does not
+  gives("for i = 1, 9 do\n  takes(table.unpack(xs, i))\n  takes(table.unpack(xs, i + 1))\nend\n", "")
+  gives("for i, _ in ipairs(xs) do\n  local rest = { table.unpack(xs, i + 1) }\n  takes(table.unpack(rest))\nend\n", "")
+  gives("for i = 1, #xs, 2 do\n  takes(table.unpack(xs, i, math.min(i + 1, #xs)))\nend\n", "")
+  gives("for i = 0, 9 do\n  takes(table.unpack(xs, i))\nend\n", "nil_not_allowed")
+  gives("for i = 3, 0, -1 do\n  takes(table.unpack(xs, i))\nend\n", "nil_not_allowed")
+  gives("for i = 1, 9 do\n  takes(table.unpack(xs, i - 1))\nend\n", "nil_not_allowed")
+  -- a key that a test shows the array to have
+  gives("if #xs >= 3 then\n  takes(table.unpack(xs, 1, 3))\nend\n", "")
+  gives("if #xs >= 2 then\n  takes(table.unpack(xs, 1, 3))\nend\n", "nil_not_allowed")
+  gives("if k >= 1 and k <= #xs then\n  print(math.max(1, table.unpack(xs, k, k)))\nend\n", "")
+  gives("local ys: {integer} = { 1 }\nif k >= 1 and k <= #xs then\n  print(math.max(1, table.unpack(ys, k, k)))\nend\n", "bound_unmet")
+  -- a function that runs after the array is read, which may assign it or shorten it
+  gives("local function f(): integer\n  xs = { 1, 2, 3, 4 }\n  return 1\nend\n" ..
+      "takes(table.unpack(xs, math.max(1, f()), #xs))\n", "nil_not_allowed")
+  -- a range that a call or the varargs give
+  gives("local function f(): {integer}, integer, integer\n  return xs, 0, 9\nend\ntakes(table.unpack(f()))\n", "nil_not_allowed")
+  gives("local function f(): {integer}\n  return xs\nend\ntakes(table.unpack(f()))\n", "")
+  gives("local function f(...: integer)\n  takes(table.unpack(xs, ...))\nend\nf(0)\n", "nil_not_allowed")
+  -- a sum that wraps to a range short enough for Lua to take
+  gives("takes(table.unpack(xs, math.max(k, 1) + 9223372036854775807))\n", "nil_not_allowed")
+  gives("for i = 1, #xs do\n  takes(table.unpack(xs, i + 1, #xs))\n  takes(table.unpack(xs, i + 1, #xs - 9223372036854775807))\nend\n",
+    "nil_not_allowed")
+  -- the library held by a local, and a field
+  gives("local t = table\nlocal up = t.unpack\ntakes(t.unpack(xs))\ntakes(up(xs, 1, #xs))\ntakes(up(xs, 1, 3))\n", "nil_not_allowed")
+  gives("local r = { xs = { 7, 8 } }\ntakes(table.unpack(r.xs, 1, #r.xs))\n", "")
+end
+
+local function test_the_fix_of_an_unpacked_range_holds_it_inside_and_compiles()
+  local head = "local function takes(...: integer)\nend\nlocal xs: {integer} = { 7, 8, 9 }\nlocal k = 2\nlocal r = { xs = xs }\n" ..
+    "local function f(): integer\n  return k\nend\nlocal function g(): integer, integer\n  return k, k\nend\n" ..
+    "local function box(): {string: integer}\n  return {}\nend\nlocal function rows(): {{integer}}\n  return { xs }\nend\n"
+  -- the call with the keys that may be outside held inside, and the others left
+  for args, held in pairs({
+      ["xs, k, k + 1"] = "xs, math.max(k, 1), math.min(k + 1, #xs)", ["r.xs, 1, k"] = "r.xs, 1, math.min(k, #r.xs)",
+      ["xs, k, math.min(k, #xs)"] = "xs, math.max(k, 1), math.min(k, #xs)", ["xs, k"] = "xs, math.max(k, 1)",
+  }) do
+    Programs.says(head .. "takes(table.unpack(" .. args .. "))\n", "nil_not_allowed", "may be nil", "`table.unpack(" .. held .. ")`")
+    Programs.says(head .. "local ys = { table.unpack(" .. args .. ") }\nprint(#ys)\n", "array_of_optional", "may be nil",
+      "`table.unpack(" .. held .. ")`")
+    expect_codes(head .. "takes(table.unpack(" .. held .. "))\n", "")
+  end
+  -- a key or an array that must be a local first: the form to write, and none that would lose a key or call twice
+  for _, args in ipairs({ "xs, f()", "xs, 1, f()", "xs, math.max(f(), 1), #xs", "xs, g()", "rows()[1]!, 1, k", "xs, box()[\"first\"]!, 2", "xs, nil, 3" }) do
+    Programs.says(head .. "takes(table.unpack(" .. args .. "))\n", "nil_not_allowed", "may be nil",
+      "`table.unpack(xs, math.max(i, 1), math.min(j, #xs))`, with the array in a local `xs`")
+  end
+  -- an item that may be nil beside the call is not its range's to mend
+  Programs.says(head .. "local m = box()[\"first\"]\nlocal ys = { m, table.unpack(xs, k) }\nprint(#ys)\n", "array_of_optional", "may be nil",
+    "use a map `{integer: T}`")
+  -- one value: the range held inside may be empty, so the value is taken with `!`
+  Programs.says(head .. "local a: integer = table.unpack(xs, k, k)\nprint(a)\n", "nil_not_allowed", "may be nil", "take it with `!` after the call")
+  expect_codes(head .. "local a: integer = table.unpack(xs, k, k)!\nprint(a)\n", "")
 end
 
 local function test_a_read_of_an_array_is_an_element_where_a_length_test_shows_it_is_there()
@@ -2198,17 +2338,17 @@ local function test_code_that_may_shorten_an_array_ends_what_a_length_test_showe
   -- a generic `for` calls its iterator, and a `<close>` local runs its handler where its scope ends
   reads_after("  for _ in none do\n  end\n", "index_may_be_nil")
   reads_after("  for _ in ipairs(ys) do\n  end\n", "index_may_be_nil")
-  reads("if #zs > 0 then\n  do\n    local c <close> = nil\n  end\n  n = zs[1]\nend\n", "index_may_be_nil")
-  reads("while n < 3 do\n  local c <close> = nil\n  if #zs == 0 then\n    break\n  end\n  n = n + 1\nend\nn = zs[1]\n",
+  reads("if #zs > 0 then\n  do\n    local c <close> = guard\n  end\n  n = zs[1]\nend\n", "index_may_be_nil")
+  reads("while n < 3 do\n  local c <close> = guard\n  if #zs == 0 then\n    break\n  end\n  n = n + 1\nend\nn = zs[1]\n",
     "index_may_be_nil")
-  reads("if #zs > 0 then\n  do\n    local c <close> = nil\n    if #zs > 0 then\n      n = zs[1]\n    end\n  end\nend\n",
+  reads("if #zs > 0 then\n  do\n    local c <close> = guard\n    if #zs > 0 then\n      n = zs[1]\n    end\n  end\nend\n",
     "index_may_be_nil")
-  reads("repeat\n  local c <close> = nil\nuntil #zs > 0\nn = zs[1]\n", "index_may_be_nil")
+  reads("repeat\n  local c <close> = guard\nuntil #zs > 0\nn = zs[1]\n", "index_may_be_nil")
   -- the value a generic `for` closes is closed where the loop ends, a `break` included
   reads("if #zs > 0 then\n  for _ in none do\n    if #zs > 0 then\n      break\n    end\n  end\n  n = zs[1]\nend\n",
     "index_may_be_nil")
   -- a function made inside the scope of a `<close>` local runs in a scope of its own
-  reads("do\n  local c <close> = nil\n  local read = function(a: {integer}): integer\n    if #a > 0 then\n      return a[1]\n    end\n" ..
+  reads("do\n  local c <close> = guard\n  local read = function(a: {integer}): integer\n    if #a > 0 then\n      return a[1]\n    end\n" ..
       "    return 0\n  end\nend\n", "")
   -- a function made there may run when the array is shorter
   reads("if #zs > 0 then\n  local read = function(): integer\n    return zs[1]\n  end\nend\n", "index_may_be_nil")
@@ -2263,7 +2403,7 @@ local function test_a_nil_test_of_an_element_shows_no_more_than_the_key_it_reads
   reads("if zs[1] ~= nil then\n  local ws: mut {integer} = zs\n  ws[#ws] = nil\n  n = zs[1]\nend\n", "index_may_be_nil")
   reads("if zs[1] ~= nil then\n  for _ in none do\n  end\n  n = zs[1]\nend\n", "index_may_be_nil")
   reads("if zs[1] ~= nil then\n  local read = function(): integer\n    return zs[1]\n  end\nend\n", "index_may_be_nil")
-  reads("if zs[1] ~= nil then\n  do\n    local c <close> = nil\n  end\n  n = zs[1]\nend\n", "index_may_be_nil")
+  reads("if zs[1] ~= nil then\n  do\n    local c <close> = guard\n  end\n  n = zs[1]\nend\n", "index_may_be_nil")
   reads("local i = 1\nwhile zs[i] ~= nil do\n  touch()\n  n = n + zs[i]\n  i = i + 1\nend\n", "nil_not_allowed")
   reads("if xs[1] ~= nil then\n  xs = ys\n  n = xs[1]\nend\n", "index_may_be_nil")
   reads("local alias = xs\nif xs[1] ~= nil then\n  n = alias[1]\nend\n", "index_may_be_nil")
@@ -2862,7 +3002,7 @@ local function test_a_generic_for_closes_only_a_fourth_value_it_can_see_and_take
       (if last == "nil" then "nil" else "3" end) .. "\nend\nfor x in four() do\n  print(x)\nend\n"
   end
   local said: {string} = {
-    -- three expressions are an iterator, a state and a control value
+    -- three expressions are an iterator, a state and a control value, and one the iterator takes no parameter for is refused
     codes_of(head .. "for x in f, nil, nil do\n  print(x)\nend\n"),
     codes_of(head .. "for x in f, nil, 1 do\n  print(x)\nend\n"),
     -- a call that returns four values: the fourth is the value to close, unless it is nil
@@ -2879,7 +3019,7 @@ local function test_a_generic_for_closes_only_a_fourth_value_it_can_see_and_take
     codes_of("local function more(): function(): (true, integer) | (false, string, boolean)\n" ..
         "  return function(): (true, integer) return true, 1 end\nend\nfor a, b, c, d in more() do\n  print(a, b, c, d)\nend\n"),
   }
-  assert(table.concat(said, " | ") == " |  | iterator_extra |  |  |  |  | iterator_variables", table.concat(said, " | "))
+  assert(table.concat(said, " | ") == " | arity | iterator_extra |  |  |  |  | iterator_variables", table.concat(said, " | "))
 end
 
 --- An iterator that ends after two values, and a function that returns it with `values` after it.
@@ -3205,7 +3345,7 @@ local function test_a_local_that_started_as_an_integer_is_told_to_start_as_a_flo
   assert(has(fix_of("local function f(): integer\n  return 1\nend\nlocal t = f()\nt = t + 1.5\nlocal _ = t\n"), "math.tointeger"))
 end
 
-local TIME <const> = "local record Time\n  interface CivilFields\n    year: integer\n  end\n  from_civil: function(c: CivilFields): integer\nend\nreturn Time\n"
+local TIME <const> = "local record Time\n  interface CivilFields\n    year: integer\n  end\n  from_civil: function(c: CivilFields): integer\nend\nTime.from_civil = error()\nreturn Time\n"
 
 local function test_a_table_literal_for_an_interface_with_library_advice_is_told_it()
   local use = "local Time = require(\"cosmic.time\")\nlocal t = Time.from_civil({ year = 2026 })\nlocal _ = t\n"

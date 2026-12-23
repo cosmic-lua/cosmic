@@ -11,9 +11,13 @@ local type link_text = require("internal.cosmic.link_text")
 local type docs = require("internal.build.docs")
 local Sqlite = require("cosmic.sqlite")
 local Store = require("cosmic.store")
-local Ast = require("lang.ast")
 local Format = require("internal.build.fix.format")
+local FormatFixture = require("internal.build.fix.format_fixture")
 local laid = require("internal.build.fix.laid")
+local fanout = require("internal.build.compile_fanout")
+local type Landed = require("internal.build.landed")
+local Proc = require("cosmic.proc")
+local Test = require("cosmic.test")
 local SyntaxNode = require("internal.build.syntax_node")
 local support = require("internal.build.test_support_fixture")
 local build_paths = require("internal.build.paths")
@@ -454,32 +458,29 @@ local function test_a_broken_link_fails_in_each_kind_of_file(tmp: string)
 end
 
 --- A run over part of the tree builds the project before it reads what
---- a link names, and only once; a whole run reads the projection it
---- just wrote; a run that meets no symbol link opens nothing.
+--- a link names, and only once; a run that meets no symbol link opens nothing.
 local function test_links_read_symbols_from_a_build_made_when_needed(tmp: string)
   local root = assert(Fs.absolute(tmp))
   assert(Fs.write(root .. "/a.md", "[`m.one`] [`m.two`]\n"))
   assert(Fs.write(root .. "/b.md", "[b](b.md)\n"))
-  for _, whole in ipairs({ false, true }) do
-    local rebuilt = { value = 0 }
-    local opened = { value = 0 }
-    local source = fix.link_context(root, whole, true,
-      function(_: string): boolean, string
-        rebuilt.value = rebuilt.value + 1
-        return true, ""
-      end,
-      function(): docs.Sources
-        opened.value = opened.value + 1
-        return { handles = {}, public = {}, opened = {} }
-      end)
-    fix.links(source.context, { root .. "/b.md" })
-    assert(opened.value == 0 and rebuilt.value == 0, "a file with no symbol link opened the databases")
-    local found = fix.links(source.context, { root .. "/a.md" })
-    source.close()
-    assert(#found.broken == 2, table.concat(found.broken, "\n"))
-    assert(opened.value == 1, "opened " .. tostring(opened.value) .. " times")
-    assert(rebuilt.value == (if whole then 0 else 1 end), (if whole then "whole" else "part" end) .. ": rebuilt " .. tostring(rebuilt.value))
-  end
+  local rebuilt = { value = 0 }
+  local opened = { value = 0 }
+  local source = fix.link_context(root, true,
+    function(_: string): boolean, string
+      rebuilt.value = rebuilt.value + 1
+      return true, ""
+    end,
+    function(): docs.Sources
+      opened.value = opened.value + 1
+      return { handles = {}, public = {}, opened = {} }
+    end)
+  fix.links(source.context, { root .. "/b.md" })
+  assert(opened.value == 0 and rebuilt.value == 0, "a file with no symbol link opened the databases")
+  local found = fix.links(source.context, { root .. "/a.md" })
+  source.close()
+  assert(#found.broken == 2, table.concat(found.broken, "\n"))
+  assert(opened.value == 1, "opened " .. tostring(opened.value) .. " times")
+  assert(rebuilt.value == 1, "rebuilt " .. tostring(rebuilt.value))
 end
 
 --- A build made to resolve a link that fails is kept, for the run to
@@ -488,7 +489,7 @@ local function test_links_keep_why_their_build_failed(tmp: string)
   local root = assert(Fs.absolute(tmp))
   assert(Fs.write(root .. "/a.md", "[`m.one`]\n"))
   for _, case in ipairs({ { ok = false, want = "a.tl: the compiler refused it" }, { ok = true } }) do
-    local source = fix.link_context(root, false, true,
+    local source = fix.link_context(root, true,
       function(_: string): boolean, string
         return case.ok, if case.ok then "" else "a.tl: the compiler refused it" end
       end,
@@ -505,7 +506,7 @@ end
 local function test_a_link_into_a_module_the_build_refused_says_it_did_not_build(tmp: string)
   local root = assert(Fs.absolute(tmp))
   assert(Fs.write(root .. "/a.md", "[`m.one`] [`lib.two`] [`fine.three`]\n"))
-  local source = fix.link_context(root, false, true,
+  local source = fix.link_context(root, true,
     function(_: string): boolean, string return false, "m.tl: the compiler refused it" end,
     function(): docs.Sources return { handles = {}, public = {}, opened = {} } end,
     function(): {string} return { "m.tl", "lib/init.tl" } end)
@@ -522,7 +523,7 @@ end
 local function test_a_link_into_a_refused_file_apart_from_the_tool_says_it_did_not_build(tmp: string)
   local root = assert(Fs.absolute(tmp))
   assert(Fs.write(root .. "/a.md", "[`scratch.one`] [`fine.three`]\n"))
-  local source = fix.link_context(root, false, true,
+  local source = fix.link_context(root, true,
     function(_: string): boolean, string return true, "" end,
     function(): docs.Sources return { handles = {}, public = {}, opened = {} } end,
     function(): {string} return { "scratch.tl" } end)
@@ -541,7 +542,7 @@ local function test_a_link_checked_against_the_last_build_is_not_known_yet(tmp: 
   assert(Fs.write(root .. "/a.md", "[`fresh.thing`]\n"))
   assert(Fs.write(root .. "/fresh.tl", "--- Fresh.\nlocal record fresh\nend\nreturn fresh\n"))
   local function said(ok: boolean): string
-    local source = fix.link_context(root, false, true,
+    local source = fix.link_context(root, true,
       function(_: string): boolean, string
         return ok, if ok then "" else "typed.tl: the compiler refused it" end
       end,
@@ -589,7 +590,7 @@ local function test_links_to_symbols_wait_for_a_build(tmp: string)
   assert(Fs.write(root .. "/a.md", "[`m.one`] [`m.two`] [gone](gone.md)\n"))
   assert(Fs.write(root .. "/b.tl", 'local M = require("m")\n\n--- See [`M.three`].\n' ..
       "local function f(): integer return M.three() end\n\nreturn f\n"))
-  local source = fix.link_context(root, false, false,
+  local source = fix.link_context(root, false,
     function(_: string): boolean, string return true, "" end,
     function(): docs.Sources return { handles = {}, public = {}, opened = {} } end)
   local found = fix.links(source.context, { root .. "/a.md", root .. "/b.tl" })
@@ -705,7 +706,7 @@ local function test_a_link_verdict_stands_while_each_answer_its_links_were_given
   local symbols: {string: {link_resolve.Symbol}} = { ["Known.thing"] = { { module = "known", symbol = "Known.thing",
     file = "known.tl" } } }
   local memo = assert(Sqlite.memory())
-  local kept: fix.LinkMemo = { db = memo, salt = "salt" }
+  local kept = fix.link_memo_in(memo, "salt")
   local function check(known: {string: {link_resolve.Symbol}}): fix.Linked
     assert(check_memo.prepare(memo, "links"))
     local linked = fix.links(on_disk(root, known), { root .. "/a.md" }, "check", nil, kept)
@@ -746,7 +747,7 @@ local function test_a_link_verdict_stands_while_what_the_symbols_were_read_from_
   local symbols: {string: {link_resolve.Symbol}} = { ["Known.thing"] = { { module = "known", symbol = "Known.thing",
     file = "known.tl" } } }
   local memo = assert(Sqlite.memory())
-  local kept: fix.LinkMemo = { db = memo, salt = "salt" }
+  local kept = fix.link_memo_in(memo, "salt")
   local function check(known: {string: {link_resolve.Symbol}}, said: string): fix.Linked
     assert(check_memo.prepare(memo, "links"))
     local context = on_disk(root, known)
@@ -763,6 +764,123 @@ local function test_a_link_verdict_stands_while_what_the_symbols_were_read_from_
   assert(#moved.broken == 1 and moved.broken[1]:find("Known.thing does not resolve", 1, true) ~= nil,
     table.concat(moved.broken, "\n"))
   assert(memo:close())
+end
+
+--- Files under `root` whose links name a file, one that is gone and the symbols `Known.thing` and `Gone.thing`.
+local function linking_files(root: string): {string}
+  assert(Fs.write(root .. "/b.md", "# B\n"))
+  local files: mut {string} = {}
+  for index = 1, 12 do
+    local file = root .. "/a" .. tostring(index) .. ".md"
+    local target = if index % 3 == 0 then "gone.md" else "b.md#b" end
+    local symbol = if index % 2 == 0 then "Known.thing" else "Gone.thing" end
+    assert(Fs.write(file, "See [it](" .. target .. ") and [`" .. symbol .. "`].\n"))
+    files[#files + 1] = file
+  end
+  return files
+end
+
+--- Copies of the process work out the link verdicts a memo lacks: the rows kept are those one process keeps, and the
+--- run's own check finds what one process finds. Where the memo holds most of them, no copy is made.
+local function test_copies_keep_the_link_verdicts_a_run_would_reach(tmp: string)
+  local root = assert(Fs.absolute(tmp))
+  assert(Fs.write(root .. "/known.tl", ""))
+  local files = linking_files(root)
+  local symbols: {string: {link_resolve.Symbol}} = { ["Known.thing"] = { { module = "known", symbol = "Known.thing",
+    file = "known.tl" } } }
+  local function context(): link_resolve.Context
+    local made = on_disk(root, symbols)
+    made.symbols_said = function(): string? return "said" end
+    return made
+  end
+  local memo = assert(Sqlite.memory())
+  local kept = fix.link_memo_in(memo, "salt")
+  assert(check_memo.prepare(memo, "links"))
+  local least, meminfo = fanout.least, fanout.meminfo
+  fanout.least = 2
+  fanout.meminfo = "MemAvailable: 67108864 kB\n"
+  local ended = fanout.ended_well
+  local function made(): integer
+    return fix.fan_links(files, kept, function(): link_resolve.Context, nil
+      return context(), nil
+    end)
+  end
+  local copies = fanout.copies(#files, Proc.cpu_count(), 1)
+  local first = made()
+  local forked = fanout.ended_well > ended
+  local held = assert(memo:rows("SELECT key, value FROM check_memo WHERE kind = 'links' ORDER BY key"))
+  assert(memo:run("DELETE FROM check_memo WHERE key IN (SELECT key FROM check_memo ORDER BY key LIMIT 5)"))
+  ended = fanout.ended_well
+  local second = made()
+  local again = fanout.ended_well > ended
+  fanout.least, fanout.meminfo = least, meminfo
+  if copies == 0 or not forked then
+    Test.skip("no copy of the process can be forked here", "processors")
+  end
+  assert(first == #files, tostring(first))
+  assert(second == 0 and not again, "copies were made for the few verdicts a memo lacks")
+  local alone = assert(Sqlite.memory())
+  assert(check_memo.prepare(alone, "links"))
+  local by_itself = fix.links(context(), files, "check", nil, fix.link_memo_in(alone, "salt"))
+  local own = assert(alone:rows("SELECT key, value FROM check_memo WHERE kind = 'links' ORDER BY key"))
+  assert(#held == #own)
+  for index, row in ipairs(own) do
+    assert(support.nth(held, index):text(1) == row:text(1) and support.nth(held, index):text(2) == row:text(2))
+  end
+  local linked = fix.links(context(), files, "check", nil, kept)
+  assert(#linked.broken == 10 and table.concat(linked.broken, "\n") == table.concat(by_itself.broken, "\n"),
+    table.concat(linked.broken, "\n"))
+end
+
+--- Once the symbols cannot be read, no file's verdict is kept: not that of the file that met it, nor of one after it,
+--- whose symbols the resolver says are unknown without a word of why.
+local function test_no_link_verdict_is_kept_once_the_symbols_cannot_be_read(tmp: string)
+  local root = assert(Fs.absolute(tmp))
+  local files = linking_files(root)
+  local memo = assert(Sqlite.memory())
+  assert(check_memo.prepare(memo, "links"))
+  local asked = 0
+  local context = link_resolve.on_disk(root,
+    function(_: string): {link_resolve.Symbol}?, string
+      asked = asked + 1
+      if asked == 1 then return nil, "disk I/O error" end
+      return {}, ""
+    end,
+    function(_: string, _: string): {link_resolve.Symbol}?, string return {}, "" end,
+    function(): string? return nil end)
+  local linked = fix.links(context, files, "check", nil, fix.link_memo_in(memo, "salt"))
+  assert(table.concat(linked.broken, "\n"):find("reading the symbols: disk I/O error", 1, true) ~= nil)
+  local rows = assert(memo:rows("SELECT key FROM check_memo WHERE kind = 'links'"))
+  assert(asked > 1 and #rows == 0, tostring(#rows) .. " verdicts were kept")
+end
+
+--- A verdict kept of symbols that name nothing is not kept again for symbols that have moved and cannot be read: to a
+--- run that cannot read them, they answer as they did.
+local function test_a_link_verdict_is_not_kept_again_from_symbols_that_cannot_be_read(tmp: string)
+  local root = assert(Fs.absolute(tmp))
+  local files = linking_files(root)
+  local memo = assert(Sqlite.memory())
+  assert(check_memo.prepare(memo, "links"))
+  local function linked(said: string, symbols: function(_: string): ({link_resolve.Symbol}?, string)): string
+    local context = link_resolve.on_disk(root, symbols,
+      function(_: string, _: string): {link_resolve.Symbol}?, string return {}, "" end,
+      function(): string? return nil end)
+    context.symbols_said = function(): string? return said end
+    return table.concat(fix.links(context, files, "check", nil, fix.link_memo_in(memo, "salt")).broken, "\n")
+  end
+  local function kept_of(said: string): integer
+    return #assert(memo:rows("SELECT key FROM check_memo WHERE kind = 'links' AND instr(value, ?1) > 0", { { text = said } }))
+  end
+  local function none(_: string): {link_resolve.Symbol}?, string return {}, "" end
+  linked("symbols one", none)
+  assert(kept_of("symbols one") == #files, tostring(kept_of("symbols one")))
+  local broken = linked("symbols two", function(_: string): {link_resolve.Symbol}?, string
+    return nil, "disk I/O error"
+  end)
+  assert(broken:find("reading the symbols: disk I/O error", 1, true) ~= nil, broken)
+  assert(kept_of("symbols two") == 0, "a verdict was kept again from symbols that could not be read")
+  linked("symbols two", none)
+  assert(kept_of("symbols two") == #files, tostring(kept_of("symbols two")))
 end
 
 --- A project's `static/` is carried verbatim: no Teal, template, Markdown
@@ -813,11 +931,7 @@ local function laid_in(tmp: string, name: string, source: string, checking: bool
 end
 
 --- A layout that is `text`, whatever the source: a faulty formatter.
-local function giving(text: string): Format.Layouter
-  return function(_source: string, _name: string, _dialect?: Ast.Dialect): string?, string
-    return text, ""
-  end
-end
+local giving = FormatFixture.giving
 
 --- A plain run writes the layout of a file and what it left is laid out: laying it out again writes nothing.
 local function test_a_file_not_laid_out_is_written(tmp: string)
@@ -1051,4 +1165,30 @@ local function test_a_whole_run_parses_again_only_what_the_read_memo_does_not_ho
   -- `--changed` naming c alone parses none of the others.
   local changed = read(picked({ support.nth(files, 3) }, picked(files)))
   assert(changed.parsed == 0, "a run of --changed parsed " .. tostring(changed.parsed))
+end
+
+--- A run over the whole of cosmic's own tree asks what main's checks passed; a project's run, and one over some files,
+--- do not.
+local function test_only_a_whole_run_of_the_own_tree_asks_what_main_checked(tmp: string)
+  assert(Fs.mkdirs(Fs.dirname(build_paths.resolve(tmp).translate_check)))
+  local files: mut {string} = {}
+  for i = 1, fanout.least do
+    local file = tmp .. "/file" .. tostring(i) .. ".tl"
+    assert(Fs.write(file, "local   x = " .. tostring(i) .. "\nreturn x\n"))
+    files[#files + 1] = file
+  end
+  local function asked(own: boolean, whole: boolean): integer
+    local count = 0
+    local run: fix.Chosen = { files = files, c_files = {}, flow_files = {}, checked = {}, refused = {}, templates = {},
+      whole = whole }
+    local read = fix.read_teal({ root = tmp, files = files, picked = run, checking = true, own = own, failed = false,
+      landed = function(): Landed?
+        count = count + 1
+        return nil
+      end })
+    assert(#read.unlaid == #files)
+    return count
+  end
+  assert(asked(false, true) == 0 and asked(true, false) == 0, "a run that is not whole, or not cosmic's, asked main")
+  assert(asked(true, true) == 1)
 end

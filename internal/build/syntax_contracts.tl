@@ -12,11 +12,13 @@
 --- id of each type node), and a function that returns one of several lists of values ([`Ast.Rets`]) is none of the fork's
 --- fallible functions. A trailing `T...` is the last result with the list marked variadic.
 ---
---- **A failure as a value.** A function that answers its value alone or a [`cosmic.failure`] record (`(T) | (nil,
---- Failure)`, or `(true) | (false, Failure)` for an effect) is the failure convention of the new grammar. A call of one
---- that stands alone ignores the failure, and rule 1 refuses it. A value read alone from `(T) | (nil, Failure)` is `T?`,
---- whose nil is the failure: the checker holds it to a test, so its record may be left unread. The lone `boolean` of an
---- effect is a dropped slot, as a `boolean, string` function's is.
+--- **A failure as a value.** A function that returns its value alone or a [`cosmic.failure`] record (`(T) | (nil,
+--- Failure)`, or `(true) | (false, Failure)` for an effect) is the failure convention of the new grammar. The failure is
+--- read alike beside lists of any other shape (`(T, U) | (nil, Failure)`, `(true) | (false) | (nil, Failure)`) and with
+--- values after its record (`(T) | (nil, Failure, boolean)`). A call of one that stands alone ignores the failure, and
+--- rule 1 refuses it. A value read alone from `(T) | (nil, Failure)` is `T?`, whose nil is the failure: the checker holds
+--- it to a test, so its record may be left unread. The lone `boolean` of an effect is a dropped slot, as a `boolean,
+--- string` function's is.
 ---
 --- Two places lose the failure of a lone `T?` with no one told, and rule 1 refuses the call there. An `any` parameter takes
 --- the nil untested. An `or` whose value is used goes on with its right, whatever the failure on its left was (`f() or ""`,
@@ -26,12 +28,12 @@
 --- Rule 5 holds a function whose signature is its own: one whose every return gives a value never fails. Where a slot
 --- declares the signature, the slot declares the failure, so what fills it may never fail ([`fills_slot`]). A named function
 --- stored into a slot is let off by an exemption. Rules 2 to 4 need no reading of these functions, since the checker holds
---- each return to one of the two lists. Any other function that returns one of several lists (`(true, R) | (false, E)`) no
---- rule reads.
+--- each return to one of the lists. A function that returns one of several lists and none that is a failure's (`(true, R) |
+--- (false, E)`) no rule reads.
 ---
 --- **A name** is the binding the scope builder resolved it to ([`Scopes.Scoped.resolved`]), where the fork followed its
---- text by position: a reason a statement stores is followed by the binding it stores into (rule 6 below says what it
---- does not follow), and the raw module a chunk is handed by the binding that holds it (rule 7).
+--- text by position: a reason a statement stores is followed by the binding or the field it stores into (rule 6 below says
+--- what it does not follow), and the raw module a chunk is handed by the binding that holds it (rule 7).
 ---
 --- **Bindings of C.** [`cosmic.sys`] and the raw process and socket tables are typed from the declarations the build derives
 --- from their headers ([`internal.build.gen_syscalls`], whose `targets` are the tables the contract holds), so their
@@ -56,6 +58,7 @@
 -- judged.
 local AnalysisSchema = require("internal.build.analysis_schema")
 local Ast = require("lang.ast")
+local BuildCodes = require("internal.build.build_codes")
 local type Driver = require("internal.build.driver")
 local GenSyscalls = require("internal.build.gen_syscalls")
 local Lexer = require("lang.lexer")
@@ -71,18 +74,20 @@ local type Subject = Report.Subject
 local record SyntaxContracts
   --- What the check of a module found.
   record Result
-    --- Every breach, `file:line: ...` each, in line order.
-    problems: {string}
+    --- Every breach, in source order, at its place in the text the tree was read from ([`Driver.filed`] places it in the file).
+    problems: {Driver.Problem}
+    --- What is wrong of the module that no place in it is at fault for, a line that names the file each: an exemption no
+    --- rule needed, a table of C bindings the program lost.
+    unplaced: {string}
     --- The exemptions it found use for, one `<table> <file>:<function>` each, sorted: an entry of the tables that no check
     --- needs is stale.
     used: {string}
     --- How many places each rule judged, by rule: `calls` (rule 1), `functions` (2 to 5), `exports` (10), `wrappers` (11), `readings` (6),
     --- `casts` (7), `types` (8), `modes` (9). A rule that judged nothing over a tree of some size reads nothing.
     sites: {string: integer}
-    --- How many calls the checker gave no function (the callee is `invalid`) and that are no `require`: calls no rule judged.
-    untyped: integer
-    --- The line of each of those calls, in the order of the program: the places `[untyped]` markers hold ([`internal.build.ceilings`]).
-    untyped_lines: {integer}
+    --- The calls the checker gave no function (the callee is `invalid`) and that are no `require`, in the order of the
+    --- program: calls no rule judged, which `untyped` markers hold ([`internal.build.ceilings`]).
+    untyped: {Driver.Problem}
   end
 
   --- The breaches of the discipline in `subject`, a module of cosmic's own tree that was checked with its types kept.
@@ -94,7 +99,7 @@ local record SyntaxContracts
   --- code are told. A breach is kept when its line is in a top-level statement, and no top-level statement on that line holds
   --- an error, a node typed `invalid` or a call the checker gave no function. A statement like that is where the next
   --- edit goes, and what a rule reads of a place lies in the place's own statement or in the declarations. `untyped` is
-  --- then 0 and no stale exemption is told, since a rule that skipped a place used none there.
+  --- then empty and no stale exemption is told, since a rule that skipped a place used none there.
   ---
   --- `private` says the module is private to its directory ([`SyntaxContracts.is_private`]): its exports are the
   --- package's own and no API, so rule 10 does not hold them.
@@ -223,23 +228,28 @@ local function is_failure_record(t: Types.Type?): boolean
   return decl ~= nil and decl.module == "cosmic.failure" and #decl.names == 1 and decl.names[1] == "Failure"
 end
 
---- How a function type that answers its value alone or a failure that is a [`cosmic.failure`] record begins its failure:
---- "nil" for `(T) | (nil, Failure)`, "false" for `(true) | (false, Failure)`, an effect, the lists in either order; ""
---- for any other function. The failure must be the named `Failure` itself, not an optional or an alias of a union.
+--- How the failure that a list of a function's results may be begins: "nil" or "false" where `first`, the first result,
+--- is that and `second` is a [`cosmic.failure`] record, and "" for a list that is none. The failure must be the named
+--- `Failure` itself, not an optional or an alias of a union.
+local function failure_head(first: Types.Type?, second: Types.Type?): string
+  local head = tag_of(first)
+  return if (head == "nil" or head == "false") and is_failure_record(second) then head else "" end
+end
+
+--- How a function type that returns a value or a failure begins its failure ([`failure_head`]): "nil" for
+--- `(T) | (nil, Failure)`, "false" for `(true) | (false, Failure)`, an effect, wherever the failure's list stands, and
+--- for one that may fail in both ways; "" for any other function.
 local function failure_union(f: Types.Type?): string
-  if f == nil or not ((f.tag == "fn")) or #f.rets ~= 2 then
-    return ""
-  end
-  for i, alt in ipairs(f.rets) do
-    local other = f.rets[3 - i]
-    local first = alt.items[1]
-    local head = tag_of(first)
-    if other ~= nil and #other.items == 1 and other.tail == nil and first ~= nil and #alt.items == 2 and
-        alt.tail == nil and (head == "nil" or head == "false") and is_failure_record(alt.items[2]) then
-      return head
+  local found = ""
+  if f ~= nil and (f.tag == "fn") and #f.rets > 1 then
+    for _, alt in ipairs(f.rets) do
+      local head = failure_head(alt.items[1], alt.items[2])
+      if head ~= "" and found ~= "false" then
+        found = head
+      end
     end
   end
-  return ""
+  return found
 end
 
 --- The results a function type declares, the repeated one last, and whether the list ends in a repeated one: for one that
@@ -383,26 +393,39 @@ end
 
 local function index_of(subject: Subject): Index
   local order: mut {Ast.Node} = {}
+  local parent: mut {integer: Ast.Node} = {}
   local kids: mut {integer: {Ast.Node}} = {}
   Node.walk(subject.chunk, function(n: Ast.Node)
     order[#order + 1] = n
-    kids[Node.base(n).id] = Node.children(n)
+    local children = Node.children(n)
+    kids[Node.base(n).id] = children
+    for _, child in ipairs(children) do
+      parent[Node.base(child).id] = n
+    end
   end)
+  -- A node stands before all it holds, so from the last back each has the answer of its children.
   local tokens = subject.chunk.tokens
   local last_start: mut {integer: integer} = {}
   for i = #order, 1, -1 do
-    local n = nth(order, i)
-    local id = Node.base(n).id
-    local last = nth(tokens.offset, Node.base(n).first)
-    for _, child in ipairs(known(kids, id)) do
-      local later = known(last_start, Node.base(child).id)
-      if later > last then
-        last = later
-      end
+    local base = Node.base(nth(order, i))
+    local last = math.max(last_start[base.id] or 0, nth(tokens.offset, base.first))
+    last_start[base.id] = last
+    local above = parent[base.id]
+    if above ~= nil then
+      local id = Node.base(above).id
+      last_start[id] = math.max(last_start[id] or 0, last)
     end
-    last_start[id] = last
   end
-  return { order = order, parent = Node.parents(subject.chunk), kids = kids, last_start = last_start }
+  return { order = order, parent = parent, kids = kids, last_start = last_start }
+end
+
+--- What `n` declares where it declares a record, interface or class.
+local function with_members(n: Ast.Node): Node.Declared?
+  local held = Node.declared(n)
+  if held ~= nil and (held.kind == "record" or held.kind == "interface" or held.kind == "class") then
+    return held
+  end
+  return nil
 end
 
 --- The name of a function for a message and the exemption tables: a named function's own, a method as `Class:method`
@@ -420,15 +443,11 @@ local function function_name(index: Index, n: Ast.Node): string
     local names: mut {string} = {}
     local above = index.parent[Node.base(n).id]
     while above ~= nil do
-      if (above.kind == "Class") then
-        table.insert(names, 1, above.name.name)
-      elseif (above.kind == "Record") then
-        table.insert(names, 1, above.name.name)
-      elseif (above.kind == "Interface") then
-        table.insert(names, 1, above.name.name)
-      else
+      local holder = with_members(above)
+      if holder == nil then
         break
       end
+      table.insert(names, 1, holder.name.name)
       above = index.parent[Node.base(above).id]
     end
     return table.concat(names, ".") .. ":" .. n.name.name
@@ -512,20 +531,19 @@ local function scope_names(index: Index, bound: {integer: string}): {integer: st
   return out
 end
 
---- The line the fork gives a node: the open parenthesis of a call, the operator of a binary or cast operation, the
---- first token of anything else.
-local function line_of(subject: Subject, n: Ast.Node): integer
-  local base = Node.base(n)
+--- The token a problem of a node is told at: the name a call calls (the last token of any other callee), the operator of a
+--- binary or cast operation, the first token of anything else.
+local function token_of(n: Ast.Node): integer
   if (n.kind == "Call") then
-    return Report.line(subject, Node.base(n.callee).last + 1)
+    return Node.base(n.callee).last
   elseif (n.kind == "MethodCall") then
-    return Report.line(subject, Node.base(n.object).last + 3)
+    return Node.base(n.object).last + 2
   elseif (n.kind == "Binary") then
-    return Report.line(subject, Node.base(n.left).last + 1)
+    return Node.base(n.left).last + 1
   elseif (n.kind == "Cast") then
-    return Report.line(subject, Node.base(n.value).last + 1)
+    return Node.base(n.value).last + 1
   end
-  return Report.line(subject, base.first)
+  return Node.base(n).first
 end
 
 local function is_empty_string(n: Ast.Node): boolean
@@ -600,20 +618,22 @@ local record Run
   --- Whether the module is private to its directory, which rule 10 does not hold.
   private: boolean
   used: Used
-  mut problems: mut {string}
+  mut problems: mut {Driver.Problem}
+  unplaced: mut {string}
   sites: mut {string: integer}
   --- The name the exemption tables key the code of each node under, by id.
   mut scopes: {integer: string}
-  --- The line of each `function M.R.f(...)` statement, by its path.
-  static_lines: mut {string: integer}
+  --- The first token of each `function M.R.f(...)` statement, by its path.
+  statics: mut {string: integer}
 end
 
 local function judged(run: Run, rule: string)
   run.sites[rule] = (run.sites[rule] or 0) + 1
 end
 
-local function report(run: Run, line: integer, text: string)
-  table.insert(run.problems, string.format("%s:%d: %s", run.subject.file, line, text))
+--- Files the breach `code` at the token `at`: `msg` says what is wrong and `fix` what to write.
+local function report(run: Run, code: BuildCodes.Code, at: integer, msg: string, fix: string)
+  table.insert(run.problems, BuildCodes.problem(code, run.subject.chunk.tokens, at, at, msg, fix))
 end
 
 local function callee_fn(run: Run, call: Ast.Node): Types.Type?
@@ -660,21 +680,21 @@ end
 local function rules_2_to_5(run: Run, fn: Ast.Node, parts: Parts, stand_in: boolean, declared: {Types.Type},
                             effect: boolean, value: boolean, name: string)
   local rets = assert(parts.rets)
-  local line = line_of(run.subject, fn)
+  local at = token_of(fn)
   local second = declared[2]
   if tag_of(second) ~= "string" then
     -- A boolean beside a count (`boolean, integer`) is two results, not a failure; beside a value that admits nil, an
     -- integer is an error code standing where the reason belongs.
     if (value and tag_of(second) == "integer") or holds(second, "string") then
-      report(run, line, string.format("%s: a failure's reason is exactly a string; this second result is not: " ..
-          "declare it `string`, and return \"\" for it on success", name))
+      report(run, "reason_not_string", at, name .. ": a failure's reason is exactly a string; this second result is not",
+        "declare it `string`, and return \"\" for it on success")
     end
     return
   end
   -- A variadic tail (`T | nil, string...`) is as many slots as a caller cares to bind.
   if (#declared > 2 or rets.variadic[1] == true) and not stand_in then
-    report(run, line, string.format("%s: a fallible function answers two results and nothing in a third; " ..
-        "fold it into the reason or a structured error record (only cosmic.sys answers an errno)", name))
+    report(run, "failure_extra_result", at, name .. ": a fallible function answers two results and nothing in a third",
+      "fold it into the reason or a structured error record (only cosmic.sys answers an errno)")
     return
   end
   local returns = returns_of(run, parts.body)
@@ -687,37 +707,57 @@ local function rules_2_to_5(run: Run, fn: Ast.Node, parts: Parts, stand_in: bool
     local handed_on = stand_in and e1 ~= nil and e2 ~= nil and e3 ~= nil and (#exps == 3 or #exps == 4) and
       (e1.kind == "Name") and (e2.kind == "Name") and (e3.kind == "Name") and (e4 == nil or e4.kind == "Name")
     if e1 ~= nil and e2 ~= nil and not handed_on and not is_empty_string(e2) and not is_failure(e1, effect) then
-      report(run, Report.line(run.subject, Node.base(r).first), string.format(
-        "%s: a failure answers %s beside its reason, never a value; a success's reason is \"\"", name,
-        if effect then "false" else "nil" end))
+      local head = if effect then "false" else "nil" end
+      report(run, "failure_with_value", Node.base(r).first,
+        name .. ": a failure answers " .. head .. " beside its reason, never a value",
+        "return " .. head .. " beside the reason; a success's reason is \"\"")
     end
     if #exps ~= 2 or e1 == nil or e2 == nil or not is_empty_string(e2) or not never_nil(run.subject, e1) then
       all_values = false
     end
   end
   if value and all_values then
-    report(run, line, string.format("%s: every return answers a value, so the declared failure never happens; " ..
-        "return the value alone", name))
+    report(run, "failure_never", at, name .. ": every return answers a value, so the declared failure never happens",
+      "return the value alone")
   end
 end
 
---- Whether a return list declares a value alone or a [`cosmic.failure`] record ([`failure_union`]), the lists in either order.
-local function declares_failure_union(run: Run, rets: Ast.Rets?): boolean
-  if rets == nil or #rets.lists ~= 2 then
-    return false
-  end
-  for i, list in ipairs(rets.lists) do
-    local other = rets.lists[3 - i]
-    local first, second = list[1], list[2]
-    if other ~= nil and #other == 1 and #list == 2 and rets.variadic[i] ~= true and rets.variadic[3 - i] ~= true and
-        first ~= nil and second ~= nil then
-      local head = run.subject.types[first.id]
-      if (tag_of(head) == "nil" or tag_of(head) == "false") and is_failure_record(run.subject.types[second.id]) then
-        return true
+--- How a return list that declares a value or a failure begins its failure, as [`failure_union`] tells it of a function
+--- type.
+local function declared_failure(run: Run, rets: Ast.Rets?): string
+  local types = run.subject.types
+  local found = ""
+  if rets ~= nil and #rets.lists > 1 then
+    for i, list in ipairs(rets.lists) do
+      local first, second = list[1], list[2]
+      -- `(nil, Failure...)` may hold no record, and so is no failure's list.
+      local repeated = rets.variadic[i] == true and #list == 2
+      if first ~= nil and second ~= nil and not repeated then
+        local head = failure_head(types[first.id], types[second.id])
+        if head ~= "" and found ~= "false" then
+          found = head
+        end
       end
     end
   end
-  return false
+  return found
+end
+
+--- Whether the return `r` of a function whose failure begins with `head` ([`declared_failure`]) cannot be that failure:
+--- its first value is never nil, and where the failure begins with `false` and another value follows, never false.
+local function never_fails(run: Run, r: Ast.Return, head: string): boolean
+  local first = r.values[1]
+  if first == nil or not never_nil(run.subject, first) then
+    return false
+  end
+  if head == "nil" or #r.values == 1 then
+    return true
+  end
+  if (first.kind == "Boolean") then
+    return first.value
+  end
+  local tag = tag_of(run.subject.types[Node.base(first).id])
+  return tag ~= "" and tag ~= "boolean" and tag ~= "false" and tag ~= "invalid"
 end
 
 --- The node that takes the value of `n` as it is, and the child of it that gives the value: past parentheses, an arm of an
@@ -803,9 +843,9 @@ local function fills_slot(run: Run, fn: Ast.Node): boolean
   return false
 end
 
---- Rule 5 over a function that declares a value alone or a failure ([`declares_failure_union`]): where every return
---- answers a value that is never nil, the declared failure never happens.
-local function check_union_function(run: Run, fn: Ast.Node, parts: Parts)
+--- Rule 5 over a function that declares a failure that begins with `head` ([`declared_failure`]): where no return can be
+--- it, the declared failure never happens.
+local function check_union_function(run: Run, fn: Ast.Node, parts: Parts, head: string)
   judged(run, "functions")
   if fills_slot(run, fn) then
     return
@@ -815,8 +855,7 @@ local function check_union_function(run: Run, fn: Ast.Node, parts: Parts)
     return
   end
   for _, r in ipairs(returns) do
-    local only = r.values[1]
-    if #r.values ~= 1 or only == nil or not never_nil(run.subject, only) then
+    if not never_fails(run, r, head) then
       return
     end
   end
@@ -826,10 +865,12 @@ local function check_union_function(run: Run, fn: Ast.Node, parts: Parts)
     run.used.exempt[key] = true
     return
   end
+  local lists: {{Ast.RType}} = if parts.rets ~= nil then parts.rets.lists else {} end
+  local alone = #lists == 2 and (#nth(lists, 1) == 1 or #nth(lists, 2) == 1)
   -- The checker takes a class for any interface it has the shape of, listed or not: only a list tells it here.
-  report(run, line_of(run.subject, fn), string.format("%s: every return answers a value, so the declared failure never " ..
-      "happens; return the value alone%s", name,
-    if (fn.kind == "Method") then ", or list the interface that declares it (`local class C is I`)" else "" end))
+  report(run, "failure_never", token_of(fn), name .. ": every return answers a value, so the declared failure never happens",
+    (if alone then "return the value alone" else "declare only what it returns" end) ..
+      (if (fn.kind == "Method") then ", or list the interface that declares it (`local class C is I`)" else "" end))
 end
 
 --- Rules 2 to 5, over one function's declared results and returns. A stand-in for a [`cosmic.sys`] binding keeps the
@@ -837,8 +878,9 @@ end
 --- errno and all.
 local function check_function(run: Run, fn: Ast.Node, parts: Parts, stand_in: boolean)
   local rets = parts.rets
-  if declares_failure_union(run, rets) then
-    check_union_function(run, fn, parts)
+  local head = declared_failure(run, rets)
+  if head ~= "" then
+    check_union_function(run, fn, parts, head)
     return
   end
   local declared = declared_results(run, rets)
@@ -987,7 +1029,7 @@ local function unread(run: Run, call: Ast.Node): string
     return ""
   end
   local any, spare = lands_in_any(run, above, at)
-  if any and not (at == call and takes_failure(spare)) then
+  if any and not (at == call and (takes_failure(spare) or tag_of(spare) == "any")) then
     return callee_text(above) .. " takes `any`, so nothing tests the value for nil"
   end
   return ""
@@ -1051,7 +1093,7 @@ local function binding_tables(run: Run): {Types.Decl: string}
     elseif run.subject.program.modules[name] ~= nil then
       -- A program without the module (it requires none, or `external` leaves it untyped) has no calls to judge; one
       -- that holds it as something that is no table has lost it from the contract, which must be told.
-      table.insert(run.problems, string.format("%s: %s is a table of C bindings, but the program holds a module of " ..
+      table.insert(run.unplaced, string.format("%s: %s is a table of C bindings, but the program holds a module of " ..
           "that name that declares no table: its calls are no longer held to the contract", run.subject.file, name))
     end
   end
@@ -1089,38 +1131,103 @@ local COMPARING <const>: {string: boolean} = {
   ["=="] = true, ["~="] = true, ["<"] = true, ["<="] = true, [">"] = true, [">="] = true,
 }
 
---- Methods that return the text they are called on, reshaped: a read through one is a read of the text itself.
+--- Functions that return the text they are given, reshaped: a read through one is a read of the text itself.
 local RESHAPING <const>: {string: boolean} = { lower = true, upper = true }
 
---- The name under what only wraps it -- `(err)`, `tostring(err)`, `err:lower()` -- or nil when `n` is no name so wrapped.
---- It gives up, returning nil, past 8 wrappers.
-local function unwrapped(n: Ast.Node?): Ast.Name?
-  local at = n
-  for _ = 1, 8 do
-    if at == nil then
-      return nil
-    elseif (at.kind == "Name") then
-      return at
-    elseif (at.kind == "Paren") then
-      at = at.inner
-    elseif (at.kind == "Call") then
-      local callee = at.callee
-      if (callee.kind == "Name") and callee.text == "tostring" and #at.args == 1 then
-        at = at.args[1]
-      else
-        return nil
+--- Whether a value of type `t` may be a string, which alone can be a reason or have the methods of the `string` library.
+local function may_be_text(t: Types.Type?): boolean
+  return t == nil or holds(t, "string") or holds(t, "any") or holds(t, "invalid")
+end
+
+--- The types whose values are never equal to a text.
+local NO_TEXT <const>: {string: boolean} = { boolean = true, ["true"] = true, ["false"] = true, integer = true, number = true }
+
+--- Whether no value of type `t` is ever equal to a text. False for a type that is not known.
+local function never_text(t: Types.Type?): boolean
+  if t ~= nil and (t.tag == "union") then
+    for _, member in ipairs(t.members) do
+      if not never_text(member) then
+        return false
       end
-    elseif (at.kind == "MethodCall") then
-      if RESHAPING[at.name] == true and #at.args == 0 then
-        at = at.object
-      else
-        return nil
+    end
+    return true
+  end
+  return NO_TEXT[tag_of(t)] == true
+end
+
+--- The function of the `string` library `e` is, and "" for any other: `string.find`, or a local that holds it and that
+--- nothing assigns, by the id of its binding in `kept`.
+local function string_function(subject: Subject, kept: {integer: string}, e: Ast.Exp): string
+  if (e.kind == "Paren") then
+    return string_function(subject, kept, e.inner)
+  elseif (e.kind == "Field") then
+    local object = e.object
+    return if (object.kind == "Name") and object.text == "string" and object.binding == nil then e.name else "" end
+  elseif (e.kind == "Name") then
+    return kept[subject.scoped.resolved[e.id] or 0] or ""
+  end
+  return ""
+end
+
+--- The locals that hold a function of the `string` library (`local sf = string.find`), by the id of the binding.
+local function string_locals(run: Run): {integer: string}
+  local out: mut {integer: string} = {}
+  for _, n in ipairs(run.index.order) do
+    if (n.kind == "Local") then
+      for i, b in ipairs(n.bindings) do
+        local value, var = n.values[i], run.subject.scoped.vars[b.id]
+        local held = if value ~= nil then string_function(run.subject, out, value) else "" end
+        if held ~= "" and var ~= nil and not var.assigned then
+          out[b.id] = held
+        end
       end
-    else
-      return nil
     end
   end
-  return nil
+  return out
+end
+
+--- What the text of `n` is read from, past what hands a text on: the names, fields and indexes in `(err)`, `tostring(err)`,
+--- `err!`, `err:lower()`, `err:gsub("\n", " ")`, `err or ""` and the arms of an `if` expression. A value made any other way,
+--- a new message (`"get: " .. err`) among them, is read from none.
+local function sources_of(subject: Subject, kept: {integer: string}, n: Ast.Node?): {Ast.Exp}
+  local out: mut {Ast.Exp} = {}
+  local function go(at: Ast.Node?)
+    if at == nil then
+      return
+    elseif (at.kind == "Name") or (at.kind == "Field") or (at.kind == "Index") then
+      out[#out + 1] = at
+    elseif (at.kind == "Paren") then
+      go(at.inner)
+    elseif (at.kind == "Binary") then
+      if at.op == "or" then
+        go(at.left)
+      end
+      if at.op == "or" or at.op == "and" then
+        go(at.right)
+      end
+    elseif (at.kind == "IfExp") then
+      for _, arm in ipairs(at.arms) do
+        go(arm.value)
+      end
+      go(at.else_value)
+    elseif (at.kind == "MethodCall") then
+      if (RESHAPING[at.name] == true and #at.args == 0) or at.name == "gsub" then
+        go(at.object)
+      end
+    elseif (at.kind == "Call") then
+      local callee = at.callee
+      if is_assert(at) or ((callee.kind == "Name") and callee.text == "tostring" and callee.binding == nil) then
+        go(at.args[1])
+      else
+        local name = string_function(subject, kept, callee)
+        if RESHAPING[name] == true or name == "gsub" then
+          go(at.args[1])
+        end
+      end
+    end
+  end
+  go(n)
+  return out
 end
 
 --- Whether `n` is what a reason may be compared with: `""` or `nil`, or one of the two words every wait returns,
@@ -1136,50 +1243,126 @@ local function neutral(n: Ast.Node): boolean
   return false
 end
 
--- TODO: a reason read any other way is not seen: stored in a field (`t.e = err`, then `t.e:find`), a string function kept
--- in a local (`local sf = string.find`), the reason as another call's argument (`name():find(err)`, a pattern), a table
--- keyed by it (`m[err]`), its length (`#err`) or a `gsub`'s count. Each wants data flow over values and fields rather
--- than the bindings of names (carried over from build/contracts.tl).
+--- The string functions that take a pattern after the text: a reason in its place is searched for, and so compared.
+local SEARCHING <const>: {string: boolean} = { find = true, match = true, gmatch = true, gsub = true }
 
---- The names `n` reads a reason's content through: `err` in `err:find(...)`, `string.match(err, ...)`, `err == "timeout"`,
---- and the same through `(err)`, `tostring(err)` and `err:lower()`. Which of them hold a reason is the caller's to decide.
-local function inspected(n: Ast.Node): {Ast.Name}
-  local out: mut {Ast.Name} = {}
+--- Whether the second result of the call `n`, a `gsub`'s count of what it found, is kept: bound to a name that begins with no `_`,
+--- or selected. A count that goes on with the text, returned or passed or put in a list, is not taken for kept: `gsub` is
+--- called for the text there, and its count comes along unasked.
+local function count_kept(run: Run, n: Ast.Node): boolean
+  local above = run.index.parent[Node.base(n).id]
+  if above == nil then
+    return false
+  elseif (above.kind == "Local") then
+    local b = above.bindings[#above.values + 1]
+    return above.values[#above.values] == n and b ~= nil and not String.starts_with(b.name, "_")
+  elseif (above.kind == "Assign") then
+    local target = above.targets[#above.values + 1]
+    return above.values[#above.values] == n and target ~= nil and not ((target.kind == "Name") and String.starts_with(target.text, "_"))
+  elseif (above.kind == "Call") then
+    local callee, which = above.callee, above.args[1]
+    return (callee.kind == "Name") and callee.text == "select" and callee.binding == nil and above.args[2] == n and
+      not (which ~= nil and (which.kind == "Integer") and which.value == 1)
+  end
+  return false
+end
+
+--- Whether `n`, a length, is only asked for being 0 (`#err > 0`, `(#err) >= 1`, `1 > #err`), which tells no more than whether
+--- there is a reason.
+local function asks_if_empty(run: Run, n: Ast.Node): boolean
+  local at = n
+  local above = run.index.parent[Node.base(n).id]
+  while above ~= nil and (above.kind == "Paren") do
+    at = above
+    above = run.index.parent[Node.base(at).id]
+  end
+  if above == nil or not ((above.kind == "Binary")) or COMPARING[above.op] ~= true then
+    return false
+  end
+  local first = above.left == at
+  local other = if first then above.right else above.left end
+  if not ((other.kind == "Integer")) then
+    return false
+  end
+  local op = above.op
+  return other.value == 0 or
+    (other.value == 1 and (if first then op == ">=" or op == "<" else op == "<=" or op == ">" end))
+end
+
+--- Whether `e` reads the `message` of a [`cosmic.failure`] record.
+local function is_failure_message(subject: Subject, e: Ast.Exp): boolean
+  local object: Ast.Exp? = nil
+  if (e.kind == "Field") then
+    if e.name == "message" then object = e.object end
+  elseif (e.kind == "Index") then
+    local key = e.key
+    if (key.kind == "String") and key.value == "message" then object = e.object end
+  end
+  if object == nil then return false end
+  local t = subject.types[Node.base(object).id]
+  if t ~= nil and (t.tag == "union") then
+    for _, member in ipairs(t.members) do
+      if is_failure_record(member) then return true end
+    end
+    return false
+  end
+  return is_failure_record(t)
+end
+
+--- The values whose content `n` reads: `err` in `err:find(...)`, `string.match(err, ...)`, `err == "timeout"`,
+--- `text:find(err)`, `seen[err]`, `{ [err] = true }`, `#err`, `err:len()`, and in a `gsub` whose count is kept, each through what
+--- [`sources_of`] sees past. Which of them hold a reason is the caller's to decide.
+local function inspected(run: Run, kept: {integer: string}, n: Ast.Node): {Ast.Exp}
+  local out: mut {Ast.Exp} = {}
+  local function add(e: Ast.Node?)
+    for _, source in ipairs(sources_of(run.subject, kept, e)) do
+      out[#out + 1] = source
+    end
+  end
+  --- A call of the string function `name` on `text`, with `pattern` after it.
+  local function called(name: string, text: Ast.Exp?, pattern: Ast.Exp?)
+    if INSPECTING[name] == true or (name == "gsub" and count_kept(run, n)) or
+        (name == "len" and not asks_if_empty(run, n)) then
+      add(text)
+    end
+    if SEARCHING[name] == true then
+      add(pattern)
+    end
+  end
   if (n.kind == "Binary") then
-    if COMPARING[n.op] == true then
-      local left, right = unwrapped(n.left), unwrapped(n.right)
-      if left ~= nil and not neutral(n.right) then
-        out[#out + 1] = left
+    -- Whether two failures say the same is asked of both, and what either says is not.
+    local same = (n.op == "==" or n.op == "~=") and is_failure_message(run.subject, n.left) and
+      is_failure_message(run.subject, n.right)
+    if COMPARING[n.op] == true and not same then
+      -- `why == false` reads no text of a `string | boolean`.
+      local types = run.subject.types
+      if not neutral(n.right) and not never_text(types[Node.base(n.right).id]) then
+        add(n.left)
       end
-      if right ~= nil and not neutral(n.left) then
-        out[#out + 1] = right
+      if not neutral(n.left) and not never_text(types[Node.base(n.left).id]) then
+        add(n.right)
       end
     end
   elseif (n.kind == "MethodCall") then
-    if INSPECTING[n.name] == true then
-      local name = unwrapped(n.object)
-      if name ~= nil then
-        out[1] = name
-      end
+    -- A method of a record that is named as one of the library's is none.
+    if may_be_text(run.subject.types[Node.base(n.object).id]) then
+      called(n.name, n.object, n.args[1])
     end
   elseif (n.kind == "Call") then
-    local callee = n.callee
-    if (callee.kind == "Field") and INSPECTING[callee.name] == true then
-      local receiver = callee.object
-      if (receiver.kind == "Name") and receiver.text == "string" then
-        local name = unwrapped(n.args[1])
-        if name ~= nil then
-          out[1] = name
-        end
-      end
+    called(string_function(run.subject, kept, n.callee), n.args[1], n.args[2])
+  elseif (n.kind == "Unary") then
+    if n.op == "#" and not asks_if_empty(run, n) then
+      add(n.operand)
     end
+  elseif (n.kind == "Index") or (n.kind == "Keyed") then
+    add(n.key)
   end
   return out
 end
 
---- A name an inspection of a failure's reason reads, and the call or index that inspects it.
+--- A value an inspection of a failure's reason reads, and the node that inspects it.
 local record Reading
-  read: Ast.Name
+  read: Ast.Exp
   via: Ast.Node
 end
 
@@ -1191,9 +1374,14 @@ local record Store
   ends: integer
   --- Whether a fallible call's reason is what the binding is given.
   reason: boolean
-  --- The name the binding was given alone (`local a = err`), whose binding at that point says whether this one holds a
-  --- reason.
-  alias: Ast.Name?
+  --- What else the binding is given (`local a = err`, `local a = t.e or ""`): it holds a reason where one of them does.
+  from: {Ast.Exp}
+end
+
+--- One store into a field: a fallible call's reason, or what else it is given, as of a [`Store`].
+local record FieldStore
+  reason: boolean
+  from: {Ast.Exp}
 end
 
 --- A block's end, as one offset: the end of the source for the module's own block.
@@ -1227,22 +1415,189 @@ local function binding_of(subject: Subject, name: Ast.Name): string
   return tostring(var)
 end
 
---- Rule 6: a reason bound to a name is passed on, compared with `""`, or made part of a new message, never read for what it
---- says. Every store into every binding the scope builder resolved is kept with the block it stands in, and an inspection
---- is flagged when the store it reads is a reason's. A name given another name alone (`local a = err`) holds whatever that
---- one does.
+--- What names the fields a program stores into: a field has a name for each record that its table may be, of the record
+--- that declares it, or, where the table has no declared type, of the binding the table is reached from.
+local record Fields
+  subject: Subject
+  --- A number for each declaration met, which two of one name in one module do not share.
+  numbers: mut {Types.Decl: integer}
+  mut count: integer
+end
+
+--- What names the table with the type `t`, once for each record that it may be: the record's declaration, or `place`,
+--- "" for one unknown, where the type is no record. A record written in braces, or made for a table literal, is named by
+--- both: two of the same fields are one to the checker, and one place may hold several, told apart by a tag.
+local function tables_of(fields: Fields, t: Types.Type?, place: string): {string}
+  local out: mut {string} = {}
+  if t ~= nil and (t.tag == "union") then
+    for _, member in ipairs(t.members) do
+      for _, name in ipairs(tables_of(fields, member, place)) do
+        out[#out + 1] = name
+      end
+    end
+    return out
+  end
+  local decl = Report.decl_of(t)
+  if decl == nil then
+    return if place == "" then {} else { place } end
+  end
+  local number = fields.numbers[decl]
+  if number == nil then
+    fields.count = fields.count + 1
+    number = fields.count
+    fields.numbers[decl] = number
+  end
+  local record_name = "record " .. tostring(number)
+  if not Types.shape_record(decl) and not Types.inferred_record(decl) then
+    return { record_name }
+  end
+  return if place == "" then {} else { place .. " " .. record_name } end
+end
+
+--- The name of the field `name` of the table `owner` names. No key written in a source is likely to hold the separator.
+local function field_of_table(owner: string, name: string): string
+  return owner .. "\0" .. name
+end
+
+--- The names of the field `e` reads or stores into ([`Fields`]), and none where `e` is no field, or no name reaches its
+--- table. A key written as a string (`t["e"]`) names the field as `t.e` does; any other key names none.
+local function field_names_of(fields: Fields, e: Ast.Exp): {string}
+  local object: Ast.Exp? = nil
+  local name = ""
+  if (e.kind == "Field") then
+    object, name = e.object, e.name
+  elseif (e.kind == "Index") then
+    local key = e.key
+    if (key.kind == "String") then
+      object, name = e.object, key.value
+    end
+  end
+  while object ~= nil do
+    if (object.kind == "Paren") then
+      object = object.inner
+    elseif (object.kind == "Call") and is_assert(object) then
+      object = object.args[1]
+    else
+      break
+    end
+  end
+  local out: mut {string} = {}
+  if object == nil then
+    return out
+  end
+  local seen: mut {string: boolean} = {}
+  local places: {string} = if (object.kind == "Name") then { binding_of(fields.subject, object) } else
+    field_names_of(fields, object) end
+  -- A table that no name reaches still has the records its type tells.
+  for _, place in ipairs(if #places > 0 then places else { "" } end) do
+    for _, owner in ipairs(tables_of(fields, fields.subject.types[Node.base(object).id], place)) do
+      if seen[owner] == nil then
+        seen[owner] = true
+        out[#out + 1] = field_of_table(owner, name)
+      end
+    end
+  end
+  return out
+end
+
+--- How the value `e` ([`sources_of`]) reads in a message: `err`, `t.e`, `t["e"]`.
+local function source_text(e: Ast.Exp): string
+  if (e.kind == "Index") then
+    local key = e.key
+    return spelled(e.object) .. "[" .. (if (key.kind == "String") then ("%q"):format(key.value) else "..." end) .. "]"
+  end
+  return spelled(e)
+end
+
+--- Rule 6: a reason bound to a name or a field, or the `message` of a [`cosmic.failure`] record, is passed on, compared with `""`, or made part of a new message, never read
+--- for what it says.
+---
+--- Every store into every binding the scope builder resolved is kept with the block it stands in, and an inspection
+--- is flagged when the store it reads is a reason's. What is given another value alone (`local a = err`) holds
+--- whatever that one does. A store that stands after the read is not seen, though a loop may come round to the read or
+--- a function run later: whether it does is a matter of every way out of the loop, and a wrong guess refuses right code.
+---
+--- A field is followed by the record that declares it, whichever value of the record it is read on, or by the binding its
+--- table is reached from where the table's type is no declaration; a store into a value of a union is one into each of its
+--- records. No order is kept of its stores, since another function
+--- may run any of them between: a field that one statement of the module gives a reason holds one everywhere in it.
+---
+--- A reason is not followed out of what one module's names and fields show, for good: into a parameter, a list or a key that
+--- is not a written string, since each takes texts of any origin and code that reads one is right for the others; out of a
+--- function that returns it alone; into a field that another module stores, that is read through an interface of its
+--- record, or whose table has no declared type and a second name; or to a string function kept anywhere but in a local, or
+--- reached through the library by another name. Each needs the whole program's flow to tell, and this check runs on a module at a time.
 local function check_inspections(run: Run)
+  -- TODO: follow the words `tostring` makes of a [`cosmic.failure`] record as its `message`, once the code that reads them
+  -- (cosmic/agent/tools.tl, cosmic/tailnet/proxy.tl, and cmd/cosmic's agent.tl, mcp.tl and sandbox.tl) branches on the record.
   local subject = run.subject
   local index = run.index
   local tokens = subject.chunk.tokens
+  local kept = string_locals(run)
+  local fields: Fields = { subject = subject, numbers = {}, count = 0 }
   local stores: mut {string: mut {Store}} = {}
+  local field_stores: mut {string: mut {FieldStore}} = {}
+  --- The names of `field_stores`, in the order they were met.
+  local met: mut {string} = {}
   local reads: mut {Reading} = {}
   --- Stores into `binding` from `at` on. A `local` or an assignment stores after its own right-hand side, which reads the
   --- store before it.
-  local function store(binding: string, at: integer, ends: integer, reason: boolean, alias?: Ast.Name)
+  local function store(binding: string, at: integer, ends: integer, reason: boolean, value: Ast.Exp?)
+    local from = sources_of(subject, kept, value)
     local list = stores[binding] or {}
     stores[binding] = list
-    list[#list + 1] = { at = at, ends = ends, reason = reason, alias = alias }
+    list[#list + 1] = { at = at, ends = ends, reason = reason, from = from }
+  end
+  local function store_field(names: {string}, reason: boolean, value: Ast.Exp?)
+    local from = sources_of(subject, kept, value)
+    if not reason and #from == 0 then
+      return
+    end
+    for _, name in ipairs(names) do
+      local list = field_stores[name] or {}
+      if field_stores[name] == nil then
+        met[#met + 1] = name
+      end
+      field_stores[name] = list
+      list[#list + 1] = { reason = reason, from = from }
+    end
+  end
+  --- What names the table that a constructor makes where its type alone does not ([`tables_of`]), by the constructor's id:
+  --- the binding or the fields it is given to. A node comes after those around it, so each is set before it is read.
+  local places: mut {integer: {string}} = {}
+  local function give(value: Ast.Exp?, given: {string})
+    if value ~= nil and (value.kind == "Table") and #given > 0 then
+      places[value.id] = given
+    end
+  end
+  --- The fields that the table constructor `made` gives its table.
+  local function construct(made: Ast.Table)
+    local owners: mut {string} = {}
+    for _, place in ipairs(places[made.id] or { "" }) do
+      for _, owner in ipairs(tables_of(fields, subject.types[made.id], place)) do
+        owners[#owners + 1] = owner
+      end
+    end
+    for _, item in ipairs(made.items) do
+      local name: string? = nil
+      local value: Ast.Exp? = nil
+      if (item.kind == "Named") then
+        name, value = item.name, item.value
+      elseif (item.kind == "Keyed") then
+        local key = item.key
+        if (key.kind == "String") then
+          name, value = key.value, item.value
+        end
+      end
+      if name ~= nil then
+        local names: mut {string} = {}
+        for _, owner in ipairs(owners) do
+          names[#names + 1] = field_of_table(owner, name)
+        end
+        store_field(names, false, value)
+        give(value, names)
+      end
+    end
   end
   local ending: mut {integer: integer} = {}
   for _, n in ipairs(index.order) do
@@ -1264,18 +1619,26 @@ local function check_inspections(run: Run)
       local slot = reason_slot(run, n.values, #n.bindings)
       local after = known(index.last_start, id) + 1
       for i, b in ipairs(n.bindings) do
-        store(tostring(b.id), after, ends, i == slot, unwrapped(n.values[i]))
+        store(tostring(b.id), after, ends, i == slot, n.values[i])
+        give(n.values[i], { tostring(b.id) })
       end
     elseif (n.kind == "Assign") then
       local slot = reason_slot(run, n.values, #n.targets)
       local after = known(index.last_start, id) + 1
       for i, target in ipairs(n.targets) do
         if (target.kind == "Name") then
-          store(binding_of(subject, target), after, ends, i == slot, unwrapped(n.values[i]))
+          store(binding_of(subject, target), after, ends, i == slot, n.values[i])
+          give(n.values[i], { binding_of(subject, target) })
+        else
+          local names = field_names_of(fields, target)
+          store_field(names, i == slot, n.values[i])
+          give(n.values[i], names)
         end
       end
+    elseif (n.kind == "Table") then
+      construct(n)
     end
-    local reading = inspected(n)
+    local reading = inspected(run, kept, n)
     if #reading > 0 then
       local scope = known(run.scopes, id)
       local key = subject.file .. ":" .. scope
@@ -1293,48 +1656,85 @@ local function check_inspections(run: Run)
       return a.at < b.at
     end)
   end
-  --- Whether `name`, read at `at`, holds a reason. A parameter, a loop variable and a local declared with no value hold
-  --- none until a store gives them one. An alias is always stored after the name it copies is read, so this only looks
-  --- back.
+  --- The fields that hold a reason, as far as they are known.
+  local holding: mut {string: boolean} = {}
+  --- Whether one of `from` holds a reason, or is the `message` of a [`cosmic.failure`] record, which is one wherever the
+  --- record came from. A parameter, a loop variable and a local declared with no value hold none until
+  --- a store gives them one. What a binding is given is read before the store, so this only looks back.
   local answers: mut {string: boolean} = {}
-  local function holds_reason(name: Ast.Name, at: integer): boolean
-    local binding = binding_of(subject, name)
-    -- Every store in a closed block that copies a name asks again, so a run of them would ask twice as often each:
-    -- one answer for each binding and place keeps it linear.
-    local key = binding .. "@" .. tostring(at)
-    local known_answer = answers[key]
-    if known_answer ~= nil then
-      return known_answer
-    end
-    local answer = false
-    local list = stores[binding] or {}
-    for i = #list, 1, -1 do
-      local s = nth(list, i)
-      if s.at <= at then
-        local alias = s.alias
-        if s.reason then
-          answer = true
-        elseif alias ~= nil then
-          local from = nth(tokens.offset, Node.base(alias).first)
-          answer = from < s.at and holds_reason(alias, from)
+  local function holds_reason(from: {Ast.Exp}): boolean
+    for _, e in ipairs(from) do
+      local answer = false
+      -- A test may have narrowed the value to one that is no text (`if e is integer`).
+      if not may_be_text(subject.types[Node.base(e).id]) then
+        answer = false
+      elseif is_failure_message(subject, e) then
+        answer = true
+      elseif (e.kind == "Name") then
+        local at = nth(tokens.offset, Node.base(e).first)
+        local binding = binding_of(subject, e)
+        -- Every store in a closed block that copies a name asks again, so a run of them would ask twice as often each:
+        -- one answer for each binding and place keeps it linear.
+        local key = binding .. "@" .. tostring(at)
+        local known_answer = answers[key]
+        if known_answer ~= nil then
+          answer = known_answer
+        else
+          local list = stores[binding] or {}
+          -- The stores are in order: `last` is the last of them that stands before the read.
+          local last, past = 0, #list + 1
+          while past - last > 1 do
+            local middle = (last + past) // 2
+            if nth(list, middle).at <= at then
+              last = middle
+            else
+              past = middle
+            end
+          end
+          for i = last, 1, -1 do
+            local s = nth(list, i)
+            answer = s.reason or holds_reason(s.from)
+            -- A store in an inner block that has closed may not have run: what came before it may be read too.
+            if answer or s.ends >= at then
+              break
+            end
+          end
+          answers[key] = answer
         end
-        -- A store in an inner block that has closed may not have run: what came before it may be read too.
-        if answer or s.ends >= at then
-          break
+      else
+        for _, name in ipairs(field_names_of(fields, e)) do
+          answer = answer or holding[name] == true
+        end
+      end
+      if answer then
+        return true
+      end
+    end
+    return false
+  end
+  -- A field may be given what another holds, in any order: each round adds the fields the last one shows to hold a reason.
+  local grew = #met > 0
+  while grew do
+    grew = false
+    answers = {}
+    for _, name in ipairs(met) do
+      for _, s in ipairs(known(field_stores, name)) do
+        if holding[name] ~= true and (s.reason or holds_reason(s.from)) then
+          holding[name] = true
+          grew = true
         end
       end
     end
-    answers[key] = answer
-    return answer
   end
+  answers = {}
   local flagged: mut {integer: boolean} = {}
   for _, pair in ipairs(reads) do
     local read, via = pair.read, pair.via
     judged(run, "readings")
-    if flagged[Node.base(via).id] ~= true and holds_reason(read, Lexer.offset(tokens, Node.base(read).first)) then
+    if flagged[Node.base(via).id] ~= true and holds_reason({ read }) then
       flagged[Node.base(via).id] = true
-      report(run, line_of(subject, via), string.format("%s: a failure's reason is read for what it says; a failure with " ..
-          "meaning answers it in a shape of its own (a value, a field, a record), not a message to parse", read.text))
+      report(run, "reason_parsed", token_of(via), source_text(read) .. ": a failure's reason is read for what it says",
+        "answer a failure with meaning in a shape of its own (a value, a field, a record), not a message to parse")
     end
   end
 end
@@ -1384,9 +1784,10 @@ local function check_casts(run: Run)
       elseif run.exemptions.casts[key] ~= nil then
         run.used.casts[key] = true
       else
-        report(run, line_of(run.subject, n), string.format("%s: a cast tells the checker what it could not prove; tighten the " ..
-            "declaration, narrow with `is`, or name the function in internal/build/contract_rules.tl's casts with the reason",
-          if scope == "" then "the top level" else scope end))
+        report(run, "cast_unproved", token_of(n),
+          (if scope == "" then "the top level" else scope end) .. ": a cast tells the checker what it could not prove",
+          "tighten the declaration, narrow with `is`, or name the function in internal/build/contract_rules.tl's casts with " ..
+            "the reason")
       end
     end
   end
@@ -1394,14 +1795,8 @@ end
 
 --- The members of a record, interface or class.
 local function members_of(n: Ast.Node): {Ast.Member}
-  if (n.kind == "Record") then
-    return n.members
-  elseif (n.kind == "Interface") then
-    return n.members
-  elseif (n.kind == "Class") then
-    return n.members
-  end
-  return {}
+  local held = with_members(n)
+  return if held ~= nil then held.members else {} end
 end
 
 -- Rules 10 and 11 --------------------------------------------------------------------------------------------------
@@ -1410,7 +1805,8 @@ end
 local record Exported
   name: string
   type: Types.Fn
-  line: integer
+  --- The first token of what declares it.
+  token: integer
 end
 
 --- `key` under `path`, as a caller spells it: `M.f`, `M:f`, or `f` alone at the top of a module that returns a constructor.
@@ -1460,11 +1856,11 @@ local function exported_functions(run: Run): {Exported}
       for _, static in ipairs(static_names) do
         local f = known(statics, static).type
         if (f.tag == "fn") then
-          out[#out + 1] = { name = joined(prefix, static, false), type = f, line = run.static_lines[prefix .. "." .. static] or 0 }
+          out[#out + 1] = { name = joined(prefix, static, false), type = f, token = run.statics[prefix .. "." .. static] or Node.base(n).first }
         end
       end
       for _, member in ipairs(members_of(n)) do
-        local at = Report.line(subject, Node.base(member).first)
+        local at = Node.base(member).first
         if (member.kind == "FieldDecl") then
           -- A field of a function type is a function the module exports, written as the type or as a name that stands for
           -- it (`local type F = function(...)`, then `spread: F`): the type the checker gave the field is the one judged.
@@ -1480,13 +1876,13 @@ local function exported_functions(run: Run): {Exported}
           end
           for _, one in ipairs(held) do
             if (one.tag == "fn") then
-              out[#out + 1] = { name = joined(prefix, member.name.name, false), type = one, line = at }
+              out[#out + 1] = { name = joined(prefix, member.name.name, false), type = one, token = at }
             end
           end
         elseif (member.kind == "Method") then
           local f = subject.types[Node.base(member).id]
           if f ~= nil and (f.tag == "fn") then
-            out[#out + 1] = { name = joined(prefix, member.name.name, true), type = f, line = at }
+            out[#out + 1] = { name = joined(prefix, member.name.name, true), type = f, token = at }
           end
         end
       end
@@ -1515,8 +1911,8 @@ local function check_exports(run: Run, exported: {Exported})
       elseif said[key] ~= true then
         -- A field that may be one of several functions is told once.
         said[key] = true
-        report(run, e.line, string.format("%s: an exported function answers one result, or a value or an effect and its " ..
-            "reason; answer a record to hand back more", e.name))
+        report(run, "results_not_a_record", e.token, e.name .. ": an exported function answers one result, or a value or an " ..
+            "effect and its reason", "answer a record to hand back more")
       end
     end
   end
@@ -1679,8 +2075,9 @@ local function check_wrappers(run: Run, defined: {Defined})
         if run.exemptions.exempt[key] ~= nil then
           run.used.exempt[key] = true
         else
-          report(run, line_of(run.subject, d.node), string.format("%s: calls %s itself and answers a bare boolean; answer " ..
-              "its failure too: boolean, string", d.exported.name, binding))
+          report(run, "binding_failure_dropped", token_of(d.node),
+            d.exported.name .. ": calls " .. binding .. " itself and answers a bare boolean",
+            "answer its failure too: boolean, string")
         end
       end
     end
@@ -1693,23 +2090,12 @@ end
 local function top_records(subject: Subject): {string: Ast.Node}
   local out: mut {string: Ast.Node} = {}
   for _, statement in ipairs(subject.chunk.body.stats) do
-    if (statement.kind == "Record") and statement.scope == "local" then
-      out[statement.name.name] = statement
-    elseif (statement.kind == "Interface") and statement.scope == "local" then
-      out[statement.name.name] = statement
-    elseif (statement.kind == "Class") and statement.scope == "local" then
-      out[statement.name.name] = statement
+    local held = with_members(statement)
+    if held ~= nil and held.scope == "local" then
+      out[held.name.name] = statement
     end
   end
   return out
-end
-
---- The name a type declaration binds, when `n` is one.
-local function declared_name(n: Ast.Node): string?
-  if (n.kind == "Record") or (n.kind == "Interface") or (n.kind == "Class") or (n.kind == "Enum") or (n.kind == "Alias") or (n.kind == "Import") then
-    return n.name.name
-  end
-  return nil
 end
 
 --- The name the chunk's last statement returns (`return Zip`), when it returns one name, and the record that name holds: one
@@ -1764,18 +2150,17 @@ local function check_stutter(run: Run)
   local top: Ast.Node = def
   local function visit(path: string, at: Ast.Node)
     for _, member in ipairs(members_of(at)) do
-      local field = declared_name(member)
-      if field ~= nil then
+      local held = Node.declared(member)
+      if held ~= nil then
+        local field = held.name.name
         judged(run, "types")
         local rest = repeated(module_name, field)
         if rest ~= nil then
-          report(run, Report.line(run.subject, Node.base(member).first), string.format(
-            "%s.%s: a type repeats its module's name, which every use already says; call it %s", path, field,
-            if rest ~= "" then path .. "." .. rest else "by what it is" end))
+          report(run, "type_stutter", Node.base(member).first,
+            path .. "." .. field .. ": a type repeats its module's name, which every use already says",
+            "call it " .. (if rest ~= "" then path .. "." .. rest else "by what it is" end))
         end
-        if (member.kind == "Record") or (member.kind == "Interface") or (member.kind == "Class") then
-          visit(path .. "." .. field, member)
-        end
+        visit(path .. "." .. field, member)
       end
     end
   end
@@ -1787,7 +2172,8 @@ end
 --- A string field of a record the chunk declares: where, and how its declaration reads (`Record.field`).
 local record Declared
   path: string
-  y: integer
+  --- The first token of the field's type.
+  token: integer
 end
 
 --- Whether a field declared as `t` holds a string and nothing else but nil: `string`, or `string | nil`.
@@ -1816,11 +2202,14 @@ local function string_fields(run: Run): {Types.Decl: {string: Declared}}
       if (member.kind == "FieldDecl") then
         if decl ~= nil and stringish(subject.types[Node.base(member.type).id]) and path:match("Options$") ~= nil then
           local own = out[decl] or {}
-          own[member.name.name] = { path = path .. "." .. member.name.name, y = Report.line(subject, Node.base(member.type).first) }
+          own[member.name.name] = { path = path .. "." .. member.name.name, token = Node.base(member.type).first }
           out[decl] = own
         end
-      elseif (member.kind == "Record") or (member.kind == "Interface") or (member.kind == "Class") then
-        visit(path .. "." .. member.name.name, member)
+      else
+        local held = with_members(member)
+        if held ~= nil then
+          visit(path .. "." .. held.name.name, member)
+        end
       end
     end
   end
@@ -2017,8 +2406,9 @@ local function check_modes(run: Run)
       if run.exemptions.modes[key] ~= nil then
         run.used.modes[key] = true
       else
-        report(run, field.y, string.format("%s: a string compared with %s is a closed set of modes; declare an enum, or " ..
-            "name it in internal/build/contract_rules.tl's modes with why", field.path, table.concat(spelled_set, ", ")))
+        report(run, "modes_as_strings", field.token,
+          field.path .. ": a string compared with " .. table.concat(spelled_set, ", ") .. " is a closed set of modes",
+          "declare an enum, or name it in internal/build/contract_rules.tl's modes with why")
       end
     end
   end
@@ -2040,17 +2430,13 @@ local function stale(run: Run, name: string, exemptions: {string: string}, used:
   table.sort(keys)
   for _, key in ipairs(keys) do
     if String.starts_with(key, stubbed) then
-      table.insert(run.problems, string.format("%s: contracts.%s names %s; no table may name a function of " ..
+      table.insert(run.unplaced, string.format("%s: contracts.%s names %s; no table may name a function of " ..
           "internal/build/importer.tl, which a test's tree stubs", file, name, key))
     elseif String.starts_with(key, prefix) and used[key] ~= true then
-      table.insert(run.problems, string.format("%s: contracts.%s names %s, which no longer needs it; drop the entry",
+      table.insert(run.unplaced, string.format("%s: contracts.%s names %s, which no longer needs it; drop the entry",
         file, name, key))
     end
   end
-end
-
-local function problem_line(problem: string): integer
-  return math.tointeger(tonumber(problem:match("^[^:]*:(%d+):"))) or 0
 end
 
 --- The lines a breach may be told at in a module the checker refused with `errors` ([`SyntaxContracts.check`]): those of the
@@ -2097,7 +2483,7 @@ function SyntaxContracts.check(subject: Subject, given?: Rules.Exemptions, decla
   local run: Run = {
     subject = subject, index = index_of(subject), exemptions = given or Rules.own_exemptions(), declared = declared or {},
     private = private == true,
-    used = { exempt = {}, parsing = {}, casts = {}, modes = {} }, problems = {}, sites = {}, scopes = {}, static_lines = {},
+    used = { exempt = {}, parsing = {}, casts = {}, modes = {} }, problems = {}, unplaced = {}, sites = {}, scopes = {}, statics = {},
   }
   run.scopes = scope_names(run.index, bound_names(subject))
   for _, n in ipairs(run.index.order) do
@@ -2106,19 +2492,19 @@ function SyntaxContracts.check(subject: Subject, given?: Rules.Exemptions, decla
       for _, part in ipairs(n.path) do
         names[#names + 1] = part.text
       end
-      run.static_lines[table.concat(names, ".")] = Report.line(subject, Node.base(n).first)
+      run.statics[table.concat(names, ".")] = Node.base(n).first
     end
   end
   for _, rule in ipairs(SyntaxContracts.rules) do
     run.sites[rule] = 0
   end
   local kept, statements, stood = keeping(run), standing(run), stand_ins(run)
-  local untyped = 0
-  local untyped_lines: mut {integer} = {}
+  local untyped: mut {Driver.Problem} = {}
   for _, n in ipairs(run.index.order) do
     if errors == nil and is_call(n) and callee_fn(run, n) == nil and not is_require(n) then
-      untyped = untyped + 1
-      untyped_lines[#untyped_lines + 1] = line_of(subject, n)
+      local at = token_of(n)
+      untyped[#untyped + 1] = BuildCodes.problem("call", subject.chunk.tokens, at, at,
+        "a call the checker gave no function, which no rule of the discipline judged", "type what it calls through")
     end
     local head = if is_call(n) and not is_assert(n) then failure_union(callee_fn(run, n)) else "" end
     local fallible = head ~= "" or (is_call(n) and not is_assert(n) and fallible_type(callee_fn(run, n)))
@@ -2128,20 +2514,20 @@ function SyntaxContracts.check(subject: Subject, given?: Rules.Exemptions, decla
     if fallible and kept[Node.base(n).id] ~= true then
       if statements[Node.base(n).id] == true then
         if not is_quiet(run, n) then
-          report(run, line_of(subject, n), string.format("%s: its failure is ignored; handle it, or discard both " ..
-              "results on purpose: local _, _ = ...", callee_text(n)))
+          report(run, "call_ignored", token_of(n), callee_text(n) .. ": its failure is ignored",
+            "handle it, or discard both results on purpose: local _, _ = ...")
         end
       elseif head == "nil" then
         -- A value read alone from `(T) | (nil, Failure)` is `T?`: bound or tested, its nil is the failure, the record left
         -- unread. An effect's lone `boolean` is no such value, and is held as a dropped slot.
         local why = unread(run, n)
         if why ~= "" then
-          report(run, line_of(subject, n), string.format("%s: its failure is never read: %s; bind both results and " ..
-              "test the failure, or discard it on purpose: local v, _ = ...", callee_text(n), why))
+          report(run, "failure_unread", token_of(n), callee_text(n) .. ": its failure is never read: " .. why,
+            "bind both results and test the failure, or discard it on purpose: local v, _ = ...")
         end
       else
-        report(run, line_of(subject, n), string.format("%s: its error slot is dropped; bind both results, wrap it in " ..
-            "assert(...), or return it whole", callee_text(n)))
+        report(run, "failure_dropped", token_of(n), callee_text(n) .. ": its error slot is dropped",
+          "bind both results, wrap it in assert(...), or return it whole")
       end
     elseif is_function(n) then
       local parts = parts_of(n)
@@ -2159,9 +2545,9 @@ function SyntaxContracts.check(subject: Subject, given?: Rules.Exemptions, decla
   check_modes(run)
   if errors ~= nil then
     local sound = sound_lines(run, errors)
-    local told: mut {string} = {}
+    local told: mut {Driver.Problem} = {}
     for _, problem in ipairs(run.problems) do
-      if sound[problem_line(problem)] == true then
+      if sound[problem.y] == true then
         told[#told + 1] = problem
       end
     end
@@ -2172,12 +2558,11 @@ function SyntaxContracts.check(subject: Subject, given?: Rules.Exemptions, decla
     stale(run, "casts", run.exemptions.casts, run.used.casts)
     stale(run, "modes", run.exemptions.modes, run.used.modes)
   end
-  table.sort(run.problems, function(a: string, b: string): boolean
-    local la, lb = problem_line(a), problem_line(b)
-    if la ~= lb then
-      return la < lb
+  table.sort(run.problems, function(a: Driver.Problem, b: Driver.Problem): boolean
+    if a.offset ~= b.offset then
+      return a.offset < b.offset
     end
-    return a < b
+    return a.msg < b.msg
   end)
   local used: mut {string} = {}
   local tables: {string: {string: boolean}} = {
@@ -2189,7 +2574,7 @@ function SyntaxContracts.check(subject: Subject, given?: Rules.Exemptions, decla
     end
   end
   table.sort(used)
-  return { problems = run.problems, used = used, sites = run.sites, untyped = untyped, untyped_lines = untyped_lines }
+  return { problems = run.problems, unplaced = run.unplaced, used = used, sites = run.sites, untyped = untyped }
 end
 
 return SyntaxContracts

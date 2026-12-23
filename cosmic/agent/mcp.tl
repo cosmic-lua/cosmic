@@ -61,9 +61,9 @@ local record AgentMcp
     names: {string}
     --- Where a server's program starts: the session's working directory.
     cwd: string
-    --- On macOS, the run's mark ([`Sandbox.mark`]), granted to each server started under a policy, so that the run's
+    --- On macOS, the run's mark ([`Sandbox.mark`]), given to each server started under a policy, so that the run's
     --- end finds a process one left behind. Nil where there is none.
-    mark?: Sandbox.Mark
+    mark?: string
     --- The session to each server started, by name.
     sessions: mut {string: McpClient.Session}
     --- The process of each server started over stdio, by name.
@@ -162,7 +162,7 @@ local function server_of(name: string, entry: Json.Value): (AgentMcp.Server) | (
     local text, encode_why = Json.encode(stated)
     if text == nil then return nil, Failure.within(encode_why, about .. ".policy") end
     local decoded, why = PolicyJson.decode(text)
-    if decoded == nil then return nil, Failure.new(about .. ".policy: " .. why) end
+    if decoded == nil then return nil, Failure.new(about .. ".policy: " .. tostring(why)) end
     given = decoded
   end
   local merged, merge_why = Sandbox.union(default_policy(), given)
@@ -208,35 +208,21 @@ function AgentMcp.load(path: string): ({AgentMcp.Server}) | (nil, Failure)
   return servers
 end
 
---- Whether a path grant of `policy`, by its real name, reads `path`, a real one.
-local function reads(policy: Sandbox.Policy, path: string): boolean
-  for _, grant in ipairs(Sandbox.paths(policy)) do
-    local real, _ = Fs.absolute(grant.path)
-    if grant.letters:find("r", 1, true) ~= nil and Fs.within(path, real or grant.path) then
-      return true
-    end
-  end
-  return false
-end
-
---- The names of those of `servers` whose processes `mark` would not find: a policy that reads the mark's directory (a
---- grant of the home, say) hides them ([`Sandbox.mark`]), as one with the sandbox off does.
--- TODO: mark a process by a right no path grant can give (a Mach service of the run's own name, say), once
--- Sandbox.end_marked asks for one, so that no policy hides it.
-function AgentMcp.unmarked(servers: {AgentMcp.Server}, mark: Sandbox.Mark): {string}
+--- The names of those of `servers` whose processes a run's mark ([`Sandbox.mark`]) does not find: each program that
+--- runs with the sandbox off.
+function AgentMcp.unmarked(servers: {AgentMcp.Server}): {string}
   local names: mut {string} = {}
   for _, server in ipairs(servers) do
-    local policy = server.policy
-    if server.command ~= nil and (policy == nil or reads(policy, mark.unmarked)) then
+    if server.command ~= nil and server.policy == nil then
       names[#names + 1] = server.name
     end
   end
   return names
 end
 
---- A set of `servers`, none started, whose programs start in `cwd`, each held to its policy and granted `mark`, where
+--- A set of `servers`, none started, whose programs start in `cwd`, each held to its policy and found by `mark`, where
 --- the run has one.
-function AgentMcp.new(servers: {AgentMcp.Server}, cwd: string, mark?: Sandbox.Mark): AgentMcp.Set
+function AgentMcp.new(servers: {AgentMcp.Server}, cwd: string, mark?: string): AgentMcp.Set
   local by_name: mut {string: AgentMcp.Server} = {}
   local names: mut {string} = {}
   for _, server in ipairs(servers) do
@@ -271,7 +257,7 @@ local function session_of(set: AgentMcp.Set, name: string): (McpClient.Session) 
   end
   local policy, mark = server.policy, set.mark
   if policy ~= nil and mark ~= nil then
-    local marked, marked_why = Sandbox.union(policy, { grants = { mark.grant } })
+    local marked, marked_why = Sandbox.union(policy, { setup = { mark = mark } })
     if marked == nil then
       return nil, Failure.within(marked_why, "the MCP server " .. name .. "'s policy")
     end

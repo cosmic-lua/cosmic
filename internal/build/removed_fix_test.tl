@@ -133,7 +133,7 @@ local function test_a_require_of_a_removed_library_says_what_replaces_it()
     assert(p.fix == Removed.message(name), name .. ": " .. p.fix)
   end
   local other = only("local m = require(\"nothing.here\")\nprint(m)\n")
-  assert(other.code == "require_unknown" and other.fix:find("require a module of the project: `bin/cosmic docs` lists them; a file sees the modules of the tree", 1,
+  assert(other.code == "require_unknown" and other.fix:find("require a module of the project: `cosmic docs` lists them; a file sees the modules of the tree", 1,
     true) ~= nil, other.fix)
   assert(not other.removed)
 end

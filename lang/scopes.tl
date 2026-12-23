@@ -204,7 +204,8 @@ local record Scopes
   --- Resolves the names of `chunk`, which is the parse of a source named
   --- `name`, against the globals `declared`: sets `binding` on each [`Name`](lang.ast)
   --- that refers to a binding (and clears it on one that does not) and returns the
-  --- facts. The chunk must be numbered, as [`lang.parser`] returns it. It never raises.
+  --- facts. The chunk must be numbered, as [`lang.parser`] returns it. It never raises. With no globals, a caller reads
+  --- no error of an unknown name (`print` is one), so none names the nearest name.
   build: function(chunk: Ast.Chunk, name: string, declared: {string: Global}): Scoped
 
   --- The globals a declaration file declares: its `global` declarations,
@@ -215,6 +216,11 @@ local record Scopes
   --- by name: the innermost of each, as Lua reads it there. It looks at every binding, so it
   --- costs the number of bindings; ask it for a few places, not for every token.
   in_scope: function(scoped: Scoped, at: integer): {string: Var}
+
+  --- `name`, or where a name the program declares or a global it uses begins with it, `name` with as many `_` after it as
+  --- make it longer than any that does: a variable a generator writes under it, or under it with more after it, hides none
+  --- of the program's.
+  unused_name: function(scoped: Scoped, name: string): string
 
   --- The type names a program may use with no declaration.
   primitives: {string: boolean}
@@ -297,7 +303,7 @@ local record State
   mut global_writes: {string: {integer}}
   mut errors: mut {Scopes.Error}
   mut unknown: mut {Unknown}
-  --- How many nearest-name searches have been made; they stop at `GUESSES`.
+  --- How many nearest-name searches have been made; they stop at `GUESSES`, where a run with no globals begins.
   mut guessed: integer
   --- The names of the parameters a narrowing return may name, with the id of the binding, 0 for a function type's.
   mut params: {string: integer}?
@@ -523,6 +529,16 @@ local SPACES <const>: {Scopes.Kind: Scopes.Space} = {
   ["local"] = "value", ["function"] = "value", param = "value", loop = "value", pattern = "value",
   typeparam = "type", record = "both", interface = "type", class = "both", enum = "type", integer_enum = "both",
   alias = "type", import = "both",
+}
+
+--- What to write for a global of Lua 5.1 that the language has under another name or not at all.
+local LUA_51 <const>: {string: string} = {
+  unpack = "write `table.unpack(list)`, which gives the values of a list",
+  loadstring = "write `load(text)`, which compiles a chunk of text",
+  setfenv = "give a chunk its globals as the last argument of `load(text, name, \"t\", globals)`: those of a function cannot be " ..
+    "changed",
+  getfenv = "keep the table a chunk was given as its globals (`load(text, name, \"t\", globals)`): those of a function cannot " ..
+    "be read",
 }
 
 local KIND_WORDS <const>: {Scopes.Kind: string} = {
@@ -1540,13 +1556,16 @@ local function unknown_errors()
       other = place_of(later.declared)
     elseif u.what == "assigned" then
       msg = quoted(name) .. " is assigned but declared nowhere"
-      fix = hint .. "declare it with `local " .. name .. " = ...` above this assignment; a program has no " ..
-        "globals except the ones a declaration file declares"
+      fix = hint .. "declare it with `local " .. name .. " = ...` above this assignment; a program declares no " ..
+        "globals of its own"
     else
       msg = quoted(name) .. " is not declared"
       fix = hint .. "declare it with `local " .. name .. " = ...` above this use, or require its module with " ..
-        "`local " .. name .. " = require(\"...\")`; a program has no globals except the ones a declaration " ..
-        "file declares"
+        "`local " .. name .. " = require(\"...\")`; a program declares no globals of its own"
+    end
+    local old = LUA_51[name]
+    if old ~= nil and u.what == "variable" and later == nil then
+      fix = hint .. old
     end
     report(code, u.token, msg, fix, other)
   end
@@ -1555,6 +1574,9 @@ end
 function Scopes.build(chunk: Ast.Chunk, name: string, declared: {string: Scopes.Global}): Scopes.Scoped
   local tokens = chunk.tokens
   reset(tokens, name, declared)
+  if next(declared) == nil then
+    S.guessed = GUESSES
+  end
   push_frame(chunk.id, chunk.last)
   open(chunk.last)
   stats(chunk.body.stats)
@@ -1614,6 +1636,21 @@ function Scopes.in_scope(scoped: Scopes.Scoped, at: integer): {string: Scopes.Va
     end
   end
   return out
+end
+
+function Scopes.unused_name(scoped: Scopes.Scoped, name: string): string
+  local longest = -1
+  for _, var in ipairs(scoped.list) do
+    if var.name:sub(1, #name) == name then
+      longest = math.max(longest, #var.name - #name)
+    end
+  end
+  for used in pairs(scoped.globals) do
+    if used:sub(1, #name) == name then
+      longest = math.max(longest, #used - #name)
+    end
+  end
+  return name .. ("_"):rep(longest + 1)
 end
 
 local codes: mut {Scopes.Code} = {}

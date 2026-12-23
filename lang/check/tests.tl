@@ -9,7 +9,7 @@ local Context = require("lang.check.context")
 local Naming = require("lang.check.naming")
 local TableLiterals = require("lang.check.table_literals")
 local Places = require("lang.check.places")
-local Writes = require("lang.check.writes")
+local ValueLists = require("lang.check.values")
 local type Type = Types.Type
 local type Named = Types.Named
 local type Ctx = Context.Ctx
@@ -57,12 +57,20 @@ local record Tests
   --- read at that local relies on. `f` itself where `e` is no such read.
   has_element: function(ctx: Ctx, f: Flow.State, e: Ast.Node): Flow.State
   --- Whether an array of `element` holds the keys 1 to its length, which every length fact and counted loop relies on: no
-  --- member of `element` is nil at run time. `any` may be nil, and so may a type variable, which stands for any type a
-  --- caller gives (`mark<T>(...: T)` called with an optional), so `{ ... }` of such a vararg may have holes.
+  --- member of `element` is nil at run time. `any` may be nil, and so may a type variable with no bound, which stands for any
+  --- type a caller gives (`mark<T>(...: T)` called with an optional), so `{ ... }` of such a vararg may have holes. One
+  --- bounded by `Some`, or by a bound that is, is never nil.
   dense: function(ctx: Ctx, element: Type): boolean
   --- Whether the read `object[key]` of an array is an element it has: `key` is an integer literal, or `#object`, and the
   --- flow has the array at least that long, or a local the flow has the array hold as a key.
   length_proves: function(ctx: Ctx, object: Ast.Exp, key: Ast.Exp): boolean
+  --- Whether the assignment to `target`, an index of the array type `base`, of a value that is not nil overwrites an element
+  --- that a test shows to be there: `t[i], t[j] = t[j], t[i]` in the block of `if t[i] ~= nil and t[j] ~= nil`. The statement
+  --- must call no code of the program, which may shorten the array once the key is computed.
+  overwrites: function(ctx: Ctx, target: Ast.Index, base: Type): boolean
+  --- Whether `if t[i] ~= nil then` would show the element that `target`, an index of `base`, writes: the flow keeps facts of
+  --- the array, none of its elements is nil, and the scope of no `<close>` local is open.
+  element_shown: function(ctx: Ctx, target: Ast.Index, base: Type): boolean
   --- Whether a call of `callee` runs no code of the program whatever it is given: `assert` and `type` of the standard library.
   quiet_callee: function(callee: Ast.Exp?): boolean
   --- Whether `t` holds no value that code of the program can run through a function of the standard library: scalars, enums,
@@ -281,7 +289,8 @@ function Tests.tag_field(ctx: Ctx, list: {Type}): string?, {string}?
         values[#values + 1] = value
       end
     end
-    if apart and #values > 0 then
+    -- "" is no tag: the `tags` of [`Check.Checked`] name the one table a value may be by it.
+    if apart and #values > 0 and f.name ~= "" then
       return f.name, values
     end
   end
@@ -492,15 +501,7 @@ function Tests.has_element(ctx: Ctx, f: Flow.State, e: Ast.Node): Flow.State
 end
 
 function Tests.dense(ctx: Ctx, element: Type): boolean
-  -- TODO: take an array of a type variable as dense once a type argument may be held to exclude nil (a bound, or a
-  -- refusal of an optional type argument where `{ ... }` of a `...: T` vararg is made): any caller may give nil now, so a
-  -- `{T}` loses the length facts and counted loops a `{integer}` has.
-  for _, m in ipairs(members_of(ctx.store, element)) do
-    if m.tag == "var" or not Writes.present(m) then
-      return false
-    end
-  end
-  return true
+  return ValueLists.present(ctx, element)
 end
 
 function Tests.length_proves(ctx: Ctx, object: Ast.Exp, key: Ast.Exp): boolean
@@ -524,6 +525,14 @@ function Tests.length_proves(ctx: Ctx, object: Ast.Exp, key: Ast.Exp): boolean
     return id ~= nil and Flow.knows_key(f, p.key, id)
   end
   return false
+end
+
+function Tests.overwrites(ctx: Ctx, target: Ast.Index, base: Type): boolean
+  return base.tag == "array" and Tests.dense(ctx, base.element) and Tests.length_proves(ctx, target.object, target.key)
+end
+
+function Tests.element_shown(ctx: Ctx, target: Ast.Index, base: Type): boolean
+  return ctx.closers == 0 and base.tag == "array" and Tests.dense(ctx, base.element) and place_of(ctx, ctx.flow, target.object) ~= nil
 end
 
 function Tests.quiet_callee(callee: Ast.Exp?): boolean

@@ -5,6 +5,7 @@
     "linux-x86_64-checked-narrowing": ["all_cores", "relaunch", "processors", "pinned_zig", "sandbox", "seccomp", "landlock", "userns", "nest", "own_proc", "proc", "unix_socket", "loopback", "path:/bin/sh", "path:/bin/cat", "path:/proc/thread-self/children", "path:/usr/bin/env", "path:/etc/passwd", "checked"],
     "linux-aarch64": ["all_cores", "relaunch", "processors", "pinned_zig", "sandbox", "seccomp", "landlock", "userns", "nest", "own_proc", "proc", "unix_socket", "loopback", "path:/bin/sh", "path:/bin/cat", "path:/proc/thread-self/children", "path:/usr/bin/env", "path:/etc/passwd"],
     "alpine-x86_64": ["all_cores", "relaunch", "processors", "pinned_zig", "sandbox", "seccomp", "landlock", "userns", "nest", "own_proc", "proc", "unix_socket", "loopback", "path:/bin/sh", "path:/bin/cat", "path:/proc/thread-self/children", "path:/usr/bin/env", "path:/etc/passwd"],
+    "linux-x86_64-root": ["root", "sandbox", "landlock", "userns", "nest", "path:/bin/sh", "path:/usr/bin/setpriv", "loopback"],
     "tailnet-interop": ["loopback", "env:COSMIC_TAILNET_INTEROP"],
     "macos-aarch64": ["all_cores", "relaunch", "processors", "path:/bin/sh", "unix_socket", "loopback", "path:/usr/bin/env", "path:/etc/passwd"]
   }

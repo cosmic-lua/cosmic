@@ -2,7 +2,7 @@ global Coroutine userdata
 global FILE userdata
   method close: function(FILE): boolean?, string?, integer?
   method flush: function(FILE): boolean?, string?, integer?
-  method lines: function(FILE): (function(): string)
+  method lines: function(FILE): (function(): string?)
   method lines: function(FILE, ...: FileNumberMode): (function(): number...)
   method lines: function(FILE, ...: integer | FileStringMode): (function(): string...)
   method lines: function(FILE, ...: integer | FileMode): (function(): number | string...)
@@ -16,49 +16,42 @@ global FILE userdata
   method setvbuf: function(FILE, FILE.SetVBufMode, p3?: integer): boolean?, string?, integer?
   method write: function(FILE, ...: number | string): FILE?, string?, integer?
   method __close: function(FILE)
-global Yielder userdata
-  method yield: function(Yielder<?0.0, ?0.1>, ?0.0): ?0.1
 global coroutine record
-  field close: function<T, U, V>(Coroutine<T, U, V>): (true) | (false, any)
-  field create: function<T, U>(function(Yielder<T, U>, U)): Coroutine<T, nil, U>
-  field create: function<T, U, V>(function(Yielder<T, V>, V): U): Coroutine<T, U, V>
-  field create: function<T>(function(Yielder<T, nil>)): Coroutine<T, nil, nil>
-  field create: function<T, U>(function(Yielder<T, nil>): U): Coroutine<T, U, nil>
-  field create: function(function()): Coroutine<never, nil, nil>
-  field create: function<T>(function(): T): Coroutine<never, T, nil>
-  field isyieldable: function(): boolean
-  field resume: function<T, U>(Coroutine<T, U, nil>): (true, T | U) | (false, any)
-  field resume: function<T, U, V>(Coroutine<T, U, V>, V): (true, T | U) | (false, any)
-  field status: function<T, U, V>(Coroutine<T, U, V>): coroutine.Status
-  field wrap: function<T, U>(function(Yielder<T, U>, U)): (function(U): T?)
-  field wrap: function<T, U, V>(function(Yielder<T, V>, V): U): (function(V): T | U)
-  field wrap: function<T>(function(Yielder<T, nil>)): (function(): T?)
-  field wrap: function<T, U>(function(Yielder<T, nil>): U): (function(): T | U)
-  field wrap: function(function()): (function())
-  field wrap: function<T>(function(): T): (function(): T)
+  field close: function(Coroutine): (true) | (false, any)
+  field create: function(function()): Coroutine
+  field create: function<T>(function(): T): Coroutine
+  field create: function(function(): any...): Coroutine
+  field isyieldable: function(p1?: Coroutine): boolean
+  field resume: function(Coroutine): (true, any...) | (false, any)
+  field running: function(): Coroutine, boolean
+  field status: function(Coroutine): coroutine.Status
+  field wrap: function(function()): (function(): any...)
+  field wrap: function<T>(function(): T): (function(): any...)
+  field wrap: function(function(): any...): (function(): any...)
+  field yield: function(...: any)
 global debug record
   field debug: function()
-  field gethook: function<T, U, V>(p1?: Coroutine<T, U, V>): ((function(debug.HookEvent, integer))?, integer)
-  field getinfo: function<T, U, V>(Coroutine<T, U, V>, (function(...: any): any...), p3?: string): debug.GetInfoTable
-  field getinfo: function<T, U, V>(Coroutine<T, U, V>, integer, p3?: string): debug.GetInfoTable?
+  field gethook: function(p1?: Coroutine): ((function(debug.HookEvent, integer?))?, integer)
+  field getinfo: function(Coroutine, (function(...: any): any...), p3?: string): debug.GetInfoTable
+  field getinfo: function(Coroutine, integer, p3?: string): debug.GetInfoTable?
   field getinfo: function((function(...: any): any...), p2?: string): debug.GetInfoTable
   field getinfo: function(integer, p2?: string): debug.GetInfoTable?
-  field getlocal: function<T, U, V>(Coroutine<T, U, V>, (function(...: any): any...), integer): string?
-  field getlocal: function<T, U, V>(Coroutine<T, U, V>, integer, integer): string?, any
+  field getlocal: function(Coroutine, (function(...: any): any...), integer): string?
+  field getlocal: function(Coroutine, integer, integer): string?, any
   field getlocal: function((function(...: any): any...), integer): string?
   field getlocal: function(integer, integer): string?, any
   field getmetatable: function<T>(T): metatable<T>?
   field getregistry: function(): any
   field getupvalue: function((function(...: any): any...), integer): string?, any
   field getuservalue: function(debug.Userdata, p2?: integer): any, boolean
-  field sethook: function<T, U, V>(Coroutine<T, U, V>, (function(debug.HookEvent, integer)), string, p4?: integer)
-  field sethook: function((function(debug.HookEvent, integer)), string, p3?: integer)
-  field setlocal: function<T, U, V>(Coroutine<T, U, V>, integer, integer, any): string?
+  field sethook: function(Coroutine, (function(debug.HookEvent, integer?)), string, p4?: integer)
+  field sethook: function((function(debug.HookEvent, integer?)), string, p3?: integer)
+  field setlocal: function(Coroutine, integer, integer, any): string?
   field setlocal: function(integer, integer, any): string?
   field setmetatable: function<T>(T, metatable<T>): T
   field setupvalue: function((function(...: any): any...), integer, any): string?
   field setuservalue: function(debug.Userdata, any, integer): debug.Userdata
-  field traceback: function<T, U, V>(Coroutine<T, U, V>, p2?: string, p3?: integer): string
+  field traceback: function(Coroutine, p2?: string, p3?: integer): string
   field traceback: function(p1?: string, p2?: integer): string
   field traceback: function(any): any
   field upvalueid: function((function(...: any): any...), integer): debug.Userdata?
@@ -67,7 +60,7 @@ global io record
   field close: function(p1?: FILE)
   field input: function(p1?: string | FILE): FILE
   field flush: function()
-  field lines: function(p1?: string): (function(): string)
+  field lines: function(p1?: string): (function(): string?)
   field lines: function(p1?: string, ...: FileNumberMode): (function(): number...)
   field lines: function(p1?: string, ...: integer | FileStringMode): (function(): string...)
   field lines: function(p1?: string, ...: integer | FileMode): (function(): number | string...)
@@ -121,34 +114,34 @@ global math record
   field type: function(any): math.NumberType?
   field ult: function(integer, integer): boolean
 global metatable record
-  field __call: function(?0.0, ...: any): any...
-  field __mode: metatable.Mode
-  field __name: string
-  field __tostring: function(?0.0): string
-  field __pairs: function<T, U>(?1.0): (function(): T, U)
+  field __call: (function(?0.0, ...: any): any...)?
+  field __mode: metatable.Mode?
+  field __name: string?
+  field __tostring: (function(?0.0): string)?
+  field __pairs: (function<T, U>(?1.0): (function(): T, U))?
   field __index: any
   field __newindex: any
-  field __gc: function(?0.0)
-  field __close: function(?0.0)
-  field __add: function<T, U, V>(T, U): V
-  field __sub: function<T, U, V>(T, U): V
-  field __mul: function<T, U, V>(T, U): V
-  field __div: function<T, U, V>(T, U): V
-  field __idiv: function<T, U, V>(T, U): V
-  field __mod: function<T, U, V>(T, U): V
-  field __pow: function<T, U, V>(T, U): V
-  field __band: function<T, U, V>(T, U): V
-  field __bor: function<T, U, V>(T, U): V
-  field __bxor: function<T, U, V>(T, U): V
-  field __shl: function<T, U, V>(T, U): V
-  field __shr: function<T, U, V>(T, U): V
-  field __concat: function<T, U, V>(T, U): V
-  field __len: function<T>(?1.0): T
-  field __unm: function<T>(?1.0): T
-  field __bnot: function<T>(?1.0): T
-  field __eq: function<T, U>(T, U): boolean
-  field __lt: function<T, U>(T, U): boolean
-  field __le: function<T, U>(T, U): boolean
+  field __gc: (function(?0.0))?
+  field __close: (function(?0.0))?
+  field __add: (function<T, U, V>(T, U): V)?
+  field __sub: (function<T, U, V>(T, U): V)?
+  field __mul: (function<T, U, V>(T, U): V)?
+  field __div: (function<T, U, V>(T, U): V)?
+  field __idiv: (function<T, U, V>(T, U): V)?
+  field __mod: (function<T, U, V>(T, U): V)?
+  field __pow: (function<T, U, V>(T, U): V)?
+  field __band: (function<T, U, V>(T, U): V)?
+  field __bor: (function<T, U, V>(T, U): V)?
+  field __bxor: (function<T, U, V>(T, U): V)?
+  field __shl: (function<T, U, V>(T, U): V)?
+  field __shr: (function<T, U, V>(T, U): V)?
+  field __concat: (function<T, U, V>(T, U): V)?
+  field __len: (function<T>(?1.0): T)?
+  field __unm: (function<T>(?1.0): T)?
+  field __bnot: (function<T>(?1.0): T)?
+  field __eq: (function<T, U>(T, U): boolean)?
+  field __lt: (function<T, U>(T, U): boolean)?
+  field __le: (function<T, U>(T, U): boolean)?
 global os record
   field clock: function(): number
   field date: function(os.DateMode, p2?: integer): os.DateTable
@@ -180,8 +173,8 @@ global string record
   field gsub: function(string, string, {integer: number | string}, p4?: integer): string, integer
   field gsub: function(string, string, (function(): (number | string)?), p4?: integer): string, integer
   field gsub: function(string, string, (function(string): (number | string)?), p4?: integer): string, integer
-  field gsub: function(string, string, (function(string, string): (number | string)?), p4?: integer): string, integer
-  field gsub: function(string, string, (function(string, string, string): (number | string)?), p4?: integer): string, integer
+  field gsub: function(string, string, (function(string, string?): (number | string)?), p4?: integer): string, integer
+  field gsub: function(string, string, (function(string, string?, string?): (number | string)?), p4?: integer): string, integer
   field len: function(string): integer
   field lower: function(string): string
   field match: function(string, string, p3?: integer): string...
@@ -203,12 +196,12 @@ global table record
   field remove: function<T>(mut {T}, p2?: integer): T?
   field sort: function<T is Ordered>(mut {T}, p2?: function(T, T): boolean)
   field sort: function<T>(mut {T}, function(T, T): boolean)
-  field unpack: function<T>({T}, p2?: integer, p3?: integer): T...
+  field unpack: function<T>({T}, p2?: integer, p3?: integer): T?...
 global utf8 record
   field char: function(...: integer): string
   field charpattern: string
   field codepoint: function(string, p2?: integer, p3?: integer, p4?: boolean): integer...
-  field codes: function(string, p2?: boolean): ((function(string, p2?: integer): integer, integer), string, integer)
+  field codes: function(string, p2?: boolean): ((function(string, p2?: integer): (integer, integer) | (nil)), string, integer)
   field len: function(string, p2?: integer, p3?: integer, p4?: boolean): integer?, integer?
   field offset: function(string, integer, p3?: integer): integer?
 value _VERSION: string
@@ -224,7 +217,7 @@ value collectgarbage: function(string, p2?: number): number | string | boolean
 value dofile: function(p1?: string): any...
 value error: function(p1?: any, p2?: integer): never
 value getmetatable: function<T>(T): metatable<T>?
-value ipairs: function<T>({T}): ((function({T}, integer): integer, T), {T}, integer)
+value ipairs: function<T>({T}): ((function({T}, integer): (integer, T) | (nil)), {T}, integer)
 value load: function(string | (function(): string?), p2?: string, p3?: StandardLibrary.LoadMode, p4?: mut {string: any}): ((function(...: any): any...)?, string?)
 value load: function(string | (function(): string?), p2?: string, p3?: string, p4?: mut {string: any}): ((function(...: any): any...)?, string?)
 value loadfile: function(p1?: string, p2?: StandardLibrary.LoadMode, p3?: mut {string: any}): ((function(...: any): any...)?, string?)
@@ -232,8 +225,7 @@ value loadfile: function(p1?: string, p2?: string, p3?: mut {string: any}): ((fu
 value must: function<T>(T?): T
 value must: function<T, U>(T?, U, ...: any): T, U, any...
 value next: function<T is Key, U>({T: U}, p2?: T): T?, U?
-value next: function<T>({T}, p2?: integer): integer?, T?
-value pairs: function<T is Key, U>({T: U}): ((function({T: U}, p2?: T): T, U), {T: U}, T)
+value pairs: function<T is Key, U>({T: U}): ((function({T: U}, p2?: T): (nil) | (T, U)), {T: U}, T?)
 value pcall: function(function()): (true) | (false, any)
 value pcall: function<T>(function(): T): (true, T) | (false, any)
 value pcall: function<T, U>(function(): T, U): (true, T, U) | (false, any)

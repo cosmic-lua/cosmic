@@ -7,8 +7,12 @@ programs. They are Teal files: typed Lua, documented at
 <https://teal-language.org>. This guide builds a small project,
 `tally`, that counts the words in a file, and shows where each kind of
 file goes. Run the first build or test at the project's root, the
-directory that holds the files below. After that, a verb run from any
-directory inside the project uses the root's tree.
+directory that holds the files below. After that, a verb run from a
+directory inside the project uses the root's tree, where the last build
+at the root read Teal or Markdown in that directory or beneath it. In any
+other directory, such as one made since that build or one that holds only
+scripts, a verb takes the directory as a project of its own, where a
+`require` of the project's modules finds nothing. Run it at the root.
 
 ## the files
 
@@ -479,7 +483,7 @@ test: 4 tests passed
 5
 the	2
 cat	1
-2	tally: words: no such option: --nope; usage: tally words [options] [file]
+2	tally: words: no such option: --nope; `tally words --help` lists the options; usage: tally words [options] [file]
 usage: tally <command> [options]
 
 commands:

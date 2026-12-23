@@ -205,7 +205,7 @@ local function test_a_socket_file_already_there_is_refused_and_left(tmp: string)
   -- Whether a listener is behind it no connect can tell: a live one's
   -- full backlog refuses as a dead one does.
   local ran = tool_fixture.cosmic(tmp, { "lsp", "--socket", path })
-  assert(ran.code == 1, tostring(ran.code) .. ": " .. ran.err)
+  assert(ran.code == 5, tostring(ran.code) .. ": " .. ran.err)
   assert(ran.err:find(path .. " is a socket file already; remove it if no server is running there",
     1, true), ran.err)
   assert(assert(Fs.status(path)).exists, "the socket file is left")
@@ -215,7 +215,7 @@ local function test_a_socket_path_holding_another_file_is_left_alone(tmp: string
   local path = tmp .. "/lsp.sock"
   assert(Fs.write(path, "not a socket\n"))
   local ran = tool_fixture.cosmic(tmp, { "lsp", "--socket", path })
-  assert(ran.code == 1, tostring(ran.code) .. ": " .. ran.err)
+  assert(ran.code == 5, tostring(ran.code) .. ": " .. ran.err)
   assert(assert(Fs.read(path)) == "not a socket\n", "the file is not removed")
 end
 

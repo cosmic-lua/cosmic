@@ -16,6 +16,7 @@ local type Use = Types.Use
 local across = Usage.across
 local calling_module = Usage.calling_module
 local columns = Examples.columns
+local linked_module = Usage.linked_module
 local database_of = Usage.database_of
 local entries_of = Examples.entries_of
 local entry_module = Usage.entry_module
@@ -158,7 +159,7 @@ function Members.uses_text(view: View, query: string): {Use}?, string
   local found, trouble = across(view,
     function(db: Sqlite.Handle, public: boolean): {Use}?, string
       return uses_of(db, public, query)
-    end, calling_module)
+    end, calling_module, linked_module)
   if found == nil then
     return nil, trouble
   end
@@ -180,7 +181,7 @@ function Members.uses_text(view: View, query: string): {Use}?, string
     local more, more_trouble = across(view,
       function(db: Sqlite.Handle, public: boolean): {Use}?, string
         return member_uses(db, public, entry.module, entry.symbol, used or entry.symbol)
-      end, calling_module)
+      end, calling_module, linked_module)
     if more == nil then
       return nil, more_trouble
     end
@@ -257,7 +258,7 @@ function Members.taking_of(db: Sqlite.Handle, public: boolean, word: string): {T
 end
 
 --- The members named `name` of the types `owners` stand for, each as
---- the owner's own member (`Handle.close` of [`cosmic.sqlite`] for the
+--- the owner's own member ([`Handle.close`] of [`cosmic.sqlite`] for the
 --- `close` of the record its `Handle` aliases).
 function Members.aliased_members(view: View, owners: {Entry},
                                  name: string): {Entry}?, string
@@ -265,9 +266,12 @@ function Members.aliased_members(view: View, owners: {Entry},
 end
 
 --- What a dotted query names through a type alias or an inherited
---- record: [`Child.Options.fds`], [`Sqlite.Handle.exec`].
+--- record: [`Child.Options.fds`], [`Sqlite.Handle.exec`], a method by its
+--- class alone where the class is the module's own ([`Handle.exec`]), or a
+--- member of a type nested in the one an alias stands for
+--- (`Shop.Item.Tag.name`).
 function Members.through_alias(view: View, query: string): {Entry}?, string
-  local prefix, name = query:match("^([%w_]+%.[%w_%.]+)%.([%w_]+)$")
+  local prefix, name = query:match("^([%w_][%w_%.]*)%.([%w_]+)$")
   if prefix == nil or name == nil then
     return {}, ""
   end
@@ -278,6 +282,13 @@ function Members.through_alias(view: View, query: string): {Entry}?, string
   if owners == nil then
     return nil, owners_trouble
   end
+  if #owners == 0 then
+    local nested, nested_trouble = Members.through_alias(view, prefix)
+    if nested == nil then
+      return nil, nested_trouble
+    end
+    return Members.aliased_members(view, nested, name)
+  end
   return Members.aliased_members(view, owners, name)
 end
 
@@ -287,7 +298,7 @@ end
 --- `name` of the record the module's value is typed as (`Module.order`
 --- of cmd.cosmic.cli, whose value is `local module: Module`); else, as
 --- [`Doc.exact`] does, the member of a type an alias of the module
---- stands for (`Handle.close` of [`cosmic.sqlite`]). None when the view
+--- stands for ([`Handle.close`] of [`cosmic.sqlite`]). None when the view
 --- holds no such module. The database that owns the module is read.
 function Members.member_of(view: View, module: string, name: string): {Entry}?, string
   local owner = view.owners[module]

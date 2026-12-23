@@ -6,6 +6,7 @@ local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Proc = require("cosmic.proc")
 local Signal = require("cosmic.signal")
+local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
 
 local record Proof
@@ -42,9 +43,11 @@ local function prove(argv: {string}): integer
     return table.concat(names, "\n")
   end
   local initial_scratch = runtime_scratch()
-  local account = assert(Proc.user("nobody"))
+  local account = assert(Proc.user("daemon"))
   assert(account.uid ~= 0 and account.gid ~= 0)
   local scratch = assert(sys.mkdtemp("/tmp/cosmic-local-proof.XXXXXX"))
+  -- A leg's /tmp belongs to the runner's user, who could replace what is there: root's caches stand elsewhere.
+  local callers = assert(sys.mkdtemp("/root/cosmic-local-callers.XXXXXX"))
   local ok, why = pcall(function(): boolean
     assert(Fs.chmod(scratch, 0x1ed))
     local root, state = scratch .. "/source tree", scratch .. "/state space"
@@ -61,7 +64,16 @@ local function prove(argv: {string}): integer
 set -eu
 [ "$(id -u)" = "$PROOF_UID" ] && [ "$(id -g)" = "$PROOF_GID" ]
 grep -Eq '^Groups:[[:space:]]*$' /proc/self/status
-[ "$(cat "$COSMIC_ZIG_CACHE_FROM/entry")" = seeded ] && [ -w "$COSMIC_ZIG_CACHE_FROM/entry" ]
+if [ -n "$COSMIC_ZIG_CACHE_FROM" ]; then
+  [ "$(cat "$COSMIC_ZIG_CACHE_FROM/entry")" = seeded ] && [ -w "$COSMIC_ZIG_CACHE_FROM/entry" ]
+else
+  [ -w "$COSMIC_ZIG_CACHE_SEED/zig-cache" ]
+  printf 'kept\n' >> "$GITHUB_WORKSPACE/kept"
+fi
+if [ -n "${PROOF_BOOTS-}" ]; then
+  mkdir -p "$COSMIC_ZIG_CACHE_SEED/zig-cache" "$GITHUB_WORKSPACE/o/bin"
+  : > "$GITHUB_WORKSPACE/o/bin/cosmic"
+fi
 [ -r "$SSL_CERT_FILE" ] && [ "$(cat "$SSL_CERT_FILE")" = ca-proof ]
 [ "$GIT_CONFIG_COUNT" = 2 ] && [ "$GIT_CONFIG_KEY_0" = proof.keep ]
 [ "$GIT_CONFIG_VALUE_0" = original ] && [ "$GIT_CONFIG_KEY_1" = safe.directory ]
@@ -102,7 +114,7 @@ printf 'error: fixture phase\n'
     end
     env["GIT_AUTHOR_NAME"], env["GIT_COMMITTER_NAME"] = "Local proof", "Local proof"
     env["GIT_AUTHOR_EMAIL"], env["GIT_COMMITTER_EMAIL"] = "proof@example.invalid", "proof@example.invalid"
-    env["COSMIC_CI_LOCAL"], env["COSMIC_CI_LOCAL_USER"] = state, "nobody"
+    env["COSMIC_CI_LOCAL"], env["COSMIC_CI_LOCAL_USER"] = state, "daemon"
     env["COSMIC_ZIG_CACHE"], env["SSL_CERT_FILE"] = private .. "/seed", private .. "/ca"
     env["PROOF_UID"], env["PROOF_GID"] = tostring(account.uid), tostring(account.gid)
     env["PROOF_CORE_SHA"] = cache_digest
@@ -185,24 +197,70 @@ printf 'error: fixture phase\n'
     assert(states == 1)
     good(run({ "fixtures" }))
     assert(assert(Fs.stat(shared_cache)).uid == account.uid)
+    -- Once a candidate has booted on a zig cache of its own, the next has that and not root's, which its user cannot
+    -- read; the copy made for the first is gone.
+    local booting = scratch .. "/booting"
+    env["COSMIC_CI_LOCAL"], env["PROOF_BOOTS"] = booting, "1"
+    good(run({ "build" }))
+    assert(missing(booting .. "/candidate/kept") and missing(booting .. "/zig-build.unfinished"))
+    good(run({ "build" }))
+    assert((assert(Fs.read(booting .. "/candidate/kept"))) == "kept\n" and missing(booting .. "/zig-seed"))
+    assert(assert(Fs.stat(booting .. "/zig-build")).uid == account.uid)
+    -- A first candidate's driver gets a copy of root's compiles, its own. Where another user could change which file
+    -- the path leads to, or has put a link on it, nothing is copied: that file would be one root alone may read.
+    local own = callers .. "/cosmic/build"
+    assert(Fs.mkdirs(own, 0x1c0))
+    do
+      local db <close> = assert(Sqlite.open(own .. "/cache.db", { writable = true }))
+      assert(db:exec("CREATE TABLE t (v TEXT)"))
+    end
+    -- CI names a cache of its own, and one the caller names is not copied.
+    env["COSMIC_BUILD_CACHE"] = nil
+    env["XDG_CACHE_HOME"], env["COSMIC_CI_LOCAL"] = callers, scratch .. "/first"
+    good(run({ "build" }))
+    local copied = assert(Fs.stat(scratch .. "/first/cache/cosmic/build/cache.db"))
+    assert(copied.uid == account.uid and copied.gid == account.gid and copied.mode & 0x3f == 0)
+    local linked = callers .. "/linked"
+    assert(Fs.mkdirs(linked .. "/cosmic/build"))
+    assert(Fs.symlink(own .. "/cache.db", linked .. "/cosmic/build/cache.db"))
+    for number, case in ipairs({
+        { home = linked, sets = function() end },
+        { home = callers, sets = function() assert(Fs.chmod(own, 0x3ff)) end },
+        { home = callers, sets = function()
+          assert(Fs.chmod(own, 0x1c0))
+          assert(sys.chown(own, account.uid, account.gid))
+        end },
+    }) do
+      case.sets()
+      local kept = scratch .. "/refused" .. tostring(number)
+      env["XDG_CACHE_HOME"], env["COSMIC_CI_LOCAL"] = case.home, kept
+      local refused = run({ "build" })
+      good(refused)
+      assert((refused.stderr or ""):find("another user than root can change it", 1, true), refused.stderr)
+      assert(missing(kept .. "/cache/cosmic/build/cache.db"), "a cache another user can change was copied")
+    end
+    env["XDG_CACHE_HOME"] = assert(Env.get("XDG_CACHE_HOME"))
+    env["PROOF_BOOTS"] = nil
     env["COSMIC_CI_LOCAL"] = state
     env["COSMIC_CI_LOCAL_USER"] = "root"
     assert(run({ "later" }).code == 2)
     env["COSMIC_CI_LOCAL_USER"] = "cosmic-proof-account-does-not-exist"
     assert(run({ "later" }).code == 2)
-    env["COSMIC_CI_LOCAL_USER"] = "nobody"
+    env["COSMIC_CI_LOCAL_USER"] = "daemon"
     env["GIT_CONFIG_COUNT"] = "invalid"
     assert(run({ "later" }).code == 2)
     assert((assert(Fs.read(candidate .. "/phases"))) == "build\nfixtures\nfixtures\nfailure\n")
     return true
   end)
   local removed, trouble = Fs.remove_tree(scratch)
+  local cleared, uncleared = Fs.remove_tree(callers)
   assert(runtime_scratch() == initial_scratch, "runtime grant survived proof failure")
   local after = assert(Fs.stat(program))
   assert(after.uid == cached.uid and after.mode == cached.mode and after.ino == cached.ino and
       Hash.hex_sha256((assert(Fs.read(program)))) == cache_digest, "private runtime cache changed")
   if not ok then error(why) end
   assert(removed, trouble)
+  assert(cleared, uncleared)
   print("run-local: PASS (real credentials, physical ownership, snapshot, rerun and refusal)")
   return 0
 end

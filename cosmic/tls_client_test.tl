@@ -7,28 +7,24 @@
 
 local Array = require("cosmic.array")
 local Clock = require("cosmic.clock")
-local Fs = require("cosmic.fs")
+local Testing = require("cosmic.clock.testing")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 local Tls = require("cosmic.tls")
+local TlsFixture = require("internal.build.tls_fixture")
 
 Test.policy{ loopback = { "127.0.0.1" }, grants = { { path = "testdata/tls", letters = "r" }, { calls = "fork" } } }
 
---- The fixture `name` of testdata/tls.
-local function fixture(name: string): string
-  return (assert(Fs.read("testdata/tls/" .. name)))
-end
-
-local A <const>: Tls.Pair = { cert = fixture("a.pem"), key = fixture("a.key") }
-local B <const>: Tls.Pair = { cert = fixture("b.pem"), key = fixture("b.key") }
+local A <const>: Tls.Pair = TlsFixture.pair("a")
+local B <const>: Tls.Pair = TlsFixture.pair("b")
 
 --- A client that trusts testdata/tls's CA alone, with `opts` besides.
 local function trusting(opts?: Tls.ClientOptions): Tls.Client
   local o: Tls.ClientOptions = opts or {}
   return (assert(Tls.client({
-    roots = "none", ca = fixture("ca.pem"), alpn = o.alpn, pin = o.pin, verify = o.verify,
+    roots = "none", ca = TlsFixture.read("ca.pem"), alpn = o.alpn, pin = o.pin, verify = o.verify,
     identity = o.identity,
   })))
 end
@@ -126,7 +122,7 @@ end
 local function test_a_chain_to_no_trusted_root_is_refused()
   served(A, function(port: integer)
     -- b.pem signed a.pem no more than any root did.
-    local client = assert(Tls.client({ roots = "none", ca = fixture("b.pem") }))
+    local client = assert(Tls.client({ roots = "none", ca = TlsFixture.read("b.pem") }))
     local none, why = Net.connect(Net.tcp("127.0.0.1", port), { tls = client, server_name = "localhost" })
     assert(none == nil and tostring(why):find("^127%.0%.0%.1:%d+: tls: the peer's certificate is not trusted: ") ~= nil and
         tostring(why):find("not correctly signed", 1, true) ~= nil and tostring(why):find("opts.roots", 1, true) ~= nil, why)
@@ -158,6 +154,88 @@ local function test_a_pin_is_held_to_with_or_without_a_chain()
   end)
 end
 
+--- Dials `addresses`, 127.0.0.1 twice by default, as `localhost` over TLS, trusting `ca`,
+--- where the server closes the first `dropped` connections before it
+--- answers and presents `pair` on the rest: the dial's failure, "" for
+--- none, the connections the server took, and its port.
+local function dialed_twice(dropped: integer, pair: Tls.Pair, client: Tls.Client, addresses?: {string}): string, integer, integer
+  local taken, port = 0, 0
+  local failed = ""
+  local certs = Tls.certs(Tls.static({ pair }))
+  Net.with_loopback(function(conn: Net.Conn)
+    taken = taken + 1
+    if taken <= dropped then return end
+    if not conn:serve_tls(certs) then return end
+    local _, _ = conn:write("hi")
+  end, function(at: integer)
+    port = at
+    local conn, why = Net.dial("localhost", at, { addresses = addresses or { "127.0.0.1", "127.0.0.1" }, tls = client,
+      timeout_ns = Clock.seconds(20) })
+    if conn == nil then
+      failed = tostring(why)
+      return
+    end
+    local _held <close> = conn
+    assert(Test.chunk(conn) == "hi")
+  end)
+  return failed, taken, port
+end
+
+--- A server that drops the connection in the handshake costs the dial that
+--- address alone: the next is tried, and where each does so the failure
+--- names them all.
+local function test_a_dial_whose_handshake_is_dropped_tries_the_next_address()
+  local failed, taken = dialed_twice(1, A, trusting())
+  assert(failed == "" and taken == 2, failed .. ", " .. tostring(taken) .. " connections")
+  local all, both, port = dialed_twice(2, A, trusting())
+  local first, second = all:match("^localhost:" .. tostring(port) .. ": 127%.0%.0%.1: tls: ([^;]+);.*; 127%.0%.0%.1: tls: ([^;]+);")
+  assert(both == 2 and first ~= nil and second ~= nil, all)
+end
+
+--- An address that failed before the one whose handshake did is named
+--- with it, in the order they were tried.
+local function test_a_dial_whose_last_handshake_is_dropped_names_the_addresses_before()
+  local failed, taken, port = dialed_twice(1, A, trusting(), { "::1", "127.0.0.1" })
+  assert(taken == 1 and failed:match("^localhost:" .. tostring(port) .. ": ::1: [^;]+; 127%.0%.0%.1: tls: ") ~= nil, failed)
+end
+
+--- A certificate that does not verify is the host's answer: no other
+--- address is asked for a better one.
+local function test_a_dial_whose_certificate_does_not_verify_tries_no_other_address()
+  local failed, taken = dialed_twice(0, B, trusting())
+  assert(failed:find("certificate", 1, true) ~= nil and taken == 1, failed .. ", " .. tostring(taken) .. " connections")
+end
+
+--- `connect_ns` bounds the handshake with the rest of the dial where
+--- `timeout_ns` would not, and no read of the connection made.
+local function test_connect_ns_bounds_a_dials_handshake_and_no_read_after()
+  local time <close> = Testing.hold()
+  local certs = Tls.certs(Tls.static({ A }))
+  local silent = true
+  Net.with_loopback(function(conn: Net.Conn)
+    if silent then
+      local _, _ = Clock.sleep(Clock.seconds(60))
+      return
+    end
+    if not conn:serve_tls(certs) then return end
+    local _, _ = Clock.sleep(Clock.seconds(10))
+    local _, _ = conn:write("hi")
+  end, function(port: integer)
+    for _, timeout_ns in ipairs({ 0, Clock.seconds(30) }) do
+      silent = true
+      local opts: Net.DialOptions = { addresses = { "127.0.0.1" }, tls = trusting(), connect_ns = Clock.seconds(3),
+        timeout_ns = if timeout_ns > 0 then timeout_ns else nil end }
+      local began = time:passed()
+      local none, why = Net.dial("localhost", port, opts)
+      local took = time:passed() - began
+      assert(none == nil and why.kind == "timeout" and took == Clock.seconds(3), tostring(why) .. ", " .. tostring(took))
+      silent = false
+      local conn <close> = assert(Net.dial("localhost", port, opts))
+      assert(Test.chunk(conn) == "hi")
+    end
+  end)
+end
+
 local function test_starttls_secures_a_connection_from_both_sides()
   local certs = Tls.certs(Tls.static({ A }))
   assert(Net.serve{
@@ -186,6 +264,49 @@ local function test_starttls_secures_a_connection_from_both_sides()
       assert(ok, tostring(trouble))
     end,
   })
+end
+
+--- A read over TLS cancelled as its record comes, after its wait and before it goes on, leaves it for the next.
+local function test_a_read_cancelled_as_its_record_comes_leaves_it()
+  local kind, left = "", ""
+  local troubles: mut {string} = {}
+  assert(Net.serve{
+    listeners = { Net.tcp("127.0.0.1", 0) },
+    tls = Tls.certs(Tls.static({ A })),
+    on_error = function(why: string) troubles[#troubles + 1] = why end,
+    serve = function(conn: Net.Conn)
+      assert(conn:handshake())
+      -- Waits first, so the record wakes it first, in the same turn.
+      local reading: Poll.Task?
+      local cancelling = Poll.spawn(function()
+        assert(Poll.readable(conn.fd, Clock.seconds(5)))
+        assert(reading):cancel()
+      end)
+      assert(Clock.sleep(0))
+      local waiting = Poll.spawn(function()
+        local data, why = conn:read()
+        assert(data == nil, "a cancelled task took bytes")
+        kind = why.kind
+      end)
+      reading = waiting
+      assert(Clock.sleep(0))
+      assert(conn:write("go"))
+      assert(cancelling:join())
+      assert(waiting:join())
+      left = Test.chunk(conn)
+    end,
+    on_ready = function(addresses: {Net.Address}, server: Net.Server)
+      local ok, trouble: boolean, any = pcall(function()
+        local conn <close> = assert(Net.connect(Array.at(addresses, 1), { tls = trusting(), server_name = "localhost" }))
+        assert(Test.chunk(conn) == "go")
+        assert(conn:write("left"))
+        assert(conn:read() == false)
+      end)
+      server:stop()
+      assert(ok, tostring(trouble))
+    end,
+  })
+  assert(#troubles == 0 and kind == "cancelled" and left == "left", kind .. " " .. left .. " " .. table.concat(troubles, "\n"))
 end
 
 local function test_a_failed_start_tls_leaves_the_connection_of_no_use()

@@ -4,14 +4,9 @@ local Sqlite = require("cosmic.sqlite")
 local Test = require("cosmic.test")
 local type sqlite = require("internal.cosmic.sqlite")
 local type Failure = require("cosmic.failure")
+local SqliteFixture = require("internal.build.sqlite_fixture")
 
---- The connection [`Sqlite.open`] opens at `path`, under the typed handle
---- this test reaches past: nil and why where it does not open.
-local function open(path: string, opts?: Sqlite.OpenOptions): (sqlite.Handle) | (nil, Failure)
-  local handle, why = Sqlite.open(path, opts)
-  if handle == nil then return nil, why end
-  return handle.connection
-end
+local open = SqliteFixture.connection
 
 --- A connection to a writable database held in memory.
 local function memory(): (sqlite.Handle) | (nil, Failure)
@@ -138,10 +133,8 @@ local function test_corrupt_and_not_database_have_codes_independent_of_text(tmp:
   assert(schema == nil and corrupt.code == Sqlite.CORRUPT, tostring(corrupt))
   assert(db:close())
   assert(Fs.write(path, "not a database"))
-  db = assert(open(path))
-  local read, foreign = Sqlite.borrowed(db):rows("SELECT * FROM sqlite_schema")
-  assert(read == nil and foreign.code == Sqlite.NOTADB, tostring(foreign))
-  assert(db:close())
+  local opened, foreign = open(path)
+  assert(opened == nil and foreign.code == Sqlite.NOTADB, tostring(foreign))
 end
 
 local function test_busy_and_locked_are_distinct_and_no_operation_is_retried(tmp: string)

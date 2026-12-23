@@ -66,7 +66,9 @@ local function bench_query_one_by_key(b: Bench.B)
   b.reset()
   for i = 1, b.n do
     local q <close> = assert(db:query("select name, score from t where id = ?", { { integer = i % 1000 + 1 } }))
-    assert(q:read() ~= nil)
+    local row, trouble = q:read()
+    assert(row ~= nil, trouble)
+    assert(row ~= false)
   end
 end
 

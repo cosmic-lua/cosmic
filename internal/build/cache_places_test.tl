@@ -56,7 +56,8 @@ end
 
 local function world(tmp: string): World
   local real = assert(sys.realpath(tmp))
-  local environment: mut {string:string} = { XDG_CACHE_HOME = real .. "/xdg", HOME = real .. "/home" }
+  local environment: mut {string:string} = { XDG_CACHE_HOME = real .. "/xdg", HOME = real .. "/home",
+    TMPDIR = real .. "/temp" }
   assert(Fs.mkdirs(real .. "/project"))
   return { root = real .. "/project", cosmic = real .. "/xdg/cosmic", environment = environment,
     own = built(real .. "/project", environment) }
@@ -387,4 +388,21 @@ local function test_a_place_is_listed_with_its_size_and_databases(tmp: string)
   assert(tree.path == w.own and #tree.files == 1 and tree.files[1] == w.own .. "/build.db")
   assert(cache_places.size(tree, w.root, w.environment) >= 1)
   assert(cache_places.size(place(w, "zig"), w.root, w.environment) == 4)
+end
+
+--- The launcher's cache of cores for a run with no `$HOME` is listed, in the temporary directory, and stays.
+local function test_the_cores_in_the_temporary_directory_are_listed_and_stay(tmp: string)
+  local w = world(tmp)
+  local cores = assert(w.environment["TMPDIR"]) .. "/cosmic-cores-" .. tostring(sys.getuid())
+  filled(cores)
+  local found = place(w, "temp-cores")
+  assert(found.path == cores and found.rule == "kept", found.path)
+  local _, troubles = clean(w)
+  assert(#troubles == 0 and exists(cores .. "/keep"))
+  -- What the launcher would refuse is not cosmic's.
+  assert(Fs.rename(cores, cores .. ".moved"))
+  assert(Fs.symlink(cores .. ".moved", cores))
+  for _, one in ipairs(cache_places.list(w.root, w.environment).places) do
+    assert(one.name ~= "temp-cores", "a link was listed")
+  end
 end

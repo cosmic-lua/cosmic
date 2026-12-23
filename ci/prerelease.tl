@@ -50,6 +50,9 @@ local record Prerelease
   --- The name `commit` is released under, `<YYYYMMDD>-<commit>`: the UTC
   --- day of its committer date, which the API answers, then the commit.
   release_name: function(client: GithubApi.Client, repository: string, commit: string): string
+  --- The commit the tag `tag` of `repository` names; raises where there is
+  --- no such tag, or it names no commit. `wait` is [`Publish`]'s.
+  tagged: function(client: GithubApi.Client, repository: string, tag: string, wait?: function(ns: integer)): string
   --- What `stage` reads from its environment: PRODUCTS, RELEASE,
   --- RELEASE_NAME, SOURCE_COMMIT and SOURCE_RUN_URL.
   record Stage
@@ -213,8 +216,8 @@ function Prerelease.host_line(text: string): Prerelease.HostLine?, string
   return nil, name .. " is no host program a release holds"
 end
 
---- SHA256SUMS for the staged release: the portable tool first (a reader of its first line alone, as
---- internal/build/seeded_boot.tl is, finds it), then each host program by `hosts`, its digest by name.
+--- SHA256SUMS for the staged release: the portable tool first, for a reader of its first
+--- line alone, then each host program by `hosts`, its digest by name.
 function Prerelease.sums(digest: string, hosts: {string:string}): string
   local lines: mut {string} = { digest .. "  cosmic\n" }
   for _, name in ipairs(HOSTS) do
@@ -259,7 +262,7 @@ end
 function Prerelease.source_valid(text: string, commit: string, digest: string,
                                  run_prefix: string): boolean, string
   local source, why = SOURCE:decode_into(text)
-  if source == nil then return false, "source.json is no source record: " .. why end
+  if source == nil then return false, "source.json is no source record: " .. tostring(why) end
   if source.commit ~= commit then return false, "source.json names another commit" end
   if source.digest ~= digest then return false, "source.json names another digest" end
   local run_url = source.run_url
@@ -311,13 +314,13 @@ local RELEASE_ROW <const> = Shape.record_of("ReleaseRow")
 --- the scan would pass over unseen is one the publish would make again
 --- beside it.
 function Prerelease.draft_ids(page: string, tag: string): Prerelease.Drafts
-  local items, why: {any}?, string = Shape.decode_into(page, Shape.list(Shape.any))
-  assert(items ~= nil, "a page of the releases list is no array: " .. why)
+  local items, why = Shape.decode_into(page, Shape.list(Shape.any))
+  assert(items ~= nil, "a page of the releases list is no array: " .. tostring(why))
   local ids: mut {integer} = {}
   local published = false
   for _, item in ipairs(items) do
     local release, trouble = RELEASE_ROW:into(item)
-    assert(release ~= nil, "a release is no object: " .. trouble)
+    assert(release ~= nil, "a release is no object: " .. tostring(trouble))
     local draft = release.draft
     assert(draft is boolean, "release " .. tostring(release.tag_name) .. " has no draft flag")
     if not draft then
@@ -562,7 +565,7 @@ local function committed_day(client: GithubApi.Client, repository: string, commi
   local object, trouble = GithubApi.object(client, "GET", path)
   assert(object ~= nil, trouble)
   local decoded, why = COMMIT_JSON:decode_into(object)
-  assert(decoded ~= nil, "GET " .. path .. ": " .. why)
+  assert(decoded ~= nil, "GET " .. path .. ": " .. tostring(why))
   local inner = decoded.commit
   local person = if inner ~= nil then inner.committer else nil end
   local date = if person ~= nil then person.date else nil end
@@ -607,7 +610,7 @@ local function release_ids(p: Prerelease.Publish): {integer}
     assert(found.status >= 200 and found.status <= 299,
       "GET " .. by_tag .. " failed (HTTP status " .. tostring(found.status) .. ")")
     local published, decode_trouble = RELEASE_ID:decode_into(found.body)
-    assert(published ~= nil, "GET " .. by_tag .. ": " .. decode_trouble)
+    assert(published ~= nil, "GET " .. by_tag .. ": " .. tostring(decode_trouble))
     local id = published.id
     assert(id is integer, "release " .. tag .. " has no id")
     ids[#ids + 1] = id
@@ -652,14 +655,14 @@ local function target(object: GitObject?, what: string): string, string
 end
 
 --- The ref or annotated tag at `path`, read from the API.
-local function git_ref(p: Prerelease.Publish, path: string): GitRef
-  local ref, why = GIT_REF:decode_into(api_object(p, path))
-  assert(ref ~= nil, "GET " .. path .. ": " .. why)
+local function git_ref(client: GithubApi.Client, path: string): GitRef
+  local ref, why = GIT_REF:decode_into((assert(GithubApi.object(client, "GET", path))))
+  assert(ref ~= nil, "GET " .. path .. ": " .. tostring(why))
   return ref
 end
 
 --- How many times the tag's ref is read before its 404 fails the
---- publish; the waits between grow by 2 s, 20 s in all.
+--- publish or the promotion; the waits between grow by 2 s, 20 s in all.
 local TAG_READS <const> = 5
 
 --- The tag's ref, read from the API. GitHub may answer a read of a ref it
@@ -667,22 +670,20 @@ local TAG_READS <const> = 5
 --- after one that found it may 404 again: each read of the tag is tried
 --- again while it answers 404, up to TAG_READS times. Any status but 2xx and 404 raises,
 --- as does a 404 on every read.
-local function tag_ref(p: Prerelease.Publish): GitRef
-  local tag = tag_of(p)
-  local path = "repos/" .. p.repository .. "/git/ref/tags/" .. tag
+local function tag_ref(client: GithubApi.Client, repository: string, tag: string, wait?: function(ns: integer)): GitRef
+  local path = "repos/" .. repository .. "/git/ref/tags/" .. tag
   for try = 1, TAG_READS do
-    local reply, why = GithubApi.request(p.client, "GET", path)
+    local reply, why = GithubApi.request(client, "GET", path)
     assert(reply ~= nil, why)
     if reply.status ~= 404 then
       assert(reply.status >= 200 and reply.status <= 299,
         "GET " .. path .. " failed (HTTP status " .. tostring(reply.status) .. ")")
       local ref, trouble = GIT_REF:decode_into(reply.body)
-      assert(ref ~= nil, "GET " .. path .. ": " .. trouble)
+      assert(ref ~= nil, "GET " .. path .. ": " .. tostring(trouble))
       return ref
     end
     assert(try < TAG_READS, tag .. ": each read of " .. path .. " answered 404 (" ..
         tostring(TAG_READS) .. " reads)")
-    local wait = p.wait
     if wait ~= nil then
       wait(Clock.seconds(try * 2))
     else
@@ -692,22 +693,27 @@ local function tag_ref(p: Prerelease.Publish): GitRef
   error("unreachable")
 end
 
---- The tag names the commit being published. It is resolved as a tag,
---- through git/ref/tags/, and not by commits/<name>, which would also
---- take a branch of that name; an annotated tag is peeled to the commit
---- it tags.
-local function verify_tag(p: Prerelease.Publish)
-  local tag = tag_of(p)
-  local ref = tag_ref(p)
+--- The commit `tag` names. It is resolved as a tag, through
+--- git/ref/tags/, and not by commits/<name>, which would also take a
+--- branch of that name; an annotated tag is peeled to the commit it tags.
+function Prerelease.tagged(client: GithubApi.Client, repository: string, tag: string, wait?: function(ns: integer)): string
+  local ref = tag_ref(client, repository, tag, wait)
   assert(ref.ref == "refs/tags/" .. tag, tag .. ": the API answered another ref")
   local sha, kind = target(ref.object, tag)
   -- A tag may tag a tag; a chain longer than this is no release tag.
   for _ = 1, 8 do
     if kind ~= "tag" then break end
-    local annotated = git_ref(p, "repos/" .. p.repository .. "/git/tags/" .. sha)
+    local annotated = git_ref(client, "repos/" .. repository .. "/git/tags/" .. sha)
     sha, kind = target(annotated.object, tag)
   end
   assert(kind == "commit", tag .. " names no commit")
+  return sha
+end
+
+--- The tag names the commit being published.
+local function verify_tag(p: Prerelease.Publish)
+  local tag = tag_of(p)
+  local sha = Prerelease.tagged(p.client, p.repository, tag, p.wait)
   assert(sha == p.commit or p.any_commit == true, tag .. " names another commit")
 end
 
@@ -733,13 +739,13 @@ local COMPARISON <const> = Shape.record_of("Comparison")
 local function workflows_moved(p: Prerelease.Publish): boolean
   local path = "repos/" .. p.repository
   local repo, why = REPOSITORY:decode_into(api_object(p, path))
-  assert(repo ~= nil, "GET " .. path .. ": " .. why)
+  assert(repo ~= nil, "GET " .. path .. ": " .. tostring(why))
   local branch = repo.default_branch
   assert(branch is string, p.repository .. " names no default branch")
   -- The branch's full ref: a tag of the same name would answer its short one.
   local compare_path = "repos/" .. p.repository .. "/compare/" .. p.commit .. "...refs/heads/" .. branch
   local compare, trouble = COMPARISON:decode_into(api_object(p, compare_path))
-  assert(compare ~= nil, "GET " .. compare_path .. ": " .. trouble)
+  assert(compare ~= nil, "GET " .. compare_path .. ": " .. tostring(trouble))
   local files = compare.files
   assert(files ~= nil, "the compare to " .. branch .. " lists no files")
   for _, file in ipairs(files) do
@@ -810,7 +816,7 @@ local RELEASE_VIEW <const> = Shape.record_of("ReleaseView")
 local function view(p: Prerelease.Publish, id: integer): ReleaseView
   local path = "repos/" .. p.repository .. "/releases/" .. tostring(id)
   local release, why = RELEASE_VIEW:decode_into(api_object(p, path))
-  assert(release ~= nil, "GET " .. path .. ": " .. why)
+  assert(release ~= nil, "GET " .. path .. ": " .. tostring(why))
   return release
 end
 
@@ -1058,7 +1064,7 @@ function Prerelease.publish(p: Prerelease.Publish): string
       "repos/" .. p.repository .. "/releases", made)
     assert(created_text ~= nil, trouble)
     local created, created_trouble = RELEASE_ID:decode_into(created_text)
-    assert(created ~= nil, "the created release: " .. created_trouble)
+    assert(created ~= nil, "the created release: " .. tostring(created_trouble))
     local created_id = created.id
     assert(created_id is integer, "the created release has no id")
     release = created_id
@@ -1167,7 +1173,7 @@ end
 --- which bin/vendor-libs.pin is moved to (internal/build/vendor_libs.tl's `pin`).
 --- It is a prerelease, so it is never the repository's latest release,
 --- and its tag is no `<YYYYMMDD>-<commit>`, so the prereleases' readers
---- (cmd/cosmic/release.tl, seeded boot) pass over it. A release of the key
+--- (cmd/cosmic/release.tl) pass over it. A release of the key
 --- already published is left as it is: where this run's pin differs,
 --- its bundles were not the same bytes, which a warning annotation says.
 --- A draft left by an interrupted run of the key is resumed by
@@ -1220,7 +1226,7 @@ function Prerelease.publish_vendor_libs(p: Prerelease.Publish, dir: string): str
       "repos/" .. p.repository .. "/releases", made)
     assert(created_text ~= nil, trouble)
     local created, created_trouble = RELEASE_ID:decode_into(created_text)
-    assert(created ~= nil, "the created release: " .. created_trouble)
+    assert(created ~= nil, "the created release: " .. tostring(created_trouble))
     local created_id = created.id
     assert(created_id is integer, "the created release has no id")
     release = created_id

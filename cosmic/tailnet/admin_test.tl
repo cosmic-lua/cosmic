@@ -30,7 +30,7 @@ local TOKEN <const> = "tskey-api-SECRET"
 --- A client whose `request` answers each request with the next of
 --- `replies` and appends what it was sent to `sent`.
 local function fake(replies: {Reply}, sent: mut {Sent}, classical?: boolean): Admin.Client
-  local function request(method: string, url: string, how: Http.RequestOptions): (Http.Body) | (nil, Failure)
+  local function request(method: string, url: string, how: Http.RequestOptions): (Http.Reply) | (nil, Failure)
     local reply = replies[#sent + 1]
     local given = how.body
     sent[#sent + 1] = { method = method, url = url, headers = how.headers or {}, body = if given is string then given else "" end,
@@ -71,7 +71,7 @@ local function test_set_policy_refusal_names_what_tailscale_said()
   assert(tostring(why):find("POST /tailnet/-/acl: status 412: precondition failed, invalid old hash", 1, true) ~= nil,
     tostring(why))
   local leaky: Admin.Client = { token = TOKEN, timeout_ns = Clock.seconds(1), request = function(_: string, _: string,
-                                                                                                 how: Http.RequestOptions): (Http.Body) | (nil, Failure)
+                                                                                                 how: Http.RequestOptions): (Http.Reply) | (nil, Failure)
     return nil, Failure.new("refused " .. tostring((how.headers or {})["Authorization"]))
   end }
   local _, leaked = Admin.policy(leaky)
@@ -227,9 +227,10 @@ local function test_oauth_token_trades_client_credentials()
   local client = fake({ { status = 200, body = '{"access_token": "tskey-api-short", "token_type": "Bearer", ' ..
       '"expires_in": 3600, "scope": "services policy_file:read"}' } }, sent)
   local token = assert(Admin.oauth_token("kID", "tskey-client-kID-SECRET", { timeout_ns = Clock.seconds(30),
-    request = client.request, scopes = { "services", "policy_file:read" }, tags = { "tag:hub" } }))
+    request = client.request, scopes = { "services", "policy_file:read" }, tags = { "tag:hub" }, classical = true }))
   assert(token.token == "tskey-api-short" and token.expires_in == 3600 and #token.scopes! == 2)
   assert(sent[1]!.method == "POST" and sent[1]!.url == API .. "/oauth/token", sent[1]!.url)
+  assert(sent[1]!.classical, "classical did not reach the token request")
   local form = assert(Url.decode_query(sent[1]!.body))
   assert(Url.query_first(form, "grant_type") == "client_credentials" and Url.query_first(form, "client_id") == "kID" and
       Url.query_first(form, "client_secret") == "tskey-client-kID-SECRET" and

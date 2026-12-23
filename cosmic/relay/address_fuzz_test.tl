@@ -246,8 +246,8 @@ local function fuzz_an_address_carrying_ipv4_is_refused_whatever_it_carries(): F
       if own_mode == 0 then Fuzz.label("own") end
       local got, why = relay_address.check(text, 443, NONE, own)
       if got then return false, text .. " is allowed though it carries " .. dotted(v4) end
-      if why:find("carrying", 1, true) then
-        return false, "the reason decodes the carried address: " .. why
+      if tostring(why):find("carrying", 1, true) then
+        return false, "the reason decodes the carried address: " .. tostring(why)
       end
       Fuzz.label("refused")
       return true, ""
@@ -335,7 +335,7 @@ local function fuzz_a_grant_opens_its_address_and_selection_keeps_every_allowed_
       elseif #list > 0 then
         if picked ~= nil then return false, "picked a refused answer" end
         for _, a in ipairs(list) do
-          if not why:find(a, 1, true) then return false, "the refusal omits " .. a end
+          if not tostring(why):find(a, 1, true) then return false, "the refusal omits " .. a end
         end
         Fuzz.label("none")
       end

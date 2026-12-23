@@ -195,13 +195,16 @@ local RECORDS <const> = [[CREATE TABLE IF NOT EXISTS todos (id INTEGER PRIMARY K
                                          elapsed_ns INTEGER NOT NULL) WITHOUT ROWID]] .. ";\n" ..
   -- What each passing test that runs the program read of its modules, under its key with the program's
   -- modules left out ([`internal.build.test_key`]'s `observed_lookup`), when it passed and how long it took: a
-  -- later run stands it where those modules are as they were. `observed_reads` was the same without the time.
+  -- later run stands it where those modules are as they were. `test` and `run_at_ns` name its row of `hits_by_test`,
+  -- kept as long as this one ([`internal.build.test`]'s `prune_history`). The tables dropped are an older binary's.
   "DROP TABLE IF EXISTS observed_reads;\n" ..
-  [[CREATE TABLE IF NOT EXISTS observed_verdicts (rest_key TEXT PRIMARY KEY,
-                                                  names TEXT NOT NULL,
-                                                  digest TEXT NOT NULL,
-                                                  run_at_ns INTEGER NOT NULL,
-                                                  elapsed_ns INTEGER NOT NULL) WITHOUT ROWID]] .. ";\n" ..
+  "DROP TABLE IF EXISTS observed_verdicts;\n" ..
+  [[CREATE TABLE IF NOT EXISTS observed_passes (rest_key TEXT PRIMARY KEY,
+                                                test TEXT NOT NULL,
+                                                names TEXT NOT NULL,
+                                                digest TEXT NOT NULL,
+                                                run_at_ns INTEGER NOT NULL,
+                                                elapsed_ns INTEGER NOT NULL) WITHOUT ROWID]] .. ";\n" ..
   [[CREATE TABLE IF NOT EXISTS digests (path TEXT PRIMARY KEY,
                                         signature TEXT NOT NULL,
                                         sha256 TEXT NOT NULL) WITHOUT ROWID]] .. ";\n" ..
@@ -304,7 +307,7 @@ local RECORDS <const> = [[CREATE TABLE IF NOT EXISTS todos (id INTEGER PRIMARY K
 --- `links` is each link its comments hold ([`internal.cosmic.link_text`]), as
 --- written: what it names is resolved only once every module is
 --- known, as a projection is written ([`internal.build.link_index`]).
---- `stubs` is the stub of a source (build.stub): the text a
+--- `stubs` is the stub of a source ([`internal.build.syntax_stub`]): the text a
 --- project's checker reads in place of a module's, which cosmic's own
 --- projection carries for its standard library, and whether it is
 --- declaration-only. Every source with a top-level `return` has one,
@@ -489,9 +492,9 @@ local RECORDS <const> = [[CREATE TABLE IF NOT EXISTS todos (id INTEGER PRIMARY K
 --- it: while a key stands and its verdict passed, the test is not run
 --- again, and an edit undone finds its old key again. One no run has
 --- relied on in the last ten ([`internal.build.test`]'s `kept_runs`) is dropped,
---- and with it the `hits_by_test` rows no verdict credits any
---- more. `elapsed_ns` carries the duration of the run that reached this
---- verdict, which `runs` reports for a test settled from it.
+--- and with it the `hits_by_test` rows that neither a verdict nor a row of
+--- `observed_passes` names. `elapsed_ns` carries the duration of the run that
+--- reached this verdict, which `runs` reports for a test settled from it.
 ---
 --- `digests` is the hash of each file a sandboxed run's keys looked
 --- at ([`internal.build.declared_key`]) -- declared inputs beyond what the stage
@@ -509,7 +512,8 @@ local RECORDS <const> = [[CREATE TABLE IF NOT EXISTS todos (id INTEGER PRIMARY K
 --- still bounded: [`internal.build.test`]'s `prune_history`
 --- runs in the same transaction as every write here and keeps
 --- `coverage` to the newest `kept_snapshots` runs, `hits_by_test`
---- to what a standing verdict still credits, and `test_runs` to what
+--- to what a standing verdict or a row of `observed_passes` still
+--- credits, and `test_runs` to what
 --- either of those still references.
 ---
 --- `test_runs` holds one row per snapshot, so a run's
@@ -526,17 +530,17 @@ local RECORDS <const> = [[CREATE TABLE IF NOT EXISTS todos (id INTEGER PRIMARY K
 ---
 --- `hits_by_test` records what `coverage` cannot:
 --- which lines a given test hit in a given run. It is one row per test
---- per run, its `hits` every line the test hit, as [`internal.build.test`]'s
---- `take_hits` writes them, each module's lines beside the text they are
+--- per run, its `hits` every line the test hit, as [`internal.build.test_hits`]'s
+--- `take` writes them, each module's lines beside the text they are
 --- numbered in (a pure store's import's by instruction, which the run that
 --- stands on them places), or, for a row another checkout's verdict
 --- brought, as the shared verdicts hold them, under a first line that
---- says so ([`internal.build.test`]'s `decode_kept`): one row per line hit would be millions a
+--- says so ([`internal.build.test_hits`]'s `decode_kept`): one row per line hit would be millions a
 --- run, and writing them, then deleting the last run's, cost a full run
 --- most of its time.
 ---
 --- `coverage_by_test` is the table of rows before `hits_by_test`: the same, but each line a number of its own, where
---- `hits_by_test` writes a run of adjacent lines as one ([`internal.build.test`]'s `runs_of`). A binary before that reads
+--- `hits_by_test` writes a run of adjacent lines as one ([`internal.cosmic.text`]'s `runs`). A binary before that reads
 --- `coverage_by_test` alone, so it never reads a run as two lines. This one writes and reads none there, and prunes
 --- them as before. Every key holds the code of [`internal.build.shared_verdicts`] ([`internal.build.test_key`]), which changed with the
 --- runs, so no verdict a binary from before reached stands for this one, nor one of this for that.

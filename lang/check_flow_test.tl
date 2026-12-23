@@ -298,6 +298,14 @@ local function test_a_local_declared_with_no_value_is_read_only_where_every_path
       "not_assigned")
   -- A name is told once.
   assert(codes_of("local function f(): integer\n  local n: integer\n  return n + n\nend\n") == "not_assigned")
+  -- no path comes to the condition after a body that always returns
+  assert(codes_of("local function f(x: boolean): integer\n  repeat\n    local n: integer\n    if x then\n      return 1\n    end\n" ..
+      "    return 2\n  until n > 0\nend\nf(true)\n") == "")
+  assert(codes_of("local function f(): integer\n  repeat\n    local n: integer\n    return 2\n" ..
+      "  until (function(): boolean return n > 0 end)()\nend\nf()\n") == "")
+  -- a `continue` comes to it
+  assert(codes_of("local function f(x: boolean): integer\n  repeat\n    local n: integer\n    if x then\n      continue\n    end\n" ..
+      "    return 2\n  until n > 0\n  return 3\nend\nf(true)\n") == "not_assigned")
 end
 
 local function test_a_local_assigned_twice_by_one_statement_leaves_the_order_open_unless_it_discards()
@@ -317,6 +325,11 @@ local function test_an_is_test_of_an_enum_is_a_test_of_its_values()
       "print(f(\"purple\"), f(\"green\"), f(3))\n", "other\tgreen\tother")
   stands(head .. "local function f(v: any): string\n  if v is Color then\n    return paint(v)\n  end\n  return \"other\"\nend\n" ..
       "print(f(\"purple\"), f(\"red\"), f(4))\n", "other\tred\tother")
+  -- A value that is no name is evaluated once, and the test under a `not`, an `and` or a comparison is one operand.
+  stands(head .. "local n = 0\nlocal function next_one(): string\n  n = n + 1\n  return if n == 1 then \"green\" else \"purple\" end\nend\n" ..
+      "print(next_one() is Color, n)\nprint(not (next_one() is Color), n)\n", "true\t1,true\t2")
+  stands(head .. "local s: string = \"green\"\nlocal t: {string} = { \"red\" }\n" ..
+      "print(s is Color and t[1] is Color, not (s is Color), (s is Color) == true)\n", "true\tfalse\ttrue")
   stands(head .. "local s = find()\nif s is Color then\n  print(paint(s))\nend\nprint(\"done\")\n", "done")
   -- The false edge keeps the string: only a member is taken out of it.
   assert(codes_of(head .. "local function f(v: Color | integer): integer\n  if v is Color then\n    return 1\n  end\n  return v\nend\n") == "")
@@ -326,7 +339,18 @@ local function test_an_is_test_of_an_enum_is_a_test_of_its_values()
   assert(x.ran and fault ~= nil and fault:find("fact violated: s is the string purple", 1, true) ~= nil, tostring(fault))
   assert(x.lua:find('type(s) == "string"', 1, true) ~= nil and not x.lua:find("[\"purple\"]", 1, true), x.lua)
   local y = Programs.execute(PRELUDE .. head .. "local s: string = \"purple\"\nif s is Color then\n  print(paint(s))\nend\n", true)
-  assert(y.fault == nil and y.lua:find('({["red"] = true, ["green"] = true})[s] == true', 1, true) ~= nil, tostring(y.fault) .. y.lua)
+  assert(y.fault == nil and y.lua:find('(s == "red" or s == "green")', 1, true) ~= nil, tostring(y.fault) .. y.lua)
+  -- A checked run checks the first read of a narrowed name, and the test of an enum of one value needs no parentheses.
+  local z = Programs.execute(PRELUDE .. head .. "local enum One \"red\" end\nlocal function f(v: string | integer)\n" ..
+      "  if v is string then\n    print(v is Color, v is One)\n  end\nend\nf(\"green\")\n", true)
+  local _, wrapped = z.lua:gsub("__fact%(v", "")
+  assert(z.fault == nil and wrapped == 1 and z.lua:find(' or v == "green")', 1, true) ~= nil and
+      z.lua:find(', v == "red")', 1, true) ~= nil, tostring(z.fault) .. z.lua)
+  -- The test of an enum with no value is false, and still makes the read that is checked.
+  local none = Programs.execute(PRELUDE .. head .. "local enum None end\nlocal function f(v: string | integer)\n" ..
+      "  if v is string then\n    print(v is None, v is Color)\n  end\nend\nf(\"green\")\n", true)
+  local _, reads = none.lua:gsub("__fact%(v", "")
+  assert(none.fault == nil and reads == 1 and table.concat(none.printed, ",") == "false\ttrue", tostring(none.fault) .. none.lua)
 end
 
 local function test_is_table_tests_for_a_table_of_any_shape_and_not_for_the_library_record()

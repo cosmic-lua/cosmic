@@ -9,9 +9,13 @@ local Sqlite = require("cosmic.sqlite")
 local record symbols
   --- The name of the `docs` index of a module's `local` declarations.
   mut local_index: string
+  --- The `meta` key that marks a database of the last good rows of modules a build lacks
+  --- ([`internal.build.left_rows`]).
+  kept_key: string
 end
 
 symbols.local_index = "docs_by_local"
+symbols.kept_key = "kept_rows"
 
 --- The SQL for the last dotted name of the SQL `symbol`, a method's `:`
 --- read as `.` (`Box:grow` and `X.Box.grow` both end in `grow`): what
@@ -41,40 +45,61 @@ function symbols.library_modules(column: string): string
   return "(" .. column .. " LIKE 'cosmic.%' AND substr(" .. column .. ", -5) <> '_test')"
 end
 
---- The condition under which the SQL `signature`, a doc row's, is one
---- that can name a type of another module through the name its module
---- binds that one to: an alias (`type Handle = raw_sqlite.Handle`) or a
---- declaration with bases (`record Options is raw_http.Options`).
-function symbols.alias_signature(signature: string): string
-  return "(" .. signature .. " GLOB 'type * = *' OR " .. signature .. " GLOB '*record * is *' OR " ..
-    signature .. " GLOB '*interface * is *')"
-end
-
---- The condition under which the doc row `d` (an alias of `docs`) is a
---- nested type of its module ([`sqlite.Handle`]), or a member of one
---- ([`Handle.exec`]), that the signature `a.signature` names after
---- `a.name`, the name the declaring module binds `d`'s module to: the
---- type itself, or a member directly under it, as a page of the alias
---- lists them. `d.symbol` is not ''. A method has no row here: a class,
---- which alone has methods, is never nested in another type.
-function symbols.reached_by_alias(d: string, a: string): string
-  local function names(path: string): string
-    return "(" .. a .. ".signature GLOB '*[ ,]' || " .. a .. ".name || '.' || " .. path .. " OR " ..
-      a .. ".signature GLOB '*[ ,]' || " .. a .. ".name || '.' || " .. path .. " || ',*')"
+--- The query for the `id` of each row of `docs`, in the database under `qualifier` (`"whole."`), that the page of a
+--- type a public declaration names shows: that type's own row, and what is declared under it at any depth, less what
+--- is named `_...` and is no metamethod. `public` is the condition on `p.module` that a module is public. A
+--- declaration names another type as an alias (`type Handle = raw_sqlite.Handle`) or by its bases (`record Options is
+--- raw_http.Options`), and each type so named is followed to those it names in turn, as
+--- [`internal.cosmic.alias_members`] resolves them: one its module declares, from the scope of the declaration out, or
+--- one of the module its first name is bound to (`bound`). A public module's rows are among them, which a caller that
+--- copies those anyway leaves out.
+function symbols.named_types(qualifier: string, public: string): string
+  -- Whether `row` is in scope of `n` and named `r.ref` there: its source symbol is the reference, under a record that
+  -- encloses `n` or under none.
+  local function in_scope(row: string): string
+    local source = row .. ".source_symbol"
+    local scope = "substr(" .. source .. ", 1, length(" .. source .. ") - length(r.ref))"
+    return "(" .. row .. ".id <> n.id AND substr(" .. source .. ", -length(r.ref)) = r.ref AND (" .. scope ..
+      " = '' OR (substr(" .. scope .. ", -1) = '.' AND substr(n.source_symbol, 1, length(" .. scope .. ")) = " ..
+      scope .. ")))"
   end
-  local typed = d .. ".kind IN ('record', 'interface', 'enum')"
-  -- A member's parent path (`Crate.Lid` of `Crate.Lid.height`) is its symbol less the last name: SQLite has no
-  -- search from the end, so each prefix at a dot is made, and the one with a single name left after it taken.
-  local parent = "EXISTS (WITH RECURSIVE prefix(head, rest) AS (" ..
-    "SELECT substr(" .. d .. ".symbol, 1, instr(" .. d .. ".symbol, '.') - 1), " ..
-    "substr(" .. d .. ".symbol, instr(" .. d .. ".symbol, '.') + 1) " ..
-    "UNION ALL SELECT head || '.' || substr(rest, 1, instr(rest, '.') - 1), " ..
-    "substr(rest, instr(rest, '.') + 1) FROM prefix WHERE instr(rest, '.') > 0) " ..
-    "SELECT 1 FROM prefix WHERE instr(rest, '.') = 0 AND " .. names("head") .. ")"
-  return "((" .. typed .. " AND instr(" .. d .. ".source_symbol, '.') > 0 AND " ..
-    names("substr(" .. d .. ".source_symbol, instr(" .. d .. ".source_symbol, '.') + 1)") .. ") OR " ..
-    "(" .. d .. ".kind IN ('field', 'value', 'metamethod') AND instr(" .. d .. ".symbol, '.') > 0 AND " ..
-    parent .. "))"
+  -- The types `r.ref`, written in the module `path`, names in the module its first name is bound to: what that module
+  -- hands out by the name, which is its record's `Item` and not a type `Item` its file declares beside it.
+  local function through(path: string): string
+    return "JOIN " .. qualifier .. "bound b ON b.path = " .. path .. " AND " ..
+      "substr(r.ref, 1, length(b.name) + 1) = b.name || '.' JOIN kinds t ON t.module = b.requires AND " ..
+      "t.symbol = substr(r.ref, length(b.name) + 2) WHERE NOT (t.source_symbol = t.symbol AND EXISTS (SELECT 1 " ..
+      "FROM kinds h WHERE h.module = t.module AND h.symbol = t.symbol AND h.source_symbol <> h.symbol))"
+  end
+  local columns = "SELECT t.id, t.module, t.source_symbol "
+  local source = "replace(d.source_symbol, ':', '.')"
+  return "WITH RECURSIVE kinds AS MATERIALIZED (SELECT id, module, symbol, source_symbol, signature FROM " ..
+    qualifier .. "docs WHERE symbol <> '' AND " ..
+    "(kind IN ('record', 'interface', 'enum') OR signature GLOB 'type * = *')), " ..
+    -- Each name a declaration refers to: the one after `=`, less the `end` of a record that closes on an alias's line, or
+    -- each base after `is`. A piece of any other type (`function(): a.B, c.D`) may name one too, which no page asks for.
+    "split(id, ref, rest) AS (SELECT id, '', CASE WHEN signature GLOB 'type * = *' " ..
+    "THEN substr(signature, instr(signature, ' = ') + 3) ELSE substr(signature, instr(signature, ' is ') + 4) END " ..
+    "|| ',' FROM kinds WHERE signature GLOB 'type * = *' OR signature GLOB '*record * is *' OR " ..
+    "signature GLOB '*interface * is *' " ..
+    "UNION ALL SELECT id, trim(substr(rest, 1, instr(rest, ',') - 1)), " ..
+    "substr(rest, instr(rest, ',') + 1) FROM split WHERE rest <> ''), " ..
+    "refs AS MATERIALIZED (SELECT id, iif(ref GLOB '* end', substr(ref, 1, length(ref) - 4), ref) AS ref " ..
+    "FROM split WHERE ref <> ''), " ..
+    "named(id, module, source_symbol) AS (" ..
+    columns .. "FROM kinds p JOIN refs r ON r.id = p.id " .. through("p.module") .. " AND " .. public ..
+    " UNION " .. columns .. "FROM named n JOIN kinds t ON t.module = n.module " ..
+    "WHERE substr(t.source_symbol, 1, length(n.source_symbol) + 1) = n.source_symbol || '.' AND " ..
+    "substr(t.source_symbol, length(n.source_symbol) + 1) NOT GLOB '*._*'" ..
+    " UNION " .. columns .. "FROM named n JOIN refs r ON r.id = n.id JOIN kinds t ON t.module = n.module WHERE " ..
+    in_scope("t") .. " AND NOT EXISTS (SELECT 1 FROM kinds h WHERE h.module = n.module AND " .. in_scope("h") ..
+    " AND length(h.source_symbol) > length(t.source_symbol))" ..
+    " UNION " .. columns .. "FROM named n JOIN refs r ON r.id = n.id " .. through("n.module") .. ") " ..
+    "SELECT d.id FROM named n JOIN " .. qualifier .. "docs d ON d.module = n.module WHERE d.id = n.id OR (" ..
+    "d.kind IN ('record', 'interface', 'enum', 'field', 'value', 'method', 'metamethod') AND " ..
+    "substr(" .. source .. ", 1, length(n.source_symbol) + 1) = n.source_symbol || '.' AND " ..
+    "substr(" .. source .. ", length(n.source_symbol) + 1) NOT GLOB " ..
+    "CASE d.kind WHEN 'metamethod' THEN '*._*.*' ELSE '*._*' END)"
 end
 
 --- Whether a module is a page of one of the `cosmic` tool's verbs
@@ -160,9 +185,12 @@ end
 --- hide the one that does -- and a guide by its own row. Which database
 --- owns a module is the first of a lookup's that covers it, for
 --- `cosmic docs`, `cosmic fix` and the index of links alike.
+--- `EXISTS`, not `IN`, which looks each module of the docs up among the declarations and so reads their sources, on
+--- pages of their own, for every one.
 function symbols.owned_modules(qualifier: string): string
   return "SELECT path FROM " .. qualifier .. "modules UNION SELECT path FROM " ..
-    qualifier .. "decls WHERE path IN (SELECT module FROM " .. qualifier .. "docs) " ..
+    qualifier .. "decls WHERE EXISTS (SELECT 1 FROM " .. qualifier .. "docs d WHERE d.module = " ..
+    qualifier .. "decls.path) " ..
     "UNION SELECT module FROM " .. qualifier .. "docs " ..
     "WHERE symbol = '' AND module GLOB 'doc.guides.*' ORDER BY 1"
 end
@@ -239,7 +267,8 @@ local function ends_in(name: string, last: string): string
 end
 
 --- `?1` with a method's `:` spelled `.`, as a member path is kept:
---- `Box:grow` names the member `Box.grow`.
+--- `Box:grow` names the member `Box.grow`, and `Box.grow` the method
+--- `Box:grow`.
 local DOTTED <const> = "replace(?1, ':', '.')"
 
 --- The condition under which `alias` (a row of `docs`) names `?1`
@@ -256,14 +285,13 @@ function symbols.named_where(alias: string): string
   local candidates = "(" .. symbols.last_name(alias .. ".symbol") .. " = " ..
     symbols.last_name(DOTTED) .. " OR " .. alias .. ".source_symbol = ?1 OR " ..
     alias .. ".module = ?1)"
-  return "((" .. alias .. ".symbol = ?1 OR " .. alias .. ".source_symbol = ?1 OR " ..
-    ends_in(alias .. ".symbol", "?1") .. " OR " ..
-    alias .. ".symbol = " .. DOTTED .. " OR " ..
-    ends_in(alias .. ".symbol", DOTTED) .. " OR " ..
+  local dotted = "replace(" .. alias .. ".symbol, ':', '.')"
+  return "((" .. alias .. ".source_symbol = ?1 OR " .. dotted .. " = " .. DOTTED .. " OR " ..
+    ends_in(dotted, DOTTED) .. " OR " ..
     "(" .. alias .. ".symbol = '' AND " .. alias .. ".module = ?1)) AND " .. candidates .. ")"
 end
 
---- The condition under which `alias` (a row of `docs`) is the own row
+--- The condition under which `alias` (a row of `docs`, or a use of or link to a module) is the own row
 --- of a module whose last dotted name is `?1` (`json` for `cosmic.json`),
 --- which a bare name means before any symbol: a module under
 --- `internal.cosmic`, a test module and an example module are never
@@ -309,9 +337,13 @@ function symbols.used_where(alias: string): string
     "'.' || lower(" .. record .. ") OR lower(" .. module .. ") = lower(" .. record .. ") OR " ..
     "EXISTS (SELECT 1 FROM docs r WHERE r.module = " .. module .. " AND r.symbol = " ..
     record .. " AND r.kind = 'record'))"
-  return "(" .. symbol .. " = " .. DOTTED .. " OR " .. ends_in(symbol, DOTTED) .. " OR " ..
+  -- Each way below shares `?1`'s last name with the symbol: asked first, it settles most rows alone, at a
+  -- quarter of the cost of the rest.
+  local last = symbols.last_name("?1")
+  return "(substr(" .. symbol .. ", -length(" .. last .. ")) = " .. last .. " AND (" ..
+    symbol .. " = " .. DOTTED .. " OR " .. ends_in(symbol, DOTTED) .. " OR " ..
     "(" .. ends_in(DOTTED, symbol) .. " AND instr(" .. record .. ", '.') = 0 AND " ..
-    owned .. "))"
+    owned .. ")))"
 end
 
 --- Raises where `db` is a test's pure store ([`internal.build.closure_store`]'s `write`), which leaves the tables of text-derived rows

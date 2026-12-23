@@ -6,6 +6,7 @@ local Env = require("cosmic.env")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
+local String = require("cosmic.string")
 local bare = require("internal.build.bare")
 local cache_places = require("internal.build.cache_places")
 local maintenance = require("internal.build.cache_maintenance")
@@ -37,10 +38,12 @@ local function project(complain: function(string)): string?, string
 end
 
 --- `cosmic cache`: a line for each place, its size, name and path, and one for each database of the project's.
-local function list(root: string, to: verb.Io, complain: function(string)): integer
+local function list(root: string, as_json: boolean, to: verb.Io, complain: function(string)): integer
   local lines: mut {string} = {}
   local function line(name: string, path: string, size: integer)
-    local text = ("%10s  %-15s  %s\n"):format(shown(size), name, bare.escape(path))
+    local text = if as_json
+      then Json.encode({ name = name, path = String.as_utf8(path), bytes = size })! .. "\n"
+      else ("%10s  %-15s  %s\n"):format(shown(size), name, bare.escape(path)) end
     lines[#lines + 1] = text
   end
   local found = cache_places.list(root)
@@ -112,18 +115,28 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
     local words = read.line.words
     local known = if command == "list" then { "clean" } else cache_places.names() end
     for _, word in ipairs(words) do
+      if word == "" then
+        if command == "list" then return refuser("no such command: an empty word names none") end
+        return refuse("no such cache: an empty word names none; it takes " .. table.concat(known, ", "))
+      end
       if command == "list" then
-        return refuser("no such command: " .. word .. (if #Flags.nearest(word, known) > 0 then "; did you mean clean?" else "" end))
+        if word == "clean" then
+          return refuser("name the command first, as in `cosmic cache clean`")
+        end
+        return refuser("no such command: " .. word .. Flags.meant(word, known))
       end
       if word == "agent" then
         return refuse("`cosmic agent policy clear-home` empties the agent's home")
+      end
+      if word == "temp-cores" then
+        return refuse("temp-cores is in a directory for temporary files; remove the path that `cosmic cache` lists yourself")
       end
       local found = false
       for _, name in ipairs(known) do
         found = found or name == word
       end
       if not found then
-        return refuse("no such cache: " .. word .. "; it takes " .. table.concat(known, ", "))
+        return refuse("no such cache: " .. word .. Flags.meant(word, known) .. "; it takes " .. table.concat(known, ", "))
       end
     end
     local root, trouble = project(complain)
@@ -131,7 +144,8 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
       complain(trouble)
       return bare.refused
     end
-    return if command == "list" then list(root, to, complain) else clean(root, words, to, complain) end
+    if command == "list" then return list(root, read.line.set["--json"] == true, to, complain) end
+    return clean(root, words, to, complain)
   end
   local family = read.path[2]
   -- Flags.dispatch runs only `trim compiles` and `trim verdicts`.
@@ -200,7 +214,7 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
     output = table.concat(lines, "\n") .. "\n"
   end
   if not bare.delivered(complain, to.out(output)) then return bare.undone end
-  return if complete then bare.ok else bare.failed end
+  return if complete then bare.ok else bare.undone end
 end
 
 --- Runs the line `argv`. `trim` infers neither a cache path nor a cutoff.

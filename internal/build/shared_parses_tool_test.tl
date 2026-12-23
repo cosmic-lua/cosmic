@@ -11,9 +11,8 @@ local Sqlite = require("cosmic.sqlite")
 local parses_fixture = require("internal.build.parses_fixture")
 local Test = require("cosmic.test")
 local String = require("cosmic.string")
-local Clock = require("cosmic.clock")
 local support = require("internal.build.test_support_fixture")
-local nested = require("internal.build.nested_test_fixture")
+local SharedCacheFixture = require("internal.build.shared_cache_fixture")
 
 --- The program itself, which its tests start.
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }
@@ -98,14 +97,6 @@ local function checkout(root: string, changed?: {string:string})
   end
 end
 
---- Builds the checkout at `root` (`cosmic test`, which has nothing to
---- run), returning what it printed.
-local function build(root: string, env: {string:string}): string
-  local ran = nested.run({}, { cwd = root, env = env, timeout_ns = Clock.seconds(60) })
-  assert(ran.result.ok, ran.text)
-  return ran.text
-end
-
 --- The environment the builds of a case run in, sharing through a
 --- cache in `tmp`, and where that cache is.
 local function environment(tmp: string): {string:string}, string
@@ -113,18 +104,12 @@ local function environment(tmp: string): {string:string}, string
   local path = tmp .. "/cache/cache.db"
   env.COSMIC_BUILD_CACHE = path -- checked: map_field
   env.COSMIC_TEST_ALL = nil -- checked: map_field
-  env.COSMIC_SANDBOX = nil -- checked: map_field
   -- It runs no test, so it sandboxes none: the same on every host.
   env.COSMIC_TEST_SANDBOX = "0" -- checked: map_field
   return env, path
 end
 
---- Builds `root` and checks its build line says `wanted`.
-local function built_as(root: string, env: {string:string}, wanted: string): string
-  local text = build(root, env)
-  assert(text:find(wanted, 1, true), wanted .. "\n" .. text)
-  return text
-end
+local built_as = SharedCacheFixture.built
 
 --- `parse_rows` of the checkout at `root`.
 local function parse_rows_of(root: string): string

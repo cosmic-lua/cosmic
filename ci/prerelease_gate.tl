@@ -9,11 +9,11 @@
 --- (schedule or workflow_dispatch) of this repository whose head is the
 --- commit asked for, and holds that commit to the history of the branch
 --- main: the commit the branch names (read from `branches/main`, which
---- no tag can answer), or one of its ancestors. Only then does it write
---- `run_id`, `head_sha` and `release` (the name the commit is released
---- under, for the step that stages it and holds no token) to
---- $GITHUB_OUTPUT, for `publish`; otherwise
---- it fails, and nothing is published.
+--- no tag can answer), or one of its ancestors ([`MainBranch.holding`]).
+--- Only then does it write `run_id`, `head_sha` and `release` (the name
+--- the commit is released under, for the step that stages it and holds no
+--- token) to $GITHUB_OUTPUT, for `publish`; otherwise it fails, and
+--- nothing is published.
 ---
 --- A re-run of an old full run would pass all that: its commit is an
 --- ancestor of main. So the gate holds the commit, too, to no older than
@@ -35,6 +35,7 @@
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local GithubApi = require("ci.github_api")
+local MainBranch = require("ci.main_branch")
 local Prerelease = require("ci.prerelease")
 local Shape = require("cosmic.shape")
 local StepEnv = require("ci.step_env")
@@ -68,46 +69,6 @@ local record RunAnswer
 end
 local RUN <const> = Shape.record_of("RunAnswer")
 
---- What the gate reads of the branch main.
-local record Commit
-  sha: string
-end
-local record BranchAnswer
-  name: string
-  commit: Commit
-end
-local BRANCH <const> = Shape.record_of("BranchAnswer")
-
---- What the gate reads of a comparison of two commits.
-local record CompareAnswer
-  status: string
-end
-local COMPARE <const> = Shape.record_of("CompareAnswer")
-
---- The commit the branch main names in `repository`, where `sha` is it
---- or one of its ancestors; raises otherwise, naming `named`. The branch
---- is read from `branches/main`, which no tag can answer, and compared
---- by its commit, so a tag or a branch named main off main's history
---- (whose run's `head_branch` is `main` too) is refused.
-local function in_history(client: GithubApi.Client, repository: string, sha: string, named: string): string
-  assert(sha:find("^%x+$") ~= nil and #sha == 40, "HEAD_SHA is not a commit: " .. sha)
-  local repo = "repos/" .. repository
-  local branch = assert(BRANCH:decode_into((assert(GithubApi.get(client, repo .. "/branches/main")))))
-  assert(branch.name == "main", "branches/main answered " .. branch.name)
-  local tip = branch.commit.sha
-  assert(tip:find("^%x+$") ~= nil and #tip == 40, "branches/main answered no commit: " .. tip)
-  if tip ~= sha then
-    local text = assert(GithubApi.get(client, repo .. "/compare/" .. sha .. "..." .. tip .. "?per_page=1"))
-    local compared = assert(COMPARE:decode_into(text))
-    assert(compared.status == "ahead",
-      named .. ": the commit is not in main's history (main " .. tip .. " is " .. compared.status .. " of it)")
-  end
-  return tip
-end
-
---- The runs that test all four legs and so publish a prerelease.
-local full_events <const>: {string:boolean} = { schedule = true, workflow_dispatch = true }
-
 --- Holds `c`'s run to a green full run of main's history, and says what
 --- it found, for the log; raises naming what fails.
 function PrereleaseGate.gate(c: PrereleaseGate.Context): string
@@ -122,10 +83,10 @@ function PrereleaseGate.gate(c: PrereleaseGate.Context): string
     named .. ": the run's head is in " .. run.head_repository.full_name .. ", not " .. c.repository)
   assert(run.path == ".github/workflows/ci.yml", named .. ": a run of " .. run.path .. ", not of ci.yml")
   assert(run.head_branch == "main", named .. ": a run of " .. run.head_branch .. ", not of main")
-  assert(full_events[run.event] == true, named .. ": a " .. run.event .. " run, not a full run, publishes nothing")
+  assert(MainBranch.is_full(run.event), named .. ": a " .. run.event .. " run, not a full run, publishes nothing")
   assert(run.status == "completed" and run.conclusion == "success",
     named .. ": the run is " .. run.status .. " " .. (run.conclusion or "") .. ", not a green one")
-  local tip = in_history(c.client, c.repository, c.head_sha, named)
+  local tip = MainBranch.holding(c.client, c.repository, c.head_sha, named)
   local newest = Prerelease.behind(c.client, c.repository, c.head_sha)
   local behind = newest.behind
   if behind ~= nil then

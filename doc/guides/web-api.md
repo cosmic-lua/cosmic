@@ -14,7 +14,7 @@ routes it uses.
 An API is routes under a prefix, here `Web.mount("/api", ...)` returned by
 `Api.mount`. Its routes are typed routes: `json_body` reads and checks the
 body, and a refusal is an `application/problem+json` with each error's JSON
-Pointer (a JSON body reports its first failure). A JSON body is read up to
+Pointer: one for each value that does not fit, up to 100. A JSON body is read up to
 64 KiB unless the route's `input_options` say more. A handler that wants an
 error calls [`Web.abort`]; a client that asks for JSON (an `Accept` header)
 gets a problem body and a browser gets a page. An empty Lua table encodes as
@@ -251,27 +251,11 @@ local function test_cors_admits_only_the_listed_origin()
 end
 ```
 
-`cosmic test` builds the project and runs the file; the next block does it
-through [`cosmic.child`], as the guide for the command line does.
+`cosmic test` builds the project and runs the file. `--quiet` leaves out the
+figures of a run that passes.
 
-```teal
-local Child = require("cosmic.child")
-local Env = require("cosmic.env")
-local Proc = require("cosmic.proc")
-local Clock = require("cosmic.clock")
-
-local relaunch = assert(Proc.relaunch())
-local env = Env.all()
-for name, value in pairs(relaunch.env) do env[name] = value end
-env["COSMIC_TEST_SANDBOX"] = "0"
-local argv = { table.unpack(relaunch.argv) }
-argv[#argv + 1] = "test"
-local said = assert(Child.run(argv,
-  { env = env, fds = relaunch.fds, cwd = tmp, stdout = "capture", stderr = "capture",
-    timeout_ns = Clock.seconds(120) }))
-local out = (said.stderr or "") .. (said.stdout or "")
--- The whole run where it did not pass, so a failure says which test and why.
-print(out:match("test: %d+ tests? passed") or out)
+```sh
+cosmic test --quiet
 ```
 
 ```output
@@ -280,7 +264,6 @@ test: 3 tests passed
 
 [`Cors.middleware`]: ../../cosmic/web/cors.tl
 [`Cors.trusted`]: ../../cosmic/web/cors.tl
-[`cosmic.child`]: ../../cosmic/child/init.tl
 [`cosmic.web.cors`]: ../../cosmic/web/cors.tl
 [`cosmic.web`]: ../../cosmic/web/init.tl
 [`Hash.equal`]: ../../cosmic/hash.tl

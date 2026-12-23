@@ -260,7 +260,8 @@ end
 
 --- What `query` names, across `databases`, by the first rule that
 --- matches:
---- - the public module a bare lowercase name ends (`json`, `fs`), with
+--- - the public module a bare lowercase name ends (`json`, `fs`, the
+---   guide `command-line`), with
 ---   its verb, if it is one (`test`), as a see-also line after it;
 --- - its exact matches, when it names a symbol or a module, a member of
 ---   a type an alias stands for, or a module's member written in full
@@ -276,15 +277,15 @@ end
 ---   name or are documented by (see [`respelled`]), then the rows that carry
 ---   some of them.
 function Resolve.lookup_names(view: View, query: string, as_respelled?: boolean): Lookup?, string
-  -- A bare lowercase name that ends a public module's name is that
+  -- A bare lowercase name (`command-line` for a guide) that ends a public module's name is that
   -- module (`json` is `cosmic.json`, not the internal record `json`);
   -- the symbols it names exactly follow the module (`string` is
   -- [`cosmic.string`], then [`Shape.string`]).
   local modules: {Entry} = {}
-  if query:match("^%l[%w_]*$") ~= nil then
+  if query:match("^%l[%w_%-]*$") ~= nil then
     local found_modules, modules_trouble = across(view,
-      function(db: Sqlite.Handle, _: boolean): {Entry}?, string
-        return modules_ending(db, query)
+      function(db: Sqlite.Handle, public: boolean): {Entry}?, string
+        return modules_ending(db, public, query)
       end, entry_module)
     if found_modules == nil then
       return nil, modules_trouble

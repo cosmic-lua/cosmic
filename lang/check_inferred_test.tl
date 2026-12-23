@@ -9,19 +9,9 @@ Test.policy{ grants = { { path = "lang/stdlib.d.tl", letters = "r" }, { path = "
 
 local refused = Programs.says
 
---- Checks that `source` has no error.
-local function accepted(source: string)
-  local r = Programs.run(source)
-  local first = r.errors[1]
-  assert(#r.before == 0 and first == nil, table.concat(r.before, " ") .. (if first ~= nil then first.msg else "" end) ..
-      " in\n" .. source)
-end
+local accepted = Programs.accepted
 
---- The type `name` is shown as in `source`.
-local function typed(source: string, name: string, display: string)
-  local got = Programs.type_of(source, name)
-  assert(got == display, name .. " is " .. got .. ", wanted " .. display)
-end
+local typed = Programs.typed
 
 -- the record -------------------------------------------------------------------------------------------------
 
@@ -90,6 +80,27 @@ local function test_a_mut_field_of_the_record_is_one_the_literal_writes_of_exact
   -- a `mut` field the literal lacks would be written where a read of the literal as a map misses it
   refused(tagged .. "local s = { by = 1.5 }\ns.by = 2.5\nlocal t: Tagged = s\n", "not_assignable", "has no field `mut note",
     "write the literal against `Tagged` where it is made (`local s: Tagged = { ... }`)")
+end
+
+local function test_a_field_the_program_assigns_is_no_fixed_one_that_a_test_narrows()
+  -- A test of a fixed field holds across a call, and the literal's own name may write the field there.
+  local job = "local enum Kind\n  \"a\"\n  \"b\"\nend\nlocal record Job\n  note: string?\n  kind: Kind\n  size: integer\nend\n" ..
+    "local function note(): string?\n  return \"n\"\nend\nlocal function kind(): Kind\n  return \"a\"\nend\n" ..
+    "local mine = { note = note(), kind = kind(), size = 1 }\n"
+  local use = "local job: Job = mine\n"
+  accepted(job .. use)
+  refused(job .. "mine.note = nil\n" .. use, "not_assignable", "the program assigns `note`",
+    "or declare `mut note` in `Job` and write the literal against it (`local mine: Job = { ... }`)")
+  refused(job .. "mine.kind = \"b\"\n" .. use, "not_assignable", "the program assigns `kind`")
+  -- nor one whose own fields a path through it narrows
+  refused(job .. "local record Outer\n  job: Job\nend\nlocal held: Job = { note = nil, kind = \"a\", size = 1 }\n" ..
+      "local outer = { job = held }\nouter.job = held\nlocal o: Outer = outer\n", "not_assignable", "the program assigns `job`")
+  accepted("local record Pos\n  x: number\nend\nlocal record View\n  pos: Pos\nend\nlocal a: Pos = { x = 1.0 }\n" ..
+      "local state = { pos = a }\nstate.pos = a\nlocal v: View = state\n")
+  -- no test says which integer it is
+  accepted(job .. "mine.size = 2\n" .. use)
+  -- the type the literal's own field keeps is none a test narrows
+  accepted("local record Job\n  note: string?\nend\nlocal mine = { note = \"n\" }\nmine.note = \"m\"\n" .. use)
 end
 
 local function test_a_literal_written_against_an_inferred_record_is_named_by_its_fields()

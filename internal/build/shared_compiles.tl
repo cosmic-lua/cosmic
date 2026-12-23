@@ -121,8 +121,8 @@ local variable <const>: Env.Name = "COSMIC_BUILD_CACHE"
 --- states of cosmic's own tree.
 local kept_bytes <const> = 256 * 1024 * 1024
 
---- How long a row no build uses is kept: thirty days.
-local kept_ns <const> = Clock.hours(30 * 24)
+--- How long a row no build uses is kept.
+local kept_ns <const> = shared_sqlite.KEPT_NS
 
 --- The table rows are in, named by the format's version, which any
 --- change to the table's shape or to what a row holds bumps. A later
@@ -683,10 +683,10 @@ function shared_compiles.settle(cache: shared_compiles.Cache, owed: shared_compi
   return true, ""
 end
 
---- What a copy that compiles cosmic's own tree holds at its most, with room to spare: 1.1 GB measured, as the build
---- itself holds compiling them all. A host is given no more copies than it has memory for
+--- What a copy that compiles cosmic's own tree holds at its most, with room to spare: 450 MB measured, of a cold
+--- `cosmic check .` in two copies; one that parses, 200 MB. A host is given no more copies than it has memory for
 --- ([`fanout.copies`]).
-local copy_bytes <const> = 1536 * 1024 * 1024
+local copy_bytes <const> = 768 * 1024 * 1024
 
 --- A size no copy's file reaches: nothing is evicted from one.
 local unbounded <const> = 1 << 40
@@ -848,6 +848,8 @@ local function statics_at(path?: string): importer.Shared.Statics?
       shared_compiles.close(cache)
       open.cache = nil
     end
+    if why:find(path, 1, true) == nil then why = path .. ": " .. why end
+    why = why .. shared_sqlite.mend(path, why)
     local _, _ = log:complain("build: shared compressions: " .. why ..
         "; writing without them (" .. variable .. "=0 turns them off)")
   end
@@ -896,13 +898,15 @@ function shared_compiles.for_build(environment?: {string:string}): importer.Shar
   if path ~= nil then open.cache, trouble = shared_compiles.open(path) end
   local function drop(why: string)
     local cache = open.cache
-    -- TODO: retire broken caches automatically once cache-wide lifetime
-    -- ownership and identity checks can exclude concurrent users and replacements.
     if cache ~= nil then
       shared_compiles.close(cache)
       open.cache = nil
     end
     open.dropped = true
+    if path ~= nil then
+      if why:find(path, 1, true) == nil then why = path .. ": " .. why end
+      why = why .. shared_sqlite.mend(path, why)
+    end
     local _, _ = log:complain("build: shared compiles: " .. why ..
         "; building without them (" .. variable .. "=0 turns them off)")
   end

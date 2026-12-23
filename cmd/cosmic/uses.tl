@@ -14,6 +14,7 @@ local docs_verb = require("cmd.cosmic.docs")
 local logger = require("internal.build.logger")
 local narrow = require("internal.build.narrow")
 local verb_spec = require("cmd.cosmic.verb_spec")
+local TerminalText = require("internal.build.terminal_text")
 local log = logger.log
 
 local record uses_verb
@@ -44,17 +45,17 @@ local function run_unused(words: {string}, json: boolean): integer
   local view, view_trouble = docs.view(sources.handles, sources.public)
   if view == nil then
     log:complain("uses: " .. view_trouble)
-    return 1
+    return 5
   end
   local found, trouble = Doc.unused(view)
   if found == nil then
     log:complain("uses: " .. tostring(trouble))
-    return 1
+    return 5
   end
   local root, root_trouble = Fs.absolute(".")
   if root == nil then
     log:complain("uses: " .. tostring(root_trouble))
-    return 1
+    return 5
   end
   local paths = narrow.paths(root, words)
   local shown = 0
@@ -68,7 +69,7 @@ local function run_unused(words: {string}, json: boolean): integer
         json_line({ path = unused.file, line = unused.line, module = unused.module, symbol = unused.symbol,
           own_file = unused.own_file, tests = unused.tests })
       else
-        log:say(unused.file .. ":" .. tostring(unused.line) .. ": " .. unused.symbol .. " (" .. where .. ")")
+        log:say(TerminalText.lines(unused.file .. ":" .. tostring(unused.line) .. ": " .. unused.symbol .. " (" .. where .. ")"))
       end
       shown = shown + 1
     end
@@ -100,6 +101,7 @@ local function run_uses(argv: {string}): integer
   local query = parsed.words[1] or ""
   if query == "" then
     log:complain("uses: which symbol? as declared (Fs.read) or by its last name (read), " ..
+        "which module (cosmic.fs), " ..
         "or which file (doc/writing.md, doc/writing.md#heading)")
     return 2
   end
@@ -115,12 +117,12 @@ local function run_uses(argv: {string}): integer
   local view, view_trouble = docs.view(sources.handles, sources.public)
   if view == nil then
     log:complain("uses: " .. view_trouble)
-    return 1
+    return 5
   end
   local found, trouble = Doc.uses(view, query)
   if found == nil then
     log:complain("uses: " .. tostring(trouble))
-    return 1
+    return 5
   end
   local words: mut {string} = {}
   for slot, word in ipairs(parsed.words) do
@@ -129,7 +131,7 @@ local function run_uses(argv: {string}): integer
   local root, root_trouble = Fs.absolute(".")
   if root == nil then
     log:complain("uses: " .. tostring(root_trouble))
-    return 1
+    return 5
   end
   local paths = narrow.paths(root, words)
   local shown = 0
@@ -143,7 +145,7 @@ local function run_uses(argv: {string}): integer
         json_line({ path = use.from_file, line = use.line, link = use.link, module = use.module, symbol = use.symbol,
           file = use.path, anchor = use.anchor })
       else
-        log:say(use.from_file .. ":" .. tostring(use.line) .. ": " .. (if use.link then "link " else "" end) .. target)
+        log:say(TerminalText.lines(use.from_file .. ":" .. tostring(use.line) .. ": " .. (if use.link then "link " else "" end) .. target))
       end
       shown = shown + 1
     end

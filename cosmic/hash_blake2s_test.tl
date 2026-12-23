@@ -7,20 +7,13 @@
 local Codec = require("cosmic.codec")
 local Hash = require("cosmic.hash")
 local Test = require("cosmic.test")
+local CryptoFixture = require("internal.build.crypto_fixture")
 
 local function unhex(hex: string): string
   return (assert(Codec.unhex(hex)))
 end
 
---- `n` bytes counting up from `start`, wrapping at 256: the inputs the
---- Go generator used.
-local function seq(n: integer, start: integer): string
-  local bytes: mut {string} = {}
-  for i = 0, n - 1 do
-    bytes[#bytes + 1] = string.char((start + i) % 256)
-  end
-  return table.concat(bytes)
-end
+local seq = CryptoFixture.counting
 
 local function test_blake2s_matches_rfc_7693()
   -- RFC 7693 appendix B.

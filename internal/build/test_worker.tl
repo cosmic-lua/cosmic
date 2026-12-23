@@ -51,24 +51,27 @@ else
 end
 
 local record worker
+  --- The lines of one module a report names, kept as the text that spells them: a run of the suite reads some
+  --- hundred thousand of them, each once ([`worker.decode`]), and a table of every line of each took gigabytes.
+  --- Never changed, and one table for every report that spells the module's lines alike.
+  record Lines
+    --- As a row of hits writes them ([`internal.build.test_hits`]'s `row_line`).
+    runs: string
+    largest: integer
+    --- How many lines that is.
+    count: integer
+  end
+
   --- What one worker found, as the runner reads it back.
   record Report
     mut loaded: boolean
     mut passed: boolean
     mut message: string
     mut elapsed_ns: integer
-    mut load_hits: Coverage.Hits
-    mut test_hits: Coverage.Hits
-    --- The lines of each module of `load_hits` and of `test_hits` as a row of hits writes them, where the report
-    --- wrote them so (ascending, comma-separated, each run of adjacent lines as its first, a `+` and how many follow
-    --- it): what the runner spells the test's row of without listing, sorting and joining them again
-    --- ([`internal.build.test`]'s `take_hits`). Shared as the hits are, so never changed.
-    mut load_runs?: mut {string:string}
-    mut test_runs?: mut {string:string}
-    --- The largest line of each module of `load_hits` and of `test_hits`, as the report was read
-    --- ([`internal.build.test`]'s `place_hits`). Shared as the hits are, so never changed.
-    mut load_largest?: mut {string:integer}
-    mut test_largest?: mut {string:integer}
+    --- The lines each module ran while the test's module loaded, and while the test ran, as [`worker.decode`] read
+    --- them: the runner's. A worker writes its own beside its report ([`worker.encode`]) and leaves these empty.
+    mut load_hits: {string:worker.Lines}
+    mut test_hits: {string:worker.Lines}
     --- The name of every module in the worker's `package.loaded` once
     --- its test has run, sorted: what it ran, which `judge` holds to
     --- what a key holds of it (`loads`).
@@ -129,7 +132,7 @@ local record worker
   --- One value that crossed a typed boundary of a checked run
   --- ([`importer.compile`]'s `checks`) as a kind its declared type does
   --- not admit, which the run reports, and fails where it is a parameter
-  --- declared under "cosmic/" ([`worker.install_checks`]). `at` is the place
+  --- declared under "cosmic/" or "internal/cosmic/" ([`worker.install_checks`]). `at` is the place
   --- that sent it: the caller's file and line for a parameter, the `return`
   --- or the write for a return value and a field. The same boundary, place
   --- and kinds again count up `count`.
@@ -335,7 +338,8 @@ local record worker
 
   install_checks: function()
   hooks_held: function(): boolean
-  time_bench: function(fn: function(...: any): (any...), directory: string, target_ns: integer,
+  next_operations: function(n: integer, took_ns: integer, target_ns: integer): integer
+  time_bench: function(fn: function(Bench.B), directory: string, target_ns: integer,
     rounds: integer): Timing
   --- Crosses a boundary by hand, as the Lua of a checked function does by calling the `__cosmic_tc` that [`install_checks`]
   --- defines ([`lang.boundary_checks`]): `text` is the spec ("p" parameters, "r" return values, "f" a field written) and
@@ -359,7 +363,7 @@ worker.report_fd = 3
 worker.go_on = "g"
 worker.stop = "s"
 
-local HEADER <const> = "cosmic-test-report-6"
+local HEADER <const> = "cosmic-test-report-7"
 -- A second in nanoseconds, which a timeout is counted in: cosmic.clock,
 -- whose `seconds` this is, is no module the harness may reach
 -- (internal/build/harness_epoch.tl's `library`).
@@ -405,7 +409,7 @@ worker.loads = {
 -- module's table, which a test whose closure holds it shares.
 local hex = key_parts.hex
 local runs_of = raw_text.runs
-local line_set = raw_text.line_set
+local runs_end = raw_text.runs_end
 local unhex_either = key_parts.unhex
 
 --- The bytes `hex` spelled, or nil for text it would not have written.
@@ -440,12 +444,14 @@ end
 --- function, or the field), and for each value the kinds its declared type
 --- admits (after the parameter's name and "=" for "p"; "-" for a value not
 --- checked), joined by "|" (`type`'s
---- names, and "integer" for a number that `math.type` says is one). The
+--- names, "integer" for a number that `math.type` says is one, and
+--- "class C" for an instance of the class C, which the test ahead of the
+--- call has read, so a value that reaches the hook is none). The
 --- hook returns the values (the first, for a field) and records a value of
 --- another kind: "absent" for a return value the `return` gave none of,
 --- which Lua reads as nil, apart from a nil it gave. A violation is
 --- recorded, and the value passes on, except where the check is in the
---- standard library (a place under "cosmic/"): the call raises "parameter
+--- standard library (a place under "cosmic/" or "internal/cosmic/"): the call raises "parameter
 --- violated at <caller>: parameter <name> of <function> (<declaration>) is
 --- <kind>, declared <kinds>" (or "return value violated", "field violated",
 --- for a `return` of a declared list and a field written there, outside a
@@ -512,7 +518,7 @@ end
 local LIBRARY <const> = "cosmic/"
 local INTERNALS <const> = "internal/cosmic/"
 --- What the raise names a violation of, by the kind of its check.
-local VIOLATED <const>: {string: string} = { p = "parameter", r = "return value", f = "field" }
+local VIOLATED <const>: {string: string} = { p = "parameter", r = "return value", f = "field", l = "local" }
 
 -- The violation `note` last met, which the hook reads after it, since `note` runs under a `pcall`.
 local record Latest
@@ -540,23 +546,21 @@ local function parse_check(text: string): Check
   if spec_kind == nil or spec_at == nil then lua_error("a check of no place") end
   local check: Check = { kind = spec_kind, at = spec_at, name = "", n = 0, labels = {},
     declared = {}, kinds = {}, integral = {}, members = {}, memo = {} }
-  if check.kind ~= "p" and check.kind ~= "r" and check.kind ~= "f" then
+  if check.kind ~= "p" and check.kind ~= "r" and check.kind ~= "f" and check.kind ~= "l" then
     error("a check of no kind")
   end
   -- What is left of `fields` after the kind, the place and any name is one field for each position.
   lua_remove(fields, 1)
   lua_remove(fields, 1)
-  if check.kind == "p" or check.kind == "f" or check.kind == "r" then
-    local name = fields[1]
-    if name == nil then lua_error("a check of no name") end
-    check.name = name
-    lua_remove(fields, 1)
-  end
+  local name = fields[1]
+  if name == nil then lua_error("a check of no name") end
+  check.name = name
+  lua_remove(fields, 1)
   for index, field in lua_ipairs(fields) do
     local label, declared = field, field
-    if check.kind == "p" then
+    if check.kind == "p" or check.kind == "l" then
       local parameter, kinds_text = lua_match(field, "^([^=]*)=(.*)$")
-      if parameter == nil or kinds_text == nil then lua_error("a parameter of no kinds") end
+      if parameter == nil or kinds_text == nil then lua_error("a name of no kinds") end
       label, declared = parameter, kinds_text
     elseif check.kind == "r" then
       label = "return value " .. tostring(index)
@@ -672,10 +676,12 @@ local function note(check: Check, index: integer, value: any, absent: boolean)
     target = "parameter " .. label .. " of " .. check.name .. " (" .. check.at .. ")"
   elseif check.kind == "r" then
     target = label .. " of " .. check.name
+  elseif check.kind == "l" then
+    target = "local " .. label
   else
     target = "field " .. check.name
   end
-  local met: worker.Violation = { kind = if check.kind == "p" then "parameter" elseif check.kind == "r" then "return" else "field" end,
+  local met: worker.Violation = { kind = if check.kind == "p" then "parameter" elseif check.kind == "r" then "return" elseif check.kind == "l" then "local" else "field" end,
     at = at, target = target, declared = declared, actual = actual, count = 1 }
   keep(sites, at, met)
   latest.met = met
@@ -793,7 +799,7 @@ local function hook(_: integer, text: string, ...: any): any...
         -- Reachable only when recording runs out of memory; the row keeps the verdict out, which fails safe.
         if not noted then note_unreadable("a violation it could not record", check.at) end
         local met = latest.met
-        -- A parameter declared under cosmic/ or internal/cosmic/, or a return value or a field written in its library code (not a test,
+        -- A parameter declared under cosmic/ or internal/cosmic/, or a return value, a field written or a local in its library code (not a test,
         -- which writes a wrong value on purpose to see it refused), that meets a kind its declaration refuses ends the
         -- call, at the first one: either the code or the declaration is wrong, and both are fixed.
         if noted and (lua_sub(check.at, 1, #LIBRARY) == LIBRARY or lua_sub(check.at, 1, #INTERNALS) == INTERNALS) and
@@ -872,7 +878,8 @@ end
 -- raises as the fork's "n" check does, since the checker's own conclusion
 -- was wrong there: a kind `taken` names (joined by ","; no kind is part of
 -- another's name), a string that is no member of `strings`, a table of another
--- metatable than the `classes`', a table whose field `tag` is none of `tags`.
+-- metatable than the `classes`', a table whose field `tag` is none of `tags`, or, where `tag` is "", one that has none
+-- of the fields `tags` names.
 -- `at` is the place of the read; a call that gives none is placed by the frame
 -- that made it.
 local tag_sets: mut {string: {string: boolean}} = {}
@@ -894,6 +901,16 @@ local function among_joined(tags: string, field: any): boolean
   return set[field] == true
 end
 
+--- Whether the table `v` has one of the fields joined by "," in `names`.
+local function has_one(v: {string:any}, names: string): boolean
+  -- Most often one: a union narrowed to a member.
+  if lua_find(names, ",", 1, true) == nil then return v[names] ~= nil end
+  for name in gmatch(names, "[^,]+") do
+    if v[name] ~= nil then return true end
+  end
+  return false
+end
+
 local function fact(v: any, taken?: string, name: string, strings?: {string}, classes?: {any}, tag?: string,
                     tags?: {string} | string, at?: string): any
   if taken == nil then return v end
@@ -913,7 +930,12 @@ local function fact(v: any, taken?: string, name: string, strings?: {string}, cl
     if classes ~= nil and not of_class(v, classes) then
       fact_broken(at or raw_errors.where(2) or "?", name, "a table of one of its classes", "a table of another class")
     end
-    if tag ~= nil and tags ~= nil then
+    if tag == "" and tags is string then
+      if not has_one(v, tags) then
+        fact_broken(at or raw_errors.where(2) or "?", name, "a table that has " .. (lua_gsub(tags, ",", " or ")),
+          "a table that has none")
+      end
+    elseif tag ~= nil and tags ~= nil then
       local field = v[tag]
       if tags is string then
         if not among_joined(tags, field) then
@@ -998,12 +1020,16 @@ function worker.observed(): worker.ChildLoads
   return { processes = 1, modules = modules, all = all }
 end
 
+--- Taken as the module loads, so that a test which holds the clock
+--- ([`cosmic.clock.testing`]) is still timed by the host's.
+local host_clock <const> = sys.clock_gettime
+
 --- The monotonic clock, in nanoseconds, straight from the binding.
 --- internal.build.declared_key spells the same five lines, as cosmic.clock's
 --- monotonic_ns does: a harness module reaches the clock through the raw
 --- binding, and cosmic.clock is no library module the harness may load.
 local function monotonic_ns(): integer
-  local reading, trouble = sys.clock_gettime(sys.CLOCK_MONOTONIC)
+  local reading, trouble = host_clock(sys.CLOCK_MONOTONIC)
   if reading == nil then error("clock_gettime(CLOCK_MONOTONIC): " .. trouble, 2) end
   return reading
 end
@@ -1011,13 +1037,28 @@ end
 --- The most operations a bench's batch is sized to: a body that ignores its `n` never reaches the target.
 local most_operations <const> = 1 << 30
 
---- Times the bench `fn` ([`internal.build.test_names`]'s `bench_*`): doubles the `n` it is handed from 1 until a batch takes
---- `target_ns`, then times `rounds` batches of that `n`. A batch's clock starts after a full collection, and again
+--- The shortest batch whose rate sizes the next ([`worker.next_operations`]): one shorter is mostly noise.
+local measured_ns <const> = 1000 * 1000
+
+--- The `n` to try after a batch of `n` took `took_ns`, under `target_ns`: what the batch's rate says takes the target
+--- and a fifth more, so that noise seldom leaves the next short of it. It is twice `n` where the batch's rate says little:
+--- a batch under [`measured_ns`], or one of a single operation, which a body may run on a smaller fixture.
+function worker.next_operations(n: integer, took_ns: integer, target_ns: integer): integer
+  local wanted = n * 2.0
+  if n > 1 and took_ns >= measured_ns then
+    wanted = math.max(n * 1.2 * target_ns / took_ns, n + 1)
+  end
+  return math.floor(math.min(wanted, most_operations))
+end
+
+--- Times the bench `fn` ([`internal.build.test_names`]'s `bench_*`): hands it a growing `n` from 1
+--- ([`worker.next_operations`]) until a batch takes `target_ns`, then times batches of that `n`, `rounds` of them with
+--- the one that took it. A batch's clock starts after a full collection, and again
 --- at each `b.reset()` the body calls, so the work before its loop is not counted. Each batch is handed an empty
 --- directory of its own under `directory`, removed after it, so a body that sets up files there finds none of the
 --- last batch's. Raises what the body raised.
 --- Inlined here, not in cosmic.bench, since a worker loads only the harness's modules ([`worker.loads`]).
-function worker.time_bench(fn: function(...: any): (any...), directory: string, target_ns: integer,
+function worker.time_bench(fn: function(Bench.B), directory: string, target_ns: integer,
                            rounds: integer): worker.Timing
   local function batch(n: integer): integer, integer
     local dir = directory .. "/bench-batch"
@@ -1035,24 +1076,30 @@ function worker.time_bench(fn: function(...: any): (any...), directory: string, 
     return took, b.bytes
   end
   local n = 1
-  while (batch(n)) < target_ns do
-    n = n * 2
-    if n > most_operations then
-      error(string.format("with b.n doubled to %d, one call took under %d ns: does its body run b.n times?",
+  local took, bytes = batch(n)
+  while took < target_ns do
+    if n >= most_operations then
+      error(string.format("with b.n raised to %d, one call took under %d ns: does its body run b.n times?",
         most_operations, target_ns), 0)
     end
+    n = worker.next_operations(n, took, target_ns)
+    took, bytes = batch(n)
   end
-  local batches: mut {integer} = {}
-  local bytes = 0
-  for round = 1, rounds do
-    batches[round], bytes = batch(n)
+  local batches: mut {integer} = { took }
+  while #batches < rounds do
+    took, bytes = batch(n)
+    batches[#batches + 1] = took
   end
   return { n = n, bytes = bytes, batches = batches }
 end
 
---- One more than the most lines a run of a report's hits names ([`worker.decode`] refuses a longer one): no chunk the
---- core loads holds this many instructions, nor a source this many lines.
-local longest_run <const> = 1 << 24
+--- The most lines the hits of one report name together ([`worker.decode`] refuses one that names more): some twenty
+--- times what the test of cosmic's own that names the most does, 56,628. A run of lines is a few bytes however long it
+--- is, and the runner spells out each at some 25 bytes, so the size of a report bounds nothing.
+-- TODO: bound what the reports of one run name together too, once a run knows the last line each path can have (a
+-- module's, by its text and its bytecode, and a C file's, by the core's own list): a line past it, or of a path that
+-- is neither, would then be dropped before it is spelled, where today each report adds up to 26 MB to the runner.
+local most_lines <const> = 1 << 20
 
 --- The `load-hit` lines of a forking worker's load, spelled once before its copies fork: every copy reports the same
 --- load, and spelling it again in each made each test pay for its module's whole load. Nil where none is spelled, or
@@ -1064,7 +1111,6 @@ end
 local load_lines: LoadLines? = nil
 
 local function encode_hits(lines: mut {string}, tag: string, hits: Coverage.Hits)
-  if hits == nil then return end -- checked: compare_disjoint
   local spelled = load_lines
   if tag == "load-hit" and spelled ~= nil and spelled.hits == hits then
     for _, line in ipairs(spelled.lines) do
@@ -1082,7 +1128,7 @@ local function encode_hits(lines: mut {string}, tag: string, hits: Coverage.Hits
     local hit_lines = hits[path]
     if hit_lines == nil then lua_error("a path listed from hits is in hits", 0) end
     -- Each run of consecutive lines as its first, a `+` and how many follow it, as the runner's row spells it
-    -- ([`internal.build.test`]'s `runs_of`), so the runner writes the row of the text it was given. A module with
+    -- ([`internal.cosmic.text`]'s `runs`), so the runner writes the row of the text it was given. A module with
     -- no line hit names none: an empty list of lines is no report.
     local spelled_runs = runs_of(hit_lines)
     if spelled_runs ~= "" then
@@ -1157,18 +1203,23 @@ local function child_hits(directory: string, into: Coverage.Tally): worker.Child
 end
 
 --- The report as text: a header, one line per fact, and a closing line
---- whose absence says the worker never finished writing it.
-function worker.encode(report: worker.Report): string
+--- whose absence says the worker never finished writing it. `load_ran` and `test_ran` are the lines the worker's load
+--- and its test ran, which `report` does not hold.
+function worker.encode(report: worker.Report, load_ran?: Coverage.Hits, test_ran?: Coverage.Hits): string
   local lines: mut {string} = { HEADER,
     "loaded " .. (if report.loaded then "1" else "0" end),
     "passed " .. (if report.passed then "1" else "0" end),
     "elapsed " .. tostring(report.elapsed_ns),
     "message " .. hex(report.message),
   }
-  encode_hits(lines, "load-hit", report.load_hits)
-  encode_hits(lines, "test-hit", report.test_hits)
-  for _, name in ipairs(report.modules) do
-    table.insert(lines, "module " .. hex(name))
+  encode_hits(lines, "load-hit", load_ran or {})
+  encode_hits(lines, "test-hit", test_ran or {})
+  if #report.modules > 0 then
+    local names: mut {string} = {}
+    for i, name in ipairs(report.modules) do
+      names[i] = hex(name)
+    end
+    table.insert(lines, "modules " .. table.concat(names, ","))
   end
   local skipped = report.skipped
   if skipped ~= nil and skipped ~= "" then
@@ -1213,48 +1264,46 @@ function worker.encode(report: worker.Report): string
   return table.concat(lines, "\n") .. "\n"
 end
 
---- The hits of every line a report held, by the text that spelled it: every
---- worker of a module reports the same lines for what its load ran, so
---- one run reads each once, and the runner can tell a line it has folded
---- by its table ([`internal.build.test`]'s `take_hits`). The memo outlives a run,
---- which is safe since a table is a function of the text that keys it and
---- is never changed; the runner's own memos of what it did with one are
---- a run's.
-local record DecodedHit
+--- The hits of every line a report held, by the hex of its module's path, then by the text of its lines: every
+--- worker of a module reports the same lines for what its load ran, so one run reads each once, and the runner can
+--- tell a line it has folded by its table ([`internal.build.test_hits`]'s `take`). The memo outlives a run, which is
+--- safe since a table is a function of the text that keys it and is never changed; the runner's own memos of what
+--- it did with one are a run's.
+local record DecodedPath
   path: string
-  lines: {integer:boolean}
-  --- The text of the lines, where it wrote them as a row of hits writes them: ascending, and no run that could be
-  --- joined to the one before it ([`worker.Report`]'s `test_runs`). Nil where it wrote them otherwise.
-  runs?: string
-  largest: integer
+  lines: mut {string:worker.Lines}
 end
-local decoded_hits: mut {string:DecodedHit} = {}
+local decoded_paths: mut {string:DecodedPath} = {}
 
---- The hits one line of a report spells, `rest` being the line past its tag: a path in hex, then its lines,
---- comma-separated, each a number or a run (its first, a `+` and how many follow it). Nil where it spells none.
-local function decoded_hit(rest: string): DecodedHit?
-  local known = decoded_hits[rest]
-  if known ~= nil then return known end
-  local path, numbers = rest:match("^([0-9a-f]*) ([0-9,+]*)$")
-  local decoded = if path ~= nil then unhex(path) else nil end
-  if decoded == nil or numbers == nil then return nil end
-  -- Every item a line or a run, none empty, and none a run longer than the instructions of a chunk can be.
-  local per_line, largest, canonical = line_set(numbers, longest_run)
-  if per_line == nil then return nil end
-  local made: DecodedHit = { path = decoded, lines = per_line, runs = if canonical then numbers else nil end,
-    largest = largest }
-  decoded_hits[rest] = made
-  return made
+--- The hits one line of a report spells: `spelled`, a path in hex, and `runs`, its lines as a row of hits writes
+--- them. Nil where it spells none, or more than [`most_lines`].
+local function decoded_hit(spelled: string, runs: string): string?, worker.Lines?
+  local known = decoded_paths[spelled]
+  if known == nil then
+    local path = unhex(spelled)
+    if path == nil then return nil, nil end
+    known = { path = path, lines = {} }
+    decoded_paths[spelled] = known
+  end
+  local lines = known.lines[runs]
+  if lines == nil then
+    -- As the encoder writes them, and no more than a report may name.
+    local largest, count = runs_end(runs, most_lines)
+    if largest == nil or count == nil then return nil, nil end
+    lines = { runs = runs, largest = largest, count = count }
+    known.lines[runs] = lines
+  end
+  return known.path, lines
 end
 
 --- The hits of one load, by the lines of a report that spelled them all: the workers of one module's tests each
 --- report its load's lines again, the same text, so each of the newest few is read once and returned as one table,
---- by which the runner knows a load it has placed and folded ([`internal.build.test`]'s `finish`).
+--- by which the runner knows a load it has folded ([`internal.build.test`]'s `finish`).
 local record DecodedLoad
   text: string
-  hits: Coverage.Hits
-  runs: mut {string:string}
-  largest: mut {string:integer}
+  hits: {string:worker.Lines}
+  --- How many lines they are together.
+  count: integer
 end
 local decoded_loads: mut {DecodedLoad} = {}
 
@@ -1264,6 +1313,26 @@ local loads_kept <const> = 8
 --- The first tag of a report's lines of hits, as a line begins with it.
 local load_hit <const> = "\nload-hit "
 
+--- The tag of the lines of hits after those, as a line begins with it.
+local test_hit <const> = "\ntest-hit "
+
+--- Puts in `hits` those `block` spells, lines that each begin with a newline and `tag`, one of the two above, and
+--- returns how many lines of modules they name. Nil where a line of it is no whole one, which the reader of a report's
+--- every line then says of it.
+local function decode_block(block: string, tag: string, hits: mut {string:worker.Lines}): integer?
+  local read, count = 0, 0
+  -- One match a line, over the whole block: a run reads a million of them.
+  for spelled, runs in block:gmatch((tag:gsub("%-", "%%-")) .. "([0-9a-f]*) ([0-9,+]*)") do
+    if runs == nil then return nil end
+    local path, lines = decoded_hit(spelled, runs)
+    if path == nil or lines == nil then return nil end
+    hits[path] = lines
+    count = count + lines.count
+    read = read + #tag + #spelled + 1 + #runs
+  end
+  return if read == #block then count else nil end
+end
+
 --- The hits `block` spells, lines of `load-hit` each beginning with a newline, as one table: the one returned
 --- for the same text before, while it is remembered. Nil where a line of it is no whole `load-hit`, which the
 --- reader of a report's every line then says of it.
@@ -1271,33 +1340,43 @@ local function decoded_load(block: string): DecodedLoad?
   for _, known in ipairs(decoded_loads) do
     if known.text == block then return known end
   end
-  local hits: mut {string:{integer:boolean}} = {}
-  local runs: mut {string:string} = {}
-  local largest: mut {string:integer} = {}
-  for line in block:gmatch("[^\n]+") do
-    if line:sub(1, #load_hit - 1) ~= load_hit:sub(2) then return nil end
-    local known = decoded_hit(line:sub(#load_hit))
-    if known == nil then return nil end
-    hits[known.path] = known.lines
-    largest[known.path] = known.largest
-    local spelled = known.runs
-    if spelled ~= nil then runs[known.path] = spelled else runs[known.path] = nil end
-  end
-  local made: DecodedLoad = { text = block, hits = hits, runs = runs, largest = largest }
+  local hits: mut {string:worker.Lines} = {}
+  local count = decode_block(block, load_hit, hits)
+  if count == nil then return nil end
   if #decoded_loads >= loads_kept then table.remove(decoded_loads, 1) end
+  local made: DecodedLoad = { text = block, hits = hits, count = count }
   decoded_loads[#decoded_loads + 1] = made
   return made
 end
 
---- The name each `module` line's hex spells, by the hex, as read before: every report names the hundreds of modules
---- its worker loaded, most of them those of every other worker of its module, and the names are few.
-local module_names: mut {string:string} = {}
+--- The modules a `modules` line names, by the text past its tag: the tests of a module load the same hundreds of
+--- modules but for a few, so each of the newest few lists is read once and returned as one table.
+local record DecodedModules
+  text: string
+  names: mut {string}
+end
+local decoded_modules: mut {DecodedModules} = {}
+
+--- The modules `rest` names, the hex of each name, joined by commas. Nil where it is no such list.
+local function modules_named(rest: string): mut {string}?
+  for _, known in ipairs(decoded_modules) do
+    if known.text == rest then return known.names end
+  end
+  local names: mut {string} = {}
+  for spelled in (rest .. ","):gmatch("([^,]*),") do
+    local name = unhex(spelled)
+    if name == nil or name == "" then return nil end
+    names[#names + 1] = name
+  end
+  if #decoded_modules >= loads_kept then table.remove(decoded_modules, 1) end
+  decoded_modules[#decoded_modules + 1] = { text = rest, names = names }
+  return names
+end
 
 --- Reads a report back; nil and why when it is not a whole one. The
---- tables of its `load_hits` and `test_hits`, and of their runs, are
+--- tables of its `load_hits`, `test_hits` and `modules` are
 --- shared with every other report read, so a caller does not change them:
---- `load_hits`, `load_runs` and `load_largest` are the one table each for every report
---- whose load's lines are the same text ([`decoded_load`]).
+--- `load_hits` is the one table for every report whose load's lines are the same text ([`decoded_load`]).
 function worker.decode(text: string): worker.Report?, string
   if text == nil or text == "" then return nil, "no report" end -- checked: compare_disjoint
   local report: worker.Report = {
@@ -1306,9 +1385,13 @@ function worker.decode(text: string): worker.Report?, string
     asserted = 0, deliberate = "",
   }
   -- The load's lines, which [`worker.encode`] writes together, are read as one: from the first to the line before
-  -- the next that begins otherwise. `shared` says `report.load_hits` is that table, which is copied before a
-  -- `load-hit` line met apart from them is added.
-  local shared = false
+  -- the next that begins otherwise. A `load-hit` line met apart from them is added to a copy, `loaded`: the table
+  -- of those read together is every report's.
+  local loaded: mut {string:worker.Lines}? = nil
+  local tested: mut {string:worker.Lines} = {}
+  report.test_hits = tested
+  -- How many lines its hits name so far, a module named twice counted twice.
+  local named = 0
   local from = text:find(load_hit, 1, true)
   -- Lines after the report's end are read where they stand, which refuses them.
   local ending = text:find("\nend\n", 1, true)
@@ -1316,8 +1399,26 @@ function worker.decode(text: string): worker.Report?, string
     local past = text:find("\n[^l]", from + 1) or #text
     local block = decoded_load(text:sub(from, past - 1))
     if block ~= nil then
-      report.load_hits, report.load_runs, report.load_largest, shared = block.hits, block.runs, block.largest, true
+      report.load_hits = block.hits
+      named = named + block.count
       text = text:sub(1, from) .. text:sub(past + 1)
+    end
+  end
+  -- The test's own lines, written together too. Where one is malformed, every line is read below, which says which.
+  local test_from = text:find(test_hit, 1, true)
+  ending = text:find("\nend\n", 1, true)
+  if test_from ~= nil and (ending == nil or test_from < ending) then
+    local past = text:find("\n[^t]", test_from + 1) or #text
+    local read: mut {string:worker.Lines} = {}
+    -- `timing` begins as they do.
+    local other = text:find("\nt[^e]", test_from + 1)
+    if other ~= nil and other < past then past = other end
+    local count = decode_block(text:sub(test_from, past - 1), test_hit, read)
+    if count ~= nil then
+      named = named + count
+      tested = read
+      report.test_hits = read
+      text = text:sub(1, test_from) .. text:sub(past + 1)
     end
   end
   local first = true
@@ -1342,46 +1443,29 @@ function worker.decode(text: string): worker.Report?, string
       elseif tag == "message" then
         report.message = unhex(rest) or ""
       elseif tag == "load-hit" or tag == "test-hit" then
-        if tag == "load-hit" and shared then
-          local own: mut {string:{integer:boolean}} = {}
-          for path, lines in pairs(report.load_hits) do
-            own[path] = lines
-          end
-          local own_runs: mut {string:string} = {}
-          for path, runs in pairs(report.load_runs or {}) do
-            own_runs[path] = runs
-          end
-          local own_largest: mut {string:integer} = {}
-          for path, largest in pairs(report.load_largest or {}) do
-            own_largest[path] = largest
-          end
-          report.load_hits, report.load_runs, report.load_largest, shared = own, own_runs, own_largest, false
+        local spelled, runs = rest:match("^([0-9a-f]*) ([0-9,+]*)$")
+        local path, lines: string?, worker.Lines?
+        if spelled ~= nil and runs ~= nil then path, lines = decoded_hit(spelled, runs) end
+        if path == nil or lines == nil then
+          return nil, "a malformed hit, or one of more than " .. tostring(most_lines) .. " lines: " .. line
         end
-        local into = tag == "load-hit" and report.load_hits or report.test_hits -- checked: and_ternary
-        local known = decoded_hit(rest)
-        if known == nil then return nil, "a malformed hit: " .. line end
-        into[known.path] = known.lines
-        -- A module's text is that of its last line, as its lines are: none where that line wrote none.
-        local runs: mut {string:string} = {}
-        local largest: mut {string:integer} = {}
-        if tag == "load-hit" then
-          runs, largest = report.load_runs or runs, report.load_largest or largest
-          report.load_runs, report.load_largest = runs, largest
+        named = named + lines.count
+        if tag == "test-hit" then
+          tested[path] = lines
         else
-          runs, largest = report.test_runs or runs, report.test_largest or largest
-          report.test_runs, report.test_largest = runs, largest
+          local own: mut {string:worker.Lines} = loaded or {}
+          if loaded == nil then
+            for shared_path, shared_lines in pairs(report.load_hits) do
+              own[shared_path] = shared_lines
+            end
+            loaded, report.load_hits = own, own
+          end
+          own[path] = lines
         end
-        largest[known.path] = known.largest
-        local spelled = known.runs
-        if spelled ~= nil then runs[known.path] = spelled else runs[known.path] = nil end
-      elseif tag == "module" then
-        local decoded = module_names[rest]
-        if decoded == nil then
-          decoded = unhex(rest)
-          if decoded ~= nil and decoded ~= "" then module_names[rest] = decoded end
-        end
-        if decoded == nil or decoded == "" then return nil, "a malformed module: " .. line end
-        report.modules[#report.modules + 1] = decoded
+      elseif tag == "modules" then
+        local names = modules_named(rest)
+        if names == nil then return nil, "a malformed list of modules" end
+        report.modules = names
       elseif tag == "skipped" then
         local decoded = unhex(rest)
         if decoded == nil or decoded == "" then return nil, "a malformed skip: " .. line end
@@ -1455,6 +1539,9 @@ function worker.decode(text: string): worker.Report?, string
   end
   if first then return nil, "not a test report" end
   if not finished then return nil, "the report was cut short" end
+  if named > most_lines then
+    return nil, "its hits name " .. tostring(named) .. " lines, more than the " .. tostring(most_lines) .. " a report may"
+  end
   return report, ""
 end
 
@@ -1463,20 +1550,13 @@ end
 --- closure holds ([`test_inputs.modules`]), and `tree` the set of the
 --- modules of the tree's projection. A module of the tree outside the
 --- closure is refused, since the build does not follow it and a change
---- to it would leave the test's verdict standing; anything else --
---- the core's own modules, and whatever another database a test
---- attaches holds -- is no input of the tree and loads as ever.
--- TODO: hold a module the running program carries that is no module
--- of the tree -- in a project's tree, the standard library's -- for the
--- workers that run the program whole (`store`, `tool`, and a program
--- that is no portable artifact), once their keys hold the program's own
--- modules (a digest of its `modules` and `decls` beside the runtime
--- identity, which names only the core and the pins): the key of a worker
--- on a sealed database holds them already (internal.build.test_key's `extras_digest`),
--- but today a release that changes only the standard library's Teal leaves
--- standing a verdict of one of the others that read one of them outside its
--- closure. In this tree every module the program carries is a module of
--- the tree.
+--- to it would leave the test's verdict standing; anything else is no
+--- input of the tree and loads as ever: the core's own modules, whatever
+--- another database a test attaches holds, and a module the running
+--- program carries that the tree lacks (in a project's tree, the standard
+--- library's), which every key holds ([`internal.build.declared_key`]'s
+--- `library`) and a sealed database may leave out
+--- ([`internal.build.test_key`]'s `library_of`).
 local function refusal(name: string, module_path: string, closure: {string:boolean},
                        tree: {string:boolean}): string?
   if closure[name] == true or tree[name] ~= true then return nil end
@@ -1592,7 +1672,8 @@ end
 --- the worker puts up itself: "forbid". "mounts" is its policy's start's.
 local hold_flag: {worker.Hold:string} = { forbid = "--worker-no-tool" }
 
---- Whether `policy` promises `nest`.
+--- Whether `policy` promises `nest`. [`Sandbox.nests`] says it too, but a call of it would make each worker load
+--- [`cosmic.sandbox`], which this module names only for its types.
 local function promises_nest(policy: Sandbox.Policy): boolean
   for _, grant in ipairs(policy.grants or {}) do
     if grant is Sandbox.Calls and grant.calls == "nest" then return true end
@@ -1814,7 +1895,7 @@ end
 --- carries (`carried`) that is neither in `loads` nor in the test's
 --- import closure (`closure`). A module the tool does not carry is the
 --- core's own, or Lua's, which the runtime's identity holds; one it
---- carries that is no module of the tree is the TODO above `refusal`.
+--- carries that is no module of the tree every key holds ([`internal.build.declared_key`]'s `library`).
 local function unkeyed(modules: {string}, carried: {string:boolean},
                        closure: {string:boolean}): {string}
   local listed: mut {string:boolean} = {}
@@ -2429,7 +2510,7 @@ local function restore(root: string, children: string?, kept: {string:Was}): boo
 end
 
 --- Runs each of `names`, a module's tests, in a copy of this process, one after another, and writes the runner a
---- record of each ([`worker.Forked`]). `tested` runs one test here and returns its report, `children` is where
+--- record of each ([`worker.Forked`]). `tested` runs one test here and returns its report as text, `children` is where
 --- what a test starts writes its coverage, `root` is the directory that holds all the worker can write
 --- ([`restore`]), and `before` is what
 --- [`carried`] and [`written`] returned before the module loaded, and `preface` what the load printed, nil where
@@ -2448,7 +2529,7 @@ end
 --- cannot be put back, it retires, saying why, and its namespace ends with it as a worker's does.
 ---
 --- In the copy it returns nil, the test's report written: the copy returns from [`worker.run`] as any worker does.
-local function fork_tests(names: {string}, tested: function(string): (worker.Report), children: string?,
+local function fork_tests(names: {string}, tested: function(string): string, children: string?,
                           before: string, preface: string?, root: string, asks: boolean): integer?
   local relay = worker.report_fd
   local why = ""
@@ -2556,7 +2637,7 @@ local function fork_tests(names: {string}, tested: function(string): (worker.Rep
       -- What the copy read is in its own report, as its worker's would be: it tells it nowhere else.
       if children ~= nil then Coverage.children(children) end
       if preface ~= nil and preface ~= "" then local _, _ = put(1, preface) end
-      local wrote, write_trouble = put(relay, worker.encode(tested(name)))
+      local wrote, write_trouble = put(relay, tested(name))
       if not wrote then
         complain("the test report: " .. tostring(write_trouble))
         return 2
@@ -2826,6 +2907,9 @@ function worker.run(argv: {string}): integer
     loaded = false, passed = false, message = "", elapsed_ns = 0, skipped = "",
     asserted = 0, deliberate = "", load_hits = {}, test_hits = {}, modules = {},
   }
+  -- The lines the load ran, and those the test did.
+  local load_ran: Coverage.Tally = {}
+  local test_ran: Coverage.Tally = {}
   -- Where the C hits of the processes the test starts are folded: the
   -- test's coverage once it ran, else the load's, else nowhere.
   local child_into: Coverage.Tally? = nil
@@ -2935,7 +3019,7 @@ function worker.run(argv: {string}): integer
   if load_session ~= nil then
     local hits, _ = Coverage.stop(load_session)
     if hits ~= nil then
-      report.load_hits = hits
+      load_ran = hits
       child_into = hits
     end
   end
@@ -2949,7 +3033,7 @@ function worker.run(argv: {string}): integer
       "\n  read:\n    " .. (if expected_needs == "" then "nothing" else
         expected_needs:gsub("\n", "\n    ") end)
   end
-  local function tested(chosen: string): worker.Report
+  local function tested(chosen: string): string
     report.loaded = loaded
     if not loaded then
       report.message = "the module failed to load: " .. tostring(produced)
@@ -2987,7 +3071,7 @@ function worker.run(argv: {string}): integer
         if test_session ~= nil then
           local hits, _ = Coverage.stop(test_session)
           if hits ~= nil then
-            report.test_hits = hits
+            test_ran = hits
             child_into = hits
           end
         end
@@ -3011,7 +3095,7 @@ function worker.run(argv: {string}): integer
         if bench and report.passed and target_ns ~= nil and round_count ~= nil then
           local timing: worker.Timing? = nil
           body = function(...: any): (any...)
-            timing = worker.time_bench(fn, tmp, target_ns, round_count)
+            timing = worker.time_bench(function(b: Bench.B) fn(b) end, tmp, target_ns, round_count)
           end
           local timed = confine.call(under_hold, nil, own, sandboxed)
           if timed.ok and timing ~= nil then
@@ -3059,7 +3143,7 @@ function worker.run(argv: {string}): integer
     report.modules = modules
     report.violations, report.dropped = worker.violations(), worker.dropped_violations()
     report.checked = worker.hooks_held()
-    return report
+    return worker.encode(report, load_ran, test_ran)
   end
   if forks ~= nil then
     -- A module that did not load forks nothing: each of its tests' workers says so of its own load.
@@ -3068,13 +3152,13 @@ function worker.run(argv: {string}): integer
       return 0
     end
     local spelled: mut {string} = {}
-    encode_hits(spelled, "load-hit", report.load_hits)
-    load_lines = { hits = report.load_hits, lines = spelled }
+    encode_hits(spelled, "load-hit", load_ran)
+    load_lines = { hits = load_ran, lines = spelled }
     local status = fork_tests(forks, tested, children, before, preface, writes, not own_scratch)
     if status ~= nil then return status end
     return 0
   end
-  local wrote, trouble = put(worker.report_fd, worker.encode(tested(name)))
+  local wrote, trouble = put(worker.report_fd, tested(name))
   if not wrote then
     complain("the test report: " .. tostring(trouble))
     return 2

@@ -19,11 +19,10 @@ local Array = require("cosmic.array")
 
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
-local Fake = require("cosmic.fake")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Test = require("cosmic.test")
-local Udp = require("internal.build.udp_fixture")
+local DnsQuestion = require("internal.build.dns_question_fixture")
 local sys = require("cosmic.sys")
 local SeatbeltFixture = require("internal.build.seatbelt_fixture")
 -- The main of the fake the children run, in this test's closure.
@@ -70,11 +69,7 @@ local function profile(base: {string}, more: {string}): string
   return table.concat(lines, "\n") .. "\n"
 end
 
---- The program the children run (internal/build/seatbelt_fake.tl), built into
---- `tmp`, by its real path.
-local function fake(tmp: string): string
-  return (assert(sys.realpath(assert(Fake.build(tmp .. "/fake", "internal.build.seatbelt_fake")))))
-end
+local fake = SeatbeltFixture.program
 
 --- A child started under a profile.
 local record Running
@@ -309,11 +304,11 @@ end
 
 --- Whether a datagram `program`, the fake, sent under `text` reached `socket`:
 --- a name server's query, sent as a lookup of a name sends it.
-local function udp_arrives(program: string, socket: Udp.Bound, text: string, port: integer, host: string): string
+local function udp_arrives(program: string, socket: Net.Datagram, text: string, port: integer, host: string): string
   local ended = run_under(text, {}, { program, "query", host, tostring(port), "ping.test" })
   assert(ended.started and ended.text:find("asked", 1, true) ~= nil, "the fake sent nothing: " .. ended.why .. brief(ended.text))
-  local packet = Udp.receive(socket, Clock.ms(100))
-  local arrived = packet ~= nil and Udp.question(packet.data).name == "ping.test"
+  local packet = socket:receive(Clock.ms(100))
+  local arrived = packet ~= nil and DnsQuestion.question(packet.data).name == "ping.test"
   return (if arrived then "DELIVERED" else "not delivered" end) .. " (" .. brief(ended.text) .. ")"
 end
 
@@ -333,20 +328,20 @@ local function test_a_port_rule_and_udp(tmp: string)
   SeatbeltFixture.macos_only()
   local program = fake(tmp)
   local report = new_report()
-  local allowed <close> = assert(Udp.bind("127.0.0.1", 0))
+  local allowed <close> = assert(Net.datagram(Net.udp("127.0.0.1", 0)))
   local allowed_port = port_of(allowed.address)
-  local other <close> = assert(Udp.bind("127.0.0.1", 0))
+  local other <close> = assert(Net.datagram(Net.udp("127.0.0.1", 0)))
   local other_port = port_of(other.address)
   local text = profile(BASE, Array.at(forms(allowed_port), 1).lines)
   local to_rule = udp_arrives(program, allowed, text, allowed_port, "127.0.0.1")
   table.insert(report, "udp 127.0.0.1:" .. tostring(allowed_port) .. " (rule's port): " .. to_rule)
   local to_other = udp_arrives(program, other, text, other_port, "127.0.0.1")
   table.insert(report, "udp 127.0.0.1:" .. tostring(other_port) .. " (other port): " .. to_other)
-  local v6 = Udp.bind("::1", allowed_port)
+  local v6 = Net.datagram(Net.udp("::1", allowed_port))
   if v6 ~= nil then
     table.insert(report, "udp [::1]:" .. tostring(allowed_port) .. " (rule's number): " ..
         udp_arrives(program, v6, text, allowed_port, "::1"))
-    v6:close()
+    local _, _ = v6:close()
   else
     report[#report + 1] = "udp ::1: no socket to send to"
   end
@@ -391,27 +386,44 @@ local function listens(program: string, text: string, port: integer): string
     ", child said " .. brief(ended.text) .. " (code " .. tostring(ended.code) .. ")"
 end
 
+--- [`listens`] under the profile `text_of` makes for a free loopback port. Each
+--- child has a port of its own: where the child that listens is the first to
+--- close a connection, macOS refuses its port to the next listener ("Address in
+--- use") until TIME_WAIT ends (core/socket.h).
+local function listens_on_its_own_port(program: string, text_of: function(port: integer): string): string
+  local probe = assert(listener("127.0.0.1", 0))
+  local port = port_of(probe.address)
+  assert(probe:close())
+  return listens(program, text_of(port), port)
+end
+
 local function test_a_port_rule_and_binding(tmp: string)
   SeatbeltFixture.macos_only()
   local program = fake(tmp)
   local report = new_report()
-  local probe = assert(listener("127.0.0.1", 0))
-  local port = port_of(probe.address)
-  local _, _ = probe:close()
-  local control = listens(program, profile({ "(version 1)", "(allow default)" }, {}), port)
+  --- What [`listens`] says of a child under the rule for its port and `more`.
+  local function under(more: {string}): string
+    return listens_on_its_own_port(program, function(port: integer): string
+      return profile(BASE, { Array.at(Array.at(forms(port), 1).lines, 1), table.unpack(more) })
+    end)
+  end
+  local control = listens_on_its_own_port(program, function(_port: integer): string
+    return profile({ "(version 1)", "(allow default)" }, {})
+  end)
   report[#report + 1] = "allow default: " .. control
-  local rule = Array.at(forms(port), 1).lines
-  local only = listens(program, profile(BASE, rule), port)
+  local only = under({})
   report[#report + 1] = "port rule alone: " .. only
-  local bound = listens(program, profile(BASE, { Array.at(rule, 1), "(allow network-bind (local ip \"localhost:*\"))" }), port)
+  local bound = under({ "(allow network-bind (local ip \"localhost:*\"))" })
   report[#report + 1] = "port rule and network-bind: " .. bound
-  local inbound = listens(program, profile(BASE, { Array.at(rule, 1), "(allow network-bind (local ip \"localhost:*\"))",
-    "(allow network-inbound (local ip \"localhost:*\"))" }), port)
+  local inbound = under({ "(allow network-bind (local ip \"localhost:*\"))",
+    "(allow network-inbound (local ip \"localhost:*\"))" })
   report[#report + 1] = "port rule, network-bind and network-inbound: " .. inbound
   assert(control:find("^connectable"), "the fake does not listen even with no profile to hold it\n" ..
       table.concat(report, "\n"))
-  assert(only:find("^not connectable"), "a port rule alone let a child listen\n" .. table.concat(report, "\n"))
-  assert(bound:find("^not connectable"), "network-bind alone let a child listen\n" .. table.concat(report, "\n"))
+  -- Denied, not kept from the port by something else.
+  local denied = "^not connectable, child said \"listen: .*not permitted"
+  assert(only:find(denied), "a port rule alone did not deny a child the listen\n" .. table.concat(report, "\n"))
+  assert(bound:find(denied), "network-bind alone did not deny a child the listen\n" .. table.concat(report, "\n"))
   assert(inbound:find("^connectable"), "network-bind and network-inbound did not let a child listen\n" ..
       table.concat(report, "\n"))
   conclude(report)

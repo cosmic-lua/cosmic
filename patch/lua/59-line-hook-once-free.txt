@@ -1,0 +1,8 @@
+file: src/lfunc.c
+note: Coverage has the line hook for each instruction once a window. The bits go with the function. They are the C library's, not Lua's: see patch/lua/62-line-hook-once-defined.txt.
+--- find
+  luaM_freearray(L, f->p, cast_sizet(f->sizep));
+--- replace
+  free(f->hooked);
+  luaM_freearray(L, f->p, cast_sizet(f->sizep));
+--- end

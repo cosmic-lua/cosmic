@@ -101,6 +101,9 @@ local record importer
     --- wrote, 0 for an unchecked one.
     mut fact_wraps: integer
     mut parameter_checks: integer
+    --- The modules a checked compile wrote no checks in, by path ([`Wanted`]): nil where every module has them, as in
+    --- one that writes none.
+    mut unchecked?: {string:boolean}
     --- How many of those `cached` came from the compiles every
     --- checkout shares ([`Shared`]) rather than this one's own.
     mut shared: integer
@@ -138,6 +141,17 @@ local record importer
     mut refused: boolean
     tell?: function(string)
     patience_ns?: integer
+  end
+
+  --- Which of `modules`, every module of the tree staged in `db`, a checked compile writes its checks in, by path: the
+  --- others are compiled as an unchecked compile does, so they stand on what one made before, unless this checkout holds
+  --- them compiled with checks already. Nil for every module, with why where the caller cannot say, which stops the compile.
+  type Wanted = function(db: Sqlite.Handle, modules: {Module}): {string:boolean}?, string
+
+  --- What a checked compile is told: the compiler that writes no checks, and which modules want them.
+  record Checked
+    plain_tool: string
+    wanted?: Wanted
   end
 
   --- The first module a compile over a tree refused for what it holds, which the compile goes on past: its file, what
@@ -983,7 +997,6 @@ end
 --- The statements one compile pass runs, prepared once each.
 local record Cache
   run: integer
-  tool: string
   look: Sqlite.Statement
   touch: Sqlite.Statement
   put: Sqlite.Statement
@@ -993,7 +1006,7 @@ local record Cache
   mut checks: integer
 end
 
-local function prepare_cache(handle: work.Handle, tool: string): Cache?, string
+local function prepare_cache(handle: work.Handle): Cache?, string
   local db = handle.db
   -- A compile internal.build.syntax_contracts refused, kept anyway by an unjudged run,
   -- is marked seen -1 and never reused: the next run compiles and
@@ -1032,7 +1045,7 @@ local function prepare_cache(handle: work.Handle, tool: string): Cache?, string
     put:close()
     return nil, tostring(plan_trouble)
   end
-  return { run = handle.run, tool = tool, look = look, touch = touch,
+  return { run = handle.run, look = look, touch = touch,
     put = put, plan = plan, wraps = 0, checks = 0 }, ""
 end
 
@@ -1075,13 +1088,13 @@ local function cached_stands(cache: Cache, key: string): boolean, string
   return true, ""
 end
 
---- Puts one compile in the cache under its key, and the module in
+--- Puts one compile, made by `tool`, in the cache under its key, and the module in
 --- this run's plan. A `refused` compile is kept for this run alone.
-local function remember(cache: Cache, path: string, key: string, ordinal: integer,
+local function remember(cache: Cache, tool: string, path: string, key: string, ordinal: integer,
                         lua: string?, bytecode: string?,
                         refused: boolean, fact_wraps: integer, parameter_checks: integer): boolean, string
   if lua ~= nil and bytecode ~= nil then
-    local kept, put_trouble = cache.put:run({ key, cache.tool, lua, Sqlite.blob(bytecode),
+    local kept, put_trouble = cache.put:run({ key, tool, lua, Sqlite.blob(bytecode),
       if refused then -1 else cache.run end, fact_wraps, parameter_checks })
     if not kept then
       return false, tostring(put_trouble)
@@ -1131,7 +1144,10 @@ local record Mended
   file: string
   kind: string
   text: string
+  --- 0 in a run that stops at the file, which lists no refusals.
   position: integer
+  --- Whether the build writes the file's source from another text ([`plans.Module`]'s `generated`).
+  generated: boolean
 end
 
 --- Every module path `target` reaches through what each source at a
@@ -1227,8 +1243,13 @@ end
 local record Compiling
   handle: work.Handle
   tool: string
+  --- The compiler that writes no checks: `tool` itself in a run that writes none.
+  plain_tool: string
   shared?: importer.Shared
   checks: boolean
+  --- The modules a run that writes checks (`checks`) compiles without them, by path, each under a key of the compiler
+  --- that writes none ([`importer.Checked`]).
+  mut unchecked: {string:boolean}
   --- Whether the compiles are judged: the opposite of the caller's `unjudged`.
   judged: boolean
   outcome?: importer.Outcome
@@ -1314,6 +1335,49 @@ local function hold(c: Compiling, path: string, file: string, message: string)
   c.roots_by_file[file] = resting
 end
 
+--- What the checker says of a file refused for a `global` alone ([`Mended`]), read with `local` in its place: the findings the
+--- next run would tell once the fix is made, to put under the parser's line; "" for none. Nothing is
+--- said where `stands` says no of a module it requires, whose own fault would be told as this one's.
+local function told_repaired(c: Compiling, one: Mended, stands: function(name: string, built: Pipeline.Built): boolean): string
+  local reading = c.reading
+  local examined = reading.built
+  if examined == nil then
+    -- Options that cannot be made leave the file not checked, its line kept, as a tree that cannot be read does.
+    local options, _ = options_of(reading)
+    if options ~= nil then
+      local made_built, _ = require("internal.build.pipeline").build(c.handle.db, options)
+      reading.built = made_built
+      examined = made_built
+    end
+  end
+  local required, _ = require("internal.build.pipeline").requires(one.file, one.text)
+  if examined == nil or required == nil then return "" end
+  for _, name in ipairs(required) do
+    if not stands(name, examined) then return "" end
+  end
+  local module: Module = {
+    path = one.path, file = one.file, kind = one.kind, source = one.text, source_hash = "", requires = {}, tests = {},
+    inputs = nil, generated = one.generated,
+  }
+  local more = require("internal.build.pipeline").examine(module, examined, c.judged, c.hints, one.text)
+  local head = one.file .. ": the compiler refused it\n"
+  if more:sub(1, #head) == head then
+    more = more:sub(#head + 1)
+  end
+  if more == "" then return "" end
+  return "\n" .. one.file .. ": with `local` written for `global`, as the fix says, the checker refuses this too\n" .. more
+end
+
+--- The file of `one`, a source that does not parse, that `row` names (its path, file, kind and origin), with its repaired text;
+--- nil where it has none.
+local function mended_of(one: derivation.Broken, row: Sqlite.Row, position: integer): Mended?
+  local repaired = one.repaired
+  if repaired == nil then return nil end
+  local origin = row:text(4)
+  return { path = row:text(1), file = row:text(2), kind = row:text(3), text = repaired, position = position,
+    generated = origin == "doctest" or origin == "template" }
+end
+
 --- Holds out each module of a run over the tree whose source does not parse (`broken`), keeping its repaired text to
 --- check once the modules are compiled.
 local function hold_broken(c: Compiling, broken: {derivation.Broken}): boolean, string
@@ -1321,7 +1385,7 @@ local function hold_broken(c: Compiling, broken: {derivation.Broken}): boolean, 
   local roots_of, roots_by_file, mended = c.roots_of, c.roots_by_file, c.mended
   for _, one in ipairs(broken) do
     local holders, holders_trouble = handle.db:rows(
-      "SELECT path, file, kind FROM inputs WHERE source_hash = ?1 ORDER BY file", { text(one.source_hash) })
+      "SELECT path, file, kind, origin FROM inputs WHERE source_hash = ?1 ORDER BY file", { text(one.source_hash) })
     if holders == nil then
       return false, tostring(holders_trouble)
     end
@@ -1333,43 +1397,93 @@ local function hold_broken(c: Compiling, broken: {derivation.Broken}): boolean, 
       own_refused[#own_refused + 1] = held_file
       roots_of[row:text(1)] = { #refusals }
       roots_by_file[held_file] = { #refusals }
-      local repaired = one.repaired
-      if repaired ~= nil then
-        local one_mended: Mended = { path = row:text(1), file = held_file, kind = row:text(3), text = repaired, position = #refusals }
-        mended[#mended + 1] = one_mended
-      end
+      local again = mended_of(one, row, #refusals)
+      if again ~= nil then mended[#mended + 1] = again end
     end
   end
   return true, ""
 end
 
---- Reads what `target` reaches into `c.needed`. A source `target` reaches that does not parse stops the run; each
---- module of one it does not reach is left out.
-local function reach_target(c: Compiling, target: string, broken: {derivation.Broken}): boolean, string
+--- Whether the module `name` and all it reaches parse. `by_path` holds the modules that do, less the declaration files.
+local function parses_whole(c: Compiling, by_path: {string: Module}, name: string): boolean
+  local seen: mut {string: boolean} = { [name] = true }
+  local waiting: mut {string} = { name }
+  while true do
+    local next_name = table.remove(waiting)
+    if next_name == nil then return true end
+    if c.failed[next_name] == true then return false end
+    local m = by_path[next_name]
+    local requires: {string} = if m ~= nil then m.requires else {} end
+    for _, required in ipairs(requires) do
+      if seen[required] ~= true then
+        seen[required] = true
+        waiting[#waiting + 1] = required
+      end
+    end
+  end
+end
+
+--- What [`told_repaired`] says of `one` before any module is compiled. Where it says something, each module that the file requires
+--- is checked here as well, and nothing is said where the declarations of one do not stand ([`Pipeline.Built.standing`]).
+--- Those of a module further on are not asked for: that check is the whole of what the file reaches, before a word is told.
+local function told_alone(c: Compiling, one: Mended, modules: {Module}): string
+  local by_path: mut {string: Module} = {}
+  for _, m in ipairs(modules) do
+    by_path[m.path] = m
+  end
+  local required: mut {string} = {}
+  local more = told_repaired(c, one, function(name: string, _built: Pipeline.Built): boolean
+    required[#required + 1] = name
+    return parses_whole(c, by_path, name)
+  end)
+  local built = c.reading.built
+  if more == "" or built == nil then return "" end
+  for _, name in ipairs(required) do
+    local m = by_path[name]
+    -- A module is checked once: the build lets it go then.
+    if m ~= nil and built.standing[name] == nil then
+      local _ = require("internal.build.pipeline").examine(m, built, c.judged)
+    end
+    if m ~= nil and built.standing[name] ~= true then return "" end
+  end
+  return more
+end
+
+--- Reads what `target` reaches into `c.needed`. A source `target` reaches that does not parse stops the run, told with what the
+--- checker says of its repaired text ([`told_repaired`]); each module of one it does not reach is left out. `modules` are those of
+--- the tree that parse.
+local function reach_target(c: Compiling, target: string, broken: {derivation.Broken}, modules: {Module}): boolean, string
   local handle, outcome, failed, left = c.handle, c.outcome, c.failed, c.left
   local reached, reach_trouble = reach(handle.db, target)
   if reached == nil then
     return false, reach_trouble
   end
   c.needed = reached
-  for _, one in ipairs(broken) do
+  -- Every source that does not parse is out before the first is told: one may require another.
+  local held: mut {{Sqlite.Row}} = {}
+  for i, one in ipairs(broken) do
     -- Each file holding the broken source: files alike are one source.
     local holders, holders_trouble = handle.db:rows(
-      "SELECT path, file FROM inputs WHERE source_hash = ?1 ORDER BY file", { text(one.source_hash) })
+      "SELECT path, file, kind, origin FROM inputs WHERE source_hash = ?1 ORDER BY file", { text(one.source_hash) })
     if holders == nil then
       return false, tostring(holders_trouble)
     end
+    held[i] = holders
+    for _, row in ipairs(holders) do
+      failed[row:text(1)] = true
+    end
+  end
+  for i, one in ipairs(broken) do
+    local holders = assert(held[i], "the files of each source are read above")
     for _, row in ipairs(holders) do
       if reached[row:text(1)] == true then
         if outcome ~= nil then outcome.refused = true end
-        -- TODO: tell what the checker says of a repaired text ([`derivation.Broken`]'s `repaired`) here too, as a run
-        -- over the tree does below, once a run that names a file goes on past the first module it cannot build: it
-        -- stops here, before any module is read.
-        return false, one.message
+        local again = mended_of(one, row, 0)
+        if again == nil then return false, one.message end
+        return false, one.message .. told_alone(c, again, modules)
       end
     end
     for _, row in ipairs(holders) do
-      failed[row:text(1)] = true
       local why = left_out(row:text(2), one.file, one.message)
       left[#left + 1] = why
     end
@@ -1423,6 +1537,7 @@ local function fan_out(c: Compiling, shared: importer.Shared)
   if fan == nil then return end
   local order, keys, held_out, standing, reading = c.order, c.keys, c.held_out, c.standing, c.reading
   local failed, needed, handle, checks, judged = c.failed, c.needed, c.handle, c.checks, c.judged
+  local unchecked = c.unchecked
   local due: mut {Module} = {}
   local by_path: mut {string:Module} = {}
   for _, m in ipairs(order) do
@@ -1556,11 +1671,13 @@ local function fan_out(c: Compiling, shared: importer.Shared)
           end
           return nil
         end
+        made_built.rest = rest
         -- No hints: what a copy is refused it does not keep, and the build says it with them.
-        local made, make_trouble = require("internal.build.pipeline").generate(m, made_built, checks, judged)
-        -- A copy lowers the modules its own require, most of them another copy's to compile, which nothing here
-        -- would retire: it forgets each but those it has yet to compile, and holds what the build does alone.
-        require("internal.build.pipeline").forget(made_built, rest)
+        local made, make_trouble = require("internal.build.pipeline").generate(m, made_built,
+          checks and unchecked[m.path] ~= true, judged)
+        -- A copy lowers the modules its own require, most of them another copy's to compile: it forgets each but those
+        -- it has yet to compile.
+        require("internal.build.pipeline").forget(made_built)
         if made == nil then say(m, make_trouble) else say(m) end
         if made == nil or made.refused then return nil end
         return { lua = made.lua, bytecode = made.bytecode, references = made.references,
@@ -1656,7 +1773,7 @@ local function refuse_leaning(c: Compiling, m: Module, refusal: string?)
     own_trouble = refusal
   elseif checked and examined ~= nil then
     own_trouble = require("internal.build.pipeline").examine(m, examined, judged, hints)
-    require("internal.build.pipeline").forget(examined, c.awaited)
+    require("internal.build.pipeline").forget(examined)
   end
   if own_trouble ~= "" then
     if checked then
@@ -1740,10 +1857,13 @@ local function compile_one(c: Compiling, cache: Cache, ordinal: integer, m: Modu
       made_generated = { lua = taken.lua, bytecode = taken.bytecode, references = taken.references, refused = false,
         fact_wraps = taken.fact_wraps, parameter_checks = taken.parameter_checks, stale = taken.stale }
     else
-      made_generated, generate_trouble = require("internal.build.pipeline").generate(m, assert(reading.built), checks, judged, hints)
-      -- The build has lowered what `m` requires, most of which stands and is never written here, so nothing else would
-      -- let go of its syntax: a few modules that reach the whole tree would hold it all.
-      require("internal.build.pipeline").forget(assert(reading.built), c.awaited)
+      local built = assert(reading.built)
+      built.rest = c.awaited
+      made_generated, generate_trouble = require("internal.build.pipeline").generate(m, built,
+        checks and c.unchecked[m.path] ~= true, judged, hints)
+      -- The build has lowered what `m` requires, most of which stands and is never written here: a few modules that
+      -- reach the whole tree would hold it all.
+      require("internal.build.pipeline").forget(built)
     end
     if made_generated == nil then
       if lenient then
@@ -1788,7 +1908,7 @@ local function compile_one(c: Compiling, cache: Cache, ordinal: integer, m: Modu
     m.lua = lua
     result.fact_wraps = result.fact_wraps + fact_wraps
     result.parameter_checks = result.parameter_checks + parameter_checks
-    local kept, keep_trouble = remember(cache, m.path, key, ordinal, lua,
+    local kept, keep_trouble = remember(cache, if c.unchecked[m.path] == true then c.plain_tool else c.tool end, m.path, key, ordinal, lua,
       bytecode, refused, fact_wraps, parameter_checks)
     if not kept then
       return false, m.file .. ": " .. keep_trouble
@@ -1801,49 +1921,20 @@ local function compile_one(c: Compiling, cache: Cache, ordinal: integer, m: Modu
   return true, ""
 end
 
---- Checks each file refused for a `global` alone ([`Mended`]) with `local` in its place, and tells what the checker
---- says of that text under the parser's line: the findings the next run would tell once the fix is made. Nothing is
---- said where it requires a module whose declarations do not stand, which would be told as its own fault.
+--- Checks the repaired text of each file refused for a `global` alone ([`told_repaired`]), once the modules are compiled.
 ---
 --- TODO: check the modules that require such a file against its repaired text too, once a source that does not parse
 --- has a place in the order the modules are compiled in ([`plans.ordered`] plans only what was derived): they are met
 --- before it here, and keep the line of a file not checked.
 local function check_mended(c: Compiling)
-  local reading, failed, handle, result, judged, hints = c.reading, c.failed, c.handle, c.result, c.judged, c.hints
-  local mended = c.mended
-  for _, one in ipairs(mended) do
-    local examined = reading.built
-    if examined == nil then
-      -- Options that cannot be made leave the file not checked, its line kept, as a tree that cannot be read does.
-      local options, _ = options_of(reading)
-      if options ~= nil then
-        local made_built, _ = require("internal.build.pipeline").build(handle.db, options)
-        reading.built = made_built
-        examined = made_built
-      end
-    end
-    local required, _ = require("internal.build.pipeline").requires(one.file, one.text)
-    local sound = examined ~= nil and required ~= nil
-    for _, name in ipairs(required or {}) do
-      if failed[name] == true and (examined == nil or examined.standing[name] ~= true) then
-        sound = false
-      end
-    end
-    if sound and examined ~= nil then
-      local module: Module = {
-        path = one.path, file = one.file, kind = one.kind, source = one.text, source_hash = "", requires = {}, tests = {},
-        inputs = nil,
-      }
-      local more = require("internal.build.pipeline").examine(module, examined, judged, hints, one.text)
-      local head = one.file .. ": the compiler refused it\n"
-      if more:sub(1, #head) == head then
-        more = more:sub(#head + 1)
-      end
-      if more ~= "" then
-        local told = assert(table.remove(result.refused, one.position), "the refusal of a file that does not parse is kept")
-        table.insert(result.refused, one.position, told .. "\n" .. one.file .. ": with `local` written for `global`, " ..
-            "as the fix says, the checker refuses this too\n" .. more)
-      end
+  local failed, result = c.failed, c.result
+  for _, one in ipairs(c.mended) do
+    local more = told_repaired(c, one, function(name: string, built: Pipeline.Built): boolean
+      return failed[name] ~= true or built.standing[name] == true
+    end)
+    if more ~= "" then
+      local told = assert(table.remove(result.refused, one.position), "the refusal of a file that does not parse is kept")
+      table.insert(result.refused, one.position, told .. more)
     end
   end
 end
@@ -1860,7 +1951,7 @@ local function compile_all(c: Compiling): boolean, string
   if not forgotten then
     return false, forget_trouble
   end
-  local cache, prepare_trouble = prepare_cache(handle, c.tool)
+  local cache, prepare_trouble = prepare_cache(handle)
   if cache == nil then
     return false, prepare_trouble
   end
@@ -1912,9 +2003,9 @@ local function compile_all(c: Compiling): boolean, string
 
   finish_all(c, cache)
   local pruned, prune_trouble = db:run(
-    "DELETE FROM compiled WHERE tool <> ?1 OR (seen >= 0 AND seen < ?2)" ..
+    "DELETE FROM compiled WHERE tool NOT IN (?1, ?3) OR (seen >= 0 AND seen < ?2)" ..
       (if c.judged then " OR seen < 0" else "" end),
-    { text(c.tool), { integer = handle.run - kept_runs - refresh_after } })
+    { text(c.tool), { integer = handle.run - kept_runs - refresh_after }, text(c.plain_tool) })
   if not pruned then
     return false, tostring(prune_trouble)
   end
@@ -1929,12 +2020,49 @@ local function compile_all(c: Compiling): boolean, string
   return true, ""
 end
 
+--- Closes the projection the hints opened, once a message earned one.
+local function close_hints(hinting: Hinting)
+  local projection = hinting.projection
+  if projection ~= nil then
+    local _, _ = projection:close()
+  end
+end
+
+--- Plans each module of `c`'s order that is not `wanted` under its key of `plain`, the compiler that writes no checks,
+--- but for one that already stands here with its checks: the projection of a tree compiled whole with them is kept,
+--- until an unchecked run prunes its rows.
+local function leave_unchecked(c: Compiling, wanted: {string:boolean}, plain: {string:plans.Keys}): boolean, string
+  local cache, trouble = prepare_cache(c.handle)
+  if cache == nil then return false, trouble end
+  local keys: mut {string:plans.Keys} = {}
+  local unchecked: mut {string:boolean} = {}
+  for _, m in ipairs(c.order) do
+    local checked = assert(c.keys[m.path], "every module of the order was keyed")
+    keys[m.path] = checked
+    if wanted[m.path] ~= true then
+      local stands, look_trouble = cached_stands(cache, checked.key)
+      if not stands then
+        if look_trouble ~= "" then
+          finish_cache(cache)
+          return false, look_trouble
+        end
+        unchecked[m.path] = true
+        keys[m.path] = assert(plain[m.path], "every module of the order was keyed")
+      end
+    end
+  end
+  finish_cache(cache)
+  c.keys, c.unchecked = keys, unchecked
+  c.result.unchecked = unchecked
+  return true, ""
+end
+
 --- Plans and compiles an already derived tree. Only the entry points
 --- below own the shared cache; every failure here returns through them.
 local function compile_derived(handle: work.Handle, tool: string,
                                parses: importer.Parses,
                                unjudged: boolean?, shared: importer.Shared?,
-                               checks: boolean, target: string?,
+                               checks: importer.Checked?, target: string?,
                                broken: {derivation.Broken}?, outcome: importer.Outcome?): importer.Result?, string
   local standing = work.standing(handle)
   local modules, trouble = plans.collect(handle.db)
@@ -1954,7 +2082,8 @@ local function compile_derived(handle: work.Handle, tool: string,
   local left: mut {string} = {}
   local hinting: Hinting = {}
   local c: Compiling = {
-    handle = handle, tool = tool, shared = shared, checks = checks, judged = unjudged ~= true, outcome = outcome,
+    handle = handle, tool = tool, plain_tool = if checks ~= nil then checks.plain_tool else tool end,
+    shared = shared, checks = checks ~= nil, unchecked = {}, judged = unjudged ~= true, outcome = outcome,
     standing = standing, needed = nil, failed = {}, left = left, lenient = lenient, refusals = refusals,
     own_refused = own_refused, roots_of = {}, roots_by_file = roots_by_file, mended = {}, tell = tell,
     patience = patience, noted = {}, held_out = {}, order = {}, keys = {},
@@ -1975,8 +2104,11 @@ local function compile_derived(handle: work.Handle, tool: string,
     if not held then return nil, held_trouble end
   end
   if target ~= nil then
-    local reached, reach_trouble = reach_target(c, target, broken or {})
-    if not reached then return nil, reach_trouble end
+    local reached, reach_trouble = reach_target(c, target, broken or {}, modules)
+    if not reached then
+      close_hints(hinting)
+      return nil, reach_trouble
+    end
   end
   local carries = function(name: string): boolean
     -- A declaration has a source but no bytecode.
@@ -2022,12 +2154,20 @@ local function compile_derived(handle: work.Handle, tool: string,
     return nil, keys_trouble
   end
   c.keys = keys
-  local made, compile_trouble = compile_all(c)
-  -- The projection the hints opened, once a message earned one.
-  local hinting_projection = hinting.projection
-  if hinting_projection ~= nil then
-    local _, _ = hinting_projection:close()
+  local wanted: {string:boolean}? = nil
+  if checks ~= nil and checks.wanted ~= nil then
+    local asked, wanted_trouble = checks.wanted(handle.db, modules)
+    if wanted_trouble ~= "" then return nil, wanted_trouble end
+    wanted = asked
   end
+  if wanted ~= nil then
+    local plain, plain_trouble = plans.dependency_keys(handle.db, modules, c.plain_tool)
+    if plain == nil then return nil, plain_trouble end
+    local planned, plan_trouble = leave_unchecked(c, wanted, plain)
+    if not planned then return nil, plan_trouble end
+  end
+  local made, compile_trouble = compile_all(c)
+  close_hints(hinting)
   if not made then
     return nil, compile_trouble
   end
@@ -2046,7 +2186,7 @@ local type Choose = function(identities.Identities): string?, string
 local function prepare_compile(handle: work.Handle, tool: string,
                                unjudged: boolean?, shared: importer.Shared?,
                                choose: Choose?,
-                               checks: boolean, target: string?,
+                               checks: importer.Checked?, target: string?,
                                outcome: importer.Outcome?): importer.Result?, string
   local broken: {derivation.Broken} = {}
   local parses, derive_trouble = importer.derive(handle, shared, broken, outcome) -- checked: not_assignable
@@ -2076,9 +2216,9 @@ end
 local function consuming_compile(handle: work.Handle, tool: string,
                                  unjudged: boolean?, shared: importer.Shared?,
                                  choose?: function(identities.Identities): string?, string,
-                                 checks?: boolean, target?: string,
+                                 checks?: importer.Checked, target?: string,
                                  outcome?: importer.Outcome): importer.Result?, string
-  local result, trouble = prepare_compile(handle, tool, unjudged, shared, choose, checks == true, target, outcome)
+  local result, trouble = prepare_compile(handle, tool, unjudged, shared, choose, checks, target, outcome)
   if shared ~= nil then shared.finish() end
   if result == nil then return nil, trouble end
   if shared ~= nil then result.statics = shared.statics end
@@ -2101,7 +2241,7 @@ end
 --- compile cached with the one never serves a request for the other,
 --- nor for none.
 function importer.checked_tool(tool: string, wraps?: boolean): string
-  return Hash.hex_sha256(tool .. (if wraps == true then "\0fact-wraps\0parameter-checks\0return-checks\0field-checks\0counted" else "\0run-time-checks" end))
+  return Hash.hex_sha256(tool .. (if wraps == true then "\0fact-wraps\0parameter-checks\0return-checks\0field-checks\0class-checks\0counted" else "\0run-time-checks" end))
 end
 
 --- What a compile that asked to be reused stood on, and what it made.
@@ -2172,16 +2312,19 @@ end
 ---   kind: each read of a place a test narrowed is wrapped in a call of `__fact` ([`lang.fact_wraps`]), and each function
 ---   with typed parameters checks them ([`lang.boundary_checks`]). It keys every
 ---   compile by [`importer.checked_tool`], so no cache shares an entry between the two.
+--- @param wanted with `checks`, what says which modules need them; every module has them without it
 function importer.compile(handle: work.Handle, tool: string, unjudged?: boolean,
                           shared?: importer.Shared, checks?: boolean, again?: boolean,
-                          outcome?: importer.Outcome): importer.Result?, string
+                          outcome?: importer.Outcome, wanted?: importer.Wanted): importer.Result?, string
   -- What it is made by is the code that reads: the checker and the readers.
   tool = require("internal.build.code_identity").coded(tool)
+  local checked: importer.Checked? = nil
   if checks == true then
+    checked = { plain_tool = tool, wanted = wanted }
     tool = importer.checked_tool(tool, true)
   end
-  if again ~= true then
-    return consuming_compile(handle, tool, unjudged, shared, nil, checks, nil, outcome)
+  if again ~= true or wanted ~= nil then
+    return consuming_compile(handle, tool, unjudged, shared, nil, checked, nil, outcome)
   end
   -- The caller built this tree already, in this process, and asks for that
   -- build where nothing it stands on has moved.
@@ -2200,7 +2343,7 @@ function importer.compile(handle: work.Handle, tool: string, unjudged?: boolean,
     }
     return again_result, ""
   end
-  local result, trouble = consuming_compile(handle, tool, unjudged, shared, nil, checks, nil, outcome)
+  local result, trouble = consuming_compile(handle, tool, unjudged, shared, nil, checked, nil, outcome)
   kept.standing = nil
   if result == nil then return nil, trouble end
   local state = tree_state(handle.db)
@@ -2228,7 +2371,38 @@ end
 -- stops a file run whatever the file reaches.
 function importer.compile_for(handle: work.Handle, tool: string, target: string,
                               shared?: importer.Shared, outcome?: importer.Outcome): importer.Result?, string
-  return consuming_compile(handle, require("internal.build.code_identity").coded(tool), false, shared, nil, false, target, outcome)
+  return consuming_compile(handle, require("internal.build.code_identity").coded(tool), false, shared, nil, nil, target, outcome)
+end
+
+--- The build the working database `db` holds the plan of, its modules in their order and under their keys as
+--- [`importer.compile`] returns them with every one cached, but with nothing only a write reads (the catalog, the
+--- static files, each module's Lua): for a caller that found nothing a build reads has moved since ([`internal.build.run_stamp`]'s `holds`),
+--- so nothing is derived, compiled or written. It is the unchecked build of the compiler `tool`, which refused nothing.
+--- Nil where the plan is not of the modules the database derives, under their keys: the caller builds.
+function importer.last_build(db: Database, tool: string): importer.Result?
+  tool = require("internal.build.code_identity").coded(tool)
+  local modules, _ = plans.collect(db)
+  if modules == nil then return nil end
+  local keys, _ = plans.dependency_keys(db, modules, tool)
+  local planned, _ = db:rows("SELECT path, key FROM plan ORDER BY ordinal")
+  if keys == nil or planned == nil or #planned ~= #modules then return nil end
+  local by_path: mut {string:Module} = {}
+  for _, m in ipairs(modules) do
+    by_path[m.path] = m
+  end
+  local main: string? = nil
+  local ordered: mut {Module} = {}
+  for _, row in ipairs(planned) do
+    local m, key = by_path[row:text(1)], keys[row:text(1)]
+    if m == nil or key == nil or key.key ~= row:text(2) then return nil end
+    m.key, m.graph_key = key.key, key.graph
+    if m.kind == "main" then main = m.path end
+    ordered[#ordered + 1] = m
+  end
+  return {
+    modules = ordered, tool = tool, main = main, refused = {}, left_out = {}, compiled = 0, cached = #ordered,
+    shared = 0, fact_wraps = 0, parameter_checks = 0, parses = { parsed = 0, shared = 0 },
+  }
 end
 
 --- Compiles a self-build after deriving its sources and recording its
@@ -2241,7 +2415,7 @@ end
 function importer.compile_tree(handle: work.Handle, choose: function(identities.Identities): string?, string,
                                unjudged: boolean, shared?: importer.Shared,
                                outcome?: importer.Outcome): importer.Result?, string
-  return consuming_compile(handle, "", unjudged, shared, choose, false, nil, outcome)
+  return consuming_compile(handle, "", unjudged, shared, choose, nil, nil, outcome)
 end
 
 return importer

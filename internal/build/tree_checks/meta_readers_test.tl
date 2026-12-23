@@ -71,6 +71,28 @@ local function test_a_read_of_the_image_hash_is_seen(dir: string)
   assert(#compiler == 0, table.concat(compiler, "\n"))
 end
 
+--- A module that refers to [`Store.databases`] and quotes a row's name reads it in SQL over the store's handle, whether
+--- the statement holds the name or a value bound to it. The same statement in a module that opens no handle of the
+--- store is over another database, and a module that opens one and names another row, or this one in a comment, reads
+--- none.
+local function test_a_read_in_sql_over_a_store_handle_is_seen(dir: string)
+  local key = "image" .. "_hash"
+  local opened = "local handles = Store.databases()\n"
+  local query = "local q = \"SELECT value FROM meta WHERE key = '" .. key .. "'\""
+  local db = fixture.database(dir, {
+    ["internal/build/handle.tl"] = module_of(opened .. query),
+    ["internal/build/bound.tl"] = module_of(opened .. "local q = \"SELECT value FROM meta WHERE key = ?1\"\nlocal k = \"" .. key .. "\""),
+    ["internal/build/elsewhere.tl"] = module_of(query),
+    ["internal/build/other.tl"] = module_of(opened .. "local q = \"SELECT value FROM meta WHERE key = 'boot_hash'\""),
+    ["internal/build/comment.tl"] = module_of(opened .. "-- " .. query),
+  })
+  local found = tree_readers.meta_readers(db, "image_hash", {})
+  assert(#found == 2, table.concat(found, "\n"))
+  assert(support.nth(found, 1):find("^internal%.build%.bound reads the meta row image_hash, but") ~= nil, found[1])
+  assert(support.nth(found, 2):find("^internal%.build%.handle reads the meta row image_hash, but") ~= nil, found[2])
+  assert(#tree_readers.meta_readers(db, "image_hash", { "internal.build.bound", "internal.build.handle" }) == 0)
+end
+
 --- A group the map does not have is reported, not read as empty.
 local function test_a_group_the_map_lacks_is_reported(dir: string)
   local db = fixture.database(dir, { ["internal/build/reader.tl"] = module_of("local x = 1") })

@@ -5,6 +5,8 @@ local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local H2 = require("cosmic.http.h2")
 local Hpack = require("cosmic.http.hpack")
+local Http = require("cosmic.http")
+local Testing = require("cosmic.clock.testing")
 local h2_rules = require("cosmic.http.h2_rules")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
@@ -168,9 +170,10 @@ end
 
 --- Runs `serve` on the server's side of a loopback connection and `body`
 --- with a client on the other, in one run; raises what either raises.
---- `read_ns` is the client connection's timeout.
+--- `read_ns` is the client connection's timeout, and `writer` makes what
+--- the client writes to, where it is not the connection.
 local function exchange(serve: function(conn: Net.Conn), body: function(client: H2.Client), opts?: H2.ClientOptions,
-                        read_ns?: integer)
+                        read_ns?: integer, writer?: function(conn: Net.Conn): Stream.Writer)
   Poll.run(function()
     local listener <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0), { timeout_ns = LIMIT }))
     local server = Poll.spawn(function()
@@ -179,7 +182,7 @@ local function exchange(serve: function(conn: Net.Conn), body: function(client: 
     end)
     local conn = assert(Net.connect(listener.address, { timeout_ns = LIMIT }))
     conn:set_timeout(read_ns or LIMIT)
-    local client <close> = H2.client(conn, conn, opts)
+    local client <close> = H2.client(conn, if writer ~= nil then writer(conn) else conn end, opts)
     body(client)
     client:close()
     assert(server:join(LIMIT))
@@ -350,6 +353,184 @@ local function test_a_body_waits_for_the_servers_window()
       body = Stream.from_string(body, 33) }))
     assert(response.status == 200)
   end)
+end
+
+--- A Reader that waits until `opened`, then gives "late" and ends, or fails with `fails`.
+local class Gated is Stream.Reader
+  opened: function(): boolean
+  fails?: string
+  mut given: boolean
+
+  function read(self, _max_bytes?: integer): (string | false) | (nil, Failure)
+    if self.given then return false end
+    while not self.opened() do
+      local slept, why = Clock.sleep(Clock.ms(5))
+      if not slept then return nil, why end
+    end
+    self.given = true
+    local fails = self.fails
+    if fails ~= nil then return nil, Failure.new(fails) end
+    return "late"
+  end
+
+  function close(self): (true) | (nil, Failure)
+    return true
+  end
+end
+
+--- A response's end waits for the request's body where it is a 2xx, which says the server took the body; where the body
+--- fails after it, or the connection ends, so does the read. A server that asks for no more ends the wait, and any other
+--- status needs no more of it.
+local function test_the_end_of_a_2xx_waits_for_the_requests_body()
+  local record Case
+    status: string
+    --- What the server does once it has sent the whole response.
+    after: string
+    fails?: string
+    said: string
+  end
+  local cases: {Case} = {
+    { status = "200", after = "reads", said = "false" },
+    { status = "200", after = "resets", said = "false" },
+    { status = "200", after = "closes", said = "h2: " },
+    { status = "200", after = "nothing", fails = "the disk went away", said = "the disk went away" },
+    { status = "200", after = "drains", said = "false" },
+    { status = "200", after = "reads and closes", said = "h2: the server closed the connection" },
+    { status = "200", after = "reads and resets", said = "false" },
+    { status = "200", after = "reads and breaks", said = "INTERNAL_ERROR" },
+    { status = "200", after = "reads and stalls", said = "low_speed" },
+    { status = "413", after = "reads and stalls", said = "false" },
+    { status = "200", after = "breaks", said = "INTERNAL_ERROR" },
+    { status = "200", after = "leaves", said = "the stream was not processed" },
+    { status = "413", after = "breaks", said = "false" },
+    { status = "404", after = "nothing", said = "false" },
+    { status = "413", after = "resets", said = "false" },
+  }
+  for i, case in ipairs(cases) do
+    local open = false
+    exchange(function(conn: Net.Conn)
+      local p = handshake(conn)
+      local _, f = read_request(p)
+      respond(p, f.stream, { { ":status", case.status } }, true)
+      if case.after == "reads" then
+        open = true
+        assert(read_body(p, f.stream, function(_: integer) end) == "late")
+      elseif case.after == "drains" or case.after:sub(1, 5) == "reads" then
+        if case.after == "drains" then
+          send(p, H2.GOAWAY, 0, 0, string.pack(">I4I4", f.stream, H2.NO_ERROR))
+        end
+        open = true
+        assert(read_body(p, f.stream) == "late")
+        if case.after == "reads and stalls" then
+          while next_frame(p).type ~= H2.GOAWAY do end
+          return
+        end
+        local ping = next_of(p, H2.PING)
+        if case.after == "drains" then
+          send(p, H2.PING, H2.ACK, 0, ping.payload)
+        elseif case.after ~= "reads and closes" then
+          send(p, H2.RST_STREAM, 0, f.stream,
+            string.pack(">I4", if case.after == "reads and resets" then H2.NO_ERROR else H2.INTERNAL_ERROR end))
+        end
+        return
+      elseif case.after == "resets" then
+        send(p, H2.RST_STREAM, 0, f.stream, string.pack(">I4", H2.NO_ERROR))
+      elseif case.after == "breaks" then
+        send(p, H2.RST_STREAM, 0, f.stream, string.pack(">I4", H2.INTERNAL_ERROR))
+      elseif case.after == "leaves" then
+        send(p, H2.GOAWAY, 0, 0, string.pack(">I4I4", 0, H2.NO_ERROR))
+        return
+      elseif case.after == "closes" then
+        return
+      end
+      open = open or case.fails ~= nil
+      -- The client takes back what it will not send.
+      if case.after == "nothing" then next_of(p, H2.RST_STREAM) end
+      next_of(p, H2.GOAWAY)
+    end, function(client: H2.Client)
+      local body: Gated = { opened = function(): boolean return open end, fails = case.fails, given = false, skip = nil }
+      local response <close> = assert(client:request({ method = "PUT", path = "/", authority = "a", body = body,
+        low_speed_bytes = if case.after == "reads and stalls" then 1000 else nil end, low_speed_ns = Clock.ms(300) }))
+      -- What the server did last has come, and has cancelled the body.
+      if case.after == "resets" or case.after == "breaks" or case.status == "413" then
+        assert(Clock.sleep(Clock.ms(50)))
+      end
+      local got, why = response:read()
+      local said = if got == nil then tostring(why) else tostring(got) end
+      assert(said:find(case.said, 1, true) ~= nil, tostring(i) .. ": " .. said)
+      assert(body.given == (case.after == "drains" or case.after:sub(1, 5) == "reads" or case.fails ~= nil), tostring(i))
+    end)
+  end
+end
+
+--- A Writer to `conn` that takes a byte every `byte_ns`, and at least
+--- `least_ns` for each write.
+local class Slow is Stream.Writer
+  conn: Net.Conn
+  least_ns: integer
+  byte_ns: integer
+
+  function write(self, data: string): (true) | (nil, Failure)
+    local slept, why = Clock.sleep(math.max(#data * self.byte_ns, self.least_ns))
+    if not slept then return nil, why end
+    return self.conn:write(data)
+  end
+
+  function close(self): (true) | (nil, Failure)
+    return self.conn:close()
+  end
+
+  function abort(self): (true) | (nil, Failure)
+    return self.conn:abort()
+  end
+end
+
+--- It waits until the body is written, not only queued: closing the client then would cut it.
+local function test_the_end_of_a_2xx_waits_for_a_slow_write()
+  local body = ("u"):rep(40000)
+  exchange(function(conn: Net.Conn)
+    local p = handshake(conn)
+    local _, f = read_request(p)
+    respond(p, f.stream, { { ":status", "200" } }, true)
+    assert(#read_body(p, f.stream) == #body)
+    next_of(p, H2.GOAWAY)
+  end, function(client: H2.Client)
+    local began = Clock.monotonic_ns()
+    local response <close> = assert(client:request({ method = "PUT", path = "/", authority = "a", body = body }))
+    assert(response:read() == false)
+    local took = Clock.monotonic_ns() - began
+    assert(took >= Clock.ms(200), "the read ended after " .. tostring(took // Clock.ms(1)) .. " ms")
+  end, nil, nil, function(conn: Net.Conn): Stream.Writer
+    local slow: Slow = { conn = conn, least_ns = 0, byte_ns = Clock.ms(200) // 40000 }
+    return slow
+  end)
+end
+
+--- A client that closed its connection as the read ended would cut what the server has not read: the answers to its
+--- frames would meet a closed socket.
+local function test_a_request_ends_once_the_server_has_read_its_body()
+  local size = 1 << 20
+  local got = 0
+  Poll.run(function()
+    local listener <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+    local server = Poll.spawn(function()
+      local conn <close> = assert(listener:accept())
+      local p = handshake(conn, { { h2_rules.INITIAL_WINDOW_SIZE, 1 << 24 } })
+      send(p, H2.WINDOW_UPDATE, 0, 0, string.pack(">I4", 1 << 24))
+      local _, f = read_request(p)
+      respond(p, f.stream, { { ":status", "200" } }, true)
+      assert(Clock.sleep(Clock.ms(100)))
+      got = #read_body(p, f.stream, function(n: integer)
+        send(p, H2.WINDOW_UPDATE, 0, 0, string.pack(">I4", n))
+      end)
+      next_of(p, H2.GOAWAY)
+    end)
+    local url = "http://127.0.0.1:" .. tostring(listener.address.port) .. "/"
+    local response = assert(Http.request("PUT", url, { version = "2", timeout_ns = Clock.seconds(60), body = ("u"):rep(size) }))
+    assert(response.status == 200)
+    assert(server:join())
+  end)
+  assert(got == size, tostring(got))
 end
 
 --- A megabyte each way, in frames of the largest size the server allows.
@@ -789,9 +970,157 @@ local class Stuck is Stream.Writer
   end
 end
 
+--- Sends a body of `size` bytes to a server that takes one every
+--- `byte_ns`, held to `low_bytes` a second over `low_ns`.
+local function slow_upload(size: integer, byte_ns: integer, low_bytes: integer, low_ns: integer)
+  local body = ("u"):rep(size)
+  exchange(function(conn: Net.Conn)
+    local p = handshake(conn, { { 0x4, #body } })
+    send(p, H2.WINDOW_UPDATE, 0, 0, string.pack(">I4", #body))
+    local _, f = read_request(p)
+    assert(#read_body(p, f.stream) == #body)
+    respond(p, f.stream, { { ":status", "200" } }, true)
+    next_of(p, H2.GOAWAY)
+  end, function(client: H2.Client)
+    assert(client:ping(LIMIT))
+    local response <close> = assert(client:request({ method = "PUT", path = "/", authority = "a", body = body,
+      low_speed_bytes = low_bytes, low_speed_ns = low_ns }))
+    assert(response.status == 200)
+  end, nil, nil, function(conn: Net.Conn): Stream.Writer
+    local slow: Slow = { conn = conn, least_ns = 0, byte_ns = byte_ns }
+    return slow
+  end)
+end
+
+--- An upload that moves is not cut by `low_speed_bytes`, though all that
+--- the client had queued of it takes longer than `low_speed_ns` to go.
+local function test_a_slow_upload_that_moves_is_no_stall()
+  slow_upload(512 * 1024, 2500, 1000, Clock.ms(300))
+  -- The first piece of a body is a small one: 64 KiB would take 1.6 s.
+  slow_upload(64 * 1024, 25000, 10000, Clock.seconds(1))
+end
+
+--- A Reader that gives a byte every 50 ms, without end.
+local class Drip is Stream.Reader
+  function read(self, _max_bytes?: integer): (string | false) | (nil, Failure)
+    local slept, why = Clock.sleep(Clock.ms(50))
+    if not slept then return nil, why end
+    return "u"
+  end
+
+  function close(self): (true) | (nil, Failure)
+    return true
+  end
+end
+
+--- A server that stops taking bytes is found while the caller's Reader is
+--- still giving some: those queued wait for the server.
+local function test_a_stuck_write_is_a_stall_though_the_body_still_comes()
+  Poll.run(function()
+    local source: Fed = { data = H2.frame({ type = H2.SETTINGS, flags = 0, stream = 0, payload = "" }), at = 1, wake = Poll.notifier(), skip = nil }
+    local sink: Stuck = { wake = Poll.notifier() }
+    local client <close> = H2.client(source, sink)
+    local drip: Drip = { skip = nil }
+    local response, why = client:request({ method = "PUT", path = "/", authority = "a", body = drip,
+      low_speed_bytes = 1000, low_speed_ns = Clock.ms(300), timeout_ns = Clock.seconds(5) })
+    assert(response == nil and why.message:find("low_speed_bytes", 1, true) ~= nil, tostring(why))
+  end)
+end
+
+--- A Reader that waits `wait_ns` before its one chunk.
+local class Late is Stream.Reader
+  wait_ns: integer
+  mut given: boolean
+
+  function read(self, _max_bytes?: integer): (string | false) | (nil, Failure)
+    if self.given then return false end
+    assert(Clock.sleep(self.wait_ns))
+    self.given = true
+    return "late"
+  end
+
+  function close(self): (true) | (nil, Failure)
+    return true
+  end
+end
+
+--- Sends `body` to a server that takes it a byte at a time and sends
+--- PINGs without end, which is slow all the same: what answers them is none
+--- of the body.
+local function starved(body: string | Stream.Reader)
+  exchange(function(conn: Net.Conn)
+    local p = handshake(conn, { { 0x4, 0 } })
+    local _, f = read_request(p)
+    local pings = H2.frame({ type = H2.PING, flags = 0, stream = 0, payload = ("p"):rep(8) }):rep(100)
+    local grown = H2.frame({ type = H2.WINDOW_UPDATE, flags = 0, stream = f.stream, payload = string.pack(">I4", 1) })
+    local drain = Poll.spawn(function()
+      while true do
+        local chunk = conn:read()
+        if chunk == nil or chunk == false then return end
+      end
+    end)
+    while conn:write(grown .. pings) do
+      assert(Clock.sleep(Clock.ms(20)))
+    end
+    drain:cancel()
+  end, function(client: H2.Client)
+    assert(client:ping(LIMIT))
+    local response, why = client:request({ method = "PUT", path = "/", authority = "a", body = body,
+      low_speed_bytes = 1000, low_speed_ns = Clock.ms(300), timeout_ns = Clock.seconds(5) })
+    assert(response == nil and why.message:find("low_speed_bytes", 1, true) ~= nil, tostring(why))
+  end)
+end
+
+--- A Reader that gives a byte each time, which the server takes one of
+--- at a time, does not begin the count again.
+local function test_a_starved_upload_is_a_stall_whatever_else_is_written()
+  starved(("u"):rep(1000))
+  starved(Stream.from_string(("u"):rep(1000), 1))
+end
+
+--- The time the caller's Reader takes is no stall of the server's, also
+--- where it gives a chunk just before the stream is measured: here the
+--- chunk's write is under way then.
+local function test_a_body_slow_to_come_from_the_caller_is_no_stall()
+  exchange(function(conn: Net.Conn)
+    local p = handshake(conn)
+    local _, f = read_request(p)
+    assert(read_body(p, f.stream) == "late")
+    respond(p, f.stream, { { ":status", "200" } }, true)
+    next_of(p, H2.GOAWAY)
+  end, function(client: H2.Client)
+    local late: Late = { wait_ns = Clock.ms(1400), given = false, skip = nil }
+    local response <close> = assert(client:request({ method = "PUT", path = "/", authority = "a", body = late,
+      low_speed_bytes = 1, low_speed_ns = Clock.ms(500) }))
+    assert(response.status == 200)
+  end, nil, nil, function(conn: Net.Conn): Stream.Writer
+    local slow: Slow = { conn = conn, least_ns = Clock.ms(200), byte_ns = 2500 }
+    return slow
+  end)
+end
+
+--- The response's headers are bytes that moved: a body has the whole of
+--- `low_speed_ns` to begin after them.
+local function test_the_headers_that_came_count_as_moved()
+  exchange(function(conn: Net.Conn)
+    local p = handshake(conn)
+    local _, f = read_request(p)
+    assert(Clock.sleep(Clock.ms(200)))
+    respond(p, f.stream, { { ":status", "200" } }, false)
+    assert(Clock.sleep(Clock.ms(600)))
+    send(p, H2.DATA, H2.END_STREAM, f.stream, "body")
+    next_of(p, H2.GOAWAY)
+  end, function(client: H2.Client)
+    local response <close> = assert(client:request({ method = "GET", path = "/", authority = "a",
+      low_speed_bytes = 1, low_speed_ns = Clock.ms(600) }))
+    assert(body_of(response) == "body")
+  end)
+end
+
 --- A server that floods PINGs and reads nothing: the client stops reading
 --- once its answers pile up, rather than queue them without end.
 local function test_a_ping_flood_into_a_stalled_write_is_bounded()
+  local _time <close> = Testing.hold()
   local parts: mut {string} = { H2.frame({ type = H2.SETTINGS, flags = 0, stream = 0, payload = "" }) }
   for i = 1, 100000 do
     local ping = H2.frame({ type = H2.PING, flags = 0, stream = 0, payload = string.pack(">I8", i) })

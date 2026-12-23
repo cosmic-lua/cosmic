@@ -410,7 +410,7 @@ local function database(src: source.View): Sqlite.Handle?, string
   if identity == "" then return nil, "" end
   local opened, trouble = Sqlite.open(path)
   if opened == nil then
-    src.err("cosmic: lsp: " .. path .. ": " .. tostring(trouble))
+    src.err("cosmic: lsp: " .. tostring(trouble))
     return nil, ""
   end
   opened:busy_timeout(0)
@@ -1340,6 +1340,14 @@ local function reader_of(src: source.View, found: Module, opened: source.Text?):
     held = first(db, "SELECT source FROM inputs WHERE file = ?1", found.file)
     return held
   end
+end
+
+--- The text of the module of `file`: an open document's, else the working database's. nil where the database lists no such
+--- module or cannot be read.
+function source.text_of(src: source.View, file: string, open: source.Open): string?
+  local found = src.files[file]
+  if found == nil then return nil end
+  return reader_of(src, found, open(file))()
 end
 
 --- Where the module `name` declares its types and their members ([`internal.build.syntax_places`]), in its text as written

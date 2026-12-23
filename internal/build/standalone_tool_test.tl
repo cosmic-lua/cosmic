@@ -184,6 +184,23 @@ local function test_a_file_finds_its_words_at_its_top_level(tmp: string)
     tostring(result.stdout) .. tostring(result.stderr))
 end
 
+--- An `error(e, 2)` at the top level of a program, or in the function it returns, has no caller of the program's to
+--- blame, so it names no line, and none of the tool's: in a file run alone and a chunk of `-e`.
+local function test_an_error_of_the_top_levels_caller_blames_no_line_of_the_tool(tmp: string)
+  local top, inner = tmp .. "/top.tl", tmp .. "/inner.tl"
+  assert(Fs.write(top, 'error("boom", 2)\n'))
+  assert(Fs.write(inner, 'return function(_argv: {string}): integer\n  error("boom", 2)\nend\n'))
+  local runs: {{string}} = { { "--standalone", top }, { "--standalone", inner }, { "-e", 'error("boom", 2)' } }
+  for _, words in ipairs(runs) do
+    local started = Test.cosmic(words, { cwd = tmp, stdout = "capture", stderr = "capture",
+      timeout_ns = Clock.seconds(30) })
+    local result = assert(Child.run(started.argv, started.options))
+    local said = result.stderr or ""
+    assert(result.code == 1 and said:sub(1, 13) == "cosmic: boom\n", table.concat(words, " ") .. ": " .. said)
+    assert(said:find("internal.build", 1, true) == nil, said)
+  end
+end
+
 --- COSMIC_STANDALONE=1 runs a file as `--standalone` does: its words
 --- reach it, and nothing is written beside it.
 local function test_cosmic_standalone_runs_a_file_standalone(tmp: string)
@@ -255,4 +272,20 @@ local function test_a_name_of_a_cosmic_module_needs_no_require(tmp: string)
   local said = tostring(refused.stderr)
   assert(refused.code ~= 0 and said:find("`Nosuch` is not declared", 1, true) ~= nil, said)
   assert(said:find("shebang.tl:2:20:", 1, true) ~= nil and said:find("shebang.tl:2:43:", 1, true) ~= nil, said)
+end
+
+--- A chunk of `-e` that requires a module of the working directory's tree finds its words in `arg`, as one that
+--- requires none does.
+local function test_a_chunk_that_requires_a_tree_module_has_arg(tmp: string)
+  assert(Fs.write(tmp .. "/util.tl", "local record util\n  name: string\nend\nutil.name = \"u\"\nreturn util\n"))
+  for _, chunk in ipairs({
+      'local u = require("util") print(u.name, #arg, arg[0], arg[1])',
+      'print("u", #arg, arg[0], arg[1])' }) do
+    local started = Test.cosmic({ "-e", chunk, "word" }, {
+      cwd = tmp, stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(30),
+    })
+    local result = assert(Child.run(started.argv, started.options))
+    assert(result.ok, tostring(result.stderr))
+    assert(result.stdout == "u\t1\t-e\tword\n", tostring(result.stdout))
+  end
 end

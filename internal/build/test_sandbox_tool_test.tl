@@ -44,12 +44,11 @@ local function test_a_path_another_bind_shows_is_not_bound_again(tmp: string)
   local inputs = { ...TestInputsFixture.effective({ "data/x.tl", "data/y.tl" }), reads = { "data" },
     host = { dir, dir .. "/given" } }
   local plan = test_sandbox.plan(root, scratch, inputs, {})
-  local unveil = assert(plan.sandbox.unveil)
-  assert(support.holds(unveil.reads, root .. "/data") and (unveil.at or {})[root .. "/data"] == "/tree/data")
-  assert(not support.holds(unveil.reads, root .. "/data/x.tl") and (unveil.at or {})[root .. "/data/x.tl"] == nil)
-  assert(support.holds(unveil.reads, root .. "/data/y.tl") and
-      (unveil.at or {})[root .. "/data/y.tl"] == "/tree/data/y.tl")
-  assert(support.holds(unveil.reads, dir) and not support.holds(unveil.reads, dir .. "/given"))
+  assert(support.holds(plan.reads, root .. "/data") and plan.at[root .. "/data"] == "/tree/data")
+  assert(not support.holds(plan.reads, root .. "/data/x.tl") and plan.at[root .. "/data/x.tl"] == nil)
+  assert(support.holds(plan.reads, root .. "/data/y.tl") and
+      plan.at[root .. "/data/y.tl"] == "/tree/data/y.tl")
+  assert(support.holds(plan.reads, dir) and not support.holds(plan.reads, dir .. "/given"))
 end
 
 --- The program is named in the worker's build directory, its bin/cosmic,
@@ -80,21 +79,20 @@ local function test_the_tree_s_own_program_is_named_in_the_tree(tmp: string)
   if Fs.within(executable, "/tree") or Fs.within(executable, Fs.dirname(test_sandbox.output)) then
     local placed = "/program/" .. Fs.basename(executable)
     assert(elsewhere.program == placed, tostring(elsewhere.program))
-    assert((assert(elsewhere.sandbox.unveil).at or {})[executable] == placed)
+    assert(elsewhere.at[executable] == placed)
   else
     assert(elsewhere.program == nil, tostring(elsewhere.program))
   end
-  assert(support.holds(assert(elsewhere.sandbox.unveil).reads, executable))
+  assert(support.holds(elsewhere.reads, executable))
   assert(sys.symlink(executable, support.build_dir(tree) .. "/bin/cosmic"))
   local plan = test_sandbox.plan(tree, scratch, inputs, {})
   assert(plan.program == test_sandbox.output .. "/bin/cosmic", tostring(plan.program))
   -- A worker that is not a tool keeps the runner's name.
   local plain = test_sandbox.plan(tree, scratch, TestInputsFixture.effective({}), {})
   assert(plain.program == nil, tostring(plain.program))
-  local unveil = assert(plan.sandbox.unveil)
-  assert(support.holds(unveil.reads, support.build_dir(tree) .. "/bin") and (unveil.at or {})[support.build_dir(tree) .. "/bin"] ==
+  assert(support.holds(plan.reads, support.build_dir(tree) .. "/bin") and plan.at[support.build_dir(tree) .. "/bin"] ==
       test_sandbox.output .. "/bin")
-  assert(not support.holds(unveil.reads, executable), executable .. " is given at its own name")
+  assert(not support.holds(plan.reads, executable), executable .. " is given at its own name")
 end
 
 --- A worker is given the tree's store, its closure's files and what its
@@ -117,27 +115,26 @@ local function test_a_plan_gives_the_tree_at_tree_and_the_scratch_at_its_padded_
   local inputs = { ...TestInputsFixture.effective({ "a/x.tl", "a/missing.tl" }),
     reads = { "data/", "../outside" }, host = { host } }
   local plan = test_sandbox.plan(root, scratch, inputs, {})
-  local unveil = assert(plan.sandbox.unveil)
-  assert(plan.over == 0 and plan.sandbox.offline == true)
+  assert(plan.over == 0)
   -- Held from running the program, it has the store beneath nothing its hold grants.
-  assert(support.holds(unveil.reads, support.build_dir(root) .. "/cosmic.db") and
-      (unveil.at or {})[support.build_dir(root) .. "/cosmic.db"] == test_sandbox.held_store and
+  assert(support.holds(plan.reads, support.build_dir(root) .. "/cosmic.db") and
+      plan.at[support.build_dir(root) .. "/cosmic.db"] == test_sandbox.held_store and
       plan.store == test_sandbox.held_store)
-  assert(support.holds(unveil.reads, root .. "/a/x.tl") and (unveil.at or {})[root .. "/a/x.tl"] == "/tree/a/x.tl")
-  assert(support.holds(unveil.reads, root .. "/data") and (unveil.at or {})[root .. "/data"] == "/tree/data")
-  assert(not support.holds(unveil.reads, root .. "/a/missing.tl"))
-  for _, path in ipairs(unveil.reads) do
+  assert(support.holds(plan.reads, root .. "/a/x.tl") and plan.at[root .. "/a/x.tl"] == "/tree/a/x.tl")
+  assert(support.holds(plan.reads, root .. "/data") and plan.at[root .. "/data"] == "/tree/data")
+  assert(not support.holds(plan.reads, root .. "/a/missing.tl"))
+  for _, path in ipairs(plan.reads) do
     assert(path:find("outside", 1, true) == nil, "a read that climbs out of the tree: " .. path)
   end
-  assert(support.holds(unveil.reads, host) and (unveil.at or {})[host] == nil)
-  assert(#(unveil.writes or {}) == 1 and (unveil.writes or {})[1] == scratch and
-      (unveil.at or {})[scratch] == test_sandbox.scratch)
+  assert(support.holds(plan.reads, host) and plan.at[host] == nil)
+  assert(#plan.writes == 1 and plan.writes[1] == scratch and
+      plan.at[scratch] == test_sandbox.scratch)
   assert(plan.trouble == "", plan.trouble)
   -- The runtime's own paths (/dev/null: a path that is not there is not
   -- given), but not the system's own, which it is not given undeclared,
   -- nor the host's /proc, which a policy's sandbox has one of its own for.
-  assert(support.holds(unveil.reads, "/dev/null") and not support.holds(unveil.reads, "/proc"))
-  assert(not support.holds(unveil.reads, "/usr"))
+  assert(support.holds(plan.reads, "/dev/null") and not support.holds(plan.reads, "/proc"))
+  assert(not support.holds(plan.reads, "/usr"))
   -- Declaring `system` gives the system's own paths too: see
   -- internal/build/test_sandbox_system_test.tl, whose worker has them to give.
   -- Given the store of its closure, a worker held from running the
@@ -148,23 +145,23 @@ local function test_a_plan_gives_the_tree_at_tree_and_the_scratch_at_its_padded_
   local closure_store = support.build_dir(root) .. "/stores/closure.db"
   assert(Fs.write(closure_store, "c"))
   local closed = test_sandbox.plan(root, scratch, inputs, {}, closure_store)
-  assert((assert(closed.sandbox.unveil).at or {})[closure_store] == test_sandbox.held_store and
-      not support.holds(assert(closed.sandbox.unveil).reads, support.build_dir(root) .. "/cosmic.db"))
+  assert(closed.at[closure_store] == test_sandbox.held_store and
+      not support.holds(closed.reads, support.build_dir(root) .. "/cosmic.db"))
   inputs.store = true
   local whole = test_sandbox.plan(root, scratch, inputs, {}, closure_store)
-  assert((assert(whole.sandbox.unveil).at or {})[support.build_dir(root) .. "/cosmic.db"] == test_sandbox.output .. "/cosmic.db" and
+  assert(whole.at[support.build_dir(root) .. "/cosmic.db"] == test_sandbox.output .. "/cosmic.db" and
       whole.store == test_sandbox.output .. "/cosmic.db" and
-      not support.holds(assert(whole.sandbox.unveil).reads, closure_store))
+      not support.holds(whole.reads, closure_store))
   inputs.store = false
   -- A declared path not there yet is given nothing.
   local later = test_sandbox.plan(root, scratch, { ...inputs, reads = { "data/", "later/x" } }, {})
-  assert(not support.holds(assert(later.sandbox.unveil).reads, root .. "/later/x"))
+  assert(not support.holds(later.reads, root .. "/later/x"))
   -- A declared cache is given to write at its own name, made first.
   inputs.cache_paths = { tmp .. "/caches/zig-global" }
   local cached = test_sandbox.plan(root, scratch, inputs, {})
   assert(cached.trouble == "", cached.trouble)
-  assert(support.holds(assert(cached.sandbox.unveil).writes or {}, tmp .. "/caches/zig-global") and
-      (assert(cached.sandbox.unveil).at or {})[tmp .. "/caches/zig-global"] == nil)
+  assert(support.holds(cached.writes, tmp .. "/caches/zig-global") and
+      cached.at[tmp .. "/caches/zig-global"] == nil)
   do
     assert(assert(Fs.status(tmp .. "/caches/zig-global")).exists)
   end
@@ -180,8 +177,8 @@ local function test_a_plan_gives_the_tree_at_tree_and_the_scratch_at_its_padded_
   inputs.cache_paths = { tmp .. "/caches/cores" }
   local nested = test_sandbox.plan(root, scratch, inputs, {})
   assert(nested.trouble == "", nested.trouble)
-  assert(support.holds(assert(nested.sandbox.unveil).writes or {}, tmp .. "/caches/cores") and
-      not support.holds(assert(nested.sandbox.unveil).reads, stamp))
+  assert(support.holds(nested.writes, tmp .. "/caches/cores") and
+      not support.holds(nested.reads, stamp))
   -- The `bootstrap` cache: cores of its own, made in its scratch
   -- directory before it starts -- a ruleset that holds it walks what is
   -- there then -- and named to it, not the host's, which the cores
@@ -193,11 +190,11 @@ local function test_a_plan_gives_the_tree_at_tree_and_the_scratch_at_its_padded_
     tostring(own_cores.env["COSMIC_PORTABLE_CACHE"]))
   local cores = assert(sys.stat(scratch .. "/cores"))
   assert(cores.kind == "dir" and cores.mode & 511 == 448, tostring(cores.mode))
-  assert(not support.holds(assert(own_cores.sandbox.unveil).writes or {}, tmp .. "/caches/cores") and
-      support.holds(assert(own_cores.sandbox.unveil).reads, stamp))
+  assert(not support.holds(own_cores.writes, tmp .. "/caches/cores") and
+      support.holds(own_cores.reads, stamp))
   inputs.cache_paths = {}
   local alone = test_sandbox.plan(root, scratch, inputs, {})
-  assert(support.holds(assert(alone.sandbox.unveil).reads, stamp))
+  assert(support.holds(alone.reads, stamp))
   inputs.host = { host }
   -- A host path where the sandbox has its own -- its scratch directory,
   -- or above it, or /tmp or /tree themselves -- cannot be given, and
@@ -217,19 +214,9 @@ local function test_a_plan_gives_the_tree_at_tree_and_the_scratch_at_its_padded_
     linked.trouble)
   inputs.host = { host }
   assert(test_sandbox.plan(root, scratch, inputs, {}).trouble == "")
-  -- Offline, whatever it declares: the loopback addresses it may
-  -- declare, its own loopback carries.
-  for _, hosts in ipairs({ "", "127.0.0.1 127.0.0.2" }) do
-    local network: mut {string:boolean} = {}
-    for name in hosts:gmatch("%S+") do
-      network[name] = true
-    end
-    local planned = test_sandbox.plan(root, scratch, { ...inputs, network = network }, {})
-    assert(planned.sandbox.offline == true, hosts)
-  end
   local tooled = test_sandbox.plan(root, scratch, { ...inputs, network = {}, tool = true }, {})
   -- No o/bin here to give.
-  assert(not support.holds(assert(tooled.sandbox.unveil).reads, support.build_dir(root) .. "/bin"))
+  assert(not support.holds(tooled.reads, support.build_dir(root) .. "/bin"))
 end
 
 --- Runs `cosmic test --all` on `root` with `env`, returning what it
@@ -271,10 +258,10 @@ local function test_a_read_of_o_that_holds_the_projection_is_refused_without_sto
   end
   local file = test_sandbox.plan(root, scratch, { ...inputs, reads = { "o/fixtures/data" } }, {})
   assert(file.trouble == "", file.trouble)
-  assert((assert(file.sandbox.unveil).at or {})[build .. "/fixtures/data"] == test_sandbox.output .. "/fixtures/data")
+  assert(file.at[build .. "/fixtures/data"] == test_sandbox.output .. "/fixtures/data")
   local stored = test_sandbox.plan(root, scratch, { ...inputs, reads = { "o" }, store = true }, {})
   assert(stored.trouble == "", stored.trouble)
-  assert((assert(stored.sandbox.unveil).at or {})[build] == test_sandbox.output)
+  assert(stored.at[build] == test_sandbox.output)
 end
 
 --- End to end: a `host` path that is the tree's fails each of its tests
@@ -289,7 +276,6 @@ local function test_a_host_path_that_is_the_trees_is_refused_in_either_mode(tmp:
   local env = Test.environment()
   env["COSMIC_VERDICT_CACHE"] = "0"
   env["COSMIC_TEST_ALL"] = nil
-  env["COSMIC_SANDBOX"] = nil
   env["COSMIC_TEST_SANDBOX"] = nil
   -- The tree's: refused before the test starts, in either mode.
   fixture.host_test(root, product, root .. "/suite/given.txt")
@@ -316,7 +302,6 @@ local function test_an_unsandboxed_run_reads_the_tree_and_a_platform_with_no_san
   local env = Test.environment()
   env["COSMIC_VERDICT_CACHE"] = "0"
   env["COSMIC_TEST_ALL"] = nil
-  env["COSMIC_SANDBOX"] = nil
   env["DECLARED_VAR"] = "d"
   env["UNDECLARED_VAR"] = "u"
   env["HOME"] = assert(Fs.absolute(tmp)) .. "/runner-home"

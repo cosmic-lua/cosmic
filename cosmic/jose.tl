@@ -365,10 +365,10 @@ local function date(claims: {string: Json.Value}, name: string): (integer | bool
   local value = claims[name]
   if value == nil then return nil end
   if value is number then
-    if value ~= value or value == math.huge or value == -math.huge then return false end
-    local whole = math.tointeger(math.floor(value))
-    if whole == nil then return false end
-    return whole
+    if math.type(value) ~= "integer" and not (value >= -2 ^ 63 and value < 2 ^ 63) then
+      return false
+    end
+    return math.floor(value)
   end
   return false
 end

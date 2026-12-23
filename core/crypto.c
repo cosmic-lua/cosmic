@@ -18,9 +18,11 @@
 #include <openssl/mem.h>
 
 #include "lua.h"
+#include "words.h"
 
 /* AWS-LC seeds its generator from the operating system, not from CPU
- * jitter: build.zig compiles it with DISABLE_CPU_JITTER_ENTROPY, so
+ * jitter: internal/build/vendor_libs.zig compiles it with
+ * DISABLE_CPU_JITTER_ENTROPY, so
  * vendor/aws-lc/crypto/fipsmodule/rand/entropy/entropy_sources.c takes
  * its opt-out source, whose seed is CRYPTO_sysrand (getrandom on Linux,
  * getentropy on macOS) and whose extra entropy is RDRAND or RNDR where

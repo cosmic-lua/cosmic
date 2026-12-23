@@ -25,7 +25,7 @@ end
 local function refused(hex: string)
   local ok, message, why = pcall(Protobuf.decode, bytes_of(hex))
   assert(ok, hex .. " raised")
-  assert(message == nil and why is string and why:find("^protobuf: ") ~= nil, hex .. " was read")
+  assert(message == nil and why.message:find("^protobuf: ") ~= nil, hex .. " was read")
 end
 
 local function unwritable(writer: Protobuf.Writer, pattern: string)
@@ -364,7 +364,7 @@ end
 local function test_a_key_of_more_than_32_bits_is_a_number_too_great()
   for _, hex in ipairs({ "f8ffffff7f00", "f8ffffffffffffffff0100", "8880808080010100", "808080801000" }) do
     local message, why = Protobuf.decode(bytes_of(hex))
-    assert(message == nil and why == "protobuf: byte 1: a field number above 536870911", why)
+    assert(message == nil and tostring(why) == "protobuf: byte 1: a field number above 536870911", why)
   end
 end
 
@@ -566,11 +566,11 @@ local function test_a_varint_of_more_than_64_bits_is_refused()
   -- the bytes here, refuses them.
   for _, hex in ipairs({ "08ffffffffffffffffff02", "08ffffffffffffffffff7f", "08" .. ("ff"):rep(10) .. "01" }) do
     local message, why = Protobuf.decode(bytes_of(hex))
-    assert(message == nil and why == "protobuf: byte 1: field 1: a varint holds more than 64 bits", why)
+    assert(message == nil and tostring(why) == "protobuf: byte 1: field 1: a varint holds more than 64 bits", why)
   end
   -- A key is a varint as any other.
   local keyed, key_why = Protobuf.decode(bytes_of("f8ffffffffffffffffff0100"))
-  assert(keyed == nil and key_why == "protobuf: byte 1: a varint holds more than 64 bits", key_why)
+  assert(keyed == nil and tostring(key_why) == "protobuf: byte 1: a varint holds more than 64 bits", key_why)
 end
 
 local function test_an_int_is_the_64_bits_of_its_varint()
@@ -610,25 +610,25 @@ end
 
 local function test_a_refusal_says_where_and_why()
   local _, why = Protobuf.decode(bytes_of("08010e"))
-  assert(why == "protobuf: byte 3: field 1 has wire type 6, which the format does not have", why)
+  assert(tostring(why) == "protobuf: byte 3: field 1 has wire type 6, which the format does not have", why)
   _, why = Protobuf.decode(bytes_of("0b"))
-  assert(why == "protobuf: byte 1: field 1 is a group (wire type 3), which is not read", why)
+  assert(tostring(why) == "protobuf: byte 1: field 1 is a group (wire type 3), which is not read", why)
   _, why = Protobuf.decode(bytes_of("080172056162"))
-  assert(why == "protobuf: byte 3: the length of field 14 passes the end of the bytes", why)
+  assert(tostring(why) == "protobuf: byte 3: the length of field 14 passes the end of the bytes", why)
   _, why = Protobuf.decode(bytes_of("0880"))
-  assert(why == "protobuf: byte 1: field 1: the bytes end inside a varint", why)
+  assert(tostring(why) == "protobuf: byte 1: field 1: the bytes end inside a varint", why)
 end
 
 local function test_a_length_past_63_bits_is_past_the_end()
   -- Such a length is a negative integer here. Taken as a length it would move the read backwards, to read the
   -- same bytes again.
   local _, why = Protobuf.decode(bytes_of("080172ffffffffffffffffff01"))
-  assert(why == "protobuf: byte 3: the length of field 14 passes the end of the bytes", why)
+  assert(tostring(why) == "protobuf: byte 3: the length of field 14 passes the end of the bytes", why)
   _, why = Protobuf.decode(bytes_of("08017280808080808080808001"))
-  assert(why == "protobuf: byte 3: the length of field 14 passes the end of the bytes", why)
+  assert(tostring(why) == "protobuf: byte 3: the length of field 14 passes the end of the bytes", why)
   -- A length that goes back to the start of the bytes: -2 from the byte after it.
   _, why = Protobuf.decode(bytes_of("72feffffffffffffffff01"))
-  assert(why == "protobuf: byte 1: the length of field 14 passes the end of the bytes", why)
+  assert(tostring(why) == "protobuf: byte 1: the length of field 14 passes the end of the bytes", why)
 end
 
 local function test_a_malformed_packed_field_fails_the_read_and_not_the_decode()
@@ -710,7 +710,7 @@ end
 local function test_a_message_holds_max_fields_and_no_more()
   local three = "080108020803"
   local message, why = Protobuf.decode(bytes_of(three), { max_fields = 2 })
-  assert(message == nil and why == "protobuf: the message holds more than 2 fields", why)
+  assert(message == nil and tostring(why) == "protobuf: the message holds more than 2 fields", why)
   assert(#decoded(three, { max_fields = 3 }):fields() == 3)
   -- An embedded message is held to the bound when it is read, and its parts are counted together.
   local outer = decoded("8201040801080282010208038201020804", { max_fields = 3 })
@@ -730,7 +730,7 @@ local function test_a_message_holds_max_fields_and_no_more()
   local many = ("\x08\x01"):rep(65536)
   assert(#message_in(many):fields() == 65536)
   local over, over_why = Protobuf.decode(many .. "\x08\x01")
-  assert(over == nil and over_why == "protobuf: the message holds more than 65536 fields", over_why)
+  assert(over == nil and tostring(over_why) == "protobuf: the message holds more than 65536 fields", over_why)
   -- The values of a packed field are no fields.
   local packed = assert(Protobuf.writer():bytes(1, ("\x01"):rep(100000)):encode())
   assert(#assert(message_in(packed):repeated_int(1)) == 100000)
@@ -912,7 +912,7 @@ end
 local function test_encode_refuses_a_field_that_is_none()
   local function refuses(field: Protobuf.Field, pattern: string)
     local bytes, why = Protobuf.encode({ { number = 1, wire = Protobuf.VARINT, value = 1 }, field })
-    assert(bytes == nil and why:find(pattern) ~= nil, why)
+    assert(bytes == nil and tostring(why):find(pattern) ~= nil, why)
   end
   refuses({ number = 0, wire = Protobuf.VARINT, value = 1 }, "protobuf: 0 is no field number")
   refuses({ number = 536870912, wire = Protobuf.LEN, value = "" }, "is no field number")
@@ -967,7 +967,7 @@ end
 local function test_decode_varint_refuses_and_never_raises()
   local function refuses(data: string, at: integer?, why: string)
     local ok, read, read_why = pcall(Protobuf.decode_varint, data, at)
-    assert(ok and read == nil and read_why == why, tostring(read_why))
+    assert(ok and read == nil and tostring(read_why) == why, tostring(read_why))
   end
   refuses("", nil, "protobuf: the bytes end inside a varint")
   refuses("\x80", nil, "protobuf: the bytes end inside a varint")
@@ -1049,7 +1049,7 @@ local function test_describe_shows_each_field_by_what_it_looks_like()
   assert(Protobuf.describe("") == "{}")
   assert(Protobuf.describe(bytes_of("08ffffffffffffffffff01")) == "{1: -1}", "a varint is signed")
   local quotes = assert(Protobuf.writer():string(1, 'say "hi"\t\\ \r é'):encode())
-  assert(Protobuf.describe(quotes) == '{1: "say \\"hi\\"\\t\\\\ \\r é"}', Protobuf.describe(quotes))
+  assert(assert(Protobuf.describe(quotes)) == '{1: "say \\"hi\\"\\t\\\\ \\r é"}')
 end
 
 local function test_describe_with_indent_writes_a_line_for_each_field()
@@ -1085,10 +1085,10 @@ end
 
 local function test_describe_shows_a_packed_field_as_bytes_or_the_message_it_reads_as()
   local packed = assert(Protobuf.writer():packed(4, "int", { 1, 2, 3 }):packed(5, "double", { 0.5 }):encode())
-  assert(Protobuf.describe(packed) == "{4: <010203>, 5: <000000000000e03f>}", Protobuf.describe(packed))
+  assert(assert(Protobuf.describe(packed)) == "{4: <010203>, 5: <000000000000e03f>}")
   -- The varints 8 and 150 are also the field 1 of 150.
   local looks = assert(Protobuf.writer():packed(4, "int", { 8, 150 }):encode())
-  assert(Protobuf.describe(looks) == "{4: {1: 150}}", Protobuf.describe(looks))
+  assert(assert(Protobuf.describe(looks)) == "{4: {1: 150}}")
 end
 
 local function test_describe_shows_a_fixed_field_as_a_number_where_it_looks_like_one()
@@ -1112,7 +1112,7 @@ end
 local function test_describe_shows_a_message_past_the_bounds_as_bytes()
   local three = nested_messages(3)
   assert(Protobuf.describe(three) == "{1: {1: {1: 0}}}")
-  assert(Protobuf.describe(three, { max_depth = 2 }) == "{1: {1: <0800>}}", Protobuf.describe(three, { max_depth = 2 }))
+  assert(assert(Protobuf.describe(three, { max_depth = 2 })) == "{1: {1: <0800>}}")
   assert(Protobuf.describe(three, { max_depth = 1 }) == "{1: <0a020800>}")
   local deep = Protobuf.describe(nested_messages(150))
   assert(deep ~= nil and select(2, deep:gsub("{", "")) == 100, "the default depth is 100")
@@ -1124,13 +1124,13 @@ local function test_describe_shows_a_message_past_the_bounds_as_bytes()
   local outer = assert(Protobuf.writer():bytes(1, many):encode())
   assert(Protobuf.describe(outer, { max_fields = 2 }) == "{1: <080110021803>}")
   local none, why = Protobuf.describe(many, { max_fields = 2 })
-  assert(none == nil and why:find("^protobuf: ") ~= nil)
+  assert(none == nil and tostring(why):find("^protobuf: ") ~= nil)
 end
 
 local function test_describe_answers_nil_and_why_for_bytes_that_are_no_message()
   for _, hex in ipairs({ "ff", "0a05", "0b", "00", "0f01", "08808080808080808080ff01" }) do
     local shown, why = Protobuf.describe(bytes_of(hex))
-    assert(shown == nil and why:find("^protobuf: ") ~= nil, hex)
+    assert(shown == nil and tostring(why):find("^protobuf: ") ~= nil, hex)
   end
 end
 

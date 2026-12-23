@@ -1,3 +1,4 @@
+/* The startup test hooks of a core that ships: none does anything. */
 #include "startup.h"
 
 bool cosmic_startup_test_pause (const struct cosmic_startup *startup,

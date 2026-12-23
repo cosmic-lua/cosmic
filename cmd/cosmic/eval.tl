@@ -16,7 +16,7 @@ end
 --- tool's one-liner's to use, and the modules of the working directory's tree, as a file at its root does
 --- ([`standalone.compile_nearby`]); nothing is bound for it. The words after it are its `...` (each a `string?`) and its `arg`, set as a file run sets it; what it
 --- returns is the exit code as a file run's is -- see internal/build/exit_status.tl -- except a table or [`Json.null`], which is printed as
---- JSON and exits 0.
+--- JSON and exits 0, or 5 where it could not be written.
 --- @param argv the whole command line, `-e` at slot 1
 --- `name` is how messages name the chunk: "-e", or "stdin" for `cosmic -`.
 function eval.run(argv: {string}, name?: string): integer
@@ -28,6 +28,9 @@ function eval.run(argv: {string}, name?: string): integer
   require("cmd.cosmic.stale").say_if_stale()
   local type importer = require("internal.build.importer")
   local outcome: importer.Outcome = { refused = false }
+  -- `arg` is what a file run sets: `arg[0]` names the chunk and `arg[1]...` are the words, the same as `...`. It is set
+  -- before the chunk is loaded: one that requires a tree's modules has globals of its own, copied as it loads.
+  require("internal.build.standalone").set_arg(argv, name or "-e")
   -- A chunk that requires a module of the working directory's tree is checked as a file at its root is.
   local loaded: standalone_type.Main?
   local trouble = ""
@@ -38,9 +41,9 @@ function eval.run(argv: {string}, name?: string): integer
   end
   if loaded == nil then
     local Fs = require("cosmic.fs")
-    local _, _ = Fs.put(Fs.stderr, trouble .. "\n")
+    local _, _ = Fs.put(Fs.stderr, require("internal.build.terminal_text").lines(trouble) .. "\n")
     log:complain((name or "-e") .. " runs its chunk as Teal, checked: see `cosmic help -e`")
-    return if outcome.refused then exit_status.uncompiled else 1 end
+    return if outcome.refused then exit_status.uncompiled else 5 end
   end
   local arguments: mut {string} = {}
   local slot = 3
@@ -50,22 +53,19 @@ function eval.run(argv: {string}, name?: string): integer
     slot = slot + 1
     given = argv[slot]
   end
-  -- `arg` is what a file run sets: `arg[0]` names the chunk and `arg[1]...` are the words, the same as `...`.
-  require("internal.build.standalone").set_arg(argv, name or "-e")
-  local returned = loaded(table.unpack(arguments))
+  local returned = require("internal.build.standalone").call(loaded, table.unpack(arguments))
   -- A table is an answer, not a status: it is printed as JSON, as an agent's snippet hands back what it returns. A
   -- status (nothing, a number, text) loads no JSON.
   if not (returned == nil or returned is number or returned is string) then
     local Json = require("cosmic.json")
     if returned is table or returned == Json.null then
-      local Fs = require("cosmic.fs")
       local text, why = Json.encode_any(returned)
       if text == nil then
         log:complain((name or "-e") .. " returned a table that is not JSON: " .. tostring(why))
         return 2
       end
-      local _, _ = Fs.put(Fs.stdout, text .. "\n")
-      return 0
+      log:say(text)
+      return logger.verdict(name or "-e", 0)
     end
   end
   return exit_status.of(name or "-e", returned)

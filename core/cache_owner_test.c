@@ -1,3 +1,4 @@
+/* The rule for whose a cache entry may be (core/cache_owner.h), as each boot runs it. */
 #define _POSIX_C_SOURCE 200809L
 
 #include "cache_owner.h"

@@ -54,7 +54,6 @@ local function test_d_unstarted() assert(true) end
 ]]))
   local env = Test.environment()
   env["COSMIC_TEST_SANDBOX"] = "0"
-  env["COSMIC_SANDBOX"] = nil
   env["COSMIC_TEST_ALL"] = nil
   env["COSMIC_VERDICT_CACHE"] = cache
   local function run(name: string, words: {string}, passes: boolean): string

@@ -72,7 +72,7 @@ local sets_what_it_reads: {string:{string:boolean}} = {
   -- As the platform and checked jobs' env set it, and the workflow's;
   -- RUNNER_TEMP, GITHUB_OUTPUT and GITHUB_ENV as a step's `run` names
   -- them.
-  ["internal/build/workflows_test.tl"] = { COSMIC_CI_DECLARED_KEYS = true, COSMIC_CI_SAVES = true,
+  ["internal/build/workflows_test.tl"] = { COSMIC_CI_CARRIES = true, COSMIC_CI_DECLARED_KEYS = true, COSMIC_CI_SAVES = true, COSMIC_CI_NAMED_TESTS = true, COSMIC_CI_TEST_WORDS = true,
     COSMIC_CI_CHECKED_SUITE = true, COSMIC_CI_CHECKED_SHARD = true, COSMIC_CI_NARROWING_SHARD = true, COSMIC_CI_SELF_BOOT = true, COSMIC_CI_FORMAT = true, COSMIC_CI_EVENT = true,
     COSMIC_CI_PORTABLE_SUITE = true, COSMIC_CI_PRODUCTS = true, COSMIC_CI_FORMAT_CHANGED = true,
     GITHUB_OUTPUT = true, GITHUB_ENV = true,
@@ -87,6 +87,10 @@ local sets_what_it_reads: {string:{string:boolean}} = {
   -- A check memo names the core by its bytes on CI, in the tool's `cosmic check`; a suite's worker, where it is unset,
   -- names it as a local run does. Its test hands the variables in as a table; cosmic/env.tl only names it.
   ["internal/build/check_memo.tl"] = { GITHUB_ACTIONS = true },
+  -- What main's checks passed is asked only off CI, in the tool's `cosmic check`; its test hands the variables in as a
+  -- table.
+  ["internal/build/landed.tl"] = { GITHUB_ACTIONS = true },
+  ["internal/build/landed_test.tl"] = { GITHUB_ACTIONS = true },
   -- Tests of the program stand on the modules they read only off CI, in the tool's `test`; the end-to-end test unsets
   -- it for the runs it starts.
   ["internal/build/test_key.tl"] = { GITHUB_ACTIONS = true },
@@ -103,6 +107,8 @@ local sets_what_it_reads: {string:{string:boolean}} = {
   -- `cosmic agent` moves its secrets out of its start-up memory, by name, at start (Auth.hide_secrets).
   ["cosmic/agent/auth.tl"] = { GITHUB_TOKEN = true },
   ["cmd/cosmic/help/agent.tl"] = { GITHUB_TOKEN = true, GITHUB_APP_CLIENT_ID = true, GITHUB_APP_KEY_FILE = true },
+  -- A round of eval/agent keeps every variable with these prefixes from a task's check; it reads none of them.
+  ["eval/agent.tl"] = { GITHUB_ = true, ACTIONS_ = true },
   ["internal/build/ceilings_base_test.tl"] = { COSMIC_CEILINGS_BASE = true, COSMIC_CI_BASE_SHA = true, COSMIC_CI_EVENT = true, GITHUB_EVENT_NAME = true,
     GITHUB_REF = true, GITHUB_ACTIONS = true },
 }

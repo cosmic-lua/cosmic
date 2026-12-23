@@ -5,6 +5,7 @@
 local Fs = require("cosmic.fs")
 local Git = require("cosmic.git")
 local Test = require("cosmic.test")
+local GitFixture = require("internal.build.git_fixture")
 
 Test.policy{ profiles = { "cosmic" } }
 
@@ -17,14 +18,7 @@ local record Change
   text?: string
 end
 
---- An empty repository at `root` whose HEAD names `main`.
-local function empty(root: string)
-  assert(Fs.mkdirs(root .. "/.git/objects"))
-  assert(Fs.mkdirs(root .. "/.git/refs/heads"))
-  assert(Fs.write(root .. "/.git/HEAD", "ref: refs/heads/main\n"))
-  assert(Fs.write(root .. "/.git/config", "[core]\n\trepositoryformatversion = 0\n\tbare = false\n" ..
-      "[user]\n\tname = Test\n\temail = test@example.com\n"))
-end
+local empty = GitFixture.empty
 
 --- Commits `changes` in `repo`, by `who`, and returns the commit.
 local function commit(repo: Git.Repo, changes: {Change}, message: string, who: Git.Person): string
@@ -270,4 +264,17 @@ local function test_rebase_keeps_empty_commits_and_writes_orig_head(tmp: string)
   local reflog = assert(read(s.root, ".git/logs/refs/heads/main"))
   assert(reflog:find("\trebase (finish): refs/heads/main onto " .. s.theirs[1]! .. "\n", 1, true) ~= nil, reflog)
   clean(s.repo)
+end
+
+--- In a repository a group shares, where the setgid bit is refused (this module has no `setid`, so a worker's filter
+--- on Linux does), a directory made for a merge takes the group's bits without it.
+local function test_merge_in_a_shared_repository_where_setgid_is_refused(tmp: string)
+  local s = scene(tmp, { { path = "a", text = "a\n" } }, { { { path = "b", text = "b\n" } } },
+    { { { path = "c", text = "c\n" } } })
+  local config = assert(Fs.read(s.root .. "/.git/config"))
+  assert(Fs.write(s.root .. "/.git/config", config .. "[core]\n\tsharedRepository = group\n"))
+  local repo = assert(Git.open(s.root))
+  local oid = assert(repo:merge(s.theirs[1]!, WHO))
+  local dir = assert(Fs.stat(s.root .. "/.git/objects/" .. oid:sub(1, 2)))
+  assert(dir.mode & 0x1F8 == 0x1F8, string.format("%o", dir.mode & 0xFFF))
 end

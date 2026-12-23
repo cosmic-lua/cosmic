@@ -107,7 +107,7 @@ local Cert = require("cosmic.tailnet.cert")
 local Clock = require("cosmic.clock")
 local Control = require("cosmic.tailnet.control")
 local type ControlMap = require("cosmic.tailnet.control_map")
-local Derp = require("cosmic.tailnet.derp")
+local DerpMap = require("cosmic.tailnet.derp_map")
 local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
@@ -157,6 +157,15 @@ local FOLLOWUP_WAIT_NS <const> = Clock.seconds(60)
 --- takes about 30 s. Go gives the whole issuance 10
 --- minutes (issuanceTimeout in tailscale's feature/acme).
 local SET_DNS_NS <const> = Clock.minutes(5)
+--- How long one load of certificates waits, in all, for a node that is
+--- reconnecting to control to have a connection: past a login that
+--- fails, the longest wait after it (RETRY_MOST_NS) and the login that
+--- follows, each of LOGIN_WAIT_NS. The wait a rate-limited answer asks
+--- for may be longer, and is then left to the load's own next try.
+local RECONNECT_WAIT_NS <const> = Clock.minutes(3)
+--- How long a set-dns whose connection failed waits for the map poll,
+--- on the same connection, to end too.
+local DROPPED_WAIT_NS <const> = Clock.seconds(5)
 --- The capability under which control gives a service host each of its
 --- services' addresses (Go's `tailcfg.NodeAttrServiceHost`).
 local SERVICE_HOST <const> = "service-host"
@@ -188,7 +197,7 @@ local type SockOptions = Magicsock.Options
 --- ([`cosmic.tailnet.magicsock.Socket`]), or a stand-in of a test.
 local interface Sock
   --- Takes the DERP map control sent.
-  set_derp_map: function(Sock, map: Derp.Map)
+  set_derp_map: function(Sock, map: DerpMap.Map)
   --- Takes the peers, all of them each time.
   set_peers: function(Sock, peers: {SockPeer})
   --- Sends `datagram` to the peer whose node key is `public`, or with
@@ -368,11 +377,6 @@ local record CertOptions
   request?: Acme.Request
   --- As [`Acme.AutoOptions.pause`].
   pause?: function(ns: integer): (true) | (nil, Failure)
-end
-
---- An address of a prefix (`100.64.0.1/32` gives `100.64.0.1`).
-local function bare(prefix: string): string
-  return (prefix:gsub("/%d+$", ""))
 end
 
 --- The services a node hosts as Go's `[]*tailcfg.VIPService` encodes,
@@ -702,10 +706,8 @@ local class Node is WebTailnet.Node
   tsmp_asked: mut {string: TsmpAsked}
   --- Internal: the nodes by the bytes of each address, self included.
   mut by_address: {string: ControlMap.Node}
-  --- Internal: the DERP map last given the socket, as JSON.
-  mut derp_text: string
-  --- Internal: the code of each region of that map, by id.
-  mut derp_codes: {integer: string}
+  --- Internal: the DERP map last given the socket.
+  mut derp_map?: DerpMap.Map
   --- Internal: the login URL a person is to visit, while the node waits
   --- on them; "" else.
   mut auth_url: string
@@ -1009,6 +1011,7 @@ local class Node is WebTailnet.Node
       if ok == nil then return ended(why3) end
     end
     self.client = conn
+    self.ready:wake()
     return true
   end
 
@@ -1025,7 +1028,7 @@ local class Node is WebTailnet.Node
     for public in pairs(self.configured) do
       self.configured[public] = nil
     end
-    self.derp_text = ""
+    self.derp_map = nil
     self:watch_expiry("")
     -- The new device has no peers until the next map.
     self.peer_expiry = nil
@@ -1205,11 +1208,14 @@ local class Node is WebTailnet.Node
         local ok, why = client:poll(opts)
         local _, _ = client:close()
         self.client = nil
+        self.ready:wake()
         if self.closed then return end
         if ok == nil then
           if why.kind == "cancelled" then return end
           self.log("the map poll ended: " .. why.message)
           limited = Control.retry_after(why)
+        else
+          self.log("the map poll ended: control ended it, or takes no more requests on its connection")
         end
       end
       if limited > 0 then
@@ -1220,6 +1226,36 @@ local class Node is WebTailnet.Node
         wait = math.min(wait * 2, RETRY_MOST_NS)
       end
     end
+  end
+
+  --- Internal: the connection to control, waited for at most `most_ns`
+  --- while [`polling`] makes a new one; nil and a [`Failure`] where none
+  --- comes, or the node closes.
+  function connected(self, most_ns: integer): (Control.Client) | (nil, Failure)
+    local deadline = Clock.monotonic_ns() + most_ns
+    while not self.closed do
+      local client = self.client
+      if client ~= nil then return client end
+      local ok, why = self.ready:wait(Clock.left(deadline))
+      if ok == nil then
+        return nil, Failure.within(why, "tailnet: waiting to reconnect to control")
+      end
+    end
+    return nil, self.failure or Failure.new("tailnet: the node is closed")
+  end
+
+  --- Internal: whether `client`, on which a request failed as `why`
+  --- says, is no longer the node's connection: a request on a connection
+  --- that broke fails a little before the map poll does. A failure whose
+  --- code is an HTTP status is control's answer, so the connection held;
+  --- HTTP/2's own codes, all under 100, may be of a connection that ended.
+  function dropped(self, client: Control.Client, why: Failure): boolean
+    if (why.code or 0) >= 100 or why.kind == "cancelled" then return false end
+    local deadline = Clock.monotonic_ns() + DROPPED_WAIT_NS
+    while self.client == client and not self.closed do
+      if self.ready:wait(Clock.left(deadline)) == nil then return false end
+    end
+    return not self.closed
   end
 
   --- Internal: owes control a report of the endpoints, home region and
@@ -1629,10 +1665,7 @@ local class Node is WebTailnet.Node
     self:take_control_time(map)
     self:watch_expiry(map.self.key_expiry)
     if self.stack == nil then
-      local addresses: mut {string} = {}
-      for _, prefix in ipairs(map.self.addresses) do
-        addresses[#addresses + 1] = bare(prefix)
-      end
+      local addresses = map.self.ips
       -- A map before control has numbered the node (awaiting approval) waits.
       if #addresses == 0 then return end
       local ok, why = self:build(addresses)
@@ -1654,30 +1687,17 @@ local class Node is WebTailnet.Node
     self.filter = NodeFilter.renew(self.filter, map.packet_filter)
     local by_address: mut {string: ControlMap.Node} = {}
     for _, n in ipairs({ map.self, table.unpack(map.peers) }) do
-      for _, prefix in ipairs(n.addresses) do
-        local bytes = Packet.address(bare(prefix))
-        if bytes ~= nil then by_address[bytes] = n end
+      for _, bytes in ipairs(n.ip_bytes) do
+        by_address[bytes] = n
       end
     end
     self.by_address = by_address
     local sock = assert(self.sock)
     local derp_map = map.derp_map
-    if derp_map ~= nil then
-      local text = assert(Json.encode(derp_map))
-      if text ~= self.derp_text then
-        local read, why = Derp.map(derp_map)
-        if read ~= nil then
-          self.derp_text = text
-          local codes: mut {integer: string} = {}
-          for id, r in pairs(read.regions or {}) do
-            codes[id] = r.region_code
-          end
-          self.derp_codes = codes
-          sock:set_derp_map(read)
-        else
-          self.log("the DERP map: " .. why.message)
-        end
-      end
+    local had = self.derp_map
+    if derp_map ~= nil and (had == nil or not DerpMap.equal(derp_map, had)) then
+      self.derp_map = derp_map
+      sock:set_derp_map(derp_map)
     end
     local client = self.client
     self.version = if client ~= nil then client.version else Control.CAPABILITY_VERSION end
@@ -1862,13 +1882,8 @@ local class Node is WebTailnet.Node
   --- The node's tailnet addresses, IPv4 first as control lists them
   --- (`100.101.102.103`, `fd7a:115c:a1e0::1`); none before it is up.
   function addresses(self): {string}
-    local out: mut {string} = {}
     local map = self.map
-    if map == nil then return out end
-    for _, prefix in ipairs(map.self.addresses) do
-      out[#out + 1] = bare(prefix)
-    end
-    return out
+    return if map ~= nil then map.self.ips else {} end
   end
 
   --- The last network map control sent; nil before the first.
@@ -1908,6 +1923,9 @@ local class Node is WebTailnet.Node
   --- record, the CA did not answer or its check failed
   --- ([`Acme.Auto.again`]), or `opts.domain` is not yet among the map's
   --- names, as a Service's is until control lists the node as its host.
+  --- A load that must issue while the node has lost its connection to
+  --- control waits up to 3 minutes, for all its names together, for the
+  --- node to reconnect.
   --- With `opts.domains`, a load gets each name's in turn (an issue
   --- waits about a minute on control and the CA), and serves the names it
   --- got: one that fails keeps the certificate last served for it until
@@ -1950,6 +1968,9 @@ local class Node is WebTailnet.Node
     -- the map's names, as a Service's is until control lists the node as
     -- its host, which a map after the first may do.
     local passing = false
+    -- How long the load under way may still wait for the node to
+    -- reconnect to control, for all its names together.
+    local reconnect_left = 0
     local function again(): boolean return passing end
     -- The pairs of `wanted` (the first of the node's names where nil),
     -- kept in `kept` (the node's state's certs/<domain> where nil).
@@ -1985,16 +2006,23 @@ local class Node is WebTailnet.Node
           domain = domain, dir = dir, settle_ns = o.settle_ns, directory = o.directory, classical = o.ca_classical,
           key = o.key, request = o.request, pause = o.pause,
           set_dns = function(name: string, value: string): (true) | (nil, Failure)
-            local client, node = self.client, self.node_key
-            if client == nil or node == nil then
-              return nil, Failure.new("tailnet: the node has no connection to control to publish " .. name ..
-                  " (it is reconnecting); the next try may")
+            local retried = false
+            while true do
+              local began = Clock.monotonic_ns()
+              local client, unconnected = self:connected(reconnect_left)
+              reconnect_left = math.max(reconnect_left - (Clock.monotonic_ns() - began), 0)
+              if client == nil then return nil, unconnected end
+              -- Read after the wait: a login may have renewed the key.
+              local node = assert(self.node_key)
+              self.log("certs: publishing " .. name)
+              local set, why = client:set_dns(node.public, name, "TXT", value, SET_DNS_NS)
+              if set ~= nil then
+                self.log("certs: published " .. name)
+                return true
+              end
+              if retried or not self:dropped(client, why) then return nil, why end
+              retried = true
             end
-            self.log("certs: publishing " .. name)
-            local set, why = client:set_dns(node.public, name, "TXT", value, SET_DNS_NS)
-            if set == nil then return nil, why end
-            self.log("certs: published " .. name)
-            return true
           end,
         })
         issuers[domain] = auto
@@ -2010,6 +2038,7 @@ local class Node is WebTailnet.Node
     local lacks: string? = nil
     return Tls.certs(function(min_validity_ns?: integer): {Tls.Pair}?, string
       passing = false
+      reconnect_left = RECONNECT_WAIT_NS
       if many == nil then return pairs_of(o.domain, o.dir, min_validity_ns) end
       -- One name after another, as tailscaled issues them.
       local all: mut {Tls.Pair} = {}
@@ -2029,7 +2058,7 @@ local class Node is WebTailnet.Node
         if ok and pairs_given ~= nil then
           last[name] = pairs_given
         else
-          lacking[#lacking + 1] = name .. ": " .. why
+          lacking[#lacking + 1] = name .. ": " .. tostring(why)
         end
       end
       for _, name in ipairs(many) do
@@ -2050,15 +2079,15 @@ local class Node is WebTailnet.Node
   --- Internal: the code of DERP region `id`; "" for 0.
   function derp_code(self, id: integer): string
     if id == 0 then return "" end
-    return self.derp_codes[id] or tostring(id)
+    local map = self.map
+    local derp_map = if map ~= nil then map.derp_map else nil end
+    local region = if derp_map ~= nil then (derp_map.regions or {})[id] else nil end
+    local code = if region ~= nil then region.region_code else "" end
+    return if code ~= "" then code else tostring(id) end
   end
 
   --- Internal: `n` of the map as a status lists it.
   function status_peer(self, n: ControlMap.Node, own: boolean): TsNode.Peer
-    local addresses: mut {string} = {}
-    for _, prefix in ipairs(n.addresses) do
-      addresses[#addresses + 1] = bare(prefix)
-    end
     local sock, device = self.sock, self.device
     local os = n.hostinfo["OS"]
     local online = if own then self.client ~= nil else n.online == true end
@@ -2080,7 +2109,7 @@ local class Node is WebTailnet.Node
     end
     return {
       id = n.stable_id, host_name = n.hostname, dns_name = (n.name:gsub("%.$", "")), os = if os is string then os else "" end,
-      user_id = n.user, addresses = addresses, tags = { table.unpack(n.tags) }, online = online, active = active, exit_node = false,
+      user_id = n.user, addresses = n.ips, tags = { table.unpack(n.tags) }, online = online, active = active, exit_node = false,
       exit_node_option = false, relay = relay, direct = direct,
       last_seen = if not online and n.last_seen ~= "" then n.last_seen else nil end,
       key_expiry = if n.key_expiry ~= "" and n.key_expiry:sub(1, 5) ~= "0001-" then n.key_expiry else nil end,
@@ -2126,21 +2155,11 @@ local class Node is WebTailnet.Node
       end
     end
     local peers: mut {TsNode.Peer} = {}
-    local users: mut {integer: TsNode.User} = {}
-    local function user(id: integer)
-      local profile = if map ~= nil then map.user_profiles[id] else nil end
-      if profile ~= nil and users[id] == nil then
-        users[id] = { id = id, login_name = profile.login_name, display_name = profile.display_name,
-          picture_url = if profile.profile_pic_url ~= "" then profile.profile_pic_url else nil end }
-      end
-    end
     local own: TsNode.Peer? = nil
     if map ~= nil then
       own = self:status_peer(map.self, true)
-      user(map.self.user)
       for _, n in ipairs(map.peers) do
         peers[#peers + 1] = self:status_peer(n, false)
-        user(n.user)
       end
     end
     table.sort(peers, function(a: TsNode.Peer, b: TsNode.Peer): boolean
@@ -2153,7 +2172,7 @@ local class Node is WebTailnet.Node
       backend_state = state, auth_url = if self.auth_url ~= "" then self.auth_url else nil end, self = own,
       addresses = self:addresses(), health = health, tailnet = if map ~= nil then map.domain else "" end,
       magic_dns_suffix = suffix, magic_dns = suffix ~= "", cert_domains = self:cert_domains(), peers = peers,
-      users = users,
+      users = if map ~= nil then map.user_profiles else {} end,
     }
   end
 
@@ -2229,9 +2248,8 @@ local class Node is WebTailnet.Node
   function own_address(self, length: integer): string?
     local map = self.map
     if map == nil then return nil end
-    for _, prefix in ipairs(map.self.addresses) do
-      local own = Packet.address(bare(prefix))
-      if own ~= nil and #own == length then return own end
+    for _, own in ipairs(map.self.ip_bytes) do
+      if #own == length then return own end
     end
     return nil
   end
@@ -2422,14 +2440,10 @@ local class Node is WebTailnet.Node
     for _, n in ipairs({ map.self, table.unpack(map.peers) }) do
       local full = n.name:lower():gsub("%.$", "")
       if wanted == full then
-        local fallback: string? = nil
-        for _, prefix in ipairs(n.addresses) do
-          local address = bare(prefix)
-          local bytes = Packet.address(address)
-          if bytes ~= nil and #bytes == 4 then return address end
-          fallback = fallback or address
+        for at, bytes in ipairs(n.ip_bytes) do
+          if #bytes == 4 then return n.ips[at] end
         end
-        return fallback
+        return n.ips[1]
       end
     end
     -- The DNS configuration's own records: a Tailscale Service's name.
@@ -2503,11 +2517,7 @@ local class Node is WebTailnet.Node
     local bytes = assert(Packet.address(host))
     local n = self.by_address[bytes]
     if n == nil then return false end
-    local addresses: mut {string} = {}
     local here: string? = nil
-    for _, prefix in ipairs(n.addresses) do
-      addresses[#addresses + 1] = bare(prefix)
-    end
     if at ~= nil then
       -- No address, or one of the other family, reaches nothing here:
       -- no grants, never the node's in place of a Service's.
@@ -2519,22 +2529,16 @@ local class Node is WebTailnet.Node
     end
     local os = n.hostinfo["OS"]
     local tagged = #n.tags > 0
-    local user: Tailscale.User
-    local profile = map.user_profiles[n.user]
+    local user = map.user_profiles[n.user]
     if tagged then
       user = { id = n.user, login_name = "tagged-devices", display_name = "Tagged Devices" }
-    elseif profile ~= nil then
-      user = {
-        id = profile.id, login_name = profile.login_name, display_name = profile.display_name,
-        picture_url = if profile.profile_pic_url ~= "" then profile.profile_pic_url else nil end,
-      }
-    else
+    elseif user == nil then
       return nil, Failure.new("tailnet: no user profile of user " .. tostring(n.user) .. ", of node " .. n.name)
     end
     return {
       node = {
         id = n.id, stable_id = n.stable_id, name = (n.name:gsub("%.$", "")), host_name = n.hostname,
-        os = if os is string then os else "" end, user_id = n.user, addresses = addresses, tags = n.tags,
+        os = if os is string then os else "" end, user_id = n.user, addresses = n.ips, tags = n.tags,
       },
       user = user, tagged = tagged,
       caps = if here ~= nil then NodeFilter.caps(self.filter, bytes, here) else {} end,
@@ -2655,7 +2659,7 @@ function Tailnet.new(opts: Options): Node
     options = opts, store = store, hostname = opts.hostname or "cosmic", control_url = url, auth_key = auth_key,
     log = function(line: string) log(shown(line)) end, connect = opts.control or Control.connect, make_sock = opts.sock or new_magicsock,
     machine = nil, node_key = nil, disco = nil, enrolled = false, client = nil, map = nil, stack = nil,
-    device = nil, sock = nil, filter = NodeFilter.new({}), configured = {}, lapsed = {}, discos = {}, by_port = {}, funnel_addresses = setmetatable({}, { __mode = "k" }), peerapi = nil, peerapi_reads = 0, tsmp_asked = {}, by_address = {}, derp_text = "", derp_codes = {}, auth_url = "",
+    device = nil, sock = nil, filter = NodeFilter.new({}), configured = {}, lapsed = {}, discos = {}, by_port = {}, funnel_addresses = setmetatable({}, { __mode = "k" }), peerapi = nil, peerapi_reads = 0, tsmp_asked = {}, by_address = {}, derp_map = nil, auth_url = "",
     endpoints = {}, home_derp = 0, reported_home = 0, renew_from = nil, plane_key = "", expiry_text = "", skew_ns = 0, wall_ahead_ns = Clock.now_ns() - Clock.monotonic_ns(),
     expiry_task = nil, expiry_armed = 0, peer_expiry = nil, peer_ticker = Tickers.new(), stack_error_at = nil, version = Control.CAPABILITY_VERSION, report_owed = false, report_notifier = nil, listeners = {}, services = {},
     tagged = false,

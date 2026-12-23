@@ -50,8 +50,8 @@ function Example.guidance()
 end
 
 --- What to do about an error Lua itself raised, read from its message:
---- here a method called on a value made as a table literal, which never
---- gets the record's methods without a metatable. An error nothing
+--- here a method called on a value made as a table literal that is
+--- not typed as the class with the method. An error nothing
 --- caught prints this beneath it, and a failed test under its failure
 --- line.
 function Example.hint()
@@ -61,9 +61,8 @@ function Example.hint()
   local err = tostring(raised)
   local text = assert(Errors.hint(err))
   print(text)
-  assert(text == "'bump' is nil on that value: either it was made as a table literal, " ..
-      "which gets none of R's methods (make it with `setmetatable({ ... }, { __index = R })`), " ..
-      "or R declares 'bump' and nothing defines `function R:bump`", text)
+  assert(text == "'bump' is nil on that value: code the checker did not check made it without its class; " ..
+      "make it as a table literal typed as the class that has the method (`local v: R = { ... }`)", text)
   assert(Errors.guidance(err) == "cosmic: hint: " .. text .. "\n")
   assert(Errors.hint("nothing whatever like any message") == nil)
   assert(Errors.hint("wrapped: x.tl:3: attempt to call a nil value (method 'bump'): retried") == nil)

@@ -1,13 +1,13 @@
---- What the tests of `spawn`'s `promises` beside the namespaces a child
---- makes share (core/promises_held_child_test.tl, held by Landlock too, and
---- core/promises_nest_child_test.tl, by the namespaces alone): starting the
---- fake built from internal/build/promises_held_child_fake.tl and reading what its
---- case said. Test support.
+--- Children for the tests of `spawn`'s `promises`: the sandboxes to start
+--- the fake built from internal/build/promises_held_child_fake.tl in, a
+--- socket of the host for it to reach for, and what its case said. Test
+--- support.
 
 local Fs = require("cosmic.fs")
 local Net = require("cosmic.net")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
+local root_fixture = require("internal.build.root_fixture")
 local type raw_process = require("internal.cosmic.process")
 
 local process = require("internal.cosmic.process")
@@ -30,7 +30,7 @@ end
 local type Outcome = promises_held_child_fixture.Outcome
 
 --- `program` and the case `args` it runs, as its argv.
-local function argv_of(program: string, args: {string}): {string}
+function promises_held_child_fixture.argv_of(program: string, args: {string}): {string}
   local argv: mut {string} = { program }
   for _, word in ipairs(args) do
     argv[#argv + 1] = word
@@ -43,7 +43,7 @@ end
 function promises_held_child_fixture.under(tmp: string, probe: string, args: {string}): Outcome
   local path = tmp .. "/said"
   local output = assert(sys.open(path, sys.O_CREAT | sys.O_RDWR | sys.O_TRUNC, 420))
-  local pid = assert(process.spawn({ path = probe, argv = argv_of(probe, args), stdout = output, stderr = output,
+  local pid = assert(process.spawn({ path = probe, argv = promises_held_child_fixture.argv_of(probe, args), stdout = output, stderr = output,
     sandbox = { promises = {} } }))
   local status = assert(process.waitpid(pid, false))
   local _, _ = sys.close(output)
@@ -59,7 +59,7 @@ function promises_held_child_fixture.in_sandbox(tmp: string, probe: string, sand
                                                 fds?: {integer:integer}): Outcome
   local path = tmp .. "/said"
   local output = assert(sys.open(path, sys.O_CREAT | sys.O_RDWR | sys.O_TRUNC, 420))
-  local pid, trouble = process.spawn({ path = probe, argv = argv_of(probe, args), cwd = "/", stdout = output, stderr = output,
+  local pid, trouble = process.spawn({ path = probe, argv = promises_held_child_fixture.argv_of(probe, args), cwd = "/", stdout = output, stderr = output,
     fds = fds, sandbox = sandbox })
   if pid == nil then
     local _, _ = sys.close(output)
@@ -75,24 +75,19 @@ end
 --- shows the fake alone, and Landlock's ruleset over it, in a network
 --- namespace of its own where `offline`.
 function promises_held_child_fixture.rooted(probe: string, offline: boolean): raw_process.Sandbox
-  return { strict = true, offline = offline, promises = {},
-    unveil = { reads = { probe, "/proc", "/dev/null" } },
+  return { offline = offline, promises = {},
+    unveil = root_fixture.of{ reads = { probe, "/proc", "/dev/null" }, bare = true },
     grants = { { path = probe, access = "rx" } } }
 end
 
 --- `rooted`, whose root shows a /tmp of its own of a mebibyte, and each of
 --- `shown`, files or directories of the host, at their own names.
 function promises_held_child_fixture.rooted_with(probe: string, shown: {string}): raw_process.Sandbox
-  local sandbox = promises_held_child_fixture.rooted(probe, true)
-  local unveil = assert(sandbox.unveil)
-  local reads: mut {string} = {}
-  for _, path in ipairs(unveil.reads) do
-    reads[#reads + 1] = path
-  end
+  local reads: mut {string} = { probe, "/proc", "/dev/null" }
   for _, path in ipairs(shown) do
     reads[#reads + 1] = path
   end
-  return { ...sandbox, unveil = { ...unveil, reads = reads, tmp = 1 << 20 } }
+  return { ...promises_held_child_fixture.rooted(probe, true), unveil = root_fixture.of{ reads = reads } }
 end
 
 --- A socket file of the host, made in a directory of `tmp`'s that holds

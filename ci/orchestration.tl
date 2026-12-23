@@ -1,5 +1,6 @@
 local BuildPaths = require("ci.build_paths")
 local Capabilities = require("ci.capabilities")
+local ChangedTests = require("ci.changed_tests")
 local Clock = require("cosmic.clock")
 local ContextEnv = require("ci.context")
 local Env = require("cosmic.env")
@@ -109,7 +110,10 @@ local function write(path: string, data: string) assert(Fs.write(path, data)) en
 --- A pull request's suites stand on main's verdicts as a train's do, so
 --- they run only the tests its change reaches, and a failure a train
 --- would meet shows on the pull request first.
-local standing_events: {string:boolean} = { push = true, pull_request = true }
+---
+--- `local` is ci/run-local's: it stands on the verdicts its own last runs of the checkout reached, keyed by
+--- declaration as the tree's tool keys them (COSMIC_CI_DECLARED_KEYS=1).
+local standing_events: {string:boolean} = { push = true, pull_request = true, ["local"] = true }
 
 --- Whether a suite in `env` stands on verdicts other runs reached, keyed
 --- by what its tests declare (internal/build/declared_key.tl) and shared through
@@ -223,7 +227,7 @@ end
 --- (internal/build/test_key.tl's `timeout_ns_of`). The legs not named are 1. Sized
 --- from the timeouts the merge queue met in November and December 2026:
 --- tests of 1 to 3 s on linux-x86_64 (internal.build.importer_store_test,
---- ci.github_api_test, ci.fixture_test, internal.build.test_test's four-times
+--- ci.github_api_test, ci.fixture_test, internal.build.test_coverage_test's four-times
 --- forms) ran past 10 s on a loaded macos-aarch64 or linux-aarch64
 --- runner. A test that grows past its limit still fails on
 --- linux-x86_64 and locally first, where the factor is 1. The checked
@@ -258,14 +262,9 @@ local function environment(extra?: {string:string}): {string:string}
   -- Where the leg is given what spawn's sandbox needs, every suite runs
   -- each worker sandboxed (internal/build/test_sandbox.tl), as `cosmic test`
   -- does by default wherever it can, and fails where it cannot rather
-  -- than run them unsandboxed. Every internal.build.confine `confine` of a test
-  -- is a `must_confine` there (COSMIC_SANDBOX=must, internal/build/confine.tl),
-  -- so a process a test confines runs confined or fails the test, and
-  -- the sandbox tests of core/syscalls_test.tl cannot pass unchecked.
-  -- The mode also runs every test no key can hold, as --all does; a
-  -- sandboxed run has none.
+  -- than run them unsandboxed.
   if given(all, "COSMIC_CI_REQUIRE_SANDBOX") == "1" then
-    all = Maps.with(all, { COSMIC_TEST_SANDBOX = "1", COSMIC_SANDBOX = "must" })
+    all = Maps.with(all, { COSMIC_TEST_SANDBOX = "1" })
   end
   return Orchestration.slowdown(Orchestration.promise(all))
 end
@@ -432,8 +431,8 @@ local function request_for(c: Context, command: {string}, timeout: integer,
   end
   -- bin/zig shares one project cache among checkouts unless told otherwise
   -- (internal/build/zig.tl). A candidate uses the zig-cache under
-  -- COSMIC_ZIG_CACHE_SEED where CI restored it, else keeps its own in
-  -- its build directory, which the build phase seeds. zig keys what it
+  -- COSMIC_ZIG_CACHE_SEED where CI restored it or ci/run-local keeps it, else keeps its own in
+  -- its build directory. zig keys what it
   -- compiles by its own cache's path too, and CI puts the checkout at a
   -- path of the commit's own (ci/place_tree.tl), whose build
   -- directory is new with it, so a cache there would never be reused:
@@ -581,10 +580,9 @@ local record SaidFiles
 end
 local said_files: SaidFiles = { count = 0 }
 
---- What bin/zig exits with where the tree's checker refused the tree, and
---- for nothing else (internal/build/zig.tl's `refused_status`, which this
---- project cannot require).
-local TREE_REFUSED <const> = 5
+--- What bin/zig exits with where the tree's checker refused the tree (internal/build/zig.tl's `refused_status`, which
+--- this project cannot require), or the pinned release's refused internal/build/zig.tl: a tree that does not build.
+local TREE_REFUSED <const> = 4
 
 --- Runs `command`, its output kept in files beside the operations
 --- database and said whole when it ends, as `logged` says a suite's, so a
@@ -706,45 +704,19 @@ local fixture_test_timeout_s <const> = "30"
 local launcher_test_timeout_ns <const> = Clock.seconds(60)
 local launcher_noexec_test_timeout_ns <const> = Clock.seconds(60)
 local launcher_packed_test_timeout_ns <const> = Clock.seconds(90)
-local self_rebuild_test_timeout_ns <const> = Clock.seconds(600)
--- A self-rebuild test rebuilds the tool: the docs verb's from a cold
--- compile of the whole tree, 140 to 180 s on four cores (the tree has
--- doubled since this was first measured at 50 to 90 s), past the
--- fixtures' default 30 s per test (`fixture_test_timeout_s`); the rest from the leg's compiles
--- ([`seed_compiles`]), in seconds. The bound is above the case's own
--- (`rebuild_timeout_ns` in fixtures/self_rebuild_test.tl, 270 s).
-local self_rebuild_per_test_timeout_s <const> = "300"
--- Each fixed-point test rebuilds the product twice from a fresh tree. The
--- compiler's three cases share no compiles with another case
--- (fixtures/fixed_point_test.tl says why): each takes the leg's compiles
--- back in its edited stage's first rebuild (COSMIC_FIXTURE_COMPILES) and
--- compiles the whole tree cold in each stage's settle, under the edited
--- compiler's identity and then the product's. On a four-core x86-64
--- host, with an every-core product and the tree of October 31 (1107
--- modules), they took 158 to 168 s beside the file's other tests, their
--- settles 58 to 61 s. The other four share one file of compiles made
--- afresh each run (COSMIC_FIXTURE_SHARED_COMPILES): the first compiles
--- the tree cold in 97 s, and the rest, started after it, only what their
--- edits move, in 32 to 36 s. So the file ends about when the last
--- compiler case does: 206 s on four workers. The x86-64 legs take 1.23
--- (linux-x86_64) to 1.28 (alpine-x86_64) times that host's time on a
--- cold rebuild (134 s on October 31 and 139 s on October 30, against
--- 109 s) and 1.30 to 1.35 times on a settle (84 to 87 s against 63 to 66
--- s). So on alpine-x86_64 the longest stage takes about 130 s, a
--- compiler case about 220 s and the file about 275 s. The bounds keep
--- 1.5 to 1.6 times that, as #2834 did for the suite's: the group's 440 s,
--- a test's 340 s, and a stage's 210 s (fixtures/fixed_point_test.tl),
--- which names a hung stage as long as the stage before it took under 130
--- s. The stage's 270 s, sized on October 9 from a first rebuild of 134 s
--- on a four-core x86-64 host, ended the compiler cases' edited stages on
--- alpine-x86_64 on October 30 and on both x86-64 legs on October 31,
--- where those stages compiled the tree cold twice and the identity
--- cases' parsed it again after.
--- The compiler cases still compile the whole tree cold, so the file's
--- cost follows the tree (about 5% a day the week of October 3) and these
--- bounds will be passed again. Each fixture says its time against its
--- bound, and warns from 75% of it ([`Orchestration.bound_lines`]), so the
--- growth shows on a run that passes.
+local self_rebuild_test_timeout_ns <const> = Clock.seconds(400)
+-- A self-rebuild test rebuilds the tool from the leg's compiles ([`seed_compiles`]) and runs it, past the fixtures'
+-- default 30 s per test (`fixture_test_timeout_s`). The bound is above the longest two of a case's own, one after the
+-- other (`rebuild_timeout_ns` and `rerun_timeout_ns` in fixtures/self_rebuild_test.tl, 150 and 90 s), so a hung step is
+-- ended, and named, by its own. COSMIC_TEST_SLOWDOWN (3 on the aarch64 legs) scales it past the fixture's 400 s there;
+-- the case's own still end first.
+local self_rebuild_per_test_timeout_s <const> = "270"
+-- Each fixed-point test rebuilds the product twice from a fresh tree without its tests (fixtures/fixed_point_test.tl
+-- says why). Four settles compile that tree (970 modules on December 23, 2026) cold: both of the compiler case's and
+-- one of each identity case's; every other rebuild takes back what its edit leaves alone. So the file ends about when
+-- the compiler case does. Those settles' cost follows the tree, so these bounds can be passed again. Each fixture says
+-- its time against its bound, and warns from 75% of it ([`Orchestration.bound_lines`]), so the growth shows on a run
+-- that passes.
 local fixed_point_test_timeout_ns <const> = Clock.seconds(440)
 local fixed_point_per_test_timeout_s <const> = "340"
 --- The whole suite on the checked core: see [`checked_suite`]'s comment
@@ -795,12 +767,10 @@ local checked_narrowing_test_timeout_s <const> = "120"
 -- The same test then boots that tree with a refused file, which compiles
 -- one module and no C (18 s in a local run), bounded at 120 s: its bound
 -- and the fixture's hold both.
+-- The product's install of zig (`install_timeout_ns` there, 420 s) runs beside that test, on a worker of its own.
 local self_driven_test_timeout_ns <const> = Clock.seconds(600)
 local self_driven_per_test_timeout_s <const> = "540"
 local runtime_test_timeout_ns <const> = Clock.seconds(45)
--- The sandbox probe starts six trivial children; its bound is the
--- tree's own load, which a booted tree has already paid.
-local sandbox_probe_timeout_ns <const> = Clock.seconds(60)
 local identity_test_timeout_ns <const> = Clock.seconds(120)
 -- The identity suite builds the primary project, rebuilds it and runs it
 -- transported; this bound is well past that, and inside the whole file's.
@@ -880,6 +850,12 @@ end
 --- own limit may be 180 s (`timeout` in its module's Test.policy, the
 --- largest in the tree), and the run then settles in some 30 s.
 local suite_margin_ns <const> = Clock.seconds(210)
+
+--- Bounds on what [`phase_named_suite`] runs, within find.yml's job's limit and tests.yml's.
+local named_timeout_ns <const> = Clock.seconds(900)
+local given_timeout_ns <const> = Clock.seconds(1800)
+--- The bound on each run of a pull request's changed tests ([`changed_run`]).
+local changed_timeout_ns <const> = Clock.seconds(600)
 --- The checked suites' margin: their tests are slower, and so is settling.
 local checked_margin_ns <const> = Clock.seconds(240)
 
@@ -949,7 +925,7 @@ end
 ---
 --- The rest run unsandboxed, as before, and share nothing: `format`,
 --- `self_rebuild`, `fixed_point` and `self_driven` write a checkout and
---- compile it cold, with zig's caches and the host's toolchain.
+--- build it, `format` and `self_driven` with zig and its caches on the host.
 --- `launcher_noexec` declares private noexec scratch and runs on Linux
 --- only; the ordinary launcher fixture still runs on every platform.
 local SANDBOXED_FIXTURES <const>: {string:boolean} = {
@@ -1000,11 +976,8 @@ end
 --- to the next, nor the boot's work taken back. A child a fixture starts
 --- takes none ([`Fixture.environment`]): what a fresh tree compiles, and
 --- what the tool built from it compiles again (fixed_point_test's
---- compiler cases' settles, self_rebuild_test's docs verb), it must
---- compile and parse. The other self-rebuild cases, and the fixed-point
---- compiler cases' first rebuild, take a copy of the leg's
---- ([`seed_compiles`]), and the other fixed-point cases share a file of
---- their own, made afresh for each run (COSMIC_FIXTURE_SHARED_COMPILES).
+--- cold settles), it must compile and parse. The self-rebuild and fixed-point
+--- cases' other rebuilds take a copy of the leg's ([`seed_compiles`]).
 ---
 --- Where the leg promises (COSMIC_TEST_PROMISES), each COSMIC_FIXTURE_* variable `env` sets is promised too (`env:`
 --- NAME): a fixture requires each it reads, and the leg's run fails one whose variable the driver did not set, rather
@@ -1289,7 +1262,7 @@ local function checked_suite(c: Context, target: string, work: string,
       extracted == raw, "checked core range differs")
   write(work .. "/checked.core", extracted)
   -- The checked core keeps its debug information but names no path of
-  -- the run that built it (build.zig's `debug_dir` and the generated
+  -- the run that built it (vendor_libs.zig's `debug_dir` and the generated
   -- map's `-g0`). The checked suite's verdicts are keyed by the core's
   -- image, its debug sections left out (internal/build/core_image.tl). A core
   -- that names the tree root (per commit in CI, place_tree.tl) or the
@@ -1297,11 +1270,11 @@ local function checked_suite(c: Context, target: string, work: string,
   -- such as an assert's __FILE__, would move every key each run and
   -- stand on none. These are plain finds over the core already read
   -- above, some 35 ms for 38 MB. The tree root may be named under the
-  -- checkout's own zig cache (run-local's, in its build directory, whose vendored
-  -- trees' paths the core's assert strings hold; build.zig's
+  -- checkout's own zig cache (where one is in its build directory, whose vendored
+  -- trees' paths the core's assert strings hold; internal/build/vendor_libs.zig's
   -- `debug_dir`), which is no path CI's builds name.
   -- TODO: hold each compile unit's DW_AT_comp_dir to "." here, reading
-  -- the core's DWARF, once musl's is (the TODO beside build.zig's
+  -- the core's DWARF, once musl's is (the TODO beside internal/build/vendor_libs.zig's
   -- `debug_dir`): a unit naming the bare tree root is today told from
   -- musl's, which names whichever checkout first built libc, by nothing
   -- a find can see, so only a root followed by a path is refused. No
@@ -1314,7 +1287,7 @@ local function checked_suite(c: Context, target: string, work: string,
     if not leak then break end
     assert(raw:sub(leak, leak + #cache - 1) == cache,
       "the checked core names a path under the tree root " .. c.root ..
-        ": a compile lacks build.zig's -fdebug-compilation-dir=.")
+        ": a compile lacks vendor_libs.zig's -fdebug-compilation-dir=.")
     at = leak + #cache
   end
   assert(not raw:find("/coverage_map.c", 1, true),
@@ -1459,7 +1432,8 @@ local function snapshot(c: Context, diagnostics: string, label: string,
       not String.starts_with(destination, candidate .. "/"),
     "snapshot path must be outside candidate checkout")
   local out = destination .. "/" .. label
-  assert(not assert(Fs.status(out)).exists, "snapshot already exists: " .. out)
+  -- An earlier attempt's, where a phase is run again on the same work directory.
+  assert(Fs.remove_tree(out))
   mkdir(out)
   -- The file, and beside it what SQLite reads with it: a rollback
   -- journal, or the write-ahead log the working database is kept in
@@ -1547,6 +1521,8 @@ local function suite(c: Context, name: string, executable: string,
   local err = diagnostics .. "/" .. name .. "-test.err"
   local run = Orchestration.suite_run(env)
   local values = if name == "portable" then Orchestration.portable_promise(run.env) else run.env end
+  -- What an earlier attempt left: its boundary would otherwise pass for this run's.
+  assert(Fs.remove_tree(diagnostics .. "/" .. name .. "-boundary"))
   -- Its key parts said, as the checked suite's are, for its row.
   local words = with_census(run.words)
   local argv: mut {string} = { executable }
@@ -1624,40 +1600,46 @@ end
 --- The candidate's cores and boot, on a fresh checkout: the `build`
 --- phase without its native suite. It is all the `boot` phase runs, for
 --- a job that runs no native suite (ci.yml's `checked`,
---- `checked-narrowing` and `format`).
+--- `checked-narrowing` and `format`) and for `ci/run-local boot`.
 local function boot(p: PlatformContext): integer
   local c = p.operation
   local root = p.root
   assert(not assert(Fs.status(BuildPaths.directory(root) .. "/build.db")).exists, "build requires fresh working database")
   -- zig's caches are used where CI restored them: its global cache
   -- (COSMIC_ZIG_GLOBAL_CACHE, internal/build/zig.tl) and the project cache, the
-  -- zig-cache under COSMIC_ZIG_CACHE_SEED (see `operation`). Only a
-  -- local run's is copied into the build directory, from the project cache
-  -- COSMIC_ZIG_CACHE_FROM names, a developer's shared one.
+  -- zig-cache under COSMIC_ZIG_CACHE_SEED (see `operation`). A
+  -- local run (ci/run-local) keeps its own there from run to run, and starts it, where there is none, as a copy of the
+  -- project cache COSMIC_ZIG_CACHE_FROM names, a developer's shared one.
   local seed = named("COSMIC_ZIG_CACHE_SEED")
   local from = named("COSMIC_ZIG_CACHE_FROM")
-  local cache = if seed then seed .. "/zig-cache" else from end
+  local cache = if seed then seed .. "/zig-cache" else nil end
+  if seed ~= nil and from ~= nil and not assert(Fs.status(seed .. "/zig-cache")).exists and
+      assert(Fs.status(from)).is_dir then
+    local source: string = from
+    local kept: string = seed
+    local copied = step(c, "start zig-cache", function(): boolean, string
+      -- Named only once whole: a copy cut off would hold manifests of outputs it lacks, which fail a build.
+      local partial = kept .. "/zig-cache.partial"
+      local cleared, unclear = Fs.remove_tree(partial)
+      if not cleared then return false, tostring(unclear) end
+      local copied_tree, copy_why = Fs.copy_tree(source, partial)
+      if not copied_tree then return false, tostring(copy_why) end
+      local named_it, unnamed = Fs.rename(partial, kept .. "/zig-cache")
+      if not named_it then return false, tostring(unnamed) end
+      return true, ""
+    end)
+    if copied ~= 0 then return copied end
+  end
   -- A cache named but absent costs a cold compile of vendor/ and core/
   -- (minutes) and fails nothing, so say so where the log shows it.
   if cache ~= nil and not assert(Fs.status(cache)).is_dir then
     local _, _ = Fs.put(Fs.stderr, "build: no zig-cache at " .. cache ..
         "; compiling from nothing\n")
   end
-  if seed == nil and from ~= nil and assert(Fs.status(from)).is_dir then
-    local source: string = from
-    mkdir(BuildPaths.directory(root))
-    local copied = step(c, "restore zig-cache", function(): boolean, string
-      local copied_tree, copy_why = Fs.copy_tree(source, BuildPaths.directory(root) .. "/zig-cache")
-      if not copied_tree then return false, tostring(copy_why) end
-      return true, ""
-    end)
-    if copied ~= 0 then return copied end
-  end
   -- A restore or a copy gives every file of zig's caches a new inode,
   -- which zig 0.17 reads as a changed C source (ci/zig_restat.tl).
   if cache then
-    local project = seed and cache or BuildPaths.directory(root) .. "/zig-cache"
-    local restat = ZigRestat.run(root, project, named("COSMIC_ZIG_GLOBAL_CACHE"))
+    local restat = ZigRestat.run(root, cache, named("COSMIC_ZIG_GLOBAL_CACHE"))
     local _, _ = Fs.put(Fs.stderr, restat.out .. restat.err)
   end
   -- What changes in CI's restored caches after this is what the build
@@ -1677,8 +1659,14 @@ local function boot(p: PlatformContext): integer
   -- a release is made of; a bare `boot` writes a tool of the host's core alone.
   -- A tree with a file the compiler refuses, be it a test alone, gets no tool
   -- (COSMIC_BOOT_WHOLE): the job cannot pass, so it ends here and not after its suite.
-  return checked(c, "core build and boot", { root .. "/bin/zig", "build", "cores", "boot", "-Dboot-cores=all" }, 0,
+  local unfinished = (seed or "") .. ".unfinished"
+  -- Left where a signal or a failure ends the build, whose cache ci/run-local then starts again.
+  if seed then assert(Fs.write(unfinished, "")) end
+  local s = checked(c, "core build and boot", { root .. "/bin/zig", "build", "cores", "boot", "-Dboot-cores=all" }, 0,
     nil, environment({ COSMIC_BOOT_WHOLE = "1" }))
+  -- A tree the compiler refuses is refused once the cores are built (above), or before zig runs: the cache is whole.
+  if seed and (s == 0 or s == TREE_REFUSED) then assert(Fs.remove(unfinished)) end
+  return s
 end
 
 --- The list, in the checkout, of the test modules whose code takes a
@@ -1792,6 +1780,26 @@ local function release_promises(values: {string:string}): {string:string}
   return Maps.with(values, { COSMIC_TEST_PROMISES = table.concat(promised, ",") })
 end
 
+--- 0 where the checked run `what`, whose stdout is the file `out`, carried checks, else 1, saying so. A run that prints no
+--- "run-time types" line (the summary of a checked run) was not one: its modules carried no checks. Nor was one whose
+--- compile wrote no check, however many of its tests stood: the line counts what the compile wrote (cache hits
+--- included), not what the workers met.
+local function carried_checks(what: string, out: string): integer
+  local text = read(out)
+  if text:find("test: run-time types:", 1, true) == nil then
+    local _, _ = Fs.put(Fs.stderr, what .. ": the run reported nothing of the checks, so it carried none\n")
+    return 1
+  end
+  local wraps, checks = text:match("test: run%-time types: (%d+) fact wraps? and (%d+) parameter checks? written")
+  if wraps == nil or wraps == "0" or checks == "0" then
+    local _, _ = Fs.put(Fs.stderr, what .. ": the compile wrote " ..
+        String.counted(math.tointeger(tonumber(wraps or "0")) or 0, "fact wrap") .. " and " ..
+        String.counted(math.tointeger(tonumber(checks or "0")) or 0, "parameter check") .. ", so the run carried none\n")
+    return 1
+  end
+  return 0
+end
+
 --- The whole suite on a checked run (`cosmic test --check-types`), on the
 --- linux-x86_64 target alone: each read the checker narrowed by a test is
 --- written as a check of the test's fact, and a test that meets a read
@@ -1827,23 +1835,7 @@ local function phase_checked_narrowing(p: PlatformContext): integer
   local status = logged(c, "checked narrowing", Orchestration.with_share(argv, named("COSMIC_CI_NARROWING_SHARD")), out,
     p.local_diagnostics .. "/checked-narrowing-test.err", checked_narrowing_timeout_ns, c.root,
     Orchestration.deadlined(values, checked_narrowing_timeout_ns, checked_margin_ns))
-  -- A run that prints no "run-time types" line (the summary of a checked
-  -- run) was not one: its modules carried no checks.
-  local text = read(out)
-  if status == 0 and text:find("test: run-time types:", 1, true) == nil then
-    local _, _ = Fs.put(Fs.stderr, "checked narrowing: the run reported nothing of the checks, so it carried none\n")
-    return 1
-  end
-  -- Nor was one whose compile wrote no check, however many of its tests stood: the line counts what the compile
-  -- wrote (cache hits included), not what the workers met.
-  local wraps, checks = text:match("test: run%-time types: (%d+) fact wraps? and (%d+) parameter checks? written")
-  if status == 0 and (wraps == nil or wraps == "0" or checks == "0") then
-    local _, _ = Fs.put(Fs.stderr, "checked narrowing: the compile wrote " ..
-        String.counted(math.tointeger(tonumber(wraps or "0")) or 0, "fact wrap") .. " and " ..
-        String.counted(math.tointeger(tonumber(checks or "0")) or 0, "parameter check") .. ", so the run carried none\n")
-    return 1
-  end
-  return status
+  return if status == 0 then carried_checks("checked narrowing", out) else status end
 end
 
 --- The native suite, on the tree `boot` built: the `build` phase
@@ -1851,6 +1843,165 @@ end
 local function phase_local_suite(p: PlatformContext): integer
   return suite(p.operation, "local", BuildPaths.directory(p.root) .. "/bin/cosmic", p.local_diagnostics,
     Orchestration.suite_env("local", p.work, Env.all()))
+end
+
+--- The `cosmic test` words that run the test modules `text` names, with spaces between, each test again whatever
+--- stood; nil where `exists` finds none of their files. A word that is no module's name raises.
+function Orchestration.named_words(text: string, exists: function(path: string): boolean): {string}?
+  local words: mut {string} = { "test", "--all" }
+  for module in text:gmatch("%S+") do
+    assert(module:find("^[%w_%.]+_test$") ~= nil, "COSMIC_CI_NAMED_TESTS names no test module: " .. module)
+    local path = module:gsub("%.", "/") .. ".tl"
+    if exists(path) then words[#words + 1] = path end
+  end
+  return if #words > 2 then words else nil end
+end
+
+--- The `cosmic test` words `text` gives, with spaces between, each test again whatever stood. `cosmic test` refuses
+--- one that names nothing. An option raises, and so does no word at all: the run would be of the whole tree, or of nothing.
+function Orchestration.given_words(text: string): {string}
+  local words: mut {string} = { "test", "--all" }
+  for word in text:gmatch("%S+") do
+    assert(word:sub(1, 1) ~= "-", "COSMIC_CI_TEST_WORDS names no test with " .. word)
+    words[#words + 1] = word
+  end
+  assert(#words > 2, "COSMIC_CI_TEST_WORDS names no test")
+  return words
+end
+
+--- Some tests, as the native suite would run them: those COSMIC_CI_TEST_WORDS gives ([`Orchestration.given_words`],
+--- tests.yml's), or else the modules COSMIC_CI_NAMED_TESTS names ([`Orchestration.named_words`]): find.yml's, at one
+--- commit of a train (ci/find.tl). A module this commit does not hold yet fails nothing here. With neither set, it raises.
+--- Where the worker is a checked suite's, they run as that one runs them: on the checked core, built here, or on a checked run.
+local function phase_named_suite(p: PlatformContext): integer
+  local c = p.operation
+  local text, modules = named("COSMIC_CI_TEST_WORDS"), named("COSMIC_CI_NAMED_TESTS")
+  local words = if modules == nil then Orchestration.given_words(text or "")
+    else Orchestration.named_words(modules, function(path: string): boolean
+      return assert(Fs.status(c.root .. "/" .. path)).exists
+    end) end
+  if words == nil then
+    local _, _ = Fs.put(Fs.stderr, "named suite: this commit holds none of the modules\n")
+    return 0
+  end
+  local core, types = c.worker == "linux-x86_64-checked", c.worker == "linux-x86_64-checked-narrowing"
+  if core then
+    local built = checked(c, "checked build", { p.root .. "/bin/zig", "build", "sanitized", "-Dboot-cores=all" })
+    if built ~= 0 then return built end
+  end
+  local argv: mut {string} = { BuildPaths.directory(p.root) .. (if core then "/sanitized" else "" end) .. "/bin/cosmic" }
+  for at, word in ipairs(words) do
+    argv[#argv + 1] = word
+    if at == 1 and types then argv[#argv + 1] = "--check-types" end
+  end
+  mkdir(p.local_diagnostics)
+  local timeout = if modules == nil then given_timeout_ns else named_timeout_ns end
+  local values = if core then { COSMIC_VERDICT_CACHE = "0", COSMIC_TEST_TIMEOUT = checked_suite_test_timeout_s }
+    elseif types then Maps.with(Orchestration.suite_env("local", p.work, Env.all()), { COSMIC_TEST_TIMEOUT = checked_narrowing_test_timeout_s })
+    else Orchestration.suite_env("local", p.work, Env.all()) end
+  local env = Orchestration.suite_run(values).env
+  return logged(c, "named suite", argv, p.local_diagnostics .. "/named-test.out", p.local_diagnostics .. "/named-test.err",
+    timeout, c.root, Orchestration.deadlined(if types then release_promises(env) else env end, timeout,
+      if core or types then checked_margin_ns else suite_margin_ns end))
+end
+
+--- The tests `pick` takes ([`ci.changed_tests`]) of the paths COSMIC_CI_FORMAT_CHANGED lists, over the projection of the
+--- booted tree. Where the list cannot be read it takes them of `otherwise`, or none, said on stderr, where that is
+--- nil. `what` names the run.
+local function changed_tests(p: PlatformContext, what: string, otherwise: string?,
+                             pick: function(db: Sqlite.Handle, listed: string): {string}): {string}
+  local read_list, trouble = Fs.read(named("COSMIC_CI_FORMAT_CHANGED") or "")
+  local listed = read_list or otherwise
+  if listed == nil then
+    local _, _ = Fs.put(Fs.stderr, what .. ": what changed is not known, so a train runs these first: " ..
+        tostring(trouble) .. "\n")
+    return {}
+  end
+  local db = assert(Sqlite.open(BuildPaths.directory(p.root) .. "/cosmic.db"))
+  local files = pick(db, listed)
+  assert(db:close())
+  if #files == 0 then
+    local _, _ = Fs.put(Fs.stderr, what .. ": this change reaches none\n")
+  end
+  return files
+end
+
+--- The test modules a pull request changed ([`ChangedTests.modules`]), for the run `what`.
+local function changed_modules(p: PlatformContext, what: string): {string}
+  return changed_tests(p, what, nil, function(db: Sqlite.Handle, listed: string): {string}
+    local chosen = ChangedTests.modules(db, listed)
+    if chosen.left_out > 0 then
+      local _, _ = Fs.put(Fs.stderr, what .. ": " .. String.counted(chosen.left_out, "changed test module") ..
+          " past the first " .. tostring(#chosen.files) .. " left to a train\n")
+    end
+    return chosen.files
+  end)
+end
+
+--- Where the output of the run `what` goes, less its extension.
+local function changed_stem(p: PlatformContext, what: string): string
+  return p.local_diagnostics .. "/" .. what:gsub(" ", "-")
+end
+
+--- Runs `files` by `cosmic`, a path under the build directory, as `what`, with `flags` after `test --all`, in `env`.
+local function changed_run(p: PlatformContext, what: string, cosmic: string, flags: {string}, files: {string},
+                           env: {string:string}): integer
+  local argv: mut {string} = { BuildPaths.directory(p.root) .. "/" .. cosmic, "test", "--all" }
+  for _, words in ipairs({ flags, files }) do
+    for _, word in ipairs(words) do
+      argv[#argv + 1] = word
+    end
+  end
+  mkdir(p.local_diagnostics)
+  local stem = changed_stem(p, what)
+  return logged(p.operation, what, argv, stem .. ".out", stem .. ".err", changed_timeout_ns, p.root,
+    Orchestration.deadlined(env, changed_timeout_ns, checked_margin_ns))
+end
+
+--- The test modules a pull request changed, on a checked run, as a train's `checked-narrowing` phase runs them.
+local function phase_changed_types(p: PlatformContext): integer
+  local what = "changed tests with type checks"
+  local files = changed_modules(p, what)
+  if #files == 0 then return 0 end
+  local run = Orchestration.suite_run(Maps.with(Orchestration.suite_env("local", p.work, Env.all()),
+    { COSMIC_TEST_TIMEOUT = checked_narrowing_test_timeout_s }))
+  local status = changed_run(p, what, "bin/cosmic", { "--check-types" }, files, run.env)
+  return if status == 0 then carried_checks(what, changed_stem(p, what) .. ".out") else status end
+end
+
+--- The test modules a pull request changed, as the macOS leg runs them: unsandboxed, so a worker is given whole
+--- stores and sees the host's files, by a run that stands in for a platform without what only Linux has
+--- (COSMIC_TEST_PLATFORM), so that a module macOS does not run is n/a, under that leg's promises and test limits. A test
+--- that asks which system it is on still takes its Linux branch. As on that leg, a test that writes into the checkout fails the run.
+local function phase_changed_unsandboxed(p: PlatformContext): integer
+  local what = "changed tests unsandboxed"
+  local files = changed_modules(p, what)
+  if #files == 0 then return 0 end
+  local run = Orchestration.suite_run(Maps.with(Orchestration.suite_env("local", p.work, Env.all()),
+    { COSMIC_WORKER = "macos-aarch64", COSMIC_CI_REQUIRE_SANDBOX = "0", COSMIC_TEST_SANDBOX = "0",
+      COSMIC_TEST_PLATFORM = "other" }))
+  local before, trouble = tree_now(p.root)
+  local status = changed_run(p, what, "bin/cosmic", {}, files, run.env)
+  local wrote = tree_written(p.root, what, before, trouble)
+  return if status == 0 then wrote else status end
+end
+
+--- The test modules that need the checked core and load what a pull request changed ([`ChangedTests.checked`]), on that
+--- core, which `assemble` built: all of them where what changed is not known, as for a change to the core. The run
+--- promises what the checked job's leg does, so it fails where the core is not the checked one. A failure may be
+--- main's: a train runs only a share of the checked suite.
+local function phase_changed_core(p: PlatformContext): integer
+  local what = "tests of the checked core"
+  local files = changed_tests(p, what, "build.zig\n", ChangedTests.checked)
+  if #files == 0 then return 0 end
+  local run = Orchestration.suite_run({ COSMIC_WORKER = "linux-x86_64-checked", COSMIC_VERDICT_CACHE = "0",
+    COSMIC_TEST_TIMEOUT = checked_suite_test_timeout_s })
+  local status = changed_run(p, what, "sanitized/bin/cosmic", {}, files, run.env)
+  if status ~= 0 then
+    local _, _ = Fs.put(Fs.stderr, what .. ": where the change is not at fault, main may fail them alone: a train that " ..
+        "leaves the core as it is runs a quarter of the checked suite\n")
+  end
+  return status
 end
 
 --- `boot`, then the native suite (`local-suite`): ci/run-local's first
@@ -1890,32 +2041,6 @@ local function phase_local_boundary(p: PlatformContext): integer
   local s = snapshot(c, local_d, "local-boundary", BuildPaths.directory(root) .. "/bin/cosmic")
   if s ~= 0 then return s end
   assert(read(local_d .. "/local-immediate/hashes.sha256") == read(local_d .. "/local-boundary/hashes.sha256"), "local database changed across boundary")
-  return 0
-end
-
---- What the candidate's own sandbox (core/process.h's `Sandbox`) can
---- hold a child to on this worker, part by part, as
---- internal/build/sandbox_probe.tl finds it, written to the run's summary: whether
---- a test run here could be confined to its declared inputs at all.
---- Where COSMIC_CI_REQUIRE_SANDBOX=1 it fails when a part a confined test
---- needs did not hold: ci.yml gives each Linux leg what the sandbox needs
---- and sets it there, so a refusal means the leg lost it. Elsewhere (a
---- ci/run-local on a host that refuses a namespace) it only reports.
---- The report goes to the summary either way.
-local function phase_sandbox(p: PlatformContext): integer
-  local c = p.operation
-  local report = p.work .. "/sandbox-probe.md"
-  local s = capture_small(c, "sandbox probe", { BuildPaths.directory(p.root) .. "/bin/cosmic",
-    "internal/build/sandbox_probe.tl" }, report, sandbox_probe_timeout_ns)
-  if s ~= 0 then return s end
-  local said = read(report)
-  ContextEnv.summarize("## Sandbox probe (" .. c.worker .. ")\n\n" .. said .. "\n")
-  assert(Fs.put(Fs.stdout, said))
-  local refused = said:match("Confinement: %*%*unavailable%*%*[^\n]*")
-  if (refused and named("COSMIC_CI_REQUIRE_SANDBOX") == "1") == true then
-    assert(Fs.put(Fs.stderr, "sandbox: this worker cannot confine a test: " .. assert(refused) .. "\n"))
-    return 1
-  end
   return 0
 end
 
@@ -2019,6 +2144,31 @@ local function build_runtime(p: PlatformContext): integer
   return 0
 end
 
+--- Removes `names` of the work directory, what the phase `phase` makes, so that it can be run again, after a failure
+--- or by hand, on the same work directory: each of its setups refuses an output that is there. The build directory of
+--- the unpacked source ([`PlatformContext`]'s `fresh`) goes with the source.
+local function clear(p: PlatformContext, phase: string, names: {string}): integer
+  return step(p.operation, phase .. " clear", function(): boolean, string
+    for _, name in ipairs(names) do
+      local path = p.work .. "/" .. name
+      if path == p.fresh then
+        -- Even where the source is gone, as after a new `build`. The candidate's resolver names it, and resolves the
+        -- path, which must be there.
+        mkdir(path)
+        local built, unbuilt = Fs.remove_tree(BuildPaths.directory(path, nil, p.root))
+        if not built then return false, tostring(unbuilt) end
+      end
+      local removed, why = Fs.remove_tree(path)
+      if not removed then return false, tostring(why) end
+    end
+    return true, ""
+  end)
+end
+
+--- What `assemble` makes in the work directory.
+local assembled <const>: {string} = { "product", "product-setup", "contract", "launcher-setup", "prebuilt", "runtime",
+  "runtime-setup", "portable-source", "portable-source.tar", "portable-diagnostics" }
+
 local function phase_assemble(p: PlatformContext): integer
   local c = p.operation
   local root = p.root
@@ -2029,6 +2179,8 @@ local function phase_assemble(p: PlatformContext): integer
   local portable_d = p.portable_diagnostics
   local fresh = p.fresh
   local s = format_check(p)
+  if s ~= 0 then return s end
+  s = clear(p, "assemble", assembled)
   if s ~= 0 then return s end
   s = checked(c, "codesign verification",
     { root .. "/bin/verify-codesign",
@@ -2237,7 +2389,7 @@ function Orchestration.seed_compiles(env: {string:string},
     return false, destination .. ": already exists"
   end
   local db, open_trouble = Sqlite.open(source)
-  if db == nil then return false, source .. ": " .. tostring(open_trouble) end
+  if db == nil then return false, source .. ": " .. open_trouble.message end
   local quoted = (destination:gsub("'", "''"))
   local copied, copy_trouble = db:exec("VACUUM INTO '" .. quoted .. "'")
   local _, _ = db:close()
@@ -2377,8 +2529,7 @@ local function phase_fixtures(p: PlatformContext): integer
   s = self_rebuild_fixture(p, source)
   if s ~= 0 then return s end
   -- The fixed-point regression is the slowest fixture on every leg
-  -- (about 275 s on the x86-64 legs: `fixed_point_test_timeout_ns` says
-  -- why), and what it checks, that the compiler compiles itself to
+  -- (`fixed_point_test_timeout_ns` says why), and what it checks, that the compiler compiles itself to
   -- itself, is the same on every platform. So no gating run runs it (ci.yml sets
   -- COSMIC_CI_FIXED_POINT=skip); main's Sunday scheduled run, and a
   -- dispatch with ci.yml's `fixed_point` input, run it on every leg.
@@ -2386,16 +2537,8 @@ local function phase_fixtures(p: PlatformContext): integer
     local _, _ = Fs.put(Fs.stderr, "fixture: fixed-point-regression: skipped on this leg " ..
         "(COSMIC_CI_FIXED_POINT=skip)\n")
   else
-    -- The compiles its sharing cases share, made afresh for each run.
-    local shared = work .. "/fixed-point-compiles"
-    s = step(c, "fixed-point compiles", function(): boolean, string
-      local removed, why = Fs.remove_tree(shared)
-      if not removed then return false, tostring(why) end
-      return true, ""
-    end)
-    if s ~= 0 then return s end
-    -- The leg's compiles, which the other cases' edited stages take back
-    -- (fixtures/fixed_point_test.tl's `seeded_compiles`).
+    -- The leg's compiles, which its rebuilds take back but where a case compiles cold (fixtures/fixed_point_test.tl's
+    -- `seeded_compiles`).
     local seed = work .. "/fixed-point-seed.db"
     s = step(c, "fixed-point compiles seed", function(): boolean, string
       if assert(Fs.status(seed)).exists then assert(Fs.remove(seed)) end
@@ -2406,7 +2549,6 @@ local function phase_fixtures(p: PlatformContext): integer
       fixed_point_test_timeout_ns, {
         COSMIC_FIXTURE_SOURCE = source,
         COSMIC_FIXTURE_PRODUCT = product,
-        COSMIC_FIXTURE_SHARED_COMPILES = shared .. "/cache.db",
         COSMIC_FIXTURE_COMPILES = seed,
         COSMIC_TEST_TIMEOUT = fixed_point_per_test_timeout_s,
       })
@@ -2478,15 +2620,8 @@ local function phase_self_rebuild(p: PlatformContext): integer
   local c = p.operation
   local root = p.root
   local product = p.product
-  -- What the phase makes, made again each time: a run by hand repeats it on the same work directory.
-  local s = step(c, "self-rebuild clear", function(): boolean, string
-    for _, name in ipairs({ "product", "product-setup", "prebuilt", "runtime", "runtime-setup", "portable-source",
-        "portable-source.tar", "fixture-source" }) do
-      local removed, why = Fs.remove_tree(p.work .. "/" .. name)
-      if not removed then return false, tostring(why) end
-    end
-    return true, ""
-  end)
+  local s = clear(p, "self-rebuild", { "product", "product-setup", "prebuilt", "runtime", "runtime-setup",
+    "portable-source", "portable-source.tar", "fixture-source" })
   if s ~= 0 then return s end
   s = checked(c, "checked build", { root .. "/bin/zig", "build", "sanitized", "-Dboot-cores=all" })
   if s ~= 0 then return s end
@@ -2566,6 +2701,14 @@ local function platform_impl(phase: string, p: PlatformContext): integer
     return boot(p)
   elseif phase == "local-suite" then
     return phase_local_suite(p)
+  elseif phase == "named-suite" then
+    return phase_named_suite(p)
+  elseif phase == "changed-types" then
+    return phase_changed_types(p)
+  elseif phase == "changed-unsandboxed" then
+    return phase_changed_unsandboxed(p)
+  elseif phase == "changed-core" then
+    return phase_changed_core(p)
   elseif phase == "local-boundary" then
     return phase_local_boundary(p)
   elseif phase == "checked-narrowing" then
@@ -2582,8 +2725,6 @@ local function platform_impl(phase: string, p: PlatformContext): integer
   elseif phase == "checked" then
     return checked_suite(p.operation, p.target, p.work,
       p.contract .. "/format/format-test-" .. p.target)
-  elseif phase == "sandbox" then
-    return phase_sandbox(p)
   elseif phase == "assemble" then
     return phase_assemble(p)
   elseif phase == "portable" then

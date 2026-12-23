@@ -276,19 +276,17 @@ end
 
 --- `env` (the caller's) for a `cosmic test` step: its workers run
 --- unsandboxed, whatever `env` asks, as the solver's do.
---- The solver is uid 0 of a user namespace with no capabilities
---- (eval/solve.tl), where cosmic cannot sandbox a worker and runs it
+--- The solver is held by a Landlock ruleset (eval/solve.tl), where cosmic cannot sandbox a worker and runs it
 --- unsandboxed, so a test that reached for the network or a socket file
 --- without declaring it passed there and would fail sandboxed on the
---- host. COSMIC_SANDBOX and COSMIC_CI_REQUIRE_SANDBOX, which hold a run
---- to sandboxing, are dropped with it.
+--- host. COSMIC_CI_REQUIRE_SANDBOX, which holds a run to sandboxing, is
+--- dropped with it.
 function Grader.unsandboxed(env: {string:string}): mut {string:string}
   local pinned: mut {string:string} = {}
   for name, value in pairs(env) do
     pinned[name] = value
   end
   pinned["COSMIC_TEST_SANDBOX"] = "0"
-  pinned["COSMIC_SANDBOX"] = nil
   pinned["COSMIC_CI_REQUIRE_SANDBOX"] = nil
   return pinned
 end
@@ -685,8 +683,8 @@ end
 
 --- Starts `./<name> <args>` in the empty directory, its output kept in
 --- the arena as `log` (check-serve.out by default), and waits up to
---- 5 s for the line naming the port it listens on. Returns the server
---- and its port, or nil once it has failed.
+--- 5 s for the line naming the port it listens on, or until it ends.
+--- Returns the server and its port, or nil once it has failed.
 local function serves(g: Grade, args: {string}, log?: string): Served?
   local what = g.name .. " " .. table.concat(args, " ")
   local out_path = g.logs .. "/" .. (log or "check-serve.out")
@@ -701,7 +699,11 @@ local function serves(g: Grade, args: {string}, log?: string): Served?
     return nil
   end
   local deadline = Clock.monotonic_ns() + Clock.seconds(5)
-  while Clock.monotonic_ns() < deadline do
+  local over = false
+  while not over and Clock.monotonic_ns() < deadline do
+    -- Asked before the read, so what it printed as it ended is seen.
+    local state, _ = server:try_wait()
+    over = state ~= nil and state.finished
     local text, _ = Fs.read(out_path)
     local found: string? = nil
     if text ~= nil then found = text:match("listening on 127%.0%.0%.1:(%d+)\n") end
@@ -713,7 +715,8 @@ local function serves(g: Grade, args: {string}, log?: string): Served?
     local _, _ = Clock.sleep(Clock.ms(5))
   end
   local text, _ = Fs.read(out_path)
-  fail(g, what .. " printed no 'listening on 127.0.0.1:<port>' line in 5s: " ..
+  fail(g, what .. (if over then " ended with" else " printed" end) ..
+      " no 'listening on 127.0.0.1:<port>' line" .. (if over then ": " else " in 5s: " end) ..
       first_line(text or ""))
   local _, _ = server:close()
   return nil
@@ -990,6 +993,8 @@ local function pack(g: Grade)
   write(g, "data.bin", gz or "")
   expect(g, want_list, { "list", "data.bin" })
   refuses(g, { "create", "out.rar", "src" })
+  -- An archive cosmic itself can write, and a name the task leaves out.
+  refuses(g, { "create", "out.tar.xz", "src" })
   refuses(g, { "list", "src/a.txt" })
   refuses(g, { "list", "missing.tar" })
 
@@ -1139,6 +1144,59 @@ local function kv_wait(g: Grade, port: integer)
   end
 end
 
+--- A PUT answers each GET that waits for its key, though a DELETE of the
+--- key follows it at once. The two go back to back on two connections
+--- opened beforehand, for one key after another: where a store wakes a GET
+--- only to look its key up again, the DELETE comes first for some of them.
+local function kv_put_then_delete(g: Grade, port: integer)
+  local conns: mut {Net.Conn} = {}
+  local function opened(): Net.Conn?
+    local conn, trouble = Net.connect(Net.tcp("127.0.0.1", port), { timeout_ns = Clock.seconds(3) })
+    if conn == nil then
+      fail(g, "connect to kv: " .. tostring(trouble))
+      return nil
+    end
+    conns[#conns + 1] = conn
+    return conn
+  end
+  local missed: string? = nil
+  local keys = 20
+  local function pass(): boolean
+    local waiting: mut {Net.Conn} = {}
+    for i = 1, keys do
+      local conn = opened()
+      if conn == nil then return false end
+      waiting[#waiting + 1] = conn
+      -- Longer than every key together takes: none runs out of time while the ones before it are asked.
+      local _, _ = conn:write("GET /brief-" .. tostring(i) .. "?wait=20 HTTP/1.1\r\nHost: x\r\n\r\n")
+    end
+    local _, _ = Clock.sleep(Clock.ms(300))
+    for i, conn in ipairs(waiting) do
+      local target = "/brief-" .. tostring(i) .. " HTTP/1.1\r\nHost: x\r\n"
+      local writer, remover = opened(), opened()
+      if writer == nil or remover == nil then return false end
+      local _, _ = writer:write("PUT " .. target .. "Content-Length: 5\r\n\r\nbrief")
+      local _, _ = remover:write("DELETE " .. target .. "\r\n")
+      local answer, why = receive(conn, false, false)
+      if answer == nil then
+        missed = why
+      elseif answer.status ~= 200 or answer.body ~= "brief" then
+        missed = "status " .. tostring(answer.status) .. ", body '" .. answer.body .. "'"
+      end
+      -- One GET without its answer is enough: each more would be waited for.
+      if missed ~= nil then break end
+    end
+    return true
+  end
+  local asked = pass()
+  for _, conn in ipairs(conns) do
+    local _, _ = conn:close()
+  end
+  if not asked then return end
+  check(g, missed == nil, "a GET that waits answers the value of a PUT, though a DELETE follows it at once",
+    missed)
+end
+
 --- The keys `GET /` lists, one line.
 local function listed(port: integer): string
   local answer, trouble = exchange(port, "GET / HTTP/1.1\r\nHost: x\r\n\r\n", false, false)
@@ -1229,6 +1287,7 @@ local function kv(g: Grade)
   end
 
   kv_wait(g, port)
+  kv_put_then_delete(g, port)
   stops(g, server)
   refuses(g, { "get", base .. "/beta" })
   kv_lru(g)
@@ -1299,6 +1358,7 @@ local function jobs_main(g: Grade, w: string): integer
     flaky = { cmd = sh("if [ -e " .. w .. "/f2 ]; then exit 0; elif [ -e " .. w ..
         "/f1 ]; then : > " .. w .. "/f2; exit 1; else : > " .. w .. "/f1; exit 1; fi"),
       retries = 3 },
+    after_flaky = { cmd = sh("[ -e " .. w .. "/f2 ]"), needs = { "flaky" } },
     broken = { cmd = sh("exit 3"), retries = 1 },
     missing = { cmd = { "/nonexistent/program" } },
     after_broken = { cmd = sh(": > " .. w .. "/after_broken.ran"), needs = { "broken" } },
@@ -1321,9 +1381,9 @@ local function jobs_main(g: Grade, w: string): integer
     return started + Clock.ms(took + 2100)
   end
   each_job(g, report, "status", { first = "ok", second = "ok", envcheck = "ok", here = "ok",
-    flaky = "ok", broken = "failed", missing = "failed", after_broken = "skipped",
+    flaky = "ok", after_flaky = "ok", broken = "failed", missing = "failed", after_broken = "skipped",
     after_after = "skipped", slow = "timeout" })
-  each_job(g, report, "attempts", { first = 1, flaky = 3, broken = 2, missing = 1,
+  each_job(g, report, "attempts", { first = 1, flaky = 3, after_flaky = 1, broken = 2, missing = 1,
     after_broken = 0, after_after = 0, slow = 1 })
   each_job(g, report, "code", { first = 0, broken = 3, after_broken = Json.null,
     slow = Json.null })
@@ -1333,6 +1393,11 @@ local function jobs_main(g: Grade, w: string): integer
   check(g, first_end ~= nil and second_start ~= nil and second_start >= first_end,
     "second (needs first) started at " .. shown(second_start) .. " ms, after first ended at " ..
       shown(first_end) .. " ms")
+  local flaky_end = number_of(field(report["flaky"], "end_ms"))
+  local after_start = number_of(field(report["after_flaky"], "start_ms"))
+  check(g, flaky_end ~= nil and after_start ~= nil and after_start >= flaky_end,
+    "after_flaky (needs flaky, which fails twice) started at " .. shown(after_start) ..
+      " ms, after flaky's last attempt ended at " .. shown(flaky_end) .. " ms")
   check(g, exists(w .. "/second.ok"), "second saw first's file when it ran")
   check(g, not exists(w .. "/after_broken.ran") and not exists(w .. "/after_after.ran"),
     "skipped jobs never ran")
@@ -1349,7 +1414,7 @@ local function jobs_main(g: Grade, w: string): integer
     if log == nil then "no such file" else "got '" .. trimmed(log) .. "'" end)
   check(g, not (result.stdout or ""):find("first-out", 1, true),
     "a job's output stays out of jobs's stdout")
-  -- slow waits its turn among ten jobs three at a time; without its
+  -- slow waits its turn among eleven jobs three at a time; without its
   -- start, it may have started as late as the run ended, and a start
   -- the report puts outside the run (epoch milliseconds) is not slept on.
   local slow_at = math.floor(math.min(math.max(slow_start or took, 0), took))
@@ -1476,14 +1541,15 @@ local function barrier(w: string, me: string, other: string): {string}
       " ] && /bin/sleep 0.1")
 end
 
---- Three jobs at the default bound of two: the first two wait for each
---- other, so they end ok only when they run at once, and the third starts
---- only after one of them has ended (the bound is not ignored).
+--- Three jobs at the default bound of two: two wait for each other, so
+--- they end ok only when they run at once, and the last to start, any of
+--- the three, starts only after another has ended (the bound is not
+--- ignored).
 local function jobs_parallel(g: Grade, w: string)
   jobfile(g, "w/par.json", {
     one = { cmd = barrier(w, "one", "two") },
     two = { cmd = barrier(w, "two", "one") },
-    three = { cmd = sh(": > " .. w .. "/three.ran") },
+    three = { cmd = sh("/bin/sleep 0.1") },
   })
   local started = Clock.monotonic_ns()
   local args = { "run", "w/par.json" }
@@ -1514,14 +1580,15 @@ local function jobs_parallel(g: Grade, w: string)
   end
   check(g, #spans == 3 and most == 2, "report offsets show at most and at least two at once",
     tostring(#spans) .. " spans, " .. tostring(most) .. " at once")
-  -- The bound is two: the third starts only once one of the first two has ended (5 ms of slack: the
+  -- The bound is two, whichever two go first: the last to start waits for an end (5 ms of slack: the
   -- report is in whole milliseconds).
-  local first_end = math.min(number_of(field(report["one"], "end_ms")) or 0,
-    number_of(field(report["two"], "end_ms")) or 0)
-  local third_start = number_of(field(report["three"], "start_ms"))
-  check(g, third_start ~= nil and third_start + 5 >= first_end,
-    "the third job started at " .. shown(third_start) .. " ms, before either of two ended (first end " ..
-      tostring(first_end) .. " ms)", "a bound of two lets the third start only when one has ended")
+  local last_start, first_end = 0.0, math.huge
+  for _, span in ipairs(spans) do
+    last_start = math.max(last_start, span.start)
+    first_end = math.min(first_end, span.finish)
+  end
+  check(g, last_start + 5 >= first_end, "the last job started at " .. shown(last_start) ..
+      " ms, and the first to end did at " .. shown(first_end) .. " ms", "a bound of two makes the third job wait")
 end
 
 local function jobs(g: Grade)
@@ -1668,6 +1735,18 @@ local function mirror_listings(g: Grade, site: Site)
   end
 end
 
+--- Asks for each of `targets`, which leads to the secret outside the
+--- site, and checks it is refused with nothing of the secret.
+local function gives_nothing(g: Grade, site: Site, targets: {string})
+  for _, target in ipairs(targets) do
+    local answer = asks(g, site, "GET", target, {}, { 403, 404 })
+    if answer ~= nil then
+      check(g, not answer.body:find("TOP SECRET", 1, true), "GET " .. target ..
+          " gives nothing of the file outside", "its body holds the secret")
+    end
+  end
+end
+
 local record Ranged
   header: string
   span: string
@@ -1727,14 +1806,8 @@ local function mirror_requests(g: Grade, site: Site)
   has(g, small_zip, "GET /a.txt accepting gzip", "Content-Encoding", nil)
   body_is(g, small_zip, "GET /a.txt accepting gzip", small)
 
-  for _, target in ipairs({ "/../secret.txt", "/%2e%2e/secret.txt", "/sub/..%2f..%2fsecret.txt",
-      "/sub/%2E%2E/%2E%2E/secret.txt" }) do
-    local answer = asks(g, site, "GET", target, {}, { 403, 404 })
-    if answer ~= nil then
-      check(g, not answer.body:find("TOP SECRET", 1, true), "GET " .. target ..
-          " gives nothing of the file outside", "its body holds the secret")
-    end
-  end
+  gives_nothing(g, site, { "/../secret.txt", "/%2e%2e/secret.txt", "/sub/..%2f..%2fsecret.txt",
+    "/sub/%2E%2E/%2E%2E/secret.txt" })
   asks(g, site, "GET", "/nothing.txt", {}, { 404 })
   asks(g, site, "POST", "/a.txt", { ["Content-Length"] = "0" }, { 405 })
   check(g, site.closes, "the server closes each connection a request asked to close",
@@ -1955,6 +2028,29 @@ local function mirror_archives(g: Grade, site: Site)
   end
 end
 
+--- A symbolic link in the source that leads out of it gives nothing of
+--- what it leads to, be that a file or a directory, nor does the listing
+--- that would name it, which still names the rest. Made last, since the
+--- task does not say how a listing shows one.
+local function mirror_links(g: Grade, site: Site)
+  for name, to in pairs({ ["leak.txt"] = "../secret.txt", ["leak"] = ".." }) do
+    local made, trouble = Fs.symlink(to, g.empty .. "/site/" .. name)
+    if made == nil then
+      fail(g, "could not link site/" .. name .. ": " .. tostring(trouble))
+      return
+    end
+  end
+  gives_nothing(g, site, { "/leak.txt", "/leak", "/leak/", "/leak/secret.txt" })
+  local answer = asks(g, site, "GET", "/", {}, { 200 })
+  if answer == nil then return end
+  check(g, not answer.body:find(Hash.hex_sha256("TOP SECRET\n"), 1, true),
+    "GET / lists no hash of the file outside", "it lists leak.txt's")
+  for _, name in ipairs({ "a.txt", "big.txt", "sub", "two words.txt" }) do
+    check(g, answer.body:find('"' .. name .. '"', 1, true) ~= nil,
+      "GET / lists " .. name .. " beside links that lead outside", "got " .. answer.body)
+  end
+end
+
 local function mirror(g: Grade)
   local files = mirror_files()
   for path, data in pairs(files) do
@@ -1970,6 +2066,7 @@ local function mirror(g: Grade)
   mirror_requests(g, site)
   mirror_listings(g, site)
   mirror_pulls(g, site)
+  mirror_links(g, site)
   stops(g, server)
   refuses(g, { "pull", "http://127.0.0.1:" .. tostring(site.port) .. "/", "gone" })
   mirror_archives(g, site)
@@ -1983,9 +2080,18 @@ end
 --- come back as they arrive, and once the client ends what it sends,
 --- `<eof>` follows and the connection closes. A connection opening
 --- with `SPLIT` gets `bye` in reply and is ended from this side at
---- once, and what the client sends after that is kept in `split`.
+--- once, and what the client sends after that is kept in `split`. One
+--- opening with `HOLD` is read to the client's end, counted in `held`,
+--- and stays open; one opening with `STALL` is read no more.
 local record Target
   split: mut {string}
+  mut held: integer
+end
+
+--- Keeps a connection of the target's open for as long as the grade
+--- lasts, or until the target's server stops and ends its task.
+local function linger()
+  local _, _ = Clock.sleep(Clock.seconds(60))
 end
 
 local function echo(target: Target, conn: Net.Conn)
@@ -2001,6 +2107,14 @@ local function echo(target: Target, conn: Net.Conn)
     end
     table.insert(target.split, table.concat(parts))
     return
+  end
+  if chunk ~= nil and chunk:sub(1, 5) == "STALL" then return linger() end
+  if chunk ~= nil and chunk:sub(1, 4) == "HOLD" then
+    while chunk ~= nil do
+      chunk, ended = read_of(conn)
+    end
+    if ended == "" then target.held = target.held + 1 end
+    return linger()
   end
   while chunk ~= nil do
     local sent, _ = conn:write(chunk)
@@ -2144,6 +2258,15 @@ local function relay_large(g: Grade, port: integer)
       (if ended == "" then "" else " (" .. ended .. ")" end))
 end
 
+--- Checks that a relay that has ended left the line `relayed <counts>` in
+--- `log`, where `N` in `counts` stands for any number.
+local function relayed(g: Grade, log: string, counts: string)
+  local want = "relayed " .. counts
+  local said, _ = Fs.read(g.logs .. "/" .. log)
+  check(g, said ~= nil and ("\n" .. said):find("\n" .. want:gsub("N", "%%d+") .. "\n") ~= nil,
+    "on SIGTERM it printed '" .. want .. "'", "printed '" .. trimmed(said or "") .. "'")
+end
+
 --- A connection with nothing moving for --idle is closed; one with
 --- something moving is not; SIGTERM ends the relay with its count.
 local function relay_idle(g: Grade, target_port: integer)
@@ -2184,10 +2307,66 @@ local function relay_idle(g: Grade, target_port: integer)
     local _, _ = busy:close()
   end
   stops(g, server, "relay --idle 0.5")
-  local said, _ = Fs.read(g.logs .. "/check-relay-idle.out")
-  local want = "relayed 2 connections, 9 bytes up, 14 bytes down"
-  check(g, said ~= nil and said:find(want .. "\n", 1, true) ~= nil,
-    "on SIGTERM it printed '" .. want .. "'", "printed '" .. trimmed(said or "") .. "'")
+  relayed(g, "check-relay-idle.out", "2 connections, 9 bytes up, 14 bytes down")
+end
+
+--- SIGTERM ends a relay whose one connection is half-closed, its target
+--- yet to end what it sends.
+local function relay_term_half_closed(g: Grade, target: Target, target_port: integer)
+  local served = serves(g, { "0", "127.0.0.1:" .. tostring(target_port) }, "check-relay-half.out")
+  if served == nil then return end
+  local conn, trouble = dial(served.port)
+  if conn == nil then
+    fail(g, "connect to the relay: " .. trouble)
+  else
+    local before = target.held
+    local _, _ = conn:write("HOLD")
+    local _, _ = conn:shutdown("write")
+    local deadline = Clock.monotonic_ns() + Clock.seconds(2)
+    while target.held == before and Clock.monotonic_ns() < deadline do
+      local _, _ = Clock.sleep(Clock.ms(2))
+    end
+    check(g, target.held > before, "a client's half-close reaches a target that keeps its own half open")
+  end
+  stops(g, served.server, "relay with a half-closed connection")
+  relayed(g, "check-relay-half.out", "1 connections, 4 bytes up, 0 bytes down")
+  if conn ~= nil then
+    local _, _ = conn:close()
+  end
+end
+
+--- SIGTERM ends a relay whose target has stopped reading, so that what
+--- the client sent waits in the relay to be written.
+local function relay_term_stalled(g: Grade, target_port: integer)
+  local served = serves(g, { "0", "127.0.0.1:" .. tostring(target_port) }, "check-relay-stalled.out")
+  if served == nil then return end
+  local conn, trouble = dial(served.port)
+  if conn == nil then
+    fail(g, "connect to the relay: " .. trouble)
+    stops(g, served.server, "relay to a target that stopped reading")
+    return
+  end
+  local block = "STALL" .. string.rep("z", 64 * 1024)
+  local moved = Clock.monotonic_ns()
+  local writer = Poll.spawn(function()
+    -- More than the sockets on the way hold, and no more than a relay
+    -- with a queue of its own can take.
+    for _ = 1, 512 do
+      local sent, _ = conn:write(block)
+      if not sent then return end
+      moved = Clock.monotonic_ns()
+    end
+  end)
+  -- Until no write has ended for 300 ms: the relay takes no more, or has
+  -- taken all of it.
+  local deadline = moved + Clock.seconds(5)
+  while Clock.monotonic_ns() - moved < Clock.ms(300) and Clock.monotonic_ns() < deadline do
+    local _, _ = Clock.sleep(Clock.ms(10))
+  end
+  stops(g, served.server, "relay to a target that stopped reading")
+  relayed(g, "check-relay-stalled.out", "1 connections, N bytes up, N bytes down")
+  writer:kill()
+  local _, _ = conn:close()
 end
 
 --- A target that refuses: the client's connection is closed, and the
@@ -2234,7 +2413,7 @@ local function relay(g: Grade)
   refuses(g, { "0", "127.0.0.1:99999" })
   refuses(g, { "0", "127.0.0.1:9", "--idle", "0" })
   refuses(g, { "0", "127.0.0.1:9", "--idle", "soon" })
-  local target: Target = { split = {} }
+  local target: Target = { split = {}, held = 0 }
   local served, trouble = Net.serve({
     listeners = { Net.tcp("127.0.0.1", 0) },
     timeout_ns = Clock.seconds(10),
@@ -2267,6 +2446,8 @@ local function relay(g: Grade)
         end
       end
       relay_idle(g, target_port)
+      relay_term_half_closed(g, target, target_port)
+      relay_term_stalled(g, target_port)
       relay_refused(g)
       server:stop()
     end,

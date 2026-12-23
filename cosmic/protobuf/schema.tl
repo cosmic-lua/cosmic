@@ -62,6 +62,7 @@
 --- of one does not return.
 --- @public
 
+local Failure = require("cosmic.failure")
 local Protobuf = require("cosmic.protobuf")
 
 local record Schema
@@ -109,6 +110,9 @@ local record Schema
   --- A message as the wire codec read it, which a codec's `read` takes.
   type Message = Protobuf.Message
 
+  --- Why a message was not read or written, which a codec's methods return.
+  type Failed = Failure
+
   --- An enum and its numbers, which [`enum_of`] returns.
   record Enum<E>
     --- The value of that number, or nil where the enum names none, or for nil.
@@ -118,20 +122,20 @@ local record Schema
   end
 
   --- A message's reader and writer, which [`message_of`] returns.
-  record Codec<T>
+  record Codec<T is Some>
     --- The record's name, as [`message_of`] was given it.
     name: string
     --- The bytes of `value`, or nil and why the schema cannot write it.
-    encode: function(self: Codec<T>, value: T): string?, string
+    encode: function(self: Codec<T>, value: T): (string) | (nil, Failure)
     --- The message in `bytes`, which may come from anywhere, or nil and the first thing that did not fit. It
     --- never raises for any bytes.
-    decode: function(self: Codec<T>, bytes: string, opts?: DecodeOptions): T?, string
+    decode: function(self: Codec<T>, bytes: string, opts?: DecodeOptions): (T) | (nil, Failure)
     --- What the build wrote to read the record: the record of a message that was read, or nil and a failure with
     --- no root, a path from this message and why. `lenient` is [`DecodeOptions`]' (default false).
-    read: function(message: Protobuf.Message, lenient?: boolean): T?, string
+    read: function(message: Protobuf.Message, lenient?: boolean): (T) | (nil, Failure)
     --- What the build wrote to write the record: its bytes, or nil and a failure with no root. With `into`, the
     --- writing of the message that holds this one, the fields go to it in place and it returns "".
-    write: function(value: T, into?: Writing): string?, string
+    write: function(value: T, into?: Writing): (string) | (nil, Failure)
   end
 
   --- What the build wrote of a record's fields, made once for the codec.
@@ -188,15 +192,15 @@ local record Schema
     --- A field held to UTF-8: its text, or nil, and a failure where its bytes are no UTF-8.
     text: function(r: Reading, number: integer, field: string): string?
     --- An embedded message, read by `read`, or nil where the number has none.
-    message: function<T>(r: Reading, number: integer, field: string,
-      read: function(Protobuf.Message, lenient?: boolean): T?, string): T?
+    message: function<T is Some>(r: Reading, number: integer, field: string,
+      read: function(Protobuf.Message, lenient?: boolean): (T) | (nil, Failure)): T?
     --- A required enum field: the value `named`, or `first` and a failure where the field is missing or the enum
     --- names no such number. `first` is a value of the enum, which stands where there is none to return.
     need_enum: function<E>(r: Reading, number: integer, field: string, named: E?, first: E): E
     --- `value`, or `zero` where it is nil: a field with no presence, or with a default, which `zero` is then.
     or_zero: function<V>(value: V?, zero: V): V
     --- Why a required message is not there: the reading's failure, or that the field is missing.
-    missing: function(r: Reading, number: integer, field: string): string
+    missing: function(r: Reading, number: integer, field: string): Failure
     --- A repeated field of integers of that kind, packed or not.
     integers: function(r: Reading, number: integer, field: string, kind: string): {integer}
     --- A repeated `float` or `double`, packed or not.
@@ -210,14 +214,14 @@ local record Schema
     --- A repeated enum: the values the enum names, in order.
     enums: function<E>(r: Reading, number: integer, field: string, name: function(integer?): E?): {E}
     --- A repeated embedded message, each read by `read`.
-    messages: function<T>(r: Reading, number: integer, field: string,
-      read: function(Protobuf.Message, lenient?: boolean): T?, string): {T}
+    messages: function<T is Some>(r: Reading, number: integer, field: string,
+      read: function(Protobuf.Message, lenient?: boolean): (T) | (nil, Failure)): {T}
     --- `values`, or nil where it is empty: an optional repeated field.
     some: function<V>(values: {V}): {V}?
     --- What the record keeps, or nil where the message held nothing of the kind.
     unknown: function(r: Reading): Unknown?
-    --- `value` and "", or nil and the reading's failure.
-    done: function<T>(r: Reading, value: T): T?, string
+    --- `value`, or nil and the reading's failure.
+    done: function<T is Some>(r: Reading, value: T): (T) | (nil, Failure)
 
     --- A message to write: `into` itself where it is given, whose writer has the message open.
     writer: function(into?: Writing): Writing
@@ -245,8 +249,8 @@ local record Schema
     --- An enum, by its number.
     put_enum: function<E>(w: Writing, number: integer, value: E?, number_of: function(E): integer)
     --- An embedded message, written by `write`.
-    put_message: function<T>(w: Writing, number: integer, field: string, value: T?,
-      write: function(T, into?: Writing): string?, string)
+    put_message: function<T is Some>(w: Writing, number: integer, field: string, value: T?,
+      write: function(T, into?: Writing): (string) | (nil, Failure))
     --- A repeated field of numbers of that kind: packed where `packed`, one field each otherwise.
     put_numbers: function(w: Writing, number: integer, kind: string, values: {number}?, packed: boolean)
     --- A repeated `bool`.
@@ -259,12 +263,12 @@ local record Schema
     put_enums: function<E>(w: Writing, number: integer, values: {E}?, number_of: function(E): integer,
       packed: boolean)
     --- A repeated embedded message, each written by `write`.
-    put_messages: function<T>(w: Writing, number: integer, field: string, values: {T}?,
-      write: function(T, into?: Writing): string?, string)
+    put_messages: function<T is Some>(w: Writing, number: integer, field: string, values: {T}?,
+      write: function(T, into?: Writing): (string) | (nil, Failure))
     --- The bytes written, with what the record keeps after them: every unknown field, and each held field
     --- whose number `present`, which has every number the record names, does not say is set. Nil and why where a field could not be written: a path
     --- from this message, `.field` for each level, then `: ` and the reason.
-    close: function(w: Writing, unknown?: Unknown, present?: {integer: boolean}): string?, string
+    close: function(w: Writing, unknown?: Unknown, present?: {integer: boolean}): (string) | (nil, Failure)
   end
 
   --- The codec of the enum `name`, written by the build from the enum's declaration and `numbers`, which names
@@ -295,8 +299,8 @@ local record Schema
   --- The build puts after `fields` the two functions that write and read the record (write neither). A call
   --- it did not complete (through another name, in a chunk loaded by hand, in the Lua `cosmic compile` writes)
   --- raises here.
-  message_of: function<T>(name: string, fields: {string: integer | Entry}, write?: function(T, into?: Writing): string?, string,
-    read?: function(Protobuf.Message, lenient?: boolean): T?, string): Codec<T>
+  message_of: function<T is Some>(name: string, fields: {string: integer | Entry}, write?: function(T, into?: Writing): (string) | (nil, Failure),
+    read?: function(Protobuf.Message, lenient?: boolean): (T) | (nil, Failure)): Codec<T>
 
   --- The field's own encoding, with options.
   field: function(number: integer, options?: Options): Entry
@@ -317,7 +321,7 @@ local record Schema
   --- An enum, by its codec.
   enum: function<E>(number: integer, codec: Enum<E>, options?: Options): Entry
   --- An embedded message, by its codec.
-  message: function<T>(number: integer, codec: Codec<T>, options?: Options): Entry
+  message: function<T is Some>(number: integer, codec: Codec<T>, options?: Options): Entry
   --- An embedded message of the record the call is for: a message that holds itself.
   self: function(number: integer, options?: Options): Entry
 
@@ -348,8 +352,8 @@ end
 
 --- A failure below the field `field`, which may be an element (`tracks[2]`): `inner` is what the read of the
 --- message it holds returned, a path from that message and why.
-local function fail_below(r: Schema.Reading, field: string, inner: string)
-  if r.bad == "" then r.bad = "." .. field .. inner end
+local function fail_below(r: Schema.Reading, field: string, inner: Failure)
+  if r.bad == "" then r.bad = "." .. field .. inner.message end
 end
 
 --- The bits of [`Protobuf.Message`]'s `wires` that fit a number whose entry of a plan's `wires` is `wire`.
@@ -446,8 +450,8 @@ local function embedded(r: Schema.Reading, number: integer): boolean
   return r.message:wires(number) & (1 << LEN) ~= 0
 end
 
-local function message<T>(r: Schema.Reading, number: integer, field: string,
-                          read: function(Protobuf.Message, lenient?: boolean): T?, string): T?
+local function message<T is Some>(r: Schema.Reading, number: integer, field: string,
+                                  read: function(Protobuf.Message, lenient?: boolean): (T) | (nil, Failure)): T?
   if not embedded(r, number) then return nil end
   local inner, why = r.message:message(number)
   if inner == nil then
@@ -515,9 +519,9 @@ local function or_zero<V>(value: V?, zero: V): V
   return zero
 end
 
-local function missing(r: Schema.Reading, number: integer, field: string): string
-  if r.bad ~= "" then return r.bad end
-  return trouble(field, number, absent(r, number))
+local function missing(r: Schema.Reading, number: integer, field: string): Failure
+  if r.bad ~= "" then return Failure.new(r.bad) end
+  return Failure.new(trouble(field, number, absent(r, number)))
 end
 
 local function bools(r: Schema.Reading, number: integer, field: string): {boolean}
@@ -550,8 +554,8 @@ local function enums<E>(r: Schema.Reading, number: integer, field: string, name:
   return out
 end
 
-local function messages<T>(r: Schema.Reading, number: integer, field: string,
-                           read: function(Protobuf.Message, lenient?: boolean): T?, string): {T}
+local function messages<T is Some>(r: Schema.Reading, number: integer, field: string,
+                                   read: function(Protobuf.Message, lenient?: boolean): (T) | (nil, Failure)): {T}
   local out: mut {T} = {}
   local inner, why = r.message:repeated_message(number)
   for i, each in ipairs(list(r, number, field, inner, why)) do
@@ -575,9 +579,9 @@ local function unknown(r: Schema.Reading): Schema.Unknown?
   return { fields = r.unknown, held = r.held }
 end
 
-local function done<T>(r: Schema.Reading, value: T): T?, string
-  if r.bad ~= "" then return nil, r.bad end
-  return value, ""
+local function done<T is Some>(r: Schema.Reading, value: T): (T) | (nil, Failure)
+  if r.bad ~= "" then return nil, Failure.new(r.bad) end
+  return value
 end
 
 local function writer(into?: Schema.Writing): Schema.Writing
@@ -645,20 +649,20 @@ end
 --- Writes an embedded message in place: the writer opens it, `write` puts its fields and what it keeps there,
 --- and closes it, so none of its bytes is copied. `write` is a codec's, which writes to the [`Writing`] it is given.
 --- `index` is the element's place in a repeated field, or 0: the path is spelled only for a failure.
-local function put_one<T>(w: Schema.Writing, number: integer, field: string, index: integer, value: T,
-                          write: function(T, into?: Schema.Writing): string?, string)
+local function put_one<T is Some>(w: Schema.Writing, number: integer, field: string, index: integer, value: T,
+                                  write: function(T, into?: Schema.Writing): (string) | (nil, Failure))
   -- A failure before this message is not one of its fields'.
   if w.bad ~= "" or w.writer:trouble() ~= "" then return end
   w.writer:open(number)
   w.depth = w.depth + 1
   local bytes, why = write(value, w)
   if bytes == nil then
-    w.bad = if index == 0 then "." .. field .. why else (".%s[%d]%s"):format(field, index, why) end
+    w.bad = if index == 0 then "." .. field .. why.message else (".%s[%d]%s"):format(field, index, why.message) end
   end
 end
 
-local function put_message<T>(w: Schema.Writing, number: integer, field: string, value: T?,
-                              write: function(T, into?: Schema.Writing): string?, string)
+local function put_message<T is Some>(w: Schema.Writing, number: integer, field: string, value: T?,
+                                      write: function(T, into?: Schema.Writing): (string) | (nil, Failure))
   if value ~= nil then put_one(w, number, field, 0, value, write) end
 end
 
@@ -758,8 +762,8 @@ local function put_enums<E>(w: Schema.Writing, number: integer, values: {E}?, nu
   end
 end
 
-local function put_messages<T>(w: Schema.Writing, number: integer, field: string, values: {T}?,
-                               write: function(T, into?: Schema.Writing): string?, string)
+local function put_messages<T is Some>(w: Schema.Writing, number: integer, field: string, values: {T}?,
+                                       write: function(T, into?: Schema.Writing): (string) | (nil, Failure))
   if values == nil then return end
   for i, value in ipairs(values) do
     put_one(w, number, field, i, value, write)
@@ -767,7 +771,7 @@ local function put_messages<T>(w: Schema.Writing, number: integer, field: string
 end
 
 --- The bytes of what the record keeps, written after its fields, or nil and why.
-local function kept_bytes(kept: Schema.Unknown, present?: {integer: boolean}): string?, string
+local function kept_bytes(kept: Schema.Unknown, present?: {integer: boolean}): (string) | (nil, Failure)
   local rest: mut {Protobuf.Field} = {}
   -- `present` has every number the record names. An unknown field of one, which only a hand-built [`Unknown`]
   -- holds, is left out: written after the field, a reader would take it over the field's value.
@@ -782,25 +786,25 @@ end
 
 --- Ends the message `w` is writing, and returns "" for one written in place inside another, which is closed there,
 --- and the bytes for the outermost.
-local function close(w: Schema.Writing, kept?: Schema.Unknown, present?: {integer: boolean}): string?, string
+local function close(w: Schema.Writing, kept?: Schema.Unknown, present?: {integer: boolean}): (string) | (nil, Failure)
   local nested = w.depth > 0
   if nested then w.depth = w.depth - 1 end
-  if w.bad ~= "" then return nil, w.bad end
+  if w.bad ~= "" then return nil, Failure.new(w.bad) end
   local out = w.writer
   local why = out:trouble()
-  if why ~= "" then return nil, ": " .. bare(why) end
+  if why ~= "" then return nil, Failure.new(": " .. bare(why)) end
   if kept ~= nil then
     local tail, tail_why = kept_bytes(kept, present)
-    if tail == nil then return nil, ": " .. bare(tail_why) end
+    if tail == nil then return nil, Failure.new(": " .. bare(tail_why.message)) end
     out:append(tail)
   end
   if nested then
     out:close()
-    return "", ""
+    return ""
   end
   local bytes, encode_why = out:encode()
-  if bytes == nil then return nil, ": " .. bare(encode_why) end
-  return bytes, ""
+  if bytes == nil then return nil, Failure.new(": " .. bare(encode_why)) end
+  return bytes
 end
 
 local BUILD: Schema.Build = {
@@ -826,13 +830,13 @@ local function enum_of<E>(name: string, _numbers: {string: integer}, name_of?: f
   return { name = name_of, number = number_of }
 end
 
-local function codec_encode<T>(self: Schema.Codec<T>, value: T): string?, string
+local function codec_encode<T is Some>(self: Schema.Codec<T>, value: T): (string) | (nil, Failure)
   local bytes, why = self.write(value)
-  if bytes == nil then return nil, "protobuf: " .. self.name .. why end
-  return bytes, ""
+  if bytes == nil then return nil, Failure.new("protobuf: " .. self.name .. why.message) end
+  return bytes
 end
 
-local function codec_decode<T>(self: Schema.Codec<T>, bytes: string, opts?: Schema.DecodeOptions): T?, string
+local function codec_decode<T is Some>(self: Schema.Codec<T>, bytes: string, opts?: Schema.DecodeOptions): (T) | (nil, Failure)
   local bounds: Protobuf.Options? = nil
   local lenient = false
   if opts ~= nil then
@@ -840,15 +844,17 @@ local function codec_decode<T>(self: Schema.Codec<T>, bytes: string, opts?: Sche
     lenient = opts.lenient == true
   end
   local decoded, why = Protobuf.decode(bytes, bounds)
-  if decoded == nil then return nil, "protobuf: " .. self.name .. ": " .. bare(why) end
+  if decoded == nil then
+    return nil, Failure.new("protobuf: " .. self.name .. ": " .. bare(why.message))
+  end
   local value, bad = self.read(decoded, lenient)
-  if value == nil then return nil, "protobuf: " .. self.name .. bad end
-  return value, ""
+  if value == nil then return nil, Failure.new("protobuf: " .. self.name .. bad.message) end
+  return value
 end
 
-local function message_of<T>(name: string, _fields: {string: integer | Schema.Entry},
-                             write?: function(T, into?: Schema.Writing): string?, string,
-                             read?: function(Protobuf.Message, lenient?: boolean): T?, string): Schema.Codec<T>
+local function message_of<T is Some>(name: string, _fields: {string: integer | Schema.Entry},
+                                     write?: function(T, into?: Schema.Writing): (string) | (nil, Failure),
+                                     read?: function(Protobuf.Message, lenient?: boolean): (T) | (nil, Failure)): Schema.Codec<T>
   if write == nil or read == nil then
     error(UNRESOLVED:format("message_of", name, "message_of"), 2)
   end
@@ -863,7 +869,7 @@ local function enum_entry<E>(number: integer, _codec: Schema.Enum<E>, _options?:
   return { number = number }
 end
 
-local function message_entry<T>(number: integer, _codec: Schema.Codec<T>, _options?: Schema.Options): Schema.Entry
+local function message_entry<T is Some>(number: integer, _codec: Schema.Codec<T>, _options?: Schema.Options): Schema.Entry
   return { number = number }
 end
 

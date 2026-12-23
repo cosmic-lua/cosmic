@@ -1,5 +1,6 @@
 #include "text.h"
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -364,8 +365,8 @@ static int text_hex (lua_State *L) {
   return 1;
 }
 
-/* Where [`text_unhex`] refused a text: nil and the 1-based place of the
- * first byte that is not a hex digit, or 0 for an odd length. */
+/* Returns nil and `at`: the 1-based place of the byte a text is refused
+ * for, or 0 where no one byte is (each caller says when). */
 static int hex_refuse (lua_State *L, size_t at) {
   lua_pushnil(L);
   lua_pushinteger(L, (lua_Integer)at);
@@ -446,34 +447,32 @@ static int text_url_escape (lua_State *L) {
   return 1;
 }
 
-/* `url_unescape(text, lenient)`: the bytes percent-escaped `text` spells,
- * each `%` and two hex digits of either case read as the byte they name.
- * A `%` not followed by two hex digits stays where `lenient`; else the
- * answer is nil and the 1-based place of the first such `%`. */
-static int text_url_unescape (lua_State *L) {
-  size_t len = 0;
-  const char *in = luaL_checklstring(L, 1, &len);
-  int lenient = lua_toboolean(L, 2);
-  const char *first = memchr(in, '%', len);
-  if (first == NULL) {
-    lua_settop(L, 1);
-    return 1;
+/* Pushes the bytes percent-escaped `in[0..len)` spells, each `%` and two
+ * hex digits of either case read as the byte they name, and each `+` as a
+ * space where `plus`. A `%` not followed by two hex digits stays where
+ * `lenient`; else the answer is its 1-based place, and what is left on the
+ * stack is not for use. 0 where the bytes were pushed. */
+static size_t url_push_unescaped (lua_State *L, const char *in, size_t len, bool lenient, bool plus) {
+  size_t i = 0;
+  while (i < len && in[i] != '%' && !(plus && in[i] == '+')) i++;
+  if (i == len) {
+    lua_pushlstring(L, in, len);
+    return 0;
   }
   luaL_Buffer b;
   char *out = luaL_buffinitsize(L, &b, len);
-  size_t kept = (size_t)(first - in);
-  memcpy(out, in, kept);
-  size_t at = kept;
-  size_t i = kept;
+  memcpy(out, in, i);
+  size_t at = i;
   while (i < len) {
     if (in[i] != '%') {
-      out[at++] = in[i++];
+      out[at++] = plus && in[i] == '+' ? ' ' : in[i];
+      i++;
       continue;
     }
     int hi = i + 2 < len ? hex_values[(unsigned char)in[i + 1]] : -1;
     int lo = i + 2 < len ? hex_values[(unsigned char)in[i + 2]] : -1;
     if ((hi | lo) < 0) {
-      if (!lenient) return hex_refuse(L, i + 1);
+      if (!lenient) return i + 1;
       out[at++] = in[i++];
       continue;
     }
@@ -481,7 +480,101 @@ static int text_url_unescape (lua_State *L) {
     i += 3;
   }
   luaL_pushresultsize(&b, at);
-  return 1;
+  return 0;
+}
+
+/* `url_unescape(text, lenient)`: the bytes percent-escaped `text` spells,
+ * or nil and the 1-based place of the first `%` not followed by two hex
+ * digits, which stays where `lenient`. */
+static int text_url_unescape (lua_State *L) {
+  size_t len = 0;
+  const char *in = luaL_checklstring(L, 1, &len);
+  bool lenient = lua_toboolean(L, 2);
+  if (memchr(in, '%', len) == NULL) {
+    lua_settop(L, 1);
+    return 1;
+  }
+  size_t refused = url_push_unescaped(L, in, len, lenient, false);
+  return refused != 0 ? hex_refuse(L, refused) : 1;
+}
+
+/* `query_pair(text, at, lenient)`: the first pair of the query `text` at or
+ * after byte `at` (from 1), empty pieces passed over: where the piece after
+ * it starts, its name and its value, each unescaped as a form's. Nil and 0
+ * where there is none, and nil and the 1-based place of a `%` not followed
+ * by two hex digits, which stays where `lenient`. */
+static int text_query_pair (lua_State *L) {
+  size_t len = 0;
+  const char *in = luaL_checklstring(L, 1, &len);
+  lua_Integer from = luaL_checkinteger(L, 2);
+  luaL_argcheck(L, from >= 1, 2, "a place in the text starts at 1");
+  bool lenient = lua_toboolean(L, 3);
+  size_t at = (lua_Unsigned)from > len ? len : (size_t)from - 1;
+  while (at < len && in[at] == '&') at++;
+  if (at == len) return hex_refuse(L, 0);
+  size_t name_end = at;
+  while (name_end < len && in[name_end] != '&' && in[name_end] != '=') name_end++;
+  size_t value = name_end, end = name_end;
+  if (name_end < len && in[name_end] == '=') {
+    value = name_end + 1;
+    const char *amp = memchr(in + value, '&', len - value);
+    end = amp != NULL ? (size_t)(amp - in) : len;
+  }
+  lua_pushinteger(L, (lua_Integer)end + 2);
+  size_t refused = url_push_unescaped(L, in + at, name_end - at, lenient, true);
+  if (refused != 0) return hex_refuse(L, at + refused);
+  refused = url_push_unescaped(L, in + value, end - value, lenient, true);
+  if (refused != 0) return hex_refuse(L, value + refused);
+  return 3;
+}
+
+/* Whether RFC 3986's reg-name holds each byte as it is: an unreserved
+ * byte or one of !$&'()*+,;= */
+static bool url_reg_name (unsigned char c) {
+  return url_plain[c] || (c != 0 && strchr("!$&'()*+,;=", c) != NULL);
+}
+
+/* Whether a scheme holds `c`: a letter, and after its first byte a digit,
+ * `+`, `.` or `-` too. */
+static bool url_scheme_byte (unsigned char c, bool first) {
+  if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) return true;
+  return !first && ((c >= '0' && c <= '9') || c == '+' || c == '.' || c == '-');
+}
+
+/* `url_marks(text)`: where the parts of the absolute URL `text` meet, each
+ * from 1: the first space or control byte, or 0 for none; the last byte of
+ * its scheme, or 0 where it does not start with one and `://`; the last
+ * byte of its authority; the first byte after the authority's first `@`,
+ * or 0 where it has none; the last byte of the run of reg-name bytes its
+ * host starts with; the last byte of its path; and its `#`, or one past
+ * its end. */
+static int text_url_marks (lua_State *L) {
+  size_t len = 0;
+  const char *in = luaL_checklstring(L, 1, &len);
+  size_t unescaped = 0;
+  while (unescaped < len && (unsigned char)in[unescaped] > ' ' && in[unescaped] != 0x7f) unescaped++;
+  lua_pushinteger(L, unescaped < len ? (lua_Integer)unescaped + 1 : 0);
+  size_t scheme = 0;
+  while (scheme < len && url_scheme_byte((unsigned char)in[scheme], scheme == 0)) scheme++;
+  if (scheme == 0 || len - scheme < 3 || memcmp(in + scheme, "://", 3) != 0) {
+    lua_pushinteger(L, 0);
+    return 2;
+  }
+  size_t at = scheme + 3, host = 0;
+  for (; at < len && in[at] != '/' && in[at] != '?' && in[at] != '#'; at++)
+    if (in[at] == '@' && host == 0) host = at + 1;
+  size_t name = host != 0 ? host : scheme + 3;
+  while (name < at && url_reg_name((unsigned char)in[name])) name++;
+  size_t path = at;
+  while (path < len && in[path] != '?' && in[path] != '#') path++;
+  const char *hash = memchr(in + path, '#', len - path);
+  lua_pushinteger(L, (lua_Integer)scheme);
+  lua_pushinteger(L, (lua_Integer)at);
+  lua_pushinteger(L, host != 0 ? (lua_Integer)host + 1 : 0);
+  lua_pushinteger(L, (lua_Integer)name);
+  lua_pushinteger(L, (lua_Integer)path);
+  lua_pushinteger(L, (hash != NULL ? (lua_Integer)(hash - in) : (lua_Integer)len) + 1);
+  return 7;
 }
 
 /* The order `runs` sorts its integers in. */
@@ -601,55 +694,89 @@ static int read_digits (const char *s, size_t len, size_t *at, lua_Integer *valu
   return 1;
 }
 
-/* `line_set(text, longest)`: the set of the integers `text` spells as
- * `runs` writes them, the largest of them, and whether `text` is as `runs`
- * would write that set: ascending, no run that could be joined to the one
- * before it, no `+0`, no leading zero. Nil where `text` is empty or no such
- * list, or a run counts `longest` or more past its first. */
-static int text_line_set (lua_State *L) {
-  size_t len = 0;
+/* Reads the item of `s` at `*at`, one of a list of lines as `runs` writes
+ * it, and moves `*at` to the next, or to `len` past the last. False where
+ * there is no such item: one that is no number or run of fewer than
+ * `longest` past its first, or is spelled otherwise than `runs` does (a
+ * leading zero, a `+0`), or begins at or before the line after `last`, the
+ * last line of the item before it, which `runs` would have joined to it. */
+static int read_run (const char *s, size_t len, size_t *at, lua_Integer last, lua_Integer longest,
+                     lua_Integer *from, lua_Integer *to) {
+  size_t low_at = *at;
+  lua_Integer count = 0;
+  if (!read_digits(s, len, at, from)) return 0;
+  if (*at - low_at > 1 && s[low_at] == '0') return 0;
+  if (*at < len && s[*at] == '+') {
+    size_t more_at = ++*at;
+    if (!read_digits(s, len, at, &count) || s[more_at] == '0') return 0;
+  }
+  if (count >= longest || *from > LUA_MAXINTEGER - count || *from - 1 <= last) return 0;
+  *to = *from + count;
+  if (*at == len) return 1;
+  if (s[*at] != ',' || *at + 1 == len) return 0;
+  ++*at;
+  return 1;
+}
+
+/* `runs_end(text, most)`: the last and largest line of `text`, a list of
+ * lines from 0 up as `runs` writes a set of them, one line or more, and how
+ * many lines it names. Nil where `text` is no such list, or names more than
+ * `most`. */
+static int text_runs_end (lua_State *L) {
+  size_t len = 0, at = 0;
   const char *s = luaL_checklstring(L, 1, &len);
-  lua_Integer longest = luaL_checkinteger(L, 2);
-  if (len == 0) {
-    lua_pushnil(L);
-    return 1;
-  }
-  lua_newtable(L);
-  int canonical = 1;
-  lua_Integer last = LUA_MININTEGER, highest = LUA_MININTEGER;
-  size_t at = 0;
-  for (;;) {
-    size_t low_at = at, more_at = 0;
-    lua_Integer from = 0, count = 0;
-    if (!read_digits(s, len, &at, &from)) goto refused;
-    size_t low_len = at - low_at, more_len = 0;
-    int plus = at < len && s[at] == '+';
-    if (plus) {
-      more_at = ++at;
-      if (!read_digits(s, len, &at, &count)) goto refused;
-      more_len = at - more_at;
+  lua_Integer most = luaL_checkinteger(L, 2), from = 0, last = -2, count = 0;
+  do {
+    /* A run read is of `most - count` lines at most, so the sum stays in it. */
+    if (!read_run(s, len, &at, last, most - count, &from, &last)) {
+      lua_pushnil(L);
+      return 1;
     }
-    if (count >= longest || from > LUA_MAXINTEGER - count) goto refused;
-    if (from - 1 <= last || (plus && count == 0) || (low_len > 1 && s[low_at] == '0') ||
-        (more_len > 1 && s[more_at] == '0'))
-      canonical = 0;
-    lua_Integer to = from + count;
-    last = to;
-    if (to > highest) highest = to;
+    count += last - from + 1;
+  } while (at < len);
+  lua_pushinteger(L, last);
+  lua_pushinteger(L, count);
+  return 2;
+}
+
+/* `add_runs(set, text, base, places)`: puts each line of `text`, a list
+ * `runs_end` took, in the table `set` as a key whose value is true. Where
+ * `places` is given, a line past `base` is not itself put there but the
+ * integer the table `places` holds at the line less `base`. Returns the
+ * first of those `places` holds no integer for, which are left out, or nil.
+ * An error where `text` is no list of lines: the lines before the fault are
+ * then in `set`. */
+static int text_add_runs (lua_State *L) {
+  size_t len = 0, at = 0;
+  luaL_checktype(L, 1, LUA_TTABLE);
+  const char *s = luaL_checklstring(L, 2, &len);
+  int placing = !lua_isnoneornil(L, 4);
+  lua_Integer base = placing ? luaL_checkinteger(L, 3) : LUA_MAXINTEGER;
+  if (placing) luaL_checktype(L, 4, LUA_TTABLE);
+  luaL_argcheck(L, base >= 0, 3, "below 0");
+  lua_Integer from = 0, last = -2, missed = -1;
+  lua_settop(L, 4);
+  do {
+    if (!read_run(s, len, &at, last, LUA_MAXINTEGER, &from, &last))
+      return luaL_argerror(L, 2, "not a list of lines");
     for (lua_Integer line = from;; line++) {
-      lua_pushboolean(L, 1);
-      lua_rawseti(L, -2, line);
-      if (line == to) break;
+      lua_Integer put = line;
+      int is_place = 1;
+      if (line > base) {
+        lua_rawgeti(L, 4, line - base);
+        put = lua_tointegerx(L, -1, &is_place);
+        lua_pop(L, 1);
+        if (!is_place && missed < 0) missed = line;
+      }
+      if (is_place) {
+        lua_pushboolean(L, 1);
+        lua_rawseti(L, 1, put);
+      }
+      if (line == last) break;
     }
-    if (at == len) break;
-    if (s[at] != ',' || at + 1 == len) goto refused;
-    at++;
-  }
-  lua_pushinteger(L, highest);
-  lua_pushboolean(L, canonical);
-  return 3;
-  refused:
-  lua_pushnil(L);
+  } while (at < len);
+  if (missed < 0) lua_pushnil(L);
+  else lua_pushinteger(L, missed);
   return 1;
 }
 
@@ -1117,23 +1244,26 @@ static int text_slices (lua_State *L) {
 }
 
 static const luaL_Reg module[] = {
+  {"add_runs", text_add_runs},
   {"base64", text_base64},
   {"hex", text_hex},
   {"http_controls", text_http_controls},
   {"http_field_lines", text_http_field_lines},
   {"http_fields", text_http_fields},
   {"http_token", text_http_token},
-  {"line_set", text_line_set},
   {"lines", text_lines},
   {"mask", text_mask},
   {"newlines", text_newlines},
   {"packed", text_packed},
+  {"query_pair", text_query_pair},
   {"runs", text_runs},
+  {"runs_end", text_runs_end},
   {"slices", text_slices},
   {"sort", text_sort},
   {"unbase64", text_unbase64},
   {"unhex", text_unhex},
   {"url_escape", text_url_escape},
+  {"url_marks", text_url_marks},
   {"url_unescape", text_url_unescape},
   {NULL, NULL},
 };

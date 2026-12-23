@@ -110,6 +110,10 @@ local function test_several_files_give_one_output_each_raw(tmp: string)
   assert(assert(Fs.read(tmp .. "/deep/out/b.lua")) == generated("local n: integer = 1\nreturn n\n"))
   local names = assert(Fs.list(tmp .. "/deep/out"))
   assert(#names == 2, table.concat(names, ","))
+  -- A private file written again stays private.
+  assert(Fs.chmod(tmp .. "/deep/out/a.lua", 0x180)) -- 0600
+  assert(run({ "-o", tmp .. "/deep/out", a }).code == 0)
+  assert(assert(Fs.stat(tmp .. "/deep/out/a.lua")).mode & 0x1ff == 0x180)
 end
 
 --- Each refusal of the command line says how to fix it.
@@ -289,6 +293,12 @@ local function test_a_file_alone_lists_the_refusals_standalone_makes_of_a_projec
   local second = run({ "--errors", global_at })
   assert(second.code == 0, second.err)
   assert(second.err:find("glob.tl:1:11:", 1, true) and second.err:find("`_G` is the table of the globals", 1, true), second.err)
+  -- One after a template on its line, which is replaced in the text the checker reads, is at its place in the file.
+  local line = 'local s = Template.text("{{.a}}", { a = "x" }) print(s, package)'
+  local after = file(tmp, "after.tl", 'local Template = require("cosmic.template")\n' .. line .. "\n")
+  local third = run({ "--errors", after })
+  assert(third.code == 0 and
+      third.err:find("after.tl:2:" .. tostring((assert(line:find("package", 1, true)))) .. ":", 1, true) ~= nil, third.err)
 end
 
 local function test_a_dash_compiles_standard_input(tmp: string)

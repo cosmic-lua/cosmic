@@ -4,31 +4,21 @@
 --- README says how they were made.
 
 local Clock = require("cosmic.clock")
-local Fs = require("cosmic.fs")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 local Tls = require("cosmic.tls")
 local NetstackFixture = require("internal.build.netstack_fixture")
+local TlsFixture = require("internal.build.tls_fixture")
 
 Test.policy{ grants = { { path = "testdata/tls", letters = "r" } } }
 
---- The fixture `name` of testdata/tls.
-local function fixture(name: string): string
-  return (assert(Fs.read("testdata/tls/" .. name)))
-end
-
---- A's pair (localhost, *.a.test), loaded.
-local function certs(): Tls.Certs
-  local made = Tls.certs(Tls.static({ { cert = fixture("a.pem"), key = fixture("a.key") } }))
-  assert(made:load())
-  return made
-end
+local certs = TlsFixture.certs
 
 --- A client that trusts testdata/tls's CA alone.
 local function trusting(): Tls.Client
-  return (assert(Tls.client({ roots = "none", ca = fixture("ca.pem") })))
+  return (assert(Tls.client({ roots = "none", ca = TlsFixture.read("ca.pem") })))
 end
 
 --- Runs `server` on each connection to port 443 of b, and `client` with
@@ -153,6 +143,32 @@ local function test_a_shutdown_right_after_a_large_write_ends_cleanly()
     assert(conn:start_tls(trusting(), "localhost"))
     assert(conn:write(big))
     assert(conn:shutdown("write"))
+  end)
+end
+
+--- A read cancelled in the same turn as the peer writes takes nothing,
+--- and the next read gets it all.
+local function test_a_read_cancelled_as_its_record_comes_leaves_it()
+  local task: Poll.Task? = nil
+  over_stacks(function(conn: Net.Conn)
+    assert(conn:serve_tls(certs()))
+    local reading = Poll.spawn(function()
+      local got, why = conn:read()
+      assert(got == nil and why.kind == "cancelled", "a cancelled read took " .. tostring(got))
+    end)
+    task = reading
+    assert(reading:join(Clock.seconds(10)))
+    local got, why = conn:read()
+    assert(got == "hello", tostring(got) .. ": " .. tostring(why))
+  end, function(conn: Net.Conn)
+    assert(conn:start_tls(trusting(), "localhost"))
+    while task == nil do assert(Clock.sleep(Clock.ms(1))) end
+    -- The reader is waiting by now.
+    assert(Clock.sleep(Clock.ms(5)))
+    assert(conn:write("hello"))
+    assert(task):cancel()
+    assert(conn:shutdown("write"))
+    local _, _ = conn:read()
   end)
 end
 

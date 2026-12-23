@@ -30,8 +30,8 @@
 --- or the closure of the literal requires of a script, compiled here, in this unsealed process,
 --- by [`standalone.code`] (what a file run as `--standalone` is) and
 --- sealed as the main. A command line that names two of the three, a module no store holds (a script's
---- require of one included), a `--database` that is not there, or a `--database -` with nothing piped
---- in, is refused (2); a script that cannot be read or does
+--- require of one included), or a `--database -` with nothing piped
+--- in, is refused (2); a `--database` that is not there, a script that cannot be read or does
 --- not compile, or a seal that cannot be written, is a start that failed
 --- (125).
 ---
@@ -53,13 +53,18 @@
 --- not hold, through a pipe that the terminal relay shows on it as a line of
 --- its own, not through the program's pty. A `https_proxy` of this process's
 --- is the relay's upstream, which it says once as it starts.
+--- With `--tailnet-node` the relay hands this process the connections to the
+--- tailnet's nodes, which a node of the run's own makes
+--- (cmd/cosmic/sandbox_node.tl).
 --- `cosmic sandbox connect HOST PORT`, the word right after the verb, is the
 --- relay's SOCKS5 client ([`internal.build.sandbox_connect`]), which ssh's
 --- ProxyCommand runs inside the sandbox; a program of that name is run after
 --- an option or a `--`.
 ---
 --- Like `cosmic json` it prints no summary, and nothing of
---- its own when the program starts: its exit status is the program's.
+--- its own when the program starts, but a hint at `--system` on standard
+--- error where a program that loads libraries exits 127 without it: its
+--- exit status is the program's.
 --- That is the program's code; 128 and the signal's number when a signal
 --- ended it, as a shell reports it; 124 when `--timeout` ended it. Of its
 --- own: 2 for a command line it refuses, 125 for a start that failed
@@ -72,6 +77,8 @@ local Child = require("cosmic.child")
 local Verb = require("cmd.cosmic.help.sandbox")
 local Flags = require("cosmic.flags")
 local type Failure = require("cosmic.failure")
+local type TsNode = require("cosmic.tailscale.node")
+local type sandbox_node = require("cmd.cosmic.sandbox_node")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local Proc = require("cosmic.proc")
@@ -88,6 +95,7 @@ local connect_client = require("internal.build.sandbox_connect")
 local plural = require("internal.build.plural")
 local standalone = require("internal.build.standalone")
 local HeldRun = require("cosmic.sandbox.held_run")
+local Signal = require("cosmic.signal")
 local verb_spec = require("cmd.cosmic.verb_spec")
 
 --- The `cosmic sandbox` verb: `run` is what [`cmd/cosmic/dispatch.tl`] calls.
@@ -99,12 +107,17 @@ local record verb
     --- Writes one complaint line, without its newline.
     err: function(line: string)
     --- Runs the program to its end, as [`Child.run`] does, which is what
-    --- it is when nil.
-    run?: function(argv: {string}, opts: Child.Options): Child.Result?, string
+    --- it is when nil. `guard`, where this run made a directory, holds the
+    --- signals, and one it caught ends the program.
+    run?: function(argv: {string}, opts: Child.Options, guard?: Signal.Guard): Child.Result?, string
     --- Runs `cosmic sandbox connect`'s client on the words after `connect`
     --- and returns its exit status, as [`internal.build.sandbox_connect`]'s `run`
     --- does, which is what it is when nil.
     connect?: function(args: {string}): integer
+    --- Joins the tailnet for `--tailnet-node` and runs what it is given
+    --- with the node, as [`sandbox_node.with`] does, which is what it is
+    --- when nil.
+    join?: function(opts: sandbox_node.Options): Child.Result?, string
     --- Standard input, for `--database -`; [`bare.stdin`] when nil.
     stdin?: bare.Stdin
     --- Writes `--explain`'s text to standard output, as [`bare.out`] does, which is what it is when nil.
@@ -215,6 +228,8 @@ local record Request
   --- The directory the program starts in, which a relative grant or
   --- program is taken from; nil for this process's own.
   mut cwd?: string
+  --- `--tailnet-node`'s directory as given, or nil.
+  mut tailnet_node?: string
   --- The program and its arguments.
   argv: mut {string}
   --- Whether `--explain` was given: print the layers, run nothing.
@@ -229,13 +244,24 @@ local function table_of(parsed: Flags.Parsed): PolicyFields?, string
   end
   local grants: mut {{string:string}} = {}
   if parsed.set["--system"] == true then grants[#grants + 1] = { profile = "system" } end
-  if parsed.set["--programs"] == true then grants[#grants + 1] = { profile = "programs" } end
+  if parsed.set["--programs"] == true then
+    grants[#grants + 1] = { profile = "programs" }
+    -- A shell runs a program in a process of its own.
+    grants[#grants + 1] = { calls = "fork" }
+  end
   for _, text in ipairs(list("--grant")) do
     local given = Sandbox.split_grant(text)
+    local wrong = given.letters:match("[^rwxcu]")
+    if wrong ~= nil then
+      return nil, "--grant " .. bare.shown(text) .. ": `" .. wrong .. "` is no letter of a grant: they are r, w, x, c and u"
+    end
     grants[#grants + 1] = { path = given.path, letters = given.letters }
   end
   for _, text in ipairs(list("--cap")) do
     local given = Sandbox.split_grant(text)
+    if given.letters:match("^[rx]+$") == nil then
+      return nil, "--cap " .. bare.shown(text) .. ": a cap leaves r or rx"
+    end
     grants[#grants + 1] = { at_most = given.path, letters = given.letters }
   end
   for _, call in ipairs(list("--promise")) do
@@ -263,7 +289,7 @@ local function table_of(parsed: Flags.Parsed): PolicyFields?, string
   for _, text in ipairs(list("--set-env")) do
     local name, value = text:match("^([^=]+)=(.*)$")
     if name == nil or value == nil then
-      return nil, "--set-env takes NAME=VALUE, as LANG=C, not " .. text
+      return nil, "--set-env takes NAME=VALUE, as LANG=C, not " .. bare.shown(text)
     end
     if set_env[name] ~= nil and set_env[name] ~= value then
       return nil, "--set-env " .. name .. " is given two values"
@@ -289,7 +315,7 @@ local function table_of(parsed: Flags.Parsed): PolicyFields?, string
     local user = if uid ~= nil then whole(uid, 1, 4294967294) else nil end
     local group = if gid ~= nil then whole(gid, 1, 4294967294) else nil end
     if user == nil or (gid ~= nil and group == nil) then
-      return nil, "--user takes UID or UID:GID, whole numbers from 1 to 4294967294, not " .. given_user
+      return nil, "--user takes UID or UID:GID, whole numbers from 1 to 4294967294, not " .. bare.shown(given_user)
     end
     setup.user, setup.group = user, group
   end
@@ -325,6 +351,7 @@ local function request_of(argv: {string}): Request?, string
   }
   local databases = parsed.all["--database"] or {}
   if #databases > 1 then return nil, "--database is given more than once" end
+  if databases[1] == "" then return nil, "--database: " .. bare.empty_file end
   request.database = databases[1]
   local listed = parsed.all["--modules"] or {}
   if #listed > 1 then return nil, "--modules is given more than once" end
@@ -335,7 +362,7 @@ local function request_of(argv: {string}): Request?, string
     for name in (listed_modules .. ","):gmatch("([^,]*),") do
       if name == "" then
         return nil, "--modules takes module names separated by commas, as cosmic.json,cosmic.fs, " ..
-          "not " .. listed_modules
+          "not " .. bare.shown(listed_modules)
       end
       if seen[name] ~= true then
         seen[name] = true
@@ -380,8 +407,23 @@ local function request_of(argv: {string}): Request?, string
   if timeout ~= nil then request.timeout_ns = timeout * 1000000000 end
   local cwd = parsed.all["--cwd"] or {}
   if #cwd > 1 then return nil, "--cwd is given more than once" end
+  if cwd[1] == "" then return nil, "--cwd takes a directory, not " .. bare.shown("") end
   request.cwd = cwd[1]
+  local nodes = parsed.all["--tailnet-node"] or {}
+  if #nodes > 1 then return nil, "--tailnet-node is given more than once" end
+  local node = nodes[1]
+  if node ~= nil then
+    if node == "" then return nil, "--tailnet-node takes a directory" end
+    if parsed.all["--connect"] == nil then
+      return nil, "--tailnet-node joins the tailnet for the targets of --connect: give one, as --connect tag:db:5432"
+    end
+    if request.explain then
+      return nil, "--explain starts nothing, and --tailnet-node starts a node: give one of them"
+    end
+    request.tailnet_node = node
+  end
   if at ~= nil then
+    if argv[at] == "" then return nil, "the program's name is empty" end
     for slot, word in ipairs(argv) do
       if slot >= at then request.argv[#request.argv + 1] = word end
     end
@@ -403,16 +445,69 @@ local function policy_of(request: Request, database: string?): Sandbox.Policy?, 
   end
   local json, json_why = Json.encode_any(fields)
   if json == nil then return nil, tostring(json_why) end
-  return PolicyJson.decode(json)
+  local policy, trouble = PolicyJson.decode(json)
+  if policy == nil then return nil, tostring(trouble) end
+  return policy, ""
+end
+
+--- `path` from `cwd` (this process's own directory where nil).
+local function beside(path: string, cwd: string?): string
+  if cwd ~= nil and path:sub(1, 1) ~= "/" then return cwd .. "/" .. path end
+  return path
 end
 
 --- `path` as the policy holds a database: absolute, with no "..", from
 --- `cwd` (this process's own directory where nil).
 local function absolute(path: string, cwd: string?): string?, string
-  if cwd ~= nil and path:sub(1, 1) ~= "/" then path = cwd .. "/" .. path end
+  path = beside(path, cwd)
   local real, why = sys.realpath(path)
   if real == nil then return nil, path .. ": " .. why end
   return real, ""
+end
+
+--- The sealed program's file in a run's directory ([`scratch`]), the one thing the run puts there.
+local SEALED <const> = "program.db"
+
+--- The directory a run seals its program in ([`scratch`]), nil where it made none, and descriptors of it and of the
+--- program's file once sealed: a policy may let the program move either, put another file in its place, or swap a
+--- directory above for a link, so after the run a path does not tell what is where.
+local record Scratch
+  mut dir?: string
+  mut fd?: integer
+  mut file?: integer
+  --- Holds the signals that end this process from before the directory is made until it is removed ([`verb.run`]), or,
+  --- where [`HeldRun.run`] runs the program, until that starts ([`run_here`]).
+  mut guard?: Signal.Guard
+end
+
+--- The signal that ends this run, 0 for none: one that came since it made a directory.
+local function ending(held: Scratch): integer
+  local guard = held.guard
+  return if guard ~= nil then guard:cancelled() else 0 end
+end
+
+--- Removes the program's file and its directory, by the names they have now ([`sys.remove_held`]): one moved where this
+--- run finds no name of it (out of the mount TMPDIR is on, beneath a directory this run may not search) stays. The
+--- directory goes only where it is then empty: what else is in it the program put there, and this run, which may be
+--- root's, must not remove what the program could not.
+local function remove_scratch(held: Scratch)
+  local dir, fd, file = held.dir, held.fd, held.file
+  if dir == nil then return end
+  if fd == nil then
+    local _, _ = sys.rmdir(dir)
+    return
+  end
+  -- The program may have shut its directory, which this run, where it is no root's, then could not write.
+  local _, _ = sys.fchmod(fd, 448)
+  if file ~= nil then
+    local _, _ = sys.remove_held(file, dir .. "/" .. SEALED)
+    local _, _ = sys.close(file)
+  else
+    -- Not sealed, so no program ran: the name is still this run's.
+    local _, _ = sys.unlinkat(fd, SEALED)
+  end
+  local _, _ = sys.remove_held(fd, dir)
+  local _, _ = sys.close(fd)
 end
 
 --- A directory of this run's own, which `held` keeps to be removed after the
@@ -420,11 +515,17 @@ end
 --- holds the script's source, which no other user of the host is to read. The
 --- start lets the group a root caller's program runs as (`--user`'s, or one of
 --- its own) read it ([`Child.Options.own_database`]).
-local function scratch(held: mut {string}): string?, string
-  if held[1] ~= nil then return held[1], "" end
+local function scratch(held: Scratch): string?, string
+  if held.dir ~= nil then return held.dir, "" end
+  -- A process with no descriptor left for a guard seals without one.
+  local guard, _ = Signal.guard()
+  held.guard = guard
   local dir, why = Fs.mkdtemp("sandbox-")
   if dir == nil then return nil, tostring(why) end
-  held[1] = dir
+  held.dir = dir
+  local fd, open_why = sys.open(dir, sys.O_RDONLY | sys.O_NOFOLLOW)
+  if fd == nil then return nil, dir .. ": " .. open_why end
+  held.fd = fd
   return dir, ""
 end
 
@@ -433,6 +534,9 @@ end
 --- program's, its entry (a function, or a record's `main`) called with
 --- them -- and returns its status. The script's own text is on the
 --- first line, so an error's line is the file's.
+--- TODO: give the script's top level its words in `...`, and call it so an `error(e, 2)` there names no line, as
+--- [`standalone.call`] does for a file run. It waits on a way to make that call from C in a sealed program, which holds no
+--- [`internal.cosmic.compiled`] of its own. The script's main has both already.
 local function script_chunk(file: string, code: string): string
   return string.format("local file = %q return function(args) args[0] = file rawset(_G, 'arg', " ..
       "args) local produced = (function(...) %s\nend)() local main = produced " ..
@@ -463,28 +567,36 @@ local record Sealing
   refused: boolean
 end
 
+--- The program sealed at `path`, held to be removed after the run ([`remove_scratch`]).
+local function kept(path: string, held: Scratch): Sealing
+  local file, why = sys.open(path, sys.O_RDONLY | sys.O_NOFOLLOW)
+  if file == nil then return { why = path .. ": " .. why, refused = false } end
+  held.file = file
+  return { path = path, why = "", refused = false }
+end
+
 --- Standard input, a sealed database `--database -` names, kept as program.db in a directory of this
 --- run's own ([`scratch`]).
-local function spooled(stdin: bare.Stdin, held: mut {string}): Sealing
+local function spooled(stdin: bare.Stdin, held: Scratch): Sealing
   local bytes, why = bare.read_all(stdin)
   -- A terminal, or nothing piped in, is the command line's to fix.
   if bytes == nil then return { why = "--database -: " .. why, refused = true } end
   local dir, dir_why = scratch(held)
   if dir == nil then return { why = dir_why, refused = false } end
-  local path = dir .. "/program.db"
+  local path = dir .. "/" .. SEALED
   local wrote, write_why = Fs.write(path, bytes)
   if not wrote then return { why = tostring(write_why), refused = false } end
-  return { path = path, why = "", refused = false }
+  return kept(path, held)
 end
 
 --- Seals `names` (the main among them, or `opts.extra`) into a directory
 --- of this run's own ([`scratch`]), and returns the database's path there,
 --- or why not, and whether the command line is to blame (a name no store
 --- holds).
-local function sealed(names: {string}, opts: Store.SealOptions, held: mut {string}): Sealing
+local function sealed(names: {string}, opts: Store.SealOptions, held: Scratch): Sealing
   local dir, dir_why = scratch(held)
   if dir == nil then return { why = dir_why, refused = false } end
-  local path = dir .. "/program.db"
+  local path = dir .. "/" .. SEALED
   local digest: string?
   local why = ""
   local ok, raised = pcall(function()
@@ -496,14 +608,14 @@ local function sealed(names: {string}, opts: Store.SealOptions, held: mut {strin
     return { why = (tostring(raised):gsub("^.-:%d+: store: ", ""):gsub("^store: ", "")), refused = true }
   end
   if digest == nil then return { why = why, refused = false } end
-  return { path = path, why = "", refused = false }
+  return kept(path, held)
 end
 
 --- Seals the program of `file`, run as `--closure` asks: the closure of
 --- the modules its source requires by a literal name (not a type-only
 --- require, which Teal erases), and the file compiled as the standalone
 --- compiler does, as the main. The database's path, or why not.
-local function seal_script(file: string, cwd: string?, held: mut {string}): Sealing
+local function seal_script(file: string, cwd: string?, held: Scratch): Sealing
   local at = file
   if cwd ~= nil and file:sub(1, 1) ~= "/" then at = cwd .. "/" .. file end
   local source, read_trouble = Fs.read(at)
@@ -570,8 +682,18 @@ local function failed_start(program: string, cwd: string?, why: string): integer
   return START_FAILED, said
 end
 
---- [`Child.run`], returning its failure in words, as [`verb.Io`]'s `run` does.
-local function run_child(argv: {string}, opts: Child.Options): Child.Result?, string
+--- [`Child.run`], returning its failure in words, as [`verb.Io`]'s `run` does. Under `guard` the wait reads that one,
+--- a signal it caught before the start included, and leaves the signal to it: Child.run's own would end this process
+--- here, before it has removed its directory.
+local function run_child(argv: {string}, opts: Child.Options, guard?: Signal.Guard): Child.Result?, string
+  if guard ~= nil then
+    local started, start_why = Child.start(argv, opts)
+    if started == nil then return nil, tostring(start_why) end
+    local child <close> = started
+    local ended, wait_why = child:wait()
+    if ended == nil then return nil, tostring(wait_why) end
+    return ended, ""
+  end
   local result, why = Child.run(argv, opts)
   if result == nil then return nil, tostring(why) end
   return result, ""
@@ -581,17 +703,19 @@ end
 --- terminal through a pty of its own ([`TermRelay.run`]), and under a policy that nests, a file open for reading or
 --- writing alone through a pipe. With neither, it is [`Child.run`]'s. Its failure is in words, as [`verb.Io`]'s `run` gives it, without HeldRun's own
 --- prefix.
-local function run_here(argv: {string}, opts: Child.Options): Child.Result?, string
+local function run_here(argv: {string}, opts: Child.Options, guard?: Signal.Guard): Child.Result?, string
   -- With no terminal to relay and no nest to copy a file for, Child.run waits on the exit itself, not in turns.
   local policy, _ = Child.policy_of(opts)
-  local nests = false
-  if policy ~= nil and policy ~= false then
-    for _, promise in ipairs(Sandbox.calls(policy)) do
-      if promise == "nest" then nests = true end
-    end
-  end
+  local nests = policy ~= nil and policy ~= false and Sandbox.nests(policy)
   if not nests and not (sys.isatty(0) or sys.isatty(1) or sys.isatty(2)) then
-    return run_child(argv, opts)
+    return run_child(argv, opts, guard)
+  end
+  if guard ~= nil then
+    -- HeldRun passes signals on to the program by a guard of its own, and its waits would read this one's.
+    -- TODO: remove the directory where a signal ends a run on a terminal, whose guard ends this process as it closes, or
+    -- a nested program's start; waits on a HeldRun that leaves the signal to its caller's guard.
+    local _, _ = guard:release()
+    if guard:cancelled() ~= 0 then return nil, "cancelled by a signal" end
   end
   local result, why = HeldRun.run(argv, opts)
   if result == nil then return nil, (tostring(why):gsub("^held run: start: ", "", 1)) end
@@ -653,6 +777,39 @@ local function explained(argv: {string}, opts: Child.Options): string?, string
   return table.concat(lines, "\n") .. "\n", ""
 end
 
+--- Every path `policy` grants, its profiles' too, from `cwd`.
+local function granted_paths(policy: Sandbox.Policy, cwd: string?): {string}
+  local paths: mut {string} = {}
+  local function add(of: Sandbox.Policy)
+    for _, grant in ipairs(Sandbox.paths(of)) do
+      local path = beside(grant.from or grant.path, cwd)
+      paths[#paths + 1] = path
+    end
+  end
+  add(policy)
+  for _, name in ipairs(Sandbox.profiles(policy)) do
+    local profile, _ = Sandbox.profile(name)
+    if profile ~= nil then add(profile) end
+  end
+  return paths
+end
+
+--- Whether the kernel starts `program`, a path or a name of the PATH, through another file: an ELF's loader, or the
+--- interpreter of a script.
+local function is_loaded(program: string, cwd: string?): boolean
+  local path: string? = beside(program, cwd)
+  if program:find("/", 1, true) == nil then path = Proc.find(program) end
+  return path ~= nil and Sandbox.interpreter(path) ~= nil
+end
+
+--- Whether `policy` grants the files the host's programs load.
+local function takes_system(policy: Sandbox.Policy): boolean
+  for _, name in ipairs(Sandbox.profiles(policy)) do
+    if name == "system" then return true end
+  end
+  return false
+end
+
 --- The machine's own tailscaled, which a policy's tailnet `connect`
 --- targets (`--connect tag:db:5432`) are resolved through: connected to
 --- only when a start asks it for the node's status, so a policy with no
@@ -672,7 +829,7 @@ local standard: verb.Io = { err = bare.err, run = run_here }
 
 --- [`verb.run`], with the directories it makes for a sealed database put
 --- in `held`.
-local function execute(argv: {string}, io: verb.Io?, held: mut {string}): integer
+local function execute(argv: {string}, io: verb.Io?, held: Scratch): integer
   local to = io or standard
   local complain = bare.complainer("sandbox", to.err)
   -- The word right after the verb is the relay's client, the command ssh's
@@ -688,6 +845,17 @@ local function execute(argv: {string}, io: verb.Io?, held: mut {string}): intege
     complain(trouble .. "; see `cosmic help sandbox`")
     return bare.refused
   end
+  -- Before anything here opens one: a number the caller left closed would name it, such as the sealed program's
+  -- directory ([`scratch`]).
+  local starts = to.run == nil or to.run == run_here
+  for number in pairs(request.fds) do
+    -- `fstat` raises for the number this program's own file took.
+    local told, open = pcall(sys.fstat, number)
+    if starts and (not told or open == nil) then
+      complain("--fd " .. tostring(number) .. ": this process holds no such descriptor")
+      return START_FAILED
+    end
+  end
   local database: string?
   local sealing: Sealing?
   local request_database = request.database
@@ -696,7 +864,7 @@ local function execute(argv: {string}, io: verb.Io?, held: mut {string}): intege
     sealing = spooled(to.stdin or bare.stdin, held)
   elseif request_database ~= nil then
     local path, why = absolute(request_database, request.cwd)
-    sealing = { path = path, why = why, refused = true }
+    sealing = { path = path, why = why, refused = false }
   elseif request_modules ~= nil then
     local modules = request_modules
     -- The first is the main, which the core runs; the rest are what it
@@ -715,6 +883,8 @@ local function execute(argv: {string}, io: verb.Io?, held: mut {string}): intege
     if sealing.path ~= nil then table.remove(request.argv, 2) end
   end
   if sealing ~= nil then
+    local signal = ending(held)
+    if signal ~= 0 then return 128 + signal end
     local sealing_path = sealing.path
     if sealing_path == nil then
       complain(if sealing.refused then sealing.why .. "; see `cosmic help sandbox`" else sealing.why end)
@@ -731,7 +901,7 @@ local function execute(argv: {string}, io: verb.Io?, held: mut {string}): intege
   if request.explain then
     local text, explain_why = explained(request.argv, {
       policy = policy, fds = request.fds, timeout_ns = Child.FOREVER, cwd = request.cwd, tailscale = machine_tailnet,
-      own_database = held[1] ~= nil,
+      own_database = held.dir ~= nil,
     })
     if text == nil then
       complain((explain_why:gsub("^child: layers: ", "", 1):gsub("^sandbox: ", "", 1)))
@@ -742,18 +912,46 @@ local function execute(argv: {string}, io: verb.Io?, held: mut {string}): intege
   end
   local run = to.run or run_child
   -- The child ends with this process where this one is ended by SIGKILL,
-  -- which no handler sees (`ends_with_parent`); SIGHUP, SIGINT and SIGTERM are
-  -- passed on to it ([`HeldRun.run`]), which decides what they mean.
+  -- which no handler sees (`ends_with_parent`). SIGHUP, SIGINT and SIGTERM end
+  -- it and this process, or are passed on to it where a terminal or a nest is
+  -- relayed ([`HeldRun.run`]).
   -- The relay's decision lines go to this process's own standard error, not
   -- through the program's pty, so that a flow it refuses says why, with the
   -- remedy, where the caller reads it. The library's start drops them by
   -- default. A proxy of the caller's (https_proxy) is the relay's upstream,
   -- which the relay says once at its start, on the same line.
-  local result, started = run(request.argv, {
-    policy = policy, fds = request.fds, timeout_ns = request.timeout_ns or Child.FOREVER, cwd = request.cwd,
-    relay_log = "inherit", ends_with_parent = true, tailscale = machine_tailnet,
-    own_database = held[1] ~= nil,
-  })
+  -- A node of this run's own takes the machine's place.
+  local started_here = false
+  local function start(node?: TsNode.Dialer, failed?: sandbox_node.Failed): Child.Result?, string
+    started_here = true
+    if ending(held) ~= 0 then return nil, "cancelled by a signal" end
+    return run(request.argv, {
+      policy = policy, fds = request.fds, timeout_ns = request.timeout_ns or Child.FOREVER, cwd = request.cwd,
+      relay_log = "inherit", ends_with_parent = true, tailscale = if node == nil then machine_tailnet else nil end,
+      tailnet = node, own_database = held.dir ~= nil,
+      route_failed = failed,
+    }, held.guard)
+  end
+  local result: Child.Result?
+  local started: string
+  local state = request.tailnet_node
+  if state == nil then
+    result, started = start()
+  else
+    -- Required here: a node's modules are many, and few runs need one.
+    local join = to.join or require("cmd.cosmic.sandbox_node").with
+    result, started = join({
+      state = beside(state, request.cwd), granted = granted_paths(policy, request.cwd), say = complain, run = start,
+      late = sys.isatty(2), ended = function(): integer return ending(held) end,
+    })
+  end
+  local signal = ending(held)
+  if signal ~= 0 then return 128 + signal end
+  if result == nil and not started_here then
+    -- The node's own refusal, whatever the program is.
+    complain(started)
+    return START_FAILED
+  end
   if result == nil then
     -- [`request_of`] gives the program a slot, or this process's own file.
     local code, said = failed_start(Array.at(request.argv, 1), request.cwd, started)
@@ -768,7 +966,12 @@ local function execute(argv: {string}, io: verb.Io?, held: mut {string}): intege
     -- The program's status is the SIGKILL that ended it; this says whose.
     complain("the network relay died, so the program was ended")
   end
-  return Child.shell_status(result)
+  local status = Child.shell_status(result)
+  -- A loader that is not granted a library exits so too, and says only that the file is not there.
+  if status == NOT_FOUND and not takes_system(policy) and is_loaded(Array.at(request.argv, 1), request.cwd) then
+    complain("the program exited 127: if it could not load a shared library, --system grants the system's")
+  end
+  return status
 end
 
 --- Runs the command line `argv`, the verb at slot 1, and returns the
@@ -779,10 +982,12 @@ end
 function verb.run(argv: {string}, io?: verb.Io): integer
   -- The directory a sealed database was written in, removed whatever the
   -- run's end.
-  local held: mut {string} = {}
+  local held: Scratch = {}
   local _ <close> = Defer.new(function()
-    local dir = held[1]
-    if dir ~= nil then local _, _ = Fs.remove_tree(dir) end
+    remove_scratch(held)
+    -- A signal it caught ends this process now.
+    local guard = held.guard
+    if guard ~= nil then local _, _ = guard:close() end
   end)
   return execute(argv, io, held)
 end
@@ -790,14 +995,14 @@ end
 verb.spec = {
   name = "sandbox",
   guide = "a program held to what you grant it",
-  tests = { "cmd.cosmic.sandbox_test", "cmd.cosmic.sandbox_tool_test", "internal.build.sandbox_connect_test",
+  tests = { "cmd.cosmic.sandbox_test", "cmd.cosmic.sandbox_node_test", "cmd.cosmic.sandbox_tool_test", "internal.build.sandbox_connect_test",
     "internal.build.sandbox_connect_tool_test", "cmd.cosmic.sandbox_seal_tool_test",
     "cmd.cosmic.sandbox_closure_tool_test", "cmd.cosmic.sandbox_refusal_tool_test" },
   run = function(argv: {string}): integer return verb.run(argv) end,
   bare = true,
   program_slot = verb.program_slot,
   takes = "options, then a program and its arguments",
-  exits = "`sandbox` prints nothing of its own when the program starts (`--explain` prints the layers and exits 0, or 125 where the start would be refused) and exits with the program's status, 128 and the signal's number when a signal ended it, or 124 when `--timeout` did; it exits 2 when it refuses its command line, 125 when the start failed, 126 when the program cannot be run and 127 when it is not there.",
+  exits = "`sandbox` prints nothing of its own when the program starts (`--tailnet-node` says what its node does; a program that loads libraries and exits 127 without `--system` gets a hint at it; `--explain` prints the layers and exits 0, or 125 where the start would be refused) and exits with the program's status, 128 and the signal's number when a signal ended it or the wait for the node's sign-in, or 124 when `--timeout` did; it exits 2 when it refuses its command line, 125 when the start failed, 126 when the program cannot be run and 127 when it is not there.",
   passthrough = "its output and exit status are the program's (cmd/cosmic/sandbox_test.tl)",
 }
 

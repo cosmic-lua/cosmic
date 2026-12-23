@@ -19,9 +19,9 @@
 --- `cosmic acme key account.pem`, then `cosmic acme issue --account
 --- account.pem --key site.pem --webroot /var/www --agree-tos -o
 --- chain.pem example.com`. A program asks for its own with
---- [`cosmic.acme`]. It prints no summary. Exits 0 when it wrote, 1 when
---- the server or a challenge refused the issue or a request failed, 2
---- for a command line or a key file it refuses, 5 for a write that failed
+--- [`cosmic.acme`]. It prints no summary. Exits 0 when it wrote, 2 for a
+--- command line it refuses, 5 when the server or a challenge refused the
+--- issue, a request failed, or a file could not be read, used or written.
 --- @public
 
 local Flags = require("cosmic.flags")

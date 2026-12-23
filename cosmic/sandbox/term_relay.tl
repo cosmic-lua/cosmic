@@ -55,10 +55,12 @@
 --- hold the caller's terminal itself. They are the relay's, with every
 --- control byte already shown as "?".
 ---
---- The loop waits in [`sys.poll`] at most `TICK_MS` at a time, which is
+--- The loop waits at most `TICK_MS` at a time, which is
 --- what every check that no descriptor announces is made at: the
 --- program's exit and a signal the guard caught. A SIGWINCH wakes it at
---- once.
+--- once. In a task of [`Poll.run`] the other tasks run while it waits; once
+--- the task is cancelled the program is ended, and the run fails with
+--- [`Poll.CANCELLED`].
 --- THE CALLER'S OUTPUT is non-blocking for the run (the open file's mode
 --- is put back as it was found, for it is shared with the caller's shell):
 --- what the program wrote and the notes are queued, at most `MOST_QUEUED`
@@ -75,9 +77,13 @@
 --- @public
 
 local Child = require("cosmic.child")
+local Defer = require("cosmic.defer")
+local Failure = require("cosmic.failure")
+local Poll = require("cosmic.poll")
 local Signal = require("cosmic.signal")
 local sys = require("cosmic.sys")
 local TermFilter = require("cosmic.sandbox.term_filter")
+local Turn = require("internal.cosmic.turn")
 
 --- How long a wait for a descriptor may last before the loop looks at
 --- what none announces.
@@ -138,7 +144,7 @@ local record TermRelay
   type Terminal = Terminal
   --- A descriptor of the caller's the loop waits on.
   type Watch = Watch
-  run: function(argv: {string}, opts: Child.Options, terminal?: Terminal): Child.Result?, string
+  run: function(argv: {string}, opts: Child.Options, terminal?: Terminal): (Child.Result) | (nil, Failure)
   note_lines: function(held: string, data: string): TermRelay.Notes
   --- What [`note_lines`] returns.
   record Notes
@@ -244,6 +250,17 @@ local class Restoring
   end
 end
 
+--- The run that holds the caller's terminal, one at a time.
+local class Holding
+  mut held: boolean
+
+  function __close(self)
+    self.held = false
+  end
+end
+
+local terminal_run: Holding = { held = false }
+
 --- The size of `fd`'s window, or -1 and -1.
 local function window(fd: integer): integer, integer
   local size, _ = sys.winsize(fd)
@@ -257,7 +274,11 @@ end
 --- ended, as [`Child.run`] does; nil and why where the relay cannot be
 --- set up (none of the streams a terminal, no pty, or the start failed). Raises as
 --- [`Child.start_on_pty`] does for `opts`.
-function TermRelay.run(argv: {string}, opts: Child.Options, terminal?: Terminal): Child.Result?, string
+---
+--- One run at a time in a process, though another task could ask for a second: each would save and restore the other's
+--- terminal modes, so the second is refused. The caller's output is non-blocking for the run, for a task of this
+--- process that writes to the terminal meanwhile too: it may be told EAGAIN.
+function TermRelay.run(argv: {string}, opts: Child.Options, terminal?: Terminal): (Child.Result) | (nil, Failure)
   local input = if terminal ~= nil then terminal.input else 0 end
   local output = if terminal ~= nil then terminal.output else 1 end
   local errors = if terminal ~= nil then terminal.error else 2 end
@@ -268,8 +289,13 @@ function TermRelay.run(argv: {string}, opts: Child.Options, terminal?: Terminal)
     if sys.isatty(fd) then streams[#streams + 1] = number - 1 end
   end
   if #streams == 0 then
-    return nil, "terminal: none of this process's standard streams is a terminal"
+    return nil, Failure.new("terminal: none of this process's standard streams is a terminal")
   end
+  if terminal_run.held then
+    return nil, Failure.new("terminal: another run of this process holds its terminal: wait for it to end")
+  end
+  local _held <close> = terminal_run
+  terminal_run.held = true
   local keys = sys.isatty(input)
   -- Where the program's output goes: the terminal it was written for, and
   -- where only stdin is one, whose echo the pty carries.
@@ -279,7 +305,7 @@ function TermRelay.run(argv: {string}, opts: Child.Options, terminal?: Terminal)
   local saved: string?
   if keys then
     local state, saved_why = sys.tcgetattr(input)
-    if state == nil then return nil, "terminal: " .. saved_why end
+    if state == nil then return nil, Failure.new("terminal: " .. saved_why) end
     saved = state
   end
   local rows, columns = window(shown)
@@ -288,10 +314,13 @@ function TermRelay.run(argv: {string}, opts: Child.Options, terminal?: Terminal)
   -- Held before the program starts, and closed after it has ended, so a
   -- signal that comes between never finds it unguarded.
   local opened, guard_why = Signal.guard()
-  if opened == nil then return nil, "terminal: " .. tostring(guard_why) end
+  if opened == nil then return nil, Failure.new("terminal: " .. tostring(guard_why)) end
   local guard <close> = opened
   local started, start_why = Child.start_on_pty(argv, opts, pty)
-  if started == nil then return nil, tostring(start_why) end
+  if started == nil then
+    if start_why.kind == "cancelled" then return nil, Failure.cancelled() end
+    return nil, start_why
+  end
   local master = started.master
   local _slave <close>: Slave = { fd = started.slave }
   local filter = TermFilter.new()
@@ -301,7 +330,7 @@ function TermRelay.run(argv: {string}, opts: Child.Options, terminal?: Terminal)
   }
   local running <close> = started.child
   local nonblocking, nonblocking_why = sys.set_nonblocking(master, true)
-  if not nonblocking then return nil, "terminal: " .. nonblocking_why end
+  if not nonblocking then return nil, Failure.new("terminal: " .. nonblocking_why) end
   -- The caller's output belongs to an open file shared with its shell and
   -- every process beside it: its mode is put back as found (`restoring`),
   -- and only a descriptor found blocking is touched.
@@ -310,19 +339,19 @@ function TermRelay.run(argv: {string}, opts: Child.Options, terminal?: Terminal)
   local found: mut {boolean} = {}
   for number, fd in ipairs(outputs) do
     local status, status_why = sys.fd_status(fd)
-    if status == nil then return nil, "terminal: " .. status_why end
+    if status == nil then return nil, Failure.new("terminal: " .. status_why) end
     found[number] = status & sys.O_NONBLOCK ~= 0
   end
   for number, fd in ipairs(outputs) do
     if found[number] ~= true then
       local set, set_why = sys.set_nonblocking(fd, true)
-      if not set then return nil, "terminal: " .. set_why end
+      if not set then return nil, Failure.new("terminal: " .. set_why) end
       restoring.made_nonblocking[#restoring.made_nonblocking + 1] = fd
     end
   end
   if keys then
     local raw, raw_why = sys.tcraw(input)
-    if not raw then return nil, "terminal: " .. raw_why end
+    if not raw then return nil, Failure.new("terminal: " .. raw_why) end
     restoring.saved = saved
   end
 
@@ -332,7 +361,9 @@ function TermRelay.run(argv: {string}, opts: Child.Options, terminal?: Terminal)
   -- that cannot watch it (no descriptor for the pipe) looks each round
   -- alone.
   local winch, _ = Signal.watch(sys.SIGWINCH)
-  local _winch_held <close> = winch
+  local _winch_held <close> = Defer.new(function()
+    if winch ~= nil then local _, _ = winch:close() end
+  end)
   local keys_open = keys
   local signals = 0
   local seen_rows, seen_columns = rows, columns
@@ -527,9 +558,9 @@ function TermRelay.run(argv: {string}, opts: Child.Options, terminal?: Terminal)
       fds[#fds + 1] = if events ~= 0 then fd else -1 end
       wanted[#wanted + 1] = events
     end
-    local ready, poll_why = sys.poll(fds, wanted, TICK_MS)
+    local ready, poll_why = Turn.wait(fds, wanted, TICK_MS)
     if ready == nil then
-      relay.failure = "terminal: waiting: " .. poll_why
+      relay.failure = if poll_why.kind == "cancelled" then Poll.CANCELLED else "terminal: waiting: " .. poll_why.message end
       break
     end
     for number, watch in ipairs(watches) do
@@ -593,7 +624,12 @@ function TermRelay.run(argv: {string}, opts: Child.Options, terminal?: Terminal)
         stalled = 0
       elseif queued_head ~= nil and (relay.queued >= MOST_QUEUED or not reading) then
         if stalled >= STALL_MS then break end
-        local _, _ = sys.poll({ queued_head.fd }, { sys.POLLOUT }, TICK_MS)
+        local room, room_why = Turn.wait({ queued_head.fd }, { sys.POLLOUT }, TICK_MS)
+        if room == nil then
+          -- What is queued is dropped, so a cancelled run is not whole.
+          if room_why.kind == "cancelled" then relay.failure = Poll.CANCELLED end
+          break
+        end
         stalled = stalled + TICK_MS
       end
     end
@@ -607,8 +643,9 @@ function TermRelay.run(argv: {string}, opts: Child.Options, terminal?: Terminal)
     settle(false)
   end
   local relay_failure = relay.failure
-  if relay_failure ~= nil then return nil, relay_failure end
-  return result, ""
+  if relay_failure ~= nil then return nil, Failure.of_words(relay_failure) end
+  local ended = assert(result, "terminal: the program's end was not seen")
+  return ended
 end
 
 return TermRelay

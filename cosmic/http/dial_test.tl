@@ -4,9 +4,9 @@
 --- fixtures are testdata/tls's; its README says how they were made.
 
 local Clock = require("cosmic.clock")
+local Compress = require("cosmic.compress")
 local Defer = require("cosmic.defer")
 local Failure = require("cosmic.failure")
-local Fs = require("cosmic.fs")
 local Http = require("cosmic.http")
 local Net = require("cosmic.net")
 local type Netstack = require("cosmic.netstack")
@@ -14,15 +14,12 @@ local Poll = require("cosmic.poll")
 local Server = require("cosmic.http.server")
 local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
+local Testing = require("cosmic.clock.testing")
 local Tls = require("cosmic.tls")
 local NetstackFixture = require("internal.build.netstack_fixture")
+local TlsFixture = require("internal.build.tls_fixture")
 
 Test.policy{ grants = { { path = "testdata/tls", letters = "r" } }, loopback = { "127.0.0.1" } }
-
---- The fixture `name` of testdata/tls.
-local function fixture(name: string): string
-  return (assert(Fs.read("testdata/tls/" .. name)))
-end
 
 --- What a test asks of the server and the client.
 local record Setup
@@ -50,7 +47,7 @@ local function served(setup: Setup)
   end
   local certs: Tls.Certs? = nil
   if setup.tls == true then
-    local made = Tls.certs(Tls.static({ { cert = fixture("a.pem"), key = fixture("a.key") } }))
+    local made = Tls.certs(Tls.static({ TlsFixture.pair("a") }))
     assert(made:load())
     certs = made
   end
@@ -112,6 +109,29 @@ local function test_a_request_goes_over_a_dialed_stack_connection()
     table.concat(seen, ","))
 end
 
+local function test_retry_and_decompress_hold_over_a_dialed_connection()
+  local asked: mut {string} = {}
+  local count = 0
+  local big = string.rep("0123456789abcdef", 1024)
+  served({
+    ports = { 80 },
+    handle = function(req: Server.Request): Server.Reply
+      count = count + 1
+      if count == 1 then return { status = 429, headers = { ["Retry-After"] = "0" } } end
+      assert(req.headers["accept-encoding"] ~= nil)
+      return { status = 200, headers = { ["Content-Encoding"] = "gzip" },
+        body = assert(Compress.encode("gzip", big)) }
+    end,
+    client = function(a: Netstack.Stack)
+      local got = assert(Http.get("http://peer.test/", { timeout_ns = Clock.seconds(20), dial = to_b(a, asked),
+        retry = { attempts = 2 }, decompress = true }))
+      assert(got.status == 200 and got.body == big, tostring(got.status) .. " " .. tostring(#got.body))
+    end,
+  })
+  -- The answer left unread took its connection with it.
+  assert(count == 2 and table.concat(asked, ",") == "peer.test:80,peer.test:80", table.concat(asked, ","))
+end
+
 local function test_a_followed_redirect_dials_the_host_and_port_it_names()
   local asked: mut {string} = {}
   served({
@@ -132,7 +152,7 @@ end
 
 local function test_https_over_a_dialed_connection_verifies_the_url_host()
   local asked: mut {string} = {}
-  local ca = fixture("ca.pem")
+  local ca = TlsFixture.read("ca.pem")
   served({
     ports = { 443 },
     tls = true,
@@ -158,7 +178,7 @@ end
 --- answered alone: its sending task ends too, and the run goes on.
 local function test_an_https_upload_cut_short_leaves_the_run_going()
   local asked: mut {string} = {}
-  local ca = fixture("ca.pem")
+  local ca = TlsFixture.read("ca.pem")
   local big = ("x"):rep(8 << 20)
   local ended = false
   served({
@@ -173,7 +193,7 @@ local function test_an_https_upload_cut_short_leaves_the_run_going()
       return { status = 200, body = "late" }
     end,
     client = function(a: Netstack.Stack)
-      local function send(path: string, timeout_ns: integer): (Http.Body) | (nil, Failure)
+      local function send(path: string, timeout_ns: integer): (Http.Reply) | (nil, Failure)
         return Http.request("POST", "https://node.a.test" .. path,
           { timeout_ns = timeout_ns, body = big, roots = "none", ca = ca, dial = to_b(a, asked) })
       end
@@ -221,7 +241,7 @@ local function test_dial_is_refused_outside_a_task_and_beside_via()
 end
 
 local function test_the_run_ends_once_an_https_response_is_closed()
-  local ca = fixture("ca.pem")
+  local ca = TlsFixture.read("ca.pem")
   local asked: mut {string} = {}
   local began = Clock.monotonic_ns()
   served({
@@ -308,7 +328,7 @@ local function test_a_later_request_with_the_same_dial_reuses_its_connection()
 end
 
 local function test_a_later_https_request_reuses_its_connection()
-  local ca = fixture("ca.pem")
+  local ca = TlsFixture.read("ca.pem")
   local asked: mut {string} = {}
   local ports: mut {integer} = {}
   served({
@@ -329,6 +349,7 @@ local function test_a_later_https_request_reuses_its_connection()
 end
 
 local function test_a_kept_connection_the_server_closed_is_dialed_again()
+  local _time <close> = Testing.hold()
   local asked: mut {string} = {}
   local ports: mut {integer} = {}
   served({
@@ -367,28 +388,20 @@ local function test_a_response_with_connection_close_keeps_nothing()
 end
 
 local function test_a_dial_to_a_loopback_url_shares_no_connection_with_other_requests()
-  local tcp = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
-  local port = assert(tcp.address.port)
   local dialed = 0
-  local dial = function(_: string, _: integer): (Net.Conn) | (nil, Failure)
+  local dial = function(_: string, port: integer): (Net.Conn) | (nil, Failure)
     dialed = dialed + 1
     return Net.connect(Net.tcp("127.0.0.1", port))
   end
   local ports: mut {integer} = {}
-  assert(Server.serve({
-    listening = { tcp },
-    handle = noting_ports(ports, "loop"),
-    on_ready = function(_: {Net.Address}, server: Net.Server)
-      Poll.spawn(function()
-        local url = "http://127.0.0.1:" .. tostring(port) .. "/"
-        for _, over in ipairs({ "dial", "plain", "dial" }) do
-          local got, why = Http.get(url, { timeout_ns = Clock.seconds(5), dial = if over == "dial" then dial else nil end })
-          assert(got ~= nil and got.body == "loop", over .. ": " .. tostring(why))
-        end
-        server:stop()
-      end)
-    end,
-  }))
+  local said = assert(Server.serving({ handle = noting_ports(ports, "loop") }, function(address: Net.Address)
+    local url = "http://127.0.0.1:" .. tostring(address.port) .. "/"
+    for _, over in ipairs({ "dial", "plain", "dial" }) do
+      local got, why = Http.get(url, { timeout_ns = Clock.seconds(5), dial = if over == "dial" then dial else nil end })
+      assert(got ~= nil and got.body == "loop", over .. ": " .. tostring(why))
+    end
+  end))
+  assert(#said == 0, table.concat(said, "\n"))
   assert(dialed == 1, tostring(dialed))
   assert(#ports == 3 and ports[1] == ports[3] and ports[2] ~= ports[1],
     ("%s %s %s"):format(tostring(ports[1]), tostring(ports[2]), tostring(ports[3])))
@@ -455,31 +468,27 @@ local function test_closing_a_finished_response_leaves_the_next_request_on_its_c
 end
 
 local function test_a_finished_response_left_open_lets_the_run_end()
-  local tcp = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
-  local port = assert(tcp.address.port)
-  local dial = function(_: string, _: integer): (Net.Conn) | (nil, Failure)
+  local dial = function(_: string, port: integer): (Net.Conn) | (nil, Failure)
     return Net.connect(Net.tcp("127.0.0.1", port))
   end
   local began = Clock.monotonic_ns()
   local left: Http.Response? = nil
-  assert(Server.serve({
-    listening = { tcp },
+  local said = assert(Server.serving({
     handle = function(_: Server.Request): Server.Reply return { status = 200, body = "x" } end,
-    on_ready = function(_: {Net.Address}, server: Net.Server)
-      Poll.spawn(function()
-        local response = assert(Http.open("http://h.test:" .. tostring(port) .. "/", { timeout_ns = Clock.seconds(5), dial = dial }))
-        assert(Stream.read_all(response))
-        left = response -- read to its end, never closed
-        server:stop()
-      end)
-    end,
-  }))
+  }, function(address: Net.Address)
+    local response = assert(Http.open("http://h.test:" .. tostring(address.port) .. "/",
+      { timeout_ns = Clock.seconds(5), dial = dial }))
+    assert(Stream.read_all(response))
+    left = response -- read to its end, never closed
+  end))
+  assert(#said == 0, table.concat(said, "\n"))
   assert(left ~= nil)
   local took = Clock.monotonic_ns() - began
   assert(took < Clock.seconds(3), tostring(took))
 end
 
 local function test_a_timeout_is_not_hidden_by_a_kept_connection_given_up()
+  local _time <close> = Testing.hold()
   local current: Netstack.Stack? = nil
   local dial = function(_: string, port: integer): (Net.Conn) | (nil, Failure)
     return assert(current):dial("100.64.0.2", port, { timeout_ns = Clock.seconds(10) })
@@ -509,28 +518,15 @@ end
 --- same run; stops the server once it returns.
 local function served_at_loopback(tls: boolean, handle: function(req: Server.Request): Server.Reply,
                                   client: function(port: integer))
-  local tcp = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
-  local port = assert(tcp.address.port)
   local certs: Tls.Certs? = nil
   if tls then
-    local made = Tls.certs(Tls.static({ { cert = fixture("a.pem"), key = fixture("a.key") } }))
+    local made = Tls.certs(Tls.static({ TlsFixture.pair("a") }))
     assert(made:load())
     certs = made
   end
-  local said: mut {string} = {}
-  assert(Server.serve({
-    listening = { tcp },
-    tls = certs,
-    handle = handle,
-    on_error = function(trouble: string) said[#said + 1] = trouble end,
-    on_ready = function(_: {Net.Address}, server: Net.Server)
-      Poll.spawn(function()
-        local ok, failed = pcall(client, port)
-        server:stop()
-        assert(ok, tostring(failed))
-      end)
-    end,
-  }))
+  local said = assert(Server.serving({ tls = certs, handle = handle }, function(address: Net.Address)
+    client(assert(address.port))
+  end))
   assert(#said == 0, table.concat(said, "\n"))
 end
 
@@ -561,7 +557,7 @@ local function test_a_dialed_socket_carries_large_bodies_both_ways_and_is_kept()
     local dial = to_loopback(calls)
     served_at_loopback(tls, handle, function(port: integer)
       local base = (if tls then "https://node.a.test:" else "http://peer.test:" end) .. tostring(port)
-      local ca = fixture("ca.pem")
+      local ca = TlsFixture.read("ca.pem")
       local got = assert(Http.get(base .. "/big",
         { timeout_ns = Clock.seconds(20), roots = "none", ca = ca, dial = dial, max_bytes = #big }))
       assert(got.status == 200 and got.body == big, tostring(#got.body))
@@ -674,8 +670,8 @@ end
 
 --- One response of a scripted server to one request: what `client`'s
 --- options make of `bytes`, and what the request was.
-local function answered(bytes: string, opts: Http.RequestOptions, method?: string, userinfo?: string): Http.Body?, string, string
-  local got: Http.Body? = nil
+local function answered(bytes: string, opts: Http.RequestOptions, method?: string, userinfo?: string): Http.Reply?, string, string
+  local got: Http.Reply? = nil
   local said, seen = "", ""
   scripted(function(conn: Net.Conn, _: integer)
     seen = asked_of(conn)
@@ -829,13 +825,13 @@ local function test_a_kept_connection_serves_no_request_with_other_tls_options()
     return { status = 200, body = "x" }
   end, function(port: integer)
     local url = "https://node.a.test:" .. tostring(port) .. "/"
-    local ca = fixture("ca.pem")
+    local ca = TlsFixture.read("ca.pem")
     assert(Http.get(url, { timeout_ns = Clock.seconds(10), roots = "none", ca = ca, dial = dial }))
     local pinned, why = Http.get(url, { timeout_ns = Clock.seconds(10), roots = "none", ca = ca, dial = dial,
       pin = "sha256//" .. ("A"):rep(43) .. "=" })
     assert(pinned == nil, "a pin the server's key does not match was taken")
     assert(tostring(why):find("pin", 1, true) ~= nil, tostring(why))
-    local trusting, unverified = Http.get(url, { timeout_ns = Clock.seconds(10), roots = "none", ca = fixture("a.pem"), dial = dial })
+    local trusting, unverified = Http.get(url, { timeout_ns = Clock.seconds(10), roots = "none", ca = TlsFixture.read("a.pem"), dial = dial })
     assert(trusting == nil, tostring(unverified))
   end)
   assert(calls.count == 3, tostring(calls.count))
@@ -893,7 +889,7 @@ local function test_a_reader_body_goes_over_a_dialed_connection()
   end, function(port: integer)
     local url = "http://peer.test:" .. tostring(port) .. "/"
     local dial = to_loopback({ count = 0 })
-    local function put(chunks: {string}, length: integer?, fails: boolean): Http.Body?, string
+    local function put(chunks: {string}, length: integer?, fails: boolean): Http.Reply?, string
       local body: Chunks = { at = 0, chunks = chunks, fails = fails, skip = nil }
       local got, why = Http.request("PUT", url, { timeout_ns = Clock.seconds(10), body = body, body_length = length, dial = dial })
       return got, tostring(why)
@@ -973,6 +969,7 @@ end
 --- A refusal cut short over TLS, which ends with a word of its own, is no
 --- whole answer: the failure says what cut it.
 local function test_a_refusal_cut_short_over_tls_fails()
+  local _time <close> = Testing.hold()
   local stalled: Stalled = { first = true, asked = false, skip = nil }
   served_at_loopback(true, function(_: Server.Request): Server.Reply
     return { status = 403, body = stalled }
@@ -1000,7 +997,7 @@ local function test_a_refusal_cut_short_over_tls_fails()
       asking:kill()
     end, function(port: integer)
       local got, why = Http.request("POST", "https://node.a.test:" .. tostring(port) .. "/",
-        { timeout_ns = Clock.seconds(10), body = "x", roots = "none", ca = fixture("ca.pem"), dial = to_loopback({ count = 0 }) })
+        { timeout_ns = Clock.seconds(10), body = "x", roots = "none", ca = TlsFixture.read("ca.pem"), dial = to_loopback({ count = 0 }) })
       assert(got == nil and why.message:find("failed, after the server answered 403: ", 1, true) ~= nil and
           why.message:find("close_notify", 1, true) ~= nil, tostring(why))
     end)
@@ -1061,6 +1058,31 @@ local function test_a_killed_request_ends_its_connection()
   end
 end
 
+local function test_a_kept_connection_closes_when_its_run_ends()
+  local listener <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+  local taken: Net.Conn? = nil
+  Poll.run(function()
+    local server = Poll.spawn(function()
+      local conn = assert(listener:accept())
+      taken = conn
+      local _ = asked_of(conn)
+      assert(conn:write(reply("200 OK", "", "ok")))
+    end)
+    local got = assert(Http.get("http://peer.test/", { timeout_ns = Clock.seconds(5), dial = function(_: string, _: integer): (Net.Conn) | (nil, Failure)
+      return Net.connect(listener.address)
+    end }))
+    assert(got.body == "ok")
+    assert(server:join())
+    local kept = assert(taken)
+    kept:set_timeout(Clock.ms(20))
+    local early, why = kept:read()
+    assert(early == nil and why!.kind == "timeout", "the connection was not kept")
+  end)
+  local conn <close> = assert(taken)
+  conn:set_timeout(Clock.seconds(5))
+  assert(conn:read() == false)
+end
+
 --- Stacks no task runs any more keep their connections open and quiet:
 --- a later run must not take one for a good one.
 local function test_a_connection_of_an_ended_run_is_not_used_though_it_looks_open()
@@ -1099,9 +1121,9 @@ end
 local function test_a_kept_connection_serves_no_request_with_another_identity_or_classical()
   local calls: Calls = { count = 0 }
   local dial = to_loopback(calls)
-  assert(Server.serving({
-    tls = Tls.certs(Tls.static({ { cert = fixture("a.pem"), key = fixture("a.key") } }),
-      { clients = { ca = fixture("client-ca.pem"), required = false } }),
+  local troubles = assert(Server.serving({
+    tls = Tls.certs(Tls.static({ TlsFixture.pair("a") }),
+      { clients = { ca = TlsFixture.read("client-ca.pem"), required = false } }),
     handle = function(req: Server.Request): Server.Reply
       local peer = assert(req.tls).peer
       return { status = 200, body = if peer ~= nil then "known" else "unknown" end }
@@ -1114,7 +1136,7 @@ local function test_a_kept_connection_serves_no_request_with_another_identity_or
       body: string
       count: integer
     end
-    local shown: Tls.Pair = { cert = fixture("client.pem"), key = fixture("client.key") }
+    local shown: Tls.Pair = TlsFixture.pair("client")
     local cases: {Case} = {
       { identity = shown, classical = false, body = "known", count = 1 },
       { identity = shown, classical = false, body = "known", count = 1 },
@@ -1122,12 +1144,13 @@ local function test_a_kept_connection_serves_no_request_with_another_identity_or
       { identity = nil, classical = true, body = "unknown", count = 3 },
     }
     for _, case in ipairs(cases) do
-      local got = assert(Http.get(url, { timeout_ns = Clock.seconds(10), roots = "none", ca = fixture("ca.pem"), dial = dial,
+      local got = assert(Http.get(url, { timeout_ns = Clock.seconds(10), roots = "none", ca = TlsFixture.read("ca.pem"), dial = dial,
         identity = case.identity, classical = case.classical }))
       assert(got.body == case.body, got.body)
       assert(calls.count == case.count, tostring(calls.count))
     end
   end))
+  assert(#troubles == 0, table.concat(troubles, "\n"))
 end
 
 local function test_connect_timeout_bounds_a_dial_and_its_handshake()
@@ -1157,7 +1180,7 @@ local function test_connect_timeout_bounds_a_dial_and_its_handshake()
 end
 
 local function test_a_connection_already_over_tls_is_refused_for_an_https_url()
-  local ca = fixture("ca.pem")
+  local ca = TlsFixture.read("ca.pem")
   served_at_loopback(true, function(_: Server.Request): Server.Reply
     return { status = 200, body = "x" }
   end, function(port: integer)
@@ -1215,7 +1238,7 @@ local function test_a_connection_is_of_the_run_that_dialed_it()
   assert(asked == 2, tostring(asked))
 end
 
---- The redirect rules of the curl path hold here: an empty Location
+--- An empty Location
 --- before the real one does not hide it, and `opts.pin`, the key of the
 --- URL's origin, lets no redirect leave it.
 local function test_a_redirect_that_leaves_the_origin_drops_credentials_and_fails_with_a_pin()

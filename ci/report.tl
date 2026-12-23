@@ -13,7 +13,7 @@
 -- - whether it qualifies: it moved neither the core nor what every key
 --   holds of the harness (its epoch and the workers' timeout, which
 --   `cosmic test` says as `harness e<epoch>-t<timeout ns>`, the epoch a
---   count and a token, internal/build/test.tl).
+--   date and hex digits, internal/build/test.tl).
 --   Its checked and native suites show that when their runtime and
 --   harness key parts are among those the verdict cache it restored held,
 --   as `cosmic test --census` says them. For a row from before the census
@@ -109,13 +109,14 @@ local function count_text(count: integer?): string
   return tostring(count)
 end
 
---- The join job of ci.yml, by its check's name on a push and on any other
---- run: every other job of a run
+--- The jobs of ci.yml that test nothing, beside the join
+--- ([`Report.is_join`]): the one that chooses the rest (ci/jobs.tl;
+--- `train ref` until December 2026). Every other job of a run
 --- is a job of the platform matrix, named by its leg (or,
 --- on a pull request and a train, `check` or `product`, a part of linux-x86_64's)
 --- or a job of the checked suite (`linux-x86_64-checked`, its shares, its
 --- narrowing run), which run beside them.
-local join_jobs <const>: {string:boolean} = { ci = true, gate = true }
+local other_jobs <const>: {string:boolean} = { jobs = true, ["train ref"] = true }
 --- The suites whose key parts decide whether a run qualifies: the
 --- checked suite's and each leg's native one (orchestration.tl's
 --- `record_suite` names them).
@@ -220,7 +221,7 @@ local ARTIFACTS <const> = Shape.record_of("ArtifactsAnswer")
 --- first), without their jobs or suites.
 function Report.runs(text: string): {Report.Run}
   local answer, why = RUNS:decode_into(text)
-  assert(answer ~= nil, "the runs list: " .. why)
+  assert(answer ~= nil, "the runs list: " .. tostring(why))
   local out: mut {Report.Run} = {}
   for _, run in ipairs(answer.workflow_runs) do
     out[#out + 1] = { id = tostring(run.id), event = run.event,
@@ -235,7 +236,7 @@ end
 --- steps, slowest first.
 function Report.jobs(text: string): {Report.Job}
   local answer, why = JOBS:decode_into(text)
-  assert(answer ~= nil, "the jobs list: " .. why)
+  assert(answer ~= nil, "the jobs list: " .. tostring(why))
   local out: mut {Report.Job} = {}
   for _, job in ipairs(answer.jobs) do
     local steps: mut {Report.Step} = {}
@@ -257,7 +258,7 @@ end
 --- the newest (by `created_at`), which a run's latest attempt uploaded.
 function Report.driver_artifacts(text: string): {Report.Artifact}
   local answer, why = ARTIFACTS:decode_into(text)
-  assert(answer ~= nil, "the artifacts list: " .. why)
+  assert(answer ~= nil, "the artifacts list: " .. tostring(why))
   local newest: mut {string:Report.Artifact} = {}
   local names: mut {string} = {}
   for _, artifact in ipairs(answer.artifacts) do
@@ -280,10 +281,17 @@ function Report.driver_artifacts(text: string): {Report.Artifact}
   return out
 end
 
+--- Whether `name` names the join, the job that fails where any other does
+--- (ci.yml). Where a run is cancelled before the join starts, GitHub names
+--- it by the expression ci.yml chooses its name with.
+function Report.is_join(name: string): boolean
+  return name == "ci" or name == "gate" or name:find("'gate'$") ~= nil
+end
+
 --- Whether `name` is a platform leg's job, or one of the checked jobs',
---- which run beside the legs and can be a run's slowest: not the join.
+--- which run beside the legs and can be a run's slowest: not the join, nor the choice of jobs.
 function Report.is_platform_job(name: string): boolean
-  return join_jobs[name] ~= true
+  return other_jobs[name] ~= true and not Report.is_join(name)
 end
 
 local function platform_jobs(run: Report.Run): {Report.Job}
@@ -597,7 +605,7 @@ local function rows_of(bytes: string, path: string): {State.SuiteRun}?, string
   local written, why = Fs.write(path, bytes)
   if not written then return nil, tostring(why) end
   local db, trouble = Sqlite.open(path)
-  if db == nil then return nil, tostring(trouble) end
+  if db == nil then return nil, trouble.message end
   local read: Read = { rows = {} }
   local called, raised = pcall(function()
     read.rows = State.suite_rows(db)

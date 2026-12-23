@@ -54,6 +54,7 @@
 local Cbor = require("cosmic.cbor")
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
+local Failure = require("cosmic.failure")
 local Hash = require("cosmic.hash")
 local Jose = require("cosmic.jose")
 local Json = require("cosmic.json")
@@ -608,7 +609,7 @@ end
 ---       challenge = challenge, origin = "https://example.com", rp_id = "example.com",
 ---     }))
 function Webauthn.verify_registration(answer: {string: Json.Value}, user_handle: string,
-                                      expected: Webauthn.Expected): Webauthn.Credential?, string
+                                      expected: Webauthn.Expected): (Webauthn.Credential) | (nil, Failure)
   if #user_handle == 0 or #user_handle > 64 then
     error("webauthn: user_handle is 1 to 64 bytes", 2)
   end
@@ -617,56 +618,62 @@ function Webauthn.verify_registration(answer: {string: Json.Value}, user_handle:
     error("webauthn: attestation_anchors names 1 to 4096 roots", 2)
   end
   local a, why = answer_of(answer)
-  if a == nil then return nil, why end
+  if a == nil then return nil, Failure.new(why) end
   local ok, trouble = check_client_data(a.client_data, "webauthn.create", expected)
-  if not ok then return nil, trouble end
+  if not ok then return nil, Failure.new(trouble) end
   local object_bytes, bad = bytes(a.response, "attestationObject")
-  if object_bytes == nil then return nil, bad end
-  if #object_bytes > MAX_ANSWER then return nil, "webauthn: the attestation object is too long" end
+  if object_bytes == nil then return nil, Failure.new(bad) end
+  if #object_bytes > MAX_ANSWER then
+    return nil, Failure.new("webauthn: the attestation object is too long")
+  end
   local object, wrong = Cbor.decode(object_bytes, { max_depth = 8 })
-  if object == nil then return nil, "webauthn: the attestation object: " .. tostring(wrong) end
+  if object == nil then
+    return nil, Failure.new("webauthn: the attestation object: " .. tostring(wrong))
+  end
   local fmt, data_item, statement = Cbor.get(object, "fmt"), Cbor.get(object, "authData"), Cbor.get(object, "attStmt")
   if fmt == nil or fmt.kind ~= "text" or data_item == nil or data_item.kind ~= "bytes" or
       statement == nil or statement.kind ~= "map" then
-    return nil, "webauthn: the attestation object lacks fmt, authData or attStmt"
+    return nil, Failure.new("webauthn: the attestation object lacks fmt, authData or attStmt")
   end
   local data_bytes = assert(data_item.bytes)
   local data, refused = auth_data(data_bytes, expected)
-  if data == nil then return nil, refused end
+  if data == nil then return nil, Failure.new(refused) end
   local cose, id, aaguid, public_key = data.cose, data.credential_id, data.aaguid, data.public_key
   if cose == nil or id == nil or aaguid == nil or public_key == nil then
-    return nil, "webauthn: the authenticator data holds no credential"
+    return nil, Failure.new("webauthn: the authenticator data holds no credential")
   end
-  if id ~= a.id then return nil, "webauthn: the credential id is not the answer's" end
+  if id ~= a.id then return nil, Failure.new("webauthn: the credential id is not the answer's") end
   local public, unusable = cose_key(cose)
-  if public == nil then return nil, unusable end
+  if public == nil then return nil, Failure.new(unusable) end
   local key, alg = public.key, public.alg
   local x5c = Cbor.get(statement, "x5c")
   local anchors = expected.attestation_anchors
   if fmt.bytes == "none" then
     if #(statement.entries or {}) ~= 0 then
-      return nil, "webauthn: a none attestation has a statement"
+      return nil, Failure.new("webauthn: a none attestation has a statement")
     end
     if anchors ~= nil then
-      return nil, "webauthn: the authenticator sent no attestation, and roots are named"
+      return nil, Failure.new("webauthn: the authenticator sent no attestation, and roots are named")
     end
   elseif fmt.bytes == "packed" and x5c ~= nil then
     -- Basic or AttCA attestation (section 8.2): signed by the
     -- attestation certificate's key.
     local refusal = x5c_refusal(statement, x5c, data_bytes, Hash.sha256(a.client_data), aaguid, anchors)
-    if refusal ~= nil then return nil, "webauthn: " .. refusal end
+    if refusal ~= nil then return nil, Failure.new("webauthn: " .. refusal) end
   elseif fmt.bytes == "packed" then
     -- Self-attestation (section 8.2): signed by the credential's own key.
-    if anchors ~= nil then return nil, "webauthn: a self-attestation chains to no root named" end
+    if anchors ~= nil then
+      return nil, Failure.new("webauthn: a self-attestation chains to no root named")
+    end
     local sig_alg, sig = Cbor.get(statement, "alg"), Cbor.get(statement, "sig")
     if sig_alg == nil or sig_alg.integer ~= alg or sig == nil or sig.kind ~= "bytes" then
-      return nil, "webauthn: the packed attestation is not signed with the credential's algorithm"
+      return nil, Failure.new("webauthn: the packed attestation is not signed with the credential's algorithm")
     end
     if not checks(key, alg, data_bytes .. Hash.sha256(a.client_data), assert(sig.bytes)) then
-      return nil, "webauthn: the packed attestation's signature does not check"
+      return nil, Failure.new("webauthn: the packed attestation's signature does not check")
     end
   else
-    return nil, ("webauthn: an attestation of format %q is not taken"):format(tostring(fmt.bytes))
+    return nil, Failure.new(("webauthn: an attestation of format %q is not taken"):format(tostring(fmt.bytes)))
   end
   return {
     id = id,
@@ -679,17 +686,17 @@ function Webauthn.verify_registration(answer: {string: Json.Value}, user_handle:
     transports = strings(a.response, "transports"),
     user_verified = data.flags & UV ~= 0,
     aaguid = aaguid,
-  }, ""
+  }
 end
 
 --- The credential id the JSON `answer` of a login names, raw bytes, to
 --- look the passkey up by; nil and why for one that names none.
 ---
 ---     local id = assert(Webauthn.credential_id(answer))
-function Webauthn.credential_id(answer: {string: Json.Value}): string?, string
+function Webauthn.credential_id(answer: {string: Json.Value}): (string) | (nil, Failure)
   local a, why = answer_of(answer)
-  if a == nil then return nil, why end
-  return a.id, ""
+  if a == nil then return nil, Failure.new(why) end
+  return a.id
 end
 
 --- Whether the credential's JSON `answer` of a login (an
@@ -702,45 +709,51 @@ end
 ---     local assertion = assert(Webauthn.verify_authentication(answer, credential, expected))
 ---     credential.sign_count = assertion.sign_count
 function Webauthn.verify_authentication(answer: {string: Json.Value}, credential: Webauthn.Credential,
-                                        expected: Webauthn.Expected): Webauthn.Assertion?, string
+                                        expected: Webauthn.Expected): (Webauthn.Assertion) | (nil, Failure)
   local a, why = answer_of(answer)
-  if a == nil then return nil, why end
-  if a.id ~= credential.id then return nil, "webauthn: the answer is from another credential" end
+  if a == nil then return nil, Failure.new(why) end
+  if a.id ~= credential.id then
+    return nil, Failure.new("webauthn: the answer is from another credential")
+  end
   local handle = text(a.response, "userHandle")
   if handle ~= nil and handle ~= "" then
     local decoded, _ = Codec.unbase64url(handle)
     if decoded ~= credential.user_handle then
-      return nil, "webauthn: the answer is for another user"
+      return nil, Failure.new("webauthn: the answer is for another user")
     end
   end
   local ok, trouble = check_client_data(a.client_data, "webauthn.get", expected)
-  if not ok then return nil, trouble end
+  if not ok then return nil, Failure.new(trouble) end
   local data_bytes, bad = bytes(a.response, "authenticatorData")
-  if data_bytes == nil then return nil, bad end
-  if #data_bytes > MAX_ANSWER then return nil, "webauthn: the authenticator data is too long" end
+  if data_bytes == nil then return nil, Failure.new(bad) end
+  if #data_bytes > MAX_ANSWER then
+    return nil, Failure.new("webauthn: the authenticator data is too long")
+  end
   local data, refused = auth_data(data_bytes, expected)
-  if data == nil then return nil, refused end
+  if data == nil then return nil, Failure.new(refused) end
   if (data.flags & BE ~= 0) ~= credential.backup_eligible then
-    return nil, "webauthn: the credential's backup eligibility changed"
+    return nil, Failure.new("webauthn: the credential's backup eligibility changed")
   end
   local signature, wrong = bytes(a.response, "signature")
-  if signature == nil then return nil, wrong end
+  if signature == nil then return nil, Failure.new(wrong) end
   local cose, unreadable = Cbor.decode(credential.public_key, { max_depth = 4 })
-  if cose == nil then return nil, "webauthn: the kept public key: " .. tostring(unreadable) end
+  if cose == nil then
+    return nil, Failure.new("webauthn: the kept public key: " .. tostring(unreadable))
+  end
   local public, unusable = cose_key(cose)
-  if public == nil then return nil, unusable end
+  if public == nil then return nil, Failure.new(unusable) end
   local key, alg = public.key, public.alg
   if alg ~= credential.alg then
-    return nil, "webauthn: the kept public key is not of the kept algorithm"
+    return nil, Failure.new("webauthn: the kept public key is not of the kept algorithm")
   end
   if not checks(key, alg, data_bytes .. Hash.sha256(a.client_data), signature) then
-    return nil, "webauthn: the signature does not check"
+    return nil, Failure.new("webauthn: the signature does not check")
   end
   local count = data.sign_count
   if (count ~= 0 or credential.sign_count ~= 0) and count <= credential.sign_count then
-    return nil, "webauthn: the signature counter did not move up: the authenticator may be cloned"
+    return nil, Failure.new("webauthn: the signature counter did not move up: the authenticator may be cloned")
   end
-  return { sign_count = count, backed_up = data.flags & BS ~= 0, user_verified = data.flags & UV ~= 0 }, ""
+  return { sign_count = count, backed_up = data.flags & BS ~= 0, user_verified = data.flags & UV ~= 0 }
 end
 
 return Webauthn

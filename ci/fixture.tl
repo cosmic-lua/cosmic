@@ -87,7 +87,7 @@ end
 --- `home`, which an absolute `home` outside the project always has.
 local function beneath(root: string, home: string): string
   local location, trouble = Project.directory(root, { COSMIC_BUILD_HOME = home })
-  assert(location, "build directory: " .. trouble)
+  assert(location, "build directory: " .. tostring(trouble))
   assert(location.none == "", location.none)
   return location.directory
 end
@@ -174,18 +174,18 @@ function Fixture.mkdir(path: string)
   assert(Fs.mkdirs(path))
 end
 
---- Waits until the file at `path` holds something, for `within` nanoseconds at most, and says whether it does. A
---- child writes such a file to say it has started; the wait is one short poll with a bound, in place of a guess at
---- how long the child takes.
-function Fixture.appears(path: string, within: integer): boolean
-  local deadline = Clock.monotonic_ns() + within
+--- Waits until the file at `path` holds something, and says whether it does: false once `child`, which writes it to
+--- say it has started, has ended without. It guesses at no time the child takes: the test's own limit ends a child
+--- that hangs.
+function Fixture.appears(path: string, child: Child.Handle): boolean
   while true do
+    -- Asked before the file is read, so that what a child wrote as it ended is seen.
+    local ended = assert(child:try_wait()).finished
     local text, _ = Fs.read(path)
-    if text ~= nil and text ~= "" then break end
-    if Clock.monotonic_ns() >= deadline then return false end
+    if text ~= nil and text ~= "" then return true end
+    if ended then return false end
     assert(Clock.sleep(Clock.ms(2)))
   end
-  return true
 end
 
 function Fixture.read(path: string): string
@@ -292,6 +292,21 @@ function Fixture.source_tree(tree: string)
   assert(copied, "source tree: " .. tostring(trouble))
 end
 
+--- Removes the test modules (`*_test.tl`) of the tree at `tree`, a copy ([`source_tree`]). The tool carries no test,
+--- yet a rebuild compiles every module of its tree, and over half of them are tests: a case that checks the tool a
+--- rebuild writes needs none of them. What the tool holds is the same without them, which
+--- ci/fixtures/fixed_point_test.tl's comparison with the booted tool shows.
+function Fixture.leave_out_tests(tree: string)
+  local removed = 0
+  for _, path in ipairs((assert(Fs.walk(tree)))) do
+    if path:match("_test%.tl$") ~= nil then
+      assert(Fs.remove(tree .. "/" .. path))
+      removed = removed + 1
+    end
+  end
+  assert(removed > 0, "the source tree holds no test to leave out")
+end
+
 --- The `meta` rows of the database `path` carries, by key.
 function Fixture.meta(path: string, scratch: string): {string:string}
   return ArtifactRow.meta(Fixture.read(path), scratch)
@@ -344,10 +359,9 @@ end
 ---   tools and the cores', bootstrap and zig caches by them, and the
 ---   core's own temporary directory.
 --- - COSMIC_PORTABLE_CACHE, COSMIC_VERDICT_CACHE, COSMIC_AUTO_BOOT,
----   COSMIC_TEST_SANDBOX, COSMIC_SANDBOX and COSMIC_TEST_HELD: what a
+---   COSMIC_TEST_SANDBOX and COSMIC_TEST_HELD: what a
 ---   process of the program running the tests reads to run at all
----   (cosmic/test.tl's `runtime_environment`, and COSMIC_SANDBOX,
----   which `confine` reads).
+---   (cosmic/test.tl's `runtime_environment`).
 --- - COSMIC_BUILD_HOME: the generated-directory base, shared by a child
 ---   and the driver resolving its products.
 --- - COSMIC_BOOTSTRAP: the cosmic bin/zig runs internal/build/zig.tl on, where a
@@ -377,7 +391,7 @@ end
 local INHERITED <const>: {string} = {
   "PATH", "HOME", "XDG_CACHE_HOME", "TMPDIR",
   "COSMIC_PORTABLE_CACHE", "COSMIC_VERDICT_CACHE", "COSMIC_AUTO_BOOT",
-  "COSMIC_TEST_SANDBOX", "COSMIC_SANDBOX", "COSMIC_TEST_HELD",
+  "COSMIC_TEST_SANDBOX", "COSMIC_TEST_HELD",
   "COSMIC_BOOTSTRAP", "COSMIC_BUILD_HOME",
   "COSMIC_ZIG", "COSMIC_ZIG_CACHE", "COSMIC_ZIG_GLOBAL_CACHE",
   "ZIG_LIB_DIR", "ZIG_GLOBAL_CACHE_DIR", "ZIG_LOCAL_CACHE_DIR",
@@ -402,11 +416,10 @@ end
 --- fixture's own run shares one file with the leg's other fixtures ([`ci.orchestration.fixture`]), but a tree a child builds (a
 --- fresh checkout's boot, the product rebuilding itself) is what a
 --- fixture checks compiles, and work another child or fixture left in
---- that file would stand in for it (fixed_point_test's compiler cases'
---- settles, self_rebuild_test's docs verb). A case that checks a rebuild's
+--- that file would stand in for it (fixed_point_test's cold settles). A
+--- case that checks a rebuild's
 --- way and not its compile names a file of its own (self_rebuild_test's
---- and fixed_point_test's `seeded_compiles`, fixed_point_test's
---- COSMIC_FIXTURE_SHARED_COMPILES).
+--- and fixed_point_test's `seeded_compiles`).
 ---
 --- Nor does a `cosmic test` the child runs sandbox its workers
 --- (COSMIC_TEST_SANDBOX=0): what a fixture asserts of such a run is its

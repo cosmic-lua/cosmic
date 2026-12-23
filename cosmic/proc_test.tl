@@ -125,10 +125,7 @@ end
 --- [`Proc.gone`] is false for this process and for one it may not signal (pid 1 runs), and true for a pid past any the
 --- system gives.
 local function test_gone_tells_a_running_process_from_none()
-  local own, own_why = Proc.gone(Proc.pid())
-  assert(not own and own_why == "", "this process runs: " .. own_why)
-  local init, _ = Proc.gone(1)
-  assert(not init, "pid 1 runs")
-  local none, none_why = Proc.gone(99999999)
-  assert(none and none_why == "", "no process has pid 99999999: " .. none_why)
+  assert(Proc.gone(Proc.pid()) == false, "this process runs")
+  assert(Proc.gone(1) == false, "pid 1 runs")
+  assert(Proc.gone(99999999) == true, "no process has pid 99999999")
 end

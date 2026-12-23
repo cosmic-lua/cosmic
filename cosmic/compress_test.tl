@@ -187,6 +187,93 @@ local function test_corrupt_deflate_data_is_refused()
   assert(tostring(trouble) == trouble.message, tostring(trouble))
 end
 
+--- Bytes that look random and are the same on every run.
+local function random_like(size: integer): string
+  local parts: mut {string} = {}
+  for i = 1, size // 32 + 1 do
+    parts[i] = Hash.digest("sha256", tostring(i))
+  end
+  return table.concat(parts):sub(1, size)
+end
+
+--- A flush gives out all that went in, and ends with an empty stored block, wherever the compressor's own blocks end:
+--- one that it writes as the flush drains its lookahead (bytes that do not compress, just past 31 KiB or twice that; or
+--- its buffer of codes full) once left the rest behind.
+local function test_a_flush_gives_out_all_that_went_in()
+  local bytes = random_like(64000)
+  local digits = Codec.hex(random_like(60000))
+  local inputs: mut {string} = { "", "a", ("a"):rep(100000) }
+  for size = 31700, 32050 do
+    table.insert(inputs, bytes:sub(1, size))
+  end
+  for size = 63450, 63800, 7 do
+    table.insert(inputs, bytes:sub(1, size))
+  end
+  for size = 60000, 120000, 501 do
+    table.insert(inputs, digits:sub(1, size))
+  end
+  local shared, reads <close> = assert(raw_compress.deflater("raw")), assert(raw_compress.inflater("raw"))
+  for _, plain in ipairs(inputs) do
+    local alone <close> = assert(raw_compress.deflater("raw"))
+    local packed = assert(alone:update(plain)) .. assert(alone:flush())
+    assert(packed:sub(-4) == "\0\0\255\255", tostring(#plain))
+    -- What follows a flush, another flush too, ends the stream well.
+    packed = packed .. assert(alone:flush()) .. assert(alone:update("z")) .. assert(alone:finish())
+    assert(Compress.decode("raw", packed) == plain .. "z", tostring(#plain))
+    -- One stream flushed over and over gives each input by itself.
+    local piece = assert(shared:update(plain)) .. assert(shared:flush())
+    assert(reads:update(piece) == plain and not reads:pending(), tostring(#plain))
+  end
+  assert(shared:finish())
+end
+
+--- A deflater of a smaller window makes no match further back than it, and matches what is well within. Random
+--- bytes that repeat only one past the window hardly get shorter; however they are fed and flushed, they inflate to themselves.
+local function keeps_to_its_window(level: integer)
+  for bits = 9, 15 do
+    local window = 1 << bits
+    -- The least reach: the window less what a call codes and looks ahead at.
+    local near = if bits == 15 then 30000 else window - window // 8 - 258 end
+    for _, period in ipairs({ near, window + 1 }) do
+      local plain = random_like(period):rep(200000 // period)
+      for _, step in ipairs({ 100, 250, 5000, #plain }) do
+        local deflater = assert(raw_compress.deflater("raw", level, bits))
+        local parts: mut {string} = {}
+        for at = 1, #plain, step do
+          parts[#parts + 1] = assert(deflater:update(plain:sub(at, at + step - 1)))
+          if step == 250 or step == 5000 then parts[#parts + 1] = assert(deflater:flush()) end
+        end
+        parts[#parts + 1] = assert(deflater:finish())
+        local packed = table.concat(parts)
+        local case = ("%d bits, period %d, step %d: %d of %d"):format(bits, period, step, #packed, #plain)
+        assert(Compress.decode("raw", packed) == plain, case)
+        if period <= window then
+          assert(#packed < #plain // 2, case)
+        else
+          assert(#packed > #plain * 3 // 4, case)
+        end
+      end
+    end
+  end
+end
+
+local function test_a_deflater_keeps_to_its_window()
+  -- Level 1 is a path of its own in some builds of miniz; 6 is the default.
+  keeps_to_its_window(1)
+  keeps_to_its_window(6)
+  Test.raises(function() local _, _ = raw_compress.deflater("raw", nil, 8) end, "window_bits must be 9 to 15")
+  Test.raises(function() local _, _ = raw_compress.deflater("raw", nil, 16) end, "window_bits must be 9 to 15")
+end
+
+local function test_only_a_deflater_is_flushed()
+  local gzip = assert(raw_compress.deflater("gzip"))
+  local packed = assert(gzip:flush()) .. assert(gzip:update("one")) .. assert(gzip:flush()) .. assert(gzip:finish())
+  assert(Compress.decode("gzip", packed) == "one")
+  Test.raises(function() local _, _ = gzip:flush() end, "finished")
+  local inflater = assert(raw_compress.inflater("raw"))
+  Test.raises(function() local _, _ = inflater:flush() end, "only a deflater")
+end
+
 --- The core's codec makes its Failure through cosmic.failure, requiring
 --- it where it is not loaded yet, and gives its words alone where it
 --- cannot be required (core/fail.h's cosmic_failure_from_top).

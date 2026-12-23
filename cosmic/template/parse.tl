@@ -58,6 +58,8 @@ local record Parser
   mut depth: integer
   --- Whether the template is one given to [`Template.text`], which has no header and no `{{define}}`.
   inline: boolean
+  --- The modules a stage may name, or nil for any.
+  modules?: {string: boolean}
 end
 
 --- What a template given to [`Template.text`] says in place of a header or a `{{define}}`.
@@ -237,6 +239,12 @@ local function pipeline(p: Parser, item: types.Item, first: integer, ranged: boo
       local path, name = stage.value:match("^(.+)%.([^.]+)$")
       if path == nil or name == nil then
         return nil, Failure.at("'" .. stage.value .. "' is not a function reached by import path, as module.path.func",
+          stage.line, stage.col, p.name)
+      end
+      local modules = p.modules
+      if modules ~= nil and modules[path] ~= true then
+        return nil, Failure.at("the stage '" .. stage.value .. "' calls a module that this file does not require: add " ..
+            "`local _ = require(\"" .. path .. "\")` at the top of the file",
           stage.line, stage.col, p.name)
       end
       module_path, func = path, name
@@ -709,12 +717,13 @@ end
 --- A template given to [`Template.text`] or [`cosmic.template.html`]: no header, a template whose dot is the value it is
 --- given, and no `{{define}}`. Its `type_name` and `import_path` are empty and its `line` is 1. `mode` is `text` (the
 --- default) or `html`; an `html` one reads the attributes of htmx, as `{{use htmx}}` says in a file.
-function Parse.inline(src: string, name: string, mode?: string): (types.Template) | (nil, Failure)
+--- With `modules`, a stage names one of them or is refused.
+function Parse.inline(src: string, name: string, mode?: string, modules?: {string: boolean}): (types.Template) | (nil, Failure)
   local lexed, lerr = lex.lex(src, name)
   if lexed == nil then
     return nil, lerr
   end
-  local p: Parser = { items = lexed.items, pos = 1, name = name, visible = {}, depth = 0, inline = true }
+  local p: Parser = { items = lexed.items, pos = 1, name = name, visible = {}, depth = 0, inline = true, modules = modules }
   local body, berr = nodes(p)
   if body == nil then
     return nil, berr

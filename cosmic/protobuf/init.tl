@@ -38,6 +38,7 @@
 --- memory in proportion to the bytes and copies none of them: an embedded message is read in place when it is
 --- asked for.
 
+local Failure = require("cosmic.failure")
 local Raw = require("internal.cosmic.protobuf")
 
 local record Protobuf
@@ -250,11 +251,13 @@ end
 --- more than `max_fields` fields. It never raises for any bytes; it raises for an option that is no integer of
 --- 1 or more. Only the fields of this message are read: an embedded one is read when `message` asks for it.
 --- Empty bytes are a message of no fields.
-function Protobuf.decode(data: string, opts?: Protobuf.Options): Protobuf.Message?, string
+function Protobuf.decode(data: string, opts?: Protobuf.Options): (Protobuf.Message) | (nil, Failure)
   local o: Protobuf.Options = opts or {}
   local max_depth = bound("max_depth", o.max_depth, Protobuf.default_depth)
   local max_fields = bound("max_fields", o.max_fields, Protobuf.default_fields)
-  return Raw.decode(data, max_depth, max_fields)
+  local message, why = Raw.decode(data, max_depth, max_fields)
+  if message == nil then return nil, Failure.new(why) end
+  return message
 end
 
 --- Why `number` is no field's, or "".
@@ -279,16 +282,16 @@ end
 --- The bytes of `fields`, in their order, or nil and why one cannot be written: a number that is no field's, a
 --- wire type that is none of the four, or a value that is not what its wire type holds. What
 --- [`Protobuf.decode`]'s `fields` lists is written as the same fields, each varint in the fewest bytes.
-function Protobuf.encode(fields: {Protobuf.Field}): string?, string
+function Protobuf.encode(fields: {Protobuf.Field}): (string) | (nil, Failure)
   local out: mut {string} = {}
   for _, field in ipairs(fields) do
     local number, wire, value = field.number, field.wire, field.value
     local why = number_trouble(number)
-    if why ~= "" then return nil, why end
+    if why ~= "" then return nil, Failure.new(why) end
     local body: string
     if value is string then
       if wire ~= LEN then
-        return nil, ("protobuf: field %d: wire type %s holds no bytes"):format(number, tostring(wire))
+        return nil, Failure.new(("protobuf: field %d: wire type %s holds no bytes"):format(number, tostring(wire)))
       end
       body = varint_bytes(#value) .. value
     elseif wire == VARINT then
@@ -297,17 +300,17 @@ function Protobuf.encode(fields: {Protobuf.Field}): string?, string
       body = string.pack("<i8", value)
     elseif wire == FIXED32 then
       local four, four_why = fixed32_bytes(number, value)
-      if four == nil then return nil, four_why end
+      if four == nil then return nil, Failure.new(four_why) end
       body = four
     elseif wire == LEN then
-      return nil, ("protobuf: field %d: a length-delimited field holds bytes, not an integer"):format(number)
+      return nil, Failure.new(("protobuf: field %d: a length-delimited field holds bytes, not an integer"):format(number))
     else
-      return nil, ("protobuf: field %d: %s is no wire type"):format(number, tostring(wire))
+      return nil, Failure.new(("protobuf: field %d: %s is no wire type"):format(number, tostring(wire)))
     end
     out[#out + 1] = varint_bytes(number << 3 | wire)
     out[#out + 1] = body
   end
-  return table.concat(out), ""
+  return table.concat(out)
 end
 
 --- Whether `data` reads as text: UTF-8 with no control character (C0, DEL or C1) but a tab, a line feed or a
@@ -425,16 +428,18 @@ end
 --- `max_depth` deep at most, the described one counted, and 1000 deep at most whatever `max_depth` says. An
 --- embedded message past any of these is shown as bytes, not refused. Time and memory grow with the bytes and how deep they nest: an embedded message's bytes are copied
 --- once for each message around them.
-function Protobuf.describe(data: string, opts?: Protobuf.Options): string?, string
+function Protobuf.describe(data: string, opts?: Protobuf.Options): (string) | (nil, Failure)
   local o: Protobuf.Options = opts or {}
   if o.indent ~= nil and type(o.indent) ~= "string" then
     error("protobuf: indent must be a string", 2)
   end
-  return describe_message(data, 1, {
+  local described, why = describe_message(data, 1, {
     max_depth = bound("max_depth", o.max_depth, Protobuf.default_depth),
     max_fields = bound("max_fields", o.max_fields, Protobuf.default_fields),
     indent = o.indent,
   })
+  if described == nil then return nil, Failure.new(why) end
+  return described
 end
 
 --- `value` as a varint, 1 to 10 bytes: the fewest that hold it, and ten for a negative one. Before a
@@ -447,12 +452,14 @@ end
 --- end inside it, or it holds more than 64 bits. It never raises. A failure with fewer than 10 bytes from `at`
 --- on is always the first, so a reader of a stream then waits for more bytes. A length read from a peer is any
 --- 64 bits, negative above 2^63 - 1: hold it to a limit before waiting for that many bytes.
-function Protobuf.decode_varint(data: string, at?: integer): Protobuf.Varint?, string
+function Protobuf.decode_varint(data: string, at?: integer): (Protobuf.Varint) | (nil, Failure)
   local start = at or 1
   if math.type(start) ~= "integer" or start < 1 then
-    return nil, ("protobuf: %s is no position"):format(tostring(start))
+    return nil, Failure.new(("protobuf: %s is no position"):format(tostring(start)))
   end
-  return Raw.decode_varint(data, start)
+  local varint, why = Raw.decode_varint(data, start)
+  if varint == nil then return nil, Failure.new(why) end
+  return varint
 end
 
 return Protobuf

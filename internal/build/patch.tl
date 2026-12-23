@@ -38,8 +38,9 @@
 --- a fence line declares another with a `fence: <token>` line first.
 --- Both blocks are exact bytes, each running to the line break before
 --- its closing fence, and the find must match exactly once: none or
---- more than one is an error naming the record. Only a `.txt` in
---- `patch/<name>/` is a record.
+--- more than one is an error naming the record. A record holds one edit
+--- and ends at its closing fence: anything after it is an error, not a
+--- second edit left out. Only a `.txt` in `patch/<name>/` is a record.
 ---
 --- The copy replaces the vendored tree whole rather than sitting beside
 --- it, because a quoted `#include` finds its neighbour first, and a
@@ -158,6 +159,9 @@ function Patch.parse(text: string, name: string): Patch.Record?, string
   local finish = fence_line(text, replace.after, fence, "end")
   if finish == nil then
     return nil, name .. ": no '" .. fence .. " end' line"
+  end
+  if finish.after <= #text then
+    return nil, name .. ": text after the '" .. fence .. " end' line; a record holds one edit, so put another in a record of its own"
   end
   -- Each block runs to the line break before its closing fence: that
   -- break belongs to the fence, not to the bytes.
@@ -471,8 +475,8 @@ end
 --- modification time is now, before it is looked for: a tree no build
 --- names any more (each edit that changes a tree's bytes leaves the one
 --- before, tens of MB when every tree changes at once) is removed once no
---- run has dated it for thirty days, by internal/build/zig.tl's
---- [`Zig.retire_unused`], which puts back at once one dated between its
+--- run has dated it for thirty days, by
+--- [`internal/build/retire.tl`], which puts back at once one dated between its
 --- look and its removal. A stamp that cannot be written is no failure.
 function Patch.prepare(root: string, name: string, cache: string): string?, string
   local inputs, trouble = read_inputs(root, name)

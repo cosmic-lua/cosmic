@@ -16,8 +16,9 @@
 --- - The first part, the head of the record a module returns, its metamethods and the statements that declare no name, is
 ---   read with any other.
 ---
---- The order in which a source requires modules is read only where they lead to declaration files that require one another,
---- and there of every module on the way.
+--- The order in which a source requires modules is not read: modules that require one another, as declaration files may, are
+--- lowered in one order whichever is asked for first ([`internal.build.driver`]). The sources of all of them are read with
+--- any part of one.
 ---
 --- A declaration file, a module of the program's own standard library and a source that did not parse are read whole, with
 --- the whole of every module they require.
@@ -29,7 +30,7 @@ local record CompileReads
     --- What stands for its whole text: its slot, its kind and its hash.
     line: string
     requires: {string}
-    --- [`ShapeKey.reads`]'s text, or "" for a source that is read whole.
+    --- [`ShapeKey.reads`]'s text; "" for a source that is read whole.
     reads: string
   end
 
@@ -168,57 +169,60 @@ function CompileReads.over(resolve: CompileReads.Resolve): function(slot: string
   end
   local reading: Reading = { held = function(_: string): Held?, string return nil, "" end }
 
-  --- Whether a walk of what the module `name` requires meets a circle, by its name; false while it is walked.
-  local circular: mut {string: boolean} = {}
-  local walking: mut {string: boolean} = {}
-  local function meets_circle(name: string): boolean
-    local known = circular[name]
-    if known ~= nil then return known end
-    if walking[name] == true then return true end
-    walking[name] = true
+  --- What the circle each module is in adds to its nodes, by its name.
+  local circles: mut {string: string} = {}
+  local places: mut {string: integer} = {}
+  local stack: mut {string} = {}
+  local count = 0
+  --- Finds the circles of `name` and all it requires (Tarjan's), and gives the least place of the stack it leads back to;
+  --- nil where its circle is found.
+  local function find_circles(name: string): integer?
+    if circles[name] ~= nil then return nil end
+    local met = places[name]
+    if met ~= nil then return met end
+    count = count + 1
+    local own = count
+    local low = own
+    places[name] = own
+    stack[#stack + 1] = name
+    -- One that cannot be read is refused where it is read.
     local source, _ = resolve(name, name)
-    local met = false
     if source ~= nil then
       for _, required in ipairs(source.requires) do
-        if meets_circle(required) then met = true end
+        low = math.min(low, find_circles(required) or low)
       end
     end
-    walking[name] = nil
-    circular[name] = met
-    return met
+    if low == own then
+      local members: mut {string} = {}
+      local member: string
+      repeat
+        member = assert(table.remove(stack))
+        members[#members + 1] = member
+      until member == name
+      table.sort(members)
+      local text = ""
+      if #members > 1 then
+        local lines: mut {string} = { "circle" }
+        for _, one in ipairs(members) do
+          local held, _ = resolve(one, one)
+          lines[#lines + 1] = if held ~= nil then held.line else one end
+        end
+        text = table.concat(lines, "\n") .. "\n"
+      end
+      for _, one in ipairs(members) do
+        circles[one] = text
+      end
+    end
+    return low
   end
 
-  --- The order in which each module lowers the modules it requires that meet a circle, by its name.
-  local orders: mut {string: Node} = {}
-
-  --- Adds to `out` the order of each of `requires` that meets a circle. Declaration files may require one another, and where
-  --- such a circle is entered decides what a type of it is: any module on the way there says so, read or not.
-  local function add_orders(requires: {string}, out: mut {Node})
-    for _, name in ipairs(requires) do
-      if meets_circle(name) then
-        local node = orders[name]
-        if node == nil then
-          local source, _ = resolve(name, name)
-          local ordered: mut {string} = {}
-          local text = "none"
-          if source ~= nil then
-            local line = ("\n" .. source.reads):match("\no\t([^\n]*)")
-            for one in (line or table.concat(source.requires, "\t")):gmatch("[^\t]+") do
-              if meets_circle(one) then ordered[#ordered + 1] = one end
-            end
-            -- The order in a source read whole is in its text.
-            text = if line ~= nil then table.concat(ordered, "\t") else source.line end
-          end
-          node = node_of("order\n" .. name .. "\n" .. text)
-          -- Known before what it leads to is, which may lead back to it.
-          orders[name] = node
-          local after: mut {Node} = {}
-          add_orders(ordered, after)
-          node.to = after
-        end
-        out[#out + 1] = node
-      end
-    end
+  --- The sources of the modules that the module `name` requires and that require it, and its own; "" for none. Such modules
+  --- are lowered together, in the order of their names ([`internal.build.driver`]), and an alias of one is lowered where the
+  --- first of them names it, in a body too, which decides what an alias that is too deep or reaches itself is. So the whole
+  --- of each is read with any part of one.
+  local function circle_of(name: string): string
+    local _ = find_circles(name)
+    return circles[name] or ""
   end
 
   --- The nodes `reads` names, each `module member` or `module *`.
@@ -256,8 +260,9 @@ function CompileReads.over(resolve: CompileReads.Resolve): function(slot: string
       return { whole = none, head = none, named = {} }, ""
     end
     local requires = source.requires
-    if source.reads == "" then
-      local whole = node_of(source.line)
+    local circle = circle_of(name)
+    if source.reads:sub(1, 2) ~= "u\t" then
+      local whole = node_of(circle .. source.line)
       whole.leads = function(): {Node}?, string return wholes(requires) end
       return { whole = whole, head = whole, named = {} }, ""
     end
@@ -267,7 +272,7 @@ function CompileReads.over(resolve: CompileReads.Resolve): function(slot: string
       ordered[#ordered + 1] = names
     end
     -- Its parts are what it leads to, a set, so their order is in its text.
-    local whole = node_of("whole\n" .. name .. "\n" .. table.concat(ordered, "\n"))
+    local whole = node_of(circle .. "whole\n" .. name .. "\n" .. table.concat(ordered, "\n"))
     local named: mut {string: mut {Node}} = {}
     local by_member = false
     local first: Node? = nil
@@ -278,7 +283,7 @@ function CompileReads.over(resolve: CompileReads.Resolve): function(slot: string
         by_member = true
       elseif kind == "p" then
         local names, inside = fields[2] or "", fields[4] or ""
-        local node = node_of("part\n" .. name .. "\n" .. line)
+        local node = node_of(circle .. "part\n" .. name .. "\n" .. line)
         parts[#parts + 1] = node
         for one in names:gmatch("%S+") do
           local list = named[one] or {}
@@ -336,16 +341,14 @@ function CompileReads.over(resolve: CompileReads.Resolve): function(slot: string
     end
     local requires = source.requires
     local uses = source.reads:match("^u\t([^\n]*)")
-    local root = node_of(source.line)
+    local root = node_of(circle_of(name) .. source.line)
     root.leads = function(): {Node}?, string
       if uses == nil then
         local all, whole_trouble = wholes(requires)
         if all == nil then return nil, whole_trouble end
-        add_orders(requires, all)
         return all, ""
       end
       local out: mut {Node} = {}
-      add_orders(requires, out)
       local ok, why = outside(fields_of(uses), 1, out)
       if not ok then return nil, why end
       -- A module it requires and never names is still one there must be.
