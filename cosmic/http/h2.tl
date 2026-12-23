@@ -1085,6 +1085,7 @@ local function send_body(c: Connection, x: H2.Exchange, source: Stream.Reader?, 
       if drained then
         if not x.released then
           enqueue(c.core, frame_bytes(H2.DATA, H2.END_STREAM, x.id, ""))
+          c.core.owed = c.core.owed + 1
           c.loaded[#c.loaded + 1] = { exchange = x, last = true, from = c.core.queued, bytes = 0, counted = 0 }
         end
         break

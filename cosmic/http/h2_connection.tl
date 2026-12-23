@@ -320,6 +320,9 @@ local function on_headers<X is h2_connection.Exchange>(c: h2_connection.Core<X>,
   if if c.serving then f.stream % 2 == 0 else role:idle(f.stream) end then
     return fault(PROTOCOL_ERROR, "HEADERS on a stream no client opened")
   end
+  if f.flags & PADDED ~= 0 and f.payload == "" then
+    return fault(FRAME_SIZE_ERROR, "a padded HEADERS with no payload")
+  end
   local text = unpadded(f.payload, f.flags, HEADERS)
   if text == nil then return fault(PROTOCOL_ERROR, "HEADERS's padding is past its payload") end
   c.block_stream, c.block_ends = f.stream, f.flags & END_STREAM ~= 0
