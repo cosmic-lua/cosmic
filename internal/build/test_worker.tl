@@ -347,6 +347,9 @@ local record worker
   --- them. A violation of a parameter is placed at the line that called `cross`, where a checked function's is placed at its
   --- caller's.
   cross: function(text: string, ...: any)
+  --- An instance of a class the run knows by `name`, as a checked module names each class it declares; with no `name`, of
+  --- one the run has no name for. For a test of what [`worker.cross`] records.
+  instance: function(name?: string): any
   --- The `__fact` that [`install_checks`] defines: the hook the calls of [`lang.fact_wraps`] run, for a test that runs
   --- the Lua of a program with them.
   mut fact: function(v: any, taken: string, place: string, strings?: {string}, classes?: {any}, tag?: string,
@@ -445,8 +448,9 @@ end
 --- admits (after the parameter's name and "=" for "p"; "-" for a value not
 --- checked), joined by "|" (`type`'s
 --- names, "integer" for a number that `math.type` says is one, and
---- "class C" for an instance of the class C, which the test ahead of the
---- call has read, so a value that reaches the hook is none). The
+--- "class m.C" for an instance of the class C of the module m, told by the
+--- name the module gave its metatable in `__cosmic_cl`; a table of a
+--- metatable with no name there is taken for one). The
 --- hook returns the values (the first, for a field) and records a value of
 --- another kind: "absent" for a return value the `return` gave none of,
 --- which Lua reads as nil, apart from a nil it gave. A violation is
@@ -480,6 +484,9 @@ local record Check
   --- The integers an integer enum's members stand for, as a set, by position: where a declaration names one
   --- (`integer:0,1,2`), an integer is admitted only where it is a member.
   members: mut {integer: {integer: boolean}}
+  --- The names of the classes a table is an instance of one of, as a set, by position: where a declaration names one
+  --- (`class m.C`) and admits no other table.
+  classes: mut {integer: {string: boolean}}
   -- The violations met at each position, by the value's kind and then the
   -- place that sent it, so a repeated one is found without building a key.
   memo: mut {mut {string:mut {string:worker.Violation}}}
@@ -545,7 +552,7 @@ local function parse_check(text: string): Check
   local spec_kind, spec_at = fields[1], fields[2]
   if spec_kind == nil or spec_at == nil then lua_error("a check of no place") end
   local check: Check = { kind = spec_kind, at = spec_at, name = "", n = 0, labels = {},
-    declared = {}, kinds = {}, integral = {}, members = {}, memo = {} }
+    declared = {}, kinds = {}, integral = {}, members = {}, classes = {}, memo = {} }
   if check.kind ~= "p" and check.kind ~= "r" and check.kind ~= "f" and check.kind ~= "l" then
     error("a check of no kind")
   end
@@ -573,7 +580,9 @@ local function parse_check(text: string): Check
     if declared ~= "-" then
       local kinds: mut {string:boolean} = {}
       local integer, number = false, false
+      local classes: mut {string:boolean} = {}
       for kind in gmatch(declared, "[^|]+") do
+        local class = lua_match(kind, "^class (.*)$")
         local listed = lua_match(kind, "^integer:(.*)$")
         if listed ~= nil then
           integer = true
@@ -584,6 +593,9 @@ local function parse_check(text: string): Check
             set[n] = true
           end
           check.members[index] = set
+        elseif class ~= nil then
+          classes[class] = true
+          check.classes[index] = classes
         elseif kind == "integer" then
           integer = true
         else
@@ -597,6 +609,11 @@ local function parse_check(text: string): Check
       else
         check.members[index] = nil
       end
+      if kinds["table"] == true then
+        check.classes[index] = nil
+      elseif check.classes[index] ~= nil then
+        kinds["table"] = true
+      end
       check.kinds[index] = kinds
       check.declared[index] = declared
     end
@@ -609,6 +626,27 @@ end
 -- `__metatable` says, so a class that hides its metatable is no false "fact violated". Only the compiler's loader
 -- reads the form.
 local raw_reader = assert(Compiled.load("local v = ... return @v", "=raw_reader", {}))
+
+-- The name of each class a checked module declares, by its table, which is the metatable of its instances: the global
+-- `__cosmic_cl`, which the module fills as it loads ([`lang.boundary_checks`]). A class of a module that loaded before
+-- [`worker.install_checks`] has none. No type is the type of every class's table, so Lua text reads it.
+local class_names: {string: string} = {}
+local class_reader = assert(Compiled.load(
+  "local v, names = ... local class = @v if class == nil then return nil end return names[class] or ''", "=class_reader", {}))
+
+--- The name of the class the table `value` is an instance of: "" for a metatable with no name, nil for none.
+local function class_of(value: any): string?
+  local class = class_reader(value, class_names)
+  return if class is string then class else nil end
+end
+
+--- Whether the table `value` is an instance of one of `classes`, or may be one: its metatable has no name. No class holds
+--- a position whose `classes` is nil.
+local function among_classes(classes?: {string: boolean}, value: any): boolean
+  if classes == nil then return true end
+  local class = class_of(value)
+  return class ~= nil and (class == "" or classes[class] == true)
+end
 
 -- Counts up a violation met again.
 local function again(known: worker.Violation)
@@ -644,6 +682,10 @@ local function note(check: Check, index: integer, value: any, absent: boolean)
     if subtype == "integer" and not among_members(members, value) then
       actual = "integer " .. lua_tostring(value)
     end
+  end
+  if actual == "table" and check.classes[index] ~= nil then
+    local class = class_of(value)
+    if class ~= nil and class ~= "" then actual = "class " .. class end
   end
   if absent then actual = "absent" end
   local at = check.at
@@ -792,7 +834,8 @@ local function hook(_: integer, text: string, ...: any): any...
       local kind = lua_type(value)
       local members = check.members[index]
       if kinds[kind] ~= true or (kind == "number" and check.integral[index] == true and
-          (math_type(value) ~= "integer" or not among_members(members, value))) then
+          (math_type(value) ~= "integer" or not among_members(members, value))) or
+          (kind == "table" and not among_classes(check.classes[index], value)) then
         -- A check that fails to say so is no failure of the test.
         latest.met = nil
         local noted = lua_pcall(note, check, index, value, index > given)
@@ -958,8 +1001,15 @@ function worker.cross(text: string, ...: any)
   local _ = hook(2, text, ...)
 end
 
+local make_instance = assert(Compiled.load(
+  "local names, name = ... local C = {} if name then names[C] = name end return {} @ C", "=make_instance", {}))
+
+function worker.instance(name?: string): any
+  return (make_instance(class_names, name))
+end
+
 --- Defines the global `__cosmic_tc` the Lua of a checked run calls, with the `__cosmic_ty` and `__cosmic_mt` (`type` and
---- `math.type`, as the module took them) that the tests ahead of its call read ([`lang.boundary_checks`]). `__cosmic_tc`
+--- `math.type`, as the module took them) and the `__cosmic_cl` (the names of the classes) that the tests ahead of its call read ([`lang.boundary_checks`]). `__cosmic_tc`
 --- is defined last, since the tests run only where it is. The hook records what [`worker.violations`] returns, and `__fact`, which the Lua the
 --- new checker's code generator writes calls at a read it narrowed
 --- ([`lang.fact_wraps`]) and which records a violation of kind "fact" (the
@@ -982,6 +1032,7 @@ function worker.install_checks()
   end
   rawset(globals, "__cosmic_ty", lua_type)
   rawset(globals, "__cosmic_mt", math_type)
+  rawset(globals, "__cosmic_cl", class_names)
   rawset(globals, "__cosmic_tc", hook)
   rawset(globals, "__fact", fact)
 end

@@ -13,7 +13,8 @@
 --- * `nil`, and a union that holds `nil`: "nil"
 --- * an array, a map, a record, a declaration used as a value: "table"
 --- * an interface: "table" and "userdata", since a userdata record may implement one
---- * a class instance: "table", and its declaration in `classes`
+--- * a class instance: "table", and its declaration in `classes`, but for a `schema`'s, whose values are the database's
+---   handles: "table"
 --- * a userdata record: "userdata"
 --- * a function: "function"
 --- * a union: the kinds of its members
@@ -39,8 +40,8 @@ local record Boundaries
     --- The integers of the members of the integer enums the type's integers come from, sorted, where every integer it
     --- admits is one of an integer enum's; nil where it admits an integer of any value (or any number), or none.
     integers: {integer}?
-    --- The classes the type's tables are instances of, where every table it admits is an instance of one of them (the
-    --- metatables [`lang.boundary_checks`] holds a parameter to); nil where any other table, a record's or an interface's, is admitted.
+    --- The classes the type's tables are instances of, where every table it admits is an instance of one of them (whose
+    --- metatables [`lang.boundary_checks`] holds a value to); nil where any other table, a record's or an interface's, is admitted.
     classes: {Types.Decl}?
   end
 
@@ -49,8 +50,12 @@ local record Boundaries
   kinds: function(t: Types.Type): Kinds?
 
   --- `kinds` as the worker reads a declared type: its kinds joined by "|", or "-" where nothing is checked. "integer" is
-  --- written "integer:<n>,<n>,..." where `integers` lists the integers admitted.
+  --- written "integer:<n>,<n>,..." where `integers` lists the integers admitted, and "table" as "class <name>" for each of
+  --- the `classes`, by its [`Boundaries.class_name`].
   spec: function(kinds: Kinds?): string
+
+  --- The name a checked run knows the class `decl` by: its module's and its own, which no other declaration has.
+  class_name: function(decl: Types.Decl): string
 end
 
 local ORDER <const>: {string} = { "integer", "number", "string", "boolean", "table", "function", "userdata", "nil" }
@@ -150,7 +155,8 @@ local function add(seen: Seen, t: Types.Type)
       if kind == "interface" then
         seen.found["userdata"] = true
       end
-      if kind == "class" and not current.value then
+      local body = current.decl.body
+      if kind == "class" and not current.value and (body == nil or body.schema == nil) then
         seen.classes[#seen.classes + 1] = current.decl
       else
         seen.other_table = true
@@ -213,27 +219,36 @@ function Boundaries.kinds(t: Types.Type): Boundaries.Kinds?
         decls[#decls + 1] = decl
       end
     end
+    -- The members of a union stand in no order a source gives.
+    table.sort(decls, function(a: Types.Decl, b: Types.Decl): boolean
+      return Boundaries.class_name(a) < Boundaries.class_name(b)
+    end)
     classes = decls
   end
   return { list = list, strings = strings, integers = integers, classes = classes }
+end
+
+function Boundaries.class_name(decl: Types.Decl): string
+  return decl.module .. "." .. decl.name
 end
 
 function Boundaries.spec(kinds: Boundaries.Kinds?): string
   if kinds == nil then
     return "-"
   end
-  local integers = kinds.integers
-  if integers == nil then
-    return table.concat(kinds.list, "|")
-  end
+  local integers, classes = kinds.integers, kinds.classes
   local words: mut {string} = {}
   for _, kind in ipairs(kinds.list) do
-    if kind == "integer" then
+    if kind == "integer" and integers ~= nil then
       local numbers: mut {string} = {}
       for _, n in ipairs(integers) do
         numbers[#numbers + 1] = tostring(n)
       end
       words[#words + 1] = "integer:" .. table.concat(numbers, ",")
+    elseif kind == "table" and classes ~= nil then
+      for _, class in ipairs(classes) do
+        words[#words + 1] = "class " .. Boundaries.class_name(class)
+      end
     else
       words[#words + 1] = kind
     end

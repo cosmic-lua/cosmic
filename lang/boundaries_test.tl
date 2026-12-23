@@ -99,22 +99,27 @@ local function test_collections_records_and_interfaces_are_tables()
   assert(record_kinds ~= nil and record_kinds.classes == nil)
 end
 
-local function test_a_class_is_a_table_that_names_its_class()
+local function test_a_class_is_named_and_beside_another_table_is_a_table()
   local w = world()
   local file = named(w, "File")
-  same(spec(file), "table")
+  same(spec(file), "class m.File")
+  same(spec(w.store:optional(w.store:union({ file, w.store.string }))), "string|class m.File|nil")
   local kinds = Boundaries.kinds(file)
   assert(kinds ~= nil and kinds.classes ~= nil)
   assert(#kinds.classes == 1 and kinds.classes[1] == decl_of(w, "File"))
   -- Where a table of another kind is admitted too, the metatable says nothing.
   local with_record = Boundaries.kinds(w.store:union({ file, named(w, "Node") }))
-  assert(with_record ~= nil and with_record.classes == nil)
+  assert(with_record ~= nil and with_record.classes == nil and Boundaries.spec(with_record) == "table")
   local with_array = Boundaries.kinds(w.store:union({ file, w.store:array(w.store.integer) }))
   assert(with_array ~= nil and with_array.classes == nil)
   local as_value = Boundaries.kinds(w.store:named(decl_of(w, "File"), nil, true))
   assert(as_value ~= nil and as_value.classes == nil)
   local optional = Boundaries.kinds(w.store:optional(file))
   assert(optional ~= nil and optional.classes ~= nil and #optional.classes == 1)
+  -- The values of a schema are the database's handles, which are no instances of its table.
+  local schema = w.store:declare("class", "m", { "Notes" }, 0)
+  w.store:define(schema, { tparams = {}, supers = {}, fields = {}, methods = {}, values = {}, schema = "" })
+  same(spec(w.store:named(schema)), "table")
 end
 
 local function test_a_userdata_is_a_userdata_and_a_function_a_function()
@@ -252,8 +257,8 @@ local function test_the_inline_test_of_an_integer_enum_agrees_with_the_hook()
     end
     local t = integer_enum(w, "Agree" .. tostring(i), names, numbers)
     local kinds = assert(Boundaries.kinds(t))
-    local test = BoundaryChecks.mismatch("x", kinds.list, kinds.integers)
-    local inline = assert(load("local __cosmic_ty, __cosmic_mt = type, math.type local x = ... return " .. test, "=inline"))
+    local test = BoundaryChecks.mismatch("x", kinds)
+    local inline = assert(load("local _ENV = { __cosmic_ty = type, __cosmic_mt = math.type } local x = ... return " .. test, "=inline"))
     local text = "f;lang/boundaries_test.tl:" .. tostring(10 + i) .. ";field;" .. Boundaries.spec(kinds)
     for _, expression in ipairs({ "-5", "-4", "-3", "-2", "-1", "0", "1", "3", "7", "8", "math.mininteger",
         "math.maxinteger", "3.0", "0.5", "'3'", "{}" }) do
