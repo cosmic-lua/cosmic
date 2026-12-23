@@ -58,7 +58,7 @@ local record Prerelease
   record Stage
     mut products: string
     release: string
-    --- The name the release is published under, which `gate` read
+    --- The name the release is published under, which `next` read
     --- ([`Prerelease.release_name`]); the released tool carries it as its
     --- `released_as` row, for `cosmic --version` to print.
     name: string
@@ -957,6 +957,15 @@ local function published_newest_first(c: GithubApi.Client, repo: string): {Dated
   return dated
 end
 
+--- Whether a dated release of `commit` is published, on the first page of
+--- `repository`'s releases list. A draft is none: `publish` resumes it.
+function Prerelease.is_published(client: GithubApi.Client, repository: string, commit: string): boolean
+  for _, release in ipairs(published_newest_first(client, "repos/" .. repository)) do
+    if release.commit == commit then return true end
+  end
+  return false
+end
+
 --- Whether `repo` holds the commit `sha`, as `commits/<sha>` answers: 404
 --- or 422 ("No commit found for SHA") where it does not. Raises on any
 --- other failure.
@@ -1095,8 +1104,8 @@ function Prerelease.publish(p: Prerelease.Publish): string
     end
   end
   verify_assets(p, release, digest, "completed")
-  -- The gate held the commit to no older than the newest releases, but
-  -- minutes ago: another run's gate may have passed a newer commit, which
+  -- `next` held the commit to no older than the newest releases, but
+  -- minutes ago: it may since have named a newer commit's run, which
   -- published first. Checked again just before the un-draft, so such a
   -- build stays a draft; two runs that both check before either
   -- un-drafts still both publish.

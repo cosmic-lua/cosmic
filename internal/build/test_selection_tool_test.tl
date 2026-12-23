@@ -336,7 +336,7 @@ end
   local result = invoke_words(root, output, { "suite/selected_test.tl:test_selected", "suite/needs_test.tl" })
   local text = assert(Fs.read(output))
   assert(result.ok, text)
-  assert(text:find("%([%d.]+ s in 1 test, up to %d+ at a time; [^\n]*\ntest: 2 tests passed in 2 modules; 2 ran, 0 stood, " ..
+  assert(text:find("%([%d.]+ s in 1 test, up to %d+ at a time; [^\n]*\ntest: 1 test passed in 2 modules; 1 ran, 0 stood, " ..
       "1 skipped"), text)
   assert(Fs.write(root .. "/suite/fails_test.tl", [[
 local function test_fails()
