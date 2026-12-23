@@ -2156,11 +2156,12 @@ end
 --- Whether each call in `pending`, which [`Writes.keeps_length`] left to the types of their arguments, has a callee that
 --- may run no code of the program: a method (of a string, [`Calls.note_plain`]), or a function of
 --- [`Tests.inert_callee`] or [`Tests.quiet_callee`]. A call of any other function runs code of the program, whatever it is
---- given.
+--- given, and so does a loop over another iterator (`ForIn`) or a `<close>` local.
 local function may_be_inert(pending: {Ast.Node}): boolean
   -- A comparison (`Binary`) may be inert whatever it compares: its operands' types say ([`Operators.runs`]).
   for _, node in ipairs(pending) do
-    if (node.kind == "Call") and not (Tests.quiet_callee(node.callee) or Tests.inert_callee(node.callee)) then
+    if (node.kind == "ForIn") or (node.kind == "Local") or
+        ((node.kind == "Call") and not (Tests.quiet_callee(node.callee) or Tests.inert_callee(node.callee))) then
       return false
     end
   end
@@ -2186,7 +2187,7 @@ end
 --- held by the local `held` or assign the local `var`: what [`Writes.length_breaker`] finds, or a call or comparison
 --- waiting on types that may run code of the program: by its callee ([`may_be_inert`]), or, where the quiet walk ran
 --- (`walked`), by its verdict. Nil where none is found.
-local function breaker_of(ctx: Ctx, parts: {Ast.Node}, held: integer, var: integer, walked: boolean): Ast.Node?
+local function breaker_of(ctx: Ctx, parts: {Ast.Node}, object: Ast.Exp, held: integer, var: integer, walked: boolean): Ast.Node?
   local node: Ast.Node? = nil
   local waiting: mut {Ast.Node} = {}
   for _, part in ipairs(parts) do
@@ -2195,9 +2196,15 @@ local function breaker_of(ctx: Ctx, parts: {Ast.Node}, held: integer, var: integ
       node = found
     end
   end
-  for _, at in ipairs(waiting) do
+  local first, last = parts[1], parts[#parts]
+  if first == nil or last == nil then
+    return node
+  end
+  for _, at in ipairs(Writes.may_reach(ctx, waiting, object, var, base_of(first).first, base_of(last).last)) do
     local runs = false
-    if (at.kind == "Call") and not (Tests.quiet_callee(at.callee) or Tests.inert_callee(at.callee)) then
+    if (at.kind == "ForIn") or (at.kind == "Local") then
+      runs = true
+    elseif (at.kind == "Call") and not (Tests.quiet_callee(at.callee) or Tests.inert_callee(at.callee)) then
       runs = true
     elseif walked and (at.kind == "Binary") then
       runs = ctx.runs[at.id] == true
@@ -2219,7 +2226,7 @@ local function lost_of(ctx: Ctx, s: Ast.ForNum, walked: boolean): Lost?
   if object == nil or held == nil then
     return nil
   end
-  local node = breaker_of(ctx, { s.body }, held, s.var.id, walked)
+  local node = breaker_of(ctx, { s.body }, object, held, s.var.id, walked)
   if node == nil then
     return nil
   end
@@ -2240,7 +2247,7 @@ local function lost_ranges_of(ctx: Ctx, arm: Ast.Arm, ranges: {Fill}, walked: bo
         proved = true
       end
     end
-    local node = if held ~= nil and not proved then breaker_of(ctx, { arm.cond, arm.body }, held, test.var, walked) else nil end
+    local node = if held ~= nil and not proved then breaker_of(ctx, { arm.cond, arm.body }, test.object, held, test.var, walked) else nil end
     if node ~= nil then
       out[#out + 1] = { var = test.var, object = test.object, node = node, ranged = true }
     end
@@ -2268,9 +2275,11 @@ local function for_numeric(ctx: Ctx, s: Ast.ForNum)
   local entry = ctx.flow
   -- The calls of the limit and the body, whose arguments say whether they run code of the program
   -- ([`Writes.keeps_length`]).
-  local pending: mut {Ast.Node} = {}
-  local fill = Writes.fill_of(s, pending)
-  local span = Writes.span_of(s, pending)
+  local waiting: mut {Ast.Node} = {}
+  local fill = Writes.fill_of(s, waiting)
+  local span = Writes.span_of(s, waiting)
+  local array = if fill ~= nil then fill.object elseif span ~= nil then span.object else nil end
+  local pending = if array ~= nil then Writes.may_reach(ctx, waiting, array, s.var.id, s.first, s.last) else waiting end
   local grow: Grow? = nil
   if Writes.counts_from_one(s) then
     grow = Writes.grow_in(ctx, s, s.var, s.body)
@@ -2622,8 +2631,14 @@ local function if_statement(ctx: Ctx, s: Ast.If)
     local _ = condition(ctx, arm.cond)
     local yes, no = edges(ctx, ctx.flow, arm.cond)
     ctx.flow = yes
+    local waiting: mut {Ast.Node} = {}
+    local ranges = Writes.ranges_of(arm.cond, arm.body, waiting)
     local pending: mut {Ast.Node} = {}
-    local ranges = Writes.ranges_of(arm.cond, arm.body, pending)
+    for _, range in ipairs(ranges) do
+      for _, node in ipairs(Writes.may_reach(ctx, waiting, range.object, range.var, base_of(arm.cond).first, arm.body.last)) do
+        pending[#pending + 1] = node
+      end
+    end
     local lost: {Lost} = {}
     local walked = false
     local function walk()

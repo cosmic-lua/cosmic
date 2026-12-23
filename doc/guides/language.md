@@ -429,6 +429,10 @@ literal of 1 or more, steps by 1 or not at all, and runs to `#xs` of a local `xs
   assigns neither `xs` nor `i`, writes `xs` only at `xs[i]`, writes nil to no table (any table may be `xs` under
   another name), and gives each target of an assignment a value.
 
+The body may run any code, and loop over any iterator, where nothing but the function's own code can name `xs`: a local
+made with a table literal, assigned nowhere else, read by no function made inside, and not yet stored, passed to a function
+or given another name when the loop ends. Then only a call given `xs` itself, such as `table.remove(xs)`, ends the count.
+
 Where the body stops the loop from counting, the error at a read of `xs[i]` names the earliest code in the body that may
 shorten `xs`, and its line.
 

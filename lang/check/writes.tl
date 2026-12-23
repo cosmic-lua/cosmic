@@ -209,7 +209,8 @@ end
 --- refused here but put in `pending`: whether it runs code of the program depends on the types of what it is given, which
 --- the walk of the body finds (`ctx.inert`, set where the call is checked, and `ctx.runs`, where the comparison is). So
 --- does the call of `ipairs` or `pairs` that a generic `for` loops over ([`Writes.walks_table`]): where it is inert, the
---- C iterator it returns runs no code of the program either. The caller walks the body quietly with the proof and keeps the proof only if each call there
+--- C iterator it returns runs no code of the program either. A loop over another iterator and a `<close>` local run code of
+--- the program and wait there too, since the array may be one that no such code can name ([`Writes.may_reach`]). The caller walks the body quietly with the proof and keeps the proof only if each call there
 --- was inert (lang/check/init.tl's `for_numeric` and `if_statement`).
 function Writes.scalar_math(call: Ast.Call, var: integer): boolean
   local callee = call.callee
@@ -299,12 +300,16 @@ function Writes.length_breaker(body: Ast.Node, array: integer, var: integer, pen
     elseif pending ~= nil and (node.kind == "ForIn") and Writes.walks_table(node) then
       -- Its iterator is a C function that runs no code of the program where the call of `ipairs` or `pairs` is inert,
       -- which waits in `pending` as a child of the loop.
+    elseif pending ~= nil and (node.kind == "ForIn") then
+      pending[#pending + 1] = node
     elseif (node.kind == "Call" and not Writes.scalar_math(node, var)) or (node.kind == "MethodCall") or (node.kind == "ForIn") or
         ((node.kind == "Binary") and not Writes.plain_compare(node, var)) then
       marks[#marks + 1] = node
     elseif (node.kind == "Local") then
       for _, binding in ipairs(node.bindings) do
-        if binding.attr == "close" then
+        if binding.attr == "close" and pending ~= nil then
+          pending[#pending + 1] = node
+        elseif binding.attr == "close" then
           marks[#marks + 1] = node
         end
       end
@@ -618,9 +623,9 @@ end
 --- [`Tests.inert_callee`]; loop over `ipairs` or `pairs` of an array or a map and append with `table.insert`
 --- ([`Tests.table_walker`]); and compare numbers or strings.
 ---
---- TODO: read the index of a loop whose body calls a function of the program, once the checker can show that no code the
---- call runs names the array ([`Writes.unreachable`] shows it only for a local made `{}`): such a body keeps the read `T?`
---- now.
+--- Where no code but the function's own can name the array ([`Writes.unreachable`]), the body may run any code that is
+--- not given it ([`Writes.may_reach`]). An array that other code may name keeps the read `T?` past such a call, whatever the
+--- callee does: what each function changes is not worked out.
 function Writes.counted_read(ctx: Ctx, node: Ast.Index): boolean
   return Writes.counted_key(ctx, node.object, node.key)
 end
@@ -776,6 +781,29 @@ function Writes.unreachable(ctx: Ctx, id: integer, first: integer, last: integer
     end
   end
   return true
+end
+
+--- The nodes of `pending` ([`Writes.length_breaker`]) that may change the length of the array `object` or assign `var`, its
+--- index, by the code they run, while the tokens `first` to `last` run: all of them, but where [`Writes.unreachable`] says
+--- that no such code can name the array and no function assigns `var`. Then it is only the calls given the array itself,
+--- which [`Writes.stays_private`] leaves to the functions of the library that keep no hold of it (`table.remove(xs)`).
+function Writes.may_reach(ctx: Ctx, pending: {Ast.Node}, object: Ast.Exp, var: integer, first: integer, last: integer): {Ast.Node}
+  local array = peel(object)
+  local id = if array.kind == "Name" then array.binding else nil end
+  local index = ctx.scoped.vars[var]
+  if #pending == 0 or id == nil or index == nil or index.closure_assigned or
+      not Writes.unreachable(ctx, id, first, last) then
+    return pending
+  end
+  local out: mut {Ast.Node} = {}
+  for _, node in ipairs(pending) do
+    local given = if node.kind == "Call" then node.args[1] else nil end
+    local named = if given ~= nil then peel(given) else nil end
+    if named ~= nil and named.kind == "Name" and named.binding == id then
+      out[#out + 1] = node
+    end
+  end
+  return out
 end
 
 --- Whether the statement `s`, which writes `object[#object + 1]` and runs code, may find `object` shortened by that code

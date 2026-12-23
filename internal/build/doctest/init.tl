@@ -79,7 +79,7 @@ local function located(source: string, at: integer): Located
   local last: integer? = nil
   local policy = 0
   for i = 1, math.min(at, #lines) do
-    local each = lines[i] or ""
+    local each = lines[i]!
     local name = each:match("^local function ([%w_]+)%(tmp: string%)$")
     local ruled = each:match("^%-%- policy (%d+)$")
     if ruled ~= nil then
