@@ -433,17 +433,21 @@ local function function_head(chunk: Ast.Chunk, lines: {string}, first: integer, 
   return head_text(chunk, lines, first, Node.base(body).first - 1)
 end
 
---- The signature of the type declaration `node`: its first line, or, where it lists the types it is, its head to the end
---- of that list, which may be on other lines or have members after it. The docs read the list from here
---- ([`internal.cosmic.alias_members`]).
+--- The signature of the type declaration `node`: all of one written on one line and of an alias, the head of one that lists
+--- the types it is, to the end of that list, which may be on other lines or have members after it, and the first line of
+--- any other. The docs read the list and an alias's target from here ([`internal.cosmic.alias_members`]).
 local function type_signature(chunk: Ast.Chunk, lines: {string}, node: Ast.Node): string
+  local base = Node.base(node)
   local declared = Node.declared(node)
   local supers: {Ast.TypeName} = if declared ~= nil then declared.supers else {} end
   local listed: Ast.Node? = supers[#supers]
   -- A record's array part comes before the interface it lists.
   if listed == nil and node.kind == "Record" then listed = node.array end
-  if listed == nil then return line_at(lines, line_of(chunk, node)) end
-  return head_text(chunk, lines, Node.base(node).first, Node.base(listed).last)
+  if listed ~= nil then return head_text(chunk, lines, base.first, Node.base(listed).last) end
+  if node.kind == "Alias" or token_at(chunk.tokens, base.last).yend == token_at(chunk.tokens, base.first).y then
+    return head_text(chunk, lines, base.first, base.last)
+  end
+  return line_at(lines, line_of(chunk, node))
 end
 
 --- The head of a function declaration `stat`.
@@ -704,43 +708,10 @@ local function catalog_of(chunk: Ast.Chunk, scoped: Scopes.Scoped, docs: {Analyz
   return out
 end
 
---- A record field's declaration on one line, however many the source spent on it: from the line its type starts on to
---- the end of its type. A comment inside the signature is left out, as it would swallow the words after it once the
---- lines are joined.
-local function field_signature(chunk: Ast.Chunk, lines: {string}, member: Ast.Member): string
-  local tokens = chunk.tokens
+--- A record member's declaration on one line, however many the source spent on it and whatever else its line holds.
+local function member_signature(chunk: Ast.Chunk, lines: {string}, member: Ast.Member): string
   local base = Node.base(member)
-  local start = base.first
-  if (member.kind == "FieldDecl") then
-    start = Node.base(member.type).first
-  end
-  local first, last = token_at(tokens, start), token_at(tokens, base.last)
-  if last.yend == first.y then
-    return line_at(lines, first.y)
-  end
-  -- Where a comment starts on each line the type spans.
-  local comment_at: mut {integer: integer} = {}
-  for at = start + 1, base.last do
-    for _, comment in ipairs(tokens.comments[at] or {}) do
-      if comment_at[comment.y] == nil then
-        comment_at[comment.y] = comment.x
-      end
-    end
-  end
-  local parts: mut {string} = {}
-  for line_no = first.y, last.yend do
-    local line = lines[line_no] or ""
-    local to = #line
-    if line_no == last.yend then
-      to = last.xend
-    end
-    local cut = comment_at[line_no]
-    if cut ~= nil and line_no ~= last.yend and cut - 1 < to then
-      to = cut - 1
-    end
-    parts[#parts + 1] = line:sub(1, to)
-  end
-  return String.trim((table.concat(parts, " "):gsub("%s+", " ")))
+  return head_text(chunk, lines, base.first, base.last)
 end
 
 --- The kind a type declaration is documented as.
@@ -770,7 +741,7 @@ local function members_docs(chunk: Ast.Chunk, lines: {string}, symbol: string, m
         if pass == (if meta then 2 else 1 end) then
           local name = symbol .. "." .. member.name.name
           table.insert(out, { symbol = name, source_symbol = name, exported = false,
-            kind = if meta then "metamethod" else "field" end, signature = field_signature(chunk, lines, member),
+            kind = if meta then "metamethod" else "field" end, signature = member_signature(chunk, lines, member),
             text = doc_text(member.doc), line = first_token(chunk, member.type).y })
         end
       elseif pass == 1 and nested ~= nil and ((member.kind == "Record") or (member.kind == "Interface") or (member.kind == "Class") or
@@ -782,7 +753,7 @@ local function members_docs(chunk: Ast.Chunk, lines: {string}, symbol: string, m
       elseif pass == 1 and nested ~= nil then
         local name = symbol .. "." .. nested.name.name
         table.insert(out, { symbol = name, source_symbol = name, exported = false, kind = "field",
-          signature = field_signature(chunk, lines, member), text = doc_text(nested.name.doc), line = line })
+          signature = member_signature(chunk, lines, member), text = doc_text(nested.name.doc), line = line })
       elseif (member.kind == "Method") then
         -- TODO: drop the metamethod half of this branch (`__x` is a method of a class), once the tree writes the
         -- `__close` of a metatable as the metamethod field the new checker takes: the tree writes it as a
