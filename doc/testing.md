@@ -562,10 +562,10 @@ that it reads text (below). What a pure store holds and leaves out:
   comment or body, each token at its source line and column.
 - another exception to the first item: the sources of what a module in
   the closure declares it reads. Some modules hash other modules' sources
-  into an identity: the checker's readers, the analyzer, the readers of
-  the record-field uses, the links finder. Such a module requires one of
-  [`internal.build.reads.pipeline`], [`internal.build.reads.analyzer`],
-  [`internal.build.reads.receivers`] or [`internal.build.reads.links`] ([`internal.build.code_walk`]
+  into an identity: the checker's readers, the analyzer, the links
+  finder. Such a module requires one of
+  [`internal.build.reads.pipeline`], [`internal.build.reads.analyzer`] or
+  [`internal.build.reads.links`] ([`internal.build.code_walk`]
   holds the walks). A test importing it is given the source of the
   modules that walk reaches, and its key holds that source. A module that
   reads any other text ([`internal.build.reads.all`]: docs, uses, places, the
@@ -650,7 +650,7 @@ What a test declares to be given more than the pure store:
 What a module that reads other modules' text declares: it requires the marker
 of what it reads, and every test importing it is given that, keyed by it.
 [`internal.build.results`]: ../internal/build/results.tl
-[`internal.build.reads.pipeline`], [`internal.build.reads.analyzer`], [`internal.build.reads.receivers`] and
+[`internal.build.reads.pipeline`], [`internal.build.reads.analyzer`] and
 [`internal.build.reads.links`] ([`internal.build.code_walk`]) name a walk of sources, and a test
 importing the module is given the sources that walk reaches. [`internal.build.reads.all`]
 (docs, uses, places, the language server) gives every test importing it the
@@ -1766,7 +1766,6 @@ Other rules:
 [`internal.build.reads.analyzer`]: ../internal/build/reads/analyzer.tl
 [`internal.build.reads.links`]: ../internal/build/reads/links.tl
 [`internal.build.reads.pipeline`]: ../internal/build/reads/pipeline.tl
-[`internal.build.reads.receivers`]: ../internal/build/reads/receivers.tl
 [`internal.build.rebuild`]: ../internal/build/rebuild.tl
 [`internal.build.sandboxed_verdicts_test`]: ../internal/build/sandboxed_verdicts_test.tl
 [`internal.build.stamps`]: ../internal/build/stamps.tl
