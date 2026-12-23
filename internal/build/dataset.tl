@@ -205,7 +205,7 @@ local function cell_of(text: string): Json.Value
   if first == 48 then
     at = at + 1
   elseif first ~= nil and first >= 49 and first <= 57 then
-    at = text:find("%D", at) or #text + 1
+    at = text:find("%D", at) or (#text + 1)
   else
     return text
   end

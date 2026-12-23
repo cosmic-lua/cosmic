@@ -244,7 +244,7 @@ local function urlencoded_token(req: Types.Request): string?
     local stop = head:find("&", from, true)
     -- A field the peek cut short is not read.
     if stop == nil and #head == PEEK then break end
-    local pair = head:sub(from, (stop or #head + 1) - 1)
+    local pair = head:sub(from, (stop or (#head + 1)) - 1)
     local name, value = pair:match("^([^=]*)=(.*)$")
     if name == Csrf.FIELD then
       count = count + 1

@@ -9,10 +9,13 @@
 --- applicable (`requires`), and a host that refuses one skips them
 --- (Test.skip).
 
+local Child = require("cosmic.child")
+local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
+local ChildPolicy = require("internal.build.child_policy_fixture")
 local searchable = require("internal.build.searchable")
 local fixture = require("cmd.cosmic.sandbox_tool_fixture")
 
@@ -118,6 +121,104 @@ local function test_fd_hands_the_callers_descriptor_to_the_program(tmp: string)
   -- A descriptor the caller does not hold fails the start.
   local none = cosmic(tmp, { "sandbox", "--system", "--fd", "9", "--", "true" })
   assert(none.code == 125 and none.err:find("^cosmic: sandbox: ") ~= nil, tostring(none.code) .. none.err)
+end
+
+--- A log handed as `>> log 2>&1` is the program's to add to alone: it cannot empty it, though it holds a stream that
+--- writes to it, and what it writes to either stream is there in the order it wrote it.
+local function test_a_log_is_added_to_and_never_emptied(tmp: string)
+  searchable.open(tmp)
+  assert(Fs.write(tmp .. "/log", "history\n"))
+  local log = assert(sys.open(tmp .. "/log", sys.O_WRONLY | sys.O_APPEND))
+  local program = assert(Proc.executable())
+  local started = Test.cosmic({ "sandbox", "--cwd", "/", "--", program, "-e", [[
+local Fs = require("cosmic.fs")
+local sys = require("cosmic.sys")
+for number = 1, 20 do
+  assert(Fs.put(if number % 2 == 0 then Fs.stderr else Fs.stdout end, tostring(number) .. "\n"))
+end
+for fd = 1, 2 do
+  local emptied, _ = sys.ftruncate(fd, 0)
+  assert(not emptied)
+end
+]] }, { cwd = tmp, stdin = "null", stdout = log, stderr = log, timeout_ns = Clock.seconds(60) })
+  local result = assert(Child.run(started.argv, started.options))
+  local _, _ = sys.close(log)
+  local want: mut {string} = { "history" }
+  for number = 1, 20 do
+    want[#want + 1] = tostring(number)
+  end
+  local text = assert(Fs.read(tmp .. "/log"))
+  if result.code == 125 and ChildPolicy.unsandboxable(text) then Test.skip(text) end
+  assert(result.code == 0 and text == table.concat(want, "\n") .. "\n", tostring(result.code) .. ": " .. text)
+end
+
+--- A signal ends a run whose output is copied to a log, by that signal, though its program would not end by it.
+local function test_a_signal_ends_a_run_that_copies_to_a_log(tmp: string)
+  searchable.open(tmp)
+  local log = assert(sys.open(tmp .. "/log", sys.O_WRONLY | sys.O_CREAT | sys.O_APPEND, 0x1a4))
+  local started = Test.cosmic({ "sandbox", "--system", "--programs", "--", "sh", "-c", "trap '' TERM; echo up; sleep 60" },
+    { cwd = tmp, stdin = "null", stdout = log, stderr = log, timeout_ns = Clock.seconds(60) })
+  local run <close> = assert(Child.start(started.argv, started.options))
+  local _, _ = sys.close(log)
+  while assert(Fs.read(tmp .. "/log")) ~= "up\n" do
+    if assert(run:try_wait()).finished then
+      local said = assert(Fs.read(tmp .. "/log"))
+      if ChildPolicy.unsandboxable(said) then Test.skip(said) end
+      error(said)
+    end
+    assert(Clock.sleep(Clock.ms(5)))
+  end
+  assert(sys.kill(run.pid, sys.SIGTERM))
+  local ended = assert(run:wait())
+  assert(ended.signal == sys.SIGTERM, tostring(ended.code))
+end
+
+--- What `cosmic sandbox` with `options` gives for `script`, run by sh, its output the log `tmp`/log.
+local function logged(tmp: string, options: {string}, script: string): Child.Result, string
+  searchable.open(tmp)
+  local log = assert(sys.open(tmp .. "/log", sys.O_WRONLY | sys.O_CREAT | sys.O_APPEND, 0x1a4))
+  local argv: mut {string} = { "sandbox", "--system", "--programs" }
+  table.move(options, 1, #options, #argv + 1, argv)
+  for _, word in ipairs({ "--", "sh", "-c", script }) do
+    argv[#argv + 1] = word
+  end
+  local started = Test.cosmic(argv, { cwd = tmp, stdin = "null", stdout = log, stderr = "capture",
+    timeout_ns = Clock.seconds(60) })
+  local result = assert(Child.run(started.argv, started.options))
+  local _, _ = sys.close(log)
+  local err = result.stderr or ""
+  if result.code == 125 and ChildPolicy.unsandboxable(err) then Test.skip(err) end
+  return result, assert(Fs.read(tmp .. "/log"))
+end
+
+--- A process that the program leaves behind, writing to the log for good, holds the run no longer than its limit.
+local function test_what_a_program_leaves_behind_ends_with_the_limit(tmp: string)
+  -- It ends by itself too: it is no child of the test's to stop.
+  local left = "setsid sh -c 'for i in $(seq 200); do echo x || exit; sleep 0.1; done' & "
+  local ended, text = logged(tmp, { "--timeout", "3" }, left .. "sleep 0.3; exit 3")
+  assert(ended.code == 3 and text:find("x\n", 1, true) ~= nil and #text < 300, tostring(ended.code) .. ": " .. text)
+  local late, more = logged(tmp, { "--timeout", "1" }, left .. "sleep 60")
+  assert(late.code == 124 and #more < 460, tostring(late.code) .. ": " .. more)
+end
+
+--- A limit on a file's size holds a log, though the program writes it through a pipe.
+local function test_file_bytes_holds_a_log(tmp: string)
+  assert(Fs.write(tmp .. "/log", "history\n"))
+  local ran, text = logged(tmp, { "--file-bytes", "1000" }, "head -c 500000 /dev/zero | tr '\\0' x")
+  assert(#text == 1000 and text:sub(1, 9) == "history\nx", tostring(#text))
+  -- The shell's own status, that of its last program, which the closed pipe ended.
+  assert(ran.code == 128 + sys.SIGPIPE and (ran.stderr or ""):find("standard output: the file is at the policy's limits.file_bytes, 1000", 1, true) ~= nil,
+    tostring(ran.code) .. tostring(ran.stderr))
+end
+
+--- `--fd` hands no log: nothing here copies to it.
+local function test_fd_refuses_a_file_open_for_appending(tmp: string)
+  assert(Fs.write(tmp .. "/log", "history\n"))
+  local log = assert(sys.open(tmp .. "/log", sys.O_WRONLY | sys.O_APPEND))
+  local ran = cosmic(tmp, { "sandbox", "--system", "--fd", "5", "--", "true" }, { [5] = log })
+  local _, _ = sys.close(log)
+  assert(ran.code == 125 and ran.err:find("descriptor 5 is a file open for appending", 1, true) ~= nil,
+    tostring(ran.code) .. ran.err)
 end
 
 local function test_cwd_starts_the_program_there_and_relative_paths_are_its(tmp: string)

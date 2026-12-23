@@ -62,6 +62,31 @@ local function test_post_sends_a_secret_as_basic_credentials()
   -- RFC 6749 section 2.3.1: each half form-encoded, then joined.
   assert(one.headers["Authorization"] == "Basic " .. Codec.base64("id%3Ax:s+e%2Bcret"), one.headers["Authorization"])
   assert(one.form["client_id"] == nil)
+  assert(Oauth.post("https://auth.example/token", {}, { client_id = "id:x", client_secret = "s e+cret", secret_in_form = true,
+    timeout_ns = Clock.seconds(1), request = sender(seen, reply(200, "{}")) }))
+  local two = assert(seen[2])
+  assert(two.headers["Authorization"] == nil and two.form["client_id"] == "id:x" and two.form["client_secret"] == "s e+cret")
+end
+
+local function test_document_reads_an_object_and_leaves_a_status_to_the_caller()
+  local asked = 0
+  local function ask(status: integer, body: string): (Oauth.Document) | (nil, Failure)
+    return Oauth.document("https://auth.example/doc", { timeout_ns = Clock.seconds(1),
+      request = function(method: string, url: string, opts: Http.RequestOptions): (Http.Reply) | (nil, Failure)
+        asked = asked + 1
+        assert(method == "GET" and url == "https://auth.example/doc" and opts.follow == false and opts.max_bytes == 65536)
+        return reply(status, body)
+      end })
+  end
+  local got = assert(ask(200, '{"issuer":"a"}'))
+  assert(got.status == 200 and assert(got.object)["issuer"] == "a")
+  local none = assert(ask(404, "not found"))
+  assert(none.status == 404 and none.object == nil)
+  for _, body in ipairs({ "[1]", "nope", "" }) do
+    local refused, why = ask(200, body)
+    assert(refused == nil and why.message ~= "", body)
+  end
+  assert(asked == 5)
 end
 
 local function test_tokens_reads_a_grant()

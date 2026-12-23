@@ -15,6 +15,7 @@
 --- [`Stun.response`] and [`Stun.parse_request`] are the server's side,
 --- for a test.
 --- @public
+--- @computes
 
 local Failure = require("cosmic.failure")
 local Ip = require("internal.cosmic.ip")
@@ -72,7 +73,7 @@ end
 --- Whether `packet` looks like STUN: 20 bytes or more, the top two bits
 --- of its first byte clear, and the magic cookie at bytes 5 to 8.
 function Stun.is(packet: string): boolean
-  return #packet >= HEADER_BYTES and packet:byte(1)! & 0xc0 == 0 and packet:sub(5, 8) == COOKIE
+  return #packet >= HEADER_BYTES and (packet:byte(1)! & 0xc0) == 0 and packet:sub(5, 8) == COOKIE
 end
 
 --- Whether `packet` looks like a STUN binding message, request or

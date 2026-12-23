@@ -11,6 +11,7 @@ local generate = require("internal.build.doctest.generate")
 local record doctest
   type Entry = generate.Entry
   type Block = markdown.Block
+  type FileWrite = generate.FileWrite
 
   --- A place in a doc: 1-based, the column counted in the doc's own text.
   record Place
@@ -47,6 +48,18 @@ function doctest.entries(source: string): {generate.Entry}?, string
     return nil, block_trouble
   end
   return generate.entries(blocks)
+end
+
+--- The files of each example of a doc that has any: the projects its `file=` blocks make.
+--- @param source string the doc's own markdown text
+--- @return {{generate.FileWrite}} | nil nil on a grammar error, as `extract`
+--- @return string why
+function doctest.projects(source: string): {{generate.FileWrite}}?, string
+  local blocks, block_trouble = markdown.parse_blocks(source)
+  if blocks == nil then
+    return nil, block_trouble
+  end
+  return generate.projects(blocks)
 end
 
 --- What a line of a source `extract` made is of the doc.

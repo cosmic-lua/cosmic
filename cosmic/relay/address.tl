@@ -197,7 +197,7 @@ local function classify(b: {integer}, own: {{integer}}): string?
   for _, prefix in ipairs(PREFIXES) do
     if prefix.class ~= "metadata" and Ip.contains(prefix.prefix, bytes) then return prefix.class end
   end
-  if #b == 16 and b[1] & 0xe0 ~= 0x20 then return "nonglobal" end
+  if #b == 16 and (b[1] & 0xe0) ~= 0x20 then return "nonglobal" end
   return nil
 end
 

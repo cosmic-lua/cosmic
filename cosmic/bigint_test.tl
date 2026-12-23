@@ -730,7 +730,7 @@ local function test_arithmetic_for_secrets_agrees_with_the_plain_functions_acros
   for _, modulus_length in ipairs{ 1, 2, 7, 8, 9, 15, 16, 17, 24, 25 } do
     local modulus = drawn(("modulus %d"):format(modulus_length), modulus_length)
     local odd = modulus:sub(1, -2) .. string.char(assert(modulus:byte(-1)) | 1)
-    local even = modulus:sub(1, -2) .. string.char(assert(modulus:byte(-1)) & 254 | 2)
+    local even = modulus:sub(1, -2) .. string.char((assert(modulus:byte(-1)) & 254) | 2)
     for _, x_length in ipairs{ 0, 1, 7, 8, 9, 16, 17, 33 } do
       for _, y_length in ipairs{ 0, 3, 8, 15, 16, 40 } do
         local x = drawn(("x %d %d"):format(modulus_length, x_length), x_length)

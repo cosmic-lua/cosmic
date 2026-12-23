@@ -183,9 +183,9 @@ local function key_text(jwk: {string: Json.Value}): Jose.Jwk?, string
       return nil, "jose: the RSA key's n or e has a leading zero"
     end
     if #n < 256 or #n > 512 then return nil, "jose: an RSA key is from 2048 to 4096 bits" end
-    if (n:byte(#n) or 0) & 1 == 0 then return nil, "jose: the RSA key's modulus is even" end
+    if ((n:byte(#n) or 0) & 1) == 0 then return nil, "jose: the RSA key's modulus is even" end
     local last = e:byte(#e) or 0
-    if #e > 8 or (#e == 1 and last < 3) or last & 1 == 0 then
+    if #e > 8 or (#e == 1 and last < 3) or (last & 1) == 0 then
       return nil, "jose: the RSA key's exponent is out of range"
     end
     alg, public = "RS256", Der.sequence(Der.unsigned(n), Der.unsigned(e))
@@ -365,7 +365,7 @@ local function date(claims: {string: Json.Value}, name: string): (integer | bool
   local value = claims[name]
   if value == nil then return nil end
   if value is number then
-    if math.type(value) ~= "integer" and not (value >= -2 ^ 63 and value < 2 ^ 63) then
+    if math.type(value) ~= "integer" and not (value >= -(2 ^ 63) and value < 2 ^ 63) then
       return false
     end
     return math.floor(value)
@@ -418,7 +418,7 @@ local function verify_jwt_text(token: string, keys: {Jose.Jwk}, opts: Jose.JwtOp
   if not for_us then return nil, "jose: the token is not for the audience " .. opts.audience end
   local sub = claims["sub"]
   if not sub is string or sub == "" then return nil, "jose: the token names no sub" end
-  local now = opts.now or Clock.now_ns() // 1000000000
+  local now = opts.now or (Clock.now_ns() // 1000000000)
   local leeway = opts.leeway_seconds or 60
   local exp, nbf, iat = date(claims, "exp"), date(claims, "nbf"), date(claims, "iat")
   if exp == false or nbf == false or iat == false then

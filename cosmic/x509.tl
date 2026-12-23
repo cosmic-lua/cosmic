@@ -181,7 +181,7 @@ end
 --- which no dotted form equals: such a one is never one asked about.
 local function dotted(content: string): string?
   if #content == 0 then return nil end
-  local valid = (content:byte(#content) or 0x80) & 0x80 == 0 and content:find("[\0-\127]\128") == nil and
+  local valid = ((content:byte(#content) or 0x80) & 0x80) == 0 and content:find("[\0-\127]\128") == nil and
     content:byte(1) ~= 0x80
   if not valid then return nil end
   local arcs: mut {string} = {}
@@ -191,7 +191,7 @@ local function dotted(content: string): string?
     if arc == 0 and byte == 0x80 then return nil end
     if arc > (math.maxinteger >> 7) then return "x" .. Codec.hex(content) end
     arc = (arc << 7) | (byte & 0x7f)
-    if byte & 0x80 == 0 then
+    if (byte & 0x80) == 0 then
       if #arcs == 0 then
         local first = if arc < 40 then 0 elseif arc < 80 then 1 else 2 end
         arcs[#arcs + 1] = tostring(first)

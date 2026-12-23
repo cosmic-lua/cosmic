@@ -1,3 +1,4 @@
+local Archive = require("cosmic.archive")
 local Child = require("cosmic.child")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
@@ -1461,16 +1462,55 @@ local function test_publish_vendor_libs_makes_the_release_of_the_key(tmp: string
     local line = assert(r.log[i])
     assert(not line:match("^POST") and not line:match("^UPLOAD") and not line:match("^PATCH"), line)
   end
-  -- Other bytes of the same key are a warning, not a failure.
-  local other = vendor_dir(tmp .. "/other")
-  write(other .. "/vendor-libs-x86_64-linux.tar.zst", "rebuilt")
-  local pin = read(other .. "/vendor-libs.pin"):gsub(Hash.hex_sha256("bundle of x86_64-linux"),
-    Hash.hex_sha256("rebuilt"))
-  write(other .. "/vendor-libs.pin", pin)
-  r.temp = tmp .. "/runner-third"
-  assert(Fs.mkdirs(r.temp))
-  local warned = Prerelease.publish_vendor_libs(publisher(r), other)
-  assert(warned:match("^::warning::") and warned:find("not the same bytes", 1, true), warned)
+end
+
+--- Bundles of a published key are held to it by the libraries in them:
+--- archives written otherwise pass, and a library of other bytes, or one
+--- more or fewer, is refused.
+local function test_publish_vendor_libs_refuses_other_libraries_of_a_published_key(tmp: string)
+  local r = repo(tmp)
+  --- A [`vendor_dir`] whose x86_64 bundle is an archive of `files`, in order.
+  local function packed(name: string, files: {{string}}): string
+    local dir = vendor_dir(tmp .. "/" .. name)
+    local bundle = dir .. "/vendor-libs-x86_64-linux.tar.zst"
+    assert(Fs.remove(bundle))
+    local writer = assert(Archive.create(bundle, { deterministic = true }))
+    for _, file in ipairs(files) do
+      assert(writer:add_file(file[1]!, file[2]!))
+    end
+    assert(writer:close())
+    write(dir .. "/vendor-libs.pin", (read(dir .. "/vendor-libs.pin"):gsub(Hash.hex_sha256("bundle of x86_64-linux"),
+      Hash.hex_sha256(read(bundle)))))
+    -- The other target's bundle is an archive too.
+    local mac = dir .. "/vendor-libs-aarch64-macos.tar.zst"
+    assert(Fs.remove(mac))
+    local other = assert(Archive.create(mac, { deterministic = true }))
+    assert(other:add_file("libcosmic-lua.a", "mac lua"))
+    assert(other:close())
+    write(dir .. "/vendor-libs.pin", (read(dir .. "/vendor-libs.pin"):gsub(Hash.hex_sha256("bundle of aarch64-macos"),
+      Hash.hex_sha256(read(mac)))))
+    return dir
+  end
+  local runs = 0
+  local function publishes(dir: string): string
+    runs = runs + 1
+    r.temp = tmp .. "/runner-" .. tostring(runs)
+    assert(Fs.mkdirs(r.temp))
+    return Prerelease.publish_vendor_libs(publisher(r), dir)
+  end
+  local lua, sqlite = { "libcosmic-lua.a", "lua" }, { "libcosmic-sqlite.a", "sqlite" }
+  publishes(packed("first", { lua, sqlite }))
+  local before = read(r.temp .. "/../first/vendor-libs.pin")
+  local reordered = packed("reordered", { sqlite, lua })
+  assert(read(reordered .. "/vendor-libs.pin") ~= before, "the archives are the same bytes")
+  assert(publishes(reordered) == "vendor libraries already published and verified: " .. vendor_tag)
+  for name, files in pairs({ changed = { lua, { "libcosmic-sqlite.a", "rebuilt" } }, fewer = { lua },
+      more = { { "libcosmic-aaa.a", "new" }, lua, sqlite } }) do
+    refused(if name == "more" then "libcosmic-aaa.a" else "libcosmic-sqlite.a" end ..
+        " in vendor-libs-x86_64-linux.tar.zst is not what this run compiled",
+      function() publishes(packed(name, files)) end)
+  end
+  assert(#r.releases == 1 and #assert(r.releases[1]).assets == 3, logged(r))
 end
 
 local function test_publish_vendor_libs_resumes_a_draft(tmp: string)

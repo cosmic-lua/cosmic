@@ -57,7 +57,7 @@ local function test_cosmic_s_own_tool_is_named_and_copied(tmp: string)
   local again, copy_trouble = embed.tree_tool(root, out)
   assert(again == tool, copy_trouble)
   assert(assert(Fs.read(out .. "/cosmic")) == assert(Fs.read(tool)), "the copy differs from the tool")
-  assert(assert(Fs.stat(out .. "/cosmic")).mode & 0x49 == 0x49, "the copy is not executable")
+  assert((assert(Fs.stat(out .. "/cosmic")).mode & 0x49) == 0x49, "the copy is not executable")
 end
 
 --- A tree no boot has written a tool for names none, says which boot writes it, and writes no copy.

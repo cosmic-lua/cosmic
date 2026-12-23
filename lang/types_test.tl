@@ -1166,7 +1166,7 @@ local function test_a_type_that_shares_its_parts_has_a_weight_and_text_only_as_l
   local text = Types.encode(small)
   assert(s:decode(text) == small and #text > 10000)
   local big = shared_chain(w, 60)
-  assert(big.weight == 1 << 40, "the weight saturates")
+  assert(big.weight == (1 << 40), "the weight saturates")
   assert(raises(function() local _ = Types.encode(big) end, "too large"))
   assert(raises(function()
     local _ = Types.encode_declaration(s:declare("record", "m", { "Huge" }, 0))

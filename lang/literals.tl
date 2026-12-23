@@ -510,7 +510,7 @@ local function read_pack(format: string): Literals.PackRead
         if align > s.max_align then
           align = s.max_align
         end
-        if align & (align - 1) ~= 0 then
+        if (align & (align - 1)) ~= 0 then
           pack_stop(s, "an option asks for an alignment of " .. tostring(align) .. " (" .. at(at_i) .. "), and Lua raises " ..
               "\"format asks for alignment not power of 2\"", "use a size that is a power of 2 under `!`")
         end

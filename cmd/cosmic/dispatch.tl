@@ -438,30 +438,7 @@ end
 --- cmd/cosmic/json.tl says why.
 local function spec_of(word: string): verb_spec.Spec?
   if word == "help" then return require("cmd.cosmic.help").spec end
-  local found = require("cmd.cosmic.verb_list").find(word)
-  if found ~= nil and found.fresh == true then
-    local inner = found.run
-    local reads = found.reads == true
-    -- A tool older than the tree rebuilds first ([`internal.build.reboot`]).
-    found = {
-      name = found.name,
-      run = function(argv: {string}): integer
-        local stale = require("cmd.cosmic.stale").exit(argv, reads)
-        if stale ~= nil then
-          return stale
-        end
-        return inner(argv)
-      end,
-      bare = found.bare,
-      fresh = found.fresh,
-      reads = found.reads,
-      recheck_on_refusal = found.recheck_on_refusal,
-      summarizes_failure = found.summarizes_failure,
-      guide = found.guide,
-      tests = found.tests,
-    }
-  end
-  return found
+  return require("cmd.cosmic.verb_list").find(word)
 end
 
 local record Dispatch
@@ -479,16 +456,6 @@ end)
 local function load_removed_catalog()
   local _, _ = pcall(require, "cosmic.removed")
 end
-
---- The flags of earlier releases that were the command line's first word, each with what replaced it. Only the first
---- word is asked: `cosmic test --check-types` is a current flag of a verb.
-local RETIRED_FLAGS <const>: {string: string} = {
-  ["--make"] = "use `cosmic build` to build a program, or `cosmic test` to run a tree's tests",
-  ["--docs"] = "use `cosmic docs`",
-  ["--check-types"] = "use `cosmic test`, which checks the tree's types as it builds (`cosmic test --check-types` also " ..
-    "checks the values at run time)",
-  ["--check-format"] = "use `cosmic check`",
-}
 
 --- `cosmic --profile <dir> <command...>`: runs the command with `COSMIC_PROFILE=<dir>`, so each cosmic process
 --- of it writes `<dir>/<pid>.prof` (`cosmic help profile`). The core reads the variable as it starts, before any
@@ -663,13 +630,12 @@ function Dispatch.main(argv: {string}): integer
   local sys = require("cosmic.sys")
   local verb = if word == nil or word == "-h" or word == "--help" then "help" else word end
   local chosen = spec_of(verb)
-  -- TODO: give the rest of the verbs the line Flags.dispatch read (their spec's `parsed`, as time, rand, qr, hash,
-  -- fetch, acme, cache, archive, tailscale, mcp, release, codec, compile and profile take it) and delete each one's
-  -- own parse of it: until then a line is parsed twice, to the same result. agent reads its
-  -- subcommands itself still; json reads its raw line for where `--` fell; a tree verb's line is rewritten by
-  -- its move after it is read. `sql`, which says more of its usage than one line (a line a subcommand), needs its
-  -- subcommands in cmd/cosmic/help/sql.tl first, as `time` has them. A `fresh` verb (`bom`) and `todos` keep
-  -- reading their own lines whatever is done: they rebuild a stale tool first.
+  -- TODO: give `json` and `sql` the line Flags.dispatch read (their spec's `parsed`, as the other verbs take it) and
+  -- delete each one's own parse of it: until then a line is parsed twice, to the same result. json reads its raw line
+  -- for where `--` fell. `sql`, which says more of its usage than one line (a line a subcommand), needs its
+  -- subcommands in cmd/cosmic/help/sql.tl first, as `time` has them. A line that names a program (`mcp`,
+  -- `tailscale run`) is read again too, whole: the words before the program are all that is read here.
+  -- `sandbox`, `bom` and `todos` keep reading their own lines whatever is done.
   -- `-e`, `--standalone` and `--version` stay outside Flags.dispatch on purpose: they load neither cosmic.flags
   -- nor cmd.cosmic.cli (internal/build/dispatch_tool_test.tl holds `-e` to it), being what runs when the tree cannot build.
 
@@ -760,9 +726,16 @@ function Dispatch.main(argv: {string}): integer
       log:complain(verb .. " runs in " .. moved.root ..
           ", the tree this directory is in;\n  paths below are relative to " .. moved.root)
       argv = moved.argv
+      -- No verb that is moved and takes the line read (`parsed`) runs a program, so the whole line is the verb's.
+      own = argv
     end
   end
   if chosen ~= nil then
+    -- Before the verb's line is read: a stale tool would refuse an option the tree added.
+    if chosen.fresh == true then
+      local stale = require("cmd.cosmic.stale").exit(argv, chosen.reads == true)
+      if stale ~= nil then return stale end
+    end
     -- A verb that writes and checks the tool as it goes holds it to
     -- cosmic's own tree alone; in a project it is held to its checkout
     -- here ([`reboot.checkout_exit`]). A fresh verb and one that only
@@ -780,46 +753,43 @@ function Dispatch.main(argv: {string}): integer
     end
     -- The verb's line is read by Flags.dispatch first, as a program's command is, so every verb refuses a
     -- mistyped option alike, naming the one meant and its usage; the verb then runs the line it read (its spec's `parsed`), or reads the line it was given.
-    local code = 2
-    local vetted = command ~= nil and typed_by_name and chosen.fresh ~= true and chosen.own_line ~= true
+    local code: integer
+    local vetted = command ~= nil and typed_by_name and chosen.own_line ~= true
     local refusal = ""
     local read: verb_spec.Read? = nil
     if command ~= nil and vetted then
       refusal, read = require("cmd.cosmic.verb_spec").read(verb, command, own)
     end
+    -- Whether a refusal (exit 2) may be a stale tool's, of an option the tree added: such a tool rebuilds, and runs
+    -- the line again, here.
+    local rechecks = not chosen.bare and chosen.fresh ~= true and chosen.recheck_on_refusal ~= false
+    local function rebuilt(): integer?
+      return require("internal.build.reboot").stale_exit(argv, chosen.reads == true)
+    end
     local parsed = chosen.parsed
     if refusal ~= "" then
+      -- Asked before the refusal is said, so the rebuilt tool alone says whether the line is refused.
+      local stale = if rechecks then rebuilt() else nil end
+      if stale ~= nil then return stale end
       log:complain(refusal)
-    elseif parsed ~= nil and read ~= nil and own == argv then
-      -- The verb runs the line Flags.dispatch read, not a parse of its own. A line a tree verb's move rewrote,
-      -- or one a program's words were cut from, is a new table, and the verb reads that itself.
+      return logger.verdict(verb, 2)
+    end
+    if parsed ~= nil and read ~= nil and own == argv then
+      -- The verb runs the line Flags.dispatch read, not a parse of its own. One a program's words were cut from is a
+      -- new table, and the verb reads that itself.
       code = parsed(read)
     else
-      code = chosen.run(argv)
+      code = assert(chosen.run, verb .. " runs its own line, or the one read")(argv)
     end
-    if code == 2 and not chosen.bare and chosen.fresh ~= true and chosen.recheck_on_refusal ~= false then
-      -- A verb may read its command line before it checks the tool is
-      -- as new as the tree, and an option the tree added is one a stale
-      -- tool refuses: it rebuilds and runs the line again here instead.
-      -- TODO: hold the stale tool's usage complaint until this check has
-      -- run: a line the rebuilt tool refuses too is complained about
-      -- twice, once by each tool, and one it takes still shows the stale
-      -- tool's refusal above the rebuild. Each verb would check
-      -- staleness before reading its command line, or complain through
-      -- a logger that holds usage lines back until main flushes them.
-      local stale = require("internal.build.reboot").stale_exit(argv, chosen.reads == true)
-      if stale ~= nil then
-        code = stale
-      end
+    if code == 2 and rechecks then
+      -- TODO: hold what a verb says itself of a line Flags.dispatch took (two options that exclude each other) until
+      -- this check has run: a stale tool's refusal shows above the rebuild, and again where the rebuilt tool refuses
+      -- the line too. It waits on a logger that holds a verb's refusal back until main flushes it.
+      code = rebuilt() or code
     end
     return logger.verdict(verb, code)
   end
   if verb:sub(1, 1) == "-" then
-    local retired = RETIRED_FLAGS[verb]
-    if retired ~= nil then
-      log:complain("cosmic " .. verb .. " was removed: " .. retired)
-      return 2
-    end
     local hint = require("cmd.cosmic.verb_list").hints[verb]
     if hint ~= nil then
       log:complain("no such option: " .. verb .. "; " .. hint)

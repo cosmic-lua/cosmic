@@ -27,7 +27,7 @@ local STAGED <const>: {string} = { "^%.core%.%w+$", "^%.stub%.%w+$", "^%.verifie
 function launcher_cores.retire(leaf: string, keep: string, now: integer, procs?: string): {string}
   local removed: mut {string} = {}
   local own, _ = sys.lstat(leaf)
-  if own == nil or own.kind ~= "dir" or own.uid ~= sys.getuid() or own.mode & 0x12 ~= 0 then
+  if own == nil or own.kind ~= "dir" or own.uid ~= sys.getuid() or (own.mode & 0x12) ~= 0 then
     return removed
   end
   if not retire.begin(leaf .. "/" .. retire.PASS, now) then return removed end

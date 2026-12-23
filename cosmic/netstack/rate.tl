@@ -50,7 +50,7 @@ local class Estimate
       self.best, self.since = 0, now
     end
     local unqueued = self.least + self.least // SLACK
-    if rtt > unqueued then came = came * unqueued // rtt end
+    if rtt > unqueued then came = (came * unqueued) // rtt end
     self.best = math.max(self.best, came)
   end
 

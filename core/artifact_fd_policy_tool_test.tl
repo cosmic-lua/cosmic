@@ -23,7 +23,7 @@ local function test_a_link_swapped_after_the_check_changes_nothing_under_promise
   -- these: the test's directory is opened to it. The core, in a cache
   -- of the host's, is not this test's to chmod.
   local core = sys.stat(ArtifactFd.program_of(relaunch))
-  if sys.getuid() == 0 and (core == nil or core.mode & 5 ~= 5) then
+  if sys.getuid() == 0 and (core == nil or (core.mode & 5) ~= 5) then
     Test.skip("the core " .. ArtifactFd.program_of(relaunch) .. " is not open to the user a root runner's " ..
         "policy child runs as")
     return

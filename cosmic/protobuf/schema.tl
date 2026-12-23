@@ -61,6 +61,7 @@
 --- `fixed32`. A record that holds itself through its own fields, which no `decode` returns, has no bytes: `encode`
 --- of one does not return.
 --- @public
+--- @computes
 
 local Failure = require("cosmic.failure")
 local Protobuf = require("cosmic.protobuf")
@@ -447,7 +448,7 @@ end
 
 --- Whether the number has a length-delimited field, which an embedded message is.
 local function embedded(r: Schema.Reading, number: integer): boolean
-  return r.message:wires(number) & (1 << LEN) ~= 0
+  return (r.message:wires(number) & (1 << LEN)) ~= 0
 end
 
 local function message<T is Some>(r: Schema.Reading, number: integer, field: string,

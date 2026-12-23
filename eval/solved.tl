@@ -107,9 +107,9 @@ function Solved.against(base: {Solved.Run}, runs: {Solved.Run}): Solved.Ratio?
     if one ~= nil then drawn[#drawn + 1] = one end
   end
   -- A draw where an arm solved nothing has no ratio, and an interval that left many out would be too narrow.
-  if #drawn < DRAWS * 99 // 100 then return { ratio = found } end
+  if #drawn < (DRAWS * 99) // 100 then return { ratio = found } end
   table.sort(drawn)
-  return { ratio = found, interval = { low = drawn[#drawn * 25 // 1000]!, high = drawn[#drawn * 975 // 1000]! } }
+  return { ratio = found, interval = { low = drawn[(#drawn * 25) // 1000]!, high = drawn[(#drawn * 975) // 1000]! } }
 end
 
 return Solved

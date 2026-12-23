@@ -7,6 +7,7 @@
 ---     assert(Sse.read(function(): (string | false) | (nil, Failure) return response:read() end,
 ---       function(data: string): (boolean) | (nil, Failure) print(data); return true end))
 --- @public
+--- @computes
 
 local Failure = require("cosmic.failure")
 

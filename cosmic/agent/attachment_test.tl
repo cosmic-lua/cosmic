@@ -169,7 +169,7 @@ end
 
 local function test_one_prompt_past_the_total_is_told_to_send_less()
   local image = assert(Attachment.new(PNG))
-  local exact = Attachment.SESSION_MAX - (#PNG + 2) // 3 * 4
+  local exact = Attachment.SESSION_MAX - ((#PNG + 2) // 3) * 4
   local held: {Json.Value} = { { role = "user", content = Json.array({
     { type = "input_audio", input_audio = { data = string.rep("A", exact), format = "wav" } } }) } }
   assert(Attachment.carried(held) == exact)

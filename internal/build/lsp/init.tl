@@ -35,11 +35,8 @@
 --- fails ([`lsp.listening`]): an editor connects again and opens its documents
 --- again. Complaints go to standard error as `cosmic: lsp: ...`.
 
-local Verb = require("cmd.cosmic.help.lsp")
 local Clock = require("cosmic.clock")
-local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
-local Ip = require("internal.cosmic.ip")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Stream = require("cosmic.stream")
@@ -51,8 +48,8 @@ local protocol = require("internal.build.lsp.protocol")
 local session = require("internal.build.lsp.session")
 
 local record lsp
-  --- Runs `cosmic lsp` on its arguments and returns its exit status ([`cmd/cosmic/lsp.tl`] registers it).
-  run: function(argv: {string}): integer
+  --- Serves until its editor, or a signal, ends it ([`cmd/cosmic/lsp.tl`] reads the command line).
+  serve: function(listeners: {Net.Address}, argv: {string}): integer
   --- How a session holds its tool to the tree ([`lsp.reentry`] says how).
   reentry: function(recheck: function(root: string, before_enter: function(): {string:string}?, string): integer?,
     release: function(), seen?: fresh_tool.Seen): function(root: string, state: function(): handoff.Session): integer?
@@ -68,24 +65,6 @@ local record lsp
 
   --- Listens at `listeners` until a signal and returns the exit status ([`lsp.listening`] says how it starts again).
   listening: function(root: string, listeners: {Net.Address}, holding: lsp.Holding, replaced_for?: string): integer
-end
-
-local spec = Verb.spec or {}
-
---- The address `--listen` names: `port` alone is the loopback's, and a
---- host is a numeric IPv4 address or an IPv6 one in brackets.
-local function listen_address(word: string): Net.Address?
-  local host, port = word:match("^%[(.+)%]:(%d+)$")
-  if host ~= nil and Ip.ipv6(host) == nil then return nil end
-  if host == nil then
-    host, port = word:match("^([^:]+):(%d+)$")
-    if host ~= nil and Ip.ipv4(host) == nil then return nil end
-  end
-  if host == nil then host, port = "127.0.0.1", word:match("^(%d+)$") end
-  if port == nil then return nil end
-  local number = math.tointeger(tonumber(port))
-  if number == nil or number > 65535 then return nil end
-  return Net.tcp(host, number)
 end
 
 --- Where `address` listens, as a person reads it.
@@ -313,33 +292,10 @@ function lsp.reentry(recheck: function(root: string, before_enter: function(): {
   end
 end
 
---- Runs the command line `argv`, `lsp` at slot 1, and returns the exit
---- code.
-function lsp.run(argv: {string}): integer
+--- Serves the editors at `listeners`, or the one on standard input and output where there are none, and returns the exit
+--- code. `argv`, `lsp` at slot 1, is the line a rebuilt tool runs in this one's place.
+function lsp.serve(listeners: {Net.Address}, argv: {string}): integer
   local complain = bare.complainer("lsp", bare.err)
-  local refuse = Flags.refuser(Verb, "cosmic lsp", complain)
-  local parsed, trouble = Flags.parse(argv, 2, spec)
-  if parsed == nil then return refuse(tostring(trouble)) end
-  local given = parsed.words[1]
-  if given ~= nil then
-    return refuse("takes no words, given " .. bare.shown(given))
-  end
-  local none: {string} = {}
-  local listeners: mut {Net.Address} = {}
-  for _, word in ipairs(parsed.all["--listen"] or none) do
-    local address = listen_address(word)
-    if address == nil then
-      return refuse("--listen takes [host:]port, a numeric IPv4 host or an IPv6 one in brackets, given " .. bare.shown(word))
-    end
-    listeners[#listeners + 1] = address
-  end
-  for _, path in ipairs(parsed.all["--socket"] or none) do
-    if path == "" then return refuse("--socket takes a file's path, given " .. bare.shown(path)) end
-    listeners[#listeners + 1] = Net.unix(path)
-  end
-  if parsed.set["--stdio"] == true and #listeners > 0 then
-    return refuse("--stdio serves one editor, and takes no --listen or --socket")
-  end
   local root, root_trouble = Fs.absolute(".")
   if root == nil then
     complain(tostring(root_trouble))
@@ -364,8 +320,8 @@ function lsp.run(argv: {string}): integer
     end
     return session.serve(resumed or session.new(root, options), input, bare.out, polled_input(input))
   end
-  for _, path in ipairs(parsed.all["--socket"] or none) do
-    local taken = socket_taken(path)
+  for _, address in ipairs(listeners) do
+    local taken = if address.kind == "unix" then socket_taken(address.path or "") else nil end
     if taken ~= nil then
       complain(taken)
       return bare.undone

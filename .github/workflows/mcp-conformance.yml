@@ -1,0 +1,51 @@
+# Flow-style YAML, held by internal/build/workflows_test.tl to what YAML and
+# JSON5 read alike; a longer script lives under .github/scripts/.
+{
+  name: "mcp-conformance",
+
+  # The official MCP conformance suite against cosmic.mcp, as a client and as
+  # a server (test/mcp_conformance/run.tl). It fails where a check that the
+  # specification requires fails and test/mcp_conformance/failures.yml does
+  # not list it. The suite is an npm
+  # package, held with all it needs to the digests of
+  # test/mcp_conformance/package-lock.json, so this job holds no secret, no
+  # token that writes and no cache that another job reads. `gate` does not
+  # wait for it.
+  "on": {
+    pull_request: {
+      paths: ["cosmic/mcp/**", "cosmic/oauth.tl", "test/mcp_conformance/**", ".github/workflows/mcp-conformance.yml"],
+    },
+    workflow_dispatch: {},
+  },
+
+  permissions: {contents: "read"},
+
+  concurrency: {
+    group: "mcp-conformance-${{ github.ref }}",
+    "cancel-in-progress": true,
+  },
+
+  jobs: {
+    suite: {
+      if: "github.repository == 'cosmic-lua/cosmic'",
+      "runs-on": "ubuntu-24.04",
+      # The tool is built from nothing: about ten minutes.
+      "timeout-minutes": 40,
+      steps: [
+        {
+          uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", # v7.0.1
+          with: {"persist-credentials": false},
+        },
+        {
+          name: "boot the tool",
+          run: "bin/zig build boot",
+        },
+        # On the runner's own node.
+        {
+          name: "run the suite",
+          run: "bin/cosmic test/mcp_conformance/run.tl",
+        },
+      ],
+    },
+  },
+}

@@ -217,8 +217,6 @@ local MAX_HINT <const> = 2048
 local PENDING: Login.Pending = Login.pending("_oidc_pending", 600)
 --- How long a request to the provider may take.
 local REQUEST_TIMEOUT <const> = 5 * 1000000000
---- The most bytes of the provider's discovery document or keys taken, as [`Oauth.post`] takes of its token reply.
-local MOST_BYTES <const> = 64 * 1024
 --- How long a failed discovery or fetch of the keys is kept and given
 --- again without asking the provider, in seconds: while the provider is
 --- down or slow, a stream of requests costs one fetch a period.
@@ -448,17 +446,21 @@ function Oidc.middleware(opts: Oidc.Options): Types.Middleware
     return nil
   end
 
+  --- The JSON document at `url`, for `what`.
+  local function document(what: string, url: string): ({string: Json.Value}) | (nil, Failure)
+    local got, why = Oauth.document(url, { timeout_ns = REQUEST_TIMEOUT, request = fetch })
+    if got == nil then return nil, Failure.within(why, what) end
+    local object = got.object
+    if object == nil then
+      return nil, Failure.new(("%s: %s answered %d"):format(what, url, got.status))
+    end
+    return object
+  end
+
   --- The provider, asked of its discovery document.
   local function discover(): (Oidc.Provider) | (nil, Failure)
-    local url = opts.issuer:gsub("/$", "") .. "/.well-known/openid-configuration"
-    local body, why = fetch("GET", url, { timeout_ns = REQUEST_TIMEOUT, headers = { Accept = "application/json" }, follow = false,
-      max_bytes = MOST_BYTES })
-    if body == nil then return nil, Failure.within(why, "discovery") end
-    if body.status ~= 200 then
-      return nil, Failure.new(("discovery: %s answered %d"):format(url, body.status))
-    end
-    local doc, bad = Json.decode_object(body.body)
-    if doc == nil then return nil, Failure.new("discovery: " .. tostring(bad)) end
+    local doc, why = document("discovery", (opts.issuer:gsub("/$", "")) .. "/.well-known/openid-configuration")
+    if doc == nil then return nil, why end
     local found, trouble = read_provider(doc, opts.issuer)
     if found == nil then return nil, Failure.new("discovery: " .. trouble) end
     return found
@@ -493,14 +495,8 @@ function Oidc.middleware(opts: Oidc.Options): Types.Middleware
 
   --- The provider's keys, fetched.
   local function fetch_keys(p: Oidc.Provider): ({Jose.Jwk}) | (nil, Failure)
-    local body, why = fetch("GET", p.jwks_uri, { timeout_ns = REQUEST_TIMEOUT, headers = { Accept = "application/json" }, follow = false,
-      max_bytes = MOST_BYTES })
-    if body == nil then return nil, Failure.within(why, "keys") end
-    if body.status ~= 200 then
-      return nil, Failure.new(("keys: %s answered %d"):format(p.jwks_uri, body.status))
-    end
-    local set, bad = Json.decode_object(body.body)
-    if set == nil then return nil, Failure.new("keys: " .. tostring(bad)) end
+    local set, why = document("keys", p.jwks_uri)
+    if set == nil then return nil, why end
     local got, trouble = Jose.keys(set)
     if got == nil then return nil, Failure.new("keys: " .. tostring(trouble)) end
     return got
