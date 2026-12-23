@@ -362,7 +362,7 @@ static X509 *next_certificate (BIO *in, bool *found, bool *no_memory) {
   if (*no_memory) {
     OPENSSL_PUT_ERROR(CRYPTO, ERR_R_MALLOC_FAILURE);
   } else if (last != 0) {
-    ERR_put_error(ERR_GET_LIB(last), 0, ERR_GET_REASON(last), "core/tls.c", __LINE__);
+    ERR_put_error(ERR_GET_LIB(last), 0, ERR_GET_REASON(last), __FILE__, __LINE__);
   } else {
     OPENSSL_PUT_ERROR(ASN1, ASN1_R_DECODE_ERROR);
   }

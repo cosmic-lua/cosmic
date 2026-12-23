@@ -172,8 +172,8 @@ const core_sources = [_][]const u8{
 /// Only a quoted `#include` of a name is followed: one of a macro, a
 /// `..` path, or an angle-bracket name that is a header of core/ fails the
 /// build, naming the line. A copy names itself by the file's path in the
-/// tree ([`named`]), so a compile's error, debug information, which
-/// [`core/coverage_map.zig`] reads, and the checked core's sanitizer all
+/// tree ([`under`]), so a compile's error, the lines of the debug information,
+/// which [`core/coverage_map.zig`] reads, and the checked core's sanitizer all
 /// name `core/x.c`.
 const Own = struct {
     b: *std.Build,
@@ -333,29 +333,65 @@ const Own = struct {
         return done;
     }
 
-    /// The text of `path`, a C file of the tree, as its copy holds it: under
-    /// a `#line` that names `path`, so that whatever the compiler says of
-    /// the copy, in an error, debug information or a sanitizer's report,
-    /// names the tree's file. zig prints an error's line from the file it
-    /// names, at the byte the error is at in the copy, so the directive's
-    /// length is taken out of the file's first comment; an error above that
-    /// comment is shown with another line's text.
+    /// The text of `path`, a C file of the tree, as its copy holds it
+    /// ([`under`]).
     fn named(own: *Own, path: []const u8) []const u8 {
         const b = own.b;
         const source = own.text(path).?;
-        const line = b.fmt("#line 1 \"{s}\"\n", .{path});
-        var out: std.ArrayList(u8) = .empty;
-        out.appendSlice(b.allocator, line) catch @panic("OOM");
-        const open = (std.mem.indexOf(u8, source, "/*") orelse source.len -| 2) + 2;
-        const close = std.mem.indexOfPos(u8, source, @min(open, source.len), "*/") orelse source.len;
-        var left = line.len;
-        for (source, 0..) |byte, at| {
-            if (left > 0 and at >= open and at < close and byte != '\n') {
-                left -= 1;
-            } else out.append(b.allocator, byte) catch @panic("OOM");
+        const out = b.allocator.alloc(u8, source.len) catch @panic("OOM");
+        if (!under(b.fmt("#line 1 \"{s}\"\n", .{path}), source, out))
+            fail(path, 1, "begin this file with a comment, longer than its path, that says what it is (build.zig's Own.under)");
+        return out;
+    }
+
+    /// Writes `source`, a C file, to `out`, as long, under `directive`, a
+    /// `#line` that names the file, so that whatever the compiler says of a
+    /// copy, in an error, debug information or a sanitizer's report, names
+    /// the tree's file. zig prints an error's line from the file it names,
+    /// at the byte the error is at in the copy, so the directive's length is
+    /// taken out of the file's first comment; an error above that comment
+    /// is shown with another line's text. False where no comment starts a
+    /// line, or the first that does is too short.
+    fn under(directive: []const u8, source: []const u8, out: []u8) bool {
+        var open: usize = 0;
+        while (true) {
+            open = std.mem.indexOfNonePos(u8, source, open, " ") orelse return false;
+            if (std.mem.startsWith(u8, source[open..], "/*")) break;
+            const end = std.mem.indexOfScalarPos(u8, source, open, '\n') orelse return false;
+            // A comment opened at a line's end may hold any later line.
+            const line = source[open..end];
+            if (std.mem.lastIndexOf(u8, line, "/*")) |at| if (std.mem.indexOfPos(u8, line, at + 2, "*/") == null) return false;
+            open = end + 1;
         }
-        if (left > 0) fail(path, 1, "begin this file with a comment that says what it is, longer than its path (build.zig's Own.named)");
-        return out.items;
+        open += 2;
+        const close = std.mem.indexOfPos(u8, source, open, "*/") orelse return false;
+        @memcpy(out[0..directive.len], directive);
+        var at = directive.len;
+        var left = directive.len;
+        for (source, 0..) |byte, from| {
+            if (left > 0 and from >= open and from < close and byte != '\n') {
+                left -= 1;
+            } else {
+                if (at == out.len) return false;
+                out[at] = byte;
+                at += 1;
+            }
+        }
+        return left == 0;
+    }
+
+    comptime {
+        // The lines keep their numbers, and the code its place in the file.
+        const directive = "#line 1 \"a.c\"\n";
+        const source = "#include <b.h>\n/* what it\n * is, at length */\nint c;\n";
+        var out: [source.len]u8 = undefined;
+        std.debug.assert(under(directive, source, &out));
+        std.debug.assert(std.mem.eql(u8, &out, directive ++ "#include <b.h>\n/*\n at length */\nint c;\n"));
+        // No code is taken for a comment, and none is cut.
+        for ([_][]const u8{ "// core/*.c, and so on\nint c; /* d */\n", "int c; /* a comment that is long */\n", "int c; /* a\n/* comment that is long */\n", "/* short */\nint c;\n", "" }) |refused| {
+            var unused: [64]u8 = undefined;
+            std.debug.assert(!under(directive, refused, unused[0..refused.len]));
+        }
     }
 
     fn lessThan(_: void, x: []const u8, y: []const u8) bool {

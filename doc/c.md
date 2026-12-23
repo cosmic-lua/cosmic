@@ -9,6 +9,10 @@ The core's own C builds under `own_warnings` in `build.zig`, as errors.
 Fix a warning rather than silencing it. `-Wcast-qual` is left out only
 because the core's calls take const-dropping casts by design.
 
+Begin a C file with a comment that says what it is, longer than its path:
+the build puts a `#line` directive in the comment's place, so that an error
+names the tree's file, not its copy in zig's cache.
+
 `bin/zig build analyze` runs the static analyzer over the same files, and
 `bin/zig build sanitized` runs it too, so CI fails on a finding. `cosmic
 fix` runs it too, over each of those files it is given, so a finding
