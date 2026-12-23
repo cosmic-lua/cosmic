@@ -92,12 +92,14 @@ while not assert(Fs.status(top .. "/../stop")).exists do
     if name:find("^cosmic%-root%-") ~= nil then
       -- The start opens it right after it makes it, and does not find one moved before that.
       assert(Clock.sleep(200000))
-      -- Written first: a start may fail of the move before the next line runs.
+      -- Written first: a start may fail of the move before `moved` is written.
       assert(Fs.write(top .. "/../moving", ""))
       local ok, _ = sys.rename(top .. "/" .. name, top .. "/moved-" .. tostring(moved + 1))
       if ok then
         moved = moved + 1
         assert(Fs.write(top .. "/../moved", tostring(moved)))
+      else
+        assert(Fs.remove(top .. "/../moving"))
       end
     end
   end
