@@ -81,6 +81,9 @@ local record Tests
   --- `math.*`, `utf8.*`, `table.concat` and `table.unpack`, and the walkers of a table ([`Tests.table_walker`]). A name
   --- a program declares is never one.
   inert_callee: function(callee: Ast.Exp?): boolean
+  --- Whether a call of `callee` that runs no code of the program (`ctx.inert`; nil for a method of a string) does nothing
+  --- but answer a value: not one that raises on purpose, writes to the output or to a table, or moves on `math.random`.
+  only_answers: function(callee: Ast.Exp?): boolean
   --- Whether the call of `callee` names `ipairs`, `pairs` or `table.insert` of the library: given a table with no
   --- metatable (an array or a map), each runs no code of the program, whatever the table holds, and none takes a key
   --- out. `ipairs` and `pairs` return C iterators (`ipairs`'s own and `next`) that read it; `table.insert` adds an
@@ -583,6 +586,17 @@ function Tests.inert_callee(callee: Ast.Exp?): boolean
     local library = callee.object.text
     return library == "string" or library == "math" or library == "utf8" or
       (library == "table" and (callee.name == "concat" or callee.name == "unpack")) or Tests.table_walker(callee)
+  end
+  return false
+end
+
+function Tests.only_answers(callee: Ast.Exp?): boolean
+  if callee == nil then
+    return true
+  elseif (callee.kind == "Name") then
+    return callee.text ~= "assert" and callee.text ~= "must" and callee.text ~= "print"
+  elseif (callee.kind == "Field") then
+    return callee.name ~= "insert" and callee.name ~= "random" and callee.name ~= "randomseed"
   end
   return false
 end

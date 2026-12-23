@@ -2802,6 +2802,11 @@ local function stat(ctx: Ctx, s: Ast.Stat)
       local alts = lists_of(ctx, c, nil)
       if #alts > 1 then
         ValueLists.ignored(ctx, c, alts, "as a statement it")
+      elseif ctx.inert[c.id] == true and Tests.only_answers(if (c.kind == "Call") then c.callee else nil end) then
+        local call = Naming.call(ctx, c)
+        report(ctx, "value_unused", c, subject(ctx, c) .. " only answers a value and changes nothing, so as a statement it " ..
+            "does nothing",
+          "use the value (`local v = " .. call .. "`), or delete the statement")
       end
     end
   elseif (s.kind == "Assign") then
