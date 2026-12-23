@@ -389,6 +389,20 @@ local function test_a_stage_of_a_template_moves_the_compile_key_with_the_module_
   end), "the module gone")
 end
 
+--- The compile of a module that says it only computes asks it of each module it requires, so its key moves when one of
+--- them gains the line or loses it, and that of a module that does not say it stays.
+local function test_a_computes_line_moves_the_compile_key_of_a_module_that_says_it_too()
+  local m = "local record M\nend\nfunction M.f(): integer\n  return 1\nend\nreturn M\n"
+  local plain = "local M = require(\"m\")\nreturn { n = M.f() }\n"
+  local said, asking = "--- @computes\n" .. m, "--- @computes\n" .. plain
+  local function writes(text: string): function(root: string)
+    return function(root: string) assert(Fs.write(root .. "/m.tl", text)) end
+  end
+  assert(moved("u", { ["m.tl"] = m, ["u.tl"] = asking }, writes(said)), "the line gained")
+  assert(moved("u", { ["m.tl"] = said, ["u.tl"] = asking }, writes(m)), "the line lost")
+  assert(not moved("u", { ["m.tl"] = m, ["u.tl"] = plain }, writes(said)), "a module that does not ask it")
+end
+
 --- A module with a declaration beside its source: the keys of one that requires it hold both, and what each requires. A
 --- build refuses the pair, so the declaration's row is written here.
 local function test_the_keys_of_a_module_hold_the_declaration_beside_its_source()

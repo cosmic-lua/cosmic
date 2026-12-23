@@ -20,6 +20,7 @@
 ---
 ---     local text = Codec.base64("hello")      -- "aGVsbG8="
 ---     local bytes = assert(Codec.unbase64(text))
+--- @computes
 
 local Failure = require("cosmic.failure")
 local raw = require("internal.cosmic.text")

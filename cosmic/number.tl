@@ -6,6 +6,7 @@
 ---
 ---     local port = assert(Number.integer("8080")) -- 8080
 ---     local none, why = Number.integer("12x") -- nil, a Failure
+--- @computes
 
 local Failure = require("cosmic.failure")
 

@@ -13,6 +13,7 @@ local artifact = require("internal.build.artifact")
 local bind = require("internal.build.bind")
 local BuildCodes = require("internal.build.build_codes")
 local CompileReads = require("internal.build.compile_reads")
+local ComputesList = require("internal.build.computes_list")
 local GraphDigest = require("internal.build.graph_digest")
 local Positions = require("internal.build.positions")
 local ShapeKey = require("internal.build.shape_key")
@@ -337,15 +338,27 @@ end
 --- What gives where each module of `modules`, those of the tree, stands, as its own compile reads it: its file, since `x.tl`
 --- and `x/init.tl` are both `x` and internal.build.syntax_contracts names its exemptions by file; and whether its directory
 --- is closed, which another file (the directory's `init.tl`) decides and which frees its exports of a rule
---- ([`SyntaxContracts.is_private`]).
+--- ([`SyntaxContracts.is_private`]); and, of a module that says it only computes, which of those it requires do, which
+--- their text decides and the check of it reads ([`internal.build.computes`]).
 local function standing_in(modules: {Module}): function(m: Module): string
   local files: mut {string} = {}
   for _, m in ipairs(modules) do
     files[#files + 1] = m.file
   end
   local entries = Positions.entries(files)
+  local sources: mut {string: string} = {}
+  for _, m in ipairs(modules) do
+    sources[m.path] = m.source
+  end
   return function(m: Module): string
-    return m.file .. "\n" .. (if Positions.closed(m.file, entries) then "closed" else "open" end)
+    local parts: mut {string} = { m.file, if Positions.closed(m.file, entries) then "closed" else "open" end }
+    if AnalysisSchema.declares_computes(m.source) then
+      for _, name in ipairs(m.requires) do
+        parts[#parts + 1] = name .. (if ComputesList.says(name, sources[name] or standard_text.source(name)) then " computes" else
+          " does more" end)
+      end
+    end
+    return table.concat(parts, "\n")
   end
 end
 

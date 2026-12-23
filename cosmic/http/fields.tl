@@ -11,6 +11,7 @@
 ---     assert(Fields.trim(" \tvalue \t") == "value")
 ---     assert(Fields.qvalue("0.5") == 500)
 --- @public
+--- @computes
 
 local Failure = require("cosmic.failure")
 local raw = require("internal.cosmic.text")
