@@ -808,7 +808,8 @@ Each CI leg promises a list of requirements in
 [`ci/capabilities.json`]. Add a name to a leg's list in the same
 change where a module first requires it. `bin/cosmic check .`
 fails a requirement no leg promises, because a module that is n/a or
-skipped on every leg runs nowhere.
+skipped on every leg runs nowhere. A module that requires `root` runs only
+where [`.github/scripts/root-tests.sh`] names it, and the same check holds it to that.
 
 A leg's run (`COSMIC_TEST_LEG` names the leg) fails a module for an n/a or
 a skip of a requirement the leg promises. This is so on macOS too, where
@@ -1654,6 +1655,7 @@ Other rules:
   worker as a user of its own. Where the kernel refuses a sandbox that
   deep, those tests call [`Test.skip`].
 
+[`.github/scripts/root-tests.sh`]: ../.github/scripts/root-tests.sh
 [`bin/cosmic`]: ../bin/cosmic
 [`bin/zig`]: ../bin/zig
 [`Check.Checked.narrowed`]: ../lang/check/init.tl

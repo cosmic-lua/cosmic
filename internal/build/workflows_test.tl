@@ -2079,11 +2079,11 @@ local function test_the_credential_proof_takes_the_build_steps_directory_and_its
 end
 
 --- Each leg that runs a suite (the platform legs of a light and a full run,
---- the checked job, and tailnet-interop.yml's job, which runs
+--- the checked job, the root caller's tests, and tailnet-interop.yml's job, which runs
 --- cosmic/tailnet/interop_test.tl) has an entry in ci/capabilities.json,
 --- and each entry is such a leg: a renamed or mistyped leg would promise
---- nothing, silently. The test step of tailnet-interop.yml gives
---- `cosmic test` its entry's list itself.
+--- nothing, silently. The test step of tailnet-interop.yml, and root-tests.sh, give
+--- `cosmic test` their entry's list themselves.
 local function test_every_leg_has_its_promises_and_no_other_does()
   local record Capabilities
     legs: {string: {string}}
@@ -2116,6 +2116,11 @@ local function test_every_leg_has_its_promises_and_no_other_does()
   ran[interop_leg] = true
   assert(run_env["COSMIC_TEST_PROMISES"] == table.concat(loaded.legs[interop_leg] or {}, ","),
     "tailnet-interop.yml's COSMIC_TEST_PROMISES is not capabilities.json's " .. interop_leg)
+  local root_tests = assert(Fs.read(".github/scripts/root-tests.sh"))
+  local root_leg = assert(root_tests:match("\nCOSMIC_TEST_LEG=(%S+) \\\n"), "root-tests.sh names no COSMIC_TEST_LEG")
+  ran[root_leg] = true
+  assert(root_tests:match("\nCOSMIC_TEST_PROMISES=(%S+) \\\n") == table.concat(loaded.legs[root_leg] or {}, ","),
+    "root-tests.sh's COSMIC_TEST_PROMISES is not capabilities.json's " .. root_leg)
   for name in pairs(ran) do
     assert(promised[name] == true, name .. ": a leg with no entry in capabilities.json")
   end

@@ -32,7 +32,8 @@
 ---   `compiler`) is one a test's worker can start: the pinned zig
 ---   installed in the zig cache, or a COSMIC_ZIG under it, where workers
 ---   are sandboxed. A seeded boot takes a release core and installs none;
---- - `root`: the run's user is root;
+--- - `root`: a test's worker is root: the run's user is, and its workers run
+---   unsandboxed;
 --- - `processors`: the run has more than one processor, where a copy of
 ---   the process may be forked ([`internal.build.compile_fanout`]);
 --- - `cpu:<feature>[+<feature>...]`: the processor has every feature named,

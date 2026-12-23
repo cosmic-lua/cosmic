@@ -18,15 +18,21 @@ export COSMIC_PORTABLE_CACHE="$proof/cache/cores"
 export COSMIC_TEST_SANDBOX=0
 export COSMIC_VERDICT_CACHE=0
 status=0
+# The leg whose promises (ci/capabilities.json's list, which
+# internal/build/workflows_test.tl holds this one to) fail a test that skips
+# for want of one of them, such as a root worker.
+COSMIC_TEST_LEG=linux-x86_64-root \
+COSMIC_TEST_PROMISES=root,sandbox,landlock,userns,nest,path:/bin/sh,loopback \
 timeout 900 "$tool" test cosmic/child_policy_cosmic_test.tl cosmic/child_policy_user_test.tl \
   cosmic/child_policy_root_user_test.tl cosmic/child_policy_isolate_test.tl \
   cosmic/child_policy_grants_test.tl cosmic/child_policy_overflow_link_test.tl \
   cmd/cosmic/sandbox_seal_tool_test.tl cmd/cosmic/sandbox_nest_tool_test.tl \
   ci/bootstrap_test.tl:test_a_stamp_another_user_owns_is_not_taken \
-  internal/build/entrypoint_test.tl:test_a_kept_answer_another_user_owns_is_not_taken || status=$?
+  internal/build/entrypoint_test.tl:test_a_kept_answer_another_user_owns_is_not_taken \
+  internal/build/host_requires_test.tl:test_root_and_proc_follow_the_host || status=$?
 if [ "$status" -ne 0 ]; then
   echo "root-tests.sh: the root caller's tests failed as root (status $status; 124 is the 15 minute limit):" >&2
-  echo "reproduce with: COSMIC_TEST_SANDBOX=0 bin/cosmic test the modules this script names, as root" >&2
+  echo "reproduce with: COSMIC_ROOT_TOOL=<the built cosmic> sh .github/scripts/root-tests.sh, as root" >&2
 fi
 # A sandboxed worker of a root runner runs a copy of the core that no other
 # runner's does (/run/cosmic-sandbox-cores), so its hold is probed here too. A host
