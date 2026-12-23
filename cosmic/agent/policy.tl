@@ -86,12 +86,14 @@
 --- As the rest of the home, it is there for the commands of the other
 --- sessions live meanwhile.
 ---
---- On Linux, commands may hold what they run to less (the nest
---- promise), so a test runner that sandboxes its tests runs. The price:
---- the root of its own alone holds files, not Landlock as well, and a
---- command may make namespaces and mounts of its own. macOS has no
---- nest: there a command that sandboxes itself again is refused. On
---- both, a command may make no unix socket.
+--- A command may not sandbox what it runs again: Landlock holds it,
+--- beside the root of its own on Linux, and no program under Landlock
+--- makes a root. `cosmic test` says so and runs its tests unsandboxed,
+--- held as the command is. Nor may a command make a unix socket.
+---
+--- On Linux, a command has a loopback of its own (127.0.0.1), whatever
+--- it may reach: it can start a server and call it, so the tests of one
+--- run. No service of the host is on it.
 ---
 --- The repository is read alone: under --sandbox write, the working
 --- directory's .git is capped to r, so no command or snippet writes a
@@ -1587,16 +1589,19 @@ function Policy.of(cwd: string, config: Policy.Config): Sandbox.Policy?, string
   -- /proc is its own (no /proc/sys) reads too.
   local names, _ = sys.uname()
   local counts = linux and names ~= nil and Sandbox.counts_per_namespace(names.release)
-  -- calls nest: a command may hold what it runs to less (cosmic test does).
-  -- It needs a root of its own, so Linux alone, and gives up Landlock:
-  -- files are then held by that root alone.
-  local calls: {Sandbox.Promise} = if linux then { "fork", "fattr", "jit", "nest" } else { "fork", "fattr", "jit" } end
+  -- No nest, with which cosmic test would sandbox its tests here too: it gives up Landlock, and files are then held by the
+  -- root alone.
+  local calls: {Sandbox.Promise} = { "fork", "fattr", "jit" }
   for _, promise in ipairs(calls) do
     grants[#grants + 1] = { calls = promise }
   end
-  for _, target in ipairs(connect_of(config)) do
+  local targets = connect_of(config)
+  for _, target in ipairs(targets) do
     grants[#grants + 1] = { connect = target }
   end
+  -- A network of the command's own, with nothing in it but loopback: a test of a server runs. One that reaches a host has
+  -- such a network already, whose 127.0.0.1 a target may name. macOS has no network but the host's.
+  if linux and #targets == 0 then grants[#grants + 1] = { loopback = "127.0.0.1" } end
   for _, name in ipairs({ "system", "programs", "proc" }) do
     grants[#grants + 1] = { profile = name }
   end
@@ -2498,7 +2503,8 @@ function Policy.describe(p: Sandbox.Policy, home?: string): {string}
     end
   end
   local connect = Sandbox.connects(p)
-  out[#out + 1] = "network: " .. (if #connect > 0 then table.concat(connect, " ") else "none" end)
+  local alone = if #Sandbox.loopback(p) > 0 then "none but a loopback of the command's own" else "none" end
+  out[#out + 1] = "network: " .. (if #connect > 0 then table.concat(connect, " ") else alone end)
   out[#out + 1] = "grants (r reads, w writes, x runs, c creates and removes):"
   local grants: mut {Sandbox.Path} = {}
   for _, g in ipairs(Sandbox.paths(p)) do
