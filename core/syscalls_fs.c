@@ -1450,9 +1450,11 @@ COSMIC_SYSCALL(readdir, 1) {
   return 1;
 }
 
-COSMIC_SYSCALL(linked_names, 1) {
+COSMIC_SYSCALL(linked_names, 2) {
   const char *path = cosmic_path(L, 1);
   if (path == NULL) return cosmic_fail(L, EINVAL);
+  bool skips = !lua_isnoneornil(L, 2);
+  if (skips) luaL_checktype(L, 2, LUA_TTABLE);
   struct cosmic_guard *guard = cosmic_guard_push(L, release_dir);
   DIR *dir = opendir(path);
   if (dir == NULL) return cosmic_fail(L, errno);
@@ -1477,6 +1479,12 @@ COSMIC_SYSCALL(linked_names, 1) {
       break;
     }
     if (cosmic_dot_entry(entry->d_name)) continue;
+    if (skips) {
+      lua_pushstring(L, entry->d_name);
+      bool skipped = lua_rawget(L, 2) != LUA_TNIL;
+      lua_pop(L, 1);
+      if (skipped) continue;
+    }
     unsigned char type = COSMIC_FAULT("readdir_d_type") ? DT_UNKNOWN : entry->d_type;
     if (type == DT_LNK) continue;
     struct stat st;

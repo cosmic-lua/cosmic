@@ -461,17 +461,18 @@ COSMIC_SYSCALL(chown, 3);
  * ---@class LinkedNames
  * ---@field dirs {string} the names of the directories in it
  * ---@field files {LinkedName} its files of more than one name
- * ---@field untold integer 0, or the errno of the first entry that could not be described: a directory that may be read but not searched tells names alone
+ * ---@field untold integer 0, or the errno of the first entry that is there but could not be described, as in a directory that may be read but not searched
  */
 
 /*
- * --- Lists the directories in a directory, and its files that have more than one name (hard links), each as `lstat` describes it: a link is neither. It describes every other entry in one call, so a walk of a large tree makes no value for a file of one name. An entry gone meanwhile is left out.
+ * --- Lists the directories in a directory, and its files that have more than one name (hard links), as `lstat` describes them; a symbolic link is neither. One call describes the whole directory and makes no value for a file of one name, so a walk of a large tree is cheap. A name of `skip` is left out unasked: asking a file another is mounted on may wait on that file system's server. An entry removed meanwhile is left out.
  * ---@param path string the directory to list
+ * ---@param skip? {string:boolean} the names to leave out
  * ---@return LinkedNames|nil found what it holds, or nil on failure
  * ---@return string error what went wrong, when found is nil
  * ---@return integer errno the error number, when found is nil
  */
-COSMIC_SYSCALL(linked_names, 1);
+COSMIC_SYSCALL(linked_names, 2);
 
 /*
  * --- Lists a directory's entries, without `.` and `..`, each with what it is, as `lstat` names it (its `kind`): "link" for a symbolic link, which is never followed.

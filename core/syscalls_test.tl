@@ -601,6 +601,23 @@ local function test_linked_names_lists_directories_and_files_of_more_names(tmp: 
   assert(table.concat(names, " ") == ".fifo-too fifo file", table.concat(names, " "))
 end
 
+--- A name to skip is not asked at all: in a directory that may not be searched, asking it would fail.
+local function test_linked_names_does_not_ask_a_name_to_skip(tmp: string)
+  local d = linked_directory(tmp, false)
+  assert(sys.link(d .. "/fifo", tmp .. "/fifo-too"))
+  assert(sys.link(d .. "/file", tmp .. "/file-too"))
+  local found = assert(sys.linked_names(d, { fifo = true, sub = true, none = true }))
+  assert(#found.dirs == 0 and #found.files == 1 and found.files[1]!.name == "file", tostring(#found.files))
+  if sys.geteuid() == 0 then return end
+  assert(sys.mkdir(tmp .. "/shut"))
+  local _, _ = sys.close(create(tmp .. "/shut/a"))
+  assert(sys.chmod(tmp .. "/shut", 256))
+  local skipped, why = sys.linked_names(tmp .. "/shut", { a = true })
+  assert(sys.chmod(tmp .. "/shut", 448))
+  assert(skipped ~= nil, why)
+  assert(skipped.untold == 0, "the skipped name was asked: " .. tostring(skipped.untold))
+end
+
 local function test_linked_names_refuses_a_missing_path_and_a_file(tmp: string)
   local got, got_why, got_errno = sys.linked_names(tmp .. "/missing")
   failed_with(sys.ENOENT, got, got_why, got_errno)
