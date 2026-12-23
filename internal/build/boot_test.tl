@@ -5,16 +5,18 @@
 --- assembly has to refuse what it cannot build whole and leave the
 --- previous tool where it was.
 
+local Child = require("cosmic.child")
 local Compress = require("cosmic.compress")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
+local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 local artifact = require("internal.build.artifact")
 local boot = require("internal.build.boot")
 local build_paths = require("internal.build.paths")
 local exit_status = require("internal.build.exit_status")
 
-Test.policy{ grants = { { path = "lang/prelude.d.tl", letters = "r" }, { path = "lang/stdlib.d.tl", letters = "r" } } }
+Test.policy{ profiles = { "cosmic" }, grants = { { path = "lang/prelude.d.tl", letters = "r" }, { path = "lang/stdlib.d.tl", letters = "r" } } }
 
 local records <const> = table.concat({
   "1\t1\trelease\tx86\tLinux\tx86_64",
@@ -173,6 +175,8 @@ end
 --- `core/`) and `modules`, by path.
 local function small_tree(tmp: string, modules: {string:string}): string
   local root = tmp .. "/tree"
+  local pin = "version 1\nurl https://invalid.example/lib.tgz\nsha256 " .. ("0"):rep(64) ..
+    "\nkind data\nlicense 0BSD\nnotice LICENSE\n"
   local files: mut {string:string} = {
     ["core/empty.h"] = "",
     ["lang/prelude.d.tl"] = assert(Fs.read("lang/prelude.d.tl")),
@@ -180,9 +184,11 @@ local function small_tree(tmp: string, modules: {string:string}): string
     ["internal/build/importer.tl"] = "local record Stub end\nreturn Stub\n",
     ["internal/build/pipeline.tl"] = "local fs = require(\"cosmic.fs\")\nlocal record Stub end\nlocal _ = fs\nreturn Stub\n",
     ["vendor/tzdata/zoneinfo/UTC"] = "TZif",
-    ["vendor/htmx/PIN"] = "version 1\n",
+    ["vendor/htmx/PIN"] = pin,
+    ["vendor/htmx/LICENSE"] = "Zero-Clause BSD",
     ["vendor/htmx/dist/htmx.min.js"] = "",
-    ["vendor/htmx-ext-sse/PIN"] = "version 1\n",
+    ["vendor/htmx-ext-sse/PIN"] = pin,
+    ["vendor/htmx-ext-sse/LICENSE"] = "Zero-Clause BSD",
     ["vendor/htmx-ext-sse/dist/sse.min.js"] = "",
   }
   for path, text in pairs(modules) do
@@ -195,15 +201,39 @@ local function small_tree(tmp: string, modules: {string:string}): string
   return root
 end
 
+--- A process that replaces the file at `path` again and again, with `text` and a count, by way of a
+--- file at `beside`, until it is closed.
+local function rewriter(path: string, text: string, beside: string): Child.Handle
+  local command = Test.cosmic({ "-e", string.format([[
+local Clock = require("cosmic.clock")
+local Fs = require("cosmic.fs")
+local path, beside, count = %q, %q, 0
+while true do
+  count = count + 1
+  assert(Fs.write(beside, %q .. string.format("-- %%d\n", count)))
+  assert(Fs.rename(beside, path))
+  if count == 1 then print("started") end
+  local _, _ = Clock.sleep(Clock.ms(2))
+end
+]], path, beside, text) }, { timeout_ns = Child.FOREVER, stdout = "stream", stderr = "inherit" })
+  local child = assert(Child.start(command.argv, command.options))
+  assert(Test.line(Stream.lines(assert(child.stdout_stream))) == "started")
+  return child
+end
+
 --- Where the tree's checker refuses the tree, a stage and a whole boot exit with the status that says so and leave the
---- mark bin/zig reads it by ([`build_paths.Layout.refused`]); a boot that fails for any other cause leaves none, and
---- removes the mark of an earlier one.
+--- mark bin/zig reads it by ([`build_paths.Layout.refused`]). A boot that succeeds, one that fails for any other cause
+--- and one whose files moved under it leave none, and remove the mark of an earlier one. Left out here: a refusal of
+--- files the tool carries none of, which the boot goes on past ([`refusals.boot_goes_on`]).
 local function test_a_refused_tree_and_no_other_leaves_the_mark(tmp: string)
   local good, bad = "local record Thing end\nreturn Thing\n", "local n: number = \"text\"\nreturn { n = n }\n"
   local refused = small_tree(tmp .. "/refused", { ["internal/build/thing.tl"] = bad })
-  local unparsed = small_tree(tmp .. "/unparsed", { ["internal/build/thing.tl"] = "local = 1\n" })
+  -- Refused before any module is checked: two files of one import path.
+  local doubled = small_tree(tmp .. "/doubled",
+    { ["internal/build/thing.tl"] = good, ["internal/build/thing/init.tl"] = good })
   local unread = small_tree(tmp .. "/unread", { ["internal/build/thing.tl"] = bad })
   assert(Fs.remove_tree(unread .. "/vendor/tzdata"))
+  local moving = small_tree(tmp .. "/moving", { ["internal/build/thing.tl"] = bad })
   local taken = small_tree(tmp .. "/taken", { ["internal/build/thing.tl"] = good })
   local build_directory, records_path = directory(tmp)
   local layout = build_paths.under(build_directory)
@@ -217,17 +247,22 @@ local function test_a_refused_tree_and_no_other_leaves_the_mark(tmp: string)
         argv[#argv + 1] = word
       end
       local code, said = capturing(build_directory, function(): integer return boot(root, argv) end)
-      return code, said, assert(Fs.status(layout.refused)).exists
+      return code, mode .. " " .. tostring(code) .. ": " .. said, assert(Fs.status(layout.refused)).exists
     end
-    for _, root in ipairs({ refused, unparsed }) do
+    for _, root in ipairs({ refused, doubled }) do
       local code, said, marked = booted(root)
-      assert(code == exit_status.uncompiled and marked, mode .. " " .. tostring(code) .. ": " .. said)
+      assert(code == exit_status.uncompiled and marked, said)
       assert(said:find("thing.tl", 1, true) ~= nil, said)
     end
     local code, said, marked = booted(unread)
-    assert(code == 1 and not marked, mode .. " " .. tostring(code) .. ": " .. said)
+    assert(code == 1 and not marked, said)
+    local editor = rewriter(moving .. "/internal/build/thing.tl", bad, tmp .. "/next")
+    code, said, marked = booted(moving)
+    assert(editor:close())
+    assert(code == 1 and not marked, said)
+    assert(said:find("thing.tl", 1, true) ~= nil, said)
     code, said, marked = booted(taken)
-    assert(code ~= exit_status.uncompiled and not marked, mode .. " " .. tostring(code) .. ": " .. said)
+    assert(code == 0 and not marked, said)
   end
 end
 
