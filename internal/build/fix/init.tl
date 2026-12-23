@@ -1102,7 +1102,10 @@ end
 --- `mode` "write" links each plain span [`internal.build.links`]'s `rewrite`
 --- would, writes the file, and checks its links as written; "check"
 --- lists each such span in `would` and writes nothing. With no mode,
---- no span is looked at.
+--- no span is looked at. "write" writes no link and no definition once
+--- `context` says its symbols are stale, since the tree does not build: a span
+--- the last build reads one way may name two symbols, or another, as the tree
+--- stands. A note counts what it left.
 ---
 --- What a file's links read of its parse is `facts` of it, else what `recall` gives for its text as read now, else a
 --- parse of it again.
@@ -1138,6 +1141,10 @@ function fix.links(context: link_resolve.Context, files: {string}, mode?: string
   local would: mut {string} = {}
   local redefined: mut {string} = {}
   local rewritten: mut {string} = {}
+  -- The spans a "write" left plain, and the files whose definitions it left, the symbols being stale.
+  local left = 0
+  local undefined = 0
+  local stale = context.stale or function(): string? return nil end
   -- Only a check keeps its verdicts: a run that writes a file reads it as written.
   local memo = if mode == "check" then kept else nil end
   for _, file in ipairs(files) do
@@ -1173,6 +1180,10 @@ function fix.links(context: link_resolve.Context, files: {string}, mode?: string
           if linked.redefined then
             redefined[#redefined + 1] = file .. ": link: its definitions would be rewritten"
           end
+        elseif linked.source ~= source and stale() ~= nil then
+          -- Asked after the rewrite: its first look at a symbol is what finds that the tree does not build.
+          left = left + #linked.linked
+          if linked.redefined then undefined = undefined + 1 end
         elseif linked.source ~= source then
           local text, trouble = relaid(kind, linked.source)
           if text == nil then
@@ -1206,6 +1217,13 @@ function fix.links(context: link_resolve.Context, files: {string}, mode?: string
   if resolver.unchecked > 0 then
     notes[1] = "links: " .. plural.count(resolver.unchecked, "link") ..
       " to a symbol not checked: " .. tostring(context.unbuilt())
+  end
+  if left > 0 then
+    notes[#notes + 1] = "links: " .. plural.count(left, "plain reference") .. " not linked: the tree does not build"
+  end
+  if undefined > 0 then
+    notes[#notes + 1] = "links: the definitions of " .. plural.count(undefined, "Markdown file") ..
+      " not rewritten: the tree does not build"
   end
   return { broken = out, notes = notes, would = would, redefined = redefined, rewritten = rewritten }
 end
@@ -1491,6 +1509,9 @@ local record Fix
   mut findings?: {string}
   --- Why their build of the whole tree failed, where it did.
   mut tree_unbuilt?: tree_checks.Unbuilt
+  -- Whether a narrowed run's build failed: `unbuilt` is set too where it passed and left out a file apart that the run
+  -- names, whose projection is the tree's as it stands.
+  mut build_failed?: boolean
   --- The check of `ci/` on the pinned release, running beside the tree's ([`internal.build.fix.pinned_ci`]).
   mut ci?: PinnedCi.Started
 
@@ -2143,6 +2164,7 @@ local function find_unbuilt(ctx: Fix)
   if not picked.whole then
     local built, why = rebuild.here(voice.verb, true)
     if not built then unbuilt = why end
+    ctx.build_failed = not built
     fresh = built and rebuild.held() == ""
     -- A build that refused only files apart from the tool (a scratch script at the root, another app) wrote the
     -- projection without them: the run fails for them only where it names one, and says why they were left out.
@@ -2524,6 +2546,9 @@ local function check_links(ctx: Fix)
         end)
     end
     local source = context()
+    -- Known already where the run's own build failed: the links then hold back every write, whichever file is read first.
+    local why = if tree_unbuilt ~= nil then tree_unbuilt.why elseif ctx.build_failed == true then ctx.unbuilt else nil end
+    if why ~= nil then leave_why(source, why) end
     local memo: Sqlite.Handle? = nil
     local kept: fix.LinkMemo? = nil
     -- Only cosmic's own tree holds the code that resolves, which the salt is made of, and only a projection built from

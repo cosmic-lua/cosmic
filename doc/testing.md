@@ -1154,9 +1154,9 @@ one).
 
 CI runs the whole suite so in the `checked` job's `narrowing` phase
 (`cosmic-ci platform checked-narrowing`): whole
-on the scheduled run and a manual run of main, in three shares at once
-(`--check-types --shard I/3`, jobs `linux-x86_64-checked-narrowing-1` to
-`-3`) on a manual run of a branch, and one share of four on a train
+on the scheduled run and a manual run of main, in four shares at once
+(`--check-types --shard I/4`, jobs `linux-x86_64-checked-narrowing-1` to
+`-4`) on a manual run of a branch, and one share of four on a train
 (`linux-x86_64-checked-narrowing-2of4`), the next train the next. It stands on the
 checked verdicts of earlier runs, as the legs' suites stand on theirs
 (ci/README.md's "what runs where"). A pull request runs so the test modules it

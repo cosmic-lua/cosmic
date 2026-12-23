@@ -161,9 +161,9 @@ kernel                               Linux; macOS
     malloc                           mimalloc, vendored, patched (Linux)
     lua 5.5                          vendored, patched (patch/)
     sqlite3, its ext/misc functions  vendored, patched (patch/)
-    yyjson, c-ares, wuffs            vendored, patched (patch/)
-    miniz, zstd, expat, nanopb,      vendored pristine
-    sha1dc, aws-lc
+    yyjson, wuffs                    vendored, patched (patch/)
+    c-ares, expat, aws-lc            vendored, patched (patch/)
+    miniz, zstd, nanopb, sha1dc      vendored pristine
     regex                            the core's own C, a Pike VM
     argon2                           intended
     syscall table                    C, one function per syscall
