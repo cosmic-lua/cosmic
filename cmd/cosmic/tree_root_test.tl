@@ -167,11 +167,16 @@ local function test_an_overlay_folder_is_read_from_where_the_command_ran(tmp: st
   assert(sys.chdir(root .. "/a/b"))
   local apart = moved_by({ "todos", "--overlay", "ideas", "list" }, options, nil)
   local joined = moved_by({ "todos", "--overlay=ideas", "list" }, options, nil)
+  local dashed = moved_by({ "todos", "--overlay", "../../-ideas", "list" }, options, nil)
+  local dashed_joined = moved_by({ "todos", "--overlay=../../-ideas", "list" }, options, nil)
   assert(sys.chdir(here))
   assert(apart ~= nil and joined ~= nil)
   assert(apart.argv[3]!:find("a/b/ideas", 1, true) ~= nil, apart.argv[3])
   assert(joined.argv[2]!:find("--overlay=", 1, true) == 1, joined.argv[2])
   assert(joined.argv[2]!:find("a/b/ideas", 1, true) ~= nil, joined.argv[2])
+  assert(dashed ~= nil and dashed_joined ~= nil)
+  assert(dashed.argv[3] == "./-ideas", dashed.argv[3])
+  assert(dashed_joined.argv[2] == "--overlay=./-ideas", dashed_joined.argv[2])
 end
 
 --- A verb started in a subdirectory works on the tree, says which

@@ -643,9 +643,9 @@ function Dispatch.main(argv: {string}): integer
   -- TODO: give `json` and `sql` the line Flags.dispatch read (their spec's `parsed`, as the other verbs take it) and
   -- delete each one's own parse of it: until then a line is parsed twice, to the same result. json reads its raw line
   -- for where `--` fell. `sql`, which says more of its usage than one line (a line a subcommand), needs its
-  -- subcommands in cmd/cosmic/help/sql.tl first, as `time` has them. A line that names a program (`mcp`, `tailscale run`) is read again too, whole: the
-  -- words before the program are all that is read here. `sandbox`, `bom` and `todos` keep reading their
-  -- own lines whatever is done.
+  -- subcommands in cmd/cosmic/help/sql.tl first, as `time` has them. A line that names a program (`mcp`,
+  -- `tailscale run`) is read again too, whole: the words before the program are all that is read here.
+  -- `sandbox`, `bom` and `todos` keep reading their own lines whatever is done.
   -- `-e`, `--standalone` and `--version` stay outside Flags.dispatch on purpose: they load neither cosmic.flags
   -- nor cmd.cosmic.cli (internal/build/dispatch_tool_test.tl holds `-e` to it), being what runs when the tree cannot build.
 

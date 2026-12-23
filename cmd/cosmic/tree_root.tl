@@ -57,6 +57,11 @@ local function from_root(word: string, from: string, root: string): string
   return relative or absolute
 end
 
+--- `path` as a word no command line reads as an option: `../--help` names a file, which is `--help` from the root.
+local function unread_as_option(path: string): string
+  return if path:sub(1, 1) == "-" then "./" .. path else path end
+end
+
 --- The tree a command line's verb runs in and its command line for it,
 --- or nil when it runs where it was started.
 --- @param argv the command line, the verb at slot 1
@@ -95,11 +100,11 @@ function tree_root.move(argv: {string},
       end
       if argv[1] == "todos" and word:sub(1, 10) == "--overlay=" and #word > 10 then
         -- The overlay folder is a path from where the command was run.
-        rewrites[slot] = "--overlay=" .. from_root(word:sub(11), from, root)
+        rewrites[slot] = "--overlay=" .. unread_as_option(from_root(word:sub(11), from, root))
       elseif option is Flags.Option and option.value ~= nil and word:find("=", 1, true) == nil then
         slot = slot + 1
         if argv[1] == "todos" and word == "--overlay" and argv[slot] ~= nil and argv[slot] ~= "" then
-          rewrites[slot] = from_root(argv[slot], from, root)
+          rewrites[slot] = unread_as_option(from_root(argv[slot], from, root))
         end
       end
     else
@@ -114,9 +119,7 @@ function tree_root.move(argv: {string},
         takes = there == true
       end
       if takes then
-        local rewritten = from_root(name, from, root)
-        -- `../--help` names a file, which the root would read as an option.
-        if not literal and rewritten:sub(1, 1) == "-" then rewritten = "./" .. rewritten end
+        local rewritten = if literal then from_root(name, from, root) else unread_as_option(from_root(name, from, root)) end
         rewrites[slot] = rewritten .. word:sub(#name + 1)
       end
     end
