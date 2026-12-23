@@ -672,6 +672,23 @@ local function test_logins_share_a_discovery_under_way()
   assert(p.fetched[DISCOVERY] == 1, p.fetched[DISCOVERY])
 end
 
+--- A login answered in a coroutine of a task's own cannot wait for the fetch under way, and makes one of its own.
+local function test_a_login_that_cannot_wait_fetches_for_itself()
+  local p = provider_new()
+  local app = app_of(p)
+  Poll.run(function()
+    local hold = Poll.notifier()
+    p.discovery_hold = hold
+    local first = Poll.spawn(function() assert(browser(app):get("/auth/login").status == 302) end)
+    wait_for(hold)
+    p.discovery_hold = nil
+    coroutine.wrap(function() assert(browser(app):get("/auth/login").status == 302) end)()
+    hold:notify_all()
+    assert(first:join())
+  end)
+  assert(p.fetched[DISCOVERY] == 2, p.fetched[DISCOVERY])
+end
+
 --- So do callbacks that come while the keys are being fetched, and they share its failure as well.
 local function test_callbacks_share_a_fetch_of_the_keys_under_way()
   local p = provider_new()

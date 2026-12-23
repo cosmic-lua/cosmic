@@ -443,7 +443,7 @@ function Oidc.middleware(opts: Oidc.Options): Types.Middleware
       if have ~= nil then return have, "" end
       local failed = recent(discovery_failure, discovery_failed_at, now())
       if failed ~= nil then return nil, failed end
-      if not discovery_flight:under_way() then break end
+      if not discovery_flight:under_way() or not Poll.in_task() then break end
       local waited, cut = discovery_flight:wait_out()
       if not waited then return nil, "discovery: " .. cut.message end
     end
@@ -487,7 +487,7 @@ function Oidc.middleware(opts: Oidc.Options): Types.Middleware
       end
       local failed = recent(keys_failure, keys_failed_at, t)
       if failed ~= nil then return nil, failed end
-      if not keys_flight:under_way() then break end
+      if not keys_flight:under_way() or not Poll.in_task() then break end
       -- A fresh fetch may take the keys of one begun a moment before it
       -- was asked for: a key rolled in that moment waits REFETCH_SECONDS.
       local waited, cut = keys_flight:wait_out()

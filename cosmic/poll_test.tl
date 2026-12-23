@@ -2126,6 +2126,27 @@ local function test_a_lock_offered_to_a_task_that_ends_goes_to_the_next()
   end
 end
 
+--- A task that lets a lock go and asks for it again at once waits its turn behind those that asked before.
+local function test_a_lock_asked_for_again_at_once_goes_to_the_one_that_waits()
+  local lock = Poll.lock("someone holds it")
+  local order: mut {string} = {}
+  Poll.run(function()
+    assert(lock:acquire())
+    Poll.spawn(function()
+      assert(lock:acquire())
+      order[#order + 1] = "waiter"
+      assert(Clock.sleep(0))
+      lock:release()
+    end)
+    assert(Clock.sleep(0))
+    lock:release()
+    assert(lock:acquire())
+    order[#order + 1] = "again"
+    lock:release()
+  end)
+  assert(table.concat(order, " ") == "waiter again", table.concat(order, " "))
+end
+
 --- A task cancelled as it waits for a lock does not have it, and says why.
 local function test_a_cancelled_wait_for_a_lock_leaves_it_held()
   local lock = Poll.lock("someone holds it")
@@ -2168,7 +2189,27 @@ local function test_a_lock_and_a_flight_belong_to_no_run()
   local _ <close> = flight:begin()
   ok, why = flight:wait_out()
   assert(not ok and words(why) == "someone is at it", words(why))
-  Test.raises(function() flight:begin() end, "under way")
+  do
+    local _ <close> = flight:begin()
+  end
+  assert(flight:under_way(), "the work ended with the second of two that do it")
+end
+
+--- Work that one run leaves under way is waited on in the next, and by no coroutine of a task's own.
+local function test_a_flight_begun_in_one_run_is_waited_on_in_the_next()
+  local flight = Poll.flight("someone is at it")
+  local begun: mut {Defer} = {}
+  Poll.run(function() begun[1] = flight:begin() end)
+  Poll.run(function()
+    coroutine.wrap(function()
+      local ok, why = flight:wait_out()
+      assert(not ok and words(why) == "someone is at it", words(why))
+    end)()
+    local waiter = Poll.spawn(function() assert(flight:wait_out()) end)
+    assert(Clock.sleep(0))
+    Array.at(begun, 1).run()
+    assert(waiter:join(Clock.seconds(5)))
+  end)
 end
 
 --- Every task that waits on a flight goes on as it ends, though the task whose work it was is killed; a cancelled one goes on first.
