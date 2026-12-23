@@ -1480,11 +1480,12 @@ function Fs.absolute(path: string): (string) | (nil, Failure)
 end
 
 --- Moves a name, replacing the destination if it is there; this corresponds
---- to os.rename, or `mv -T` within one file system. A failure names `from`.
+--- to os.rename, or `mv -T` within one file system. A failure names both:
+--- its path is `from`, and its message begins "rename to" and `to`.
 function Fs.rename(from: string, to: string): (true) | (nil, Failure)
   local moved, _, number = sys.rename(from, to)
   if not moved then
-    return nil, Failure.system(number, from)
+    return nil, Failure.system(number, from, "rename to " .. to .. ": " .. sys.errno_message(number))
   end
   return true
 end
