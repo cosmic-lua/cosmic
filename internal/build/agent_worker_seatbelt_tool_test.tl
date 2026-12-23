@@ -20,7 +20,7 @@ end
 
 --- Ends the test off macOS once a worker held to no policy has checked each of `snippets`, which the test gives
 --- [`Worker.run`] on macOS, as the one there checks it: a type error in one fails the test on every host. Each is ended
---- before its first statement.
+--- before its first statement, by an `if` the checker cannot decide: it refuses what a plain `return` leaves unreachable.
 local function macos_only_snippets(snippets: {string})
   if not Sandbox.on_macos() then
     local start = Test.cosmic({ "agent", "worker" }, { env = Test.environment(), timeout_ns = -1 })
