@@ -525,7 +525,7 @@ local class Query
 
   --- The next row; `false` after the last; nil and why when stepping
   --- failed, the same again on every later read.
-  function read(self): (Row | false) | (nil, Failure)
+  function next(self): (Row | false) | (nil, Failure)
     local earlier = self.failed
     if earlier ~= nil then return nil, earlier end
     if self.ended then return false end
@@ -553,7 +553,7 @@ local class Query
   --- ends at the last one or at a failure, which `failure` then says.
   function each(self): function(): Row?
     return function(): Row?
-      local row, _ = self:read()
+      local row, _ = self:next()
       if row == false then return nil end
       return row
     end

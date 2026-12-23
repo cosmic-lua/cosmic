@@ -161,7 +161,7 @@ local record Stream
     --- ends with a Failure of kind "timeout" or "cancelled" returns nil
     --- and that, and leaves the lines usable: the part of a line read so far
     --- is kept for the next read.
-    read: function(Lines): (string | false) | (nil, Failure)
+    next: function(Lines): (string | false) | (nil, Failure)
     --- An iterator for a `for` loop over the lines still to come. It
     --- ends at the last one, at a failure, or at a timeout or a cancel,
     --- which `failure` then says.
@@ -175,7 +175,7 @@ local record Stream
     --- from lines to bytes (a head, then a body): the bytes these lines
     --- read ahead past the last line given, then whatever the Reader
     --- has after them. Closing it closes the Reader, as
-    --- [`Stream.prepend`]'s does. It ends the lines: a later `read`,
+    --- [`Stream.prepend`]'s does. It ends the lines: a later `next`,
     --- `each` or `rest` raises, since a line read past it would take
     --- bytes the Reader had already given. After a failure it returns
     --- that failure on every read, and after the end, the end.
@@ -1012,7 +1012,7 @@ local class LineReader is Stream.Lines
   -- Set once `rest` has given the stream away.
   mut rested: boolean
 
-  function read(self): (string | false) | (nil, Failure)
+  function next(self): (string | false) | (nil, Failure)
     if self.rested then error(rested, 2) end
     local failed = self.failed
     if failed ~= nil then return nil, failed end
@@ -1066,7 +1066,7 @@ local class LineReader is Stream.Lines
   function each(self): function(): string?
     if self.rested then error(rested, 2) end
     return function(): string?
-      -- A line the chunk in hand ends, with nothing held from before it, is cut here without a call of `read`:
+      -- A line the chunk in hand ends, with nothing held from before it, is cut here without a call of `next`:
       -- most lines are such, and the call cost a third of a line's time.
       if self.held == 0 and self.failed == nil and not self.rested then
         local chunk, at = self.chunk, self.at
@@ -1077,7 +1077,7 @@ local class LineReader is Stream.Lines
           return chunk:sub(at, newline - 1)
         end
       end
-      local line, _ = self:read()
+      local line, _ = self:next()
       if line == false then return nil end
       return line
     end

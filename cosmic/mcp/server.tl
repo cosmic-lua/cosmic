@@ -1696,7 +1696,7 @@ local function serve_lines(self: State, lines: Stream.Lines, writer: Stream.Writ
         local ok, _ = wake:wait()
         if not ok then return end
       end
-      local line, trouble = lines:read()
+      local line, trouble = lines:next()
       if line == nil or line == false then
         ended, read_trouble = true, if line == nil then tostring(trouble) else "" end
         wake:notify_all()

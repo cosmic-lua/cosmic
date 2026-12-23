@@ -244,6 +244,6 @@ local function test_a_query_and_its_each_give_rows_the_same_accessors()
   local q <close> = assert(db:query("SELECT 5, 'x', NULL"))
   local row = SqliteFixture.next_row(q)
   assert(row:integer(1) == 5 and row:text(2) == "x" and row:null(3) and row:count() == 3)
-  local nothing, why = q:read()
+  local nothing, why = q:next()
   assert(nothing == false and why == nil)
 end

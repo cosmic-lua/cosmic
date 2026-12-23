@@ -6,7 +6,7 @@
 ---     local server <close> = assert(Net.listen(Net.unix(dir .. "/app.sock")))
 ---     local conn <close> = assert(server:accept())
 ---     local lines = Stream.lines(conn) -- holds what it read past a line: see `rest`
----     local line = lines:read()
+---     local line = lines:next()
 ---
 --- An address's `kind` selects its fields: "unix" takes a socket file's
 --- path; "tcp" and "udp" take a numeric host and port.
@@ -2681,7 +2681,7 @@ end
 ---     end, function(port: integer)
 ---       local client <close> = assert(Net.connect(Net.tcp("127.0.0.1", port)))
 ---       assert(client:write("hello\n"))
----       assert(Stream.lines(client):read() == "hello")
+---       assert(Stream.lines(client):next() == "hello")
 ---     end)
 ---
 --- `body` runs where [`Poll.within`] calls it: in the calling task where
