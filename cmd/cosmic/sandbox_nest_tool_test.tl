@@ -109,7 +109,19 @@ end
     assert(runs < 100, "no start's directory was moved")
     local ran = fixture.sealing(tmp, { "sandbox", "--isolate=file", "--grant", tmp .. ":r", "--", program, "--version" }, top)
     if ran.code == 125 and ChildPolicy.unsandboxable(ran.err) then Test.skip(ran.err) end
-    assert(ran.code == 0 or Fs.read(tmp .. "/moved") ~= nil, tostring(ran.code) .. ran.err)
+    if ran.code ~= 0 then
+      assert(ran.err:find("No such file or directory", 1, true) ~= nil, tostring(ran.code) .. ran.err)
+      while Fs.read(tmp .. "/moved") == nil do
+        assert(Clock.sleep(1000000))
+      end
+      if ran.err:find("root could not be built", 1, true) == nil then
+        -- Moved before the start opened it, so nothing names it any more and it stays (core/spawn.c's TODO): try another.
+        for _, name in ipairs(assert(Fs.list(top))) do
+          assert(Fs.remove_tree(top .. "/" .. name))
+        end
+        assert(Fs.remove(tmp .. "/moved"))
+      end
+    end
   end
   assert(Fs.write(tmp .. "/stop", ""))
   assert(child:wait())
