@@ -93,6 +93,33 @@ cosmic position_capture.tl
 integer
 ```
 
+### a loop gives its iterator the last value
+
+Todo `lang-for-fills-a-hidden-parameter`. A `for` calls its iterator with
+the state and the last first value. A function with an optional parameter
+is a `function()`, so an iterator declared to take nothing may have a
+parameter that the last value fills.
+
+```teal file=hidden_parameter.tl
+local n = 0
+local function step(_state?: string, last?: string): integer?
+  if last ~= nil then print(type(last)) end
+  n = n + 1
+  return if n < 3 then n else nil end
+end
+local iterator: function(): integer? = step
+for _v in iterator do end
+```
+
+```sh
+cosmic hidden_parameter.tl
+```
+
+```output
+number
+number
+```
+
 ### a chunk of load writes a field of any type
 
 Todo `lang-load-chunk-writes-what-it-is-given`. `load` runs Lua that

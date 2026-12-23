@@ -6,7 +6,7 @@
 -- A function that returns nil where Lua does says so (`string.find`, `tonumber`, `math.tointeger`), one that changes a
 -- collection it is given takes it `mut`, and one that the fork types by a special case in its checker (`assert`,
 -- `math.abs`) is declared by overloads, and `math.max` and `math.min` over a `Numeric` type parameter. The
--- `coroutine` library is Lua's own, over `Coroutine`.
+-- `coroutine` library is Lua's own, but for the values that Lua lets a `resume` send in.
 do
   -- A coroutine. Nothing says which one a `coroutine.yield` feeds, so what comes out of one is `any`. Nothing is sent in,
   -- though Lua can: a `function()` may be one with an optional parameter of any type, which the values of a `resume`

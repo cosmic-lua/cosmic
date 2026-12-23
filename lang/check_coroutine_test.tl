@@ -45,6 +45,7 @@ local function test_no_value_is_sent_in()
     stands(body .. "print(coroutine.resume(coroutine.create(body)))\n", if body == optional then "nil,true" else ",true" end)
     refused(body .. "print(coroutine.resume(coroutine.create(body), 5))\n", "arity")
     refused(body .. "local gen = coroutine.wrap(body)\ngen(5)\n", "arity")
+    refused(body .. "for v in coroutine.wrap(body), 5 do\n  print(v)\nend\n", "arity")
   end
   refused("local c = coroutine.create(function(first: string) print(first) end)\nprint(c)\n", "overload_none")
   refused("local gen = coroutine.create(function()\n  local got = coroutine.yield(1)\n  print(got)\nend)\nprint(gen)\n", "value_count")

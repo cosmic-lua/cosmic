@@ -2418,16 +2418,19 @@ local function for_generic(ctx: Ctx, s: Ast.ForIn)
       end
       types[i] = t
     end
-    local state, control = vals.types[2], vals.types[3]
-    local final = s.iterators[#s.iterators]
-    local iterator_state, iterator_control = iterator.params[1], iterator.params[2]
-    if state ~= nil and iterator_state ~= nil then
-      local _ = expect_argument(ctx, s.iterators[math.min(2, #s.iterators)], state, iterator_state.type, -- checked: index_may_be_nil
-        " as the state of the iterator")
-    end
-    if control ~= nil and iterator_control ~= nil then
-      local _ = expect_argument(ctx, s.iterators[math.min(3, #s.iterators)] or final, control, iterator_control.type, -- checked: nil_not_allowed
-        " as the first value of the iterator")
+    for place, role in ipairs({ "state", "first value" }) do
+      local given, param = vals.types[place + 1], iterator.params[place]
+      local wanted = if param ~= nil then param.type else iterator.rest end
+      local at = s.iterators[math.min(place + 1, #s.iterators)]
+      if given ~= nil and at ~= nil then
+        if wanted ~= nil then
+          local _ = expect_argument(ctx, at, given, wanted, " as the " .. role .. " of the iterator")
+        elseif given.tag ~= "nil" and given.tag ~= "invalid" then
+          -- A `function()` may be one with an optional parameter of any type, which the value would fill.
+          report(ctx, "arity", at, "the iterator takes no " .. role .. ", but the `for` gives it " .. tq(ctx, given),
+            "leave it out, or declare the parameter that the iterator takes it in")
+        end
+      end
     end
   else
     report(ctx, "not_callable", s.iterators[1], subject(ctx, s.iterators[1]) .. " is " .. tq(ctx, iterator) .. -- checked: index_may_be_nil*2

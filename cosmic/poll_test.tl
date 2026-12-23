@@ -262,6 +262,28 @@ local function test_a_yield_of_its_own_raises()
   end, "yielded other than through cosmic.poll")
 end
 
+--- A task that other code resumes is told so, in a wait that nothing has ended and in one that a notice has.
+local function test_a_task_resumed_by_other_code_is_told_so()
+  for _, notified in ipairs({ false, true }) do
+    local said: string = ""
+    Poll.run(function()
+      local notifier = Poll.notifier()
+      local waiter: Coroutine? = nil
+      Poll.spawn(function()
+        waiter = coroutine.running()
+        local ok, why = pcall(function() local _, _ = notifier:wait() end)
+        said = tostring(ok) .. " " .. tostring(why)
+        -- Ended here, the run would find a dead coroutine: it is the run's to resume again.
+        assert(Clock.sleep(0))
+      end)
+      assert(Clock.sleep(0))
+      if notified then notifier:notify_all() end
+      local _, _ = coroutine.resume((assert(waiter, "the waiter ran")))
+    end)
+    assert(said:find("false", 1, true) == 1 and said:find("resumed other than by Poll.run", 1, true) ~= nil, said)
+  end
+end
+
 --- Many tasks each wait on a descriptor of their own at once, and each
 --- is woken for its own.
 local function test_many_tasks_wait_on_descriptors_at_once(tmp: string)

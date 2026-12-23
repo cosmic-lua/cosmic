@@ -2995,7 +2995,7 @@ local function test_a_generic_for_closes_only_a_fourth_value_it_can_see_and_take
       (if last == "nil" then "nil" else "3" end) .. "\nend\nfor x in four() do\n  print(x)\nend\n"
   end
   local said: {string} = {
-    -- three expressions are an iterator, a state and a control value
+    -- three expressions are an iterator, a state and a control value, and one the iterator takes no parameter for is refused
     codes_of(head .. "for x in f, nil, nil do\n  print(x)\nend\n"),
     codes_of(head .. "for x in f, nil, 1 do\n  print(x)\nend\n"),
     -- a call that returns four values: the fourth is the value to close, unless it is nil
@@ -3012,7 +3012,7 @@ local function test_a_generic_for_closes_only_a_fourth_value_it_can_see_and_take
     codes_of("local function more(): function(): (true, integer) | (false, string, boolean)\n" ..
         "  return function(): (true, integer) return true, 1 end\nend\nfor a, b, c, d in more() do\n  print(a, b, c, d)\nend\n"),
   }
-  assert(table.concat(said, " | ") == " |  | iterator_extra |  |  |  |  | iterator_variables", table.concat(said, " | "))
+  assert(table.concat(said, " | ") == " | arity | iterator_extra |  |  |  |  | iterator_variables", table.concat(said, " | "))
 end
 
 --- An iterator that ends after two values, and a function that returns it with `values` after it.

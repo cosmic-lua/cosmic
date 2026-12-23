@@ -636,8 +636,10 @@ local function settle_in(task: State, w: Wait): boolean, string
   end
   task.waiting = true
   coroutine.yield()
+  -- The run clears `waiting` before it resumes a task ([`step`]), so where it is still set, other code did.
+  local strayed = task.waiting
   task.waiting = false
-  if w.done ~= true then error("poll: a task was resumed other than by Poll.run", 2) end
+  if strayed or w.done ~= true then error("poll: a task was resumed other than by Poll.run", 2) end
   local why = task.woken_why
   if why == "" then return true, "" end
   return false, why
@@ -737,7 +739,7 @@ local class State is Poll.Task
   --- The run the task belongs to: a handle kept past it behaves as a
   --- task that has ended.
   loop: Loop
-  --- Set while the task is yielded in one of this module's waits.
+  --- Set while the task is yielded in one of this module's waits, until the run resumes it.
   mut waiting: boolean
   mut ended: boolean
   --- Set for a task killed, or one a failed run closed where it waited.
@@ -1413,7 +1415,7 @@ end
 --- raised.
 local function step(task: State)
   local loop = task.loop
-  loop.held_since, loop.resumed = nil, task
+  loop.held_since, loop.resumed, task.waiting = nil, task, false
   local resumed, err: boolean, any = coroutine.resume(task.co)
   if not resumed then
     -- The stack the error was raised from is the task's, which resume
