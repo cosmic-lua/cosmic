@@ -82,7 +82,7 @@ local function called(spec: McpServer.ToolSpec, path: string): Mcp.ToolResult
   local result, why = spec.call({ path = path }, bare())
   if result == nil then
     assert(ChildPolicy.unsandboxable(tostring(why)), "the start was refused: " .. tostring(why))
-    Test.skip(tostring(why))
+    Test.skip(tostring(why), ChildPolicy.need(tostring(why)))
     error("Test.skip ends the test where it is called")
   end
   return result

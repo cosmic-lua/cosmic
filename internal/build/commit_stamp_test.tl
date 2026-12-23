@@ -111,6 +111,10 @@ local function test_what_a_link_leads_to_counts(tmp: string)
   link("../lib", "app/lib")
   link("lib/x.tl", "app/through.tl")
   link("../lib/none.tl", "app/none.tl")
+  -- A way on through a part that is not there, or through a file, leads nowhere.
+  link("nowhere/../../lib/x.tl", "app/past-none.tl")
+  link("../lib/x.tl/../../lib", "app/past-file")
+  link("../lib/x.tl/", "app/into-file.tl")
   local repo = assert(Git.open(root, { plain = true }))
   assert(repo:add(paths))
   local function commit(): string
@@ -118,6 +122,9 @@ local function test_what_a_link_leads_to_counts(tmp: string)
   end
   local clean = commit()
   assert(commit_stamp.read(root .. "/app") == clean)
+  assert(Fs.mkdirs(root .. "/app/nowhere"))
+  assert(commit_stamp.read(root .. "/app") == clean .. "+modified", "a way through a directory the commit does not have")
+  assert(Fs.remove_tree(root .. "/app/nowhere"))
   put(root, "lib/x.tl", "return 2\n")
   assert(commit_stamp.read(root .. "/app") == clean .. "+modified", "a changed file outside the project")
   put(root, "lib/x.tl", "return 1\n")
@@ -218,16 +225,64 @@ local function test_a_source_that_is_gone_counts(tmp: string)
   end
 end
 
---- An index entry of `path`, its stat data zero.
-local function index_entry(path: string, oid: string, mode: string): string
+--- An index entry of `path`, its stat data zero; with `skipped`, one git passes over (skip-worktree), which only an
+--- index of version 3 has.
+local function index_entry(path: string, oid: string, mode: string, skipped?: boolean): string
+  local flags = if skipped == true then string.pack(">I2I2", #path | 0x4000, 0x4000) else string.pack(">I2", #path) end
   return string.rep("\0", 24) .. string.pack(">I4", math.tointeger(tonumber(mode, 8))!) .. string.rep("\0", 12) ..
-    Codec.unhex(oid)! .. string.pack(">I2", #path) .. path .. string.rep("\0", 8 - (62 + #path) % 8)
+    Codec.unhex(oid)! .. flags .. path .. string.rep("\0", 8 - (60 + #flags + #path) % 8)
 end
 
 --- Writes the index at `gitdir`/index: `count` entries, sorted by path.
-local function put_index(gitdir: string, count: integer, entries: string)
-  local index = "DIRC" .. string.pack(">I4I4", 2, count) .. entries
+local function put_index(gitdir: string, count: integer, entries: string, version?: integer)
+  local index = "DIRC" .. string.pack(">I4I4", version or 2, count) .. entries
   put(gitdir, "index", index .. Hash.digest("unsafe-sha1", index))
+end
+
+--- A link that git passes over and that is gone, or leads elsewhere, counts where the build would read an input
+--- through it at the commit, and where nothing says what it led to; one that led to no input does not.
+local function test_a_link_that_is_not_the_commits_counts(tmp: string)
+  local root = tmp .. "/repo"
+  GitFixture.empty(root)
+  local x = GitFixture.loose(root, "blob", "return 1\n")
+  put(root, "lib/x.tl", "return 1\n")
+  put(root, "logs/a.log", "return 1\n")
+  --- The stamp's end once the commit's link `app/link` to `target` leads to `now`, or is gone; `on_way` is the target
+  --- of a second link of the commit, `via`, which is gone.
+  local function stamped(target: string, now?: string, on_way?: string): string
+    local link = GitFixture.loose(root, "blob", target)
+    local app = GitFixture.loose(root, "tree", "120000 link\0" .. Codec.unhex(link)!)
+    local tree: mut {{string}} = { { "40000", "app", app },
+      { "40000", "lib", GitFixture.loose(root, "tree", "100644 x.tl\0" .. Codec.unhex(x)!) },
+      { "40000", "logs", GitFixture.loose(root, "tree", "100644 a.log\0" .. Codec.unhex(x)!) } }
+    local entries = index_entry("app/link", link, "120000", true) .. index_entry("lib/x.tl", x, "100644") ..
+      index_entry("logs/a.log", x, "100644")
+    if on_way ~= nil then
+      local via = GitFixture.loose(root, "blob", on_way)
+      tree[#tree + 1] = { "120000", "via", via }
+      entries = entries .. index_entry("via", via, "120000", true)
+    end
+    put(root, ".git/refs/heads/main", GitFixture.loose_commit(root, tree) .. "\n")
+    put_index(root .. "/.git", #tree, entries, 3)
+    local st = assert(assert(Git.open(root, { plain = true })):status())
+    assert(#st.staged + #st.unstaged + #st.untracked == 0, "status passes it over")
+    assert(Fs.mkdirs(root .. "/app"))
+    if now ~= nil then assert(Fs.symlink(now, root .. "/app/link")) end
+    local stamp, why = commit_stamp.read(root .. "/app")
+    assert(stamp, why)
+    if now ~= nil then assert(Fs.remove(root .. "/app/link")) end
+    return stamp:match("%+modified$") or "clean"
+  end
+  assert(stamped("../lib", "../lib") == "clean")
+  assert(stamped("../lib") == "+modified", "a link to a directory of inputs is gone")
+  assert(stamped("../lib", "../logs") == "+modified", "it leads to a directory of none")
+  assert(stamped("../lib", "nowhere") == "+modified", "it leads nowhere")
+  assert(stamped("../via", "../via", "lib") == "+modified", "a link on its way is gone")
+  assert(stamped("../logs") == "clean", "a link to a directory of no inputs is gone")
+  assert(stamped("../logs", "nowhere") == "clean", "a link to a directory of no inputs leads nowhere")
+  assert(stamped("nowhere", "../logs") == "clean", "a link to nothing leads to no input")
+  assert(stamped("../../outside", "../../outside") == "clean", "a link out of the repository to nothing")
+  assert(stamped("../../outside") == "+modified", "a link out of the repository is gone")
 end
 
 --- Links the submodule at `root`/`path` to its files at `gitdir`, as git does, but by absolute paths.

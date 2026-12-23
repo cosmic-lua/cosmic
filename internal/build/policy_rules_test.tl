@@ -13,7 +13,9 @@ local function described(found: PolicyRules.Declared?): string
   local function list(values: {string}): string
     return table.concat(values, ",")
   end
-  return table.concat({ tostring(declared.line), list(declared.reads), list(declared.host), list(declared.env),
+  local place = declared.place
+  local at = if place ~= nil then tostring(place.y) else "nowhere" end
+  return table.concat({ at, list(declared.reads), list(declared.host), list(declared.env),
     list(declared.network), tostring(declared.tool), tostring(declared.lua), tostring(declared.nests),
     tostring(declared.noexec), tostring(declared.store), tostring(declared.system), list(declared.caches),
     list(declared.parent or {}), list(declared.requires) }, "|") ..
@@ -159,7 +161,9 @@ local function test_a_policy_is_read_into_the_declaration_it_stands_for()
     '  grants = { { path = "o/bin", letters = "rx" }, { path = "testdata", letters = "r" } }, env = { "HOME" } }\n'
   local found = assert(Analyzer.analyze(source, "p_test.tl"))
   local declared = assert(found.inputs)
-  assert(declared.line == 2 and declared.tool and not declared.lua)
+  local place = assert(declared.place)
+  assert(place.y == 2 and place.x == 1 and source:sub(place.offset, place.offset + 11) == "Test.policy{", described(declared))
+  assert(declared.tool and not declared.lua)
   assert(table.concat(declared.reads, ",") == "testdata" and table.concat(declared.network, ",") == "127.0.0.1" and
       table.concat(declared.env, ",") == "HOME")
 end

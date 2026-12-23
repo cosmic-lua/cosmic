@@ -591,6 +591,14 @@ local function test_status_of_a_gitlink(tmp: string)
   for _, c in ipairs(bare_head.unstaged) do
     assert(c.path ~= "sub", "a .git of a HEAD alone listed " .. c.kind)
   end
+  assert(Fs.remove_tree(root .. "/sub"))
+  put(root, "sub", "a file\n")
+  local replaced = assert(assert(Git.open(root, { plain = true })):status())
+  assert(replaced.unstaged[1]!.kind == "typechange" and #replaced.untracked == 0)
+  assert(Fs.remove(root .. "/sub"))
+  assert(Fs.symlink("elsewhere", root .. "/sub"))
+  replaced = assert(assert(Git.open(root, { plain = true })):status())
+  assert(replaced.unstaged[1]!.kind == "typechange" and #replaced.untracked == 0)
 end
 
 --- `diff` writes what `git diff HEAD` writes of the same changes (made here, and held as a literal): a modified, a new,
@@ -665,6 +673,44 @@ local function test_diff_is_what_git_writes(tmp: string)
   -- "." names every path; a file staged and put back as HEAD has it is not a change.
   assert(assert(repo:diff({ "." })) == got)
   assert(assert(repo:diff({ "./" })) == got)
+end
+
+--- Names git writes in quotes, as `git diff HEAD` of git 2.43 wrote them: no name forges a line of the diff.
+local function test_diff_quotes_names_as_git_does(tmp: string)
+  local root = scratch(tmp)
+  local names = { "a\n+++ b/x", "a b", "q\"", "\xC3\xA9", "\x01\x7F\t" }
+  for _, name in ipairs(names) do
+    put(root, name, "x\n")
+  end
+  local repo = assert(Git.open(root))
+  assert(repo:add(names))
+  local function headers(): string
+    local found: mut {string} = {}
+    for line in assert(assert(Git.open(root)):diff()):gmatch("([^\n]*)\n") do
+      if line:find("^diff") ~= nil or line:find("^%+%+%+") ~= nil then
+        found[#found + 1] = line .. "\n"
+      end
+    end
+    return table.concat(found)
+  end
+  local quoted = headers()
+  assert(quoted == [[
+diff --git "a/\001\177\t" "b/\001\177\t"
++++ "b/\001\177\t"
+diff --git "a/a\n+++ b/x" "b/a\n+++ b/x"
++++ "b/a\n+++ b/x"	
+diff --git a/a b b/a b
++++ b/a b	
+diff --git "a/q\"" "b/q\""
++++ "b/q\""
+diff --git "a/\303\251" "b/\303\251"
++++ "b/\303\251"
+]], quoted)
+  local config = assert(Fs.read(root .. "/.git/config"))
+  put(root, ".git/config", config .. "[core]\n\tquotePath = false\n")
+  local plain = headers()
+  assert(plain:find("diff --git a/\xC3\xA9 b/\xC3\xA9\n+++ b/\xC3\xA9\n", 1, true) ~= nil, plain)
+  assert(plain:find('+++ "b/a\\n+++ b/x"\t\n', 1, true) ~= nil, plain)
 end
 
 --- `branch` makes a branch at HEAD and moves HEAD to it, as `git switch -c` does: the next commit lands there and the
@@ -1567,6 +1613,121 @@ local function test_an_add_replaces_a_directory_and_a_file(tmp: string)
   assert(#st.unstaged == 0)
 end
 
+--- The changes `status` tells at `root`, as `git status --porcelain -uall` tells them, one letter for each kind.
+local function told(root: string): string
+  local st = assert(assert(Git.open(root)):status())
+  local out: mut {string} = {}
+  for _, c in ipairs(st.staged) do
+    out[#out + 1] = "staged " .. c.kind .. " " .. c.path
+  end
+  for _, c in ipairs(st.unstaged) do
+    out[#out + 1] = c.kind .. " " .. c.path
+  end
+  for _, path in ipairs(st.untracked) do
+    out[#out + 1] = "untracked " .. path
+  end
+  return table.concat(out, ", ")
+end
+
+--- A directory that a link or a file replaced holds none of its files, wherever the link leads, and a file that a
+--- directory replaced is gone. Each path status lists can be given to `add`, which stages what git's does.
+local function test_what_replaces_a_directory_or_a_file(tmp: string)
+  local root = scratch(tmp)
+  assert(Fs.rename(root .. "/dir", tmp .. "/away"))
+  assert(Fs.symlink("../away", root .. "/dir"))
+  assert(Fs.remove_tree(root .. "/dir-x"))
+  put(root, "dir-x", "a file\n")
+  assert(Fs.remove(root .. "/a.txt"))
+  put(root, "a.txt/in", "x\n")
+  assert(told(root) == "deleted a.txt, deleted dir-x/c.txt, deleted dir/b.txt, untracked a.txt/in, untracked dir, " ..
+      "untracked dir-x", told(root))
+  local repo = assert(Git.open(root))
+  local diff = assert(repo:diff())
+  assert(diff:find("diff --git a/dir/b.txt b/dir/b.txt\ndeleted file mode 100644\n", 1, true) ~= nil, diff)
+  local made, why = repo:add({ "dir/other.txt" })
+  assert(made == nil and tostring(why):find("symbolic link", 1, true) ~= nil, tostring(why))
+  assert(repo:add({ "a.txt", "dir-x/c.txt", "dir/b.txt", "a.txt/in", "dir", "dir-x" }))
+  assert(told(root) == "staged deleted a.txt, staged added a.txt/in, staged added dir, staged added dir-x, " ..
+      "staged deleted dir-x/c.txt, staged deleted dir/b.txt", told(root))
+  -- With no file of the directory named, the file it replaced goes all the same.
+  local other = tmp .. "/other"
+  empty(other, "main")
+  put(other, "f", "x\n")
+  local second = assert(Git.open(other))
+  assert(second:add({ "f" }))
+  assert(Fs.remove(other .. "/f"))
+  assert(Fs.mkdirs(other .. "/f"))
+  assert(second:add({ "f" }))
+  assert(told(other) == "", told(other))
+  -- A repository in a file's place is a submodule once it has a commit, as git has it.
+  assert(Fs.remove_tree(other .. "/f"))
+  put(other, "f", "x\n")
+  assert(second:add({ "f" }))
+  local outer = assert(second:commit({ message = "f", author = WHO, committer = WHO }))
+  assert(Fs.remove(other .. "/f"))
+  empty(other .. "/f", "main")
+  assert(told(other) == "deleted f, untracked f/", told(other))
+  put(other, "f/in", "x\n")
+  local inner = assert(Git.open(other .. "/f"))
+  assert(inner:add({ "in" }))
+  local oid = assert(inner:commit({ message = "in", author = WHO, committer = WHO }))
+  assert(told(other) == "typechange f", told(other))
+  -- What its HEAD names is told as git tells it: by a ref that names another, but not past a loose ref that is empty.
+  local ref = other .. "/f/.git/refs/heads/main"
+  assert(Fs.write(other .. "/f/.git/refs/heads/o", oid .. "\n"))
+  assert(Fs.write(ref, "ref: refs/heads/o\n"))
+  assert(told(other) == "typechange f", told(other))
+  assert(Fs.write(other .. "/f/.git/packed-refs", oid .. " refs/heads/main\n"))
+  assert(Fs.write(ref, ""))
+  assert(told(other) == "deleted f, untracked f/", told(other))
+  assert(Fs.write(ref, "abc\n"))
+  assert(told(other) == "deleted f, untracked f/", told(other))
+  assert(Fs.remove(ref))
+  assert(told(other) == "typechange f", told(other))
+  assert(assert(second:diff()):find("+Subproject commit " .. oid .. "\n", 1, true) ~= nil)
+  local refused, refused_why = second:add({ "f" })
+  assert(refused == nil and tostring(refused_why):find("not a file", 1, true) ~= nil, tostring(refused_why))
+  -- A linked worktree is a repository too.
+  assert(Fs.remove_tree(other .. "/f"))
+  assert(second:worktree_add(other .. "/f", outer))
+  assert(second:worktree_add(other .. "/wt", outer))
+  assert(told(other) == "typechange f, untracked wt/", told(other))
+end
+
+--- A path `git add -N` named is a file to add, which `diff` shows and a commit leaves out; it is told as deleted where
+--- its file is gone, and a path HEAD has as taken out of the index too.
+local function test_an_intent_to_add_is_told(tmp: string)
+  local root = scratch(tmp)
+  put(root, "new.txt", "n\n")
+  put(root, "z.txt", "z\n")
+  local repo = assert(Git.open(root))
+  assert(repo:add({ "new.txt", "z.txt" }))
+  local data = assert(Fs.read(root .. "/.git/index"))
+  -- The entries of a.txt, new.txt and z.txt marked so, as `git rm --cached a.txt; git add -N` leaves them.
+  local out: mut {string} = {}
+  local offset = 13
+  for _ = 1, string.unpack(">I4", data, 9) do
+    local nul = assert(data:find("\0", offset + 62, true))
+    local path = data:sub(offset + 62, nul - 1)
+    local entry = data:sub(offset, nul - 1)
+    if path == "a.txt" or path == "new.txt" or path == "z.txt" then
+      entry = entry:sub(1, 40) .. Codec.unhex("e69de29bb2d1d6434b8b29ae775ad8c2e48c5391")! ..
+        string.pack(">I2I2", 0x4000 | #path, 0x2000) .. path
+    end
+    out[#out + 1] = entry .. ("\0"):rep(8 - #entry % 8)
+    offset = offset + (nul - offset + 8) // 8 * 8
+  end
+  local body = "DIRC" .. string.pack(">I4", 3) .. data:sub(9, 12) .. table.concat(out)
+  assert(Fs.write(root .. "/.git/index", body .. Hash.digest("unsafe-sha1", body)))
+  assert(Fs.remove(root .. "/z.txt"))
+  assert(told(root) == "staged deleted a.txt, added a.txt, added new.txt, deleted z.txt", told(root))
+  local diff = assert(repo:diff())
+  assert(diff == "diff --git a/new.txt b/new.txt\nnew file mode 100644\nindex 0000000..8ba3a16\n--- /dev/null\n" ..
+      "+++ b/new.txt\n@@ -0,0 +1 @@\n+n\n", diff)
+  assert(repo:add({ "new.txt", "z.txt", "a.txt" }))
+  assert(told(root) == "staged added new.txt", told(root))
+end
+
 --- [`Git.valid_ref`] tells a ref name git takes from one it does not.
 local function test_valid_ref_is_gits_rule()
   for _, name in ipairs({ "HEAD", "refs/heads/main", "refs/heads/a.b/c-d", "refs/tags/v1" }) do
@@ -1619,6 +1780,135 @@ local function test_add_refuses_what_a_filter_would_change(tmp: string)
   -- Auto mode leaves a file it takes for binary (a lone CR).
   put(root, "lone.txt", "a\rb\n")
   assert(crlf:add({ "lone.txt" }))
+end
+
+--- A macro stands for its settings by its last definition, wherever a later line does not say, as git ranks them;
+--- macros that name each other many times over settle each name once, and one below the top is none.
+local function test_attribute_macros_as_git_expands_them(tmp: string)
+  local root = scratch(tmp)
+  local lines: mut {string} = { "[attr]m0 ident", "*.txt m40", "*.off m40 -ident", "*.late later", "[attr]later ident",
+    "*.un m40", "*.un -m40", "*.bin binary", "[attr] -text ident" }
+  for i = 1, 40 do
+    lines[#lines + 1] = ("[attr]m%d m%d m%d"):format(i, i - 1, i - 1)
+  end
+  put(root, ".gitattributes", table.concat(lines, "\n") .. "\n")
+  put(root, "sub/.gitattributes", "[attr]low ident\n*.low low\n")
+  for _, path in ipairs({ "x.txt", "x.off", "x.late", "x.un", "sub/x.low" }) do
+    put(root, path, "$Id$\n")
+  end
+  put(root, "x.bin", "a\r\n")
+  local config = assert(Fs.read(root .. "/.git/config"))
+  put(root, ".git/config", config .. "[core]\n\tautocrlf = true\n")
+  local repo = assert(Git.open(root))
+  for _, path in ipairs({ "x.txt", "x.late" }) do
+    local made, why = repo:add({ path })
+    assert(made == nil and tostring(why):find("ident", 1, true) ~= nil, path .. ": " .. tostring(why))
+  end
+  -- A `[attr]` with no name joined to it is a pattern: a file of one of its letters.
+  put(root, "r", "$Id$\n")
+  local one, one_why = repo:add({ "r" })
+  assert(one == nil and tostring(one_why):find("ident", 1, true) ~= nil, tostring(one_why))
+  assert(repo:add({ "x.off", "x.un", "x.bin", "sub/x.low" }))
+  -- info/attributes ranks above the worktree's files, its macros too.
+  put(root, ".git/info/attributes", "[attr]later text\n")
+  assert(repo:add({ "x.late" }))
+end
+
+--- What git ignores of a line that ends in spaces: a backslash keeps the first of them, unless it is quoted itself.
+local function test_ignore_lines_that_end_in_spaces(tmp: string)
+  local root = tmp .. "/repo"
+  empty(root, "main")
+  put(root, ".gitignore", "plain   \nkept\\  \nslash\\\\  \n   \n")
+  for _, name in ipairs({ "plain", "kept ", "kept", "slash\\" }) do
+    put(root, name, "")
+  end
+  local listed = assert(assert(Git.open(root)):status()).untracked
+  assert(table.concat(listed, ",") == ".gitignore,kept", table.concat(listed, ","))
+end
+
+--- What git takes a bracket for where a range or a class in it is odd, as `git check-ignore` of git 2.43 told it.
+local function test_odd_brackets_as_git_reads_them(tmp: string)
+  local root = tmp .. "/repo"
+  empty(root, "main")
+  put(root, ".gitignore", "x[b-a]\ny[a-\\c]\nz[[:a]\nw[[-:]\n")
+  for _, name in ipairs({ "xa", "xb", "yb", "y\x5D", "z[", "za", "zb", "w[", "w:" }) do
+    put(root, name, "")
+  end
+  local listed = assert(assert(Git.open(root)):status()).untracked
+  assert(table.concat(listed, ",") == ".gitignore,w:,xa,y],zb", table.concat(listed, ","))
+end
+
+--- An ignore file past the most this module reads of one is refused by name, not read in part.
+local function test_a_large_ignore_file_is_refused(tmp: string)
+  local root = tmp .. "/repo"
+  empty(root, "main")
+  local repo = assert(Git.open(root))
+  for _, name in ipairs({ "sub/.gitignore", ".git/info/exclude" }) do
+    put(root, name, ("*.x\n"):rep(1 << 18))
+    assert(repo:status())
+    put(root, name, ("*.x\n"):rep(1 << 18) .. "\n")
+    local status, why = repo:status()
+    assert(status == nil and tostring(why):find("1 MiB", 1, true) ~= nil and
+        tostring(why):find(name, 1, true) ~= nil, tostring(why))
+    if name == "sub/.gitignore" then
+      local ignored, ignored_why = repo:ignored()
+      assert(ignored == nil and tostring(ignored_why):find(name, 1, true) ~= nil, tostring(ignored_why))
+    end
+    assert(Fs.remove(root .. "/" .. name))
+  end
+  -- The files that hold for one directory count together, and those beside it do not.
+  for _, dir in ipairs({ "sub", "sub/in", "beside" }) do
+    put(root, dir .. "/.gitignore", ("*.x\n"):rep(150000))
+  end
+  local status, why = repo:status()
+  assert(status == nil and tostring(why):find("sub/in/.gitignore", 1, true) ~= nil, tostring(why))
+  assert(Fs.remove(root .. "/sub/in/.gitignore"))
+  assert(repo:status())
+end
+
+--- A tree deeper than git goes (core.maxTreeDepth, 2048) is refused, and one as deep is read.
+local function test_a_tree_past_gits_depth_is_refused(tmp: string)
+  local root = tmp .. "/repo"
+  empty(root, "main")
+  local tree = GitFixture.loose(root, "tree", "100644 f\0" .. Codec.unhex(GitFixture.loose(root, "blob", "x"))!)
+  for _ = 1, 2047 do
+    tree = GitFixture.loose(root, "tree", "40000 d\0" .. Codec.unhex(tree)!)
+  end
+  local repo = assert(Git.open(root))
+  local whole = GitFixture.loose_commit(root, { { "40000", "d", tree } })
+  assert(assert(repo:files(whole))[("d/"):rep(2048) .. "f"] ~= nil)
+  local long, long_why = repo:worktree_add(tmp .. "/w", whole)
+  assert(long == nil and tostring(long_why):find("longer than 4095 bytes", 1, true) ~= nil, tostring(long_why))
+  local deeper = GitFixture.loose(root, "tree", "40000 d\0" .. Codec.unhex(tree)!)
+  local files, why = repo:files(GitFixture.loose_commit(root, { { "40000", "d", deeper } }))
+  assert(files == nil and tostring(why):find("more than 2048 directories deep", 1, true) ~= nil, tostring(why))
+  local made, add_why = repo:worktree_add(tmp .. "/w", GitFixture.loose_commit(root, { { "40000", "d", deeper } }))
+  assert(made == nil and tostring(add_why):find("2048", 1, true) ~= nil, tostring(add_why))
+end
+
+--- An add ends at its time limit, and one a file is too large for is refused before it is read; neither leaves the
+--- index's lock.
+local function test_an_add_that_fails_leaves_no_lock(tmp: string)
+  local root = scratch(tmp)
+  local repo = assert(Git.open(root))
+  put(root, "a.txt", "changed\n")
+  local made, why = repo:add({ "a.txt" }, { timeout_ns = 0 })
+  assert(made == nil and why.kind == "timeout", tostring(why))
+  assert(not assert(Fs.status(root .. "/.git/index.lock")).exists)
+  put(root, "large", "")
+  local fd = assert(sys.open(root .. "/large", sys.O_WRONLY))
+  assert(sys.ftruncate(fd, 200 << 30))
+  assert(sys.close(fd))
+  made, why = repo:add({ "large" })
+  assert(made == nil and tostring(why):find("256 MiB", 1, true) ~= nil, tostring(why))
+  assert(not assert(Fs.status(root .. "/.git/index.lock")).exists)
+  assert(Fs.remove(root .. "/large"))
+  put(root, ".gitattributes", ("*.x y\n"):rep(200000))
+  made, why = repo:add({ "a.txt" })
+  assert(made == nil and tostring(why):find("past 1 MiB", 1, true) ~= nil, tostring(why))
+  assert(assert(repo:status()).filtered[1] == "a.txt")
+  assert(Fs.remove(root .. "/.gitattributes"))
+  assert(repo:add({ "a.txt" }, { timeout_ns = 60000000000 }))
 end
 
 --- Benches. A copy of the scratch repository with 100 files more and 30 commits more on `main`, each of one changed

@@ -5,8 +5,12 @@
 --- (internal.build.checked_narrowing_test).
 local Test = require("cosmic.test")
 local Compiled = require("internal.cosmic.compiled")
+local BoundariesFixture = require("internal.build.boundaries_fixture")
 local programs = require("internal.build.fact_programs")
 local worker = require("internal.build.test_worker")
+local Boundaries = require("lang.boundaries")
+local BoundaryChecks = require("lang.boundary_checks")
+local Types = require("lang.types")
 
 Test.policy{}
 
@@ -172,7 +176,7 @@ local function test_a_compile_with_facts_writes_the_wraps_and_without_none()
   local without = programs.compiled("sound.tl", programs.sound, false)
   assert(not without:find("__fact", 1, true), without)
   assert(count_of(with, "__fact%(") == 1, with)
-  assert(with:find("__fact(x, \"nil\", \"x\", nil, nil, nil, nil, \"sound.tl:5:10\")", 1, true) ~= nil, with)
+  assert(with:find("_ENV.__fact(x, \"nil\", \"x\", nil, nil, nil, nil, \"sound.tl:5:10\")", 1, true) ~= nil, with)
   -- the one definition it brings along is on the first line
   assert(with:find("^if not __fact then __fact = function%(v%) return v end end ") ~= nil, with)
   assert(count_of(with, "\n") == count_of(without, "\n"), "the wraps moved a line")
@@ -218,6 +222,56 @@ local function test_the_worker_defines_the_hook_the_wraps_call()
   worker.install_checks()
   assert(loaded("return __fact", "hook", false) == worker.fact)
   assert(loaded("return __cosmic_tc", "hook", false) ~= nil)
+end
+
+--- The inline test of a class is true exactly where the hook records, but for a table of a metatable with no name, which
+--- reaches the hook and is admitted.
+local function test_the_inline_test_of_a_class_agrees_with_the_hook()
+  worker.install_checks()
+  local store = Types.new()
+  local types: mut {Types.Type} = { store.string }
+  for _, name in ipairs({ "Other", "File" }) do
+    local decl = store:declare("class", "m", { name }, 0)
+    store:define(decl, { tparams = {}, supers = {}, fields = {}, methods = {}, values = {} })
+    types[#types + 1] = store:named(decl)
+  end
+  local t = store:union(types)
+  local kinds = assert(Boundaries.kinds(t))
+  assert(Boundaries.spec(kinds) == "string|class m.File|class m.Other", Boundaries.spec(kinds))
+  local hooks = loaded("return { __cosmic_ty = __cosmic_ty, __cosmic_cl = __cosmic_cl }", "hooks", false)
+  local inline = assert(Compiled.load("local _ENV, x = ... return " .. BoundaryChecks.mismatch("x", kinds), "=inline", {}))
+  local text = "f;probe/classes.tl:30;field;" .. Boundaries.spec(kinds)
+  local instance = worker.instance
+  local no_fields: {string: integer} = {}
+  local function check(value: any, fits: boolean, said: string)
+    local before = BoundariesFixture.violations_met()
+    worker.cross(text, value)
+    assert((BoundariesFixture.violations_met() > before) == not fits, "the hook on " .. said)
+    assert(inline(hooks, value) == not fits, "the inline test on " .. said)
+  end
+  for _, name in ipairs({ "m.File", "m.Other" }) do
+    check(instance(name), true, name)
+  end
+  for _, name in ipairs({ "m.Third", "n.File" }) do
+    check(instance(name), false, name)
+  end
+  check("text", true, "a string")
+  check(no_fields, false, "a table of no class")
+  check(1, false, "an integer")
+  check(false, false, "false")
+  local met = worker.violations()
+  local before = BoundariesFixture.violations_met()
+  worker.cross(text, instance("m.Third"))
+  assert(BoundariesFixture.violations_met() == before + 1 and #worker.violations() == #met, "the row of a class is counted again")
+  local named_row = false
+  for _, each in ipairs(met) do
+    named_row = named_row or each.actual == "class m.Third" and each.declared == "string|class m.File|class m.Other"
+  end
+  assert(named_row, "a row names the class of the value")
+  -- A class whose module loaded before the hooks were defined.
+  local unnamed = instance()
+  worker.cross(text, unnamed)
+  assert(inline(hooks, unnamed) == true and BoundariesFixture.violations_met() == before + 1)
 end
 
 --- A chunk with wraps brings the definition of the hook it calls, for a process with none (one a test starts, a library
