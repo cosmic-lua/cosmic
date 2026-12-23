@@ -22,54 +22,40 @@
 ---
 --- A declaration file, a module of the program's own standard library and a source that did not parse are read whole, with
 --- the whole of every module they require.
-local Hash = require("cosmic.hash")
+local GraphDigest = require("internal.build.graph_digest")
 
 local record CompileReads
-  --- A source, as the walk needs it.
+  --- What the checker can load by one name, as the walk needs it.
   record Source
-    --- What stands for its whole text: its slot, its kind and its hash.
+    --- What stands for its whole text: its name, and the kind and hash of each source of the name (two where a module has a
+    --- declaration beside it).
     line: string
     requires: {string}
     --- [`ShapeKey.reads`]'s text; "" for a source that is read whole.
     reads: string
   end
 
-  --- The source a slot names, by the name it was written as; nil and "" where there is none, nil and why where it cannot be
-  --- read.
-  type Resolve = function(slot: string, name: string): Source?, string
+  --- The source a name has; nil and "" where there is none, nil and why where it cannot be read.
+  type Resolve = function(name: string): Source?, string
 
-  --- What gives the digest of the module at a slot: its own source and all it reads. What it makes of a part is kept for
+  --- What gives the digest of the module of a name: its own source and all it reads. What it makes of a part is kept for
   --- the next module, so the digests of a tree cost one walk of it.
-  over: function(resolve: Resolve): function(slot: string, name: string): string?, string
+  over: function(resolve: Resolve): function(name: string): string?, string
 end
 
 --- The modules whose `fill` the build writes into a call of a function that takes a template
 --- ([`internal.build.template_lower`]), which the source with the call does not name. The type of the function's parameter is
 --- a member of one of them, so what reads any member of one reads the whole of it.
 ---
---- Each has the parts of other modules, as `module member` or `module *`, that the function written there may name
+--- Each has the parts of other modules, as `module member` or `module *` between tabs, that the function written there may name
 --- ([`cosmic.template.codegen`]), which the source does not name either.
-local FILLS: {string: {string}} = {
-  ["cosmic.template"] = { "cosmic.html filled" },
-  ["cosmic.template.html"] = { "cosmic.template.slots *", "cosmic.html SafeHtml", "cosmic.html SafeAttr", "cosmic.html SafeUrl",
-    "cosmic.html SafeUrlPart", "cosmic.html SafeJson", "cosmic.html SafeSelector", "cosmic.html SafeTrigger",
-    "cosmic.html SafeResourceUrl" },
+local FILLS: {string: string} = {
+  ["cosmic.template"] = "cosmic.html filled",
+  ["cosmic.template.html"] = table.concat({ "cosmic.template.slots *", "cosmic.html SafeHtml", "cosmic.html SafeAttr", "cosmic.html SafeUrl", "cosmic.html SafeUrlPart", "cosmic.html SafeJson", "cosmic.html SafeSelector", "cosmic.html SafeTrigger", "cosmic.html SafeResourceUrl" }, "\t"),
 }
 
---- A thing a compile reads: a part of a module, or the whole of one.
-local record Node
-  --- What it is itself, less what it leads to.
-  text: string
-  --- What it leads to, found when it is walked.
-  mut leads?: function(): {Node}?, string
-  --- What `leads` found.
-  mut to: {Node}
-  --- The digest of it and all it leads to, once made.
-  mut digest?: string
-  --- Its place in the walk, and the least place it leads back to ([`digest_of`]); 0 before it is walked.
-  mut place: integer
-  mut low: integer
-end
+local type Node = GraphDigest.Node
+local node_of = GraphDigest.node
 
 --- A module as the walk holds it.
 local record Held
@@ -81,87 +67,7 @@ local record Held
   named: mut {string: mut {Node}}
 end
 
-local function node_of(text: string): Node
-  return { text = text, to = {}, place = 0, low = 0 }
-end
-
---- The words of `text` between tabs, from the field `from`.
-local function fields_of(text: string): {string}
-  local out: mut {string} = {}
-  for field in (text .. "\t"):gmatch("([^\t]*)\t") do
-    out[#out + 1] = field
-  end
-  return out
-end
-
---- The digest of `root` and all it leads to. Parts name one another in circles (a record whose field is a function that
---- takes one), so the nodes that lead back to each other are found together (Tarjan's strongly connected components) and
---- share one digest: of their own texts and the digests of what they lead to outside, each as a sorted set, which says the
---- same from whichever the walk begins. Which node leads to which is not lost in the sets: a node's text names what it leads
---- to ([`CompileReads.over`]'s `read`), and what it leads to has that name in its own. Nil and why where a module cannot be read.
-local function digest_of(root: Node): string?, string
-  local count = 0
-  local stack: mut {Node} = {}
-  local function visit(node: Node): boolean, string
-    count = count + 1
-    node.place, node.low = count, count
-    stack[#stack + 1] = node
-    local leads = node.leads
-    if leads ~= nil then
-      local found, trouble = leads()
-      if found == nil then return false, trouble end
-      node.to = found
-    end
-    for _, to in ipairs(node.to) do
-      if to.digest == nil then
-        if to.place == 0 then
-          local ok, why = visit(to)
-          if not ok then return false, why end
-          node.low = math.min(node.low, to.low)
-        else
-          node.low = math.min(node.low, to.place)
-        end
-      end
-    end
-    if node.low < node.place then return true, "" end
-    -- `node` is the first met of a circle: it and all above it on the stack.
-    local circle: mut {Node} = {}
-    local texts: mut {string} = {}
-    local member: Node
-    repeat
-      member = assert(table.remove(stack))
-      circle[#circle + 1] = member
-      texts[#texts + 1] = member.text
-    until member == node
-    local outside: mut {string: boolean} = {}
-    for _, one in ipairs(circle) do
-      for _, to in ipairs(one.to) do
-        local made = to.digest
-        if made ~= nil then outside[made] = true end
-      end
-    end
-    local digests: mut {string} = {}
-    for digest in pairs(outside) do
-      digests[#digests + 1] = digest
-    end
-    table.sort(texts)
-    table.sort(digests)
-    local digest = Hash.hex_sha256(table.concat(texts, "\0\n") .. "\0\0\n" .. table.concat(digests, "\n"))
-    for _, one in ipairs(circle) do
-      one.digest = digest
-      -- What it leads to is in the digest: nothing walks it again.
-      one.leads, one.to = nil, {}
-    end
-    return true, ""
-  end
-  if root.digest == nil then
-    local ok, why = visit(root)
-    if not ok then return nil, why end
-  end
-  return root.digest, ""
-end
-
-function CompileReads.over(resolve: CompileReads.Resolve): function(slot: string, name: string): string?, string
+function CompileReads.over(resolve: CompileReads.Resolve): function(name: string): string?, string
   local modules: mut {string: Held} = {}
   --- The module a name stands for, once `held` is made.
   local record Reading
@@ -186,7 +92,7 @@ function CompileReads.over(resolve: CompileReads.Resolve): function(slot: string
     places[name] = own
     stack[#stack + 1] = name
     -- One that cannot be read is refused where it is read.
-    local source, _ = resolve(name, name)
+    local source, _ = resolve(name)
     if source ~= nil then
       for _, required in ipairs(source.requires) do
         low = math.min(low, find_circles(required) or low)
@@ -204,7 +110,7 @@ function CompileReads.over(resolve: CompileReads.Resolve): function(slot: string
       if #members > 1 then
         local lines: mut {string} = { "circle" }
         for _, one in ipairs(members) do
-          local held, _ = resolve(one, one)
+          local held, _ = resolve(one)
           lines[#lines + 1] = if held ~= nil then held.line else one end
         end
         text = table.concat(lines, "\n") .. "\n"
@@ -225,16 +131,25 @@ function CompileReads.over(resolve: CompileReads.Resolve): function(slot: string
     return circles[name] or ""
   end
 
-  --- The nodes `reads` names, each `module member` or `module *`.
-  local function outside(reads: {string}, from: integer, out: mut {Node}): boolean, string
-    for i = from, #reads do
-      local module, member = assert(reads[i]):match("^(%S+) (%S+)$")
-      if module ~= nil and member ~= nil then
-        local held, trouble = reading.held(module)
-        if held == nil then return false, trouble end
-        for _, node in ipairs(held.named[member] or { held.whole }) do
-          out[#out + 1] = node
+  --- What each `module member` or `module *` met so far reads.
+  local pointed: mut {string: {Node}} = {}
+  --- Adds to `out` the nodes `reads` names, each `module member` or `module *`, between tabs.
+  local function outside(reads: string, out: mut {Node}): boolean, string
+    for one in reads:gmatch("[^\t]+") do
+      local nodes = pointed[one]
+      if nodes == nil then
+        local module, member = one:match("^(%S+) (%S+)$")
+        if module == nil or member == nil then
+          nodes = {}
+        else
+          local held, trouble = reading.held(module)
+          if held == nil then return false, trouble end
+          nodes = held.named[member] or { held.whole }
         end
+        pointed[one] = nodes
+      end
+      for _, node in ipairs(nodes) do
+        out[#out + 1] = node
       end
     end
     return true, ""
@@ -252,7 +167,7 @@ function CompileReads.over(resolve: CompileReads.Resolve): function(slot: string
   end
 
   local function read(name: string): Held?, string
-    local source, trouble = resolve(name, name)
+    local source, trouble = resolve(name)
     if source == nil then
       -- A module there is none of is held as that, so that one added is read.
       if trouble ~= "" then return nil, trouble end
@@ -268,23 +183,19 @@ function CompileReads.over(resolve: CompileReads.Resolve): function(slot: string
     end
     local parts: mut {Node} = {}
     local ordered: mut {string} = {}
-    for names in ("\n" .. source.reads):gmatch("\np\t([^\t\n]*)") do
-      ordered[#ordered + 1] = names
-    end
-    -- Its parts are what it leads to, a set, so their order is in its text.
-    local whole = node_of(circle .. "whole\n" .. name .. "\n" .. table.concat(ordered, "\n"))
     local named: mut {string: mut {Node}} = {}
     local by_member = false
     local first: Node? = nil
+    local whole = node_of("")
+    local before = circle .. "part\n" .. name .. "\n"
     for line in source.reads:gmatch("[^\n]+") do
-      local fields = fields_of(line)
-      local kind = fields[1]
-      if kind == "r" then
+      local names = line:match("^p\t([^\t]*)")
+      if line == "r" then
         by_member = true
-      elseif kind == "p" then
-        local names, inside = fields[2] or "", fields[4] or ""
-        local node = node_of(circle .. "part\n" .. name .. "\n" .. line)
+      elseif names ~= nil then
+        local node = node_of(before .. line)
         parts[#parts + 1] = node
+        ordered[#ordered + 1] = names
         for one in names:gmatch("%S+") do
           local list = named[one] or {}
           named[one] = list
@@ -295,7 +206,8 @@ function CompileReads.over(resolve: CompileReads.Resolve): function(slot: string
         node.leads = function(): {Node}?, string
           local out: mut {Node} = {}
           if head ~= nil then out[1] = head end
-          for one in inside:gmatch("%S+") do
+          local inside, reads = line:match("^p\t[^\t]*\t[^\t]*\t?([^\t]*)\t?(.*)$")
+          for one in (inside or ""):gmatch("%S+") do
             if one == "*" then
               out[#out + 1] = whole
             else
@@ -304,18 +216,20 @@ function CompileReads.over(resolve: CompileReads.Resolve): function(slot: string
               end
             end
           end
-          local ok, why = outside(fields, 5, out)
+          local ok, why = outside(reads or "", out)
           if not ok then return nil, why end
           return out, ""
         end
       end
     end
+    -- Its parts are what it leads to, a set, so their order is in its text.
+    whole.text = circle .. "whole\n" .. name .. "\n" .. table.concat(ordered, "\n")
     local fills = FILLS[name]
     if fills ~= nil then
       local written = node_of("fills")
       written.leads = function(): {Node}?, string
         local out: mut {Node} = {}
-        local ok, why = outside(fills, 1, out)
+        local ok, why = outside(fills, out)
         if not ok then return nil, why end
         return out, ""
       end
@@ -334,8 +248,8 @@ function CompileReads.over(resolve: CompileReads.Resolve): function(slot: string
     return made, ""
   end
 
-  return function(slot: string, name: string): string?, string
-    local source, trouble = resolve(slot, name)
+  return function(name: string): string?, string
+    local source, trouble = resolve(name)
     if source == nil then
       return nil, if trouble ~= "" then trouble else "there is no module " .. name end
     end
@@ -349,7 +263,7 @@ function CompileReads.over(resolve: CompileReads.Resolve): function(slot: string
         return all, ""
       end
       local out: mut {Node} = {}
-      local ok, why = outside(fields_of(uses), 1, out)
+      local ok, why = outside(uses, out)
       if not ok then return nil, why end
       -- A module it requires and never names is still one there must be.
       for _, required in ipairs(requires) do
@@ -359,7 +273,7 @@ function CompileReads.over(resolve: CompileReads.Resolve): function(slot: string
       end
       return out, ""
     end
-    return digest_of(root)
+    return GraphDigest.of(root)
   end
 end
 

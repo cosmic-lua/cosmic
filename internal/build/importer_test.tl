@@ -721,12 +721,10 @@ local function asked_of(root: string, sql: string): {{string}}
   return out
 end
 
---- The keys a run makes are kept for the next run that has the same inputs
---- (`keys_memo`), and an input that changes is never given them: an
---- edit to a module moves its own key and its dependents', and what a
---- module that requires nothing of it holds stands.
-local function test_the_keys_of_unchanged_inputs_are_kept_and_an_edit_moves_them()
-  local root = assert(write_fixture("keys-memo", {
+--- An edit to a module moves its own key and its dependents', and what a
+--- module that requires nothing of it holds stands; undoing it finds the keys there were.
+local function test_an_edit_moves_the_keys_of_its_module_and_its_dependents()
+  local root = assert(write_fixture("keys", {
     ["x.tl"] = valued(1),
     ["main.tl"] = requiring("x"),
     ["other.tl"] = valued(2),
@@ -739,15 +737,12 @@ local function test_the_keys_of_unchanged_inputs_are_kept_and_an_edit_moves_them
     return out
   end
   local first = keys_of((assert(importer_fixture.compile_fixture(root))))
-  assert(#asked_of(root, "SELECT fp FROM keys_memo") == 1, "the first run kept no keys")
   local again = keys_of((assert(importer_fixture.compile_fixture(root))))
-  assert(#asked_of(root, "SELECT fp FROM keys_memo") == 1, "an unchanged tree kept its keys twice")
   for path, key in pairs(first) do
-    assert(again[path] == key, path .. ": the kept keys are not the ones made")
+    assert(again[path] == key, path .. ": the key of an unchanged tree moved")
   end
   assert(Fs.write(root .. "/x.tl", valued(3)))
   local edited = keys_of((assert(importer_fixture.compile_fixture(root))))
-  assert(#asked_of(root, "SELECT fp FROM keys_memo") == 2, "an edit was answered with the keys before it")
   assert(edited["x"] ~= first["x"], "x: an edit kept its key")
   assert(edited["main"] ~= first["main"], "main: an edit to what it requires kept its key")
   assert(edited["other"] == first["other"], "other: an edit to another module moved its key")

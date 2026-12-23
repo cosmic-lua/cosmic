@@ -21,7 +21,7 @@ local inputs_sql <const> = "SELECT lower(hex(sha256(" ..
   Stamp.joined("name || ' ' || lower(hex(sha256(data)))", "zoneinfo", "name") .. " || char(10) || " ..
   Stamp.joined("name || ' ' || sha256", "web_assets", "name") .. " || char(10) || " ..
   Stamp.joined("path || ' ' || source_hash", "inputs", "path") .. " || char(10) || " ..
-  Stamp.joined("path || ' ' || key", "plan", "path") .. ")))"
+  Stamp.joined("path || ' ' || key || ' ' || graph", "plan", "path") .. ")))"
 
 function run_inputs.digest(db: Database): string?
   local row, _ = db:one(inputs_sql)

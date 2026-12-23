@@ -393,7 +393,7 @@ declared_key.reads_compiler = key_parts.reads_compiler
 --- epoch (internal/build/harness_epoch.tl), which every key holds (above).
 --- internal/build/declared_key_pins_test.tl pins that graph key over a fixed
 --- tree, and fails, naming this, when an edit moves it.
-local version <const> = "declared-4"
+local version <const> = "declared-5"
 
 --- A file modified this recently may be modified again within the same
 --- timestamp tick, which `lstat` would not tell: hashed again rather

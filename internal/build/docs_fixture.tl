@@ -75,7 +75,7 @@ function docs_fixture.database(dir: string, files: {string: string}): build_sche
   -- its compile; this stands in for both, planning every module with
   -- nothing compiled, which no table the fixture is for reads.
   assert(db:exec(
-    "INSERT INTO plan (path, key, ordinal) SELECT path, source_hash, " ..
+    "INSERT INTO plan (path, key, graph, ordinal) SELECT path, source_hash, '', " ..
       "row_number() OVER (ORDER BY path) FROM inputs " ..
       "WHERE " .. AnalysisSchema.not_declaration("kind") .. " AND kind <> 'vendor'"))
   assert(db:exec(
