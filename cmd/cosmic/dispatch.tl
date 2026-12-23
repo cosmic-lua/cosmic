@@ -748,7 +748,7 @@ function Dispatch.main(argv: {string}): integer
       return 2
     end
     if note ~= "" then
-      local _, _ = Fs.put(Fs.stderr, "cosmic: " .. verb .. ": " .. note .. "\n")
+      local _, _ = log:complain(verb .. ": " .. note)
     end
     if moved ~= nil then
       local entered, enter_trouble = sys.chdir(moved.root)
@@ -756,8 +756,8 @@ function Dispatch.main(argv: {string}): integer
         log:complain(verb .. ": " .. moved.root .. ": " .. enter_trouble)
         return 1
       end
-      local _, _ = Fs.put(Fs.stderr, "cosmic: " .. verb .. " runs in " .. moved.root ..
-          ", the tree this directory is in;\n  paths below are relative to " .. moved.root .. "\n")
+      local _, _ = log:complain(verb .. " runs in " .. moved.root ..
+          ", the tree this directory is in;\n  paths below are relative to " .. moved.root)
       argv = moved.argv
     end
   end

@@ -313,4 +313,9 @@ local function test_annotated_shows_the_source_line_under_each_place()
   assert(got == want, got)
   local bare = ErrorRender.annotated("m.tl:1:7: one (unknown_variable): fix", read)
   assert(bare == "m.tl:1:7: one (unknown_variable): fix\n  1 | local a = 1\n    |       ^", bare)
+  -- What a terminal would act on is escaped, and the caret stands under the column of what is shown.
+  local hostile = ErrorRender.annotated("h.tl:1:3: one (unknown_variable): fix", function(_: string): string?
+    return "\27[x"
+  end)
+  assert(hostile == "h.tl:1:3: one (unknown_variable): fix\n  1 | \\x1B[x\n    |      ^", hostile)
 end

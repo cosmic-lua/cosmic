@@ -14,6 +14,7 @@ local docs_verb = require("cmd.cosmic.docs")
 local logger = require("internal.build.logger")
 local narrow = require("internal.build.narrow")
 local verb_spec = require("cmd.cosmic.verb_spec")
+local TerminalText = require("internal.build.terminal_text")
 local log = logger.log
 
 local record uses_verb
@@ -68,7 +69,7 @@ local function run_unused(words: {string}, json: boolean): integer
         json_line({ path = unused.file, line = unused.line, module = unused.module, symbol = unused.symbol,
           own_file = unused.own_file, tests = unused.tests })
       else
-        log:say(unused.file .. ":" .. tostring(unused.line) .. ": " .. unused.symbol .. " (" .. where .. ")")
+        log:say(TerminalText.lines(unused.file .. ":" .. tostring(unused.line) .. ": " .. unused.symbol .. " (" .. where .. ")"))
       end
       shown = shown + 1
     end
@@ -143,7 +144,7 @@ local function run_uses(argv: {string}): integer
         json_line({ path = use.from_file, line = use.line, link = use.link, module = use.module, symbol = use.symbol,
           file = use.path, anchor = use.anchor })
       else
-        log:say(use.from_file .. ":" .. tostring(use.line) .. ": " .. (if use.link then "link " else "" end) .. target)
+        log:say(TerminalText.lines(use.from_file .. ":" .. tostring(use.line) .. ": " .. (if use.link then "link " else "" end) .. target))
       end
       shown = shown + 1
     end

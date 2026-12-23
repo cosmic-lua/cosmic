@@ -9,6 +9,7 @@ local clock = require("internal.build.clock")
 local docs = require("internal.build.docs")
 local logger = require("internal.build.logger")
 local verb_spec = require("cmd.cosmic.verb_spec")
+local TerminalText = require("internal.build.terminal_text")
 local log = logger.log
 
 local record docs_verb
@@ -82,7 +83,7 @@ local function run(argv: {string}): integer
     return 1
   end
   for _, line in ipairs(answer.lines) do
-    log:say(line)
+    log:say(TerminalText.lines(line))
   end
   local said = answer.said .. (if stale ~= "" then ", " .. stale else "" end)
   if not answer.found then
