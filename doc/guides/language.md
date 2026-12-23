@@ -1111,7 +1111,8 @@ locals ends this narrowing.
   nothing reads drops the failure too. Bind its results, or discard
   them on purpose with `local _, _ = f()`.
 - Neither can a call of the library that only computes a value:
-  `s:upper()` on its own changes nothing (`value_unused`).
+  `s:upper()` on its own changes nothing (`value_unused`). Write
+  `local _ = s:rep(n)` where the call is made to raise.
 - A call that is the last argument passes on whichever list it returns
   where every parameter it fills is `any`: `print(f())` prints the
   value, or `nil` and the failure. `pcall(f)` returns `true` before

@@ -243,7 +243,8 @@ local CASES <const>: {Case} = {
     code = "value_unused", at = { line = 2, column = 1 },
     source = "local s = \"a\"\ns:upper()\nprint(s)\n",
     msg = "`s:upper()` only answers a value and changes nothing, so as a statement it does nothing",
-    fix = "use the value (`local v = s:upper()`), or delete the statement",
+    fix = "use the value (`local v = s:upper()`), delete the statement, or drop the value on purpose, where the call is " ..
+      "made to raise: `local _ = s:upper()`",
   },
   {
     -- A failure told by `nil` is raised by `!`, whose value may be false.
@@ -2515,8 +2516,10 @@ local function test_a_statement_that_only_computes_a_value_is_refused()
     expect_codes(head .. call .. "\nprint(n)\n", "value_unused")
   end
   -- one that raises, prints, writes a table or moves on the generator does something, and a value dropped on purpose passes
-  for _, call in ipairs({ "assert(n > 1)", "print(s)", "table.insert(xs, s)", "math.random()", "math.randomseed(1)",
-      "table.sort(xs)", "table.remove(xs)", "local _ = s:upper()" }) do
+  -- as does one given what a call that does something answers
+  head = head .. "local function step(): integer\n  return 1\nend\n"
+  for _, call in ipairs({ "assert(n > 1)", "print(s)", "table.insert(xs, s)", "table.sort(xs)", "table.remove(xs)", "local _ = s:upper()", "tostring(table.remove(xs))",
+      "math.max(step(), 1)", "table.remove(xs)!:upper()", "type(step())" }) do
     expect_codes(head .. call .. "\nprint(n)\n", "")
   end
   -- one that may run code of the program: `__tostring` of a class, a function given to `gsub`

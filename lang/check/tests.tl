@@ -81,9 +81,9 @@ local record Tests
   --- `math.*`, `utf8.*`, `table.concat` and `table.unpack`, and the walkers of a table ([`Tests.table_walker`]). A name
   --- a program declares is never one.
   inert_callee: function(callee: Ast.Exp?): boolean
-  --- Whether a call of `callee` that runs no code of the program (`ctx.inert`; nil for a method of a string) does nothing
-  --- but answer a value: not one that raises on purpose, writes to the output or to a table, or moves on `math.random`.
-  only_answers: function(callee: Ast.Exp?): boolean
+  --- Whether the checked call `call` does nothing but answer a value: it runs no code of the program (`ctx.inert`), nor does
+  --- a call in what it is given, and its function is not one that raises on purpose, writes to the output or to a table.
+  only_answers: function(ctx: Ctx, call: Ast.Call | Ast.MethodCall): boolean
   --- Whether the call of `callee` names `ipairs`, `pairs` or `table.insert` of the library: given a table with no
   --- metatable (an array or a map), each runs no code of the program, whatever the table holds, and none takes a key
   --- out. `ipairs` and `pairs` return C iterators (`ipairs`'s own and `next`) that read it; `table.insert` adds an
@@ -590,13 +590,23 @@ function Tests.inert_callee(callee: Ast.Exp?): boolean
   return false
 end
 
-function Tests.only_answers(callee: Ast.Exp?): boolean
-  if callee == nil then
-    return true
-  elseif (callee.kind == "Name") then
+function Tests.only_answers(ctx: Ctx, call: Ast.Call | Ast.MethodCall): boolean
+  if ctx.inert[call.id] ~= true then
+    return false
+  end
+  for _, given in ipairs(call.args) do
+    if Tests.has_call(ctx, given) then
+      return false
+    end
+  end
+  if call.kind == "MethodCall" then
+    return not Tests.has_call(ctx, call.object)
+  end
+  local callee = call.callee
+  if callee.kind == "Name" then
     return callee.text ~= "assert" and callee.text ~= "must" and callee.text ~= "print"
-  elseif (callee.kind == "Field") then
-    return callee.name ~= "insert" and callee.name ~= "random" and callee.name ~= "randomseed"
+  elseif callee.kind == "Field" then
+    return callee.name ~= "insert"
   end
   return false
 end

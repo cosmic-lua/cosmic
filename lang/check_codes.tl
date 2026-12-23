@@ -479,7 +479,8 @@ Codes.catalog = {
     code = "value_unused", rule = "a statement does something",
     why = "a function of the library that only computes a value changes nothing it is given (`s:upper()` answers a new " ..
       "string and leaves `s` as it was), so a call of it as a statement does nothing, and its value was meant to be used",
-    fix = "use the value (`s = s:upper()`, `local up = s:upper()`), or delete the statement",
+    fix = "use the value (`s = s:upper()`, `local up = s:upper()`), delete the statement, or drop the value on purpose where the call " ..
+      "is made to raise (`local _ = s:rep(n)`)",
   },
   {
     code = "match_missing", rule = "a `match` takes every value",
