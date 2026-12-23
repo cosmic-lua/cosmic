@@ -65,14 +65,14 @@ local function test_a_host_only_checked_boot_waits_for_the_hosts_core_alone()
 end
 
 --- A step keyed by zig's absolute path runs again where zig is kept elsewhere: the vendored libraries' LTO is over a
---- minute. Only the closure check, which is never cached, names the path.
+--- minute.
 local function test_no_cached_step_is_keyed_by_zigs_path()
   local source = assert(Fs.read("build.zig"))
   local named: mut {string} = {}
   for line in source:gmatch("[^\n]+") do
     if line:find("zig_exe", 1, true) and not line:match("^%s*//") then named[#named + 1] = line end
   end
-  assert(#named == 1 and Array.at(named, 1):find('"cc", "-MM"', 1, true) ~= nil, table.concat(named, "\n"))
+  assert(#named == 0, table.concat(named, "\n"))
   local link = assert(source:match("\nfn vendorLinked%((.-)\n}\n"))
   assert(link:find('zigCommand(b, &.{ "ld.lld"', 1, true), "the vendored link does not go through zigCommand")
   local command = assert(source:match("\nfn zigCommand%((.-)\n}\n"))
@@ -80,35 +80,22 @@ local function test_no_cached_step_is_keyed_by_zigs_path()
     "zigCommand names no zig, or no pin")
 end
 
---- build.zig's `analyze` reads the C for the host's shipped target, a musl one on Linux, as `cosmic fix` reads it for
---- x86_64-linux-musl (the first variant). For zig's native target, on a glibc host, it read glibc's headers, which
---- hide O_CLOEXEC from a file with no feature define where musl's declare it, so the file passed `fix` and failed the
---- checked leg alone.
-local function test_the_analyzer_reads_for_a_shipped_target()
+--- The closure check reads the C for the shipped targets. For zig's native target, on a glibc host, it read glibc's
+--- headers, which no core is built with. Its run is cached, so the files of the closure are its inputs.
+local function test_the_closure_check_reads_for_the_shipped_targets()
   local source = assert(Fs.read("build.zig"))
-  local body = assert(source:match("\nfn analyze%((.-)\n}\n"))
-  assert(body:find('"-target"', 1, true) and body:find("hostTarget", 1, true),
-    "build.zig's analyze names no shipped target")
+  local body = assert(source:match("\nfn closureChecks%((.-)\n}\n"))
+  assert(body:find('"-target", variant.target', 1, true) and body:find("for (targets, variants", 1, true),
+    "build.zig's closure check names no shipped target")
+  assert(body:find("for (closure) |name| deps.addFileInput(b.path(name));", 1, true),
+    "build.zig's closure check declares no headers")
 end
 
---- The analyzer's steps are cached, and an include directory's key is its path: without the headers as inputs, one
---- broken by an edit to a header stood as passed.
-local function test_the_analyzer_is_keyed_by_the_headers_it_reads()
-  local source = assert(Fs.read("build.zig"))
-  local body = assert(source:match("\nfn analyze%((.-)\n}\n"))
-  assert(body:find("for (sources.own.closure(path).files) |included| run.addFileInput(b.path(included));", 1, true),
-    "build.zig's analyze declares no headers")
-end
-
-local function test_the_analyzed_files_are_build_zigs()
-  local source = assert(Fs.read("build.zig"))
-  local listed: mut {string} = {}
-  for flag in assert(source:match("const core_sources = %[_%]%[%]const u8{(.-)\n};")):gmatch('"([^"]+)"') do
-    listed[#listed + 1] = flag
+--- The core's own C is analyzed, and no test, header or vendored file.
+local function test_the_analyzed_files_are_the_cores_own()
+  assert(c.analyzed("core/vfs.c") and c.analyzed("core/exec_mdwe.c"))
+  for _, path in ipairs({ "core/strnlen_test.c", "core/vfs.h", "core/darwin-compat/x.c", "vendor/lua/src/lapi.c",
+      "test/portable/startup_hook.c" }) do
+    assert(not c.analyzed(path), path)
   end
-  local extra = assert(source:match("fn analyze%(.-const extra = %[_%]%[%]const u8{(.-)};"))
-  for flag in extra:gmatch('"([^"]+)"') do
-    listed[#listed + 1] = flag
-  end
-  assert(table.concat(listed, " ") == table.concat(c.analyzed, " "), "build.zig analyzes " .. table.concat(listed, " "))
 end

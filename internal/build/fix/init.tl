@@ -1707,15 +1707,10 @@ local function lay_out_c(ctx: Fix)
     local opened, _ = Sqlite.open(build_paths.resolve(root).translate_check, { writable = true })
     memo = opened
   end
-  -- The core's own C that build.zig's `analyze` reads is also run through clang's static analyzer, as `bin/zig build
-  -- analyze` runs it, so that a finding fails here and not in CI's checked leg alone.
-  local analyzed: mut {string: boolean} = {}
-  for _, name in ipairs(c_check.analyzed) do
-    analyzed["core/" .. name] = true
-  end
+  -- The core's own C is also run through clang's static analyzer.
   local analyze: mut {string: boolean} = {}
   for _, file in ipairs(compiled) do
-    if analyzed[under(root, file) or file] == true then analyze[file] = true end
+    if c_check.analyzed(under(root, file) or file) then analyze[file] = true end
   end
   -- Every variant's dump is made under the core's warnings, so a warning only macOS's or aarch64's branch of a file makes
   -- fails here and not first in that leg's CI.
