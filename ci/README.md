@@ -312,7 +312,7 @@ ci.yml, with its leg actions, runs:
 - `compiles-trim`, `verdicts-trim`: [`ci/compiles.tl`] and [`ci/verdicts.tl`],
   over [`ci/cache_trim.tl`]
 - `checks-seal`: [`ci/checks_seal.tl`]
-- `carry-find`, `carry-keys`: [`ci/carry.tl`]
+- `carry-find`, `carry-join`: [`ci/carry.tl`]
 - `ref-caches`: [`ci/ref_caches.tl`]
 - `github-reach`: [`ci/github_reach.tl`]
 - `zig-restat` (fuzz.yml and tailnet-interop.yml run it too): [`ci/zig_restat.tl`]
@@ -403,8 +403,8 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
 - **a train** (a push to `train/**`) is a branch on main that holds several
   reviewed changes, one commit each. Main's ruleset takes only a commit
   whose `ci` check passed, and only a push's gate has that name. Once a
-  train's passes, main moves to that very commit. It runs `linux-x86_64`, its native suite whole, and a pull request's `check`; the
-  native suites of `linux-aarch64` and `alpine-x86_64`; `product`
+  train's passes, main moves to that very commit. It runs a pull request's `linux-x86_64-1of2`, `linux-x86_64-2of2` and `check`; the
+  native suites of `linux-aarch64` and, in halves too (whole, one of the two ended last in 11 of 15 trains), `alpine-x86_64`; `product`
   (linux-x86_64's assemble and regressions, the self-rebuild one among
   them, and the fixed-point one, which a pull request leaves out); and both phases of the checked job. A leg's suite job runs the
   credential proofs too.
@@ -414,6 +414,8 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
   assemble runs first on main's push. linux-aarch64's assemble runs the modules of
   [`ci/aarch64-linux-tests.txt`] on the checked core; a train runs them in
   that leg's native suite, on the release core.
+  The gate fails for a C function neither half of a native suite entered, as on
+  a pull request, but only once every other job passed.
   No train runs macOS: five macOS runners serve every run, and nothing would
   land while jobs waited for one. A failure only macOS shows is met by main's
   next full run, and holds up the prerelease too. A green push to main starts
@@ -467,8 +469,8 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
   While that is found out, a failed train that holds no suspects does not count as one of the two: the other pull requests ride
   a train of their own on main meanwhile, and it goes on where that one lands first. A second
   failed one does keep them waiting, as main may be at fault, and so does a second train, or one made by hand, that stands on the failed one while that may still pass.
-- **a push to main** runs what fills the caches: a train's `linux-x86_64` and `check`
-  and the native suites of `linux-aarch64` and `alpine-x86_64`. Each suite
+- **a push to main** runs what fills the caches: a train's `check` and the native
+  suites of `linux-x86_64`, `linux-aarch64` and `alpine-x86_64`, each whole. Each suite
   saves its leg's zig outputs, and its verdicts and compiles where `carry` saved
   none of the train's, and `check` the memo of the tree checks. Each suite job also assembles, so a train's `product`
   and checked jobs and the daily run find their cores built. What it runs that
@@ -495,8 +497,8 @@ Each job is a plain sequence of steps on one runner, and none waits on
 another but the gate and, on main's push, the suites on `carry`. main's
 caches are all that a pull request, a train or a daily run takes from another. Main's push
 alone downloads another run's artifacts: main moves to the very commit a
-green train tested, so its `carry` jobs save the verdicts and compiles
-that train's suites uploaded (`carry-<leg>`, kept a day) as main's newest
+green train tested, so its `carry` jobs join the halves of the verdicts and compiles
+that train's suites uploaded (`carry-<job>`, kept a day) and save them as main's newest
 caches, before main's suites start and stand on them ([`ci/carry.tl`]).
 A pull request made on the commit thus stands on them a minute or two after
 main's run starts, not once it ends. (Main's runs go one at a time, so one may
@@ -533,9 +535,9 @@ is decided in the top-level `env`. The driver does not read it (it is
 `COSMIC_CI_*`, which a suite's workers are never given).
 
 The `jobs` job chooses the jobs of a run (`driver.tl jobs`, [`ci/jobs.tl`]):
-the platform job's matrix (for a train `linux-x86_64`, `check`, `product` and
-the two other Linux legs' suites; for a push to main a train's without
-`product`; for the daily run and a manual run of main or with `macos` all four
+the platform job's matrix (for a train a pull request's, `linux-aarch64`'s
+suite and the halves of `alpine-x86_64`'s; for a push to main `check` and
+the three Linux legs' suites, each whole; for the daily run and a manual run of main or with `macos` all four
 legs whole; for another manual run every leg but macOS), the `checked` job's,
 and how many products the gate compares. A pull request does not wait for
 it, some 20 s: ci.yml spells its four jobs, and
