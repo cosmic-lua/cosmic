@@ -193,7 +193,6 @@ verb.spec = {
   tests = { "cmd.cosmic.check_tool_test", "internal.build.fix.fix_test" },
   run = run,
   bare = false,
-  takes = "the files or directories to check",
 }
 
 return verb

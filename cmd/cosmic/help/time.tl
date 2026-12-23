@@ -25,9 +25,7 @@
 --- duration reads months as `--clamp` does, on `--zone`'s calendar or the
 --- first time's own; `--seconds` is elapsed time.
 --- `--json` prints one record: epoch, rfc3339, zone, offset and the
---- civil fields. It prints no summary, as `json` does: exit 0
---- done, 1 an `add` with no result, 2 a command line, time, duration
---- or zone it cannot read.
+--- civil fields.
 --- @public
 
 local Flags = require("cosmic.flags")

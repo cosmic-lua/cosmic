@@ -369,7 +369,6 @@ verb.spec = {
   reads = true,
   recheck_on_refusal = false,
   own_line = true,
-  takes = "a command with its options and words, or `list`'s options alone, which list every TODO",
 }
 
 return verb

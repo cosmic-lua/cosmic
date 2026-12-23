@@ -432,7 +432,6 @@ pack.spec = {
     "cmd.cosmic.refresh_store_test" },
   run = function(argv: {string}): integer return run(argv) end,
   bare = false,
-  takes = "a file",
   fresh = true,
 }
 

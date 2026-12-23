@@ -179,7 +179,6 @@ local function spec_notes(verb: string, spec: verb_spec.Spec?): string
   if verb == "fix" then
     paragraphs[1] = fix_layout
   end
-  paragraphs[#paragraphs + 1] = reflow.wrapped("Takes " .. spec.takes .. ".", help_width)
   local exits = spec.exits
   if exits ~= nil then
     paragraphs[#paragraphs + 1] = reflow.wrapped(exits, help_width)
@@ -431,7 +430,6 @@ help.spec = {
     "rebuild itself.",
   reads = true,
   recheck_on_refusal = false,
-  takes = "a verb, or `exit`",
 }
 
 --- Every text `cosmic help` prints, by what asks for it: `""` is the

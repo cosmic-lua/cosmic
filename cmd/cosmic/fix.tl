@@ -17,7 +17,6 @@ verb.spec = {
   tests = { "internal.build.fix.fix_test" },
   run = function(argv: {string}): integer return fix.run(argv) end,
   bare = false,
-  takes = "the files or directories to act on",
 }
 
 return verb

@@ -490,8 +490,7 @@ verb.spec = {
   run = function(argv: {string}): integer return verb.run(argv) end,
   parsed = function(read: verb_spec.Read): integer return run_read(read, standard) end,
   bare = true,
-  takes = "a subcommand and its times",
-  exits = "`time` prints its answer and nothing after, exiting 1 when an `add` has none.",
+  exits = "`time` prints its answer and nothing after; it exits 0 when it did, 1 when an `add` has no result, 2 when it refuses its command line, a time, a duration or a zone.",
   passthrough = "its output is data for a pipe, so its exit status is the verdict (cmd/cosmic/time_test.tl)",
 }
 

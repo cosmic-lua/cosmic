@@ -42,9 +42,7 @@
 --- - `--folded` prints each stack and its microseconds on a line (`a;b;c 1234`), the spans first, for a flame graph
 ---   tool.
 ---
---- Its standard output is the report, and it prints no summary. It exits 0 when it printed. It exits 2 for a command
---- line that it refuses, and 5 for a file it cannot read, a file named itself that is not a profile, no profile left,
---- or a write that fails. A file of a directory that is no profile is left out with a complaint.
+--- A file of a directory that is no profile is left out with a complaint.
 --- @public
 
 local Flags = require("cosmic.flags")

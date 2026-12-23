@@ -75,14 +75,9 @@
 --- `<query>: no match in any line`. It exits 5 when a line is not JSON,
 --- naming that line.
 ---
---- It prints no summary: its output is the data that a pipe reads. It
---- exits 0 when the path is found (for a many-value query, when something
---- matches). It exits 1 when the path is not found, with a message on
---- standard error. The message names, by its JSON Pointer, the first place
---- that is not there (`no value at pointer "/users/4"`); for a many-value
---- query that matches nothing, it is `<query>: no match`. A `null` value
---- is found. It exits 2 for a command line or a path it cannot read, and
---- 5 for a file that is missing or not JSON, or a write that failed.
+--- A path that is not there is told on standard error by its JSON Pointer, up to
+--- the first place that is not there (`no value at pointer "/users/4"`), and a
+--- many-value query that matches nothing as `<query>: no match`. A `null` value is found.
 --- @public
 
 local Flags = require("cosmic.flags")
