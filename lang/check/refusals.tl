@@ -300,6 +300,9 @@ function Refusals.refused(ctx: Ctx, node: Ast.Node, got: Type, want: Type, r: Re
   local argument = ctx.argument
   local library = argument ~= nil and Naming.fixed(ctx, argument.module)
   if code == "nil" then
+    -- A function given may be called with nil where it takes none: `r` begins at the parameter.
+    local first = r.path[1]
+    local parameter = if first ~= nil and first.kind == "parameter" then first.index else nil end
     if got.tag == "nil" and library then
       report(ctx, "nil_not_allowed", node, "nil is given" .. where .. ", where " .. quoted(wm) .. " is wanted",
         "give a value of type " .. quoted(w), shown)
@@ -315,6 +318,10 @@ function Refusals.refused(ctx: Ctx, node: Ast.Node, got: Type, want: Type, r: Re
       report(ctx, "index_may_be_nil", node, s .. " is " .. quoted(gm) .. " (an index read may be nil), where " ..
           quoted(wm) .. " is wanted" .. where,
         index_fix(ctx, e, got), shown)
+    elseif got.tag == "fn" and parameter ~= nil then
+      report(ctx, "nil_not_allowed", node, s .. " is " .. quoted(gm) .. ", where " .. quoted(wm) .. " is wanted" .. where ..
+          ": it may be called with nil as its argument " .. tostring(parameter) .. ", which it takes as " .. quoted(disp(r.super)),
+        "declare that parameter `" .. show(ctx, ctx.store:optional(r.super)) .. "`, and test it for nil in the function", shown)
     else
       report(ctx, "nil_not_allowed", node, s .. " is " .. quoted(gm) .. ", so it may be nil, where " .. quoted(wm) ..
           " is wanted" .. where, nil_fix(ctx, node, got), shown)
@@ -457,7 +464,9 @@ function Refusals.refused(ctx: Ctx, node: Ast.Node, got: Type, want: Type, r: Re
       fix = "join the list to one text, `table.concat(" .. text_of(ctx, node) .. ", \"\\n\")` (and `.. \"\\n\"` for " ..
         "a final newline)" .. change
     end
-    if argument ~= nil and argument.callee == "pairs" and argument.module == Naming.GLOBALS and got.tag == "array" and want.tag == "map" then
+    if argument ~= nil and argument.callee == "next" and argument.module == Naming.GLOBALS and got.tag == "array" and want.tag == "map" then
+      fix = "`next` reads a map: test an array with `#" .. text_of(ctx, node) .. " == 0`, and walk it with `ipairs`"
+    elseif argument ~= nil and argument.callee == "pairs" and argument.module == Naming.GLOBALS and got.tag == "array" and want.tag == "map" then
       fix = "`pairs` walks a map: walk an array with `for i, v in ipairs(" .. text_of(ctx, node) .. ") do`"
     end
     if want.tag == "nil" and held ~= nil then

@@ -2299,8 +2299,11 @@ local function lower_field(ctx: Ctx, build: Build, m: Ast.FieldDecl)
   local ft = lower_type(ctx, m.type)
   -- A field that may be nil (`name?: T`, or a type that has `nil` in it) is never a metamethod.
   if m.omittable or nilable(ft) then
-    -- A class refuses every such name already (`class_metamethod`), and one mistake is one error.
-    if build.decl.kind ~= "class" and metamethod_name(m.name.name) then
+    -- A class refuses every such name already (`class_metamethod`), and one mistake is one error. The global `metatable` is
+    -- the type of a metatable, and not of a value that has one: `getmetatable` returns it, with the fields it was given.
+    local node = build.node
+    local is_metatable = node.kind == "Record" and node.scope == "global" and build.decl.name == "metatable"
+    if build.decl.kind ~= "class" and not is_metatable and metamethod_name(m.name.name) then
       report_at(ctx, "optional_metamethod", m.name, "the field " .. quoted(m.name.name) .. " of " ..
           quoted(build.decl.name) .. " is named for a metamethod and may be nil, so Lua may find it missing where it " ..
           "calls it",

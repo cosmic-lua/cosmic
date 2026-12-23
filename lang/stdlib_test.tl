@@ -213,7 +213,7 @@ local function test_a_function_that_answers_nil_where_lua_does_is_declared_so()
   -- unchanged: the values past the first of a `select` and the captures of a match are tails, read `T?` as one value
   same("StandardLibrary", "select", "function<T>(integer, ...: T): T...", "function(integer, ...: any): any...",
     "function(string, ...: any): integer")
-  same("StandardLibrary", "next", "function<T is Key, U>({T: U}, p2?: T): T?, U?", "function<T>({T}, p2?: integer): integer?, T?")
+  same("StandardLibrary", "next", "function<T is Key, U>({T: U}, p2?: T): T?, U?")
   assert(#problems == 0, table.concat(problems, "\n"))
 end
 
@@ -313,6 +313,45 @@ local function test_a_gsub_callback_is_typed_by_the_number_of_captures_it_takes(
   })
 end
 
+--- How many captures a computed pattern has is not known, and `gsub` passes a function one string for each, or the whole
+--- match where there is none.
+local function test_a_gsub_function_of_a_computed_pattern_may_be_given_nil_after_its_first_string()
+  local head = "local s: string = \"abc\"\nlocal p = \"a\" .. s\n"
+  local _ = lines_have({
+    { source = "local s: string = \"abc\" local p = \"a\" .. s", codes = "" },
+    { source = "local a1 = s:gsub(p, function(): string return \"x\" end)", codes = "" },
+    { source = "local a2 = s:gsub(p, function(c: string): string return c end)", codes = "" },
+    { source = "local a3 = s:gsub(p, function(c: string, d: string?): string return c .. (d or \"\") end)", codes = "" },
+    { source = "local a4 = s:gsub(p, function(c: string, d: string?, e: string?): string return c .. (d or e or \"\") end)", codes = "" },
+    { source = "local a5 = s:gsub(p, function(c, d) return c .. d end)", codes = "nil_not_allowed" },
+  })
+  for _, params in ipairs({ "c: string, d: string", "c: string, d: string, e: string", "c: string, d: string?, e: string" }) do
+    local r = run(head .. "local b = s:gsub(p, function(" .. params .. "): string return c end)\nprint(b)\n")
+    assert(Programs.codes(r) == "nil_not_allowed", Programs.codes(r) .. " for " .. params)
+    local e = assert(r.errors[1])
+    assert(e.msg:find("may be called with nil as its argument", 1, true) ~= nil and e.fix:find("declare that parameter `string?`", 1, true) ~= nil,
+      e.msg .. e.fix)
+  end
+end
+
+local function test_a_metatable_read_back_may_hold_none_of_its_fields()
+  local _ = lines_have({
+    { source = "local meta = assert(getmetatable(\"text\"))", codes = "" },
+    { source = "local name: string = meta.__name", codes = "nil_not_allowed" },
+    { source = "local maybe: string? = meta.__name", codes = "" },
+  })
+end
+
+local function test_next_reads_a_map_and_no_array_nor_record()
+  local head = "local record Row is {string}\n  size: integer\nend\nlocal row: Row = { \"a\", size = 5 }\nlocal xs = { 1, 2 }\n" ..
+    "local by = { [\"a\"] = 1 }\n"
+  assert(Programs.codes(run(head .. "print(next(by), next(by, \"a\"))\n")) == "")
+  assert(Programs.codes(run(head .. "print(next(row, 1))\n")) ~= "", "a record's named fields are not its elements")
+  local array = run(head .. "if next(xs) == nil then print(1) end\n")
+  assert(Programs.codes(array) == "not_assignable", Programs.codes(array))
+  assert(assert(array.errors[1]).fix:find("test an array with `#xs == 0`", 1, true) ~= nil, assert(array.errors[1]).fix)
+end
+
 local function test_a_gsub_call_refined_to_one_overload_is_checked_against_that_overload()
   -- With only callbacks declared, a pattern of one position capture leaves one overload, its callback taking the
   -- integer: the call is checked against it, not against the first one declared.
@@ -361,6 +400,9 @@ local function test_an_iterator_called_directly_returns_nil_at_the_end()
     { source = "local step, words, start = ipairs({ \"a\" })", codes = "" },
     { source = "local at, word = step(words, start)", codes = "" },
     { source = "local word_text: string = word", codes = "nil_not_allowed" },
+    { source = "local code_of, letters, first = utf8.codes(\"a\")", codes = "" },
+    { source = "local place: integer = (code_of(letters, first))", codes = "nil_not_allowed" },
+    { source = "for byte, code in utf8.codes(\"a\") do local sum: integer = byte + code end", codes = "" },
     { source = "local next_of, m, from = pairs({ [\"a\"] = 1 })", codes = "" },
     { source = "local key: string = (next_of(m, from))", codes = "nil_not_allowed" },
     -- a `for` ends there, so its variables are never nil

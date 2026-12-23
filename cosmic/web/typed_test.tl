@@ -42,6 +42,9 @@ local record Problem
 end
 local PROBLEM <const> = Shape.record_of("Problem")
 
+--- Takes a table with no entry alone.
+local EMPTY <const> = Shape.map(Shape.one_of("no value"))
+
 --- The error a refused request got, as a test needs to read it.
 local function problem(reply: Web.TestResponse): Problem
   assert(reply.headers["content-type"] == "application/problem+json", reply.headers["content-type"])
@@ -57,7 +60,7 @@ local function test_a_typed_get_is_given_its_path_and_query_as_records()
   local app = Web.app{ routes = {
     Web.get("/items/:id", Web.typed(Web.input(PATH, QUERY, Web.no_body),
       function(_req: Web.Request, p: ItemPath, q: Listing, b: Web.None): Web.Response
-        table.insert(seen, ("%d|%s|%s|%s"):format(p.id, tostring(q.page), table.concat(q.tag or {}, ","), if next(b) == nil then "empty" else "full" end)) -- checked: overload_none
+        table.insert(seen, ("%d|%s|%s|%s"):format(p.id, tostring(q.page), table.concat(q.tag or {}, ","), if Shape.into(b, EMPTY) ~= nil then "empty" else "full" end))
         return Web.json({ id = p.id })
       end), { name = "item" }),
   } }

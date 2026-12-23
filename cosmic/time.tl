@@ -612,7 +612,7 @@ local rules_of: mut {Time.Zone:Rules} = setmetatable({}, { __mode = "k" })
 local function make_zone(name: string, rules: Rules): Time.Zone
   rules.name = name
   local zone: Time.Zone = {}
-  local hidden: metatable<Time.Zone> = { -- checked: literal_missing
+  local hidden: metatable<Time.Zone> = {
     __index = function(_: Time.Zone, key: string): any
       if key == "name" then return name end -- checked: any_use
       return nil -- checked: any_use
