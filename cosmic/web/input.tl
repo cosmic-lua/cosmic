@@ -271,6 +271,10 @@ local function read_failed(why: Failure): Types.Invalid
   return stop(400, "body", "", "malformed", (tostring(why):gsub("^http: ", "")))
 end
 
+local function too_large(limit: integer): Types.Invalid
+  return stop(413, "body", "", "too_large", ("the body is over the limit, max_bytes = %d"):format(limit))
+end
+
 --- The body of `req` as text, read at most `limit` bytes, kept on the
 --- request, and put back for a later reader; nil and why when the body is
 --- the wrong kind, too long or unreadable.
@@ -282,10 +286,7 @@ local function body_text(req: Types.Request, kind: string, opts: Types.InputOpti
     if wrong ~= nil then return nil, wrong end
   end
   local length = req.raw.length
-  if length ~= nil and length > limit then
-    return nil, stop(413, "body", "", "too_large",
-      ("the body is over the limit, max_bytes = %d"):format(limit))
-  end
+  if length ~= nil and length > limit then return nil, too_large(limit) end
   local cached = req.body_text
   local data: string
   if cached ~= nil then
@@ -293,25 +294,23 @@ local function body_text(req: Types.Request, kind: string, opts: Types.InputOpti
   else
     local body_failure = req.body_failure
     if body_failure ~= nil then return nil, read_failed(body_failure) end
-    local read, why = Stream.read_all(Stream.limit(req.raw.body, limit + 1))
+    local read, over = Stream.read_at_most(req.raw.body, limit)
     if read == nil then
-      req.body_failure = why
-      return nil, read_failed(why)
+      req.body_failure = over
+      return nil, read_failed(over)
     end
     data = read
-    if #data <= limit then
-      req.body_text = data
-      req.raw.body = Stream.from_string(data)
-    else
+    if over then
       -- The stream is spent past the limit: a later reader, whatever its
       -- limit, must not take the truncated bytes for the body.
       req.body_failure = OVER_LIMIT
+      return nil, too_large(limit)
     end
+    req.body_text = data
+    req.raw.body = Stream.from_string(data)
   end
-  if #data > limit then
-    return nil, stop(413, "body", "", "too_large",
-      ("the body is over the limit, max_bytes = %d"):format(limit))
-  end
+  -- A body kept by an earlier reader may be over this one's limit.
+  if #data > limit then return nil, too_large(limit) end
   if not utf8.len(data) then
     return nil, stop(400, "body", "", "utf8", "the body is not valid UTF-8")
   end

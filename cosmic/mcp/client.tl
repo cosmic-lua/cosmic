@@ -1190,11 +1190,11 @@ function McpClient.http(url: string, opts: McpClient.HttpOptions): McpClient.Ses
       got = { status = response.status, headers = response.headers, body = "" }
       message = found
     else
-      local text, rwhy = Stream.read_up_to(response, Mcp.MAX_MESSAGE_BYTES + 1)
+      local text, over = Stream.read_at_most(response, Mcp.MAX_MESSAGE_BYTES)
       if text == nil then
-        return nil, Failure.within(rwhy, "mcp: " .. req.method)
+        return nil, Failure.within(over, "mcp: " .. req.method)
       end
-      if #text > Mcp.MAX_MESSAGE_BYTES then
+      if over then
         return nil, Failure.new("mcp: " .. req.method .. ": the answer is longer than a message may be")
       end
       got = { status = response.status, headers = response.headers, body = text }
