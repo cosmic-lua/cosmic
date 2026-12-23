@@ -245,6 +245,8 @@ local record declared_key
     --- The digest of each part a process tells of by name (core/store.c's `watch_binary`): a module's rows of
     --- `by_name_tables` by its name; the list of a table of modules ("list modules"); a table whole ("table docs");
     --- and each meta row that moves with the tool's own code ("meta compiled_by", [`meta_keys.moving`]).
+    --- And the modules' compile keys, under "keys of modules", which no process tells a read of: only the program's
+    --- identity turns on them.
     rows: {string:string}
   end
 
@@ -451,8 +453,9 @@ function declared_key.kept(digests: declared_key.Digests): {{string}}
     -- A digest, or one of a carried database's rows ("rows\n" and a digest, [`projection`]'s).
     local said, hash = (was or ""):match("^([^\0]*)\0(%x+)$")
     if said == nil then said, hash = (was or ""):match("^([^\0]*)\0(rows\n%x+)$") end
-    -- Or a program's parts ([`spelled_parts`]).
+    -- Or a program's parts, or why it has none ([`spelled_program`]).
     if said == nil then said, hash = (was or ""):match("^([^\0]*)\0(parts\n[^\0]+)$") end
+    if said == nil then said, hash = (was or ""):match("^([^\0]*)\0(whole %x+\n[^\0]*)$") end
     if said ~= nil and hash ~= nil then out[#out + 1] = { path, said, hash } end
   end
   return out
@@ -800,8 +803,9 @@ local function parsed_parts(spelled: string): declared_key.ProgramParts?
 end
 
 --- The parts of the program at `path`, which `st` describes, as [`spelled_parts`] spells them; or, where it has none,
---- "whole ", the digest it is keyed by and, on a line of its own, why. Nil where it cannot be read. Remembered, so a run after an edit to a test,
---- which moves no program, digests none of it.
+--- "whole ", the digest of its bytes it is keyed by and, on a line of its own, why: a file that is no artifact, one
+--- whose database cannot be read, and one that carries a name of two lines. Nil where it cannot be read. Remembered, so
+--- a run after an edit to a test, which moves no program, digests none of it.
 local function spelled_program(digests: declared_key.Digests, path: string, st: sys.Stat): string?
   local name = parts_name(path)
   local known = recalled(digests, name, st)
