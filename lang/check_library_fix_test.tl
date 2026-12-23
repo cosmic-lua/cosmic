@@ -10,7 +10,7 @@ Test.policy{
 
 --- A module of a library: a record of options, a function that takes them and a union with a record of the library.
 local LIBRARY <const> = "local record Box\n  record Options\n    limit: integer\n    name: string?\n  end\n" ..
-  "  record Plain\n    limit: integer\n  end\n  run: function(argv: {string}, options: Options): integer\n" ..
+  "  record Listed\n    names: {string}\n  end\n  record Plain\n    limit: integer\n  end\n  run: function(argv: {string}, options: Options): integer\n" ..
   "  plain: function(options: Plain): integer\n  vary: function(m: mut {string: string | integer})\n" ..
   "  list: function(): mut {string: string}\n  keyed: function(m: {string: string})\n  class Item\n    limit: integer\n  end\n" ..
   "  record Left\n    kind: \"left\"\n    stop: function(Left)\n  end\n" ..
@@ -130,6 +130,8 @@ local function test_a_field_a_library_holds_fixed_or_typed_is_not_to_be_declared
   assert(has(given, "pass a value of type `integer`") and not has(given, "declar"), given)
   local _, made = told(options .. "local o: Box.Options = { limit = 1, name = nil }\no.limit = 2\n", "cosmic.box")
   assert(has(made, "make a new `Box.Options`") and not has(made, "declare"), made)
+  local _, listed = told(options .. "local function f(b: Box.Listed)\n  b.names[1] = \"a\"\nend\nprint(f)\n", "cosmic.box")
+  assert(has(listed, "write a copy that you make") and not has(listed, "declare"), listed)
   -- a program's own record is its to edit
   local _, own = told("local record R\n  n: integer\nend\nlocal r: R = { n = 1 }\nr.n = 2\n")
   assert(has(own, "declare `mut n: integer` in `R`, or make a new `R`"), own)
