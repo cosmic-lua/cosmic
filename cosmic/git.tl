@@ -704,6 +704,8 @@ end
 --- `[:digit:]` and the other POSIX classes may appear in it), and `\`
 --- quotes. A bracket left open, or an unknown POSIX class, matches
 --- nothing, as in git. `fold` compares ASCII letters without case.
+--- Two rare patterns differ from git: it takes `**\/` for `**/` that needs a directory, and it folds no letter that is
+--- quoted or in a bracket.
 ---
 --- On a mismatch only the last `*`, then the last `**`, takes more of the
 --- text: what an earlier one took ends at the first place that what
