@@ -174,8 +174,8 @@ local record World
   mut certs: boolean
   --- Whether set-dns times out.
   mut no_dns: boolean
-  --- Set-dns requests during which the connection breaks.
-  mut cut_dns: integer
+  --- How the next set-dns fails, its connection broken; nil for not so.
+  mut cut_dns?: Failure
   --- The TXT records set-dns published, by name.
   txt: mut {string: string}
   --- Each c2n answer to `GET /vip-services`, its body, in order.
@@ -285,7 +285,7 @@ local function new_world(): World
   return {
     known = {}, pollers = {}, registers = {}, socks = {}, updates = 0, failed_updates = 0, expired = {}, refuse_renewals = 0, gone_followups = 0, lost_followups = 0, repeated_followups = 0, failed_asks = 0, refused_followups = 0, expired_links = 0, fresh_followups = 0, login_url = LOGIN_URL, links_handed = 0, register_keys = {}, failed_connects = 0, unnamed = 0, hang = false, silent_followups = 0,
     caps = {}, attributes = {}, no_hybrid = {}, initiations = {}, rate_limited = 0, rate_wait_ns = 0, rate_limited_asks = 0,
-    limits = {}, silent = false, withheld = {}, homes_reported = false, home_delay_ns = 0, own_home_hidden = false, own_expiry_hidden = false, renewals_wait = false, names = {}, vip_answers = {}, certs = false, no_dns = false, cut_dns = 0, txt = {},
+    limits = {}, silent = false, withheld = {}, homes_reported = false, home_delay_ns = 0, own_home_hidden = false, own_expiry_hidden = false, renewals_wait = false, names = {}, vip_answers = {}, certs = false, no_dns = false, cut_dns = nil, txt = {},
     derp_json = '{"Regions":{"1":{"RegionID":1,"RegionCode":"one","RegionName":"One","Nodes":[]}}}',
     filter = '[{"SrcIPs":["*"],"DstPorts":[{"IP":"*","Ports":{"First":0,"Last":65535}}]},' ..
       '{"SrcIPs":["100.64.0.0/10"],"CapGrant":[{"Dsts":["100.64.0.0/10"],' ..
@@ -666,10 +666,11 @@ local class FakeClient is Control.Client
     if known == nil or kind ~= "TXT" or not own then
       return nil, Failure.new("tailnet.control: POST /machine/set-dns answered 403: not this node's name")
     end
-    if world.cut_dns > 0 then
-      world.cut_dns = world.cut_dns - 1
+    local cut = world.cut_dns
+    if cut ~= nil then
+      world.cut_dns = nil
       local _, _ = self:close()
-      return nil, Failure.new("h2: the server closed the connection")
+      return nil, cut
     end
     if world.no_dns then
       return nil, Failure.timeout("tailnet.control: POST /machine/set-dns: timed out")
@@ -1072,6 +1073,7 @@ end
 --- A set-dns control fails may succeed later, so a server's first load is
 --- tried again; a node not up will not mend by asking.
 local function test_a_set_dns_that_fails_is_tried_again(tmp: string)
+  local _time <close> = HeldClock.hold()
   local world = new_world()
   world.certs = true
   local ca = acme_fixture.new_server()
@@ -1162,15 +1164,21 @@ end
 --- node's next connection.
 local function test_a_set_dns_cut_off_is_asked_again(tmp: string)
   local _time <close> = HeldClock.hold()
-  local world = new_world()
-  local wiki, certs = certified(world, tmp)
-  Poll.run(function()
-    assert(wiki:up(WAIT))
-    world.cut_dns = 1
-    assert(certs:load())
-    assert(world.cut_dns == 0)
-    wiki:close()
-  end)
+  -- As HTTP/2 says a closed connection, a GOAWAY and a peer gone silent.
+  local ways = { Failure.new("h2: the server closed the connection"),
+    Failure.coded("h2: the server ended the connection with GOAWAY", 0),
+    Failure.timeout("h2: the server sent nothing, not even a PING's echo") }
+  for i, way in ipairs(ways) do
+    local world = new_world()
+    local wiki, certs = certified(world, tmp .. "/" .. tostring(i))
+    Poll.run(function()
+      assert(wiki:up(WAIT))
+      world.cut_dns = way
+      assert(certs:load())
+      assert(world.cut_dns == nil)
+      wiki:close()
+    end)
+  end
 end
 
 --- A name the map does not list yet, as a Service's before control

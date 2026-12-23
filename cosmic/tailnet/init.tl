@@ -1233,10 +1233,11 @@ local class Node is WebTailnet.Node
     end
   end
 
-  --- Internal: the connection to control, waited for until `deadline`
+  --- Internal: the connection to control, waited for at most `most_ns`
   --- while [`polling`] makes a new one; nil and a [`Failure`] where none
   --- comes, or the node closes.
-  function connected(self, deadline: integer): (Control.Client) | (nil, Failure)
+  function connected(self, most_ns: integer): (Control.Client) | (nil, Failure)
+    local deadline = Clock.monotonic_ns() + most_ns
     while not self.closed do
       local client = self.client
       if client ~= nil then return client end
@@ -1250,10 +1251,11 @@ local class Node is WebTailnet.Node
 
   --- Internal: whether `client`, on which a request failed as `why`
   --- says, is no longer the node's connection: a request on a connection
-  --- that broke fails a little before the map poll does. A refusal of
-  --- control's, and a request that ran out of time, are not looked into.
+  --- that broke fails a little before the map poll does. A failure whose
+  --- code is an HTTP status is control's answer, so the connection held;
+  --- HTTP/2's own codes, all under 100, may be of a connection that ended.
   function dropped(self, client: Control.Client, why: Failure): boolean
-    if why.code ~= nil or why.kind == "timeout" or why.kind == "cancelled" then return false end
+    if (why.code or 0) >= 100 or why.kind == "cancelled" then return false end
     local deadline = Clock.monotonic_ns() + DROPPED_WAIT_NS
     while self.client == client and not self.closed do
       if self.ready:wait(Clock.left(deadline)) == nil then return false end
@@ -1992,9 +1994,9 @@ local class Node is WebTailnet.Node
     -- the map's names, as a Service's is until control lists the node as
     -- its host, which a map after the first may do.
     local passing = false
-    -- When the last load stops waiting for the node to reconnect to
-    -- control, for all its names together: nil until it has waited.
-    local reconnect_by: integer? = nil
+    -- How long the load under way may still wait for the node to
+    -- reconnect to control, for all its names together.
+    local reconnect_left = 0
     local function again(): boolean return passing end
     -- The pairs of `wanted` (the first of the node's names where nil),
     -- kept in `kept` (the node's state's certs/<domain> where nil).
@@ -2032,10 +2034,9 @@ local class Node is WebTailnet.Node
           set_dns = function(name: string, value: string): (true) | (nil, Failure)
             local retried = false
             while true do
-              if self.client == nil and reconnect_by == nil then
-                reconnect_by = Clock.monotonic_ns() + RECONNECT_WAIT_NS
-              end
-              local client, unconnected = self:connected(reconnect_by or Clock.monotonic_ns())
+              local began = Clock.monotonic_ns()
+              local client, unconnected = self:connected(reconnect_left)
+              reconnect_left = math.max(reconnect_left - (Clock.monotonic_ns() - began), 0)
               if client == nil then return nil, unconnected end
               -- Read after the wait: a login may have renewed the key.
               local node = assert(self.node_key)
@@ -2063,7 +2064,7 @@ local class Node is WebTailnet.Node
     local lacks: string? = nil
     return Tls.certs(function(min_validity_ns?: integer): {Tls.Pair}?, string
       passing = false
-      reconnect_by = nil
+      reconnect_left = RECONNECT_WAIT_NS
       if many == nil then return pairs_of(o.domain, o.dir, min_validity_ns) end
       -- One name after another, as tailscaled issues them.
       local all: mut {Tls.Pair} = {}
