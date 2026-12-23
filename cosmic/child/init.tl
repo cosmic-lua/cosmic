@@ -591,7 +591,7 @@ local record Options
   --- directory is not read. A policy whose `stdio` is a terminal is not
   --- refused.
   ---
-  --- On macOS the child is held by Seatbelt instead ([`Seatbelt.compile`]),
+  --- On macOS the child is held by Seatbelt instead,
   --- by a process of this program that applies the profile to itself and
   --- then executes the child's program, so a profile the system refuses
   --- fails the start, with its text, and nothing runs unconfined. A cosmic
@@ -697,7 +697,7 @@ local record Options
   relay_log?: RelayLog | integer
   --- The client a policy's tailnet `connect` targets (`tag:db:5432`,
   --- `user:will@example.com:*`) are resolved through, once, as the start
-  --- runs ([`cosmic.sandbox.tailnet`]): a [`cosmic.tailscale`] client,
+  --- runs: a [`cosmic.tailscale`] client,
   --- [`Tailscale.connect()`]. A policy with such a target and no client, a
   --- daemon that cannot be asked, or a node that is not running fails the
   --- start.
@@ -708,7 +708,7 @@ local record Options
   --- are made by it, not by the host's network, so they need no
   --- tailscaled. The relay judges each connection against the grants as
   --- ever, then asks this process for it, which connects only to a
-  --- target routed so ([`cosmic.sandbox.tailnet`]'s `routed`: a tailnet
+  --- target routed so (a tailnet
   --- address, or a name under the node's MagicDNS suffix). A target of
   --- the tailnet that is no peer of the node now -- the node's own, or a
   --- Tailscale Service's name -- fails the start, unless `routes` has it;

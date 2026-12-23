@@ -1,6 +1,6 @@
 --- What the attributes of a framework (`hx-*` of htmx) mean to a slot in
 --- them: a lookup over the data a dialect module holds, in the shape of
---- [`Types.Def`]. A template that says `{{use htmx}}` is judged by the
+--- [`Template.Dialect`]. A template that says `{{use htmx}}` is judged by the
 --- base dialect `html` (the refusals that are always on) and the dialects
 --- it names; an attribute no rule names is a plain attribute. A caller
 --- reaches it through [`cosmic.template`], which takes dialects of its own
