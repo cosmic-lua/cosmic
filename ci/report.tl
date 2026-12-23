@@ -13,7 +13,7 @@
 -- - whether it qualifies: it moved neither the core nor what every key
 --   holds of the harness (its epoch and the workers' timeout, which
 --   `cosmic test` says as `harness e<epoch>-t<timeout ns>`, the epoch a
---   count and a token, internal/build/test.tl).
+--   date and hex digits, internal/build/test.tl).
 --   Its checked and native suites show that when their runtime and
 --   harness key parts are among those the verdict cache it restored held,
 --   as `cosmic test --census` says them. For a row from before the census

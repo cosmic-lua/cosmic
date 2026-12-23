@@ -117,14 +117,14 @@ end
 
 --- The census says a key's harness parts as one word, which a report
 --- compares whole (ci/report.tl) and reads as the rest of a
---- part, up to a space: two bumps of the epoch from one count say
---- a moved harness, as another timeout does.
+--- part, up to a space: a bump of the epoch says a moved harness, as
+--- another timeout does.
 local function test_the_census_says_each_bump_of_the_epoch_apart()
-  local word = test_key.harness_word("8-072f7458", Clock.seconds(30))
-  assert(word == "e8-072f7458-t" .. tostring(Clock.seconds(30)), word)
+  local word = test_key.harness_word("2026-12-23-072f7458", Clock.seconds(30))
+  assert(word == "e2026-12-23-072f7458-t" .. tostring(Clock.seconds(30)), word)
   assert(word:match("^%S+$") ~= nil and not word:find("[,;]"), word)
-  assert(test_key.harness_word("8-3f9c2a1b", Clock.seconds(30)) ~= word, "two bumps from one count")
-  assert(test_key.harness_word("8-072f7458", Clock.seconds(60)) ~= word, "another timeout")
+  assert(test_key.harness_word("2026-12-23-3f9c2a1b", Clock.seconds(30)) ~= word, "another epoch")
+  assert(test_key.harness_word("2026-12-23-072f7458", Clock.seconds(60)) ~= word, "another timeout")
 end
 
 --- `string.dump` of the Lua `source`, as a module's bytecode is stored.
