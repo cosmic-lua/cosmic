@@ -91,7 +91,7 @@ local function test_a_warm_start_runs_no_program(tmp: string)
   assert(r.ok and r.stdout == "ok\n", tostring(r.stderr))
 end
 
---- The stamp's modification time is the entry's last use, by which internal/build/retire.tl's `cores` retires it: a
+--- The stamp's modification time is the entry's last use, by which internal/build/launcher_cores.tl retires it: a
 --- start sets it once it is a day old, and not before. The entry then still starts warm.
 local function test_a_start_dates_a_stamp_a_day_old(tmp: string)
   local program, cache = stamped_cache(tmp)

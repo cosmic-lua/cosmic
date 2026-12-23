@@ -195,13 +195,16 @@ local RECORDS <const> = [[CREATE TABLE IF NOT EXISTS todos (id INTEGER PRIMARY K
                                          elapsed_ns INTEGER NOT NULL) WITHOUT ROWID]] .. ";\n" ..
   -- What each passing test that runs the program read of its modules, under its key with the program's
   -- modules left out ([`internal.build.test_key`]'s `observed_lookup`), when it passed and how long it took: a
-  -- later run stands it where those modules are as they were. `observed_reads` was the same without the time.
+  -- later run stands it where those modules are as they were. `test` and `run_at_ns` name its row of `hits_by_test`,
+  -- kept as long as this one ([`internal.build.test`]'s `prune_history`). The tables dropped are an older binary's.
   "DROP TABLE IF EXISTS observed_reads;\n" ..
-  [[CREATE TABLE IF NOT EXISTS observed_verdicts (rest_key TEXT PRIMARY KEY,
-                                                  names TEXT NOT NULL,
-                                                  digest TEXT NOT NULL,
-                                                  run_at_ns INTEGER NOT NULL,
-                                                  elapsed_ns INTEGER NOT NULL) WITHOUT ROWID]] .. ";\n" ..
+  "DROP TABLE IF EXISTS observed_verdicts;\n" ..
+  [[CREATE TABLE IF NOT EXISTS observed_passes (rest_key TEXT PRIMARY KEY,
+                                                test TEXT NOT NULL,
+                                                names TEXT NOT NULL,
+                                                digest TEXT NOT NULL,
+                                                run_at_ns INTEGER NOT NULL,
+                                                elapsed_ns INTEGER NOT NULL) WITHOUT ROWID]] .. ";\n" ..
   [[CREATE TABLE IF NOT EXISTS digests (path TEXT PRIMARY KEY,
                                         signature TEXT NOT NULL,
                                         sha256 TEXT NOT NULL) WITHOUT ROWID]] .. ";\n" ..
@@ -489,9 +492,9 @@ local RECORDS <const> = [[CREATE TABLE IF NOT EXISTS todos (id INTEGER PRIMARY K
 --- it: while a key stands and its verdict passed, the test is not run
 --- again, and an edit undone finds its old key again. One no run has
 --- relied on in the last ten ([`internal.build.test`]'s `kept_runs`) is dropped,
---- and with it the `hits_by_test` rows no verdict credits any
---- more. `elapsed_ns` carries the duration of the run that reached this
---- verdict, which `runs` reports for a test settled from it.
+--- and with it the `hits_by_test` rows that neither a verdict nor a row of
+--- `observed_passes` names. `elapsed_ns` carries the duration of the run that
+--- reached this verdict, which `runs` reports for a test settled from it.
 ---
 --- `digests` is the hash of each file a sandboxed run's keys looked
 --- at ([`internal.build.declared_key`]) -- declared inputs beyond what the stage
@@ -509,7 +512,8 @@ local RECORDS <const> = [[CREATE TABLE IF NOT EXISTS todos (id INTEGER PRIMARY K
 --- still bounded: [`internal.build.test`]'s `prune_history`
 --- runs in the same transaction as every write here and keeps
 --- `coverage` to the newest `kept_snapshots` runs, `hits_by_test`
---- to what a standing verdict still credits, and `test_runs` to what
+--- to what a standing verdict or a row of `observed_passes` still
+--- credits, and `test_runs` to what
 --- either of those still references.
 ---
 --- `test_runs` holds one row per snapshot, so a run's

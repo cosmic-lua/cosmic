@@ -1524,3 +1524,8 @@ local function bench_from_string_chunks_1_mib(b: Bench.B)
     end
   end
 end
+
+local function test_a_prepended_reader_takes_any_max_bytes_within_its_prefix()
+  local reader = Stream.prepend("abc", Stream.from_string("de"))
+  assert(reader:read(1)! == "a" and reader:read(math.maxinteger)! == "bc" and reader:read(math.maxinteger)! == "de")
+end

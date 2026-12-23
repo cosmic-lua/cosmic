@@ -93,6 +93,12 @@ local function test_a_finding_with_no_marker_refuses_the_build_and_a_marker_hold
   local root = own_tree(dir, "bare", { ["internal/build/bad.tl"] = source(FLOAT, "return t") })
   local why = built(root)
   assert(why:find("internal/build/bad.tl: 1 error of not_assignable in its bodies on line 1, marked 0", 1, true) ~= nil, why)
+  -- the whole run says why, and which files, for the links it then reads from an earlier build
+  local found = tree_checks.whole({ root = root, standing = assert(Tree.standing(root, (assert(Tree.built_from(root))))),
+    mends = false })
+  local unbuilt = assert(found.unbuilt)
+  assert(#found.lines == 1 and unbuilt.why == why, unbuilt.why)
+  assert(table.concat(unbuilt.refused, " ") == "internal/build/bad.tl", table.concat(unbuilt.refused, " "))
   assert(Fs.write(root .. "/internal/build/bad.tl", source(FLOAT .. " " .. KEY .. " not_assignable", "return t")))
   assert(built(root) == "" and told(root) == "", told(root))
 end
@@ -238,7 +244,7 @@ local function test_a_working_database_replaced_since_the_build_is_made_again(di
   local root = own_tree(dir, "replaced", { [bad] = source("local a = 1 " .. KEY .. " not_assignable", "print(a)", RETURNED) })
   assert(built(root) == "")
   local working = assert(Sqlite.open(build_paths.resolve(root).working, { writable = true }))
-  assert(working:run("DROP TABLE observed_verdicts"))
+  assert(working:run("DROP TABLE observed_passes"))
   assert(working:run("UPDATE meta SET value = '1' WHERE key = 'schema'"))
   assert(working:close())
   local standing = assert(Tree.standing(root, (assert(Tree.built_from(root)))))

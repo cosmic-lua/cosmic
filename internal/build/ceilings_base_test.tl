@@ -375,22 +375,29 @@ local function test_a_file_the_run_does_not_hold_and_did_not_change_still_keeps_
       "never added"), verdict.lines[2])
 end
 
+--- Who the commits of a test are by.
+local WHO <const>: Git.Person = { name = "Test", email = "test@example.com", time = 1767225900, tz = "+0000" }
+
+--- An empty repository at `root`.
+local function repository(root: string): Git.Repo
+  assert(Fs.mkdirs(root .. "/.git/objects"))
+  assert(Fs.mkdirs(root .. "/.git/refs/heads"))
+  assert(Fs.write(root .. "/.git/HEAD", "ref: refs/heads/main\n"))
+  assert(Fs.write(root .. "/.git/config", "[core]\n\trepositoryformatversion = 0\n\tbare = false\n"))
+  return (assert(Git.open(root, true)))
+end
+
 --- The checkout tells a file it holds as the commit does by the blob's name: the same bytes are the same, an edit or a
 --- line ending changed is not, and a file the commit lacks or the disk lacks is left out.
 local function test_the_checkout_tells_the_files_it_holds_as_the_commit_does(tmp: string)
   local root = tmp .. "/repo"
-  assert(Fs.mkdirs(root .. "/.git/objects"))
-  assert(Fs.mkdirs(root .. "/.git/refs/heads"))
   assert(Fs.mkdirs(root .. "/internal/build"))
-  assert(Fs.write(root .. "/.git/HEAD", "ref: refs/heads/main\n"))
-  assert(Fs.write(root .. "/.git/config", "[core]\n\trepositoryformatversion = 0\n\tbare = false\n"))
   for _, name in ipairs({ "a", "b", "c", "gone" }) do
     assert(Fs.write(root .. "/internal/build/" .. name .. ".tl", "f() " .. KEY .. " map_field\n" .. name .. "()\n"))
   end
-  local repo = assert(Git.open(root, true))
+  local repo = repository(root)
   assert(repo:add({ "internal/build/a.tl", "internal/build/b.tl", "internal/build/c.tl", "internal/build/gone.tl" }))
-  local who: Git.Person = { name = "Test", email = "test@example.com", time = 1767225900, tz = "+0000" }
-  local commit = assert(repo:commit({ message = "base", author = who, committer = who }))
+  local commit = assert(repo:commit({ message = "base", author = WHO, committer = WHO }))
   assert(Fs.write(root .. "/internal/build/b.tl", "f() " .. KEY .. " map_field\nb() -- edited\n"))
   assert(Fs.write(root .. "/internal/build/c.tl", "f() " .. KEY .. " map_field\r\nc()\r\n"))
   assert(Fs.remove(root .. "/internal/build/gone.tl"))
@@ -426,4 +433,19 @@ local function test_the_inputs_hear_what_the_check_asks_to_find_its_base_and_nev
   local missing = CeilingsBase.inputs(root, { COSMIC_CEILINGS_BASE = BASE }, lacking)
   assert(has(missing, "fetch not asked"), missing)
   assert(lacking.fetched == 0, "the inputs never fetch")
+end
+
+--- A marker an edit took off is named only by a finding it can hold: a breach of a contract on the line is none of it.
+local function test_a_lost_marker_is_told_by_a_finding_it_holds(tmp: string)
+  local root = tree_with(tmp)
+  local repo = repository(root)
+  local file = "internal/build/a.tl"
+  assert(Fs.write(root .. "/" .. file, "f() " .. KEY .. " map_field\n"))
+  assert(repo:add({ file }))
+  assert(repo:commit({ message = "base", author = WHO, committer = WHO }))
+  assert(Fs.write(root .. "/" .. file, "f()\n"))
+  local held = CeilingsBase.lost_markers(root, { file .. ":1:1: no such key (map_field): name one" })
+  assert(#held == 1 and has(held[1], "`-- checked: map_field` at its end"), table.concat(held, "\n"))
+  local breach = CeilingsBase.lost_markers(root, { file .. ":1:1: its failure is ignored (call_ignored): handle it" })
+  assert(#breach == 0, table.concat(breach, "\n"))
 end

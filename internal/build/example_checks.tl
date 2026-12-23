@@ -204,7 +204,8 @@ end
 
 --- `said`, the findings of the checker over `text` (the chunk `where` names), less what the markers of `text` hold: the
 --- findings of a code of a stage on a line that the markers of that stage do not hold, each told with a count, and each
---- marker that holds more of a code than its line has. `marks` is false for a guide's block, which carries none.
+--- marker that holds more of a code than its line has. A refusal of the build has a code that no marker holds, and is told as
+--- it is. `marks` is false for a guide's block, which carries none.
 local function held(where: string, text: string, said: {Driver.Told}, marks: boolean): {string}
   local out: mut {string} = {}
   -- The findings and the markers by line and `<stage> <code>`.
@@ -212,7 +213,7 @@ local function held(where: string, text: string, said: {Driver.Told}, marks: boo
   local order: mut {string} = {}
   for _, line in ipairs(said) do
     local place = line.problem
-    if place ~= nil then
+    if place ~= nil and place.stage ~= "build" then
       local key = key_of(place)
       local on = found[place.y] or {}
       found[place.y] = on
@@ -245,7 +246,7 @@ local function held(where: string, text: string, said: {Driver.Told}, marks: boo
   local told: mut {string: boolean} = {}
   for _, line in ipairs(said) do
     local place = line.problem
-    if place == nil then
+    if place == nil or place.stage == "build" then
       -- The checker's own count of a code is told again below, by the markers.
       if line.count == nil then
         out[#out + 1] = line.text

@@ -206,26 +206,39 @@ local function run_script(tmp: string, script: string, then_do: function(), slow
   return status, table.concat(said, "; ")
 end
 
-local function test_signals_and_the_status(tmp: string)
-  local me = sys.getpid()
-  local function send(signal: integer): function()
-    return function() assert(sys.kill(me, signal)) end
-  end
-  local loop <const> = "; : > \"$1\"; while :; do sleep 0.05; done"
-  local passed, said = run_script(tmp, "trap 'exit 4' TERM" .. loop, send(15))
-  assert(passed == 4 and said == "", said)
-  assert(Fs.remove(tmp .. "/started"))
-  local hung = run_script(tmp, "trap 'exit 5' HUP" .. loop, send(1))
-  assert(hung == 5, tostring(hung))
-  assert(Fs.remove(tmp .. "/started"))
-  local killed = run_script(tmp, ":" .. loop, send(15))
-  assert(killed == 128 + 15, tostring(killed))
-  assert(Fs.remove(tmp .. "/started"))
-  -- A terminal's Ctrl-C reaches the program without this process.
-  local kept = run_script(tmp, "trap 'exit 4' INT; : > \"$1\"; sleep 0.3; exit 9", send(2))
-  assert(kept == 9, tostring(kept))
-  local before, said2 = run_script(tmp, "exit 0", send(2), true)
-  assert(before == 128 + 2 and said2 == "", tostring(before) .. said2)
+--- Sends this process `signal`, as another would.
+local function send(signal: integer): function()
+  return function() assert(sys.kill(sys.getpid(), signal)) end
+end
+
+--- What a script does once it has set its traps: says that it runs, then
+--- goes on until a signal.
+local LOOP <const> = "; : > \"$1\"; while :; do sleep 0.05; done"
+
+local function test_a_sigterm_is_the_programs(tmp: string)
+  local status, said = run_script(tmp, "trap 'exit 4' TERM" .. LOOP, send(15))
+  assert(status == 4 and said == "", tostring(status) .. said)
+end
+
+local function test_a_sighup_is_the_programs(tmp: string)
+  local status = run_script(tmp, "trap 'exit 5' HUP" .. LOOP, send(1))
+  assert(status == 5, tostring(status))
+end
+
+local function test_a_program_a_signal_ends_is_128_and_the_signal(tmp: string)
+  local status = run_script(tmp, ":" .. LOOP, send(15))
+  assert(status == 128 + 15, tostring(status))
+end
+
+--- A terminal's Ctrl-C reaches the program without this process.
+local function test_a_sigint_is_not_passed_on(tmp: string)
+  local status = run_script(tmp, "trap 'exit 4' INT; : > \"$1\"; sleep 0.3; exit 9", send(2))
+  assert(status == 9, tostring(status))
+end
+
+local function test_a_signal_while_the_node_joins_ends_the_run(tmp: string)
+  local status, said = run_script(tmp, "exit 0", send(2), true)
+  assert(status == 128 + 2 and said == "", tostring(status) .. said)
 end
 
 local function test_a_file_that_is_no_program(tmp: string)

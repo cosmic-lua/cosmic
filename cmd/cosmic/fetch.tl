@@ -398,6 +398,7 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
       local downloaded, why = Http.download(url, target, {
         timeout_ns = Http.FOREVER, script = to.script, roots = roots, ca = ca, pin = pins,
         redirect_protocols = redirect_protocols, digests = digests, mode = Fs.output_mode(target),
+        max_bytes = math.maxinteger,
       })
       if downloaded then return bare.ok end
       local status = why.code
