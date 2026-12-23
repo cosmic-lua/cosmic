@@ -33,6 +33,7 @@
 
 #include "lauxlib.h"
 #include "lua.h"
+#include "meta.h"
 
 #define COSMIC_GUARD_TYPE "cosmic.guard"
 
@@ -58,10 +59,8 @@ static inline int cosmic_guard_close (lua_State *L) {
 
 /* Pushes an empty guard that releases with `release`, and marks its slot
  * to-be-closed. The push itself may raise; nothing is held yet if so.
- * The metatable is registered only once it is whole: registered first
- * (as luaL_newmetatable does) and then raised out of while it was being
- * filled, it would stay in the registry without __close or __gc, and
- * every guard after it would release nothing. */
+ * The metatable is registered only once it is whole (core/meta.h), or
+ * every guard after a raise while it was filled would release nothing. */
 static inline struct cosmic_guard *cosmic_guard_push (
     lua_State *L, void (*release)(void *resource)) {
   struct cosmic_guard *guard = lua_newuserdatauv(L, sizeof *guard, 0);
@@ -69,13 +68,8 @@ static inline struct cosmic_guard *cosmic_guard_push (
   guard->resource = NULL;
   if (luaL_getmetatable(L, COSMIC_GUARD_TYPE) == LUA_TNIL) {
     lua_pop(L, 1);
-    lua_createtable(L, 0, 2);
-    lua_pushcfunction(L, cosmic_guard_close);
-    lua_setfield(L, -2, "__close");
-    lua_pushcfunction(L, cosmic_guard_close);
-    lua_setfield(L, -2, "__gc");
-    lua_pushvalue(L, -1);
-    lua_setfield(L, LUA_REGISTRYINDEX, COSMIC_GUARD_TYPE);
+    cosmic_metatable(L, COSMIC_GUARD_TYPE, cosmic_guard_close, cosmic_guard_close, NULL);
+    luaL_getmetatable(L, COSMIC_GUARD_TYPE);
   }
   lua_setmetatable(L, -2);
   lua_toclose(L, -1);

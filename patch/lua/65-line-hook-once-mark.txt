@@ -1,0 +1,12 @@
+file: src/ldebug.c
+note: Coverage has the line hook for each instruction once a window. An instruction is marked only where its line is known to be: the hook was just called for it, or it goes on in the line of one that is marked. One that goes on in a line the window opened within is not, so a later jump to it still calls the hook. One of a function with no line information was told to luaG_instructionline.
+--- find
+      luaD_hook(L, LUA_HOOKLINE, newline, 0, 0);  /* call line hook */
+    }
+--- replace
+      luaD_hook(L, LUA_HOOKLINE, newline, 0, 0);  /* call line hook */
+      markhooked(L, ci_func(ci)->p, npci);
+    }
+    else if (p->lineinfo == NULL || ishooked(p, oldpc))
+      markhooked(L, ci_func(ci)->p, npci);
+--- end

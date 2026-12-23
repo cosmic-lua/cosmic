@@ -1,0 +1,9 @@
+file: src/lfunc.c
+note: Coverage has the line hook for each instruction once a window. A new function has no bits.
+--- find
+  f->lastlinedefined = 0;
+--- replace
+  f->lastlinedefined = 0;
+  f->hookedwindow = 0;
+  f->hooked = NULL;
+--- end

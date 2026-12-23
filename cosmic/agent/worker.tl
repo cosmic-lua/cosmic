@@ -306,21 +306,24 @@ end
 local function held_to(given: Sandbox.Policy, runs: boolean, program?: string,
                        core?: string): (Sandbox.Policy) | (nil, Failure)
   local run = core or program
-  -- TODO: copy `merged` whole, changing its calls alone, once a record can be copied with a field changed: a field
-  -- Sandbox.Policy gains is left out of this copy, and so given to the worker as nothing.
   local merged, why = Sandbox.union(given)
   if merged == nil then return nil, Failure.new("worker: " .. tostring(why)) end
-  local promises: mut {Sandbox.Promise} = {}
-  for _, promise in ipairs(Sandbox.calls(merged)) do
-    if promise ~= "nest" and (runs or program ~= nil or promise ~= "fork") then
-      promises[#promises + 1] = promise
-    end
-  end
   local grants: mut {Sandbox.Grant} = {}
   -- On macOS too: the profile lets dyld map a library its grant reads (`r` is file-map-executable as well,
   -- [`Seatbelt.compile`]), so a grant that loses its `x` still loads libraries, and runs no file.
   local strip = not runs or program ~= nil
-  for _, grant in ipairs(Sandbox.paths(merged)) do
+  for _, grant in ipairs(merged.grants or {}) do
+    if grant is Sandbox.Calls then
+      if grant.calls ~= "nest" and (runs or program ~= nil or grant.calls ~= "fork") then
+        grants[#grants + 1] = grant
+      end
+      continue
+    end
+    if not grant is Sandbox.Path then
+      -- Every other kind stays as it is, so a cap still holds what is beneath a writable grant (.git).
+      grants[#grants + 1] = grant
+      continue
+    end
     -- With no commands, no grant runs a file. The worker is this program, which its start runs as its core
     -- whatever the policy grants. The core holds its policy again at boot without that `rx` (under `isolate` file
     -- by the names the root binds): with no grant left with `x` the exec filter holds too, so the worker cannot
@@ -348,24 +351,8 @@ local function held_to(given: Sandbox.Policy, runs: boolean, program?: string,
       end
     end
     if letters ~= "" then
-      grants[#grants + 1] = { path = grant.path, letters = letters, from = grant.from }
+      grants[#grants + 1] = { ...grant, letters = letters }
     end
-  end
-  -- What the policy reads alone beneath a writable grant (.git) stays so.
-  for _, cap in ipairs(Sandbox.caps(merged)) do
-    grants[#grants + 1] = { at_most = cap.at_most, letters = cap.letters }
-  end
-  for _, promise in ipairs(promises) do
-    grants[#grants + 1] = { calls = promise }
-  end
-  for _, target in ipairs(Sandbox.connects(merged)) do
-    grants[#grants + 1] = { connect = target }
-  end
-  for _, address in ipairs(Sandbox.loopback(merged)) do
-    grants[#grants + 1] = { loopback = address }
-  end
-  for _, name in ipairs(Sandbox.env(merged)) do
-    grants[#grants + 1] = { env = name }
   end
   if core ~= nil and program ~= nil then
     grants[#grants + 1] = { path = core, letters = "rx" }
@@ -373,7 +360,7 @@ local function held_to(given: Sandbox.Policy, runs: boolean, program?: string,
   elseif program ~= nil then
     grants[#grants + 1] = { path = program, letters = "rx" }
   end
-  return { grants = grants, isolate = merged.isolate, setup = merged.setup, limits = merged.limits }
+  return { ...merged, grants = grants }
 end
 
 --- Each path `policy` holds read-only beneath what it grants (its caps), absolute against `cwd`, the directory the

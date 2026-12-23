@@ -85,17 +85,11 @@ local fifo, await_ready, release = Process.fifo, Process.await_ready, Process.re
 local rebuild_timeout_ns <const> = Clock.seconds(150)
 
 -- The `rename`/`unlink` cases' run once the rebuilt tool is released: it
--- builds the tree from the seeded compiles, runs four tests, and writes
--- their coverage, which in a build directory as fresh as the case's finds
--- the executable lines of every module of the tree, cached for none:
--- some 18 s of one core for 800 modules, against 4 s for the rest, and
--- it grows with the tree, so Process.finish's default 30 s is too short.
+-- builds the tree from the seeded compiles, runs four tests and writes
+-- their coverage: some seconds of one core, which grow with the tree, on a
+-- runner that other fixtures load, so not Process.finish's default 30 s.
 -- A wait that runs out ends the child with SIGTERM, which says nothing
 -- on its streams; the assert after it reports the status and stderr.
--- TODO: share a module's executable lines across checkouts as its
--- compiles are (internal/build/shared_compiles.tl), keyed by its source, so a
--- fresh build directory's first `cosmic test` does not compute them for
--- the whole tree; then this bound can come back down.
 local rerun_timeout_ns <const> = Clock.seconds(90)
 
 --- A copy of the leg's compiles (COSMIC_FIXTURE_COMPILES, orchestration.tl's

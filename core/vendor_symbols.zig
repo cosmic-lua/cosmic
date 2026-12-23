@@ -16,6 +16,7 @@
 pub const lua = [_][]const u8{
     "luaD_running",
     "luaG_instructionline",
+    "luaG_window",
     "luaL_addgsub",
     "luaL_addlstring",
     "luaL_addstring",

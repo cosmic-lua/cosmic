@@ -16,6 +16,7 @@
 #include "meta.h"
 #include "miniz.h"
 #include "unzstd.h"
+#include "words.h"
 
 /* For the *_advanced constructors, which take the allocator below. */
 #define ZSTD_STATIC_LINKING_ONLY
@@ -237,11 +238,6 @@ static int bytes_append (struct bytes *b, const void *data, size_t len) {
   memcpy(b->p + b->len, data, len);
   b->len += len;
   return 0;
-}
-
-static uint32_t le32 (const unsigned char *p) {
-  return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) |
-         ((uint32_t)p[3] << 24);
 }
 
 static struct stream *checked_stream (lua_State *L) {
@@ -568,11 +564,11 @@ static int gzip_step (struct stream *s, const unsigned char *p, size_t n,
       }
       case GZ_TRAILER:
       if (!gzip_collect(f, p, n, &i, 8)) goto starved;
-      if (le32(f->field) != f->crc) {
+      if (cosmic_load_le32(f->field) != f->crc) {
         *err = "gzip CRC-32 mismatch";
         return STEP_ERROR;
       }
-      if (le32(f->field + 4) != f->isize) {
+      if (cosmic_load_le32(f->field + 4) != f->isize) {
         *err = "gzip size mismatch";
         return STEP_ERROR;
       }

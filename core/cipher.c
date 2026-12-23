@@ -6,6 +6,7 @@
 #include "crypto.h"
 #include "fail.h"
 #include "lauxlib.h"
+#include "words.h"
 #include <openssl/aead.h>
 #include <openssl/curve25519.h>
 #include <openssl/err.h>
