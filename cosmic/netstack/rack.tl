@@ -237,7 +237,7 @@ local class Times
     while self.first <= self.last do self:forget() end
     self.again = {}
     self.newest, self.newest_end, self.rtt = 0, 0, 0
-    self.lost_to = una
+    self.lost_to, self.lost_time = una, -1
   end
 end
 

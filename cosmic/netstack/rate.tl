@@ -7,7 +7,8 @@
 --- [`cosmic.netstack.tcp`] keeps one [`Estimate`] per connection.
 
 local MS <const> = 1000000
---- How long after a loss that halved the window the next one does: the
+--- How long after [`Estimate.after_loss`] halves the window the next
+--- loss does too, where nothing sets [`Estimate.halve_at`] sooner: the
 --- least round trip is measured anew from there, since a path may grow
 --- longer, or its queue may not have emptied since; and other
 --- connections, which halve theirs at each loss, get room.
@@ -16,7 +17,7 @@ local HALVE_EVERY <const> = 3000 * MS
 -- TODO: a fair share for a connection that halves its window at each
 -- loss, over a full link whose queue holds less than about a quarter of
 -- what is in flight, or that has none and drops what is past a rate: a
--- loss there looks like noise, and it keeps a fifth of the link or
+-- loss there looks like noise, and it keeps a third of the link or
 -- less, not half. Waits on a way to tell the two apart, such as ECN.
 
 --- The part of the least round trip that one may take longer, by jitter
@@ -33,7 +34,8 @@ local class Estimate
   mut best: integer
   mut before: integer
   mut since: integer
-  --- The least round trip since a loss halved the window, 0 before one.
+  --- The least round trip since [`after_loss`] halved the window, 0
+  --- before one.
   mut least: integer
   --- When a loss may next halve the window whatever the path carries.
   mut halve_at: integer

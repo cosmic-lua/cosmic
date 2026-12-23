@@ -991,8 +991,8 @@ local class Tcb
 
   --- Cuts the window for a loss to what the path carries.
   function cut(self, now: integer)
-    -- What is in flight past `cwnd` is lost or held by the peer, from
-    -- a recovery just ended: a loss must not open the window to it.
+    -- What is in flight past `cwnd` is lost or held by the peer: a
+    -- loss must not open the window to it.
     local window = math.min(diff(self.snd_max, self.snd_una), self.cwnd)
     self.ssthresh = math.max(self.rate:after_loss(window, now), 2 * self.snd_mss)
     self.cwnd = math.min(self.cwnd, self.ssthresh)
@@ -1028,8 +1028,8 @@ local class Tcb
       self:enter_sack_recovery(now)
     elseif self.recovering and self.rack.lost_time >= self.cut_at then
       -- What was sent again since the last cut is lost too: the window
-      -- is halved (RFC 5681 4.3), or a path grown slow keeps losing
-      -- what fills its holes, and the recovery and its window last.
+      -- is halved (RFC 5681 4.3). On a path grown slow it is still too
+      -- large, and no recovery ends while resends are lost.
       self.rate.halve_at = now
       self:cut(now)
     end
