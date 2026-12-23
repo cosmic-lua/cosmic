@@ -6,9 +6,10 @@
 ---
 --- An edit is made only where it names one place. On a line of code that is a `.old` or `:old` after a name: the only one
 --- of the line, or each one after a name that the file binds to the module by `require`, or after the member's own
---- record. A line with more than one and none of those is left as it was and told. Once those are written, a key of a
---- table literal, a write or a call of a class's method that the checker refuses because the record or class has nothing of
---- the old name is renamed too.
+--- record. A line with more than one and none of those is left as it was. Once those are written, each place the checker
+--- refuses because the record or class has nothing of the old name is renamed too: a key of a table literal, a read, a
+--- write, or a call of a class's method. A line left before is told where none of its places was renamed so. A place on a
+--- union is not renamed, because the name is that of its other members too: the build after names it.
 local Ast = require("lang.ast")
 local Clock = require("cosmic.clock")
 local Doc = require("cosmic.doc")
@@ -222,16 +223,17 @@ local record Edited
   --- The new text of each file it changes, by path from the root, and how many places it renames.
   texts: {string: string}
   places: integer
-  --- The lines it renames a place on, as `file:line`, and those it leaves.
+  --- The lines it renames a place on, as `file:line`.
   lines: {string: boolean}
-  left: {Left}
 end
 
---- Renames `old` to `new` at each key of a table literal, each write and each call of a method that the checker refuses,
---- once the first edits are written, because `record` (`Invoice.Line`) has no field `old`: in each Teal file of the tree
---- at `root` (its standing `own`) whose text names `old`. No row of `uses` gives these places as [`Rename.run`] reads
---- them. A read or call on a union is left: the name is that of its other members too. The files are checked over the build the run staged, with the texts as they now stand, and a file that is
---- changed is checked again: of `p:old():old()` the checker refuses the first call alone until it is renamed.
+--- Renames `old` to `new` at each key of a table literal, each read, each write and each call of a method that the
+--- checker refuses, once the first edits are written, because `record` (`Invoice.Line`) has no field `old`: in each Teal
+--- file of the tree at `root` (its standing `own`) whose text names `old`. No row of `uses` gives these places as
+--- [`Rename.run`] reads them. A place on a union is passed over, for the build after to name.
+---
+--- The files are checked over the build the run staged, with the texts as they now stand, and a file that is changed is
+--- checked again: of `p:old():old()` the checker refuses the first call alone until it is renamed.
 local function refused_edits(root: string, own: boolean, record: string, old: string, new: string):
     (Edited) | (nil, string)
   local options, options_trouble = Pipeline.options(root, own)
@@ -265,7 +267,6 @@ local function refused_edits(root: string, own: boolean, record: string, old: st
   local field = "`" .. old .. "`"
   local edited: mut {string: string} = {}
   local lines: mut {string: boolean} = {}
-  local left: mut {Left} = {}
   local count = 0
   while #due > 0 do
     build:lower(due)
@@ -281,7 +282,9 @@ local function refused_edits(root: string, own: boolean, record: string, old: st
       for _, problem in ipairs(result.errors) do
         local code, msg = tostring(problem.code), problem.msg
         local at: integer? = nil
-        if msg:find(owner, 1, true) ~= nil and msg:find(field, 1, true) ~= nil then
+        -- The checker words the refusal of a union so: ``no field `open` on `Pot`, a member of `Pot | Jar` ``.
+        local union = msg:find(", a member of `", 1, true) ~= nil
+        if not union and msg:find(owner, 1, true) ~= nil and msg:find(field, 1, true) ~= nil then
           if code == "literal_unknown" then
             -- A key of a table literal is where the error is.
             if text:find("^" .. old .. "%f[^%w_]", problem.offset) ~= nil then
@@ -295,21 +298,9 @@ local function refused_edits(root: string, own: boolean, record: string, old: st
         end
         if at ~= nil and met[at] ~= true then
           met[at] = true
-          if msg:find(", a member of `", 1, true) ~= nil then
-            -- A file checked again refuses it again.
-            local told = false
-            for _, one in ipairs(left) do
-              if one.file == file and one.line == problem.y then told = true end
-            end
-            if not told then
-              left[#left + 1] = { file = file, line = problem.y,
-                why = "the value may be " .. owner .. " or another type with ." .. old .. ": edit it by hand" }
-            end
-          else
-            local splice: Splice = { offset = at, length = #old, text = new }
-            splices[#splices + 1] = splice
-            lines[file .. ":" .. tostring(problem.y)] = true
-          end
+          local splice: Splice = { offset = at, length = #old, text = new }
+          splices[#splices + 1] = splice
+          lines[file .. ":" .. tostring(problem.y)] = true
         end
       end
       if #splices > 0 then
@@ -324,7 +315,7 @@ local function refused_edits(root: string, own: boolean, record: string, old: st
     end
     due = again
   end
-  return { texts = edited, places = count, lines = lines, left = left }
+  return { texts = edited, places = count, lines = lines }
 end
 
 --- Renames `old` (as `cosmic uses` takes it) to `new` in the tree at `root` (its standing `own`), from the last build's
@@ -451,7 +442,7 @@ function Rename.run(root: string, own: boolean, old: string, new: string): (Rena
   end
   -- A key of a table literal or a write is no use, and `uses` gives a call of a class's method by another symbol than the
   -- method's own (`Pot.open`, not `Pot:open`), so none is in `files`. Once the declaration is renamed the checker refuses
-  -- each of them by the old name, at its place.
+  -- each of them by the old name, at its place; one on a union stays for the build after.
   local record_name = entry.source_symbol:match("^(.+)[.:][%a_][%w_]*$")
   if record_name ~= nil and #written > 0 then
     local more, more_trouble = refused_edits(root, own, record_name, last, new)
@@ -459,15 +450,13 @@ function Rename.run(root: string, own: boolean, old: string, new: string): (Rena
       voice.say("--rename: no keys, writes nor calls of a method looked for: " .. more_trouble)
     else
       count = count + more.places
-      -- The checker has told the places apart on a line it renamed one of.
+      -- The checker told apart the places of a line it renamed one of. Where another of them needs an edit too, the build
+      -- after names it, and it does not run while a line is left.
       local still: mut {Left} = {}
       for _, one in ipairs(left) do
         if more.lines[one.file .. ":" .. tostring(one.line)] ~= true then
           still[#still + 1] = one
         end
-      end
-      for _, one in ipairs(more.left) do
-        still[#still + 1] = one
       end
       left = still
       local more_files: mut {string} = {}
