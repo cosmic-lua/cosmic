@@ -552,6 +552,9 @@ local function test_a_file_that_comes_where_nothing_was_is_seen(tmp: string)
       assert(again.memo.kinds[path] == kind, what .. ": the recalled memo lacks " .. path)
     end
   end
+  -- The root's listing is kept, since it holds none of the names; a directory that is not there has none to keep.
+  local listings = assert(handle.db:one("SELECT group_concat(path, ' ') FROM link_answers WHERE kind = 'a listing'"))
+  assert(listings:text(1) == root, listings:text(1))
   recalls("an unmoved tree")
   assert(Fs.write(root .. "/unasked.bin", ""))
   recalls("a file no link asked for")
