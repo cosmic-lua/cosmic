@@ -1,9 +1,8 @@
 --- @public
 --- What `cosmic agent`'s tools are held to: a [`cosmic.sandbox`] policy, made
 --- from the working directory and the user's flags. run's worker runs under
---- it, as this program, needing no grant of it, and is refused the nest
---- promise (`cosmic docs cosmic.agent.worker`); so does what Host.bash runs,
---- with --commands.
+--- it, as this program, needing no grant of it (`cosmic docs
+--- cosmic.agent.worker`); so does what Host.bash runs, with --commands.
 ---
 ---     local p = assert(Policy.of("/work", { mode = "write", network = false, grants = {} }))
 ---     assert(Sandbox.permits(p, "/work/a.txt", "write"))
@@ -91,9 +90,12 @@
 --- makes a root. `cosmic test` says so and runs its tests unsandboxed,
 --- held as the command is. Nor may a command make a unix socket.
 ---
---- On Linux, a command has a loopback of its own (127.0.0.1), whatever
---- it may reach: it can start a server and call it, so the tests of one
---- run. No service of the host is on it.
+--- On Linux, a command has a loopback of its own (127.0.0.1): it can
+--- start a server and call it, so the tests of one run. No service of
+--- the host is on it but one that --connect names by its address
+--- (127.0.0.1:PORT), which the relay reaches; a program that heeds the
+--- proxy variables then asks the relay for every port of 127.0.0.1, its
+--- own server's too.
 ---
 --- The repository is read alone: under --sandbox write, the working
 --- directory's .git is capped to r, so no command or snippet writes a
