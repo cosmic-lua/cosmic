@@ -163,7 +163,7 @@ local function test_rows_keep_each_kind()
   local row = assert(rows[1])
   assert(row:count() == 7)
   assert(row:integer(1) == 1 and row:number(2) == 2.5 and row:text(3) == "x" and row:blob(4) == "\0\255")
-  assert(row:is_null(5) and row:kind(6) == "blob" and row:blob(6) == "" and row:text(7) == "")
+  assert(row:null(5) and row:kind(6) == "blob" and row:blob(6) == "" and row:text(7) == "")
   assert(db:close())
 end
 

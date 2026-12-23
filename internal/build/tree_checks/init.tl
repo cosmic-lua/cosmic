@@ -53,6 +53,7 @@ local tree_checked = require("internal.build.tree_checks.checked")
 local tree_ci = require("internal.build.tree_checks.ci")
 local tree_declares = require("internal.build.tree_checks.declares")
 local tree_docs = require("internal.build.tree_checks.docs")
+local tree_durations = require("internal.build.tree_checks.durations")
 local tree_failures = require("internal.build.tree_checks.failures")
 local tree_readers = require("internal.build.tree_checks.readers")
 local tree_scans = require("internal.build.tree_checks.scans")
@@ -161,6 +162,9 @@ local checks: {Check} = {
   end },
   { name = "worded failures", run = function(on: Build, _s: Build, _g: Given): {string}
     return tree_failures.worded(on)
+  end },
+  { name = "duration names", run = function(on: Build, _s: Build, _g: Given): {string}
+    return tree_durations.durations(on)
   end },
   { name = "restricted", run = function(on: Build, _s: Build, _g: Given): {string}
     return tree_declares.restricted(on)

@@ -328,7 +328,7 @@ local function test_a_client_keeps_a_tool_list_for_the_servers_ttl()
   local two: {Server.ToolSpec} = { one[1]!, { tool = { name = "boom", inputSchema = Mcp.object_schema({}) },
     call = boom } }
   for _, case in ipairs({ { ttl = 60000, after = 1 }, { ttl = 0, after = 2 }, { ttl = 1, after = 2 } }) do
-    local server = Server.new{ info = { name = "kept", version = "1" }, tools = one, ttl_ms = case.ttl, page_size = 1 }
+    local server = Server.new{ info = { name = "kept", version = "1" }, tools = one, ttl_ns = case.ttl * Clock.ms(1), page_size = 1 }
     local session = piped(server)
     assert(#assert(session:tools()) == 1)
     server:update({ tools = two })
@@ -343,7 +343,7 @@ local function test_a_client_keeps_a_tool_list_for_the_servers_ttl()
     assert(after == nil and tostring(why):find("closed", 1, true) ~= nil, tostring(why))
   end
   -- A ttl past what a clock can hold is kept a day, and raises nothing.
-  local huge = Server.new{ info = { name = "kept", version = "1" }, tools = one, ttl_ms = math.maxinteger }
+  local huge = Server.new{ info = { name = "kept", version = "1" }, tools = one, ttl_ns = math.maxinteger }
   local session = piped(huge)
   assert(#assert(session:tools()) == 1)
   huge:update({ tools = two })

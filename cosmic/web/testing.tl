@@ -303,12 +303,12 @@ local function remember(client: Testing.Client, line: string, path: string)
   local now = Clock.now_ns()
   local expires: integer? = nil
   local gone = false
-  local max_age, expires_ns = parsed.max_age, parsed.expires_ns
-  if max_age ~= nil then
-    gone = max_age <= 0
+  local max_age_seconds, expires_ns = parsed.max_age_seconds, parsed.expires_ns
+  if max_age_seconds ~= nil then
+    gone = max_age_seconds <= 0
     -- A huge Max-Age lasts as long as the clock can say.
     local room = (math.maxinteger - now) // 1000000000
-    expires = now + math.min(max_age, room) * 1000000000
+    expires = now + math.min(max_age_seconds, room) * 1000000000
   elseif expires_ns ~= nil then
     gone = expires_ns <= now
     expires = expires_ns

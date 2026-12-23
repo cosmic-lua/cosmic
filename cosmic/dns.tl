@@ -143,7 +143,7 @@ local record Dns
     --- false.
     cache_flush: boolean
     --- The seconds the record may be kept, from 0 to 4294967295.
-    ttl: integer
+    ttl_seconds: integer
     --- The data of the record as it is on the wire. [`Dns.decode`] sets it on every record; there, a name
     --- inside it may be a pointer into the message it came from. [`Dns.encode`] writes it for a record that has
     --- no field of its type, and refuses one over 65535 bytes.
@@ -807,7 +807,7 @@ local function read_records(cursor: Cursor, count: integer): ({Dns.Record}) | (n
       type = rtype,
       class = class & 0x7fff,
       cache_flush = class & 0x8000 ~= 0,
-      ttl = ttl,
+      ttl_seconds = ttl,
       rdata = data:sub(start, start + length - 1),
       address = typed.address,
       target = typed.target,
@@ -1067,7 +1067,7 @@ local function wire_record(record: Dns.Record): (string) | (nil, Failure)
   if name == nil then return nil, why end
   if not fits(record.type, 16) then return nil, Failure.new("dns: the type is not 0 to 65535") end
   if not fits(record.class, 15) then return nil, Failure.new("dns: the class is not 0 to 32767") end
-  if not fits(record.ttl, 32) then
+  if not fits(record.ttl_seconds, 32) then
     return nil, Failure.new("dns: the ttl is not 0 to 4294967295")
   end
   local rdata, rdata_why = rdata_of(record)
@@ -1076,7 +1076,7 @@ local function wire_record(record: Dns.Record): (string) | (nil, Failure)
     return nil, Failure.new(("dns: the data is %s, and a record holds 65535"):format(String.counted(#rdata, "byte")))
   end
   return name .. b16(record.type) .. b16(record.class | bit(record.cache_flush, 0x8000)) ..
-    b32(record.ttl) .. b16(#rdata) .. rdata
+    b32(record.ttl_seconds) .. b16(#rdata) .. rdata
 end
 
 --- A section of a message under the name a refusal gives it.

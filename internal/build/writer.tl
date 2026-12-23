@@ -636,8 +636,8 @@ local function fill_payload(db: Sqlite.Handle, statics?: function(): importer.Sh
         if open ~= nil then taken = open.look(key) end
       end
       if row:integer(4) == 1 then
-        packed = if row:is_null(5) then nil else row:blob(5) end
-        zstd = if row:is_null(6) then nil else row:blob(6) end
+        packed = if row:null(5) then nil else row:blob(5) end
+        zstd = if row:null(6) then nil else row:blob(6) end
       elseif taken ~= nil then
         packed, zstd = taken.gzip, taken.zstd
         local kept, kept_trouble = db:run(

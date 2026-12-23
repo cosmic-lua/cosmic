@@ -105,7 +105,7 @@ local function test_a_current_database_waits_behind_no_writer(tmp: string)
   local path = tmp .. "/current.db"
   local db = assert(Sqlite.open(path, { writable = true, wal = true }))
   assert(migrated(db, STEPS) == 2)
-  local other = assert(Sqlite.open(path, { writable = true, wait = 0 }))
+  local other = assert(Sqlite.open(path, { writable = true, busy_timeout_ns = 0 }))
   assert(db:exec("BEGIN IMMEDIATE"))
   assert(migrated(other, STEPS) == 2)
   local behind, why = other:migrate({ FIRST, SECOND, "CREATE TABLE more (x)" })

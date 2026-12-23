@@ -303,27 +303,27 @@ local record Schema
     read?: function(Protobuf.Message, lenient?: boolean): (T) | (nil, Failure)): Codec<T>
 
   --- The field's own encoding, with options.
-  field: function(number: integer, options?: Options): Entry
+  field: function(number: integer, opts?: Options): Entry
   --- A `sint32` or `sint64`, for an `integer`.
-  sint: function(number: integer, options?: Options): Entry
+  sint: function(number: integer, opts?: Options): Entry
   --- A `fixed32`, from 0 to 4294967295, for an `integer`.
-  fixed32: function(number: integer, options?: Options): Entry
+  fixed32: function(number: integer, opts?: Options): Entry
   --- A `fixed64`, for an `integer`.
-  fixed64: function(number: integer, options?: Options): Entry
+  fixed64: function(number: integer, opts?: Options): Entry
   --- An `sfixed32`, from -2147483648 to 2147483647, for an `integer`.
-  sfixed32: function(number: integer, options?: Options): Entry
+  sfixed32: function(number: integer, opts?: Options): Entry
   --- An `sfixed64`, for an `integer`.
-  sfixed64: function(number: integer, options?: Options): Entry
+  sfixed64: function(number: integer, opts?: Options): Entry
   --- A `float`, for a `number`.
-  float: function(number: integer, options?: Options): Entry
+  float: function(number: integer, opts?: Options): Entry
   --- A `string`, held to UTF-8 when read and when written, for a `string`.
-  string: function(number: integer, options?: Options): Entry
+  string: function(number: integer, opts?: Options): Entry
   --- An enum, by its codec.
-  enum: function<E>(number: integer, codec: Enum<E>, options?: Options): Entry
+  enum: function<E>(number: integer, codec: Enum<E>, opts?: Options): Entry
   --- An embedded message, by its codec.
-  message: function<T is Some>(number: integer, codec: Codec<T>, options?: Options): Entry
+  message: function<T is Some>(number: integer, codec: Codec<T>, opts?: Options): Entry
   --- An embedded message of the record the call is for: a message that holds itself.
-  self: function(number: integer, options?: Options): Entry
+  self: function(number: integer, opts?: Options): Entry
 
   --- What the generated code calls.
   build: Build
@@ -861,15 +861,15 @@ local function message_of<T is Some>(name: string, _fields: {string: integer | S
   return { name = name, encode = codec_encode, decode = codec_decode, read = read, write = write }
 end
 
-local function entry(number: integer, _options?: Schema.Options): Schema.Entry
+local function entry(number: integer, _opts?: Schema.Options): Schema.Entry
   return { number = number }
 end
 
-local function enum_entry<E>(number: integer, _codec: Schema.Enum<E>, _options?: Schema.Options): Schema.Entry
+local function enum_entry<E>(number: integer, _codec: Schema.Enum<E>, _opts?: Schema.Options): Schema.Entry
   return { number = number }
 end
 
-local function message_entry<T is Some>(number: integer, _codec: Schema.Codec<T>, _options?: Schema.Options): Schema.Entry
+local function message_entry<T is Some>(number: integer, _codec: Schema.Codec<T>, _opts?: Schema.Options): Schema.Entry
   return { number = number }
 end
 

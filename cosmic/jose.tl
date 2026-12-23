@@ -37,7 +37,7 @@ local Key = require("cosmic.key")
 
 local record Jose
   --- A signature algorithm, as RFC 7518 and RFC 8037 name it.
-  enum Alg
+  enum Algorithm
     --- ECDSA over P-256 with SHA-256.
     "ES256"
     --- RSASSA-PKCS1-v1_5 with SHA-256.
@@ -51,7 +51,7 @@ local record Jose
   --- A public key that checks signatures, from a JSON Web Key.
   record Jwk
     --- The algorithm the key signs with.
-    alg: Alg
+    alg: Algorithm
     --- The key's id, when its JWK names one.
     kid?: string
     --- The key's `use`, when its JWK names one: "sig" for a signing key.
@@ -82,7 +82,7 @@ local record Jose
   --- What [`Jose.verify`] takes.
   record VerifyOptions
     --- The algorithms to take: all four by default.
-    algs?: {Alg}
+    algs?: {Algorithm}
   end
 
   --- The claims of a token [`Jose.verify_jwt`] has checked.
@@ -110,7 +110,7 @@ local record Jose
     --- An audience `aud` must hold.
     audience: string
     --- The algorithms to take: all four by default.
-    algs?: {Alg}
+    algs?: {Algorithm}
     --- The time in seconds since the epoch: the clock's by default.
     now?: integer
     --- How far the issuer's clock may be from this one, in seconds (60).
@@ -125,12 +125,12 @@ local record Jose
 end
 
 --- The algorithm of [`cosmic.key`] of a key of the JOSE algorithm `alg`.
-local function key_alg(alg: Jose.Alg): Key.Alg
+local function key_alg(alg: Jose.Algorithm): Key.Algorithm
   return if alg == "ES256" then "p256" elseif alg == "RS256" or alg == "PS256" then "rsa" else "ed25519" end
 end
 
 --- The algorithms taken where the caller names none.
-local ALL: {Jose.Alg} = { "ES256", "RS256", "PS256", "EdDSA" }
+local ALL: {Jose.Algorithm} = { "ES256", "RS256", "PS256", "EdDSA" }
 
 --- The longest token taken, in bytes: far past any ID token, and short
 --- enough that a token sent to waste time is refused before it is read.
@@ -162,7 +162,7 @@ local function key_text(jwk: {string: Json.Value}): Jose.Jwk?, string
   local kty = text(jwk, "kty")
   if kty == nil then return nil, "jose: the key has no kty" end
   if jwk["d"] ~= nil then return nil, "jose: the key is a private key" end
-  local alg: Jose.Alg
+  local alg: Jose.Algorithm
   local public: string
   if kty == "EC" then
     if text(jwk, "crv") ~= "P-256" then return nil, "jose: an EC key must be on P-256" end
@@ -463,7 +463,7 @@ function Jose.verify_jwt(token: string, keys: {Jose.Jwk}, opts: Jose.JwtOptions)
 end
 
 --- The JOSE algorithm of a key of [`cosmic.key`]'s algorithm `alg`.
-local function jose_alg(alg: Key.Alg): Jose.Alg
+local function jose_alg(alg: Key.Algorithm): Jose.Algorithm
   if alg == "x25519" then error("jose: an X25519 key signs nothing", 3) end
   if alg == "ml-kem-768" then error("jose: an ML-KEM key signs nothing", 3) end
   if alg ~= "p256" and alg ~= "rsa" and alg ~= "ed25519" then

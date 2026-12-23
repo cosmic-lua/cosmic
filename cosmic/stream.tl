@@ -64,7 +64,7 @@ local record Stream
   interface Duplex is Reader, Writer
     --- How long each later read and write waits, in nanoseconds; nil
     --- for no limit.
-    set_timeout: function(Duplex, wait_ns: integer?)
+    set_timeout: function(Duplex, timeout_ns: integer?)
     --- Ends one direction of the connection, or both: true, or nil
     --- and why.
     shutdown: function(Duplex, how: Shutdown): (true) | (nil, Failure)
