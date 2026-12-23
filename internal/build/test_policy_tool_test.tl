@@ -33,8 +33,8 @@ Test.policy{
 --- Ends the running test as skipped ([`Test.skip`]) where the run that
 --- printed `text` held none of its workers, or could not start them under
 --- a policy for what this host refuses of one -- a Landlock ruleset, a
---- seccomp filter, a namespace, a /proc of its own, a root it cannot
---- build: a case of a sandboxed run then has nothing to check.
+--- seccomp filter, a namespace, a /proc of its own, the mounts of a
+--- root: a case of a sandboxed run then has nothing to check.
 --- The workers nest in this test's own sandbox, which a host may refuse:
 --- the kernel lets root nest one only two deep (core/sandbox_root.c's
 --- `map_ids`). CI's unprivileged runners nest them.

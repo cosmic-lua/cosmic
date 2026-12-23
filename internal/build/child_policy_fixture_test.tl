@@ -26,7 +26,7 @@ local function test_the_hosts_refusals_are_still_the_hosts()
   end
 end
 
---- What core/sandbox_root.c says of each errno but EPERM and EACCES;
+--- What core/sandbox_root.c says of an errno other than EPERM and EACCES;
 --- cosmic/child_policy_isolate_test.tl has a live start's ELOOP.
 local function test_a_root_that_fails_by_another_errno_is_not_the_host_giving_no_sandbox()
   local said = "child: start: this sandbox's root could not be built (No such file or directory): a path it binds, or a " ..
