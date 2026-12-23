@@ -1586,7 +1586,7 @@ end
 
 --- What of this process's environment says how it was started and
 --- nothing a test is given: the marker a tool that rebuilt itself sets
---- for the process it re-enters, with the path of the tool it entered
+--- for the process it re-enters, with the number of that process
 --- ([`internal.build.reboot`]), which a run started after a rebuild holds and one
 --- started fresh does not, and the
 --- directory the invoking shell was in before its last `cd`, and the
@@ -1597,7 +1597,9 @@ end
 --- the shell's depth (`SHLVL`): a run from a script, rather than a
 --- terminal, would run such a test again.
 local launch_only: {string:boolean} = {
-  COSMIC_REBOOTED = true, COSMIC_REBOOTED_TOOL = true, OLDPWD = true, SHLVL = true, _ = true,
+  COSMIC_REBOOTED = true, COSMIC_REBOOTED_PROCESS = true, OLDPWD = true, SHLVL = true, _ = true,
+  -- Set by a tool from before COSMIC_REBOOTED_PROCESS.
+  COSMIC_REBOOTED_TOOL = true,
 }
 
 --- The environment a worker starts with: this process's, less

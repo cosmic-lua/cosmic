@@ -78,13 +78,11 @@ end
 --- may come before it in the same run.
 local marker = "COSMIC_REBOOTED"
 
---- Set beside `marker`: the path of the tool the reboot entered. A process
---- that runs another tool (a cosmic of another checkout, which a command
---- of this one starts) inherits both, and `marker` holds only where the
---- running tool is this one: a reboot here says nothing of whether that
---- tool may rebuild. A `marker` without it, which a tool from before it
---- set, holds for any tool.
-local marker_tool = "COSMIC_REBOOTED_TOOL"
+--- Set beside `marker`: the process the reboot entered the tool in, which keeps its number across the exec. A process
+--- it starts inherits both, and `marker` holds only in the one it names: a reboot there says nothing of whether the tool
+--- a child runs may rebuild, which the tree may have outdated again since (a merge between two commands of one script).
+--- A `marker` without it, which a tool from before it set, holds in any process.
+local marker_process = "COSMIC_REBOOTED_PROCESS"
 
 --- What [`reboot.start_check`] names its candidate by, the path it runs: a lean candidate ([`reboot.lean_exit`]) runs
 --- the check's snippet as it is, since building itself again there would wait on the lock the rebuild holds.
@@ -302,49 +300,25 @@ local function running_in(): mut {string:string}
     run_in[name] = value
   end
   if released then
-    run_in[marker], run_in[marker_tool] = nil, nil
+    run_in[marker], run_in[marker_process] = nil, nil
   end
   return run_in
 end
 
---- Whether `a` and `b` may name one file: they do by their real paths, and
---- may where either does not resolve (a tool replaced under the process
---- that runs it), so that a `marker` lapses only for a tool known to be
---- another.
-local function same_tool(a: string, b: string): boolean
-  if a == b then return true end
-  local real_a, _ = sys.realpath(a)
-  local real_b, _ = sys.realpath(b)
-  return real_a == nil or real_b == nil or real_a == real_b
-end
-
---- `stage`, the `marker` a process holds, where it holds for `running`,
---- the path of the tool reading it: nil where `tool`, the `marker_tool`
---- beside it, names another tool. Where `running` or `tool` is unknown
---- (nil), it holds.
-local function holding(stage?: string, tool?: string, running?: string): string?
-  if stage == nil then return nil end
-  if tool ~= nil and running ~= nil and not same_tool(tool, running) then return nil end
-  return stage
-end
-
---- The `marker` that `environment` holds for `running` ([`holding`]).
-local function stage_of(environment: {string:string}, running?: string): string?
-  return holding(environment[marker], environment[marker_tool], running)
+--- The `marker` that `environment` holds in this process: nil where the `marker_process` beside it names another.
+local function stage_of(environment: {string:string}): string?
+  local process = environment[marker_process]
+  if process ~= nil and process ~= tostring(sys.getpid()) then return nil end
+  return environment[marker]
 end
 
 --- The `marker` this process runs under, as `seen` ([`reboot.Seen`]) has it
 --- where given: nil where no reboot entered it, or where the reboot entered
---- another tool than the running one.
+--- the process that started this one.
 local function entered_by(seen?: reboot.Seen): string?
-  if seen ~= nil then
-    return stage_of(seen.environment, seen.tool)
-  end
+  if seen ~= nil then return stage_of(seen.environment) end
   if released then return nil end
-  local stage = sys.getenv(marker)
-  if stage == nil then return nil end
-  local running, _ = Proc.executable()
-  return holding(stage, sys.getenv(marker_tool), running)
+  return stage_of(sys.environ())
 end
 
 --- Whether a reboot entered this process: it runs the tool a rebuild or
@@ -463,9 +437,6 @@ function reboot.start_check(candidate: string): string?
   local environment = Env.all()
   environment["COSMIC_PORTABLE_STARTUP_TEST_READY"] = nil
   environment["COSMIC_PORTABLE_STARTUP_TEST_GO"] = nil
-  -- Nor the marks of this reboot, which name this tool, not the candidate.
-  environment[marker] = nil
-  environment[marker_tool] = nil
   environment[start_checking] = candidate
   local result, failure = Child.run({ candidate, "-e", "print(\"cosmic ok\")" },
     { env = environment, timeout_ns = Clock.seconds(60), stdout = "capture", stderr = "capture" })
@@ -682,7 +653,7 @@ local function into(handle: work.Handle, argv: {string}, settle: boolean): strin
     plural.count(result.compiled, "module"), result.cached))
   local environment = running_in()
   environment[marker] = if settle then "2" else "1" end
-  environment[marker_tool] = out
+  environment[marker_process] = tostring(sys.getpid())
   return enter(out, argv, environment), false
 end
 
@@ -741,7 +712,7 @@ local function restamp(handle: work.Handle, argv: {string}): string
     (Clock.monotonic_ns() - started) / Clock.seconds(1)))
   local environment = running_in()
   environment[marker] = "2"
-  environment[marker_tool] = out
+  environment[marker_process] = tostring(sys.getpid())
   return enter(out, argv, environment)
 end
 
@@ -1067,7 +1038,7 @@ local function boot(root: string, argv: {string}, host_only: boolean, why: strin
   end
   local tool = build_paths.resolve(root).tool
   run_in[marker] = entered
-  run_in[marker_tool] = tool
+  run_in[marker_process] = tostring(sys.getpid())
   return enter(tool, argv, run_in), false
 end
 
@@ -1083,8 +1054,7 @@ end
 --- checker refused the tree, which it has said itself.
 local function boot_stale(root: string, argv: {string}, environment?: mut {string:string}): string, boolean
   local run_in = environment or running_in()
-  local running, _ = Proc.executable()
-  if stage_of(run_in, running) ~= nil then
+  if stage_of(run_in) ~= nil then
     return "the tool is still stale after a reboot", false
   end
   return boot(root, argv, host_only_tool(), "the core is stale", run_in, "1")
@@ -1451,14 +1421,7 @@ function reboot.every_core_into(argv: {string}, seen?: reboot.Seen,
   if seen ~= nil then started_as = seen.tool end
   -- The boot would write the tool of the shared build directory ([`sanitized_refusal`]).
   if sanitized(home, started_as) then return nil end
-  local entered: string?
-  if environment ~= nil then
-    local running, _ = Proc.executable()
-    if seen ~= nil then running = seen.tool end
-    entered = stage_of(environment, running)
-  else
-    entered = entered_by()
-  end
+  local entered = if environment ~= nil then stage_of(environment) else entered_by() end
   if not reboot.auto_boot(environment) or entered == every_core then
     return nil
   end
