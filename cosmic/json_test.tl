@@ -6,6 +6,7 @@
 local Array = require("cosmic.array")
 local Hash = require("cosmic.hash")
 local Json = require("cosmic.json")
+local Number = require("cosmic.number")
 local Test = require("cosmic.test")
 local Bench = require("cosmic.bench")
 local JsonFixture = require("internal.build.json_fixture")
@@ -673,7 +674,7 @@ end
 local function generator(seed: integer): function(integer, integer): integer
   local state = { value = seed }
   return function(lo: integer, hi: integer): integer
-    state.value = (state.value * 6364136223846793005 + 1442695040888963407)
+    state.value = Number.wrapping_add(Number.wrapping_mul(state.value, 6364136223846793005), 1442695040888963407)
     return lo + ((state.value >> 33) % (hi - lo + 1))
   end
 end
