@@ -18,9 +18,9 @@
 /* The tag every algorithm here appends to its ciphertext, in bytes. */
 #define TAG_LENGTH 16
 /* The longest result seal (prefix and sealed message) or open
- * (plaintext) makes on the C stack: a WireGuard transport message's,
- * with room to spare. */
-#define ON_STACK 4096
+ * (plaintext) makes in `scratch`: 64 KiB of message, with room for a tag
+ * and a packet's header. */
+#define SCRATCH ((64 << 10) + 256)
 
 /* An X25519 private key, public key and shared secret alike, in bytes. */
 #define X25519_LENGTH 32
@@ -181,6 +181,14 @@ static bool secretbox_open (uint8_t *plaintext, const uint8_t *sealed,
   return ok;
 }
 
+/* Where a result of up to SCRATCH bytes is made before it becomes a
+ * string. Neither fresh memory, which the allocator would take from the
+ * kernel and hand back at each call (read_scratch in syscalls_fs.c), nor
+ * the stack, whose locals the release core zeroes. One state runs at a
+ * time (core/main.c) and nothing between the first byte written here and
+ * the string's copy of them runs Lua, so one buffer serves. */
+static unsigned char scratch[SCRATCH];
+
 _Noreturn static void no_such_algorithm (lua_State *L) {
   luaL_error(L, "cipher: no such algorithm");
   abort(); /* luaL_error never returns */
@@ -235,16 +243,16 @@ static void end_aead (EVP_AEAD_CTX *ctx) {
 
 /* A key lives in a context on the C stack for exactly one computation:
  * started, used, cleaned up, and all of it between two calls into Lua,
- * so that no raise finds a context live. The output is made in a buffer
- * on the C stack, or past ON_STACK bytes in a userdata made before the
- * key is loaded, for the same reason.
+ * so that no raise finds a context live. The output is made in
+ * `scratch`, or past SCRATCH bytes in a userdata made before the key is
+ * loaded, for the same reason.
  *
  * What is wiped: a buffer that held plaintext or a shared secret, once
  * its bytes are a Lua string or the computation failed; a seal's buffer
  * that held a message joined from its parts, where the seal failed. What is not: the
  * Lua string, which is the caller's, and that buffer when the push of
- * the string raises for want of memory: a stack frame the raise left, or
- * a userdata the collector frees as it is. */
+ * the string raises for want of memory: `scratch`, until a later call
+ * writes over it, or a userdata the collector frees as it is. */
 
 static int cipher_seal (lua_State *L) {
   const unsigned char *key;
@@ -279,12 +287,11 @@ static int cipher_seal (lua_State *L) {
   size_t size = whole + TAG_LENGTH;
   luaL_argcheck(L, size <= SIZE_MAX - prefix_length, 6, "the prefix and message are too long");
   /* The prefix goes first in the same buffer, so that the caller joins
-   * no header to the message. A result that fits (a packet's) is made
-   * on the C stack, so the one allocation is the string's; a longer one
-   * in a userdata. Either is made before the key is loaded. */
-  unsigned char small[ON_STACK];
-  unsigned char *out = small;
-  if (prefix_length + size > sizeof small) out = lua_newuserdatauv(L, prefix_length + size, 0);
+   * no header to the message. A result that fits is made in `scratch`,
+   * so the one allocation is the string's; a longer one in a userdata,
+   * made before the key is loaded. */
+  unsigned char *out = scratch;
+  if (prefix_length + size > sizeof scratch) out = lua_newuserdatauv(L, prefix_length + size, 0);
   memcpy(out, prefix, prefix_length);
   unsigned char *sealed = out + prefix_length;
   bool parted = rest_length > 0 || pad > 0;
@@ -343,12 +350,11 @@ static int cipher_open (lua_State *L) {
   size_t length = whole - (size_t)(from - 1);
   if (length < TAG_LENGTH) return cosmic_failure(L, "cipher: the sealed message is shorter than its tag");
   size_t size = length - TAG_LENGTH;
-  /* As in cipher_seal, a packet's plaintext is made on the C stack and
-   * a longer one in a userdata; either is wiped as the comment above
+  /* As in cipher_seal, a plaintext that fits is made in `scratch` and a
+   * longer one in a userdata; either is wiped as the comment above
    * says. */
-  unsigned char small[ON_STACK];
-  unsigned char *plaintext = small;
-  if (size > sizeof small) plaintext = lua_newuserdatauv(L, size, 0);
+  unsigned char *plaintext = scratch;
+  if (size > sizeof scratch) plaintext = lua_newuserdatauv(L, size, 0);
   if (aead->algorithm == NULL) {
     if (!secretbox_open(plaintext, sealed, length, key, nonce)) {
       return cosmic_failure(L, "cipher: the sealed message does not authenticate");

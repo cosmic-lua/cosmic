@@ -382,14 +382,15 @@ local function test_seal_with_a_prefix_and_open_from_an_offset()
   end
 end
 
---- A packet's seal and open are made on the C stack, a longer one's in
---- the heap: guards that a result at either side of that line, or one a
---- prefix pushes past it, is neither cut short nor written past.
-local function test_seal_and_open_on_both_sides_of_the_stack_buffer()
+--- A seal or open of up to 65,792 bytes is made in the core's one buffer
+--- (`SCRATCH` in core/cipher.c), a longer one's in the heap: guards that a
+--- result at either side of that line, or one a prefix pushes past it, is
+--- neither cut short nor written past.
+local function test_seal_and_open_on_both_sides_of_the_scratch_buffer()
   local key = string.rep("k", 32)
   for _, algorithm in ipairs({ "chacha20-poly1305", "xchacha20-poly1305", "xsalsa20-poly1305" }) do
     local nonce = string.rep("n", if algorithm == "chacha20-poly1305" then 12 else 24 end)
-    for _, size in ipairs({ 0, 4064, 4079, 4080, 4081, 4096, 4097, 65536 }) do
+    for _, size in ipairs({ 0, 1280, 65536, 65760, 65775, 65776, 65777, 65792, 65793 }) do
       local plain = string.rep("p", size)
       local sealed = raw.seal(algorithm, key, nonce, plain)
       assert(#sealed == size + 16, algorithm)
@@ -405,14 +406,14 @@ end
 
 --- The core's seal of a message given in two parts, `plaintext` and
 --- `rest`, is the seal of the two joined, with a prefix and aad too, on
---- either side of the stack buffer: what WireGuard seals a TCP segment's
+--- either side of the core's buffer: what WireGuard seals a TCP segment's
 --- head and data with.
 local function test_seal_of_a_message_in_two_parts_is_the_seal_of_it_joined()
   local key = string.rep("k", 32)
   for _, algorithm in ipairs({ "chacha20-poly1305", "xchacha20-poly1305", "xsalsa20-poly1305" }) do
     local nonce = string.rep("n", if algorithm == "chacha20-poly1305" then 12 else 24 end)
     local aad = if algorithm == "xsalsa20-poly1305" then nil else "aad" end
-    for _, size in ipairs({ 0, 1, 40, 1280, 4064, 4080, 4081, 65536 }) do
+    for _, size in ipairs({ 0, 1, 40, 1280, 65536, 65772, 65773 }) do
       local plain = unhex(string.rep("0123456789abcdef", size // 8 + 1)):sub(1, size)
       local joined = raw.seal(algorithm, key, nonce, plain, aad, "head")
       for _, cut in ipairs({ 0, 1, size // 2, size }) do
@@ -424,14 +425,14 @@ local function test_seal_of_a_message_in_two_parts_is_the_seal_of_it_joined()
 end
 
 --- The core's seal takes a range of `rest` and pads with zeros as if the
---- caller had cut and joined them, on either side of the stack buffer,
+--- caller had cut and joined them, on either side of the core's buffer,
 --- and refuses a range `rest` does not hold.
 local function test_seal_of_a_range_padded_is_the_seal_of_it_cut_and_joined()
   local key = string.rep("k", 32)
-  local bytes = Rand.new(11):bytes(8192)
+  local bytes = Rand.new(11):bytes(65800)
   for _, algorithm in ipairs({ "chacha20-poly1305", "xsalsa20-poly1305" }) do
     local nonce = string.rep("n", if algorithm == "chacha20-poly1305" then 12 else 24 end)
-    for _, range in ipairs({ { 1, 0 }, { 1, 8192 }, { 8193, 8192 }, { 100, 1379 }, { 8192, 8192 } }) do
+    for _, range in ipairs({ { 1, 0 }, { 1, 65800 }, { 65801, 65800 }, { 100, 1379 }, { 65800, 65800 } }) do
       local first, last = range[1]!, range[2]!
       for _, pad in ipairs({ 0, 1, 15 }) do
         local got = raw.seal(algorithm, key, nonce, "plain", nil, "head", bytes, first, last, pad)
@@ -461,6 +462,16 @@ local function bench_seal_chacha20_1280_bytes(b: Bench.B)
   b.reset()
   for _ = 1, b.n do
     local _ = raw.seal("chacha20-poly1305", BENCH_KEY, BENCH_NONCE, plain, nil, string.rep("h", 16))
+  end
+end
+
+--- One message of 64 KiB sealed, as a file is in pieces.
+local function bench_seal_chacha20_64_kib(b: Bench.B)
+  local plain = string.rep("p", 64 * 1024)
+  b.bytes = #plain
+  b.reset()
+  for _ = 1, b.n do
+    local _ = raw.seal("chacha20-poly1305", BENCH_KEY, BENCH_NONCE, plain)
   end
 end
 
