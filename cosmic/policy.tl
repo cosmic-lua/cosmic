@@ -82,7 +82,7 @@ local DATABASE <const> = FieldPath.field(FieldPath.field(FieldPath.root, "setup"
 ---     print(why) -- sandbox: $.grants[0].letters: "xr" is not in the order of "rwxcu", each letter once: "rx"
 function PolicyJson.decode(json: string): Sandbox.Policy?, string
   local policy, why = Shape.decode_into(json, POLICY.spec)
-  if policy == nil then return nil, "sandbox: " .. why end
+  if policy == nil then return nil, "sandbox: " .. tostring(why) end
   local database = (policy.setup or {}).database
   if database ~= nil and database.sha256 == nil then
     return nil, "sandbox: " .. FieldPath.field(DATABASE, "sha256") .. ": missing"

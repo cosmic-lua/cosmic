@@ -292,7 +292,7 @@ local function node_of(v: Json.Value, where: string, keyless: boolean): (Control
   local o, why = object_at(v, where)
   if o == nil then return nil, why end
   local w, bad = NODE:into(o)
-  if w == nil then return nil, refuse(where .. ": " .. bad) end
+  if w == nil then return nil, refuse(where .. ": " .. tostring(bad)) end
   local key, why2 = key_of("node", w.Key, where .. ".Key")
   if key == nil then return nil, why2 end
   if key == "" and not keyless then return nil, refuse(where .. " has no Key") end
@@ -477,7 +477,7 @@ end
 --- kept, so a response that fails part way changes nothing.
 local function apply(s: State, r: {string: Json.Value}): (ControlMap.NetMap | false) | (nil, Failure)
   local w, bad = RESPONSE:into(r)
-  if w == nil then return nil, refuse(bad) end
+  if w == nil then return nil, refuse(tostring(bad)) end
   if w.KeepAlive == true then return false end
   local self = s.self
   local node_value = r["Node"]
@@ -534,7 +534,7 @@ local function apply(s: State, r: {string: Json.Value}): (ControlMap.NetMap | fa
       local o, why6 = object_at(v, where)
       if o == nil then return nil, why6 end
       local patch, bad2 = PATCH:into(o)
-      if patch == nil then return nil, refuse(where .. ": " .. bad2) end
+      if patch == nil then return nil, refuse(where .. ": " .. tostring(bad2)) end
       local peer = next_peers[patch.NodeID]
       if peer ~= nil then
         local out, why7 = patched(peer, patch, o, where)

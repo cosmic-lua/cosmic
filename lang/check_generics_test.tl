@@ -502,6 +502,14 @@ local function test_a_spec_gives_the_type_of_its_answer_and_a_list_of_optional_e
   refused(SPEC .. "local xs = sparse_list(STR)\nlocal m: {integer: string}? = into(xs)\nprint(m)\n", "")
 end
 
+-- [`Shape.into`] says by nil that a value did not fit, so it takes no spec whose value may be nil.
+local function test_a_spec_whose_value_may_be_nil_is_refused_where_nil_says_failure()
+  local head = SPEC .. "local function fit<T is Some>(spec: Spec<T>): (T) | (nil, string)\n" ..
+    "  local out, why = spec.check(nil, \"$\")\n  if out == nil then return nil, why end\n  return out\nend\n"
+  stands(head .. "local n, _ = fit(INT)\nprint(n)\n", "nil")
+  refused(head .. "local n, _ = fit(optional(INT))\nprint(n)\n", "bound_unmet")
+end
+
 -- The check `record_of` takes is a function the checker types too: a call that passes one of its own, by whatever route it
 -- is written, names the type the check returns and no other.
 local function test_a_record_check_passed_to_record_of_must_answer_its_record()

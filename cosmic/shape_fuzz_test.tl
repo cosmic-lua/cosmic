@@ -255,23 +255,24 @@ local function fits(v: any, spec: Shape.Node): boolean
   return true
 end
 
-local function total<T>(r: Recipe, typed: Shape.Typed<T>): boolean, string
+local function total<T is Some>(r: Recipe, typed: Shape.Typed<T>): boolean, string
   local spec = typed.node
   local value = gen_value(r, spec, 4, false)
   local out, err = Shape.into(value, typed.spec)
   -- The same value gets the same failure on every call.
   local _, again_err = Shape.into(value, typed.spec)
-  if again_err ~= err then
-    return false, ("two calls answered %q and %q"):format(err, again_err)
+  if tostring(again_err) ~= tostring(err) then
+    return false, ("two calls answered %q and %q"):format(tostring(err), tostring(again_err))
   end
-  if err ~= "" then
-    if out ~= nil then return false, "a failure answered a value" end
-    if err:sub(1, 1) ~= "$" then return false, "a failure without a path: " .. err end
+  if out == nil then
+    if err.message:sub(1, 1) ~= "$" then
+      return false, "a failure without a path: " .. tostring(err)
+    end
     return true, ""
   end
   if not fits(out, spec) then return false, "the answer is not its shape" end
   local again, err2 = Shape.into(out, typed.spec)
-  if err2 ~= "" then return false, "the answer does not fit its own shape: " .. err2 end
+  if again == nil then return false, "the answer does not fit its own shape: " .. tostring(err2) end
   if not same(out, again) then return false, "the answer changed on a second walk" end
   return true, ""
 end
@@ -293,7 +294,7 @@ end
 
 --- What `misses` finds agrees with `check`: nothing where the value fits, and else the same miss first, then each
 --- where no other is.
-local function agrees<T>(r: Recipe, typed: Shape.Typed<T>): boolean, string
+local function agrees<T is Some>(r: Recipe, typed: Shape.Typed<T>): boolean, string
   local value = gen_value(r, typed.node, 4, false)
   local misses = typed.spec.misses!(value)
   local fit, miss = typed.spec.check(value)
@@ -347,7 +348,7 @@ end
 --- A value that fits, encoded and decoded, with nulls kept or not:
 --- the decoded value still fits, its result is its shape, and the result
 --- re-encodes and reads back as itself.
-local function through_json<T>(r: Recipe, typed: Shape.Typed<T>): boolean, string
+local function through_json<T is Some>(r: Recipe, typed: Shape.Typed<T>): boolean, string
   local spec = typed.node
   local value = gen_value(r, spec, 4, true)
   local text, eerr = Json.encode_any(value)
@@ -357,7 +358,7 @@ local function through_json<T>(r: Recipe, typed: Shape.Typed<T>): boolean, strin
   local decoded, derr = Json.decode(text, opts)
   if derr ~= nil then return false, "its text did not decode: " .. tostring(derr) end
   local out, err = Shape.into(decoded, typed.spec)
-  if err ~= "" then return false, ("%s no longer fits: %s"):format(text, err) end
+  if out == nil then return false, ("%s no longer fits: %s"):format(text, err) end
   if not fits(out, spec) then return false, text .. ": the answer is not its shape" end
   local again_text, aerr = Json.encode_any(filled(out))
   if again_text == nil then
@@ -368,7 +369,7 @@ local function through_json<T>(r: Recipe, typed: Shape.Typed<T>): boolean, strin
   local got1, why1 = Json.decode(again_text, opts)
   assert(got1 ~= nil, tostring(why1))
   local again, err2 = Shape.into(got1, typed.spec)
-  if err2 ~= "" then return false, again_text .. " does not fit: " .. err2 end
+  if again == nil then return false, again_text .. " does not fit: " .. tostring(err2) end
   if not same(out, again) then return false, again_text .. " read back as another answer" end
   return true, ""
 end
@@ -382,7 +383,7 @@ end
 --- A strict record given a value that fits it but for one key it does
 --- not name -- a string or an integer, whatever its value, [`Json.null`]
 --- included -- refuses it, and names that key.
-local function strictly<T>(r: Recipe, typed: Shape.Typed<T>): boolean, string
+local function strictly<T is Some>(r: Recipe, typed: Shape.Typed<T>): boolean, string
   local strict = typed:strict()
   local spec = strict.node
   local value = gen_value(r, spec, 4, true) as {any: any} -- declared: key_type -- checked: cast_refused
@@ -399,11 +400,13 @@ local function strictly<T>(r: Recipe, typed: Shape.Typed<T>): boolean, string
   end
   value[extra] = STRAYS[byte(r, #STRAYS) + 1]
   local out, err = Shape.into(value, strict.spec)
-  if err == "" or out ~= nil then return false, "a strict record admitted an unknown key" end
+  if out ~= nil then return false, "a strict record admitted an unknown key" end
   if want ~= nil then
-    if err ~= want then return false, ("wanted %q, got %q"):format(want, err) end
-  elseif err:sub(-13) ~= ": unknown key" or err:find("^%$[%.%[]") == nil then
-    return false, "an unknown key reported as " .. err
+    if tostring(err) ~= want then
+      return false, ("wanted %q, got %q"):format(want, tostring(err))
+    end
+  elseif tostring(err):sub(-13) ~= ": unknown key" or tostring(err):find("^%$[%.%[]") == nil then
+    return false, "an unknown key reported as " .. tostring(err)
   end
   return true, ""
 end
