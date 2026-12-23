@@ -1615,7 +1615,7 @@ local launch_only: {string:boolean} = {
 ---   pause one startup of a fixture runtime for a handshake and belong to
 ---   this process's own launch, not to every worker it starts;
 --- - what `launch_only` names; and
---- - COSMIC_TEST_NO_SHARED, COSMIC_TEST_FOREIGN_KERNEL and COSMIC_TEST_BAIL;
+--- - COSMIC_TEST_NO_SHARED, COSMIC_TEST_FOREIGN_KERNEL, COSMIC_TEST_ON_CHECKED and COSMIC_TEST_BAIL;
 --- - COSMIC_TEST_CHECK_TYPES and COSMIC_TEST_TYPES, which ask for a checked
 ---   run and tell its workers to report one;
 --- - COSMIC_TEST_BENCH, which tells a bench run's workers to time each bench, and COSMIC_TEST_BENCH_KEEP;
@@ -1642,6 +1642,7 @@ function test_key.worker_environment(environment: {string:string}): {string:stri
   -- that runs `cosmic test` says for itself what that run does.
   out.COSMIC_TEST_NO_SHARED = nil -- checked: map_field
   out["COSMIC_TEST_FOREIGN_KERNEL"] = nil
+  out["COSMIC_TEST_ON_CHECKED"] = nil
   out.COSMIC_TEST_BAIL = nil -- checked: map_field
   -- Nor whether this run compiles its tree with run-time checks, and its
   -- workers report them: a `cosmic test` a test starts compiles its tree

@@ -175,6 +175,8 @@ stands on another checkout's pass.
 - `--no-shared` (`COSMIC_TEST_NO_SHARED=1`) stands on no shared verdict.
   `COSMIC_TEST_NO_SHARED=unsandboxed` does so, and shares none, only where
   no worker is sandboxed.
+- `COSMIC_TEST_ON_CHECKED=0` keeps a run off the checked core (see `checked`
+  below). `--mutate` sets it for the runs it starts.
 - `COSMIC_TEST_FOREIGN_KERNEL=1` is set only by CI's checked gathering
   run. It also looks a test up in the shared cache under the key of
   another host. That key differs from this host's in its kernel alone
@@ -811,9 +813,12 @@ requirement and the fix. Run `bin/zig version` to install the pinned zig.
 A test of what only the checked (sanitized) core reaches, such as a
 refused allocation or a fault point, declares `requires = { "checked" }`.
 Every other core finds it not applicable. The checked leg promises it.
-To run one here, build that core with `bin/zig build sanitized`. Then run
-`sanitized/bin/cosmic test FILE` of the build directory. The line that a
-run ends its n/a tests with gives the whole path.
+`cosmic test FILE` of such a file builds the checked core
+(`bin/zig build sanitized`) and runs the file's tests on it, after the
+rest of the run passed. It does so for files named on the command line,
+not for a directory or a whole run, and not with `--quiet`, a deadline or
+`COSMIC_AUTO_BOOT=0`. The line that such a run ends its n/a tests with
+gives the command to run them by hand.
 
 ### CI legs
 
