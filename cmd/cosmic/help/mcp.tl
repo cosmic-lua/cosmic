@@ -14,8 +14,8 @@
 --- -- server.tl`, `cosmic mcp call add '{"a":1,"b":2}' -- server.tl`.
 --- A program serves with [`cosmic.mcp.server`] and asks with
 --- [`cosmic.mcp.client`]. It prints no summary. Exits 0 when it
---- got a reply, 1 when the server failed or refused or a tool's result is
---- an error, 2 for a command line it refuses, 5 for a write that failed.
+--- got a reply, 1 when a tool's result is an error, 2 for a command
+--- line it refuses, 5 when the server failed or refused, or a write failed.
 --- @public
 
 local Flags = require("cosmic.flags")

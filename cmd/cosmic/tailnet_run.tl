@@ -650,11 +650,11 @@ end
 
 --- Joins `io` (standard input and output) to `port` of `host` through
 --- the process that runs the node of `state`, or the `run` this process
---- is in where nil: 0 once both sides have ended, 1 where the connection
---- failed, 5 where no process runs the node.
+--- is in where nil: 0 once both sides have ended, 5 where the connection
+--- failed or no process runs the node.
 function shared.connect(state: string?, host: string, port: integer, err: function(line: string), io?: pipe.Io): integer
   local here = io or pipe.standard_io(0, 1)
-  local status: integer = bare.failed
+  local status: integer = bare.undone
   local ok, raised = pcall(Poll.within, function()
     local dial: Proxy.Dial? = nil
     if state == nil then
@@ -664,7 +664,6 @@ function shared.connect(state: string?, host: string, port: integer, err: functi
     end
     if dial == nil then
       err("cosmic: tailscale: no `cosmic tailscale` runs this node now: start `cosmic tailscale proxy` or `browse` first")
-      status = bare.undone
       return
     end
     local where = bare.escape(host) .. ":" .. tostring(port)

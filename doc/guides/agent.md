@@ -53,7 +53,7 @@ export ANTHROPIC_API_KEY="$(cat ~/.config/anthropic/key)"
 ```
 
 Add the `export` line to `~/.bashrc` or `~/.zshrc` to keep it. With no
-key, the agent stops before it sends anything, and exits 2:
+key, the agent stops before it sends anything, and exits 5:
 
 ```text
 $ cosmic agent ask 'hi'

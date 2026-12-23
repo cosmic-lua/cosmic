@@ -155,9 +155,8 @@ local function test_a_global_an_earlier_text_declared_is_gone()
   })
   assert(counts(ran) == "1,1,1", counts(ran) .. "\n" .. messages_of(nth(ran, 2)) .. "\n" ..
       messages_of(nth(ran, 3)))
-  assert(messages_of(nth(ran, 3)) == "`global` declares a global, which only a declaration file does " ..
-      "(global_in_program): write `local`; a program's globals are exactly the ones a declaration file " ..
-      "(`.d.tl`) declares", messages_of(nth(ran, 3)))
+  assert(messages_of(nth(ran, 3)) == "`global` declares a global, which a program may not " ..
+      "(global_in_program): write `local`; a module shares a value by returning it for others to `require`", messages_of(nth(ran, 3)))
 end
 
 local function test_a_refused_type_require_is_worded_as_a_build_words_it()

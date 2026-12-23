@@ -36,6 +36,17 @@ Test.policy{
   },
 }
 
+--- What `check` says of each file of the tree under `dir`, of its path and its text.
+local function each_file(dir: string, check: function(file: string, text: string): {string}): {string}
+  local out: mut {string} = {}
+  for _, entry in ipairs((assert(tree_common.sources_of(dir)))) do
+    for _, line in ipairs(check(support.nth(entry, 1), support.nth(entry, 2))) do
+      out[#out + 1] = line
+    end
+  end
+  return out
+end
+
 --- Lines as one source file's text.
 local function source(...: string): string
   return table.concat({ ... }, "\n") .. "\n"
@@ -470,7 +481,9 @@ local function test_a_module_reading_package_outside_the_list_is_refused(dir: st
   put("internal/build/fine.tl", "local t = { package = 1 }\n-- package.searchers\nlocal s = \"package.loaded\"\nreturn t.package, s\n")
   put("internal/build/record.tl", "local record R\n  package: string\nend\nreturn R\n")
   put("internal/build/probe_test.tl", "local s = package.searchers\nreturn s\n")
-  local found = tree_readers.package_readers(dir, { ["internal/build/allowed.tl"] = "needs it" })
+  local found = each_file(dir, function(file: string, text: string): {string}
+    return tree_readers.package_readers(file, text, { ["internal/build/allowed.tl"] = "needs it" })
+  end)
   local files: mut {string} = {}
   for _, line in ipairs(found) do
     files[#files + 1] = line:match("^([^:]+):%d+: reads `package`") or line
@@ -501,7 +514,9 @@ local function test_a_module_building_a_chunk_from_text_outside_the_list_is_refu
       "local record R\n  load: function(): integer\nend\nfunction R.load(): integer return 1 end\n" ..
       "return t.load, s, R.load()\n")
   put("internal/build/probe_test.tl", "local f = load(\"return 1\")\nreturn f\n")
-  local found = tree_readers.text_loaders(dir, { ["internal/build/allowed.tl"] = "builds a chunk" })
+  local found = each_file(dir, function(file: string, text: string): {string}
+    return tree_readers.text_loaders(file, text, { ["internal/build/allowed.tl"] = "builds a chunk" })
+  end)
   local files: mut {string} = {}
   for _, line in ipairs(found) do
     files[#files + 1] = line:match("^([^:]+):%d+: uses ") or line
@@ -526,7 +541,9 @@ local function test_a_module_sending_descriptors_outside_the_list_is_refused(dir
   put("internal/build/indexed.tl", "local send = raw[\"sendfds\"]\nreturn send\n")
   put("internal/build/fine.tl", "-- raw.sendfds(1, { 2 })\nlocal sendfds = \"sendfds\"\nreturn sendfds\n")
   put("internal/build/probe_test.tl", "local ok = raw.sendfds(1, { 2 })\nreturn ok\n")
-  local found = tree_readers.descriptor_senders(dir, { ["internal/build/allowed.tl"] = "holds it" })
+  local found = each_file(dir, function(file: string, text: string): {string}
+    return tree_readers.descriptor_senders(file, text, { ["internal/build/allowed.tl"] = "holds it" })
+  end)
   local files: mut {string} = {}
   for _, line in ipairs(found) do
     files[#files + 1] = line:match("^([^:]+):%d+: uses `sendfds`") or line
@@ -549,7 +566,7 @@ local function test_a_test_returning_early_is_refused(dir: string)
       "  if nothing() then\n    Test.skip(\"no\")\n    return\n  end\n  assert(true)\nend\n")
   put("internal/build/arm_test.tl", "local function test_arm()\n  if nothing() then\n    assert(true)\n    return\n  end\n  assert(false)\nend\n")
   put("internal/build/helper.tl", "local function test_not_a_test_file()\n  if nothing() then return end\nend\n")
-  local found = tree_tests.test_returns(dir)
+  local found = each_file(dir, tree_tests.test_returns)
   assert(#found == 2, table.concat(found, "\n"))
   assert(found[1]:find("^internal/build/bare_test.tl:3: test_bare returns early %(`return`%)"), found[1])
   assert(found[2]:find("^internal/build/guard_test.tl:3: test_guarded returns early %(`if ... then return end`%)"), found[2])
@@ -567,7 +584,7 @@ local function test_undeclared_programs_are_found(dir: string)
   put("internal/build/c_test.tl", "local requires = { \"program:curl\" }\nlocal p = Proc.find(\"curl\")\n")
   put("cosmic/d_test.tl", "local p = Proc.find(\"git\")\n")
   put("internal/build/e.tl", "local p = Proc.find(\"git\")\n")
-  local found = tree_tests.undeclared_programs(dir)
+  local found = each_file(dir, tree_tests.undeclared_programs)
   assert(#found == 2, table.concat(found, "\n"))
   assert(found[1]:find("^cosmic/d_test.tl:1: looks for `git`"), found[1])
   assert(found[2]:find("^internal/build/a_test.tl:1: looks for `curl`"), found[2])
@@ -581,18 +598,18 @@ local function test_early_returns_read_the_parse_fix_made_of_the_same_text(dir: 
   assert(Fs.write(dir .. "/internal/build/early_test.tl", early))
   local chunk = assert(SyntaxNode.parse(early, "internal/build/early_test.tl"))
   tree_common.knows_parse(early, "internal/build/early_test.tl", chunk)
-  local found = tree_tests.test_returns(dir)
+  local found = each_file(dir, tree_tests.test_returns)
   assert(#found == 1, table.concat(found, "\n"))
   assert(found[1]:find("^internal/build/early_test.tl:3: test_early returns early"), found[1])
   -- The file changes after the parse: the check reads the new text.
   local fine = "local function test_early()\n  assert(true)\nend\n"
   assert(Fs.write(dir .. "/internal/build/early_test.tl", fine))
-  found = tree_tests.test_returns(dir)
+  found = each_file(dir, tree_tests.test_returns)
   assert(#found == 0, table.concat(found, "\n"))
   -- A parse of the fine text that saw no early return is read for it: the same findings, from the same text.
   local fine_chunk = assert(SyntaxNode.parse(fine, "internal/build/early_test.tl"))
   tree_common.knows_parse(fine, "internal/build/early_test.tl", fine_chunk)
-  found = tree_tests.test_returns(dir)
+  found = each_file(dir, tree_tests.test_returns)
   assert(#found == 0, table.concat(found, "\n"))
 end
 
@@ -634,12 +651,12 @@ local function test_a_helper_copied_between_test_files_is_refused(dir: string)
   put("internal/build/twice_test.tl", twice .. "\n" .. swap(twice, "twice", "again"))
   put("internal/build/tests_test.tl", helper("test_join", ","))
   put("internal/build/tests_other_test.tl", helper("test_join", ","))
-  local found = tree_tests.test_clones(dir, 20)
+  local found = tree_tests.test_clones((assert(tree_common.sources_of(dir))), 20)
   assert(#found == 1, table.concat(found, "\n"))
   assert(found[1]:find("^internal/build/a_test.tl:3: join is copied token for token in internal/build/b_fixture.tl:2 %(join%): " ..
       "move it into a shared fixture"), found[1])
   assert(found[1]:find("internal/build/test_support_fixture.tl", 1, true) ~= nil, found[1])
-  found = tree_tests.test_clones(dir, 80)
+  found = tree_tests.test_clones((assert(tree_common.sources_of(dir))), 80)
   assert(#found == 0, table.concat(found, "\n"))
 end
 
@@ -655,7 +672,7 @@ local function test_a_copy_between_fixtures_is_refused(dir: string)
   assert(Fs.mkdirs(dir .. "/internal/build"))
   assert(Fs.write(dir .. "/internal/build/one_fixture.tl", body))
   assert(Fs.write(dir .. "/internal/build/two_fixture.tl", body))
-  local found = tree_tests.test_clones(dir, 20)
+  local found = tree_tests.test_clones((assert(tree_common.sources_of(dir))), 20)
   assert(#found == 1, table.concat(found, "\n"))
   assert(found[1]:find("^internal/build/one_fixture.tl:1: join is copied token for token in internal/build/two_fixture.tl:1"), found[1])
 end
@@ -684,7 +701,7 @@ local function test_a_snippet_in_a_string_is_no_helper(dir: string)
   assert(Fs.mkdirs(dir .. "/internal/build"))
   put("internal/build/first_test.tl", (text:gsub("writes", "first")))
   put("internal/build/second_test.tl", (text:gsub("\"x\"", "\"y\"")))
-  local found = tree_tests.test_clones(dir, 5)
+  local found = tree_tests.test_clones((assert(tree_common.sources_of(dir))), 5)
   assert(#found == 0, table.concat(found, "\n"))
 end
 
@@ -707,7 +724,7 @@ local function test_a_helper_holding_a_string_of_source_or_on_one_line_is_found(
   assert(Fs.mkdirs(dir .. "/internal/build"))
   put("internal/build/a_test.tl", body)
   put("internal/build/b_test.tl", body)
-  local found = tree_tests.test_clones(dir, 5)
+  local found = tree_tests.test_clones((assert(tree_common.sources_of(dir))), 5)
   assert(#found == 2, table.concat(found, "\n"))
   assert(found[1]:find("^internal/build/a_test.tl:1: writes is copied token for token in internal/build/b_test.tl:1 %(writes%)"), found[1])
   assert(found[2]:find("^internal/build/a_test.tl:9: one is copied token for token in internal/build/b_test.tl:9 %(one%)"), found[2])

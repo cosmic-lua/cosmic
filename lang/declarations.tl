@@ -22,7 +22,7 @@
 ---   field that is neither `mut` nor omittable: `interface_disagrees`. What it lists is an interface, and no declaration lists itself, even
 ---   through the declarations it lists: `super_not_interface`, `super_cycle`, `listing_too_large`.
 --- - tags: a union with two records or more is legal only if each has one shared fixed field typed
----   by an enum, and no value of it is in two members, or each requires a fixed field, never nil, that
+---   by a string literal or an enum, and no value of it is in two members, or each requires a fixed field, never nil, that
 ---   no other member declares: `untagged_union`.
 --- - dense arrays: `{T?}`, `{K: V?}` and an instance that makes one (`List<string?>` for `record
 ---   List<T>` that holds a `{T}`): `array_of_optional`.
@@ -441,10 +441,10 @@ Declarations.catalog = {
   {
     code = "untagged_union", rule = "tagged unions",
     why = "a record is erased, so a union of records is told apart by a field of a type each member has to " ..
-      "itself: a fixed field of an enum, none of whose values is in another member's enum, or a required " ..
-      "field, never nil, that no other member declares",
-    fix = "give <members> a fixed field of an enum, the same name in all, with different values in each, or " ..
-      "give each a required field no other declares",
+      "itself: a fixed field of a string literal type or an enum, none of whose values another member's has, or " ..
+      "a required field, never nil, that no other member declares",
+    fix = "give <members> a fixed field of the same name, typed by a string literal of its own in each (`kind: \"a\"`) " ..
+      "or by an enum with values different in each, or give each a required field no other declares",
   },
   {
     code = "array_of_optional", rule = "arrays are dense",
@@ -3232,7 +3232,7 @@ local function check_union(ctx: Ctx, site: UnionSite): boolean
         good = false
         why = "the field " .. quoted(candidate.name) .. " of " .. shown_of(r) .. " is " ..
           (if f.mut == true then "`mut`" elseif f.omittable == true then "omittable" else "typed " .. quoted(Types.display(f.type, { own_names(r) })) end) ..
-          ", and a tag is a fixed field typed by one named enum"
+          ", and a tag is a fixed field typed by a string literal or one enum"
         break
       end
       for _, value in ipairs(own) do
@@ -3267,6 +3267,8 @@ local function check_union(ctx: Ctx, site: UnionSite): boolean
       present = false
     end
   end
+  -- Beside another table, no field of its own tells a record.
+  local alone = present
   local unmarked: Named? = nil
   for _, r in ipairs(records) do
     if Declarations.presence_field(ctx.store, ctx.program.judge, records, r) == nil then
@@ -3291,10 +3293,10 @@ local function check_union(ctx: Ctx, site: UnionSite): boolean
     "; they share no field" end
   report_at(ctx, "untagged_union", site.node, "the union " .. quoted(shown) .. " holds " .. tostring(#records) ..
       " records that have no tag" .. reason,
-    "give " .. table.concat(listed, ", ") .. " a fixed field of the same name whose type is one named enum, with values " ..
-      "different in each, so that `x.kind == \"...\"` tells them apart; or give each a required field no other " ..
-      "declares" .. (if unmarked ~= nil then " (" .. shown_of(unmarked) .. " has none)" else "" end) ..
-      ", so that `x.<field> ~= nil` does",
+    "give " .. table.concat(listed, ", ") .. " a fixed field of the same name, typed by a string literal of its own in each " ..
+      "(`kind: \"a\"`) or by an enum with values different in each, so that `x.kind == \"...\"` tells them apart" .. (if alone then
+        "; or give each a required field no other declares" .. (if unmarked ~= nil then " (" .. shown_of(unmarked) ..
+            " has none)" else "" end) .. ", so that `x.<field> ~= nil` does" else "" end),
     { shown })
   return true
 end

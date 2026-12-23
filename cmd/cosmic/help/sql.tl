@@ -109,7 +109,7 @@
 ---   is not an object's text on one line fails the statement, and the row
 ---   is named.
 ---
---- It exits 0 when the statement ran, with rows or none. It exits 1 when
+--- It exits 0 when the statement ran, with rows or none. It exits 5 when
 --- the database or the statement failed (a write too), or when a file
 --- cannot be read or loaded. It exits 2 for a command line it cannot
 --- read.

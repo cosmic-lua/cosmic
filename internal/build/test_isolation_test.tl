@@ -35,16 +35,15 @@ end
 local function test_a_report_reads_back_whole_or_not_at_all()
   local report: worker.Report = {
     loaded = true, passed = false, message = "line one\nline two", elapsed_ns = 42,
-    load_hits = { ["x.y"] = { [3] = true, [1] = true } },
-    test_hits = {}, modules = { "a b\n", "x.y" }, skipped = "no host",
+    load_hits = {}, test_hits = {}, modules = { "a b\n", "x.y" }, skipped = "no host",
   }
-  local text = worker.encode(report)
+  local text = worker.encode(report, { ["x.y"] = { [3] = true, [1] = true } })
   local back = assert(worker.decode(text))
   assert(back.loaded and not back.passed and back.elapsed_ns == 42)
   assert(back.message == "line one\nline two")
   assert(back.modules[1] == "a b\n" and back.modules[2] == "x.y" and back.skipped == "no host")
   local hits = back.load_hits["x.y"]
-  assert(hits ~= nil and hits[1] == true and hits[3] == true)
+  assert(hits ~= nil and hits.runs == "1,3" and hits.largest == 3)
   local cut, trouble = worker.decode(text:sub(1, #text - 5))
   assert(cut == nil and trouble == "the report was cut short")
   assert(worker.decode("") == nil)

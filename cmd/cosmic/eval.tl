@@ -43,7 +43,7 @@ function eval.run(argv: {string}, name?: string): integer
     local Fs = require("cosmic.fs")
     local _, _ = Fs.put(Fs.stderr, trouble .. "\n")
     log:complain((name or "-e") .. " runs its chunk as Teal, checked: see `cosmic help -e`")
-    return if outcome.refused then exit_status.uncompiled else 1 end
+    return if outcome.refused then exit_status.uncompiled else 5 end
   end
   local arguments: mut {string} = {}
   local slot = 3

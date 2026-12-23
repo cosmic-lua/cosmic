@@ -486,7 +486,8 @@ local function test_body_limit_is_each_routes_own()
 end
 
 --- A [`body_limit`] that raises, or gives what is no limit, gets 500 and
---- goes to on_error; the handler never runs.
+--- goes to on_error; the handler never runs. A request with no body has
+--- nothing to limit, and asks for none.
 local function test_body_limit_that_fails_gets_500()
   local handled = 0
   local troubles = serving(function(_req: Server.Request): Server.Reply
@@ -495,17 +496,20 @@ local function test_body_limit_that_fails_gets_500()
   end, function(address: Net.Address)
     for _, path in ipairs({ "/raise", "/negative" }) do
       local p <close> = peer(address)
-      send(p, get(path))
+      send(p, "POST " .. path .. " HTTP/1.1\r\nHost: x\r\nContent-Length: 1\r\n\r\nx")
       local got = reply(p)
       assert(got.status == 500 and got.headers["connection"] == "close", tostring(got.status))
     end
+    local p <close> = peer(address)
+    send(p, get("/raise"))
+    assert(reply(p).status == 200)
   end, { body_limit = function(req: Server.Request): integer?
     if req.path == "/raise" then error("no limit here") end
     return -1
   end })
-  assert(handled == 0, tostring(handled))
+  assert(handled == 1, tostring(handled))
   assert(#troubles == 2, tostring(#troubles))
-  assert(trouble_at(troubles, 1):find("GET /raise: body_limit raised: .*no limit here"), troubles[1])
+  assert(trouble_at(troubles, 1):find("POST /raise: body_limit raised: .*no limit here"), troubles[1])
   assert(trouble_at(troubles, 2):find("body_limit returned %-1, not nil or an integer from 0"), troubles[2])
 end
 

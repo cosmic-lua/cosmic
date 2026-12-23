@@ -480,16 +480,10 @@ local function signature_sql(metadata?: string): string
     "char(10) || ?2 || char(10) || ?3 || char(10) || ?4)))"
 end
 
--- TODO: digest the source of cosmic.mime in place of its bytecode, so that a
--- process whose modules carry run-time checks (`cosmic test --check-types`)
--- signs a projection as the tool does:
--- internal/build/rebuild_lock_tool_test.tl's test_a_waiting_projection_keeps_its_compiled_snapshot
--- fails in a checked run for it. It waits on the change to every signature,
--- which writes every projection again once.
-
 --- The digest of the [`cosmic.mime`] this writer runs, which the `type`,
---- `gzip` and `zstd` of a `payload` row come from: the signature holds it,
---- so an edit to that module writes the rows again.
+--- `gzip` and `zstd` of a `payload` row come from: a compressed pair is kept
+--- under it ([`fill_payload`]). The signature needs none of it: the writer's
+--- identity it holds covers that module's source ([`identity.writer_modules`]).
 local function mime_digest(): string
   local bytecode, _ = Store.bytecode("cosmic.mime")
   return Hash.hex_sha256(bytecode or "")
@@ -500,8 +494,7 @@ end
 local function signed(handle: work.Handle, result: importer.Result, pending: link_index.Pending,
                       binary: string): string?, string
   local row, trouble = handle.db:one(signature_sql(),
-    { text(result.main or ""), text("portable-v1"), text(binary .. "\n" .. mime_digest()),
-      text(pending.digest) })
+    { text(result.main or ""), text("portable-v1"), text(binary), text(pending.digest) })
   if row == nil then
     if trouble ~= nil then return nil, tostring(trouble) end
     return nil, "the signature query answered no row"
@@ -516,8 +509,7 @@ end
 local function code_signed(handle: work.Handle, result: importer.Result, pending: link_index.Pending,
                            code: string): string?, string
   local row, trouble = handle.db:one(signature_sql("('compiler', 'runtime_basis', 'receivers')"),
-    { text(result.main or ""), text("portable-v1"), text(code .. "\n" .. mime_digest()),
-      text(pending.digest) })
+    { text(result.main or ""), text("portable-v1"), text(code), text(pending.digest) })
   if row == nil then
     if trouble ~= nil then return nil, tostring(trouble) end
     return nil, "the signature query answered no row"
@@ -1755,6 +1747,12 @@ function writer.carried(whole: string, out: string,
     if not made then
       return false, tostring(refused)
     end
+    -- What a project's projection signs of this tool's library ([`link_index.running`]).
+    local library, library_trouble = link_index.library_digest(db)
+    if library == nil then return false, library_trouble end
+    local recorded, record_trouble = db:run("INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)",
+      { text(link_index.library_key), text(library) })
+    if not recorded then return false, tostring(record_trouble) end
     if finish ~= nil then
       local finished, finish_trouble = finish(db)
       if not finished then
