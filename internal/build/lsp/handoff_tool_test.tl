@@ -160,10 +160,11 @@ local function test_a_listener_outdated_by_its_checkout_starts_again_where_it_li
   local root = session_fixture.made_project(tmp .. "/project")
   local err = tmp .. "/err"
   local fd = assert(Fs.open_write(err)):release()
-  local started = Test.cosmic({ "-e", LISTENING }, { cwd = root, stdout = fd, stderr = fd, timeout_ns = Clock.seconds(60) })
+  local started = Test.cosmic({ "-e", LISTENING }, { cwd = root, stdout = fd, stderr = fd, timeout_ns = Clock.seconds(110) })
   local handle <close> = assert(Child.start(started.argv, started.options))
   assert(Fs.close(fd))
-  local deadline = Clock.monotonic_ns() + Clock.seconds(30)
+  -- macOS keeps the port for 30 s after each of the two stops.
+  local deadline = Clock.monotonic_ns() + Clock.seconds(100)
   --- Waits until the listener has said it listens `times` times, always at one port, which it returns.
   local function listens(times: integer): integer
     while true do
@@ -216,4 +217,39 @@ local function test_a_listener_outdated_by_its_checkout_starts_again_where_it_li
   local said = assert(Fs.read(err))
   assert(result.code == 0 and said:find("replacing 1 at 2\n", 1, true) ~= nil and
       said:find("replacing 2 at 4\n", 1, true) ~= nil, tostring(result.code) .. ": " .. said)
+end
+
+--- Listens as a listener that takes another's place does, at the port given.
+local SUCCEEDING <const> = [[
+local Net = require("cosmic.net")
+local Proc = require("cosmic.proc")
+local lsp = require("internal.build.lsp")
+Proc.exit(lsp.listening(".", { Net.tcp("127.0.0.1", assert(math.tointeger(tonumber(arg[1])))) }, {
+  outdated = function(): string? return nil end,
+  replace = function(_argv: {string}, _outdated: string) end,
+}, arg[2]))
+]]
+
+--- A listener that takes another's place waits for a port still in use, and one that takes no place is refused at once.
+local function test_a_listener_that_starts_again_waits_for_its_port(tmp: string)
+  local holder <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+  local port = tostring(holder.address.port)
+  local refused = Test.cosmic({ "-e", SUCCEEDING, port }, { cwd = tmp, stderr = "capture", timeout_ns = Clock.seconds(30) })
+  local first = assert(Child.run(refused.argv, refused.options))
+  assert(first.code == 5 and first.stderr!:find("waiting", 1, true) == nil, first.stderr)
+  local again = Test.cosmic({ "-e", SUCCEEDING, port, "entered" }, { cwd = tmp, stderr = "stream", timeout_ns = Clock.seconds(30) })
+  local handle <close> = assert(Child.start(again.argv, again.options))
+  local said = ""
+  local function told(words: string)
+    while said:find(words, 1, true) == nil do
+      local chunk = handle.stderr_stream!:read()
+      assert(chunk ~= nil and chunk ~= false, said)
+      said = said .. chunk
+    end
+  end
+  told("waiting for it to be free")
+  assert(holder:close())
+  told("listening at 127.0.0.1:" .. port)
+  assert(handle:stop())
+  assert(assert(handle:wait(Clock.seconds(20))).code == 0, said)
 end
