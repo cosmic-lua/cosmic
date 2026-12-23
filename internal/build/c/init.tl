@@ -47,6 +47,7 @@
 
 local Child = require("cosmic.child")
 local Env = require("cosmic.env")
+local type Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
 local Sandbox = require("cosmic.sandbox")
@@ -63,6 +64,7 @@ local plural = require("internal.build.plural")
 local Clock = require("cosmic.clock")
 local Sqlite = require("cosmic.sqlite")
 local check_memo = require("internal.build.check_memo")
+local MemoFan = require("internal.build.memo_fan")
 local inputs = require("internal.build.c.inputs")
 local type landed_base = require("internal.build.landed_base")
 
@@ -98,18 +100,20 @@ local record c
   mut variants: {c.Variant}
   mut own_warnings: {string}
   mut analyzed: {string}
-
-  --- Whether the next compile started is a run of the analyzer and not a dump. `dumps` and `analyses` are left to start,
-  --- `analyses_running` runs of the analyzer are under way, and `slots` compilers run at once. This process reads each
-  --- dump by itself, and a dump that waits to be read keeps no processor busy. So the dumps have one slot while any is
-  --- left and the analyzer has the others; whichever is left alone takes every slot.
-  analysis_next: function(dumps: integer, analyses: integer, analyses_running: integer, slots: integer): boolean
 end
 
 --- How many compilers run at once: one for each processor this process may run on, up to 8. A dump is CPU-bound, so
 --- more at once than processors only adds memory: a clang dumping a large file holds 50-90 MB, and this process holds
 --- each dump it captures until it is read. Eight at once on two processors held about 800 MB.
 local parallel <const> = math.min(8, Proc.cpu_count())
+
+--- The fewest dumps a copy of this process is made for ([`MemoFan.fan`]): each takes a tenth of a second or more.
+local least_dumps <const> = 4
+
+--- How long a compile is waited for in a run of dumps alone, and in one that also runs the analyzer, which takes far
+--- longer over a large file.
+local dump_seconds <const> = 120
+local analysis_seconds <const> = 600
 
 --- How much of a dump is kept: core/vector.c's is 19 MB, more than Child's default of 16 MiB, and a dump that lost its beginning would be
 --- checked only from where it resumes.
@@ -123,7 +127,7 @@ local function include_dirs(root: string, cwd: string): {string}
   local out: mut {string} = {}
   for _, dir in ipairs({
       "core", "vendor/lua/src", "vendor/sqlite", "vendor/miniz",
-      "vendor/aws-lc/include", "vendor/aws-lc", "vendor/bzip2", "vendor/xz/src/liblzma/api", "vendor/cares/include", "vendor/curl/include",
+      "vendor/aws-lc/include", "vendor/aws-lc", "vendor/bzip2", "vendor/xz/src/liblzma/api", "vendor/cares/include",
       "vendor/yyjson/src", "vendor/zstd/lib", "vendor/expat/lib",
       "vendor/nanopb", "vendor/sha1dc", "vendor/mimalloc/include",
   }) do
@@ -673,11 +677,6 @@ local function longest_first(jobs: mut {integer}, path: function(integer): strin
   end)
 end
 
-function c.analysis_next(dumps: integer, analyses: integer, analyses_running: integer, slots: integer): boolean
-  if analyses == 0 then return false end
-  return dumps == 0 or analyses_running < slots - 1
-end
-
 --- Whether the tree of `file` (a path relative to `cwd`) can differ under
 --- `variant` from the first's: its text, or that of a header of the tree it
 --- includes, names one of the variant's `tells`. A header is found as the compiler finds one of the
@@ -919,7 +918,6 @@ function c.check(root: string, files: {string}, cwd?: string, limit?: integer, s
       if unkeyed or not whole(cwd, files) then nil else table.concat(dump_keys, "\0") end)
   end
   local function compile(policy?: Sandbox.Policy)
-    local running: mut {Child.Handle} = {}
     -- A compile the memo settled is not run.
     local dumps: mut {integer} = {}
     local analyses: mut {integer} = {}
@@ -932,38 +930,77 @@ function c.check(root: string, files: {string}, cwd?: string, limit?: integer, s
         end
       end
     end
-    longest_first(analyses, function(j: integer): string
+    local function path_of(j: integer): string
       return absolute(nth(files, nth(jobs, j).file))
-    end)
-    local next_dump, next_analysis, analyses_running = 1, 1, 0
-    while next_dump <= #dumps or next_analysis <= #analyses or #running > 0 do
-      while #running < parallel and (next_dump <= #dumps or next_analysis <= #analyses) do
-        local started: integer
-        if c.analysis_next(#dumps - next_dump + 1, #analyses - next_analysis + 1, analyses_running, parallel) then
-          started = nth(analyses, next_analysis)
-          next_analysis = next_analysis + 1
-        else
-          started = nth(dumps, next_dump)
-          next_dump = next_dump + 1
+    end
+    longest_first(dumps, path_of)
+    longest_first(analyses, path_of)
+    -- What a copy starts ends with the copy, which can be ended for running too long. Where no policy holds it, that is
+    -- zig alone: the clang it started is left with no reader for its dump.
+    local function start(j: integer, in_copy: boolean): (Child.Handle) | (nil, Failure)
+      local job = nth(jobs, j)
+      return Child.start(
+        command(root, zig, nth(files, job.file), cwd, nth(c.variants, job.variant), job.analyze,
+          deps .. "/analysis-" .. tostring(j) .. ".plist", warned), { timeout_ns = Child.FOREVER,
+            cwd = cwd, env = if policy == nil then env else nil end, policy = policy, stdout = "capture", stderr = "capture",
+            capture_limit = limit or dump_limit, ends_with_parent = in_copy,
+          })
+    end
+    -- Keeps what the rules made of the tree of job `j`, for the memo too.
+    local function settle(j: integer, findings: mut {rules.Finding}, unit: rules.Unit, text: string)
+      results[j] = { file = unit.file, findings = findings }
+      units[j] = unit
+      local key = keys[j]
+      if store ~= nil and key ~= nil then check_memo.put(store, "c", key, text) end
+    end
+    -- Reading a dump takes as long as clang takes to make it, so one process that reads them all keeps the other
+    -- processors waiting: copies of this one each make and read a share. A dump that a copy did not settle, for want of
+    -- memory for copies or because clang refused the file, is made below, where its trouble is told.
+    local run_pid = sys.getpid()
+    local _ = MemoFan.fan(#dumps, function(pieces: {integer}, keep: function(key: string, value: string))
+      for _, piece in ipairs(pieces) do
+        -- A run that was killed wants no more dumps.
+        if sys.getppid() ~= run_pid then return end
+        local j = nth(dumps, piece)
+        local handle, _ = start(j, true)
+        if handle ~= nil then
+          local result, _ = handle:wait(Clock.seconds(dump_seconds))
+          local _, _ = handle:close()
+          if result ~= nil then
+            local made, unit = outcome(root, nth(files, nth(jobs, j).file), result, "", declared, limit or dump_limit)
+            local findings = made.findings
+            if findings ~= nil and unit ~= nil then keep(tostring(j), encoded(findings, unit)) end
+          end
         end
-        local job = nth(jobs, started)
-        local handle, trouble = Child.start(
-          command(root, zig, nth(files, job.file), cwd, nth(c.variants, job.variant), job.analyze,
-            deps .. "/analysis-" .. tostring(started) .. ".plist", warned), { timeout_ns = Child.FOREVER,
-              cwd = cwd, env = if policy == nil then env else nil end, policy = policy, stdout = "capture", stderr = "capture",
-              capture_limit = limit or dump_limit,
-            })
+      end
+    end, function(key: string, text: string)
+      local j = math.tointeger(tonumber(key)) or 0
+      local findings, unit = decoded(nth(files, nth(jobs, j).file), text)
+      if findings ~= nil and unit ~= nil then settle(j, findings, unit, text) end
+    end, least_dumps)
+    local due: mut {integer} = {}
+    for _, j in ipairs(dumps) do
+      if results[j] == nil then due[#due + 1] = j end
+    end
+    for _, j in ipairs(analyses) do
+      due[#due + 1] = j
+    end
+    local running: mut {Child.Handle} = {}
+    local next_due = 1
+    while next_due <= #due or #running > 0 do
+      while #running < parallel and next_due <= #due do
+        local started = nth(due, next_due)
+        next_due = next_due + 1
+        local handle, trouble = start(started, false)
         if handle == nil then
-          results[started] = { file = nth(files, job.file), trouble = tostring(trouble) }
+          results[started] = { file = nth(files, nth(jobs, started).file), trouble = tostring(trouble) }
         else
           running[#running + 1] = handle
           which[handle] = started
-          if job.analyze == true then analyses_running = analyses_running + 1 end
         end
       end
       if #running > 0 then
-        -- The analyzer takes far longer over a large file than a dump does.
-        local limit_s = if analyzing then 600 else 120 end
+        local limit_s = if analyzing then analysis_seconds else dump_seconds end
         local done, failed = Child.wait_any(running, Clock.seconds(limit_s))
         if done == nil then
           local trouble = failed.message
@@ -977,7 +1014,6 @@ function c.check(root: string, files: {string}, cwd?: string, limit?: integer, s
             results[stopped] = { file = nth(files, nth(jobs, stopped).file), trouble = trouble }
           end
           running = {}
-          analyses_running = 0
         else
           local result, wait_failed = done:wait()
           local wait_trouble = if wait_failed ~= nil then wait_failed.message else "" end
@@ -985,7 +1021,6 @@ function c.check(root: string, files: {string}, cwd?: string, limit?: integer, s
           local job = nth(jobs, finished)
           local made, unit: c.Outcome, rules.Unit?
           if job.analyze == true then
-            analyses_running = analyses_running - 1
             made = analysis(nth(files, job.file), result, wait_trouble)
             local made_key = keys[finished]
             if store ~= nil and made_key ~= nil and made.findings ~= nil and #assert(made.findings) == 0 then
@@ -995,12 +1030,10 @@ function c.check(root: string, files: {string}, cwd?: string, limit?: integer, s
             made, unit = outcome(root, nth(files, job.file), result, wait_trouble, declared, limit or dump_limit)
           end
           results[finished] = made
-          if unit ~= nil then units[finished] = unit end
-          local made_findings = made.findings
-          local made_key = keys[finished]
           -- A compile that made findings made a unit too.
-          if job.analyze ~= true and store ~= nil and made_key ~= nil and made_findings ~= nil and unit ~= nil then
-            check_memo.put(store, "c", made_key, encoded(made_findings, unit))
+          local findings = made.findings
+          if findings ~= nil and unit ~= nil then
+            settle(finished, findings, unit, encoded(findings, unit))
           end
           -- A finished handle keeps its Result, whose dump can be tens of megabytes: let it go.
           which[done] = nil
@@ -1084,7 +1117,7 @@ function c.check(root: string, files: {string}, cwd?: string, limit?: integer, s
     if is_whole and compiled then
       check_memo.finish(store, "c")
     else
-      check_memo.finish(store, "c", nil, true)
+      check_memo.finish(store, "c", true)
     end
   end
   if not compiled then error(trouble, 0) end

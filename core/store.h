@@ -87,6 +87,13 @@ void cosmic_store_write_observed (int fd);
  * that opens the program's file does (core/syscalls_fs.c). */
 void cosmic_store_observe_all (const char *why);
 
+/* Gives the module named at 1 the elements of the table at 2 as its `...`, in
+ * place of the name `require` hands a module: the next `require` of it calls
+ * its loader with them. Nothing changes for a module already loaded, one no
+ * database holds, or one handed a raw value (`raw_modules`), which is what
+ * its `...` holds. Returns nothing. */
+int cosmic_store_give_words (lua_State *L);
+
 /* Tells that this process opened its program's own file, as a read of every
  * module, but in a read told as one of named modules (the raw store's
  * `observed_as`). */
@@ -96,11 +103,6 @@ void cosmic_store_observe_file (void);
  * starts read and has not taken them into its own (the store's
  * `fold_observed`): what it tells then is a read of every module. */
 extern bool cosmic_store_unfolded;
-
-/* With `begin`, tells that this process reads module `name` by name, and
- * that the queries of its database's contents until the call without
- * `begin` are that read, not a read of every module. */
-void cosmic_store_observe (const char *name, bool begin);
 
 /* Pushes the table `stat` answers for `st`: size, mode, the times and
  * their nanoseconds, ino, dev, nlink, uid, gid and kind (core/syscalls_fs.c). */

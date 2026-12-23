@@ -3,6 +3,7 @@
 #include <errno.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -144,6 +145,64 @@ static int surface_where (lua_State *L) {
   return 1;
 }
 
+static bool starts_with (const char *text, const char *prefix) {
+  return strncmp(text, prefix, strlen(prefix)) == 0;
+}
+
+/* The name of the chunk whose frame `ar` holds the source of: a name given
+ * with '@' or '=' whole, since `short_src` cuts it. */
+static const char *chunk_name (const lua_Debug *ar) {
+  return ar->source[0] == '@' || ar->source[0] == '=' ? ar->source + 1 : ar->short_src;
+}
+
+bool cosmic_surface_raised (lua_State *L, int level, char *out, size_t size) {
+  lua_Debug ar;
+  int first = -1, outside = -1;
+  bool programs = false;
+  /* Each lookup counts from the top, so the search is bounded. A stack this
+   * deep of the tool's names alone is a program's recursion. */
+  int last = level + 1000;
+  for (; !programs && lua_getstack(L, level, &ar); level++) {
+    if (level == last) {
+      programs = outside >= 0;
+      break;
+    }
+    lua_getinfo(L, "Sl", &ar);
+    if (ar.currentline <= 0) {
+      continue;
+    }
+    if (first < 0) first = level;
+    const char *chunk = chunk_name(&ar);
+    if (starts_with(chunk, "cosmic.") || starts_with(chunk, "internal.cosmic.")) {
+      continue;
+    }
+    if (outside < 0) outside = level;
+    /* The tool's modules stand outermost around a program it runs. A program
+     * may have modules of the same names, but a frame of another name is
+     * then outside them. */
+    programs = !starts_with(chunk, "internal.build.") && !starts_with(chunk, "cmd.cosmic.");
+  }
+  int at = programs ? outside : first;
+  if (at < 0 || !lua_getstack(L, at, &ar)) {
+    return false;
+  }
+  lua_getinfo(L, "Sl", &ar);
+  snprintf(out, size, "%s:%d", chunk_name(&ar), ar.currentline);
+  return true;
+}
+
+/* [`cosmic_surface_raised`] for a message handler written in Teal, which
+ * calls this: the frame that raised is above the handler's, at 2. */
+static int surface_raised (lua_State *L) {
+  char place[COSMIC_RAISED_CAPACITY];
+  if (cosmic_surface_raised(L, 2, place, sizeof place)) {
+    lua_pushstring(L, place);
+  } else {
+    lua_pushnil(L);
+  }
+  return 1;
+}
+
 /* `table`: returns the table of the program's globals, which `load`
  * takes as the environment of a chunk that needs all of them. */
 static int globals_table (lua_State *L) {
@@ -159,7 +218,9 @@ static int open_globals (lua_State *L) {
 }
 
 static int open_errors (lua_State *L) {
-  lua_createtable(L, 0, 3);
+  lua_createtable(L, 0, 4);
+  lua_pushcfunction(L, surface_raised);
+  lua_setfield(L, -2, "raised");
   lua_pushcfunction(L, surface_where);
   lua_setfield(L, -2, "where");
   lua_pushcfunction(L, surface_trace);
@@ -651,8 +712,21 @@ static int compiled_load_binary (lua_State *L) {
   return 1;
 }
 
+/* The function at 1 called with the arguments after it, and the first value
+ * it returns. The call is made from C, so an `error(e, 2)` in the function
+ * finds no line to name, rather than one of the tool's. */
+static int compiled_call (lua_State *L) {
+  luaL_checktype(L, 1, LUA_TFUNCTION);
+  lua_call(L, lua_gettop(L) - 1, 1);
+  return 1;
+}
+
 static int open_compiled (lua_State *L) {
-  lua_createtable(L, 0, 2);
+  lua_createtable(L, 0, 4);
+  lua_pushcfunction(L, compiled_call);
+  lua_setfield(L, -2, "call");
+  lua_pushcfunction(L, cosmic_store_give_words);
+  lua_setfield(L, -2, "give_words");
   lua_pushcfunction(L, compiled_load);
   lua_setfield(L, -2, "load");
   lua_pushcfunction(L, compiled_load_binary);

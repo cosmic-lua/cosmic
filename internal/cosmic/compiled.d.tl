@@ -15,6 +15,13 @@ local record compiled
   --- and Lua's message where it does not load. Bytecode alone: text is refused. Lua checks no bytecode, so only bytes
   --- the tree dumped itself are loaded here.
   load_binary: function(bytes: string, name: string, env: mut {string: any}): ((function(...: any): any...)?, string?)
+  --- Calls `fn` with the arguments after it and returns the first value it returns. The call is made from C, so an
+  --- `error(e, 2)` at the top level of a program, or in its main, names no line of the tool's.
+  call: function(fn: function(...: any): (any...), ...: any): any
+  --- Gives the module `name` the elements of `words` as its `...`, in place of the name `require` hands a module: the
+  --- next `require` of it calls its loader with them. Nothing changes for one already loaded, one no database holds, or
+  --- one the binary hands a raw module of the core, which is what its `...` holds.
+  give_words: function(name: string, words: {string})
 end
 
 return compiled

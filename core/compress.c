@@ -1456,6 +1456,48 @@ static int stream_finish (lua_State *L) {
   return 1;
 }
 
+/* Gives out everything `s`'s deflater holds back, ending at a byte's edge
+ * with an empty stored block (00 00 ff ff). A call that drains a block
+ * written while the lookahead was compressed does nothing else, so a call
+ * that leaves room in `buffer` may still leave input behind and the last
+ * block unwritten. Only a call that starts with nothing to drain and ends
+ * with nothing held wrote that block. Where the last block itself had to
+ * be drained, more empty blocks follow it, and decode to nothing.
+ * Returns NULL, or why it failed, as deflate_chunk does. */
+static const char *deflate_sync (struct stream *s, luaL_Buffer *out) {
+  unsigned char buffer[8192];
+  tdefl_compressor *d = s->tdefl;
+  for (;;) {
+    int fresh = d->m_output_flush_remaining == 0;
+    size_t in_size = 0;
+    size_t out_size = sizeof buffer;
+    /* A fault takes the encoder away, as in deflate_chunk; an empty
+     * string, not NULL, as in stream_finish. */
+    tdefl_compressor *encoder = COSMIC_FAULT("tdefl_compress") ? NULL : d;
+    tdefl_status status = tdefl_compress(encoder, "", &in_size, buffer,
+                                         &out_size, TDEFL_SYNC_FLUSH);
+    luaL_addlstring(out, (const char *)buffer, out_size);
+    if (status != TDEFL_STATUS_OKAY) return "the deflate encoder failed";
+    if (fresh && d->m_output_flush_remaining == 0 && d->m_lookahead_size == 0) {
+      return NULL;
+    }
+  }
+}
+
+static int stream_flush (lua_State *L) {
+  struct stream *s = checked_stream(L);
+  luaL_argcheck(L, s->op == OP_DEFLATE, 1, "only a deflater is flushed");
+  begin(s);
+  luaL_Buffer out;
+  luaL_buffinit(L, &out);
+  gzip_write_header(s, &out);
+  const char *why = deflate_sync(s, &out);
+  if (why != NULL) return fail(L, s, &out, why);
+  luaL_pushresult(&out);
+  s->finished = 0;
+  return 1;
+}
+
 static int stream_done (lua_State *L) {
   struct stream *s = luaL_checkudata(L, 1, STREAM_TYPE);
   lua_pushboolean(L, s->ended);
@@ -1510,7 +1552,8 @@ static int compress_crc32 (lua_State *L) {
 static const luaL_Reg stream_methods[] = {
   {"update", stream_update}, {"finish", stream_finish},
   {"done", stream_done},     {"pending", stream_pending},
-  {"rest", stream_rest},     {NULL, NULL},
+  {"rest", stream_rest},     {"flush", stream_flush},
+  {NULL, NULL},
 };
 
 static const luaL_Reg module[] = {

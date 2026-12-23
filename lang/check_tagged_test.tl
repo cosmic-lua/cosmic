@@ -376,3 +376,18 @@ end
   stands("local function f(u: A | B): integer\n  if u.kind == \"x\" then\n    return 0\n  end\n  if u.mode == \"y\" then\n    return 0\n  end\n" ..
       "  if u.mode == \"x\" then\n    return 0\n  end\n  return u.b + 1\nend\nprint(f(one()))\n", "0", head)
 end
+
+local function test_a_field_of_the_empty_name_is_no_tag()
+  -- The code generator names a table by its tag, and "" there says the value may be any table.
+  local head = "local enum K \"k\" end\nlocal enum L \"l\" end\n"
+  for _, types in ipairs({ { "integer", "integer" }, { "K", "L" } }) do
+    local none = Programs.run(head .. "local record A\n  [\"\"]: " .. types[1]! .. "\nend\nlocal record B\n  [\"\"]: " .. types[2]! ..
+        "\nend\nlocal type Either = A | B\n")
+    assert(table.concat(none.before, " ") == "untagged_union", table.concat(none.before, " "))
+  end
+  -- the next field that tells the record does, wherever `[""]` is declared
+  for _, fields in ipairs({ "  [\"\"]: K\n  a: integer\n", "  a: integer\n  [\"\"]: K\n" }) do
+    stands(head .. "local record A\n" .. fields .. "end\nlocal record B\n  [\"\"]: L\n  b: integer\nend\nlocal function f(v: A | B): boolean\n  return v is A\nend\n" ..
+        "local b: B = { [\"\"] = \"l\", b = 1 }\nprint(f(b))\n", "false", "")
+  end
+end

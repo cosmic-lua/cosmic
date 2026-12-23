@@ -9,14 +9,13 @@
 --- - After `x.` or `x:`: the members of the type the receiver has. The receiver is any chain of names, calls and indexes
 ---   (`a.b`, `f().x`, `a[1].x`, `m.f():x`), which the parser reads back from the tokens before the separator. A local, a
 ---   parameter, a function or a type of the document, a module it requires and a global of the standard library may head it.
----   Where the last text that parsed has the same expression at the same place, its type is the checker's, narrowing
----   included (`x` after `if x is T then`); else it is worked out from the declared types of the names, the members, the
+---   Its type is the checker's, narrowing included (`x` after `if x is T then`); where the checker has none, it is worked out from the declared types of the names, the members, the
 ---   element of an array or a map and the result of a function. `.` offers a record's or class's fields and methods, an
 ---   interface's (its own and those of the interfaces it lists), the functions of a module or of a declaration used as a
 ---   value, an enum's values and, of a string (`("x"):`, `s:`), the functions of `string` as methods; `:` offers the methods. A member of a type the rows hold has the type as written
 ---   for its `detail` and the `docs` text of its symbol for `documentation` ([`source.members`]), none when the text has no
 ---   doc comment on it: the rows are those of the module as staged, or open and unsaved, and for the document's own module of
----   the last text that parsed; those of the standard library's `cosmic.*` modules are the ones the tool carries. An
+---   the text checked; those of the standard library's `cosmic.*` modules are the ones the tool carries. An
 ---   interface lists others by the checker's resolution of the names, in the module or another. A field whose type the
 ---   checker resolves to a function is offered as a function. The checker's declarations are used for a type the rows cannot
 ---   name exactly: a name declared twice in a module or in a block, a module generated from another file ([`cosmic.sys`]), an
@@ -35,29 +34,13 @@
 --- ask again ([`completion.resolve`]); one that takes snippets is given a function as a call with a placeholder for each
 --- parameter, unless a `(` follows the cursor.
 ---
---- A text being typed (`p.`) does not parse, so what the checker knows of it is found in one of two ways. The text is made to
---- parse where it can: the word being typed is replaced by a placeholder name, a receiver on a line of its own (`p.`) is
---- made the value of a statement, and each other statement the parser finds broken (an unclosed call, a `local x =` with no
---- value) is written over by spaces, which keeps every other byte where it is ([`neutralized`]), and it is checked as if the
---- person had typed it ([`check.probe`]); the types are then the
---- checker's of that text, with the narrowing at the cursor, the results of generic calls and the names declared since. Where
---- it still does not parse, the names and members are those of the document's last check that parsed ([`check.last`]), and the
---- cursor is placed in that text by the lines the two texts share ([`lines.align`]), which holds after any number of edits and
---- a change of line endings. A name bound on a line edited since, told by the scopes of the tree the parser recovers of the
---- text typed, is not typed by the binding the last check saw, and one declared since is not offered there.
+--- A text being typed (`p.`) does not parse. Where the document's own check reads nothing, the text is checked with a
+--- placeholder name where the word being typed is, as far as the parser recovers its tree ([`check.probe`]): the types are
+--- the checker's of the text as it is, with the narrowing at the cursor, the results of generic calls and the names declared
+--- since, whichever statements are broken.
 --- What is typed at the cursor is read from the text as it is, with the placeholder where the word being typed is: the lexer
 --- says whether the cursor is in a comment or a string, and the parser says what node the placeholder is in. Nothing is
 --- offered in a document the checker read nothing of.
-
--- TODO: type a name narrowed at the cursor, and a call receiver, in a text typed whose own statement does not parse
--- (`foo(` left open around the cursor, or a block with its `end` missing above it), once the checker reads a tree the
--- parser recovered of a text with errors: the last text that parsed serves there, and where it has no read of a name at
--- that place its declared type is used, and a call takes its function's declared result, with the type parameters of a
--- generic function left unsolved. A broken `local` keeps its names and what is before its `=` ([`neutralized`]), so
--- a name without a written type has none there, and a broken function, record, enum or type declaration gives no text
--- at all: the names such a statement declares are not typed while it stays broken. Where no text is made, a name a
--- broken statement declares again (`local type Bar = `, or a `local x: Foo` inside a function a broken statement leaves
--- open) is typed by the outer binding the last text that parsed has, as before this probe.
 
 local Ast = require("lang.ast")
 local Declarations = require("lang.declarations")
@@ -270,7 +253,8 @@ end
 
 --- Whether `name` starts with what was typed, in either case.
 local function matches(name: string, prefix: string): boolean
-  return name:sub(1, #prefix):lower() == prefix:lower()
+  -- A declaration the word names (`local function f|`) declares the placeholder.
+  return name ~= PLACEHOLDER and name:sub(1, #prefix):lower() == prefix:lower()
 end
 
 --- The token of `tokens` that holds byte `at` of the text, else the first after it, else the last.
@@ -337,7 +321,7 @@ local record Request
   program: Declarations.Program
   outcome: Driver.Outcome
   checker: check.Checker
-  --- The text the last check was of.
+  --- The text the reading is of.
   text: string
 end
 
@@ -490,15 +474,8 @@ local record Ground
   request: Request
   scope: {string: Scopes.Var}
   reading: check.Reading
-  --- The text the reading was of, and the text of the document now.
-  old: string
-  new: string
-  --- How the lines of `new` correspond to those of `old`.
-  alignment: lines.Alignment
-  --- Whether a name is bound at the cursor in the text typed since otherwise than the text last checked has it: the binding is
-  --- declared on a line that was added or edited since, or is gone.
-  rebound: function(name: string): boolean
-  --- The tokens of the text the receiver was parsed from, and what to add to a byte of it to find the byte in `new`.
+  --- The tokens of the text the receiver was parsed from, and what to add to a byte of it to find the byte in the text the
+  --- reading is of.
   tokens: Lexer.Tokens
   delta: integer
 end
@@ -525,22 +502,15 @@ local function returned(t: Types.Type?): Types.Type?
   return alt.tail
 end
 
---- The type the last check gave the expression `node` of the receiver, when the text it was of has the same text at the
---- same place: the checker's own, which the narrowing there has been applied to. nil where it has none.
+--- The type the checker gave the expression `node` of the receiver, which the narrowing there has been applied to. nil
+--- where it has none.
 local function located(ground: Ground, node: Ast.Node): Types.Type?
   local from = Lexer.offset(ground.tokens, node.first) + ground.delta
   local to = Lexer.stop(ground.tokens, node.last) - 1 + ground.delta
-  local old, new = ground.old, ground.new
-  local before, last = lines.earlier(ground.alignment, from - 1), lines.earlier(ground.alignment, to)
-  if before == nil or last == nil then return nil end
-  local first = before + 1
-  if from < 1 or last - first ~= to - from or old:sub(first, last) ~= new:sub(from, to) then
-    return nil
-  end
   local outcome = ground.request.outcome
   local tokens = outcome.chunk.tokens
-  local start = check.checker_offset(ground.reading, first)
-  local finish = check.checker_offset(ground.reading, last)
+  local start = check.checker_offset(ground.reading, from)
+  local finish = check.checker_offset(ground.reading, to)
   local low, high = token_near(tokens, start), token_near(tokens, finish)
   if Lexer.offset(tokens, low) ~= start or Lexer.stop(tokens, high) - 1 ~= finish then
     return nil
@@ -580,17 +550,13 @@ local function member_typed(request: Request, base: Typed, name: string): Typed?
   return typed_of(found)
 end
 
---- The expression `node`, typed: as the last check typed it where the text has it at that place, else from what its parts
---- are declared to be. nil where it is not known.
+--- The expression `node`, typed: as the checker typed it where it did, else from what its parts are declared to be. nil where it is not known.
 local function typed_node(ground: Ground, node: Ast.Node): Typed?
-  if node.kind == "Name" and ground.rebound(node.text) then return nil end
   local known = located(ground, node)
   if known ~= nil then return typed_of(known) end
   if node.kind == "String" then return typed_of(ground.request.program.store.string) end
   if node.kind == "Paren" then return typed_node(ground, node.inner) end
   if node.kind == "Name" then
-    -- A name declared again in the text typed since the last parse is not the binding that parse saw.
-    if ground.rebound(node.text) then return nil end
     local t, decl, value = head_of(ground.request, ground.scope, node.text)
     return { type = t, decl = decl, value = value }
   end
@@ -687,8 +653,6 @@ end
 --- tells a field whose type is an alias of a function from one that is not; its row's type stays as written, for the
 --- `detail`. A member inherited through an interface listed with type arguments takes the checker's type with the
 --- arguments put in ([`Declarations.inherited`]), for its kind and its `detail`, as the rows have the type parameter.
---- Every kind read from the checker's fields is as of the last check that parsed, which can lag the rows by one text for
---- a module open and unsaved.
 local function rows_of(request: Request, decl: Types.Decl, value: boolean, depth?: integer): {Member}?
   if (depth or 0) > 16 then return nil end
   local checker = request.checker
@@ -853,7 +817,12 @@ local function written_names(chunk: Ast.Chunk, var: Scopes.Var): {string}?
   for _, p in ipairs(found.params) do
     local binding = p.name
     if not p.variadic then
-      if binding ~= nil then names[#names + 1] = binding.name else names[#names + 1] = "" end
+      -- The parameter being typed has no name yet.
+      if binding ~= nil and binding.name ~= PLACEHOLDER then
+        names[#names + 1] = binding.name
+      else
+        names[#names + 1] = ""
+      end
     end
   end
   return names
@@ -1155,117 +1124,18 @@ local function receiver_at(document: check.Document, text: string, tokens: Lexer
   return nil, nil, 0
 end
 
---- The most syntax errors whose statements are left out of a text ([`neutralized`]): a text with more is not probed.
-local MOST_BROKEN <const> = 8
-
---- The statements of `chunk` the syntax errors of `errors` are in: for an error at token `t`, the innermost statement that
---- ends right before `t` (a call left open, `local x =` with nothing after it) and the tokens skipped at `t`, else the
---- innermost statement that holds `t`. None where one of them holds the token `keep`, which is not left out.
-local function broken_statements(chunk: Ast.Chunk, errors: {Driver.Problem}, keep: integer): {Ast.Node}
-  local tokens = chunk.tokens
-  local found: mut {Ast.Node} = {}
-  local seen: mut {integer: boolean} = {}
-  for _, problem in ipairs(errors) do
-    local at = token_near(tokens, problem.offset)
-    local ending: Ast.Node? = nil
-    local holding: Ast.Node? = nil
-    local function walk(node: Ast.Node, statement: boolean)
-      if statement and node.first <= node.last then
-        if node.last == at - 1 then ending = node end
-        if node.first <= at and at <= node.last then holding = node end
-      end
-      local inside = node.kind == "Block"
-      Ast.children(node, function(child: Ast.Node) walk(child, inside) end)
-    end
-    walk(chunk, false)
-    -- The tokens the parser skips are a statement of their own (`Error`), which follows the statement left open.
-    local picked: mut {Ast.Node} = {}
-    local closing, skipped = ending, holding
-    if closing ~= nil then
-      picked[#picked + 1] = closing
-      if skipped ~= nil and skipped.kind == "Error" then picked[#picked + 1] = skipped end
-    elseif skipped ~= nil then
-      picked[#picked + 1] = skipped
-    end
-    for _, stat in ipairs(picked) do
-      if stat.first <= keep and keep <= stat.last then return {} end
-      if seen[stat.first] ~= true then
-        seen[stat.first] = true
-        found[#found + 1] = stat
-      end
-    end
-  end
-  return found
-end
-
---- The kinds of statement that declare a name the statements after them use, other than a `local`.
-local DECLARING <const>: {string: boolean} = {
-  LocalFunction = true, Record = true, Interface = true, Class = true, Enum = true, Alias = true, Userdata = true, Import = true,
-}
-
---- The text `text` with the statements the parser finds broken in it written over by spaces, which keeps every other byte
---- where it is, and "" where it then still does not parse. Only a statement of another place than the one holding the
---- placeholder is left out, so the cursor's own statement is as typed. The checker then reads a text that is whole, and
---- types a name at the cursor, a call and a name declared since as it would the text without those statements; flow
---- through them is not. A `local` keeps its names and what is written before its `=` (`local x: Foo`), so that a name it
---- declares is never read as an outer binding of the same name; where that is not written plainly, and for any other
---- statement that declares a name (a function, a record, an enum, a type), no text is made. The text's own errors stay the
---- parser's. `parsed` is the parse of `text` where the caller has it.
-local function neutralized(document: check.Document, text: string, parsed?: Driver.Parsed): string
-  local dialect: Ast.Dialect = "tl"
-  if document.name:match("%.d%.tl$") ~= nil then dialect = "decl" end
-  local read = parsed or Driver.parse(Driver.source(document.name, document.name, text, dialect))
-  if #read.syntax == 0 then return text end
-  if #read.syntax > MOST_BROKEN then return "" end
-  local tokens = read.chunk.tokens
-  local keep = 0
-  for at = 1, Lexer.count(tokens) do
-    if Lexer.text(tokens, at) == PLACEHOLDER then keep = at end
-  end
-  if keep == 0 then return "" end
-  local broken = broken_statements(read.chunk, read.syntax, keep)
-  if #broken == 0 then return "" end
-  local out = text
-  -- A written-over span is as long as it was, so the offsets of the others stand.
-  for _, stat in ipairs(broken) do
-    if DECLARING[stat.kind] == true then return "" end
-    local first = stat.first
-    if stat.kind == "Local" then
-      local equals = 0
-      for at = stat.first, stat.last do
-        if equals == 0 and Lexer.text(tokens, at) == "=" then equals = at end
-      end
-      if equals == 0 then return "" end
-      first = equals
-    end
-    local from, to = Lexer.offset(tokens, first), Lexer.stop(tokens, stat.last) - 1
-    out = out:sub(1, from - 1) .. out:sub(from, to):gsub("[^\r\n]", " ") .. out:sub(to + 1)
-  end
-  if #Driver.parse(Driver.source(document.name, document.name, out, dialect)).syntax > 0 then
-    return ""
-  end
-  return out
-end
-
---- The text that is checked in place of the document's `spliced` text, which does not parse as the person is typing: it
---- and the bytes added before the cursor, "" where no text that parses is made. The text with the placeholder in the word
---- typed is tried first; a receiver typed on a line of its own (`p.`, no statement) is then made the value of one
---- ([`HEAD`]). Where the text still does not parse because another statement is broken, that statement is left out
---- ([`neutralized`]). `parsed` is the parse of `spliced`, `tokens` its tokens, `at` the placeholder's, `sep` the token
---- before it and `node` the node it is in.
-local function probe_text(document: check.Document, spliced: string, parsed: Driver.Parsed, tokens: Lexer.Tokens,
-                          at: integer, sep: Lexer.Kind, node: Ast.Node): string, integer
-  if #parsed.syntax == 0 then return spliced, 0 end
-  local left = neutralized(document, spliced, parsed)
-  if left ~= "" then return left, 0 end
-  if sep ~= "." and sep ~= ":" then return "", 0 end
-  local first = receiver_start(tokens, at - 2, node.kind == "TypeName")
-  if first == nil then return "", 0 end
+--- The text that is checked in place of the document's `spliced` text, which has a placeholder in the word being typed: it
+--- and the bytes added before the cursor. A text that does not parse is checked as far as the parser recovers it
+--- ([`check.probe`]), but of a receiver typed on a line of its own (`p.`, no statement) it recovers no expression, so that is
+--- made the value of a statement ([`HEAD`]). `tokens` are the tokens of `spliced`, `at` the placeholder's, `sep` the kind of
+--- the token before it and `node` the node it is in.
+local function probe_text(spliced: string, tokens: Lexer.Tokens, at: integer, sep: Lexer.Kind,
+                          node: Ast.Node): string, integer
+  if node.kind ~= "Error" or (sep ~= "." and sep ~= ":") then return spliced, 0 end
+  local first = receiver_start(tokens, at - 2, false)
+  if first == nil then return spliced, 0 end
   local from = Lexer.offset(tokens, first)
-  local text = spliced:sub(1, from - 1) .. HEAD .. spliced:sub(from)
-  local made = neutralized(document, text)
-  if made == "" then return "", 0 end
-  return made, #HEAD
+  return spliced:sub(1, from - 1) .. HEAD .. spliced:sub(from), #HEAD
 end
 
 --- What was left out of the completion item `label` that [`completion.at`] gave at the place `data` names of `document`, which
@@ -1336,65 +1206,28 @@ function completion.at(checker: check.Checker, d: hover.Docs, document: check.Do
   local placed = Lexer.text(tokens, at) == PLACEHOLDER and Lexer.offset(tokens, at) == cursor - #prefix
   local node: Ast.Node = chunk
   local sep: Lexer.Kind = "$EOF$"
-  if placed then
-    node = innermost(chunk, at)
-    if at > 1 then sep = Lexer.kind(tokens, at - 1) end
+  -- The word goes on from a number (`12`), which no name can.
+  if not placed then return { isIncomplete = false, items = out } end
+  node = innermost(chunk, at)
+  if at > 1 then sep = Lexer.kind(tokens, at - 1) end
+  -- The reading, the text it is of, and the bytes that text has before the cursor which the document has not.
+  local reading, read, shift = check.read(checker, document), document.text, 0
+  local place = cursor - 1
+  if reading == nil then
+    read, shift = probe_text(spliced, tokens, at, sep, node)
+    reading = check.probe(checker, document, read)
+    -- The placeholder is where the word is, so the cursor is at its start.
+    place = cursor - #prefix + shift
   end
-  local last = check.last(checker, document)
-  -- Where the cursor is in the text the reading is of: its byte before the cursor, then in the text the checker read. A
-  -- text that is not the document's own is checked where the document does not parse (`probed`).
-  local alignment: lines.Alignment? = nil
-  local probed = false
-  local shift = 0
-  if placed and (last == nil or last.text ~= document.text) then
-    local text, added = probe_text(document, spliced, parsed, tokens, at, sep, node)
-    local reading: check.Reading? = nil
-    if text ~= "" then reading = check.probe(checker, document, text) end
-    if reading ~= nil then
-      last = { reading = reading, text = text }
-      probed = true
-      shift = added
-      alignment = lines.align(text, text)
-    end
-  end
-  if last == nil then return { isIncomplete = false, items = out } end
-  local outcome = last.reading.outcome
-  local aligned = alignment or lines.align(last.text, document.text)
-  local earlier = lines.earlier(aligned, cursor - 1)
-  -- A place the texts do not tell: nothing is offered from a guess.
-  if earlier == nil and not probed then return { isIncomplete = false, items = out } end
-  earlier = earlier or 1
-  -- The probe text has the placeholder where the word is, so the cursor is at its start.
-  if probed then earlier = cursor - #prefix + shift end
-  local token = token_near(outcome.chunk.tokens, check.checker_offset(last.reading, math.max(earlier, 1)))
+  if reading == nil then return { isIncomplete = false, items = out } end
+  local outcome = reading.outcome
+  local token = token_near(outcome.chunk.tokens, check.checker_offset(reading, math.max(place, 1)))
   local request: Request = { options = options, uses = uses_of(tokens),
     call = options.snippets and not continues and not declaring(tokens, at),
     data = { uri = document.uri, line = where.line, character = where.character, hash = check.hash(document) },
-    program = last.reading.program,
-    outcome = outcome, checker = checker, text = last.text }
+    program = reading.program,
+    outcome = outcome, checker = checker, text = read }
   local scope = Scopes.in_scope(outcome.scoped, token)
-  if not placed then
-    name_items(request, scope, false, context, out, edit)
-    return { isIncomplete = false, items = out }
-  end
-  -- The names in scope in the tree the parser recovers of the text typed, where the reading is not of that text: a name
-  -- bound on a line added or edited since is not the binding the reading has.
-  local rebound = function(_: string): boolean return false end
-  if not probed then
-    local recovered = Scopes.in_scope(Scopes.build(chunk, document.name, last.reading.program:scope_globals()), at)
-    local word = cursor - #prefix
-    rebound = function(name: string): boolean
-      local var = recovered[name]
-      if var == nil then return scope[name] ~= nil end
-      local offset = Lexer.offset(tokens, var.declared)
-      if offset >= word + #PLACEHOLDER then
-        offset = offset - #PLACEHOLDER + #prefix + #rest
-      elseif offset >= word then
-        offset = cursor
-      end
-      return aligned.same_as[lines.position(split, offset, "utf-8").line + 1] == 0
-    end
-  end
   if node.kind == "TypeName" and #node.path == 1 and node.path[1] == PLACEHOLDER then
     name_items(request, scope, true, context, out, edit)
   elseif sep == "." or sep == ":" then
@@ -1403,11 +1236,7 @@ function completion.at(checker: check.Checker, d: hover.Docs, document: check.Do
     context.types = node.kind == "TypeName"
     local receiver, small, delta = receiver_at(document, spliced, tokens, at - 1, context.types)
     if receiver ~= nil and small ~= nil then
-      -- A receiver is found in the probe text, which the reading is of, and nothing was edited since.
-      local now, moved = document.text, delta
-      if probed then now, moved = last.text, delta + shift end
-      local ground: Ground = { request = request, scope = scope, reading = last.reading, old = last.text, new = now,
-        alignment = aligned, rebound = rebound, tokens = small, delta = moved }
+      local ground: Ground = { request = request, scope = scope, reading = reading, tokens = small, delta = delta + shift }
       local typed = typed_node(ground, receiver)
       if typed ~= nil and typed.decl ~= nil then
         if context.types then
@@ -1421,7 +1250,7 @@ function completion.at(checker: check.Checker, d: hover.Docs, document: check.Do
         local held = stripped(typed.type)
         local text = held ~= nil and held.tag == "string"
         if typed.decl ~= nil and typed.decl.kind == "enum" and not typed.value then text = true end
-        local library = last.reading.program.globals["string"]
+        local library = reading.program.globals["string"]
         local decl: Types.Decl? = nil
         if library ~= nil then decl = library.decl end
         if text and decl ~= nil then

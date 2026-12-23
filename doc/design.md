@@ -161,7 +161,7 @@ kernel                               Linux; macOS
     malloc                           mimalloc, vendored, patched (Linux)
     lua 5.5                          vendored, patched (patch/)
     sqlite3, its ext/misc functions  vendored, patched (patch/)
-    miniz, curl, yyjson              vendored, patched (patch/)
+    miniz, yyjson                    vendored, patched (patch/)
     bzip2, xz, zstd, c-ares, expat,  vendored pristine
     nanopb, sha1dc, aws-lc
     regex                            the core's own C, a Pike VM
@@ -818,9 +818,7 @@ host's core alone unless given `-Dboot-cores=all`, and puts a
 placeholder script where each other core goes.
 
 a plain `bin/zig build boot` first asks git a question. is the tree's
-C the C of a release this host has or can fetch? it asks of the pinned
-release alone; under `COSMIC_BOOT_SEED=newest` it asks of the repository's
-newest too, whose binary only its own SHA256SUMS vouches for. where it is, the boot takes that
+C the C of the pinned release? where it is, the boot takes that
 release's core, installs the patched trees and runs the bridge itself,
 with no zig ([`internal/build/seeded_boot.tl`]). a core is a function of its C
 alone, and the tool written is the same bytes either way.
@@ -875,7 +873,9 @@ every run in cosmic's own tree fingerprints the tree first.
 a run of the tree's own tool elsewhere, in a project, checks the tool
 against the checkout it was built from. it checks once a process,
 before a file run or any verb but `sql` and the bare ones
-([`internal.build.reboot.checkout_exit`]). it goes on unchecked while another
+([`internal.build.reboot.checkout_exit`]). `lsp` checks as it starts, and over
+standard input and output again before each message that stages the
+project. it goes on unchecked while another
 run holds that checkout's rebuild lock or database. a copy of the
 tool, or a tool whose checkout is gone, is checked against nothing.
 
@@ -1295,12 +1295,12 @@ the build by name.
 
 vendored: Lua 5.5, the SQLite amalgamation and eight of its ext/misc
 extensions, miniz, bzip2, xz's liblzma (decoder and LZMA2
-encoder), zstd, c-ares, curl, yyjson, expat, nanopb, sha1dc,
+encoder), zstd, c-ares, yyjson, expat, nanopb, sha1dc,
 mimalloc, AWS-LC, Mozilla's CA bundle, the IANA time zone database's compiled
 `zoneinfo`, and tl. intended: argon2's reference implementation, built
 without threads. a library that needs a
 configuration header gets a hand-written one under `core/`
-(`curl_config.h`, `ares_config.h`, `xz_config/config.h`,
+(`ares_config.h`, `xz_config/config.h`,
 `expat_config.h`). AWS-LC needs none:
 [`internal/build/vendor_libs.zig`] names its sources
 and defines. it never gets one
@@ -1326,8 +1326,7 @@ their own:
   Apple Public Source License 2.0 (APSL-2.0), not c-ares' MIT license.
   only the macOS core includes it.
 - c-ares' `ares_sortaddrinfo.c` is BSD-3-Clause.
-- c-ares' `inet_ntop.c` and `inet_net_pton.c`, like curl's
-  `curlx/inet_ntop.c` and `inet_pton.c`, carry ISC's text.
+- c-ares' `inet_ntop.c` and `inet_net_pton.c` carry ISC's text.
 
 each PIN also names its component's SPDX license, and the notices a
 copy must travel with (`license`, `notice`). some of what the build
