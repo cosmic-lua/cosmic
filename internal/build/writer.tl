@@ -225,6 +225,14 @@ local insert_uses =
   "JOIN refs r ON r.source_hash = i.source_hash " ..
   "ORDER BY r.module, r.member, p.path, r.line"
 
+--- The places a declaration requires a module: uses with no symbol. A declaration's other uses are of types, which
+--- [`insert_uses`] leaves out.
+local insert_declared_requires <const> =
+  "INSERT OR IGNORE INTO out.uses (module, symbol, from_module, from_file, line) " ..
+  "SELECT r.module, r.member, i.path, i.file, r.line " ..
+  "FROM inputs i JOIN refs r ON r.source_hash = i.source_hash AND r.member = '' " ..
+  "WHERE " .. AnalysisSchema.declaration("i.kind") .. " ORDER BY r.module, i.path, r.line"
+
 --- The record-field uses build.receivers found while each planned
 --- module was compiled, kept under the compile's key: `w:add_file(...)`
 --- on a [`Zip.Writer`] is a use of `Writer.add_file` in [`cosmic.zip`].
@@ -432,11 +440,12 @@ local insert_typed_uses_reusing <const> =
   "ORDER BY r.module, r.member, p.path, r.line"
 
 --- The uses of the modules that stand, which both statements above
---- left out: each is a row of the base, whichever of the two wrote it.
+--- left out: each is a row of the base, whichever of the two wrote it. A
+--- declaration's are read anew ([`insert_declared_requires`]).
 local carry_uses <const> =
   "INSERT OR IGNORE INTO out.uses (module, symbol, from_module, from_file, line) " ..
   "SELECT module, symbol, from_module, from_file, line FROM prev.uses " ..
-  "WHERE from_module IN " .. reused_modules
+  "WHERE from_module IN " .. reused_modules .. " AND from_file NOT GLOB '*.d.tl'"
 
 --- What the shipped database is a function of, as one hash: this run's
 --- plan with each module's file, the declarations, fingerprints,
@@ -831,9 +840,9 @@ end
 local function extraction(reusing: boolean): {string}
   if reusing then
     return { insert_catalog_extracted, insert_docs_reusing, insert_uses_reusing,
-      insert_typed_uses_reusing, carry_uses, insert_examples }
+      insert_typed_uses_reusing, carry_uses, insert_declared_requires, insert_examples }
   end
-  return { insert_catalog_extracted, insert_docs, insert_uses, insert_typed_uses, insert_examples }
+  return { insert_catalog_extracted, insert_docs, insert_uses, insert_typed_uses, insert_declared_requires, insert_examples }
 end
 
 --- Fills `temp.reused` ([`make_reused`]) from the base, and returns

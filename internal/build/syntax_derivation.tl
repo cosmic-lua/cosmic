@@ -34,7 +34,7 @@ local record Derivation
     --- a checker reads in place of anything.
     stub: Stub.Made?
     --- Each place its text requires a module, one for a line, as a reference to the module itself (`member` ""). A
-    --- `require` that the parser adds for another construct has no place, and is none of these.
+    --- `local schema`, which requires cosmic.sqlite with no `require` written, has no place and is none of these.
     required: {Analyzer.Reference}
     --- The tests, the policy, the catalog, the docs, the examples, the references and the bound names.
     analysis: Analyzer.Analysis

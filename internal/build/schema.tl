@@ -186,7 +186,8 @@ local DOCS <const> = "CREATE TABLE docs " .. [[(id INTEGER PRIMARY KEY,
                line INTEGER NOT NULL)]]
 
 -- Each place a module's code uses another's `symbol`, or requires the
--- module itself: `symbol` is "" for a `require`.
+-- module itself: `symbol` is "" for a `require`, a declaration's too. A
+-- template's are those of the code it compiles to.
 local USES <const> = "CREATE TABLE uses " .. [[(module TEXT NOT NULL,
                      symbol TEXT NOT NULL,
                      from_module TEXT NOT NULL,

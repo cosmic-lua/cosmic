@@ -205,7 +205,8 @@ function Node.require_sites(chunk: Ast.Chunk, every?: boolean): {Node.Site}
   local nodes: mut {integer: Ast.Base} = {}
   Node.walk(chunk, function(node: Ast.Node)
     local base = Node.base(node)
-    if wanted[base.id] == true then nodes[base.id] = base end
+    -- A `local schema` requires cosmic.sqlite with no `require` written.
+    if wanted[base.id] == true and node.kind ~= "Class" then nodes[base.id] = base end
   end)
   local seen: mut {string: boolean} = {}
   local out: mut {Node.Site} = {}
