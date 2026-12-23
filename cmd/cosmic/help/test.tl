@@ -164,7 +164,7 @@ local command: Flags.Command = {
         "fails the test that passes it (COSMIC_TEST_CHECK_TYPES=1)" },
     ["--mutate"] = { value = "file", about = "for each refusal of this Teal file (an `if` or `elseif` whose body is one " ..
         "`return nil, ...`, `return false`, `error(...)` or return of a call named for a refusal), turn its " ..
-        "condition off, run the tests that reach the file (or the selectors), nearest first, until one fails, and " ..
+        "condition off, run the tests that may reach it (of the selectors, if any), nearest first, until one fails, and " ..
         "say on stdout whether a test caught it; `file:12,40` mutates those lines alone. It edits the file in " ..
         "place and puts it back. A comment line `-- mutation: redundant: <why>` or `-- mutation: race: <why>` " ..
         "above a refusal accepts its survival. Fails (status 1) where a refusal survives unaccepted, or an " ..

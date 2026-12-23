@@ -16,8 +16,9 @@
 ---
 --- That run also says which lines of the file each test reached ([`internal.build.test_reached`]). A mutant differs from
 --- the file only where its refusal's condition holds, so of a stage it runs only the tests that reached the refusal, and
---- those that may have reached it unseen: a test that starts processes is not told by line, and is left out only where
---- none of them read the module. A mutant that no test of a stage reached is let through without a run.
+--- those that may turn on it unseen: one that copies its process, or may read the file; and one that starts this
+--- program, unless each of its processes told that it read none of the module. A mutant that no test of a stage reached
+--- is let through without a run. The lines are those of one run: a refusal that only a race reaches may be missed.
 ---
 --- A mutant can lose a narrowing the lines after it need (`if x == nil then return nil, why end` before `x.field`), so
 --- the checker refuses it. In cosmic's own tree the run then marks each finding it was told of
@@ -481,8 +482,42 @@ function mutate.child_environment(env: {string: string}): mut {string: string}
   return out
 end
 
---- Runs `cosmic test` on `tests`, as this program, for at most `seconds`; with `bail`, to the first that fails. The
---- run writes which lines of the file each test reached to `into`, where that is given.
+--- How a run of this program is started.
+local record Command
+  argv: {string}
+  env: mut {string: string}
+  fds: {integer: integer | string}
+end
+
+--- What starts this program with `words`; nil and why where it cannot. With `on_disk` that is the program at this one's
+--- path, and otherwise this one as it was started.
+---
+--- The two differ in cosmic's own tree once a mutant has run, which left its build there. A run of the file as it is
+--- must start that one, which finds itself stale and builds the tree's again: this one is as the tree is, so it would
+--- build nothing, and its tests would start the mutant's program. A mutant's run starts this one, whose code holds
+--- every refusal.
+local function command(words: {string}, on_disk: boolean): Command?, string
+  if not on_disk then
+    local argv, env, fds = Proc.relaunch_command(words, nil, nil, false)
+    if argv == nil then return nil, tostring(env) end
+    return { argv = argv, env = mutate.child_environment(env or Env.all()), fds = fds }, ""
+  end
+  local program, why = Proc.executable()
+  if program == nil then return nil, tostring(why) end
+  local argv: mut {string} = { program }
+  for _, word in ipairs(words) do
+    argv[#argv + 1] = word
+  end
+  local env: mut {string: string} = {}
+  for name, value in pairs(mutate.child_environment(Env.all())) do
+    -- Less what hands a child this process's own program.
+    if name:sub(1, 16) ~= "COSMIC_PORTABLE_" then env[name] = value end
+  end
+  return { argv = argv, env = env, fds = {} }, ""
+end
+
+--- Runs `cosmic test` on `tests` for at most `seconds`; with `bail`, to the first that fails. With `into`, a run of the
+--- file as it is, which writes there which lines of the file each test reached.
 local function run_tests(options: mutate.Options, tests: {string}, bail: boolean, into?: string): mutate.Ran?, string
   local words: mut {string} = { "test" }
   if bail then words[#words + 1] = "--bail" end
@@ -492,14 +527,13 @@ local function run_tests(options: mutate.Options, tests: {string}, bail: boolean
   for _, test in ipairs(tests) do
     words[#words + 1] = test
   end
-  -- Past the launcher, as this process was started: the child's verb finds the tree's tool stale once a mutant is
-  -- written, and rebuilds it, as any verb of the tree's own tool does.
-  local argv, env, fds = Proc.relaunch_command(words, nil, nil, false)
-  if argv == nil then return nil, "cannot start this program again: " .. tostring(env) end
-  local given = mutate.child_environment(env or Env.all())
-  if into ~= nil then TestReached.ask(given, { file = options.file, into = into }) end
-  local result, trouble = Child.run(argv, { cwd = options.root, env = given,
-    fds = fds, stdout = "capture",
+  -- The child's verb finds the tree's tool stale once the file moved, and rebuilds it, as any verb of the tree's own
+  -- tool does.
+  local start, why = command(words, into ~= nil)
+  if start == nil then return nil, "cannot start this program again: " .. why end
+  if into ~= nil then TestReached.ask(start.env, { file = options.file, into = into }) end
+  local result, trouble = Child.run(start.argv, { cwd = options.root, env = start.env,
+    fds = start.fds, stdout = "capture",
     stderr = "capture", timeout_ns = Clock.seconds(options.seconds) })
   if result == nil then return nil, tostring(trouble) end
   return { ok = result.ok, timed_out = result.timed_out == true, code = result.code,
@@ -548,6 +582,8 @@ local function prove(options: mutate.Options, path: string, record: string, orig
   local _, _ = logger.summary("test", "--mutate: the tests on the file as it is" ..
       (if #stages.list > 1 then ", stage " .. tostring(at) .. " of " .. tostring(#stages.list) else "" end))
   while #stage.tests > 0 do
+    -- What a run that was killed left may tell of another file.
+    local _, _ = Fs.remove(into)
     local base, trouble = run_tests(options, stage.tests, stages.named, into)
     local told, _ = Fs.read(into)
     local _, _ = Fs.remove(into)
@@ -619,7 +655,7 @@ local function try(options: mutate.Options, path: string, record: string, origin
     end
     -- A test that did not take the refusal's arm does the same on its mutant, so it is not run.
     local reached = stage.reached
-    local tests = if reached ~= nil then TestReached.of_lines(reached, site.first, site.last) else stage.tests end
+    local tests = if reached ~= nil then TestReached.of_lines(reached, site.first, site.last, stage.tests) else stage.tests end
     if #tests == 0 then
       if verdict == nil then
         verdict = mutate.judged(site, { ok = true, timed_out = false, output = "" })
@@ -671,7 +707,7 @@ local function try(options: mutate.Options, path: string, record: string, origin
     return nil, "no test is left to judge " .. options.file
   end
   if verdict.kind == "survived" and not judged_by_test then
-    return { site = site, kind = "survived", detail = verdict.detail .. " (no test reaches it)" }, ""
+    return { site = site, kind = "survived", detail = verdict.detail .. " (no test run reached it)" }, ""
   end
   return verdict, ""
 end

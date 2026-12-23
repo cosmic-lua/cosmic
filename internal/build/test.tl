@@ -2897,18 +2897,30 @@ local function write_reached(ctx: Run, asked: TestReached.Asked)
     end
   end
   local module: string? = nil
+  -- The lines of each module that may copy the process of the test that runs them.
+  local forks: mut {string:{integer}} = {}
   for _, m in ipairs(assert(ctx.result).modules) do
     if m.file == asked.file then module = m.path end
+    local source, _ = Fs.read(assert(ctx.root) .. "/" .. m.file)
+    local lines = TestReached.fork_lines(source or "")
+    if #lines > 0 then forks[m.path] = lines end
   end
   local tests: mut {TestReached.Test} = {}
   if module ~= nil then
     local lines_of = function(path: string): {integer}?, string
       return instruction_lines_of(rec, path)
     end
+    local function lines_in(row: string, path: string): {integer:boolean}?
+      return TestHits.lines_in(row, path, rec.taking.identities, lines_of, codes_of(rec))
+    end
     for _, m in ipairs(assert(ctx.selected_modules)) do
       -- A module whose requirement the host does not meet runs no test, and reaches nothing.
       local names: {string} = {}
       if rec.unmet[m.path] == nil then names = chosen_tests(selected_tests, m) end
+      local forking: mut {string} = {}
+      for _, path in ipairs(rec.closures[m.path] or {}) do
+        if forks[path] ~= nil then forking[#forking + 1] = path end
+      end
       for _, name in ipairs(names) do
         local id = m.path .. " " .. name
         local parts, run_at_ns = by_test[id], stood[id]
@@ -2919,8 +2931,14 @@ local function write_reached(ctx: Run, asked: TestReached.Asked)
           if kept ~= nil then row = kept:text(1) end
         end
         local lines: {integer:boolean}? = nil
-        if row ~= nil and not test_key.may_run(rec, m, id, module) then
-          lines = TestHits.lines_in(row, module, rec.taking.identities, lines_of, codes_of(rec))
+        if row ~= nil and not test_key.may_turn_on(rec, m, id, module, asked.file) then
+          lines = lines_in(row, module)
+          for _, path in ipairs(forking) do
+            local ran = lines_in(row, path)
+            for _, line in ipairs(forks[path] or {}) do
+              if ran == nil or ran[line] == true then lines = nil end
+            end
+          end
         end
         tests[#tests + 1] = { selector = TestReached.selector(m.file, name), lines = lines }
       end

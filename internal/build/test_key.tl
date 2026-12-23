@@ -1510,14 +1510,20 @@ local function observed_keep(rec: Recording, rest_key: string, key: string?, pas
   if not kept and observed.unkept == "" then observed.unkept = tostring(trouble) end
 end
 
---- Whether a process that the test `id` of `m` starts may run code of the module `path`, which no line of the test's own
---- hits tells: not where its worker is kept from running the program ([`tool_use`]), nor where the processes of its last
---- pass told what they read of the program and `path` is not among it. Any other test may: one whose reads are not
---- known, and any that runs a program that does not carry `path`, which it can only have been given as a file.
-function test_key.may_run(rec: Recording, m: Module, id: string, path: string): boolean
-  local use = tool_use(rec, m)
-  if use == "forbidden" then return false end
-  if use == "sealed" or #(assert(rec.effective[m.path]).caches or {}) > 0 then return true end
+--- Whether the test `id` of `m` may turn on the module `path`, written in `file`, by more than its own hits tell: it may
+--- read the file, or a store that holds its text, or a process it starts may run the module's code. None does where its
+--- worker is kept from running the program ([`hold_of`]), nor where the processes of its last pass told what they read
+--- of the program and `path` is not among it. Any other test may: one whose reads are not known, and any that runs a
+--- program that does not carry `path`, which it can only have been given as a file. A copy a test makes of its own
+--- process is not told here.
+function test_key.may_turn_on(rec: Recording, m: Module, id: string, path: string, file: string): boolean
+  local effective = assert(rec.effective[m.path])
+  if effective.store or effective.store_text == true then return true end
+  for _, read in ipairs(effective.reads) do
+    if read == "." or Fs.within(file, read) then return true end
+  end
+  if hold_of(rec, m) == "forbid" then return false end
+  if tool_use(rec, m) == "sealed" or #(effective.caches or {}) > 0 then return true end
   local parts = parts_of(rec)
   if parts == nil or parts.rows[path] == nil then return true end
   local rest_key = rest_key_of(rec, m, id, parts)

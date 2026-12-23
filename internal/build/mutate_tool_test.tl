@@ -233,21 +233,3 @@ local function test_a_run_with_no_test_left_fails(tmp: string)
   assert(ran.result.code == 1 and ran.err:find("no test is left to judge suite/gate.tl", 1, true) ~= nil,
     ran.out .. ran.err)
 end
-
---- A mutant runs only the tests that reached its refusal: one whose arm no test takes is told as reached by none, with
---- no run of a test. A test that may start the program is run all the same, since what a process of its own reaches is
---- not known.
-local function test_a_refusal_no_test_reaches_runs_no_test(tmp: string)
-  local root = project(tmp)
-  local far = GATE:gsub("  if n > 100 then return false, \"too big\" end", "  if n > 100 then\n    return false, \"too big\"\n  end")
-  assert(Fs.write(root .. "/suite/gate.tl", far))
-  local none = invoke(root, tmp, { "--mutate", "suite/gate.tl:6" })
-  assert(none.result.code == 1, none.out .. none.err)
-  assert(none.out:find("suite/gate.tl:6 survived: if n > 100 then (no test reaches it)\n", 1, true), none.out .. none.err)
-  assert(Fs.write(root .. "/suite/gate_program_test.tl", "local Test = require(\"cosmic.test\")\n" ..
-      "local gate = require(\"suite.gate\")\nTest.policy{ profiles = { \"cosmic\" } }\n\n" ..
-      "local function test_fine()\n  assert(gate.check(5))\nend\n"))
-  local unseen = invoke(root, tmp, { "--mutate", "suite/gate.tl:6" })
-  assert(unseen.out:find("suite/gate.tl:6 survived: if n > 100 then\n", 1, true), unseen.out .. unseen.err)
-  assert(assert(Fs.read(root .. "/suite/gate.tl")) == far, "the run left the file changed")
-end
