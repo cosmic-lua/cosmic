@@ -135,6 +135,11 @@ local function test_a_refused_write_names_the_cap_the_worker_was_started_under()
     assert(moved["ok"] == false and tostring(moved["error"]):find("--grant cosmic:rwc", 1, true) ~= nil and
         tostring(moved["error"]):find("write the file at its new path", 1, true) ~= nil, shown(moved))
   end
+  -- The launcher, which no grant reopens, gets no such advice.
+  local launcher = assert(Worker.run(w, "Fs.rename(\"free.tl\", \"bin/cosmic\")!\n", { cwd = dir, policy = p, seconds = 60 }))
+  local kept = tostring(launcher["error"])
+  assert(launcher["ok"] == false and kept:find("no --grant", 1, true) ~= nil and
+      kept:find("write the file", 1, true) == nil, shown(launcher))
   -- A name that holds the words of a rename is not taken for another path.
   local odd = assert(Worker.run(w, "Fs.rename(\"free.tl\", \"/usr/a: rename to cosmic/b\")!\n",
     { cwd = dir, policy = p, seconds = 60 }))

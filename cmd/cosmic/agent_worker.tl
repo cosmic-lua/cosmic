@@ -656,8 +656,8 @@ local REFUSED <const> = if Sandbox.on_macos() then sys.EPERM else 30 end
 --- What `value`, which a snippet raised, says: where that is a file and why a write of it was refused, as a call of Fs
 --- fails (`cosmic/x.tl: Read-only file system`), and the sandbox holds the file read-only beneath one of `held`, which
 --- name holds it and the --grant that reopens it too, as Host.write says ([`Policy.held_why`]). A rename into or out of
---- what a mount holds fails as one between two file systems does, and still does where a grant reopens it, so what to do
---- instead is said too.
+--- what a mount holds fails as one between two file systems does, and still does under a grant of that name alone, so
+--- what to do then is said too.
 local function raised(value: any, held: {string}): string
   local said = String.as_utf8(tostring(value))
   local why = Failure.system(REFUSED)
@@ -674,7 +674,7 @@ local function raised(value: any, held: {string}): string
   local from, to = before:match("^(.-): rename to (.*)$")
   local paths = { ((from or before):gsub("^.*: ", "")) }
   if to ~= nil then
-    if to:find(": ", 1, true) ~= nil then return said end
+    if to:find(": rename to ", 1, true) ~= nil then return said end
     paths = { paths[1]!, to }
   end
   -- The policy module is loaded only for a refused write; where it cannot be, the failure is told as it is.
@@ -688,8 +688,11 @@ local function raised(value: any, held: {string}): string
     return told
   end)
   if not ok or holds == "" then return said end
-  return said .. holds .. (if crosses then "; no rename crosses its edge even then: write the file at its new path, " ..
-      "and remove the old one" else "" end)
+  if not crosses or holds:find("the person reopens it", 1, true) == nil then
+    return said .. holds
+  end
+  return said .. holds .. "; with a grant of one name alone, a rename into or out of it still fails: write the file at " ..
+    "its new path and remove the old one"
 end
 
 --- The response line to the request `line` holds, checked by `kept` and run within `capture`, its calls sent on `channel`;
