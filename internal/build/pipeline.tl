@@ -142,7 +142,7 @@ local record Pipeline
     --- the results declared is as often mended in the declaration, which a finding of the other module would rest on.
     --- Absent for a module that was written.
     standing: mut {string: boolean}
-    --- The modules the caller has yet to write, as it last said ([`Pipeline.forget`]); nil before it has said, and what the first
+    --- The modules the caller has yet to write: the table it last gave [`Pipeline.forget`]; nil before it has said, and what the first
     --- module requires is then held until it does.
     mut rest?: {string: boolean}
   end
@@ -975,7 +975,8 @@ end
 local paced: Paced = {}
 
 --- Retires every module `built` holds but those `rest` names: what a copy of the process that compiles some of the
---- tree's modules calls after each, having lowered modules it will never write.
+--- tree's modules calls after each, having lowered modules it will never write. A module compiled after it retires what
+--- it requires as it goes, but those `rest` names then: the caller may take from `rest`, and adds none to it.
 function Pipeline.forget(built: Pipeline.Built, rest: {string: boolean})
   built.rest = rest
   built.build:retire_all(function(held: Driver.Outcome): boolean
@@ -1389,8 +1390,8 @@ function Pipeline.kept_alone(file: string, options: Pipeline.Options, tests?: bo
       if plain == true then return check(text) end
       if options.lax ~= true then return check(text) end
       -- A text with calls to splice is checked alone, which binds what it implies already.
-      -- TODO: resolve its calls in the kept build, now that [`TreeProgram.splice`] leaves no second build behind, once a
-      -- program run in rounds with such calls is shown to be slow.
+      -- TODO: a text with calls to splice is checked in a new build each time. The kept build could take it, here and in
+      -- `check`: [`TreeProgram.splice`] leaves no second build behind.
       if RecordSplices.mentions(text) then return check(text) end
       return Pipeline.implied(check(text), file, text, check)
     end,

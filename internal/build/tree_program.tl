@@ -105,7 +105,8 @@ function TreeProgram.reserved(entries: {{string}}, names: {string: boolean}): st
   return Driver.reserved(entries, skipped, names)
 end
 
---- The modules are lowered one at a time, each after what it requires, and each is retired at once. Lowered together, as
+--- The modules are lowered one at a time (those of a cycle together), each after what it requires, and each but those of
+--- `rest` is retired at once. Lowered together, as
 --- the module's own lowering would, the closure of one held the syntax of all its modules at once: 300 MB of
 --- internal.build.lsp.session_fixture's in each copy of a `cosmic check` fan, which keeps the pages, half empty, to its
 --- end.
@@ -154,7 +155,8 @@ function TreeProgram.splice(build: Driver.Build, module: string, file: string): 
     return {}, ""
   end
   -- The calls are read of the module lowered as it stands, which the build then forgets for the text resolved, with
-  -- the modules that require it (a cycle); the others it requires stay lowered.
+  -- the modules that require it (a cycle). The others it requires stay lowered, unless the replacement begins a new
+  -- program.
   local found = RecordSplices.splices(build, module, file, read.text)
   if found.refusal ~= "" then
     return nil, found.refusal
