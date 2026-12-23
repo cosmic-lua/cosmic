@@ -353,6 +353,10 @@ local function test_a_stage_of_a_template_moves_the_compile_key_with_the_module_
   assert(moved("u", { ["m.tl"] = m, ["u.tl"] = user }, writes((m:gsub("s: string", "s: integer")))), "the function's type")
   assert(not moved("u", { ["m.tl"] = m, ["u.tl"] = user }, writes((m:gsub("return s\n", "return s .. s\n")))), "its body")
   assert(moved("u", { ["u.tl"] = user }, writes(m)), "the module added")
+  -- A literal that is no template, whose words name a module the source does not require: `moved` holds the keys kept to
+  -- those made of everything.
+  local plain = "local function f(s: string): string\n  return s\nend\nreturn f(\"{{.b | m.f}}\")\n"
+  assert(not moved("u", { ["m.tl"] = m, ["u.tl"] = plain }, writes((m:gsub("s: string", "s: integer")))), "no template")
   assert(moved("u", { ["m.tl"] = m, ["u.tl"] = user }, function(root: string)
     assert(Fs.remove(root .. "/m.tl"))
   end), "the module gone")

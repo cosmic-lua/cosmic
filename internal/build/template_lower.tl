@@ -201,8 +201,9 @@ function Lower.lower(text: string, name: string, chunk: Ast.Chunk, takes: Source
   if #calls == 0 and #loose == 0 then return nil end
   local Template = require("cosmic.template")
   -- A `require` that only the lowered text has is one the build does not follow, so a stage names a module that the
-  -- source requires.
-  local modules: mut {string: boolean} = {}
+  -- source requires, or the source's own.
+  local own = name:gsub("%.tl$", ""):gsub("/init$", ""):gsub("/", ".")
+  local modules: mut {string: boolean} = { [own] = true }
   for _, r in ipairs(chunk.requires) do
     modules[r.module] = true
   end

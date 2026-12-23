@@ -36,8 +36,9 @@
 --- itself, as a `.d.tl` or `local record M ... end return M` does: one that
 --- returns a value is refused on the `{{type}}`'s line, saying so.
 ---
---- A stage is a function by import path, whose module the generated
---- source requires; composing one template in another is a stage naming
+--- A stage is a function by import path, whose module the source generated
+--- from a `.tmpl` requires (a file that gives [`Template.text`] a template
+--- requires it itself); composing one template in another is a stage naming
 --- its `render`. A stage returns exactly one value, wherever it stands:
 --- one declared to return a fixed number of values above one is a type
 --- error on the template's line, so a function that can fail (`nil,

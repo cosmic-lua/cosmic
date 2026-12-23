@@ -201,15 +201,20 @@ local function read_tokens(tokens: Lexer.Tokens, first: integer, last: integer, 
 end
 
 --- Adds to `uses` the function of each stage (`| module.path.f`) of the templates written in the calls of `chunk`: the
---- build writes a call of it there ([`internal.build.template_lower`]), of a module the source requires. Which functions
---- take a template is not known here, so any literal with a slot that is first in a call is taken for one.
+--- build writes a call of it there ([`internal.build.template_lower`]). Which functions take a template is not known
+--- here, so any literal with a slot that is first in a call is taken for one, where the source requires the module: a
+--- template's stage of another is refused.
 local function read_stages(chunk: Ast.Chunk, uses: Words)
+  local required: mut {string: boolean} = {}
+  for _, r in ipairs(chunk.requires) do
+    required[r.module] = true
+  end
   Ast.walk(chunk, function(node: Ast.Node): boolean
     local literal: Ast.Exp? = if node.kind == "Call" then node.args[1] else nil end
     if literal ~= nil and literal.kind == "String" and literal.value:find("{{", 1, true) ~= nil then
       for stage in literal.value:gmatch("|%s*([%a_][%w_.]*)") do
         local module, member = stage:match("^(.+)%.([^.]+)$")
-        if module ~= nil and member ~= nil then
+        if module ~= nil and member ~= nil and required[module] == true then
           uses.held[module .. " " .. member] = true
         end
       end
