@@ -283,6 +283,40 @@ local function test_a_held_dot_git_goes_with_the_last_run()
   assert(Fs.status(filled .. "/.git")!.is_dir)
 end
 
+--- A grant is made by its real path, and refused through a link an earlier
+--- run's snippet may have left: one that leads out of the working directory,
+--- the kept home or another grant. Beneath none of those a link is followed.
+local function test_a_grant_through_a_link_out_of_what_is_granted_is_refused()
+  local dir, open, away, home = assert(Fs.absolute(scratch())), assert(Fs.absolute(scratch())),
+    assert(Fs.absolute(scratch())), assert(Fs.absolute(scratch()))
+  assert(Fs.mkdirs(away .. "/in"))
+  assert(Fs.mkdirs(open .. "/in"))
+  for _, at in ipairs({ dir, open, home }) do
+    assert(Fs.symlink(away, at .. "/out"))
+  end
+  assert(Fs.symlink("in", open .. "/inner"))
+  local function asked(mode: string, path: string, opened?: string): Sandbox.Policy?, string
+    local grants: mut {Sandbox.Path} = { { path = path, letters = "rw" } }
+    if opened ~= nil then grants[#grants + 1] = { path = open, letters = opened } end
+    return Policy.of(dir, { mode = mode, network = false, home = home, grants = grants })
+  end
+  for _, mode in ipairs({ "write", "read" }) do
+    for _, path in ipairs({ "out/in", dir .. "/out", home .. "/out/in" }) do
+      local p, why = asked(mode, path)
+      assert(p == nil and why:find("--grant " .. path .. ": reached through the link", 1, true) ~= nil, mode .. " " .. path .. ": " .. why)
+    end
+    for _, opened in ipairs({ "rwc", "r" }) do
+      local p, why = asked(mode, open .. "/out/in", opened)
+      assert(p == nil and why:find("reached through the link", 1, true) ~= nil, opened .. ": " .. why)
+      local inside = assert(asked(mode, open .. "/inner", opened))
+      assert(allows(inside, open .. "/in/f", "rw"), opened)
+    end
+    -- Granted alone, the link is beneath no grant: a name of the person's own.
+    local alone = assert(asked(mode, open .. "/out/in"))
+    assert(allows(alone, away .. "/in/f", "rw") and not allows(alone, away .. "/f", "r"))
+  end
+end
+
 --- A grant that reaches what is kept out, or holds it, is refused: no tool may change the sessions or the MCP config.
 local function test_a_grant_over_what_is_kept_out_is_refused()
   local dir, kept = scratch(), scratch()
