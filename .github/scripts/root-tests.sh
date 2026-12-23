@@ -21,7 +21,7 @@ status=0
 timeout 900 "$tool" test cosmic/child_policy_cosmic_test.tl cosmic/child_policy_user_test.tl \
   cosmic/child_policy_root_user_test.tl cosmic/child_policy_isolate_test.tl \
   cosmic/child_policy_grants_test.tl cosmic/child_policy_overflow_link_test.tl \
-  cmd/cosmic/sandbox_seal_tool_test.tl cmd/cosmic/sandbox_nest_tool_test.tl \
+  cmd/cosmic/sandbox_test.tl cmd/cosmic/sandbox_seal_tool_test.tl cmd/cosmic/sandbox_nest_tool_test.tl \
   ci/bootstrap_test.tl:test_a_stamp_another_user_owns_is_not_taken \
   internal/build/entrypoint_test.tl:test_a_kept_answer_another_user_owns_is_not_taken || status=$?
 if [ "$status" -ne 0 ]; then
