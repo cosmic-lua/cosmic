@@ -216,6 +216,11 @@ local record Scopes
   --- costs the number of bindings; ask it for a few places, not for every token.
   in_scope: function(scoped: Scoped, at: integer): {string: Var}
 
+  --- `name`, or where a name the program declares or a global it uses begins with it, `name` with as many `_` after it as
+  --- make it longer than any that does: a variable a generator writes under it, or under it with more after it, hides none
+  --- of the program's.
+  unused_name: function(scoped: Scoped, name: string): string
+
   --- The type names a program may use with no declaration.
   primitives: {string: boolean}
 
@@ -1613,6 +1618,21 @@ function Scopes.in_scope(scoped: Scopes.Scoped, at: integer): {string: Scopes.Va
     end
   end
   return out
+end
+
+function Scopes.unused_name(scoped: Scopes.Scoped, name: string): string
+  local longest = -1
+  for _, var in ipairs(scoped.list) do
+    if var.name:sub(1, #name) == name then
+      longest = math.max(longest, #var.name - #name)
+    end
+  end
+  for used in pairs(scoped.globals) do
+    if used:sub(1, #name) == name then
+      longest = math.max(longest, #used - #name)
+    end
+  end
+  return name .. ("_"):rep(longest + 1)
 end
 
 local codes: mut {Scopes.Code} = {}
