@@ -1577,8 +1577,8 @@ end
 --- After a first hello (`later`) one that names no server is a hello
 --- whatever follows its extensions: only the few handshake records of a TLS
 --- client are read there, not another protocol's bytes. A client certificate
---- of TLS 1.2 that goes on in a second record may still be taken for a hello,
---- by a chance of about one in 250.
+--- of TLS 1.2 so long that it goes on in a second record may still be taken
+--- for a hello, where that record begins with the byte 1 (about one in 60).
 local function judge_part(shape: HelloShape, later: boolean): boolean?
   local part, bytes = shape.part, shape.bytes
   shape.bytes = ""
@@ -1772,8 +1772,10 @@ function relay_wire.hello_watch(first?: relay_wire.Hello): relay_wire.HelloWatch
           else
             local length = string.unpack(">I2", data, at + 3)
             -- At a change_cipher_spec s2n drops what it has of a hello, and
-            -- other servers go on with it: one begun may not go on past it.
-            if kind == 20 and length == 1 and (st.hello.part > 1 or st.hello.bytes:byte(1) == 1) then
+            -- other servers go on with it: one begun may not go on past it,
+            -- nor may the first bytes of any message, which s2n may hold as
+            -- the rest of a hello.
+            if kind == 20 and length == 1 and (st.hello.part > 1 or st.hello.bytes ~= "") then
               return found("a change_cipher_spec record inside a ClientHello")
             end
             at = at + 5

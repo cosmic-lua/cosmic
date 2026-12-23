@@ -1453,6 +1453,12 @@ local function test_a_hello_may_not_go_on_past_a_change_cipher_spec()
       assert(Wire.hello_watch():feed(begun .. ccs .. rest) ~= nil, tostring(size))
     end
   end
+  -- What the watch takes for no hello, a server may still wait for the rest of.
+  local broken = Fixture.records("\1\0\0\60\3\3" .. ("r"):rep(32) .. "\255")
+  for _, few in ipairs({ "\2", "\2\0", "\0\0\0" }) do
+    assert(after_the_first(broken .. Fixture.records(few) .. ccs) ~= nil, ("%q"):format(few))
+    assert(Wire.hello_watch():feed(broken .. Fixture.records(few) .. ccs) ~= nil, ("%q"):format(few))
+  end
   assert(after_the_first(ccs .. Fixture.records(whole) .. ccs) == nil)
 end
 
