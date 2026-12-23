@@ -2732,6 +2732,7 @@ local function test_only_a_push_reports_the_check_main_requires()
   assert(table.concat(filters.branches or {}, " ") == "main train/**" and filters.tags == nil,
     "a push of another branch, or a tag, runs CI")
   local gate = assert(job_of(ci.jobs, "ci").name, "the gate has no name")
+  assert(gate:find("'gate' }}$") ~= nil, "Report.is_join (ci/report.tl) does not know the gate by " .. gate)
   for event, name in pairs({ push = "ci", pull_request = "gate", workflow_dispatch = "gate", schedule = "gate" }) do
     assert(evaluate(gate, {}, event, "refs/heads/train/1") == name, event .. "'s gate is named otherwise")
   end

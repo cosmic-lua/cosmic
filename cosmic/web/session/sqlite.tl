@@ -10,7 +10,8 @@
 --- ([`Rand.entropy`]), and the cookie holds only it: an unguessable id is
 --- the credential, so there is nothing to sign. The table keeps the
 --- SHA-256 of the id, so a copy of the database (a backup, an injection)
---- holds no live cookie.
+--- holds no live cookie. What the sessions hold is there as JSON, in the
+--- clear.
 ---
 --- Each session also has a public id, 96 random bits that are not a
 --- credential and that a regeneration keeps, so an app can list the
@@ -561,7 +562,7 @@ function SessionSqlite.store(db: Sqlite.Handle, opts?: SessionSqlite.Options): (
   local ok, why = migrate(db, name)
   if not ok then return nil, Failure.within(why, "sessions") end
   local store: Session.Store = {
-    load = load_session, save = save_session, destroy = destroy_session, revocable = true,
+    load = load_session, save = save_session, destroy = destroy_session, revocable = true, on_server = true,
     seen = if seen_interval ~= nil then seen_session else nil end,
   }
   backings[store] = { db = db, table = name, sweep_interval = o.sweep_interval or 600,

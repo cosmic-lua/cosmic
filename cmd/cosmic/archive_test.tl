@@ -25,7 +25,7 @@ local ShapeFixture = require("internal.build.shape_fixture")
 --- a while.
 local fs_fields = Fs as {string:any} -- checked: cast_refused
 
---- One member of `list --json`'s array. `mtime` is a `number`, which
+--- One line of `list --json`. `mtime` is a `number`, which
 --- keeps an integer and a float apart where `integer` would read 5.0 as 5.
 local record Row
   path: string
@@ -37,9 +37,9 @@ local record Row
 end
 local ROW <const> = Shape.record_of("Row")
 
---- `list --json`'s array, checked against [`Row`].
+--- `list --json`'s lines, each checked against [`Row`].
 local function rows_of(text: string): {Row}
-  return ShapeFixture.list(text, ROW.spec)
+  return ShapeFixture.lines(text, ROW.spec)
 end
 
 --- One run: `words` after `cosmic archive`, `stdin` standing in for
@@ -157,7 +157,7 @@ local function test_list_prints_path_size_mode_and_type_for_each_format(tmp: str
   end
 end
 
-local function test_list_json_is_an_array_of_objects_for_each_format(tmp: string)
+local function test_list_json_is_an_object_a_line_for_each_format(tmp: string)
   for format, path in pairs(each_format(tmp)) do
     local ran = run({ "list", "--json", path })
     assert(ran.code == 0 and ran.err == "", format .. ": " .. ran.err)
@@ -169,11 +169,11 @@ local function test_list_json_is_an_array_of_objects_for_each_format(tmp: string
   end
 end
 
-local function test_list_json_of_an_empty_archive_is_an_empty_array(tmp: string)
+local function test_list_json_of_an_empty_archive_prints_nothing(tmp: string)
   local path = make_zip(tmp .. "/empty.zip", {})
   local ran = run({ "list", "--json", path })
   assert(ran.code == 0, ran.err)
-  assert(ran.out == "[]\n", ran.out)
+  assert(ran.out == "", ran.out)
   assert(run({ "list", path }).out == "")
 end
 

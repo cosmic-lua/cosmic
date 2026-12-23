@@ -1125,13 +1125,15 @@ function sql.run(argv: {string}, root?: string, output?: sql.Output, stdin?: bar
     return refuse(words_trouble)
   end
   local make: (function(whole: boolean): Writer)? = nil
-  local format = parsed.values["--to"]
+  local as_json = parsed.set["--json"] == true
+  local format = if as_json then "ndjson" else parsed.values["--to"] end
   if format ~= nil then
-    if #(parsed.all["--to"] or {}) > 1 then
-      return refuse("give --to once")
+    local given = #(parsed.all["--to"] or {})
+    if given > 1 or as_json and given > 0 then
+      return refuse(if as_json then "give --json or --to, not both" else "give --to once" end)
     end
     if statement == "" then
-      return refuse("--to writes a statement's rows: give one")
+      return refuse((if as_json then "--json" else "--to" end) .. " writes a statement's rows: give one")
     end
     -- Flags.parse held --to to its choices, the writers' names.
     make = assert(writers[format])

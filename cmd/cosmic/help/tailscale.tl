@@ -37,8 +37,8 @@
 ---
 --- Other options:
 ---
---- - `--json` prints the daemon's reply as JSON, for `status`, `whois`,
----   `ping`, `file targets` and `file list`.
+--- - `--json` prints the daemon's reply as JSON, for `status`, `whois` and
+---   `ping`, and as a JSON object a line for `file targets` and `file list`.
 --- - `--socket <path>`, after the command, names the daemon's socket, for
 ---   every command that asks the daemon.
 ---
@@ -195,6 +195,8 @@ local Flags = require("cosmic.flags")
 local socket: Flags.Option = { value = "path", about = "the daemon's socket, where it is not where it is looked for" }
 local json: Flags.Option = { about = "the reply as JSON" }
 
+local lines: Flags.Option = { about = "a JSON object for each, one a line" }
+
 local command: Flags.Command = {
   about = "this machine's Tailscale, or a tailnet proxy",
   usage = "<browse|cert|connect|file|forward|ping|proxy|run|status|whois> ...",
@@ -244,7 +246,7 @@ local command: Flags.Command = {
       subcommands = {
         targets = {
           about = "the nodes a file may go to",
-          spec = { ["--socket"] = socket, ["--json"] = json },
+          spec = { ["--socket"] = socket, ["--json"] = lines },
         },
         send = {
           about = "send a file, or - for standard input, to a target",
@@ -256,7 +258,7 @@ local command: Flags.Command = {
         },
         list = {
           about = "the files waiting here",
-          spec = { ["--socket"] = socket, ["--json"] = json },
+          spec = { ["--socket"] = socket, ["--json"] = lines },
         },
         get = {
           about = "move the waiting files into a directory",

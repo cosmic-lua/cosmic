@@ -19,6 +19,7 @@ local type sandbox_node = require("cmd.cosmic.sandbox_node")
 local type TsNode = require("cosmic.tailscale.node")
 local sys = require("cosmic.sys")
 local sandbox = require("cmd.cosmic.sandbox")
+local searchable = require("internal.build.searchable")
 local support = require("internal.build.test_support_fixture")
 local ShapeFixture = require("internal.build.shape_fixture")
 
@@ -307,6 +308,7 @@ end
 --- joined, in place of the machine's, and one with no node starts nothing.
 local function test_a_tailnet_node_takes_the_place_of_the_machines()
   local node: NoNode = {}
+  local failed: sandbox_node.Failed = function(_: string, _: integer, _: Failure) end
   local dir, granted, seen = "", "", 0
   local function runs(joins: boolean): integer, string
     local got = bare_fixture.capture(function(io: bare_fixture.Writers): integer
@@ -315,13 +317,14 @@ local function test_a_tailnet_node_takes_the_place_of_the_machines()
           err = io.err,
           run = function(_: {string}, opts: Child.Options): Child.Result?, string
             assert(opts.tailnet == node and opts.tailscale == nil, "the node was not handed on")
+            assert(opts.route_failed == failed, "what is told of a connection not made was not handed on")
             seen = seen + 1
             return finished(3), ""
           end,
           join = function(opts: sandbox_node.Options): Child.Result?, string
             dir, granted = opts.state, " " .. table.concat(opts.granted, " ") .. " "
             if not joins then return nil, "the tailnet node: no" end
-            return opts.run(node)
+            return opts.run(node, failed)
           end,
         })
     end)
@@ -591,6 +594,8 @@ end
 --- each, and starts nothing; a start that would be refused exits 125.
 local function test_explain_prints_the_layers_and_starts_nothing(tmp: string)
   local own = assert(Proc.executable())
+  -- The user a root caller's program runs as searches only what every user may.
+  searchable.open(tmp)
   local ran = run({ "--explain", "--grant", tmp, "--promise", "fork", "--cpu-seconds", "5", "--", own, "print hi" })
   if ran.code ~= 0 and assert(sys.uname()).sysname == "Darwin" then
     assert(ran.err:find("Seatbelt", 1, true) ~= nil, ran.err)

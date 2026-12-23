@@ -232,10 +232,9 @@ local function is_hidden(path: string): boolean
   return bare:find("/%.") ~= nil
 end
 
--- TODO: serve a file past 1 MiB as a Reader with `length` set and a
--- modification-time tag, once
--- [`Source.get`] can return a file without its bytes in memory; every file is
--- read whole today, so development holds the largest asset in memory.
+-- A file is read whole, large ones too, so that the bytes sent are always
+-- those its ETag names: one read from disk as it is sent can change under
+-- the reply, which then mixes two files under one strong ETag.
 --- A source reading the files under `root` from disk, hidden files (a
 --- component starting with ".") excepted, re-reading a file
 --- when its size or modification time changed: for development, where

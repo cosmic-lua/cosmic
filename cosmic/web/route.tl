@@ -95,7 +95,11 @@ end
 --- the mount's router responds, 404 included: nothing falls through to a
 --- route beside the mount, and registering one there raises. The mount's
 --- middleware wraps its whole router. A named mount prefixes its routes'
---- names with "name:"; an unnamed one leaves them as they are.
+--- names with "name:"; an unnamed one leaves them as they are. An app is not
+--- mounted, because its lifespan, trusted hosts and exception layer belong to
+--- the app that is served: a part that two apps serve is a module that returns
+--- its routes and middleware, which each app mounts, and what each app's
+--- lifespan must start and stop for it.
 --- @param prefix string The prefix, "/api"
 --- @param routes {Types.Route} The routes below it
 --- @param opts MountOptions | nil Its name and middleware
@@ -105,9 +109,6 @@ function Route.mount(prefix: string, routes: {Types.Route}, opts?: Types.MountOp
     middleware = opts and opts.middleware or {}, reverse = opts and opts.reverse }
 end
 
--- TODO: a Web.mount_app(prefix, app) once App exposes a handler that takes a
--- Request and respects `mount_path` (App.handle takes the server's request and
--- reads the whole path), so another app can be mounted under a prefix.
 --- Everything under `prefix` goes to `handler`, which reads the rest of the
 --- path from `req.segments`, after those of `req.mount_path`. `opts.reverse`
 --- resolves `url_for` of the mount's name.

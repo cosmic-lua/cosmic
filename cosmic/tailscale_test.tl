@@ -202,7 +202,7 @@ local function test_whois_answers_the_node_its_user_and_its_capabilities(tmp: st
   local six = peer("[fd7a:115c:a1e0::3]:443")
   say(six.node.name)
   say("here own=" .. tostring(peer("100.64.0.1:80").own))
-  say("self " .. assert(ts:self_key()))
+  say("self " .. assert(ts:self_key()) .. " " .. tostring(who.self_key))
 ]]))
   assert(said == table.concat({
     "laptop.tail1234.ts.net laptop macOS 7",
@@ -212,7 +212,7 @@ local function test_whois_answers_the_node_its_user_and_its_capabilities(tmp: st
     "db.tail1234.ts.net tag:db tagged=true tagged-devices host=",
     "db.tail1234.ts.net",
     "here own=true",
-    "self nodekey:5e1f",
+    "self nodekey:5e1f nodekey:5e1f",
     "",
   }, "\n"), said)
   assert(seen[1] == "GET /localapi/v0/whois?addr=100.64.0.2%3A443 host=local-tailscaled.sock cap=130 auth=",
