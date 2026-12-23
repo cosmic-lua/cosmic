@@ -10,6 +10,7 @@
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local Fields = require("cosmic.http.fields")
+local Meter = require("cosmic.http.meter")
 local Poll = require("cosmic.poll")
 local Stream = require("cosmic.stream")
 local Upload = require("cosmic.http.upload")
@@ -18,10 +19,6 @@ local type Net = require("cosmic.net")
 
 --- The raw process table, for whether a signal waits to be read.
 local process = require("internal.cosmic.process")
-
---- The longest stretch the transfer rate is averaged over, as curl's:
---- a body that comes in bursts is not slow between two of them.
-local WINDOW_NS <const> = Clock.seconds(5)
 
 --- The most one write of a body sends, and so what a connection must
 --- take within the stall guard's time to count as moving.
@@ -49,16 +46,6 @@ end
 local BODIED <const>, BARE <const> = grammar(false), grammar(true)
 
 local record H1
-  --- What an exchange may take.
-  record Limits
-    --- The [`Clock.monotonic_ns`] the whole request ends at; nil for none.
-    deadline?: integer
-    --- The least bytes a second a transfer moves, over `low_speed_ns`
-    --- straight; either 0 for no such limit.
-    low_speed_bytes: integer
-    low_speed_ns: integer
-  end
-
   --- A request to send.
   record Request
     method: string
@@ -76,7 +63,7 @@ local record H1
     --- The peer, for a failure.
     host: string
     port: integer
-    limits: H1.Limits
+    limits: Meter.Limits
     --- Whether the whole body goes before any of the response is read: a
     --- script's reply waits for the request it answers.
     body_first: boolean
@@ -105,73 +92,6 @@ local record H1
     --- Why the request's body, a Reader, has failed so far, if it has; nil
     --- for a request with none.
     unsent?: function(): Failure?
-  end
-end
-
---- Why a request took longer than its limits allow.
-local TOO_LONG <const> = "http: the request took longer than opts.timeout_ns"
-
---- How much a transfer moved, against its [`H1.Limits`]. Time counts
---- only while the exchange waits for the peer: a caller that reads
---- slowly, or a body that is slow to come from it, is no stall.
-local class Meter
-  limits: H1.Limits
-  --- The stretch one average covers; nil with no stall guard.
-  window?: integer
-  --- The bytes moved, both ways.
-  mut moved: integer
-  --- When the stretch being averaged began, and `moved` then.
-  mut since: integer
-  mut before: integer
-  --- How long, straight, the stretches before it were too slow.
-  mut slow_ns: integer
-  --- When the last wait ended.
-  mut left: integer
-
-  --- A wait begins, at `now`.
-  function enter(self, now: integer)
-    self.since = self.since + (now - self.left)
-  end
-
-  --- A wait ends.
-  function leave(self)
-    self.left = Clock.monotonic_ns()
-  end
-
-  --- Forgets the time so far, which was not the peer's.
-  function excuse(self, now: integer)
-    self.since, self.before, self.slow_ns = now, self.moved, 0
-  end
-
-  --- The failure of a transfer past a limit at `now`, or nil.
-  function late(self, now: integer): Failure?
-    local limits = self.limits
-    local deadline = limits.deadline
-    if deadline ~= nil and now >= deadline then return Failure.timeout(TOO_LONG) end
-    local window = self.window
-    if window == nil or now - self.since < window then return nil end
-    local seconds = (now - self.since) / 1e9
-    if (self.moved - self.before) / seconds < limits.low_speed_bytes then
-      self.slow_ns = self.slow_ns + (now - self.since)
-    else
-      self.slow_ns = 0
-    end
-    self.since, self.before = now, self.moved
-    if self.slow_ns < limits.low_speed_ns then return nil end
-    return Failure.timeout(("http: the transfer moved under opts.low_speed_bytes, %d a second, for %g s")
-        :format(limits.low_speed_bytes, limits.low_speed_ns / 1e9))
-  end
-
-  --- How long, from `now`, a wait may last before [`late`] has anything
-  --- new to say; nil for ever.
-  function patience(self, now: integer): integer?
-    local rest: integer? = nil
-    local window = self.window
-    if window ~= nil then rest = self.since + window - now end
-    local deadline = self.limits.deadline
-    if deadline ~= nil and (rest == nil or deadline - now < rest) then rest = deadline - now end
-    if rest == nil then return nil end
-    return math.max(1, math.min(rest, Poll.MOST_NS))
   end
 end
 
@@ -207,7 +127,7 @@ end
 local class Exchange is Stream.Reader
   conn: Net.Conn
   request: H1.Request
-  meter: Meter
+  meter: Meter.Gauge
   mut steps: wire.Parser
   --- The chunk last read, and where in it the bytes not yet taken begin.
   mut chunk: string
@@ -476,7 +396,7 @@ end
 
 --- Writes `text` a piece at a time from a task of its own.
 --- False once the connection takes no more.
-local function push(conn: Net.Conn, meter: Meter, text: string): boolean
+local function push(conn: Net.Conn, meter: Meter.Gauge, text: string): boolean
   local at = 1
   while at <= #text do
     local to = math.min(at + PIECE - 1, #text)
@@ -496,7 +416,7 @@ end
 --- Writes `body`, and says in `sending` how it ended. A write that fails is no failure
 --- of the request's: the server may have answered and closed, which the
 --- response says, and else the read that waits for one fails.
-local function send_body(conn: Net.Conn, meter: Meter, body: string | Stream.Reader, length: integer?, sending: Sending)
+local function send_body(conn: Net.Conn, meter: Meter.Gauge, body: string | Stream.Reader, length: integer?, sending: Sending)
   if body is string then
     sending.whole = push(conn, meter, body)
     sending.ended = true
@@ -639,9 +559,7 @@ function H1.send(conn: Net.Conn, request: H1.Request, parser?: wire.Parser): (H1
   end
   local now, tasked = Clock.monotonic_ns(), Poll.in_task()
   local limits = request.limits
-  local guarded = limits.low_speed_bytes > 0 and limits.low_speed_ns > 0
-  local window: integer? = if guarded then math.min(WINDOW_NS, limits.low_speed_ns) else nil end
-  local meter: Meter = { limits = limits, window = window, moved = 0, since = now, before = 0, slow_ns = 0, left = now }
+  local meter = Meter.new(limits, now)
   local e: Exchange = {
     conn = conn, request = request, meter = meter,
     steps = steps_for(request.method, parser), chunk = "", at = 1, spare = "", ended = false, status = 0, answered = false, keep = false,
@@ -651,7 +569,7 @@ function H1.send(conn: Net.Conn, request: H1.Request, parser?: wire.Parser): (H1
   -- Before anything goes: a request refused for a signal is not sent.
   if interrupted(tasked) then return nil, e:fail(Failure.cancelled(Poll.INTERRUPTED)), false end
   -- One write, which the peer must take within a stall's time.
-  local most: integer? = if guarded then limits.low_speed_ns else nil end
+  local most: integer? = if meter.window ~= nil then limits.low_speed_ns else nil end
   local rest = Clock.left(limits.deadline)
   if rest ~= nil and (most == nil or rest < most) then most = rest end
   conn:set_timeout(if most ~= nil then math.min(most, Poll.MOST_NS) else nil end)
@@ -664,7 +582,7 @@ function H1.send(conn: Net.Conn, request: H1.Request, parser?: wire.Parser): (H1
     -- The server may have answered before it closed; that answer says
     -- more than the write's failure. A write cut by a limit does not.
     if unsent.kind == "timeout" then
-      unsent = meter:late(Clock.monotonic_ns()) or Failure.timeout(TOO_LONG)
+      unsent = meter:late(Clock.monotonic_ns()) or Failure.timeout(Meter.TOO_LONG)
     end
     if unsent.kind == "timeout" or unsent.kind == "cancelled" then
       return nil, e:fail(unsent), false
