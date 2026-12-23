@@ -7,12 +7,10 @@
 local build_paths = require("internal.build.paths")
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
-local Store = require("cosmic.store")
 local String = require("cosmic.string")
 local clock = require("internal.build.clock")
 local importer = require("internal.build.importer")
 local refusals = require("internal.build.refusals")
-local GrammarMode = require("internal.build.grammar_mode")
 local shared_compiles = require("internal.build.shared_compiles")
 local tree = require("internal.build.tree")
 local work = require("internal.build.work")
@@ -96,19 +94,11 @@ local function unchecked(root: string): boolean
   return require("internal.build.reboot").unchecked(root)
 end
 
---- The compiler identity a build in this process compiles under: the
---- one the build that made this binary recorded, or "" for one that
---- carries none. A project's rows are keyed by it, and a projection
---- records it as [`compiled_by`] ([`writer.other_code`]).
-local function own_compiler(): string
-  return Store.meta("compiler") or ""
-end
-
---- The compiler identity that a build records as the projection's [`compiled_by`]
---- ([`writer.other_code`]): the compiler's and the code that reads ([`code_identity.coded`]), so that a
+--- The identity a build in this process keys a project's rows by and records as the projection's [`compiled_by`]
+--- ([`writer.other_code`]): the code that compiles ([`code_identity.coded`]), so that a
 --- projection an older checker wrote is told apart from one this process would write.
 function rebuild.compiled_by(): string
-  return require("internal.build.code_identity").coded(GrammarMode.tool(own_compiler()))
+  return require("internal.build.code_identity").coded()
 end
 
 --- Whether `root` looks like a project that has not been built: Teal at
@@ -222,7 +212,7 @@ local function project(root: string, verb: string, start: boolean, carried?: str
     local _, _ = work.close(handle)
     return false, stage_trouble
   end
-  local tool = GrammarMode.tool(own_compiler())
+  local tool = rebuild.compiled_by()
   local projection = build_paths.resolve(root).projection
   -- Nothing a build reads has moved since the last build here that refused nothing: the projection it left is the one
   -- a build would write again ([`internal.build.run_stamp`]), so none is derived, compiled or written.

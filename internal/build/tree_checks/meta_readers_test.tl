@@ -14,14 +14,14 @@ local function module_of(line: string): string
   return "local Store = require(\"cosmic.store\")\n" .. line .. "\nreturn {}\n"
 end
 
---- A read by a quoted name of either identity (`compiler`,
---- `compiled_by`), or by a name that is no string literal, is seen. A
+--- A read by a quoted name of what compiled the tool (`compiled_by`),
+--- or by a name that is no string literal, is seen. A
 --- function's declaration, and a read of another row, are not.
 local function test_a_read_of_the_compiler_is_seen(dir: string)
   -- Spelled apart, so this module's own source reads nothing.
   local call = "Store.meta"
   local db = fixture.database(dir, {
-    ["internal/build/tool.tl"] = module_of("local tool = " .. call .. '("compiler") or ""'),
+    ["internal/build/tool.tl"] = module_of("local tool = " .. call .. '("compiled_by") or ""'),
     ["internal/build/by.tl"] = module_of("local by = " .. call .. "( 'compiled_by' )"),
     ["internal/build/keyed.tl"] = module_of("local key = 'x'\nlocal value = " .. call .. "(key)"),
     ["internal/build/declares.tl"] = module_of("function " .. call .. "(key: string): string? end"),
@@ -29,7 +29,7 @@ local function test_a_read_of_the_compiler_is_seen(dir: string)
   })
   local found = tree_readers.meta_readers(db, "compiler", { "internal.build.tool", "internal.build.by", "internal.build.gone" })
   assert(#found == 2, table.concat(found, "\n"))
-  assert(found[1]:find("^internal%.build%.keyed reads the meta row compiler/compiled_by, but") ~= nil, found[1])
+  assert(found[1]:find("^internal%.build%.keyed reads the meta row compiled_by, but") ~= nil, found[1])
   assert(found[2]:find("^internal%.build%.gone is named in") ~= nil, found[2])
   assert(#tree_readers.meta_readers(db, "compiler", { "internal.build.tool", "internal.build.by", "internal.build.keyed" }) == 0)
 end
@@ -49,7 +49,7 @@ local function test_a_read_of_the_image_hash_is_seen(dir: string)
     ["internal/build/keyed.tl"] = module_of("local key = 'x'\nlocal value = " .. call .. "(key)"),
     ["internal/build/joined.tl"] = module_of("local value = " .. call .. '("image_" .. rest)'),
     ["internal/build/aliased.tl"] = module_of("local meta = " .. call .. "\nlocal value = meta(\"x\")"),
-    ["internal/build/compiler.tl"] = module_of("local tool = " .. call .. '("compiler")'),
+    ["internal/build/compiler.tl"] = module_of("local tool = " .. call .. '("compiled_by")'),
     ["internal/build/declares.tl"] = module_of("function " .. call .. "(key: string): string? end"),
     ["internal/build/quiet.tl"] = module_of("-- " .. call .. " is the store's, and " .. call .. "(x) in a comment"),
   })

@@ -28,17 +28,14 @@ local type work_schema = require("internal.build.work_schema")
 local type Database = work_schema.Database
 local build_paths = require("internal.build.paths")
 local Fs = require("cosmic.fs")
-local GrammarMode = require("internal.build.grammar_mode")
 local Hash = require("cosmic.hash")
 local Sqlite = require("cosmic.sqlite")
 local run_inputs = require("internal.build.run_inputs")
 local Store = require("cosmic.store")
 
 local record run_stamp
-  --- The tool string a compile of this binary's own compiler is keyed by ([`GrammarMode.tool`]): the compiler's
-  --- identity the build that made this binary recorded (its `meta`'s `compiler`), so a project's rows made by
-  --- another compiler are compiled again. A worker reads it from the running tool
-  --- ([`internal.build.key_parts`]' `meta_readers` names this module for it).
+  --- The identity a compile of this binary's own is keyed by ([`internal.build.code_identity`]'s `coded`), so a project's rows
+  --- made by another compiler are compiled again.
   own_tool: function(): string
 
   --- The key of a run of the module `target` in the tree at `root` (cosmic's own where `own`), compiled with `tool`
@@ -79,14 +76,13 @@ end
 run_stamp.whole = ""
 
 function run_stamp.own_tool(): string
-  return GrammarMode.tool(Store.meta("compiler") or "")
+  return require("internal.build.code_identity").coded()
 end
 
 function run_stamp.key_of(tool: string, target: string, rows: string, links: string): string?
   if rows == "" then return nil end
-  local parts: mut {string} = { require("internal.build.code_identity").coded(tool), target, rows, links }
+  local parts: mut {string} = { tool, target, rows, links }
   parts[#parts + 1] = Store.meta("boot_hash") or ""
-  parts[#parts + 1] = Store.meta("compiler") or ""
   parts[#parts + 1] = Store.meta("image_hash") or ""
   parts[#parts + 1] = Store.meta("runtime_basis") or ""
   parts[#parts + 1] = Store.meta("writer") or ""

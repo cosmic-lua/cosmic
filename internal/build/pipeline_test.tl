@@ -469,9 +469,9 @@ local function test_a_private_module_of_a_package_may_answer_two_results()
     tostring(open_why))
 end
 
---- A boot names the code that reads from the tree it stages, since the release that runs it carries another: the modules the
+--- A boot names the code that compiles from the tree it stages, since the release that runs it carries another: the modules the
 --- pipeline reaches, and no other, before the tree is parsed as after it.
-local function test_the_code_that_reads_is_named_from_the_staged_tree(tmp: string)
+local function test_the_code_that_compiles_is_named_from_the_staged_tree(tmp: string)
   local root = tmp .. "/named"
   local function write(path: string, text: string)
     assert(Fs.mkdirs(Fs.dirname(root .. "/" .. path)))
@@ -483,15 +483,15 @@ local function test_the_code_that_reads_is_named_from_the_staged_tree(tmp: strin
   write("internal/build/other.tl", "return 2\n")
   local handle = assert(work.open(root))
   assert(work.stage(handle, { own = false }))
-  local first = assert(code_identity.coded_of("tool", handle.db))
+  local first = assert(code_identity.coded_of(handle.db, "basis"))
   assert(importer.derive(handle))
-  assert(code_identity.coded_of("tool", handle.db) == first, "a parse moved the identity")
-  assert(#first == 64 and code_identity.coded_of("another tool", handle.db) ~= first, "the tool is no part of the identity")
+  assert(code_identity.coded_of(handle.db, "basis") == first, "a parse moved the identity")
+  assert(#first == 64 and code_identity.coded_of(handle.db, "another basis") ~= first, "the basis is no part of the identity")
   local function again(path: string, text: string): string
     write(path, text)
     assert(work.stage(handle, { own = false }))
     assert(importer.derive(handle))
-    return (assert(code_identity.coded_of("tool", handle.db)))
+    return (assert(code_identity.coded_of(handle.db, "basis")))
   end
   -- a module the pipeline does not reach moves nothing; one it reaches, directly or not, moves it
   assert(again("internal/build/other.tl", "return 3\n") == first, "a module the pipeline does not reach moved the identity")
@@ -506,7 +506,7 @@ local function test_the_code_that_reads_is_named_from_the_staged_tree(tmp: strin
   assert(Fs.write(bare .. "/a.tl", "return 1\n"))
   local other = assert(work.open(bare))
   assert(work.stage(other, { own = false }))
-  local none, why = code_identity.coded_of("tool", other.db)
+  local none, why = code_identity.coded_of(other.db, "basis")
   assert(none == nil and why:find("holds no internal/build/pipeline.tl", 1, true) ~= nil, why)
   assert(work.close(other))
 end

@@ -42,7 +42,7 @@ local record code_hash
   --- declaration), as the binary a build writes from it records them, but read from its tokens ([`internal.build.code_text`]'s
   --- `requires`) and not from the rows of a parse, so that a tree not yet parsed says the same of itself as a parsed one;
   --- and its source as the binary carries it: the tree's text, or, for a template or a C header, the Teal the build
-  --- made from it (`derived`).
+  --- made from it (`derived`). Of two files of one import path, which a build refuses, it reads the first by name.
   staged: function(db: Sqlite.Handle): Reader
 
   --- What names the lexer this process runs, which the rows `lexed_code` keeps are of: the image hash of the
@@ -102,7 +102,7 @@ function code_hash.staged(db: Sqlite.Handle): code_hash.Reader
       return names
     end
     local rows, trouble = db:rows("SELECT source FROM inputs WHERE path = ?1 AND " ..
-        AnalysisSchema.not_declaration("kind"), { { text = name } })
+        AnalysisSchema.not_declaration("kind") .. " ORDER BY file LIMIT 1", { { text = name } })
     if rows == nil then return nil, trouble end
     local row = rows[1]
     if row == nil then return names end
@@ -111,7 +111,7 @@ function code_hash.staged(db: Sqlite.Handle): code_hash.Reader
   return {
     source = function(name: string): string?, string
       local rows, trouble = db:rows("SELECT source FROM inputs WHERE path = ?1 ORDER BY " ..
-          AnalysisSchema.declaration("kind") .. " DESC LIMIT 1",
+          AnalysisSchema.declaration("kind") .. " DESC, file LIMIT 1",
         { { text = name } })
       if rows == nil then return nil, tostring(trouble) end
       local row = rows[1]
@@ -122,7 +122,8 @@ function code_hash.staged(db: Sqlite.Handle): code_hash.Reader
       local read = modules
       if read == nil then
         local rows, trouble = db:rows("SELECT i.path, l.requires FROM inputs i LEFT JOIN lexed_code l " ..
-            "ON l.source_hash = i.source_hash AND l.by = ?1 WHERE " .. AnalysisSchema.not_declaration("i.kind"),
+            "ON l.source_hash = i.source_hash AND l.by = ?1 WHERE " .. AnalysisSchema.not_declaration("i.kind") ..
+            " ORDER BY i.file DESC",
           { { text = code_hash.lexed_by() or "" } })
         if rows == nil then return nil, trouble end
         local made: mut {string: Staged} = {}

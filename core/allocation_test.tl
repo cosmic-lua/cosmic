@@ -113,7 +113,7 @@ local function test_the_store_finalizes_its_statement_whenever_an_allocation_fai
     assert(Store.bytecode("cosmic.fs"))
   end)
   ended = ended + AllocationFixture.under_every_failure(function()
-    Store.meta("compiler")
+    Store.meta("runtime_basis")
   end)
   assert(ended > 0, "copying a module's bytes out allocates")
   collectgarbage("collect")

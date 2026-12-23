@@ -63,7 +63,7 @@ local record closure_store
   --- (`gated_meta`) has a digest of its own.
   ---
   --- What the compiler made of a module is held by what it made, not by
-  --- the compiler's identity ([`internal.build.identity`]'s `Identities`). That moves
+  --- the compiler's identity ([`internal.build.code_identity`]). That moves
   --- with every edit to any module a compile or a parse runs, most of
   --- which change nothing it makes. An edit to the compiler that leaves
   --- every row of a closure as it was leaves its store and its address
@@ -137,7 +137,7 @@ end
 --- file of the tree and `projected` signs every module; `writer` and
 --- `written_by` name the projection's writer ([`internal.build.work`]'s
 --- `writer_modules`), which holds much of the standard library
---- (cosmic.json among it); `compiler` and `compiled_by` name the
+--- (cosmic.json among it); `compiled_by` names the
 --- importer's. Each left out is found in the tool's own `meta`, the
 --- next database [`Store.meta`] searches; what writes a closure store is
 --- named in its address instead ([`closure_store.address`]'s `salt`), and

@@ -138,7 +138,7 @@ end
 --- ([`internal.build.declared_key`]'s `ProgramParts`). None is one a core
 --- reads before it watches (`main` and `core_sha256`, core/main.c).
 function meta_keys.moving(): string
-  return "key IN ('compiled_by', 'compiler', 'library_docs', 'linker', 'stamp_analyzer', 'stamp_coded', 'stamp_extras', " ..
+  return "key IN ('compiled_by', 'library_docs', 'linker', 'stamp_analyzer', 'stamp_coded', 'stamp_extras', " ..
     "'stamp_harness', 'stamp_of', 'stamper', 'writer', 'written_by')"
 end
 

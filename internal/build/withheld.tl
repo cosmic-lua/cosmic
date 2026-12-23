@@ -2,7 +2,7 @@
 --- refuses a use of one as the runtime would fail it ([`internal.build.tree_program`]'s `globals`).
 ---
 --- They are spelled here, not read from [`cosmic.removed`], so that what a compile accepts is decided by this module alone,
---- which the compiler's identity holds ([`internal.build.identity`]), and an edit to the rest of the catalog -- the replacements a
+--- which the compile identity holds ([`internal.build.code_identity`]), and an edit to the rest of the catalog -- the replacements a
 --- refusal quotes -- compiles nothing again. internal/build/withheld_test.tl holds them to the catalog's.
 
 local type Scopes = require("lang.scopes")

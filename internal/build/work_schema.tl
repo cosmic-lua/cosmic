@@ -511,8 +511,8 @@ local RECORDS <const> = [[CREATE TABLE IF NOT EXISTS todos (id INTEGER PRIMARY K
 --- The statements of `derived`, `inputs` and the tables a parse fills
 --- are [`internal.build.analysis_schema`]'s, which this places between the
 --- stage's and the records': what a parse's rows are shaped by is kept
---- apart from the rest of this module, which the compiler's identity
---- does not hold ([`internal.build.identity.compiler_identity`]).
+--- apart from the rest of this module, which the identity of the code that
+--- compiles does not hold ([`internal.build.code_identity`]).
 local schema Database = STAGE .. ";\n" .. analysis_schema.Analysis.ddl .. ";\n" .. RECORDS
 
 local record work_schema

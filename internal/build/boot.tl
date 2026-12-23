@@ -12,7 +12,6 @@ local Compress = require("cosmic.compress")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Log = require("cosmic.log")
-local GrammarMode = require("internal.build.grammar_mode")
 local identity = require("internal.build.identity")
 local importer = require("internal.build.importer")
 local refusals = require("internal.build.refusals")
@@ -176,17 +175,12 @@ local function stage(root: string, output: build_paths.Layout, started: integer)
     return nil, false
   end
 
-  -- The tree's own identities, which are this boot's: the bridge runs the
-  -- tree's build code. Parsed first, so the compiler closure is whole on a
-  -- fresh working database and keys exactly as a warm build does. The new
-  -- checker compiles the tree, in this process ([`importer.compile_tree`]).
+  -- Keyed by the tree's own code, which is this boot's: the bridge runs the tree's build code
+  -- ([`importer.compile_tree`]).
   -- A source the compile refuses before it checks (one that does not parse, a reserved directory) is told through
   -- `outcome`, which says so: as much the tree's refusal as a checker's finding.
   local outcome = importer.telling()
-  local result, compile_trouble = importer.compile_tree(handle,
-    function(recorded: identity.Identities): string, string
-      return GrammarMode.tool(recorded.compiler), ""
-    end, false, shared_compiles.for_build(), outcome)
+  local result, compile_trouble = importer.compile_tree(handle, false, shared_compiles.for_build(), outcome)
   if result == nil then
     local _, _ = work.record(handle, clock.elapsed_ms(started), staged, 0, 0, "FAIL")
     local moved_paths, _ = work.moved_since_stage(handle)
