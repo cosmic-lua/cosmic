@@ -17,6 +17,10 @@
 # ci/driver.tl there (internal/build/fix/pinned_ci.tl checks the same copy locally).
 # `zig-cache` also points the job's later steps at the caches the platform
 # job restores.
+#
+# What it and the programs it starts read of the checkout, which
+# internal/build/workflows_test.tl holds each sparse checkout to:
+# reads: ci/ bin/cosmic-bootstrap
 set -eu
 
 case "${1-}" in

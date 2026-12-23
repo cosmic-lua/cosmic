@@ -1056,6 +1056,23 @@ local function holds(sparse: {string}?, path: string): boolean
   return false
 end
 
+--- What `script` says it and what it starts read of the checkout: the
+--- paths of its `# reads:` line, each a file or directory there is. A
+--- script a job runs from a sparse checkout must have the line, since the
+--- job would otherwise find a file it lacks missing only when it runs.
+local function reads_of(script: string): {string}
+  local line = ("\n" .. assert(Fs.read(script))):match("\n# reads:([^\n]*)")
+  assert(line ~= nil, script .. " runs from a sparse checkout and has no `# reads:` line: " ..
+      "name there each path of the checkout that it reads")
+  local paths: mut {string} = {}
+  for path in line:gmatch("%S+") do
+    local named = normal(path)
+    assert(assert(Fs.status(named)).exists, script .. " says it reads " .. path .. ", which is not there")
+    paths[#paths + 1] = named
+  end
+  return paths
+end
+
 --- The metadata file of the local action in `dir`, its `action.yml` or
 --- `action.yaml`, or nil when it has neither.
 local function action_file(dir: string): string?
@@ -1124,6 +1141,12 @@ local function walk_steps(where: string, steps: {Step}, holders: {{string: strin
         local script = normal(base .. "/" .. named)
         assert(walk.checkout, where .. " runs " .. script .. " before any checkout")
         assert(holds(walk.sparse, script), where .. "'s sparse checkout does not hold " .. script)
+        if walk.sparse ~= nil then
+          for _, path in ipairs(reads_of(script)) do
+            assert(holds(walk.sparse, path), where .. "'s sparse checkout does not hold " .. path .. ", which " ..
+                script .. " reads")
+          end
+        end
         walk.scripts[#walk.scripts + 1] = script
       end
     end
@@ -1153,11 +1176,8 @@ end
 --- either must check out a tree holding it first: it comes from the
 --- checkout, and a job that runs only on main would otherwise find it
 --- missing only there. A sparse checkout must also hold the directory
---- each `run` step starts in. An action's own steps count as the job's.
--- TODO: hold a sparse checkout to what the scripts it runs read in
--- turn, as cosmic-driver.sh reads bin/cosmic-bootstrap and ci/'s pin:
--- that needs each script to declare what it reads (a header line the
--- test could parse), since finding it in the shell text is guesswork.
+--- each `run` step starts in, and what each script it runs says it reads
+--- ([`reads_of`]). An action's own steps count as the job's.
 local function scripts_run(path: string, workflow: Workflow): {string}, {string: boolean}
   local walk: Walk = { checkout = false, scripts = {}, actions = {}, env = {} }
   for name, job in pairs(workflow.jobs) do
@@ -1296,10 +1316,17 @@ local function test_a_sparse_checkout_holds_the_local_actions_a_job_uses()
       ".github/scripts/cosmic-driver.sh", 1, true), got)
   got = refusal({ sparse("/.github/\n"), { uses = DRIVER } })
   assert(got:find("does not hold ci, where a step runs", 1, true), got)
-  assert(refusal({ sparse("/ci/\n/.github/scripts/cosmic-driver.sh\n/.github/actions/cosmic-driver/\n"),
-    { uses = DRIVER } }) == "")
+  -- So must what the script says it reads.
+  got = refusal({ sparse("/ci/\n/.github/scripts/cosmic-driver.sh\n/.github/actions/cosmic-driver/\n"), { uses = DRIVER } })
+  assert(got:find("does not hold bin/cosmic-bootstrap, which .github/scripts/cosmic-driver.sh reads", 1, true), got)
+  -- One that does not say is refused, in a sparse checkout alone.
+  local silent = { run = "sh .github/scripts/root-tests.sh" }
+  got = refusal({ sparse("/.github/\n"), silent })
+  assert(got:find(".github/scripts/root-tests.sh runs from a sparse checkout and has no `# reads:` line", 1, true), got)
+  assert(refusal({ { uses = CHECKOUT }, silent }) == "")
   -- A list in the workflow's env is read as one in the step.
-  local whole = "/ci/\n/.github/scripts/cosmic-driver.sh\n/.github/actions/cosmic-driver/\n"
+  local whole = "/ci/\n/bin/cosmic-bootstrap\n/.github/scripts/cosmic-driver.sh\n/.github/actions/cosmic-driver/\n"
+  assert(refusal({ sparse(whole), { uses = DRIVER } }) == "")
   assert(refusal({ sparse("${{ env.FILES }}"), { uses = DRIVER } }, { FILES = whole }) == "")
   got = refusal({ sparse("${{ env.FILES }}"), { uses = DRIVER } }, { FILES = "/ci/\n" })
   assert(got:find("job j's sparse checkout does not hold .github/actions/cosmic-driver", 1, true), got)
