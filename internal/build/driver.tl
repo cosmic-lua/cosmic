@@ -558,6 +558,27 @@ local function program_of(external: {string}, library: {string: boolean}?): Decl
   return program
 end
 
+--- The names of `library` a program may use as globals once `adjust` has taken away what the runtime withholds (`io`): the
+--- program is told of these alone, so that no refused `require` says to use a withheld library directly.
+local function usable_library(library: {string: boolean}?, adjust: (function(globals: mut {string: Scopes.Global}))?):
+    {string: boolean}?
+  if library == nil or adjust == nil then
+    return library
+  end
+  local left: mut {string: Scopes.Global} = {}
+  for name in pairs(library) do
+    left[name] = { space = "both", const = false }
+  end
+  adjust(left)
+  local out: mut {string: boolean} = {}
+  for name, named in pairs(library) do
+    if left[name] ~= nil then
+      out[name] = named
+    end
+  end
+  return out
+end
+
 --- The globals lowered once, for every build of a process that reads the same global sources against the same globals
 --- ([`Declarations.layer`]): the program that lowered them, and the entry of each source, in order. Lowering
 --- lang/stdlib.d.tl took 12 ms of each build, and a test run makes thousands of builds.
@@ -612,8 +633,9 @@ local function base_key(reads: {Read}, globals: {string: Scopes.Global}, externa
 end
 
 function Driver.new(options: Driver.Options): Driver.Build
+  local usable = usable_library(options.library, options.adjust)
   local build: Driver.Build = {
-    program = program_of(options.external, options.library), problems = {}, timing = { prepare = 0, lower = 0, check = 0, lowerings = 0 },
+    program = program_of(options.external, usable), problems = {}, timing = { prepare = 0, lower = 0, check = 0, lowerings = 0 },
     provide = function(_self: Driver.Build, _provider: Driver.Provider) end,
     parsed = function(_self: Driver.Build, _name: string): Driver.Outcome? return nil end,
     provides = function(_self: Driver.Build, _name: string): boolean
@@ -913,7 +935,7 @@ function Driver.new(options: Driver.Options): Driver.Build
   --- where one has an error, which a module only a build's own providers have may be the cause of: the program has no
   --- provider, so a type of a module it does not know is an error.
   local function base_of(reads: {Read}): Base | boolean
-    local program = program_of(external, options.library)
+    local program = program_of(external, usable)
     local made: mut {Entry} = {}
     for _, read in ipairs(reads) do
       local entry = entry_of(read)
@@ -1171,7 +1193,7 @@ function Driver.new(options: Driver.Options): Driver.Build
       replaced[#replaced + 1] = swapped
     end
     global_entries = replaced
-    build.program = program_of(external, options.library)
+    build.program = program_of(external, usable)
     attach()
     for _, entry in ipairs(global_entries) do
       lower_entry(entry)

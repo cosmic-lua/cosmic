@@ -351,11 +351,13 @@ Codes.catalog = {
       "`ipairs` and `table.insert` stay defined on a sequence. A value that is not nil written at an integer local `i` in " ..
       "the block of an `if` whose condition holds `i >= 1 and i <= #t` (either side of each comparison, `i > 0` or " ..
       "`i < #t` too) overwrites an element, where the condition and the block call no function but `math`'s, write no nil, write `t` at " ..
-      "no other key and assign neither `t` nor `i`, and the write is not in a function the block makes. " ..
+      "no other key and assign neither `t` nor `i`, and the write is not in a function the block makes. A value that is " ..
+      "not nil written at `t[i]` where a test shows an element (`if t[i] ~= nil then`) of an array with no nil in it overwrites it, while no call that may " ..
+      "shorten `t` comes between, so `t[i], t[j] = t[j], t[i]` swaps two elements that were tested. " ..
       "`table.move(a, f, e, t, b)` is the same write for a range of elements: it copies only " ..
       "elements `a` has when `f` is a literal of 1 or more and `e` is at most `#a`, and writes them at `1` or `#b + 1`",
     fix = "append with `<t>[#<t> + 1] = <v>` or `table.insert`, overwrite an element inside " ..
-      "`if <i> >= 1 and <i> <= #<t> then`, copy with `table.move(<a>, 1, #<a>, 1, <b>)` (or to " ..
+      "`if <t>[<i>] ~= nil then`, copy with `table.move(<a>, 1, #<a>, 1, <b>)` (or to " ..
       "`#<b> + 1`), remove with `table.remove`, or key a map `{integer: T}` for sparse data",
   },
   shared("float_key"),
@@ -460,15 +462,15 @@ Codes.catalog = {
   },
   {
     code = "alternatives_as_value", rule = "multiple returns are bound and tested",
-    why = "a function that answers one of several value lists is told apart by a test of its first value; used as a value it would " ..
+    why = "a function that answers one of several value lists is told apart by a test of one of its values; used as a value it would " ..
       "answer none of them, except where a nil first value tells them apart: then its first value alone is optional",
-    fix = "bind its values and test the first (`local v, why = <call>`)",
+    fix = "bind its values and test the one that tells them apart, most often the first (`local v, why = <call>`)",
   },
   {
     code = "failure_ignored", rule = "multiple returns are bound and tested",
     why = "a function that returns one of several value lists returns a failure in one of them; a call standing as a " ..
       "statement, or given to one name that begins with `_` and nothing reads, drops which list it returned, so a failure would pass unseen",
-    fix = "bind its values and test the first (`local v, why = <call>`), or discard them on purpose: " ..
+    fix = "bind its values and test the one that tells them apart, most often the first (`local v, why = <call>`), or discard them on purpose: " ..
       "`local _, _ = <call>`",
   },
   {

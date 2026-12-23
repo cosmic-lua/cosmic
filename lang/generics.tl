@@ -85,6 +85,11 @@ local record Generics
     --- arguments below it gave takes the type it requires exactly (`hint`).
     fallback: mut {integer: Type}
     hint: mut {integer: Type}
+    --- What functions of several lists of results tell, in a solver of its own ([`Generics.from_lists`]); nil until one
+    --- is met, and in that solver.
+    mut lists: Solver?
+    --- Whether this is that solver.
+    aside: boolean
   end
 
   --- A solver for the type parameters of `fn`, a generic function type.
@@ -101,6 +106,12 @@ local record Generics
   --- The type of the parameter `index` (from 1): its exact type, else its lower bound, else its upper bound, else what
   --- the type expected said; nil where nothing fixed it. A bound that disagrees with the one chosen is a conflict.
   value: function(s: Solver, index: integer): Type?
+
+  --- The type functions of several lists of results give the parameter `index`, which [`Generics.value`] has none for:
+  --- `use(read)`, where `use` takes `function(): (T) | (nil, Failure)`. Nil where they give none, or more than one that
+  --- have no type between them. Apart from the rest, since which list of the parameter a list found stands for is a
+  --- guess: it settles nothing that anything else does.
+  from_lists: function(s: Solver, index: integer): Type?
 
   --- Whether a pattern still names a variable that [`Generics.value`] has no type for.
   unsolved: function(s: Solver, pattern: Type): boolean
@@ -179,11 +190,16 @@ end
 
 -- The solver ------------------------------------------------------------------------------------
 
-function Generics.new(store: Store, fn: Fn, hooks: Generics.Hooks): Generics.Solver
+local function solver_of(store: Store, fn: Fn, hooks: Generics.Hooks, aside: boolean): Generics.Solver
   return {
     store = store, fn = fn, hooks = hooks, lower = {}, upper = {}, exact = {}, lower_at = {}, upper_at = {}, exact_at = {},
     tainted = {}, conflicts = {}, invalid_at = {}, fallback = {}, hint = {},
+    lists = nil, aside = aside,
   }
+end
+
+function Generics.new(store: Store, fn: Fn, hooks: Generics.Hooks): Generics.Solver
+  return solver_of(store, fn, hooks, false)
 end
 
 --- Records that the bounds `first` and `second` of the variable `index` disagree. A bound has no position where the type
@@ -370,6 +386,47 @@ local function visit_union(s: Generics.Solver, pattern: Types.Union, actual: Typ
   visit(s, open, s.store:union(rest), dir, at)
 end
 
+--- Matches the values of the list `a` against those of the list `p`, in order.
+local function visit_list(s: Generics.Solver, p: Types.Alt, a: Types.Alt, dir: Generics.Direction, at: integer)
+  for i, item in ipairs(p.items) do
+    local found = a.items[i]
+    if found ~= nil then
+      visit(s, item, found, dir, at)
+    end
+  end
+  local p_tail, a_tail = p.tail, a.tail
+  if p_tail ~= nil and a_tail ~= nil then
+    visit(s, p_tail, a_tail, dir, at)
+  end
+end
+
+--- The one of `lists` that the list `a` can stand for: of its length, each value that names no variable on the right
+--- side of the one found, and nil alone only where the value may be nil. `(nil, string)` is no `(T, string)`. Nil where
+--- none can, or more than one.
+local function list_for(s: Generics.Solver, lists: {Types.Alt}, a: Types.Alt, dir: Generics.Direction): Types.Alt?
+  local one: Types.Alt? = nil
+  for _, p in ipairs(lists) do
+    local fits = #p.items == #a.items
+    for i, item in ipairs(p.items) do
+      local found = a.items[i]
+      if found == nil then
+        fits = false
+      elseif item.open > 0 then
+        fits = fits and (found.tag ~= "nil" or (item.tag == "union" and item.nilable))
+      elseif dir == "from" then
+        fits = fits and s.hooks.below(item, found)
+      else
+        fits = fits and s.hooks.below(found, item)
+      end
+    end
+    if fits then
+      if one ~= nil then return nil end
+      one = p
+    end
+  end
+  return one
+end
+
 visit = function(s: Generics.Solver, pattern: Type, actual: Type, dir: Generics.Direction, at: integer)
   if pattern.open == 0 then
     return
@@ -495,16 +552,17 @@ visit = function(s: Generics.Solver, pattern: Type, actual: Type, dir: Generics.
       visit(s, rest, actual_rest, flip(dir), at)
     end
     if #pattern.rets == 1 and #actual.rets == 1 then
-      local p, a = pattern.rets[1], actual.rets[1]
-      for i, item in ipairs(p.items) do
-        local found = a.items[i]
-        if found ~= nil then
-          visit(s, item, found, dir, at)
-        end
+      visit_list(s, pattern.rets[1]!, actual.rets[1]!, dir, at)
+    else
+      -- Each list the function found may answer gives the variables of the one list of the pattern it can stand for.
+      local into = s
+      if not s.aside then
+        into = s.lists or solver_of(s.store, s.fn, s.hooks, true)
+        s.lists = into
       end
-      local p_tail, a_tail = p.tail, a.tail
-      if p_tail ~= nil and a_tail ~= nil then
-        visit(s, p_tail, a_tail, dir, at)
+      for _, a in ipairs(actual.rets) do
+        local p = list_for(s, pattern.rets, a, dir)
+        if p ~= nil then visit_list(into, p, a, dir, at) end
       end
     end
   end
@@ -613,6 +671,16 @@ function Generics.value(s: Generics.Solver, index: integer): Type?
     return lower
   end
   return upper or s.fallback[index]
+end
+
+function Generics.from_lists(s: Generics.Solver, index: integer): Type?
+  local lists = s.lists
+  if lists == nil then return nil end
+  local held = Generics.value(lists, index)
+  for _, c in ipairs(lists.conflicts) do
+    if c.index == index then return nil end
+  end
+  return held
 end
 
 function Generics.unsolved(s: Generics.Solver, pattern: Type): boolean

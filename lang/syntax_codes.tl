@@ -327,13 +327,13 @@ SyntaxCodes.parser = {
   },
   {
     code = "bare_function", rule = LEFT_OUT,
-    why = "`function f()` and `record R` with no `local` declare a global, which a program does not: a declaration file does",
-    fix = "write `local function <name>(...)`; a program's globals are the ones a declaration file declares",
+    why = "`function f()` with no `local` declares a global, which reaches other modules by no `require`",
+    fix = "write `local function <name>(...)`; a module shares a function by returning it for others to `require`",
   },
   {
     code = "bare_declaration", rule = LEFT_OUT,
-    why = "`record R` with no `local` declares a type that nothing scopes, which a program does not: a declaration file does",
-    fix = "write `local <kind> <name>`; a declaration file writes `global`",
+    why = "`record R` with no `local` declares a type that nothing scopes",
+    fix = "write `local <kind> <name>`; a module shares a type by returning it for others to `require`",
   },
   {
     code = "function_path", rule = LEFT_OUT,
@@ -343,8 +343,9 @@ SyntaxCodes.parser = {
   },
   {
     code = "global_in_program", rule = LEFT_OUT,
-    why = "`global` declares a name for every module, which only a declaration file may do",
-    fix = "write `local`; a program's globals are exactly the ones a declaration file (`.d.tl`) declares",
+    why = "`global` declares a name for every module, which reaches them by no `require`: what a build caches and the order it " ..
+      "checks modules in are read from requires alone",
+    fix = "write `local`; a module shares a value by returning it for others to `require`",
   },
   {
     code = "userdata_in_program", rule = LEFT_OUT,
@@ -536,11 +537,11 @@ SyntaxCodes.parser = {
 
 SyntaxCodes.scopes = {
   {
-    code = "unknown_variable", rule = "globals are what a declaration file declares",
+    code = "unknown_variable", rule = "a program declares no globals of its own",
     why = "a name that no binding and no declared global holds reads nil at run time, so the typo is found where it is " ..
       "written",
     fix = "declare it with `local <name> = ...` above this use, or require its module with `local <name> = " ..
-      "require(\"...\")`; a program has no globals except the ones a declaration file declares",
+      "require(\"...\")`; a program declares no globals of its own",
   },
   {
     code = "unknown_type", rule = "types may be declared later in a signature or a type",

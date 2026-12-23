@@ -4,6 +4,7 @@
 --- local headscale sent, decompressed, one per line, with a tailscaled
 --- peer that went down and up again; the peer's Hostinfo is cut short.
 local ControlMap = require("cosmic.tailnet.control_map")
+local type Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local TailKey = require("cosmic.tailnet.key")
@@ -45,8 +46,13 @@ local function session(): ControlMap.Session
   return ControlMap.session(raw(1), raw(200))
 end
 
+--- `text` applied to `s`, as the control client decodes a message.
+local function apply(s: ControlMap.Session, text: string): (ControlMap.NetMap | false) | (nil, Failure)
+  return s:apply(assert(Json.decode_object(text, { null_value = Json.null })))
+end
+
 local function netmap(s: ControlMap.Session, text: string): ControlMap.NetMap
-  local got, why = s:apply(text)
+  local got, why = apply(s, text)
   if got == nil then error(tostring(why)) end
   assert(got ~= false, "a keep-alive where a map was wanted")
   return got
@@ -62,13 +68,11 @@ end
 
 local function test_keep_alive_and_a_first_response_with_no_node()
   local s = session()
-  assert(s:apply('{"KeepAlive":true}') == false)
-  local got, why = s:apply('{"Peers":[' .. peer(2, 2) .. "]}")
+  assert(apply(s, '{"KeepAlive":true}') == false)
+  local got, why = apply(s, '{"Peers":[' .. peer(2, 2) .. "]}")
   assert(got == nil and tostring(why):find("no Node") ~= nil, tostring(why))
-  assert(s:apply("[]") == nil)
-  assert(s:apply("not json") == nil)
   -- Go skips a keep-alive whatever else it holds.
-  assert(s:apply('{"KeepAlive":true,"Node":' .. SELF .. "}") == false)
+  assert(apply(s, '{"KeepAlive":true,"Node":' .. SELF .. "}") == false)
 end
 
 local function test_the_first_response_is_the_whole_map()
@@ -198,7 +202,7 @@ local function test_a_bad_response_changes_nothing()
     '{"PeerSeenChange":{" 2":true}}',
   }
   for _, text in ipairs(cases) do
-    local got, why = s:apply(text)
+    local got, why = apply(s, text)
     assert(got == nil, text)
     assert(why.message:find("control_map") ~= nil, why.message)
   end

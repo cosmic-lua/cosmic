@@ -23,9 +23,14 @@ local record Exchange
   end
 end
 
+--- `host` as a URL's authority names it: an IPv6 address in brackets.
+function Exchange.bracketed(host: string): string
+  return if host:find(":", 1, true) ~= nil then "[" .. host .. "]" else host end
+end
+
 --- The Host header of `host` at `port`, over TLS where `secure`.
 function Exchange.authority(host: string, port: integer, secure: boolean): string
-  local name = if host:find(":", 1, true) ~= nil then "[" .. host .. "]" else host end
+  local name = Exchange.bracketed(host)
   if port == (if secure then 443 else 80 end) then return name end
   return name .. ":" .. tostring(port)
 end

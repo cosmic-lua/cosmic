@@ -2,6 +2,7 @@
 --- its summary start with it, whichever module of the run says them.
 
 local logger = require("internal.build.logger")
+local TerminalText = require("internal.build.terminal_text")
 
 local record voice
   --- The verb that runs.
@@ -10,9 +11,9 @@ end
 
 voice.verb = "fix"
 
---- Says `line` on stdout, after the verb's name.
+--- Says `line` on stdout, after the verb's name, with what a terminal would act on in it escaped: it may quote a source file.
 function voice.say(line: string)
-  logger.log:say(voice.verb .. ": " .. line)
+  logger.log:say(voice.verb .. ": " .. TerminalText.lines(line))
 end
 
 --- Complains of `line` on stderr, after the verb's name.
