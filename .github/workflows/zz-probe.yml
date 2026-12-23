@@ -1,0 +1,83 @@
+# Flow-style YAML, held by internal/build/workflows_test.tl to what YAML and
+# JSON5 read alike; a longer script lives under .github/scripts/.
+{
+  name: "tests",
+
+  # By hand alone: the tests a branch names, on one platform, for a change
+  # only that platform can show right (doc/contributing.md). It boots the
+  # branch and runs them as ci.yml's leg does, where a manual run of ci.yml
+  # takes the whole daily run's time for each try. Every test runs, whatever
+  # verdict stands, and it saves none, nor any cache.
+  "on": {push: {branches: ["claude/c53-root-probe"]}},
+
+  permissions: {contents: "read"},
+
+  # A newer try of a branch on a platform replaces the one before: macOS runners are few.
+  concurrency: {
+    group: "tests-linux-x86_64-${{ github.ref }}",
+    "cancel-in-progress": true,
+  },
+
+  jobs: {
+    # What each platform is, is ci/jobs.tl's; internal/build/workflows_test.tl
+    # holds the two alike.
+    tests: {
+      name: "linux-x86_64",
+      "runs-on": "${{ 'linux-x86_64' == 'macos-aarch64' && 'macos-15' || 'linux-x86_64' == 'linux-aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}",
+      # packages: to pull the Linux legs' images from GHCR.
+      permissions: {contents: "read", packages: "read"},
+      "timeout-minutes": 40,
+      defaults: {
+        run: {"working-directory": "ci", shell: "${{ 'linux-x86_64' != 'macos-aarch64' && 'leg-shell {0}' || 'sh' }}"},
+      },
+      env: {
+        COSMIC_WORKER: "linux-x86_64",
+        TARGET: "${{ 'linux-x86_64' == 'macos-aarch64' && 'aarch64-macos' || 'linux-x86_64' == 'linux-aarch64' && 'aarch64-linux-musl' || 'x86_64-linux-musl' }}",
+        # As ci.yml's: a Linux leg fails where a test's sandbox does not hold.
+        COSMIC_CI_REQUIRE_SANDBOX: "${{ 'linux-x86_64' != 'macos-aarch64' && '1' || '0' }}",
+        COSMIC_CI_DECLARED_KEYS: "${{ 'linux-x86_64' != 'macos-aarch64' && '0' || '1' }}",
+        # As ci.yml's: the vendor libraries from source.
+        COSMIC_VENDOR_LIBS: "0",
+        # Read by the driver and never part of a script.
+        COSMIC_CI_TEST_WORDS: "x",
+      },
+      steps: [
+        {
+          uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", # v7.0.1
+        },
+
+        # A Linux leg's container, the pinned zig, the leg's zig build
+        # outputs and the CI driver (.github/actions/leg-setup).
+        {
+          name: "set up the leg",
+          uses: "./.github/actions/leg-setup",
+          with: {
+            leg: "linux-x86_64",
+            image: "${{ 'linux-x86_64' == 'alpine-x86_64' && 'ghcr.io/cosmic-lua/cosmic-ci-alpine@sha256:bfb230da47e113566e34d8b6a2fa1a7f60ac8b40be4e6a3212f08fcb743e9f72' || 'linux-x86_64' != 'macos-aarch64' && 'ghcr.io/cosmic-lua/cosmic-ci-ubuntu@sha256:947fe8ea3f96e963d1e922113e55324276db1d6a92908d8c79094f29a23c8d4a' || '' }}",
+            shell: "${{ 'linux-x86_64' != 'macos-aarch64' && 'leg-shell {0}' || 'sh' }}",
+          },
+        },
+        {
+          name: "restore compiles and parses",
+          uses: "actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9", # v6.1.0
+          with: {
+            path: "${{ runner.temp }}/build-cache",
+            key: "compiles-linux-x86_64-",
+            "restore-keys": "compiles-linux-x86_64-\n",
+          },
+        },
+        {name: "build and boot", run: "cosmic-ci platform boot"},
+        {name: "name the tool", "working-directory": ".", run: "echo \"COSMIC_ROOT_TOOL=$(bin/cosmic-bootstrap --standalone internal/build/paths.tl \"$PWD\")/bin/cosmic\" >> \"$GITHUB_ENV\""},
+        {name: "probe", "working-directory": ".", shell: "leg-shell --admin {0}", run: "sh .github/scripts/probe.sh"},
+        {name: "kernel", if: "always()", "working-directory": "/", shell: "sh", run: "sudo dmesg | grep -i 'denied\\|apparmor' | tail -60"},
+        {
+          name: "remove the leg's container",
+          if: "always() && 'linux-x86_64' != 'macos-aarch64'",
+          "working-directory": "/",
+          shell: "sh",
+          run: "docker rm -f cosmic-leg || :",
+        },
+      ],
+    },
+  },
+}
