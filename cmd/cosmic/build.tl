@@ -4,7 +4,6 @@
 local Clock = require("cosmic.clock")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
-local Verb = require("cmd.cosmic.help.build")
 local artifact = require("internal.build.artifact")
 local commit_stamp = require("internal.build.commit_stamp")
 local build_paths = require("internal.build.paths")
@@ -22,8 +21,8 @@ local verb_spec = require("cmd.cosmic.verb_spec")
 local record verb
   --- The verb's registration: see cmd/cosmic/verb_spec.tl.
   spec: verb_spec.Spec
-  --- Runs `cosmic build` on `argv` and returns its exit status.
-  run: function(argv: {string}, at?: string, carried?: string): integer
+  --- Runs the `cosmic build` line read and returns its exit status.
+  run: function(read: verb_spec.Read, at?: string, carried?: string): integer
 end
 
 --- The directory `-o` names, as an absolute path under `root` when it is relative; or nil and why it will not do: a
@@ -92,15 +91,12 @@ end
 --- refusals and the programs not made are named, the earlier executable of each such program is removed
 --- (it would run old code), and the exit status is [`exit_status.uncompiled`]. In cosmic's own tree it prints
 --- the tool ([`run_own`]).
+--- @param asked the line, as Flags.dispatch read it
 --- @param at the tree's root, the working directory by default
 --- @param carried the `built_from` the tool carries, as [`tree.standing`] takes it
-local function run(argv: {string}, at?: string, carried?: string): integer
+local function run(asked: verb_spec.Read, at?: string, carried?: string): integer
   local started = Clock.monotonic_ns()
-  local parsed, parse_trouble = Flags.parse(argv, 2, assert(Verb.spec))
-  if parsed == nil then
-    log:complain("build: " .. tostring(parse_trouble))
-    return 2
-  end
+  local parsed, argv = asked.line, asked.argv
   local arch = parsed.values["--arch"]
   local host = parsed.set["--host"] == true or arch ~= nil
   local unknown = if arch ~= nil then embed.unknown_arch(arch) else nil end
@@ -206,7 +202,7 @@ verb.spec = {
   name = "build",
   guide = "none: builds a program for shipping, which doc/guides/internal/portable-runtime.md covers; the quickstart does not",
   tests = { "internal.build.embed_test", "cmd.cosmic.embed_tool_test", "cmd.cosmic.embed_portable_tool_test" },
-  run = function(argv: {string}): integer return run(argv) end,
+  parsed = function(read: verb_spec.Read): integer return run(read) end,
   bare = false,
 }
 
