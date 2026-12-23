@@ -2086,7 +2086,7 @@ local class Node is WebTailnet.Node
         if ok and pairs_given ~= nil then
           last[name] = pairs_given
         else
-          lacking[#lacking + 1] = name .. ": " .. why
+          lacking[#lacking + 1] = name .. ": " .. tostring(why)
         end
       end
       for _, name in ipairs(many) do

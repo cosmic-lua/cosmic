@@ -436,6 +436,62 @@ local function test_net_in_a_run_leaves_no_descriptor_whenever_an_allocation_fai
   assert(after == before, "a refused allocation left descriptor " .. tostring(before) .. " open")
 end
 
+--- A run's epoll instance is numbered past what `next_descriptor` sees, so every descriptor is counted: a refusal as the
+--- run makes its set, or makes it again where the instance took a number that is waited on, leaves none open.
+local function test_a_runs_epoll_set_leaves_no_descriptor_whenever_an_allocation_fails()
+  local ends = assert(sys.pipe())
+  -- What the run's first instance is numbered, as nothing else is opened there.
+  local taken, _, _ = sys.epoll_create()
+  if taken ~= nil then local _, _ = sys.close(taken) end
+  local before = testing.open_descriptors()
+  local ended = AllocationFixture.under_every_failure(function()
+    Poll.run(function()
+      -- Both in the first poll, so the number is waited on as the instance is made.
+      assert(Poll.wait_any({ ends.writer, taken or ends.writer }, { sys.POLLOUT, sys.POLLOUT }, Clock.seconds(5)))
+    end)
+  end)
+  local after = testing.open_descriptors()
+  assert(sys.close(ends.reader))
+  assert(sys.close(ends.writer))
+  assert(ended > 0, "a run allocates")
+  assert(after == before, "a refused allocation left a descriptor open")
+end
+
+--- A run makes its set again after an event of a file it no longer knows: one closed under a wait, and open elsewhere.
+--- The new instance most often takes the old one's number, and a refusal leaves neither open.
+local function test_a_set_made_again_leaves_no_descriptor_whenever_an_allocation_fails()
+  local ends = assert(sys.pipe())
+  assert(sys.set_nonblocking(ends.reader, true))
+  local before = testing.open_descriptors()
+  local copy = -1
+  local ended = AllocationFixture.under_every_failure(function()
+    local _, _ = sys.read(ends.reader, 4096)
+    Poll.run(function()
+      copy = assert(sys.dup(ends.reader))
+      local waiter = Poll.spawn(function() local _, _ = Poll.readable(copy, Clock.seconds(5)) end)
+      assert(Clock.sleep(0))
+      assert(Clock.sleep(0))
+      local _, _ = sys.close(copy)
+      copy = -1
+      assert(sys.write(ends.writer, "x") == 1)
+      assert(waiter:join())
+      -- One wait hears of the copy's file, and the next makes the set again.
+      for _ = 1, 3 do
+        assert(Poll.readable(ends.reader, Clock.seconds(5)))
+      end
+    end)
+  end, function()
+    -- The copy is the test's own to close, which a refusal may have kept it from.
+    if copy >= 0 then assert(sys.close(copy)) end
+    copy = -1
+  end)
+  local after = testing.open_descriptors()
+  assert(sys.close(ends.reader))
+  assert(sys.close(ends.writer))
+  assert(ended > 0, "a run allocates")
+  assert(after == before, "a refused allocation left a descriptor open")
+end
+
 local assert_c_heap = AllocationFixture.assert_c_heap
 
 --- `getgroups` lists the groups into a block Lua owns, not the C heap's,

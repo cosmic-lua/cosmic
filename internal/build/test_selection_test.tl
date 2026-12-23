@@ -141,34 +141,63 @@ local function test_the_shares_deal_each_test_once()
   end
 end
 
+--- Whether `selector` chooses the test `name` of one module.
+local function selects(selector: string, path: string, file: string, name: string): boolean
+  for _, one in ipairs(TestSelection.matching(TestSelection.index({ selector }), path, file)) do
+    if one.test == nil or one.test == name then return true end
+  end
+  return false
+end
+
 local function test_a_selector_can_name_one_test_of_one_module()
   local path, file = "internal.build.test_test", "internal/build/test_test.tl"
-  assert(TestSelection.selects("internal/build/test_test.tl:test_a", path, file, "test_a"))
-  assert(TestSelection.selects("./internal/build/test_test.tl:test_a", path, file, "test_a"))
-  assert(TestSelection.selects("internal.build.test_test:test_a", path, file, "test_a"))
-  assert(not TestSelection.selects("internal/build/test_test.tl:test_a", path, file, "test_b"))
-  assert(not TestSelection.selects("internal/build/test_test.tl:test_a", path, file, "test_ab"))
-  assert(TestSelection.selects("internal/build/test_test.tl", path, file, "test_b"))
+  assert(selects("internal/build/test_test.tl:test_a", path, file, "test_a"))
+  assert(selects("./internal/build/test_test.tl:test_a", path, file, "test_a"))
+  assert(selects("internal.build.test_test:test_a", path, file, "test_a"))
+  assert(not selects("internal/build/test_test.tl:test_a", path, file, "test_b"))
+  assert(not selects("internal/build/test_test.tl:test_a", path, file, "test_ab"))
+  assert(selects("internal/build/test_test.tl", path, file, "test_b"))
   -- A named test is looked for in one module, never under a directory.
   assert(not TestSelection.matches("build:test_a", path, file))
   assert(not TestSelection.matches(".:test_a", path, file))
   assert(TestSelection.matches("internal/build/test_test.tl:test_a", path, file))
-  assert(TestSelection.selects("cosmic/hash_example.tl:hex_sha256", "cosmic.hash_example",
+  assert(selects("cosmic/hash_example.tl:hex_sha256", "cosmic.hash_example",
     "cosmic/hash_example.tl", "hex_sha256"))
-  assert(TestSelection.selects("cosmic/hash_example.tl:Example.hex_sha256", "cosmic.hash_example",
+  assert(selects("cosmic/hash_example.tl:Example.hex_sha256", "cosmic.hash_example",
     "cosmic/hash_example.tl", "hex_sha256"))
-  assert(not TestSelection.selects("cosmic/hash_example.tl:Example.hex_sha256",
+  assert(not selects("cosmic/hash_example.tl:Example.hex_sha256",
     "cosmic.hash_example", "cosmic/hash_example.tl", "digest"))
 end
 
+local function test_an_index_gives_a_module_the_selectors_that_match_it()
+  local selectors = { "a.b_test", "./a/b_test.tl", "a/b_test.tl:test_x", "a", "a/", "./", ".", "", "/", "a/b", "b_test",
+    "a:test_x", ".:test_x", "c/d", "c/d/", "c", "/a", "a/b_test.tl/", "top_test.tl", "top_test" }
+  local index = TestSelection.index(selectors)
+  local modules = { ["a.b_test"] = "a/b_test.tl", ["c.d.e_test"] = "c/d/e_test.tl", ["top_test"] = "top_test.tl",
+    ["c.dd_test"] = "c/dd_test.tl", ["f_test"] = "/a/f_test.tl" }
+  for path, file in pairs(modules) do
+    local expected: mut {string} = {}
+    for _, selector in ipairs(selectors) do
+      if TestSelection.matches(selector, path, file) then expected[#expected + 1] = selector end
+    end
+    local got: mut {string} = {}
+    for _, one in ipairs(TestSelection.matching(index, path, file)) do
+      got[#got + 1] = one.selector
+    end
+    table.sort(expected)
+    table.sort(got)
+    assert(table.concat(got, "\n") == table.concat(expected, "\n"), file .. ": " .. table.concat(got, " "))
+  end
+end
+
 local function test_only_a_name_after_the_last_colon_names_a_test()
-  assert(TestSelection.selects("a:b/c_test.tl:test_a", "a:b.c_test", "a:b/c_test.tl", "test_a"))
-  assert(not TestSelection.selects("a:b/c_test.tl:test_a", "a:b.c_test", "a:b/c_test.tl", "test_b"))
+  assert(selects("a:b/c_test.tl:test_a", "a:b.c_test", "a:b/c_test.tl", "test_a"))
+  assert(not selects("a:b/c_test.tl:test_a", "a:b.c_test", "a:b/c_test.tl", "test_b"))
   -- Anything else after the last `:` leaves the selector a path whole:
   -- each one selects the module it spells, and not another's.
   for _, whole in ipairs({ "C:\\dir\\x_test.tl", "a:b/c_test.tl", ":test_a",
       "x_test.tl:", "x_test.tl:Other.a", "x_test.tl:1a" }) do
-    assert(TestSelection.selects(whole, "x_test", whole, "test_a"), whole)
+    assert(selects(whole, "x_test", whole, "test_a"), whole)
     assert(not TestSelection.matches(whole, "x_test", "x_test.tl"), whole)
   end
 end
