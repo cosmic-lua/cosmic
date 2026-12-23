@@ -71,14 +71,11 @@ function Fetch.request(url: string, opts?: Fetch.Options): (Http.Reply) | (nil, 
     end
     return nil, Failure.new("fetch: " .. Url.without_userinfo(url) .. ": " .. tostring(why))
   end
-  -- One byte past the most tells a body that is longer from one that is just so long.
-  local body, read_why = Stream.read_up_to(res, Fetch.MOST_BYTES + 1)
+  local body, cut = Stream.read_at_most(res, Fetch.MOST_BYTES)
   local _, _ = res:close()
   if body == nil then
-    return nil, Failure.new("fetch: " .. Url.without_userinfo(url) .. ": " .. tostring(read_why))
+    return nil, Failure.new("fetch: " .. Url.without_userinfo(url) .. ": " .. tostring(cut))
   end
-  local cut = #body > Fetch.MOST_BYTES
-  if cut then body = body:sub(1, Fetch.MOST_BYTES) end
   return { status = res.status, headers = res.headers, body = body, cut = if cut then true else nil end }
 end
 

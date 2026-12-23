@@ -180,6 +180,16 @@ local function allow(text: mut {string}, fattr: boolean, letters: string, at: st
   end
 end
 
+--- Appends to `text` a deny that holds the path of parameter `name` where it
+--- is: `subpath` matches the directory itself and not only what is in it, so
+--- without this a grant of `c` lets the directory be removed, moved or
+--- replaced. A rename is a file-write-unlink of its source and a
+--- file-write-create of its target. Each is named, since an allow that names
+--- an operation beats a deny that does not.
+local function pin(text: mut {string}, name: string)
+  text[#text + 1] = '(deny file-write-unlink file-write-create (literal (param "' .. name .. '")))'
+end
+
 --- How many files must share their letters before [`patterns`] names them
 --- together: below it a rule each costs a few milliseconds in all.
 local PATTERN_LEAST <const> = 32
@@ -268,7 +278,11 @@ function Seatbelt.compile(policy: rules.Policy, options?: Seatbelt.Options): (Se
       return "one host path has two directory kinds"
     end
     directories[held.path] = held.directory
-    grants[#grants + 1] = { path = held.path, letters = letters }
+    -- `c` is of the names in a directory, so on a file it gives nothing, as
+    -- on Linux: a rule for it would let the program put a link at the file's
+    -- name, which the next start of the policy would resolve and grant.
+    local given = if held.directory then letters else (letters:gsub("c", "")) end
+    if given ~= "" then grants[#grants + 1] = { path = held.path, letters = given } end
     return ""
   end
   for _, name in ipairs(rules.profiles(policy)) do
@@ -426,11 +440,16 @@ function Seatbelt.compile(policy: rules.Policy, options?: Seatbelt.Options): (Se
     parameters[name] = grant.path
     allow(text, fattr, grant.letters, '(' .. (if directories[grant.path] == true then "subpath" else "literal" end) ..
         ' (param "' .. name .. '"))', serves ~= nil and grant.path ~= runs)
+    -- One beneath another grant of `c` too, as a mount point of Linux's
+    -- `isolate` file is held: a caller that resolves its grants' links
+    -- itself hides from [`Seatbelt.resolve`] one left at the name.
+    if grant.letters:find("c", 1, true) ~= nil then pin(text, name) end
   end
   local tmp: string?
   if setup.tmp == true then
     tmp = TMP_PARAMETER
     allow(text, fattr, "rwc", '(subpath (param "' .. tmp .. '"))')
+    pin(text, tmp)
   end
   local terminal = options and options.terminal
   if terminal ~= nil then
@@ -468,9 +487,7 @@ function Seatbelt.compile(policy: rules.Policy, options?: Seatbelt.Options): (Se
   -- program move a directory on the way aside, write the capped file at
   -- its new name and move it back, or make a new directory where it was:
   -- so no directory between a cap and a grant of `c` above it is removed
-  -- or renamed, nor one made at its name. A rename is a file-write-unlink
-  -- of its source and a file-write-create of its target. Each is named,
-  -- since an allow that names an operation beats a deny that does not.
+  -- or renamed, nor one made at its name.
   local pinned: mut {string:boolean} = {}
   local pins = 0
   for _, cap in ipairs(rules.caps(merged)) do
@@ -487,7 +504,7 @@ function Seatbelt.compile(policy: rules.Policy, options?: Seatbelt.Options): (Se
       pins = pins + 1
       local name = "CAP_DIR_" .. tostring(pins)
       parameters[name] = at
-      text[#text + 1] = '(deny file-write-unlink file-write-create (literal (param "' .. name .. '")))'
+      pin(text, name)
       at = parent_of(at)
     end
   end

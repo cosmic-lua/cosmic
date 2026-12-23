@@ -17,7 +17,7 @@ local REFUSED <const> = ": a global is not allowed in a cosmic build: it reaches
 local GLOBAL <const> = ": `global` declares a global, which a program may not (global_in_program): write `local`; " ..
   "a module shares a value by returning it for others to `require`"
 --- How what the checker says of the text with `local` for a `global` begins, after the refusal.
-local REPAIRED <const> = "\nmain.tl: with `local` written for `global`, as the fix says, the checker refuses this too\n"
+local REPAIRED <const> = "\nmain.tl: with each fix above written in, the checker refuses this too\n"
 --- What the grammar says of a `function NAME()` that declares a global.
 local function bare(name: string): string
   return ": `function " .. name .. "(...)` declares a global (bare_function): write `local function " .. name ..
