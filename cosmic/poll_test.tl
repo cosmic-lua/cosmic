@@ -2564,3 +2564,23 @@ local function bench_timer_heap_2000_waits(b: Bench.B)
     end)
   end
 end
+
+--- A probe, never to land: what poll(2) answers for POLLPRI on a pipe and a full socket.
+local function test_zz_probe_pollpri(tmp: string)
+  local said: mut {string} = {}
+  local function ask(name: string, fd: integer, mask: integer)
+    local got = assert(sys.poll({ fd }, { mask }, 0))
+    said[#said + 1] = ("%s asked 0x%x got 0x%x"):format(name, mask, Array.at(got, 1))
+  end
+  local fifo = both_ways(tmp)
+  local ends = assert(sys.pipe())
+  for _, when in ipairs({ "empty", "with data" }) do
+    for _, mask in ipairs({ 0x2, 0x1, 0x3 }) do
+      ask("fifo " .. when, fifo, mask)
+      ask("pipe " .. when, ends.reader, mask)
+    end
+    assert(sys.write(fifo, "x"))
+    assert(sys.write(ends.writer, "x"))
+  end
+  error("probe: " .. table.concat(said, "; "))
+end
