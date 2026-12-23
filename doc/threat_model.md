@@ -128,9 +128,13 @@ parts of a policy that a running process can take on. `cosmic run` and
   `limits.processes` are refused. so is a root caller.
 - **a process may outlive the sandbox.** one that leaves its group is
   not ended with the program. Seatbelt still holds it.
-- **no System V IPC**, whatever is granted: a program that needs it, as
-  PostgreSQL does, does not run held. an object would outlive the program,
-  and the host has few to give.
+- **no named shared memory**, whatever is granted. a program shares
+  memory with the processes it starts (an anonymous `mmap`), or through a
+  file granted `rw`. System V IPC and POSIX `shm_open` and `sem_open` are
+  refused: an object outlives the program, the host has few System V ones
+  to give, and Seatbelt can allow System V only whole, with the segments
+  of the user's other programs. so PostgreSQL does not start held: run it
+  outside, and grant its socket with `u`.
 - **the relay's port is open to the host.** it listens on the host's
   loopback, and a token keeps other users out. a process of the same
   user can read the token.
