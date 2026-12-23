@@ -5,7 +5,8 @@
 --- is built and no test runs: the first that does not build holds that change.
 ---
 --- ci/train.tl asks for it with a branch, `find/<the train's name without
---- train/run->`: the train and one empty commit, whose message
+--- train/run->`, and with `-again` after it for what a second attempt fails
+--- besides: the train and one empty commit, whose message
 --- ([`Find.message`]) names the leg, the tests and the commits. find.yml's
 --- first job reads them (`driver.tl find-jobs`), and `driver.tl platform
 --- named-suite` runs the tests in each other one. The run lands nothing and
@@ -87,18 +88,26 @@ end
 --- suite named a test that failed. A leg that names one another job failed too
 --- is asked before the others. Where `agreed`, only such tests are asked about.
 --- One job that the compiler refused is enough to ask which commit does not build:
---- the others refuse the same tree.
-function Find.asked(failed: PrereleaseSweep.Failed, points: {Find.Point}, agreed: boolean): Find.Asked?
+--- the others refuse the same tree. A test that `before`, an earlier question of the same train, held is not asked again.
+function Find.asked(failed: PrereleaseSweep.Failed, points: {Find.Point}, agreed: boolean, before?: Find.Asked): Find.Asked?
   if failed.unbuilt then return { leg = "linux-x86_64", tests = {}, points = points } end
+  local answered: mut {string:boolean} = {}
+  if before ~= nil then
+    for _, test in ipairs(before.tests) do
+      answered[test] = true
+    end
+  end
   local twice = shared(failed)
   local other: Find.Asked? = nil
   for _, leg in ipairs(LEGS) do
     for _, job in ipairs(failed.jobs) do
       if job.name == leg then
-        local all = named_in(job.said, MOST)
-        local both: mut {string} = {}
-        for _, test in ipairs(all) do
-          if twice[test] == true then both[#both + 1] = test end
+        local all, both: mut {string}, mut {string} = {}, {}
+        for _, test in ipairs(named_in(job.said, MOST)) do
+          if answered[test] ~= true then
+            all[#all + 1] = test
+            if twice[test] == true then both[#both + 1] = test end
+          end
         end
         if #both > 0 then
           return { leg = leg, tests = if agreed then both else all end, points = points }
