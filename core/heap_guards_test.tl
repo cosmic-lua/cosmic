@@ -23,15 +23,21 @@ local function mappings(): {{integer}}, integer
   return writable, count
 end
 
+--- The bytes of a page of this kernel, as /proc/self/smaps says.
+local function page_size(): integer
+  local kib = assert(Fs.read("/proc/self/smaps")):match("KernelPageSize:%s+(%d+) kB")
+  return assert(math.tointeger(tonumber(kib))) * 1024
+end
+
 --- How many pages of `ranges` are guards: bit 58 of a page's entry in /proc/self/pagemap.
 local function guards(ranges: {{integer}}): integer
-  local found = 0
+  local found, page = 0, page_size()
   -- The file is root's while the process is not dumpable, as a sandboxed worker is not.
   local dumpable = assert(sys.dumpable())
   assert(sys.dumpable(1))
   local fd = assert(sys.open("/proc/self/pagemap", sys.O_RDONLY))
   for _, range in ipairs(ranges) do
-    local at, stop = range[1]! // 4096 * 8, range[2]! // 4096 * 8
+    local at, stop = range[1]! // page * 8, range[2]! // page * 8
     while at < stop do
       local data = assert(sys.pread(fd, math.min(stop - at, 65536), at))
       if #data == 0 then break end
@@ -66,8 +72,9 @@ local function test_a_heap_of_small_blocks_is_guarded_and_takes_few_mappings()
   assert(after - before < 200, "a heap of 700,000 tables took " .. tostring(after - before) .. " mappings")
   -- An older kernel does not say in pagemap which pages are guards.
   if version >= 6015 then
+    -- About 1,000 on x86_64, and a quarter of that on aarch64, whose mimalloc pages are four times as large.
     local found = guards(writable)
-    assert(found > 500, "of the heap's pages only " .. tostring(found) .. " are guards")
+    assert(found > 100, "of the heap's pages only " .. tostring(found) .. " are guards")
   end
   assert(#held == 700000)
 end

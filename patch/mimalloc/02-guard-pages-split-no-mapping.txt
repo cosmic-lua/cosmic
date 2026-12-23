@@ -1,5 +1,5 @@
 file: src/prim/unix/prim.c
-note: With mprotect each guard page splits a mapping: MI_SECURE=5 makes two mappings for each 64 KiB mimalloc page, and Linux allows a process 65,530 (vm.max_map_count). A heap of about 2 GB of small blocks then gets ENOMEM from every mmap, and from the stack of every child it starts, however much memory is free. MADV_GUARD_INSTALL (Linux 6.13) makes a page inaccessible in the page tables alone. Where the kernel refuses it (an older one, a locked range, a seccomp filter), a guard is an mprotect as before. A removal takes off both kinds, for either may stand; the marker is also taken off a range that is not committed, which mimalloc commits later with an mprotect that would leave the marker in place. mimalloc 3.7.2 has only the mprotect.
+note: With mprotect each guard page splits a mapping: MI_SECURE=5 makes two mappings for each 64 KiB mimalloc page, and Linux allows a process 65,530 (vm.max_map_count). A heap of about 2 GB of small blocks then gets ENOMEM from every mmap, and from the stack of every child it starts, however much memory is free. MADV_GUARD_INSTALL (Linux 6.13) makes a page inaccessible in the page tables alone. Where the kernel refuses it (an older one, a locked range, a seccomp filter set before the first guard: one set later that refuses the removal ends the process at the next use of that page), a guard is an mprotect as before. A removal takes off both kinds, for either may stand; the marker is also taken off a range that is not committed, which mimalloc commits later with an mprotect that would leave the marker in place. mimalloc 3.7.2 has only the mprotect.
 --- find
 int _mi_prim_guard(void* start, size_t size, bool set_guard, bool is_committed) {
   if (set_guard) {
@@ -17,10 +17,12 @@ static _Atomic(size_t) unix_guard_markers;  // whether a guard was ever set in t
 int _mi_prim_guard(void* start, size_t size, bool set_guard, bool is_committed) {
   #if defined(__linux__)
   if (set_guard) {
+    const int saved = errno;
     if (unix_madvise(start, size, UNIX_MADV_GUARD_INSTALL) == 0) {  // this also releases the physical memory
       mi_atomic_store_release(&unix_guard_markers, (size_t)1);
       return 0;
     }
+    errno = saved;  // don't modify errno on a successful allocation
   }
   else if (mi_atomic_load_acquire(&unix_guard_markers) != 0) {
     const int err = unix_madvise(start, size, UNIX_MADV_GUARD_REMOVE);
