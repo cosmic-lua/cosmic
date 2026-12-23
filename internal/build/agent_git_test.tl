@@ -13,6 +13,7 @@ local Policy = require("cosmic.agent.policy")
 local Test = require("cosmic.test")
 local Tools = require("cosmic.agent.tools")
 local Worker = require("cosmic.agent.worker")
+local sys = require("cosmic.sys")
 
 --- This program, which the worker runs, and a root of its own for it, which needs the nest promise.
 Test.policy{ profiles = { "cosmic", "system" }, grants = { { path = "o/bin", letters = "rx" }, { calls = "nest" } },
@@ -63,6 +64,32 @@ local function test_a_snippet_commits_but_cannot_write_dot_git()
   assert(log[1]!.message == "a: add more\n" and r.text:find(log[1]!.oid, 1, true) ~= nil, r.text)
   local status = assert(repo:status())
   assert(#status.staged == 0 and #status.unstaged == 1 and status.unstaged[1]!.path == "b.txt", "b.txt left alone")
+end
+
+--- An add that would run past the snippet's time ends with it: nothing is staged, and the index is not left locked.
+local function test_an_add_ends_with_the_time_of_its_snippet()
+  local dir = assert(Fs.mkdtemp("agent-git-"))
+  repository(dir)
+  -- Holes, which take no room and long to hash.
+  for i = 1, 40 do
+    local fd = assert(sys.open(dir .. "/large" .. tostring(i), sys.O_WRONLY | sys.O_CREAT, 0x1a4))
+    assert(sys.ftruncate(fd, 100 << 20))
+    assert(sys.close(fd))
+  end
+  local w = Worker.new()
+  local context: Tools.Context = { cwd = dir, worker = w,
+    policy = assert(Policy.of(dir, { mode = "write", network = false, grants = {} })) }
+  local r = Tools.run("run", { timeout = 2, code = [[
+local Host = require("cosmic.agent.host")
+local paths: mut {string} = {}
+for i = 1, 40 do paths[i] = "large" .. tostring(i) end
+Host.git_add(paths)
+]] }, context)
+  Worker.close(w)
+  assert(r.is_error and r.text:find("ran past 2 seconds", 1, true) ~= nil, r.text)
+  local repo = assert(Git.open(dir))
+  assert(#assert(repo:status()).staged == 0, "the add went on past the snippet's time")
+  assert(not Fs.status(dir .. "/.git/index.lock")!.exists)
 end
 
 --- A snippet that asks the agent past Host's own functions, with a path or a message that is no string, is refused by

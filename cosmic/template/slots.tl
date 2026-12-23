@@ -1,5 +1,5 @@
---- What the code [`cosmic.template`] writes calls for a slot of an `html`
---- template: one function for each place a slot may stand, which takes the
+--- What the code [`cosmic.template`] writes calls: what an `{{if}}` asks
+--- ([`Slots.filled`]), and for the slots of an `html` template one function for each place a slot may stand, which takes the
 --- types the place takes and returns the value escaped for it. Private to
 --- generated code, which is any module with a template.
 ---
@@ -38,7 +38,9 @@ local record Slots
   selector: function(v: raw_html.SafeSelector): string
   --- The whole of an `hx-trigger`.
   trigger: function(v: raw_html.SafeTrigger): string
-  --- What `{{if}}` and `{{with}}` ask ([`Html.filled`]).
+  --- Whether an `{{if}}` or a `{{with}}` holds of `v`, in a `text` template too: it does not of `nil`, `false`, `""`, a
+  --- safe value of [`cosmic.html`] that holds `""` or a table with no key (an empty list or map, or a record with no field
+  --- set), and does of anything else, `0` among them.
   filled: function(v: any): boolean
 end
 
