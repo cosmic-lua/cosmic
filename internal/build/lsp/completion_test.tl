@@ -542,6 +542,15 @@ local function test_a_record_found_by_its_name_is_typed_where_the_text_does_not_
   local base = head .. 'local _ = s\n'
   assert(offered(base, head .. 'print(s.|\n', { "email" }) == "email")
   assert(offered(base, head .. 'local _ = s.|\n', { "email" }) == "email")
+  -- A call beside it that is not whole, or names a record whose field is half typed, takes nothing from this one.
+  for _, broken in ipairs({ 'local BAD <const> = Shape.record_of("Nobody")\n', "local BAD <const> = Shape.record_of()\n",
+      "local BAD <const> = Shape.record_of(\n", 'local record Bad\n  n: \nend\nlocal BAD <const> = Shape.record_of("Bad")\n',
+      'local record Bad\n  n: Nobody\nend\nlocal BAD <const> = Shape.record_of("Bad")\n',
+      "local member = Shape.record_of\n" }) do
+    assert(offered(base, head .. broken .. 'print(s.|\n', { "email" }) == "email", broken)
+    local above = 'local Shape = require("cosmic.shape")\n'
+    assert(offered(base, above .. broken .. head:sub(#above + 1) .. 'print(s.|\n', { "email" }) == "email", "above: " .. broken)
+  end
   -- A call that names no record leaves the rest typed.
   assert(offered(base, POINT .. head:gsub('"Signup"', '"Nobody"', 1) .. 'print(p.|\n', { "x", "y" }) == "x,y")
 end

@@ -67,6 +67,7 @@ local Net = require("cosmic.net")
 local type Netstack = require("cosmic.netstack")
 local Packet = require("cosmic.netstack.packet")
 local Poll = require("cosmic.poll")
+local sys = require("cosmic.sys")
 local type Tailnet = require("cosmic.tailnet")
 local type TsNode = require("cosmic.tailscale.node")
 local Wire = require("internal.cosmic.relay_wire")
@@ -451,13 +452,20 @@ local function failed(why: Failure): Front.Refusal
   local words = tostring(why)
   if Proxy.is_outside(why) then return Front.refusal(words, 403, "not_allowed") end
   if why.kind == "timeout" then return Front.unreached(words, Poll.TIMEOUT) end
-  -- The client chose the host's name, whose words must not choose the
-  -- reply: a message that names it (cut short, from a further proxy) gives
-  -- no cause, and the cause of any other is past its last ": ". No host
-  -- holds a space.
-  local named = words:find(" is named ", 1, true) ~= nil
-  local cause = if named then "" else words:match("^.*: (.*)$") or words end
-  return Front.unreached(words, cause)
+  return Front.unreached(words, if why.errno ~= 0 then sys.errno_message(why.errno) else "" end)
+end
+
+--- The failure of a dial that another proxy answered with `status` and
+--- `reason`, whose words alone say the cause. The client chose the
+--- host's name, which must not pass for one: a cause is all that is past
+--- the last ": ", and holds a space, as no host does.
+local function answered(status: string, reason: string): Failure
+  if status == "504" then return Failure.timeout(reason) end
+  local cause = (reason:match("^.*: (.*)$") or reason):lower()
+  for _, errno in ipairs({ sys.ECONNREFUSED, sys.ENETUNREACH, sys.EHOSTUNREACH }) do
+    if cause == sys.errno_message(errno):lower() then return Failure.system(errno, nil, reason) end
+  end
+  return Failure.new(reason)
 end
 
 --- A reply of the proxy's own page, `body` of type `kind`.
@@ -605,7 +613,7 @@ function Proxy.through(address: Net.Address, password?: string): Proxy.Dial
       local said = if reason!:find(OUTSIDE, 1, true) ~= nil then reason! else host .. ": " .. OUTSIDE end
       return failed_by(Failure.coded(said, OUTSIDE_CODE))
     end
-    if status ~= "200" then return fail(reason!) end
+    if status ~= "200" then return failed_by(answered(status, reason!)) end
     conn:set_timeout(nil)
     return conn
   end

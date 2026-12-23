@@ -619,6 +619,9 @@ local function test_a_check_that_was_deferred_is_made_once_the_lock_is_free(tmp:
     end
     assert(reboot.recheck({ "lsp" }, root, stale, before_enter) == nil)
     assert(not asked, "the session was written for a check that deferred")
+    assert(reboot.outdated(root, current) == nil and not reboot.unchecked(root), "a fresh tool left the tree unchecked")
+    assert(reboot.outdated(root, stale) == nil, "a listener is to stop for a rebuild the lock holds back")
+    assert(reboot.unchecked(root), "a stale tool under the lock is not deferred")
     assert(reboot.unchecked(root), "a stale tool under the lock is not deferred")
     assert(assert(rebuild.stage(root)).unchecked)
   end)
@@ -632,6 +635,21 @@ local function test_a_check_that_was_deferred_is_made_once_the_lock_is_free(tmp:
   assert(said:find("still stale after a reboot", 1, true), said)
   assert(said:find("running the command again rebuilds the tool", 1, true), said)
   assert(reboot.unchecked(root), "a failed check leaves the tree held")
+  -- What a listener asks before it stops says so of the stale tool, by the files as they are, unless the tool boots nothing,
+  -- and holds the tree to one that is the tree's.
+  local digest = reboot.outdated(root, stale)
+  assert(digest ~= nil and reboot.outdated(root, stale) == digest, "the stale tool is not outdated")
+  local unbooted: reboot.Seen = { tool = layout.tool, environment = { COSMIC_AUTO_BOOT = "0" },
+    meta = { image_hash = "not the tree's", boot_hash = "not the tree's", built_from = built_from } }
+  assert(reboot.outdated(root, current) == nil and not reboot.unchecked(root), "a fresh tool left the tree unchecked")
+  assert(reboot.outdated(root, unbooted) == nil, "a listener is to stop for a boot that is refused")
+  assert(reboot.unchecked(root), "a stale tool that boots nothing left the tree checked")
+  assert(reboot.outdated(root, current) == nil and not reboot.unchecked(root), "a fresh tool left the tree unchecked")
+  assert(reboot.outdated(root, current) == nil, "a fresh tool is outdated")
+  assert(Fs.write(root .. "/internal/build/moved.tl", "return {}\n"))
+  local moved = reboot.outdated(root, stale)
+  assert(moved ~= nil and moved ~= digest, "the files moved and their digest did not")
+  assert(Fs.remove(root .. "/internal/build/moved.tl"))
   -- The tool is the tree's and the lock is free: the tree is held to it again.
   local fresh_asked = false
   assert(reboot.recheck({ "lsp" }, root, current, function(): {string:string}?, string

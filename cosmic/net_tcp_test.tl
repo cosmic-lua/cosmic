@@ -48,6 +48,7 @@ local function test_a_port_held_is_refused_and_one_closed_refuses()
   assert(server:close())
   local conn, why = Net.connect(Net.tcp("127.0.0.1", port), { timeout_ns = Clock.seconds(5) })
   assert(conn == nil and tostring(why) == "127.0.0.1:" .. tostring(port) .. ": Connection refused", why)
+  assert(why.errno == sys.ECONNREFUSED, why)
 end
 
 --- A host is a numeric address: a name is refused, saying so, and a

@@ -1,6 +1,5 @@
---- The speed of the type store ([`lang.types`]), held to ratios and never to a clock: a slow
---- machine slows every side of a ratio alike. Making a type that is already in the store costs no
---- more than making it the first time, and four times the input costs about four times the time for
+--- The speed of the type store ([`lang.types`]), held to counts of its work and never to a clock. Making a type that is already in the store costs no
+--- more than making it the first time, and four times the input costs about four times as much for
 --- each form that could cost more than its length: many types, a long union, a function of many
 --- parameters or alternatives, a chain that shares its parts, refusals, a named type of many arguments, a
 --- declaration of many fields, a deep nest, and the text of each read back.
@@ -23,16 +22,15 @@ end
 local function test_making_types_again_costs_no_more_than_making_them()
   local store = Types.new()
   local n = 2000
-  local first = Speed.least(function()
+  local _ = populate(store, n)
+  -- Declaring again finds the declaration, and each type is found, so only the lookups remain.
+  local ok, why = Speed.within(function()
     local fresh = Types.new()
     local _ = populate(fresh, n)
-  end)
-  local _ = populate(store, n)
-  local again = Speed.least(function()
+  end, function()
     local _ = populate(store, n)
-  end)
-  -- Declaring again finds the declaration, and each type is found, so only the lookups remain.
-  assert(again <= 2 * first, "making again took " .. tostring(again // 1000) .. " us against " .. tostring(first // 1000) .. " us")
+  end, 1)
+  assert(ok, "making again " .. why)
 end
 
 --- Forms that a store could make slower than their length, each as a function of how many to make.
@@ -142,13 +140,13 @@ local FORMS <const>: {string: function(n: integer)} = {
   end,
 }
 
-local function test_four_times_the_input_costs_about_four_times_the_time_for_each_form()
+local function test_four_times_the_input_costs_about_four_times_as_much_for_each_form()
   for name, form in pairs(FORMS) do
     local ok, why = Speed.within(function()
       form(10)
     end, function()
       form(40)
-    end, 10)
+    end, 6)
     assert(ok, name .. ": four times the input " .. why)
   end
 end

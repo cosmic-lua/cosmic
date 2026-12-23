@@ -35,6 +35,13 @@ local project_directory = Project.directory
 local EEXIST = sys.EEXIST
 
 local record paths
+  --- A build directory made and its use recorded ([`paths.enter`]).
+  record Entered
+    directory: string
+    --- The directory, open; nil where it cannot be, as in a sandbox that lets no one list it.
+    fd?: integer
+  end
+
   --- What a build keeps in its directory, each by its path where
   --- `directory` is.
   record Layout
@@ -242,16 +249,18 @@ function paths.record(canonical: string, view?: string): string
   return view .. "\n" .. canonical .. "\n" .. tostring(parent.dev)
 end
 
---- Makes the build directory `out` where it is missing, checks it, and writes `record` as its use.
-local function recorded(out: string, record: string): boolean, string
+--- Makes the build directory `out` where it is missing, checks it, and writes `record` as its use. The
+--- directory is opened before the record is written: a `cosmic cache clean` that finds the record finds the holder too.
+local function recorded(out: string, record: string): paths.Entered?, string
   local created, create_trouble, errno = mkdir(out, 0x1c0)
   if not created and errno ~= EEXIST then
-    return false, "build directory " .. out .. ": " .. create_trouble
+    return nil, "build directory " .. out .. ": " .. create_trouble
   end
   local valid, out_trouble = trusted(out)
-  if not valid then return false, "build directory " .. out_trouble end
+  if not valid then return nil, "build directory " .. out_trouble end
+  local fd, _ = sys.open(out, sys.O_RDONLY)
   local _, _ = Fs.write(under(out).used, record, 0x180)
-  return true, ""
+  return { directory = out, fd = fd }, ""
 end
 
 --- The lock [`prepare`] takes shared, and [`internal.build.cache_lifetime`] and [`internal.build.cache_places`]
@@ -286,7 +295,11 @@ end
 --- before, and this makes a new one, or reads the record this writes and leaves the directory, whether
 --- or not the caller goes on to take a lock. A gate not had in time, or in
 --- a base held read-only, is gone without.
-function paths.prepare(root: string, environment?: {string:string}): string?, string
+---
+--- The directory is returned open, for the caller to close: a run that opens the
+--- working database keeps it ([`internal.build.work`]' `open`), and is seen to use the directory by it
+--- while it has no file open there. One that cannot be opened is entered without.
+function paths.enter(root: string, environment?: {string:string}): paths.Entered?, string
   local selected, trouble = location(root, environment)
   if selected == nil then return nil, trouble end
   if selected.none ~= "" then return nil, selected.none end
@@ -307,10 +320,18 @@ function paths.prepare(root: string, environment?: {string:string}): string?, st
   local canonical, _ = sys.realpath(root)
   local record = if canonical ~= nil then paths.record(canonical) else "" end
   local gate = paths.gate(selected.home, "shared")
-  local made, made_trouble = recorded(out, record)
+  local entered, made_trouble = recorded(out, record)
   if gate ~= nil then local _, _ = sys.close(gate) end
-  if not made then return nil, made_trouble end
-  return out, ""
+  if entered == nil then return nil, made_trouble end
+  return entered, ""
+end
+
+--- [`paths.enter`] for a caller that does not keep the directory open.
+function paths.prepare(root: string, environment?: {string:string}): string?, string
+  local entered, trouble = paths.enter(root, environment)
+  if entered == nil then return nil, trouble end
+  if entered.fd ~= nil then local _, _ = sys.close(entered.fd) end
+  return entered.directory, ""
 end
 local prepare = paths.prepare
 

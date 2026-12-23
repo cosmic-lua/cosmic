@@ -62,6 +62,24 @@ local function test_a_nested_sandbox_is_confined_to_its_own_grants(tmp: string)
   assert(hidden.code == 0, hidden.said)
   assert(hidden.said:find("exit 1\n", 1, true) == 1 and
       hidden.said:find("No such file or directory", 1, true) ~= nil, hidden.said)
+  -- The first sandbox's root, which this one's is over (core/sandbox_root.c's
+  -- `enter_root`), is not reached through `..` or listed as mounted.
+  for _, way in ipairs({ "/.." .. at.extra .. "/e", "/../.." .. at.extra .. "/e", "/.old" .. at.extra .. "/e" }) do
+    local beneath = ChildPolicy.under(at.probe, policy, at.work, { "run-isolated", at.probe, "cat", way })
+    assert(beneath.said:find("exit 1\n", 1, true) == 1 and
+        beneath.said:find("No such file or directory", 1, true) ~= nil, way .. ": " .. beneath.said)
+  end
+  -- Nor through the sandbox's init, which keeps it as its root.
+  for _, way in ipairs({ "/proc/1/root", "/proc/1/cwd" }) do
+    local held = ChildPolicy.under(at.probe, policy, at.work,
+      { "run-isolated", at.probe, "cat", way .. at.extra .. "/e" })
+    assert(held.said:find("exit 1\n", 1, true) == 1 and held.said:find("epsilon", 1, true) == nil and
+        held.said:find("Permission denied", 1, true) ~= nil, way .. ": " .. held.said)
+  end
+  local mounts = ChildPolicy.under(at.probe, policy, at.work,
+    { "run-isolated", at.probe, "cat", "/proc/self/mountinfo" })
+  assert(mounts.said:find("exit 0\n", 1, true) == 1 and mounts.said:find(at.work, 1, true) ~= nil and
+      mounts.said:find(at.extra, 1, true) == nil, mounts.said)
   -- Nor is the scratch it was built in, nor the first sandbox's rw directory.
   local scratch = ChildPolicy.under(at.probe, policy, at.work,
     { "run-isolated", at.probe, "present", at.scratch })

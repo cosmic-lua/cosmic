@@ -25,7 +25,7 @@
 ---   It is read again once the lock is held;
 --- - its rebuild lock ([`internal.build.rebuild_lock`]) is taken, so no run is
 ---   building, testing or writing there, and stays held to the end;
---- - no live process runs or has open a file in it
+--- - no live process has it open, or runs or has open a file in it
 ---   ([`host_holders.all`]): a tool left running for weeks with no other
 ---   run in its checkout reads its modules from there. Where that cannot be
 ---   told, every directory stays;

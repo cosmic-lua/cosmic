@@ -494,6 +494,8 @@ static void *cached_resize (void *block, size_t osize, size_t nsize) {
  * so the sum stays at or above 0; it is signed, and read clamped at 0,
  * as a guard only. */
 static int64_t allocated;
+/* The bytes of each block made or made larger, ever. */
+static int64_t given;
 
 static void *cached_alloc (void *unused, void *block, size_t osize,
                            size_t nsize) {
@@ -504,12 +506,21 @@ static void *cached_alloc (void *unused, void *block, size_t osize,
     return NULL;
   }
   void *held = cached_resize(block, osize, nsize);
-  if (held != NULL) allocated += (int64_t)nsize - (block == NULL ? 0 : (int64_t)osize);
+  if (held != NULL) {
+    /* `osize` of no block is the kind of object it is for. */
+    if (block == NULL) osize = 0;
+    allocated += (int64_t)nsize - (int64_t)osize;
+    if (nsize > osize) given += (int64_t)nsize;
+  }
   return held;
 }
 
 size_t cosmic_surface_allocated (void) {
   return allocated > 0 ? (size_t)allocated : 0;
+}
+
+int64_t cosmic_surface_given (void) {
+  return given;
 }
 
 void cosmic_surface_close (lua_State *L) {

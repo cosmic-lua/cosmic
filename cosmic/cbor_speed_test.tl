@@ -1,6 +1,7 @@
---- The speed of [`cosmic.cbor`] on input chosen to slow it, held to a ratio and never to a clock.
+--- The speed of [`cosmic.cbor`] on input chosen to slow it, held to a ratio. What it guards is work in C that
+--- allocates nothing (a chain of a table's keys, a sort of strings), so its CPU time is held ([`lang.cpu_time`]).
 local Cbor = require("cosmic.cbor")
-local Speed = require("lang.speed")
+local CpuTime = require("lang.cpu_time")
 local Test = require("cosmic.test")
 
 Test.policy{}
@@ -22,7 +23,7 @@ end
 --- Lua places an integer key by its remainder by the table's size less
 --- one, so these would all land in one chain of a table they keyed.
 local function test_integer_keys_chosen_to_collide_cost_no_more()
-  local ok, why = Speed.within(decode_keys(1), decode_keys((1 << 14) - 1), 4)
+  local ok, why = CpuTime.within(decode_keys(1), decode_keys((1 << 14) - 1), 4)
   assert(ok, "chosen integer keys cost more than four times what counted ones do: " .. why)
 end
 
@@ -39,6 +40,6 @@ local function encode_repeats(n: integer): function()
 end
 
 local function test_sorting_a_repeated_key_is_not_quadratic()
-  local ok, why = Speed.within(encode_repeats(2000), encode_repeats(8000), 8)
+  local ok, why = CpuTime.within(encode_repeats(2000), encode_repeats(8000), 8)
   assert(ok, "four times the entries cost more than eight times the time: " .. why)
 end
