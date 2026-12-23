@@ -1623,11 +1623,11 @@ local function test_linker_identity_keeps_core_c_no_link_runs()
   local fresh = hashes()
   -- As a tool names the code by what it carries ([`internal.build.work`]'s `links_finder`), so a boot's rows stand for it.
   local carried = assert(CodeHash.identity({ names = { "internal.build.c_tokens", "internal.build.link_files" },
-    source = function(name: string): string?, string
+    hash = CodeHash.of(function(name: string): string?, string
       local path = name:gsub("%.", "/")
       local source = assert(Fs.read(root .. "/" .. path .. ".tl"))
       return source, ""
-    end }))
+    end) }))
   assert(fresh[3] == carried, "a boot names the code that finds links otherwise than a tool that carries it")
   -- Staged and not parsed, as a boot finds links: an edit to link_files names the whole tree, so an edit to what it
   -- requires before any parse moves the name again.
@@ -2521,7 +2521,6 @@ local function test_the_writer_modules_are_closed_under_require()
     ["internal.build.library_record"] = "reads what the binary records of the library for the importer's check of positions, " ..
       "which refuses a build and fills no row",
     ["internal.build.code_identity"] = "names the code that reads, which only the compile's key holds",
-    ["internal.build.build_codes"] = "words the build's own refusals, held by the compile's key and the analyzer's through the code that reads",
     ["internal.build.error_catalog"] = "writes the catalog of the checker's codes, held by the compile's key through the code that reads",
     ["internal.build.reads.analyzer"] = "a declaration of what text a module reads, which a test's store follows; no code",
     ["internal.build.reads.receivers"] = "a declaration of what text a module reads, which a test's store follows; no code",
@@ -2794,8 +2793,9 @@ local function test_only_a_test_module_declares_its_inputs()
   }))
   local requires, trouble = requires_of_fixture(root, "lib.helper_test")
   assert(requires == nil, "a module no test's declared its inputs")
-  assert(trouble:find("lib/helper.tl:2: test.policy: only a test or example module", 1, true),
+  assert(trouble:find("lib/helper.tl:2:1: test.policy: only a test or example module", 1, true),
     trouble)
+  assert(trouble:find("(policy_unread): move the call", 1, true), trouble)
   assert(Fs.write(root .. "/lib/helper.tl", HELPER_BODY))
   local again = assert(requires_of_fixture(root, "lib.helper_test"))
   assert(again[1] == "lib.helper")

@@ -5,6 +5,7 @@ local ArtifactRow = require("ci.artifact_row")
 local DriverFixture = require("ci.driver_fixture")
 local Fixture = require("ci.fixture")
 local GithubApi = require("ci.github_api")
+local GithubApiFake = require("ci.github_api_fake")
 local Hash = require("cosmic.hash")
 local Json = require("cosmic.json")
 local Maps = require("ci.maps")
@@ -303,12 +304,12 @@ end
 --- Four lanes' products under `products`, each holding `bytes` as built in the checkout of its own runner, and
 --- attesting the bytes without that row, and its system's host program.
 local function products(dir: string, bytes: string): string
+  local released = without_row(dir, bytes)
   for _, lane in ipairs(Prerelease.lanes()) do
     local product = dir .. "/portable-product-" .. lane
     assert(Fs.mkdirs(product))
     local built = ArtifactRow.with(bytes, product .. "/lane.db", "/runners/" .. lane .. "/work/cosmic")
     write(product .. "/cosmic", built)
-    local released = without_row(product, bytes)
     write(product .. "/executed-cosmic.sha256", Hash.hex_sha256(released) .. "  cosmic\n")
     write_host(product, lane, host_bytes(assert(lane_systems[lane]), released))
   end
@@ -761,9 +762,9 @@ end
 --- A staged release and a fake repository for it. The client is the live
 --- one with its transport replaced, so its upload origin is the real
 --- derivation's.
-local function repo(tmp: string, bytes?: string, name?: string): Repo
+local function repo(tmp: string, name?: string): Repo
   local s = stage_context(tmp, name)
-  s.products = products(tmp .. "/staged-products", bytes or product_of(tmp))
+  s.products = products(tmp .. "/staged-products", product_of(tmp))
   Prerelease.stage(s)
   local client = assert(GithubApi.live({ GH_TOKEN = "fake-token", GITHUB_API_URL = "https://api.test" }))
   local r: Repo = { client = client, release = s.release, temp = tmp .. "/runner",
@@ -849,7 +850,7 @@ end
 
 local function test_publish_tags_the_commit_by_its_committer_date(tmp: string)
   local made = "20261019-" .. commit
-  local r = repo(tmp, nil, made)
+  local r = repo(tmp, made)
   r.committed = "2026-10-19T00:00:00Z"
   assert(publish(r) == "prerelease published and verified: " .. made)
   assert(r.tags[made] == commit and r.tags[tag] == nil)
@@ -1067,8 +1068,8 @@ local function test_publish_skips_a_commit_the_default_branchs_workflows_moved_p
   assert(count(r, "POST repos/owner/repo/releases") == 0, logged(r))
 end
 
---- Another run, of a newer commit, may publish between this run's gate
---- and its publish: the publish checks again, last, and leaves its draft
+--- Another run, of a newer commit, may publish after `next` named this
+--- run and before its publish: the publish checks again, last, and leaves its draft
 --- unpublished where a release of the two newest days is newer; a newer
 --- commit of its own still publishes.
 local function test_publish_leaves_a_draft_a_newer_release_overtook(tmp: string)
@@ -1278,13 +1279,13 @@ end
 --- token before it asks the API anything.
 local function test_driver_stages_and_refuses_to_publish_without_a_token(tmp: string)
   unprivileged_or_skip()
-  local host = assert(Proc.executable())
-  -- The tool this test runs on, as the lanes' product: the driver runs what it releases.
-  local r = repo(tmp, read(host))
+  -- The tool this test runs on, as the lanes' product: the driver runs what it releases. It is tens of MB, which
+  -- each stage rewrites a dozen times, so only the driver stages it.
+  local tool = read((assert(Proc.executable())))
   local project = tmp .. "/driver-project"
   local program = DriverFixture.placed(project)
   local env = Maps.with(Maps.without(Env.all(), { "GH_TOKEN", "GITHUB_TOKEN" }), {
-    PRODUCTS = tmp .. "/staged-products",
+    PRODUCTS = products(tmp .. "/staged-products", tool),
     RELEASE = tmp .. "/driver-release",
     RELEASE_NAME = tag,
     SOURCE_COMMIT = commit,
@@ -1299,16 +1300,86 @@ local function test_driver_stages_and_refuses_to_publish_without_a_token(tmp: st
   end
   local staged_run = driver("prerelease-stage")
   assert(staged_run.ok, staged_run.stderr)
-  assert(read(assert(env["RELEASE"]) .. "/source.json") == read(r.release .. "/source.json"))
+  local release_dir = assert(env["RELEASE"])
+  local released = ArtifactRow.with(tool, tmp .. "/released.db", nil, tag)
+  assert(read(release_dir .. "/cosmic") == released, "the driver released another tool")
+  assert(read(release_dir .. "/source.json") ==
+      Prerelease.source_json(commit, Hash.hex_sha256(released), run_prefix .. "7"))
   local refusal = driver("prerelease-publish")
   assert(not refusal.ok and refusal.code == 1, refusal.stdout)
   assert(output(refusal.stderr):find("prerelease-publish: ", 1, true) and
       output(refusal.stderr):find("GH_TOKEN", 1, true), refusal.stderr)
   assert(not exists(assert(env["RUNNER_TEMP"]) .. "/prerelease"))
-  local usage = assert(Child.run({ host, "ci/driver.tl", "prerelease-stage", "word" },
+  local usage = assert(Child.run({ program, "prerelease-stage", "word" },
     { timeout_ns = Child.FOREVER, cwd = project, env = env, stdout = "capture", stderr = "capture" }))
   assert(usage.code == 1 and output(usage.stderr):find("usage: driver.tl prerelease-stage", 1, true) ~= nil,
     usage.stderr)
+end
+
+--- What a test says of the releases list: a published release of `commit`
+--- on `day`.
+local function dated(commit_of: string, on: string): string
+  return '{"tag_name":"' .. on .. "-" .. commit_of .. '","draft":false,"published_at":"2026-12-19T09:00:00Z"}'
+end
+
+--- `head` is held to each release of the two newest tag days, since a day
+--- need not grow along history, and to none of a third; a day whose
+--- releases' commits are all gone is not one of the two.
+local function test_behind_holds_a_commit_to_the_two_newest_days()
+  local head, first, second, third = string.rep("a", 40), string.rep("1", 40), string.rep("2", 40), string.rep("3", 40)
+  local function asked(releases: {string}, compared: {string:string}): Prerelease.Newest, string
+    local answers: mut {string:string} = { ["/releases?per_page=100"] = "[" .. table.concat(releases, ",") .. "]" }
+    for from, status in pairs(compared) do
+      answers["/compare/" .. from .. "..." .. head .. "?per_page=1"] = '{"status":"' .. status .. '"}'
+    end
+    local made = GithubApiFake.of(answers, "repos/" .. repository)
+    return Prerelease.behind(made.client, repository, head), table.concat(made.calls, "|")
+  end
+  local days = { dated(third, "20261217"), dated(first, "20261219"), dated(second, "20261218") }
+  for _, status in ipairs({ "behind", "diverged", "identical" }) do
+    local newest = asked(days, { [first] = "ahead", [second] = status, [third] = "ahead" })
+    local behind = newest.behind
+    assert(behind ~= nil and behind.commit == second and behind.status == status, status .. " passed")
+  end
+  local newest, calls = asked(days, { [first] = "ahead", [second] = "ahead", [third] = "behind" })
+  assert(newest.behind == nil and calls:find(third, 1, true) == nil, calls)
+  -- `first`'s commit is gone: the days below it are the two newest.
+  newest = asked(days, { [second] = "ahead", [third] = "behind" })
+  local behind = newest.behind
+  assert(behind ~= nil and behind.commit == third, "a day of lost releases counted")
+  assert(table.concat(newest.gone, " ") == first, table.concat(newest.gone, " "))
+  -- `head`'s own release makes its day one of the two, and each release of a day counts.
+  newest = asked({ dated(head, "20261219"), dated(second, "20261218"), dated(third, "20261217") },
+    { [second] = "ahead", [third] = "behind" })
+  assert(newest.behind == nil, "a third day counted")
+  newest = asked({ dated(first, "20261219"), dated(second, "20261219") }, { [first] = "ahead", [second] = "behind" })
+  behind = newest.behind
+  assert(behind ~= nil and behind.commit == second, "a day's second release did not count")
+  -- A draft, a vendor bundle's release and `head`'s own are not asked of.
+  newest, calls = asked({ '{"tag_name":"20991231-' .. first .. '","draft":true,"published_at":null}',
+    '{"tag_name":"vendor-libs-01","draft":false,"published_at":"2026-12-20T00:00:00Z"}', dated(head, "20261219") }, {})
+  assert(newest.behind == nil and #newest.gone == 0 and calls == "GET /releases?per_page=100", calls)
+end
+
+--- Only a commit that GitHub says it does not hold is passed over: a
+--- compare it refuses for one it holds, and any other failure, raises.
+local function test_behind_passes_over_no_failure()
+  local head, lost = string.rep("a", 40), string.rep("e", 40)
+  local function answering(compare: integer, look: integer): Prerelease.Newest
+    local made = GithubApiFake.new(function(_method: string, path: string): GithubApi.Reply?
+      if path:find("^/releases") ~= nil then
+        return GithubApiFake.reply("[" .. dated(lost, "20261219") .. "]")
+      end
+      return GithubApiFake.reply("{}", if path:find("^/compare/") ~= nil then compare else look end)
+    end, "repos/" .. repository)
+    return Prerelease.behind(made.client, repository, head)
+  end
+  for _, look in ipairs({ 404, 422 }) do
+    assert(answering(404, look).gone[1] == lost, tostring(look) .. " is not gone")
+  end
+  refused("404", function() answering(404, 200) end)
+  refused("502", function() answering(502, 404) end)
+  refused("502", function() answering(404, 502) end)
 end
 
 local vendor_key <const> = string.rep("a", 64)

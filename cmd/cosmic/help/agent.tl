@@ -126,8 +126,14 @@
 --- - `--sandbox read` lets them change nothing.
 --- - `--sandbox off` runs them with your user's rights and environment,
 ---   your API key included.
+--- - Without `--network` or `--connect`, they reach no host. On Linux they may use a loopback of their own
+---   (127.0.0.1), so a program can start a server and call it.
 --- - `--network` lets snippets and their programs reach the network. Your SSL_CERT_FILE goes with it (and with
 ---   `--connect`), so a proxy that signs with its own root is trusted.
+--- - `chat` on a terminal asks you about each host and port they are
+---   refused: `y` opens that one until the chat ends, and `n` refuses it
+---   until then. A name that leads to a private address stays refused,
+---   but for one that an `https_proxy` of yours resolves.
 --- - `--connect host:port` lets them reach one more target. An address
 ---   written out, loopback or private too (`--connect 127.0.0.1:8123`),
 ---   is reached directly; a name reaches only public addresses, as

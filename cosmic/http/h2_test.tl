@@ -5,7 +5,6 @@ local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local H2 = require("cosmic.http.h2")
 local Hpack = require("cosmic.http.hpack")
-local Http = require("cosmic.http")
 local Testing = require("cosmic.clock.testing")
 local h2_rules = require("cosmic.http.h2_rules")
 local Net = require("cosmic.net")
@@ -485,6 +484,25 @@ local class Slow is Stream.Writer
   end
 end
 
+--- A Writer to `conn` whose writes return some time after their bytes went.
+local class LateReturn is Stream.Writer
+  conn: Net.Conn
+
+  function write(self, data: string): (true) | (nil, Failure)
+    local ok, why = self.conn:write(data)
+    if not ok then return nil, why end
+    return Clock.sleep(Clock.ms(50))
+  end
+
+  function close(self): (true) | (nil, Failure)
+    return self.conn:close()
+  end
+
+  function abort(self): (true) | (nil, Failure)
+    return self.conn:abort()
+  end
+end
+
 --- It waits until the body is written, not only queued: closing the client then would cut it.
 local function test_the_end_of_a_2xx_waits_for_a_slow_write()
   local body = ("u"):rep(40000)
@@ -525,9 +543,11 @@ local function test_a_request_ends_once_the_server_has_read_its_body()
       end)
       next_of(p, H2.GOAWAY)
     end)
-    local url = "http://127.0.0.1:" .. tostring(listener.address.port) .. "/"
-    local response = assert(Http.request("PUT", url, { version = "2", timeout_ns = Clock.seconds(60), body = ("u"):rep(size) }))
-    assert(response.status == 200)
+    local conn = assert(Net.connect(listener.address))
+    local client <close> = H2.client(conn, conn)
+    local response <close> = assert(client:request({ method = "PUT", path = "/", authority = "a", scheme = "http", body = ("u"):rep(size) }))
+    assert(response.status == 200 and body_of(response) == "")
+    client:close()
     assert(server:join())
   end)
   assert(got == size, tostring(got))
@@ -828,6 +848,59 @@ local function test_frames_read_back_as_written()
   assert(none == nil and tostring(short):find("inside a frame", 1, true) ~= nil)
 end
 
+--- A task killed as it holds a client: the kill does not fail, and the
+--- server sees the connection end.
+local function test_a_killed_task_closes_its_client()
+  local listener <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+  Poll.run(function()
+    local held = false
+    local task = Poll.spawn(function()
+      local conn = assert(Net.connect(listener.address))
+      local client <close> = H2.client(conn, conn)
+      held = client:usable()
+      local _, _ = Clock.sleep(Clock.seconds(60))
+    end)
+    local conn <close> = assert(listener:accept())
+    conn:set_timeout(Clock.seconds(10))
+    while not held do assert(Clock.sleep(Clock.ms(1))) end
+    task:kill()
+    while true do
+      local chunk, why = conn:read(4096)
+      assert(chunk ~= nil, tostring(why))
+      if chunk == false then break end
+    end
+  end)
+end
+
+--- Draining what came long ago is no word from the server.
+local function test_heard_is_when_a_frame_came_not_when_its_data_is_read()
+  local listener <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+  Poll.run(function()
+    local serving = Poll.spawn(function()
+      local conn <close> = assert(listener:accept())
+      assert(conn:write(H2.frame({ type = H2.SETTINGS, flags = 0, stream = 0, payload = "" })))
+      assert(conn:write(H2.frame({ type = H2.HEADERS, flags = H2.END_HEADERS, stream = 1, payload = "\x88" })))
+      assert(conn:write(H2.frame({ type = H2.DATA, flags = 0, stream = 1, payload = "old" })))
+      while true do
+        local chunk, _ = conn:read(4096)
+        if chunk == nil or chunk == false then return end
+      end
+    end)
+    local conn = assert(Net.connect(listener.address))
+    local client <close> = H2.client(conn, conn)
+    local made = client:heard_ns()
+    local response = assert(client:request({ method = "GET", path = "/", authority = "a.test" }))
+    assert(Clock.sleep(Clock.ms(50)))
+    local before = client:heard_ns()
+    assert(before > made)
+    local old, why = response:read()
+    assert(old == "old", tostring(why))
+    assert(client:heard_ns() == before)
+    client:close()
+    assert(serving:join())
+  end)
+end
+
 --- A connection that times out a read sends PING, and goes on while the
 --- server echoes it; a server that echoes nothing ends the connection.
 local function test_a_quiet_connection_is_kept_by_ping()
@@ -1086,6 +1159,38 @@ local function test_a_body_of_a_few_writes_goes_once()
       local response <close> = assert(client:request({ method = "PUT", path = "/", authority = "a", body = body }))
       assert(response.status == 200)
     end)
+  end
+end
+
+--- A response that is all here is closed with no reset, also where the
+--- server answered before the client's write of the body's end returned, and
+--- the client asks no PING about a body whose response is closed.
+local function test_a_close_after_a_whole_answer_sends_nothing()
+  -- No write returns while there is a frame to read.
+  local _time <close> = Testing.hold()
+  for _, status in ipairs({ "200", "404" }) do
+    -- A string ends with its last DATA frame, and a Reader with an empty one.
+    local bodies: {string | Stream.Reader} = { "upload", Stream.from_string("upload", 3) }
+    for _, body in ipairs(bodies) do
+      exchange(function(conn: Net.Conn)
+        local p = handshake(conn)
+        local _, f = read_request(p)
+        assert(read_body(p, f.stream) == "upload")
+        respond(p, f.stream, { { ":status", status } }, true)
+        local last = next_frame(p)
+        while last.type == H2.WINDOW_UPDATE or last.type == H2.SETTINGS do last = next_frame(p) end
+        assert(last.type == H2.GOAWAY, "a frame of type " .. tostring(last.type) .. " came after the close")
+      end, function(client: H2.Client)
+        local response <close> = assert(client:request({ method = "PUT", path = "/", authority = "a", body = body }))
+        assert(response.status == math.tointeger(tonumber(status)))
+        assert(response:close())
+        -- Until the write has returned, so that what follows it is seen.
+        assert(Clock.sleep(Clock.ms(100)))
+      end, nil, nil, function(conn: Net.Conn): Stream.Writer
+        local late: LateReturn = { conn = conn }
+        return late
+      end)
+    end
   end
 end
 

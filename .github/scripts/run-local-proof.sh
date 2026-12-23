@@ -1,6 +1,16 @@
 #!/bin/sh
 # Only this runner fixture runs as root; its fake phases prove they dropped.
+# `changed`, a pull request's: only where the paths COSMIC_CI_FORMAT_CHANGED
+# lists (ci/changed_paths.tl) hold one the proof stands on, or it names no list there is.
 set -eu
+list=${COSMIC_CI_FORMAT_CHANGED-}
+if [ "${1-}" = changed ] && [ -r "$list" ] &&
+  ! grep -Fqx -e ci/run_local.tl -e ci/run_local_proof.tl -e ci/cosmic-driver.pin -e bin/cosmic-bootstrap \
+    -e ci/bootstrap-files.txt -e .github/scripts/leg-container.sh \
+    -e .github/scripts/run-local-proof.sh "$list"; then
+  echo "run-local-proof: nothing it proves changed"
+  exit 0
+fi
 root=$(pwd -P)
 driver=$(bin/cosmic-bootstrap)
 proof=$(mktemp -d)

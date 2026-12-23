@@ -391,6 +391,9 @@ local record Declarations
   --- The fields `decl` has from the interfaces it lists and leaves out ([`Declarations.inherited`]).
   inherited: function(store: Store, judge: Relation.Judge, decl: Types.Decl): {Types.Field}
 
+  --- The fields of a value of `decl`, its own and those it has from the interfaces it lists ([`Declarations.fields_of`]).
+  fields_of: function(store: Store, judge: Relation.Judge, decl: Types.Decl): {Types.Field}
+
   --- The fields the table of an integer enum holds ([`Declarations.integer_enum_table`]).
   integer_enum_table: function(store: Store, decl: Types.Decl): {Types.Field}
 
@@ -3098,22 +3101,31 @@ function Declarations.inherited(store: Store, judge: Relation.Judge, decl: Types
   return out
 end
 
+--- The fields of a value of `decl`: those it declares, then those it has from the interfaces it lists
+--- ([`Declarations.inherited`]).
+function Declarations.fields_of(store: Store, judge: Relation.Judge, decl: Types.Decl): {Types.Field}
+  local out: mut {Types.Field} = {}
+  local body = decl.body
+  if body ~= nil then
+    table.move(body.fields, 1, #body.fields, 1, out)
+    local inherited = Declarations.inherited(store, judge, decl)
+    table.move(inherited, 1, #inherited, #out + 1, out)
+  end
+  return out
+end
+
 --- The names a value of the record or class `decl` may hold: its fields, those it has from the interfaces it lists,
 --- and its methods, which no record value holds but a class value does.
 function Declarations.names_held(store: Store, judge: Relation.Judge, decl: Types.Decl): {string: boolean}
   local out: mut {string: boolean} = {}
+  for _, f in ipairs(Declarations.fields_of(store, judge, decl)) do
+    out[f.name] = true
+  end
   local body = decl.body
-  if body == nil then
-    return out
-  end
-  for _, f in ipairs(body.fields) do
-    out[f.name] = true
-  end
-  for _, f in ipairs(Declarations.inherited(store, judge, decl)) do
-    out[f.name] = true
-  end
-  for _, m in ipairs(body.methods) do
-    out[m.name] = true
+  if body ~= nil then
+    for _, m in ipairs(body.methods) do
+      out[m.name] = true
+    end
   end
   return out
 end
@@ -3122,33 +3134,13 @@ end
 --- requires, fixed, of a type that is never nil, that no other record declares, so that `x.name ~= nil` tells `r`.
 --- Nil where `r` has none, or where a field every record types by an enum reads as a tag, which alone tells them.
 function Declarations.presence_field(store: Store, judge: Relation.Judge, records: {Named}, r: Named): string?
-  local body = r.decl.body
-  if body == nil then
-    return nil
-  end
-  local fields: mut {Types.Field} = {}
-  for _, f in ipairs(body.fields) do
-    fields[#fields + 1] = f
-  end
-  for _, f in ipairs(Declarations.inherited(store, judge, r.decl)) do
-    fields[#fields + 1] = f
-  end
+  local fields = Declarations.fields_of(store, judge, r.decl)
   local others: mut {{string: boolean}} = {}
   local fields_of_others: mut {{Types.Field}} = {}
   for _, m in ipairs(records) do
     if m ~= r then
       others[#others + 1] = Declarations.names_held(store, judge, m.decl)
-      local of_m: mut {Types.Field} = {}
-      local mbody = m.decl.body
-      if mbody ~= nil then
-        for _, f in ipairs(mbody.fields) do
-          of_m[#of_m + 1] = f
-        end
-      end
-      for _, f in ipairs(Declarations.inherited(store, judge, m.decl)) do
-        of_m[#of_m + 1] = f
-      end
-      fields_of_others[#fields_of_others + 1] = of_m
+      fields_of_others[#fields_of_others + 1] = Declarations.fields_of(store, judge, m.decl)
     end
   end
   local function enum_typed(t?: Type): boolean
@@ -3195,18 +3187,11 @@ local function check_union(ctx: Ctx, site: UnionSite): boolean
   -- The fields of each record, those it has from the interface it lists too ([`Declarations.inherited`]).
   local fields_of: mut {Decl: {Types.Field}} = {}
   for _, r in ipairs(records) do
-    local body = r.decl.body
-    if body == nil then
+    if r.decl.body == nil then
       return false
     end
-    local all: mut {Types.Field} = {}
-    for _, f in ipairs(body.fields) do
-      all[#all + 1] = f
-    end
     local ok, why = pcall(function()
-      for _, f in ipairs(Declarations.inherited(ctx.store, ctx.program.judge, r.decl)) do
-        all[#all + 1] = f
-      end
+      fields_of[r.decl] = Declarations.fields_of(ctx.store, ctx.program.judge, r.decl)
     end)
     if not ok then
       if undefined_message(why) then
@@ -3214,7 +3199,6 @@ local function check_union(ctx: Ctx, site: UnionSite): boolean
       end
       error(why, 0)
     end
-    fields_of[r.decl] = all
   end
   -- The members are told in the order their declarations were made, which is the order they are written in a module.
   local position: mut {Decl: integer} = {}

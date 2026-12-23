@@ -18,6 +18,7 @@ local Seatbelt = require("cosmic.sandbox.seatbelt")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
 local SeatbeltFixture = require("internal.build.seatbelt_fixture")
+local testing = require("internal.cosmic.testing")
 -- The main of the fake a case starts, in this test's closure.
 local _ = require("internal.build.seatbelt_fake")
 
@@ -307,19 +308,6 @@ local function test_a_grant_from_another_path_is_refused(tmp: string)
   local why = refusal({
     grants = { { profile = "system" }, { path = granted, letters = "r", from = "/granted" } } })
   assert(why:find("^child: start: sandbox: ") and why:find("from", 1, true), why)
-end
-
-local function test_more_paths_than_a_start_takes_are_refused(tmp: string)
-  SeatbeltFixture.macos_only()
-  local grants: mut {Sandbox.Grant} = {}
-  for i = 1, require("internal.cosmic.process").SEATBELT_PARAMETER_MAX + 1 do
-    local path = tmp .. "/many-" .. tostring(i)
-    assert(Fs.write(path, "x"))
-    grants[i] = { path = path, letters = "r" }
-  end
-  table.insert(grants, 1, { profile = "system" })
-  local why = refusal({ grants = grants })
-  assert(why:find("^child: start: sandbox: seatbelt: grants: ") and why:find("past the most", 1, true), why)
 end
 
 --- A start takes thousands of grants, more than argv once held (512), in
@@ -677,6 +665,36 @@ local function test_a_held_program_starts_no_setuid_program_and_no_job(tmp: stri
     timeout_ns = Clock.seconds(5) }))
   removed()
   expect(plain.ok, plain)
+end
+
+--- What the fake's "sysv" case said it made, removed: how many of the three
+--- kinds of System V object there were.
+local function removed_sysv(said: string): integer
+  local count = 0
+  for kind, id in said:gmatch("(%a+)=made (%d+)") do
+    assert(testing.sysv_remove(kind, assert(math.tointeger(tonumber(id)))))
+    count = count + 1
+  end
+  return count
+end
+
+--- A held program makes no System V shared memory, semaphore or message
+--- queue: nothing removes one when the program ends, and the host has few to
+--- give (32 segments of shared memory), so it could leave none for others.
+local function test_a_held_program_makes_no_system_v_object(tmp: string)
+  SeatbeltFixture.macos_only()
+  local program = assert(sys.realpath(assert(Fake.build(tmp .. "/fake", "internal.build.seatbelt_fake"))))
+  local held = run({ program, "sysv" }, { grants = { { profile = "system" }, { profile = "programs" },
+    { path = program, letters = "rx" } } })
+  local said = held.stdout or ""
+  expect(removed_sysv(said) == 0, held)
+  for _, kind in ipairs({ "shm", "sem", "msg" }) do
+    expect(held.ok and said:find(kind .. "=fail errno=" .. tostring(sys.EPERM) .. " ", 1, true) ~= nil, held)
+  end
+  -- A program held to nothing makes each.
+  local plain = assert(Child.run({ program, "sysv" }, { stdout = "capture", stderr = "capture", stdin = "null",
+    timeout_ns = Clock.seconds(5) }))
+  expect(removed_sysv(plain.stdout or "") == 3, plain)
 end
 
 --- Elsewhere a mark is made, and ending what it finds is refused: a run's

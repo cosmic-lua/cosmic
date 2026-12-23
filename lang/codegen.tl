@@ -50,10 +50,10 @@
 ---
 --- [`generate`] needs the names the scope builder ([`lang.scopes`]) resolved:
 --- a `local record R` is written as `local R = {}` only where `R` is read
---- as a value, and an `is` of a local enum or alias writes the Lua type it
---- stands for. It reads nothing of other modules itself: what an `is` of an
---- imported type tests is what the caller passes ([`Codegen.Inputs`]'s `enums`,
---- `kinds` and `tags`), and without them it is a test for a table.
+--- as a value. What an `is` tests is what the caller passes
+--- ([`Codegen.Inputs`]'s `types` and `tags`), and without them it is a test for
+--- a table. A class is tested by the local of its name, so the checker refuses
+--- a test of one this module does not declare (`class_scope`).
 ---
 --- The generator keeps its state in a table of its own, so it is not
 --- re-entrant: it runs one generation at a time, as the one thread of a cosmic
@@ -109,20 +109,16 @@ local record Codegen
     mut truthy?: function(e: Ast.Exp): boolean
     --- The name of the class each table literal makes a value of, by the literal: the names of [`Check.Checked`]'s `literals`.
     mut classes?: {integer: string}
-    --- The values of the enum a type node stands for, by the type node. `v is E` is then a test of membership, `(v == "a" or
-    --- v == "b")`, not for the kind (`type(v) == "string"`): a string is no member of an enum for being a string, and a
-    --- program that is told otherwise is wrong.
-    mut enums?: {integer: {string}}
+    --- The type each type node stands for ([`Declarations.Lowered`]'s `types`), which says what `v is T` and an arm of a
+    --- `match` test. A test for an enum is one of membership, `(v == "a" or v == "b")`, not for the kind (`type(v) ==
+    --- "string"`): a string is no member of an enum for being a string, and a program that is told otherwise is wrong.
+    mut types?: {integer: Types.Type}
     --- The arguments after its value of a call of `__fact` that wraps an expression, by the expression: `__fact(v,
     --- <arguments>)`, which a run that checks what [`lang.check`] concluded of a read defines. A chunk with any begins with a
     --- definition of it that returns `v`, where none is (a process that installed no hook, a module loaded before the
     --- worker installs its own), as `(__cosmic_tc or select)` returns it; a call that begins a line is no call of the line
     --- above.
     mut wraps?: {integer: string}
-    --- What [`lang.check`] resolved a type name to, by the name: `integer`, `number`, `string`, `boolean`, `function`,
-    --- `true`, `false` or `nil`. A test `v is T` of a name of another module, whose declaration this generator cannot see, is
-    --- then a test for that, where without it the name is a table.
-    mut kinds?: {integer: string}
     --- Whether the Lua is for a build that serves every module: it drops every `local type` import that the file does not
     --- read or write as a value. A file compiled alone drops only the imports it uses as a type and keeps the `require` of
     --- the rest.
@@ -160,7 +156,7 @@ local record Codegen
   --- by what `inputs` tells of it.
   generate: function(chunk: Ast.Chunk, scoped: Scopes.Scoped, inputs?: Inputs): Generated
 
-  --- The `classes`, `enums`, `spreads`, `tags` and `lists` of a program, from what the checker found of it (`checked`) and
+  --- The `classes`, `types`, `spreads`, `tags` and `lists` of a program, from what the checker found of it (`checked`) and
   --- the types its declarations were lowered to (`lowered`). The caller fills the other fields.
   inputs_of: function(checked: Check.Checked, lowered: Declarations.Lowered): Inputs
 
@@ -202,12 +198,10 @@ local record State
   mut errors: mut {Codegen.Error}
   --- For each loop the function being written is inside, innermost last, whether a `continue` ends its pass.
   mut loops: mut {boolean}
-  --- The declaration of each binding, by the id of its name, built when a test names a local type.
-  mut declarations: {integer: Ast.Node}?
+  --- The ids of the variables that a `local schema` written so far declares.
+  mut schemas: mut {integer: boolean}
   --- How many `match` statements have been written, to name their temporaries apart.
   mut matches: integer
-  --- The chunk's statements.
-  mut body: Ast.Block?
   --- Whether an expression can be neither false nor nil.
   mut truthy: function(e: Ast.Exp): boolean
   --- The `return` that ends the body of a loop that a `continue` jumps to the end of: no label may follow a
@@ -215,12 +209,10 @@ local record State
   mut guarded: Ast.Node?
   --- The name of the class each table literal makes a value of, by the id of the literal.
   mut classes: {integer: string}
-  --- The values of the enum a type node stands for, by the id of the node.
-  mut enums: {integer: {string}}
+  --- The type a type node stands for, by the id of the node.
+  mut types: {integer: Types.Type}
   --- The arguments, after the value, of the call of `__fact` that wraps the read at a node, by the id of the node.
   mut wraps: {integer: string}
-  --- What the checker resolved a type name to, by the id of the name.
-  mut kinds: {integer: string}
   --- Whether the build serves every module ([`Codegen.Inputs`]'s `served`).
   mut served: boolean
   --- The statement that checks the parameters of a function, by the id of its node.
@@ -249,8 +241,8 @@ local NO_TOKENS <const>: Lexer.Tokens = Lexer.lex("", "").tokens
 
 local G: State = {
   tokens = NO_TOKENS, scoped = { vars = {}, list = {}, resolved = {}, globals = {}, global_writes = {}, errors = {} },
-  indent = 0, saved = {}, errors = {}, loops = {}, declarations = nil, matches = 0, body = nil,
-  truthy = Truthy.never_false, guarded = nil, classes = {}, enums = {}, wraps = {}, kinds = {}, tags = {}, served = false,
+  indent = 0, saved = {}, errors = {}, loops = {}, schemas = {}, matches = 0,
+  truthy = Truthy.never_false, guarded = nil, classes = {}, types = {}, wraps = {}, tags = {}, served = false,
   checks = {}, returns = {}, fields = {}, spreads = {}, lists = {}, receivers = {},
   hidden = "", held_match = "", held_value = "",
 }
@@ -395,155 +387,57 @@ end
 
 -- Types -------------------------------------------------------------------------------------------------------------
 
-local LUA_TYPES <const>: {string: string} = {
-  string = "string", number = "number", integer = "number", boolean = "boolean", thread = "thread",
+--- One test of a value: that `type(v)` is `word`, or for `integer`, `true`, `false` and `nil` that the value is one. Where
+--- it has `values`, that the value is one of them; where it has `class`, that its metatable is the class of that name.
+local record Shape
+  word: string
+  values?: {string}
+  class?: string
+end
+
+--- The word a test for an atom is written by. Any other atom is tested as a table.
+local WORDS <const>: {string: string} = {
+  integer = "integer", number = "number", string = "string", boolean = "boolean",
+  ["true"] = "true", ["false"] = "false", ["nil"] = "nil",
 }
 
---- The declaration of each binding of the chunk that is one: found once, when a test names a local type.
-local function declarations_of(chunk_body: Ast.Block): {integer: Ast.Node}
-  local found: mut {integer: Ast.Node} = {}
-  Ast.walk(chunk_body, function(node: Ast.Node): boolean
-    if (node.kind == "Record") or (node.kind == "Interface") or (node.kind == "Class") or (node.kind == "Enum") or (node.kind == "Alias") or
-        (node.kind == "Import") then
-      found[node.name.id] = node
+--- The test for `t`, which is no union.
+local function shape_of(t: Types.Type): Shape
+  if (t.tag == "fn") then
+    return { word = "function" }
+  elseif (t.tag == "named") then
+    local decl = t.decl
+    if decl.kind == "enum" then
+      local body = decl.body
+      return { word = "string", values = if body ~= nil then body.values else nil end }
+    elseif decl.kind == "class" then
+      return { word = "table", class = decl.name }
+    elseif decl.kind == "integer_enum" then
+      return { word = "number" }
+    elseif decl.kind == "userdata" then
+      return { word = "userdata" }
     end
-    return true
-  end)
-  return found
+  end
+  return { word = WORDS[t.tag] or "table" }
 end
 
-local lua_type: function(t: Ast.Type, hops: integer): string
-
---- The type a declaration stands for, as a test of a value of it writes it.
-local function declared_type(declaration: Ast.Node, hops: integer): string -- checked: not_assigned
-  if (declaration.kind == "Enum") then
-    return if declaration.numeric == true then "number" else "string" end
-  elseif (declaration.kind == "Alias") then
-    if hops > 0 then
-      return lua_type(declaration.type, hops - 1)
+--- The tests, joined by `or`, that a value is of the type written at `node`: one for each member of a union. A type the
+--- checker told nothing of is tested as a table.
+local function shapes_of(node: Ast.Type): {Shape}
+  local t = G.types[node.id]
+  if t == nil then
+    return { { word = "table" } }
+  elseif (t.tag == "union") then
+    local shapes: mut {Shape} = {}
+    for i, member in ipairs(t.members) do
+      shapes[i] = shape_of(member)
     end
-  end
-  return "table"
-end
-
---- The member of the type `holder` that is called `name`, if it declares a type of that name.
-local function nested_type(holder: Ast.Node, name: string): Ast.Node?
-  if (holder.kind == "Record") or (holder.kind == "Interface") or (holder.kind == "Class") then
-    for _, m in ipairs(holder.members) do
-      if ((m.kind == "Record") or (m.kind == "Interface") or (m.kind == "Class") or (m.kind == "Enum") or (m.kind == "Alias")) and
-          m.name.name == name then
-        return m
-      end
+    if t.nilable then
+      shapes[#shapes + 1] = { word = "nil" }
     end
+    return shapes
   end
-  return nil
-end
-
---- The declaration the type name `t` names, found through the bindings the scope builder resolved and the
---- nested types of records; nil where it names none of this file's (a primitive, a global, a type of another module).
---- `resolved` tells whether the head of the name is a binding at all.
-local function declaration_of(t: Ast.TypeName): Ast.Node?, boolean
-  local path = t.path
-  local var_id = G.scoped.resolved[t.id]
-  if var_id == nil then
-    return nil, false
-  end
-  local held = G.declarations
-  local body = G.body
-  if held == nil and body ~= nil then
-    held = declarations_of(body)
-    G.declarations = held
-  end
-  local declaration: Ast.Node? = nil
-  if held ~= nil then
-    -- `resolved` holds only the ids of `vars`.
-    local var = assert(G.scoped.vars[var_id], "the scope builder resolved a name to a binding it does not hold")
-    declaration = held[var.id]
-  end
-  for i, name in ipairs(path) do
-    if i > 1 then
-      if declaration == nil then
-        break
-      end
-      declaration = nested_type(declaration, name)
-    end
-  end
-  return declaration, true
-end
-
---- The Lua type a value of `t` has: what `type(v)` returns for it. A type this file does not
---- resolve (one of another module) is a table. `hops` bounds the aliases followed.
-lua_type = function(t: Ast.Type, hops: integer): string
-  if (t.kind == "TypeName") then
-    local declaration, resolved = declaration_of(t)
-    if not resolved then
-      return #t.path == 1 and LUA_TYPES[assert(t.path[1])] or "table" -- checked: and_ternary
-    end
-    if declaration == nil then
-      return "table"
-    end
-    return declared_type(declaration, hops)
-  elseif t.kind == "TypeFunction" then
-    return "function"
-  elseif t.kind == "TypeNil" then
-    return "nil"
-  elseif t.kind == "TypeString" then
-    return "string"
-  elseif (t.kind == "TypeMut") then
-    return lua_type(t.inner, hops)
-  end
-  return "table"
-end
-
-local union_members: function(t: Ast.Type, hops: integer): {Ast.Type}?
-
---- Appends `t` to `out`, or its members where it is a union.
-local function append_members(out: mut {Ast.Type}, t: Ast.Type, hops: integer) -- checked: not_assigned
-  local members = union_members(t, hops)
-  if members == nil then
-    out[#out + 1] = t
-  else
-    table.move(members, 1, #members, #out + 1, out)
-  end
-end
-
---- The types a union stands for, which `t` is where it is written as an alias of one (a program cannot write the
---- union in a test, which has one type): a value of a union is tested for each member in turn. Nil where `t` is
---- no union.
-union_members = function(t: Ast.Type, hops: integer): {Ast.Type}?
-  local out: mut {Ast.Type} = {}
-  if (t.kind == "TypeUnion") then
-    for _, member in ipairs(t.members) do
-      append_members(out, member, hops)
-    end
-    return out
-  elseif (t.kind == "TypeOptional") then
-    append_members(out, t.inner, hops)
-    local missing: Ast.TypeNil = { kind = "TypeNil", id = 0, first = t.last, last = t.last }
-    out[#out + 1] = missing
-    return out
-  elseif (t.kind == "TypeName") and hops > 0 then
-    local declaration = declaration_of(t)
-    if declaration ~= nil and (declaration.kind == "Alias") then
-      return union_members(declaration.type, hops - 1)
-    end
-  end
-  return nil
-end
-
---- `t`, or the type it is an alias of where it names a local alias, however many hops: the type a test is for.
-local function through_aliases(t: Ast.Type, hops: integer): Ast.Type
-  local cur = t
-  while hops > 0 and (cur.kind == "TypeName") do
-    local declaration = declaration_of(cur)
-    if declaration ~= nil and (declaration.kind == "Alias") then
-      cur = declaration.type
-      hops = hops - 1
-    else
-      break
-    end
-  end
-  return cur
+  return { shape_of(t) }
 end
 
 -- Expressions -----------------------------------------------------------------------------------------------------
@@ -577,7 +471,7 @@ local function precedence(e: Ast.Exp): integer?
   elseif e.kind == "Unary" then
     return UNARY_PRECEDENCE
   elseif (e.kind == "IsTest") then
-    if union_members(e.type, 32) ~= nil then
+    if #shapes_of(e.type) > 1 then
       -- A test for each member, or a function called on the spot where the value is no name.
       local value = e.value
       return (value.kind == "Name") and PRECEDENCE["or"] or nil -- checked: and_ternary
@@ -900,22 +794,6 @@ local function guard(own: integer, operand: Ast.Exp, child: Output)
   end
 end
 
---- The class a type names, through the aliases of the file, or nil where it names none of this file's.
-local function class_named(t: Ast.Type): Ast.Class?
-  if (t.kind == "TypeName") then
-    local declaration = declaration_of(t)
-    if declaration ~= nil and (declaration.kind == "Class") then
-      return declaration
-    end
-  end
-  return nil
-end
-
---- The values of the enum the tested type `declared` stands for, or nil where it is none.
-local function enum_values_of(declared: Ast.Type): {string}?
-  return G.enums[base_of(through_aliases(declared, 32)).id]
-end
-
 --- Appends to `out` the test that `read` of a value is one of `literals`, each a string of Lua: `v == "a"`, or
 --- `(v == "a" or v == "b")`. The value is a name, so it is read for each: `first` is the first read, and `again` writes
 --- the others.
@@ -942,11 +820,9 @@ local function one_of(out: Output, first: Output, again: function(): Output, rea
   end
 end
 
---- The test of `value` for the type `t`, on the line `y`: one of three shapes, for what `t`
---- stands for through its aliases, or for a class the test of its metatable: `@v == C`. `operand` is the
---- expression `value` writes, which a prefix operator takes in parentheses where it binds looser.
-local function type_test(declared: Ast.Type, value: Output, y: integer, operand?: Ast.Exp, held?: string): Output
-  local t = through_aliases(declared, 32)
+--- The test `shape` of `value`, on the line `y`, or the test by the tag [`Codegen.Inputs`]'s `tags` gives the type written
+--- at `node`. `operand` is the expression `value` writes, which a prefix operator takes in parentheses where it binds looser.
+local function type_test(node: Ast.Type, shape: Shape, value: Output, y: integer, operand?: Ast.Exp, held?: string): Output
   local out = new(y)
   --- The value read again, as a name or as the parameter that holds it. A checked run checks its first read alone.
   local function again(): Output
@@ -955,7 +831,7 @@ local function type_test(declared: Ast.Type, value: Output, y: integer, operand?
     end
     return text(y, held or G.held_value)
   end
-  local tag = G.tags[declared.id]
+  local tag = G.tags[node.id]
   if tag ~= nil then
     -- A record the value may be is a table, and the one its tag names, or the one with a field only it has, where
     -- the value may be another.
@@ -986,55 +862,31 @@ local function type_test(declared: Ast.Type, value: Output, y: integer, operand?
     if field ~= "" then put(out, ")") end
     return out
   end
-  local class = class_named(t)
-  local resolved = G.kinds[base_of(t).id]
-  local enum_values = enum_values_of(t)
+  local class, values, word = shape.class, shape.values, shape.word
   if class ~= nil then
     if operand ~= nil then
       guard(UNARY_PRECEDENCE, operand, value)
     end
     put(out, "@")
     add_child(out, value, "", G.indent)
-    put(out, " == " .. class.name.name)
-  elseif (t.kind == "TypeName") and #t.path == 1 and t.path[1] == "integer" then
-    put(out, "math.type(")
-    add_child(out, value, "", G.indent)
-    put(out, ") == \"integer\"")
-  elseif enum_values ~= nil then
+    put(out, " == " .. class)
+  elseif values ~= nil then
     -- A string that is the type's kind is no member of an enum: the test is for the values.
     local members: mut {string} = {}
-    for i, v in ipairs(enum_values) do
+    for i, v in ipairs(values) do
       members[i] = Lexer.lua_string(v)
     end
     one_of(out, value, again, "", members)
-  elseif resolved == "integer" then
+  elseif word == "integer" then
     put(out, "math.type(")
     add_child(out, value, "", G.indent)
     put(out, ") == \"integer\"")
-  elseif t.kind == "TypeNil" or resolved == "nil" then
+  elseif word == "nil" or word == "true" or word == "false" then
     add_child(out, value, "", G.indent)
-    put(out, " == nil")
-  elseif resolved == "true" or resolved == "false" then
-    add_child(out, value, "", G.indent)
-    if resolved == "true" then
-      put(out, " == true")
-    else
-      put(out, " == false")
-    end
-  elseif (t.kind == "TypeBool") then
-    add_child(out, value, "", G.indent)
-    put(out, if t.value then " == true" else " == false" end)
-  elseif (t.kind == "TypeString") then
-    add_child(out, value, "", G.indent)
-    put(out, " == " .. Lexer.lua_string(t.value))
+    put(out, " == " .. word)
   else
     put(out, "type(")
     add_child(out, value, "", G.indent)
-    -- The line must not break inside the quotes where the type is on a later line than the test, which is no Lua.
-    local word = resolved
-    if word == nil then
-      word = lua_type(t, 32)
-    end
     put(out, ") == \"" .. word .. "\"")
   end
   return out
@@ -1045,20 +897,22 @@ end
 --- is evaluated once.
 local function is_test(node: Ast.IsTest, value: Output): Output
   local value_node = node.value
-  local members = union_members(node.type, 32)
+  local shapes = shapes_of(node.type)
+  -- A type has one shape at least, a union two.
+  local first = assert(shapes[1])
   local tag = G.tags[node.type.id]
-  local rereads = (tag ~= nil and (tag[1] or "") ~= "") or enum_values_of(node.type) ~= nil
-  if members == nil and rereads and not ((value_node.kind == "Name")) then
+  local rereads = (tag ~= nil and (tag[1] or "") ~= "") or first.values ~= nil
+  if #shapes == 1 and rereads and not ((value_node.kind == "Name")) then
     -- The test of a tag field or for an enum reads the value more than once: it is held in the parameter of a function called on the spot.
     local held_out = new(line_of(node.value.last + 1))
     put(held_out, "(function(" .. G.held_value .. ") return ")
-    add_child(held_out, type_test(node.type, text(value.y, G.held_value), value.y), "", G.indent)
+    add_child(held_out, type_test(node.type, first, text(value.y, G.held_value), value.y), "", G.indent)
     put(held_out, " end)(")
     add_child(held_out, value, "", G.indent)
     put(held_out, ")")
     return held_out
-  elseif members == nil then
-    return type_test(node.type, value, line_of(node.value.last + 1), node.value)
+  elseif #shapes == 1 then
+    return type_test(node.type, first, value, line_of(node.value.last + 1), node.value)
   end
   local y = value.y
   local out = new(line_of(node.value.last + 1))
@@ -1066,7 +920,7 @@ local function is_test(node: Ast.IsTest, value: Output): Output
   if held then
     put(out, "(function(" .. G.held_value .. ") return ")
   end
-  for i, member in ipairs(members) do
+  for i, shape in ipairs(shapes) do
     if i > 1 then
       put(out, " or ")
     end
@@ -1078,7 +932,7 @@ local function is_test(node: Ast.IsTest, value: Output): Output
     else
       operand = exp(node.value)
     end
-    add_child(out, type_test(member, operand, y, not held and node.value or nil), "", G.indent) -- checked: and_ternary
+    add_child(out, type_test(node.type, shape, operand, y, not held and node.value or nil), "", G.indent) -- checked: and_ternary
   end
   if held then
     put(out, " end)(")
@@ -1399,7 +1253,7 @@ local function checked_read(e: Ast.Exp, out: Output): Output
     return out
   end
   local result = new(out.y)
-  put(result, "__fact(")
+  put(result, "_ENV.__fact(")
   add_child(result, out, "", G.indent)
   put(result, ", " .. arguments .. ")")
   return result
@@ -1560,9 +1414,9 @@ local function record_table(members: {Ast.Member}, schemas: boolean): string
       pieces[#pieces + 1] = " " .. m.name.name .. " = " .. integer_enum_table(m)
     elseif schemas and (m.kind == "Alias") and (m.type.kind == "TypeName") and #m.type.path == 1 then
       -- `type Notes = Notes` of a `local schema` of the file: the schema is a value too, which the table holds.
-      local named = declaration_of(m.type)
-      if named ~= nil and (named.kind == "Class") and named.schema ~= nil then
-        pieces[#pieces + 1] = " " .. m.name.name .. " = " .. named.name.name
+      local var_id = G.scoped.resolved[m.type.id]
+      if var_id ~= nil and G.schemas[var_id] == true then
+        pieces[#pieces + 1] = " " .. m.name.name .. " = " .. m.type.path[1]
       end
     end
   end
@@ -1919,15 +1773,14 @@ local function for_in_statement(s: Ast.ForIn): Output
   return out
 end
 
---- The test of the local `name` for the type `t`, on the line `y`: a test for each member of a union, joined by `or`.
+--- The test of the local `name` for the type written at `t`, on the line `y`: a test for each member of a union, joined by `or`.
 local function held_test(t: Ast.Type, name: string, y: integer): Output
-  local members = union_members(t, 32) or { t }
   local out = new(y)
-  for i, member in ipairs(members) do
+  for i, shape in ipairs(shapes_of(t)) do
     if i > 1 then
       put(out, " or ")
     end
-    add_child(out, type_test(member, text(y, name), y, nil, name), "", G.indent)
+    add_child(out, type_test(t, shape, text(y, name), y, nil, name), "", G.indent)
   end
   return out
 end
@@ -1951,8 +1804,8 @@ local function match_statement(s: Ast.Match): Output
     local every = pat == nil
     if pat ~= nil then
       -- `| any v` takes every value left, as `| _` does.
-      local t = through_aliases(pat.type, 32)
-      every = (t.kind == "TypeName") and #t.path == 1 and t.path[1] == "any"
+      local t = G.types[pat.type.id]
+      every = t ~= nil and t.tag == "any"
     end
     if pat ~= nil and not every then
       put(piece, if k == 1 then "if" else "elseif" end)
@@ -2016,6 +1869,7 @@ local function class_statement(s: Ast.Class): Output
   add_child(out, text(line_of(s.name.first), name), " ")
   put(out, " =")
   if s.schema ~= nil then
+    G.schemas[s.name.id] = true
     -- `local schema Name [[DDL]]` is a [`Sqlite.Schema`] of its DDL, written as a table: the checker has read the DDL,
     -- so a load requires no module and runs no database, and a module the boot's seed holds may declare one. The first
     -- open or hold of the schema reads its tables.
@@ -2037,6 +1891,10 @@ local function class_statement(s: Ast.Class): Output
     if (m.kind == "Method") then
       add_child(out, method_statement(s, m), "; ", G.indent)
     end
+  end
+  local named = G.fields[s.id]
+  if named ~= nil then
+    put(out, " " .. named)
   end
   return out
 end
@@ -2157,23 +2015,13 @@ function Codegen.inputs_of(checked: Check.Checked, lowered: Declarations.Lowered
   for id, decl in pairs(checked.literals) do
     classes[id] = decl.name
   end
-  local enums: mut {integer: {string}} = {}
-  for id, t in pairs(lowered.types) do
-    local body: Types.Body? = nil
-    if (t.tag == "named") and not t.value and t.decl.kind == "enum" then
-      body = t.decl.body
-    end
-    if body ~= nil then
-      enums[id] = body.values
-    end
-  end
-  return { classes = classes, enums = enums, spreads = checked.spreads, tags = checked.tags, lists = checked.lists }
+  return { classes = classes, types = lowered.types, spreads = checked.spreads, tags = checked.tags, lists = checked.lists }
 end
 
 --- Makes `inputs` what the generation reads, each field not given its default.
 local function take(inputs: Codegen.Inputs)
   G.truthy, G.served = inputs.truthy or Truthy.never_false, inputs.served == true
-  G.classes, G.enums, G.kinds, G.tags = inputs.classes or {}, inputs.enums or {}, inputs.kinds or {}, inputs.tags or {}
+  G.classes, G.types, G.tags = inputs.classes or {}, inputs.types or {}, inputs.tags or {}
   G.wraps, G.checks = inputs.wraps or {}, inputs.checks or {}
   G.returns, G.fields = inputs.returns or {}, inputs.fields or {}
   G.spreads, G.lists, G.receivers = inputs.spreads or {}, inputs.lists or {}, inputs.receivers or {}
@@ -2185,8 +2033,7 @@ function Codegen.generate(chunk: Ast.Chunk, scoped: Scopes.Scoped, inputs?: Code
   G.hidden = Scopes.unused_name(scoped, "__cosmic_")
   G.held_match, G.held_value = Scopes.unused_name(scoped, "__m"), Scopes.unused_name(scoped, "__v")
   G.guarded = nil
-  G.indent, G.saved, G.errors, G.loops, G.declarations, G.matches = 0, {}, {}, {}, nil, 0
-  G.body = chunk.body
+  G.indent, G.saved, G.errors, G.loops, G.schemas, G.matches = 0, {}, {}, {}, {}, 0
   local out = block(chunk.body)
   local whole = new(1)
   add_child(whole, out)
@@ -2197,7 +2044,7 @@ function Codegen.generate(chunk: Ast.Chunk, scoped: Scopes.Scoped, inputs?: Code
     written = "if not __fact then __fact = function(v) return v end end " .. written
   end
   local errors = G.errors
-  G.tokens, G.saved, G.errors, G.loops, G.declarations, G.body = NO_TOKENS, {}, {}, {}, nil, nil
+  G.tokens, G.saved, G.errors, G.loops, G.schemas = NO_TOKENS, {}, {}, {}, {}
   take({})
   return { text = written, errors = errors }
 end

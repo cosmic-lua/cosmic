@@ -314,6 +314,9 @@ give values in place of text, and raise where they fail:
 - `Shell.grep(pattern, paths, options?)!`: the lines that hold a pattern
   (a Lua pattern, plain text or a regex, by `syntax`), each as
   `{path, line, text, before, after}`, with `context` lines around it.
+- [`Host.source`] (`names, paths?`): the source of a function, a type or a
+  file's own variable by its name, with its comment and its lines, from
+  the project's `.tl` files.
 - [`Host.edit`] (exact replacements, `{ { old = "...", new = "..." } }`, each old text in the file once) and [`Host.write`].
 - [`Fetch.request`] (`url, opts?`): an HTTP request to a public address
   with `--network`, or to a `--connect` target. It follows no
@@ -382,7 +385,7 @@ your home are shown as `~`:
 $ cosmic agent policy
 programs: none run without --commands: the sandbox lets no file but cosmic's own run, whatever x the grants below give
 home: ~/.cache/cosmic/agent/home, kept between sessions, 0.0 KB (cosmic agent policy clear-home empties it)
-network: none
+network: none but a loopback of the command's own
 grants (r reads, w writes, x runs, c creates and removes):
   rx    /bin
   rw    /dev/null
@@ -426,7 +429,9 @@ What the default sandbox holds:
   list them, so `ps`, `pgrep` and `top` fail on macOS, even for its own
   children. The agent also moves its keys and tokens out of its own
   environment as it starts.
-- **Network.** There is none.
+- **Network.** There is none. On Linux a command may use a loopback of
+  its own, so a server can be started and tested. The host's services
+  are not on it.
 
 The kernel holds it. On Linux, a command runs in a root of its own,
 where what was not granted is not there, in its own pid namespace. On
@@ -719,6 +724,7 @@ then read and change all of `/work`, the key too.
 [`Host.modules()`]: ../../cosmic/agent/host.tl
 [`Host.rename`]: ../../cosmic/agent/host.tl
 [`Host.reply`]: ../../cosmic/agent/host.tl
+[`Host.source`]: ../../cosmic/agent/host.tl
 [`Host.test`]: ../../cosmic/agent/host.tl
 [`Host.unused`]: ../../cosmic/agent/host.tl
 [`Host.uses`]: ../../cosmic/agent/host.tl

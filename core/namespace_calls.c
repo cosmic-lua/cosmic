@@ -7,7 +7,9 @@
  *
  * Beside them, a listen and a connect at a Linux abstract unix name,
  * which cosmic.net does not reach: a test listens as a host service
- * would, and asks whether a program in a sandbox connects to it.
+ * would, and asks whether a program in a sandbox connects to it. And
+ * the making and removal of a System V object, which cosmic has no other
+ * call for and which are real on every platform.
  */
 
 /* glibc declares unshare and setns only to _GNU_SOURCE. */
@@ -20,12 +22,19 @@
 #include <errno.h>
 #include <stddef.h>
 #include <string.h>
+#include <sys/ipc.h>
+#include <sys/msg.h>
+#include <sys/sem.h>
+#include <sys/shm.h>
 #include <unistd.h>
 #if defined(__linux__)
 #include <sched.h>
+#include <sys/inotify.h>
 #include <sys/mount.h>
 #include <sys/socket.h>
+#include <sys/syscall.h>
 #include <sys/un.h>
+#include <sys/xattr.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
 #endif
@@ -67,6 +76,20 @@ static int namespace_umount2 (lua_State *L) {
 #else
   (void)target;
   (void)flags;
+  return cosmic_fail_effect(L, ENOSYS);
+#endif
+}
+
+/* pivot_root(new_root, put_old), which no libc declares. */
+static int namespace_pivot_root (lua_State *L) {
+  const char *new_root = luaL_checkstring(L, 1);
+  const char *put_old = luaL_checkstring(L, 2);
+#if defined(__linux__)
+  if (syscall(SYS_pivot_root, new_root, put_old) != 0) return cosmic_fail_effect(L, errno);
+  return cosmic_ok(L);
+#else
+  (void)new_root;
+  (void)put_old;
   return cosmic_fail_effect(L, ENOSYS);
 #endif
 }
@@ -255,9 +278,69 @@ static int loopback_reach (lua_State *L) {
 #endif
 }
 
+/* getxattr(path, name) with no room for the value: true where the file at
+ * `path` has the attribute. */
+static int path_attribute (lua_State *L) {
+  const char *path = luaL_checkstring(L, 1);
+  const char *name = luaL_checkstring(L, 2);
+#if defined(__linux__)
+  if (getxattr(path, name, NULL, 0) < 0) return cosmic_fail_effect(L, errno);
+  return cosmic_ok(L);
+#else
+  (void)path;
+  (void)name;
+  return cosmic_fail_effect(L, ENOSYS);
+#endif
+}
+
+/* An inotify watch of the file at `path`, made and closed again. */
+static int path_watch (lua_State *L) {
+  const char *path = luaL_checkstring(L, 1);
+#if defined(__linux__)
+  int fd = inotify_init1(IN_CLOEXEC);
+  if (fd < 0) return cosmic_fail_effect(L, errno);
+  int failure = inotify_add_watch(fd, path, IN_CREATE) < 0 ? errno : 0;
+  close(fd);
+  if (failure != 0) return cosmic_fail_effect(L, failure);
+  return cosmic_ok(L);
+#else
+  (void)path;
+  return cosmic_fail_effect(L, ENOSYS);
+#endif
+}
+
+static const char *const sysv_kinds[] = { "shm", "sem", "msg", NULL };
+
+/* Makes a System V object for this user alone: of `kind` "shm" 1 byte of
+ * shared memory, "sem" one semaphore, "msg" a message queue. Its id, which
+ * the caller hands sysv_remove, since it outlives the process; or nil, a
+ * message and the errno. */
+static int sysv_make (lua_State *L) {
+  int kind = luaL_checkoption(L, 1, NULL, sysv_kinds);
+  int made = kind == 0 ? shmget(IPC_PRIVATE, 1, IPC_CREAT | 0600)
+           : kind == 1 ? semget(IPC_PRIVATE, 1, IPC_CREAT | 0600)
+                       : msgget(IPC_PRIVATE, IPC_CREAT | 0600);
+  if (made < 0) return cosmic_fail(L, errno);
+  lua_pushinteger(L, made);
+  return 1;
+}
+
+/* Removes the System V object of `kind` that sysv_make answered `id` for.
+ * True, or false, a message and the errno. */
+static int sysv_remove (lua_State *L) {
+  int kind = luaL_checkoption(L, 1, NULL, sysv_kinds);
+  int id = cosmic_checkint(L, 2);
+  int removed = kind == 0 ? shmctl(id, IPC_RMID, NULL)
+              : kind == 1 ? semctl(id, 0, IPC_RMID)
+                          : msgctl(id, IPC_RMID, NULL);
+  if (removed < 0) return cosmic_fail_effect(L, errno);
+  return cosmic_ok(L);
+}
+
 static const luaL_Reg calls[] = {
   {"mount", namespace_mount},
   {"umount2", namespace_umount2},
+  {"pivot_root", namespace_pivot_root},
   {"unshare", namespace_unshare},
   {"setns", namespace_setns},
   {"chroot", namespace_chroot},
@@ -266,6 +349,10 @@ static const luaL_Reg calls[] = {
   {"unbound_socket", unbound_socket},
   {"path_connect", path_connect},
   {"loopback_reach", loopback_reach},
+  {"path_attribute", path_attribute},
+  {"path_watch", path_watch},
+  {"sysv_make", sysv_make},
+  {"sysv_remove", sysv_remove},
   {NULL, NULL},
 };
 

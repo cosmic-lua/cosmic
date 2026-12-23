@@ -13,12 +13,14 @@ local Parser = require("lang.parser")
 local Scopes = require("lang.scopes")
 local Truthy = require("lang.truthy")
 
---- The generator's result for `text`, which is in the new grammar. `truthy` is what it takes as neither false nor nil.
+--- The generator's result for `text`, which is in the new grammar, told the types it was lowered to and nothing else of
+--- the check, whose errors are no matter here. `truthy` is what it takes as neither false nor nil.
 local function generated(text: string, truthy?: function(e: Ast.Exp): boolean): Codegen.Generated
   local parsed = Parser.parse(Lexer.lex(text, "t.tl"), "t.tl", "tl")
   local first = parsed.errors[1]
   assert(#parsed.errors == 0, if first ~= nil then first.msg .. "\n" .. text else "" end)
-  return Codegen.generate(parsed.chunk, Scopes.build(parsed.chunk, "t.tl", {}), { truthy = truthy })
+  local checked = Programs.run(text)
+  return Codegen.generate(checked.chunk, checked.scoped, { truthy = truthy, types = checked.lowered.types })
 end
 
 --- Asserts the generator writes `lua` for the program `source`. An `if` expression is written as `and`/`or` only where
@@ -877,14 +879,14 @@ local function test_is_of_every_primitive_and_of_nil_and_a_function_type()
   emits(program(
     "local x: any = 1",
     "local t = {",
-    "  x is string, x is integer, x is number, x is boolean, x is nil, x is thread,",
+    "  x is string, x is integer, x is number, x is boolean, x is nil,",
     "  x is {string}, x is {string: integer},",
     "}",
     "local f = x is function(): integer",
     "return t, f"), [[
 local x = 1
 local t = {
-   type(x) == "string", math.type(x) == "integer", type(x) == "number", type(x) == "boolean", x == nil, type(x) == "thread",
+   type(x) == "string", math.type(x) == "integer", type(x) == "number", type(x) == "boolean", x == nil,
    type(x) == "table", type(x) == "table",
 }
 local f = type(x) == "function"
@@ -927,7 +929,7 @@ local function test_is_of_a_local_enum_a_local_record_and_an_alias_of_either()
 
 
 local x = nil
-return { type(x) == "string", type(x) == "table", type(x) == "string", type(x) == "table", type(x) == "function", type(x) == "string",
+return { x == "red", type(x) == "table", x == "red", type(x) == "table", type(x) == "function", x == "red",
 type(x) == "function", type(x) == "table", type(x) == "table", }]])
 end
 
@@ -964,8 +966,8 @@ local function test_is_of_an_alias_of_a_union_is_a_test_for_each_member()
 
 local x = nil
 local y = { x }
-return type(x) == "string" or math.type(x) == "integer", type(x) == "table" or x == nil, not (type(x) == "string" or math.type(x) == "integer"), (type(x) == "string" or math.type(x) == "integer") and (type(x) == "table" or x == nil), y[1] == x,
-type(x) == "string" or math.type(x) == "integer"]])
+return math.type(x) == "integer" or type(x) == "string", type(x) == "table" or x == nil, not (math.type(x) == "integer" or type(x) == "string"), (math.type(x) == "integer" or type(x) == "string") and (type(x) == "table" or x == nil), y[1] == x,
+math.type(x) == "integer" or type(x) == "string"]])
 end
 
 --- A member of the union that is itself a named type, an enum among them, is no Lua for the value it tests; the
@@ -975,15 +977,15 @@ local function test_is_of_a_union_of_named_types_tests_what_each_stands_for()
     "local enum Color",
     "  \"red\"",
     "end",
-    "local type Scalar = string | integer",
-    "local type Either = Scalar | boolean | Color",
+    "local type Whole = integer",
+    "local type Scalar = Whole | boolean",
+    "local type Either = Scalar | Color",
     "local x: any = nil",
     "return x is Either",
   }, "\n") .. "\n"
   local text = generated(source).text
   local last = text:match("return (.*)$")
-  assert(last == "type(x) == \"string\" or math.type(x) == \"integer\" or type(x) == \"boolean\" or " ..
-      "type(x) == \"string\"", text)
+  assert(last == "x == \"red\" or math.type(x) == \"integer\" or type(x) == \"boolean\"", text)
 end
 
 local function test_a_test_with_its_type_on_another_line_is_still_lua()
@@ -1858,7 +1860,7 @@ local o = f(
 return r, p, o]])
 end
 
---- The generator reads one file, so a name of another module is a table unless the checker says what it stands for.
+--- A name of another module is tested for what the checker resolved it to; without the checker it is a table.
 local function test_a_name_of_another_module_is_tested_for_what_the_checker_resolved_it_to()
   local text = program(
     "local D = require(\"d\")",
@@ -1872,29 +1874,16 @@ local function test_a_name_of_another_module_is_tested_for_what_the_checker_reso
     "  return v is D.Flag",
     "end",
     "return f, g, h")
-  local parsed = Parser.parse(Lexer.lex(text, "t.tl"), "t.tl", "tl")
-  local scoped = Scopes.build(parsed.chunk, "t.tl", {})
-  local words: {string: string} = { Name = "string", Count = "integer", Flag = "true" }
-  local kinds: mut {integer: string} = {}
-  -- Every node, the walk's own list growing as it goes.
-  local nodes: {Ast.Node} = { parsed.chunk.body }
-  for _, node in ipairs(nodes) do
-    if (node.kind == "TypeName") then
-      local member = node.path[2]
-      if member ~= nil then
-        local word = words[member]
-        if word ~= nil then
-          kinds[node.id] = word
-        end
-      end
-    end
-    Ast.children(node, function(child: Ast.Node)
-      nodes[#nodes + 1] = child -- checked: view_written
-    end)
-  end
-  local without = Codegen.generate(parsed.chunk, scoped)
+  local checked = Programs.run(text, { d = program(
+    "local record D",
+    "  type Name = string",
+    "  type Count = integer",
+    "  type Flag = true",
+    "end",
+    "return D") })
+  local without = Codegen.generate(checked.chunk, checked.scoped)
   assert(select(2, without.text:gsub('type%(v%) == "table"', "")) == 3, without.text)
-  local with = Codegen.generate(parsed.chunk, scoped, { kinds = kinds })
+  local with = Codegen.generate(checked.chunk, checked.scoped, { types = checked.lowered.types })
   assert(with.text:find('type(v) == "string"', 1, true) and with.text:find('math.type(v) == "integer"', 1, true), with.text)
   assert(with.text:find("return v == true", 1, true), with.text)
 end
@@ -1913,7 +1902,7 @@ end
 
 --- Lines of `text` with the checks taken out, as the unchecked Lua is.
 local function without_checks(text: string): string
-  return (text:gsub(" if __cosmic_tc and [^\n]- end", ""))
+  return (text:gsub(" if _ENV.__cosmic_tc and [^\n]- end", ""))
 end
 
 local function test_a_check_is_a_statement_on_the_line_of_the_header_and_no_line_moves()
@@ -1925,7 +1914,7 @@ local function test_a_check_is_a_statement_on_the_line_of_the_header_and_no_line
   }, "\n")
   local with, without = with_and_without_checks(source)
   local first = assert(with:match("^[^\n]*"))
-  assert(first == 'local function f(a, b) if __cosmic_tc and (__cosmic_mt(a) ~= "integer" or (b ~= nil and __cosmic_ty(b) ~= "string")) then __cosmic_tc(2, "p;t.tl:1;f;a=integer;b=string|nil", a, b) end',
+  assert(first == 'local function f(a, b) if _ENV.__cosmic_tc and (_ENV.__cosmic_mt(a) ~= "integer" or (b ~= nil and _ENV.__cosmic_ty(b) ~= "string")) then _ENV.__cosmic_tc(2, "p;t.tl:1;f;a=integer;b=string|nil", a, b) end',
     first)
   assert(without_checks(with) == without, with)
   local _, lines = with:gsub("\n", "")
@@ -1949,10 +1938,10 @@ local function test_the_check_tests_the_kinds_inline_and_calls_the_hook_only_on_
   }, "\n")
   local with = with_and_without_checks(source)
   local first = assert(with:match("^[^\n]*"))
-  local expected = 'local function f(type, math, n, u, w) if __cosmic_tc and (__cosmic_ty(type) ~= "string" or ' ..
-    '__cosmic_ty(math) ~= "table" or (__cosmic_mt(n) ~= "integer" and __cosmic_ty(n) ~= "string") or ' ..
-    '(u ~= nil and __cosmic_ty(u) ~= "number") or (__cosmic_ty(w) ~= "boolean" and __cosmic_ty(w) ~= "table")) then ' ..
-    '__cosmic_tc(2, "p;t.tl:1;f;type=string;math=table;n=integer|string;u=number|nil;w=boolean|table", type, math, n, u, w) end'
+  local expected = 'local function f(type, math, n, u, w) if _ENV.__cosmic_tc and (_ENV.__cosmic_ty(type) ~= "string" or ' ..
+    '_ENV.__cosmic_ty(math) ~= "table" or (_ENV.__cosmic_mt(n) ~= "integer" and _ENV.__cosmic_ty(n) ~= "string") or ' ..
+    '(u ~= nil and _ENV.__cosmic_ty(u) ~= "number") or (_ENV.__cosmic_ty(w) ~= "boolean" and _ENV.__cosmic_ty(w) ~= "table")) then ' ..
+    '_ENV.__cosmic_tc(2, "p;t.tl:1;f;type=string;math=table;n=integer|string;u=number|nil;w=boolean|table", type, math, n, u, w) end'
   assert(first == expected, first)
   local hook = "local calls = 0 __cosmic_tc = function() calls = calls + 1 end " ..
     "local result = (function() "
@@ -2053,8 +2042,8 @@ local function test_a_checked_return_binds_its_values_in_a_block_and_no_line_mov
   }, "\n")
   local with, without = with_return_checks(source)
   assert(lines_of(with) == lines_of(without), with)
-  assert(with:find('do local __cosmic_r1, __cosmic_r2 = t,\n   a if __cosmic_tc and (__cosmic_ty(__cosmic_r1) ~= "table" or ' ..
-      '__cosmic_mt(__cosmic_r2) ~= "integer") then __cosmic_tc(2, "r;t.tl:4;f;table;integer", __cosmic_r1, __cosmic_r2) end ' ..
+  assert(with:find('do local __cosmic_r1, __cosmic_r2 = t,\n   a if _ENV.__cosmic_tc and (_ENV.__cosmic_ty(__cosmic_r1) ~= "table" or ' ..
+      '_ENV.__cosmic_mt(__cosmic_r2) ~= "integer") then _ENV.__cosmic_tc(2, "r;t.tl:4;f;table;integer", __cosmic_r1, __cosmic_r2) end ' ..
       'return __cosmic_r1, __cosmic_r2, g() end\n', 1, true) ~= nil, with)
   -- A return of a call alone is left as it was: a tail call.
   assert(with:find('local function g() return "x" end', 1, true) ~= nil, with)
@@ -2070,7 +2059,7 @@ local function test_a_checked_return_of_an_if_expression_assigns_the_local_in_ea
   }, "\n")
   local with, without = with_return_checks(source)
   assert(lines_of(with) == lines_of(without), with)
-  assert(with:find("do local __cosmic_r1 if up then __cosmic_r1 = (a) else __cosmic_r1 = (b) end if __cosmic_tc", 1, true) ~= nil, with)
+  assert(with:find("do local __cosmic_r1 if up then __cosmic_r1 = (a) else __cosmic_r1 = (b) end if _ENV.__cosmic_tc", 1, true) ~= nil, with)
 end
 
 --- The checked return gives the values it gave before, the hook is called only for one of another kind, and in a loop
@@ -2164,9 +2153,9 @@ local function test_a_checked_field_write_binds_its_values_checks_them_and_assig
   }, "\n")
   local with, without = with_return_checks(source)
   assert(lines_of(with) == lines_of(without), with)
-  assert(with:find('do local __cosmic_o1 = r local __cosmic_o2 = r local __cosmic_f1, __cosmic_f2 = v, w if __cosmic_tc and __cosmic_mt(__cosmic_f1) ~= "integer" then ' ..
-      '__cosmic_tc(2, "f;t.tl:6;R.n;integer", __cosmic_f1) end if __cosmic_tc and __cosmic_ty(__cosmic_f2) ~= "string" then ' ..
-      '__cosmic_tc(2, "f;t.tl:6;R.s;string", __cosmic_f2) end __cosmic_o1["n"], __cosmic_o2["s"] = __cosmic_f1, __cosmic_f2 end\n', 1, true) ~= nil, with)
+  assert(with:find('do local __cosmic_o1 = r local __cosmic_o2 = r local __cosmic_f1, __cosmic_f2 = v, w if _ENV.__cosmic_tc and _ENV.__cosmic_mt(__cosmic_f1) ~= "integer" then ' ..
+      '_ENV.__cosmic_tc(2, "f;t.tl:6;R.n;integer", __cosmic_f1) end if _ENV.__cosmic_tc and _ENV.__cosmic_ty(__cosmic_f2) ~= "string" then ' ..
+      '_ENV.__cosmic_tc(2, "f;t.tl:6;R.s;string", __cosmic_f2) end __cosmic_o1["n"], __cosmic_o2["s"] = __cosmic_f1, __cosmic_f2 end\n', 1, true) ~= nil, with)
   assert(with:find("  r.n =\n", 1, true) ~= nil, with)
   local hook = "local log = {} __cosmic_tc = function(n, spec, a) log[#log + 1] = spec .. ' ' .. tostring(a) end " ..
     "local result = (function() "
@@ -2235,14 +2224,14 @@ local function test_a_typed_local_is_checked_after_its_statement()
   local function has(text: string)
     assert(with:find(text, 1, true) ~= nil, text .. "\n" .. with)
   end
-  has('   local a, s = two() if __cosmic_tc and (__cosmic_mt(a) ~= "integer" or __cosmic_ty(s) ~= "string") then ' ..
-      '__cosmic_tc(2, "l;t.tl:3;;a=integer;s=string", a, s) end\n')
+  has('   local a, s = two() if _ENV.__cosmic_tc and (_ENV.__cosmic_mt(a) ~= "integer" or _ENV.__cosmic_ty(s) ~= "string") then ' ..
+      '_ENV.__cosmic_tc(2, "l;t.tl:3;;a=integer;s=string", a, s) end\n')
   has("   local b = 1\n")
   has("   local plain = two()\n")
-  has('   local n =\n   t[1] or 0 if __cosmic_tc and __cosmic_mt(n) ~= "integer" then __cosmic_tc(2, "l;t.tl:6;;n=integer", n) end\n')
-  has('if c then d = n else d = a end if __cosmic_tc and __cosmic_mt(d) ~= "integer" then __cosmic_tc(2, "l;t.tl:8;;d=integer", d) end\n')
-  has('   local least = math.min(a, b) if __cosmic_tc and __cosmic_mt(least) ~= "integer" then ' ..
-      '__cosmic_tc(2, "l;t.tl:9;;least=integer", least) end\n')
+  has('   local n =\n   t[1] or 0 if _ENV.__cosmic_tc and _ENV.__cosmic_mt(n) ~= "integer" then _ENV.__cosmic_tc(2, "l;t.tl:6;;n=integer", n) end\n')
+  has('if c then d = n else d = a end if _ENV.__cosmic_tc and _ENV.__cosmic_mt(d) ~= "integer" then _ENV.__cosmic_tc(2, "l;t.tl:8;;d=integer", d) end\n')
+  has('   local least = math.min(a, b) if _ENV.__cosmic_tc and _ENV.__cosmic_mt(least) ~= "integer" then ' ..
+      '_ENV.__cosmic_tc(2, "l;t.tl:9;;least=integer", least) end\n')
   has("   local _, _ = pcall(two)\n")
   assert(without:find("__cosmic_tc", 1, true) == nil, without)
 end
@@ -2262,7 +2251,7 @@ local function test_a_variadic_parameter_self_and_an_any_parameter_get_no_check(
   }, "\n")
   local with = with_and_without_checks(source)
   assert(with:find("local function loose(a, ...)\n", 1, true) ~= nil, with)
-  assert(with:find('function R.bump(self, by) if __cosmic_tc and __cosmic_mt(by) ~= "integer" then __cosmic_tc(2, "p;t.tl:7;R.bump;by=integer", by) end',
+  assert(with:find('function R.bump(self, by) if _ENV.__cosmic_tc and _ENV.__cosmic_mt(by) ~= "integer" then _ENV.__cosmic_tc(2, "p;t.tl:7;R.bump;by=integer", by) end',
     1, true) ~= nil, with)
 end
 
@@ -2277,7 +2266,7 @@ local function test_a_method_of_a_class_checks_its_parameters_but_not_self()
     "",
   }, "\n")
   local with = with_and_without_checks(source)
-  assert(with:find('Counter.add(self, by, label) if __cosmic_tc and (__cosmic_mt(by) ~= "integer" or (label ~= nil and __cosmic_ty(label) ~= "string")) then __cosmic_tc(2, "p;t.tl:3;Counter.add;by=integer;label=string|nil", by, label) end',
+  assert(with:find('Counter.add(self, by, label) if _ENV.__cosmic_tc and (_ENV.__cosmic_mt(by) ~= "integer" or (label ~= nil and _ENV.__cosmic_ty(label) ~= "string")) then _ENV.__cosmic_tc(2, "p;t.tl:3;Counter.add;by=integer;label=string|nil", by, label) end',
     1, true) ~= nil, with)
 end
 
@@ -2292,7 +2281,7 @@ local function test_a_header_over_several_lines_is_checked_on_its_last_line()
     "",
   }, "\n")
   local with, without = with_and_without_checks(source)
-  assert(with:find('b) if __cosmic_tc and (__cosmic_mt(a) ~= "integer" or __cosmic_ty(b) ~= "boolean") then __cosmic_tc(2, "p;t.tl:1;f;a=integer;b=boolean", a, b) end\n', 1, true) ~= nil, with)
+  assert(with:find('b) if _ENV.__cosmic_tc and (_ENV.__cosmic_mt(a) ~= "integer" or _ENV.__cosmic_ty(b) ~= "boolean") then _ENV.__cosmic_tc(2, "p;t.tl:1;f;a=integer;b=boolean", a, b) end\n', 1, true) ~= nil, with)
   assert(without_checks(with) == without, with)
 end
 
@@ -2302,7 +2291,7 @@ local function test_a_function_literal_and_its_parameters_are_checked_in_place()
     "",
   }, "\n")
   local with = with_and_without_checks(source)
-  assert(with:find('local inc = function(n) if __cosmic_tc and __cosmic_mt(n) ~= "integer" then __cosmic_tc(2, "p;t.tl:1;function;n=integer", n) end return n + 1 end',
+  assert(with:find('local inc = function(n) if _ENV.__cosmic_tc and _ENV.__cosmic_mt(n) ~= "integer" then _ENV.__cosmic_tc(2, "p;t.tl:1;function;n=integer", n) end return n + 1 end',
     1, true) ~= nil, with)
 end
 

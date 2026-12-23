@@ -16,10 +16,14 @@ local function test_parts_refuse_names_that_leave_the_root()
     ["C:x"] = "foreign",
     [".."] = "leaves",
     ["a/../../b"] = "leaves",
+    ["a/.."] = "leaves",
+    ["../a"] = "leaves",
+    ["a//..//b"] = "leaves",
   }
   for name, want in pairs(cases) do
     local parts, why = RelativeName.parts(name)
     assert(parts == nil and why == want, name .. ": " .. tostring(why))
+    assert(RelativeName.trouble(name) == want, name)
   end
 end
 

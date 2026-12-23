@@ -1799,6 +1799,17 @@ local function test_sqlite_captured_operations_release_every_refused_allocation(
   assert(ended > 0)
   assert(testing.open_statements() == statements)
   assert_c_heap(bytes, blocks, "captured SQLite step")
+  -- A row that cannot be made raises out of the core's loop over the rows; the statement is the caller's still.
+  local listed = AllocationFixture.under_every_failure(function()
+    local statement = assert(db:prepare("SELECT value, 'text' || value, x'00', 0.5, NULL FROM generate_series(1, 9)"))
+    local whole, rows = pcall(statement.rows, statement)
+    statement:close()
+    if not whole then error(rows, 0) end
+    assert(#assert(rows) == 9)
+  end)
+  assert(listed > 0)
+  assert(testing.open_statements() == statements)
+  assert_c_heap(bytes, blocks, "SQLite rows")
   assert(db:close())
 end
 

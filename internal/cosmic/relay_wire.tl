@@ -271,7 +271,7 @@ local record relay_wire
     --- public name and is not given. `not_tls`: the bytes do not begin with
     --- a ClientHello, so the relay's policy for other protocols applies, and
     --- [`hello_watch`] reads on.
-    --- `malformed`: a TLS record or hello that breaks its own lengths, bytes
+    --- `malformed`, which [`hello_watch`] may judge again: a TLS record or hello that breaks its own lengths, bytes
     --- after the hello in its last record, or a name that breaks the rules
     --- above.
     status: SniStatus
@@ -1609,7 +1609,9 @@ local function judge_part(shape: HelloShape): boolean?
 end
 
 --- Watches for a ClientHello behind records that a server skips, from the
---- first byte of a connection that [`relay_wire.hello_reader`] called `not_tls`.
+--- first byte of a connection that [`relay_wire.hello_reader`] called
+--- `not_tls`, or for a hello in the first record itself, of one it called
+--- `malformed`.
 ---
 --- Servers differ in what they skip: s2n reads on past any record, of any
 --- version and length, whose content type it does not know, so nearly any

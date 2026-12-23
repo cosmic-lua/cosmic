@@ -106,6 +106,48 @@ local function test_build_prints_the_path_of_each_program(tmp: string)
   assert(lines[1] == bin .. "/bye" and lines[2] == bin .. "/hello", built.stdout)
 end
 
+--- The rows every program of one tool carries are kept beside the projection, and a build that finds them there writes
+--- the program it wrote without them, byte for byte. (A zone is dropped from those kept to tell a build that took them
+--- from one that did not.) Rows kept by another tool, which their first line names, are not taken, and neither are rows
+--- that are not those the line digests: they are written again.
+local function test_a_build_takes_the_rows_kept_of_its_own_tool(tmp: string)
+  write_project(tmp)
+  local directory = support.build_dir(tmp)
+  local keeping = directory .. "/cosmic.db.common"
+  local function built(): string
+    local run = invoke.run({ "build", "--host" }, { cwd = tmp,
+      env = { COSMIC_BUILD_CACHE = "0", COSMIC_BUILD_HOME = assert(Env.get("COSMIC_BUILD_HOME")) } })
+    assert(run.code == 0, run.stdout .. run.stderr)
+    return assert(Fs.read(directory .. "/bin/hello"))
+  end
+  local first = built()
+  local kept = assert(Fs.read(keeping))
+  assert(built() == first, "a build from the rows kept wrote another program")
+  assert(assert(Fs.read(keeping)) == kept, "the rows kept were made again")
+
+  local tool, digest, rows = kept:match("^([^\n]*) (%x+)\n(.*)$")
+  assert(digest == Hash.hex_sha256(assert(rows)), "the first line digests other rows")
+  local altered = tmp .. "/altered.db"
+  assert(Fs.write(altered, assert(rows)))
+  local db = assert(Sqlite.open(altered, { writable = true }))
+  assert(db:exec("DELETE FROM zoneinfo WHERE name = 'America/New_York'"))
+  assert(db:close())
+  local without = assert(Fs.read(altered))
+  local named = assert(tool) .. " "
+  assert(Fs.write(keeping, named .. Hash.hex_sha256(without) .. "\n" .. without))
+  assert(built() ~= first, "the rows kept were not taken")
+  for what, bytes in pairs({
+      ["another tool's rows"] = "another tool " .. Hash.hex_sha256(without) .. "\n" .. without,
+      ["altered rows"] = named .. assert(digest) .. "\n" .. without,
+      ["rows cut short"] = kept:sub(1, #kept // 2),
+      ["a first line alone"] = named .. assert(digest),
+  }) do
+    assert(Fs.write(keeping, bytes))
+    assert(built() == first, what .. " were taken")
+    assert(assert(Fs.read(keeping)) == kept, what .. " were left")
+  end
+end
+
 local function test_the_carried_database_holds_what_a_program_needs(tmp: string)
   write_project(tmp)
   assert(embed.tree(tmp, true))
@@ -953,7 +995,7 @@ return function(): integer
   -- The zones the program carries: the only ones any program reads.
   local zone = assert(Time.zone("Asia/Kolkata"))
   print(Time.format_rfc3339(0, zone, { zone_name = true }))
-  error("coverage collection is already active", 0)
+  error("coverage: collection is already active", 0)
 end
 ]]))
   local names, trouble = embed.tree(tmp, true)
@@ -963,7 +1005,7 @@ end
   assert(r.stdout == "1970-01-01T05:30:00+05:30[Asia/Kolkata]\n",
     "a program reads the zones it carries: " .. tostring(r.stdout))
   local err = assert(r.stderr)
-  assert(err:find("cosmic: coverage collection is already active", 1, true),
+  assert(err:find("cosmic: coverage: collection is already active", 1, true),
     "the message is reported: " .. err)
   assert(err:find("Coverage.start (cosmic/coverage.tl:", 1, true),
     "and the guidance that matches it: " .. err)

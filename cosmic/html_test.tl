@@ -250,7 +250,7 @@ local function test_a_selector_and_a_trigger_are_types_of_their_own()
   assert(not attempt(Html.raw_trigger, untyped(selector)) and not attempt(Html.raw_attr, untyped(selector)))
   assert(not attempt(Html.raw_selector, untyped(Html.trust_attr("p"))) and not attempt(Html.raw_selector, "p"))
   assert(metatable_of(untyped(selector)) == false)
-  assert(Html.filled(selector) and not Html.filled(Html.trust_selector("")))
+  assert(Slots.filled(selector) and not Slots.filled(Html.trust_selector("")))
 end
 
 --- Each slot function writes what the escapers it stands for write, over every byte and the values they judge whole.
@@ -304,12 +304,12 @@ end
 --- `filled` is what a template's `{{if}}` holds of.
 local function test_filled_is_false_of_nil_false_an_empty_string_and_an_empty_table()
   local empty: {string} = {}
-  assert(not Html.filled(nil) and not Html.filled(false) and not Html.filled("") and not Html.filled(empty))
+  assert(not Slots.filled(nil) and not Slots.filled(false) and not Slots.filled("") and not Slots.filled(empty))
   local map: {string: integer} = { a = 1 }
-  assert(Html.filled(true) and Html.filled(0) and Html.filled("x") and Html.filled({ "a" }) and Html.filled(map))
-  assert(not Html.filled(Html.trust("")) and not Html.filled(Html.escape_attr("")))
-  assert(Html.filled(Html.trust("<b>")) and Html.filled(Html.href("/a")))
-  assert(not Html.filled(Html.trust_resource_url("")) and Html.filled(Html.trust_resource_url("/a.js")))
+  assert(Slots.filled(true) and Slots.filled(0) and Slots.filled("x") and Slots.filled({ "a" }) and Slots.filled(map))
+  assert(not Slots.filled(Html.trust("")) and not Slots.filled(Html.escape_attr("")))
+  assert(Slots.filled(Html.trust("<b>")) and Slots.filled(Html.href("/a")))
+  assert(not Slots.filled(Html.trust_resource_url("")) and Slots.filled(Html.trust_resource_url("/a.js")))
 end
 
 --- What `href` makes of `input`, as a table of (input, allowed)

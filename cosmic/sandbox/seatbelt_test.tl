@@ -14,6 +14,7 @@ local BASE <const> = [[(version 1)
 (allow signal (target self))
 (deny process-info*)
 (allow process-info* (target self))
+(deny syscall-unix (syscall-number 251 252 253 254 255 256 258 259 260 261 262 263 264 265 418 419))
 ]]
 
 local function compile(policy: Sandbox.Policy, paths?: {string:Seatbelt.Path}): Seatbelt.Profile
