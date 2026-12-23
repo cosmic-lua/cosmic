@@ -85,6 +85,9 @@ local CLOSE <const> = 0x8
 local PING <const> = 0x9
 local PONG <const> = 0xA
 
+--- What a length written in more bytes than it needs is refused with (RFC 6455 5.2).
+local LONG_FORM <const> = "a frame's length is not in its shortest form"
+
 --- A [`Socket`]'s failure with close code `code`.
 local function failed(words: string, code: integer): Failure
   return Failure.coded("websocket: " .. words, code)
@@ -334,11 +337,13 @@ local class Socket
       local more, more_why = self:take(2)
       if more == nil then return nil, more_why end
       size = string.unpack(">I2", more)
+      if size < 126 then return nil, failed(LONG_FORM, 1002) end
     elseif size == 127 then
       local more, more_why = self:take(8)
       if more == nil then return nil, more_why end
       size = string.unpack(">i8", more)
       if size < 0 then return nil, failed("a frame's length sets the top bit", 1002) end
+      if size < 0x10000 then return nil, failed(LONG_FORM, 1002) end
     end
     if opcode < CLOSE and size > room then
       return nil, failed("a message is longer than the " .. String.counted(self.max_bytes, "byte") .. " taken", 1009)
@@ -628,7 +633,9 @@ end
 --- A [`Socket`] over `conn`, a stream whose handshake is done: one another
 --- program did, or none, between two programs that agree to speak
 --- WebSocket's frames. `side` is the end this one is. The socket holds
---- `conn` from here, and closes it.
+--- `conn` from here, sets its timeout and closes it. `conn` keeps to the
+--- timeout, and can be read again after a read that failed with kind
+--- "timeout", as a [`Net.Conn`] can: the socket tries again after one.
 ---
 ---     local ws = WebSocket.over(stream, "client")
 ---     assert(ws:send("hello"))

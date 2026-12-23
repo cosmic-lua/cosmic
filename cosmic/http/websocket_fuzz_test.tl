@@ -1,6 +1,7 @@
 --- Fuzz properties for [`cosmic.http.websocket`]: a [`WebSocket.Socket`] over a stream that gives whatever a peer
---- might send, cut anywhere, reads what a plain reading of the whole bytes does, holds no byte it need not, and never
---- raises; and what one end sends, the other reads. `FUZZ_SEED` and `FUZZ_ITERS` pick the inputs (cosmic/fuzz.tl).
+--- might send, cut anywhere, reads what a plain reading of the whole bytes does, asks for no more once it can tell,
+--- and never raises; and what one end sends, the other reads. `FUZZ_SEED` and `FUZZ_ITERS` pick the inputs
+--- (cosmic/fuzz.tl).
 
 local Failure = require("cosmic.failure")
 local Fuzz = require("cosmic.fuzz")
@@ -103,7 +104,8 @@ local function plain_frame(text: string, at: integer, from_client: boolean, room
       size = size << 8 | text:byte(i)!
     end
     past = past + wide
-    if size < 0 then return nil, 1002, past - 1 end
+    -- The shortest form alone, so a length of eight bytes sets no top bit.
+    if size < (if wide == 2 then 126 else 65536 end) then return nil, 1002, past - 1 end
   end
   if not control and size > room then return nil, 1009, past - 1 end
   local key = "\0\0\0\0"
@@ -242,7 +244,7 @@ end
 
 --- Text to send, whole and as fragments that cut a character in two.
 local PIECES <const>: {string} = { "", "a", "hello", "h\195\169", "\195", "\169", "\240\159\152", "\128", "\255\0",
-  "\237\160\128", ("x"):rep(8), ("x"):rep(9), ("x"):rep(50), ("x"):rep(51) }
+  "\237\160\128", ("x"):rep(8), ("x"):rep(9), ("x"):rep(50), ("x"):rep(51), ("h\195\169"):rep(60) }
 
 --- Close frames' payloads: codes a peer sends and ones it must not, reasons that are UTF-8 and one that is not.
 local CLOSES <const>: {string} = { "", "", "", "\3\232", "\3\232", "\3\232bye", "\3\232bye", "\3\232h\195\169", "\3\233", "\15\160", "\3\237", "\3\238", "\19\136", "\3",
@@ -259,11 +261,12 @@ local function draw_frame(src: Fuzz.Source, from_client: boolean, opcode: intege
   if src:int(0, 200) == 200 then
     size = Fuzz.pick(src, { 0, 1, 125, 126, 0xFFFF, 0x10000, math.maxinteger, -1 })
   end
-  local form = src:int(0, 11)
+  -- At times a longer form than the length needs, which is refused.
+  local form = src:int(0, 200)
   local head: string
-  if size < 0 or size > 0xFFFF or form == 11 then
+  if size < 0 or size > 0xFFFF or form == 199 then
     head = string.pack(">BBi8", b1, mask | 127, size)
-  elseif size > 125 or form == 10 then
+  elseif size > 125 or form == 198 then
     head = string.pack(">BBI2", b1, mask | 126, size)
   else
     head = string.pack("BB", b1, mask | size)
