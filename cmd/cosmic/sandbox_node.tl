@@ -20,6 +20,8 @@ local record sandbox_node
     up: function(Joining, timeout_ns?: integer): (true) | (nil, Failure)
     close: function(Joining)
   end
+  --- Told why the node made no connection to a target of the program's.
+  type Failed = function(host: string, port: integer, failure: Failure)
   --- Makes the node whose state is the directory it is given, not joined
   --- yet, its lines told to the function.
   type Make = function(state: string, say: function(line: string)): Joining
@@ -31,8 +33,10 @@ local record sandbox_node
     granted: {string}
     --- Told what the node does, its sign-in URL too.
     say: function(line: string)
-    --- Runs the program, in a task, once the node is up.
-    run: function(node: TsNode.Dialer): (Child.Result?, string)
+    --- Runs the program, in a task, once the node is up. `failed` is told
+    --- of each connection the node did not make ([`Child.Options`]'s
+    --- `route_failed`), and says why.
+    run: function(node: TsNode.Dialer, failed: Failed): (Child.Result?, string)
     --- Whether what the node does while the program runs is said once it
     --- has ended, as the terminal is the program's meanwhile.
     late: boolean
@@ -43,6 +47,10 @@ end
 
 --- The most lines kept to be said after the run.
 local KEPT <const> = 100
+
+--- The most lines that say why the node made no connection: the program
+--- chooses how many it asks for, and may not crowd out the node's own.
+local FAILURES <const> = 20
 
 local function standard_make(state: string, say: function(line: string)): sandbox_node.Joining
   return Tailnet.new{
@@ -61,6 +69,22 @@ local function shows(state: string, granted: {string}): string?
     end
   end
   return nil
+end
+
+--- Says by `say` why each connection was not made, a line once however
+--- often it is so, and at most [`FAILURES`] of them.
+local function failures(say: function(line: string)): sandbox_node.Failed
+  local said: mut {string: boolean} = {}
+  local count = 0
+  return function(host: string, port: integer, failure: Failure)
+    if count > FAILURES then return end
+    -- The program chose the host.
+    local line = ("the tailnet node made no connection to %s port %d: %s"):format(host, port, tostring(failure)):gsub("[%c\127-\255]", "?")
+    if said[line] == true then return end
+    said[line] = true
+    count = count + 1
+    say(if count > FAILURES then "more connections the tailnet node did not make are left out here" else line end)
+  end
 end
 
 --- Joins the tailnet as the node whose keys are in `state`, runs `run`,
@@ -102,18 +126,19 @@ function sandbox_node.with(opts: sandbox_node.Options): Child.Result?, string
   local up = false
   local result: Child.Result? = nil
   local why = ""
-  Poll.within(function()
-    local node = (opts.make or standard_make)(real, function(line: string)
-      if up and opts.late then
-        if #kept < KEPT then
-          kept[#kept + 1] = line
-        else
-          dropped = dropped + 1
-        end
+  local function say(line: string)
+    if up and opts.late then
+      if #kept < KEPT then
+        kept[#kept + 1] = line
       else
-        opts.say(line)
+        dropped = dropped + 1
       end
-    end)
+    else
+      opts.say(line)
+    end
+  end
+  Poll.within(function()
+    local node = (opts.make or standard_make)(real, say)
     local _closing <close> = Defer.new(function() node:close() end)
     -- Why the node is not up; "" once it is.
     local unjoined = "cancelled"
@@ -142,7 +167,7 @@ function sandbox_node.with(opts: sandbox_node.Options): Child.Result?, string
         why = late
       else
         up = true
-        result, why = opts.run(node)
+        result, why = opts.run(node, failures(say))
       end
     end
   end)

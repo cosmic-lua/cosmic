@@ -883,12 +883,13 @@ local function execute(argv: {string}, io: verb.Io?, held: Scratch): integer
   -- which the relay says once at its start, on the same line.
   -- A node of this run's own takes the machine's place.
   local started_here = false
-  local function start(node?: TsNode.Dialer): Child.Result?, string
+  local function start(node?: TsNode.Dialer, failed?: sandbox_node.Failed): Child.Result?, string
     started_here = true
     return run(request.argv, {
       policy = policy, fds = request.fds, timeout_ns = request.timeout_ns or Child.FOREVER, cwd = request.cwd,
       relay_log = "inherit", ends_with_parent = true, tailscale = if node == nil then machine_tailnet else nil end,
       tailnet = node, own_database = held.dir ~= nil,
+      route_failed = failed,
     })
   end
   local result: Child.Result?

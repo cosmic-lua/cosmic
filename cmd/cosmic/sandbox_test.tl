@@ -307,6 +307,7 @@ end
 --- joined, in place of the machine's, and one with no node starts nothing.
 local function test_a_tailnet_node_takes_the_place_of_the_machines()
   local node: NoNode = {}
+  local failed: sandbox_node.Failed = function(_: string, _: integer, _: Failure) end
   local dir, granted, seen = "", "", 0
   local function runs(joins: boolean): integer, string
     local got = bare_fixture.capture(function(io: bare_fixture.Writers): integer
@@ -315,13 +316,14 @@ local function test_a_tailnet_node_takes_the_place_of_the_machines()
           err = io.err,
           run = function(_: {string}, opts: Child.Options): Child.Result?, string
             assert(opts.tailnet == node and opts.tailscale == nil, "the node was not handed on")
+            assert(opts.route_failed == failed, "what is told of a connection not made was not handed on")
             seen = seen + 1
             return finished(3), ""
           end,
           join = function(opts: sandbox_node.Options): Child.Result?, string
             dir, granted = opts.state, " " .. table.concat(opts.granted, " ") .. " "
             if not joins then return nil, "the tailnet node: no" end
-            return opts.run(node)
+            return opts.run(node, failed)
           end,
         })
     end)

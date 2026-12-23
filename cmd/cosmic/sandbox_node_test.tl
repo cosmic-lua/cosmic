@@ -85,7 +85,7 @@ local function through(state: string, granted: {string}, refusal?: string, joini
   local result, why = sandbox_node.with{
     state = state, granted = granted, late = true,
     say = function(line: string) seen:add(line) end,
-    run = function(_node: TsNode.Dialer): Child.Result?, string
+    run = function(_node: TsNode.Dialer, _failed: sandbox_node.Failed): Child.Result?, string
       told("mid-run")
       seen:add("run")
       assert(Poll.in_task(), "a start that routes runs in a task")
@@ -112,6 +112,34 @@ local function test_a_node_is_up_before_the_program_and_closed_after_it(tmp: str
   assert(assert(sys.stat(tmp .. "/node")).mode & 0x1ff == 0x1c0, "the keys' directory is not its user's alone")
   -- Let go: the next run has it.
   assert(through(tmp .. "/node", {}) == 4)
+end
+
+--- Why the node made no connection is said as the node's own line, once
+--- each, and no more of them than are kept.
+local function test_a_connection_not_made_is_said(tmp: string)
+  local lines: mut {string} = {}
+  local result, why = sandbox_node.with{
+    state = tmp .. "/node", granted = {}, late = true, say = function(line: string)
+      lines[#lines + 1] = line
+    end,
+    run = function(_node: TsNode.Dialer, failed: sandbox_node.Failed): Child.Result?, string
+      for _ = 1, 2 do
+        failed("db\27[2J", 5432, Failure.new("no peer"))
+      end
+      assert(#lines == 0, "said while the program has the terminal")
+      for port = 1, 200 do
+        failed("db", port, Failure.new("no peer"))
+      end
+      return { code = 0, ok = true, timed_out = false, captured = {}, truncated = false }, ""
+    end,
+    make = function(_dir: string, _say: function(line: string)): sandbox_node.Joining
+      local node: StandIn = { seen = { what = {} }, refusal = nil }
+      return node
+    end,
+  }
+  assert(result ~= nil, why)
+  assert(lines[1] == "the tailnet node made no connection to db?[2J port 5432: no peer", lines[1])
+  assert(#lines == 21 and lines[21]!:find("left out", 1, true) ~= nil, tostring(#lines))
 end
 
 local function test_a_node_that_does_not_join_starts_nothing(tmp: string)
@@ -158,7 +186,7 @@ local function test_a_signal_ends_the_wait_for_a_sign_in(tmp: string)
   local waiting: Waiting = { seen = seen }
   local result, why = sandbox_node.with{
     state = tmp .. "/node", granted = {}, late = false, say = function(_: string) end,
-    run = function(_node: TsNode.Dialer): Child.Result?, string
+    run = function(_node: TsNode.Dialer, _failed: sandbox_node.Failed): Child.Result?, string
       return nil, "it ran"
     end,
     make = function(_dir: string, _say: function(line: string)): sandbox_node.Joining
@@ -177,7 +205,7 @@ local function test_a_run_that_raises_closes_the_node(tmp: string)
   Test.raises(function()
     local _, _ = sandbox_node.with{
       state = tmp .. "/node", granted = {}, late = false, say = function(_: string) end,
-      run = function(_node: TsNode.Dialer): Child.Result?, string
+      run = function(_node: TsNode.Dialer, _failed: sandbox_node.Failed): Child.Result?, string
         error("a fault")
       end,
       make = function(_dir: string, _say: function(line: string)): sandbox_node.Joining
