@@ -87,6 +87,14 @@ local record sqlite
     --- the run's first row does not wait at a lock: it fails BUSY with
     --- `parked` set, for the caller to wait and step again.
     step_result: function(Statement, blocks?: boolean): string | ExecResult
+    --- As [`Statement.step_result`], with the row the statement stands on
+    --- after "row": one table of two slots a column, its kind then its
+    --- value (`false` for NULL), with `metatable`.
+    step_row: function<T>(Statement, blocks: boolean, metatable: metatable<T>): string | ExecResult, T?
+    --- Every row from here to the statement's end in one call, with one
+    --- time limit: "done" and the rows, each as [`Statement.step_row`]
+    --- makes one, or a captured failure. `blocks` is as [`Statement.step_result`] takes it.
+    rows_result: function<T>(Statement, blocks: boolean, metatable: metatable<T>): string | ExecResult, {T}?
     --- Binds `values[1]` to `values[n]` to the statement's n parameters in
     --- one pass, each by its Lua type. Returns nothing where all are bound;
     --- otherwise the position, why, and SQLite's code, or false for a value
@@ -135,10 +143,6 @@ local record sqlite
     --- same SQL to take again; any other is finalized. Releasing one
     --- already released or finalized does nothing.
     release: function(Statement)
-    --- The row the statement stands on as one table of two slots a
-    --- column, its kind then its value (`false` for NULL), with
-    --- `metatable`. Empty where the statement stands on no row.
-    row: function<T>(Statement, metatable: metatable<T>): T
   end
 
   --- One database connection. Every call on a closed handle raises.

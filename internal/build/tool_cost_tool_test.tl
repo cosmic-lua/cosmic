@@ -1,6 +1,6 @@
 --- Benches of cosmic's own tooling, each a run of this program as a child, timed to its exit on a warm cache, in a
---- small project of the bench's own: `cosmic check` of one file, `test` of one module and `test --check-types` of it;
---- and in a project of a program, its modules and their tests, the lookups, `build --host`, the program it writes, and
+--- small project of the bench's own: `cosmic check` of one file never built, `test` of one module and `test --check-types` of it;
+--- and in a project of a program, its modules and their tests, `fix` of one built file, the lookups, `build --host`, the program it writes, and
 --- `test` where every test runs and where an edit reruns one. Each measures the tool's fixed cost, not the cost of a
 --- large tree. Each run is unsandboxed (COSMIC_TEST_SANDBOX=0), so it means the same on every host. How long the tool
 --- itself takes to start is timed in cosmic/proc_tool_test.tl, and what a portable program costs in
@@ -129,10 +129,11 @@ local function ran(root: string, words: {string}): string
 end
 
 --- Times this program run with `words` in a [`program_project`] built and tested once, and holds that the last run
---- said `wanted`. The project is seconds old, so a build reads its six sources again to find them as they were, which
---- costs less than one run differs from the next.
-local function working(b: Bench.B, words: {string}, wanted: string)
+--- said `wanted`. `add` writes what else the project holds. The project is seconds old, so a build reads its sources
+--- again to find them as they were, which costs less than one run differs from the next.
+local function working(b: Bench.B, words: {string}, wanted: string, add?: function(root: string))
   local root = program_project(b.dir)
+  if add ~= nil then add(root) end
   ran(root, { "test" })
   ran(root, words)
   local said = ""
@@ -143,6 +144,18 @@ local function working(b: Bench.B, words: {string}, wanted: string)
   assert(said:find(wanted, 1, true) ~= nil, table.concat(words, " ") .. ": " .. said)
 end
 
+--- Writes a module whose comment links to a symbol of the standard library to a [`program_project`] at `root`.
+local function write_linked(root: string)
+  assert(Fs.write(root .. "/linked.tl", "--- Reads with [`Fs.read`].\nlocal record Linked end\n" ..
+      "function Linked.value(): integer return 1 end\nreturn Linked\n"))
+end
+
+local function bench_fix_one_built_file(b: Bench.B)
+  working(b, { "fix", "leaf.tl" }, "1 Teal file")
+end
+local function bench_fix_one_file_with_a_link(b: Bench.B)
+  working(b, { "fix", "linked.tl" }, "1 Teal file", write_linked)
+end
 local function bench_docs_one_symbol(b: Bench.B) working(b, { "docs", "Fs.read" }, "Fs.read") end
 local function bench_uses_one_symbol(b: Bench.B) working(b, { "uses", "Fs.read" }, ".tl:") end
 local function bench_sql_modules_that_require_one(b: Bench.B)
