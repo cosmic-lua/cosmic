@@ -230,7 +230,7 @@ local function dependencies_of(db: Database): CompileReads.Resolve?, string
         reads = if AnalysisSchema.is_declaration(kind) then "" else reads[hash] or "" end,
       }
     else
-      -- A declaration beside its source, which a build refuses outside `testdata/` ([`internal.build.source_parse`]'s
+      -- A declaration beside its source, which a build refuses ([`internal.build.source_parse`]'s
       -- `declared`): both are read, whole.
       local both: mut {string} = {}
       table.move(before.requires, 1, #before.requires, 1, both)
@@ -268,7 +268,7 @@ local function dependencies_of(db: Database): CompileReads.Resolve?, string
   end, ""
 end
 
---- What gives the graph key ([`internal.build.positions`]' `graph_key`) of the module of a name: a digest of its line, of
+--- What gives the graph key ([`internal.build.module`]'s `graph_key`) of the module of a name: a digest of its line, of
 --- which names it requires have a module, and of the graph key of each. So it moves with the name, the kind and the source of any
 --- module it reaches and with any edge between two of them; it names no file. Nil and why where a module cannot be read.
 local function graph_keys(resolve: CompileReads.Resolve): function(name: string): string?, string

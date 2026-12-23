@@ -182,17 +182,21 @@ end
 --- looks at no compile; a run after a file is added builds again.
 local function test_a_run_nothing_moved_for_takes_the_last_build(tmp: string)
   local _, said, root = seeded(tmp)
+  -- A test whose key holds its module's graph key, which the last build gives too.
+  assert(Fs.write(root .. "/suite/program_test.tl", "local Test = require(\"cosmic.test\")\n\nTest.policy { profiles = " ..
+      "{ \"cosmic\" } }\n\nlocal function test_program()\n  assert(#\"a\" == 1)\nend\n"))
+  said("1 ran, 3 stood")
   -- With no compile kept, here or in the cache every checkout shares, a build would compile every module again.
   local db = assert(Sqlite.open(support.build_dir(root) .. "/build.db", { writable = true }))
   assert(db:exec("DELETE FROM compiled"))
   assert(db:close())
-  local again = said("0 ran, 3 stood")
+  local again = said("0 ran, 4 stood")
   assert(again:find("(0 compiled, ", 1, true) ~= nil and again:find("another checkout; ", 1, true) == nil, again)
   local one = said("0 ran, 1 stood", { "suite/plain_test.tl" })
   assert(one:find("(0 compiled, ", 1, true) ~= nil, one)
   assert(Fs.write(root .. "/suite/more_test.tl", "local function test_more()\n  assert(#\"a\" == 1)\nend\n"))
-  local _ = said("1 ran, 3 stood")
-  local _ = said("0 ran, 4 stood")
+  local _ = said("1 ran, 4 stood")
+  local _ = said("0 ran, 5 stood")
 end
 
 --- A run of one file that writes no closure store leaves every one there; one that writes a store, its file edited,
