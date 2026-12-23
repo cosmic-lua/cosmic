@@ -284,7 +284,17 @@ test_child.register("overlay", function(args: {string}): integer
     end
   end
   through("nested", more .. "/nest/cap", more .. "/nest/12/cap")
-  through("sibling", more .. "/nest/cap", lower)
+  through("lower", more .. "/nest/cap", lower)
+  -- A later mount over a source does not change what the overlay is made of, which another mount shows still.
+  if not step(more .. "/proj", more .. "/kept", nil, 4096) then return 0 end
+  local over, over_why = testing.mount("overlay", more .. "/over", "overlay", 0,
+    "lowerdir=" .. lower .. ",upperdir=" .. more .. "/proj/up,workdir=" .. more .. "/proj/work")
+  if not over then
+    print("skip=mount over overlay: " .. tostring(over_why))
+    return 0
+  end
+  if not step(more .. "/blank", more .. "/proj", nil, 4096) then return 0 end
+  through("covered", more .. "/kept/up/cap", more .. "/over")
   return 0
 end)
 
@@ -304,7 +314,8 @@ local function test_a_grant_of_an_overlay_of_a_capped_dir_is_refused(tmp: string
       more .. "/fresh/kept", more .. "/fresh/beside", more .. "/links/kept", more .. "/outer/inner", more .. "/top",
       more .. "/again", capped .. "/plus/plus", more .. "/upper-one", more .. "/upper-two", more .. "/work-one",
       more .. "/work-two", more .. "/pair/one", more .. "/pair/two", more .. "/links/side", more .. "/aside",
-      more .. "/masked", more .. "/nest/cap" }) do
+      more .. "/masked", more .. "/nest/cap", more .. "/proj/up/cap", more .. "/proj/work", more .. "/kept", more .. "/over",
+      more .. "/blank/up" }) do
     assert(Fs.mkdirs(dir))
   end
   for n = 1, 12 do
@@ -327,11 +338,12 @@ local function test_a_grant_of_an_overlay_of_a_capped_dir_is_refused(tmp: string
     got[name] = why
   end
   for _, name in ipairs({ "overlay", "plus", "escaped", "linked", "colon", "comma", "bound", "moved", "top", "again",
-      "written", "shown", "deeper", "beneath", "run", "nested" }) do
+      "written", "shown", "deeper", "beneath", "run", "nested", "covered" }) do
     assert((got[name] or ""):find("which a mount makes another name of cap", 1, true) ~= nil, name .. ": " .. said)
   end
   assert(got["sibling"] == "" and got["hidden"] == "" and got["under"] == "" and got["beside"] == "", said)
-  assert(got["copied"] == "" and got["aside"] == "" and got["masked"] == "", said)
+  assert(got["copied"] == "" and got["aside"] == "" and got["masked"] == "" and
+      got["lower"] == "", said)
   -- An overlay writes its upper directory's files, another name of a capped file among them.
   assert((got["upper"] or ""):find("more/links/config, another name of", 1, true) ~= nil, said)
 end

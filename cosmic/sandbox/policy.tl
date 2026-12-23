@@ -1479,7 +1479,10 @@ end
 -- so failing closed on one would refuse every grant); nor are the sources
 -- of aufs (branches in /sys/fs/aufs), NFS of this host, and a FUSE mount
 -- whose source is no path (fuse-overlayfs, mergerfs, which shortens its
--- branches' names); nor is a hard link of a loop mount's backing file.
+-- branches' names); nor is a hard link of a loop mount's backing file,
+-- the plain name of a file an encrypting mount shows from a capped one, or
+-- a source of a mount hidden by a later one at the same point, though an
+-- overlay there may be made of it.
 -- Waits on a way to ask the kernel which directory a mount shows
 -- (overlayfs and FUSE show theirs only by name).
 
@@ -1702,37 +1705,58 @@ local record Alias
   copied: boolean
 end
 
---- A host path a file system shows ([`Mount`]'s `sources`), and the place
---- it is.
+--- A host path the file system `dev` of type `kind` shows ([`Mount`]'s
+--- `sources`), a place it may be, whether it is a file (a loop device's),
+--- and whether a write to the file system changes it in place.
 local record Source
   dev: string
   kind: string
   path: string
   place: Place
+  is_file: boolean
   written: boolean
 end
 
---- The mounts as [`cap_aliases`] asks them: by device, by point, and what
---- each file system shows.
+--- The mounts as [`cap_aliases`] asks them: by device and by point; what
+--- each file system shows, by its device; and all of that by the place it
+--- is ([`place_key`]), and by each directory that holds it.
 local record Shown
   by_dev: {string:mut {Mount}}
   by_point: {string:mut {Mount}}
-  sources: {Source}
+  sources: {string:mut {Source}}
+  at_place: {string:mut {Source}}
+  beneath: {string:mut {Source}}
 end
 
---- The place `path` is, or nil where no mount shows it. A mount of the
---- device `besides` is passed over: a mount over its own source hides it.
-local function place_of(path: string, by_point: {string:mut {Mount}}, besides?: string): Place?
+local function place_key(dev: string, file: string): string return dev .. " " .. file end
+
+--- The place `path` is, or nil where no mount shows it.
+local function place_of(path: string, by_point: {string:mut {Mount}}): Place?
   local at = path
   while true do
-    local here = by_point[at] or {}
-    for i = #here, 1, -1 do
-      local mount = here[i]!
-      if mount.dev ~= besides then
-        return { dev = mount.dev, file = joined(mount.root, tail_of(path, mount.point)) }
-      end
+    local here = by_point[at]
+    if here ~= nil then
+      local mount = here[#here]!
+      return { dev = mount.dev, file = joined(mount.root, tail_of(path, mount.point)) }
     end
     if at == "/" or at == "." then return nil end
+    at = Fs.dirname(at)
+  end
+end
+
+--- The places `path`, a source of the file system `dev`, may have been as
+--- that was mounted: there in each mount that holds it, since a mount made
+--- later, `dev`'s own among them, may hide the one it was read from.
+local function source_places(path: string, dev: string, by_point: {string:mut {Mount}}): {Place}
+  local out: mut {Place} = {}
+  local at = path
+  while true do
+    for _, mount in ipairs(by_point[at] or {}) do
+      if mount.dev ~= dev then
+        out[#out + 1] = { dev = mount.dev, file = joined(mount.root, tail_of(path, mount.point)) }
+      end
+    end
+    if at == "/" or at == "." then return out end
     at = Fs.dirname(at)
   end
 end
@@ -1749,23 +1773,43 @@ local function shown_by(mounts: {Mount}): Shown
     here[#here + 1] = mount
     by_point[mount.point] = here
   end
-  local sources: mut {Source} = {}
+  local sources: mut {string:mut {Source}} = {}
+  local at_place: mut {string:mut {Source}} = {}
+  local beneath: mut {string:mut {Source}} = {}
+  local function put(into: mut {string:mut {Source}}, key: string, source: Source)
+    local list: mut {Source} = into[key] or {}
+    list[#list + 1] = source
+    into[key] = list
+  end
   for dev, same in pairs(by_dev) do
     -- Each mount of a file system shows the same sources.
     local first = same[1]!
+    local kind = first.kind
     for _, path in ipairs(first.sources) do
-      local place = place_of(path, by_point, dev)
-      if place ~= nil then
-        local written = false
-        for _, one in ipairs(first.written) do
-          written = written or one == path
+      local is_file = false
+      if kind ~= "overlay" then
+        local st, _ = sys.lstat(path)
+        is_file = st ~= nil and st.kind ~= "dir"
+      end
+      local written = kind ~= "overlay"
+      for _, one in ipairs(first.written) do
+        written = written or one == path
+      end
+      for _, place in ipairs(source_places(path, dev, by_point)) do
+        local source: Source = { dev = dev, kind = kind, path = path, place = place, is_file = is_file,
+          written = written }
+        put(sources, dev, source)
+        put(at_place, place_key(place.dev, place.file), source)
+        local above = place.file
+        while true do
+          put(beneath, place_key(place.dev, above), source)
+          if above:sub(1, 1) ~= "/" or above == "/" then break end
+          above = Fs.dirname(above)
         end
-        sources[#sources + 1] = { dev = dev, kind = first.kind, path = path, place = place,
-          written = written or first.kind ~= "overlay" }
       end
     end
   end
-  return { by_dev = by_dev, by_point = by_point, sources = sources }
+  return { by_dev = by_dev, by_point = by_point, sources = sources, at_place = at_place, beneath = beneath }
 end
 
 --- The other names, as absolute paths, by which the mounts `shown` reach
@@ -1791,35 +1835,56 @@ local function cap_aliases(at: string, shown: Shown): {Alias}
   if at == "/" then return {} end
   local found: mut {Holding} = {}
   local known: mut {string:boolean} = {}
+  local fuse: mut {Source} = {}
+  for _, sources in pairs(shown.sources) do
+    for _, source in ipairs(sources) do
+      if source.kind:sub(1, 4) == "fuse" then fuse[#fuse + 1] = source end
+    end
+  end
   local function add(more: Holding)
-    local key = more.place.dev .. " " .. more.place.file
+    local key = place_key(more.place.dev, more.place.file)
     -- A place whose writes are copied on one way may be written on another.
     if known[key] == false or (known[key] == true and more.copied) then return end
     known[key] = more.copied
     found[#found + 1] = more
   end
+  local function passed(from: Holding, dev: string): {string:boolean}
+    local through: mut {string:boolean} = { [dev] = true }
+    for each in pairs(from.through) do
+      through[each] = true
+    end
+    return through
+  end
+  -- The names of `place`, but for those a mount beneath hides.
   local function names(place: Place): {string}
     local out: mut {string} = {}
     for _, mount in ipairs(shown.by_dev[place.dev] or {}) do
       if within(place.file, mount.root) then
         local name = joined(mount.point, tail_of(place.file, mount.root))
-        out[#out + 1] = name
+        local there = place_of(name, shown.by_point)
+        if there ~= nil and there.dev == place.dev and there.file == place.file then
+          out[#out + 1] = name
+        end
       elseif within(mount.root, place.file) then
         out[#out + 1] = mount.point
       end
     end
     return out
   end
-  local function follow(from: Holding, source: Source, file: string, by_name: boolean)
-    local through: mut {string:boolean} = { [source.dev] = true }
-    for dev in pairs(from.through) do
-      through[dev] = true
-    end
-    add({ place = { dev = source.dev, file = file }, through = through, behind = from.behind,
+  -- Where a cap's place is on its way: a source of the file system it is on.
+  local function behind(from: Holding, dev: string, file: string)
+    if from.through[dev] ~= nil then return end
+    add({ place = { dev = dev, file = file }, through = passed(from, from.place.dev), behind = true, copied = false,
+      crossed = false })
+  end
+  -- What shows a cap's place: `file` of the file system `source` is of.
+  local function shows(from: Holding, source: Source, file: string, by_name: boolean)
+    if source.dev == from.place.dev or from.through[source.dev] ~= nil then return end
+    add({ place = { dev = source.dev, file = file }, through = passed(from, source.dev), behind = from.behind,
       copied = from.copied or (from.behind and not source.written), crossed = from.crossed or by_name })
   end
-  -- What a cap holds, it holds in the mounts beneath it as well, but for a device's node, such as /dev/null over a
-  -- file kept from reading.
+  -- What a cap holds, it holds in the mounts beneath it as well, but for a device, such as /dev/null over a file kept
+  -- from reading.
   local own = place_of(at, shown.by_point)
   if own ~= nil then
     add({ place = own, through = {}, behind = false, copied = false, crossed = false })
@@ -1827,7 +1892,7 @@ local function cap_aliases(at: string, shown: Shown): {Alias}
   for point, here in pairs(shown.by_point) do
     if point ~= at and within(point, at) then
       local st, _ = sys.lstat(point)
-      if st == nil or st.kind == "dir" or st.kind == "file" then
+      if st == nil or (st.kind ~= "char" and st.kind ~= "block") then
         local mount = here[#here]!
         add({ place = { dev = mount.dev, file = mount.root }, through = {}, behind = false, copied = false,
           crossed = false })
@@ -1837,28 +1902,26 @@ local function cap_aliases(at: string, shown: Shown): {Alias}
   local i = 1
   while i <= #found do
     local from = found[i]!
-    for _, source in ipairs(shown.sources) do
-      if source.dev == from.place.dev and from.through[source.place.dev] == nil then
-        local st, _ = sys.lstat(source.path)
-        local file: string? = nil
-        if st ~= nil and st.kind == "dir" then
-          local tail = tail_of(from.place.file, "/")
-          file = joined(source.place.file, tail)
-          if source.kind ~= "overlay" then
-            -- One that keeps a file by another name than it shows (an encrypted one) holds it somewhere there.
-            local there, _ = sys.lstat(joined(source.path, tail))
-            if there == nil then file = source.place.file end
-          end
-        elseif st ~= nil and st.kind == "file" then
-          file = source.place.file
-        end
-        if file ~= nil then
-          local through: mut {string:boolean} = { [from.place.dev] = true }
-          for dev in pairs(from.through) do
-            through[dev] = true
-          end
-          add({ place = { dev = source.place.dev, file = file }, through = through, behind = true, copied = false,
-            crossed = false })
+    local tail = tail_of(from.place.file, "/")
+    local sources = shown.sources[from.place.dev] or {}
+    -- A file system that keeps a file by another name than it shows (an encrypted one) holds it somewhere in its source.
+    local kept = false
+    for _, source in ipairs(sources) do
+      if not kept and source.kind ~= "overlay" then
+        local st, _ = sys.lstat(joined(source.path, tail))
+        kept = st ~= nil
+      else
+        kept = true
+      end
+    end
+    for _, source in ipairs(sources) do
+      if source.is_file or not kept then
+        behind(from, source.place.dev, source.place.file)
+      else
+        behind(from, source.place.dev, joined(source.place.file, tail))
+        if source.kind ~= "overlay" then
+          local place = place_of(joined(source.path, tail), shown.by_point)
+          if place ~= nil then behind(from, place.dev, place.file) end
         end
       end
     end
@@ -1867,19 +1930,24 @@ local function cap_aliases(at: string, shown: Shown): {Alias}
   i = 1
   while i <= #found do
     local from = found[i]!
-    for _, source in ipairs(shown.sources) do
-      if source.dev ~= from.place.dev and from.through[source.dev] == nil then
-        if source.place.dev == from.place.dev and within(source.place.file, from.place.file) then
-          follow(from, source, "/", false)
-        elseif source.place.dev == from.place.dev and within(from.place.file, source.place.file) then
-          follow(from, source, joined("/", tail_of(from.place.file, source.place.file)), false)
-        elseif source.kind:sub(1, 4) == "fuse" and not from.crossed then
-          for _, name in ipairs(names(from.place)) do
-            if within(source.path, name) then
-              follow(from, source, "/", true)
-            elseif within(name, source.path) then
-              follow(from, source, joined("/", tail_of(name, source.path)), true)
-            end
+    local place = from.place
+    for _, source in ipairs(shown.beneath[place_key(place.dev, place.file)] or {}) do
+      shows(from, source, "/", false)
+    end
+    local above = place.file
+    while above:sub(1, 1) == "/" and above ~= "/" do
+      above = Fs.dirname(above)
+      for _, source in ipairs(shown.at_place[place_key(place.dev, above)] or {}) do
+        shows(from, source, joined("/", tail_of(place.file, above)), false)
+      end
+    end
+    if fuse[1] ~= nil and not from.crossed then
+      for _, name in ipairs(names(place)) do
+        for _, source in ipairs(fuse) do
+          if within(source.path, name) then
+            shows(from, source, "/", true)
+          elseif within(name, source.path) then
+            shows(from, source, joined("/", tail_of(name, source.path)), true)
           end
         end
       end
