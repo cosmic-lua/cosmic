@@ -17,6 +17,10 @@
 # ci/driver.tl there (internal/build/fix/pinned_ci.tl checks the same copy locally).
 # `zig-cache` also points the job's later steps at the caches the platform
 # job restores.
+#
+# What it and the programs it starts read of the checkout, which
+# internal/build/workflows_test.tl holds each sparse checkout to:
+# reads: ci/ bin/cosmic-bootstrap
 set -eu
 
 case "${1-}" in
@@ -86,7 +90,7 @@ if [ "${1-}" = zig-cache ]; then
   # restores before the leg's builds and saves after them, trimmed to
   # what the run used; the fixtures, which check what a fresh tree
   # compiles, share none (ci/orchestration.tl's `fixture`),
-  # but for the self-rebuild cases that take back a copy of it
-  # (`seed_compiles`).
+  # but for the self-rebuild and fixed-point cases that take back a copy
+  # of it (`seed_compiles`).
   echo "COSMIC_BUILD_CACHE=$RUNNER_TEMP/build-cache/cache.db" >> "$GITHUB_ENV"
 fi

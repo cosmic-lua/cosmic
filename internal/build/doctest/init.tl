@@ -11,6 +11,7 @@ local generate = require("internal.build.doctest.generate")
 local record doctest
   type Entry = generate.Entry
   type Block = markdown.Block
+  type FileWrite = generate.FileWrite
 
   --- A place in a doc: 1-based, the column counted in the doc's own text.
   record Place
@@ -49,6 +50,18 @@ function doctest.entries(source: string): {generate.Entry}?, string
   return generate.entries(blocks)
 end
 
+--- The files of each example of a doc that has any: the projects its `file=` blocks make.
+--- @param source string the doc's own markdown text
+--- @return {{generate.FileWrite}} | nil nil on a grammar error, as `extract`
+--- @return string why
+function doctest.projects(source: string): {{generate.FileWrite}}?, string
+  local blocks, block_trouble = markdown.parse_blocks(source)
+  if blocks == nil then
+    return nil, block_trouble
+  end
+  return generate.projects(blocks)
+end
+
 --- What a line of a source `extract` made is of the doc.
 local record Located
   --- As [`doctest.relocate`] returns it.
@@ -62,7 +75,8 @@ local record Located
   last?: integer
 end
 
-local function located(source: string, at: integer): Located
+--- What each line of a source `extract` made is of the doc.
+local function located_lines(source: string): {Located}
   local lines: mut {string} = {}
   for each in (source .. "\n"):gmatch("(.-)\n") do
     lines[#lines + 1] = each
@@ -72,14 +86,15 @@ local function located(source: string, at: integer): Located
     local name, line = each:match("^%-%- line ([%w_]+) (%d+)$")
     if name ~= nil then opened[name] = math.tointeger(tonumber(line)) or 0 end
   end
+  local out: mut {Located} = {}
   local current: string? = nil
   local marker: integer? = nil
   local first = 0
   local count = 0
   local last: integer? = nil
   local policy = 0
-  for i = 1, math.min(at, #lines) do
-    local each = lines[i] or ""
+  for i, each in ipairs(lines) do
+    local opens = false
     local name = each:match("^local function ([%w_]+)%(tmp: string%)$")
     local ruled = each:match("^%-%- policy (%d+)$")
     if ruled ~= nil then
@@ -88,6 +103,7 @@ local function located(source: string, at: integer): Located
     elseif name ~= nil then
       current = name
       marker = nil
+      opens = true
     elseif each == "end" then
       current = nil
       marker = nil
@@ -101,14 +117,24 @@ local function located(source: string, at: integer): Located
         last = first + (i - marker - 1)
       end
     end
+    if marker ~= nil and i > marker and i <= marker + count then
+      out[#out + 1] = { line = last, stated = true, exact = true, last = last }
+    elseif policy > 0 and i == policy + 1 then
+      out[#out + 1] = { line = last, stated = false, exact = true, last = last }
+    else
+      out[#out + 1] = { line = if current ~= nil then opened[current] else nil end, stated = false, exact = opens, last = last }
+    end
   end
-  if marker ~= nil and at > marker and at <= marker + count then
-    return { line = first + (at - marker - 1), stated = true, exact = true, last = last }
-  elseif policy > 0 and at == policy + 1 then
-    return { line = last, stated = false, exact = true, last = last }
-  end
-  local exact = current ~= nil and (lines[at] or ""):find("^local function ") ~= nil
-  return { line = if current ~= nil then opened[current] else nil end, stated = false, exact = exact, last = last }
+  return out
+end
+
+--- What the line `at` of a source `extract` made is of the doc: of a line past its end, only what stands before it.
+local function located(source: string, at: integer): Located
+  local lines = located_lines(source)
+  local found = lines[at]
+  if found ~= nil then return found end
+  local final = lines[#lines]
+  return { line = nil, stated = false, exact = false, last = if final ~= nil then final.last else nil end }
 end
 
 --- Where an error at line `at` of the source `extract` made stands in the doc: the doc's own line where the
@@ -120,6 +146,17 @@ end
 --- @return integer | nil the doc line
 function doctest.relocate(source: string, at: integer): integer?
   return located(source, at).line
+end
+
+--- The doc's line of each line of the source `extract` made that has one, by the source's line: what
+--- [`doctest.relocate`] says of every line at once.
+--- @param source the generated source
+function doctest.doc_lines(source: string): {integer: integer}
+  local out: mut {integer: integer} = {}
+  for at, found in ipairs(located_lines(source)) do
+    if found.line ~= nil then out[at] = found.line end
+  end
+  return out
 end
 
 --- Where the parser's error at a place of the source `extract` made stands in the doc: its own line and column where it is in

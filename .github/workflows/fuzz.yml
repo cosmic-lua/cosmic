@@ -61,7 +61,8 @@
       },
       # The last two scheduled runs in a job container (47672402596,
       # 46282733077) built for 18 min and were cancelled at 60 while still
-      # fuzzing; the restored cache cuts the build to about 6.
+      # fuzzing; the restored cache cuts the build to about 6. The fuzz step ends
+      # by itself after 71 at most (ci/fuzz.tl), so its log and summary are kept.
       "timeout-minutes": 90,
       defaults: {
         run: {"working-directory": "ci", shell: "leg-shell {0}"},
@@ -108,20 +109,13 @@
         },
 
         {
-          name: "say how far a cancelled run got",
-          # The checkout, and the driver it bootstraps, may not have
-          # happened.
-          if: "cancelled() && steps.setup.outcome == 'success'",
-          run: "cosmic-ci fuzz-cancelled",
-        },
-
-        {
           name: "keep the failing inputs",
           if: "failure() || cancelled()",
           uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9", # v7.0.2
           with: {
             name: "fuzz-inputs-${{ env.COSMIC_FUZZ_SEED }}",
-            path: "${{ runner.temp }}/fuzz/*/real/*.input",
+            # The output is in the log once the run ended, so it counts where the job was cancelled first.
+            path: "${{ runner.temp }}/fuzz/*/real/*.input\n${{ runner.temp }}/fuzz.out",
             "if-no-files-found": "ignore",
           },
         },

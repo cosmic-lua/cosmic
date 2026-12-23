@@ -162,8 +162,8 @@ kernel                               Linux; macOS
     lua 5.5                          vendored, patched (patch/)
     sqlite3, its ext/misc functions  vendored, patched (patch/)
     miniz, yyjson                    vendored, patched (patch/)
-    bzip2, xz, zstd, c-ares, expat,  vendored pristine
-    nanopb, sha1dc, aws-lc
+    c-ares, expat, aws-lc            vendored, patched (patch/)
+    bzip2, xz, zstd, nanopb, sha1dc  vendored pristine
     regex                            the core's own C, a Pike VM
     argon2                           intended
     syscall table                    C, one function per syscall
@@ -1537,7 +1537,8 @@ the rules the checker holds, each with its own codes, are these.
 - the error-slot discipline of the third principle
   ([`internal/build/syntax_contracts.tl`]) holds the tree's functions that
   return `T?, string`, or a failure record as one of their lists
-  (`(T) | (nil, Failure)`), to the checks on their callers.
+  (`(T) | (nil, Failure)`), to the checks on their callers. a statement
+  may not drop a `Failure?` that a function returns alone.
 
 an error carries a `code`, and the places and values it is about. its
 message is written from them. each code has a row in the catalog
@@ -1950,7 +1951,11 @@ two more rules hold in every project:
   module.
 - a module of a closed directory is open to every importer when the
   doc block that opens it holds the line `--- @public`. that is how
-  [`cosmic.http.server`] and many others are open.
+  [`cosmic.http.server`] and many others are open. the line
+  `--- @tree` opens it to the modules of its own tree alone, as
+  [`cosmic/relay/address.tl`] is: `cosmic docs cosmic` leaves it out, a
+  bare `cosmic docs` in the tree lists it, and a project may not
+  require it.
 
 test support is a file of the top-level `test/` directory. in
 cosmic's own tree, a test or test support may be required only by a
@@ -2178,6 +2183,7 @@ with the status `proposed`.
 [`cosmic.web.sse`]: ../cosmic/web/sse.tl
 [`cosmic.web.static`]: ../cosmic/web/static.tl
 [`cosmic.zip`]: ../cosmic/zip.tl
+[`cosmic/relay/address.tl`]: ../cosmic/relay/address.tl
 [`cosmic/sandbox/init.tl`]: ../cosmic/sandbox/init.tl
 [`cosmic/sandbox/policy.tl`]: ../cosmic/sandbox/policy.tl
 [`Csv.decode`]: ../cosmic/csv.tl

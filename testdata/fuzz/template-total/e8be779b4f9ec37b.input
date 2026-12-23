@@ -1,0 +1,1 @@
+{{type T from m.t}}{{if .a}}{{else if .b}}{{end}}

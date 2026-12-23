@@ -102,3 +102,34 @@ local function test_a_fresh_build_reads_the_links_as_the_tree_stands(tmp: string
   local mended, mended_ok = check_paths(root, { "a.tl" })
   assert(mended_ok and mended == "", "mended:\n" .. mended)
 end
+
+--- A run of `cosmic fix` over a project that does not build links no plain span: the symbols are the last build's.
+local function test_fix_links_nothing_while_the_tree_does_not_build(tmp: string)
+  local root = tmp .. "/project"
+  assert(Fs.mkdirs(root))
+  assert(Fs.write(root .. "/other.tl", "local record other\nend\n\n--- Answers one.\n" ..
+      "function other.thing(): integer\n  return 1\nend\n\nreturn other\n"))
+  local text = 'local Other = require("other")\n\n--- Two, from `Other.thing`.\n' ..
+    "local function two(): integer\n  return Other.thing() + 1\nend\n\nreturn two\n"
+  assert(Fs.write(root .. "/a.tl", text))
+  local first = check(root)
+  assert(first:find("would link", 1, true) ~= nil, first)
+  assert(Fs.write(root .. "/b.tl", 'local x: integer = "no"\n\nreturn x\n'))
+  -- A path's link needs no symbol, and is held back too, whichever file is read first.
+  local path_text = "--- Kept in `doc/x.md`.\nlocal x = 1\n\nreturn x\n"
+  assert(Fs.mkdirs(root .. "/doc"))
+  assert(Fs.write(root .. "/doc/x.md", "# x\n"))
+  assert(Fs.write(root .. "/c.tl", path_text))
+  local readme = "# p\n\nSee [`other.thing`].\n"
+  assert(Fs.write(root .. "/README.md", readme))
+  local started = Test.cosmic({ "fix", "c.tl", "README.md", "a.tl" }, { cwd = root,
+    stdout = "capture", stderr = "stdout", timeout_ns = Clock.seconds(60) })
+  local result = assert(Child.run(started.argv, started.options))
+  local out = assert(result.stdout)
+  assert(not result.ok, out)
+  assert(out:find("2 plain references not linked: the tree does not build", 1, true) ~= nil, out)
+  assert(out:find("the definitions of 1 Markdown file not rewritten", 1, true) ~= nil, out)
+  assert(Fs.read(root .. "/a.tl") == text, out)
+  assert(Fs.read(root .. "/c.tl") == path_text, out)
+  assert(Fs.read(root .. "/README.md") == readme, out)
+end
