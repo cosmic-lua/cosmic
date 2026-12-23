@@ -48,8 +48,10 @@ it names. The id is shown, so check first that the user may end it, or pass
 the user as `subject`, which ends it only where it is theirs.
 A user is found by the name that `session:bind_subject` gave the session, by
 the `sub` of a login with [`Web.oidc`], and by the handle, in base64url, of a
-login with [`Web.passkeys`], each while that login lasts: `subjects` lists
-them. An app where one person has several of these ends the sessions of each.
+login with [`Web.passkeys`], each while the session holds that login: `subjects`
+lists them. A later login leaves the binding, so an app that binds a session
+binds it again where another person may have logged in. An app where one
+person has several of these ends the sessions of each.
 `session:label("M's iPad")` gives a session a name to show beside it, and
 [`SessionSqlite.label`] renames one by its id. [`SessionSqlite.info`] returns
 the request's own session (from `session:id()`), to mark it on the page, or

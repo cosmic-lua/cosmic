@@ -225,6 +225,8 @@ local record Session
     --- It takes the place of the user bound before. It is for the app's own
     --- login or account key: that store finds a login of [`Web.oidc`] or
     --- [`Web.passkeys`] with no binding, by who logged in, and by this too.
+    --- A later login of either leaves the binding, as it leaves the app's
+    --- values: where it may be another person's, bind the session again.
     bind_subject: function(Handle, subject: string)
     --- Gives the session a label to show in a list of sessions ("M's
     --- iPad"), or removes it with ""; a no-op on a signed cookie. Raises for

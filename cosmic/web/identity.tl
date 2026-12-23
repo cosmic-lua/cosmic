@@ -42,8 +42,8 @@ local record Identity
     --- Who they are at the provider: the ID token's `sub`, which the
     --- provider never gives another person. Key an account by this and
     --- `issuer`, never by `email`, which a person can change. While
-    --- the login lasts, [`SessionSqlite.destroy_subject`] finds the session
-    --- by this alone, without `issuer`, so where two providers, or passkeys
+    --- a session holds the login, [`SessionSqlite.destroy_subject`] finds
+    --- it by this alone, without `issuer`, so where two providers, or passkeys
     --- beside one, can name the same text, it ends the sessions of each
     --- person that text names.
     subject: string

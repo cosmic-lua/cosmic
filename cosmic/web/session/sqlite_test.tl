@@ -238,6 +238,29 @@ local function test_an_earlier_table_s_sessions_are_found_by_their_logins()
   assert(count(db) == 1)
 end
 
+--- An earlier version bound a session to who logged in: opening its table drops that binding, which would name them
+--- after another person's login, once, and keeps the app's.
+local function test_an_earlier_table_s_binding_to_a_login_goes()
+  local store, db = open()
+  local id = create(store, { _oidc = { claims = { iss = "i", sub = "user-1" }, at = 100 } })
+  bind(store, id, "user-1")
+  local kept = create(store, { _oidc = { claims = { iss = "i", sub = "user-1" }, at = 100 } })
+  bind(store, kept, "ada")
+  assert(db:exec("DROP INDEX web_sessions_login_1; DROP INDEX web_sessions_login_2"))
+  local again = assert(SessionSqlite.store(db))
+  assert(#assert(SessionSqlite.list(again, 500, { subject = "user-1" })) == 2)
+  local other = { claims = { iss = "i", sub = "user-2" }, at = 500 }
+  for _, each in ipairs({ id, kept }) do
+    assert(again:save(each, assert(loaded(again, each, 500, "session")), changed({ _oidc = other }), 500, "session"))
+  end
+  assert(#assert(SessionSqlite.list(again, 500, { subject = "user-1" })) == 0)
+  assert(#assert(SessionSqlite.list(again, 500, { subject = "ada" })) == 1)
+  bind(again, id, "user-2")
+  local opened = assert(SessionSqlite.store(db))
+  assert(opened:save(id, assert(loaded(opened, id, 500, "session")), { set = {}, removed = { "_oidc" } }, 500, "session"))
+  assert(#assert(SessionSqlite.list(opened, 500, { subject = "user-2" })) == 2, "the app's own binding stays")
+end
+
 local function test_sweep_deletes_expired_rows_in_bounded_batches()
   local store, db = open({ sweep_interval = 1000000 })
   for _ = 1, 5 do

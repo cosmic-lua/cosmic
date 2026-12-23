@@ -18,8 +18,8 @@ local record Login
   --- The session key [`Web.passkeys`] keeps who logged in under.
   PASSKEY: string
   --- Where a session's values say who each login logged in, as SQLite's JSON paths: the ID token's `sub`, and the
-  --- passkey's user handle in base64url. A store finds a user's sessions by these, so that they are found by who is
-  --- logged in and by nothing else, whatever put a login there or took it away.
+  --- passkey's user handle in base64url. A store finds sessions by these, beside the app's own binding, so that no login
+  --- or logout can leave them out of step with who is logged in.
   SUBJECT_PATHS: {string}
   --- The key [`Web.oidc`] keeps its login path under, for [`Login.require`].
   PATH: Types.Key<string>

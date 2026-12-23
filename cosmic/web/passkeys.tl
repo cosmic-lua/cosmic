@@ -60,8 +60,8 @@
 --- passkey: removing one ([`Store.remove`]) logs out every session it
 --- logged in, at its next request, though the session and what else it
 --- holds stay. A login takes the place of one with [`Web.oidc`]; a
---- registration, whose user the app named, leaves it. While the login
---- lasts, [`cosmic.web.session.sqlite`] finds the session by the user handle
+--- registration, whose user the app named, leaves it. While the session
+--- holds the login, [`cosmic.web.session.sqlite`] finds it by the user handle
 --- in base64url ([`SessionSqlite.destroy_subject`]), and by the provider's
 --- `sub` too where that login was left.
 ---

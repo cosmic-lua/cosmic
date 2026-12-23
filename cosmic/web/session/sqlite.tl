@@ -518,7 +518,7 @@ local ADDED <const>: {{string}} = {
 
 --- Makes the table, or brings one an earlier version made up to date:
 --- adds the columns it lacks, gives each row without one a public id and
---- indexes them. Inside one IMMEDIATE transaction, so two processes that
+--- indexes them and who is logged in. Inside one IMMEDIATE transaction, so two processes that
 --- open the file at once do not both alter it.
 local function migrate(db: Sqlite.Handle, name: string): (true) | (nil, Failure)
   return immediate(db, function(): (true) | (nil, Failure)
@@ -563,6 +563,16 @@ CREATE INDEX IF NOT EXISTS %s_subject ON %s (subject) WHERE subject IS NOT NULL;
     end
     local done, done_why = db:exec(("CREATE UNIQUE INDEX IF NOT EXISTS %s_public_id ON %s (public_id)"):format(name, name))
     if not done then return nil, done_why end
+    -- An earlier version kept who logged in as the binding, which now would name them still after another's login. Only
+    -- a table without these indexes has such rows: later, a binding is the app's, also one of the same text.
+    local newest, newest_why = db:rows("SELECT 1 FROM sqlite_schema WHERE type = 'index' AND name = ?1", { { text = name .. "_login_1" } })
+    if newest == nil then return nil, newest_why end
+    if #newest == 0 then
+      for i = 2, #SUBJECTS do
+        local cleared, clear_why = db:run(("UPDATE %s SET subject = NULL WHERE subject = %s"):format(name, assert(SUBJECTS[i])))
+        if not cleared then return nil, clear_why end
+      end
+    end
     for i = 2, #SUBJECTS do
       local indexed, index_why = db:exec(("CREATE INDEX IF NOT EXISTS %s_login_%d ON %s (%s)"):format(
         name, i - 1, name, assert(SUBJECTS[i])))
