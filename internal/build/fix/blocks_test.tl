@@ -2,6 +2,7 @@
 --- measured by.
 local Blocks = require("internal.build.fix.blocks")
 local Lexer = require("lang.lexer")
+local Nodes = require("internal.build.fix.nodes")
 local Parser = require("lang.parser")
 local Test = require("cosmic.test")
 
@@ -15,7 +16,7 @@ local function levels_of(source: string): string
   for _, err in ipairs(parsed.errors) do
     error(source .. ": " .. err.msg)
   end
-  local levels = Blocks.of(parsed.chunk)
+  local levels = Blocks.of(Nodes.of(parsed.chunk))
   local out: mut {string} = {}
   for i = 1, Lexer.count(lexed.tokens) - 1 do
     local anchor = levels.anchors[i]
@@ -89,7 +90,7 @@ end
 local function starts_of(source: string): string
   local lexed = Lexer.lex(source, "f.tl")
   local parsed = Parser.parse(lexed, "f.tl", "tl")
-  local levels = Blocks.of(parsed.chunk)
+  local levels = Blocks.of(Nodes.of(parsed.chunk))
   local out: mut {string} = {}
   for i = 1, Lexer.count(lexed.tokens) - 1 do
     if levels.starts[i] == true then
@@ -109,7 +110,7 @@ end
 
 local function test_a_chunk_without_a_statement_has_the_anchor_zero()
   local lexed = Lexer.lex("-- c\n", "f.tl")
-  local levels = Blocks.of(Parser.parse(lexed, "f.tl", "tl").chunk)
+  local levels = Blocks.of(Nodes.of(Parser.parse(lexed, "f.tl", "tl").chunk))
   assert(levels.anchors[1] == 0, tostring(levels.anchors[1]))
   assert(levels.depths[1] == 0)
 end

@@ -30,8 +30,8 @@
 ---   as any function is. A declaration is no block statement: a block that holds one on its line stays on it.
 ---
 --- Widths are counted in bytes, a multibyte character as many as it has, as the previous formatter counted.
-local Ast = require("lang.ast")
 local Lexer = require("lang.lexer")
+local Nodes = require("internal.build.fix.nodes")
 
 local record Breaks
   --- A block, at the first of its pieces.
@@ -58,8 +58,8 @@ local record Breaks
     constructs: {integer: Construct}
   end
 
-  --- The plan of `chunk`, a parse without errors.
-  of: function(chunk: Ast.Chunk): Plan
+  --- The plan of the tree `listed` holds, a parse without errors.
+  of: function(listed: Nodes.Listed): Plan
 
   --- Whether `construct` is opened, given the column `end_col` a layout writing it on one line ends at (read only
   --- where the construct is bounded, inline and flat). Only a construct with a piece that shares its line is
@@ -86,27 +86,18 @@ local BLOCK_STATEMENTS <const>: {string: boolean} = {
 --- The kinds of node written as they are, when on one line, with all they hold.
 local DECLARATIONS <const>: {string: boolean} = { Record = true, Interface = true, Class = true, Enum = true }
 
---- The children of `node`.
-local function kids_of(node: Ast.Node): {Ast.Node}
-  local kids: mut {Ast.Node} = {}
-  Ast.children(node, function(child: Ast.Node)
-    kids[#kids + 1] = child
-  end)
-  return kids
-end
-
---- The block among the children of `node`, if it has one.
-local function body_of(node: Ast.Node): Ast.Node?
-  for _, kid in ipairs(kids_of(node)) do
+--- The place in `listed` of the block among the children of the node at `at`, if it has one.
+local function body_of(listed: Nodes.Listed, at: integer): integer?
+  for k, kid in ipairs(listed.kids[at]!) do
     if kid.kind == "Block" then
-      return kid
+      return listed.firsts[at]! + k - 1
     end
   end
   return nil
 end
 
-function Breaks.of(chunk: Ast.Chunk): Breaks.Plan
-  local tokens = chunk.tokens
+function Breaks.of(listed: Nodes.Listed): Breaks.Plan
+  local tokens = listed.chunk.tokens
   local parted: mut {integer: boolean} = {}
   local constructs: mut {integer: Breaks.Construct} = {}
 
@@ -115,23 +106,21 @@ function Breaks.of(chunk: Ast.Chunk): Breaks.Plan
     return t > 1 and Lexer.y(tokens, t) == Lexer.yend(tokens, t - 1)
   end
 
-  -- Breadth first, so that the children of a node come after it; the blocks' `flat` is settled walking back.
-  local queue: mut {Ast.Node} = { chunk }
-  local parents: mut {integer} = { 0 }
-  -- By place in the queue: the construct a node is, and whether it or a block inside it is not flat.
+  -- The children of a node come after it in the list; the blocks' `flat` is settled walking back.
+  -- By place in the list: the construct a node is, and whether it or a block inside it is not flat.
   local made: mut {integer: Breaks.Construct} = {}
   local spoilt: mut {integer: boolean} = {}
-  -- By place in the queue: whether the node is written as it stands.
-  local frozen: mut {integer: boolean} = {}
+  -- By place in the list: whether what the node holds is written as it stands.
+  local freezes: mut {boolean} = {}
 
   --- Notes the block `body` of the node at `at`, whose statements and end are those of the construct.
-  --- `bodies` are all its bodies; `last` is its last token.
-  local function construct(at: integer, bodies: {Ast.Node}, last: integer, branches: integer, bounded: boolean,
+  --- `bodies` are the places of all its bodies; `last` is its last token.
+  local function construct(at: integer, bodies: {integer}, last: integer, branches: integer, bounded: boolean,
                            always: boolean)
     local pieces: mut {integer} = {}
     local shaped = branches <= 2 and not always
     for _, body in ipairs(bodies) do
-      local stats = kids_of(body)
+      local stats = listed.kids[body]!
       local first = stats[1]
       if first ~= nil then
         pieces[#pieces + 1] = first.first
@@ -140,7 +129,7 @@ function Breaks.of(chunk: Ast.Chunk): Breaks.Plan
         end
       end
       if bounded then
-        pieces[#pieces + 1] = body.last
+        pieces[#pieces + 1] = listed.nodes[body]!.last
       end
     end
     local head = pieces[1]
@@ -163,17 +152,13 @@ function Breaks.of(chunk: Ast.Chunk): Breaks.Plan
     end
   end
 
-  for at, node in ipairs(queue) do
-    local kids = kids_of(node)
+  for at, node in ipairs(listed.nodes) do
+    local kids = listed.kids[at]!
+    local frozen = freezes[listed.parents[at] or 0] == true
     -- The nodes below an `if` expression, or a declaration on one line, are written as they stand.
-    local holds = frozen[at] == true or node.kind == "IfExp" or
+    freezes[at] = frozen or node.kind == "IfExp" or
       (DECLARATIONS[node.kind] == true and Lexer.y(tokens, node.first) == Lexer.yend(tokens, node.last))
-    for _, kid in ipairs(kids) do
-      queue[#queue + 1] = kid
-      parents[#parents + 1] = at
-      frozen[#queue] = holds
-    end
-    local kind = if frozen[at] == true then "" else node.kind end
+    local kind = if frozen then "" else node.kind end
     if kind == "Block" then
       for i = 2, #kids do
         local stat = kids[i]
@@ -183,10 +168,10 @@ function Breaks.of(chunk: Ast.Chunk): Breaks.Plan
         end
       end
     elseif kind == "If" then
-      local bodies: mut {Ast.Node} = {}
-      for _, kid in ipairs(kids) do
-        local arm = kid
-        local body = if arm.kind == "Arm" then body_of(kid) elseif arm.kind == "Block" then kid else nil end
+      local bodies: mut {integer} = {}
+      for k, kid in ipairs(kids) do
+        local place = listed.firsts[at]! + k - 1
+        local body = if kid.kind == "Arm" then body_of(listed, place) elseif kid.kind == "Block" then place else nil end
         if body ~= nil then
           bodies[#bodies + 1] = body
         end
@@ -194,19 +179,19 @@ function Breaks.of(chunk: Ast.Chunk): Breaks.Plan
       construct(at, bodies, node.last, #bodies, true, false)
     elseif kind == "While" or kind == "ForNum" or kind == "ForIn" or kind == "Do" or kind == "Repeat" or
         kind == "Method" then
-      local body = body_of(node)
+      local body = body_of(listed, at)
       if body ~= nil then
         construct(at, { body }, node.last, 1, true, kind == "ForNum" or kind == "ForIn")
       end
     elseif kind == "LocalFunction" or kind == "Function" or kind == "FunctionLit" then
-      for _, kid in ipairs(kids) do
-        local body = if kid.kind == "Fn" then body_of(kid) else nil end
+      for k, kid in ipairs(kids) do
+        local body = if kid.kind == "Fn" then body_of(listed, listed.firsts[at]! + k - 1) else nil end
         if body ~= nil then
           construct(at, { body }, node.last, 1, true, false)
         end
       end
     elseif kind == "MatchArm" then
-      local body = body_of(node)
+      local body = body_of(listed, at)
       if body ~= nil then
         construct(at, { body }, node.last, 1, false, false)
       end
@@ -215,11 +200,11 @@ function Breaks.of(chunk: Ast.Chunk): Breaks.Plan
 
   -- A construct is not flat if it or a block inside it is not; an arm counts for itself alone.
   local bad: mut {integer: boolean} = {}
-  for at = #queue, 1, -1 do
+  for at = #listed.nodes, 1, -1 do
     if spoilt[at] == true then
       bad[at] = true
     end
-    local parent = parents[at] or 0
+    local parent = listed.parents[at] or 0
     if bad[at] == true and parent > 0 then
       bad[parent] = true
     end
