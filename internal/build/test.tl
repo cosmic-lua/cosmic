@@ -316,8 +316,13 @@ local kept_snapshots = 10
 --- so a run where every test fails drops no other test's history.
 local kept_failures = 10
 
---- Drops every verdict no run has relied on lately, the
---- `hits_by_test` rows that only such verdicts credited (and the old `coverage_by_test` rows alike), every
+--- How many of each test's newest passes `observed_passes` keeps, each with its row of hits (some 25 KB): enough to go
+--- back and forth between a few branches, where every edit to what a key holds beside the program makes another.
+local kept_passes = 4
+
+--- Drops every verdict no run has relied on lately, each test's `observed_passes` but the newest `kept_passes`, the
+--- `hits_by_test` rows that only such verdicts credited (and the old `coverage_by_test` rows alike) and that no test
+--- may stand on by what it read (`observed_passes`), every
 --- `coverage` snapshot older than the newest `kept_snapshots` runs,
 --- any `test_runs` row no table references any more, and every
 --- `failures` row older than its test's newest `kept_failures`. A
@@ -329,8 +334,16 @@ function test.prune_history(handle: Sqlite.Handle, run: integer): boolean, strin
   if not dropped then
     return false, tostring(drop_trouble)
   end
+  local pruned_passes, passes_trouble = handle:exec(
+    "DELETE FROM observed_passes WHERE rest_key IN (SELECT rest_key FROM (SELECT rest_key, row_number() OVER " ..
+      "(PARTITION BY test ORDER BY run_at_ns DESC, rest_key) AS newer FROM observed_passes) WHERE newer > " ..
+      tostring(kept_passes) .. ")")
+  if not pruned_passes then
+    return false, tostring(passes_trouble)
+  end
   local pruned_credits, credits_trouble = handle:exec(
-    "DELETE FROM hits_by_test WHERE ran_at_ns NOT IN (SELECT run_at_ns FROM verdicts); " ..
+    "DELETE FROM hits_by_test WHERE ran_at_ns NOT IN (SELECT run_at_ns FROM verdicts) " ..
+      "AND (ran_at_ns, test) NOT IN (SELECT run_at_ns, test FROM observed_passes); " ..
       "DELETE FROM coverage_by_test WHERE ran_at_ns NOT IN (SELECT run_at_ns FROM verdicts)")
   if not pruned_credits then
     return false, tostring(credits_trouble)
