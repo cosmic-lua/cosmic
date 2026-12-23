@@ -536,7 +536,7 @@ end
 --- closed. One that returned, or was closed, has no frames: the text is
 --- just `stack traceback:`. For the running coroutine the first frame is
 --- the caller's, as [`trace`]'s is.
-function Errors.trace_of(co: thread, message?: string): string -- declared: thread_type
+function Errors.trace_of(co: Coroutine, message?: string): string
   -- The binding counts this frame as level 1.
   return errors.trace_of(co, message, 2)
 end

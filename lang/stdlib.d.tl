@@ -5,19 +5,13 @@
 --
 -- A function that returns nil where Lua does says so (`string.find`, `tonumber`, `math.tointeger`), one that changes a
 -- collection it is given takes it `mut`, and one that the fork types by a special case in its checker (`assert`,
--- `math.abs`) is declared by overloads, and `math.max` and `math.min` over a `Numeric` type parameter. `pcall`, `xpcall` and the `coroutine` library are typed over
--- `Coroutine<Y, R, S>`, which the language has no other form for.
+-- `math.abs`) is declared by overloads, and `math.max` and `math.min` over a `Numeric` type parameter. The
+-- `coroutine` library is Lua's own, but for the values that Lua lets a `resume` send in.
 do
-  -- What a coroutine's body is given to yield through, since `coroutine.yield` is dynamically scoped and no type says
-  -- which coroutine a bare `yield` feeds: `Y` is what it yields and `S` what it is sent.
-  global record Yielder<Y, S>
-    userdata
-
-    yield: function(yielder: Yielder<Y, S>, value: Y): S
-  end
-
-  -- A coroutine: `Y` is what it yields, `R` what `resume` returns when its body returns and `S` what it is sent.
-  global record Coroutine<Y, R, S>
+  -- A coroutine. Nothing says which one a `coroutine.yield` feeds, so what comes out of one is `any`. Nothing is sent in,
+  -- though Lua can: a `function()` may be one with an optional parameter of any type, which the values of a `resume`
+  -- would fill. A body reads its inputs from the locals around it, which have their types.
+  global record Coroutine
     userdata
   end
 
@@ -33,25 +27,15 @@ do
     "a" "l" "L" "*a" "*l" "*L" "n" "*n"
   end
 
-  -- TODO: provide the typed `coroutine` library in the runtime, once the runtime keeps only the globals a `.d.tl`
-  -- declares: these declarations describe a body that is given a handle
-  -- and a `Coroutine` that is not a thread, and the runtime has Lua's own `coroutine`, which [`cosmic.poll`] calls.
   global record coroutine
-    close: function<Y, R, S>(co: Coroutine<Y, R, S>): (true) | (false, any)
-
-    -- One overload for each form a body takes (a handle and a value, a handle, neither) and for each number of values it
-    -- returns (none, one).
-    create: function<Y, S>(f: function(Yielder<Y, S>, S)): Coroutine<Y, nil, S>
-    create: function<Y, R, S>(f: function(Yielder<Y, S>, S): R): Coroutine<Y, R, S>
-    create: function<Y>(f: function(Yielder<Y, nil>)): Coroutine<Y, nil, nil>
-    create: function<Y, R>(f: function(Yielder<Y, nil>): R): Coroutine<Y, R, nil>
-    create: function(f: function()): Coroutine<never, nil, nil>
-    create: function<R>(f: function(): R): Coroutine<never, R, nil>
-
-    isyieldable: function(): boolean
-
-    resume: function<Y, R>(co: Coroutine<Y, R, nil>): (true, Y | R) | (false, any)
-    resume: function<Y, R, S>(co: Coroutine<Y, R, S>, value: S): (true, Y | R) | (false, any)
+    close: function(co: Coroutine): (true) | (false, any)
+    -- A body returns nothing, one value, or any number of what is `any` already.
+    create: function(f: function()): Coroutine
+    create: function<R>(f: function(): R): Coroutine
+    create: function(f: function(): any...): Coroutine
+    isyieldable: function(co?: Coroutine): boolean
+    resume: function(co: Coroutine): (true, any...) | (false, any)
+    running: function(): (Coroutine, boolean)
 
     enum Status
       "suspended"
@@ -60,14 +44,11 @@ do
       "dead"
     end
 
-    status: function<Y, R, S>(co: Coroutine<Y, R, S>): Status
-
-    wrap: function<Y, S>(f: function(Yielder<Y, S>, S)): function(S): Y?
-    wrap: function<Y, R, S>(f: function(Yielder<Y, S>, S): R): function(S): Y | R
-    wrap: function<Y>(f: function(Yielder<Y, nil>)): function(): Y?
-    wrap: function<Y, R>(f: function(Yielder<Y, nil>): R): function(): Y | R
-    wrap: function(f: function()): function()
-    wrap: function<R>(f: function(): R): function(): R
+    status: function(co: Coroutine): Status
+    wrap: function(f: function()): function(): any...
+    wrap: function<R>(f: function(): R): function(): any...
+    wrap: function(f: function(): any...): function(): any...
+    yield: function(...: any)
   end
 
   global record debug
@@ -106,15 +87,15 @@ do
     type AnyFunction = function(...: any):any...
 
     debug: function()
-    gethook: function<Y, R, S>(thread?: Coroutine<Y, R, S>): HookFunction?, integer
+    gethook: function(thread?: Coroutine): HookFunction?, integer
 
-    getinfo: function<Y, R, S>(thread: Coroutine<Y, R, S>, f: AnyFunction, what?: string): GetInfoTable
-    getinfo: function<Y, R, S>(thread: Coroutine<Y, R, S>, level: integer, what?: string): GetInfoTable?
+    getinfo: function(thread: Coroutine, f: AnyFunction, what?: string): GetInfoTable
+    getinfo: function(thread: Coroutine, level: integer, what?: string): GetInfoTable?
     getinfo: function(f: AnyFunction, what?: string): GetInfoTable
     getinfo: function(level: integer, what?: string): GetInfoTable?
 
-    getlocal: function<Y, R, S>(thread: Coroutine<Y, R, S>, f: AnyFunction, index: integer): string?
-    getlocal: function<Y, R, S>(thread: Coroutine<Y, R, S>, level: integer, index: integer): string?, any
+    getlocal: function(thread: Coroutine, f: AnyFunction, index: integer): string?
+    getlocal: function(thread: Coroutine, level: integer, index: integer): string?, any
     getlocal: function(f: AnyFunction, index: integer): string?
     getlocal: function(level: integer, index: integer): string?, any
 
@@ -123,17 +104,17 @@ do
     getupvalue: function(f: AnyFunction, up: integer): string?, any
     getuservalue: function(u: Userdata, n?: integer): any, boolean
 
-    sethook: function<Y, R, S>(thread: Coroutine<Y, R, S>, hook: HookFunction, mask: string, count?: integer)
+    sethook: function(thread: Coroutine, hook: HookFunction, mask: string, count?: integer)
     sethook: function(hook: HookFunction, mask: string, count?: integer)
 
-    setlocal: function<Y, R, S>(thread: Coroutine<Y, R, S>, level: integer, index: integer, value: any): string?
+    setlocal: function(thread: Coroutine, level: integer, index: integer, value: any): string?
     setlocal: function(level: integer, index: integer, value: any): string?
 
     setmetatable: function<T>(value: T, mt: metatable<T>): T
     setupvalue: function(f: AnyFunction, up: integer, value: any): string?
     setuservalue: function(udata: Userdata, value: any, n: integer): Userdata
 
-    traceback: function<Y, R, S>(thread: Coroutine<Y, R, S>, message?: string, level?: integer): string
+    traceback: function(thread: Coroutine, message?: string, level?: integer): string
     traceback: function(message?: string, level?: integer): string
     traceback: function(message: any): any
 

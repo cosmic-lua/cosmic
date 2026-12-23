@@ -959,8 +959,8 @@ parameter. The checker reads it from the fields, methods and listed interfaces, 
   stands for a `Sink<integer>`, since it takes every integer.
 - A parameter that is read and written (a `mut` field, a `mut {T}`, a map's key) is invariant: the arguments must be
   the same type, and the error says so.
-- A parameter that is not used is invariant, since an opaque declaration (`Coroutine<Y, R, S>`) or a tag type
-  (`Tagged<Meters>`) means it by its name alone.
+- A parameter that is not used is invariant, since a tag type (`Tagged<Meters>`)
+  means it by its name alone.
 
 The receiver of a class's method says nothing of the parameters, since a method is called on its own value. A function
 field counts each parameter, its first too, since `b.f(other)` may pass it another value.

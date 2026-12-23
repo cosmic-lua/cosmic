@@ -22,8 +22,8 @@
 ---
 --- **Generic calls.** A call of a generic function, an overload among them, instantiates it: each type parameter is
 --- solved from the receiver and the arguments, then from the type the call is expected to return ([`lang.generics`]),
---- and met against its bound, and the instance is applied as any function is. `pcall`, `xpcall`, `ipairs`, `assert`,
---- `table.insert` and the typed `Coroutine<Y, R, S>` are declarations of this ([`lang/stdlib.d.tl`]); a generic
+--- and met against its bound, and the instance is applied as any function is. `pcall`, `xpcall`, `ipairs`, `assert` and
+--- `table.insert` are declarations of this ([`lang/stdlib.d.tl`]); a generic
 --- function is a value of the function types its parameters can be taken from ([`lang.relation`]).
 ---
 --- **`match`.** Each arm tests the value for a type, as `is` does, and takes what the arms before it leave of it: a type no
@@ -1140,14 +1140,6 @@ local function tie_locals(ctx: Ctx, s: Ast.Local, vals: Values, errors: integer)
     return
   end
   local call = peel(s.values[1])
-  -- TODO: tie the results of the standard library's `coroutine` functions too, once the runtime provides the typed
-  -- `coroutine` library that lang/stdlib.d.tl declares: its `resume` is declared to return the body's value, and the
-  -- runtime's own `coroutine.resume` returns none to a body that is not given a handle. Keyed on the declaration, so
-  -- an alias (`local co = coroutine`) is excluded too, as it is the same record, and a record of the program's own
-  -- named `coroutine` is tied.
-  if ctx.coroutine_reads[call.id] == true or (call.kind == "Call" and ctx.coroutine_reads[call.callee.id] == true) then
-    return
-  end
   -- An argument whose type was refused (`invalid`) made overload resolution take the overload that fits what is left
   -- of it, or solved a type parameter from it, whose lists say nothing of the function: tying them would cascade that
   -- error into the tests of the results. A call of one plain function has its own lists whatever it is given.
@@ -2440,16 +2432,19 @@ local function for_generic(ctx: Ctx, s: Ast.ForIn)
       end
       types[i] = t
     end
-    local state, control = vals.types[2], vals.types[3]
-    local final = s.iterators[#s.iterators]
-    local iterator_state, iterator_control = iterator.params[1], iterator.params[2]
-    if state ~= nil and iterator_state ~= nil then
-      local _ = expect_argument(ctx, s.iterators[math.min(2, #s.iterators)], state, iterator_state.type, -- checked: index_may_be_nil
-        " as the state of the iterator")
-    end
-    if control ~= nil and iterator_control ~= nil then
-      local _ = expect_argument(ctx, s.iterators[math.min(3, #s.iterators)] or final, control, iterator_control.type, -- checked: nil_not_allowed
-        " as the first value of the iterator")
+    for place, role in ipairs({ "state", "first value" }) do
+      local given, param = vals.types[place + 1], iterator.params[place]
+      local wanted = if param ~= nil then param.type else iterator.rest end
+      local at = s.iterators[math.min(place + 1, #s.iterators)]
+      if given ~= nil and at ~= nil then
+        if wanted ~= nil then
+          local _ = expect_argument(ctx, at, given, wanted, " as the " .. role .. " of the iterator")
+        elseif given.tag ~= "nil" and given.tag ~= "invalid" then
+          -- A `function()` may be one with an optional parameter of any type, which the value would fill.
+          report(ctx, "arity", at, "the iterator takes no " .. role .. ", but the `for` gives it " .. tq(ctx, given),
+            "leave it out, or declare the parameter that the iterator takes it in")
+        end
+      end
     end
   else
     report(ctx, "not_callable", s.iterators[1], subject(ctx, s.iterators[1]) .. " is " .. tq(ctx, iterator) .. -- checked: index_may_be_nil*2
@@ -2931,7 +2926,7 @@ function Check.check(program: Declarations.Program, input: Declarations.Input, l
     end, function(_node: Ast.Node, _spelled: string, _found: LoadOrder.Found) end),
     literals = {}, spreads = {}, tags = {}, lists = {}, receivers = {}, declared = {}, union_fields = {}, spine = {},
     ternaries = {}, right_types = {}, spare = {}, plain_calls = {}, invalid = store.invalid, nil_type = store:atom("nil"), flow = Flow.start(), unfixed_now = {}, string_subs = {}, annotated = {}, assigning = {}, quiet = 0, muted = 0, proving = 0, closers = 0, callee_module = "", member_module = "", wanted_by = "", moves = {},
-    loops = {}, ranges = {}, lost_ranges = {}, map_reads = {}, positive = {}, ranged = {}, keys = {}, edges = {}, guards = {}, ties = {}, coroutine_reads = {}, top = tops, module_table = module_table(input, lowered), initialized = {}, given = {}, handed = false, reads = {}, unfixed = {}, narrowed = {}, inert = {}, runs = {}, inferred = {}, boundaries = {}, types = {}, callees = {}, consts = {}, unread_schemas = {}, unfilled = {}, unfilled_literals = {}, united_literals = {}, unfilled_n = 0, body_fills = {}, asking = false, field_maps = {}, discards = {}, call_columns = {}, row_lists = {}, row_columns = {}, starts = {}, library = {}, typed = typed ~= false, warnings = {},
+    loops = {}, ranges = {}, lost_ranges = {}, map_reads = {}, positive = {}, ranged = {}, keys = {}, edges = {}, guards = {}, ties = {}, top = tops, module_table = module_table(input, lowered), initialized = {}, given = {}, handed = false, reads = {}, unfixed = {}, narrowed = {}, inert = {}, runs = {}, inferred = {}, boundaries = {}, types = {}, callees = {}, consts = {}, unread_schemas = {}, unfilled = {}, unfilled_literals = {}, united_literals = {}, unfilled_n = 0, body_fills = {}, asking = false, field_maps = {}, discards = {}, call_columns = {}, row_lists = {}, row_columns = {}, starts = {}, library = {}, typed = typed ~= false, warnings = {},
     unite = function(a: Type, b: Type): Type
       return store:union({ a, b })
     end,

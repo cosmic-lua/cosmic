@@ -173,19 +173,19 @@ local function test_a_function_that_answers_nil_where_lua_does_is_declared_so()
   -- `os.execute` always returns its three values, the status among them
   same("os", "execute", "function(string): boolean?, string, integer")
   same("os", "rename", "function(string, string): boolean?, string?, integer?")
-  -- a function of `debug` that takes a coroutine takes the typed one
-  same("debug", "getinfo", "function<T, U, V>(Coroutine<T, U, V>, (function(...: any): any...), p3?: string): debug.GetInfoTable",
-    "function<T, U, V>(Coroutine<T, U, V>, integer, p3?: string): debug.GetInfoTable?",
+  -- a function of `debug` that takes a coroutine takes a `Coroutine`
+  same("debug", "getinfo", "function(Coroutine, (function(...: any): any...), p3?: string): debug.GetInfoTable",
+    "function(Coroutine, integer, p3?: string): debug.GetInfoTable?",
     "function((function(...: any): any...), p2?: string): debug.GetInfoTable", "function(integer, p2?: string): debug.GetInfoTable?")
-  same("debug", "getlocal", "function<T, U, V>(Coroutine<T, U, V>, (function(...: any): any...), integer): string?",
-    "function<T, U, V>(Coroutine<T, U, V>, integer, integer): string?, any", "function((function(...: any): any...), integer): string?",
+  same("debug", "getlocal", "function(Coroutine, (function(...: any): any...), integer): string?",
+    "function(Coroutine, integer, integer): string?, any", "function((function(...: any): any...), integer): string?",
     "function(integer, integer): string?, any")
-  same("debug", "gethook", "function<T, U, V>(p1?: Coroutine<T, U, V>): ((function(debug.HookEvent, integer?))?, integer)")
-  same("debug", "sethook", "function<T, U, V>(Coroutine<T, U, V>, (function(debug.HookEvent, integer?)), string, p4?: integer)",
+  same("debug", "gethook", "function(p1?: Coroutine): ((function(debug.HookEvent, integer?))?, integer)")
+  same("debug", "sethook", "function(Coroutine, (function(debug.HookEvent, integer?)), string, p4?: integer)",
     "function((function(debug.HookEvent, integer?)), string, p3?: integer)")
-  same("debug", "setlocal", "function<T, U, V>(Coroutine<T, U, V>, integer, integer, any): string?",
+  same("debug", "setlocal", "function(Coroutine, integer, integer, any): string?",
     "function(integer, integer, any): string?")
-  same("debug", "traceback", "function<T, U, V>(Coroutine<T, U, V>, p2?: string, p3?: integer): string",
+  same("debug", "traceback", "function(Coroutine, p2?: string, p3?: integer): string",
     "function(p1?: string, p2?: integer): string", "function(any): any")
   -- no type of the language names a userdata, so the functions that take or return one say `debug.Userdata`
   same("debug", "getuservalue", "function(debug.Userdata, p2?: integer): any, boolean")
@@ -545,14 +545,6 @@ local function test_table_sort_without_a_comparator_takes_numbers_and_strings_on
   assert(refusal.fix:find("pass a comparator", 1, true) ~= nil, refusal.fix)
 end
 
-local function test_the_typed_coroutine_records_can_be_written_against_the_real_declarations()
-  local r = lines_have({
-    { source = "local function body(h: Yielder<integer, nil>): string return \"done\" end", codes = "" },
-    { source = "local co: Coroutine<integer, string, nil> = coroutine.create(body)", codes = "" },
-  })
-  assert(#r.before == 0, table.concat(r.before, " "))
-end
-
 local function test_the_declaration_files_have_no_error_of_their_own()
   local found = Programs.declared(prelude(), stdlib())
   assert(#found == 0, table.concat(found, "\n"))
@@ -563,7 +555,7 @@ local function test_the_declaration_files_have_no_error_of_their_own()
   assert(broken[1] == "lang/prelude.d.tl: float_key", table.concat(broken, "\n"))
 end
 
-local function test_a_file_is_a_userdata_record_and_a_debug_function_takes_a_typed_coroutine()
+local function test_a_file_is_a_userdata_record_and_a_debug_function_takes_a_coroutine()
   local _ = lines_have({
     { source = "local made: FILE = {}", codes = "literal_shape" },
     { source = "local co = coroutine.create(function() end)", codes = "" },
