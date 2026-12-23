@@ -24,14 +24,15 @@ local class Coder is Stream.Transform
 
   --- Feeds `chunk`; the output that is ready, at most `max_bytes` of
   --- it for a decoder (1 MiB when not given). Nil and a Failure for data
-  --- a decoder refuses, which finishes the stream: a later `update` or
-  --- `finish` raises.
+  --- a decoder refuses, or where the codec fails or runs out of memory.
+  --- The stream is finished then: a later `update` or `finish` raises.
   function update(self, chunk: string, max_bytes?: integer): (string) | (nil, Failure)
     return self.raw:update(chunk, max_bytes)
   end
 
-  --- No more input: what is left, or nil and a Failure when a decoder's
-  --- data ended early. It raises while `pending` is true.
+  --- No more input: what is left. Nil and a Failure when a decoder's
+  --- data ended early, or as `update` says. It raises while `pending` is
+  --- true.
   function finish(self): (string) | (nil, Failure)
     return self.raw:finish()
   end
