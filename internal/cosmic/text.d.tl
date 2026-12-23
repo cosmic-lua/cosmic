@@ -15,12 +15,15 @@ local record text
   -- adjacent ones as its first, a `+` and how many follow it (`5+3` is 5
   -- to 8), and one alone as itself; "" for an empty set.
   runs: function(set: {integer:boolean}): string
-  -- The set of the integers `text` spells as [`runs`] writes them, the
-  -- largest of them, and whether `text` is as `runs` would write that set:
-  -- ascending, no run that could be joined to the one before it, no `+0`
-  -- and no leading zero. Nil where `text` is empty or no such list, or a
-  -- run counts `longest` or more past its first.
-  line_set: function(text: string, longest: integer): (mut {integer:boolean}, integer, boolean) | (nil)
+  -- The largest line of `text`, a list of lines from 0 up as [`runs`] writes
+  -- a set of them. Nil where `text` is empty or no such list, or a run
+  -- counts `longest` or more past its first.
+  runs_end: function(text: string, longest: integer): integer?
+  -- Puts each line of `text`, a list [`runs_end`] took, in `set`. Where
+  -- `places` is given, a line past `base` is not itself put there but the one
+  -- `places` holds at the line less `base`. The first line `places` holds none
+  -- for, which are left out, or nil. An error where `text` is no such list.
+  add_runs: function(set: mut {integer:boolean}, text: string, base?: integer, places?: {integer}): integer?
   -- `text` with each line that holds a tab and ends with a newline
   -- rewritten after its first tab: each integer that opens a run there
   -- (digits, then optionally a `+` and any digits) spelled as its
