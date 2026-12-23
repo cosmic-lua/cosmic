@@ -159,7 +159,7 @@ local commands: {string:Command} = {
     usage = "", handler = PrereleaseSweep.command },
   ["release-promote"] = { about = "each Monday, make the newest prerelease the latest release",
     usage = "", handler = ReleasePromote.command },
-  ["unentered-join"] = { about = "fail for a C function none of the checked suite's shares entered, from each share's list",
+  ["unentered-join"] = { about = "fail for a C function none of a suite's shares entered, from each share's list",
     usage = "DIR", handler = Unentered.command },
   train = { about = "land the pull requests that are ready, several at once, on one tested commit, for train.yml",
     usage = "", handler = Train.command },

@@ -272,6 +272,8 @@ local function remembering(root: string, memo: link_index.Memo,
     unbuilt = disk.unbuilt,
     symbols = symbols_of,
     member = member_of,
+    -- A link that names nothing gives no row, and what its hint asked would keep no answer of a whole fill.
+    unexplained = true,
   }
   return context
 end
