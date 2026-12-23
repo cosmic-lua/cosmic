@@ -250,6 +250,9 @@ local record Policy
   --- What the agent's own process needs beside what it starts, for
   --- [`Policy.session`].
   record Session
+    --- The working directory: the agent writes its repository, which the
+    --- tools only read, for Host.git's add and commit.
+    work: string
     --- Directories it keeps in, read, written and made in: its sessions
     --- database's and its cache's. Each must be there.
     keeps: {string}
@@ -1315,11 +1318,25 @@ local function opened_by(root: string, config: Policy.Config, roots: {PlantedLin
   local out: mut {Sandbox.Path} = {}
   for _, g in ipairs(config.grants) do
     local walked = PlantedLink.walk(whole_from(root, g.path), roots)
-    if walked.refused ~= "" then return nil, "--grant " .. g.path .. ": " .. walked.refused end
+    if walked.refused ~= "" then
+      return nil, "--grant " .. g.path .. ": " .. walked.refused .. "; grant the real path"
+    end
     -- One that is not there keeps its name, which the start refuses.
     out[#out + 1] = { path = walked.real or whole_from(root, g.path), letters = g.letters }
   end
   return out, ""
+end
+
+--- The real path of the file `path`, named from `cwd`, for the agent
+--- itself to read: nil and "" where it is not there, nil and why where it is
+--- reached through a link that a command may have planted, as a grant of
+--- `config` would be refused.
+function Policy.reach(cwd: string, config: Policy.Config, path: string): string?, string
+  local root, root_why = Fs.absolute(cwd)
+  if root == nil then return nil, tostring(root_why) end
+  local walked = PlantedLink.walk(whole_from(root, path), planting_roots(root, config))
+  if walked.real == nil then return nil, walked.refused end
+  return walked.real, ""
 end
 
 --- The policy `config` asks for in `cwd`: nil and "" for mode off, or
@@ -1696,8 +1713,8 @@ end
 --- itself again.
 ---
 ---     local tools = assert(Policy.of("/work", { mode = "write", network = false, grants = {} }))
----     local p = assert(Policy.session(tools, { keeps = {}, reads = {}, connect = { "api.anthropic.com:443" },
----       env = { "HOME" }, servers = {} }))
+---     local p = assert(Policy.session(tools, { work = "/work", keeps = {}, reads = {},
+---       connect = { "api.anthropic.com:443" }, env = { "HOME" }, servers = {} }))
 ---     assert(Sandbox.permits(p, "/work/a.txt", "write"))
 function Policy.session(tools: Sandbox.Policy, session: Policy.Session): Sandbox.Policy?, string
   local held: {Sandbox.Policy} = { tools, table.unpack(session.servers) }
@@ -1718,16 +1735,32 @@ function Policy.session(tools: Sandbox.Policy, session: Policy.Session): Sandbox
       grants[#grants + 1] = { profile = profile }
     end
   end
-  -- What a cap holds the tools to read the agent itself still writes:
-  -- it serves Host.git's add and commit in the repository the tools only
-  -- read. A cap of rx (the agent's program, a hooks directory) holds the
-  -- agent and its servers too: it has no cause to write those, and from
-  -- inside its own root it may not see the config that names one.
+  -- The working directory's own repository, which a cap holds the tools
+  -- to read, the agent itself still writes: it serves Host.git's add and
+  -- commit there. Of another one, below it, the agent has what the grants
+  -- above say, and reads it where none reaches (its .git may name a
+  -- directory anywhere), since the tools' policy, made again in here,
+  -- holds it by its name. A cap of rx (the agent's program, a hooks
+  -- directory) holds the agent and its servers too: it has no cause to
+  -- write those, and from inside its own root it may not see the config
+  -- that names one.
+  local dotgit = reached(session.work) .. "/.git"
+  local own: mut {string: boolean} = { [dotgit] = true, [reached(dotgit)] = true }
+  for _, dir in ipairs(linked_of(dotgit).dirs) do
+    local real, _ = sys.realpath(dir)
+    if real ~= nil then own[real] = true end
+  end
+  local given: mut {string} = {}
+  for _, g in ipairs(grants) do
+    if g is Sandbox.Path then given[#given + 1] = g.path end
+  end
   for _, cap in ipairs(Sandbox.caps(tools)) do
-    if cap.letters == "r" then
-      grants[#grants + 1] = { path = cap.at_most, letters = "rwc" }
-    else
+    if cap.letters ~= "r" then
       grants[#grants + 1] = cap
+    elseif own[cap.at_most] == true then
+      grants[#grants + 1] = { path = cap.at_most, letters = "rwc" }
+    elseif not in_any(cap.at_most, given) then
+      grants[#grants + 1] = { path = cap.at_most, letters = "r" }
     end
   end
   for _, dir in ipairs(session.keeps) do

@@ -15,7 +15,7 @@ local record planted_link
 
   --- What a walk reached.
   record Walked
-    --- Why the path is refused, or "".
+    --- Why the path is refused, or ""; its caller says what to do.
     refused: string
     --- The real path it reaches; nil where it is refused, or a part of it
     --- is not there.
@@ -77,10 +77,10 @@ local function leads_out(hold: Hold): string
   local named = string.format("%q", hold.root.real)
   if hold.root.writes then
     return through .. "a grant that gives w or c (" .. named .. "): a program a sandbox held there may have " ..
-      "put it there; grant the real path"
+      "put it there"
   end
   return through .. "the grant " .. named .. " and is not the system's (root's, in a directory only root " ..
-    "writes): a program a sandbox held may have put it there; grant the real path"
+    "writes): a program a sandbox held may have put it there"
 end
 
 --- Walks `at`, an absolute path, a part at a time, to the real path it
