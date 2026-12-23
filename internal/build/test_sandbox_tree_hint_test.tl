@@ -1,4 +1,4 @@
---- End to end, what a failure says of a file of the tree a sandboxed test
+--- End to end, what a failure says of a socket a sandboxed test made without declaring a loopback address, and of a file of the tree it
 --- read by a relative path without declaring it: the file exists in the
 --- tree and is not in the worker's sandbox, which only a run whose own
 --- workers are sandboxed tells from a file that is not there.
@@ -31,10 +31,15 @@ local function test_an_undeclared_tree_file_read_by_a_relative_path_names_the_gr
   assert(Fs.write(root .. "/suite/undeclared_test.tl", [[
 local Child = require("cosmic.child")
 local Fs = require("cosmic.fs")
+local Net = require("cosmic.net")
 local Test = require("cosmic.test")
 
 Test.policy { grants = { { path = "suite/data/granted.txt", letters = "r" }, { path = "suite/run.sh", letters = "r" },
   { path = "suite/plain.sh", letters = "rx" } } }
+
+local function test_listen()
+  assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+end
 
 local function test_plain()
   local result, why = Child.run({ "suite/plain.sh" }, { timeout_ns = 10000000000 })
@@ -105,6 +110,10 @@ end
     assert(not said:find("sandbox", 1, true), said)
   end
   assert(not text:find("FAIL  suite.undeclared_test test_granted", 1, true), text)
+  -- A socket is told the declaration of a loopback address.
+  local listened = failure("test_listen")
+  assert(listened:find("\n  this test's sandbox refuses what its module's Test.policy does not declare: for an inet " ..
+      "socket, or a unix socket at a path, loopback = { \"127.0.0.1\" }", 1, true), listened)
   -- A tree file declared `r` and started is told the `rx` grant.
   local run = failure("test_run")
   assert(run:find("\n  suite/run.sh is in this test's sandbox to read, not to run: grant it in Test.policy " ..

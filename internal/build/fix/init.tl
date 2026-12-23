@@ -4,7 +4,8 @@
 --- verb checks of a file: that it parses, that its links resolve ([`internal.build.syntax_links`]) and that no function of it
 --- repeats one the standard library has ([`internal.build.fix.near`], read off its doc comments by [`internal.build.syntax_analyzer`]). It
 --- lays Teal out with [`internal.build.fix.format`]: a file it refuses (a syntax error, a layout that is not the same file or not a
---- fixed point) is never written, and is told with its reason.
+--- fixed point) is never written, and is told with its reason. A file whose every syntax error has a fix that is a
+--- respelling ([`Parser.Repair`]) is written with those fixes.
 ---
 --- The verb takes paths to narrow it, defaults to the whole tree in the working directory, and writes what it fixes,
 --- which is the layout of Teal, the links it makes of plain code spans, the layout of C and of YAML in flow style.
@@ -80,6 +81,7 @@ local ignored = require("internal.build.fix.ignored")
 local Ast = require("lang.ast")
 local ErrorRender = require("internal.build.error_render")
 local SourceParse = require("internal.build.source_parse")
+local Declarations = require("lang.declarations")
 local SyntaxLinks = require("internal.build.syntax_links")
 local SyntaxNode = require("internal.build.syntax_node")
 local reboot = require("internal.build.reboot")
@@ -148,6 +150,8 @@ local record fix
     failures: {string}
     --- The files it wrote, or would write.
     changed: {string}
+    --- Each fix of a syntax error it wrote.
+    rewrote: {string}
     --- The files not laid out, and what laying each out changes, as a unified diff ([`fix.layout_diff`]).
     unlaid: {string}
     unlaid_diff: {string: string}
@@ -1802,6 +1806,11 @@ function fix.layout_diff(file: string, source: string, would: string): string
   return table.concat(shown, "\n")
 end
 
+--- What a check says of the layout of `file`, which is not laid out and has errors too, in place of [`fix.layout_diff`].
+function fix.unlaid_and_refused(file: string): string
+  return "not laid out  " .. file .. "; `cosmic fix` lays it out"
+end
+
 --- Whether `file`, a Teal file a run of `cosmic fix` over `root` covers, is checked and never laid out: the core's Teal
 --- in cosmic's own tree (`own`). A run over the whole tree passes it over (`not_source`), so a run that names one leaves
 --- its layout as it is too, rather than rewrite lines the whole tree's check accepts.
@@ -1815,15 +1824,16 @@ end
 --- Lays out the Teal file `file`, whose text is `source` and whose parse is `chunk`, with [`internal.build.fix.format`] (`layout`
 --- makes the layout it checks, as `format`'s does): a layout that passes is written unless `checking`, and a file
 --- the formatter refuses, or whose layout the parser refuses, is never written. `kept` is the memo of what was found
---- laid out ([`internal.build.fix.laid`]).
+--- laid out ([`internal.build.fix.laid`]). `held` is what the file holds where `source` is not it, but the text with its
+--- syntax errors fixed.
 function fix.lay_out_source(file: string, source: string, chunk: Ast.Chunk, checking: boolean, kept: laid.Kept?,
-                            layout?: Format.Layouter): fix.Laid
+                            layout?: Format.Layouter, held?: string): fix.Laid
   local result = laid.format(kept, source, file, layout)
   local text = result.text
   if text == nil then
     return { state = "refused", text = source, chunk = chunk, why = result.why }
-  elseif text == source then
-    return { state = "laid", text = source, chunk = chunk, why = "" }
+  elseif text == (held or source) then
+    return { state = "laid", text = text, chunk = chunk, why = "" }
   end
   if checking then
     return { state = "unlaid", text = source, chunk = chunk, why = "", would = text }
@@ -1840,7 +1850,7 @@ function fix.lay_out_source(file: string, source: string, chunk: Ast.Chunk, chec
   end
   -- Another editor's save since the file was read is not overwritten.
   local now, _ = Fs.read(file)
-  if now ~= source then
+  if now ~= (held or source) then
     return { state = "changed", text = source, chunk = chunk, why = "not written: " .. file .. " changed while being laid out" }
   end
   -- The file keeps its mode: a script that is executable stays so. [`Fs.write`] gives the mode less the umask, so it is
@@ -1869,6 +1879,26 @@ end
 
 --- The kind of the check memo that keeps what was read off each Teal file ([`internal.build.fix.read_memo`]).
 local READS <const> = "read"
+
+--- The text `source` of the Teal file `file`, which does not parse, with the fix of each syntax error written in, and a line
+--- that tells each, in the words of [`internal.build.fix.rewrites`]; nil where an error has no fix to write
+--- ([`SourceParse.repaired`]).
+local function mended_syntax(file: string, source: string): string?, {string}
+  local dialect: Ast.Dialect = if String.ends_with(file, ".d.tl") then "decl" else "tl" end
+  local given = SourceParse.source(Declarations.module_of(file), file, source, dialect)
+  local parsed = SourceParse.parse(given)
+  local told: mut {string} = {}
+  for _, e in ipairs(parsed.syntax) do
+    local repair = e.repair
+    if repair ~= nil then
+      local was = source:sub(repair.offset, repair.offset + #repair.text - 1)
+      local becomes = String.trim(repair.text)
+      told[#told + 1] = file .. ":" .. tostring(e.y) .. ":" .. tostring(e.x) .. ": " .. e.code .. ": `" .. String.trim(was) ..
+        "` " .. (if becomes == "" then "deleted" else "-> `" .. becomes .. "`" end)
+    end
+  end
+  return SourceParse.repaired(given, parsed, true), told
+end
 
 function fix.read_teal(given: fix.TealGiven): fix.TealRead
   local files = given.files
@@ -1931,6 +1961,7 @@ function fix.read_teal(given: fix.TealGiven): fix.TealRead
     end
     local _ = ReadFan.fan(assert(memo), READS, due)
   end
+  local rewrote: mut {string} = {}
   local unlaid: mut {string} = {}
   local unlaid_diff: mut {string:string} = {}
   -- A run over the whole tree covers no core Teal to ask about.
@@ -1956,17 +1987,25 @@ function fix.read_teal(given: fix.TealGiven): fix.TealRead
     else
       parsed = parsed + 1
       local whole = SyntaxNode.parsed(source, file)
+      -- A file whose every syntax error has a fix that is a respelling ([`Parser.Repair`]) is read, and written, with them. A
+      -- run over the whole of cosmic's own tree leaves them to a run that names the files, as [`make_rewrites`] does.
+      local mended: string? = nil
+      local mends: {string} = {}
+      if #whole.errors > 0 and not checking and not picked.whole and not core_teal(file) then
+        mended, mends = mended_syntax(file, source)
+      end
+      local told: mut {string} = {}
+      for _, e in ipairs(whole.errors) do
+        told[#told + 1] = SyntaxNode.error_line(file, e)
+      end
+      local refusal = table.concat(told, "\n")
+      if mended ~= nil then whole = SyntaxNode.parsed(mended, file) end
       local chunk = whole.chunk
       if #whole.errors > 0 then
-        local told: mut {string} = {}
-        for _, e in ipairs(whole.errors) do
-          told[#told + 1] = SyntaxNode.error_line(file, e)
-        end
-        local refusal = table.concat(told, "\n")
         failures[#failures + 1] = refusal
       else
         local done: fix.Laid = if core_teal(file) then { state = "laid", text = source, chunk = chunk, why = "" }
-          else fix.lay_out_source(file, source, chunk, checking, kept) end
+          else fix.lay_out_source(file, mended or source, chunk, checking, kept, nil, source) end
         if done.state == "unlaid" then
           unlaid[#unlaid + 1] = file
           if done.would ~= nil then
@@ -1974,8 +2013,14 @@ function fix.read_teal(given: fix.TealGiven): fix.TealRead
           end
         elseif done.state == "written" then
           changed[#changed + 1] = file
+          if mended ~= nil then
+            for _, line in ipairs(mends) do
+              rewrote[#rewrote + 1] = line
+            end
+          end
         elseif done.state ~= "laid" then
-          failures[#failures + 1] = done.why
+          -- The syntax errors of a file that could not be written with their fixes are still its errors.
+          failures[#failures + 1] = if mended ~= nil then refusal .. "\n" .. done.why else done.why end
         end
         chunk = done.chunk
         local text = done.text
@@ -2014,7 +2059,7 @@ function fix.read_teal(given: fix.TealGiven): fix.TealRead
     local _, _ = memo:close()
   end
   return {
-    failures = failures, changed = changed, unlaid = unlaid, unlaid_diff = unlaid_diff, facts = facts,
+    failures = failures, changed = changed, rewrote = rewrote, unlaid = unlaid, unlaid_diff = unlaid_diff, facts = facts,
     read_salt = if reads_kept then read_salt else nil end, ready = ready, parsed = parsed,
   }
 end
@@ -2033,6 +2078,9 @@ local function lay_out_teal(ctx: Fix)
       return landed_of(ctx)
     end,
   })
+  for _, line in ipairs(read.rewrote) do
+    voice.say("rewrote " .. line)
+  end
   local failures = copied(assert(ctx.failures))
   for _, line in ipairs(read.failures) do
     failures[#failures + 1] = line
@@ -2674,11 +2722,22 @@ local function report(ctx: Fix): integer
     end
     voice.say("FAIL  " .. ErrorRender.annotated(line, read))
   end
+  -- The files the build refused, by the places its refusal names.
+  local refused: mut {string:boolean} = {}
+  for line in ((unbuilt or "") .. "\n"):gmatch("(.-)\n") do
+    local file = line:match("^%.?/?([^:]+%.tl):")
+    if file ~= nil then refused[file] = true end
+  end
   local unlaid_diff = ctx.unlaid_diff or {}
   for _, file in ipairs(unlaid) do
-    voice.say("FAIL  not laid out  " .. file)
-    local diff = unlaid_diff[file]
-    if diff ~= nil then log:say(TerminalText.lines(diff)) end
+    if refused[(file:gsub("^%./", ""))] == true then
+      -- Its errors are what to fix first: the diff would stand beside them, of lines that will change.
+      voice.say("FAIL  " .. fix.unlaid_and_refused(file))
+    else
+      voice.say("FAIL  not laid out  " .. file)
+      local diff = unlaid_diff[file]
+      if diff ~= nil then log:say(TerminalText.lines(diff)) end
+    end
   end
   for _, line in ipairs(findings) do
     voice.say("FAIL  " .. ErrorRender.annotated(line, read))
@@ -2713,11 +2772,6 @@ local function report(ctx: Fix): integer
   local linked = link_only
   -- A file laid out that the build refused is not fixed: its layout is sound whatever its types (internal.build.fix.equiv), so
   -- it is written, but saying "fixed" beside its refusal reads as the refusal gone.
-  local refused: mut {string:boolean} = {}
-  for line in ((unbuilt or "") .. "\n"):gmatch("(.-)\n") do
-    local file = line:match("^%.?/?([^:]+%.tl):")
-    if file ~= nil then refused[file] = true end
-  end
   local laid_refused = 0
   for _, file in ipairs(changed) do
     if refused[(file:gsub("^%./", ""))] == true then

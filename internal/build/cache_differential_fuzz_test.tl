@@ -172,7 +172,7 @@ local WORK <const>: {string} = { "^build: %d+ modules? %(", "^test: declared: wo
   "^test: shared verdicts: none of ", "^test: observed reads: ", "^check: note  links: ", "^  its directory is kept: " }
 
 --- What `said`, the output of a run, holds of what it found: each line but those of [`WORK`], less its counts of the
---- tests that ran and stood, the time it took and a hint of what the docs of the last build hold.
+--- tests that ran and stood and the time it took.
 local function found(said: string): string
   local lines: mut {string} = {}
   for line in said:gmatch("[^\n]+") do
@@ -181,7 +181,7 @@ local function found(said: string): string
       works = works or line:find(pattern) ~= nil
     end
     if not works then
-      lines[#lines + 1] = (line:gsub("; %d+ ran, .*$", ""):gsub(", %d+ ms.*$", ""):gsub(" %-%- see also in docs: .*$", ""))
+      lines[#lines + 1] = (line:gsub("; %d+ ran, .*$", ""):gsub(", %d+ ms.*$", ""))
     end
   end
   return table.concat(lines, "\n")
