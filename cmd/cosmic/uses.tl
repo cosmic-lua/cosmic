@@ -101,6 +101,7 @@ local function run_uses(argv: {string}): integer
   local query = parsed.words[1] or ""
   if query == "" then
     log:complain("uses: which symbol? as declared (Fs.read) or by its last name (read), " ..
+        "which module (cosmic.fs), " ..
         "or which file (doc/writing.md, doc/writing.md#heading)")
     return 2
   end

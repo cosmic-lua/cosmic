@@ -1338,7 +1338,7 @@ local function test_uses_of_a_record_field_follow_the_value_s_type()
   for _, row in ipairs(rows) do
     got[#got + 1] = tostring(row:integer(3)) .. " " .. row:text(1) .. " " .. row:text(2)
   end
-  local want = "6 shapes box, 7 shapes Box.area, 8 shapes Box.area, " ..
+  local want = "1 shapes , 2 counter , 6 shapes box, 7 shapes Box.area, 8 shapes Box.area, " ..
     "10 counter Tally.bump"
   assert(table.concat(got, ", ") == want, table.concat(got, ", "))
   local view = assert(docs.view({ shipped }))
