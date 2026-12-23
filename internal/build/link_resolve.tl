@@ -27,6 +27,9 @@ local record link_resolve
     --- Whether its module keeps it to itself: a `local` declaration it
     --- never hands out, or what is declared under one.
     private?: boolean
+    --- For a member named through a type alias, the file that declares
+    --- the alias, whose own the name is; `file` is the member's.
+    alias_file?: string
   end
 
   --- What resolution reads beyond the file, so a test can hand it a
@@ -663,7 +666,7 @@ local function reachable(named: {link_resolve.Symbol}, dotted: string,
   local private: mut {link_resolve.Symbol} = {}
   for _, symbol in ipairs(named) do
     local full = symbol.module == dotted or dotted:sub(1, #symbol.module + 1) == symbol.module .. "."
-    if symbol.file == from or full and symbol.private ~= true then
+    if (symbol.alias_file or symbol.file) == from or full and symbol.private ~= true then
       first[#first + 1] = symbol
     elseif full then
       spelled[#spelled + 1] = symbol
@@ -969,7 +972,7 @@ local function said_of(found: {link_resolve.Symbol}): string
   local parts: mut {string} = {}
   for _, symbol in ipairs(found) do
     parts[#parts + 1] = table.concat({ symbol.module, symbol.symbol, symbol.file or "", symbol.kind or "",
-      symbol.source or "", if symbol.private == true then "private" else "" end }, "\1")
+      symbol.source or "", if symbol.private == true then "private" else "" end, symbol.alias_file or "" }, "\1")
   end
   return table.concat(parts, "\2")
 end

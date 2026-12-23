@@ -1142,13 +1142,13 @@ local function test_a_private_declaration_is_linked_by_its_last_names_from_its_o
   same(checked(context, dir .. "/a.md", "markdown", "[`Box:grow`]\n"), {})
 end
 
---- What `[`target`]` in a.md names among `files`, or the failure.
-local function meant_in(dir: string, files: {string: string}, target: string): string
+--- What `[`target`]` in the file `from` (a.md by default) names among `files`, or the failure.
+local function meant_in(dir: string, files: {string: string}, target: string, from?: string): string
   local db = fixture.database(dir, files)
   local resolver = link_resolve.resolver(links.context(dir, function(): Doc.View?, string
     return docs.view({ db })
   end, function(): string? return nil end))
-  local found, why = link_resolve.resolve(resolver, dir .. "/a.md", target, function(): link_text.Declared
+  local found, why = link_resolve.resolve(resolver, dir .. "/" .. (from or "a.md"), target, function(): link_text.Declared
     return { names = {}, aliases = {} }
   end, false)
   return if found ~= nil then found.module .. ": " .. found.symbol else why end
@@ -1243,6 +1243,15 @@ local function test_a_new_private_declaration_changes_no_link_of_another_file(di
     local now = meant_in(dir .. "/after", after, target)
     assert(now == was, target .. " named " .. was .. ", and now: " .. now)
   end
+  -- In the file that declares what the aliases stand for too, whose own neither alias is.
+  local at_base = meant_in(dir .. "/after", after, "Api.Handle.close", "lib/base.tl")
+  assert(at_base == "lib.api: Api.Handle.close", at_base)
+  -- A file's own private alias is meant there, before another module's of its names, and with none beside it.
+  local own = meant_in(dir .. "/after", after, "Api.Handle.close", "lib/late.tl")
+  assert(own == "lib.late: Api.Handle.close", own)
+  after["lib/api.tl"], after["lib/shadow.tl"] = nil, nil
+  local alone = meant_in(dir .. "/after", after, "Api.Handle.close", "lib/late.tl")
+  assert(alone == "lib.late: Api.Handle.close", alone)
   -- Where nothing handed out has the name, the private one is linked in full.
   local private = meant_in(dir .. "/after", after, "config.Opts.height")
   assert(private == "config: Opts.height", private)

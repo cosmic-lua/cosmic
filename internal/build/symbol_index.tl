@@ -26,6 +26,9 @@ local record symbol_index
     signature: string
     exported: boolean
     file: string
+    --- For a member reached through a type an alias stands for, the file
+    --- that declares the alias, as `file` is its own; else nil.
+    alias_file?: string
     --- Whether a name may resolve to it: `cosmic docs` shows it, from
     --- the database that owns its module. A row not shown is still a
     --- type an alias may stand for, as [`cosmic.doc`] reads every row.
@@ -208,7 +211,8 @@ local function symbols(index: symbol_index.Index, rows: {symbol_index.Row}): {li
     if row.source_symbol == "" or said[key] ~= true then
       said[key] = true
       out[#out + 1] = { module = taken.module, symbol = taken.symbol, file = taken.file, kind = taken.kind,
-        source = taken.source_symbol, private = private(index, taken) }
+        source = taken.source_symbol, private = private(index, taken),
+        alias_file = taken.alias_file }
     end
   end
   return out
@@ -251,7 +255,7 @@ local function source_of(index: symbol_index.Index): alias_members.Source<symbol
                          name: string, alias?: string): symbol_index.Row
       return { module = owner.module, symbol = owner.symbol .. "." .. name,
         source_symbol = owner.source_symbol .. "." .. name, kind = if alias ~= nil then "field" else member.kind end,
-        signature = alias or member.signature, exported = not private(index, owner), file = member.file, shown = true,
+        signature = alias or member.signature, exported = not private(index, owner), file = member.file, alias_file = owner.alias_file or owner.file, shown = true,
         database = member.database, id = member.id }
     end,
   }
