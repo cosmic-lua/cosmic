@@ -31,6 +31,7 @@ local String = require("cosmic.string")
 local sys = require("cosmic.sys")
 local sums = require("internal.cosmic.compress")
 local PackIndex = require("internal.cosmic.git_pack_index")
+local Heap = require("internal.cosmic.heap")
 local HeldTree = require("internal.cosmic.held_tree")
 local RelativeName = require("internal.cosmic.relative_name")
 
@@ -191,7 +192,8 @@ local record Git
   record FetchOptions
     --- Sent with each request, as `Authorization`: none for a public repository.
     headers?: {string:string}
-    --- How long each of the two requests may take.
+    --- How long each request may take: two, or a third for what
+    --- [`Repo.fetch`] asks for again.
     timeout_ns: integer
     --- True to take a server that offers no hybrid ML-KEM key exchange,
     --- as [`Http.Options.classical`] does: false by default.
@@ -220,7 +222,7 @@ local record Git
     --- remote's tracking refs whose branch is gone from the remote, as
     --- `git fetch --prune` does.
     prune?: boolean
-    --- For tests: the server's two replies, as [`Http.Options.script`].
+    --- For tests: the server's replies in turn, as [`Http.Options.script`].
     script?: {string}
     --- For tests with a `script`: what each request wrote is appended.
     sent?: mut {string}
@@ -408,9 +410,16 @@ local record Git
     --- brings become cut in the store too. A URL with credentials in it is
     --- refused, as `push` refuses it. A reply is checked before its
     --- pack is kept, and a pack once kept stays: another process may have
-    --- kept the same one. A failure while refs move (a tracking ref, a tag)
-    --- leaves the refs moved before it. A tag whose object the remote does
-    --- not send (one without `include-tag`) is not followed.
+    --- kept the same one. Everything a tip reaches is in the store before
+    --- a ref moves to it, as `git fetch` checks: what a ref of the store
+    --- reaches is taken for whole, and the rest is read, all of it in a
+    --- store with no ref. Where a part is missing, the pack is not kept and
+    --- the remote is asked once more, for all that no ref reaches. A failure
+    --- while refs move (a tracking ref, a tag) leaves the refs moved before
+    --- it. A tag whose object the remote does not send (one without
+    --- `include-tag`) is not followed. Where the store lacks a part of what
+    --- one of the followed tags reaches, none is set of those on an object
+    --- it had before: `tags = "all"` asks for each.
     fetch: function(Repo, url: string, refs: {string}, opts: FetchOptions): (Fetched) | (nil, Failure)
     --- Keeps `pack` (version 2 or 3, its trailing checksum checked) in the
     --- store with an index of version 2: every delta is resolved and every
@@ -2105,6 +2114,12 @@ local function parse_tree(oid: string, data: string): ({Git.TreeEntry}) | (nil, 
   return entries
 end
 
+--- Whether a tree entry's mode is a tree's, which old histories write
+--- with a zero before it.
+local function is_tree_mode(mode: string): boolean
+  return mode == "40000" or mode:find("^0+40000$") ~= nil
+end
+
 --- The mode in a tree entry as the integer an index entry holds.
 local function mode_number(mode: string): integer
   return math.tointeger(tonumber(mode, 8)) or 0
@@ -2716,6 +2731,67 @@ local function lost_cut(cuts: {string:boolean}, kept: {string}): Failure?
     end
   end
   return nil
+end
+
+--- What a fetch asks a remote for.
+local record Asking
+  remote: Remote
+  ad: Advertisement
+  --- Each ref asked for and the object it is at there, and their order.
+  found: {string:string}
+  order: {string}
+  --- Every ref the remote has, sorted.
+  names: {string}
+  --- The branch the remote's HEAD names.
+  head?: string
+  tags: Git.FetchTags
+end
+
+--- What a fetch has [`Repository.keep_pack_bytes`] do on the way: a
+--- refusal of `settle` or `land` adds nothing to the store.
+local record KeepSteps
+  --- Called once the pack is whole and before any of it is in the store,
+  --- with what tells the kind of an object the pack holds, and what the
+  --- pack names that the store holds and it does not: commits and what
+  --- tags are on, then trees.
+  settle: function((function(string): Git.Kind?), {string}, {string}): (true) | (nil, Failure)
+  --- Called once the pack is written under a temporary name, or is found
+  --- in the store.
+  land: function(): (true) | (nil, Failure)
+  --- Called before a pack is refused that names what neither it nor the
+  --- store holds.
+  lacks: function()
+end
+
+--- What the remote sent for an [`Asking`].
+local record Brought
+  objects: integer
+  --- The kind of an object the pack holds; nil where no pack came.
+  arrived?: function(string): Git.Kind?
+end
+
+--- The objects the refs `order` are at in `found`.
+local function wanted_tips(order: {string}, found: {string:string}): {string}
+  local tips: mut {string} = {}
+  for _, ref in ipairs(order) do
+    tips[#tips + 1] = found[ref]!
+  end
+  return tips
+end
+
+--- A commit to walk, the `turn`th put in the queue.
+local record Queued
+  commit: Git.Commit
+  turn: integer
+end
+
+--- Whether `a` is walked before `b`: the newer commit, and of those made
+--- in one second the one queued first, so that a tip's parent waits for
+--- the haves that may reach it.
+local function walked_before(a: Queued, b: Queued): boolean
+  local x, y = a.commit.committer.time, b.commit.committer.time
+  if x ~= y then return x > y end
+  return a.turn < b.turn
 end
 
 local class Repository is Git.Repo
@@ -4450,15 +4526,17 @@ local class Repository is Git.Repo
   --- The commits `tips` reach and `haves` do not, each a commit oid. It
   --- walks newest first by committer time, as merge_base does, and
   --- stops once every commit left to visit is reached from a have: a
-  --- clock skew can then leave in a commit a have reaches, never leave
-  --- out one it does not.
-  function new_commits(self, tips: {string}, haves: {string}): ({Git.Commit}) | (nil, Failure)
-    local shallow = self:shallow_set()
+  --- clock skew, or commits of one second, can then leave in a commit a
+  --- have reaches, never leave out one it does not.
+  function new_commits(self, tips: {string}, haves: {string}, cuts?: {string:boolean}): ({Git.Commit}) | (nil, Failure)
+    local shallow = cuts or self:shallow_set()
     -- 1: reached from a tip; 2: reached from a have.
     local flags: mut {string:integer} = {}
     local known: mut {string:Git.Commit} = {}
     local queued: mut {string:boolean} = {}
-    local queue: mut {Git.Commit} = {}
+    -- A heap, as a store may have a ref at each of many thousand commits.
+    local queue: mut {integer:Queued} = {}
+    local size, turns = 0, 0
     local function enqueue(oid: string): (true) | (nil, Failure)
       local c = known[oid]
       if c == nil then
@@ -4467,9 +4545,9 @@ local class Repository is Git.Repo
         known[oid] = read
         c = read
       end
-      local i = #queue + 1
-      while i > 1 and queue[i - 1]!.committer.time < c.committer.time do i = i - 1 end
-      table.insert(queue, i, c)
+      size = size + 1
+      turns = turns + 1
+      Heap.push(queue, size, { commit = c, turn = turns }, walked_before)
       queued[oid] = true
       return true
     end
@@ -4488,11 +4566,12 @@ local class Repository is Git.Repo
     local also, atrouble = seed(haves, 2)
     if also == nil then return nil, atrouble end
     local interesting = 0
-    for _, c in ipairs(queue) do
-      if flags[c.oid] == 1 then interesting = interesting + 1 end
+    for oid in pairs(queued) do
+      if flags[oid] == 1 then interesting = interesting + 1 end
     end
     while interesting > 0 do
-      local c = table.remove(queue, 1)!
+      local c = Heap.pop(queue, size, walked_before).commit
+      size = size - 1
       queued[c.oid] = nil
       local f = flags[c.oid]!
       if f == 1 then interesting = interesting - 1 end
@@ -4504,7 +4583,8 @@ local class Repository is Git.Repo
             flags[parent] = had | f
             if queued[parent] == nil then
               local ok, trouble = enqueue(parent)
-              if ok == nil then return nil, trouble end
+              -- History the haves reach that cannot be read ends there, as in git.
+              if ok == nil and f & 2 == 0 then return nil, trouble end
             end
             if had | f == 1 then interesting = interesting + 1 end
           end
@@ -4552,14 +4632,14 @@ local class Repository is Git.Repo
           if be ~= nil then
             if be.oid == e.oid then
               same = true
-            elseif be.mode == "40000" then
+            elseif is_tree_mode(be.mode) then
               subs[#subs + 1] = be.oid
             end
           end
         end
         if same then
           -- the base holds it, and so does the remote
-        elseif e.mode == "40000" then
+        elseif is_tree_mode(e.mode) then
           local ok, strouble = self:tree_objects(e.oid, subs, sent, into)
           if ok == nil then return nil, strouble end
         else
@@ -4812,17 +4892,12 @@ local class Repository is Git.Repo
 
   --- What [`keep_pack`] does with the pack in `pack` from byte `first`
   --- on, read a window at a time where `pack` is a file: what it holds
-  --- of the pack is a window, not the whole. `settle` is called once the
-  --- pack is whole and before any of it is in the store, with what tells
-  --- the kind of an object the pack holds, and `land` once the pack is
-  --- written under a temporary name, or is found in the store: a refusal of
-  --- either adds nothing to the store. A pack once in the store is never
-  --- taken out, as another process may have kept the same one and moved its
-  --- refs to it.
+  --- of the pack is a window, not the whole. A pack once in the store is
+  --- never taken out, as another process may have kept the same one and
+  --- moved its refs to it.
   function keep_pack_bytes(self, pack: Fs.Positional, first: integer, limits?: Git.PackLimits,
-                           settle?: function(function(string): Git.Kind?): (true) | (nil, Failure),
-                           land?: function(): (true) | (nil, Failure)): (integer) | (nil, Failure)
-    local kept, trouble = self:keep_pack_from(pack, first, limits, settle, land)
+                           steps?: KeepSteps): (integer) | (nil, Failure)
+    local kept, trouble = self:keep_pack_from(pack, first, limits, steps)
     local failed = pack.failed()
     if failed ~= nil then return nil, failed end
     if kept == nil then return nil, trouble end
@@ -4830,8 +4905,7 @@ local class Repository is Git.Repo
   end
 
   function keep_pack_from(self, pack: Fs.Positional, first: integer, limits?: Git.PackLimits,
-                          settle?: function(function(string): Git.Kind?): (true) | (nil, Failure),
-                          land?: function(): (true) | (nil, Failure)): (integer) | (nil, Failure)
+                          steps?: KeepSteps): (integer) | (nil, Failure)
     local given: Git.PackLimits = limits or {}
     local max_objects = math.min(MAX_PACK_OBJECTS, given.objects or MAX_PACK_OBJECTS)
     local max_inflated = math.min(MAX_INFLATED, given.inflated or MAX_INFLATED)
@@ -4975,6 +5049,9 @@ local class Repository is Git.Repo
     -- in the store, so a ref moved to a fetched commit reaches only
     -- objects that are there.
     local names: mut {string:boolean} = {}
+    -- Those of them that name more: commits and what a tag is on, and trees.
+    local roots: mut {string:boolean} = {}
+    local trees: mut {string:boolean} = {}
     local shallow = self:shallow_set()
     local resolved = 0
     -- The bytes of the bases being resolved, along one chain.
@@ -5006,9 +5083,11 @@ local class Repository is Git.Repo
         local c, ctrouble = parse_commit(oid, data)
         if c == nil then return nil, ctrouble end
         names[c.tree] = true
+        trees[c.tree] = true
         if shallow[oid] ~= true then
           for _, p in ipairs(c.parents) do
             names[p] = true
+            roots[p] = true
           end
         end
       elseif kind == "tree" then
@@ -5016,6 +5095,7 @@ local class Repository is Git.Repo
         if listed == nil then return nil, ttrouble end
         for _, t in ipairs(listed) do
           if t.mode ~= "160000" then names[t.oid] = true end
+          if is_tree_mode(t.mode) then trees[t.oid] = true end
         end
       elseif kind == "tag" then
         local target = data:match("^object (%x+)\n")
@@ -5023,6 +5103,7 @@ local class Repository is Git.Repo
           return refuse("tag " .. oid .. " names no object")
         end
         names[target] = true
+        roots[target] = true
       end
       -- Every entry is indexed, so a reader finds where each ends: an
       -- object held twice is refused, as git sends none.
@@ -5078,6 +5159,7 @@ local class Repository is Git.Repo
       if by_oid[oid] == nil and not self:has(oid) then absent[#absent + 1] = oid end
     end
     if #absent > 0 then
+      if steps ~= nil then steps.lacks() end
       table.sort(absent)
       return refuse("the pack names " .. String.counted(#absent, "object") .. " neither it nor the store holds, " ..
           absent[1]! .. " first")
@@ -5098,11 +5180,18 @@ local class Repository is Git.Repo
     -- A read that failed reads as no bytes: nothing is kept of it.
     local read_failed = pack.failed()
     if read_failed ~= nil then return nil, read_failed end
-    if settle ~= nil then
-      local settled, strouble = settle(function(oid: string): Git.Kind?
+    if steps ~= nil then
+      local function stored(named: {string:boolean}): {string}
+        local out: mut {string} = {}
+        for oid in pairs(named) do
+          if by_oid[oid] == nil then out[#out + 1] = oid end
+        end
+        return out
+      end
+      local settled, strouble = steps.settle(function(oid: string): Git.Kind?
         local i = by_oid[oid]
         return if i ~= nil then entries[i]!.kind else nil end
-      end)
+      end, stored(roots), stored(trees))
       if not settled then return nil, strouble end
     end
     local dir = self.object_dirs[1]! .. "/pack"
@@ -5122,8 +5211,8 @@ local class Repository is Git.Repo
           local _, _ = file:abort()
           return nil, wtrouble
         end
-        if land ~= nil then
-          local landing, ltrouble = land()
+        if steps ~= nil then
+          local landing, ltrouble = steps.land()
           if not landing then
             local _, _ = file:abort()
             return nil, ltrouble
@@ -5137,8 +5226,8 @@ local class Repository is Git.Repo
       end)
       -- The pack stays without an index, unread until one is written: another process may be about to index the same one.
       if not indexed then return nil, itrouble end
-    elseif land ~= nil then
-      local landing, ltrouble = land()
+    elseif steps ~= nil then
+      local landing, ltrouble = steps.land()
       if not landing then return nil, ltrouble end
     end
     self.packs = nil
@@ -5311,6 +5400,466 @@ local class Repository is Git.Repo
     return true
   end
 
+  --- Every object a ref of the store is at, HEAD among them.
+  function ref_oids(self): ({string:boolean}) | (nil, Failure)
+    local out: mut {string:boolean} = {}
+    local at, _ = self:head()
+    if at ~= nil and at ~= false then out[at] = true end
+    local names, ntrouble = self:refs_under("refs/")
+    if names == nil then return nil, ntrouble end
+    local packed, ptrouble = Fs.read(self.commondir .. "/packed-refs")
+    if packed == nil and ptrouble.errno ~= sys.ENOENT then return nil, ptrouble end
+    local packed_at: mut {string:string} = {}
+    for line in (packed or ""):gmatch("[^\n]+") do
+      local oid, name = line:match("^(%x+) (.+)$")
+      if oid ~= nil and name ~= nil then packed_at[name] = oid end
+    end
+    for _, name in ipairs(names) do
+      -- A loose ref stands before a packed one. A symbolic one names a ref
+      -- that is listed too.
+      local text, trouble = Fs.read(self.commondir .. "/" .. name)
+      if text == nil and trouble.errno ~= sys.ENOENT and trouble.errno ~= sys.ENOTDIR and trouble.errno ~= sys.EISDIR then
+        return nil, trouble
+      end
+      local oid = if text ~= nil then (text:gsub("%s+$", "")) else packed_at[name] end
+      if oid ~= nil and is_oid(oid) then out[oid] = true end
+    end
+    return out
+  end
+
+  --- True where the store holds everything `roots` and `trees` reach, as
+  --- git's check_connected finds before a ref moves; else the first thing
+  --- it lacks. What a ref reaches is taken for whole, though a part of it
+  --- be missing, so the walk ends where it meets that; history ends at the
+  --- commits `cuts`. `roots` are of any kind, `trees` are trees.
+  ---
+  --- The trees of the commits where new history meets a ref's are read
+  --- first, but not beneath one of `trees`: a pack leaves out the trees it
+  --- shares with those, so what is read is about what changed.
+  function reaches_whole(self, roots: {string}, trees: {string}, cuts: {string:boolean}): (true) | (nil, Failure)
+    if #roots == 0 and #trees == 0 then return true end
+    local refs, rtrouble = self:ref_oids()
+    if refs == nil then return nil, rtrouble end
+    -- Trees not known to be whole, and how many.
+    local open: mut {string:boolean} = {}
+    local left = 0
+    local function unproven(tree: string)
+      if open[tree] == nil then
+        open[tree] = true
+        left = left + 1
+      end
+    end
+    for _, tree in ipairs(trees) do
+      unproven(tree)
+    end
+    -- Commits no ref is at, and those a ref reaches.
+    local commits: mut {string} = {}
+    local edge: mut {string} = {}
+    local pending: mut {string} = table.move(roots, 1, #roots, 1, {})
+    local seen: mut {string:boolean} = {}
+    while #pending > 0 do
+      local oid = table.remove(pending)!
+      if seen[oid] == nil then
+        seen[oid] = true
+        if refs[oid] == true then
+          edge[#edge + 1] = oid
+        else
+          local object, trouble = self:read(oid)
+          if object == nil then return nil, trouble end
+          if object.kind == "commit" then
+            commits[#commits + 1] = oid
+          elseif object.kind == "tree" then
+            unproven(oid)
+          elseif object.kind == "tag" then
+            local target = object.data:match("^object (%x+)\n")
+            if target == nil then return refuse("tag " .. oid .. " is malformed") end
+            pending[#pending + 1] = target
+          end
+        end
+      end
+    end
+    if #commits > 0 then
+      local haves: mut {string} = {}
+      for oid in pairs(refs) do
+        local peeled, _ = self:peel(oid)
+        if peeled ~= nil then haves[#haves + 1] = peeled end
+      end
+      local fresh, ftrouble = self:new_commits(commits, haves, cuts)
+      if fresh == nil then return nil, ftrouble end
+      local is_fresh: mut {string:boolean} = {}
+      for _, c in ipairs(fresh) do
+        is_fresh[c.oid] = true
+      end
+      for _, oid in ipairs(commits) do
+        if is_fresh[oid] == nil then edge[#edge + 1] = oid end
+      end
+      for _, c in ipairs(fresh) do
+        unproven(c.tree)
+        if cuts[c.oid] == nil then
+          for _, parent in ipairs(c.parents) do
+            if is_fresh[parent] == nil then edge[#edge + 1] = parent end
+          end
+        end
+      end
+    end
+    local known: mut {string:boolean} = {}
+    for _, oid in ipairs(edge) do
+      if left == 0 then return true end
+      local peeled, _ = self:peel(oid)
+      local c = if peeled ~= nil then (self:commit_info(peeled)) else nil end
+      local stack: mut {string} = if c ~= nil then { c.tree } else {} end
+      while left > 0 and #stack > 0 do
+        local tree = table.remove(stack)!
+        if known[tree] == nil then
+          known[tree] = true
+          if open[tree] == true then
+            open[tree] = nil
+            left = left - 1
+          else
+            local entries, _ = self:tree(tree)
+            for _, e in ipairs(entries or {}) do
+              if is_tree_mode(e.mode) then
+                stack[#stack + 1] = e.oid
+              elseif e.mode ~= "160000" then
+                known[e.oid] = true
+              end
+            end
+          end
+        end
+      end
+    end
+    local stack: mut {string} = {}
+    for tree in pairs(open) do
+      stack[#stack + 1] = tree
+    end
+    while #stack > 0 do
+      local tree = table.remove(stack)!
+      if known[tree] == nil then
+        known[tree] = true
+        local entries, trouble = self:tree(tree)
+        if entries == nil then return nil, trouble end
+        for _, e in ipairs(entries) do
+          if is_tree_mode(e.mode) then
+            stack[#stack + 1] = e.oid
+          elseif e.mode ~= "160000" and known[e.oid] == nil then
+            if not self:has(e.oid) then
+              return refuse("object " .. e.oid .. " is not in the store")
+            end
+            known[e.oid] = true
+          end
+        end
+      end
+    end
+    return true
+  end
+
+  --- Has the remote send what the store lacks of what `asking` found, and
+  --- keeps it, once the store would hold all that each tip reaches.
+  --- A commit the store holds is first taken to have its whole history
+  --- here. Where one has not, nothing is kept and the remote is asked once
+  --- more, `again`, with only what a ref reaches taken for whole.
+  function bring(self, asking: Asking, opts: Git.FetchOptions, again?: boolean): (Brought) | (nil, Failure)
+    local url, r, ad, found, order = asking.remote.url, asking.remote, asking.ad, asking.found, asking.order
+    local depth, remote = opts.depth, opts.remote
+    local reached: {string:boolean}? = nil
+    if again == true then
+      local refs, rtrouble = self:ref_oids()
+      if refs == nil then return nil, rtrouble end
+      reached = refs
+    end
+    local wants: mut {string} = {}
+    local wanted: mut {string:boolean} = {}
+    for _, name in ipairs(order) do
+      local oid = found[name]!
+      -- Deepening asks again for what the store has: its cut moves.
+      local taken = self:has(oid) and (reached == nil or reached[oid] == true)
+      if wanted[oid] == nil and (depth ~= nil or not taken) then
+        wanted[oid] = true
+        wants[#wants + 1] = oid
+      end
+    end
+    if #wants == 0 then
+      self.shallow = nil
+      local whole, wtrouble = self:reaches_whole(wanted_tips(order, found), {}, self:shallow_set())
+      if whole then return { objects = 0 } end
+      if again ~= true then return self:bring(asking, opts, true) end
+      return nil, wtrouble
+    end
+    -- What the store has that the remote may share: HEAD, the tracking
+    -- and local branches of each ref asked for, and each ref the remote
+    -- has that the store holds too.
+    local haves: mut {string} = {}
+    local had: mut {string:boolean} = {}
+    local function have(oid: string?)
+      if oid == nil then return end
+      if had[oid] == true or not self:has(oid) then return end
+      local peeled, _ = self:peel(oid)
+      if peeled == nil then return end
+      if had[peeled] == true then return end
+      had[oid] = true
+      had[peeled] = true
+      haves[#haves + 1] = peeled
+    end
+    local mine, _ = self:head()
+    if mine ~= nil and mine ~= false then have(mine) end
+    for _, ref in ipairs(order) do
+      local branch = (if ref == "HEAD" then asking.head or "" else ref end):match("^refs/heads/(.+)$")
+      if branch ~= nil then
+        for _, local_ref in ipairs({ "refs/heads/" .. branch, "refs/remotes/" .. (remote or "origin") .. "/" .. branch }) do
+          local oid, _ = self:resolve_ref(local_ref)
+          if oid is string then have(oid) end
+        end
+      end
+    end
+    for _, name in ipairs(asking.names) do
+      if #haves >= 256 then break end
+      local oid = ad.refs[name]!
+      if reached == nil or reached[oid] == true then have(oid) end
+    end
+    local caps = "ofs-delta agent=git/cosmic"
+    -- Read again, as another process may have cut or deepened the history.
+    self.shallow = nil
+    local shallow = self:shallow_set()
+    local cuts: mut {string} = {}
+    for oid in pairs(shallow) do
+      cuts[#cuts + 1] = oid
+    end
+    table.sort(cuts)
+    if #cuts > 0 or depth ~= nil then
+      if ad.caps["shallow"] == nil then
+        return refuse(url .. " cannot fetch " .. (if depth ~= nil then "a cut history" else "into a shallow repository" end))
+      end
+      caps = caps .. " shallow"
+    end
+    if asking.tags == "follow" and ad.caps["include-tag"] ~= nil then
+      caps = caps .. " include-tag"
+    end
+    local request: mut {string} = { pkt("want " .. wants[1]! .. " " .. caps .. "\n") }
+    for i = 2, #wants do
+      request[#request + 1] = pkt("want " .. wants[i]! .. "\n")
+    end
+    for _, oid in ipairs(cuts) do
+      request[#request + 1] = pkt("shallow " .. oid .. "\n")
+    end
+    if depth ~= nil then request[#request + 1] = pkt("deepen " .. tostring(depth) .. "\n") end
+    request[#request + 1] = "0000"
+    for _, oid in ipairs(haves) do
+      request[#request + 1] = pkt("have " .. oid .. "\n")
+    end
+    do
+      local v = pkt("done\n")
+      request[#request + 1] = v
+    end
+    local packs = self.object_dirs[1]! .. "/pack"
+    local made, mtrouble = shared_dirs(self.config, packs)
+    if not made then return nil, mtrouble end
+    local sent, strouble = remote_exchange(r, "/git-upload-pack", MAX_FETCH, table.concat(request),
+      "application/x-git-upload-pack-request", "application/x-git-upload-pack-result", packs)
+    if sent == nil then return nil, strouble end
+    local reply_file = sent.file
+    local _ <close> = Defer.new(function()
+      local fd = reply_file
+      reply_file = nil
+      if fd ~= nil then local _, _ = sys.close(fd) end
+    end)
+    if sent.status ~= 200 then
+      return refuse(url .. " answered the fetch with status " .. tostring(sent.status))
+    end
+    -- pkt-lines (shallow and unshallow lines, a flush, NAK, ACK), then
+    -- the pack.
+    local cut_now: mut {string:boolean} = {}
+    for oid in pairs(shallow) do
+      cut_now[oid] = true
+    end
+    local unshallowed: mut {string} = {}
+    -- Read from the staged file a window at a time: the pack is kept
+    -- from it with no copy of it held.
+    local body = Fs.positional_string(sent.body)
+    local staged_fd = sent.file
+    if staged_fd ~= nil then body = Fs.positional(staged_fd, sent.size, "a fetch's reply") end
+    local at = 1
+    while body.sub(at, at + 3) ~= "PACK" do
+      local failed = body.failed()
+      if failed ~= nil then return nil, failed end
+      local digits = body.sub(at, at + 3)
+      local n = if digits:find("^%x%x%x%x$") ~= nil then math.tointeger(tonumber(digits, 16)) else nil end
+      if n == nil or (n ~= 0 and n <= 4) or at + math.max(n, 4) - 1 > body.size then
+        return refuse(url .. " sent no pack")
+      end
+      if n == 0 then
+        at = at + 4
+      else
+        local line = body.sub(at + 4, at + n - 1)
+        if line:find("^ERR ") ~= nil then
+          return refuse(url .. " refused the fetch: " .. (line:sub(5):gsub("\n$", "")))
+        end
+        local word, oid = line:match("^(%a+) (%x+)\n?$")
+        if word == "shallow" or word == "unshallow" then
+          -- A server cuts a history only where it was asked to.
+          if depth == nil or oid == nil or not is_oid(oid) then
+            return refuse(url .. " sent a " .. word .. " line the fetch did not ask for")
+          end
+          if word == "shallow" then
+            cut_now[oid] = true
+          else
+            cut_now[oid] = nil
+            unshallowed[#unshallowed + 1] = oid
+          end
+        end
+        at = at + n
+      end
+    end
+    -- Another process may have kept a pack since the packs were listed.
+    self.packs = nil
+    self.pack_trouble = nil
+    -- A shallow remote's own cuts stay cuts here, for the commits this
+    -- fetch brings alone: a commit the store holds with its parents keeps
+    -- its history, which another process may have cut there since.
+    self.shallow = nil
+    local cut_since = self:shallow_set()
+    -- TODO: a commit the store holds with its parents, whose history ends
+    -- further on though no ref reaches it, is refused each time a shallow
+    -- remote cuts there. The cure waits on a walk that says, for each of
+    -- several commits at once, whether the store holds its history.
+    for _, oid in ipairs(ad.shallow) do
+      local c = if cut_since[oid] == nil and self:has(oid) then (self:commit_info(oid)) else nil end
+      local parented = c ~= nil
+      if c ~= nil then
+        for _, parent in ipairs(c.parents) do
+          if not self:has(parent) then parented = false end
+        end
+      end
+      if not parented then cut_now[oid] = true end
+    end
+    -- The pack is checked against the cut it makes, as a cut commit's
+    -- parents may be missing, and every refusal comes before the pack is
+    -- in the store. Where the cuts change, `shallow` is locked while the
+    -- pack and its index get their names, so `git gc` drops no cut whose
+    -- commit is about to land. A fetch that brings an old cut again and
+    -- changes none takes no lock, as in git, and only sees it is there.
+    -- A process killed between the index's rename and shallow's, or a
+    -- refusal of the second, leaves a commit that is uncut and lacks its
+    -- parents, as in git: [`reaches_whole`] keeps a ref from moving to it.
+    if body.size - at + 1 < 32 then return refuse(url .. " sent no pack") end
+    local staged_cuts: string? = nil
+    local _ <close> = Defer.new(function()
+      self.shallow = nil
+      local lock = staged_cuts
+      if lock ~= nil then drop_lock(lock) end
+    end)
+    local added: mut {string} = {}
+    local removed: mut {string} = {}
+    -- Old cuts the pack brings again: each is to be there still.
+    local kept: mut {string} = {}
+    local arrived: (function(string): Git.Kind?)? = nil
+    local partial = false
+    local function settle(arriving: function(string): Git.Kind?, roots: {string}, trees: {string}): (true) | (nil, Failure)
+      arrived = arriving
+      local function held(oid: string): boolean
+        return arriving(oid) ~= nil or self:has(oid)
+      end
+      for _, oid in ipairs(wants) do
+        if not held(oid) then return refuse(url .. " sent a pack without " .. oid) end
+      end
+      -- A commit no longer cut has its parents now. One the pack holds
+      -- has them already: a pack that names an object neither it nor the
+      -- store holds is refused before this.
+      for _, oid in ipairs(unshallowed) do
+        local whole = arriving(oid) == "commit" and cut_now[oid] == nil
+        if arriving(oid) == nil then
+          local c, _ = self:commit_info(oid)
+          whole = c ~= nil
+          if c ~= nil then
+            for _, parent in ipairs(c.parents) do
+              if not held(parent) then whole = false end
+            end
+          end
+        end
+        if not whole then
+          partial = true
+          return refuse(url .. " uncut " .. oid .. " but sent no parents of it")
+        end
+      end
+      -- Cuts the store will not hold are no cuts of its history; one
+      -- that is no commit is refused.
+      for oid in pairs(cut_now) do
+        if shallow[oid] ~= nil then
+          if arriving(oid) ~= nil then kept[#kept + 1] = oid end
+        elseif held(oid) then
+          local kind = arriving(oid)
+          if kind == nil then
+            local c, _ = self:read_kind(oid, "commit")
+            if c ~= nil then kind = "commit" end
+          end
+          if kind ~= "commit" then
+            return refuse(url .. " cut the history at " .. oid .. ", which is no commit")
+          end
+          added[#added + 1] = oid
+        end
+      end
+      for oid in pairs(shallow) do
+        if cut_now[oid] == nil then removed[#removed + 1] = oid end
+      end
+      -- What the pack holds names only what it or the store holds, so
+      -- what is left to look at is in the store: the tips it had, what
+      -- the pack names there, and the parents of a commit uncut there.
+      -- The walk stops at the old cuts too, as refs reach past one only
+      -- through a commit this fetch uncuts.
+      local starts: mut {string} = table.move(roots, 1, #roots, 1, {})
+      for _, oid in ipairs(wanted_tips(order, found)) do
+        if arriving(oid) == nil then starts[#starts + 1] = oid end
+      end
+      for _, oid in ipairs(unshallowed) do
+        if arriving(oid) == nil then
+          local c, ctrouble = self:commit_info(oid)
+          if c == nil then return nil, ctrouble end
+          for _, parent in ipairs(c.parents) do
+            if arriving(parent) == nil then starts[#starts + 1] = parent end
+          end
+        end
+      end
+      local cuts_seen: mut {string:boolean} = {}
+      for _, set in ipairs({ shallow, cut_since, cut_now }) do
+        for oid in pairs(set) do
+          cuts_seen[oid] = true
+        end
+      end
+      local whole, wtrouble = self:reaches_whole(starts, trees, cuts_seen)
+      if not whole then
+        partial = true
+        return nil, wtrouble
+      end
+      return true
+    end
+    local function land(): (true) | (nil, Failure)
+      if #added == 0 and #removed == 0 then
+        self.shallow = nil
+        local gone = lost_cut(self:shallow_set(), kept)
+        if gone ~= nil then return nil, gone end
+        return true
+      end
+      local lock, ltrouble = self:stage_shallow(added, removed, kept)
+      if lock == nil then return nil, ltrouble end
+      staged_cuts = lock
+      return true
+    end
+    self.shallow = cut_now
+    local indexed, itrouble = self:keep_pack_bytes(body, at, opts.limits, { settle = settle, land = land, lacks = function()
+      partial = true
+    end })
+    if indexed == nil then
+      if partial and again ~= true then return self:bring(asking, opts, true) end
+      return nil, itrouble
+    end
+    local lock = staged_cuts
+    staged_cuts = nil
+    if lock ~= nil then
+      local cut, ctrouble = self:commit_shallow(lock)
+      if not cut then return nil, ctrouble end
+    end
+    return { objects = indexed, arrived = arrived }
+  end
+
   function fetch(self, url: string, refs: {string}, opts: Git.FetchOptions): (Git.Fetched) | (nil, Failure)
     local r, why_not = remote_of(url, opts, "fetch from that URL")
     if r == nil then return nil, why_not end
@@ -5385,242 +5934,10 @@ local class Repository is Git.Repo
         if name:find("^refs/tags/.") ~= nil then take(name, ad.refs[name]!) end
       end
     end
-    local wants: mut {string} = {}
-    local wanted: mut {string:boolean} = {}
-    for _, name in ipairs(order) do
-      local oid = found[name]!
-      -- Deepening asks again for what the store has: its cut moves.
-      if wanted[oid] == nil and (depth ~= nil or not self:has(oid)) then
-        wanted[oid] = true
-        wants[#wants + 1] = oid
-      end
-    end
-    local objects = 0
-    if #wants > 0 then
-      -- What the store has that the remote may share: HEAD, the tracking
-      -- and local branches of each ref asked for, and each ref the remote
-      -- has that the store holds too.
-      local haves: mut {string} = {}
-      local had: mut {string:boolean} = {}
-      local function have(oid: string?)
-        if oid == nil then return end
-        if had[oid] == true or not self:has(oid) then return end
-        local peeled, _ = self:peel(oid)
-        if peeled == nil then return end
-        if had[peeled] == true then return end
-        had[oid] = true
-        had[peeled] = true
-        haves[#haves + 1] = peeled
-      end
-      local mine, _ = self:head()
-      if mine ~= nil and mine ~= false then have(mine) end
-      for _, ref in ipairs(order) do
-        local branch = (if ref == "HEAD" then head or "" else ref end):match("^refs/heads/(.+)$")
-        if branch ~= nil then
-          for _, local_ref in ipairs({ "refs/heads/" .. branch, "refs/remotes/" .. (remote or "origin") .. "/" .. branch }) do
-            local oid, _ = self:resolve_ref(local_ref)
-            if oid is string then have(oid) end
-          end
-        end
-      end
-      for _, name in ipairs(names) do
-        if #haves >= 256 then break end
-        have(ad.refs[name])
-      end
-      local caps = "ofs-delta agent=git/cosmic"
-      -- Read again, as another process may have cut or deepened the history.
-      self.shallow = nil
-      local shallow = self:shallow_set()
-      local cuts: mut {string} = {}
-      for oid in pairs(shallow) do
-        cuts[#cuts + 1] = oid
-      end
-      table.sort(cuts)
-      if #cuts > 0 or depth ~= nil then
-        if ad.caps["shallow"] == nil then
-          return refuse(url .. " cannot fetch " .. (if depth ~= nil then "a cut history" else "into a shallow repository" end))
-        end
-        caps = caps .. " shallow"
-      end
-      if tags == "follow" and ad.caps["include-tag"] ~= nil then caps = caps .. " include-tag" end
-      local request: mut {string} = { pkt("want " .. wants[1]! .. " " .. caps .. "\n") }
-      for i = 2, #wants do
-        request[#request + 1] = pkt("want " .. wants[i]! .. "\n")
-      end
-      for _, oid in ipairs(cuts) do
-        request[#request + 1] = pkt("shallow " .. oid .. "\n")
-      end
-      if depth ~= nil then request[#request + 1] = pkt("deepen " .. tostring(depth) .. "\n") end
-      request[#request + 1] = "0000"
-      for _, oid in ipairs(haves) do
-        request[#request + 1] = pkt("have " .. oid .. "\n")
-      end
-      do
-        local v = pkt("done\n")
-        request[#request + 1] = v
-      end
-      local packs = self.object_dirs[1]! .. "/pack"
-      local made, mtrouble = shared_dirs(self.config, packs)
-      if not made then return nil, mtrouble end
-      local sent, strouble = remote_exchange(r, "/git-upload-pack", MAX_FETCH, table.concat(request),
-        "application/x-git-upload-pack-request", "application/x-git-upload-pack-result", packs)
-      if sent == nil then return nil, strouble end
-      local reply_file = sent.file
-      local _ <close> = Defer.new(function()
-        local fd = reply_file
-        reply_file = nil
-        if fd ~= nil then local _, _ = sys.close(fd) end
-      end)
-      if sent.status ~= 200 then
-        return refuse(url .. " answered the fetch with status " .. tostring(sent.status))
-      end
-      -- pkt-lines (shallow and unshallow lines, a flush, NAK, ACK), then
-      -- the pack.
-      local cut_now: mut {string:boolean} = {}
-      for oid in pairs(shallow) do
-        cut_now[oid] = true
-      end
-      local unshallowed: mut {string} = {}
-      -- Read from the staged file a window at a time: the pack is kept
-      -- from it with no copy of it held.
-      local body = Fs.positional_string(sent.body)
-      local staged_fd = sent.file
-      if staged_fd ~= nil then body = Fs.positional(staged_fd, sent.size, "a fetch's reply") end
-      local at = 1
-      while body.sub(at, at + 3) ~= "PACK" do
-        local failed = body.failed()
-        if failed ~= nil then return nil, failed end
-        local digits = body.sub(at, at + 3)
-        local n = if digits:find("^%x%x%x%x$") ~= nil then math.tointeger(tonumber(digits, 16)) else nil end
-        if n == nil or (n ~= 0 and n <= 4) or at + math.max(n, 4) - 1 > body.size then
-          return refuse(url .. " sent no pack")
-        end
-        if n == 0 then
-          at = at + 4
-        else
-          local line = body.sub(at + 4, at + n - 1)
-          if line:find("^ERR ") ~= nil then
-            return refuse(url .. " refused the fetch: " .. (line:sub(5):gsub("\n$", "")))
-          end
-          local word, oid = line:match("^(%a+) (%x+)\n?$")
-          if word == "shallow" or word == "unshallow" then
-            -- A server cuts a history only where it was asked to.
-            if depth == nil or oid == nil or not is_oid(oid) then
-              return refuse(url .. " sent a " .. word .. " line the fetch did not ask for")
-            end
-            if word == "shallow" then
-              cut_now[oid] = true
-            else
-              cut_now[oid] = nil
-              unshallowed[#unshallowed + 1] = oid
-            end
-          end
-          at = at + n
-        end
-      end
-      -- Another process may have kept a pack since the packs were listed.
-      self.packs = nil
-      self.pack_trouble = nil
-      -- A shallow remote's own cuts stay cuts here, for the commits this
-      -- fetch brings alone: a commit the store holds keeps its history,
-      -- which another process may have cut there since.
-      self.shallow = nil
-      local cut_since = self:shallow_set()
-      for _, oid in ipairs(ad.shallow) do
-        if cut_since[oid] == true or not self:has(oid) then cut_now[oid] = true end
-      end
-      -- The pack is checked against the cut it makes, as a cut commit's
-      -- parents may be missing, and every refusal comes before the pack is
-      -- in the store. Where the cuts change, `shallow` is locked while the
-      -- pack and its index get their names, so `git gc` drops no cut whose
-      -- commit is about to land. A fetch that brings an old cut again and
-      -- changes none takes no lock, as in git, and only sees it is there.
-      -- TODO: a process killed between the index's rename and shallow's, or
-      -- a refusal of the second, leaves a commit that is uncut and lacks
-      -- its parents, as in git. A fetch trusts what the store has, so the
-      -- next one moves a ref to it. The cure waits on a walk of what a ref
-      -- would reach before it moves, as git has.
-      if body.size - at + 1 < 32 then return refuse(url .. " sent no pack") end
-      local staged_cuts: string? = nil
-      local _ <close> = Defer.new(function()
-        self.shallow = nil
-        local lock = staged_cuts
-        if lock ~= nil then drop_lock(lock) end
-      end)
-      local added: mut {string} = {}
-      local removed: mut {string} = {}
-      -- Old cuts the pack brings again: each is to be there still.
-      local kept: mut {string} = {}
-      local function settle(arriving: function(string): Git.Kind?): (true) | (nil, Failure)
-        local function held(oid: string): boolean
-          return arriving(oid) ~= nil or self:has(oid)
-        end
-        for _, oid in ipairs(wants) do
-          if not held(oid) then return refuse(url .. " sent a pack without " .. oid) end
-        end
-        -- A commit no longer cut has its parents now. One the pack holds
-        -- has them already: a pack that names an object neither it nor the
-        -- store holds is refused before this.
-        for _, oid in ipairs(unshallowed) do
-          local whole = arriving(oid) == "commit" and cut_now[oid] == nil
-          if arriving(oid) == nil then
-            local c, _ = self:commit_info(oid)
-            whole = c ~= nil
-            if c ~= nil then
-              for _, parent in ipairs(c.parents) do
-                if not held(parent) then whole = false end
-              end
-            end
-          end
-          if not whole then
-            return refuse(url .. " uncut " .. oid .. " but sent no parents of it")
-          end
-        end
-        -- Cuts the store will not hold are no cuts of its history; one
-        -- that is no commit is refused.
-        for oid in pairs(cut_now) do
-          if shallow[oid] ~= nil then
-            if arriving(oid) ~= nil then kept[#kept + 1] = oid end
-          elseif held(oid) then
-            local kind = arriving(oid)
-            if kind == nil then
-              local c, _ = self:read_kind(oid, "commit")
-              if c ~= nil then kind = "commit" end
-            end
-            if kind ~= "commit" then
-              return refuse(url .. " cut the history at " .. oid .. ", which is no commit")
-            end
-            added[#added + 1] = oid
-          end
-        end
-        for oid in pairs(shallow) do
-          if cut_now[oid] == nil then removed[#removed + 1] = oid end
-        end
-        return true
-      end
-      local function land(): (true) | (nil, Failure)
-        if #added == 0 and #removed == 0 then
-          self.shallow = nil
-          local gone = lost_cut(self:shallow_set(), kept)
-          if gone ~= nil then return nil, gone end
-          return true
-        end
-        local lock, ltrouble = self:stage_shallow(added, removed, kept)
-        if lock == nil then return nil, ltrouble end
-        staged_cuts = lock
-        return true
-      end
-      self.shallow = cut_now
-      local indexed, itrouble = self:keep_pack_bytes(body, at, opts.limits, settle, land)
-      if indexed == nil then return nil, itrouble end
-      objects = indexed
-      local lock = staged_cuts
-      staged_cuts = nil
-      if lock ~= nil then
-        local cut, ctrouble = self:commit_shallow(lock)
-        if not cut then return nil, ctrouble end
-      end
-    end
+    local asking: Asking = { remote = r, ad = ad, found = found, order = order, names = names, head = head, tags = tags }
+    local brought, btrouble = self:bring(asking, opts)
+    if brought == nil then return nil, btrouble end
+    local arrived = brought.arrived
     local who, _ = self:identity("committer")
     if who == nil then
       who = { name = "cosmic", email = "cosmic@localhost", time = Clock.now_ns() // NS, tz = "+0000" }
@@ -5674,6 +5991,10 @@ local class Repository is Git.Repo
     -- store now holds. A tag is never moved.
     local set_tags: mut {string:string} = {}
     local held: mut {string} = {}
+    local new_tags: mut {string} = {}
+    -- Tags' objects known to be whole, and those the store had.
+    local proven: mut {string:boolean} = {}
+    local followed: mut {string} = {}
     if tags ~= "none" then
       for _, name in ipairs(names) do
         local oid = ad.refs[name]!
@@ -5682,9 +6003,13 @@ local class Repository is Git.Repo
           if current == nil then return nil, ctrouble end
           if current == false then
             if self:has(oid) then
-              local moved, mtrouble = self:update_ref(name, nil, oid, "fetch: storing head", who!, false)
-              if not moved then return nil, mtrouble end
-              set_tags[name] = oid
+              new_tags[#new_tags + 1] = name
+              -- What was asked for was found whole before a ref moved.
+              if found[name] ~= nil or (arrived ~= nil and arrived(oid) ~= nil) then
+                proven[oid] = true
+              else
+                followed[#followed + 1] = oid
+              end
             end
           elseif current ~= oid then
             held[#held + 1] = name
@@ -5692,7 +6017,17 @@ local class Repository is Git.Repo
         end
       end
     end
-    return { refs = found, head = head, objects = objects, tags = set_tags, held = held, pruned = pruned }
+    -- One walk for them all, as the remote says how many there are.
+    local follow = self:reaches_whole(followed, {}, self:shallow_set()) == true
+    for _, name in ipairs(new_tags) do
+      local oid = ad.refs[name]!
+      if follow or proven[oid] == true then
+        local moved, mtrouble = self:update_ref(name, nil, oid, "fetch: storing head", who!, false)
+        if not moved then return nil, mtrouble end
+        set_tags[name] = oid
+      end
+    end
+    return { refs = found, head = head, objects = brought.objects, tags = set_tags, held = held, pruned = pruned }
   end
 
   function fast_forward(self, rev: string, given?: Git.Person): (string) | (nil, Failure)
