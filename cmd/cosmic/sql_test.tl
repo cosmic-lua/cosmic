@@ -76,7 +76,7 @@ local function test_rows_come_back_one_line_each_with_cells_escaped()
   assert(unbound == nil and unbound_trouble ==
       "the statement takes 1 parameter; cosmic sql binds none", unbound_trouble)
   code, written = run(root, { "SELECT ?1, ?2" })
-  assert(code == 1 and #written.out == 0)
+  assert(code == 5 and #written.out == 0)
   assert(support.nth(written.err, 1):find("takes 2 parameters", 1, true) ~= nil, written.err[1])
   -- A statement with no columns prints no header, and counts no row.
   code, written = run(root, { "PRAGMA query_only = 1" })
@@ -107,14 +107,14 @@ local function test_sqlite_refuses_every_write()
     local lines, trouble = query(path, statement)
     assert(lines == nil, statement .. " ran")
     assert(trouble ~= "", statement)
-    assert(run(root, { statement }) == 1, statement)
+    assert(run(root, { statement }) == 5, statement)
   end
   -- A PRAGMA that sets is refused too, but setting query_only again.
   for _, statement in ipairs({
       "PRAGMA query_only = 0",
       "PRAGMA writable_schema = 1",
   }) do
-    assert(run(root, { statement }) == 1, statement)
+    assert(run(root, { statement }) == 5, statement)
   end
   assert(assert(Fs.read(path)) == before, "the database changed")
   -- The attached-database limit stops both before SQLite makes a file.
@@ -213,7 +213,7 @@ local function test_a_failed_write_stops_the_statement()
     err = function(line: string) complaints[#complaints + 1] = line end,
     summary = function(detail: string) summarized.value = detail end,
   })
-  assert(code == 1, code)
+  assert(code == 5, code)
   assert(#lines == 3, #lines)
   assert(#complaints == 1 and complaints[1]:find("Broken pipe", 1, true) ~= nil,
     table.concat(complaints, "|"))
@@ -228,7 +228,7 @@ local function test_rows_are_written_before_the_statement_finishes()
   local failing = "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 3) " ..
     "SELECT x, CASE WHEN x = 3 THEN abs(-9223372036854775807 - 1) ELSE 0 END AS y FROM c"
   local code, written = run(root, { failing })
-  assert(code == 1)
+  assert(code == 5)
   assert(#written.out == 3 and written.out[1] == "x\ty" and written.out[2] == "1\t0" and
       written.out[3] == "2\t0", table.concat(written.out, "|"))
   assert(#written.err == 1 and written.summary == "")
@@ -240,12 +240,12 @@ local function test_a_missing_database_and_bad_sql_fail()
   local missing = support.build_dir(root) .. "/nothing.db"
   local opened, trouble = sql.open({ name = missing, path = missing })
   assert(opened == nil and trouble == "no such database: " .. missing, trouble)
-  assert(run(root, { "SELECT 1", missing }) == 1)
+  assert(run(root, { "SELECT 1", missing }) == 5)
   -- A missing build.db is named in full, with whose build directory was
   -- looked in.
   local working = support.build_dir(root) .. "/build.db"
   local code, written = run(root, { "--build", "SELECT 1" })
-  assert(code == 1 and #written.out == 0)
+  assert(code == 5 and #written.out == 0)
   assert(written.err[1] == "cosmic: sql: " .. working .. ": no such database: " .. working ..
       "; the build directory is the working directory's, never a project's above it",
     written.err[1])
@@ -253,19 +253,19 @@ local function test_a_missing_database_and_bad_sql_fail()
   assert(not assert(Fs.status(missing)).exists, "opening made the file")
   local lines, why = query(support.build_dir(root) .. "/cosmic.db", "SELEC 1")
   assert(lines == nil and why:find("syntax error", 1, true) ~= nil, why)
-  assert(run(root, { "SELECT nope FROM t" }) == 1)
+  assert(run(root, { "SELECT nope FROM t" }) == 5)
   -- A table that is not there is answered with the line that lists those that are.
   local db = support.build_dir(root) .. "/cosmic.db"
   code, written = run(root, { "SELECT * FROM nope", db })
-  assert(code == 1 and support.nth(written.err, 1):find("no such table: nope; `cosmic sql " .. db .. "` lists the tables", 1, true) ~= nil,
+  assert(code == 5 and support.nth(written.err, 1):find("no such table: nope; `cosmic sql " .. db .. "` lists the tables", 1, true) ~= nil,
     written.err[1])
   code, written = run(root, { "SELECT * FROM nope", "-" }, assert(Fs.read(db)))
-  assert(code == 1 and support.nth(written.err, 1):find("`cosmic sql -` lists the tables", 1, true) ~= nil, written.err[1])
+  assert(code == 5 and support.nth(written.err, 1):find("`cosmic sql -` lists the tables", 1, true) ~= nil, written.err[1])
   -- Anything but a regular file is refused before SQLite opens it: a
   -- FIFO would block the open forever. A link to a database is followed.
   local dir, why_dir = sql.open({ name = "o", path = support.build_dir(root) })
   assert(dir == nil and why_dir == "not a regular file (its kind is dir), so not a database", why_dir)
-  assert(run(root, { "SELECT 1", support.build_dir(root) }) == 1)
+  assert(run(root, { "SELECT 1", support.build_dir(root) }) == 5)
   assert(Fs.symlink(support.build_dir(root) .. "/cosmic.db", root .. "/link.db"))
   assert(run(root, { "SELECT count(*) FROM t", root .. "/link.db" }) == 0)
   assert(Fs.remove_tree(root))
@@ -276,7 +276,7 @@ end
 local function test_a_shell_dot_command_is_answered_with_the_query_that_lists_the_tables()
   local root = support.sql_project()
   local code, written = run(root, { " .tables" })
-  assert(code == 1 and #written.out == 0, table.concat(written.out, "|"))
+  assert(code == 5 and #written.out == 0, table.concat(written.out, "|"))
   local said = support.nth(written.err, 1)
   assert(said:find("syntax error", 1, true) ~= nil, said)
   assert(said:find("`SELECT name FROM sqlite_schema WHERE type='table'` names the tables, and `cosmic cache` lists the databases",
@@ -287,21 +287,21 @@ local function test_a_shell_dot_command_is_answered_with_the_query_that_lists_th
   -- and for no other
   code, written = run(root, { "/* first */ -- then\n.schema" })
   said = support.nth(written.err, 1)
-  assert(code == 1 and said:find("names the tables, and `cosmic cache`", 1, true) ~= nil, said)
+  assert(code == 5 and said:find("names the tables, and `cosmic cache`", 1, true) ~= nil, said)
   code, written = run(root, { ".tables", support.build_dir(root) .. "/cosmic.db" })
   said = support.nth(written.err, 1)
-  assert(code == 1 and said:find("names the tables, and `cosmic cache`", 1, true) ~= nil, said)
+  assert(code == 5 and said:find("names the tables, and `cosmic cache`", 1, true) ~= nil, said)
   assert(Fs.write(root .. "/other.db", (assert(Fs.read(support.build_dir(root) .. "/cosmic.db")))))
   code, written = run(root, { ".tables", root .. "/other.db" })
   said = support.nth(written.err, 1)
-  assert(code == 1 and said:find("names the tables", 1, true) ~= nil and said:find("cosmic cache", 1, true) == nil, said)
+  assert(code == 5 and said:find("names the tables", 1, true) ~= nil and said:find("cosmic cache", 1, true) == nil, said)
   -- a file has no `cosmic cache`; a syntax error of any other statement gets no hint
   code, written = run(root, { ".schema", "-", "--as", "csv" }, "a\n1\n")
   said = support.nth(written.err, 1)
-  assert(code == 1 and said:find("names the tables", 1, true) ~= nil and said:find("cosmic cache", 1, true) == nil, said)
+  assert(code == 5 and said:find("names the tables", 1, true) ~= nil and said:find("cosmic cache", 1, true) == nil, said)
   code, written = run(root, { "SELEC 1" })
   said = support.nth(written.err, 1)
-  assert(code == 1 and said:find("sqlite3 shell", 1, true) == nil, said)
+  assert(code == 5 and said:find("sqlite3 shell", 1, true) == nil, said)
   assert(Fs.remove_tree(root))
 end
 
@@ -337,7 +337,7 @@ local function test_a_command_line_it_cannot_read_is_a_usage_error()
   -- A refused command line gets its complaint and no summary.
   assert(written.summary == "", written.summary)
   -- After "--" a word is the statement, even one that looks like an option.
-  assert(run(root, { "--", "--build" }) == 1)
+  assert(run(root, { "--", "--build" }) == 5)
   assert(Fs.remove_tree(root))
 end
 
@@ -415,11 +415,11 @@ local function test_as_and_at_belong_to_the_file_before_them()
   code, written = run(dir, { "SELECT 1", dir .. "/nested.json", "--at", "$.a[" })
   assert(code == 2 and support.nth(written.err, 1):find("--at $.a[:", 1, true) ~= nil, written.err[1])
   code, written = run(dir, { "SELECT 1", dir .. "/nested.json", "--at", "$.zz" })
-  assert(code == 1 and support.nth(written.err, 1):find('no value at pointer "/zz"', 1, true) ~= nil, written.err[1])
+  assert(code == 5 and support.nth(written.err, 1):find('no value at pointer "/zz"', 1, true) ~= nil, written.err[1])
   code, written = run(dir, { "SELECT 1", dir .. "/nested.json", "--as", "xml" })
   assert(code == 2 and support.nth(written.err, 1):find("dataset: no format xml (known: csv, json, ndjson, tsv)", 1, true) ~= nil, written.err[1])
   code, written = run(dir, { "SELECT 1", dir .. "/lines.dat", "--as", "ndjson", "--at", "$.a" })
-  assert(code == 1 and support.nth(written.err, 1):find("takes no path", 1, true) ~= nil, written.err[1])
+  assert(code == 5 and support.nth(written.err, 1):find("takes no path", 1, true) ~= nil, written.err[1])
   assert(Fs.remove_tree(dir))
 end
 
@@ -456,7 +456,7 @@ local function test_standard_input_needs_as()
   assert(code == 2 and support.nth(written.err, 1):find("standard input has no extension", 1, true) ~= nil, written.err[1])
   assert(support.nth(written.err, 1):find("--as", 1, true))
   code, written = run(dir, { "SELECT 1", "-", "--as", "json" })
-  assert(code == 1 and support.nth(written.err, 1):find("standard input: none in this test", 1, true) ~= nil, written.err[1])
+  assert(code == 5 and support.nth(written.err, 1):find("standard input: none in this test", 1, true) ~= nil, written.err[1])
   assert(Fs.remove_tree(dir))
 end
 
@@ -476,7 +476,7 @@ local function test_dash_reads_a_database_from_standard_input()
   code, written = run(root, { "SELECT 1", "-" }, "a,b\n1,2\n")
   assert(code == 2 and support.nth(written.err, 1):find("give --as", 1, true) ~= nil, table.concat(written.err, "|"))
   code, written = run(root, { "SELECT 1", "-" })
-  assert(code == 1 and support.nth(written.err, 1):find("standard input: none in this test", 1, true) ~= nil,
+  assert(code == 5 and support.nth(written.err, 1):find("standard input: none in this test", 1, true) ~= nil,
     table.concat(written.err, "|"))
   assert(Fs.remove_tree(root))
 end
@@ -507,18 +507,18 @@ end
 local function test_a_missing_name_is_answered_with_the_names_there_are()
   local dir = data()
   local code, written = run(dir, { "SELECT balanse FROM accounts", dir .. "/accounts.json" })
-  assert(code == 1 and #written.out == 0)
+  assert(code == 5 and #written.out == 0)
   assert(written.err[1] == "cosmic: sql: " .. dir .. "/accounts.json: no such column: balanse; " ..
       "columns: active, balance, id, note, tags, type, _json", written.err[1])
   assert(written.summary == "", written.summary)
   code, written = run(dir, { "SELECT * FROM account", dir .. "/accounts.json" })
-  assert(code == 1 and support.nth(written.err, 1):find("no such table: account; tables: accounts$") ~= nil, written.err[1])
+  assert(code == 5 and support.nth(written.err, 1):find("no such table: account; tables: accounts$") ~= nil, written.err[1])
   code, written = run(dir, { "SELECT nope FROM accounts, owners", dir .. "/accounts.json", dir .. "/owners.jsonl" })
-  assert(code == 1 and support.nth(written.err, 1):find("no such column: nope; columns: accounts: active, " ..
+  assert(code == 5 and support.nth(written.err, 1):find("no such column: nope; columns: accounts: active, " ..
       "balance, id, note, tags, type, _json; owners: id, who, _json$") ~= nil, written.err[1])
   -- Another failure gets no hint.
   code, written = run(dir, { "SELECT FROM", dir .. "/accounts.json" })
-  assert(code == 1 and not support.nth(written.err, 1):find("columns:", 1, true), written.err[1])
+  assert(code == 5 and not support.nth(written.err, 1):find("columns:", 1, true), written.err[1])
   assert(Fs.remove_tree(dir))
 end
 
@@ -537,16 +537,16 @@ local function test_a_file_refuses_every_write_and_leaves_the_file_alone()
       "SELECT 1; DELETE FROM accounts",
   }) do
     local code, written = run(dir, { statement, dir .. "/accounts.json" })
-    assert(code == 1, statement .. " ran")
+    assert(code == 5, statement .. " ran")
     assert(#written.out == 0 and written.summary == "", statement)
   end
   assert(assert(Fs.read(dir .. "/accounts.json")) == before)
   assert(not assert(Fs.status(dir .. "/copy.db")).exists, "VACUUM INTO made a file")
   local code, written = run(dir, { "ATTACH '" .. dir .. "/new.db' AS n", dir .. "/accounts.json" })
-  assert(code == 1 and #written.out == 0)
+  assert(code == 5 and #written.out == 0)
   assert(not assert(Fs.status(dir .. "/new.db")).exists, "ATTACH made a file")
   code = run(dir, { "ATTACH ':memory:' AS m", dir .. "/accounts.json" })
-  assert(code == 1, "ATTACH ':memory:' ran")
+  assert(code == 5, "ATTACH ':memory:' ran")
   assert(Fs.remove_tree(dir))
 end
 
@@ -557,12 +557,12 @@ local function test_a_file_refuses_an_unknown_extension_invalid_json_and_a_missi
     written.err[1])
   assert(support.nth(written.err, 1):find("give --as", 1, true))
   code, written = run(dir, { "SELECT 1", dir .. "/notes.txt", "--as", "json" })
-  assert(code == 1 and support.nth(written.err, 1):find("notes.txt: json: invalid JSON", 1, true) ~= nil, written.err[1])
+  assert(code == 5 and support.nth(written.err, 1):find("notes.txt: json: invalid JSON", 1, true) ~= nil, written.err[1])
   code, written = run(dir, { "SELECT 1", dir .. "/bad.json" })
-  assert(code == 1 and support.nth(written.err, 1):find("bad.json: json: invalid JSON at line 1", 1, true) ~= nil, written.err[1])
+  assert(code == 5 and support.nth(written.err, 1):find("bad.json: json: invalid JSON at line 1", 1, true) ~= nil, written.err[1])
   assert(#written.out == 0 and written.summary == "", written.summary)
   code, written = run(dir, { "SELECT 1", dir .. "/none.json" })
-  assert(code == 1 and support.nth(written.err, 1):find("none.json", 1, true) ~= nil, written.err[1])
+  assert(code == 5 and support.nth(written.err, 1):find("none.json", 1, true) ~= nil, written.err[1])
   assert(Fs.remove_tree(dir))
 end
 
@@ -589,7 +589,7 @@ local function test_the_words_are_a_statement_then_files()
   -- After the statement a word is a file, so one that is not there fails as a file.
   for _, name in ipairs({ "no such.csv", "q=no such.csv", ".hid" }) do
     local missed, said = run(dir, { "SELECT 1", name })
-    assert(missed == 1 and support.nth(said.err, 1):find("No such file", 1, true) ~= nil, said.err[1])
+    assert(missed == 5 and support.nth(said.err, 1):find("No such file", 1, true) ~= nil, said.err[1])
   end
   -- A file that is there is a file, whatever its name.
   assert(Fs.write(dir .. "/a (1).csv", "n\n5\n"))
@@ -625,7 +625,7 @@ local function test_a_column_with_no_types_and_a_control_byte_in_a_name()
   assert(code == 0 and written.out[2] == "  _json  -", table.concat(written.out, "|"))
   assert(Fs.write(dir .. "/ctl.json", '[{"a\\u001bb": 1}]'))
   code, written = run(dir, { "SELECT nope FROM ctl", dir .. "/ctl.json" })
-  assert(code == 1 and support.nth(written.err, 1):find("columns: a\\x1Bb, _json", 1, true) ~= nil, written.err[1])
+  assert(code == 5 and support.nth(written.err, 1):find("columns: a\\x1Bb, _json", 1, true) ~= nil, written.err[1])
   assert(not support.nth(written.err, 1):find("\27", 1, true))
   assert(Fs.remove_tree(dir))
 end
@@ -634,7 +634,7 @@ local function test_a_missing_file_names_its_path_once_and_usage_shows_as_and_at
   local dir = data()
   local code, written = run(dir, { "SELECT 1", dir .. "/none.json" })
   local _, count = support.nth(written.err, 1):gsub("none.json", "")
-  assert(code == 1 and count == 1, written.err[1])
+  assert(code == 5 and count == 1, written.err[1])
   code, written = run(dir, {})
   assert(code == 2 and support.nth(written.err, 1):find("; usage: cosmic sql ['<statement>'] [--build | [<name>=]<file|->", 1, true) ~= nil, written.err[1])
   assert(Fs.remove_tree(dir))
@@ -669,7 +669,7 @@ local function test_raw_belongs_to_the_file_before_it_and_keeps_text()
   code, written = run(dir, { "SELECT 1", dir .. "/people.csv", "--raw", "--raw" })
   assert(code == 2 and support.nth(written.err, 1):find("--raw is given twice", 1, true) ~= nil, written.err[1])
   code, written = run(dir, { "SELECT 1", dir .. "/accounts.json", "--raw" })
-  assert(code == 1 and support.nth(written.err, 1):find("no raw cells", 1, true) ~= nil, written.err[1])
+  assert(code == 5 and support.nth(written.err, 1):find("no raw cells", 1, true) ~= nil, written.err[1])
   assert(Fs.remove_tree(dir))
 end
 
@@ -705,14 +705,14 @@ local function test_csv_faults_name_the_file_and_the_place_and_at_is_refused()
   assert(Fs.write(dir .. "/ragged.csv", "a,b\n1,2\n3\n"))
   assert(Fs.write(dir .. "/open.csv", 'a,b\n1,"2\n'))
   local code, written = run(dir, { "SELECT 1", dir .. "/ragged.csv" })
-  assert(code == 1 and support.nth(written.err, 1):find("ragged.csv: csv: the record has 1 field, the header 2 at line 3, column 1", 1, true) ~= nil,
+  assert(code == 5 and support.nth(written.err, 1):find("ragged.csv: csv: the record has 1 field, the header 2 at line 3, column 1", 1, true) ~= nil,
     written.err[1])
   code, written = run(dir, { "SELECT 1", dir .. "/open.csv" })
-  assert(code == 1 and support.nth(written.err, 1):find("unclosed quote opened at line 2, column 3", 1, true) ~= nil, written.err[1])
+  assert(code == 5 and support.nth(written.err, 1):find("unclosed quote opened at line 2, column 3", 1, true) ~= nil, written.err[1])
   code, written = run(dir, { "SELECT 1", dir .. "/people.csv", "--at", "$.a" })
-  assert(code == 1 and support.nth(written.err, 1):find("the csv format takes no path", 1, true) ~= nil, written.err[1])
+  assert(code == 5 and support.nth(written.err, 1):find("the csv format takes no path", 1, true) ~= nil, written.err[1])
   code, written = run(dir, { "SELECT 1", dir .. "/scores.tsv", "--at", "$.a" })
-  assert(code == 1 and support.nth(written.err, 1):find("the tsv format takes no path", 1, true) ~= nil, written.err[1])
+  assert(code == 5 and support.nth(written.err, 1):find("the tsv format takes no path", 1, true) ~= nil, written.err[1])
   assert(Fs.remove_tree(dir))
 end
 
@@ -759,7 +759,7 @@ local function test_a_csv_round_trip_adds_no_column()
   code, written = run(dir, { "-", "--as", "csv" }, "_json\nx\n")
   assert(code == 0 and written.out[3] == '  sample: {"_json":"x"}', table.concat(written.out, "|"))
   code, written = run(dir, { "SELECT _json FROM stdin", "-", "--as", "csv" }, "a\n1\n")
-  assert(code == 1 and support.nth(written.err, 1):find("no such column: _json; columns: a$") ~= nil, written.err[1])
+  assert(code == 5 and support.nth(written.err, 1):find("no such column: _json; columns: a$") ~= nil, written.err[1])
   assert(Fs.remove_tree(dir))
 end
 
@@ -821,7 +821,7 @@ local function test_to_refuses_what_it_cannot_write()
       { "SELECT '{\"a\":' || char(10) || '1}' AS _json", "row 1: _json is not a JSON object's text on one line" },
   }) do
     local code, written = run(dir, { "--to", "ndjson", support.nth(case, 1), "-", "--as", "csv" }, "a\n1\n")
-    assert(code == 1 and support.nth(written.err, 1):find(support.nth(case, 2), 1, true) ~= nil, tostring(written.err[1]))
+    assert(code == 5 and support.nth(written.err, 1):find(support.nth(case, 2), 1, true) ~= nil, tostring(written.err[1]))
     assert(written.summary == "", written.summary)
   end
   local code, written = run(dir, { "--to", "xml", "SELECT 1", "-", "--as", "csv" }, "a\n1\n")
@@ -886,7 +886,7 @@ local function test_a_file_reads_a_sqlite_database_as_itself()
   assert(code == 2 and support.nth(written.err, 1):find("unknown extension .db", 1, true) ~= nil and
       support.nth(written.err, 1):find("does not open with its header", 1, true) ~= nil, written.err[1])
   code, written = run(dir, { "SELECT 1", dir .. "/none.db" })
-  assert(code == 1 and support.nth(written.err, 1):find("none.db: No such file", 1, true) ~= nil, written.err[1])
+  assert(code == 5 and support.nth(written.err, 1):find("none.db: No such file", 1, true) ~= nil, written.err[1])
   assert(Fs.remove_tree(dir))
 end
 

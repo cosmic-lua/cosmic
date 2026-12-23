@@ -10,6 +10,7 @@ local Node = require("internal.build.syntax_node")
 local Types = require("lang.types")
 local Programs = require("lang.check_programs")
 local TreeProgram = require("internal.build.tree_program")
+local Withheld = require("internal.build.withheld")
 local Scopes = require("lang.scopes")
 local StandardMeant = require("internal.build.standard_meant")
 local Test = require("cosmic.test")
@@ -1194,6 +1195,26 @@ end
 local function test_a_missing_module_with_no_candidate_gets_no_hint()
   local bare = { "use.tl", "local m = require(\"nope\")\nreturn m\n" }
   assert(refusal_of({ { "b/m.tl", "return 2\n" }, bare }, "use") == "the project has no module `nope`")
+end
+
+--- The fix of a `require` of a library the language declares: one a program has is a global to use directly, and one that
+--- `adjust` takes away (as a build does `io`) is not, though no catalog of the replacements is loaded here.
+local function test_a_withheld_library_is_never_said_to_be_used_directly()
+  assert(package.loaded["cosmic.removed"] == nil, "the catalog's words stand for the checker's, so this tests nothing")
+  local function fix_of(name: string): string
+    local index = Driver.index({ { "use.tl", "local m = require(\"" .. name .. "\")\nprint(m)\n" } }, nothing)
+    local build = Driver.new({
+      globals = { Driver.declarations("std", "std.d.tl", Programs.library, {}) },
+      adjust = Withheld.adjust, external = {}, types = false, library = { math = true, io = true },
+    })
+    build:provide(Driver.files(index))
+    local first = assert(assert(build:result("use", true)).errors[1])
+    assert(first.code == "require_unknown" and not first.removed, first.code)
+    return first.fix
+  end
+  assert(fix_of("math"):find("`math` is a global the language declares", 1, true) == 1, fix_of("math"))
+  assert(fix_of("io"):find("use it directly", 1, true) == nil, fix_of("io"))
+  assert(fix_of("io"):find("`cosmic docs` lists them", 1, true) ~= nil, fix_of("io"))
 end
 
 local function test_a_hint_names_only_what_the_file_may_require()

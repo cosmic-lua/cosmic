@@ -9,9 +9,9 @@
 --- Like `cosmic json` it prints no summary: its standard output is data
 --- (a listing, the paths written) for a pipe or a `$(...)`, and its exit
 --- status says how it went: 0 done, 1 a member that is not in the
---- archive, a name `--json` cannot write, or files that `extract` or `create` would overwrite without
+--- archive, or files that `extract` or `create` would overwrite without
 --- `--force`, 2 a command line it refuses, 5 an archive, an input or an
---- output it cannot use, or an archive it will not unpack. Complaints go
+--- output it cannot use, a name `--json` cannot write, or an archive it will not unpack. Complaints go
 --- to standard error. Its spec's
 --- `bare = true` makes it one of the bare verbs (internal/build/bare.tl).
 
@@ -229,7 +229,7 @@ local function list(file: string, as_json: boolean, to: verb.Io): Outcome
         rows[#rows + 1] = row
       end
       local encoded, encode_why = Json.encode(Json.array(rows), { layout = "expanded" })
-      if encoded == nil then return fail(bare.failed, tostring(encode_why)) end
+      if encoded == nil then return fail(bare.undone, tostring(encode_why)) end
       text = encoded .. "\n"
     else
       local lines: mut {string} = {}
@@ -912,7 +912,7 @@ local standard: verb.Io = {
 }
 
 --- Runs the subcommand Flags.dispatch read (`read`), reading and writing through `to`: returns the exit code: 0
---- done, 1 a member that is not there, a name JSON cannot hold or files that would be overwritten, 2 a command line it refuses, 5 a file it
+--- done, 1 a member that is not there or files that would be overwritten, 2 a command line it refuses, 5 a name JSON cannot hold or a file it
 --- cannot read, pack, unpack or write.
 local function run_read(read: verb_spec.Read, to: verb.Io): integer
   local complain = bare.complainer("archive", to.err)
@@ -984,7 +984,7 @@ verb.spec = {
   parsed = function(read: verb_spec.Read): integer return run_read(read, standard) end,
   bare = true,
   takes = "a subcommand and its paths",
-  exits = "`archive` prints its listing or the paths it wrote, and exits 0 when done, 1 for a member that is not there, a name JSON cannot hold or files it would overwrite, 2 for a command line it refused, 5 for a file it could not read, pack or write, or an archive it refused to unpack.",
+  exits = "`archive` prints its listing or the paths it wrote, and exits 0 when done, 1 for a member that is not there or files it would overwrite, 2 for a command line it refused, 5 for a file it could not read, pack or write, a name JSON cannot hold, or an archive it refused to unpack.",
   passthrough = "its output is data for a pipe, so its exit status is the verdict (cmd/cosmic/archive_test.tl)",
 }
 

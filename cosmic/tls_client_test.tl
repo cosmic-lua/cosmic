@@ -7,6 +7,7 @@
 
 local Array = require("cosmic.array")
 local Clock = require("cosmic.clock")
+local Testing = require("cosmic.clock.testing")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Stream = require("cosmic.stream")
@@ -203,6 +204,36 @@ end
 local function test_a_dial_whose_certificate_does_not_verify_tries_no_other_address()
   local failed, taken = dialed_twice(0, B, trusting())
   assert(failed:find("certificate", 1, true) ~= nil and taken == 1, failed .. ", " .. tostring(taken) .. " connections")
+end
+
+--- `connect_ns` bounds the handshake with the rest of the dial where
+--- `timeout_ns` would not, and no read of the connection made.
+local function test_connect_ns_bounds_a_dials_handshake_and_no_read_after()
+  local time <close> = Testing.hold()
+  local certs = Tls.certs(Tls.static({ A }))
+  local silent = true
+  Net.with_loopback(function(conn: Net.Conn)
+    if silent then
+      local _, _ = Clock.sleep(Clock.seconds(60))
+      return
+    end
+    if not conn:serve_tls(certs) then return end
+    local _, _ = Clock.sleep(Clock.seconds(10))
+    local _, _ = conn:write("hi")
+  end, function(port: integer)
+    for _, timeout_ns in ipairs({ 0, Clock.seconds(30) }) do
+      silent = true
+      local opts: Net.DialOptions = { addresses = { "127.0.0.1" }, tls = trusting(), connect_ns = Clock.seconds(3),
+        timeout_ns = if timeout_ns > 0 then timeout_ns else nil end }
+      local began = time:passed()
+      local none, why = Net.dial("localhost", port, opts)
+      local took = time:passed() - began
+      assert(none == nil and why.kind == "timeout" and took == Clock.seconds(3), tostring(why) .. ", " .. tostring(took))
+      silent = false
+      local conn <close> = assert(Net.dial("localhost", port, opts))
+      assert(Test.chunk(conn) == "hi")
+    end
+  end)
 end
 
 local function test_starttls_secures_a_connection_from_both_sides()

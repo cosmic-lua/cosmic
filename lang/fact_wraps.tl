@@ -7,7 +7,9 @@
 --- * `place` is the place as the program writes it;
 --- * `strings`, `classes`, and `tag` and `tags` are what it concluded of an enum, of the classes (their tables, whose
 ---   metatable a value there has) and of the field and values that tell a union's members apart, each nil where it
----   concluded nothing (`tags` is the values joined by ",", a string constant a hook keeps the set of);
+---   concluded nothing (`tags` is the values joined by ",", a string constant a hook keeps the set of). Where no tag tells
+---   the members apart but a field each alone has does, `tag` is "" and `tags` those fields: a table
+---   there has one of them;
 --- * `at` is `<file>:<line>:<column>` of the read, since the place cannot be found from the call: a read at a `return`
 ---   is a tail call, which leaves no frame to ask.
 ---
@@ -332,7 +334,7 @@ function FactWraps.once(narrowed: {Check.Narrowed}, chunk: Ast.Chunk): {Check.Na
     if root ~= nil and root >= 0 then
       keys[id] = table.concat({
         tostring(root), n.text, table.concat(n.taken, ","), table.concat(n.strings or {}, ","),
-        table.concat(n.classes or {}, ","), n.tag or "", table.concat(n.tags or {}, ","),
+        table.concat(n.classes or {}, ","), n.tag or "", table.concat(n.tags or n.present or {}, ","),
       }, "\0")
     end
   end
@@ -355,9 +357,13 @@ function FactWraps.arguments(n: Check.Narrowed, at: string): string
   if classes ~= nil then
     table_classes = "{" .. table.concat(classes, ", ") .. "}"
   end
+  local tag, tags = n.tag, n.tags
+  if n.present ~= nil then
+    tag, tags = "", n.present
+  end
   return table.concat({
-    quoted(table.concat(n.taken, ",")), quoted(n.text), strings_or_nil(n.strings), table_classes, quoted_or_nil(n.tag),
-    joined_or_nil(n.tags), quoted(at),
+    quoted(table.concat(n.taken, ",")), quoted(n.text), strings_or_nil(n.strings), table_classes, quoted_or_nil(tag),
+    joined_or_nil(tags), quoted(at),
   }, ", ")
 end
 
