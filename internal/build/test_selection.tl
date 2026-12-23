@@ -292,7 +292,8 @@ end
 --- Whether one test module is named by a selector. A module name and its
 --- source path match exactly; a directory matches only at a `/` boundary.
 --- This keeps `test foo` from also selecting `foobar_test.tl`. A selector
---- naming one test (`split`) matches its module only exactly.
+--- naming one test (`split`) matches its module only exactly. [`TestSelection.matching`] answers the same for many
+--- selectors at once: change both together.
 function TestSelection.matches(selector: string, path: string, file: string): boolean
   local parts = TestSelection.split(selector)
   selector = normalized(parts.module)
@@ -321,20 +322,16 @@ function TestSelection.matching(index: TestSelection.Index, path: string, file: 
   for _, one in ipairs(index.named[path] or {}) do
     out[#out + 1] = one
   end
-  if file ~= path then
-    for _, one in ipairs(index.named[file] or {}) do
-      out[#out + 1] = one
-    end
+  for _, one in ipairs(index.named[file] or {}) do
+    out[#out + 1] = one
   end
-  -- The directories that hold the file, and the root, which no selector that names a test chooses by.
+  -- The directories that hold the file, the root last. A selector that names a test never matches by a directory.
   local directory = file
   while directory ~= "." do
     directory = Fs.dirname(directory)
     if directory == "/" then directory = "." end
-    if directory ~= path then
-      for _, one in ipairs(index.named[directory] or {}) do
-        if one.test == nil then out[#out + 1] = one end
-      end
+    for _, one in ipairs(index.named[directory] or {}) do
+      if one.test == nil then out[#out + 1] = one end
     end
   end
   return out

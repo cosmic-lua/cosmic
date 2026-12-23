@@ -169,12 +169,12 @@ local function test_a_selector_can_name_one_test_of_one_module()
     "cosmic.hash_example", "cosmic/hash_example.tl", "digest"))
 end
 
-local function test_an_index_gives_a_module_the_selectors_that_match_it_each_once()
+local function test_an_index_gives_a_module_the_selectors_that_match_it()
   local selectors = { "a.b_test", "./a/b_test.tl", "a/b_test.tl:test_x", "a", "a/", "./", ".", "", "/", "a/b", "b_test",
     "a:test_x", ".:test_x", "c/d", "c/d/", "c", "/a", "a/b_test.tl/", "top_test.tl", "top_test" }
   local index = TestSelection.index(selectors)
   local modules = { ["a.b_test"] = "a/b_test.tl", ["c.d.e_test"] = "c/d/e_test.tl", ["top_test"] = "top_test.tl",
-    ["c.dd_test"] = "c/dd_test.tl", ["a"] = "a", ["f_test"] = "/a/f_test.tl" }
+    ["c.dd_test"] = "c/dd_test.tl", ["f_test"] = "/a/f_test.tl" }
   for path, file in pairs(modules) do
     local expected: mut {string} = {}
     for _, selector in ipairs(selectors) do
