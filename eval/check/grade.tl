@@ -683,8 +683,8 @@ end
 
 --- Starts `./<name> <args>` in the empty directory, its output kept in
 --- the arena as `log` (check-serve.out by default), and waits up to
---- 5 s for the line naming the port it listens on. Returns the server
---- and its port, or nil once it has failed.
+--- 5 s for the line naming the port it listens on, or until it ends.
+--- Returns the server and its port, or nil once it has failed.
 local function serves(g: Grade, args: {string}, log?: string): Served?
   local what = g.name .. " " .. table.concat(args, " ")
   local out_path = g.logs .. "/" .. (log or "check-serve.out")
@@ -699,7 +699,11 @@ local function serves(g: Grade, args: {string}, log?: string): Served?
     return nil
   end
   local deadline = Clock.monotonic_ns() + Clock.seconds(5)
-  while Clock.monotonic_ns() < deadline do
+  local over = false
+  while not over and Clock.monotonic_ns() < deadline do
+    -- Asked before the read, so what it printed as it ended is seen.
+    local state, _ = server:try_wait()
+    over = state ~= nil and state.finished
     local text, _ = Fs.read(out_path)
     local found: string? = nil
     if text ~= nil then found = text:match("listening on 127%.0%.0%.1:(%d+)\n") end
@@ -711,7 +715,8 @@ local function serves(g: Grade, args: {string}, log?: string): Served?
     local _, _ = Clock.sleep(Clock.ms(5))
   end
   local text, _ = Fs.read(out_path)
-  fail(g, what .. " printed no 'listening on 127.0.0.1:<port>' line in 5s: " ..
+  fail(g, what .. (if over then " ended with" else " printed" end) ..
+      " no 'listening on 127.0.0.1:<port>' line" .. (if over then ": " else " in 5s: " end) ..
       first_line(text or ""))
   local _, _ = server:close()
   return nil
@@ -1474,14 +1479,15 @@ local function barrier(w: string, me: string, other: string): {string}
       " ] && /bin/sleep 0.1")
 end
 
---- Three jobs at the default bound of two: the first two wait for each
---- other, so they end ok only when they run at once, and the third starts
---- only after one of them has ended (the bound is not ignored).
+--- Three jobs at the default bound of two: two wait for each other, so
+--- they end ok only when they run at once, and the last to start, any of
+--- the three, starts only after another has ended (the bound is not
+--- ignored).
 local function jobs_parallel(g: Grade, w: string)
   jobfile(g, "w/par.json", {
     one = { cmd = barrier(w, "one", "two") },
     two = { cmd = barrier(w, "two", "one") },
-    three = { cmd = sh(": > " .. w .. "/three.ran") },
+    three = { cmd = sh("/bin/sleep 0.1") },
   })
   local started = Clock.monotonic_ns()
   local args = { "run", "w/par.json" }
@@ -1512,14 +1518,15 @@ local function jobs_parallel(g: Grade, w: string)
   end
   check(g, #spans == 3 and most == 2, "report offsets show at most and at least two at once",
     tostring(#spans) .. " spans, " .. tostring(most) .. " at once")
-  -- The bound is two: the third starts only once one of the first two has ended (5 ms of slack: the
+  -- The bound is two, whichever two go first: the last to start waits for an end (5 ms of slack: the
   -- report is in whole milliseconds).
-  local first_end = math.min(number_of(field(report["one"], "end_ms")) or 0,
-    number_of(field(report["two"], "end_ms")) or 0)
-  local third_start = number_of(field(report["three"], "start_ms"))
-  check(g, third_start ~= nil and third_start + 5 >= first_end,
-    "the third job started at " .. shown(third_start) .. " ms, before either of two ended (first end " ..
-      tostring(first_end) .. " ms)", "a bound of two lets the third start only when one has ended")
+  local last_start, first_end = 0.0, math.huge
+  for _, span in ipairs(spans) do
+    last_start = math.max(last_start, span.start)
+    first_end = math.min(first_end, span.finish)
+  end
+  check(g, last_start + 5 >= first_end, "the last job started at " .. shown(last_start) ..
+      " ms, and the first to end did at " .. shown(first_end) .. " ms", "a bound of two makes the third job wait")
 end
 
 local function jobs(g: Grade)

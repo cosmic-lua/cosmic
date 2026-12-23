@@ -128,6 +128,8 @@ local Net = require("cosmic.net")
 local type TsStatus = require("cosmic.tailscale.node")
 local Identities = require("cosmic.web.identity")
 local Request = require("cosmic.web.request")
+local Poll = require("cosmic.poll")
+local Waits = require("internal.cosmic.waits")
 local String = require("cosmic.string")
 local Response = require("cosmic.web.response")
 local Tailscale = require("cosmic.tailscale")
@@ -339,11 +341,32 @@ local function daemon_asks(given?: Tailscale.Client): Whois, SelfKey
   end
 end
 
+--- A look at which node the daemon is, under way: what the requests that
+--- came meanwhile wait on, and what it came to.
+local class Looking
+  done: Poll.Notifier
+  began_ns: integer
+  --- It said which node.
+  mut settled: boolean
+  --- Why it could not. Neither where the request that looked was ended or
+  --- cancelled first.
+  mut failure?: Failure
+  mut over: boolean
+
+  function __close(self)
+    self.over = true
+    self.done:notify_all()
+  end
+end
+
 --- `whois`, each reply kept for `cache_ns` under its address and `at`
 --- (a Service's name, or the address here the peer reached), whose
 --- capabilities are its own. With `self_key`, no reply is kept past a
 --- change of the node it names, noticed by the first request
---- `look_ns` after the last look.
+--- `look_ns` after the last look, nor one after which the daemon was
+--- another node than at the last look. Not told apart is a daemon that
+--- switched away since that look and back in the moment between its reply
+--- and its key. The requests that come during a look share it.
 local function keeping(whois: Whois, cache_ns: integer, self_key?: SelfKey): Whois
   if cache_ns == 0 then return whois end
   -- Peers and strangers apart, so that addresses off the tailnet,
@@ -356,13 +379,19 @@ local function keeping(whois: Whois, cache_ns: integer, self_key?: SelfKey): Who
   -- Counts the nodes this daemon has been: a reply asked for under one
   -- is not kept under the next.
   local turn = 0
-  -- Drops what is kept where the daemon is another node now.
-  local function settle(look: SelfKey): (true) | (nil, Failure)
-    local now = Clock.monotonic_ns()
-    local last = seen_ns
-    if last ~= nil and now - last < look_ns then return true end
+  -- Counts the replies that came from another node than the last look saw.
+  local doubts = 0
+  -- Asks which node the daemon is, and drops what is kept where it is
+  -- another. False where a doubt came meanwhile: the daemon may have been
+  -- asked before it.
+  local function looked(look: SelfKey): (boolean) | (nil, Failure)
+    local now, doubted = Clock.monotonic_ns(), doubts
     local found, why = look()
     if found == nil then return nil, why end
+    if doubted ~= doubts then return false end
+    -- A later look has ended first.
+    local last = seen_ns
+    if last ~= nil and last > now then return true end
     if found ~= node_key then
       node_key, turn = found, turn + 1
       peers.entries, peers.held = {}, 0
@@ -370,6 +399,39 @@ local function keeping(whois: Whois, cache_ns: integer, self_key?: SelfKey): Who
     end
     seen_ns = now
     return true
+  end
+  local looking: Looking? = nil
+  -- [`looked`], where the last look is `look_ns` old: by one request for
+  -- all that come within `look_ns` of its begin.
+  local function settle(look: SelfKey): (true) | (nil, Failure)
+    while true do
+      local now = Clock.monotonic_ns()
+      local last = seen_ns
+      if last ~= nil and now - last < look_ns then return true end
+      local under_way = looking
+      if under_way ~= nil and not under_way.over and now - under_way.began_ns < look_ns and Poll.in_task() then
+        local waited, cut = under_way.done:wait()
+        if not waited then return nil, cut end
+        if under_way.settled and seen_ns ~= nil then return true end
+        local failure = under_way.failure
+        if failure ~= nil then return nil, failure end
+      else
+        local mine <close>: Looking = { done = Poll.notifier(), began_ns = now, settled = false, failure = nil,
+          over = false }
+        looking = mine
+        local ok, why = looked(look)
+        if ok == nil then
+          -- A cancel is this request's, not the daemon's: one that waits looks itself.
+          local cancelled = Waits.cancelled
+          if cancelled == nil or not cancelled() then mine.failure = why end
+          return nil, why
+        end
+        if ok then
+          mine.settled = true
+          return true
+        end
+      end
+    end
   end
   return function(address: string, at?: string): (Tailscale.WhoIs | false) | (nil, Failure)
     if self_key ~= nil then
@@ -383,6 +445,16 @@ local function keeping(whois: Whois, cache_ns: integer, self_key?: SelfKey): Who
     local asked_in = turn
     local who, why = whois(address, at)
     if who == nil then return nil, why end
+    if self_key ~= nil then
+      -- A stranger's reply carries no key, so it takes a look of its own.
+      local key = if who ~= false then who.self_key else self_key() end
+      if key ~= node_key then
+        -- The daemon is another node than the last look saw: the next request looks.
+        seen_ns, doubts = nil, doubts + 1
+        return who
+      end
+    end
+    -- The key is read after the reply, so a reply from before a switch may have the key from after it.
     if asked_in ~= turn then return who end
     local into = if who ~= false then peers else strangers end
     local other = if who ~= false then strangers else peers end

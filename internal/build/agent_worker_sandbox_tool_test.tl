@@ -108,6 +108,7 @@ local function test_a_refused_write_names_the_cap_the_worker_was_started_under()
   local dir = assert(Fs.absolute(assert(Fs.mkdtemp("agent-worker-"))))
   assert(Fs.mkdirs(dir .. "/bin"))
   assert(Fs.mkdirs(dir .. "/cosmic"))
+  assert(Fs.mkdirs(dir .. "/sub/.git"))
   assert(Fs.write(dir .. "/bin/cosmic-bootstrap", "x"))
   local code = "local Host = require(\"cosmic.agent.host\")\nHost.write(\"cosmic/x.tl\", \"x\")\n"
   local w = Worker.new()
@@ -126,6 +127,34 @@ local function test_a_refused_write_names_the_cap_the_worker_was_started_under()
   assert(tostring(told["error"]):find("^run.tl:2: write: cosmic/x.tl: .*%-%-grant cosmic:rwc") ~= nil, shown(told))
   local outside = assert(Worker.run(w, "Fs.append(\"/usr/x.tl\", \"x\")!\n", { cwd = dir, policy = p, seconds = 60 }))
   assert(outside["ok"] == false and tostring(outside["error"]):find("--grant", 1, true) == nil, shown(outside))
+  -- So does a rename into what is held, or out of it, which fails as one between two file systems; one between two that
+  -- are not held names no grant.
+  assert(Fs.write(dir .. "/free.tl", "x"))
+  assert(Fs.write(dir .. "/cosmic/held.tl", "x"))
+  for _, code_of in ipairs({ "Fs.rename(\"free.tl\", \"cosmic/b.tl\")!\n", "Fs.rename(\"cosmic/held.tl\", \"b.tl\")!\n" }) do
+    local moved = assert(Worker.run(w, code_of, { cwd = dir, policy = p, seconds = 60 }))
+    assert(moved["ok"] == false and tostring(moved["error"]):find("--grant cosmic:rwc", 1, true) ~= nil and
+        tostring(moved["error"]):find("write the file at its new path", 1, true) ~= nil, shown(moved))
+  end
+  -- The launcher, which no grant reopens, gets no such advice, even where the other name has a grant.
+  for _, from in ipairs({ "free.tl", "cosmic/held.tl" }) do
+    local launcher = assert(Worker.run(w, "Fs.rename(\"" .. from .. "\", \"bin/cosmic\")!\n",
+      { cwd = dir, policy = p, seconds = 60 }))
+    local kept = tostring(launcher["error"])
+    assert(launcher["ok"] == false and kept:find("no --grant", 1, true) ~= nil and
+        kept:find("write the file", 1, true) == nil, shown(launcher))
+  end
+  -- Nor does a repository below: the --uncap that reopens it lifts its hold, so the rename itself works then.
+  local below = assert(Worker.run(w, "Fs.rename(\"free.tl\", \"sub/.git/x\")!\n", { cwd = dir, policy = p, seconds = 60 }))
+  local uncap = tostring(below["error"])
+  assert(below["ok"] == false and uncap:find("--uncap", 1, true) ~= nil and
+      uncap:find("write the file", 1, true) == nil, shown(below))
+  -- A name that holds the words of a rename is not taken for another path.
+  local odd = assert(Worker.run(w, "Fs.rename(\"free.tl\", \"/usr/a: rename to cosmic/b\")!\n",
+    { cwd = dir, policy = p, seconds = 60 }))
+  assert(odd["ok"] == false and tostring(odd["error"]):find("--grant", 1, true) == nil, shown(odd))
+  local away = assert(Worker.run(w, "Fs.rename(\"free.tl\", \"/usr/b.tl\")!\n", { cwd = dir, policy = p, seconds = 60 }))
+  assert(away["ok"] == false and tostring(away["error"]):find("--grant", 1, true) == nil, shown(away))
   -- What stands before the path names no other: here the place of an error of a held module.
   local placed = assert(Worker.run(w, "error(\"cosmic/x.tl:7: /usr/x.tl: Read-only file system\", 0)\n",
     { cwd = dir, policy = p, seconds = 60 }))
@@ -141,6 +170,13 @@ local function test_a_refused_write_names_the_cap_the_worker_was_started_under()
   local wrote = assert(Worker.run(w, code, { cwd = dir, policy = open, seconds = 60 }))
   local made, _ = Fs.read(dir .. "/cosmic/x.tl")
   assert(wrote["ok"] == true and made == "x", shown(wrote))
+  -- What a refused rename says to do works under that grant, and the rename itself does not.
+  local still = assert(Worker.run(w, "Fs.rename(\"free.tl\", \"cosmic/c.tl\")!\n",
+    { cwd = dir, policy = open, seconds = 60 }))
+  assert(still["ok"] == false and Fs.read(dir .. "/free.tl") == "x", shown(still))
+  local copied = assert(Worker.run(w, "Fs.write(\"cosmic/b.tl\", Fs.read(\"free.tl\")!)!\nFs.remove(\"free.tl\")!\n",
+    { cwd = dir, policy = open, seconds = 60 }))
+  assert(copied["ok"] == true and Fs.read(dir .. "/cosmic/b.tl") == "x", shown(copied))
   -- Such an error of a path the grant reopened is not told as held.
   local other = assert(Worker.run(w, "error(\"cosmic/x.tl: Read-only file system\")\n", { cwd = dir, policy = open, seconds = 60 }))
   assert(other["ok"] == false and tostring(other["error"]):find("--grant", 1, true) == nil, shown(other))

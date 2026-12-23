@@ -761,6 +761,9 @@ local function test_todos_takes_a_command_and_an_overlay_of_items(tmp: string)
   assert(bare.code == 0 and bare.stdout == alone.stdout, bare.stdout .. bare.stderr)
   local oldest = invoke.run({ "todos", "--oldest" }, { cwd = root, env = env })
   assert(oldest.code == 0 and oldest.stdout == alone.stdout, oldest.stdout .. oldest.stderr)
+  local json = invoke.run({ "todos", "--json" }, { cwd = root, env = env })
+  assert(json.code == 0 and json.stdout:find('^{"last":1,"line":1,"path":"a.tl","text":"[^\n]+"}\n$') ~= nil,
+    json.stdout .. json.stderr)
   for _, word in ipairs({ "list", "a.tl" }) do
     local late = invoke.run({ "todos", "--oldest", word }, { cwd = root, env = env })
     assert(late.code == 2 and late.stdout == "" and late.stderr:find("name the command first", 1, true) ~= nil, late.stderr)
@@ -788,6 +791,11 @@ local function test_todos_takes_a_command_and_an_overlay_of_items(tmp: string)
   assert(stale.code == 0 and stale.stdout:find("json-skip-bom", 1, true) ~= nil and
       stale.stdout:find("cosmic/json_test.tl; the tree has cosmic/json/json_test.tl", 1, true) ~= nil and
       stale.stdout:find("sandbox-hold-ports", 1, true) == nil, stale.stdout .. stale.stderr)
+  -- With `--json` the items are left out, so a search that finds no TODO finds nothing.
+  local lines = invoke.run({ "todos", "--overlay", overlay, "list", "--json" }, { cwd = root, env = env })
+  assert(lines.code == 0 and lines.stdout == json.stdout, lines.stdout .. lines.stderr)
+  local nothing = invoke.run({ "todos", "--overlay", overlay, "list", "--json", "windows" }, { cwd = root, env = env })
+  assert(nothing.code == 1 and nothing.stdout == "", nothing.stdout .. nothing.stderr)
   -- With no overlay, the TODOs alone are listed.
   assert(alone.stdout:find("json-skip-bom", 1, true) == nil, alone.stdout)
   local through_env = invoke.run({ "todos", "list" }, { cwd = root,
