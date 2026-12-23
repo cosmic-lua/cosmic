@@ -1180,6 +1180,19 @@ local function test_a_snippet_checks_a_file_it_wrote_without_running_it()
   assert(deep["ok"] ~= true and tostring(deep["error"]):find("util.tl:3:", 1, true) ~= nil, shown(deep))
   local after = run(w, "local U = require(\"util\")\nreturn { n = U.twice(2) }\n", nil, dir)
   assert(after["refused"] ~= nil, shown(after))
+  -- A file whose grammar is refused is told of the modules it does not require in the same answer, each once, and of no
+  -- name that is no module.
+  assert(Fs.write(dir .. "/top.tl", "type Row = {n: integer}\nlocal a = Fs.read(\"a\")\nlocal b = Fs.read(\"b\")\n" ..
+      "local c = Shell.find(\".\")\nreturn { a, b, c, Zork }\n"))
+  local both = tostring(run(w, "Host.check(\"top.tl\")\n", nil, dir)["error"])
+  assert(both:find("(bare_declaration)", 1, true) ~= nil and both:find("top.tl: a file requires each module it uses: add at its " ..
+      "top `local Fs = require(\"cosmic.fs\")`, `local Shell = require(\"cosmic.shell\")`", 1, true) ~= nil, both)
+  assert(both:find("zork", 1, true) == nil, both)
+  -- The require is told once where its name's own line does not give it.
+  assert(Fs.write(dir .. "/top.tl", "return Fs.read(\"a\")\n"))
+  local scoped = tostring(run(w, "Host.check(\"top.tl\")\n", nil, dir)["error"])
+  local _, times = scoped:gsub("require%(\"cosmic%.fs\"%)", "")
+  assert(scoped:find("(unknown_variable)", 1, true) ~= nil and times == 1, scoped)
   local gone = run(w, "Host.check(\"none.tl\")\n", nil, dir)
   assert(gone["ok"] ~= true, shown(gone))
   worker_close(w)
