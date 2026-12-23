@@ -27,7 +27,8 @@ local Hash = require("cosmic.hash")
 local Project = require("cosmic.project")
 local sys = require("cosmic.sys")
 
-local cache_dir, dirname, mkdirs, put = Fs.cache_dir, Fs.dirname, Fs.mkdirs, Fs.put
+local cache_dir = Fs.cache_dir
+local dirname, mkdirs, put = Fs.dirname, Fs.mkdirs, Fs.put
 local stat, mkdir, getuid = sys.stat, sys.mkdir, sys.getuid
 local hex_sha256 = Hash.hex_sha256
 local project_directory = Project.directory
