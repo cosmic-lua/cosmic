@@ -407,6 +407,17 @@ local function still_absent(directory: string, names: string): boolean
   local listing = listing_of(directory)
   if listing.gone then return true end
   local entries = listing.names
+  -- Lowered all at once: most directories hold none of the names asked for in them.
+  local maybe = entries == nil
+  if entries ~= nil then
+    for name in names:lower():gmatch("[^\n]+") do
+      if entries[name] ~= nil then
+        maybe = true
+        break
+      end
+    end
+  end
+  if not maybe then return true end
   for name in names:gmatch("[^\n]+") do
     if entries == nil or entries[name:lower()] ~= nil then
       local st, _ = Fs.stat(directory .. "/" .. name)
