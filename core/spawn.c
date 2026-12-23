@@ -1675,7 +1675,9 @@ static bool shows (const char *from, const char *at, const char *path, const cha
  * that a writable path placed above it gives more than its own bind does
  * (`held`), a cap's bind among them: the directories between the two are
  * made mount points (core/sandbox_root.c's `hold_way`), and so are those
- * above the upper path, where another writable one is above it. Returns 0
+ * above the upper path, where another writable one is above it. One of
+ * some other directory, placed there, is not held: what the upper path
+ * has at that name on the host is the upper path's to give. Returns 0
  * or ENOMEM. */
 static int settle_names (const struct spawn_options *o, struct spawn_root *r) {
   struct placed_name *placed = cosmic_malloc((size_t)o->unveil_count * sizeof *placed);
@@ -1700,6 +1702,7 @@ static int settle_names (const struct spawn_options *o, struct spawn_root *r) {
   for (int i = o->unveil_count; i-- > 0;) {
     struct sandbox_file_id *id = &r->resolved_ids[i];
     if (id->by < 0 || !o->unveiled_writable[id->by]) continue;
+    if (!id->shown && !o->unveiled_over[i]) continue;
     id->held = id->holds || !o->unveiled_writable[i] ||
                (o->unveiled_noexec[i] && !o->unveiled_noexec[id->by]);
     if (id->held) r->resolved_ids[id->by].holds = true;

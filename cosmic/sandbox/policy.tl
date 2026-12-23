@@ -63,7 +63,8 @@ local record rules
     --- the root's others). A grant on a directory reaches what is beneath
     --- it, so a grant beneath another takes nothing away: a cap does. Only
     --- under `isolate` file does one that may not be written, or not run,
-    --- hold its path so beneath one that may, and the directories between
+    --- hold its path so beneath one that may (not one shown there `from`
+    --- elsewhere), and the directories between
     --- the two may then not be renamed or removed, and a file renamed out
     --- of one is copied (EXDEV), as with those above a cap. The core a start
     --- grants a program of its own to run by is such a one, so where a grant
