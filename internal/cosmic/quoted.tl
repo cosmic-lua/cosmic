@@ -14,7 +14,7 @@ function quoted.line(text: string): string
   if #text > 400 then
     local last = 400
     -- A character the cut would split goes whole.
-    while last > 397 and (text:byte(last + 1) or 0) & 0xc0 == 0x80 do last = last - 1 end
+    while last > 397 and ((text:byte(last + 1) or 0) & 0xc0) == 0x80 do last = last - 1 end
     cut = text:sub(1, last) .. "..."
   end
   local out = ("%q"):format(cut):gsub("\\\n", "\\n")

@@ -105,7 +105,7 @@ local function named_by(path: string, search: string): {string}
   local out: mut {string} = {}
   local st, _ = stat(path)
   -- A file no one may run starts nothing.
-  if st == nil or st.kind ~= "file" or st.mode & 0x49 == 0 then return out end
+  if st == nil or st.kind ~= "file" or (st.mode & 0x49) == 0 then return out end
   local head = bytes_at(path, HEAD_MAX, 0)
   if head == nil then return out end
   local line = head:sub(1, SHEBANG_MAX):match("^#![ \t]*([^\n]*)")

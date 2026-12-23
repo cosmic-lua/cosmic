@@ -1370,7 +1370,7 @@ local class Node is WebTailnet.Node
     end
     -- SYN without ACK. The rest rides on a connection, which may be one
     -- the node itself made from this port.
-    if header.packet:byte(header.first + 13)! & 0x12 ~= 0x02 then return false end
+    if (header.packet:byte(header.first + 13)! & 0x12) ~= 0x02 then return false end
     return string.unpack(">I2", header.packet, header.first + 2) == peerapi.port and
       self:own_address(#header.destination) == header.destination
   end

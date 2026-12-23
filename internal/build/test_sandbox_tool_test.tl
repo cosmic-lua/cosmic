@@ -189,7 +189,7 @@ local function test_a_plan_gives_the_tree_at_tree_and_the_scratch_at_its_padded_
   assert(own_cores.env["COSMIC_PORTABLE_CACHE"] == test_sandbox.scratch .. "/cores",
     tostring(own_cores.env["COSMIC_PORTABLE_CACHE"]))
   local cores = assert(sys.stat(scratch .. "/cores"))
-  assert(cores.kind == "dir" and cores.mode & 511 == 448, tostring(cores.mode))
+  assert(cores.kind == "dir" and (cores.mode & 511) == 448, tostring(cores.mode))
   assert(not support.holds(own_cores.writes, tmp .. "/caches/cores") and
       support.holds(own_cores.reads, stamp))
   inputs.cache_paths = {}

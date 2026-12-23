@@ -828,9 +828,9 @@ local function test_a_json5_big_number_holds_its_rfc_text()
   local v = assert(Json.decode_array(text, { json5 = true, big_numbers = true }))
   assert(encoded(v) == "[4722366482869645213695,-18446744073709551616,123456789012345678901234567890,0.5e400,5e400]",
     encoded(v))
-  assert(Json.number_of(v[1]) == 4722366482869645213695.0 and Json.number_of(v[2]) == -2.0 ^ 64)
+  assert(Json.number_of(v[1]) == 4722366482869645213695.0 and Json.number_of(v[2]) == -(2.0 ^ 64))
   assert(Json.integer_of(v[2]) == nil, "past an integer's range")
-  assert(#Json.diff(v[2]!, -2.0 ^ 64) == 0)
+  assert(#Json.diff(v[2]!, -(2.0 ^ 64)) == 0)
   local zeros = assert(Json.decode_array("[0x" .. string.rep("0", 1100) .. "1]", { json5 = true, big_numbers = true }))
   assert(encoded(zeros) == "[1]", "leading zeros are not counted")
   local long = assert(Json.decode_array("[0x1" .. string.rep("0", 1100) .. "]", { json5 = true, big_numbers = true }))
@@ -1099,7 +1099,7 @@ local function test_members_lists_what_a_walk_visits()
   bordered[5] = 5
   assert(Json.layout(bordered) == "hole", "a border is not the extent")
   local far = Json.members(Json.array({ [1 << 40] = 7 } as {any}) as {any: any}, true) -- declared: key_type -- checked: cast_refused*2
-  assert(far.layout == "array" and far.extent == 1 << 40 and #far.keys == 1)
+  assert(far.layout == "array" and far.extent == (1 << 40) and #far.keys == 1)
 end
 
 --- `check` agrees with `decode`, building nothing.
@@ -1196,7 +1196,7 @@ local function test_canonical_is_rfc_8785()
     { hex = "43143ff3c1cb0959", canonical = "1424953923781206.2" },
   }
   for _, sample in ipairs(samples) do
-    local bits = assert(math.tointeger(tonumber(sample.hex:sub(1, 8), 16))) << 32 |
+    local bits = (assert(math.tointeger(tonumber(sample.hex:sub(1, 8), 16))) << 32) |
       assert(math.tointeger(tonumber(sample.hex:sub(9), 16)))
     local f = string.unpack("<d", string.pack("<i8", bits))
     local got, _ = Json.canonical(("%.17g"):format(f))

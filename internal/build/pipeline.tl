@@ -95,8 +95,8 @@ local record Pipeline
     --- are told.
     mut lax?: boolean
     --- Whether the text is a chunk of `cosmic -e` (or `cosmic -`), run once and read by no one after: a
-    --- `c and x or y` (and_ternary) is let pass in it too. An agent's snippet is not one: it is told the rewrite, so the
-    --- model learns it.
+    --- `c and x or y` (and_ternary) and operators that mix without parentheses (mixed_operators) are let pass in it
+    --- too. An agent's snippet is not one: it is told the rewrite, so the model learns it.
     mut throwaway?: boolean
     --- The modules of the working directory's tree that the checked text requires, by module, each its file and its
     --- text: what `standard` read of the tree ([`internal.build.chunk_requires`]), and so what the text is checked with and what runs
@@ -1250,7 +1250,7 @@ local function alone_of(build: Driver.Build, module: string, file: string, optio
   -- What a chunk of `cosmic -e` returns is its exit code, which nothing requires and so no declaration needs to
   -- describe: the one error it is allowed, at every `return`, whatever it returns. A file is held as its tree holds it.
   local allowed: {string} = if declared_return == true then {}
-    elseif options.throwaway == true then { "export_not_declared", "and_ternary" }
+    elseif options.throwaway == true then { "export_not_declared", "and_ternary", "mixed_operators" }
     else { "export_not_declared" } end
   for _, line in ipairs(build:held(result, false, { checked = allowed })) do
     told[#told + 1] = line

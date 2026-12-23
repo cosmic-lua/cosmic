@@ -176,7 +176,7 @@ local function test_floor_and_ceil_return_an_integer_or_raise()
     for _, whole in ipairs({ 0, 7, -7, math.maxinteger, math.mininteger }) do
       assert(round(whole) == whole and math.type(round(whole)) == "integer", name .. " " .. tostring(whole))
     end
-    assert(round(-2.0 ^ 63) == math.mininteger and math.type(round(-2.0 ^ 63)) == "integer")
+    assert(round(-(2.0 ^ 63)) == math.mininteger and math.type(round(-(2.0 ^ 63))) == "integer")
   end
   assert(math.floor(1.5) == 1 and math.floor(-1.5) == -2 and math.ceil(1.5) == 2 and math.ceil(-1.5) == -1)
   assert(math.type(math.floor(1.5)) == "integer" and math.type(math.ceil(1.5)) == "integer")

@@ -101,7 +101,7 @@ local function test_xz_and_bzip2_decoders_refuse_and_free_on_the_core_heap()
       local live <close> = assert(Compress.decoder(format))
       assert(live:update(packed:sub(1, #packed // 2), 16))
       local bytes_live, _ = testing.c_heap()
-      assert(bytes_live - bytes_before > 1 << 20, format .. ": the codec's window is not on the core heap")
+      assert(bytes_live - bytes_before > (1 << 20), format .. ": the codec's window is not on the core heap")
     end
     local said = 0
     local why = ""

@@ -145,7 +145,7 @@ local function entry_stat(root: string, path: string): ({integer}, integer)
       return { string.unpack(">I4I4I4I4I4I4I4I4I4I4", data, offset) }, offset
     end
     local len = nul - offset
-    offset = offset + (len + 8) // 8 * 8
+    offset = offset + ((len + 8) // 8) * 8
   end
   error("no entry for " .. path)
 end
@@ -1371,7 +1371,7 @@ local function extensions_of(root: string): string
   local offset = 13
   for _ = 1, string.unpack(">I4", data, 9) do
     local nul = assert(data:find("\0", offset + 62, true))
-    offset = offset + (nul - offset + 8) // 8 * 8
+    offset = offset + ((nul - offset + 8) // 8) * 8
   end
   return data:sub(offset, -21)
 end
@@ -1467,7 +1467,7 @@ local function test_the_umask_cuts_each_mode(tmp: string)
             want = 0x124
           end
           want = want & ~mask
-          assert(st.mode & 0xfff == want, string.format("%s/%s is %o, not %o", top, name, st.mode & 0xfff, want))
+          assert((st.mode & 0xfff) == want, string.format("%s/%s is %o, not %o", top, name, st.mode & 0xfff, want))
         end
       end
       return n
@@ -1494,13 +1494,13 @@ local function test_shared_repository_gives_the_index_its_mode(tmp: string)
   -- What the umask leaves of 0666, as git's lock files start.
   local fd = assert(sys.open(tmp .. "/made", sys.O_WRONLY | sys.O_CREAT | sys.O_EXCL, 0x1b6))
   assert(sys.close(fd))
-  assert(plain == assert(Fs.stat(tmp .. "/made")).mode & 0xFFF)
+  assert(plain == (assert(Fs.stat(tmp .. "/made")).mode & 0xFFF))
   for _, value in ipairs({ " = false", " = 0" }) do
     assert(mode(value) == plain, value)
   end
   for value, want in pairs({ [" = group"] = 0x1B0, [" = true"] = 0x1B0, [""] = 0x1B0, [" = 1"] = 0x1B0,
       [" = all"] = 0x1B4, [" = world"] = 0x1B4, [" = everybody"] = 0x1B4, [" = 2"] = 0x1B4 }) do
-    assert(mode(value) == plain | want, value .. " gave " .. string.format("%o", mode(value)))
+    assert(mode(value) == (plain | want), value .. " gave " .. string.format("%o", mode(value)))
   end
   assert(mode(" = 0640") == 0x1A0 and mode(" = 0660") == 0x1B0, "an octal mode")
   put(root, ".git/config", config .. "[core]\n\tsharedRepository = 0060\n")
@@ -1540,15 +1540,15 @@ local function test_shared_repository_covers_the_store_and_the_logs(tmp: string)
     --- Raises unless `path` has the bits a named value adds, or exactly those of an octal one.
     local function has(path: string, bits: integer)
       local mode = assert(Fs.stat(root .. "/.git/" .. path)).mode & 0xFFF
-      assert(if value:sub(1, 1) == "0" then mode == bits else mode & bits == bits end,
+      assert(if value:sub(1, 1) == "0" then mode == bits else (mode & bits) == bits end,
         value .. " " .. path .. " " .. string.format("%o", mode))
     end
     local object = "objects/" .. oid:sub(1, 2)
     for _, dir in ipairs({ object, "objects/pack", "logs", "logs/refs/heads", "logs/refs/heads/x", "refs/heads/x", "worktrees" }) do
-      has(dir, want.dir & ~refused | before & 0x400)
+      has(dir, (want.dir & ~refused) | (before & 0x400))
     end
     for _, dir in ipairs({ "p-" .. value, "p-" .. value .. "/wt-" .. value }) do
-      has("../../" .. dir, want.dir & ~refused | before & 0x400)
+      has("../../" .. dir, (want.dir & ~refused) | (before & 0x400))
     end
     for _, file in ipairs({ "index", "logs/HEAD", "logs/refs/heads/main", "refs/heads/main", "refs/heads/x/y",
         "worktrees/wt-" .. value .. "/HEAD", "worktrees/wt-" .. value .. "/index" }) do
@@ -1557,7 +1557,7 @@ local function test_shared_repository_covers_the_store_and_the_logs(tmp: string)
     has(object .. "/" .. oid:sub(3), want.object)
     for _, name in ipairs(assert(Fs.list(root .. "/.git/objects/pack"))) do
       has("objects/pack/" .. name, want.object)
-      assert(assert(Fs.stat(root .. "/.git/objects/pack/" .. name)).mode & 0x92 == 0, name .. " is writable")
+      assert((assert(Fs.stat(root .. "/.git/objects/pack/" .. name)).mode & 0x92) == 0, name .. " is writable")
     end
     assert(assert(Fs.stat(root .. "/.git/refs/heads")).mode == before, "a directory that was there")
     assert(sys.chmod(root .. "/.git/logs/HEAD", 0x1A4))
@@ -1592,7 +1592,7 @@ local function test_a_checkout_records_the_trees_entries(tmp: string)
   local wt = assert(assert(Git.open(root)):worktree_add(tmp .. "/wt", "HEAD"))
   local st = assert(wt:status())
   assert(#st.staged == 0 and #st.unstaged == 0 and #st.untracked == 0, "staged " .. tostring(#st.staged))
-  assert(assert(Fs.stat(tmp .. "/wt/run")).mode & 0x40 ~= 0)
+  assert((assert(Fs.stat(tmp .. "/wt/run")).mode & 0x40) ~= 0)
 end
 
 --- A file added where a directory was takes the directory's entries out of the index, and one added beneath what was a
@@ -1722,7 +1722,7 @@ local function test_an_intent_to_add_is_told(tmp: string)
         string.pack(">I2I2", 0x4000 | #path, 0x2000) .. path
     end
     out[#out + 1] = entry .. ("\0"):rep(8 - #entry % 8)
-    offset = offset + (nul - offset + 8) // 8 * 8
+    offset = offset + ((nul - offset + 8) // 8) * 8
   end
   local body = "DIRC" .. string.pack(">I4", 3) .. data:sub(9, 12) .. table.concat(out)
   assert(Fs.write(root .. "/.git/index", body .. Hash.digest("unsafe-sha1", body)))
@@ -2139,7 +2139,7 @@ end
 local function bench_rev_deep_in_packed_history(b: Bench.B)
   local commits = history_length(b)
   local repo = packed_history(b.dir, commits)
-  local back = "HEAD~" .. tostring(commits * 10 // 11)
+  local back = "HEAD~" .. tostring((commits * 10) // 11)
   b.reset()
   for _ = 1, b.n do
     assert(repo:rev(back))

@@ -153,7 +153,7 @@ local function standard_normal(draw: function(): integer): number
     local v = 2.0 * unit(draw) - 1.0
     local s = u * u + v * v
     if s < 1.0 and s > 0.0 then
-      return u * math.sqrt(-2.0 * math.log(s) / s)
+      return u * math.sqrt((-2.0 * math.log(s)) / s)
     end
   end
 end
@@ -404,7 +404,7 @@ function Rand.uuid_maker(
     if tail == nil then return nil, trouble end
     -- Under 2^56: every nanosecond count an integer holds is under 2^44
     -- milliseconds, so the 48 bits of them never overflow.
-    local stamp = ((ns // 1000000) << 12) | ((ns % 1000000) * 4096 // 1000000)
+    local stamp = ((ns // 1000000) << 12) | (((ns % 1000000) * 4096) // 1000000)
     if stamp <= last then stamp = last + 1 end
     last = stamp
     return Rand.uuid_of(string.pack(">I6I2", stamp >> 12, stamp & 0xfff) .. tail, 7)

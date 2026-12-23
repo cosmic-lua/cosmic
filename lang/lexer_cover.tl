@@ -85,7 +85,7 @@ end
 function Cover.check(source: string, lexed: Lexer.Lexed): boolean, string
   local lines = lines_of(source)
   local cursor = 1
-  if source:sub(1, 2) == "#!" then cursor = find(source, "[\r\n]", 3) or #source + 1 end
+  if source:sub(1, 2) == "#!" then cursor = find(source, "[\r\n]", 3) or (#source + 1) end
   local tokens = lexed.tokens
   local count = #tokens.kind
   if #tokens.line ~= #lines.starts then
@@ -137,7 +137,7 @@ function Cover.check(source: string, lexed: Lexer.Lexed): boolean, string
     cursor = offset + length
     -- A `#!` line directly after a leading byte order mark (the mark is the first token) is skipped as a first line is.
     if i == 1 and cursor == 4 and source:sub(1, 5) == "\239\187\191#!" then
-      cursor = find(source, "[\r\n]", 6) or #source + 1
+      cursor = find(source, "[\r\n]", 6) or (#source + 1)
     end
   end
   if count == 0 or tokens.kind[count] ~= "$EOF$" or Lexer.length(tokens, count) ~= 0 or tokens.offset[count] ~= #source + 1 then

@@ -58,7 +58,7 @@ local function test_a_wait_on_several_descriptors_ends_at_a_caught_signal()
   assert(timed == nil and timed_why.kind == "timeout", seen(timed_why))
   assert(sys.write(b.writer, "x"))
   local ready = assert(Poll.wait_any(fds, events, Clock.seconds(5)))
-  assert(#ready == 2 and Array.at(ready, 1) == 0 and Array.at(ready, 2) & sys.POLLIN ~= 0,
+  assert(#ready == 2 and Array.at(ready, 1) == 0 and (Array.at(ready, 2) & sys.POLLIN) ~= 0,
     tostring(ready[1]) .. " " .. tostring(ready[2]))
   do
     local released, _ = guard:release()
@@ -79,7 +79,7 @@ local function test_in_a_run_a_wait_on_several_descriptors_lets_the_others_run()
   Poll.run(function()
     local waiter = Poll.spawn(function()
       local had = assert(Poll.wait_any({ a.reader, b.reader }, { sys.POLLIN, sys.POLLIN }, Clock.seconds(5)))
-      local seen_now = "ready " .. tostring(Array.at(had, 1)) .. " " .. tostring(Array.at(had, 2) & sys.POLLIN ~= 0)
+      local seen_now = "ready " .. tostring(Array.at(had, 1)) .. " " .. tostring((Array.at(had, 2) & sys.POLLIN) ~= 0)
       order[#order + 1] = seen_now
     end)
     local writer = Poll.spawn(function()

@@ -567,7 +567,7 @@ local function test_mtimes_outside_the_octal_field_round_trip_through_pax()
     seen[e.path] = e.mtime
   end
   assert(seen.old == -86400, tostring(seen.old)) -- checked: map_field*2
-  assert(seen.far == 1 << 40, tostring(seen.far)) -- checked: map_field*2
+  assert(seen.far == (1 << 40), tostring(seen.far)) -- checked: map_field*2
   assert(seen.now == 1700000000, tostring(seen.now)) -- checked: map_field*2
 end
 

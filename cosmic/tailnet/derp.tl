@@ -149,7 +149,7 @@ local class Client
   function allowed(self, bytes: integer): boolean
     if self.rate <= 0 then return true end
     local now = Clock.monotonic_ns()
-    local filled = self.tokens + (now - self.filled_ns) / 1e9 * self.rate
+    local filled = self.tokens + ((now - self.filled_ns) / 1e9) * self.rate
     self.tokens = math.min(filled, self.burst + 0.0)
     self.filled_ns = now
     if self.tokens < bytes then return false end

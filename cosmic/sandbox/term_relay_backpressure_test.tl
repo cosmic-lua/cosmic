@@ -47,7 +47,7 @@ local function finish(caller: Caller)
 end
 
 local function blocking(fd: integer): boolean
-  return (assert(sys.fd_status(fd))) & sys.O_NONBLOCK == 0
+  return ((assert(sys.fd_status(fd))) & sys.O_NONBLOCK) == 0
 end
 
 --- A program that writes 4 KiB blocks for ever, and a dot to the file `$1` for each, to say how far it came. At a

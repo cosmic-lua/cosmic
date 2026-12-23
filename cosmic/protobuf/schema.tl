@@ -448,7 +448,7 @@ end
 
 --- Whether the number has a length-delimited field, which an embedded message is.
 local function embedded(r: Schema.Reading, number: integer): boolean
-  return r.message:wires(number) & (1 << LEN) ~= 0
+  return (r.message:wires(number) & (1 << LEN)) ~= 0
 end
 
 local function message<T is Some>(r: Schema.Reading, number: integer, field: string,

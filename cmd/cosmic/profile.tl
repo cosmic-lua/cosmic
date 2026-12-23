@@ -255,7 +255,7 @@ local function ranked(weights: {string: integer}, label: string, total: integer,
   for n = 1, math.min(top, #names) do
     local name = names[n]!
     local us = weights[name] or 0
-    out[#out + 1] = ("%6.2f%% %12s  %s"):format(100 * us / math.max(total, 1), ms_of_us(us), name)
+    out[#out + 1] = ("%6.2f%% %12s  %s"):format((100 * us) / math.max(total, 1), ms_of_us(us), name)
   end
   return out
 end
@@ -389,7 +389,7 @@ end
 --- `new` against `old` nanoseconds, as a change: `+12.5%`, or `new` where the old run had none.
 local function change(old: integer, new: integer): string
   if old == 0 then return if new == 0 then "same" else "new" end end
-  return ("%+.1f%%"):format(100 * (new - old) / old)
+  return ("%+.1f%%"):format((100 * (new - old)) / old)
 end
 
 --- One process's row under a span, by its CPU time.

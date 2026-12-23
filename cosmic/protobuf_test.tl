@@ -898,13 +898,13 @@ local function test_unfit_lists_the_fields_of_another_wire_type_than_their_numbe
   local message = decoded("0801" .. "120161" .. "1807" .. "0d01000000")
   local varint <const> = 1 << Protobuf.VARINT
   local len <const> = 1 << Protobuf.LEN
-  assert(message:unfit({ [1] = varint | 1 << Protobuf.FIXED32, [2] = len, [3] = varint }) == nil)
+  assert(message:unfit({ [1] = varint | (1 << Protobuf.FIXED32), [2] = len, [3] = varint }) == nil)
   local odd = assert(message:unfit({ [1] = varint, [2] = len }))
   assert(#odd == 2 and assert(odd[1]).number == 3 and assert(odd[2]).number == 1)
   assert(assert(odd[2]).wire == Protobuf.FIXED32 and assert(odd[2]).value == 1)
   local named = assert(message:unfit({ [1] = varint, [2] = len }, true))
   assert(#named == 1 and assert(named[1]).number == 1, "a number that is not named is passed over")
-  assert(message:unfit({ [1] = varint | 1 << Protobuf.FIXED32 }, true) == nil)
+  assert(message:unfit({ [1] = varint | (1 << Protobuf.FIXED32) }, true) == nil)
   local all = assert(message:unfit({}))
   assert(#all == 4)
   assert(decoded(""):unfit({}) == nil)
@@ -1018,8 +1018,8 @@ end
 local function test_wires_names_the_wire_types_a_number_has_and_fields_keeps_what_it_is_asked_for()
   local bytes = assert(Protobuf.writer():int(1, 5):bytes(1, "abc"):fixed32(2, 7):bytes(3, "kept"):encode())
   local message = assert(Protobuf.decode(bytes))
-  assert(message:wires(1) == (1 << Protobuf.VARINT) | (1 << Protobuf.LEN))
-  assert(message:wires(2) == 1 << Protobuf.FIXED32 and message:wires(9) == 0)
+  assert(message:wires(1) == ((1 << Protobuf.VARINT) | (1 << Protobuf.LEN)))
+  assert(message:wires(2) == (1 << Protobuf.FIXED32) and message:wires(9) == 0)
   local kept = message:fields(function(number: integer, wire: integer): boolean
     return number == 3 or wire == Protobuf.VARINT
   end)
@@ -1182,7 +1182,7 @@ local function test_chosen_field_numbers_decode_about_as_fast_as_any()
     if number >= 1 and number <= 536870911 then crowded[#crowded + 1] = number end
     hash = hash + 1
   end
-  assert(((assert(crowded[count]) * multiplier) & 0xffffffff) >> 16 < 16)
+  assert((((assert(crowded[count]) * multiplier) & 0xffffffff) >> 16) < 16)
   for number = 1, count do
     plain[number] = number
   end

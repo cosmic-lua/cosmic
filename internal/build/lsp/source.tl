@@ -1183,7 +1183,7 @@ local function column_in(text: string, line: integer, name: string): integer, in
     if newline == nil then return 1, 0 end
     at = newline + 1
   end
-  local stop = text:find("\n", at, true) or #text + 1
+  local stop = text:find("\n", at, true) or (#text + 1)
   local row = text:sub(at, stop - 1)
   local pattern = "%f[%w_]" .. name:gsub("%p", "%%%0") .. "%f[^%w_]"
   local search = 1

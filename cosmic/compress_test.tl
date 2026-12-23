@@ -251,7 +251,7 @@ local function keeps_to_its_window(level: integer)
         if period <= window then
           assert(#packed < #plain // 2, case)
         else
-          assert(#packed > #plain * 3 // 4, case)
+          assert(#packed > (#plain * 3) // 4, case)
         end
       end
     end
@@ -716,7 +716,7 @@ local function test_a_decompression_bomb_comes_out_in_bounded_pieces()
     assert(tail == "", "a drained stream left " .. tostring(#tail) .. " bytes for finish")
     -- The default limit bounds a plain update too.
     local first = assert(case.make():update(case.packed))
-    assert(#first == 1 << 20, tostring(#first))
+    assert(#first == (1 << 20), tostring(#first))
   end
 end
 
@@ -749,7 +749,7 @@ local function test_finish_refuses_while_output_is_pending()
     Test.raises(function() local _, _ = dec:finish() end, "pending")
     while dec:pending() do total = total + #assert(dec:update("", 1 << 20)) end
     local last = assert(dec:finish())
-    assert(last == "" and total == 8 << 20, tostring(total))
+    assert(last == "" and total == (8 << 20), tostring(total))
   end
 end
 
@@ -1042,7 +1042,7 @@ local function test_one_shot_deflate_frames_as_its_format_says()
   assert(gz:sub(1, 2) == "\31\139", "no gzip magic")
   local raw = assert(Compress.encode("raw", plain))
   local zl = assert(Compress.encode("zlib", plain))
-  assert(String.byte_at(zl, 1) & 0x0F == 8, "no zlib header")
+  assert((String.byte_at(zl, 1) & 0x0F) == 8, "no zlib header")
   for format, packed in pairs({ gzip = gz, raw = raw, zlib = zl } as {Compress.Format: string}) do -- checked: cast_refused
     assert(assert(Compress.decode(format, packed)) == plain, format)
     local dec = assert(Compress.decoder(format))
@@ -1340,7 +1340,7 @@ end
 local function test_zstd_round_trips_at_every_level_and_chunking()
   local noise: mut {string} = {}
   for i = 1, 4096 do
-    noise[i] = string.char((i * 2654435761 >> 13) % 256)
+    noise[i] = string.char(((i * 2654435761) >> 13) % 256)
   end
   local plain = string.rep("the quick brown fox jumps over the lazy dog. ", 2000) .. table.concat(noise)
   local levels: {integer} = { 1, 3, 9, 19 }
@@ -1546,7 +1546,7 @@ end
 local function xz_number(n: integer): string
   local out: mut {string} = {}
   while n >= 128 do
-    out[#out + 1] = string.char(n & 127 | 128)
+    out[#out + 1] = string.char((n & 127) | 128)
     n = n >> 7
   end
   return table.concat(out) .. string.char(n)

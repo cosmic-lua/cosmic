@@ -98,7 +98,7 @@ local function test_tokens_reads_a_grant()
   local bare = assert(Oauth.tokens(reply(200, '{"access_token":"at","expires_in":-5}')))
   assert(bare.expires_in == nil and bare.scopes == nil and bare.refresh_token == nil)
   local endless = assert(Oauth.tokens(reply(200, '{"access_token":"at","expires_in":9223372036854775807}')))
-  assert(endless.expires_in == 1 << 32)
+  assert(endless.expires_in == (1 << 32))
 end
 
 local function test_tokens_refuses_what_grants_nothing()

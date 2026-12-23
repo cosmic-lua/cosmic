@@ -441,7 +441,7 @@ local function check_escape(source: string, s: integer): integer, string
   end
   -- The whole character, so that a message never shows half of one.
   local _, e = find(source, "^[\192-\255][\128-\191]*", s + 1)
-  e = e or s + 1
+  e = e or (s + 1)
   return e, escape_fix(sub(source, s + 1, e))
 end
 
@@ -533,7 +533,7 @@ local function numeral_end(source: string, pos: integer): integer
     if c == nil then
       break
     end
-    if hex and (c == 80 or c == 112) or not hex and (c == 69 or c == 101) then
+    if (hex and (c == 80 or c == 112)) or (not hex and (c == 69 or c == 101)) then
       i = i + 1
       local sign = byte(source, i) -- untyped: call
       if sign == 43 or sign == 45 then
@@ -617,7 +617,7 @@ function Lexer.lex(source: string, name: string): Lexer.Lexed
   -- A `#!` first line is the shell's, for a script run by its own name (`#!/usr/bin/env cosmic`), as Lua skips it: it is no
   -- token and no comment, and its line break is read as any other, so every later token keeps its line.
   if sub(source, 1, 2) == "#!" then
-    pos = (find(source, "[\r\n]", 3) or len + 1)
+    pos = (find(source, "[\r\n]", 3) or (len + 1))
   end
   -- A byte order mark is refused (`stray_byte`) and is a token of its own, as anywhere; where a `#!` line follows it,
   -- that line is skipped too, as Lua's loader skips a mark and then the line, so the one error is not followed by a
@@ -704,7 +704,7 @@ function Lexer.lex(source: string, name: string): Lexer.Lexed
           bad_fix, bad_at, bad_length, bad_line, bad_at - bad_start + 1)
       end
       line, line_start = yend, yend_start
-    elseif b >= 48 and b <= 57 or b == 46 then
+    elseif (b >= 48 and b <= 57) or b == 46 then
       local ne = numeral_end(source, pos)
       local number_text = sub(source, pos, ne)
       local x = pos - line_start + 1
@@ -739,7 +739,7 @@ function Lexer.lex(source: string, name: string): Lexer.Lexed
     elseif b == 58 then
       local x = pos - line_start + 1
       local _, le, label = find(source, "^::[ \t]*([%a_][%w_]*)[ \t]*::", pos)
-      e = le or pos + 1
+      e = le or (pos + 1)
       kind = "$ERR$"
       text = sub(source, pos, e)
       add_error(errors, name, "label_or_goto", -- checked: view_as_mut
@@ -814,7 +814,7 @@ function Lexer.lex(source: string, name: string): Lexer.Lexed
       kinds[#kinds + 1], texts[#texts + 1], offsets[#offsets + 1], ys[#ys + 1] = kind, text, pos, first_line
       pos = e + 1
       if pos == shebang_after then
-        pos = (find(source, "[\r\n]", pos + 2) or len + 1)
+        pos = (find(source, "[\r\n]", pos + 2) or (len + 1))
       end
     end
   end
@@ -923,7 +923,7 @@ function Lexer.xend(tokens: Lexer.Tokens, i: integer): integer
   if first == nil then
     error("there is no line " .. tostring(y), 2)
   end
-  return tokens.xend[i] or offset - first + #text
+  return tokens.xend[i] or (offset - first + #text)
 end
 
 function Lexer.long(tokens: Lexer.Tokens, i: integer): boolean
@@ -967,7 +967,7 @@ function Lexer.token(tokens: Lexer.Tokens, i: integer): Lexer.Token
   end
   return {
     kind = kind, text = text, value = tokens.value[i], number = tokens.number[i], long = long, offset = offset,
-    length = #text, y = y, x = x, yend = tokens.yend[i] or y, xend = tokens.xend[i] or x + #text - 1,
+    length = #text, y = y, x = x, yend = tokens.yend[i] or y, xend = tokens.xend[i] or (x + #text - 1),
     comments = tokens.comments[i],
   }
 end

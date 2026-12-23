@@ -234,7 +234,7 @@ local function read_at_creation(ctx: Ctx, fn_id: integer, whole: Ast.Node)
         local t = ctx.vars[v.id]
         report(ctx, "not_assigned", whole, "this function names " .. quoted(v.name) .. ", which no path has assigned yet, and " ..
             "making a function reads what it names",
-          t ~= nil and assign_fix(ctx, v.name, t, ctx.assigning[v.id] == true) or "assign " .. quoted(v.name) .. " before this function is made", -- checked: and_ternary
+          t ~= nil and assign_fix(ctx, v.name, t, ctx.assigning[v.id] == true) or ("assign " .. quoted(v.name) .. " before this function is made"), -- checked: and_ternary
           { t ~= nil and show(ctx, t) or "" }, -- checked: and_ternary
           Lexer.place(tokens, v.declared))
       end

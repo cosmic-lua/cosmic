@@ -632,7 +632,7 @@ end
 --- integers, so no figure rounds up in its printing.
 local function shown(hit: integer, lines: integer, decimals: integer): string
   local scale = assert(SCALES[decimals], "a figure prints with 1 to MOST_DECIMALS decimals")
-  local scaled = if lines == 0 then 0 else hit * 100 * scale // lines end
+  local scaled = if lines == 0 then 0 else (hit * 100 * scale) // lines end
   return tostring(scaled // scale) .. "." .. string.format("%0" .. tostring(decimals) .. "d", scaled % scale)
 end
 

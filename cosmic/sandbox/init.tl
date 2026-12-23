@@ -826,7 +826,7 @@ local function root_held(real: string): boolean
   local at = real
   while true do
     local found, _ = sys.stat(at)
-    if found == nil or found.uid ~= 0 or found.mode & 18 ~= 0 then return false end
+    if found == nil or found.uid ~= 0 or (found.mode & 18) ~= 0 then return false end
     if at == "/" then return true end
     at = at:match("^(.*)/[^/]*$") or "/"
     if at == "" then at = "/" end
@@ -845,7 +845,7 @@ local function xcrun_tool(name: string, env?: {string:string}): string?
     local real, _ = sys.realpath(at)
     if real ~= nil then
       local found, _ = sys.stat(real)
-      if found ~= nil and found.kind == "file" and found.mode & 73 == 73 then return real end
+      if found ~= nil and found.kind == "file" and (found.mode & 73) == 73 then return real end
     end
   end
   return nil
@@ -916,7 +916,7 @@ function Sandbox.xcrun_start(path: string, cwd?: string, env?: {string:string}):
   if found == nil or not rules.on_macos() or found.path:sub(1, 1) ~= "/" then return nil end
   -- As the kernel's exec, which refuses a script no one may execute.
   local script, _ = sys.stat(real)
-  if script == nil or script.mode & 73 == 0 then return nil end
+  if script == nil or (script.mode & 73) == 0 then return nil end
   local interpreter_real, _ = sys.realpath(found.path)
   if interpreter_real == nil then return nil end
   local words: mut {string} = {}
@@ -925,7 +925,7 @@ function Sandbox.xcrun_start(path: string, cwd?: string, env?: {string:string}):
   -- leaves to env, whose shim then fails under the profile.
   local name = env_name(found)
   if name ~= nil and interpreter_real == "/usr/bin/env" then
-    local search = env and env["PATH"] or default_path()
+    local search = (env and env["PATH"]) or default_path()
     if not all_absolute(search) then return nil end
     local on_path, _ = Proc.find(name, search)
     if on_path == nil then return nil end
@@ -1374,7 +1374,7 @@ function Sandbox.restrict(policy: Sandbox.Policy, options?: Sandbox.RestrictOpti
   local trouble = not_in_process(merged)
   if trouble ~= "" then return denied(trouble) end
   local kept: mut {integer} = {}
-  for _, fd in ipairs(options and options.fds or {}) do
+  for _, fd in ipairs((options and options.fds) or {}) do
     if math.type(fd) ~= "integer" or fd < 3 then
       return denied("fds names " .. tostring(fd) .. ", which is not a descriptor above 2")
     end
@@ -1635,7 +1635,7 @@ function Sandbox.reach(letters: string, st: sys.Stat, uid?: integer, gid?: integ
   local function lacking(bits: integer, whom: string): Sandbox.Reach
     local names: mut {string} = {}
     for bit, name in ipairs({ "execute", "write", "read" }) do
-      if need & (1 << (bit - 1)) ~= 0 and bits & (1 << (bit - 1)) == 0 then
+      if (need & (1 << (bit - 1))) ~= 0 and (bits & (1 << (bit - 1))) == 0 then
         names[#names + 1] = name
       end
     end
@@ -1643,16 +1643,16 @@ function Sandbox.reach(letters: string, st: sys.Stat, uid?: integer, gid?: integ
         " does not give " .. whom .. " the right to " .. table.concat(names, " and ") }
   end
   if uid ~= nil and st.uid == uid then
-    if owner & need == need then return { by = "user", lacks = "" } end
+    if (owner & need) == need then return { by = "user", lacks = "" } end
     return lacking(owner, "its owner, user " .. tostring(uid) .. ",")
   end
   if gid ~= nil and st.gid == gid then
-    if group & need == need then return { by = "user", lacks = "" } end
-    if owner & need == need then return { by = "owner", lacks = "" } end
+    if (group & need) == need then return { by = "user", lacks = "" } end
+    if (owner & need) == need then return { by = "owner", lacks = "" } end
     return lacking(group, "its group, " .. tostring(gid) .. ",")
   end
-  if other & need == need then return { by = "other", lacks = "" } end
-  if owner & need == need then return { by = "owner", lacks = "" } end
+  if (other & need) == need then return { by = "other", lacks = "" } end
+  if (owner & need) == need then return { by = "owner", lacks = "" } end
   return lacking(owner, "its owner")
 end
 

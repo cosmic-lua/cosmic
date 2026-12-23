@@ -572,6 +572,35 @@ false	attempt to compute 9223372036854775807 + 1, which no integer holds
 true
 ```
 
+## operators that mix need parentheses
+
+Lua has an order for all its operators, and few readers know the whole of it. C has another: `flags & 2 == 2` tests
+`flags & 2` here and `2 == 2` there. So an expression that mixes operators shows its order with parentheses, or is refused
+(`mixed_operators`, `cosmic docs mixed_operators`). `cosmic fix` writes the parentheses that Lua reads, so the meaning
+stays. These orders need none:
+
+- a comparison, a `not` or an `is` under `and` or `or`: `x ~= nil and not done`
+- arithmetic or `..` in a comparison: `a + 1 < b`
+- `*`, `/`, `//` and `%` under `+` and `-`, and `^` in other arithmetic: `a + b * c ^ 2`
+- a chain of `+` and `-`, or of one of `*`, `..`, `and`, `or`, `&`, `|` and `~`: `a - b + c`
+- a sign, `#` or `~` before one operand: `-a * b`, `#xs + 1`
+- a `not` before an `is`, which is read first, or before another `not`: `not v is string`
+
+So `(p and q) or r`, `(a * b) / c`, `-(a ^ b)` and `(not p) == q` are written with theirs. So is a chain of `/`, `//`,
+`%`, `^`, `<<` or `>>`, where the grouping changes the result: `(a / b) / c`. A chunk of `cosmic -e` is held to none of
+this.
+
+```teal
+local flags = 6
+if (flags & 2) == 2 and flags + 1 > 3 then
+  print((flags * 10) // 4)
+end
+```
+
+```output
+15
+```
+
 ## discarding a result on purpose
 
 A result that may be a failure (`nil, why` or `false, why`) must be handled. Where the failure cannot matter, write

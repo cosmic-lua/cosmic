@@ -689,7 +689,7 @@ function Hold.retire_copies(dir: string, keep: string, now: integer, procs: stri
       local path = dir .. "/" .. name
       local st, _ = sys.lstat(path)
       if st ~= nil and st.kind == "file" and
-          (staged or now - st.mtime > UNUSED_S and free(path)) then
+          (staged or (now - st.mtime > UNUSED_S and free(path))) then
         local gone, _ = sys.unlink(path)
         if gone then removed[#removed + 1] = name end
       end
@@ -700,7 +700,7 @@ end
 
 --- Whether `st` is a directory of root's that no one else may write.
 local function roots_alone(st: sys.Stat?): boolean
-  return st ~= nil and st.kind == "dir" and st.uid == 0 and st.mode & 0x12 == 0
+  return st ~= nil and st.kind == "dir" and st.uid == 0 and (st.mode & 0x12) == 0
 end
 
 --- `core`, this program's core, where the user of a root caller's program
@@ -733,7 +733,7 @@ local function shared_core(core: string): string?, string
     return nil, SHARED_CORES .. ": " .. made_trouble
   end
   local st, _ = sys.lstat(SHARED_CORES)
-  if st == nil or not roots_alone(st) or st.mode & 0xfff ~= 0x1ed then
+  if st == nil or not roots_alone(st) or (st.mode & 0xfff) ~= 0x1ed then
     return nil, SHARED_CORES .. " is not a directory of root's, mode 0755: remove it, and the " ..
       "next start makes it again"
   end
@@ -747,7 +747,7 @@ local function shared_core(core: string): string?, string
   local copy = SHARED_CORES .. "/" .. name
   local failure = ""
   local there, _ = sys.lstat(copy)
-  if there == nil or there.kind ~= "file" or there.uid ~= 0 or there.mode & 0xfff ~= 0x16d then
+  if there == nil or there.kind ~= "file" or there.uid ~= 0 or (there.mode & 0xfff) ~= 0x16d then
     local data, read_trouble = Fs.read(core)
     if data == nil then
       failure = core .. ": " .. tostring(read_trouble)
@@ -1250,10 +1250,10 @@ function Hold.refused_descriptor(slots: {integer:integer}, nests: boolean): stri
     if st ~= nil and st.kind == "file" then
       local found, _ = sys.fd_status(fd)
       local flags = found or 0
-      if flags & sys.O_APPEND ~= 0 and flags & 3 ~= 0 then
+      if (flags & sys.O_APPEND) ~= 0 and (flags & 3) ~= 0 then
         return what .. " is a file open for appending, which a held program may not hold: it could clear O_APPEND, " ..
           "or empty the file; pass a pipe, or run it with HeldRun.run (cosmic.sandbox.held_run), which pumps it"
-      elseif nests and flags & 3 ~= 2 then
+      elseif nests and (flags & 3) ~= 2 then
         return what .. " is a file not open for reading and writing, which promises " ..
           "\"nest\" cannot hand a program: with Landlock given up, /proc/self/fd/" ..
           string.format("%d", number) .. " reopens it for what it was not opened for wherever its owner may; " ..

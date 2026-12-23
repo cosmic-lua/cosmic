@@ -1,5 +1,6 @@
 --- The checker's rewrites ([`Codes.Rewrite`]) and what [`Rewrite.apply`] makes of them: each puts its error right, so
 --- the program it makes is checked with no error, and runs as the one written meant.
+local Array = require("cosmic.array")
 local Programs = require("lang.check_programs")
 local Rewrite = require("lang.rewrite")
 local Test = require("cosmic.test")
@@ -189,6 +190,31 @@ local function test_a_ternary_whose_middle_is_never_false_is_written_as_an_if_ex
   assert(commented_errors == 1 and #commented == 0, tostring(commented_errors) .. " errors, " .. tostring(#commented) .. " rewrites")
 end
 
+--- Operators whose order a reader must remember are given the parentheses that Lua reads there, so the program means the
+--- same: `a - (b - c)`, say, is never written for `a - b - c`.
+local function test_operators_that_mix_are_given_the_parentheses_lua_reads()
+  local head = "local a, b, c = 6, 3, 2\nlocal p, q, r = true, false, true\nlocal m: integer? = nil\nlocal u: integer | string = 1\n"
+  local cases: {{string}} = {
+    { "a & b == c", "(a & b) == c" }, { "a == b | c", "a == (b | c)" }, { "a << b | c", "(a << b) | c" },
+    { "a & b + c", "a & (b + c)" }, { "a ~ b | c", "(a ~ b) | c" }, { "a << b << c", "(a << b) << c" },
+    { "a * b // c", "(a * b) // c" }, { "a / b / c", "(a / b) / c" }, { "a % b % c", "(a % b) % c" },
+    { "a ^ b ^ c", "a ^ (b ^ c)" }, { "-a ^ b", "-(a ^ b)" }, { "p and q or r", "(p and q) or r" },
+    { "p or q and r", "p or (q and r)" }, { "not p == q", "(not p) == q" }, { "p == not q", "p == (not q)" },
+    { "m or a + b", "m or (a + b)" }, { "a // b % c // b", "((a // b) % c) // b" },
+    { "a & b == c or p and q", "(a & b) == c or (p and q)" },
+    { "p == u is integer", "p == (u is integer)" },
+    -- deeper than the rounds that `cosmic fix` makes: one round makes them all
+    { "a // 2 // 2 // 2 // 2 // 2 // 2", "(((((a // 2) // 2) // 2) // 2) // 2) // 2" },
+  }
+  for _, case in ipairs(cases) do
+    local text = rewritten(head .. "print(" .. Array.at(case, 1) .. ")\n")
+    assert(text == head .. "print(" .. Array.at(case, 2) .. ")\n", text)
+  end
+  -- over two lines, with a comment between: nothing in the operand is written again
+  local text = rewritten(head .. "print(p and -- why\n  q or r)\n")
+  assert(text == head .. "print((p and -- why\n  q) or r)\n", text)
+end
+
 --- A range shorter than the string it is tested against is made as long as the string.
 local function test_a_range_shorter_than_its_string_is_made_as_long()
   local text, told = rewritten("local line = \"local function test_x\"\n" ..
@@ -229,4 +255,20 @@ local function test_overlapping_and_repeated_edits_are_made_once()
     { code = "x", y = 1, x = 6, offset = 6, length = 1, before = "<", after = ">" },
   })
   assert(applied.text == "(abcd)e<f>" and #applied.made == 2, applied.text)
+  -- parentheses inside a place whose text stays are made in the same round, and not inside one that is replaced
+  local nested: {Rewrite.Edit} = {
+    { code = "x", y = 1, x = 1, offset = 1, length = 5, before = "f(", after = ")" },
+    { code = "x", y = 1, x = 1, offset = 1, length = 3, before = "(", after = ")" },
+    { code = "x", y = 1, x = 1, offset = 1, length = 2, before = "(", after = ")" },
+    { code = "x", y = 1, x = 1, offset = 1, length = 2, before = "(", after = ")" },
+    { code = "x", y = 1, x = 4, offset = 4, length = 2, before = "(", after = ")" },
+    { code = "x", y = 1, x = 6, offset = 6, length = 1, before = "", after = "", text = "z" },
+  }
+  local together = Rewrite.apply(text, nested)
+  assert(together.text == "f(((ab)c)(de))z" and #together.made == 5, together.text)
+  local replaced = Rewrite.apply(text, {
+    { code = "x", y = 1, x = 1, offset = 1, length = 4, before = "", after = "", text = "z" },
+    { code = "x", y = 1, x = 2, offset = 2, length = 2, before = "(", after = ")" },
+  })
+  assert(replaced.text == "zef" and #replaced.made == 1, replaced.text)
 end

@@ -323,7 +323,7 @@ function cache_lifetime.prune(own: string, now?: integer, budget?: integer, view
   local base = Fs.dirname(own)
   local base_stat = look(base)
   if base_stat == nil or base_stat.kind ~= "dir" or base_stat.uid ~= sys.getuid() or
-      base_stat.mode & 0x12 ~= 0 then
+      (base_stat.mode & 0x12) ~= 0 then
     return report
   end
   local pass = base .. "/" .. pass_name

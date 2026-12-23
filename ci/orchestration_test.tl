@@ -1154,7 +1154,7 @@ local function test_the_checked_job_boots_and_builds_what_the_checked_phase_read
   local decoder = runner_temp .. "/cosmic-ci/platform/contract/format/format-test-" .. target
   assert(assert(Fs.read(decoder)) == "decoder", "the decoder is not where the checked phase reads it")
   local st = assert(Fs.stat(decoder))
-  assert(st.mode & 0x49 == 0x49, "the decoder is not executable: " .. tostring(st.mode))
+  assert((st.mode & 0x49) == 0x49, "the decoder is not executable: " .. tostring(st.mode))
   -- Again on the same work directory, it refuses to lay over a decoder.
   local again = Fixture.call("checked-job-again", append(base, { "platform", "checked-build" }),
     project, tmp .. "/logs", env)
@@ -1478,7 +1478,7 @@ exit 0
     -- After the suite, the artifact runs once on that cache made read-only, whose mode is then put back.
     local help = assert(Fs.read(seen .. ".help"))
     assert(help:find("^dr%-x%-%-%-%-%-%-") ~= nil, case.event .. ": the cache as the artifact ran on it: " .. help)
-    assert(assert(Fs.stat(work .. "/suite-cores")).mode & 0x1ff == 0x1c0, case.event .. ": the cache was left read-only")
+    assert((assert(Fs.stat(work .. "/suite-cores")).mode & 0x1ff) == 0x1c0, case.event .. ": the cache was left read-only")
     -- Where it cannot run there, the phase fails with its status, and the mode is put back all the same.
     local failed = Fixture.call("portable-read-only-" .. case.event, append(base, { "platform", "portable" }), project,
       tmp .. "/logs", context(fake, runner_temp, {
@@ -1489,7 +1489,7 @@ exit 0
       }))
     assert(failed.result.code == 7, case.event .. ": a failing read-only run gave " .. tostring(failed.result.code) ..
         ": " .. Fixture.read(failed.err))
-    assert(assert(Fs.stat(work .. "/suite-cores")).mode & 0x1ff == 0x1c0, case.event .. ": a failure left the cache read-only")
+    assert((assert(Fs.stat(work .. "/suite-cores")).mode & 0x1ff) == 0x1c0, case.event .. ": a failure left the cache read-only")
   end
 end
 

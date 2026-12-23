@@ -61,7 +61,7 @@ local function copied(fd: integer, nests: boolean): boolean
   if st == nil or st.kind ~= "file" then return false end
   local found, _ = sys.fd_status(fd)
   local flags = found or 0
-  return (flags & sys.O_APPEND ~= 0 and flags & 3 ~= 0) or (nests and flags & 3 ~= 2)
+  return ((flags & sys.O_APPEND) ~= 0 and (flags & 3) ~= 0) or (nests and (flags & 3) ~= 2)
 end
 
 --- Whether [`HeldRun.run`] relays one of this process's standard streams to a program held to `policy`, rather than
@@ -107,7 +107,7 @@ end
 --- counts from the file's end where it is open for appending, and from its offset otherwise.
 local function room(fd: integer, most: integer): integer
   local found, _ = sys.fd_status(fd)
-  if (found or 0) & sys.O_APPEND ~= 0 then
+  if ((found or 0) & sys.O_APPEND) ~= 0 then
     local st, _ = sys.fstat(fd)
     return if st ~= nil then most - st.size else 0 end
   end
@@ -122,7 +122,7 @@ local function put(fd: integer, data: string, most?: integer): string?
     local left = room(fd, most)
     if left < #data then
       local why = if left > 0 then put(fd, data:sub(1, left)) else nil end
-      return why or "the file is at the policy's limits.file_bytes, " .. tostring(most)
+      return why or ("the file is at the policy's limits.file_bytes, " .. tostring(most))
     end
   end
   while at <= #data do

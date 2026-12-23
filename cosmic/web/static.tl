@@ -427,7 +427,7 @@ end
 --- @param opts Options | nil Where the files come from and how they are cached
 --- @return Types.Route The mount
 function StaticFiles.mount(prefix: string, opts?: StaticFiles.Options): Types.Route
-  local source: Assets.Source = opts and opts.source or Assets.default()
+  local source: Assets.Source = (opts and opts.source) or Assets.default()
   local o: StaticFiles.Options = {
     source = source, cache_control = opts and opts.cache_control,
     immutable_control = opts and opts.immutable_control, html = opts and opts.html,

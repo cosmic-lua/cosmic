@@ -116,7 +116,7 @@ end
 local function test_entropy_refuses_a_degenerate_count()
   Test.raises(function() local _, _ = Rand.entropy(-1) end)
   Test.raises(function() local _, _ = Rand.entropy((1 << 20) + 1) end)
-  assert(#assert(Rand.entropy(1 << 20)) == 1 << 20)
+  assert(#assert(Rand.entropy(1 << 20)) == (1 << 20))
 end
 
 local UUID <const> = "^%x%x%x%x%x%x%x%x%-%x%x%x%x%-%x%x%x%x%-%x%x%x%x%-%x%x%x%x%x%x%x%x%x%x%x%x$"
@@ -311,7 +311,7 @@ local function test_a_maker_refuses_a_clock_before_1970()
   -- milliseconds, and the value after it sorts after it.
   local last = Rand.uuid_maker(filled("\0"), function(): integer return math.maxinteger end)
   local ms = ("%012x"):format(math.maxinteger // 1000000)
-  local fraction = (math.maxinteger % 1000000) * 4096 // 1000000
+  local fraction = ((math.maxinteger % 1000000) * 4096) // 1000000
   local want = ms:sub(1, 8) .. "-" .. ms:sub(9, 12) .. "-7" .. ("%03x"):format(fraction) .. "-8000-000000000000"
   local first = assert(last(7))
   assert(first == want, first .. " is not " .. want)
@@ -458,7 +458,7 @@ local function test_gamma_has_the_shape_of_a_gamma()
   end
   local mean = sum / n
   local var = sq / n - mean * mean
-  local third = cube / n - 3.0 * mean * sq / n + 2.0 * mean * mean * mean
+  local third = cube / n - (3.0 * mean * sq) / n + 2.0 * mean * mean * mean
   local skew = third / var ^ 1.5
   assert(math.abs(skew - 2.0 / math.sqrt(k)) < 0.1, "skewness " .. tostring(skew))
 end
@@ -633,7 +633,7 @@ end
 
 local function test_a_bulk_draws_up_to_its_bound_and_refuses_past_it()
   local source = Rand.new(9)
-  assert(#source:floats(1 << 20) == 1 << 20)
+  assert(#source:floats(1 << 20) == (1 << 20))
   local twin = Rand.new(10)
   local other = Rand.new(10)
   Test.raises(function() twin:floats(-1) end, "count is negative or past 1048576")

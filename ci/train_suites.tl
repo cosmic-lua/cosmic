@@ -110,7 +110,7 @@ end
 function TrainSuites.matrix(share: integer, whole: boolean): string
   local jobs: mut {string} = {}
   for _, phase in ipairs({ "checked", "narrowing" }) do
-    if share == 0 or whole and phase == "checked" then
+    if share == 0 or (whole and phase == "checked") then
       for each = 1, SHARES do
         jobs[#jobs + 1] = job(phase, each, true)
       end

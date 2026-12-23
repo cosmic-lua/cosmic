@@ -1059,7 +1059,7 @@ local function covered(s: Agent.Session, sizes: Sizes, cut: integer): integer
   -- The provider counted these messages, and the sizes here are mostly too high: what is covered is no less than its
   -- share of that count, nor than what the rest leaves of it.
   local kept = counted - (sums[cut - 1] or 0)
-  return math.max(read - kept, read * before // math.max(before + kept, 1))
+  return math.max(read - kept, (read * before) // math.max(before + kept, 1))
 end
 
 --- Whether a step of `s` begins at message `at`, so a summary may leave out what is from there on: not where that parts

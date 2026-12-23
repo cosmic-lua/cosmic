@@ -67,7 +67,7 @@ function Arena.lay(eval: string, task: string, binary: string, dir: string): str
   if st == nil then
     return nil, binary .. " is not an executable: " .. tostring(stat_trouble)
   end
-  if st.kind ~= "file" or st.mode & 0x49 == 0 then
+  if st.kind ~= "file" or (st.mode & 0x49) == 0 then
     return nil, binary .. " is not an executable"
   end
   local repo = eval:match("^(.*)/[^/]+$")
