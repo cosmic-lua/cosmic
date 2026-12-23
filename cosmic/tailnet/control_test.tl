@@ -405,6 +405,22 @@ local function test_set_dns_asks_control_for_the_record()
     table.concat(seen, ","))
 end
 
+--- A map message that is no JSON object fails the poll.
+local function test_a_map_message_that_does_not_read_fails_the_poll()
+  local control, machine, node, disco = TailKey.generate(), TailKey.generate(), TailKey.generate(), TailKey.generate()
+  for _, text in ipairs({ "[]", "not json" }) do
+    with_server(control, 1, function(p: Peer, r: Request)
+      respond(p, r.stream, 200, message(text), true)
+    end, "", function(url: string)
+      local client = assert(Control.connect({ url = url, machine = machine, control_key = control.public }))
+      local ok, why = client:poll({ node = node, disco = disco.public, hostname = "x", watchdog_ns = LIMIT,
+        on_netmap = function(_: ControlMap.NetMap) error("no map") end })
+      assert(ok == nil and why.message:find("a map message is not a JSON object", 1, true) ~= nil, tostring(why))
+      assert(client:close())
+    end)
+  end
+end
+
 --- A map stream that goes quiet past the watchdog fails, as Go's does.
 local function test_a_quiet_map_stream_trips_the_watchdog()
   local control, machine, node, disco = TailKey.generate(), TailKey.generate(), TailKey.generate(), TailKey.generate()
@@ -618,7 +634,7 @@ local class Ended
 end
 
 --- A c2n handler past its limit is ended, its `<close>` run, and control
---- gets no answer to its request; one that answers in time is posted.
+--- gets no answer to its request.
 local function test_a_c2n_handler_past_its_limit_is_ended()
   local control, machine, node, disco = TailKey.generate(), TailKey.generate(), TailKey.generate(), TailKey.generate()
   local self_json = ('{"Node":{"ID":1,"Key":"%s","Addresses":["100.64.0.1/32"]}}'):format(
@@ -638,7 +654,9 @@ local function test_a_c2n_handler_past_its_limit_is_ended()
     local client = assert(Control.connect({ url = url, machine = machine, control_key = control.public }))
     local ended = Poll.notifier()
     local closer = Poll.spawn(function()
-      assert(ended:wait(LIMIT))
+      assert(ended:wait(Clock.seconds(5)), "the handler was not ended")
+      -- Time for an answer, which would be wrong, to be posted.
+      assert(Clock.sleep(Clock.ms(300)))
       assert(client:close())
     end)
     local ok, why = client:poll({ node = node, disco = disco.public, hostname = "x", watchdog_ns = LIMIT,

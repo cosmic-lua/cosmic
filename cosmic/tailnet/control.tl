@@ -767,6 +767,7 @@ local class Connected is Control.Client
   function poll(self, opts: Control.MapOptions): (true) | (nil, Failure)
     local on_netmap = opts.on_netmap
     if on_netmap == nil then error("tailnet.control: poll takes on_netmap", 2) end
+    Poll.checked_ns(opts.c2n_timeout_ns, "tailnet.control", "opts.c2n_timeout_ns", 2)
     local watchdog_ns = opts.watchdog_ns or WATCHDOG_NS
     -- The watchdog covers the request too, up to the response's headers,
     -- as Go's does: a server may answer PINGs and never the request.

@@ -1,7 +1,8 @@
 --- A node's view of its tailnet, built from the map responses its
 --- control server streams: [`ControlMap.session`] takes each response,
---- decoded from its JSON, in turn and returns the [`ControlMap.NetMap`] it leaves, the self
---- node, the peers, the users and the DERP map, as Go's
+--- decoded from its JSON, in turn and returns the
+--- [`ControlMap.NetMap`] it leaves, the self node, the peers, the users
+--- and the DERP map, as Go's
 --- `tailscale.com/control/controlclient` mapSession builds its
 --- `netmap.NetworkMap`.
 ---
