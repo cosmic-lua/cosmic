@@ -53,6 +53,9 @@
 --- not hold, through a pipe that the terminal relay shows on it as a line of
 --- its own, not through the program's pty. A `https_proxy` of this process's
 --- is the relay's upstream, which it says once as it starts.
+--- With `--tailnet-node` the relay hands this process the connections to the
+--- tailnet's nodes, which a node of the run's own makes
+--- (cmd/cosmic/sandbox_node.tl).
 --- `cosmic sandbox connect HOST PORT`, the word right after the verb, is the
 --- relay's SOCKS5 client ([`internal.build.sandbox_connect`]), which ssh's
 --- ProxyCommand runs inside the sandbox; a program of that name is run after
@@ -72,6 +75,8 @@ local Child = require("cosmic.child")
 local Verb = require("cmd.cosmic.help.sandbox")
 local Flags = require("cosmic.flags")
 local type Failure = require("cosmic.failure")
+local type TsNode = require("cosmic.tailscale.node")
+local type sandbox_node = require("cmd.cosmic.sandbox_node")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local Proc = require("cosmic.proc")
@@ -105,6 +110,10 @@ local record verb
     --- and returns its exit status, as [`internal.build.sandbox_connect`]'s `run`
     --- does, which is what it is when nil.
     connect?: function(args: {string}): integer
+    --- Joins the tailnet for `--tailnet-node` and runs what it is given
+    --- with the node, as [`sandbox_node.with`] does, which is what it is
+    --- when nil.
+    join?: function(opts: sandbox_node.Options): Child.Result?, string
     --- Standard input, for `--database -`; [`bare.stdin`] when nil.
     stdin?: bare.Stdin
     --- Writes `--explain`'s text to standard output, as [`bare.out`] does, which is what it is when nil.
@@ -215,6 +224,8 @@ local record Request
   --- The directory the program starts in, which a relative grant or
   --- program is taken from; nil for this process's own.
   mut cwd?: string
+  --- `--tailnet-node`'s directory as given, or nil.
+  mut tailnet_node?: string
   --- The program and its arguments.
   argv: mut {string}
   --- Whether `--explain` was given: print the layers, run nothing.
@@ -381,6 +392,19 @@ local function request_of(argv: {string}): Request?, string
   local cwd = parsed.all["--cwd"] or {}
   if #cwd > 1 then return nil, "--cwd is given more than once" end
   request.cwd = cwd[1]
+  local nodes = parsed.all["--tailnet-node"] or {}
+  if #nodes > 1 then return nil, "--tailnet-node is given more than once" end
+  local node = nodes[1]
+  if node ~= nil then
+    if node == "" then return nil, "--tailnet-node takes a directory" end
+    if parsed.all["--connect"] == nil then
+      return nil, "--tailnet-node joins the tailnet for the targets of --connect: give one, as --connect tag:db:5432"
+    end
+    if request.explain then
+      return nil, "--explain starts nothing, and --tailnet-node starts a node: give one of them"
+    end
+    request.tailnet_node = node
+  end
   if at ~= nil then
     for slot, word in ipairs(argv) do
       if slot >= at then request.argv[#request.argv + 1] = word end
@@ -406,10 +430,16 @@ local function policy_of(request: Request, database: string?): Sandbox.Policy?, 
   return PolicyJson.decode(json)
 end
 
+--- `path` from `cwd` (this process's own directory where nil).
+local function beside(path: string, cwd: string?): string
+  if cwd ~= nil and path:sub(1, 1) ~= "/" then return cwd .. "/" .. path end
+  return path
+end
+
 --- `path` as the policy holds a database: absolute, with no "..", from
 --- `cwd` (this process's own directory where nil).
 local function absolute(path: string, cwd: string?): string?, string
-  if cwd ~= nil and path:sub(1, 1) ~= "/" then path = cwd .. "/" .. path end
+  path = beside(path, cwd)
   local real, why = sys.realpath(path)
   if real == nil then return nil, path .. ": " .. why end
   return real, ""
@@ -653,6 +683,23 @@ local function explained(argv: {string}, opts: Child.Options): string?, string
   return table.concat(lines, "\n") .. "\n", ""
 end
 
+--- Every path `policy` grants, its profiles' too, from `cwd`.
+local function granted_paths(policy: Sandbox.Policy, cwd: string?): {string}
+  local paths: mut {string} = {}
+  local function add(of: Sandbox.Policy)
+    for _, grant in ipairs(Sandbox.paths(of)) do
+      local path = beside(grant.from or grant.path, cwd)
+      paths[#paths + 1] = path
+    end
+  end
+  add(policy)
+  for _, name in ipairs(Sandbox.profiles(policy)) do
+    local profile, _ = Sandbox.profile(name)
+    if profile ~= nil then add(profile) end
+  end
+  return paths
+end
+
 --- The machine's own tailscaled, which a policy's tailnet `connect`
 --- targets (`--connect tag:db:5432`) are resolved through: connected to
 --- only when a start asks it for the node's status, so a policy with no
@@ -749,11 +796,34 @@ local function execute(argv: {string}, io: verb.Io?, held: mut {string}): intege
   -- remedy, where the caller reads it. The library's start drops them by
   -- default. A proxy of the caller's (https_proxy) is the relay's upstream,
   -- which the relay says once at its start, on the same line.
-  local result, started = run(request.argv, {
-    policy = policy, fds = request.fds, timeout_ns = request.timeout_ns or Child.FOREVER, cwd = request.cwd,
-    relay_log = "inherit", ends_with_parent = true, tailscale = machine_tailnet,
-    own_database = held[1] ~= nil,
-  })
+  -- A node of this run's own takes the machine's place.
+  local started_here = false
+  local function start(node?: TsNode.Dialer): Child.Result?, string
+    started_here = true
+    return run(request.argv, {
+      policy = policy, fds = request.fds, timeout_ns = request.timeout_ns or Child.FOREVER, cwd = request.cwd,
+      relay_log = "inherit", ends_with_parent = true, tailscale = if node == nil then machine_tailnet else nil end,
+      tailnet = node, own_database = held[1] ~= nil,
+    })
+  end
+  local result: Child.Result?
+  local started: string
+  local state = request.tailnet_node
+  if state == nil then
+    result, started = start()
+  else
+    -- Required here: a node's modules are many, and few runs need one.
+    local join = to.join or require("cmd.cosmic.sandbox_node").with
+    result, started = join({
+      state = beside(state, request.cwd), granted = granted_paths(policy, request.cwd), say = complain, run = start,
+      late = sys.isatty(2),
+    })
+  end
+  if result == nil and not started_here then
+    -- The node's own refusal, whatever the program is.
+    complain(started)
+    return START_FAILED
+  end
   if result == nil then
     -- [`request_of`] gives the program a slot, or this process's own file.
     local code, said = failed_start(Array.at(request.argv, 1), request.cwd, started)
@@ -790,14 +860,14 @@ end
 verb.spec = {
   name = "sandbox",
   guide = "a program held to what you grant it",
-  tests = { "cmd.cosmic.sandbox_test", "cmd.cosmic.sandbox_tool_test", "internal.build.sandbox_connect_test",
+  tests = { "cmd.cosmic.sandbox_test", "cmd.cosmic.sandbox_node_test", "cmd.cosmic.sandbox_tool_test", "internal.build.sandbox_connect_test",
     "internal.build.sandbox_connect_tool_test", "cmd.cosmic.sandbox_seal_tool_test",
     "cmd.cosmic.sandbox_closure_tool_test", "cmd.cosmic.sandbox_refusal_tool_test" },
   run = function(argv: {string}): integer return verb.run(argv) end,
   bare = true,
   program_slot = verb.program_slot,
   takes = "options, then a program and its arguments",
-  exits = "`sandbox` prints nothing of its own when the program starts (`--explain` prints the layers and exits 0, or 125 where the start would be refused) and exits with the program's status, 128 and the signal's number when a signal ended it, or 124 when `--timeout` did; it exits 2 when it refuses its command line, 125 when the start failed, 126 when the program cannot be run and 127 when it is not there.",
+  exits = "`sandbox` prints nothing of its own when the program starts (`--tailnet-node` says what its node does; `--explain` prints the layers and exits 0, or 125 where the start would be refused) and exits with the program's status, 128 and the signal's number when a signal ended it or the wait for the node's sign-in, or 124 when `--timeout` did; it exits 2 when it refuses its command line, 125 when the start failed, 126 when the program cannot be run and 127 when it is not there.",
   passthrough = "its output and exit status are the program's (cmd/cosmic/sandbox_test.tl)",
 }
 

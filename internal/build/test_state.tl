@@ -349,6 +349,9 @@ local record test_state
     --- ([`importer.Result`]'s `fact_wraps`), summed over the tree: 0 for an unchecked run.
     fact_wraps: integer
     parameter_checks: integer
+    --- How many modules a checked run compiled without its checks, since no test it chose loads them
+    --- ([`importer.Result`]'s `unchecked`).
+    modules_unchecked: integer
     violation_met: mut {MetViolation}
     --- How many violations each test that met any reported, those its worker
     --- kept no record of included, and the seconds it ran.

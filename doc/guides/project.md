@@ -483,7 +483,7 @@ test: 4 tests passed
 5
 the	2
 cat	1
-2	tally: words: no such option: --nope; usage: tally words [options] [file]
+2	tally: words: no such option: --nope; `tally words --help` lists the options; usage: tally words [options] [file]
 usage: tally <command> [options]
 
 commands:

@@ -8,10 +8,11 @@
 --- What it does: the three-way handshake both ways and a simultaneous
 --- open, MSS and window scale options, a sliding window both ways with
 --- flow control and zero-window probes, retransmission on a timer
---- (RFC 6298) and on three duplicate ACKs, NewReno's congestion control
---- (RFC 6582), selective acknowledgments both ways (RFC 2018) with
---- their loss recovery (RFC 6675) where the peer takes them,
---- out-of-order segments held until the gap fills, every
+--- (RFC 6298), NewReno's congestion control (RFC 6582), selective
+--- acknowledgments both ways (RFC 2018) where the peer takes them, with
+--- losses found by time (RACK, in [`cosmic.netstack.rack`]) and a probe
+--- for a lost tail (TLP, both RFC 8985), and by three duplicate ACKs
+--- where it does not, out-of-order segments held until the gap fills, every
 --- close order (a simultaneous one included) and a short TIME_WAIT,
 --- resets checked as RFC 5961 says, keepalive probes (RFC 9293
 --- 3.8.4) that end a connection whose peer went silent, and data held
@@ -19,6 +20,7 @@
 
 local Packet = require("cosmic.netstack.packet")
 local Poll = require("cosmic.poll")
+local rack = require("cosmic.netstack.rack")
 local raw = require("internal.cosmic.text")
 
 local FIN <const> = 0x01
@@ -60,6 +62,14 @@ local MAX_HELD <const> = 1024
 --- The most ranges of a peer's SACKs a Tcb keeps: each ACK walks them,
 --- and a peer that offers a tiny MSS could else report thousands.
 local MAX_SACKED <const> = 128
+--- The most segments sent again and not yet heard of: each ACK walks
+--- them, and a peer that offers a tiny MSS could else have thousands.
+local MAX_AGAIN <const> = 256
+--- What a tail loss probe waits past two round trips: for the clock,
+--- and for the peer to ACK where one segment alone is in flight, which
+--- it may hold (RFC 8985 7.2).
+local PROBE_SLACK <const> = 2 * MS
+local PEER_DELAYED_ACK <const> = 200 * MS
 --- A segment shorter than this joins the last chunk received, and a
 --- chunk takes such joins until it is this long.
 local SMALL_SEGMENT <const> = 256
@@ -272,12 +282,32 @@ local class Tcb
   mut sacked_at: mut {integer}
   mut sacked_end: mut {integer}
   mut sacked_bytes: integer
-  --- In SACK recovery, the stream offset below which every hole was
-  --- sent again (RFC 6675's HighRxt).
+  --- The stream offset below which SACK recovery sent every hole again
+  --- (RFC 6675's HighRxt), those of the one before this too.
   mut high_rxt: integer
-  --- In SACK recovery, once a partial ACK came, the stream offset
-  --- below which every byte the peer does not hold is lost.
-  mut lost_floor: integer
+  --- With SACK, when what is in flight went, and what of it is lost.
+  rack: rack.Times
+  --- The stream offset sending had reached at the last timeout: an ACK
+  --- of what is below may be of either time it went.
+  mut went_back: integer
+  --- When a round trip may next be taken into `srtt`, with SACK.
+  mut sample_at: integer
+  --- What the last tail loss probe reached, -1 for none, and whether it
+  --- sent the last segment again, not a new one.
+  mut tlp_end: integer
+  mut tlp_again: boolean
+  --- How many probes sent something again since a round trip was
+  --- measured: each doubles the wait of the next. An ACK after one may
+  --- be of either copy and measures nothing, so that probes sent too
+  --- soon, on a path grown slow, would never learn it.
+  mut tlp_backoff: integer
+  --- When a tail loss probe is due, 0 for never: `tlp_at` runs to it or
+  --- to one before it, so that an ACK need not arm a timer.
+  mut tlp_due: integer
+  --- Whether `rto` is backed off, and whether a backoff ended with no
+  --- round trip measured since.
+  mut backed: boolean
+  mut guessed: boolean
   --- Congestion control.
   mut cwnd: integer
   mut ssthresh: integer
@@ -353,6 +383,9 @@ local class Tcb
   --- When a connection held for want of room on the way out looks
   --- again, where the stack has not called `output` sooner.
   mut stalled_at?: integer
+  --- When the oldest segment that others overtook is lost.
+  mut reo_at?: integer
+  mut tlp_at?: integer
   --- When the peer last sent an acceptable segment.
   mut heard_at: integer
   --- Keepalive probes sent since the peer was last heard.
@@ -384,7 +417,7 @@ local class Tcb
   --- Arms a timer at `at`, telling the stack. Every write of a time to
   --- `rto_at`, `persist_at`, `delack_at`, `wait_at` or `keep_at` calls it: the
   --- stack's timer heap holds only what was armed, and a timer it does
-  --- not hold never fires. `stalled_at` too.
+  --- not hold never fires. `stalled_at`, `reo_at` and `tlp_at` too.
   function arm(self, at: integer)
     self.link.armed(self.key, at)
   end
@@ -601,6 +634,7 @@ local class Tcb
       return
     end
     local sacking = self.sack_ok and self.recovering
+    local sent = false
     if sacking then self:sack_output(now, false) end
     while true do
       local at = self:nxt_at()
@@ -618,7 +652,7 @@ local class Tcb
       -- the three that start a fast retransmit.
       local extra = if self.recovering then 0 else math.min(self.dupacks, 2) * self.snd_mss end
       -- In SACK recovery the pipe, not the flight, holds cwnd.
-      local cwnd_room = if sacking then self.cwnd - self:pipe(self:lost_edge()) else self.cwnd + extra - flight end
+      local cwnd_room = if sacking then self.cwnd - self:pipe() else self.cwnd + extra - flight end
       local wnd_room = self.snd_wnd - flight
       local n = math.min(unsent, self.snd_mss, cwnd_room, wnd_room, bound - at)
       if unsent > 0 then
@@ -646,13 +680,16 @@ local class Tcb
       self.snd_nxt = add(self.snd_nxt, n + (if fin then 1 else 0 end))
       if diff(self.snd_nxt, self.snd_max) > 0 then
         self.snd_max = self.snd_nxt
-        if not self.timing and n > 0 and diff(self.snd_nxt, before_max) > 0 then
+        if not self.sack_ok and not self.timing and n > 0 and diff(self.snd_nxt, before_max) > 0 then
           self.timing, self.rtt_seq, self.rtt_at = true, self.snd_nxt, now
         end
       end
+      if self.sack_ok then self.rack:sent(self:nxt_at(), now) end
+      sent = true
       self:start_rto(now)
       if fin then break end
     end
+    if sent then self:start_probe(now) end
     -- The peer's window is shut and nothing is in flight: probe it.
     if self.snd_wnd == 0 and self:unsent() and self.snd_nxt == self.snd_una and
         self.persist_at == nil then
@@ -677,7 +714,7 @@ local class Tcb
     self.state = "CLOSED"
     if self.failure == "" then self.failure = why end
     self.rto_at, self.persist_at, self.delack_at, self.wait_at, self.keep_at = nil, nil, nil, nil, nil
-    self.stalled_at = nil
+    self.stalled_at, self.reo_at, self.tlp_at = nil, nil, nil
     self.link.closed(self.key)
     self.waiters:wake()
   end
@@ -717,7 +754,7 @@ local class Tcb
     end
     self.state = "TIME-WAIT"
     self.wait_since = now
-    self.rto_at, self.persist_at = nil, nil
+    self.rto_at, self.persist_at, self.reo_at, self.tlp_at = nil, nil, nil, nil
     local at = now + self.time_wait
     self.wait_at = at
     self:arm(at)
@@ -735,7 +772,17 @@ local class Tcb
       self.rttvar = (3 * self.rttvar + delta) // 4
       self.srtt = math.max((7 * self.srtt + r) // 8, 1)
     end
-    self.rto = math.min(math.max(self.srtt + math.max(GRANULARITY, 4 * self.rttvar), self.min_rto), MAX_RTO)
+    self:estimate()
+    self.guessed, self.tlp_backoff = false, 0
+  end
+
+  --- Sets the RTO from the round-trip estimate, no longer backed off.
+  --- The least is past the round trip, not in all, as Linux's: an ACK
+  --- the peer delays may come that much later, and a timer that never
+  --- waits for one never learns so.
+  function estimate(self)
+    self.rto = math.min(self.srtt + math.max(self.min_rto, 4 * self.rttvar), MAX_RTO)
+    self.backed = false
   end
 
   --- The stream offset `snd_max` is at.
@@ -745,15 +792,22 @@ local class Tcb
 
   --- Takes the SACK blocks `sacks` into the scoreboard: those inside
   --- what was sent and past what is acked, merged with what it holds.
-  function take_sacks(self, sacks: {integer})
+  --- The end of the last that says something new, 0 for none.
+  function take_sacks(self, sacks: {integer}): integer
     local top = self:max_at()
+    local high = 0
     for i = 1, #sacks - 1, 2 do
       local left = self.una_at + diff(sacks[i]!, self.snd_una)
       local right = self.una_at + diff(sacks[i + 1]!, self.snd_una)
       if left < self.una_at then left = self.una_at end
       if right > top then right = top end
-      if left < right then self:mark_sacked(left, right) end
+      if left < right then
+        local held = self.sacked_bytes
+        self:mark_sacked(left, right)
+        if self.sacked_bytes > held and right > high then high = right end
+      end
     end
+    return high
   end
 
   --- Adds the range from `left` to `right` to the scoreboard.
@@ -841,52 +895,50 @@ local class Tcb
     return n
   end
 
-  --- The offset below which what the peer has not said it holds is
-  --- lost (RFC 6675 IsLost): more than two segments' bytes, or three
-  --- ranges, held past it. In recovery the first unacked byte is lost
-  --- too, as a partial ACK says.
-  function lost_edge(self): integer
-    local at, ends = self.sacked_at, self.sacked_end
-    local edge = self.una_at
-    local bytes = 0
-    for i = #at, 1, -1 do
-      bytes = bytes + ends[i]! - at[i]!
-      if bytes > 2 * self.snd_mss or #at - i + 1 >= 3 then
-        edge = at[i]!
-        break
-      end
-    end
-    if self.recovering then edge = math.max(edge, self.una_at + 1, self.lost_floor) end
-    return edge
-  end
-
   --- The bytes in flight in SACK recovery (RFC 6675 SetPipe): those
-  --- not held by the peer and not lost, and again those sent again.
-  function pipe(self, edge: integer): integer
-    local top = self:max_at()
-    local lo = math.max(edge, self.una_at)
-    return self:unsacked(lo, top) + self:unsacked(self.una_at, math.min(self.high_rxt, top))
+  --- not held by the peer and not lost, and those sent again.
+  function pipe(self): integer
+    return self:unsacked(math.max(self.rack.lost_to, self.una_at), self:nxt_at()) + self.rack:flying()
   end
 
   --- The next hole to send again in SACK recovery (RFC 6675 NextSeg
-  --- (1)): its offset and length, the length 0 for none.
-  function next_hole(self, edge: integer): (integer, integer)
+  --- (1)): the stream offsets of its start and end, equal for none. The
+  --- end counts the FIN where it goes too. One sent again and lost
+  --- comes first, and leaves `high_rxt`: holes before a lost probe may
+  --- not have gone yet.
+  function next_hole(self): (integer, integer)
+    local from, to = self.rack:take_lost()
+    if from < to then return from, to end
     local at, ends = self.sacked_at, self.sacked_end
+    local edge, top = self.rack.lost_to, self:max_at()
     local x = math.max(self.high_rxt, self.una_at)
     for i = 1, #at + 1 do
-      if x >= edge or x >= self.written then return x, 0 end
-      local a = at[i] or self:max_at()
+      if x >= edge then break end
+      local a = at[i] or top
       if x < a then
         -- A hole shorter than a quarter segment goes with what the
         -- peer holds after it, so that scattered SACKs draw no flood
         -- of tiny segments.
-        local whole = math.min(self.snd_mss, self.written - x, self:max_at() - x)
+        local whole = math.min(self.snd_mss, self.written - x, top - x)
         if a - x >= whole // 4 then whole = math.min(whole, a - x) end
-        return x, whole
+        local fin = x + whole == self.written and top > self.written and self:fin_goes(self.written)
+        self.high_rxt = x + whole + (if fin then 1 else 0 end)
+        return x, self.high_rxt
       end
       if ends[i]! > x then x = ends[i]! end
     end
-    return x, 0
+    return x, x
+  end
+
+  --- Sends the stream from `from` to `to` again, the FIN past what was
+  --- written.
+  function send_again(self, from: integer, to: integer, now: integer, probe: boolean)
+    local data_to = math.min(to, self.written)
+    self:transmit(from, data_to - from)
+    self.rack:resent(from, to, data_to, now, probe)
+    -- The oldest has a whole RTO from here to be acked (RFC 6675 5).
+    if from == self.una_at or probe then self.rto_at = nil end
+    self:start_rto(now)
   end
 
   --- Sends holes again, then new data, while the congestion window
@@ -894,32 +946,135 @@ local class Tcb
   --- whatever the window where `first`, as entering recovery sends it.
   function sack_output(self, now: integer, first: boolean)
     if self.snd_wnd == 0 then return end
-    local mss = self.snd_mss
-    local edge = self:lost_edge()
+    local pipe = self:pipe()
     local forced = first
-    while forced or self.cwnd - self:pipe(edge) >= mss do
-      local x, n = self:next_hole(edge)
-      if n <= 0 then break end
-      self:transmit(x, n)
-      self.high_rxt = x + n
-      self:start_rto(now)
+    -- A segment's room, less the FIN, which the pipe may count twice.
+    local room = self.snd_mss - 2
+    while (forced or self.cwnd - pipe >= room) and #self.rack.again < MAX_AGAIN do
+      if not self.link.ready(self.destination) then
+        self:stall(now)
+        break
+      end
+      local from, to = self:next_hole()
+      if from >= to then break end
+      self:send_again(from, to, now, false)
+      pipe = pipe + to - from
       forced = false
+      self:start_probe(now)
     end
   end
 
   --- Enters SACK loss recovery (RFC 6675 5): halves the window and
-  --- sends the first hole again.
+  --- sends the first hole again. A loss of what was sent before an
+  --- earlier loss halves nothing again, as after a timeout.
   function enter_sack_recovery(self, now: integer)
-    local flight = diff(self.snd_max, self.snd_una)
-    self.ssthresh = math.max(flight // 2, 2 * self.snd_mss)
-    self.cwnd = self.ssthresh
+    if diff(self.snd_una, self.recover) >= 0 then
+      local flight = diff(self.snd_max, self.snd_una)
+      self.ssthresh = math.max(flight // 2, 2 * self.snd_mss)
+      self.cwnd = self.ssthresh
+      self.avoided = 0
+    end
     self.recover = self.snd_max
     self.recovering = true
-    self.avoided = 0
     self.timing = false
-    self.high_rxt = self.una_at
-    self.lost_floor = 0
+    self.tlp_end, self.tlp_due = -1, 0
     self:sack_output(now, true)
+  end
+
+  --- Finds what is lost by the time what came was sent (RFC 8985 6.2),
+  --- and starts recovery where something is.
+  function find_lost(self, now: integer)
+    self.reo_at = nil
+    if self.snd_una == self.snd_max then return end
+    -- Three segments past the first hole say it is lost, and is not late.
+    local sure = self.recovering or self.dupacks >= 3 or self.sacked_bytes > 2 * self.snd_mss
+    local at = self.rack:detect(sure, now)
+    if at ~= nil then
+      self.reo_at = at
+      self:arm(at)
+    end
+    if not self.recovering and self.rack.lost_to > self.una_at then
+      self:enter_sack_recovery(now)
+    end
+  end
+
+  --- Whether a tail loss probe may go (RFC 8985 7.2): something is in
+  --- flight, not after a timeout, and none went since what the last one
+  --- filled. Where the
+  --- peer holds more past a hole one goes too, past what the RFC says:
+  --- with a small window, what was sent again may be the last sent, and
+  --- its loss would else wait for the timer.
+  function may_probe(self): boolean
+    return self.sack_ok and not self.backed and self.srtt > 0 and self.snd_wnd > 0 and self.snd_una ~= self.snd_max and
+      self.snd_nxt == self.snd_max and self.tlp_end <= self.una_at
+  end
+
+  --- Sets when a tail loss probe goes, from `now`, where it would go
+  --- before the retransmission timer.
+  function start_probe(self, now: integer)
+    self.tlp_due = 0
+    if not self:may_probe() then return end
+    local alone = diff(self.snd_max, self.snd_una) <= self.snd_mss
+    local wait = 2 * self.srtt + PROBE_SLACK + (if alone then PEER_DELAYED_ACK else 0 end)
+    local at = now + (wait << math.min(self.tlp_backoff, 10))
+    if at >= (self.rto_at or 0) then return end
+    self.tlp_due = at
+    local running = self.tlp_at
+    if running == nil or running > at then
+      self.tlp_at = at
+      self:arm(at)
+    end
+  end
+
+  --- Sends a tail loss probe (RFC 8985 7.3): a segment past the window
+  --- of congestion where there is one to send, or the last again, for the
+  --- peer to say which of those before it are lost.
+  function probe_tail(self, now: integer)
+    local cwnd, before = self.cwnd, self.snd_max
+    local hole = self.recovering or self.sacked_bytes > 0
+    self.tlp_due = 0
+    if not hole then
+      self.cwnd = diff(before, self.snd_una) + self.snd_mss
+      self:output(now)
+      self.cwnd = cwnd
+    end
+    self.tlp_again = false
+    self.tlp_end = self:max_at()
+    if self.snd_max ~= before then
+      self.rto_at = nil
+      self:start_rto(now)
+    elseif self.link.ready(self.destination) then
+      local from, to = self.una_at, self.tlp_end
+      if hole then
+        -- The first hole, no window reduced for it but by recovery.
+        to = math.min(from + self.snd_mss, self.sacked_at[1] or to, self.written)
+        if to == from then to = from + 1 end
+        self.tlp_end = to
+      else
+        from = math.max(math.min(to, self.written) - self.snd_mss, from)
+        self.tlp_again = true
+      end
+      self:send_again(from, to, now, true)
+      self.tlp_backoff = self.tlp_backoff + 1
+    end
+  end
+
+  --- Takes the ACK of a tail loss probe (RFC 8985 7.4), one that says
+  --- nothing new where `duplicate`: the peer had what was sent again. An
+  --- ACK past it, no such one having come, says it filled a loss, which
+  --- halves the window as others do.
+  function take_probe_ack(self, duplicate: boolean)
+    if self.tlp_end < 0 then return end
+    if self.una_at > self.tlp_end then
+      if self.tlp_again and not self.recovering then
+        self.ssthresh = math.max(math.min(self.cwnd, self.ssthresh) // 2, 2 * self.snd_mss)
+        self.cwnd = math.min(self.cwnd, self.ssthresh)
+        self.avoided = 0
+      end
+      self.tlp_end = -1
+    elseif self.una_at == self.tlp_end and duplicate then
+      self.tlp_end = -1
+    end
   end
 
   --- Drops the chunks of `send` the peer has acked, up to `una_at`.
@@ -978,7 +1133,12 @@ local class Tcb
     end
     local mss = self.snd_mss
     local duplicate = false
+    local held = self.sacked_bytes
+    -- Whether a gap filled with nothing past `una_at` sent again.
+    local late = false
     if acked > 0 then
+      late = held > 0 and self.sack_ok and not self.recovering and self.tlp_end < 0 and
+        self.una_at >= math.max(self.high_rxt, self.went_back)
       local flight = diff(self.snd_max, self.snd_una)
       self.una_at = self.una_at + acked
       self.snd_una = ack
@@ -989,24 +1149,33 @@ local class Tcb
         self.timing = false
         self:sample(now - self.rtt_at)
       end
+      if self.backed and not self.guessed and self.sack_ok and self.srtt > 0 then
+        -- What was sent again is acked as soon as the estimate says it
+        -- would be: that still holds, and the backoff ends. An ACK that
+        -- comes sooner, or later, may be of the first time it went, and
+        -- the longer RTO stays until a segment is timed (RFC 6298 5.7).
+        -- So it does the second time in a row: the first may have been
+        -- chance, on a path grown slow.
+        local took = now - self.rack:when(self.una_at)
+        if took >= self.rack.min_rtt and
+            took <= self.srtt + math.max(self.srtt, GRANULARITY, 4 * self.rttvar) then
+          self:estimate()
+          self.guessed = true
+        end
+      end
       self.retries = 0
       if self.recovering then
         if diff(ack, self.recover) >= 0 then
           -- A full ACK ends recovery (RFC 6582 3.2 step 3, RFC 6675 5).
           self.recovering = false
-          if self.sack_ok then
-            self.cwnd = self.ssthresh
-          else
+          -- With SACK the pipe held the window all along.
+          if not self.sack_ok then
             self.cwnd = math.min(self.ssthresh, math.max(flight - acked, 0) + mss)
           end
         elseif self.sack_ok then
-          -- A partial ACK in SACK recovery: a segment sent again came,
-          -- so what was sent before it, before recovery began, and has
-          -- not come is lost, as RACK reasons (RFC 8985 3.2). A tail
-          -- of holes past which nothing came draws no SACK to say so,
-          -- and would wait for the timer. The window stays.
-          self.lost_floor = self.una_at + diff(self.recover, self.snd_una)
-          if self.high_rxt < self.una_at then self.high_rxt = self.una_at end
+          -- A partial ACK in SACK recovery: below, what is lost is
+          -- found. The window stays, but for one a timeout left small.
+          if self.cwnd < self.ssthresh then self.cwnd = self.cwnd + math.min(acked, mss) end
         else
           -- A partial ACK: the next hole is lost too.
           local at = self.una_at
@@ -1064,24 +1233,29 @@ local class Tcb
       end
     end
     if self.sack_ok and acked >= 0 and self.una_at >= 0 then
-      local held = self.sacked_bytes
-      if sacks ~= nil then self:take_sacks(sacks) end
+      local before = self.sacked_bytes
+      local high = if sacks ~= nil then self:take_sacks(sacks) else 0 end
       -- A duplicate ACK counts only where it says the peer holds more
       -- (RFC 6675 2): segments sent again that the peer had draw ones
       -- that say nothing new, and three of those are no loss.
-      if duplicate and self.sacked_bytes > held then self.dupacks = self.dupacks + 1 end
+      if duplicate and self.sacked_bytes > before then self.dupacks = self.dupacks + 1 end
       -- `recover` follows a connection that loses nothing, so that it
       -- is never 2 GiB behind, where `diff` turns.
       if not self.recovering and diff(self.snd_una, self.recover) > 0 then
         self.recover = self.snd_una
       end
-      -- Loss recovery starts on three duplicate ACKs or once the
-      -- scoreboard says the first unacked byte is lost (RFC 6675 5),
-      -- not again for what was sent before an earlier one began.
-      if not self.recovering and self.snd_una ~= self.snd_max and diff(self.snd_una, self.recover) >= 0 and
-          (self.dupacks >= 3 or self:lost_edge() > self.una_at) then
-        self:enter_sack_recovery(now)
+      if acked > 0 or high > 0 then
+        local r = self.rack
+        if late then r.reordered = true end
+        if r:acked(self.una_at, high, self.sacked_at, self.sacked_end, self.went_back, now) and
+            (now >= self.sample_at or self.backed) then
+          self:sample(r.rtt)
+          self.sample_at = now + self.srtt
+        end
+        self:find_lost(now)
       end
+      self:take_probe_ack(acked == 0 and length == 0 and wnd == old_wnd and self.sacked_bytes == before)
+      if acked > 0 or high > 0 then self:start_probe(now) end
     end
     return true
   end
@@ -1482,7 +1656,7 @@ local class Tcb
   function deadline(self): integer?
     local best: integer? = nil
     for _, at in ipairs({ self.rto_at or -1, self.persist_at or -1, self.delack_at or -1, self.wait_at or -1,
-        self.keep_at or -1, self.stalled_at or -1 }) do
+        self.keep_at or -1, self.stalled_at or -1, self.reo_at or -1, self.tlp_at or -1 }) do
       if at >= 0 and (best == nil or at < best) then best = at end
     end
     return best
@@ -1491,7 +1665,7 @@ local class Tcb
   --- Whether one of the timers runs to `at`.
   function runs(self, at: integer): boolean
     return self.rto_at == at or self.persist_at == at or self.delack_at == at or self.wait_at == at or
-      self.keep_at == at or self.stalled_at == at
+      self.keep_at == at or self.stalled_at == at or self.reo_at == at or self.tlp_at == at
   end
 
   --- Starts the keepalive timer, where the stack runs one.
@@ -1546,6 +1720,22 @@ local class Tcb
       end
       return
     end
+    local reo_at = self.reo_at
+    if reo_at ~= nil and reo_at <= now then
+      self:find_lost(now)
+      self:output(now)
+    end
+    local tlp_at = self.tlp_at
+    if tlp_at ~= nil and tlp_at <= now then
+      self.tlp_at = nil
+      local due = self.tlp_due
+      if due > now then
+        self.tlp_at = due
+        self:arm(due)
+      elseif due > 0 and self:may_probe() then
+        self:probe_tail(now)
+      end
+    end
     local rto_at = self.rto_at
     if rto_at ~= nil and rto_at <= now then
       self.rto_at = nil
@@ -1569,6 +1759,13 @@ local class Tcb
         self.timing = false
         self:clear_sacked()
         self.rto = math.min(self.rto * 2, MAX_RTO)
+        if self.sack_ok and self.una_at >= 0 then
+          self.went_back = self:max_at()
+          self.rack:start_over(self.una_at)
+          self.high_rxt = self.una_at
+          self.reo_at, self.tlp_end, self.tlp_due = nil, -1, 0
+        end
+        self.backed = true
         self.snd_nxt = self.snd_una
         if self.una_at < 0 then self.snd_nxt = self.iss end
         self:output(now)
@@ -1779,14 +1976,15 @@ function tcp.new(link: Link, key: string, source: string, source_port: integer, 
     send_cursor = 1, send_bytes = opts.send_bytes, fin_queued = false, snd_mss = default,
     rcv_mss = opts.mss - (if #source == 16 then 20 else 0 end),
     snd_scale = 0, rcv_scale = scale, scaling = false, sack_offered = opts.sack, sack_ok = false, sacked_at = {},
-    sacked_end = {}, sacked_bytes = 0, high_rxt = 0, lost_floor = 0, cwnd = 10 * default, ssthresh = math.maxinteger,
+    sacked_end = {}, sacked_bytes = 0, high_rxt = 0, rack = rack.new(), went_back = 0, sample_at = 0,
+    tlp_end = -1, tlp_again = false, tlp_due = 0, backed = false, guessed = false, tlp_backoff = 0, cwnd = 10 * default, ssthresh = math.maxinteger,
     limited_at = iss, avoided = 0,
     dupacks = 0, recovering = false, recover = iss, srtt = 0, rttvar = 0, rto = INITIAL_RTO,
     min_rto = opts.min_rto_ns, retries = 0, timing = false, rtt_seq = 0, rtt_at = 0,
     irs = 0, rcv_nxt = 0, rcv_adv = 0, rcv_at = 0, recv = {}, recv_from = {}, recv_to = {}, recv_first = 1, recv_last = 0,
     recv_len = 0, receive_bytes = opts.receive_bytes, ooo_at = {}, ooo_data = {}, ooo_bytes = 0, ooo_fin = nil, ooo_last = -1,
     fin_received = false, read_shut = false, released = false, unacked = 0, ack_now = false,
-    rto_at = nil, persist_at = nil, delack_at = nil, wait_at = nil, keep_at = nil, stalled_at = nil, heard_at = 0, probes = 0,
+    rto_at = nil, persist_at = nil, delack_at = nil, wait_at = nil, keep_at = nil, stalled_at = nil, reo_at = nil, tlp_at = nil, heard_at = 0, probes = 0,
     keepalive = opts.keepalive_ns, wait_since = 0, challenged_at = nil, persist_backoff = 0, unheard = 0, fin_probed = false,
     time_wait = opts.time_wait_ns, delayed_ack = opts.delayed_ack_ns, failure = "", waiters = Poll.waiters(OUTSIDE), queued = false,
   }

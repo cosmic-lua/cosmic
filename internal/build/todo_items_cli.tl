@@ -637,6 +637,19 @@ local function promote_rows(got: Flags.Parsed, text: string): integer
 end
 
 local commands: {string:Flags.Command} = {
+  -- `cosmic todos` runs it itself (cmd/cosmic/todos.tl) and hands no `list` here.
+  list = {
+    about = "The TODOs of the tree, then an overlay's items (what `cosmic todos` alone prints).",
+    usage = "[options] [path | words...]",
+    spec = {
+      ["--overlay"] = DIR,
+      ["--oldest"] = { about = "list the oldest first, even when searching" },
+    },
+    examples = {
+      { line = "", about = "every TODO of the tree" },
+      { line = "cmd perf", about = "the TODOs under cmd/ about perf" },
+    },
+  },
   add = {
     about = "Log an idea, a friction or a flaky test (every field is checked).",
     usage = "--kind K --title T --area A --source S --what W [more, by kind]",
@@ -947,8 +960,8 @@ local commands: {string:Flags.Command} = {
       ["--overlay"] = DIR,
       ["--as"] = { value = "verdict", choices = { "fixed", "open", "obsolete" }, about = "what the check found (required without --from)" },
       ["--evidence"] = { value = "text", about = "what shows it: file and line, PR or command (10-800, required without --from)" },
-      ["--from"] = { value = "file", about = "check many: JSON lines with title, as and evidence (`-` for standard " ..
-          "input); every line is checked before any item is changed" },
+      ["--from"] = { value = "file", dash = "input", about = "check many: JSON lines with title, as and evidence; " ..
+          "every line is checked before any item is changed" },
     },
     examples = {
       { line = "--as fixed --evidence \"cosmic/json.tl:546 decodes a top-level null\" json-null-top-level", about = "record a check; then `cosmic todos done` if fixed" },
@@ -1042,8 +1055,8 @@ local commands: {string:Flags.Command} = {
       ["--note"] = { value = "text", about = "why it ranks so (up to 400 bytes; \"\" clears it)" },
       ["--part-of"] = { value = "label", about = "a label shared by the items one change or PR series would fix (see `cosmic todos clusters`; \"\" clears it)" },
       ["--blocked-by"] = { value = "title-or-pr", about = "an item title or PR that must land first" },
-      ["--from"] = { value = "file", about = "triage many: JSON lines with title and any of group, impact, effort, " ..
-          "note, part_of and blocked_by (`-` for standard input); every line is checked before any item is changed" },
+      ["--from"] = { value = "file", dash = "input", about = "triage many: JSON lines with title and any of group, impact, effort, " ..
+          "note, part_of and blocked_by; every line is checked before any item is changed" },
     },
     examples = {
       { line = "--group boot-stale-and-locks --impact 4 --effort M --note \"every thread waits 3 min\" build-readonly-file-runs-take-tree-lock", about = "triage one item" },
@@ -1323,9 +1336,9 @@ local commands: {string:Flags.Command} = {
       ["--kind"] = { value = "kind", choices = KINDS, default = "idea", about = "idea, friction or flake" },
       ["--title"] = { value = "area-words", about = "kebab words, starting with the area (required without --file)" },
       ["--area"] = { value = "area", about = "see `areas` (required without --file)" },
-      ["--file"] = { value = "file", about = "rows to promote, one a line, tab-separated: key, title, then group, " ..
-          "impact, effort and cluster to triage it, or the title of an item or earlier row to merge it into (`-` " ..
-          "for standard input); `#` lines and a first line starting `key` are skipped, and the area is the " ..
+      ["--file"] = { value = "file", dash = "input", about = "rows to promote, one a line, tab-separated: key, title, then group, " ..
+          "impact, effort and cluster to triage it, or the title of an item or earlier row to merge it into; " ..
+          "`#` lines and a first line starting `key` are skipped, and the area is the " ..
           "title's first word. Every row is checked before any is logged, and a rerun finishes a row whose " ..
           "promote went through" },
       ["--source"] = { value = "thread", default = "code TODO", about = "the thread title (default: code TODO)" },
@@ -1526,14 +1539,24 @@ again["line"] = function(argv: {string}): integer
   return ran.code
 end
 
+local record TodoItems
+  --- Each command of `cosmic todos`, as its help describes it.
+  commands: {string:Flags.Command}
+  run: function(argv: {string}, reader?: Reader, root?: string): integer
+end
+
+TodoItems.commands = commands
+
 --- Runs `cosmic todos <command>`; `argv` starts at the command.
 --- @param argv the command and its words
 --- @param reader how to read the tree's TODOs; nil where there is no tree
 --- @param root the tree's root; nil where there is no tree
-return function(argv: {string}, reader?: Reader, root?: string): integer
+function TodoItems.run(argv: {string}, reader?: Reader, root?: string): integer
   tree["root"] = nil
   if root ~= nil then tree["root"] = root end
   held["read"] = nil
   if reader ~= nil then held["read"] = reader end
   return run_line(argv)
 end
+
+return TodoItems
