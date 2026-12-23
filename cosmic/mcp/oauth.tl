@@ -608,7 +608,7 @@ function McpOAuth.new(resource: string, opts: McpOAuth.Options): McpOAuth.Auth
       local ok, cut = flight:wait_out()
       if not ok then return nil, cut end
       -- What the other did: a refresh lets this request, too, sign in if the token it gave is refused. One that
-      -- failed leaves the sign-in to this request, or to the first of those that waited.
+      -- failed leaves the sign-in to this request, or to one of those that waited.
       if last ~= nil or not refresh then return last or "signed_in" end
     end
     local why = Failure.new("mcp: oauth: the sign-in failed")

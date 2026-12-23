@@ -2207,7 +2207,13 @@ local function test_a_flight_begun_in_one_run_is_waited_on_in_the_next()
     end)()
     local waiter = Poll.spawn(function() assert(flight:wait_out()) end)
     assert(Clock.sleep(0))
+    -- Closed twice, it ends once.
     Array.at(begun, 1).run()
+    Array.at(begun, 1).run()
+    do
+      local _ <close> = flight:begin()
+      assert(flight:under_way())
+    end
     assert(waiter:join(Clock.seconds(5)))
   end)
 end

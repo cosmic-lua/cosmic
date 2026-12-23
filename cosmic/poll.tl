@@ -164,7 +164,8 @@ local record Poll
     acquire: function(Lock): (true) | (nil, Failure)
     --- Gives the turn to the task that has waited longest, or lets it go
     --- where none waits. It never waits, and raises where no one holds
-    --- the turn.
+    --- the turn. It is not for a finalizer, which may run as another
+    --- task is about to wait for the turn and miss it.
     release: function(Lock)
   end
 
@@ -1224,8 +1225,6 @@ local class WaitersState is Poll.Waiters
   function wake(self)
     for notifier in pairs(self.set) do
       notifier:notify_all()
-      -- A wait whose task was killed took nothing out itself.
-      self.set[notifier] = nil
     end
   end
 end
@@ -1315,12 +1314,15 @@ local class FlightState is Poll.Flight
   end
 
   function begin(self): Defer
-    local ended = Defer.new(function()
+    local ended = false
+    local closer = Defer.new(function()
+      if ended then return end
+      ended = true
       self.doing = self.doing - 1
       if self.doing == 0 then self.waiters:wake() end
     end)
     self.doing = self.doing + 1
-    return ended
+    return closer
   end
 end
 
