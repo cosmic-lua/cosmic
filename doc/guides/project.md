@@ -658,10 +658,10 @@ parameter, or move the code that needs it to a module of its own; ...
 ```
 
 The cure here is a function that takes the text, with the read left to
-the caller. The line is a claim about the module's own code. A function that a caller
-passes in does what the caller's code does, and a memory fault in the C
-below is not contained: hold a process that you do not trust with
-[`cosmic.sandbox`].
+the caller. The line is a claim about the module's own code. A function
+that a caller passes in does what the caller's code does, and a memory
+fault in the C below is not contained: hold a process that you do not
+trust with [`cosmic.sandbox`].
 
 ## discarding a failure on purpose
 

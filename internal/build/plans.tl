@@ -12,7 +12,7 @@ local AnalysisSchema = require("internal.build.analysis_schema")
 local artifact = require("internal.build.artifact")
 local bind = require("internal.build.bind")
 local CompileReads = require("internal.build.compile_reads")
-local Computes = require("internal.build.computes")
+local ComputesList = require("internal.build.computes_list")
 local GraphDigest = require("internal.build.graph_digest")
 local Positions = require("internal.build.positions")
 local ShapeKey = require("internal.build.shape_key")
@@ -346,7 +346,7 @@ local function standing_in(modules: {Module}): function(m: Module): string
     local parts: mut {string} = { m.file, if Positions.closed(m.file, entries) then "closed" else "open" end }
     if AnalysisSchema.declares_computes(m.source) then
       for _, name in ipairs(m.requires) do
-        parts[#parts + 1] = name .. (if Computes.says(name, sources[name] or standard_text.source(name)) then " computes" else
+        parts[#parts + 1] = name .. (if ComputesList.says(name, sources[name] or standard_text.source(name)) then " computes" else
           " does more" end)
       end
     end

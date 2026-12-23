@@ -23,6 +23,7 @@
 local AnalysisSchema = require("internal.build.analysis_schema")
 local Ceilings = require("internal.build.ceilings")
 local Computes = require("internal.build.computes")
+local ComputesList = require("internal.build.computes_list")
 local Markers = require("internal.build.markers")
 local CheckerDeclarations = require("internal.build.checker_declarations")
 local CompileGrammar = require("internal.build.compile_grammar")
@@ -660,9 +661,18 @@ end
 --- running binary is asked for.
 local function overreach(file: string, result: Driver.Outcome, text_of: function(name: string): string?): {Driver.Told}
   local text = result.source.text
+  -- The build asks this of every module, and few say the line.
+  if text:find("@compute", 1, true) == nil then return {} end
+  local receivers: mut {integer: string} = {}
+  local checked = result.checked
+  if checked ~= nil then
+    for id, decl in pairs(checked.receivers) do
+      if decl.module ~= result.module then receivers[id] = decl.module end
+    end
+  end
   return filed(file, result, Computes.places(result.chunk, result.scoped, text, function(name: string): boolean
-    return Computes.says(name, text_of(name) or standard_text.source(name))
-  end))
+    return ComputesList.says(name, text_of(name) or standard_text.source(name))
+  end, receivers))
 end
 
 --- The breaches of the error-slot discipline in a module `m` that is refused already, with `result` its outcome: what a

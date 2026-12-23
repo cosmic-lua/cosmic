@@ -356,6 +356,8 @@ end
 local function leading_block(text: string): string
   local out: mut {string} = {}
   local at = 1
+  -- A `#!` line stands before the comment of a file run as a program.
+  if text:sub(1, 2) == "#!" then at = (text:find("\n", 1, true) or #text) + 1 end
   -- Read a line at a time, since a build asks this of every module it holds and most of a file is past its block.
   while text:sub(at, at + 1) == "--" do
     local stop = text:find("\n", at, true)

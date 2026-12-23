@@ -178,6 +178,7 @@ end
 
 --- The `--- @computes` line is read as the public line is.
 local function test_the_computes_line_is_read_as_the_public_one_is()
+  assert(analysis_schema.declares_computes("#!/usr/bin/env cosmic\n--- @computes\nreturn 1\n"))
   assert(analysis_schema.declares_computes("--- A module.\n--- @public\n--- @computes\nlocal x = 1\n"))
   assert(analysis_schema.declares_computes("--- @computes\r\n"))
   assert(not analysis_schema.declares_computes("local x = 1\n--- @computes\n"))
