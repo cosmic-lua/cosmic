@@ -543,6 +543,14 @@ local function test_table_sort_without_a_comparator_takes_numbers_and_strings_on
   assert(#bad.errors == 1 and bad.errors[1].code == "overload_none", Programs.codes(bad))
   local refusal = assert(bad.errors[1], "the refusal of the sort")
   assert(refusal.fix:find("pass a comparator", 1, true) ~= nil, refusal.fix)
+  -- A list that only its missing `mut` keeps from being sorted or added to is what is refused.
+  for _, call in ipairs({ "table.sort(xs)", "table.sort(xs, function(a: string, b: string): boolean return a > b end)",
+      "table.insert(xs, \"c\")", "table.insert(xs, 1, \"c\")" }) do
+    local view = run("local xs: {string} = { \"b\", \"a\" }\n" .. call .. "\n")
+    local e = assert(view.errors[1], call)
+    assert(#view.errors == 1 and e.code == "overload_none", Programs.codes(view))
+    assert(e.fix:find("declare `xs` `mut {string}`", 1, true) == 1 and e.fix:find("comparator", 1, true) == nil, e.fix)
+  end
 end
 
 local function test_the_declaration_files_have_no_error_of_their_own()
