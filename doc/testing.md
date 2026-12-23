@@ -1002,21 +1002,35 @@ It hands the hook the values and the kinds the declared types admit. A
 value of another kind is a row of kind `parameter` at the line of the
 caller.
 
-A parameter declared under `cosmic/` raises there, "parameter violated at
-<caller>: ...". So the first violation fails the test that met it. The
-caller or the declaration is wrong. The fix is the declaration (`T?` where
+A parameter declared under `cosmic/` or `internal/cosmic/` raises there,
+"parameter violated at <caller>: ...". So the first violation fails the
+test that met it. The caller or the declaration is wrong. The fix is the declaration (`T?` where
 nil really flows) or the caller. So a test cannot pass a wrong kind to a
 typed `cosmic/` parameter on purpose. The run fails too, in its summary,
 for a violation a `pcall` swallowed, naming the first. A parameter
 declared elsewhere is reported, and the function runs on. A variadic
 parameter, `self` and a parameter typed `any` are not checked.
 
-It writes no check of a returned value or a field write yet, so the run
-reports rows of kind `fact` and `parameter`. The compile is keyed apart
-from an unchecked one ([`importer.checked_tool`]). cosmic's callers are
-typed Teal, so a module need not re-check a declared type at run time. It
-checks the values a type cannot express and data from outside the
-program.
+The values of a `return` and of a write of a record's field are checked
+too ([`lang.boundary_checks`]). A wrong one raises in `cosmic/` and
+`internal/cosmic/` outside their tests, and is reported elsewhere. Among
+those not checked are:
+
+- a last value of a `return` that is a call or `...`
+- a `return` of a function that declares no results, or of a file
+- a literal, with a table or a function written in place
+- a field given in a table literal
+- a write of a field on more than one line
+- a value typed `any`, a type variable, `Coroutine` or `Yielder`
+
+A check compares the kind of the value, and that an integer of an enum is
+one of its members. So it does not see a wrong element of an array, a
+string that its enum does not have, or a table of another class.
+
+The compile is keyed apart from an unchecked one
+([`importer.checked_tool`]). cosmic's callers are typed Teal, so a module
+need not re-check a declared type at run time. It checks the values a type
+cannot express and data from outside the program.
 
 Three tests compare the bytecode of a module with the binary's
 ([`internal/build/harness_epoch_test.tl`], [`cosmic/store_seal_test.tl`],
