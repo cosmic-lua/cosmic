@@ -26,7 +26,7 @@
 ---
 --- Where every table a type admits is an instance of a class, whichever module declares it, the values of a parameter, a
 --- `return`, a field and a local are held to the class ([`Boundaries.Kinds`]'s `classes`). The code cannot name the table
---- of another module's class, so the module that declares one names it to the run, after the statement of the class:
+--- of another module's class, so a module names each class of its top level to the run, after the statement of the class:
 ---
 --- ```text
 --- if _ENV.__cosmic_tc then _ENV.__cosmic_cl[C] = "<module>.C" end

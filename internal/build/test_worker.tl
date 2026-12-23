@@ -1012,11 +1012,9 @@ end
 --- ([`lang.boundary_checks`]): `__cosmic_ty` and `__cosmic_mt` (`type` and `math.type`, as the module took them) and
 --- `__cosmic_cl` (the names of the classes). `__cosmic_tc` is defined last, since the tests run only where it is. The hook
 --- records what [`worker.violations`] returns, and `__fact`, which the Lua the new checker's code generator writes calls at
---- a read it narrowed
---- ([`lang.fact_wraps`]) and which records a violation of kind "fact" (the
---- place of the read, the place as written, what the checker proved and what
---- the value was) before it fails the read. Install them before a test's
---- module loads: the boundaries its load crosses are checked too.
+--- a read it narrowed ([`lang.fact_wraps`]) and which records a violation of kind "fact" (the place of the read, the
+--- place as written, what the checker proved and what the value was) before it fails the read. Install them before a
+--- test's module loads: the boundaries its load crosses are checked too.
 -- Whether the globals hold the harness's own hooks now, once [`install_checks`] has said which globals: no before.
 local hooks_are_held: function(): boolean = function(): boolean return false end
 
