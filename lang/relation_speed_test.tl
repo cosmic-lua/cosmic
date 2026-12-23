@@ -1,6 +1,6 @@
---- The speed of the relation ([`lang.relation`]), held to ratios and never to a clock, as the speed
+--- The speed of the relation ([`lang.relation`]), held to counts of its work and never to a clock, as the speed
 --- of the store ([`lang.types_speed_test`]) is: a pair already settled costs no more than the
---- lookup of it, and four times the input costs about four times the time for each form that
+--- lookup of it, and four times the input costs about four times as much for each form that
 --- could cost more than its length: a union checked against a superset, a union that none of
 --- whose members is below a type, a deep nest, a chain that shares its parts (which a relation
 --- without a memo walks as a tree of two to the power of its length), a declaration that lists
@@ -79,16 +79,15 @@ local function test_a_pair_that_is_settled_costs_no_more_than_its_lookup()
       assert(judge:subtype(view, wide))
     end
   end
-  local first = Speed.least(function()
+  settle()
+  local ok, why = Speed.within(function()
     local fresh = Relation.new(store)
     for i, view in ipairs(views) do
       local wide = assert(wider[i], "a wider view for each view")
       assert(fresh:subtype(view, wide))
     end
-  end)
-  settle()
-  local again = Speed.least(settle)
-  assert(again <= first, "asking again took " .. tostring(again // 1000) .. " us against " .. tostring(first // 1000) .. " us")
+  end, settle, 1)
+  assert(ok, "asking again " .. why)
 end
 
 --- Forms that a relation could make slower than their length, each as a function of how many.
@@ -268,34 +267,27 @@ local FORMS <const>: {string: function(n: integer)} = {
   end,
 }
 
---- The sizes the forms are timed at, small and four times it. Each is small enough that
---- [`Speed.least`] repeats a form many times to fill a sample: a sample is then an average over
---- several slices of the processor, as the sample of the other side is. A form of a few tens of
---- milliseconds is one run to a sample, which a host with more work than processors slows by the
---- number of runners that share it while the short side, which fits in a slice, escapes: four
---- times the input then read as more than ten times the time.
+--- The sizes the forms are counted at, small and four times it.
 local SMALL <const> = 3
 local LARGE <const> = 4 * SMALL
 
-local function test_four_times_the_input_costs_about_four_times_the_time_for_each_form()
+local function test_four_times_the_input_costs_about_four_times_as_much_for_each_form()
   for name, form in pairs(FORMS) do
     local ok, why = Speed.within(function()
       form(SMALL)
     end, function()
       form(LARGE)
-    end, 8, 20)
+    end, 6)
     assert(ok, name .. ": four times the input " .. why)
   end
 end
 
-local function test_four_times_the_input_costs_about_four_times_the_time_for_a_chain_of_interfaces_that_extend_each_other()
+local function test_four_times_the_input_costs_about_four_times_as_much_for_a_chain_of_interfaces_that_extend_each_other()
   -- The store checks every declaration against a cycle by walking what it extends, so a chain
-  -- costs its length squared to build while the relation, which is what is timed, is linear. Built
-  -- inside the timed work, four times the length costs five or six times the time, which leaves
-  -- little of the limit for a pause of the machine.
+  -- costs its length squared to build while the relation, which is what is counted, is linear.
   --
   -- TODO: once [`Store.define`] keeps which declarations a declaration reaches, so that its cycle
-  -- check is not a walk of the whole chain each time, build the chain inside the timed work and
+  -- check is not a walk of the whole chain each time, build the chain inside the counted work and
   -- put it with the other forms.
   local function ask(chain: Chain)
     local judge = Relation.new(chain.store)
@@ -307,6 +299,6 @@ local function test_four_times_the_input_costs_about_four_times_the_time_for_a_c
     ask(small)
   end, function()
     ask(large)
-  end, 10)
+  end, 6)
   assert(ok, "four times the input " .. why)
 end

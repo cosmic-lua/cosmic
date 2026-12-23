@@ -1,7 +1,7 @@
 --- [`internal.build.test_coverage`]: the rows of `coverage` a run writes.
 
 local Sqlite = require("cosmic.sqlite")
-local Speed = require("lang.speed")
+local CpuTime = require("lang.cpu_time")
 local work = require("internal.build.work")
 local TestCoverage = require("internal.build.test_coverage")
 
@@ -52,7 +52,7 @@ local function test_four_times_a_modules_lines_cost_about_four_times_to_write()
   local small, small_hits = coverage_of(1000)
   local large, large_hits = coverage_of(4000)
   local run = 0
-  local ok, why = Speed.within(function()
+  local ok, why = CpuTime.within(function()
     run = run + 1
     local _, _ = write_module(small, small_hits, run)
   end, function()
