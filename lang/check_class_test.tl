@@ -642,8 +642,7 @@ local function test_the_standard_library_s_userdata_are_closable_where_they_decl
   local checks = Programs.session((assert(Fs.read("lang/prelude.d.tl"))), (assert(Fs.read("lang/stdlib.d.tl"))))
   local sources = {
     "local function f(v: debug.Userdata)\n  local x <close> = v\nend\n",
-    "local function f(v: Coroutine<integer, nil, nil>)\n  local x <close> = v\nend\n",
-    "local function f(v: Yielder<integer, nil>)\n  local x <close> = v\nend\n",
+    "local function f(v: Coroutine)\n  local x <close> = v\nend\n",
   }
   -- a file declares `__close`, as Lua's do
   local file = checks("local x <close> = io.stdout\n", "std0")

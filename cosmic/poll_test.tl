@@ -193,7 +193,7 @@ local function test_waiting_outside_a_task_raises()
     Test.raises(function() Poll.run(function() end) end, "already running")
     local notifier = Poll.notifier()
     local inner = coroutine.wrap(function() local _, _ = notifier:wait(0) end)
-    Test.raises(inner, "outside a task's own coroutine")
+    Test.raises(function() inner() end, "outside a task's own coroutine")
     Test.raises(function() local _, _ = notifier:wait(-1) end, "from 0")
   end)
 end
@@ -258,8 +258,30 @@ end
 
 local function test_a_yield_of_its_own_raises()
   Test.raises(function()
-    Poll.run(function() coroutine.yield() end) -- checked: field_unknown
+    Poll.run(function() coroutine.yield() end)
   end, "yielded other than through cosmic.poll")
+end
+
+--- A task that other code resumes is told so, in a wait that nothing has ended and in one that a notice has.
+local function test_a_task_resumed_by_other_code_is_told_so()
+  for _, notified in ipairs({ false, true }) do
+    local said: string = ""
+    Poll.run(function()
+      local notifier = Poll.notifier()
+      local waiter: Coroutine? = nil
+      Poll.spawn(function()
+        waiter = coroutine.running()
+        local ok, why = pcall(function() local _, _ = notifier:wait() end)
+        said = tostring(ok) .. " " .. tostring(why)
+        -- Ended here, the run would find a dead coroutine: it is the run's to resume again.
+        assert(Clock.sleep(0))
+      end)
+      assert(Clock.sleep(0))
+      if notified then notifier:notify_all() end
+      local _, _ = coroutine.resume((assert(waiter, "the waiter ran")))
+    end)
+    assert(said:find("false", 1, true) == 1 and said:find("resumed other than by Poll.run", 1, true) ~= nil, said)
+  end
 end
 
 --- Many tasks each wait on a descriptor of their own at once, and each
@@ -667,7 +689,7 @@ local function test_in_task_answers_only_in_a_task()
   local nested: boolean = true
   Poll.run(function()
     inside = Poll.in_task()
-    nested = coroutine.wrap(function(): boolean return Poll.in_task() end)() as boolean -- checked: cast_refused
+    coroutine.wrap(function() nested = Poll.in_task() end)()
   end)
   assert(inside and not nested, tostring(inside) .. " " .. tostring(nested))
 end
