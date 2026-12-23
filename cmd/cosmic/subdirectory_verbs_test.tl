@@ -90,6 +90,18 @@ local function test_check_in_a_directory_of_prose_runs_at_the_root(tmp: string)
   assert(not assert(Fs.status(build_paths.required(root .. "/doc"))).exists, "a check in doc/ built it as a project of its own")
 end
 
+--- A checkout below the project, with its own `.git`, is a root of its own whatever prose it holds.
+local function test_a_nested_checkout_is_its_own_root(tmp: string)
+  local root = project(tmp)
+  assert(Fs.mkdirs(root .. "/other/.git"))
+  assert(Fs.write(root .. "/other/README.md", "# Other\n"))
+  local built = cosmic(root, { "build" })
+  assert(built.code == 0, built.stdout .. built.stderr)
+  local result = cosmic(root .. "/other", { "check", "README.md" })
+  assert(result.code == 0, result.stdout .. result.stderr)
+  assert(not result.stderr:find("check runs in", 1, true), result.stderr)
+end
+
 --- `uses` and `docs` in a subdirectory read the project's database.
 local function test_lookups_in_a_subdirectory_read_the_project(tmp: string)
   local root = project(tmp)

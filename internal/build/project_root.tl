@@ -4,14 +4,16 @@
 --- holds the projection, `cosmic.db`, and a working directory is in one
 --- when that tree's last build also read a file at or under it: a source
 --- (`build.db`'s `files`), one of the tool's own (`tool`, which holds
---- lang/check/init.tl), one whose links are checked (`linked`: the prose of `doc/`)
---- or any other it reads for TODOs (`scanned`). Nothing in the tree marks it: the climb asks
+--- lang/check/init.tl) or one whose links are checked (`linked`: the prose
+--- of `doc/`). Nothing in the tree marks it: the climb asks
 --- the resolver of each ancestor in turn. `build.db` alone is left by a
---- run that failed, in the wrong directory too, so it names no tree; and
---- a new project made below a built tree has had no file read, so it
---- stays a root of its own, as does any directory made since that build. The working directory whose build directory
+--- run that failed, in the wrong directory too, so it names no tree.
+--- A directory none of those files is in is a root of its own, since
+--- nothing tells it from a new project made below a built tree: one made
+--- since the last build, or one that holds only scripts, or a checkout with
+--- a `.git` of its own and no Teal. The working directory whose build directory
 --- holds a projection is the tree; else the nearest ancestor that holds
---- one and read a file there is, never the home directory or
+--- one, where it read a file there, never the home directory or
 --- anything above it; and where none does, the working directory is the
 --- tree as before -- a first `cosmic test` starts a project where it is
 --- run. `COSMIC_TREE=<dir>` names the root instead, `.` for the working
@@ -53,15 +55,15 @@ local function read_under(root: string, path: string): boolean?, string
   local db, open_trouble = Sqlite.open(file)
   if db == nil then return nil, tostring(open_trouble) end
   local rows, trouble = db:rows("SELECT 1 FROM (SELECT path FROM files UNION ALL " ..
-      "SELECT path FROM tool UNION ALL SELECT path FROM linked UNION ALL SELECT path FROM scanned) WHERE path = ?1 OR " ..
+      "SELECT path FROM tool UNION ALL SELECT path FROM linked) WHERE path = ?1 OR " ..
       "substr(path, 1, length(?2)) = ?2 LIMIT 1", { { text = path }, { text = path .. "/" } })
   local _, _ = db:close()
   if rows == nil then return nil, file .. ": " .. tostring(trouble) end
   return #rows > 0, ""
 end
 
---- The nearest ancestor of `dir`, absolute, that a build established and
---- read a file under `dir` in, or nil: none does, or `dir` is at or above `home`,
+--- The nearest established ancestor of `dir`, absolute, where its last
+--- build read a file at or under `dir`; or nil: it read none, or `dir` is at or above `home`,
 --- or `dir` holds an established tree itself. The climb ends at `home`
 --- and at the filesystem root, neither of which is a tree. A second
 --- result says why when a tree was found but its database could not be
