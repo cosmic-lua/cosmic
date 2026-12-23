@@ -77,6 +77,12 @@ local function overview_of(module: string): (string | false) | (nil, string)
   return false
 end
 
+--- Whether this is a lean tool ([`internal.build.writer.lean_key`]), which holds no docs: one is asked for help only
+--- where it could not be built again ([`cmd.cosmic.dispatch`]).
+local function lean(): boolean
+  return require("cosmic.store").meta("lean") ~= nil
+end
+
 --- The full text of each verb's `cosmic help <verb>`, generated from
 --- the overview of the verb's own module ([`cmd.cosmic.help.run`],
 --- [`cmd.cosmic.help.test`], ...) so this wording is never a second,
@@ -96,13 +102,16 @@ local function verb_help(verbs: {string}): {string: string}
     local lines: mut {string} = {}
     if text == nil then
       lines[#lines + 1] = "(" .. module .. ": " .. trouble .. ")"
-    elseif text == false then
+    elseif text == false and not lean() then
       lines[#lines + 1] = "(" .. module .. ": not found)"
     else
       local command = command_of(verb)
       if command ~= nil then
         lines[#lines + 1] = require("cosmic.flags").help(command, typed_name(verb), page_width)
         lines[#lines + 1] = ""
+      end
+      if text == false then
+        text = "The rest is in the docs, which this tool lacks until it is rebuilt."
       end
       -- Each verb's text is laid out at help_width, whatever its source's breaks.
       lines[#lines + 1] = reflow.text(link_text.unlinked(text), help_width)
@@ -300,9 +309,9 @@ function help.page(argv: {string}, asked: string?, asked_subs?: {string}): integ
   end
   -- The staleness guard `test` applies: a fingerprint compare when the
   -- tool is fresh. A verb's help is this binary's own ([`verb_help`]), so an edit to it must
-  -- rebuild. A cache subcommand's help is this binary's alone, as above.
+  -- rebuild. A cache subcommand's help is this binary's alone, as above. A lean tool was held to the tree already.
   local cache_asked = asked == "cache" or (asked == nil and argv[2] == "cache")
-  local code = if cache_asked then nil else require("cmd.cosmic.stale").exit(argv, true) end
+  local code = if cache_asked or lean() then nil else require("cmd.cosmic.stale").exit(argv, true) end
   if code ~= nil then
     return code
   end
