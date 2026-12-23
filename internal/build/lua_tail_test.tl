@@ -166,6 +166,37 @@ local function test_a_finalizer_of_a_numbered_chunk_is_counted_as_the_text_is()
   assert(reached[5] == nil, "the finalizer's body was counted, which the line hook of the text does not count")
 end
 
+--- A function that first runs in a finalizer, with hooks held off, is still counted when a later call of it runs with
+--- them on: the core skips only an instruction the line hook had (patch/lua/62-line-hook-once-defined.txt).
+local function test_a_function_that_first_ran_in_a_finalizer_is_counted_by_a_later_call()
+  local source = table.concat({
+    "local setmetatable, collectgarbage, again = ...",
+    "local seen = 0",
+    "local function note()",
+    "  seen = seen + 1",
+    "end",
+    "local function make()",
+    "  return setmetatable({}, { __gc = note })",
+    "end",
+    "make()",
+    "collectgarbage()",
+    "collectgarbage()",
+    "if again then note() end",
+    "return seen",
+  }, "\n") .. "\n"
+  local metatables = assert(load("return setmetatable", "=lua_tail_finalizer_library", "t"))
+  local function collect() collectgarbage("collect") end
+  for _, again in ipairs({ false, true }) do
+    local name = "lua_tail_finalizer_first_" .. tostring(again)
+    local chunk = assert(Compiled.load(source, "@" .. name, {}))
+    local ok, seen = pcall(function(): any return chunk(metatables(), collect, again) end)
+    local least = if again then 2 else 1 end
+    assert(ok and (math.tointeger(seen) or 0) >= least, "the finalizer did not run, so this shows nothing")
+    local lines = assert(Hits.snapshot()[name], "the chunk's lines were not counted")
+    assert(lines[4] == (if again then true else nil end), "the body's line is counted wrong with again = " .. tostring(again))
+  end
+end
+
 --- The source line of each instruction, in a numbered chunk's order: the chunk's own, then those of each function
 --- it defines, and the line each such function is defined on; a line no statement is on holds none, and a chunk
 --- with no line information is refused.

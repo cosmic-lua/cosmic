@@ -592,45 +592,27 @@ void cosmic_coverage_count (lua_State *L) {
  * it, and this declaration must match that definition. */
 extern int (*luaG_instructionline) (lua_State *L, const Proto *p, int pc);
 
-/* Lua's luaG_instructionline,
- * while a window collects: marks the instruction `pc` of `p`, a function
- * with no line information, on its ordinal line. Called before every such
- * instruction, it runs nothing that can allocate or raise: a source or a
- * page the collector does not hold yet is left to the line hook, which
- * this returns the line for and which makes them. A function with no
+/* The window that is open, counted up as each opens. Lua gives the line
+ * hook each instruction once a window: a second mark of a line says
+ * nothing, and at every instruction the hook was a tenth of the time of a
+ * run of tests. patch/lua/62-line-hook-once-defined.txt defines it, and
+ * this declaration must match that definition. */
+extern unsigned int luaG_window;
+
+/* Lua's luaG_instructionline, while a window collects: the ordinal line of
+ * the instruction `pc` of `p`, a function with no line information, for the
+ * line hook to mark, or 0 for one that counts nowhere: a function with no
  * source (a chunk stripped whole) names nothing to count it under. */
 static int instruction_line (lua_State *L, const Proto *p, int pc) {
   Collector *collector = current_collector(L);
-  TString *name = p->source;
-  if (!collector || !collector->active || !name) return 0;
+  if (!collector || !collector->active || !p->source) return 0;
   /* Only a numbered chunk's: its own function, defined on line 0, or one
    * defined past ORDINAL_BASE. A chunk made another way, with no line
    * information but a function defined on a line of a text, would count
    * its instructions on lines no text of it holds. */
   if (p->linedefined != 0 && (unsigned)p->linedefined <= ORDINAL_BASE) return 0;
   unsigned first = p->linedefined > 0 ? (unsigned)p->linedefined : ORDINAL_BASE;
-  unsigned line = first + (unsigned)pc + 1;
-  /* The line hook's lookups of the source and the page, but for making
-   * either: this runs before every instruction. */
-  HitSource *source = collector->last_source;
-  if (!source || source->source != name) {
-    unsigned bucket = ((uintptr_t)name >> 3) % SOURCE_BUCKETS;
-    source = collector->buckets[bucket];
-    while (source && source->source != name) source = source->next;
-    if (!source) return (int)line;
-    collector->last_source = source;
-  }
-  unsigned index = line / PAGE_BITS;
-  HitPage *page = source->last_page;
-  if (!page || page->index != index) {
-    page = source->pages;
-    while (page && page->index != index) page = page->next;
-    if (!page) return (int)line;
-    source->last_page = page;
-  }
-  unsigned offset = line % PAGE_BITS;
-  page->bits[offset / 64] |= UINT64_C(1) << (offset % 64);
-  return 0;
+  return (int)(first + (unsigned)pc + 1);
 }
 
 /* The line hook (core/hook.c gives it each line event). Lua is pinned with the
@@ -723,6 +705,7 @@ static int coverage_start (lua_State *L) {
     lua_pop(L, 1);
   }
   collector->active = 1;
+  luaG_window++;
   native_open();
   install_hook(L, collector);
   return 0;
@@ -886,6 +869,7 @@ void cosmic_coverage_install (lua_State *L) {
   if (startup && startup[0]) {
     unsetenv("COSMIC_COVERAGE_STARTUP");
     collector->active = 1;
+    luaG_window++;
     collector->from_startup = 1;
     install_hook(L, collector);
   }
