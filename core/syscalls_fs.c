@@ -1481,7 +1481,8 @@ COSMIC_SYSCALL(linked_names, 2) {
     if (cosmic_dot_entry(entry->d_name)) continue;
     if (skips) {
       lua_pushstring(L, entry->d_name);
-      bool skipped = lua_rawget(L, 2) != LUA_TNIL;
+      lua_rawget(L, 2);
+      bool skipped = lua_toboolean(L, -1);
       lua_pop(L, 1);
       if (skipped) continue;
     }

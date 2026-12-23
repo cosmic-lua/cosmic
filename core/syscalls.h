@@ -465,9 +465,9 @@ COSMIC_SYSCALL(chown, 3);
  */
 
 /*
- * --- Lists the directories in a directory, and its files that have more than one name (hard links), as `lstat` describes them; a symbolic link is neither. One call describes the whole directory and makes no value for a file of one name, so a walk of a large tree is cheap. A name of `skip` is left out unasked: asking a file another is mounted on may wait on that file system's server. An entry removed meanwhile is left out.
+ * --- Lists the directories in a directory, and its files that have more than one name (hard links), as `lstat` describes them; a symbolic link is neither. One call describes the whole directory and makes no table for a file of one name, so a walk of a large tree is cheap. A name of `skip` is left out unasked: asking a file another is mounted on may wait on that file system's server. An entry removed meanwhile is left out.
  * ---@param path string the directory to list
- * ---@param skip? {string:boolean} the names to leave out
+ * ---@param skip? {string:boolean} the names to leave out, each true
  * ---@return LinkedNames|nil found what it holds, or nil on failure
  * ---@return string error what went wrong, when found is nil
  * ---@return integer errno the error number, when found is nil

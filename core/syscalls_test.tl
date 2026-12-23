@@ -606,7 +606,7 @@ local function test_linked_names_does_not_ask_a_name_to_skip(tmp: string)
   local d = linked_directory(tmp, false)
   assert(sys.link(d .. "/fifo", tmp .. "/fifo-too"))
   assert(sys.link(d .. "/file", tmp .. "/file-too"))
-  local found = assert(sys.linked_names(d, { fifo = true, sub = true, none = true }))
+  local found = assert(sys.linked_names(d, { fifo = true, sub = true, none = true, file = false }))
   assert(#found.dirs == 0 and #found.files == 1 and found.files[1]!.name == "file", tostring(#found.files))
   if sys.geteuid() == 0 then return end
   assert(sys.mkdir(tmp .. "/shut"))
