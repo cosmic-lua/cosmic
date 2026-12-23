@@ -1056,7 +1056,8 @@ local function test_a_run_names_each_check(dir: string)
     seen[line:match("^([^:]+): ") or line] = true
   end
   for _, name in ipairs({ "doc anchors", "compiler readers", "image_hash readers", "stand-ins",
-      "docs queries", "quieted", "worded failures", "rendered docs", "doc references", "error catalog" }) do
+      "docs queries", "quieted", "worded failures", "rendered docs", "doc references", "docs searches",
+      "error catalog" }) do
     assert(seen[name] == true, name .. " reported nothing on a projection that has none of the tree")
   end
 end

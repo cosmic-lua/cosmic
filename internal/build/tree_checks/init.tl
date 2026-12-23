@@ -111,6 +111,9 @@ local checks: {Check} = {
   { name = "doc references", run = function(_on: Build, shown: Build, g: Given): {string}
     return docs_checks.references(shown, g.help)
   end },
+  { name = "docs searches", run = function(_on: Build, shown: Build, _g: Given): {string}
+    return docs_checks.searches(shown)
+  end },
   { name = "public docs", run = function(on: Build, _s: Build, _g: Given): {string}
     return tree_docs.public_docs(on)
   end },
@@ -650,6 +653,7 @@ end
 
 --- The checks of the tree that cost a run of some paths in cosmic's own tree at `root` a few seconds, over the files
 --- `named` (each to its path under `root`): the public docs, rendered docs and doc references of those files,
+--- what the docs searches find,
 --- and what their markers hold ([`marker_findings`]).
 --- A file outside them, the help, and what only every file can tell wait for a run of the whole tree. With `fresh`, the
 --- caller has just built the projection from the tree as it stands (`fresh`), and it is opened as it is.
@@ -701,6 +705,10 @@ function tree_checks.named(root: string, standing: tree_standing.Standing, named
     end
     for _, line in ipairs(docs_checks.rendered(carried, nil, paths)) do
       findings[#findings + 1] = "rendered docs: " .. line
+    end
+    -- An answer is ranked among every public doc, so an edit of any may move it.
+    for _, line in ipairs(docs_checks.searches(carried)) do
+      findings[#findings + 1] = "docs searches: " .. line
     end
   end
   if carried ~= nil then
