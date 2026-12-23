@@ -5,7 +5,8 @@
 --- directory alone cannot tell them apart. A directory above that its
 --- namespace maps, or that any user may write, does: nobody can make a
 --- directory only beneath one of those. Nor is a directory above a bind:
---- the walk up does not see the bound directory's own parents.
+--- the walk up does not see the bound directory's own parents. Nor is a
+--- file system mounted as nobody's, which its mount's options tell.
 ---
 --- The planted tree needs a worker that is root, to give it to 65534, and
 --- a user namespace: where either is missing the test skips. CI runs it as
@@ -36,10 +37,30 @@ Test.policy{
 --- this process's own user, root: a copy of it left in the host's
 --- namespace, where it holds CAP_SETUID, writes them.
 --- With `args[3]` and `args[4]`, it first binds `args[3]` at `args[4]` in
---- a mount namespace of its own. CLONE_NEWUSER 0x10000000, CLONE_NEWNS
---- 0x20000; MS_REC|MS_PRIVATE 0x44000, MS_BIND 4096.
+--- a mount namespace of its own. Where `args[3]` is `uid=<id>`, it mounts
+--- there, as root, a tmpfs of that user instead, with that user's link
+--- `zone` to `args[5]`. CLONE_NEWUSER 0x10000000, CLONE_NEWNS 0x20000;
+--- MS_REC|MS_PRIVATE 0x44000, MS_BIND 4096.
 test_child.register("nobody's link", function(args: {string}): integer
   local grant, granted, source, at = args[1]!, args[2]!, args[3], args[4]
+  local uid = if source ~= nil then source:match("^uid=(%d+)$") else nil end
+  local owner = if uid ~= nil then tonumber(uid, 10) else nil end
+  if owner ~= nil then
+    source = nil
+    local apart, apart_why = testing.unshare(0x20000)
+    if not apart then
+      print("skip=unshare: " .. tostring(apart_why))
+      return 0
+    end
+    local private, private_why = testing.mount(nil, "/", nil, 0x44000)
+    local mounted, mounted_why = testing.mount("tmpfs", at!, "tmpfs", 0, "mode=755,uid=" .. tostring(owner))
+    if not (private and mounted) then
+      print("skip=mount: " .. tostring(private_why or mounted_why))
+      return 0
+    end
+    assert(sys.symlink(args[5]!, at! .. "/zone"))
+    assert(sys.lchown(at! .. "/zone", owner, owner))
+  end
   local shared_pipe, mapped_pipe = assert(sys.pipe()), assert(sys.pipe())
   local self = sys.getpid()
   local copy, copy_why = process.fork(false)
@@ -169,4 +190,24 @@ local function test_a_link_beneath_a_bind_is_not_the_systems(tmp: string)
   assert(out:find("TOPSECRET", 1, true) == nil, out)
   assert(out:find("^restrict=false") ~= nil and
       out:find("reached through link /mnt/zone, which leads out of grant /mnt", 1, true) ~= nil, out)
+end
+
+--- A tmpfs mounted for nobody, where only root writes the directory it is on, holds nobody's links; one mounted for
+--- root holds root's.
+local function test_a_link_in_a_file_system_mounted_for_nobody_is_not_the_systems(tmp: string)
+  if sys.getuid() ~= 0 then
+    Test.skip("this worker is not root: a root run sandboxes its workers as users of their own")
+  end
+  local mnt, _ = sys.stat("/mnt")
+  if mnt == nil or mnt.uid ~= 0 or (mnt.mode & 0x12) ~= 0 then
+    Test.skip("no /mnt that root alone writes")
+  end
+  local base = assert(sys.realpath(tmp))
+  assert(Fs.write(base .. "/key", "TOPSECRET\n"))
+  local roots = held(base, { "/mnt", "/mnt/zone", "uid=0", "/mnt", base .. "/key" })
+  assert(roots:find("^restrict=true") ~= nil, roots)
+  local nobodys = held(base, { "/mnt", "/mnt/zone", "uid=65534", "/mnt", base .. "/key" })
+  assert(nobodys:find("TOPSECRET", 1, true) == nil, nobodys)
+  assert(nobodys:find("^restrict=false") ~= nil and
+      nobodys:find("reached through link /mnt/zone, which leads out of grant /mnt", 1, true) ~= nil, nobodys)
 end

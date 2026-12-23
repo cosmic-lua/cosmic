@@ -895,13 +895,29 @@ static bool clean_absolute (const char *path) {
 
 /* A line of /proc/self/mountinfo: its mount id, its device
  * (`major:minor`), the directory of that device it shows (`root`) and
- * where (`point`), both with their octal escapes read. */
+ * where (`point`), both with their octal escapes read, and whether its
+ * file system was mounted as another user's than host root (`owned`). */
 struct mount_line {
   uint64_t id;
   char dev[32];
   char *root;
   char *point;
+  bool owned;
 };
+
+/* Whether `options`, a file system's options as mountinfo shows them, name
+ * a user but root as the owner of its root or of all it holds (`uid=`:
+ * tmpfs, vfat, exfat, ntfs3, cifs and others). The kernel prints the
+ * host's id, whatever namespace reads it. */
+static bool options_owned (const char *options) {
+  for (const char *at = options; *at != '\0';) {
+    size_t length = strcspn(at, ",");
+    if (strncmp(at, "uid=", 4) == 0 && strtoull(at + 4, NULL, 10) != 0) return true;
+    at += length;
+    if (*at == ',') at++;
+  }
+  return false;
+}
 
 /* `text` with mountinfo's octal escapes (`\040` a space) read, in place. */
 static void mount_unescape (char *text) {
@@ -974,6 +990,11 @@ static int mounts_read (struct mount_line **lines, char **text) {
     mount_unescape(fields[4]);
     out[found].root = fields[3];
     out[found].point = fields[4];
+    /* Past the mount's own options and optional fields, `-` then the type, the source and the options. */
+    char *word = strtok_r(NULL, " ", &word_save);
+    while (word != NULL && strcmp(word, "-") != 0) word = strtok_r(NULL, " ", &word_save);
+    for (int k = 0; word != NULL && k < 3; k++) word = strtok_r(NULL, " ", &word_save);
+    out[found].owned = word != NULL && options_owned(word);
     found++;
   }
   *lines = out;
@@ -1407,6 +1428,20 @@ static bool mount_continues (uint64_t here, uint64_t above, int up) {
   return continues;
 }
 
+/* Whether the mount `id` shows a file system another user than host root
+ * owns ([`options_owned`]). False for an id /proc/self/mountinfo does not
+ * list and where it cannot be read. */
+static bool mount_owned (uint64_t id) {
+  struct mount_line *lines;
+  char *text;
+  int count = mounts_read(&lines, &text);
+  bool owned = false;
+  for (int m = 0; m < count; m++) owned = owned || (lines[m].id == id && lines[m].owned);
+  cosmic_free(lines);
+  cosmic_free(text);
+  return owned;
+}
+
 /* Whether each directory from `dir` up to / is the system's: its owner
  * [`system_owner`], and no group or other may write it. Where the
  * system's owner is the overflow uid, a user the namespace does not map
@@ -1416,15 +1451,17 @@ static bool mount_continues (uint64_t here, uint64_t above, int up) {
  * beneath a directory of nobody's own or one any user writes (/tmp),
  * the walk meets it. The walk also fails where it leaves a bind whose
  * `..` is not the bound directory's own on its file system
- * ([`mount_continues`]): the directories above it there are not walked.
- * Where the kernel gives no mount id (STATX_MNT_ID, Linux 5.8), it fails
+ * ([`mount_continues`]): the directories above it there are not walked;
+ * and where it meets a file system mounted as another user's
+ * ([`mount_owned`]), as a tmpfs for nobody, but for a sandbox's own root
+ * ([`own_root_dir`]). Where the kernel gives no mount id (STATX_MNT_ID, Linux 5.8), it fails
  * at the first `..`, so no overflow-owned link is the system's but in /.
  *
- * TODO: a directory or file system the system made for host 65534 in
- * directories only root writes (one root chowned to nobody, a tmpfs
- * mounted uid=65534, NFS all_squash, vfat uid=65534), which a sandbox
- * held as nobody may write, reads as the system's, and so does a link it
- * left there; and so does the root of a file system a sandbox's own root
+ * TODO: a directory the system made for host 65534 in directories only
+ * root writes (one root chowned to nobody, NFS all_squash, or a file
+ * system mounted uid=65534 where /proc cannot tell), which a sandbox held
+ * as nobody may write, reads as the system's, and so does a link it left
+ * there; and so does the root of a file system a sandbox's own root
  * binds just beneath, which is not walked. No stat in such a namespace
  * tells host 65534 from root; waits on a way to tell them apart, such as
  * an id-mapped mount of each grant. */
@@ -1433,6 +1470,7 @@ static bool system_ancestry (int dir) {
   if (stat("/", &root) != 0) return false;
   int at = openat(dir, ".", O_PATH | O_DIRECTORY | O_CLOEXEC);
   bool system = false;
+  uint64_t told = 0; /* the last mount [`mount_owned`] was asked of */
   for (int depth = 0; at >= 0 && depth < PATH_MAX / 2; depth++) {
     if (fstat(at, &at_st) != 0) break;
     if (at_st.st_dev == root.st_dev && at_st.st_ino == root.st_ino) {
@@ -1440,9 +1478,12 @@ static bool system_ancestry (int dir) {
       break;
     }
     if (!system_owner(at_st.st_uid) || (at_st.st_mode & (S_IWGRP | S_IWOTH)) != 0) break;
+    uint64_t here = mount_of(at);
+    if (here != 0 && here != told && mount_owned(here) && !own_root_dir(at)) break;
+    told = here;
     int up = openat(at, "..", O_PATH | O_DIRECTORY | O_CLOEXEC);
     if (up < 0) break;
-    uint64_t here = mount_of(at), above = mount_of(up);
+    uint64_t above = mount_of(up);
     close(at);
     at = up;
     if (here == 0 || above == 0 || (here != above && !mount_continues(here, above, at))) break;
