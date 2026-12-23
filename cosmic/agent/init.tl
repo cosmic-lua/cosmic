@@ -499,6 +499,9 @@ local record Agent
     --- The most tokens a reply may be for the rest of the turn, once a request was refused as one the credit left does
     --- not pay for in whole (HTTP 402); nil where none was.
     mut affordable?: integer
+    --- Whether the provider is to drop the thinking that was kept under other instructions or tools than the session
+    --- has now ([`Provider.Input`]), once it refused a request for that.
+    mut drops_thinking: boolean
     --- The most each turn may spend ([`Agent.Budget`]); nil for no limit.
     mut budget?: Budget
 
@@ -564,7 +567,7 @@ local record Agent
   BUDGET_SPENT: string
 end
 
-Agent.MODELS = { opus = "claude-opus-5-5", sonnet = "claude-sonnet-5-5", haiku = "claude-haiku-5-5" }
+Agent.MODELS = { opus = "claude-opus-5-6", sonnet = "claude-sonnet-5-6", haiku = "claude-haiku-5-5" }
 Agent.MODEL = "opus"
 Agent.EFFORT = "medium"
 -- Haiku 5.5, eval/agent with run only, 12 tasks x3 in two rounds (2026-11-25): medium $0.0013-0.0014 a run, low
@@ -582,10 +585,12 @@ local RESTARTS <const> = 5
 --- Why a turn ended, where the user stopped it.
 local STOPPED <const> = "stopped by the user"
 -- The list prices, 2026-12 (`cosmic docs cosmic.agent.sessions` says how a request's cost is kept),
--- with the models `fallbacks = "default"` can serve in their place: Opus 5
--- and Opus 4.8 for Opus 5.5, Sonnet 5 for Sonnet 5.5.
+-- with the models `fallbacks = "default"` can serve in their place: Opus 5.5, Opus 5
+-- and Opus 4.8 for Opus 5.6, Sonnet 5.5 and Sonnet 5 for Sonnet 5.6.
 --- The prices, by the model as the API names it.
 local PRICES <const>: {string: Agent.Price} = {
+  ["claude-opus-5-6"] = { input = 4, output = 20, cache_read = 0.2 },
+  ["claude-sonnet-5-6"] = { input = 2, output = 10, cache_read = 0.1 },
   ["claude-opus-5-5"] = { input = 4, output = 20, cache_read = 0.2 },
   ["claude-sonnet-5-5"] = { input = 2, output = 10, cache_read = 0.1 },
   ["claude-opus-5"] = { input = 5, output = 25, cache_read = 0.5 },
@@ -1115,14 +1120,14 @@ local function input_of(s: Agent.Session, upto?: integer, cut?: integer): Provid
   return { model = s.model, effort = s.effort, system = s.system, where = s.where,
     tools = Tools.definitions(s.tools, s.commands), messages = sent,
     max_tokens = most,
-    stream = upto == nil, last_reply = s.last_reply,
+    stream = upto == nil, last_reply = s.last_reply, drops_thinking = s.drops_thinking,
     session = if s.id ~= nil then session_key(s) else nil end }
 end
 
 local function headers(s: Agent.Session): {string: string}?, string
   local signed, why = s.sign()
   if signed == nil then return nil, why end
-  return s.provider.headers(signed), ""
+  return s.provider.headers(signed, s.drops_thinking), ""
 end
 
 --- What `usage` costs on `model`, in USD: nil for a model with no price.
@@ -1336,6 +1341,13 @@ local function call(s: Agent.Session, r: Sessions.Request, warming?: integer, cu
     if provider.diagnoses and got.status == 400 and named ~= nil and named ~= "" and
         (said:find("previous_message_id", 1, true) ~= nil or said:find("diagnostics", 1, true) ~= nil) then
       s.last_reply = ""
+      return call(s, r, warming, cut)
+    end
+    -- Thinking holds for the instructions and tools it came under. A session gone on with may have others: an AGENTS.md
+    -- changed since, other options, another cosmic. It goes on without that thinking.
+    if provider.diagnoses and got.status == 400 and not s.drops_thinking and
+        said:find("bound to a different conversation", 1, true) ~= nil then
+      s.drops_thinking = true
       return call(s, r, warming, cut)
     end
     r.reply = said
@@ -2140,6 +2152,7 @@ local class AgentSession is Agent.Session
   mut summary_failures: integer
   mut refused: boolean
   mut affordable?: integer
+  mut drops_thinking: boolean
   mut budget?: Agent.Budget
 
   function prompt(self, text: string, attachments?: {Attachment.Item}): boolean, string
@@ -2182,7 +2195,7 @@ end
 --- here: call `settle` before its next prompt.
 ---
 ---     local agent = Agent.new({ sign = sign, cwd = "/src", effort = "low", system = "Be brief." })
----     print(agent.model, agent.effort) -- claude-opus-5-5  low
+---     print(agent.model, agent.effort) -- claude-opus-5-6  low
 function Agent.new(options: Agent.Options): Agent.Session
   local held: mut {Json.Value} = {}
   for _, m in ipairs(options.messages or {}) do
@@ -2216,7 +2229,7 @@ function Agent.new(options: Agent.Options): Agent.Session
     restarts = options.restarts or 0, ended = options.ended == true, stopped = false, spent = false,
     on = nil, before = nil, after = nil, on_failed = nil, steering = nil, stopping = nil, last_reply = nil,
     sent_ns = nil, read = nil, read_to = nil, context = nil, context_of = nil,
-    compacted_at = compacted_at, holds_audio = Attachment.holds_audio(held), summary_failures = 0, refused = false, affordable = nil,
+    compacted_at = compacted_at, holds_audio = Attachment.holds_audio(held), summary_failures = 0, refused = false, affordable = nil, drops_thinking = false,
     budget = options.budget,
   }
   return agent
