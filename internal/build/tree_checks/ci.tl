@@ -11,6 +11,28 @@ local _ = require("internal.build.reads.all")
 local record tree_ci
 end
 
+--- The Teal files under `ci/testdata` of the tree at `root`, as paths under it, in order.
+local function testdata_of(root: string): {string}
+  local listed, _ = Fs.walk(root .. "/ci/testdata")
+  local names: mut {string} = {}
+  for _, name in ipairs(listed or {}) do
+    if name:match("%.tl$") then names[#names + 1] = name end
+  end
+  table.sort(names)
+  return names
+end
+
+--- What [`tree_ci.ci_testdata`] reads of the tree at `root`, as one text: the name and the text of each file.
+function tree_ci.testdata_key(root: string): string
+  local parts: mut {string} = {}
+  for _, name in ipairs(testdata_of(root)) do
+    local source, trouble = Fs.read(root .. "/ci/testdata/" .. name)
+    local held = if source ~= nil then Hash.hex_sha256(source) else tostring(trouble) end
+    parts[#parts + 1] = name .. "=" .. held
+  end
+  return table.concat(parts, "\0")
+end
+
 --- The Teal under `ci/testdata` that fails to type-check in the new checker ([`internal.build.pipeline`]), one line per complaint.
 --- No leg runs these with `--standalone`: they are copied into fixture directories and run there, `cmd/*/main.tl` as
 --- modules of a project the candidate builds, `retained_probe.tl` and `work_db_integrity.tl` as files, and
@@ -23,13 +45,7 @@ function tree_ci.ci_testdata(root: string): {string}
   local out: mut {string} = {}
   local options, options_trouble = Pipeline.alone()
   if options == nil then return { options_trouble } end
-  local listed, _ = Fs.walk(root .. "/ci/testdata")
-  local names: mut {string} = {}
-  for _, name in ipairs(listed or {}) do
-    if name:match("%.tl$") then names[#names + 1] = name end
-  end
-  table.sort(names)
-  for _, name in ipairs(names) do
+  for _, name in ipairs(testdata_of(root)) do
     local file = "ci/testdata/" .. name
     local source, read_trouble = Fs.read(root .. "/" .. file)
     if source == nil then

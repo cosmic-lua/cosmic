@@ -14,8 +14,6 @@ local tree_common = require("internal.build.tree_checks.common")
 local type build_schema = require("internal.build.schema")
 local type Build = build_schema.Build
 
-local sources_of = tree_common.sources_of
-
 local record tree_readers
 end
 
@@ -384,38 +382,38 @@ local packagers: {string: string} = {
   ["cosmic/store.tl"] = "reads the store's searcher",
 }
 
---- Each read of `package` in a file of the tree that is not one of `files` (by default [`packagers`]), as
+--- Each read of `package` in `text`, that of the file `file` of the tree, unless it is one of `files` (by default [`packagers`]), as
 --- `<file>:<line>: reads \`package\`...`: a name `package` that is no field (`t.package`, `s:package()`, `{ package = 1 }`, a field `package: T` declared),
 --- so that an alias (`local p = package`), an index (`package["searchers"]`) and each field are all found.
-function tree_readers.package_readers(root: string, files?: {string: string}): {string}
-  local sources, trouble = sources_of(root)
-  if sources == nil then
-    return { "reading the sources: " .. trouble }
-  end
+function tree_readers.package_readers_in(file: string, text: string, files?: {string: string}): {string}
   local permitted = files or packagers
   local out: mut {string} = {}
-  for _, entry in ipairs(sources) do
-    local file, text = entry[1], entry[2]
-    -- A test is exempt: the worker holds it to its closure, so a test that reads `package` can load nothing the build
-    -- does not follow, and it is no module a program carries.
-    if file ~= nil and text ~= nil and permitted[file] == nil and file:match("_test%.tl$") == nil and
-        holds_word(text, "package") then
-      local tokens = Lexer.lex(text, file).tokens
-      for i, word in ipairs(tokens.text) do
-        if word == "package" and tokens.kind[i] == "identifier" then
-          local before, after = tokens.text[i - 1], tokens.text[i + 1]
-          local is_field = before == "." or before == ":" or after == ":" or
-            ((before == "{" or before == ",") and after == "=")
-          if not is_field then
-            out[#out + 1] = file .. ":" .. tostring(tokens.y[i]) .. ": reads `package`, which only the files " ..
-              "internal/build/tree_checks/readers.tl's `packagers` names may: a module loads what it needs by `require` of a " ..
-              "literal name, which the build follows, and not through the searchers or the table of loaded modules"
-          end
+  -- A test is exempt: the worker holds it to its closure, so a test that reads `package` can load nothing the build
+  -- does not follow, and it is no module a program carries.
+  if permitted[file] == nil and file:match("_test%.tl$") == nil and
+      holds_word(text, "package") then
+    local tokens = Lexer.lex(text, file).tokens
+    for i, word in ipairs(tokens.text) do
+      if word == "package" and tokens.kind[i] == "identifier" then
+        local before, after = tokens.text[i - 1], tokens.text[i + 1]
+        local is_field = before == "." or before == ":" or after == ":" or
+          ((before == "{" or before == ",") and after == "=")
+        if not is_field then
+          out[#out + 1] = file .. ":" .. tostring(tokens.y[i]) .. ": reads `package`, which only the files " ..
+            "internal/build/tree_checks/readers.tl's `packagers` names may: a module loads what it needs by `require` of a " ..
+            "literal name, which the build follows, and not through the searchers or the table of loaded modules"
         end
       end
     end
   end
   return out
+end
+
+--- [`tree_readers.package_readers_in`] of every file of the tree under `root`.
+function tree_readers.package_readers(root: string, files?: {string: string}): {string}
+  return tree_common.each_source(root, function(file: string, text: string): {string}
+    return tree_readers.package_readers_in(file, text, files)
+  end)
 end
 
 --- The files that turn text into a chunk, tests apart: `load` and the names of its family, which build a function from
@@ -438,46 +436,39 @@ local loaders: {string: string} = {
   ["lang/check_programs.tl"] = "the Lua the checker wrote of the programs it is tested on",
 }
 
---- Each use of `load`, `loadfile`, `dofile` or `loadstring` as a name in a file of the tree that is not one of `files`
---- (by default [`loaders`]) and is no test, as `<file>:<line>: ...`: a name that is no field (`t.load`, `s:load()`, a field
+--- Each use of `load`, `loadfile`, `dofile` or `loadstring` as a name in `text`, that of the file `file` of the tree,
+--- unless it is one of `files` (by default [`loaders`]) or a test, as `<file>:<line>: ...`: a name that is no field (`t.load`, `s:load()`, a field
 --- `load: T` declared) and no function being defined, so that a call, an alias and an argument are all found.
-function tree_readers.text_loaders(root: string, files?: {string: string}): {string}
-  local sources, trouble = sources_of(root)
-  if sources == nil then
-    return { "reading the sources: " .. trouble }
-  end
+function tree_readers.text_loaders_in(file: string, text: string, files?: {string: string}): {string}
   local permitted = files or loaders
   local named: {string: boolean} = { load = true, loadfile = true, dofile = true, loadstring = true }
   local out: mut {string} = {}
-  for _, entry in ipairs(sources) do
-    local file, text = entry[1], entry[2]
-    if file ~= nil and text ~= nil and permitted[file] == nil and file:match("_test%.tl$") == nil and
-        file:match("%.tl$") ~= nil and (holds_word(text, "load") or holds_word(text, "loadfile") or
-            holds_word(text, "dofile") or holds_word(text, "loadstring")) then
-      local tokens = Lexer.lex(text, file).tokens
-      local told = "which only the files internal/build/tree_checks/readers.tl's `loaders` names may: a function built from text is a " ..
-        "path by which Lua no checker read reaches `cosmic.*`; load a module by `require` of a literal name"
-      for i, word in ipairs(tokens.text) do
-        local before, after = tokens.text[i - 1], tokens.text[i + 1]
-        if named[word] == true and tokens.kind[i] == "identifier" then
-          -- A field of the globals table is the function itself, whatever the receiver is called.
-          local receiver = tokens.text[i - 2]
-          local is_field = before == "." or before == ":" or after == ":" or before == "function" or
-            ((before == "{" or before == ",") and after == "=")
-          if before == "." and (receiver == "_G" or receiver == "_ENV") then is_field = false end
-          if not is_field then
-            out[#out + 1] = file .. ":" .. tostring(tokens.y[i]) .. ": uses `" .. word .. "`, " .. told
-          end
-        elseif (word == "_G" or word == "_ENV") and tokens.kind[i] == "identifier" then
-          -- `_G["load"]` and `rawget(_G, "load")` name it by a string.
-          local by_string = false
-          if (after == "[" or after == ",") and tokens.kind[i + 2] == "string" then
-            local value = tokens.value[i + 2]
-            by_string = value ~= nil and named[value] == true
-          end
-          if by_string then
-            out[#out + 1] = file .. ":" .. tostring(tokens.y[i]) .. ": uses a function of the globals by its name, " .. told
-          end
+  if permitted[file] == nil and file:match("_test%.tl$") == nil and
+      file:match("%.tl$") ~= nil and (holds_word(text, "load") or holds_word(text, "loadfile") or
+          holds_word(text, "dofile") or holds_word(text, "loadstring")) then
+    local tokens = Lexer.lex(text, file).tokens
+    local told = "which only the files internal/build/tree_checks/readers.tl's `loaders` names may: a function built from text is a " ..
+      "path by which Lua no checker read reaches `cosmic.*`; load a module by `require` of a literal name"
+    for i, word in ipairs(tokens.text) do
+      local before, after = tokens.text[i - 1], tokens.text[i + 1]
+      if named[word] == true and tokens.kind[i] == "identifier" then
+        -- A field of the globals table is the function itself, whatever the receiver is called.
+        local receiver = tokens.text[i - 2]
+        local is_field = before == "." or before == ":" or after == ":" or before == "function" or
+          ((before == "{" or before == ",") and after == "=")
+        if before == "." and (receiver == "_G" or receiver == "_ENV") then is_field = false end
+        if not is_field then
+          out[#out + 1] = file .. ":" .. tostring(tokens.y[i]) .. ": uses `" .. word .. "`, " .. told
+        end
+      elseif (word == "_G" or word == "_ENV") and tokens.kind[i] == "identifier" then
+        -- `_G["load"]` and `rawget(_G, "load")` name it by a string.
+        local by_string = false
+        if (after == "[" or after == ",") and tokens.kind[i + 2] == "string" then
+          local value = tokens.value[i + 2]
+          by_string = value ~= nil and named[value] == true
+        end
+        if by_string then
+          out[#out + 1] = file .. ":" .. tostring(tokens.y[i]) .. ": uses a function of the globals by its name, " .. told
         end
       end
     end
@@ -485,37 +476,44 @@ function tree_readers.text_loaders(root: string, files?: {string: string}): {str
   return out
 end
 
+--- [`tree_readers.text_loaders_in`] of every file of the tree under `root`.
+function tree_readers.text_loaders(root: string, files?: {string: string}): {string}
+  return tree_common.each_source(root, function(file: string, text: string): {string}
+    return tree_readers.text_loaders_in(file, text, files)
+  end)
+end
+
 --- The one file that sends descriptors, tests apart, and why.
 local senders: {string: string} = {
   ["internal/cosmic/handoff.tl"] = "holds each socket it sends until the receiver has it, as macOS needs",
 }
 
---- Each use of `sendfds` as a field in a Teal file of the tree that is not one of `files` (by default [`senders`]) and is no
---- test, as `<file>:<line>: ...`: the call and the function taken as a value alike, whatever name holds the module.
-function tree_readers.descriptor_senders(root: string, files?: {string: string}): {string}
-  local sources, trouble = sources_of(root)
-  if sources == nil then
-    return { "reading the sources: " .. trouble }
-  end
+--- Each use of `sendfds` as a field in `text`, that of the file `file` of the tree, unless it is one of `files` (by default
+--- [`senders`]) or a test, as `<file>:<line>: ...`: the call and the function taken as a value alike, whatever name holds the module.
+function tree_readers.descriptor_senders_in(file: string, text: string, files?: {string: string}): {string}
   local permitted = files or senders
   local out: mut {string} = {}
-  for _, entry in ipairs(sources) do
-    local file, text = entry[1], entry[2]
-    if file ~= nil and text ~= nil and permitted[file] == nil and file:match("_test%.tl$") == nil and
-        file:match("%.tl$") ~= nil and holds_word(text, "sendfds") then
-      local tokens = Lexer.lex(text, file).tokens
-      for i, word in ipairs(tokens.text) do
-        local before = tokens.text[i - 1]
-        local by_string = before == "[" and tokens.kind[i] == "string" and tokens.value[i] == "sendfds"
-        if (word == "sendfds" and before == ".") or by_string then
-          out[#out + 1] = file .. ":" .. tostring(tokens.y[i]) .. ": uses `sendfds`, which only the files " ..
-            "internal/build/tree_checks/readers.tl's `senders` names may: macOS shuts a socket sent and closed before the " ..
-            "receiver took it; send one with `internal.cosmic.handoff`'s `pass`, which holds it"
-        end
+  if permitted[file] == nil and file:match("_test%.tl$") == nil and
+      file:match("%.tl$") ~= nil and holds_word(text, "sendfds") then
+    local tokens = Lexer.lex(text, file).tokens
+    for i, word in ipairs(tokens.text) do
+      local before = tokens.text[i - 1]
+      local by_string = before == "[" and tokens.kind[i] == "string" and tokens.value[i] == "sendfds"
+      if (word == "sendfds" and before == ".") or by_string then
+        out[#out + 1] = file .. ":" .. tostring(tokens.y[i]) .. ": uses `sendfds`, which only the files " ..
+          "internal/build/tree_checks/readers.tl's `senders` names may: macOS shuts a socket sent and closed before the " ..
+          "receiver took it; send one with `internal.cosmic.handoff`'s `pass`, which holds it"
       end
     end
   end
   return out
+end
+
+--- [`tree_readers.descriptor_senders_in`] of every file of the tree under `root`.
+function tree_readers.descriptor_senders(root: string, files?: {string: string}): {string}
+  return tree_common.each_source(root, function(file: string, text: string): {string}
+    return tree_readers.descriptor_senders_in(file, text, files)
+  end)
 end
 
 return tree_readers
