@@ -522,6 +522,20 @@ local function order_of(found: string): string
   return if theirs < ours then "older" else "newer" end
 end
 
+--- The build directory this process last opened a working database in, itself open ([`internal.build.paths`]' `enter`).
+local record Kept
+  mut fd?: integer
+end
+local kept: Kept = {}
+
+--- Keeps `fd`, a build directory, open to the end of this process, or until it enters another. A run that takes no lock closes
+--- the working database before it opens the projection, and a `cosmic cache clean` in between must still see it there.
+local function keep(fd?: integer)
+  local last = kept.fd
+  kept.fd = fd
+  if last ~= nil then local _, _ = sys.close(last) end
+end
+
 --- Whether a file of the schema `found` is one that an open in the mode
 --- `remake` ([`opened`]) may remove. Only "older" asks the schemas'
 --- order: a file of a newer schema was made by a newer tool, which an
@@ -551,9 +565,10 @@ local function opened(root: string, dir: string?, wait: boolean,
                       remake: string, locked: boolean, doing?: string): work.Opening?, string
   local out: string
   if dir == nil then
-    local found, directory_trouble = build_paths.prepare(root)
+    local found, directory_trouble = build_paths.enter(root)
     if found == nil then return nil, directory_trouble end
-    out = found
+    out = found.directory
+    keep(found.fd)
   else
     local made, mkdir_trouble = Fs.mkdirs(dir)
     if not made then

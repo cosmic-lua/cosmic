@@ -3,6 +3,7 @@
 --- rules' grants give a peer.
 local Bench = require("cosmic.bench")
 local Clock = require("cosmic.clock")
+local Fuzz = require("cosmic.fuzz")
 local Json = require("cosmic.json")
 local NodeFilter = require("cosmic.tailnet.node_filter")
 local Packet = require("cosmic.netstack.packet")
@@ -162,6 +163,39 @@ local function test_udp_flows_are_least_recently_used()
   assert(NodeFilter.allows_in(f, udp("100.64.0.3", 53, SELF, 2000)))
 end
 
+--- A new flow past the 512 costs the same whatever a peer sent before
+--- it: 100,000 replies to two flows leave nothing to walk when those two
+--- are the oldest and go. Counted in VM instructions, not time.
+local function test_a_new_flow_costs_no_walk_of_the_replies_before_it()
+  local f = NodeFilter.new({})
+  local function send(port: integer)
+    NodeFilter.note_out(f, udp(SELF, port, "100.64.0.2", 53).packet)
+  end
+  send(1000)
+  send(1001)
+  local first, second = udp("100.64.0.2", 53, SELF, 1000), udp("100.64.0.2", 53, SELF, 1001)
+  for _ = 1, 50000 do
+    assert(NodeFilter.allows_in(f, first) and NodeFilter.allows_in(f, second))
+  end
+  for port = 2000, 2509 do
+    send(port)
+  end
+  local fresh = { udp(SELF, 3000, "100.64.0.2", 53).packet, udp(SELF, 3001, "100.64.0.2", 53).packet }
+  local held, why = Fuzz.replay({
+    name = "a new flow", budget = 2000, gen = function(_: Fuzz.Source): string return "" end,
+    check = function(_: string): boolean, string
+      for _, packet in ipairs(fresh) do
+        NodeFilter.note_out(f, packet)
+      end
+      return true, ""
+    end,
+  }, "")
+  assert(held, why)
+  assert(not NodeFilter.allows_in(f, first) and not NodeFilter.allows_in(f, second), "the oldest two went")
+  assert(NodeFilter.allows_in(f, udp("100.64.0.2", 53, SELF, 2000)))
+  assert(NodeFilter.allows_in(f, udp("100.64.0.2", 53, SELF, 3001)))
+end
+
 --- The rules of a big tailnet: four rules to SELF, each naming `n`
 --- peers by address (control expands a group so), none of them 100.127.255.254.
 local function many_sources(n: integer): {Json.Value}
@@ -203,6 +237,20 @@ local function test_a_denied_packet_costs_no_scan_of_the_sources()
   local few, lots = denied_ns(small, 2000), denied_ns(big, 2000)
   -- A scan would be some 2000 times slower; the bound leaves room for noise.
   assert(lots < few * 10 + Clock.ms(5), ("10 sources: %d ns, 20000 sources: %d ns"):format(few, lots))
+end
+
+--- A reply to one of two UDP flows the node sent, in turn, so that each moves to the end of the order.
+local function bench_udp_reply(b: Bench.B)
+  local f = NodeFilter.new({})
+  local replies: mut {Packet.Header} = {}
+  for i = 1, 2 do
+    NodeFilter.note_out(f, udp(SELF, 1000 + i, "100.64.0.2", 53).packet)
+    replies[i] = udp("100.64.0.2", 53, SELF, 1000 + i)
+  end
+  b.reset()
+  for i = 1, b.n do
+    local _ = NodeFilter.allows_in(f, replies[1 + i % 2]!)
+  end
 end
 
 --- A denied UDP datagram against four rules of 2000 sources each: each call makes the filter again, and with 20000

@@ -1,5 +1,5 @@
---- The speed of the checker ([`lang.check`]), held to ratios and never to a clock: four times the input costs about four
---- times the time, for each shape that could cost more than its length: a chain of operators, a record of many fields
+--- The speed of the checker ([`lang.check`]), held to counts of its work and never to a clock: four times the input costs about four
+--- times as much, for each shape that could cost more than its length: a chain of operators, a record of many fields
 --- read many times and given in a literal, a literal of many items, a union of many tagged records read by a field
 --- they share, a union of records with two tag values each told apart by a fixed number of tests (checked, and declared in
 --- the second guard at the end), an `if` expression of many arms, a function of many parameters called with all of
@@ -8,8 +8,8 @@
 --- members costing about the square of four (16 times) and not its cube, since each test reads what the one before
 --- left.
 --- The narrowed places and the run of calls between changes of state are held to the count of facts the flow walks
---- ([`lang.flow`]'s `visits`), which no load moves, and to a loose time ratio beside it.
---- The guards of [`lang.relation`] are in [`lang.relation_speed_test`]; this module does not time it apart.
+--- ([`lang.flow`]'s `visits`) too.
+--- The guards of [`lang.relation`] are in [`lang.relation_speed_test`]; this module does not hold it apart.
 local Check = require("lang.check")
 local Declarations = require("lang.declarations")
 local Flow = require("lang.flow")
@@ -18,13 +18,8 @@ local Parser = require("lang.parser")
 local Scopes = require("lang.scopes")
 local Speed = require("lang.speed")
 local Test = require("cosmic.test")
-local testing = require("internal.cosmic.testing")
 
 Test.policy{}
-
---- Whether this is the checked core, the sanitized build, whose allocations cost more as the heap grows: a larger
---- input there costs more than its length alone says.
-local sanitized <const> = testing.configuration == "sanitized"
 
 --- `source` lowered into a program, to check again and again.
 local record Prepared
@@ -262,16 +257,11 @@ end
 --- quadratic, not from a log or a small power more.
 local VISITS_LIMIT <const> = 8
 
---- The most times the time may grow, on top of the count: a loose bound that catches a cost no walk of the facts
---- counts. The linear check takes 4.2 to 6.5 times on the release core, under load too (6.3 and 6.5 on shared runners,
---- which failed the 6 this was), and 6.1 to 7.4 times on the checked core.
-local LOOSE_LIMIT <const> = if sanitized then 14 else 12 end
-
---- Holds `form` to four times the input walking at most [`VISITS_LIMIT`] times the facts and costing at most
---- [`LOOSE_LIMIT`] times the time.
+--- Holds `form` to four times the input walking at most [`VISITS_LIMIT`] times the facts and costing at most six
+--- times as much.
 local function hold_walks(what: string, form: function(n: integer): string)
-  local small = prepare(form(5))
-  local large = prepare(form(20))
+  local small = prepare(form(3))
+  local large = prepare(form(12))
   local few, many = visits(small), visits(large)
   assert(visits(small) == few and visits(large) == many, what .. ": the count of facts walked is the same each run")
   assert(few > 0 and many <= few * VISITS_LIMIT, ("%s walked %d facts against %d, %.2f times, over %d"):format(what,
@@ -280,52 +270,51 @@ local function hold_walks(what: string, form: function(n: integer): string)
     check(small)
   end, function()
     check(large)
-  end, LOOSE_LIMIT)
+  end, 6)
   assert(ok, what .. " " .. why)
 end
 
---- Holds each of `names` to four times the input costing about four times the time.
+--- Holds each of `names` to four times the input costing about four times as much.
 local function hold(names: {string})
   for _, name in ipairs(names) do
     local form = assert(FORMS[name], "a form named " .. name)
-    local small = prepare(form(5))
-    local large = prepare(form(20))
+    local small = prepare(form(3))
+    local large = prepare(form(12))
     local ok, why = Speed.within(function()
       check(small)
     end, function()
       check(large)
-    end, 10)
+    end, 6)
     assert(ok, name .. ": four times the input " .. why)
   end
 end
 
-local function test_four_times_the_input_costs_about_four_times_the_time_for_a_chain_a_record_and_a_literal()
+local function test_four_times_the_input_costs_about_four_times_as_much_for_a_chain_a_record_and_a_literal()
   hold({ "a chain of operators", "a record of many fields read and given", "a literal of many items" })
 end
 
-local function test_four_times_the_input_costs_about_four_times_the_time_for_a_union_an_if_expression_and_a_call()
+local function test_four_times_the_input_costs_about_four_times_as_much_for_a_union_an_if_expression_and_a_call()
   hold({ "a union of many tagged records read by a shared field", "an if expression of many arms",
     "a function of many parameters called with all of them", "a run of calls where many places are narrowed" })
 end
 
-local function test_four_times_the_input_costs_about_four_times_the_time_for_a_union_of_many_tagged_records_told_apart_by_a_fixed_number_of_tests()
+local function test_four_times_the_input_costs_about_four_times_as_much_for_a_union_of_many_tagged_records_told_apart_by_a_fixed_number_of_tests()
   hold({ "a union of many tagged records told apart by a fixed number of tests" })
 end
 
 local function test_four_times_the_members_costs_about_sixteen_times_for_a_chain_of_tests_over_every_tag_of_a_union()
   -- A chain is quadratic in the members at best, each test reading the union the ones before it left: four times the
   -- members costs 16 times, and 64 times where a test or the join of the arms asks each pair of members, or walks them
-  -- again, for each test. Both cost about 13 to 14 times when the machine is quiet (the smaller input fits in the cache
-  -- better) and about 50 times with the cube, so one limit lies between them with room on both sides: a sustained
-  -- slowdown of the larger input alone, as on a shared runner, took 22 times once.
+  -- again, for each test. Both count about 13 to 14 times, and about 50 with the cube, so one limit lies between them
+  -- with room on both sides.
   local limits <const>: {string: integer} = {
-    ["a union of many tagged records told apart by a chain of tests over every tag"] = 28,
-    ["a union of many tagged records told apart by one test of every tag joined by or"] = 28,
+    ["a union of many tagged records told apart by a chain of tests over every tag"] = 20,
+    ["a union of many tagged records told apart by one test of every tag joined by or"] = 20,
   }
   for name, limit in pairs(limits) do
     local form = assert(FORMS[name])
-    local small = prepare(form(5))
-    local large = prepare(form(20))
+    local small = prepare(form(3))
+    local large = prepare(form(12))
     local ok, why = Speed.within(function()
       check(small)
     end, function()
@@ -335,7 +324,7 @@ local function test_four_times_the_members_costs_about_sixteen_times_for_a_chain
   end
 end
 
-local function test_four_times_the_input_costs_about_four_times_the_time_for_declaring_a_union_of_many_tagged_records()
+local function test_four_times_the_input_costs_about_four_times_as_much_for_declaring_a_union_of_many_tagged_records()
   -- The members are read, matched for a shared tag and told apart by value when the union is declared, outside the check.
   local form = assert(FORMS["a union of many tagged records told apart by a fixed number of tests"])
   local small, large = form(6), form(24)
@@ -343,19 +332,18 @@ local function test_four_times_the_input_costs_about_four_times_the_time_for_dec
     prepare(small)
   end, function()
     prepare(large)
-  end, 10)
+  end, 6)
   assert(ok, "four times the members " .. why)
 end
 
-local function test_four_times_the_narrowed_places_costs_about_four_times_the_time()
+local function test_four_times_the_narrowed_places_costs_about_four_times_as_much()
   -- A narrowing that copied every fact the state holds, and a join that walked the facts of both edges, made this the
   -- square: 200 places against 800 cost 5.6 to 9 times on the release core (2026-11-27 and 28), and 4.2 to 4.6 times
-  -- since a narrowing shares the facts before it and a join walks the edge with fewer. The count of facts walked tells
-  -- the two apart on a loaded machine too, where the time alone did not.
+  -- since a narrowing shares the facts before it and a join walks the edge with fewer.
   hold_walks("four times the narrowed places", assert(FORMS["a chain of tests that narrows many places"]))
 end
 
-local function test_four_times_the_calls_costs_about_four_times_the_time_where_the_state_changes_between_them()
+local function test_four_times_the_calls_costs_about_four_times_as_much_where_the_state_changes_between_them()
   -- Each call forgets the facts of lengths that the test before it gave, so the state is another one at each, and the
   -- narrowed places are held beside. The facts of lengths are kept apart from the others: a walk of all the facts at each
   -- call is the product of the calls and the narrowed places, which the count of facts walked shows.
@@ -363,13 +351,13 @@ local function test_four_times_the_calls_costs_about_four_times_the_time_where_t
     assert(FORMS["a run of calls where the state changes between them and many places are narrowed"]))
 end
 
-local function test_four_times_the_assignments_costs_about_four_times_the_time_where_many_places_are_narrowed()
+local function test_four_times_the_assignments_costs_about_four_times_as_much_where_many_places_are_narrowed()
   -- An assignment or a declaration takes away the facts rooted in its local, which a walk of every narrowed place found:
   -- the product of the assignments and the narrowed places, which the count of facts walked shows.
   hold_walks("four times the input", assert(FORMS["a run of assignments where many places are narrowed"]))
 end
 
-local function test_four_times_the_assignments_to_a_narrowed_local_costs_about_four_times_the_time()
+local function test_four_times_the_assignments_to_a_narrowed_local_costs_about_four_times_as_much()
   hold_walks("four times the input",
     assert(FORMS["a run of assignments to a narrowed local where many places are narrowed"]))
 end

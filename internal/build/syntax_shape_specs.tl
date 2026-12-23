@@ -43,8 +43,9 @@ local record ShapeSpecs
   --- module but the few that use it, or that the compiler would refuse anyway.
   ---
   --- Where a call cannot be resolved (a name that is not a string literal, a record the module does not reach, a
-  --- field with no shape), none, and the refusal ([`ShapeSpecs.Found`]). A text that does not parse has none, but with
-  --- `recovered`, for the calls in what the parser recovers of it.
+  --- field with no shape), none, and the refusal ([`ShapeSpecs.Found`]). A text that does not parse has none. With
+  --- `recovered`, the calls in what the parser recovers of it are read, a call that cannot be resolved is left out, and
+  --- nothing is refused.
   splices: function(build: Driver.Build, module: string, file: string, source: string, recovered?: boolean): Found
 
   --- `source` with each of `splices` put in, the last first as [`ShapeSpecs.splices`] returns them.
@@ -351,7 +352,7 @@ function ShapeSpecs.splices(build: Driver.Build, module: string, file: string, s
   local read = build:parsed(module)
   if read ~= nil and not read.broken then
     local top = RecordCalls.required(read.chunk)["cosmic.shape"]
-    if file:sub(-3) ~= ".md" then
+    if file:sub(-3) ~= ".md" and recovered ~= true then
       local stray = stray_use(read, source, top)
       if stray ~= nil then return stray end
     end
@@ -380,7 +381,8 @@ function ShapeSpecs.splices(build: Driver.Build, module: string, file: string, s
     end
   end
   local splices: mut {Splice} = {}
-  for _, hit in ipairs(calls) do
+  --- The splice of the call `hit`, none for one that needs none, or its refusal.
+  local function resolved(hit: Match.Hit): ShapeSpecs.Found
     local where = shape .. ".record_of"
     --- The refusal of this call for `why`.
     local function refused(why: string, fix: string): ShapeSpecs.Found
@@ -388,7 +390,7 @@ function ShapeSpecs.splices(build: Driver.Build, module: string, file: string, s
     end
     local more = hit.caps["___MORE"]
     -- A call that already has its check and node is left as it is: they are functions and data the checker types.
-    if more ~= nil and #more.nodes > 0 then continue end
+    if more ~= nil and #more.nodes > 0 then return { splices = {} } end
     local named = assert(hit.caps["_N"], "the pattern captures _N")
     local literal = named.nodes[1]
     if literal == nil or not ((literal.kind == "String")) then
@@ -426,10 +428,17 @@ function ShapeSpecs.splices(build: Driver.Build, module: string, file: string, s
       return refused(("(%q): %s"):format(literal.value, refusal),
         "make the record one that has a shape, or check the value by a spec written by hand")
     end
-    splices[#splices + 1] = {
+    return { splices = { {
       at = Lexer.stop(chunk.tokens, name_token) - 1,
       text = ", " .. made.spec .. ", " .. made.node,
-    }
+    } } }
+  end
+  for _, hit in ipairs(calls) do
+    local found = resolved(hit)
+    if found.refusal ~= nil and recovered ~= true then return found end
+    for _, splice in ipairs(found.splices) do
+      splices[#splices + 1] = splice
+    end
   end
   table.sort(splices, function(a: Splice, b: Splice): boolean
     return a.at > b.at

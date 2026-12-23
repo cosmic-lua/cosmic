@@ -90,9 +90,9 @@ parts of a policy that a running process can take on. `cosmic run` and
   owns: Landlock has no right for these.
 - **a cap holds a name, not a file.** `at_most` holds back a part of a
   granted directory, and needs `isolate` file. the start refuses a
-  second name of a capped file where it finds one. it cannot look in a
-  directory it may not read, or behind some overlay, FUSE and network
-  mounts (the `TODO:`s in [`cosmic/sandbox/policy.tl`]).
+  second name of a capped file where it finds one, and where a directory
+  it may not read can hold one. it cannot look behind some overlay, FUSE
+  and network mounts (the `TODO:`s in [`cosmic/sandbox/policy.tl`]).
 - **`jit` is not a boundary.** without it, a program can still run bytes
   it wrote, through a memfd mapped twice. it gains no path, system call
   or host by that.
@@ -100,7 +100,9 @@ parts of a policy that a running process can take on. `cosmic run` and
   paths. the start refuses to hand it a socket that can still connect or
   send to a new address, or a directory, file or device it could open again
   for more than it was opened for (a terminal opened with O_PATH, a
-  read-only file).
+  read-only file). the program may mount, and may not call `umount2` or
+  `pivot_root`. so bubblewrap, and `isolate` file of a cosmic released
+  before 2026-12-23, cannot start a sandbox there.
 - **a handed file or pipe gives more than its open flags say.** this
   holds for each standard stream and each `fds` descriptor. a program
   handed a log opened with `O_APPEND` can empty it (`ftruncate`) or
