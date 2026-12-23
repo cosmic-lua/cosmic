@@ -167,6 +167,25 @@ local function test_read_exact_of_zero_never_touches_the_reader()
   assert(chunk == "" and trouble == nil)
 end
 
+local function test_read_at_most_reports_a_stream_that_goes_on_past_n()
+  local function read(text: string, n: integer): string, boolean
+    local data, over = Stream.read_at_most(Stream.from_string(text, 2), n)
+    assert(data ~= nil, tostring(over))
+    return data, over == true
+  end
+  for _, n in ipairs({ 4, 3, math.maxinteger }) do
+    local whole, over = read("abc", n)
+    assert(whole == "abc" and not over, whole)
+  end
+  local data, over = read("abc", 2)
+  assert(data == "ab" and over, data)
+  data, over = read("abc", 0)
+  assert(data == "" and over, data)
+  local source = Stream.from_string("abcdef")
+  assert(Stream.read_at_most(source, 2))
+  assert(Stream.read_all(source) == "def", "read more than one byte past n")
+end
+
 local function test_read_all_concatenates_every_chunk()
   local r = Stream.from_string("abc")
   assert(assert(Stream.read_all(r)) == "abc")
@@ -1352,6 +1371,11 @@ local function test_read_up_to_answers_a_failure_and_drops_what_was_read()
   assert(got == nil and tostring(why) == "disk on fire", tostring(why))
   got, why = Stream.read_up_to(chunked({}, "disk on fire"), 4)
   assert(got == nil and tostring(why) == "disk on fire", tostring(why))
+end
+
+local function test_read_at_most_fails_as_the_reader_does()
+  local got, why = Stream.read_at_most(chunked({ "ab" }, "disk on fire"), 4)
+  assert(got == nil and tostring(why):find("disk on fire", 1, true) ~= nil, tostring(why))
 end
 
 local function test_reading_helpers_keep_the_readers_failure_as_it_is()

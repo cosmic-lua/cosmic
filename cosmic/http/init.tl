@@ -1542,29 +1542,11 @@ local function whole(response: Response, limit: integer, encoded: boolean, metho
     local _, _ = response:close()
     return nil, Failure.new(over(limit))
   end
-  local parts: mut {string} = {}
-  local got = 0
-  while true do
-    local left = limit - got
-    local want = 65536
-    if left < want then want = left + 1 end
-    local chunk, trouble = response:read(want)
-    if chunk == nil then
-      local _, _ = response:close()
-      return nil, trouble
-    end
-    if chunk == false then
-      local _, _ = response:close()
-      break
-    end
-    got = got + #chunk
-    if got > limit then
-      local _, _ = response:close()
-      return nil, Failure.new(over(limit))
-    end
-    parts[#parts + 1] = chunk
-  end
-  return { status = response.status, body = table.concat(parts), headers = response.headers }
+  local body, longer = Stream.read_at_most(response, limit)
+  local _, _ = response:close()
+  if body == nil then return nil, longer end
+  if longer then return nil, Failure.new(over(limit)) end
+  return { status = response.status, body = body, headers = response.headers }
 end
 
 --- Raises a refusal of `opts` at the public entry point's caller, as
