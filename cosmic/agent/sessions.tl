@@ -349,7 +349,7 @@ function Sessions.open(path: string): Sqlite.Handle?, string
     if not made then return nil, "sessions: " .. tostring(made_why) end
   end
   local opened, why = Sqlite.open(path, { writable = true, create = true })
-  if opened == nil then return nil, "sessions: " .. path .. ": " .. tostring(why) end
+  if opened == nil then return nil, "sessions: " .. tostring(why) end
   local db = opened
   local function refused(trouble: string): nil, string
     local _, _ = db:close()

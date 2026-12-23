@@ -289,7 +289,8 @@ function Tests.tag_field(ctx: Ctx, list: {Type}): string?, {string}?
         values[#values + 1] = value
       end
     end
-    if apart and #values > 0 then
+    -- "" is no tag: the `tags` of [`Check.Checked`] name the one table a value may be by it.
+    if apart and #values > 0 and f.name ~= "" then
       return f.name, values
     end
   end

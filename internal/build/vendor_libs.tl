@@ -431,7 +431,7 @@ function VendorLibs.main(argv: {string}): integer
       (verb == "pack" and (#argv == 5 or #argv == 6)) then
     local manifest, trouble = Flags.read(argv[3]!)
     if manifest == nil then
-      say(argv[3]! .. ": " .. trouble)
+      say(argv[3]! .. ": " .. tostring(trouble))
       return 1
     end
     local text: string?

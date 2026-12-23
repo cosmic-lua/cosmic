@@ -60,8 +60,8 @@ local RECORD <const> = table.concat({
   "end",
   'local KIND = Schema.enum_of("Kind", { a = 0, b = -1 }, function(n: integer?): Kind? return nil end, ' ..
     "function(v: Kind): integer return 0 end)",
-  'local INNER = Schema.message_of("Inner", { n = 1 }, function(v: Inner): string?, string return "", "" end, ' ..
-    "function(m: Schema.Message): Inner?, string return nil, m end)",
+  'local INNER = Schema.message_of("Inner", { n = 1 }, function(v: Inner): (string) | (nil, Failure) return "" end, ' ..
+    "function(m: Schema.Message): (Inner) | (nil, Failure) return nil, m end)",
 }, "\n")
 
 local FIELDS <const> = "{ id = 1, name = Schema.string(2), ratio = Schema.float(3), on = 4, " ..
@@ -70,8 +70,8 @@ local FIELDS <const> = "{ id = 1, name = Schema.string(2), ratio = Schema.float(
 
 local function test_each_field_is_written_and_read_by_its_kind()
   local source, why = resolved(module_of(RECORD, 'Schema.message_of("R", ' .. FIELDS .. ")"))
-  has(source, why, "function pb_write(pb_v: R, pb_into?: Schema.Writing): string?, string")
-  has(source, why, "function pb_read(pb_m: Schema.Message, pb_l?: boolean): R?, string")
+  has(source, why, "function pb_write(pb_v: R, pb_into?: Schema.Writing): (string) | (nil, Schema.Failed)")
+  has(source, why, "function pb_read(pb_m: Schema.Message, pb_l?: boolean): (R) | (nil, Schema.Failed)")
   has(source, why, 'pb_b.put_int(pb_o, 1, pb_v.id)')
   has(source, why, 'pb_b.put_string(pb_o, 2, pb_v.name)')
   has(source, why, 'pb_b.put_float(pb_o, 3, pb_v.ratio)')
@@ -323,7 +323,7 @@ local function test_a_record_of_many_required_messages_is_refused_and_a_record_o
   refused("local record Inner\nend\nlocal record R\n" .. table.concat(fields, "\n") .. "\nend",
     'Schema.message_of("R", { ' .. table.concat(numbers, ", ") .. " })", "151 required embedded messages")
   local source, why = resolved(module_of("local record R\nend", 'Schema.message_of("R", {})'))
-  has(source, why, "function pb_write(_pb_v: R, pb_into?: Schema.Writing): string?, string")
+  has(source, why, "function pb_write(_pb_v: R, pb_into?: Schema.Writing): (string) | (nil, Schema.Failed)")
 end
 
 local function test_a_module_that_does_not_bind_the_schema_module_has_nothing_to_resolve()

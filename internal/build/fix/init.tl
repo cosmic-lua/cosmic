@@ -2253,10 +2253,29 @@ local function named_files_of(root: string, files: {string}): {string: string}
   return out
 end
 
+--- In a project that is not cosmic's own tree, the errors of the declaration files the run names
+--- ([`tree_checks.project_declarations`]), after its build: one failure for each file.
+local function hold_project_declarations(ctx: Fix, root: string)
+  local named: mut {string: boolean} = {}
+  local files = assert(ctx.picked).files
+  local real = named_files_of(root, files)
+  for _, file in ipairs(files) do
+    -- A link to a file outside the project is an input by the name it has in it.
+    local path = real[file] or under(root, file)
+    if path ~= nil and String.ends_with(file, ".d.tl") then named[path] = true end
+  end
+  if next(named) == nil then return end
+  local failures = copied(assert(ctx.failures))
+  for _, lines in ipairs(tree_checks.project_declarations(root, named)) do
+    failures[#failures + 1] = table.concat(lines, "\n" .. voice.verb .. ": FAIL  ")
+  end
+  ctx.failures = failures
+end
+
 --- Over the whole of cosmic's own tree, what only the whole tree can settle ([`tree_checks.whole`]), and the stale
 --- markers it found removed where the run mends; over some paths of it, the checks that cost a few seconds
 --- ([`tree_checks.named`]). A finding is the tree's, not a file's, so it
---- is counted apart.
+--- is counted apart. In any other project, the errors of its declaration files.
 local function run_tree_checks(ctx: Fix)
   local picked = assert(ctx.picked)
   local root = assert(ctx.root)
@@ -2278,6 +2297,9 @@ local function run_tree_checks(ctx: Fix)
         findings[#findings + 1] = line
       end
     end
+  end
+  if not assert(ctx.standing).own and ctx.unbuilt == nil then
+    hold_project_declarations(ctx, root)
   end
   local ci = ctx.ci
   if ci ~= nil then

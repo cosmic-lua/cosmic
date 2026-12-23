@@ -2982,11 +2982,6 @@ COSMIC_SYSCALL(nameservers, 1) {
   lua_pushinteger(L, name);                                              \
   lua_setfield(L, -2, #name);
 
-void cosmic_socket_push (lua_State *L, int fd) {
-  struct owned *owned = owner_push(L, 0);
-  owned->fd = fd;
-}
-
 int cosmic_open_socket (lua_State *L) {
   lua_newtable(L);
 #include "socket.h"

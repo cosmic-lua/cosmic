@@ -157,7 +157,7 @@ local function test_a_kept_certificate_that_misses_a_name_is_issued_again(tmp: s
   assert(asked, "the CA was not asked")
   -- The fake CA hands back `d.pem` all the same, which is refused and
   -- not kept in place of the one there.
-  assert(not loaded and refused:find("not the names asked for", 1, true) ~= nil, refused)
+  assert(not loaded and tostring(refused):find("not the names asked for", 1, true) ~= nil, refused)
   assert(assert(Fs.read(dir .. "/certificate.pem")) == kept, "the kept certificate was written over")
 end
 
@@ -200,7 +200,7 @@ local function test_only_what_may_mend_is_tried_again(tmp: string)
   local function again(name: string, ca: FakeCa, wanted: string, names?: {string}): boolean
     local auto = auto_of(tmp .. "/" .. name, ca, names)
     local loaded, why = auto.certs:load()
-    assert(not loaded and why:find(wanted, 1, true) ~= nil, why)
+    assert(not loaded and tostring(why):find(wanted, 1, true) ~= nil, why)
     return auto.again()
   end
   --- A CA that passes every check, but answers what `path` ends with `status`.

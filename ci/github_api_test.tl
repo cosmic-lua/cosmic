@@ -458,6 +458,69 @@ local function stepped(pages: integer, cost_ns: integer): GithubApi.Client, {int
     now_ns = function(): integer return clock.value end }, timeouts
 end
 
+--- A listing returns every page, each fetched where the `Link` header of
+--- the one before names it, however the header is written.
+local function test_a_listing_follows_the_link_header_to_every_page()
+  local client, sent = live({
+    { reply("200 OK", 'Link: <http://api.test/repos/o/r/actions/caches?page=2>; rel="next", ' ..
+        '<http://api.test/repos/o/r/actions/caches?page=3>; rel="last"\r\n', '{"id":1}') },
+    { reply("200 OK", 'link: <http://api.test/repos/o/r/actions/caches?page=3>; rel="prev"; x="y", ' ..
+        '<http://api.test/repos/o/r/actions/caches?page=3>;rel=next\r\n', '{"id":2}') },
+    { reply("200 OK", 'Link: <http://api.test/repos/o/r/actions/caches?page=1>; rel="first"\r\n', '{"id":3}') },
+  })
+  local pages, why = GithubApi.pages(client, "repos/o/r/actions/caches?per_page=1")
+  assert(pages ~= nil, why)
+  assert(table.concat(pages, " ") == '{"id":1} {"id":2} {"id":3}', table.concat(pages, " "))
+  assert(#sent == 3)
+  has(assert(sent[1]), "GET /repos/o/r/actions/caches?per_page=1 HTTP/1.1\r\n")
+  has(assert(sent[2]), "GET /repos/o/r/actions/caches?page=2 HTTP/1.1\r\n")
+  has(assert(sent[3]), "GET /repos/o/r/actions/caches?page=3 HTTP/1.1\r\n")
+end
+
+--- A listing whose next page is on another origin fails, and the token
+--- goes nowhere but the API.
+local function test_a_next_link_to_another_origin_fails_the_listing()
+  local client, sent = live({
+    { reply("200 OK", 'Link: <http://evil.test/steal>; rel="next"\r\n', "{}") },
+    { reply("200 OK", "", "{}") },
+  })
+  local pages, why = GithubApi.pages(client, "repos/o/r/actions/caches")
+  assert(pages == nil and why:find("refusing to send the token to", 1, true) ~= nil and
+      why:find("page 2", 1, true) ~= nil, tostring(why))
+  assert(#sent == 1, "the token was sent on")
+end
+
+--- A next link that names a page already fetched fails the listing at once.
+local function test_a_next_link_that_repeats_a_page_fails_the_listing()
+  local loop = 'Link: <http://api.test/repos/o/r/actions/caches?page=2>; rel="next"\r\n'
+  local client, sent = live({ { reply("200 OK", loop, "{}") }, { reply("200 OK", loop, "{}") },
+    { reply("200 OK", loop, "{}") } })
+  local pages, why = GithubApi.pages(client, "repos/o/r/actions/caches")
+  assert(pages == nil and why:find("repeats", 1, true) ~= nil, tostring(why))
+  assert(#sent == 2, "the loop was followed")
+end
+
+--- A listing the API refuses, or answers with no JSON, fails naming the
+--- request.
+local function test_a_listing_that_fails_names_the_request()
+  local client = live({ { reply("500 Internal Server Error", "", "") }, { reply("200 OK", "", "not json") } })
+  local pages, why = GithubApi.pages(client, "x/broken")
+  assert(pages == nil and why == "GET x/broken: HTTP 500", tostring(why))
+  pages, why = GithubApi.pages(client, "x/junk")
+  assert(pages == nil and why:find("GET x/junk: ", 1, true) == 1, tostring(why))
+end
+
+--- A request is cut off after the seconds its caller gives.
+local function test_a_request_carries_its_time_limit()
+  local client, timeouts = stepped(1, 0)
+  assert(GithubApi.get(client, "a", 7))
+  assert(GithubApi.request(client, "POST", "b", { ref = "r" }, 8))
+  -- The fake's list is no object, so this one fails, once it has asked.
+  assert(GithubApi.object(client, "GET", "d", nil, 6) == nil)
+  assert(GithubApi.pages(client, "c", 9))
+  assert(table.concat(timeouts, ",") == "7000000000,8000000000,6000000000,9000000000", table.concat(timeouts, ","))
+end
+
 local function test_pages_share_one_deadline_so_each_gets_the_time_left()
   local client, timeouts = stepped(3, 300)
   local pages, why = GithubApi.pages(client, "repos/o/r/x", 1)

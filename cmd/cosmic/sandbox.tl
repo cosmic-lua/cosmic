@@ -532,6 +532,9 @@ end
 --- program's, its entry (a function, or a record's `main`) called with
 --- them -- and returns its status. The script's own text is on the
 --- first line, so an error's line is the file's.
+--- TODO: give the script's top level its words in `...`, and call it so an `error(e, 2)` there names no line, as
+--- [`standalone.call`] does for a file run. It waits on a way to make that call from C in a sealed program, which holds no
+--- [`internal.cosmic.compiled`] of its own. The script's main has both already.
 local function script_chunk(file: string, code: string): string
   return string.format("local file = %q return function(args) args[0] = file rawset(_G, 'arg', " ..
       "args) local produced = (function(...) %s\nend)() local main = produced " ..
