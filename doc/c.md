@@ -48,7 +48,8 @@ After an edit of a `.wuffs` file, run
 `bin/cosmic internal/build/write_wuffs_parsers.tl` with Go on `PATH`, and
 commit both files. A build needs no Go.
 [`internal/build/wuffs_parsers_test.tl`] fails where the header was made
-from another text.
+from another text, and CI where it is not what the
+compiler makes ([`.github/scripts/wuffs-parsers.sh`]).
 
 The compiler has two faults to write around: no public function may return
 `base.bool`, and one with a `base.io_reader` or `base.io_writer` argument
@@ -105,6 +106,7 @@ When writing or reviewing C, check for:
 
 A change to C also runs [`ci/run-local`] ([`doc/contributing.md`]).
 
+[`.github/scripts/wuffs-parsers.sh`]: ../.github/scripts/wuffs-parsers.sh
 [`ci/run-local`]: ../ci/run-local
 [`core/allocation_test.tl`]: ../core/allocation_test.tl
 [`core/check.h`]: ../core/check.h
