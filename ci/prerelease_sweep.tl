@@ -44,6 +44,8 @@ local record PrereleaseSweep
   record FailedJob
     name: string
     said: {string}
+    --- Whether it said that the compiler refuses a file of the tree ([`Failures.UNBUILT`]).
+    unbuilt: boolean
   end
   --- What the failed jobs of a run said failed, as a set; `bare` where a
   --- job failed and said nothing.
@@ -136,13 +138,12 @@ local function newest_started(c: PrereleaseSweep.Context, runs: {RunItem}): RunI
 end
 
 --- The error annotations (the lines `driver.tl failures` writes) of the
---- failed jobs of the last attempt of the run `run_id`, or of `every`
---- attempt; `bare` where a job failed with none (a runner lost, a time
+--- failed jobs of the last attempt of the run `run_id`; `bare` where a job failed with none (a runner lost, a time
 --- limit, a cancel).
 function PrereleaseSweep.failed_messages(client: GithubApi.Client, repository: string,
-                                         run_id: integer, every?: boolean): PrereleaseSweep.Failed
+                                         run_id: integer): PrereleaseSweep.Failed
   local text = assert(GithubApi.get(client, "repos/" .. repository .. "/actions/runs/" ..
-      tostring(run_id) .. "/jobs?filter=" .. (if every == true then "all" else "latest" end) .. "&per_page=100"))
+      tostring(run_id) .. "/jobs?filter=latest&per_page=100"))
   local messages: mut {string:boolean} = {}
   local bare, unbuilt = false, false
   local jobs: mut {PrereleaseSweep.FailedJob} = {}
@@ -150,6 +151,7 @@ function PrereleaseSweep.failed_messages(client: GithubApi.Client, repository: s
   for _, job in ipairs(assert(JOBS:decode_into(text)).jobs) do
     local ended = job.conclusion or "none"
     local lines: mut {string} = {}
+    local refused = false
     if ended == "failure" then
       local said = assert(GithubApi.get(client, "repos/" .. repository .. "/check-runs/" ..
           tostring(job.id) .. "/annotations?per_page=100"))
@@ -159,10 +161,11 @@ function PrereleaseSweep.failed_messages(client: GithubApi.Client, repository: s
         local said_why = note.message ~= nil and note.message:find("^Process completed with exit code") == nil
         if note.annotation_level == "failure" and note.message ~= nil and said_why then
           messages[note.message] = true
-          unbuilt = unbuilt or String.ends_with(note.title or "", Failures.UNBUILT)
+          refused = refused or String.ends_with(note.title or "", Failures.UNBUILT)
           lines[#lines + 1] = note.message
         end
       end
+      unbuilt = unbuilt or refused
       bare = bare or #lines == 0
     elseif ended ~= "success" and ended ~= "skipped" and ended ~= "neutral" then
       -- timed_out, cancelled, startup_failure: the runner's doing, so a re-run may help.
@@ -171,7 +174,7 @@ function PrereleaseSweep.failed_messages(client: GithubApi.Client, repository: s
     if ended == "success" then
       passed[job.name or ""] = true
     elseif ended ~= "skipped" and ended ~= "neutral" then
-      jobs[#jobs + 1] = { name = job.name or "", said = lines }
+      jobs[#jobs + 1] = { name = job.name or "", said = lines, unbuilt = refused }
     end
   end
   return { messages = messages, bare = bare, unbuilt = unbuilt, jobs = jobs, passed = passed }

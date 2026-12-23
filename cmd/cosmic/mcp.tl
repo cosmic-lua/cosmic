@@ -14,8 +14,8 @@
 --- arguments an object of strings). What each prints is the protocol's own JSON for it: a tool's result as
 --- the server sends it for `tools/call`, say.
 ---
---- Like `cosmic json` it prints no summary. Exit 0 is ok, 1 a server that failed or refused, or a tool's result
---- that is an error, 2 a command line it refuses, 5 a write that failed. Complaints go to standard error as
+--- Like `cosmic json` it prints no summary. Exit 0 is ok, 1 a tool's result that is an error, 2 a command line it
+--- refuses, 5 a server that failed or refused, or a write that failed. Complaints go to standard error as
 --- `cosmic: mcp: ...`. Its `spec` (cmd/cosmic/verb_spec.tl) is `bare`.
 
 local Verb = require("cmd.cosmic.help.mcp")
@@ -223,7 +223,7 @@ end
 local standard: verb.Io = { out = bare.out, err = bare.err, env = Env.get }
 
 --- Runs the action Flags.dispatch read (`read`): asks the server and prints its response, and returns the exit
---- code: 0 ok, 1 a server that failed or refused or a tool's error, 2 a command line it refuses, 5 a write that
+--- code: 0 ok, 1 a tool's error, 2 a command line it refuses, 5 a server that failed or refused or a write that
 --- failed.
 local function run_read(read: verb_spec.Read, to: verb.Io): integer
   local complain = bare.complainer("mcp", to.err)
@@ -235,7 +235,7 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
   local session, failed = session_of(to, request)
   if session == nil then
     complain((tostring(failed):gsub("^mcp: ", "")))
-    return bare.failed
+    return bare.undone
   end
   local value, flag_or_why = asked(session, request)
   local closed, close_why = session:close()
@@ -247,19 +247,19 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
     end
     complain(why)
     if not closed then complain((tostring(close_why):gsub("^mcp: ", ""))) end
-    return bare.failed
+    return bare.undone
   end
   local tool_error = flag_or_why == true
   local text, bad = Json.encode(value)
   if text == nil then
     complain("the answer cannot be printed as JSON: " .. tostring(bad))
-    return bare.failed
+    return bare.undone
   end
   local written = bare.written(complain, to.out(text .. "\n"))
   if written ~= bare.ok then return written end
   if not closed then
     complain(tostring(close_why))
-    return bare.failed
+    return bare.undone
   end
   return if tool_error then bare.failed else bare.ok end
 end
@@ -285,7 +285,7 @@ verb.spec = {
   bare = true,
   program_slot = verb.program_slot,
   takes = "an action and its words, then the server",
-  exits = "`mcp` prints the server's answer as one line of JSON, and nothing after; it exits 1 when the server failed or refused, or a tool's result is an error, 2 when it refuses its command line, 5 when a write fails.",
+  exits = "`mcp` prints the server's answer as one line of JSON, and nothing after; it exits 1 when a tool's result is an error, 2 when it refuses its command line, 5 when the server failed or refused, or a write fails.",
   passthrough = "its output is data for a pipe, so its exit status is the verdict (cmd/cosmic/mcp_test.tl)",
 }
 

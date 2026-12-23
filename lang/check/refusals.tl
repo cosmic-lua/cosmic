@@ -47,12 +47,31 @@ Refusals.advice = {
   ["cosmic.json Json .stringify"] = "`Json.encode(value)` writes JSON text: `local text, why = Json.encode(value)`",
   ["cosmic.json Json .dumps"] = "`Json.encode(value)` writes JSON text: `local text, why = Json.encode(value)`",
   ["cosmic.json Json .loads"] = "`Json.decode(text)` reads JSON text: `local value, why = Json.decode(text)`",
+  -- What Lua 5.1 named otherwise, by the library (`lua: <library>`).
+  ["lua: table .getn"] = "`#list` is the length of an array",
+  ["lua: table .maxn"] = "`#list` is the length of an array; for a map keyed by integers, take the largest key in a loop over `pairs`",
+  ["lua: table .foreach"] = "write a loop: `for k, v in pairs(map) do ... end`, or `for i, v in ipairs(list) do ... end` for an array",
+  ["lua: table .foreachi"] = "write a loop: `for i, v in ipairs(list) do ... end`",
+  ["lua: math .pow"] = "write `x ^ y`",
+  ["lua: math .mod"] = "write `a % b`, or `math.fmod(a, b)`, which rounds toward zero",
+  ["lua: math .log10"] = "write `math.log(x, 10)`",
+  ["lua: math .sinh"] = "write `(math.exp(x) - math.exp(-x)) / 2`",
+  ["lua: math .cosh"] = "write `(math.exp(x) + math.exp(-x)) / 2`",
+  ["lua: math .tanh"] = "write `1 - 2 / (math.exp(2 * x) + 1)`",
+  ["lua: string .gfind"] = "`string.gmatch(text, pattern)` gives the iterator",
   ["cosmic.fs Fs .exists"] = "`Fs.status(path)` tells whether anything is there: `local status = Fs.status(path)!`, " ..
     "then `status.exists`",
   ["cosmic.fs Fs .glob"] = "`Fs.walk(root)` lists every file under `root`, relative to it: filter the list with `path:match(...)`",
   ["cosmic.fs Fs .listdir"] = "`Fs.list(path)` lists the names in a directory",
   ["cosmic.fs Fs .readdir"] = "`Fs.list(path)` lists the names in a directory",
 }
+
+--- The library's advice for a field `name` that `decl` lacks, or nil. The key of a library of the language is `lua:`, for
+--- whatever module declares it.
+function Refusals.advised(decl: Decl, name: string): string?
+  local module = if Naming.language(decl.module) then "lua:" else decl.module end
+  return Refusals.advice[module .. " " .. (if module == "lua:" then Naming.owner(decl) else decl.name end) .. " ." .. name]
+end
 
 --- Whether a value of the optional type `t` may be `false` where it is not nil (a `boolean` or `false`): `false` is then
 --- a value of it, which a test for truth takes for nil. A `true?` holds none; a `T?` of a type parameter is held as one that
@@ -277,8 +296,14 @@ function Refusals.refused(ctx: Ctx, node: Ast.Node, got: Type, want: Type, r: Re
     end
   end
   local e = peel(node)
+  -- An argument of a library's function: the program cannot edit what that takes.
+  local argument = ctx.argument
+  local library = argument ~= nil and Naming.fixed(ctx, argument.module)
   if code == "nil" then
-    if got.tag == "nil" then
+    if got.tag == "nil" and library then
+      report(ctx, "nil_not_allowed", node, "nil is given" .. where .. ", where " .. quoted(wm) .. " is wanted",
+        "give a value of type " .. quoted(w), shown)
+    elseif got.tag == "nil" then
       -- A local made of a value and set to nil later (a cursor that runs out) is declared optional where it is made.
       local target = ctx.written
       local cursor = if target ~= nil then Refusals.optional_local(ctx, target) else nil end
@@ -307,7 +332,7 @@ function Refusals.refused(ctx: Ctx, node: Ast.Node, got: Type, want: Type, r: Re
     local fix = "declare " .. s .. " `" .. made .. "` where it is made or received, or pass a collection made `mut`"
     -- An argument's receiver is a parameter, which may be `mut` by mistake: one typed as the view takes both.
     local callee = where:match("^ as argument %d+ of (`.+`)$")
-    if callee ~= nil then
+    if callee ~= nil and not library then
       fix = fix .. "; or, if " .. callee .. " does not change it, declare that parameter `" .. held .. "`, which takes both"
     end
     report(ctx, "view_as_mut", node, s .. " is " .. quoted(gm) .. ", where " .. quoted(wm) .. " is wanted" .. where ..
@@ -316,7 +341,8 @@ function Refusals.refused(ctx: Ctx, node: Ast.Node, got: Type, want: Type, r: Re
     report(ctx, "invariant_mut", node, quoted(disp(r.sub)) .. " is not " ..
         quoted(disp(r.super)) .. " (" .. s .. " is " .. quoted(gm) .. ", where " .. quoted(wm) ..
         " is wanted" .. where .. "): a receiver could store another element type through a `mut` collection",
-      "pass a view, or declare the receiver's type " .. quoted(g) .. " as the argument has it", shown)
+      if library then "declare " .. s .. " " .. quoted(w) .. " where it is made" else
+        "pass a view, or declare the receiver's type " .. quoted(g) .. " as the argument has it" end, shown)
   elseif code == "declaration_value" then
     local decl: Decl? = nil
     if from.tag == "named" then
@@ -386,7 +412,8 @@ function Refusals.refused(ctx: Ctx, node: Ast.Node, got: Type, want: Type, r: Re
         Types.inferred_record(r.sub.decl)) then
       leaf = " (" .. quoted(disp(r.sub)) .. " is not below " .. quoted(disp(r.super)) .. ")"
     end
-    local fix = "pass a value of type " .. quoted(w) .. ", or change the declaration to " .. quoted(g)
+    local change = if library then "" else ", or change the declaration to " .. quoted(g) end
+    local fix = "pass a value of type " .. quoted(w) .. change
     local inferred = if (r.sub.tag == "named") and not r.sub.value then Types.inferred_record(r.sub.decl) else false end
     if inferred and code == "nominal" then
       -- A record inferred for a literal is below a record of the same fields, and no class: a class's values are made
@@ -423,12 +450,15 @@ function Refusals.refused(ctx: Ctx, node: Ast.Node, got: Type, want: Type, r: Re
     end
     if text_wanted and Types.declares_method(got, "__tostring") then
       -- A class value with a text of its own (a [`cosmic.failure`]) is no string, and `tostring` gives its text.
-      fix = "pass its text, `tostring(" .. text_of(ctx, node) .. ")`, or change the declaration to " .. quoted(g)
+      fix = "pass its text, `tostring(" .. text_of(ctx, node) .. ")`" .. change
     end
     if text_wanted and (got.tag == "array") and below(ctx, got.element, ctx.store.string) then
       -- A list of texts is no text: `table.concat` joins its lines into one.
       fix = "join the list to one text, `table.concat(" .. text_of(ctx, node) .. ", \"\\n\")` (and `.. \"\\n\"` for " ..
-        "a final newline), or change the declaration to " .. quoted(g)
+        "a final newline)" .. change
+    end
+    if argument ~= nil and argument.callee == "pairs" and argument.module == Naming.GLOBALS and got.tag == "array" and want.tag == "map" then
+      fix = "`pairs` walks a map: walk an array with `for i, v in ipairs(" .. text_of(ctx, node) .. ") do`"
     end
     if want.tag == "nil" and held ~= nil then
       -- A local given `nil` and no type holds nil alone (`local x = nil`).
@@ -456,7 +486,7 @@ function Refusals.refused(ctx: Ctx, node: Ast.Node, got: Type, want: Type, r: Re
     end
     if code == "number_for_integer" then
       fix = "convert with `math.tointeger(" .. text_of(ctx, e) .. ")` or `math.floor(" .. text_of(ctx, e) ..
-        ")`, or declare what takes it `number`"
+        ")`" .. (if library then "" else ", or declare what takes it `number`" end)
       local target = ctx.written
       local bound = if target ~= nil then target.binding else nil end
       local start = if bound ~= nil then ctx.starts[bound] else nil end

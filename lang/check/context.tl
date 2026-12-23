@@ -48,6 +48,9 @@ local record Narrowed
   --- the values of the members the read is of (all of a member's, where its enum has several).
   tag: string?
   tags: {string}?
+  --- Where the read is of members of a union of records that no tag tells apart: for each member the read is of, the
+  --- field it alone requires ([`Declarations.presence_field`]). A table there has one of them. Nil where it says no more.
+  present: {string}?
 end
 
 local enum Role
@@ -205,28 +208,29 @@ local record Edges
   no: Flow.State
 end
 
---- A local tied to the first of its statement: the type it has in the lists that begin with `true`, and in those that
---- begin with `false`.
-local record TieSlot
-  id: integer
-  yes: Type
-  no: Type
+--- The locals a `local` statement bound to the values of one call that returns one of several lists (`local ok, r =
+--- pcall(f)`, or `local v, why = f()` of a call that returns `(T) | (nil, E)`): a test of one that some of the lists fail
+--- leaves the others what the lists that pass it give them.
+local record Tie
+  --- The ids of the locals, in order.
+  ids: {integer}
+  --- The lists the call may return.
+  lists: {Alt}
 end
 
---- The locals a `local` statement bound to the values of one call whose lists are told apart by a first value of `true` or
---- `false` (`local ok, r = pcall(f)`), or by a first value that is `nil` or is not (`local v, why = f()` of a call that
---- returns `(T) | (nil, E)`): the test of the first narrows the others to the lists that first value selects.
-local record Tie
-  --- The id of the first local, which holds the tag.
-  first: integer
-  --- Whether the lists are told apart by a first value of `nil`, where the selected lists have one that is never nil,
-  --- rather than by `true` and `false`.
-  by_nil: boolean
-  --- Whether a test of the truth of the first value tells the lists apart: they are told by `true` and `false`, or by
-  --- `nil` and a value that is never `false` either. `v == nil` tells lists told by `nil` where `if v` does not.
-  truth: boolean
-  --- The others, in order.
-  rest: {TieSlot}
+--- What the body of a function gives the locals of the code around it that have no type yet, and what it was asked with.
+local record BodyFills
+  --- The locals around the function that the body, or a function in it, names.
+  names: {integer}
+  --- What the body was walked with: the function's own type, which its call may give it, the facts (nil before the first
+  --- walk), and the types and ties of `names`.
+  mut fn: Type
+  mut flow: Flow.State?
+  mut types: {integer: Type}
+  mut ties: {integer: Tie}
+  --- The locals of `names` that had no type yet then, each with the type the body gave it: invalid where it refused it, false
+  --- where it gave none.
+  mut fills: {integer: Type | false}
 end
 
 --- A function being checked.
@@ -349,7 +353,8 @@ local record Ctx
   invalid: Type
   nil_type: Type
   --- What is known at the point the walk has reached ([`lang.flow`]), and how many passes of a loop that is
-  --- settling are open: they report nothing and skip the bodies of functions, since the pass that follows reports.
+  --- settling are open. They report nothing, since the pass that follows reports, and enter the body of a function only
+  --- for the types it gives the tables that have none yet ([`Unfilled.asked_of_body`]).
   mut flow: Flow.State
   --- The locals of the code around the function being walked that an assignment may change after the function is made:
   --- no place inside it, for a test there narrows only a local that is fixed from then on.
@@ -357,6 +362,8 @@ local record Ctx
   --- The locals the assignment being checked assigns, whose function literals name them while they are unset.
   mut assigning: {integer: boolean}
   mut quiet: integer
+  --- How many reports the quiet walks dropped.
+  mut muted: integer
   --- How many quiet walks that test a proof of keys ([`Writes.keeps_length`] with calls pending) the walk is inside: a
   --- loop or a range test within one takes its proof on trust, and the walk after tests it, so the cost of nested proofs
   --- stays linear in their depth.
@@ -391,7 +398,8 @@ local record Ctx
   edges: mut {integer: Edges}
   --- The calls that narrow an argument, by the id of the node.
   guards: mut {integer: Guarded}
-  --- The ties of the locals of a `local` statement, by the id of its first local ([`Tie`]).
+  --- The tie of each local a `local` statement ties to the others ([`Tie`]), by its id. A pass of a loop that makes the
+  --- tie the last one made keeps that table, so the same table is the same tie.
   ties: mut {integer: Tie}
   --- The member reads, by the id of the node, of a member of the standard library's `coroutine` record.
   coroutine_reads: mut {integer: boolean}
@@ -427,7 +435,7 @@ local record Ctx
   consts: mut {integer: string}
   --- The schemas whose handles' SQL the rest of the module no longer reads: a handle of one was sent SQL that may
   --- make a table or attach a database, or was migrated ([`Calls.sql_arguments`]).
-  unread_schemas: mut {Decl: boolean}
+  mut unread_schemas: mut {Decl: boolean}
   --- The locals made from an empty literal with no type, by id, until the first store in each gives it one ([`lang.check.unfilled`]).
   unfilled: mut {integer: Ast.Table}
   --- The literals of the locals in `unfilled`, by id: they take no type of their own.
@@ -437,6 +445,12 @@ local record Ctx
   --- make the union of their types, which the parameter is solved as.
   united_literals: mut {integer: boolean}
   mut unfilled_n: integer
+  --- What a quiet walk last found the body of each function to give the unfilled locals it names, by the function's id
+  --- ([`Unfilled.asked_of_body`]).
+  body_fills: mut {integer: BodyFills}
+  --- Whether the value of a first store is being walked for its type alone, which no body of a function in it changes: the
+  --- walk that checks it comes after.
+  mut asking: boolean
   --- The locals, by id, that a first store by field name (`c.x = v`) made a map of string: a field of one is written and
   --- read as the key of its name ([`lang.check.unfilled`]).
   field_maps: mut {integer: boolean}
@@ -494,8 +508,8 @@ local record Context
   type Lost = Lost
   type Guarded = Guarded
   type Edges = Edges
-  type TieSlot = TieSlot
   type Tie = Tie
+  type BodyFills = BodyFills
   type Frame = Frame
   type Ctx = Ctx
 end

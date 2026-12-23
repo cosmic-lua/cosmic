@@ -227,9 +227,10 @@ local function test_oauth_token_trades_client_credentials()
   local client = fake({ { status = 200, body = '{"access_token": "tskey-api-short", "token_type": "Bearer", ' ..
       '"expires_in": 3600, "scope": "services policy_file:read"}' } }, sent)
   local token = assert(Admin.oauth_token("kID", "tskey-client-kID-SECRET", { timeout_ns = Clock.seconds(30),
-    request = client.request, scopes = { "services", "policy_file:read" }, tags = { "tag:hub" } }))
+    request = client.request, scopes = { "services", "policy_file:read" }, tags = { "tag:hub" }, classical = true }))
   assert(token.token == "tskey-api-short" and token.expires_in == 3600 and #token.scopes! == 2)
   assert(sent[1]!.method == "POST" and sent[1]!.url == API .. "/oauth/token", sent[1]!.url)
+  assert(sent[1]!.classical, "classical did not reach the token request")
   local form = assert(Url.decode_query(sent[1]!.body))
   assert(Url.query_first(form, "grant_type") == "client_credentials" and Url.query_first(form, "client_id") == "kID" and
       Url.query_first(form, "client_secret") == "tskey-client-kID-SECRET" and

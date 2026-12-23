@@ -186,20 +186,19 @@ function shared.up(state: string, err: function(line: string)): boolean, Failure
   return true, Failure.new("")
 end
 
---- What [`shared.listen`] says where a process holds the node.
+--- What [`shared.lock`] says where a process holds the node.
 local HELD <const> = "a process holds this node"
 
---- Whether `why` is [`shared.listen`]'s where a process holds the node.
+--- Whether `why` is [`shared.lock`]'s where a process holds the node.
 function shared.taken(why: Failure): boolean
   return why.message == HELD
 end
 
---- Listens at the node's socket, the state's directory made where it is
---- missing: the listener, or nil and why ([`shared.taken`] where a
---- process holds the node). The holder is known by a lock on the file
---- `lock` beside the socket, which its end lets go however it ends: a
---- socket file alone cannot tell a holder from what one left.
-function shared.listen(state: string): (Net.Acceptor) | (nil, Failure)
+--- Holds the node of `state` for this process, the directory made where it
+--- is missing: the descriptor whose closing lets it go, or nil and why
+--- ([`shared.taken`] where a process holds the node). The hold is a lock
+--- on the file `lock` in it, which the holder's end lets go however it ends.
+function shared.lock(state: string): (integer) | (nil, Failure)
   local made, why = Fs.mkdirs(state, 448)
   if made ~= nil then made, why = Fs.private_dir(state) end
   if made == nil then return nil, why! end
@@ -214,6 +213,15 @@ function shared.listen(state: string): (Net.Acceptor) | (nil, Failure)
     end
     return nil, Failure.of_errno(errno2, unlocked, path)
   end
+  return fd
+end
+
+--- Listens at the node's socket, holding the node ([`shared.lock`], whose
+--- failures are its own): a socket file alone cannot tell a holder from
+--- what one left.
+function shared.listen(state: string): (Net.Acceptor) | (nil, Failure)
+  local fd, unlocked = shared.lock(state)
+  if fd == nil then return nil, unlocked end
   local listener, refused = Net.listen(shared.socket(state), { mode = 384, stale = "replace" })
   if listener == nil then
     local _, _ = sys.close(fd)
@@ -642,11 +650,11 @@ end
 
 --- Joins `io` (standard input and output) to `port` of `host` through
 --- the process that runs the node of `state`, or the `run` this process
---- is in where nil: 0 once both sides have ended, 1 where the connection
---- failed, 5 where no process runs the node.
+--- is in where nil: 0 once both sides have ended, 5 where the connection
+--- failed or no process runs the node.
 function shared.connect(state: string?, host: string, port: integer, err: function(line: string), io?: pipe.Io): integer
   local here = io or pipe.standard_io(0, 1)
-  local status: integer = bare.failed
+  local status: integer = bare.undone
   local ok, raised = pcall(Poll.within, function()
     local dial: Proxy.Dial? = nil
     if state == nil then
@@ -656,7 +664,6 @@ function shared.connect(state: string?, host: string, port: integer, err: functi
     end
     if dial == nil then
       err("cosmic: tailscale: no `cosmic tailscale` runs this node now: start `cosmic tailscale proxy` or `browse` first")
-      status = bare.undone
       return
     end
     local where = bare.escape(host) .. ":" .. tostring(port)

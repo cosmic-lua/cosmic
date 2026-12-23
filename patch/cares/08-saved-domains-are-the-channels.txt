@@ -1,0 +1,13 @@
+file: src/lib/ares_options.c
+note: ares_save_options gives back only the search domains the caller's own options set, as with ndots (07): this gives back those the channel searches, read from resolv.conf, configd, LOCALDOMAIN or the host's own name.
+--- find
+  if (channel->optmask & ARES_OPT_DOMAINS) {
+    options->domains = NULL;
+    if (channel->ndomains) {
+--- replace
+  /* cosmic: the channel's own, whatever set them */
+  {
+    options->domains = NULL;
+    options->ndomains = 0;
+    if (channel->ndomains) {
+--- end

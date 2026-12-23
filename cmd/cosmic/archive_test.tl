@@ -1192,9 +1192,9 @@ local function test_extract_refuses_an_empty_directory(tmp: string)
 end
 
 --- JSON is UTF-8, so a listing with another name in it cannot be printed as such.
-local function test_a_name_json_cannot_hold_exits_1(tmp: string)
+local function test_a_name_json_cannot_hold_exits_5(tmp: string)
   local ran = run({ "list", "--json", make_tar(tmp .. "/raw.tar", { file_member("\255", "1") }) })
-  assert(ran.code == 1 and ran.out == "" and ran.err:find("UTF-8", 1, true) ~= nil, ran.err)
+  assert(ran.code == 5 and ran.out == "" and ran.err:find("UTF-8", 1, true) ~= nil, ran.err)
 end
 
 --- A subcommand's own refusals name it, as the refusals of its options do.

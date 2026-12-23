@@ -255,7 +255,7 @@ set -eu
 phase=$3
 printf '%s\n' "$phase" >> "$TRACE"
 printf '%s\n' "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$TARGET" "$COSMIC_ZIG_CACHE_FROM" "$COSMIC_ZIG_GLOBAL_CACHE" "$XDG_CACHE_HOME" \
-  "fixed_point=${COSMIC_CI_FIXED_POINT-}" > "$TRACE.env"
+  "fixed_point=${COSMIC_CI_FIXED_POINT-}" "core_salt=${COSMIC_CORE_SALT-}" > "$TRACE.env"
 printf '%s\n' "$PWD" > "$TRACE.cwd"
 if [ "$phase" = fail ]; then
   printf 'error: selected phase failed\n'
@@ -513,6 +513,7 @@ local function test_fixed_point_is_skipped_unless_the_caller_runs_it(tmp: string
   assert(invoke(root, unset, { "build" }) == 0)
   local trace = assert(env["TRACE"]) .. ".env"
   assert(assert(Fs.read(trace)):find("\nfixed_point=skip\n", 1, true), "an unset COSMIC_CI_FIXED_POINT was not skip")
+  assert(assert(Fs.read(trace)):find("\ncore_salt=bytes\n", 1, true), "a phase's `cosmic check` would skip what main's passed")
   assert(invoke(root, Maps.with(unset, { COSMIC_CI_FIXED_POINT = "run" }), { "build" }) == 0)
   assert(assert(Fs.read(trace)):find("\nfixed_point=run\n", 1, true), "the caller's COSMIC_CI_FIXED_POINT was replaced")
   assert(invoke(root, Maps.with(unset, { COSMIC_CI_FIXED_POINT = "" }), { "build" }) == 0)

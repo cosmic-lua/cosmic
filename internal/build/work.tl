@@ -866,6 +866,20 @@ local function checkpoint(db: Database)
   db:busy_timeout(wait_ns)
 end
 
+--- Ends the run's transaction, discarding everything it did. Nothing to
+--- do when it has already ended, by SQLite's own hand too: a full disk or
+--- an error of the file rolls the transaction back as the statement fails.
+function work.rollback(handle: work.Handle): boolean, string
+  if handle.inside and handle.db:in_transaction() then
+    local rolled_back, trouble = handle.db:exec("ROLLBACK")
+    if not rolled_back then
+      return false, tostring(trouble)
+    end
+  end
+  handle.inside = false
+  return true, ""
+end
+
 --- Ends the run's transaction, keeping everything it did, and copies it
 --- into the file ([`checkpoint`]). Nothing to do when it has already
 --- ended.
@@ -879,28 +893,11 @@ function work.commit(handle: work.Handle): boolean, string
     -- close cannot keep a partial phase and `inside` stays truthful even
     -- when the database reports a deferred error here. The COMMIT's own
     -- trouble is the one reported.
-    local rolled_back, _ = handle.db:exec("ROLLBACK")
-    if rolled_back then
-      handle.inside = false
-    end
+    local _, _ = work.rollback(handle)
     return false, tostring(trouble)
   end
   handle.inside = false
   checkpoint(handle.db)
-  return true, ""
-end
-
---- Ends the run's transaction, discarding everything it did. Nothing to
---- do when it has already ended.
-function work.rollback(handle: work.Handle): boolean, string
-  if not handle.inside then
-    return true, ""
-  end
-  local rolled_back, trouble = handle.db:exec("ROLLBACK")
-  if not rolled_back then
-    return false, tostring(trouble)
-  end
-  handle.inside = false
   return true, ""
 end
 
@@ -932,36 +929,32 @@ local function is_input(file: string, own_tree: boolean): boolean
   return false
 end
 
---- What a stat said about a file the last time it was staged, read
---- once per table into memory, so an unchanged file costs a stat and
---- a comparison and never a query.
-local record Known
-  size: integer
-  --- nil for a row staged before its file settled, which no stat matches.
-  mtime_ns: integer?
-  ctime_ns: integer?
-  ino: integer
-  dev: integer
+--- The columns a row keeps of the stat its file was staged under, as `stands` reads them from the second on. The
+--- times of a file staged before it settled are not kept, and read as -1, which no change time is.
+local STAT_COLUMNS <const> = "ifnull(size, 0), ifnull(mtime_ns, -1), ifnull(ctime_ns, -1), ifnull(ino, 0), ifnull(dev, 0)"
+
+--- Whether a file now stated as `st` is as `row`, its path and `STAT_COLUMNS`, says it was when it was staged. The
+--- cells are compared as they are read: a tree has thousands of rows, and every start of the tool in one asks this.
+local function stands(row: Sqlite.Row, st: sys.Stat): boolean
+  local ctime_ns = st.ctime_ns
+  return st.size == row:integer(2) and st.mtime * 1000000000 + st.mtime_ns == row:integer(3) and
+    ctime_ns ~= nil and st.ctime * 1000000000 + ctime_ns == row:integer(4) and -- checked: compare_disjoint
+    st.ino == row:integer(5) and st.dev == row:integer(6)
 end
 
-local function known_in(db: Sqlite.Handle,
-                        table_name: string): {string:Known}?, string
-  local rows, trouble = db:query(
-    -- A NULL reads as 0, as SQLite's own integer of one does.
-    "SELECT path, ifnull(size, 0), ifnull(mtime_ns, 0), ifnull(ino, 0), ifnull(dev, 0), mtime_ns IS NULL, " ..
-      "ifnull(ctime_ns, 0), ctime_ns IS NULL FROM " .. table_name)
+--- Whether each file `table_name` has a row for still stands as the row says, by path, where `stats` holds what a
+--- stat says of it now; false for one it holds none of. An unchanged file costs a stat and a comparison, never a query.
+local function known_in(db: Sqlite.Handle, table_name: string,
+                        stats: {string:sys.Stat}): {string:boolean}?, string
+  local rows, trouble = db:query("SELECT path, " .. STAT_COLUMNS .. " FROM " .. table_name)
   if rows == nil then
     return nil, tostring(trouble)
   end
-  local out: mut {string:Known} = {}
+  local out: mut {string:boolean} = {}
   for row in rows:each() do
-    out[row:bytes(1)] = {
-      size = row:integer(2),
-      mtime_ns = if row:integer(6) == 0 then row:integer(3) else nil end,
-      ctime_ns = if row:integer(8) == 0 then row:integer(7) else nil end,
-      ino = row:integer(4),
-      dev = row:integer(5),
-    }
+    local path = row:bytes(1)
+    local st = stats[path]
+    out[path] = st ~= nil and stands(row, st)
   end
   local failure = rows:failure()
   if failure ~= nil then
@@ -996,25 +989,12 @@ local scanned_limit = 1024 * 1024
 local settle_ns = Clock.seconds(2)
 work.now_ns = function(): integer return Clock.now_ns() end
 
---- Whether a file now stated as `st` differs from the row `was` recorded
---- for it: there is no row, or its size, time, inode or device moved.
-local function differs(was: Known?, st: sys.Stat, mtime_ns: integer): boolean
-  local was_mtime_ns = was and was.mtime_ns
-  local ctime_ns = was and was.ctime_ns
-  return was == nil or was.size ~= st.size or was_mtime_ns == nil or
-    was_mtime_ns ~= mtime_ns or ctime_ns == nil or
-    st.ctime_ns == nil or ctime_ns ~= Clock.seconds(st.ctime) + st.ctime_ns or -- checked: compare_disjoint
-    was.ino ~= st.ino or was.dev ~= st.dev
-end
-
---- Whether a file's row no longer stands for it, consuming the row
---- from `known` either way, so what is left in `known` at the end is
---- what the walk no longer finds.
-local function moved(known: mut {string:Known}, file: string, st: sys.Stat,
-                     mtime_ns: integer): boolean
-  local was = known[file]
+--- Whether `file` has no row in `known` ([`known_in`]) that still stands for it, consuming the row either way, so what
+--- is left in `known` at the end is what the walk no longer finds.
+local function moved(known: mut {string:boolean}, file: string): boolean
+  local stood = known[file]
   known[file] = nil
-  return differs(was, st, mtime_ns)
+  return stood ~= true
 end
 
 --- Whether the tool's recorded files or discovery directories moved. The
@@ -1022,11 +1002,10 @@ end
 --- invalidates the fast path without listing an unchanged tree again.
 ---
 --- Every start of the tool in a tree asks this ([`internal.build.fresh_tool`]), so each row is compared as it is
---- read, and none is kept in a table of its own as [`known_in`] keeps them. A time not kept reads as -1, and
---- counts as moved.
+--- read, and none is kept in a table as [`known_in`] keeps them.
 local function tool_moved_in(db: Sqlite.Handle, root: string): boolean?, string
-  local rows, trouble = db:query("SELECT path, ifnull(size, 0), ifnull(mtime_ns, -1), ifnull(ctime_ns, -1), " ..
-      "ifnull(ino, 0), ifnull(dev, 0) FROM (SELECT path, size, mtime_ns, ctime_ns, ino, dev FROM tool_discovery " ..
+  local rows, trouble = db:query("SELECT path, " .. STAT_COLUMNS ..
+      " FROM (SELECT path, size, mtime_ns, ctime_ns, ino, dev FROM tool_discovery " ..
       "UNION ALL SELECT path, size, mtime_ns, ctime_ns, ino, dev FROM tool)")
   if rows == nil then return nil, tostring(trouble) end
   local discovered = false
@@ -1036,10 +1015,7 @@ local function tool_moved_in(db: Sqlite.Handle, root: string): boolean?, string
     -- The root itself, whose row every walk that stages the tool records: with none, no walk has.
     if path == "" then discovered = true end
     local st, _ = Fs.stat(under_root .. path)
-    local mtime_ns, ctime_ns = row:integer(3), row:integer(4)
-    if st == nil or mtime_ns == -1 or ctime_ns == -1 or st.size ~= row:integer(2) or
-        Clock.seconds(st.mtime) + st.mtime_ns ~= mtime_ns or Clock.seconds(st.ctime) + st.ctime_ns ~= ctime_ns or
-        st.ino ~= row:integer(5) or st.dev ~= row:integer(6) then
+    if st == nil or not stands(row, st) then
       local _, _ = rows:close()
       return true, ""
     end
@@ -1061,8 +1037,6 @@ end
 --- and held to the staged digest. A file added after the stage is not among them. Nil and the
 --- trouble where the table cannot be read.
 function work.moved_since_stage(handle: work.Handle): {string}?, string
-  local known, trouble = known_in(handle.db, "files")
-  if known == nil then return nil, trouble end
   local digests, digest_trouble = handle.db:rows("SELECT path, sha256 FROM files")
   if digests == nil then return nil, tostring(digest_trouble) end
   local staged_sha: mut {string:string} = {}
@@ -1070,21 +1044,24 @@ function work.moved_since_stage(handle: work.Handle): {string}?, string
     staged_sha[row:text(1)] = row:text(2)
   end
   local paths: mut {string} = {}
-  for path in pairs(known) do
+  local stats: mut {string:sys.Stat} = {}
+  for path in pairs(staged_sha) do
     paths[#paths + 1] = path
+    local st, _ = Fs.stat(handle.root .. "/" .. path)
+    if st ~= nil then stats[path] = st end
   end
+  local known, trouble = known_in(handle.db, "files", stats)
+  if known == nil then return nil, trouble end
   table.sort(paths)
   local out: mut {string} = {}
   for _, path in ipairs(paths) do
     local full = handle.root .. "/" .. path
-    local was = known[path]!
-    local st, _ = Fs.stat(full)
     -- A stat that moved is held to the staged digest, so a chmod or a
     -- touch with the bytes unchanged is not named.
-    local changed = st == nil
-    if st ~= nil and (was.mtime_ns == nil or differs(was, st, Clock.seconds(st.mtime) + st.mtime_ns)) then
+    local changed = stats[path] == nil
+    if not changed and known[path] ~= true then
       local now, _ = Hash.hex_file("sha256", full)
-      changed = st.size ~= was.size or now ~= staged_sha[path]
+      changed = now ~= staged_sha[path]
     end
     if changed then out[#out + 1] = path end
   end
@@ -1213,7 +1190,7 @@ end
 
 --- Deletes the rows `known` still holds, which the walk did not find.
 local function forget(db: Database, table_name: string,
-                      known: {string:Known}): boolean, string
+                      known: {string:boolean}): boolean, string
   for path in pairs(known) do
     local ok, why = db:run(
       "DELETE FROM " .. table_name .. " WHERE path = ?1", { text(path) })
@@ -1324,7 +1301,7 @@ end
 --- them is another, or a staged file's text is not read for links yet, or a row of what one found has no file), or
 --- prune a TODO row, or record another code as having staged the tree. Nil and the first it found where it would;
 --- else what it staged.
-local function dry_rest(db: Database, known: {string:{string:Known}}): work.Staged?, string
+local function dry_rest(db: Database, known: {string:{string:boolean}}): work.Staged?, string
   for _, table_name in ipairs({ "files", "tool", "scanned", "linked" }) do
     local gone = next((assert(known[table_name], "every table was read by the walk")))
     if gone ~= nil then return nil, gone .. " is gone since the last stage" end
@@ -1451,9 +1428,17 @@ local function staging(db: Database, root: string, own_tree: boolean, handle?: w
     return nil, walking.above
   end
   local files: {string} = walked
-  local known: mut {string:{string:Known}} = {}
+  -- Before the stats, so that none is taken for settled that was not when it was read.
+  local now = work.now_ns()
+  local stats: mut {string:sys.Stat} = {}
+  for _, file in ipairs(files) do
+    local st, stat_trouble = Fs.stat(root .. "/" .. file)
+    if st == nil then return nil, tostring(stat_trouble) end
+    stats[file] = st
+  end
+  local known: mut {string:{string:boolean}} = {}
   for _, table_name in ipairs({ "files", "tool", "scanned", "linked" }) do
-    local rows, trouble = known_in(db, table_name)
+    local rows, trouble = known_in(db, table_name, stats)
     if rows == nil then
       return nil, trouble
     end
@@ -1475,7 +1460,6 @@ local function staging(db: Database, root: string, own_tree: boolean, handle?: w
   local put_linked = assert(put["linked"], "every put was prepared")
   local put_todo = assert(put["todo"], "every put was prepared")
   local put_miss = assert(put["miss"], "every put was prepared")
-  local now = work.now_ns()
   local staged: work.Staged = { files = 0, read = 0, notes = {} }
   -- The real path of `root`, once a static asset asks for it, and the
   -- static paths seen by their lowercase spelling.
@@ -1489,12 +1473,10 @@ local function staging(db: Database, root: string, own_tree: boolean, handle?: w
     local input = not only and is_input(file, own_tree)
     local tool = not only and identity.is_tool(file, own_tree)
     local scan = not only and not input and not tool and holds_own_todos(file)
-    local link_kind = if for_links(file) then link_files.checked(file, own_tree) else nil end
-    local st, stat_trouble = Fs.stat(root .. "/" .. file)
-    if st == nil then
-      finish(put)
-      return nil, tostring(stat_trouble)
-    end
+    -- Asked by its name first: most files are Teal, which has no kind here.
+    local link_kind = link_files.checked(file, own_tree)
+    if link_kind ~= nil and not for_links(file) then link_kind = nil end
+    local st = stats[file]!
     if scan and st.size > scanned_limit then
       scan = false
     end
@@ -1518,30 +1500,49 @@ local function staging(db: Database, root: string, own_tree: boolean, handle?: w
       end
     end
     if input or tool or scan or link_kind ~= nil then
-      local mtime_ns = Clock.seconds(st.mtime) + st.mtime_ns
-      local settled = st.ctime_ns ~= nil and -- checked: compare_disjoint
-        math.max(mtime_ns, Clock.seconds(st.ctime) + st.ctime_ns) < now - settle_ns
       if input or tool then
         staged.files = staged.files + 1
       end
-      local write_files = input and moved(known.files, file, st, mtime_ns) -- checked: map_field
-      local write_tool = tool and moved(known.tool, file, st, mtime_ns) -- checked: map_field
-      local write_scanned = scan and moved(known.scanned, file, st, mtime_ns) -- checked: map_field
-      local write_linked = link_kind ~= nil and moved(known.linked, file, st, mtime_ns) -- checked: map_field
-      if dry and (write_files or write_tool or write_scanned or write_linked) then
-        local same, why = same_bytes(db, root, file, st.size, { files = write_files, tool = write_tool,
-          scanned = write_scanned, linked = write_linked }, link_kind)
-        if not same then
-          finish(put)
-          return nil, why
-        end
-        write_files, write_tool, write_scanned, write_linked = false, false, false, false
-      end
+      local write_files = input and moved(known.files, file) -- checked: map_field
+      local write_tool = tool and moved(known.tool, file) -- checked: map_field
+      local write_scanned = scan and moved(known.scanned, file) -- checked: map_field
+      local write_linked = link_kind ~= nil and moved(known.linked, file) -- checked: map_field
       if write_files or write_tool or write_scanned or write_linked then
+        -- Asked again: the first look at it may be thousands of files ago, and a row keeps the stat its bytes were read
+        -- under. What was judged by its size then is judged again.
+        local stat, stat_trouble = Fs.stat(root .. "/" .. file)
+        if stat == nil then
+          finish(put)
+          return nil, tostring(stat_trouble)
+        end
+        local refusal = if input and identity.is_static(file) then identity.static_refusal(file, stat.size) else nil end
+        if refusal ~= nil then
+          finish(put)
+          return nil, refusal
+        end
+        local too_long = write_scanned and stat.size > scanned_limit
+        if dry and too_long then
+          finish(put)
+          return nil, file .. " moved since the last stage"
+        end
+        -- A log that grew past the limit since is left out, as the next stage's first look leaves it out.
+        if too_long and not write_linked then continue end
+        if dry then
+          local same, why = same_bytes(db, root, file, stat.size, { files = write_files, tool = write_tool,
+            scanned = write_scanned, linked = write_linked }, link_kind)
+          if not same then
+            finish(put)
+            return nil, why
+          end
+          continue
+        end
+        local mtime_ns = Clock.seconds(stat.mtime) + stat.mtime_ns
+        local settled = stat.ctime_ns ~= nil and -- checked: compare_disjoint
+          math.max(mtime_ns, Clock.seconds(stat.ctime) + stat.ctime_ns) < now - settle_ns
         -- At most the size the stat saw: a file that grows while it is
         -- read (a strace log in the tree, written as this run reads)
         -- is staged as it stood at the stat, not read without end.
-        local data, read_trouble = Fs.read(root .. "/" .. file, st.size)
+        local data, read_trouble = Fs.read(root .. "/" .. file, stat.size)
         if data == nil then
           finish(put)
           return nil, tostring(read_trouble)
@@ -1561,7 +1562,7 @@ local function staging(db: Database, root: string, own_tree: boolean, handle?: w
             return nil, file .. ": " .. why
           end
         end
-        local stat, content: sys.Stat, string = st, data
+        local content: string = data
         local function write(wanted: boolean, statement: Sqlite.Statement, kind?: string): boolean, string
           if not wanted then
             return true, ""
@@ -1573,7 +1574,7 @@ local function staging(db: Database, root: string, own_tree: boolean, handle?: w
           ok, why = write(write_tool, put_tool)
         end
         if ok then
-          ok, why = write(write_scanned, put_scanned)
+          ok, why = write(write_scanned and not too_long, put_scanned)
         end
         if ok and write_linked and link_kind ~= nil then
           texts[file] = data
@@ -1654,7 +1655,7 @@ end
 --- Reads the tree into `files` and, in cosmic's own tree, fingerprints
 --- what the tool is made of into `tool`, everything else the walk
 --- finds into `scanned`, and each file whose links are checked into
---- `linked`, in one pass: a file is stat'd once and read at most once,
+--- `linked`, in one pass: a file is stat'd once, and again just before it is read, and read at most once,
 --- and scanned for TODOs and read for links in the same moment. A file
 --- whose stat matches its row is not read; one that differs, or is
 --- new, is read, hashed and written; one the walk no longer finds is

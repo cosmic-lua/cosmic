@@ -59,6 +59,9 @@ local record Oauth
     max_bytes?: integer
     --- Sends the request: [`Http.request`] when nil.
     request?: Request
+    --- Whether to take a TLS key exchange with no hybrid ML-KEM, as
+    --- [`Http.Options.classical`] says. False by default.
+    classical?: boolean
   end
 
   --- A token endpoint's reply that granted a token (RFC 6749 section
@@ -153,7 +156,8 @@ function Oauth.post(url: string, form: {Url.Pair}, opts: Oauth.PostOptions): (Ht
   end
   local send: Oauth.Request = opts.request or Http.request
   local got, why = send("POST", url, { timeout_ns = opts.timeout_ns, follow = false,
-    max_bytes = opts.max_bytes or MAX_BYTES, body = Url.encode_query(pairs_), headers = headers })
+    max_bytes = opts.max_bytes or MAX_BYTES, body = Url.encode_query(pairs_), headers = headers,
+    classical = opts.classical })
   if got == nil then return nil, Failure.within(why, "oauth: the token endpoint") end
   return got
 end

@@ -5,9 +5,11 @@
 --- moved, and a read of the program's own file (every module) do.
 
 local Child = require("cosmic.child")
+local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
 local Test = require("cosmic.test")
+local sys = require("cosmic.sys")
 local support = require("internal.build.test_support_fixture")
 
 --- The program itself, which its tests start.
@@ -195,6 +197,73 @@ end
 local function test_a_nested_failure_forgets_what_the_shared_verdicts_keep(tmp: string)
   check_forgets(tmp, function(project: Project)
     edit(support.build_dir(project.root) .. "/build.db", "DELETE FROM observed_verdicts")
+  end)
+end
+
+--- A run rolled back after a failure forgets what the failed test read when it last passed: `fail` runs `project` so,
+--- once a pass is kept with its reads and `flag`, which fails the test, is there. The tests are those of
+--- [`flagged_source`] and `more`.
+local function check_rolled_back(tmp: string, more: string, fail: function(project: Project, flag: string))
+  local flag = assert(Fs.absolute(tmp)) .. "/flag"
+  local project = project_in(tmp, flagged_source(flag) .. more)
+  local kept = project:run("kept")
+  assert(kept:find(" that passed read ", 1, true), kept)
+  -- Its key misses, as it would were a module it did not read edited, and the shared verdicts hold nothing of it.
+  change(project, "DELETE FROM verdicts")
+  project.env["COSMIC_TEST_ALL"] = "1"
+  assert(Fs.write(flag, ""))
+  fail(project, flag)
+  project.env["COSMIC_TEST_ALL"] = nil
+  change(project, "DELETE FROM verdicts")
+  assert(Fs.remove(flag .. ".hang"))
+  local after = project:run("after", true)
+  assert(after:find("flagged", 1, true), after)
+end
+
+--- A failing run whose records a trigger on `coverage` keeps out of the database, raising as `refusal` says.
+local function check_refused(tmp: string, refusal: string)
+  check_rolled_back(tmp, "", function(project: Project, flag: string)
+    assert(Fs.write(flag .. ".hang", ""))
+    local records = support.build_dir(project.root) .. "/build.db"
+    edit(records, "CREATE TRIGGER refuse BEFORE INSERT ON coverage BEGIN SELECT RAISE(" .. refusal ..
+        ", 'no coverage today'); END")
+    local failed = project:run("failed", true)
+    assert(failed:find("flagged", 1, true) and failed:find("no coverage today", 1, true), failed)
+    edit(records, "DROP TRIGGER refuse")
+  end)
+end
+
+local function test_a_run_that_could_not_keep_its_records_forgets_what_a_failure_read(tmp: string)
+  check_refused(tmp, "ABORT")
+end
+
+--- As a full disk does, which takes the whole transaction with the statement.
+local function test_a_run_whose_transaction_sqlite_ended_forgets_what_a_failure_read(tmp: string)
+  check_refused(tmp, "ROLLBACK")
+end
+
+local function test_a_cancelled_run_forgets_what_a_failure_read(tmp: string)
+  local hang = assert(Fs.absolute(tmp)) .. "/flag.hang"
+  -- Jobs run singly and in order, so the failure is collected before this one starts.
+  local waits = "local function test_z_waits()\n  if assert(Fs.status(\"" .. hang:sub(1, -#".hang" - 1) .. "\")).exists then\n" ..
+    "    assert(Fs.write(\"" .. hang .. "\", \"\"))\n    while true do end\n  end\nend\n"
+  check_rolled_back(tmp, waits, function(project: Project, _: string)
+    local output = project.root .. "/../cancelled.out"
+    local fd = assert(Fs.open_write(output)):release()
+    local start = Test.cosmic({ "test", "--jobs", "1", "reads_test.tl" },
+      { timeout_ns = Child.FOREVER, cwd = project.root, env = project.env, stdout = fd, stderr = fd })
+    local handle <close> = assert(Child.start(start.argv, start.options))
+    assert(Fs.close(fd))
+    local deadline = Clock.monotonic_ns() + Clock.seconds(20)
+    while not assert(Fs.status(hang)).exists do
+      assert(Clock.monotonic_ns() < deadline, assert(Fs.read(output)))
+      local done, _ = Child.wait_any({ handle }, Clock.ms(10))
+      assert(done == nil, assert(Fs.read(output)))
+    end
+    assert(handle:stop(sys.SIGTERM))
+    local _ = assert(handle:wait(Clock.seconds(5)))
+    local cancelled = assert(Fs.read(output))
+    assert(cancelled:find("flagged", 1, true) and cancelled:find("test: cancelled", 1, true), cancelled)
   end)
 end
 

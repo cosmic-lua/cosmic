@@ -85,7 +85,8 @@ local record Doc
 end
 
 --- Whether `db` holds documentation at all: what a caller asks of a database before it lists it among a view's,
---- one that holds none finds nothing. Nil and a [`Failure`] when it cannot be read.
+--- one that holds none finds nothing. Nil and a [`Failure`] when it cannot be read. A test's store withholds its
+--- documentation where the test does not declare `store_text` ([`Test.policy`]), and this raises on one.
 function Doc.documented(db: Sqlite.Handle): (boolean) | (nil, Failure)
   local value, why = documented_text(db)
   if value == nil then return nil, Failure.new(why) end
@@ -163,7 +164,7 @@ local function scope_to_program(db: Sqlite.Handle, pages?: string): Sqlite.Handl
   local own = "cmd." .. name .. "."
   local own_guides = own .. "doc.guides."
   -- The module the program names as its pages, which its build carries for being named
-  -- ([`internal.build.embed`]'s `pages_named`) where it is the project's, and none a program would not carry for its own:
+  -- ([`internal.build.pages_named`]) where it is the project's, and none a program would not carry for its own:
   -- the rule [`embed.database`] holds a build to, which a change to one changes in both.
   local paged = "(m.path = " .. Sqlite.literal(pages or "") .. " AND m.kind = 'module' AND " ..
     "instr('/' || m.file, '/internal/') = 0 AND (m.path NOT GLOB 'cmd.*' OR substr(m.path, 1, " .. tostring(#own) ..

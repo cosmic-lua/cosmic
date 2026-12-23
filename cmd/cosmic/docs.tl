@@ -9,6 +9,7 @@ local clock = require("internal.build.clock")
 local docs = require("internal.build.docs")
 local logger = require("internal.build.logger")
 local verb_spec = require("cmd.cosmic.verb_spec")
+local TerminalText = require("internal.build.terminal_text")
 local log = logger.log
 
 local record docs_verb
@@ -60,13 +61,13 @@ local function run(argv: {string}): integer
   local view, view_trouble = docs.view(sources.handles, sources.public)
   if view == nil then
     log:complain("docs: " .. view_trouble)
-    return 1
+    return 5
   end
   if parsed.set["--json"] == true then
     local records, records_trouble = docs.record_lines(view, parsed.words, stale ~= "")
     if records == nil then
       log:complain("docs: " .. tostring(records_trouble))
-      return 1
+      return 5
     end
     for _, line in ipairs(records.lines) do
       log:say(line)
@@ -79,10 +80,10 @@ local function run(argv: {string}): integer
   local answer, trouble = ask(view, parsed.words)
   if answer == nil then
     log:complain("docs: " .. tostring(trouble))
-    return 1
+    return 5
   end
   for _, line in ipairs(answer.lines) do
-    log:say(line)
+    log:say(TerminalText.lines(line))
   end
   local said = answer.said .. (if stale ~= "" then ", " .. stale else "" end)
   if not answer.found then

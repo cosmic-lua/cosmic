@@ -97,8 +97,8 @@ holds, and what does not:
 
 What is not covered. A process running on the release can run its own binary
 (`Proc.executable()`, `Proc.relaunch()`), so no wrapper or entry point can stop
-it. The users of the binary's own path found by reading every `Proc.executable` and
-`Proc.relaunch` of `ci/` and the tree's scripts are these; a new one is the
+it. The users of the binary's own path found by reading every `Proc.executable`,
+`Proc.relaunch` and `Proc.relaunch_command` of `ci/` and the tree's scripts are these; a new one is the
 residual below:
 
 - `internal/build/zig.tl`, which runs `internal/build/patch.tl`, `internal/build/zig_fetch.tl`,
@@ -121,9 +121,9 @@ residual below:
   binary; it runs the proof's runner through the entry point it is given, so
   that run is held.
 - [`BuildPaths.driver`] itself, where the driver's command line is made
-  (`Proc.relaunch()`, and `Proc.executable()` where there is no launcher, or
-  the cosmic [`ci/launch.tl`] names for a host program of the driver): it
-  starts nothing, and its callers are the ones listed above.
+  (`Proc.relaunch_command`, or the cosmic [`ci/launch.tl`] names for a host
+  program of the driver): it starts nothing. Its callers that run a file
+  standalone are listed above; [`ci/cache_trim.tl`] runs a verb of cosmic's.
 - `cosmic release get --cache` (`cmd/cosmic/help/release.tl`), which writes the verified binary
   into the bootstrap cache; it runs no file.
 - [`ci/launch.tl`], which a host program of the driver (a test's, built
@@ -445,8 +445,8 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
   tree. A test that fails stops no other (no `--bail`): the changes of a
   train are several, and one run of a suite names each to leave out.
   But where the compiler refuses a file of the tree, each job that builds ends
-  at its boot, in minutes (`COSMIC_BOOT_WHOLE=1`), and the train is taken
-  apart after that one run. Any other failure has its failed
+  at its boot, in minutes (`COSMIC_BOOT_WHOLE=1`), and the change at
+  fault is looked for after that one run, as below, but each commit is only built. Any other failure has its failed
   jobs run again once, as it may be a flake. A flake seldom hits two machines,
   so where every test that failed did so in two jobs, the first failure counts.
   A train of several does not wait for its other jobs then: the next run of train.yml, which any
@@ -460,6 +460,9 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
   At most two trains go at once ([`ci/train.tl`]). Where one is halved, the pull requests
   that were not on it ride one train, and a half of its own another, on top of
   that one; with no other to land, both halves go, each on main.
+  While that is found out, a failed train that holds no suspects does not count as one of the two: the other pull requests ride
+  a train of their own on main meanwhile, and it goes on where that one lands first. A second
+  failed one does keep them waiting, as main may be at fault, and so does a train made by hand on the failed one while that may still pass.
 - **a push to main** runs what fills the caches: a pull request's two jobs
   and the native suites of `linux-aarch64` and `alpine-x86_64`. Each suite
   saves its leg's verdicts, compiles and zig outputs, and `check` the memo of

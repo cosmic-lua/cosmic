@@ -123,6 +123,10 @@ local record json
   number: function(text: string): Number?, string
   -- `v` when it is a [`Number`], else nil.
   as_number: function(v: any): Number?
+  -- -1, 0 or 1 as `a` is below, equal to or above `b`, each a Lua number
+  -- or a [`Number`]; nil where one is anything else, or NaN. Exact, but
+  -- where one is a float: then both are compared as doubles.
+  compare_numbers: function(a: any, b: any): integer?
   -- How a table encodes: see cosmic/json.tl's [`Json.layout`].
   enum TableLayout
     "array"

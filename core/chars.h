@@ -11,6 +11,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 /* The value of the hex digit `c` (either case), or -1 for any other byte. */
 static inline int cosmic_hex_digit (unsigned char c) {
@@ -62,7 +63,10 @@ static inline bool cosmic_is_utf8 (const unsigned char *s, size_t n) {
   size_t at = 0;
   while (at < n) {
     if (s[at] < 0x80) {
-      at++;
+      /* Eight ASCII bytes in one step, where there are eight. */
+      uint64_t eight = UINT64_C(0x8080808080808080);
+      if (n - at >= sizeof eight) memcpy(&eight, s + at, sizeof eight);
+      at += (eight & UINT64_C(0x8080808080808080)) == 0 ? sizeof eight : 1;
       continue;
     }
     uint32_t code;

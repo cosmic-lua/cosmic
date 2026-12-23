@@ -4,6 +4,7 @@ local Analyzer = require("internal.build.syntax_analyzer")
 local Node = require("internal.build.syntax_node")
 local SyntaxLinkText = require("internal.build.syntax_link_text")
 local Fs = require("cosmic.fs")
+local Template = require("cosmic.template")
 local Test = require("cosmic.test")
 local support = require("internal.build.test_support_fixture")
 
@@ -343,7 +344,8 @@ end
 
 --- A failure built by [`cosmic.failure`] is cataloged by its message, one wrapped by [`Failure.within`] by its context,
 --- and a [`Failure.system`] by the message it is given: the words a program prints for it. Another call contributes
---- nothing, and neither does a [`Failure.system`] given no message (the errno's words).
+--- nothing, and neither does a [`Failure.system`] given no message (the errno's words). A [`Failure.of_errno`] is
+--- cataloged by the words after its errno.
 local function test_a_catalog_message_is_read_through_a_failure_constructor()
   local found = analyzed(lines(
     "local function f(): nil, Failure",
@@ -360,8 +362,12 @@ local function test_a_catalog_message_is_read_through_a_failure_constructor()
     "end",
     "local function e(errno: integer): nil, Failure",
     "  return nil, Failure.system(errno)",
+    "end",
+    "local function o(errno: integer, path: string): nil, Failure",
+    "  return nil, Failure.of_errno(errno, \"the lock is held\", path)",
     "end"))
-  assert(#found.catalog == 3, tostring(#found.catalog))
+  assert(#found.catalog == 4, tostring(#found.catalog))
+  assert(support.nth(found.catalog, 4).message == "the lock is held", support.nth(found.catalog, 4).message)
   assert(support.nth(found.catalog, 1).message == "store: the key is ", support.nth(found.catalog, 1).message)
   assert(support.nth(found.catalog, 2).message == "sessions: store", support.nth(found.catalog, 2).message)
   assert(support.nth(found.catalog, 3).message == "child: start: ", support.nth(found.catalog, 3).message)
@@ -383,12 +389,81 @@ local function test_a_catalog_message_is_read_through_a_format_and_a_refuse()
     "end",
     "local function k(): nil, Failure",
     "  return nil, why or Failure.new(\"the count gave no row\")",
+    "end",
+    -- the argument with the most text is the message, wherever it stands
+    "local function m(): nil, Failure",
+    "  return nil, refuse(\"header\", \"the entry is cut short\", \"the path\")",
     "end"))
-  assert(#found.catalog == 4, tostring(#found.catalog))
+  assert(#found.catalog == 5, tostring(#found.catalog))
+  assert(support.nth(found.catalog, 5).message == "the entry is cut short", support.nth(found.catalog, 5).message)
   assert(support.nth(found.catalog, 4).message == "the count gave no row", support.nth(found.catalog, 4).message)
   assert(support.nth(found.catalog, 1).message == "key:  holds  of 100% sure bytes at ", support.nth(found.catalog, 1).message)
   assert(support.nth(found.catalog, 2).message == " is not an array", support.nth(found.catalog, 2).message)
   assert(support.nth(found.catalog, 3).message == " text ends early", support.nth(found.catalog, 3).message)
+end
+
+--- A failure that a function returned by a top-level one gives is cataloged under the documented field of the type the
+--- top-level one declares, and else under that function. A nested function that is not returned has no entry, and nor has
+--- a fake that a test makes.
+local function test_a_failure_of_a_returned_function_is_cataloged()
+  local source = lines(
+    "local record M",
+    "  record Client",
+    "    --- Proves.",
+    "    prove: function(): nil, Failure",
+    "  end",
+    "end",
+    "function M.client(): M.Client",
+    "  local function checked(): nil, Failure",
+    "    return nil, Failure.new(\"the value is zero\")",
+    "  end",
+    "  use(checked)",
+    "  return { prove = function(): nil, Failure return nil, Failure.new(\"the proof is wrong\") end }",
+    "end",
+    "function M.store(): Other.Store",
+    "  local function load(): nil, Failure return nil, Failure.new(\"no such session\") end",
+    "  local store: Other.Store = { load = load, again = load }",
+    "  if use(store) then return store end",
+    "  return store",
+    "end",
+    "local class C",
+    "  function dial(self): function(): nil, Failure",
+    "    return function(): nil, Failure return nil, Failure.new(\"no such host\") end",
+    "  end",
+    "end",
+    "function M.made(): function(): nil, Failure",
+    "  local dial = function(): nil, Failure return nil, Failure.new(\"no such port\") end",
+    "  return dial",
+    "end",
+    -- the object is one of the values the first result may be, and past a cast and a metatable
+    "function M.maybe(): (M.Client | false) | (nil, Failure)",
+    "  return setmetatable({ prove = function(): nil, Failure return nil, Failure.new(\"the first half\") end }, {})",
+    "end",
+    "function M.optional(): M.Client?",
+    "  return ({ prove = function(): nil, Failure return nil, Failure.new(\"the second half\") end } as M.Client)",
+    "end",
+    -- a name is the binding it resolves to, and one that something assigns is followed no further
+    "function M.named(): M.Client",
+    "  local prove = function(): nil, Failure return nil, Failure.new(\"the outer one\") end",
+    "  do",
+    "    local prove = function(): nil, Failure return nil, Failure.new(\"the inner one\") end",
+    "    if use(prove) then return { prove = prove } end",
+    "  end",
+    "  local changed = function(): nil, Failure return nil, Failure.new(\"the replaced one\") end",
+    "  changed = other",
+    "  return { prove = changed }",
+    "end",
+    "return M")
+  local held: mut {string} = {}
+  for _, entry in ipairs(analyzed(source).catalog) do
+    held[#held + 1] = entry.symbol .. " " .. tostring(entry.line) .. ": " .. entry.message
+  end
+  local said = table.concat(held, "\n")
+  assert(said == "M.Client.prove 12: the proof is wrong\nM.store 15: no such session\nC:dial 22: no such host\n" ..
+      "M.made 26: no such port\nM.Client.prove 30: the first half\nM.Client.prove 33: the second half\n" ..
+      "M.Client.prove 38: the inner one", said)
+  assert(#analyzed(source, "m_test.tl").catalog == 0)
+  assert(#analyzed(source, "m_fixture.tl").catalog == 0)
 end
 
 --- csv's parse refusals, each a [`Failure.at`] at a line and column, are cataloged under the module's prefix: the words an
@@ -666,6 +741,31 @@ local function test_a_module_typed_as_another_record_has_a_row_without_a_doc()
   assert(module_row(lines("--- Boxes.", "", table.unpack(body))) == "local box: Box=Boxes.")
   -- A module that returns its record by its own name needs no row.
   assert(module_row(lines("local record Box", "  n: integer", "end", "return Box")) == nil)
+end
+
+--- A template's module documents what it takes and what it returns, by the path of each type's module, and none of the
+--- code it compiles to.
+local function test_a_template_documents_what_it_takes_and_renders()
+  local function documented(template: string): string
+    local source = assert(Template.compile(template, "pages/list.tmpl"))
+    local out: mut {string} = {}
+    for _, entry in ipairs(analyzed(source, "pages/list.tmpl").docs) do
+      assert(entry.exported, entry.symbol)
+      if entry.kind == "module" then
+        assert(entry.signature == "", entry.signature)
+        out[#out + 1] = entry.text
+      else
+        out[#out + 1] = tostring(entry.line) .. " " .. entry.symbol .. "=" .. entry.signature
+      end
+    end
+    return table.concat(out, "\n")
+  end
+  local html = documented("{{type List from site.lists}}\n<ul>{{range .items}}{{. | row}}{{end}}</ul>\n" ..
+      "{{define row Item}}<li>{{.name}}</li>{{end}}\n")
+  assert(html == "An HTML template.\n1 render=function render(d: site.lists.List): cosmic.html.SafeHtml\n" ..
+      "3 row=function row(d: site.lists.Item): cosmic.html.SafeHtml", html)
+  local plain = documented("{{type List from site.lists}}{{mode text}}\nNo slot.\n")
+  assert(plain == "A text template.\n1 render=function render(d: site.lists.List): string", plain)
 end
 
 --- A `TODO:` note is the maintainers', never documentation: a module whose opening run of `--` lines is one has no doc.

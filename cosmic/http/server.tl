@@ -265,7 +265,8 @@ local record Server
     limits?: Limits
     --- The most bytes of the body of `req`, in place of
     --- `limits.body_bytes`, which nil keeps: so an upload route takes
-    --- more than the rest, or a form route less. Called in the
+    --- more than the rest, or a form route less. Called for a request
+    --- that has a body (a Content-Length of 0 says it has none), in the
     --- connection's task once the head is read, before the body, with
     --- the request the handler then gets: its method, path, headers,
     --- peer and `tls`, so a request the app refuses anyway (a host it
@@ -687,20 +688,9 @@ local function drop_body(reply: Server.Reply?)
   end
 end
 
---- Why the server cannot send `reply`, what a handler returned for a request
---- of `method` (GET when nil), or "": the checks it makes before it
---- writes one, and for which it sends 500 instead -- a field the
---- [`Server.Reply`] lacks, a header that cannot be written, a body or a
---- Content-Length that disagree. A test that calls a handler without a
---- server asks it what the server would.
----
----     assert(Server.check({ status = 200, body = "hi" }))
----     local ok, why = Server.check({ status = 200, body = "hi", length = 5 })
----     assert(not ok and tostring(why):find("Content-Length", 1, true))
---- @param reply Server.Reply The handler's result
---- @param method string | nil The request's method
---- @return true | false True, or nil and a Failure saying why it cannot be sent
-function Server.check(reply: Server.Reply, method?: string): (true) | (nil, Failure)
+--- `reply`, what a handler returned for a request of `method`, as [`wire.send`] takes it; or nil and why the server
+--- cannot send it.
+local function checked_reply(reply: Server.Reply, method: string?): (wire.Reply) | (nil, Failure)
   local fine, trouble = reply_trouble(reply)
   if not fine then return nil, trouble end
   if reply.upgrade ~= nil or reply.status == 101 then
@@ -718,9 +708,31 @@ function Server.check(reply: Server.Reply, method?: string): (true) | (nil, Fail
       return nil, Failure.new("a 101 names the protocol it switches to in an Upgrade header")
     end
   end
-  -- `check` reads no date: the one sent is made as the reply goes out.
-  return wire.check({ status = reply.status, headers = reply.headers, body = reply.body,
-    length = reply.length, method = method, date = "" })
+  -- Whether it closes, the version and the date are set as the reply goes out.
+  local out: wire.Reply = { status = reply.status, headers = reply.headers, body = reply.body, length = reply.length,
+    method = method, close = nil, version = nil, date = "", fields = nil, given = nil }
+  local sendable, unsendable = wire.check(out)
+  if not sendable then return nil, unsendable end
+  return out
+end
+
+--- Why the server cannot send `reply`, what a handler returned for a request
+--- of `method` (GET when nil), or "": the checks it makes before it
+--- writes one, and for which it sends 500 instead -- a field the
+--- [`Server.Reply`] lacks, a header that cannot be written, a body or a
+--- Content-Length that disagree. A test that calls a handler without a
+--- server asks it what the server would.
+---
+---     assert(Server.check({ status = 200, body = "hi" }))
+---     local ok, why = Server.check({ status = 200, body = "hi", length = 5 })
+---     assert(not ok and tostring(why):find("Content-Length", 1, true))
+--- @param reply Server.Reply The handler's result
+--- @param method string | nil The request's method
+--- @return true | false True, or nil and a Failure saying why it cannot be sent
+function Server.check(reply: Server.Reply, method?: string): (true) | (nil, Failure)
+  local checked, trouble = checked_reply(reply, method)
+  if checked == nil then return nil, trouble end
+  return true
 end
 
 --- The reason phrase of `status` as the server writes it ("Not Found"),
@@ -945,10 +957,6 @@ local class Unread is Stream.Reader
   end
 end
 
---- Holds `head`'s body to the limit [`Server.ServeSpec.body_limit`]
---- gives `request`, its body not yet given it: true where the request
---- may go on; false where the server answered it (413, or 500 for a
---- limit it could not take) and the connection closes.
 --- The most bytes of the body of `request` (its body not yet given it):
 --- what [`Server.ServeSpec.body_limit`] gives, or the server's own where
 --- it gives nil; or nil and why it gave no limit, which is reported.
@@ -968,6 +976,10 @@ local function chosen_limit(s: Serving, request: Server.Request): (integer) | (n
   return if chosen is integer then chosen else s.limits.body_bytes end
 end
 
+--- Holds `head`'s body to the limit [`Server.ServeSpec.body_limit`]
+--- gives `request`, its body not yet given it: true where the request
+--- may go on; false where the server answered it (413, or 500 for a
+--- limit it could not take) and the connection closes.
 local function limited(s: Serving, conn: Net.Conn, head: wire.Head, request: Server.Request): boolean
   local bytes = chosen_limit(s, request)
   if bytes == nil then
@@ -1041,6 +1053,8 @@ end
 --- gave, which `until_gone` closes once the client goes.
 local record Settled
   reply: Server.Reply
+  --- `reply` as [`wire.send`] takes it.
+  out: wire.Reply
   handed?: string | Stream.Reader
 end
 
@@ -1050,14 +1064,15 @@ end
 --- reply's Reader closed, and the server answers 500 in its place.
 local function settled(s: Serving, where: string, reply: Server.Reply?, method: string, accepts: string?): Settled?
   -- A handler is a Reply only by its declaration: it may return nothing.
-  local fine: true?
+  local out: wire.Reply?
   local trouble: Failure?
   if reply == nil then
-    fine, trouble = reply_trouble(reply)
+    local _, none = reply_trouble(reply)
+    trouble = none
   else
-    fine, trouble = Server.check(reply, method)
+    out, trouble = checked_reply(reply, method)
   end
-  if not fine or reply == nil then
+  if out == nil or reply == nil then
     drop_body(reply)
     report(s, "http: " .. where .. ": " .. tostring(trouble))
     return nil
@@ -1075,9 +1090,13 @@ local function settled(s: Serving, where: string, reply: Server.Reply?, method: 
       report(s, "http: " .. where .. ": compressing the reply: " .. tostring(result))
       return nil
     end
-    given = result
+    if result ~= given then
+      given = result
+      out = { status = given.status, headers = given.headers, body = given.body, length = given.length, method = method,
+        close = nil, version = nil, date = "", fields = nil, given = nil }
+    end
   end
-  return { reply = given, handed = handed }
+  return { reply = given, out = out, handed = handed }
 end
 
 --- [`Server.Request.peer_user`] of a request `conn` brought from `peer`.
@@ -1139,7 +1158,7 @@ local function exchange(s: Serving, link: Link, head: wire.Head): boolean
     end
   end
   local body = wire.body(input, head, begun)
-  local limits_body = s.spec.body_limit ~= nil
+  local limits_body = s.spec.body_limit ~= nil and body.state == "open"
   local first_body: Stream.Reader = body
   if limits_body then
     local unread: Unread = { skip = nil }
@@ -1240,10 +1259,9 @@ local function exchange(s: Serving, link: Link, head: wire.Head): boolean
     end)
   end
   local _dropping <close> = dropping
-  local sending, sent = xpcall(send_reply, traced, link, {
-    status = given.status, headers = given.headers, body = given.body, length = given.length,
-    close = close, method = head.method, version = head.version, date = "",
-  })
+  local out = done.out
+  out.close, out.version = close, head.version
+  local sending, sent = xpcall(send_reply, traced, link, out)
   ended = true
   -- A watcher that is closing the Reader runs on to its end: its close
   -- (an SSE stream's on_close) may wait.
@@ -1306,7 +1324,7 @@ local function h2_reply(s: Serving, conn: Net.Conn, peer: Net.Address?, call: h2
   }
   local body = call.body
   local bytes = s.limits.body_bytes
-  if s.spec.body_limit ~= nil then
+  if s.spec.body_limit ~= nil and head.length ~= 0 then
     local chosen = chosen_limit(s, request)
     if chosen == nil then return h2_server.own(500, "") end
     bytes = chosen
@@ -1459,14 +1477,13 @@ local function serve_conn(s: Serving, conn: Net.Conn)
       end
     end
     timed.deadline = Clock.monotonic_ns() + s.head_ns
-    local read = wire.read_head(input, s.head_limits)
+    local head, refusal = wire.read_head(input, s.head_limits)
     timed.deadline = nil
-    local head = read.head
     if head == nil then
-      if read.status ~= 0 then
-        answer(s, conn, nil, read.status, read.why)
+      if refusal.status ~= 0 then
+        answer(s, conn, nil, refusal.status, refusal.why)
         linger(conn)
-      elseif read.why == Poll.TIMEOUT then
+      elseif refusal.why == Poll.TIMEOUT then
         answer(s, conn, nil, 408, "the head took longer than head_ns")
       end
       return

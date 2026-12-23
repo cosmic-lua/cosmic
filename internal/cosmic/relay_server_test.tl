@@ -1,5 +1,6 @@
 local Array = require("cosmic.array")
 local Clock = require("cosmic.clock")
+local Testing = require("cosmic.clock.testing")
 local Codec = require("cosmic.codec")
 local Fixture = require("internal.build.relay_wire_fixture")
 local Fs = require("cosmic.fs")
@@ -521,9 +522,9 @@ local function test_the_connect_timeout_bounds_every_address_together()
   local held: mut {function()} = {}
   local silent = silent_fixture.silent_or_skip(held)
   local port = assert(silent.port)
-  local began = Clock.monotonic_ns()
+  local time <close> = Testing.hold()
   local none, why = Relay.dial("multi.test", { "127.0.0.1", "127.0.0.1", "127.0.0.1" }, port, Clock.ms(600))
-  assert(Clock.monotonic_ns() - began >= Clock.ms(600), "the dial ended before its time")
+  assert(time:passed() == Clock.ms(600), "the dial ended at another time: " .. tostring(time:passed()))
   assert(none == nil and why == "multi.test:" .. tostring(port) .. ": " .. Poll.TIMEOUT, why)
   silent_fixture.close_all(held)
 end
@@ -560,6 +561,7 @@ local function test_a_name_that_does_not_resolve_is_unreachable(tmp: string)
 end
 
 local function test_a_lookup_that_is_not_answered_times_out(tmp: string)
+  local time <close> = Testing.hold()
   Poll.run(function()
     -- A socket nothing reads: the query is sent and never gets a reply.
     local silent = assert(Net.datagram(Net.udp("127.0.0.1", 0)))
@@ -573,6 +575,7 @@ local function test_a_lookup_that_is_not_answered_times_out(tmp: string)
     local _, _ = conn:close()
     local socks, code = socks_to(rig, "slow.test", 80)
     assert(code == 6, code)
+    assert(time:passed() == Clock.ms(2 * 200), tostring(time:passed()))
     local _, _ = socks:close()
     local _, _ = silent:close()
     finish(rig)
@@ -624,6 +627,7 @@ end
 --- The lookup's own deadline still ends it, with the 504 that says so,
 --- while another connection's lookup gets its reply at once.
 local function test_a_lookup_out_of_time_is_refused_while_another_is_answered(tmp: string)
+  local _time <close> = Testing.hold()
   Poll.run(function()
     local silent = assert(Net.datagram(Net.udp("127.0.0.1", 0)))
     local silent_port = silent.address.port
@@ -779,8 +783,8 @@ local function test_a_malformed_hello_is_refused(tmp: string)
     local port = server.port
     local rig = start(tmp, { grants = { "svc.test:" .. tostring(port), "127.0.0.1:" .. tostring(port) } })
     local conn = connect_to(rig, "svc.test:" .. tostring(port))
-    -- A handshake record of length 0.
-    assert(conn:write("\22\3\1\0\0"))
+    -- Handshake records of length 0.
+    assert(conn:write(("\22\3\1\0\0"):rep(2)))
     assert(read_all(conn) == "\21\3\3\0\2\2\40")
     local _, _ = conn:close()
     assert(#lines_with(rig, "refused a malformed TLS ClientHello") == 1, table.concat(rig.log, "\n"))
@@ -891,18 +895,21 @@ local function test_a_tls_record_before_the_hello_is_refused(tmp: string)
 end
 
 --- A binary message whose length prefix reads as a TLS record's header
---- (788, little end first) is passed on whole.
+--- (788, a change_cipher_spec's, and 790, a handshake's, little end first) is passed
+--- on whole.
 local function test_a_message_that_begins_like_a_tls_record_is_passed_on(tmp: string)
   Poll.run(function()
     local server = origin(echo)
     local target = "127.0.0.1:" .. tostring(server.port)
     local rig = start(tmp, { grants = { target } })
-    local conn = connect_to(rig, target)
-    local message = string.pack("<I4I4I4I4", 788, 2, 0, 2013) .. ("\0"):rep(772)
-    assert(conn:write(message))
-    assert(Fixture.read_exact(conn, 788) == message)
-    assert(#lines_with(rig, "refused") == 0, table.concat(rig.log, "\n"))
-    local _, _ = conn:close()
+    for _, length in ipairs({ 788, 790 }) do
+      local conn = connect_to(rig, target)
+      local message = string.pack("<I4I4I4I4", length, 2, 0, 2013) .. ("\0"):rep(length - 16)
+      assert(conn:write(message))
+      assert(Fixture.read_exact(conn, length) == message)
+      assert(#lines_with(rig, "refused") == 0, table.concat(rig.log, "\n"))
+      local _, _ = conn:close()
+    end
     finish(rig, server)
   end)
 end
@@ -949,6 +956,7 @@ local function test_a_hello_cut_short_by_a_half_close_is_refused(tmp: string)
 end
 
 local function test_a_client_that_waits_for_a_server_that_speaks_first_is_not_timed_out(tmp: string)
+  local _time <close> = Testing.hold()
   Poll.run(function()
     local server = origin(banner)
     local rig = start(tmp, { grants = { "127.0.0.1:" .. tostring(server.port) }, timeouts = { head = Clock.ms(150) } })
@@ -1022,6 +1030,7 @@ local function test_a_grant_whose_port_is_not_a_plain_decimal_opens_nothing(tmp:
 end
 
 local function test_a_connection_made_after_stop_is_closed(tmp: string)
+  local _time <close> = Testing.hold()
   Poll.run(function()
     local server = origin(echo)
     local rig = start(tmp, { grants = { "127.0.0.1:" .. tostring(server.port) },
@@ -1070,6 +1079,7 @@ local function test_each_side_ending_what_it_sends_is_passed_on(tmp: string)
 end
 
 local function test_a_tunnel_nothing_moves_in_ends_at_the_idle_timeout(tmp: string)
+  local _time <close> = Testing.hold()
   Poll.run(function()
     local server = origin(echo)
     local rig = start(tmp, { grants = { "127.0.0.1:" .. tostring(server.port) }, timeouts = { idle = Clock.ms(250) } })
@@ -1081,10 +1091,11 @@ local function test_a_tunnel_nothing_moves_in_ends_at_the_idle_timeout(tmp: stri
       assert(conn:write("x"))
       assert(Fixture.read_exact(conn, 1) == "x")
     end
-    assert(Clock.monotonic_ns() - started > Clock.ms(350))
+    assert(Clock.monotonic_ns() - started == Clock.ms(400))
     -- Then none do.
     local data, _ = conn:read()
     assert(data == nil or data == false, "the relay ended the idle tunnel")
+    assert(Clock.monotonic_ns() - started == Clock.ms(400 + 250), "the tunnel did not end at its idle timeout: " .. tostring(Clock.monotonic_ns() - started))
     -- The relay closes the tunnel first and writes its line once both
     -- directions have stopped.
     await("the idle tunnel to be closed", function(): boolean
@@ -1097,6 +1108,7 @@ local function test_a_tunnel_nothing_moves_in_ends_at_the_idle_timeout(tmp: stri
 end
 
 local function test_a_request_that_is_not_finished_is_refused_at_the_head_timeout(tmp: string)
+  local time <close> = Testing.hold()
   Poll.run(function()
     local rig = start(tmp, { grants = { "svc.test:80" }, timeouts = { head = Clock.ms(150) } })
     local conn = dial(rig.http)
@@ -1108,12 +1120,14 @@ local function test_a_request_that_is_not_finished_is_refused_at_the_head_timeou
     assert(silent:write("\5\1"))
     assert(read_all(silent) == "", "a SOCKS client that does not finish is closed")
     assert(#lines_with(rig, "request not received within 150 milliseconds") == 2, table.concat(rig.log, "\n"))
+    assert(time:passed() == Clock.ms(2 * 150), tostring(time:passed()))
     local _, _ = silent:close()
     finish(rig)
   end)
 end
 
 local function test_a_hello_that_is_not_finished_is_refused_at_the_head_timeout(tmp: string)
+  local time <close> = Testing.hold()
   Poll.run(function()
     local server = origin(function(conn: Net.Conn, seen: Origin)
       drain(conn, seen)
@@ -1125,6 +1139,7 @@ local function test_a_hello_that_is_not_finished_is_refused_at_the_head_timeout(
     assert(read_all(conn) == "\21\3\3\0\2\2\40")
     assert(#lines_with(rig, "ClientHello not complete within 150 milliseconds") == 1, table.concat(rig.log, "\n"))
     assert(server.received == "")
+    assert(time:passed() == Clock.ms(150), tostring(time:passed()))
     local _, _ = conn:close()
     finish(rig, server)
   end)
@@ -1460,6 +1475,7 @@ end
 --- told to the program as one that did not answer in time, not as one
 --- that closed.
 local function test_an_upstream_that_does_not_answer_in_time_is_told_so(tmp: string)
+  local time <close> = Testing.hold()
   Poll.run(function()
     local through = proxy("200", "HTTP/1.1 200 OK\r\n")
     local up: Relay.Upstream = { host = "127.0.0.1", port = through.server.port, no_proxy = {}, addresses = { "127.0.0.1" } }
@@ -1468,6 +1484,7 @@ local function test_an_upstream_that_does_not_answer_in_time_is_told_so(tmp: str
     local conn, head = connect_to(rig, "api.test:443")
     local line = status_line(head)
     assert(line:find("^HTTP/1%.1 502 ") and line:find("the upstream proxy did not answer in time", 1, true), line)
+    assert(time:passed() == Clock.ms(200), tostring(time:passed()))
     local _, _ = conn:close()
     finish(rig, through.server)
   end)
@@ -1598,6 +1615,7 @@ local function test_every_connection_has_one_decision_line(tmp: string)
 end
 
 local function test_stop_closes_open_tunnels(tmp: string)
+  local time <close> = Testing.hold()
   Poll.run(function()
     local server = origin(echo)
     local rig = start(tmp, { grants = { "127.0.0.1:" .. tostring(server.port) } })
@@ -1606,7 +1624,7 @@ local function test_stop_closes_open_tunnels(tmp: string)
     assert(Fixture.read_exact(conn, 1) == "a")
     rig.server:stop()
     local data, _ = conn:read()
-    assert(data == nil or data == false, "the tunnel was closed")
+    assert((data == nil or data == false) and time:passed() == 0, "the tunnel was closed")
     -- New connections are not taken.
     local late, _ = Net.connect(rig.http, { timeout_ns = Clock.ms(200) })
     if late ~= nil then
@@ -1815,6 +1833,7 @@ end
 --- granted server, a request in either without the token is refused, and
 --- a connection that sends nothing is refused at the auth timeout.
 local function test_a_mixed_listener_reads_each_connection_as_its_first_byte_says(tmp: string)
+  local _time <close> = Testing.hold()
   Poll.run(function()
     local server = origin(echo)
     local grants = { "127.0.0.1:" .. tostring(server.port) }
@@ -1942,6 +1961,7 @@ local function test_connections_not_yet_authenticated_do_not_spend_the_cap(tmp: 
 end
 
 local function test_connections_not_yet_authenticated_are_bounded_in_number_and_in_time(tmp: string)
+  local _time <close> = Testing.hold()
   Poll.run(function()
     local server = origin(echo)
     local rig = start(tmp, { grants = { "127.0.0.1:" .. tostring(server.port) }, token = TOKEN,
@@ -2014,6 +2034,7 @@ local function test_a_token_with_colons_is_matched_as_the_whole_password(tmp: st
 end
 
 local function test_authenticating_has_its_own_short_wait_and_the_request_its_own_after_it(tmp: string)
+  local _time <close> = Testing.hold()
   Poll.run(function()
     local server = origin(echo)
     local rig = start(tmp, { grants = { "127.0.0.1:" .. tostring(server.port) }, token = TOKEN,
@@ -2023,7 +2044,7 @@ local function test_authenticating_has_its_own_short_wait_and_the_request_its_ow
     assert(socks_greet(stalled, "\2") == "\5\2")
     local started = Clock.monotonic_ns()
     assert(read_all(stalled) == "", "closed without a reply")
-    assert(Clock.monotonic_ns() - started < Clock.seconds(5), "long before the head timeout")
+    assert(Clock.monotonic_ns() - started == Clock.ms(200), "it was not closed at the auth wait's end: " .. tostring(Clock.monotonic_ns() - started))
     assert(#lines_with(rig, "greeting and credential not received within 200 milliseconds") == 1,
       table.concat(rig.log, "\n"))
     local _, _ = stalled:close()
