@@ -74,6 +74,9 @@ end
 local function test_the_join_is_no_platform_job()
   assert(not Report.is_platform_job("ci") and not Report.is_platform_job("gate"))
   assert(not Report.is_platform_job("jobs"))
+  -- The join of a run cancelled before it started.
+  local unnamed = "github.event_name == 'push' && 'ci' || 'gate'"
+  assert(Report.is_join(unnamed) and not Report.is_platform_job(unnamed))
   for _, name in ipairs({ "linux-x86_64", "macos-aarch64", "linux-x86_64-checked" }) do
     assert(Report.is_platform_job(name), name)
   end

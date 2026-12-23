@@ -284,7 +284,7 @@ end
 
 local function read_all(): string?, string
   local text, why = Flags.read("-")
-  if text == nil then return nil, why end
+  if text == nil then return nil, tostring(why) end
   return text, ""
 end
 
@@ -300,8 +300,8 @@ local standard: verb.Io = {
   env = Env.get,
 }
 
---- Writes `line` and its newline to standard output. A lost write goes unreported: `agent`'s exit status
---- does not depend on it.
+--- Writes `line` and its newline to standard output. A lost write goes unreported: the exit status of a
+--- turn does not depend on it.
 local function say(io: verb.Io, line: string)
   local _, _ = io.out(line .. "\n")
 end
@@ -1257,17 +1257,30 @@ local function sessions(r: Run, got: Flags.Parsed): integer
     r.complain("sessions: " .. list_why)
     return bare.undone
   end
+  if got.set["--json"] == true then
+    for _, e in ipairs(list) do
+      local line, line_why = Json.encode({ id = e.id, started = e.started, model = String.as_utf8(e.model),
+        messages = e.messages, context = e.context, cost = e.cost, first = String.as_utf8(e.first) })
+      if line == nil then
+        r.complain("sessions: session " .. tostring(e.id) .. ": " .. tostring(line_why))
+        return bare.undone
+      end
+      local out, out_why = r.io.out(line .. "\n")
+      if not bare.delivered(r.complain, out, out_why) then return bare.undone end
+    end
+    return bare.ok
+  end
   if #list == 0 then
     r.io.err("sessions: none in " .. cwd(r))
     return bare.ok
   end
-  say(r.io, string.format("%4s  %-19s  %-17s  %4s  %7s  %7s  %s", "id", "started", "model", "msgs", "context", "cost",
-    "first prompt"))
+  local lines: mut {string} = { string.format("%4s  %-19s  %-17s  %4s  %7s  %7s  %s\n", "id", "started", "model", "msgs",
+    "context", "cost", "first prompt") }
   for _, e in ipairs(list) do
-    say(r.io, string.format("%4d  %-19s  %-17s  %4d  %7s  %7s  %s", e.id, e.started, e.model, e.messages,
-      tokens(e.context), string.format("$%.3f", e.cost), Show.brief(e.first)))
+    lines[#lines + 1] = string.format("%4d  %-19s  %-17s  %4d  %7s  %7s  %s\n", e.id, e.started, e.model, e.messages,
+      tokens(e.context), string.format("$%.3f", e.cost), Show.brief(e.first))
   end
-  return bare.ok
+  return bare.written(r.complain, r.io.out(table.concat(lines)))
 end
 
 --- `cosmic agent show`: a kept session as Markdown, the newest in this directory or the one `--session` names.
@@ -1976,7 +1989,7 @@ verb.spec = {
   run = function(argv: {string}): integer return verb.run(argv) end,
   bare = true,
   takes = "ask, chat, resume, rpc, serve, sessions, show, prompt, policy or worker, and its options",
-  exits = "`agent` prints the model's words or its events, and nothing after; it exits 0 when it did what was asked, 1 when a turn was stopped or spent its budget, or there is no session to show, 2 when it refuses its command line, 5 when a request failed, a file or the sessions database could not be read, or a session could not start.",
+  exits = "`agent` prints the model's words or its events, and nothing after; it exits 0 when it did what was asked, 1 when a turn was stopped or spent its budget, or there is no session to show, 2 when it refuses its command line, 5 when a request failed, a file or the sessions database could not be read, a session could not start, or the list of sessions could not be written.",
   passthrough = "its output is the model's words, so its exit status is the verdict (cmd/cosmic/agent_test.tl)",
 }
 

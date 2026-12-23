@@ -6,9 +6,9 @@
 ---
 --- - `list <file>|-` prints one entry a line: path (a symlink's
 ---   `path -> target`), size, mode in octal, and type, separated by
----   tabs, with control bytes escaped. With `--json`, it prints an array
----   of objects (path, type, size, mode as the same octal string, mtime,
----   and a symlink's linkpath) for `cosmic json`.
+---   tabs, with control bytes escaped. With `--json`, it prints an object
+---   a line (path, type, size, mode as the same octal string, mtime,
+---   and a symlink's linkpath) for `cosmic json --lines`.
 --- - `extract <file>|- [-C dir] [member...]` unpacks into dir (default
 ---   the working directory) and prints the paths it wrote. A member is a
 ---   path in the archive, and takes what is under it.
@@ -70,7 +70,7 @@ local command: Flags.Command = {
     list = {
       about = "what an archive holds",
       usage = "[--json] <file>|-",
-      spec = { ["--json"] = { about = "print an array of objects, not lines" } },
+      spec = { ["--json"] = { about = "print a JSON object per entry, one a line" } },
     },
     extract = {
       about = "unpack an archive, or the members named",

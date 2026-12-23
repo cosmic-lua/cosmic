@@ -61,7 +61,8 @@ local record Walks
   --- Every module `require` reaches from `roots`, the roots included, sorted, as `requires` returns what a module
   --- requires; `skip`, where given, says of an edge from `name` to `next_name` that the walk does not follow it. The
   --- one walk over `require`: [`reach`]'s and the identities' ([`internal.build.identity`]'s `compiler_modules`,
-  --- `writer_modules` and `modules`). Nil and why where `requires` fails.
+  --- `writer_modules` and `modules`), a check memo's salts' ([`internal.build.check_memo`]) and a closure store's
+  --- declarations' ([`internal.build.closure_store`]). Nil and why where `requires` fails.
   walk: function(roots: {string}, requires: Walks.Requires,
                  skip?: function(name: string, next_name: string): boolean): ({string}) | (nil, Failure)
 

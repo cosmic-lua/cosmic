@@ -13,6 +13,7 @@ local Continuation = require("internal.build.fix.continuation")
 local Dump = require("lang.ast_dump")
 local Layout = require("internal.build.fix.layout")
 local Lexer = require("lang.lexer")
+local Nodes = require("internal.build.fix.nodes")
 local Parser = require("lang.parser")
 local Roles = require("internal.build.fix.roles")
 local Trivia = require("internal.build.fix.trivia")
@@ -125,7 +126,7 @@ end
 local function tokens_of(source: string): string
   local parsed, lexed = parsed_of(source)
   local items = Trivia.of(source, lexed.tokens).items
-  local moved = moved_of(items, Continuation.of(parsed.chunk).operators)
+  local moved = moved_of(items, Continuation.of(Nodes.of(parsed.chunk)).operators)
   local tokens: mut {string} = {}
   local comments: mut {string} = {}
   for i, item in ipairs(items) do
@@ -167,7 +168,7 @@ local function flags_of(source: string): {Flag}, {Flag}
   local parsed, lexed = parsed_of(source)
   local stream = Trivia.of(source, lexed.tokens)
   local items = stream.items
-  local moved = moved_of(items, Continuation.of(parsed.chunk).operators)
+  local moved = moved_of(items, Continuation.of(Nodes.of(parsed.chunk)).operators)
   local tokens: mut {Flag} = {}
   local comments: mut {Flag} = {}
   -- Whether the operand after an operator that begins a line is to take its break.
@@ -250,7 +251,7 @@ local function breaks_added(source: string, got: string)
       fail("moved the break of a comment")
     end
   end
-  local allowed = Breaks.candidates(Breaks.of(parsed_of(source).chunk))
+  local allowed = Breaks.candidates(Breaks.of(Nodes.of(parsed_of(source).chunk)))
   local want = shape_of(source)
   for i, was in ipairs(was_tokens) do
     local now = now_tokens[i] or was
@@ -296,7 +297,7 @@ end
 --- the body of a record, an interface or an enum, relative to the line of its declaration.
 local function statement_lines(chunk: Ast.Chunk, roled: Roles.Roled): {integer}
   local tokens = chunk.tokens
-  local levels = Blocks.of(chunk)
+  local levels = Blocks.of(Nodes.of(chunk))
   local lines: mut {integer} = {}
   local at_depth: mut {integer: integer} = {}
   for i = 1, Lexer.count(tokens) do
@@ -320,8 +321,8 @@ local MARGINS <const>: {string} = { "", " ", "    ", "\t", "      ", "\t\t" }
 
 function Check.respaced(source: string, seed: integer): string
   local parsed, lexed = parsed_of(source)
-  local roled = Roles.of(parsed.chunk)
-  local bare = Continuation.of(parsed.chunk).bare
+  local roled = Roles.of(Nodes.of(parsed.chunk))
+  local bare = Continuation.of(Nodes.of(parsed.chunk)).bare
   local lines = statement_lines(parsed.chunk, roled)
   local stream = Trivia.of(source, lexed.tokens)
   local out: mut {string} = {}
@@ -369,7 +370,7 @@ end
 
 function Check.reindented(source: string, seed: integer): string
   local parsed, lexed = parsed_of(source)
-  local roled = Roles.of(parsed.chunk)
+  local roled = Roles.of(Nodes.of(parsed.chunk))
   local lines = statement_lines(parsed.chunk, roled)
   local stream = Trivia.of(source, lexed.tokens)
   local items = stream.items

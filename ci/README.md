@@ -152,12 +152,13 @@ this machine, for its own target, with this checkout's own tool (the one
 snapshots the working tree, tracked and untracked files alike, into a
 fresh candidate outside the checkout, removes the build directory the
 last candidate built in, sets the variables a workflow job
-would, and seeds the zig caches from the
+would, and starts the candidates' zig cache from the
 project cache every checkout shares (`COSMIC_ZIG_CACHE`, default
-`~/.cache/cosmic/zig-project`). A full run takes a few minutes. The driver runs from a
+`~/.cache/cosmic/zig-project`). The driver runs from a
 copy of this checkout's `ci/`, fixtures included, taken each time run-local
 starts, so after one full run `ci/run-local fixtures` re-runs edited
-fixtures against the same products. Named phases run in the order given;
+fixtures against the same products. A phase of a plain run that failed can be run
+again by name too: it first removes what its last attempt left. Named phases run in the order given;
 `assemble` needs `local-boundary` after `build` and before it, and a run
 that leaves it out is refused before anything runs. Each phase's log is under
 `$COSMIC_CI_LOCAL/logs/` (default `${TMPDIR:-/tmp}/cosmic-ci-local-<uid>/<key>`,
@@ -170,6 +171,19 @@ off. While it runs, a run keeps `running` in its state, which it removes
 however it ends; a run killed outright (SIGKILL, out of memory, a container
 restarted under it) leaves it, and the next run says why the last did not
 end.
+
+What a run reached stands for the next run of the same checkout, though its candidate
+is a fresh one. The state keeps the candidates' compiles, their zig cache
+(`zig-build/`) and the suites' verdicts (`cache/verdicts/`). So a suite runs
+only the tests that an edit since then reaches, as a pull request's does on
+main's verdicts (`COSMIC_CI_EVENT=local`, [`ci/orchestration.tl`]'s `stands`);
+the unsandboxed fixtures run each time. On a host that
+can sandbox no test (macOS, or a Linux that refuses namespaces) nothing holds
+a test to what it declares, and every test runs on a new candidate. A `build`
+starts the zig cache again after a boot that was cut off or failed (a tree the
+compiler refuses is no such failure), and past 4 GB.
+`COSMIC_CI_EVENT= ci/run-local` runs every test. On four cores a first run took
+55 minutes, and the next, after an edit of `ci/`, 20.
 
 `ci/run-local build self-rebuild` runs only the self-rebuild regression
 ([`fixtures/self_rebuild_test.tl`]: a rename or unlink under a running tool,
@@ -184,9 +198,8 @@ last candidate, for a fixture edit. It remakes the product and the runtime, so r
 and `cosmic check` and still fail this fixture.
 
 Like gating CI, run-local sets `COSMIC_CI_FIXED_POINT=skip` unless the
-caller sets it, so `fixtures` skips the fixed-point regression. Gating CI
-skips it as its slowest fixture; on a host of four CPUs its compiles also
-outlast the 340 s per-test bound. Any other value, such as `run`, runs it.
+caller sets it, so `fixtures` skips the fixed-point regression, its
+slowest fixture. Any other value, such as `run`, runs it.
 
 The `sandbox` phase writes what spawn's sandbox can hold on this machine
 (`internal/build/sandbox_probe.tl`) to its log and the summary, and fails only when

@@ -23,7 +23,7 @@ local ShapeFixture = require("internal.build.shape_fixture")
 
 Test.policy{ cpu_features = true }
 
---- One member of `--json`'s array.
+--- One line of `--json`.
 local record Row
   path: string
   algorithm: string
@@ -31,9 +31,9 @@ local record Row
 end
 local ROW <const> = Shape.record_of("Row")
 
---- `--json`'s array, checked against [`Row`].
+--- `--json`'s lines, each checked against [`Row`].
 local function rows_of(text: string): {Row}
-  return ShapeFixture.list(text, ROW.spec)
+  return ShapeFixture.lines(text, ROW.spec)
 end
 
 --- One run: `words` after `cosmic hash`, and `stdin` standing in for
@@ -228,7 +228,7 @@ local function test_a_key_from_standard_input_with_a_dash(tmp: string)
   assert(listed.code == 5 and listed.err:find("standard input holds the key", 1, true) ~= nil, listed.err)
 end
 
-local function test_json_is_an_array_of_path_algorithm_digest(tmp: string)
+local function test_json_is_a_line_of_path_algorithm_digest_per_input(tmp: string)
   local a = file(tmp, "a", "abc")
   local ran = run({ "--json", "-a", "unsafe-sha1", a, "-" }, "abc")
   assert(ran.code == 0, ran.err)
