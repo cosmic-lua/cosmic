@@ -11,11 +11,14 @@ local MS <const> = 1000000
 --- least round trip is measured anew from there, since a path may grow
 --- longer, or its queue may not have emptied since; and other
 --- connections, which halve theirs at each loss, get room.
--- TODO: a fair share for a connection that halves its window at each
--- loss, over a full link whose queue holds only some five packets: it
--- keeps about a sixth of the link, not half, since a loss there looks
--- like noise. Waits on a way to tell the two apart, such as ECN.
 local HALVE_EVERY <const> = 3000 * MS
+
+-- TODO: a fair share for a connection that halves its window at each
+-- loss, over a full link whose queue holds less than about a quarter of
+-- what is in flight, or that has none and drops what is past a rate: a
+-- loss there looks like noise, and it keeps a fifth of the link or
+-- less, not half. Waits on a way to tell the two apart, such as ECN.
+
 --- The part of the least round trip that one may take longer, by jitter
 --- and not by a queue: a sixteenth. A larger part lets a connection
 --- keep more of a short queue full, and others get less of the link.

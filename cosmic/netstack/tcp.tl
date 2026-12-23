@@ -7,18 +7,18 @@
 ---
 --- What it does: the three-way handshake both ways and a simultaneous
 --- open, MSS and window scale options, a sliding window both ways with
---- flow control and zero-window probes, retransmission on a timer
---- (RFC 6298), selective acknowledgments both ways (RFC 2018) where the
---- peer takes them, with losses found by time (RACK, in
+--- flow control and zero-window probes, retransmission on a timer (RFC
+--- 6298), selective acknowledgments both ways (RFC 2018) where the peer
+--- takes them, with losses found by time (RACK, in
 --- [`cosmic.netstack.rack`]), a probe for a lost tail (TLP, both RFC
 --- 8985) and a window that a loss cuts to what the path carries
 --- ([`cosmic.netstack.rate`]), and where it does not, losses found by
 --- three duplicate ACKs and NewReno (RFC 6582), out-of-order segments
---- held until the gap fills, every
---- close order (a simultaneous one included) and a short TIME_WAIT,
---- resets checked as RFC 5961 says, keepalive probes (RFC 9293
---- 3.8.4) that end a connection whose peer went silent, and data held
---- unsent while the way out is full ([`Link.ready`]), not lost to it.
+--- held until the gap fills, every close order (a simultaneous one
+--- included) and a short TIME_WAIT, resets checked as RFC 5961 says,
+--- keepalive probes (RFC 9293 3.8.4) that end a connection whose peer
+--- went silent, and data held unsent while the way out is full
+--- ([`Link.ready`]), not lost to it.
 
 local Packet = require("cosmic.netstack.packet")
 local Poll = require("cosmic.poll")
@@ -331,7 +331,7 @@ local class Tcb
   --- Congestion control.
   mut cwnd: integer
   mut ssthresh: integer
-  --- When a loss last cut `cwnd`, with SACK.
+  --- When [`cut`] last cut `cwnd`.
   mut cut_at: integer
   --- `snd_max` when [`output`] last stopped, with more to send, at
   --- `cwnd`; never behind `snd_una`. Only an ACK of data before it grows
@@ -995,7 +995,7 @@ local class Tcb
     -- a recovery just ended: a loss must not open the window to it.
     local window = math.min(diff(self.snd_max, self.snd_una), self.cwnd)
     self.ssthresh = math.max(self.rate:after_loss(window, now), 2 * self.snd_mss)
-    self.cwnd = self.ssthresh
+    self.cwnd = math.min(self.cwnd, self.ssthresh)
     self.avoided = 0
     self.cut_at = now
   end
@@ -1099,12 +1099,12 @@ local class Tcb
   --- Takes the ACK of a tail loss probe (RFC 8985 7.4), one that says
   --- nothing new where `duplicate`: the peer had what was sent again. An
   --- ACK past it, no such one having come, says it filled a loss, which
-  --- cuts the window as others do.
-  function take_probe_ack(self, duplicate: boolean, now: integer)
+  --- halves the window: what the path carries was measured too long ago.
+  function take_probe_ack(self, duplicate: boolean)
     if self.tlp_end < 0 then return end
     if self.una_at > self.tlp_end then
       if self.tlp_again and not self.recovering then
-        self.ssthresh = math.max(self.rate:after_loss(math.min(self.cwnd, self.ssthresh), now), 2 * self.snd_mss)
+        self.ssthresh = math.max(math.min(self.cwnd, self.ssthresh) // 2, 2 * self.snd_mss)
         self.cwnd = math.min(self.cwnd, self.ssthresh)
         self.avoided = 0
       end
@@ -1294,7 +1294,7 @@ local class Tcb
         end
         self:find_lost(now)
       end
-      self:take_probe_ack(acked == 0 and length == 0 and wnd == old_wnd and self.sacked_bytes == before, now)
+      self:take_probe_ack(acked == 0 and length == 0 and wnd == old_wnd and self.sacked_bytes == before)
       if acked > 0 or high > 0 then self:start_probe(now) end
     end
     return true

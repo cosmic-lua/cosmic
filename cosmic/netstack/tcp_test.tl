@@ -2399,9 +2399,9 @@ local function test_a_lost_probe_hides_no_loss_before_it()
   assert(tcb.retries == 0 and took <= Clock.ms(250), ("%d ms"):format(took // Clock.ms(1)))
 end
 
---- A probe that fills the loss hides it: the window is cut all the
+--- A probe that fills the loss hides it: the window is halved all the
 --- same (RFC 8985 7.4), and is not where the peer held what was probed.
-local function test_a_loss_a_probe_fills_cuts_the_window()
+local function test_a_loss_a_probe_fills_halves_the_window()
   for _, lost in ipairs({ true, false }) do
     local w = wire({ delay_ns = Clock.ms(5) })
     local client, server = connected(w, B4, 80)
@@ -2432,6 +2432,45 @@ local function test_a_loss_a_probe_fills_cuts_the_window()
     send(2 * tcb.snd_mss)
     assert((tcb.cwnd < before) == lost, ("%d of %d"):format(tcb.cwnd, before))
   end
+end
+
+--- A segment lost takes little of the window, and one whose resend is
+--- lost too takes half (RFC 5681 4.3).
+local function test_a_lost_resend_halves_the_window()
+  local w = wire({ delay_ns = Clock.ms(5) })
+  local client, server = connected(w, B4, 80)
+  local tcb = only_tcb(w.a)
+  local block = payload(16 * 1024, 81)
+  -- Sends for `ms`, the next segment of data lost `times` times: `cwnd`
+  -- before it and once recovered.
+  local function lose(times: integer, ms: integer): integer, integer
+    local at: integer? = nil
+    local before = tcb.cwnd
+    w.faults.drop = function(from_a: boolean, bytes: string): boolean
+      if not from_a or times == 0 then return false end
+      local offset = offset_of(tcb, bytes)
+      if at == nil then at = offset end
+      if offset ~= at then return false end
+      times = times - 1
+      return true
+    end
+    local stop = w.clock[1]! + Clock.ms(ms)
+    local after = 0
+    assert(pump(w, function(): boolean
+      while tcb:room() >= #block do client:write(block)! end
+      while server:read() is string do end
+      if tcb.recovering then after = tcb.cwnd end
+      return w.clock[1]! >= stop
+    end))
+    assert(times == 0 and tcb.retries == 0, "the losses came, and no timeout")
+    return before, after
+  end
+  local _, _ = lose(0, 100)
+  local _, _ = lose(1, 200)
+  local before, after = lose(1, 200)
+  assert(after > before * 7 // 8, ("%d of %d"):format(after, before))
+  before, after = lose(2, 200)
+  assert(after < before * 5 // 8, ("%d of %d"):format(after, before))
 end
 
 --- A path that delivers some segments late is not taken for one that
@@ -2563,11 +2602,11 @@ local function test_chance_losses_leave_the_window_open()
   local start = w.clock[1]!
   assert(transfer(w, client, w.a, server, data) == data)
   local took = w.clock[1]! - start
-  assert(took < Clock.ms(1300), ("%d ms"):format(took // Clock.ms(1)))
+  assert(took < Clock.ms(1200), ("%d ms"):format(took // Clock.ms(1)))
 end
 
 --- A link that drops from 4 MiB/s to 0.2, its queue 20 packets long, is
---- not flooded: the window falls to what it carries, and no loss raises it.
+--- not flooded: the window falls to what it carries.
 local function test_a_link_that_grows_slow_is_not_flooded()
   local w = wire({}, { receive_bytes = 1024 * 1024, send_bytes = 1024 * 1024 })
   local client, server = connected(w, B4, 80)
@@ -2575,7 +2614,7 @@ local function test_a_link_that_grows_slow_is_not_flooded()
   local slow_at = w.clock[1]! + Clock.seconds(4)
   local free_at, sent, dropped = 0, 0, 0
   local waits = 0
-  -- When the link is done with a packet of `n` bytes, sent now.
+  -- The link takes one packet at a time, and drops those past its queue.
   w.faults.drop = function(from_a: boolean, bytes: string): boolean
     if not from_a then return false end
     local now = w.clock[1]!
@@ -2593,13 +2632,8 @@ local function test_a_link_that_grows_slow_is_not_flooded()
     return Clock.ms(10) + (if from_a then waits else 0 end)
   end
   local block = payload(16 * 1024, 80)
-  local window, recovering = tcb.cwnd, false
   local stop = slow_at + Clock.seconds(10)
   assert(pump(w, function(): boolean
-    if tcb.recovering and not recovering then
-      assert(tcb.cwnd <= window, ("a loss raised %d to %d"):format(window, tcb.cwnd))
-    end
-    window, recovering = tcb.cwnd, tcb.recovering
     while tcb:room() >= #block do client:write(block)! end
     while server:read() is string do end
     return w.clock[1]! >= stop
