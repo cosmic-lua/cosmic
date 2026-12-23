@@ -233,7 +233,7 @@ end
 --- would come a byte at a time, and 300 KB of it spend the budget of
 --- instructions.
 local function chunked(bytes: string): Stream.Reader
-  local least = #bytes // 65536 * 16 + 1
+  local least = ((#bytes // 65536) * 16) + 1
   local at: integer = 1
   local turn: integer = 0
   local r: Stream.Reader = { -- checked: literal_shape
