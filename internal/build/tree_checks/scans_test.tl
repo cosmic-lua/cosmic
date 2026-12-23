@@ -86,8 +86,16 @@ local function test_the_ci_testdata_is_kept_once_it_passes(root: string)
   assert(found(root, memo, "other") == "" and written() == 1, "Teal was not compiled against what is declared now")
   put(wrong)
   assert(found(root, memo):find("ci testdata: ci/testdata/one.tl:1:", 1, true) ~= nil, "a changed file was not compiled")
-  -- A source of the tree that cannot be read hides nothing of ci/testdata.
-  assert(Fs.write(root .. "/shut.tl", "return 1\n") and Fs.chmod(root .. "/shut.tl", 0))
-  local both = found(root, memo)
+end
+
+--- A source of the tree that cannot be read hides nothing found in the Teal under `ci/testdata`.
+local function test_the_ci_testdata_is_checked_beside_a_source_that_cannot_be_read(root: string)
+  assert(Fs.mkdirs(root .. "/ci/testdata"))
+  assert(Fs.write(root .. "/ci/testdata/one.tl", "local x: integer = \"s\"\nreturn x\n"))
+  local shut = root .. "/shut.tl"
+  assert(Fs.write(shut, "return 1\n"))
+  assert(Fs.chmod(shut, 0))
+  if Fs.read(shut) ~= nil then Test.skip("this user reads a file of mode 0") end
+  local both = found(root)
   assert(both:find("reading the sources: ", 1, true) ~= nil and both:find("ci testdata: ", 1, true) ~= nil, both)
 end
