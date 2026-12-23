@@ -85,7 +85,7 @@ local record Route
   --- Says whether the program may connect to `host` (a name in lower case,
   --- or a numeric address without brackets) at `port`: nil for no. Runs in a task of the
   --- starter's run, one for each question, and is cancelled where the relay
-  --- ends or has waited its most. What it raises is a no.
+  --- ends, takes the question back or has waited its most. What it raises is a no.
   type Decide = function(host: string, port: integer): Approval?
 end
 
@@ -344,8 +344,9 @@ end
 
 --- What the starter says of `host` at `port` by `decide`, in the words of an
 --- answer line. It is waited for in a task of its own, which is cancelled
---- once `timeout_ns` is over or `asking` is ended.
-local function decision(decide: Route.Decide?, asking: mut {Poll.Task: boolean}, host: string, port: integer,
+--- once `timeout_ns` is over, `asking` is ended, or the relay closes its end
+--- of `conn`, the question's.
+local function decision(conn: Ends, decide: Route.Decide?, asking: mut {Poll.Task: boolean}, host: string, port: integer,
                         timeout_ns: integer): string
   if decide == nil then return "no route: nothing is asked here" end
   -- The relay's word is not taken for what a person may read: one host and
@@ -365,7 +366,12 @@ local function decision(decide: Route.Decide?, asking: mut {Poll.Task: boolean},
     end
   end)
   asking[task] = true
+  -- The relay says nothing past its question, so its end is what comes next.
+  local watch = Poll.spawn(function()
+    if Poll.readable(conn.socket:fd()) then task:cancel() end
+  end)
   local ended, _ = task:join(timeout_ns)
+  watch:cancel()
   asking[task] = nil
   if not ended then
     task:cancel()
@@ -378,8 +384,8 @@ end
 --- connection once `ok` is written, or nil once a refusal is, or what
 --- `decided` says of a question (both ends then closed), `missed` told of a
 --- dial that failed or raised.
-local function answered(conn: Stream.Duplex, dial: Route.Dial,
-                        decided: function(string, integer, integer): string, missed: function(Missed)): Stream.Duplex?
+local function answered(conn: Ends, dial: Route.Dial,
+                        decided: function(Ends, string, integer, integer): string, missed: function(Missed)): Stream.Duplex?
   local line, _ = line_of(conn, Clock.monotonic_ns() + MOST_WAIT_NS)
   if line == nil then
     local _, _ = conn:close()
@@ -395,7 +401,7 @@ local function answered(conn: Stream.Duplex, dial: Route.Dial,
     return nil
   end
   if question ~= nil then
-    local _, _ = conn:write(decided(host, port, math.max(1, math.min(timeout_ns, MOST_ASK_NS))) .. "\n")
+    local _, _ = conn:write(decided(conn, host, port, math.max(1, math.min(timeout_ns, MOST_ASK_NS))) .. "\n")
     local _, _ = conn:close()
     return nil
   end
@@ -454,8 +460,8 @@ function Route.serve(channel: integer, dial: Route.Dial, idle_ns?: integer, fail
   local live: mut {Stream.Duplex: boolean} = {}
   --- The questions waiting on `decide`.
   local asking: mut {Poll.Task: boolean} = {}
-  local function decided(host: string, port: integer, timeout_ns: integer): string
-    return decision(decide, asking, host, port, timeout_ns)
+  local function decided(conn: Ends, host: string, port: integer, timeout_ns: integer): string
+    return decision(conn, decide, asking, host, port, timeout_ns)
   end
   local function take(socket: raw.Socket)
     local checked, _ = raw.unix_stream(socket:fd())

@@ -41,9 +41,9 @@ that this host cannot hold fails the start.
   name itself, it refuses a private, loopback or metadata address that
   no grant names as an address. a target that the caller routes
   (`routes`, `tailnet`) goes where the caller sends it, and its address
-  is not checked. a caller may answer for a target that no grant names
-  (`ask_connect`): a yes opens that host and port, and the address checks
-  still hold.
+  is not checked. the relay may ask the caller about a target that no grant
+  names (`ask_connect`): a yes opens that host and port as a grant of the
+  name does, and the same address checks hold.
 - **environment and descriptors**: it gets the variables and descriptors
   the start gives it, and no others. what a descriptor names is reached
   whatever the grants say.

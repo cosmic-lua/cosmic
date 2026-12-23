@@ -2238,6 +2238,45 @@ local function test_the_address_checks_hold_after_a_yes(tmp: string)
   end)
 end
 
+--- A question ends when the program closes the connection it is about, and
+--- an answer for the run settles the others that wait on that target.
+local function test_a_question_ends_with_its_connection_or_another_answer(tmp: string)
+  Poll.run(function()
+    local server = origin(echo)
+    local answer = Poll.notifier()
+    local began, over = 0, 0
+    local rig = start(tmp, {
+      grants = { "svc.test:1" }, redirect = { ["93.184.216.34"] = server.port },
+      ask = function(_: string, _: integer): Route.Approval?, string
+        began = began + 1
+        local mine = began
+        local _, why = answer:wait()
+        over = over + 1
+        if why ~= nil then return nil, tostring(why) end
+        return if mine == 2 then "run" else nil end, "refused"
+      end,
+    })
+    local function asks(count: integer): Net.Conn
+      local conn = dial(rig.http)
+      assert(conn:write(Fixture.connect("multi.test:443")))
+      await("the question", function(): boolean return began == count end)
+      return conn
+    end
+    assert(asks(1):close())
+    await("the question to end", function(): boolean return over == 1 end)
+    await("the connection to end", function(): boolean return rig.server:stats().open == 0 end)
+    assert(#rig.asked == 0, "connect was asked for " .. table.concat(rig.asked, ","))
+    local first, second = asks(2), asks(3)
+    answer:notify_one()
+    for _, conn in ipairs({ first, second }) do
+      assert(status_line(read_head(conn)) == "HTTP/1.1 200 Connection established")
+      assert(conn:close())
+    end
+    assert(over == 3, tostring(over))
+    finish(rig, server)
+  end)
+end
+
 --- A stop ends a question nobody has answered, and nothing is connected.
 local function test_a_stop_ends_a_question(tmp: string)
   Poll.run(function()

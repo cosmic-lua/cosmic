@@ -498,8 +498,8 @@ local function test_a_question_is_answered_by_the_starter()
   end)
 end
 
---- A question nobody answers is cancelled when its time is over, and when
---- the relay ends, so it does not hold the starter's run.
+--- A question nobody answers is cancelled when its time is over and when
+--- the relay takes it back, with the channel still open.
 local function test_a_question_is_cancelled()
   local _time <close> = Testing.hold()
   Poll.run(function()
@@ -527,10 +527,23 @@ local function test_a_question_is_cancelled()
     end
     left:cancel()
     assert(left:join())
-    assert(relay:close())
+    while cancelled < 2 do
+      assert(Clock.sleep(Clock.ms(1)))
+    end
+    -- And when the relay ends with one open, which holds the run no longer.
+    local last = Poll.spawn(function()
+      local _, _ = Route.approval(relay:fd(), "a.test", 443)
+    end)
+    while began < 3 do
+      assert(Clock.sleep(Clock.ms(1)))
+    end
+    assert(raw.shutdown(relay:fd(), "both"))
     assert(serving:join())
-    assert(Clock.sleep(Clock.ms(1)))
-    assert(cancelled == 2, tostring(cancelled))
+    while cancelled < 3 do
+      assert(Clock.sleep(Clock.ms(1)))
+    end
+    assert(last:join())
+    assert(relay:close())
     assert(starter:close())
   end)
 end

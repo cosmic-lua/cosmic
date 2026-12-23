@@ -751,16 +751,21 @@ local record Options
   --- `connect` grant of the policy matches, which is refused without this:
   --- so that a person can be asked, shown the exact host and port. `host`
   --- is a name in lower case, or a numeric address with no brackets. The
-  --- answer, "once" or "run" ([`Approval`]), or nil for no, opens that host and port alone, and is no literal grant: a
-  --- name that resolves to a loopback, private or metadata address is still
-  --- refused, and such an address, or a name such as `localhost`, is
-  --- refused with no question. It runs in a task of the run while the program
-  --- waits, one for each connection, so several may be asked at once, of one
-  --- target too. A question is cancelled after five minutes, or when the
-  --- program ends; that, and what it raises, is a no. The relay keeps a
-  --- "run" and no other answer: the next connection asks again. A start with it
-  --- runs in a task of [`Poll.run`], whose task serves the relay until the
-  --- relay ends, and needs a policy with a `connect`, or fails.
+  --- answer is "once" or "run" ([`Approval`]), or nil for no. It opens that
+  --- host and port alone, and is no literal grant: a name the relay resolves
+  --- to a loopback, private or metadata address is still refused, and such
+  --- an address, or a name such as `localhost`, is refused with no question.
+  --- Behind an `https_proxy` the proxy resolves the name, as it does a
+  --- granted one, and the relay cannot check its address.
+  ---
+  --- It runs in a task of the run while the program waits, one for each
+  --- connection, so several may be asked at once, of one target too: a "run"
+  --- settles them all. A question is cancelled after five minutes, when the
+  --- program gives its connection up, and when it ends; that, and what it
+  --- raises, is a no. The relay keeps a "run" and no other answer: the next
+  --- connection asks again. A start with it runs in a task of [`Poll.run`],
+  --- whose task serves the relay until the relay ends, and needs a policy
+  --- with a `connect`, or fails.
   ask_connect?: function(host: string, port: integer): Approval?
 end
 
@@ -3782,7 +3787,7 @@ local record RelayPrep
   port?: integer
   --- The channel the relay asks this process for routed connections
   --- over, where the start routes a target ([`Options.routes`], or a
-  --- tailnet node's) or answers for others ([`Options.ask_connect`]).
+  --- tailnet node's) or is asked about others ([`Options.ask_connect`]).
   route?: RelayRoute
 end
 
@@ -3803,7 +3808,7 @@ local record RelayRoute
   failed?: RelayRouteServe.Failed
   --- What makes each connection, refusing a target not routed.
   dial: RelayRouteServe.Dial
-  --- What answers for a target no grant matches ([`Options.ask_connect`]).
+  --- What is asked about a target no grant matches ([`Options.ask_connect`]).
   decide?: RelayRouteServe.Decide
   --- Whether `mine` is served, and so closed by the task serving it.
   mut serving: boolean

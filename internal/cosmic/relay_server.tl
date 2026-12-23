@@ -26,7 +26,8 @@
 ---    connection to that host and port) passes this step alone: it is no
 ---    literal grant, so step 3's address checks hold as for a name granted.
 ---    No loopback name, and no address of a class those checks refuse, is
----    asked about: a yes would open nothing.
+---    asked about: a yes would open nothing. A question ends with the
+---    connection it is about.
 --- 3. A target the spec's `routed` matches is handed to its `route`, which
 ---    the sandbox's starter answers ([`internal.cosmic.relay_route`]): no
 ---    lookup, no upstream, and steps 3 and 4 are its. Any other
@@ -402,8 +403,8 @@ local record Running
   acceptors: mut {Poll.Task}
   --- The lookups and questions in progress, each a task of its own that
   --- `stop` cancels, so a connection waiting for a name or an answer does
-  --- not hold the stop back.
-  waits: mut {Poll.Task: boolean}
+  --- not hold the stop back, by the target asked about ("" for a lookup).
+  waits: mut {Poll.Task: string}
   --- The targets, `host:port`, an answer of "run" opened.
   approved: mut {string: boolean}
 end
@@ -439,12 +440,20 @@ local record Found
 end
 
 --- Runs `work` in a task of its own that `stop` cancels, and waits for its
---- end; why, where this connection's task was cancelled first.
-local function waited(run: Running, work: function()): string?
+--- end; why, where this connection's task was cancelled first. A question
+--- about `asked` is cancelled once its `client` has gone too.
+local function waited(run: Running, work: function(), asked?: string, client?: Net.Conn): string?
   local task = Poll.spawn(work)
-  run.waits[task] = true
+  run.waits[task] = asked or ""
+  local watch: Poll.Task? = nil
+  if client ~= nil then
+    watch = Poll.spawn(function()
+      if client:wait_gone() then task:cancel() end
+    end)
+  end
   local joined, why = task:join()
   run.waits[task] = nil
+  if watch ~= nil then watch:cancel() end
   if joined then return nil end
   task:cancel()
   return why.message
@@ -787,10 +796,18 @@ local function approved(run: Running, req: Request): string?, string
   local why = "no answer"
   local cut = waited(run, function()
     answer, why = ask(req.host, req.port)
-  end)
-  if answer == nil or run.stopping then return nil, "asked: " .. (cut or why) end
-  if answer == "run" then run.approved[shown] = true end
-  return if answer == "run" then " (approved for this run)" else " (approved once)" end, ""
+  end, shown, req.client)
+  if run.stopping then return nil, "asked: the relay is stopping" end
+  if answer == "run" and run.approved[shown] ~= true then
+    run.approved[shown] = true
+    -- The same question, asked by another connection meanwhile, is answered.
+    for task, asked in pairs(run.waits) do
+      if asked == shown then task:cancel() end
+    end
+  end
+  if run.approved[shown] == true then return " (approved for this run)", "" end
+  if answer == nil then return nil, "asked: " .. (cut or why) end
+  return " (approved once)", ""
 end
 
 --- Serves one accepted connection. `over` is why it is refused outright, or
