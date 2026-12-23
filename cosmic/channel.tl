@@ -25,11 +25,12 @@
 --- builds that from [`Poll.notifier`].
 
 local Clock = require("cosmic.clock")
+local Defer = require("cosmic.defer")
 local Failure = require("cosmic.failure")
 local Poll = require("cosmic.poll")
 local Waits = require("internal.cosmic.waits")
 
---- Asked before each item is queued or taken: a call that finds room or an item never waits, where a cancel is
+--- Asked before an item is queued or taken: a call that finds room or an item never waits, where a cancel is
 --- otherwise seen, and one woken may be cancelled before it goes on.
 local task_cancelled = assert(Waits.cancelled, "channel: cosmic.poll sets cancelled as it loads")
 
@@ -64,8 +65,10 @@ local record Channel
   --- wait does so in a [`Poll.Notifier`] wait: it raises outside a task,
   --- and returns nil and a [`Failure`] of kind "timeout" or "cancelled"
   --- as every wait does. In a cancelled task [`send`] and [`receive`] fail
-  --- so even where they would not wait, and queue or take nothing;
-  --- [`try_send`] still queues.
+  --- so even where they would not wait, or the queue is closed, and queue
+  --- or take nothing; [`try_send`] still queues. A task that has held the
+  --- thread a while gives the others a turn as it calls [`send`] or
+  --- [`receive`], so what [`len`] returned before may be out of date.
   ---
   --- Waiters are noticed longest first, but a notice is no reservation:
   --- a task that does not wait ([`try_send`], or a [`send`] or
@@ -202,17 +205,24 @@ function State.try_send<T is Some>(self: State<T>, item: T): (true) | (false) | 
   return nil, Failure.new(Channel.FULL)
 end
 
+--- Whether the task that `turn` just woke is cancelled. The item or room it was woken for is the next waiter's then,
+--- and also where the task is killed as this asks, which lets others run.
+local function cancelled_as_woken(turn: Poll.Notifier): boolean
+  local goes_on = false
+  local _hand_on <close> = Defer.new(function()
+    if not goes_on then turn:notify_one() end
+  end)
+  goes_on = not task_cancelled()
+  return not goes_on
+end
+
 function State.send<T is Some>(self: State<T>, item: T, timeout_ns?: integer): (true) | (false) | (nil, Failure)
   need_item(item)
   Poll.checked_ns(timeout_ns, "channel", "timeout_ns", 2)
   local deadline = if timeout_ns ~= nil then Clock.monotonic_ns() + timeout_ns else nil end
   give_way()
+  if task_cancelled() then return nil, Failure.cancelled(Poll.CANCELLED) end
   while true do
-    if task_cancelled() then
-      -- The room this was woken for, if it was, is another's.
-      if self.count < self.capacity then self.not_full:notify_one() end
-      return nil, Failure.cancelled(Poll.CANCELLED)
-    end
     local result = offer(self, item)
     if result == "queued" then return true end
     if result == "closed" then return false end
@@ -223,6 +233,7 @@ function State.send<T is Some>(self: State<T>, item: T, timeout_ns?: integer): (
     end
     local woke, reason = self.not_full:wait(left)
     if not woke then return nil, reason end
+    if cancelled_as_woken(self.not_full) then return nil, Failure.cancelled(Poll.CANCELLED) end
   end
 end
 
@@ -230,13 +241,8 @@ function State.receive<T is Some>(self: State<T>, timeout_ns?: integer): (T | fa
   Poll.checked_ns(timeout_ns, "channel", "timeout_ns", 2)
   local deadline = if timeout_ns ~= nil then Clock.monotonic_ns() + timeout_ns else nil end
   give_way()
-  while true do
-    if task_cancelled() then
-      -- The item this was woken for, if it was, is another's.
-      if self.count > 0 then self.not_empty:notify_one() end
-      return nil, Failure.cancelled(Poll.CANCELLED)
-    end
-    if self.count > 0 then break end
+  if task_cancelled() then return nil, Failure.cancelled(Poll.CANCELLED) end
+  while self.count == 0 do
     if self.is_closed then return false end
     local left: integer? = nil
     if deadline ~= nil then
@@ -245,6 +251,7 @@ function State.receive<T is Some>(self: State<T>, timeout_ns?: integer): (T | fa
     end
     local woke, reason = self.not_empty:wait(left)
     if not woke then return nil, reason end
+    if cancelled_as_woken(self.not_empty) then return nil, Failure.cancelled(Poll.CANCELLED) end
   end
   local item = pop(self)
   self.not_full:notify_one()

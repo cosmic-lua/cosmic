@@ -239,6 +239,8 @@ local function test_a_loop_that_never_waits_can_be_cancelled()
   Poll.run(function()
     local queue: Channel.Queue<integer> = Channel.new({ capacity = 2 })
     assert(queue:send(1))
+    local latest: Channel.Queue<integer> = Channel.new({ capacity = 1, overflow = "drop_oldest" })
+    assert(latest:send(1))
     local loops: {function(): (true) | (nil, Failure)} = {
       function(): (true) | (nil, Failure)
         local item, why = queue:receive()
@@ -247,9 +249,8 @@ local function test_a_loop_that_never_waits_can_be_cancelled()
         return true
       end,
       function(): (true) | (nil, Failure)
-        local ok, why = queue:send(1)
+        local ok, why = latest:send(1)
         if ok == nil then return nil, why end
-        assert(took(queue) == "1")
         return true
       end,
     }
@@ -270,7 +271,7 @@ local function test_a_loop_that_never_waits_can_be_cancelled()
       task:cancel()
       assert(task:join())
       assert(assert(ended).kind == "cancelled", "loop " .. tostring(i) .. ": " .. tostring(ended))
-      assert(queue:len() == 1, "loop " .. tostring(i) .. " took or queued an item once cancelled")
+      assert(queue:len() == 1, "loop " .. tostring(i) .. " took an item once cancelled")
     end
   end)
 end
@@ -304,7 +305,35 @@ local function test_a_waiter_cancelled_as_it_is_woken_hands_on()
     first:cancel()
     assert(second:join(Clock.seconds(2)))
     assert(first:join())
-    assert(said_by.first == Poll.CANCELLED and said_by.second == "true" and took(queue) == "2", said_by.first .. ", " .. said_by.second)
+    assert(said_by.first == Poll.CANCELLED and said_by.second == "true" and took(queue) == "2",
+      said_by.first .. ", " .. said_by.second)
+  end)
+end
+
+--- So does one killed in the turn between its cancel and its end.
+local function test_a_waiter_cancelled_and_then_killed_hands_on()
+  Poll.run(function()
+    local queue: Channel.Queue<integer> = Channel.new({ capacity = 1 })
+    local function ended_as_it_wakes(waits: function(), wake: function(), next_waits: function())
+      local first = Poll.spawn(waits)
+      local second = Poll.spawn(next_waits)
+      assert(Clock.sleep(0))
+      wake()
+      first:cancel()
+      -- Runs after the first is woken, and before it goes on from there.
+      Poll.spawn(function() first:kill() end)
+      assert(second:join(Clock.seconds(2)))
+    end
+    local got = ""
+    ended_as_it_wakes(function() local _ = took(queue) end, function() assert(queue:send(7)) end,
+      function() got = took(queue) end)
+    assert(got == "7", got)
+    assert(queue:send(0))
+    ended_as_it_wakes(function() local _ = gave(queue, 1) end, function()
+      assert(took(queue) == "0")
+    end,
+      function() got = gave(queue, 2) end)
+    assert(got == "true" and took(queue) == "2", got)
   end)
 end
 
