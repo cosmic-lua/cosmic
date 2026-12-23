@@ -16,7 +16,7 @@ end
 --- tool's one-liner's to use, and the modules of the working directory's tree, as a file at its root does
 --- ([`standalone.compile_nearby`]); nothing is bound for it. The words after it are its `...` (each a `string?`) and its `arg`, set as a file run sets it; what it
 --- returns is the exit code as a file run's is -- see internal/build/exit_status.tl -- except a table or [`Json.null`], which is printed as
---- JSON and exits 0.
+--- JSON and exits 0, or 5 where it could not be written.
 --- @param argv the whole command line, `-e` at slot 1
 --- `name` is how messages name the chunk: "-e", or "stdin" for `cosmic -`.
 function eval.run(argv: {string}, name?: string): integer
@@ -59,14 +59,13 @@ function eval.run(argv: {string}, name?: string): integer
   if not (returned == nil or returned is number or returned is string) then
     local Json = require("cosmic.json")
     if returned is table or returned == Json.null then
-      local Fs = require("cosmic.fs")
       local text, why = Json.encode_any(returned)
       if text == nil then
         log:complain((name or "-e") .. " returned a table that is not JSON: " .. tostring(why))
         return 2
       end
-      local _, _ = Fs.put(Fs.stdout, text .. "\n")
-      return 0
+      log:say(text)
+      return logger.verdict(name or "-e", 0)
     end
   end
   return exit_status.of(name or "-e", returned)

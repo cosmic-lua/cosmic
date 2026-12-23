@@ -312,9 +312,9 @@ end
 local function test_url_for_an_asset_the_source_lacks_says_so()
   local app = app_of()
   local url, why = app:url_for("static", { path = "nope.css" })
-  assert(url == nil and why:find("no such asset", 1, true) ~= nil)
+  assert(url == nil and tostring(why):find("no such asset", 1, true) ~= nil)
   local bare, bare_why = app:url_for("static", {})
-  assert(bare == nil and bare_why ~= "")
+  assert(bare == nil and tostring(bare_why):find("needs a 'path' parameter", 1, true) ~= nil)
   assert(assert(StaticFiles.url(files(), "/", "LICENSE")) ==
       "/LICENSE." .. assert(files():get("LICENSE")).sha256:sub(1, 10))
   assert(assert(StaticFiles.url(files(), "/assets/v1", "docs/index.html")):find("^/assets/v1/docs/index%.%x+%.html$"))

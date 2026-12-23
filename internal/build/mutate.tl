@@ -35,6 +35,10 @@
 --- system call reaches it. Such a refusal that survives is told as accepted, with its reason; one that a test catches
 --- is told too, since its comment is then wrong.
 ---
+--- With `--old` and `--new` the one mutant is the file with that text put in place of the other, which must be there
+--- exactly once: it shows that a test fails without a fix. Its lines tell nothing of which tests may turn on it, so each
+--- test chosen runs.
+---
 --- The file is written in place, in the tree the run is in, and put back at the end of the run
 --- whatever ends it but a kill. A run that was killed while the file held a mutant leaves a record in the build
 --- directory, and the next `--mutate` run puts that file back first, where it still holds the mutant. An edit of the
@@ -82,6 +86,8 @@ local record mutate
     accepted?: string
     --- That comment's reason.
     why?: string
+    --- What a mutant holds in place of the bytes from `from` to `to`, where the edit is not of a refusal ([`Edit`]).
+    put?: string
   end
 
   --- What a refusal's mutant did.
@@ -110,6 +116,13 @@ local record mutate
     detail: string
   end
 
+  --- One edit of the file, tried in place of its refusals.
+  record Edit
+    --- The text it replaces, which the file holds exactly once.
+    old: string
+    new: string
+  end
+
   --- What a `--mutate` run is asked.
   record Options
     --- The command line, which a tool older than the tree runs again once it has rebuilt itself.
@@ -120,6 +133,8 @@ local record mutate
     file: string
     --- The lines to mutate, each a refusal's `if` line; nil for every refusal.
     lines?: {integer}
+    --- The one edit to try, in place of the refusals.
+    edit?: Edit
     --- The tests to run, as `cosmic test` takes them; none for those [`mutate.chosen`] finds.
     selectors: {string}
     --- Words passed on to each `cosmic test` (`--jobs 4`).
@@ -239,8 +254,31 @@ function mutate.sites(text: string): {mutate.Site}
   return out
 end
 
---- `text` with the refusals at `sites` turned off: the condition of each `(COND) and false`.
+--- The place of `edit` in `text`, or nil and why where `text` does not hold what it replaces exactly once.
+function mutate.edited(text: string, edit: mutate.Edit): mutate.Site?, string
+  local found, count = 0, 0
+  local at = text:find(edit.old, 1, true)
+  while at ~= nil and edit.old ~= "" do
+    if count == 0 then found = at end
+    count = count + 1
+    at = text:find(edit.old, at + 1, true)
+  end
+  if count ~= 1 then
+    return nil, "holds the text of --old " .. plural.count(count, "time") .. "; give a text it holds once"
+  end
+  local _, before = text:sub(1, found - 1):gsub("\n", "")
+  local line = before + 1
+  return { line = line, text = lines_of(text)[line] or "", from = found, to = found + #edit.old - 1,
+    first = line, last = line, put = edit.new }, ""
+end
+
+--- `text` with the refusals at `sites` turned off, the condition of each `(COND) and false`; or, for the one site of an
+--- edit, with that made.
 function mutate.mutant(text: string, sites: {mutate.Site}): string
+  local only = sites[1]
+  if only ~= nil and only.put ~= nil then
+    return text:sub(1, only.from - 1) .. only.put .. text:sub(only.to + 1)
+  end
   local before: mut {integer: string} = {}
   local places: mut {integer} = {}
   local function put(at: integer, words: string)
@@ -314,6 +352,10 @@ function mutate.refused(ran: mutate.Ran): boolean
   if ran.ok or ran.timed_out or ran.output:find("^test: FAIL") ~= nil or
       ran.output:find("\ntest: FAIL", 1, true) ~= nil then
     return false
+  end
+  -- A text that does not parse is told as a finding alone, by the build (4) or by the tool's rebuild of itself (3).
+  if (ran.code == 3 or ran.code == 4) and ran.output:find("%.tl:%d+:%d+: [^\n]*%([%w_]+%)") ~= nil then
+    return true
   end
   return ran.output:find("[^\n]*%([%w_]+%): [^\n]*") ~= nil and ran.output:find("refused", 1, true) ~= nil
 end
@@ -835,8 +877,8 @@ local function run_stage(work: Work, at: integer, pending: {Pending}, guard: Sig
   local reached = stage.reached
   local reaching: mut {Pending} = {}
   for _, one in ipairs(pending) do
-    -- A test that did not take the refusal's arm does the same on its mutant, so it is not run.
-    one.tests = if reached ~= nil then TestReached.of_lines(reached, one.site.first, one.site.last, stage.tests) else stage.tests end
+    -- A test that did not take a refusal's arm does the same on its mutant, so it is not run.
+    one.tests = if reached ~= nil and one.site.put == nil then TestReached.of_lines(reached, one.site.first, one.site.last, stage.tests) else stage.tests end
     if #one.tests > 0 then reaching[#reaching + 1] = one end
   end
   local caught: mut {Pending: boolean} = {}
@@ -957,7 +999,15 @@ function mutate.run(options: mutate.Options): integer
   end
   local all = mutate.sites(original)
   local chosen: mut {mutate.Site} = {}
-  if options.lines == nil then
+  local edit = options.edit
+  if edit ~= nil then
+    local site, why = mutate.edited(original, edit)
+    if site == nil then
+      log:complain("test: --mutate: " .. options.file .. " " .. why)
+      return 2
+    end
+    chosen[1] = site
+  elseif options.lines == nil then
     for _, site in ipairs(all) do
       chosen[#chosen + 1] = site
     end
@@ -975,7 +1025,7 @@ function mutate.run(options: mutate.Options): integer
     end
   end
   if #chosen == 0 then
-    print(options.file .. ": no refusal to mutate")
+    logger.log:say(options.file .. ": no refusal to mutate")
     return 0
   end
   local stages: Stages = { list = {}, named = #options.selectors > 0, unproven = false }
@@ -1029,7 +1079,7 @@ function mutate.run(options: mutate.Options): integer
     for i, stage in ipairs(stages.list) do
       sizes[i] = tostring(#stage.tests)
     end
-    local _, _ = logger.summary("test", "--mutate: " .. plural.count(#chosen, "refusal") .. " of " .. options.file ..
+    local _, _ = logger.summary("test", "--mutate: " .. (if edit ~= nil then "one edit" else plural.count(#chosen, "refusal") end) .. " of " .. options.file ..
         ", each against " .. table.concat(sizes, ", then ") .. " of the tests chosen, until one catches it")
     local counts: mut {string: integer} = {}
     local done = 0
@@ -1038,7 +1088,7 @@ function mutate.run(options: mutate.Options): integer
     local went, trouble = run_stages(work, chosen, guard, function(verdict: mutate.Verdict)
       counts[verdict.kind] = (counts[verdict.kind] or 0) + 1
       if PASSES[verdict.kind] ~= true then code = 1 end
-      print(mutate.line(options.file, verdict))
+      logger.log:say(mutate.line(options.file, verdict))
       done = done + 1
       local _, _ = logger.summary("test", "--mutate: " .. tostring(done) .. " of " .. tostring(#chosen) .. " done")
     end)

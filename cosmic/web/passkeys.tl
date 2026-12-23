@@ -474,7 +474,7 @@ function Passkeys.middleware(opts: Passkeys.Options): Types.Middleware
     if step == "/register/begin" then return register_begin(req) end
     if step == "/login/begin" then return login_begin(req) end
     local body, unread = req:text()
-    if body == nil then return Response.problem(400, unread) end
+    if body == nil then return Response.problem(400, tostring(unread)) end
     local object, wrong = Json.decode_object(body)
     if object == nil then
       return Response.problem(400, "the answer is not a JSON object: " .. tostring(wrong))

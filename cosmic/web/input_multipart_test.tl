@@ -488,7 +488,7 @@ local function test_the_body_is_read_once_and_kept()
     assert(Input.form(req).value == assert(first.value).fields, "the form is its text parts")
     assert(Input.form(req).value == Input.form(req).value)
     local bytes, why = req:bytes()
-    assert(bytes == nil and why:find("already read") ~= nil, "the spent body is no empty body")
+    assert(bytes == nil and tostring(why):find("already read") ~= nil, "the spent body is no empty body")
     assert(assert(Input.multipart(req, { max_bytes = 5 }).invalid).status == 413, "held to a later, smaller limit")
     return Web.empty()
   end)
@@ -632,7 +632,7 @@ local function test_a_later_reader_is_told_why_a_multipart_read_failed(tmp: stri
       assert(Input.multipart(req, { dir = tmp, max_bytes = max_bytes }).invalid ~= nil)
       local none, why = req:text()
       assert(none == nil)
-      told = why
+      told = tostring(why)
       return Web.empty()
     end, nil, true)
     return told

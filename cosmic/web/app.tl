@@ -174,7 +174,7 @@ end
 --- What [`App.new`] makes.
 local class Built is Types.App
   function url_for(self, name: string, params?: {string: string | integer},
-                   query?: {string:string}): string?, string
+                   query?: {string:string}): (string) | (nil, Failure)
     return self.router:reverse(name, params, query)
   end
 

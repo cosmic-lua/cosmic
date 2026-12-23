@@ -10,7 +10,6 @@ local Json = require("cosmic.json")
 local Sqlite = require("cosmic.sqlite")
 local Store = require("cosmic.store")
 local artifact = require("internal.build.artifact")
-local bare = require("internal.build.bare")
 local bom = require("internal.build.bom")
 local build_schema = require("internal.build.schema")
 local clock = require("internal.build.clock")
@@ -42,10 +41,6 @@ local function report(binary: build_schema.Build, command: string, ask: Ask, ver
     local _, _ = logger.summary("bom", detail .. ", " .. clock.took(started))
     return 0
   end
-  local function lost(why: string): integer
-    log:complain("bom: " .. bare.lost(why))
-    return bare.undone
-  end
   local rows, trouble = bom.rows(binary)
   if rows == nil then
     log:complain("bom: " .. trouble)
@@ -57,8 +52,7 @@ local function report(binary: build_schema.Build, command: string, ask: Ask, ver
       log:complain("bom: " .. notice_trouble)
       return 5
     end
-    local said, why = log:say(notices)
-    if not said then return lost(why) end
+    log:say(notices)
     return passed(plural.count(#rows, "component"))
   end
   if command == "cyclonedx" then
@@ -69,8 +63,7 @@ local function report(binary: build_schema.Build, command: string, ask: Ask, ver
     end
     local path = ask.out
     if path == nil or path == "-" then
-      local said, why = log:say(document)
-      if not said then return lost(why) end
+      log:say(document)
       return passed(plural.count(#rows, "component"))
     end
     local written, write_trouble = Fs.write_output(path, document .. "\n")
@@ -87,8 +80,7 @@ local function report(binary: build_schema.Build, command: string, ask: Ask, ver
       return 5
     end
     for _, object in ipairs(objects) do
-      local said, why = log:say(Json.encode(object)!)
-      if not said then return lost(why) end
+      log:say(Json.encode(object)!)
     end
     return passed(plural.count(#rows, "component"))
   end
@@ -98,8 +90,7 @@ local function report(binary: build_schema.Build, command: string, ask: Ask, ver
     return 5
   end
   for _, line in ipairs(lines) do
-    local said, why = log:say(line)
-    if not said then return lost(why) end
+    log:say(line)
   end
   return passed(plural.count(#rows, "component"))
 end
@@ -179,6 +170,7 @@ local function run(argv: {string}): integer
     return refuse("name the command first, as in `cosmic bom " .. file .. "`")
   end
   local ask: Ask = { out = parsed.values["-o"], json = parsed.set["--json"] == true }
+  if ask.out == "" then return refuse("-o: an empty file name") end
   if file ~= nil then return of_file(file, command, ask, started) end
   local databases = Store.databases()
   local carried = databases[#databases]

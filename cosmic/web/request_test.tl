@@ -55,7 +55,7 @@ local function test_text_refuses_a_body_that_is_not_utf8()
   local req = assert(seen[1], "expected seen[1]")
   assert(req:bytes() == "\xff\xfe")
   local text, why = req:text()
-  assert(text == nil and why:find("UTF-8", 1, true) ~= nil, why)
+  assert(text == nil and tostring(why):find("UTF-8", 1, true) ~= nil, why)
 end
 
 local function test_a_failed_body_read_answers_nil_and_why()
@@ -75,7 +75,7 @@ local function test_a_failed_body_read_answers_nil_and_why()
     headers = { host = "x" }, body = broken, length = 5 }
   assert(app.handle(raw).status == 200)
   local data, why = assert(req, "the handler never ran"):bytes()
-  assert(data == nil and why:find("over the limit", 1, true) ~= nil, why)
+  assert(data == nil and tostring(why):find("over the limit", 1, true) ~= nil, why)
 end
 
 local function test_query_decodes_once_and_refuses_a_malformed_escape()
@@ -89,7 +89,7 @@ local function test_query_decodes_once_and_refuses_a_malformed_escape()
   client:get("/items/1?a=%zz")
   local seen_2 = assert(seen[2], "expected seen[2]")
   local bad, why = seen_2:query()
-  assert(bad == nil and why:find("url:", 1, true) ~= nil, why)
+  assert(bad == nil and tostring(why):find("url:", 1, true) ~= nil, why)
 end
 
 local function test_accepts_picks_the_best_offer()
@@ -170,7 +170,7 @@ local function test_base_url_needs_trusted_hosts()
   Web.test_client(app):get("/items/1")
   local seen_1 = assert(seen[1], "expected seen[1]")
   local none, why = seen_1:base_url()
-  assert(none == nil and why:find("trusted_hosts", 1, true) ~= nil, why)
+  assert(none == nil and tostring(why):find("trusted_hosts", 1, true) ~= nil, why)
   local trusting, trusted_seen = recording({ trusted_hosts = { "testserver" } })
   Web.test_client(trusting):get("/items/1")
   local trusted_seen_1 = assert(trusted_seen[1], "expected trusted_seen[1]")
@@ -245,7 +245,7 @@ local function test_a_failed_body_read_is_remembered()
   local body: Stream.Reader = { -- checked: literal_shape
     read = function(_self: Stream.Reader, _max?: integer): (string | false) | (nil, Failure)
       reads = reads + 1
-      return nil, Failure.new("the client went away")
+      return nil, Failure.timeout("the body came too slowly")
     end,
     close = function(_self: Stream.Reader): (true) | (nil, Failure) return true end,
   }
@@ -255,7 +255,7 @@ local function test_a_failed_body_read_is_remembered()
   assert(app.handle(raw).status == 200)
   local request = assert(seen, "the handler never ran")
   local first, first_why = request:bytes()
-  assert(first == nil and first_why == "the client went away")
+  assert(first == nil and first_why.kind == "timeout" and tostring(first_why) == "the body came too slowly")
   local reads_after_first = reads
   local second, second_why = request:bytes()
   assert(second == nil and second_why == first_why, "the same failure again")

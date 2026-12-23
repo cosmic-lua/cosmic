@@ -632,15 +632,13 @@ end
 --- @param opts Url.QueryOptions | nil What [`Url.decode_query`] takes
 --- @return Types.Parsed<Url.Query> The query, or status 400
 function Input.query(req: Types.Request, opts?: Url.QueryOptions): Types.Parsed<Url.Query>
-  local q, why: Url.Query?, string
+  local q, why: Url.Query?, Failure?
   if opts == nil then
     q, why = req:query()
   else
-    local found, trouble = Url.decode_query(req.query_string, opts)
-    q, why = found, ""
-    if found == nil then why = tostring(trouble) end
+    q, why = Url.decode_query(req.query_string, opts)
   end
-  if q == nil then return { invalid = stop(400, "query", "", "malformed", why) } end
+  if q == nil then return { invalid = stop(400, "query", "", "malformed", tostring(why)) } end
   return { value = q }
 end
 

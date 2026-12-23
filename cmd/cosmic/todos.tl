@@ -10,7 +10,6 @@ local Items = require("internal.build.todo_items_cli").run
 local Json = require("cosmic.json")
 local String = require("cosmic.string")
 local Verb = require("cmd.cosmic.help.todos")
-local bare = require("internal.build.bare")
 local clock = require("internal.build.clock")
 local logger = require("internal.build.logger")
 local narrow = require("internal.build.narrow")
@@ -316,11 +315,7 @@ function verb.run(argv: {string}, at?: string, seen?: reboot.Seen): integer
   local files: mut {string:boolean} = {}
   local file_count = 0
   for _, todo in ipairs(listed) do
-    local said, why = log:say(if as_json then json_line(todo) else TerminalText.lines(todos.render(todo)) end)
-    if not said then
-      log:complain("todos: " .. bare.lost(why))
-      return bare.undone
-    end
+    log:say(if as_json then json_line(todo) else TerminalText.lines(todos.render(todo)) end)
     if files[todo.file] ~= true then
       files[todo.file] = true
       file_count = file_count + 1
