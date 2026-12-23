@@ -176,7 +176,7 @@ local TIMEOUT_NS <const> = Clock.seconds(30)
 local WAIT_NS <const> = Clock.minutes(5)
 local CALLBACK <const> = "/callback"
 
-local clip <const> = Oauth.clip
+local clip <const> = require("internal.cosmic.clip").quoted
 
 --- Whether `host` says that it is this machine: a loopback address, `localhost` or a name under it, or an
 --- unspecified address (`0.0.0.0`, `::`).
@@ -754,7 +754,7 @@ function McpOAuth.new(resource: string, opts: McpOAuth.Options): McpOAuth.Auth
       local held = tokens
       if held == nil then return nil end
       local expires = held.expires
-      if expires == nil or Clock.now_ns() // 1000000000 < expires - 30 then
+      if expires == nil or Clock.now_ns() // 1000000000 + 30 < expires then
         return "Bearer " .. held.access_token
       end
       -- One request alone spends the refresh token: a server that rotates it may revoke every token at its second use.

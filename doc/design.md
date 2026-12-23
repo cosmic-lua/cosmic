@@ -397,6 +397,13 @@ exists.
   every other token and makes every error. over 1.8 MB of the tree's
   source, lexing took 159 ms in Teal and takes 64 ms. the lexer's fuzz
   test checks that the tokens of both tile any source.
+- the Huffman code of HTTP/2 header text is the core's own, written in
+  Wuffs ([`core/hpack.wuffs`]), for the reason above and because the
+  first half holds too: a peer writes those bytes before it signs in.
+  a connection's first 8 header fields took 69 us to read in Teal and
+  take 11 us. Teal keeps the header tables and every limit. the Wuffs
+  compiler proves each index and each sum in bounds. [`doc/c.md`] says
+  how such a file is kept.
 
 the benchmark harness, not taste, moves a module across the line in
 either direction.
@@ -1051,10 +1058,8 @@ does run runs in a process of its own.
 
   it parses only what no sibling has, too. a source's parse is shared
   under the analyzer that made it and the source's hash. a boot names
-  its analyzer by the very parse it has yet to make. so it takes an
-  analyzer's parses only where the `requires` rows that analyzer found
-  name it again over this tree ([`internal/build/importer.tl`]'s
-  `shared_analyzer`).
+  its analyzer from the tree's sources, before it parses one
+  ([`internal/build/importer.tl`]'s `tree_code`).
 
   the boot bridge's own compiles share the file too, in a table of
   their own ([`core/bridge.lua`]). they are the compiler's, and every
@@ -2159,6 +2164,7 @@ with the status `proposed`.
 [`Test.policy`]: ../cosmic/test.tl
 
 [`Child.start`]: ../cosmic/child/init.tl
+[`core/hpack.wuffs`]: ../core/hpack.wuffs
 [`core/lexer.c`]: ../core/lexer.c
 [`cosmic.cbor`]: ../cosmic/cbor.tl
 [`cosmic.clock.testing`]: ../cosmic/clock/testing.tl
@@ -2199,6 +2205,7 @@ with the status `proposed`.
 [`cosmic/sandbox/policy.tl`]: ../cosmic/sandbox/policy.tl
 [`Csv.decode`]: ../cosmic/csv.tl
 [`CsvFile.read`]: ../cosmic/csv/file.tl
+[`doc/c.md`]: c.md
 [`doc/guides/project.md`]: guides/project.md
 [`doc/performance/aws-lc.md`]: performance/aws-lc.md
 [`Fs.status`]: ../cosmic/fs.tl

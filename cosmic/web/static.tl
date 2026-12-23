@@ -189,6 +189,11 @@ local function with_headers(res: Types.Response, extra: {string:string}?): Types
   return res
 end
 
+--- When `asset`'s file last changed, in nanoseconds: a file may be dated past the last moment an integer holds (2262).
+local function modified_ns(asset: Assets.Asset): integer
+  return math.min(asset.mtime, math.maxinteger // NS) * NS
+end
+
 --- The headers every response about `asset` carries.
 local function validators(asset: Assets.Asset, etag: string, control: string,
                           coding: string?): mut {string: string | {string}}
@@ -196,7 +201,7 @@ local function validators(asset: Assets.Asset, etag: string, control: string,
     ["Content-Type"] = asset.type, ["ETag"] = etag, ["Cache-Control"] = control,
     ["X-Content-Type-Options"] = "nosniff",
   }
-  if asset.mtime > 0 then headers["Last-Modified"] = Time.format_http(asset.mtime * NS) end
+  if asset.mtime > 0 then headers["Last-Modified"] = Time.format_http(modified_ns(asset)) end
   if Mime.scripted(asset.type) then
     headers["Content-Security-Policy"] = "sandbox"
   end
@@ -235,13 +240,13 @@ local function answer(req: Types.Request, asset: Assets.Asset, control: string, 
       local parsed, _ = Time.parse_http(since)
       stamp = parsed
     end
-    not_modified = stamp ~= nil and asset.mtime * NS <= stamp
+    not_modified = stamp ~= nil and modified_ns(asset) <= stamp
   end
   if not_modified then
     local res: Types.Response = { status = 304, headers = {
       ["ETag"] = etag, ["Cache-Control"] = control } }
     if asset.mtime > 0 then
-      Response.set_header(res, "Last-Modified", Time.format_http(asset.mtime * NS))
+      Response.set_header(res, "Last-Modified", Time.format_http(modified_ns(asset)))
     end
     if vary then Response.add_header(res, "Vary", "Accept-Encoding") end
     return with_headers(res, extra)

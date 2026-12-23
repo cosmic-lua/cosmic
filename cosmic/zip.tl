@@ -815,8 +815,7 @@ local function open_reader(bytes: Fs.Positional, closer: function(): (true) | (n
       cd_limit = z64_off
     end
   end
-  if cd_offset < 0 or cd_size < 0 or cd_offset + cd_size > cd_limit or
-      cd_offset + cd_size < cd_offset then
+  if cd_offset < 0 or cd_size < 0 or cd_offset > cd_limit or cd_size > cd_limit - cd_offset then
     return refuse("central directory (offset " .. tostring(cd_offset) .. ", " ..
         String.counted(cd_size, "byte") .. ") lies outside the file")
   end
@@ -1250,9 +1249,9 @@ local class EntryWriter is Zip.Writer
   mut open?: BodyWriter
 
   function add_file(self, path: string, data: string | Stream.Reader,
-                    fopts?: Zip.EntryOptions): (true) | (nil, Failure)
-    fopts = fopts or {}
-    local size = fopts.size
+                    opts?: Zip.EntryOptions): (true) | (nil, Failure)
+    opts = opts or {}
+    local size = opts.size
     if size ~= nil and size < 0 then
       error("zip: opts.size must be at least 0", 2)
     end
@@ -1261,39 +1260,39 @@ local class EntryWriter is Zip.Writer
     if path:sub(-1) == "/" then
       return nil, Failure.new("zip: a file's path ends in /: " .. path)
     end
-    return put_entry(self, path, data, fopts.method or "deflate", S_IFREG, fopts.mode or 0x1a4,
-      fopts.mtime or 0, fopts.size)
+    return put_entry(self, path, data, opts.method or "deflate", S_IFREG, opts.mode or 0x1a4,
+      opts.mtime or 0, opts.size)
   end
 
-  function file_writer(self, path: string, fopts?: Zip.EntryOptions): (Stream.Writer) | (nil, Failure)
-    fopts = fopts or {}
-    local size = fopts.size
+  function file_writer(self, path: string, opts?: Zip.EntryOptions): (Stream.Writer) | (nil, Failure)
+    opts = opts or {}
+    local size = opts.size
     if size ~= nil and size < 0 then
       error("zip: opts.size must be at least 0", 2)
     end
     if path:sub(-1) == "/" then
       return nil, Failure.new("zip: a file's path ends in /: " .. path)
     end
-    local method_name: Zip.Method = fopts.method or "deflate"
+    local method_name: Zip.Method = opts.method or "deflate"
     local refusal = refusal_of(self, path)
     if refusal ~= nil then return nil, refusal end
     local dos_date, dos_time = 0x21, 0
-    if not self.deterministic then dos_date, dos_time = unix_to_dos(fopts.mtime or 0) end
+    if not self.deterministic then dos_date, dos_time = unix_to_dos(opts.mtime or 0) end
     local st, why = begin_streamed(self, path, assert(METHOD_NUMBERS[method_name]), dos_time, dos_date, S_IFREG,
-      fopts.mode or 0x1a4, size)
+      opts.mode or 0x1a4, size)
     if st == nil then return nil, why end
     local body: BodyWriter = { owner = self, streamed = st, ended = false, outcome = nil }
     self.open = body
     return body
   end
 
-  function add_dir(self, path: string, fopts?: Zip.EntryOptions): (true) | (nil, Failure)
-    fopts = fopts or {}
+  function add_dir(self, path: string, opts?: Zip.EntryOptions): (true) | (nil, Failure)
+    opts = opts or {}
     local dirpath = if path:sub(-1) == "/" then path else path .. "/" end
-    return put_entry(self, dirpath, "", "store", S_IFDIR, fopts.mode or 0x1ed, fopts.mtime or 0)
+    return put_entry(self, dirpath, "", "store", S_IFDIR, opts.mode or 0x1ed, opts.mtime or 0)
   end
 
-  function add_symlink(self, path: string, target: string, fopts?: Zip.EntryOptions): (true) | (nil, Failure)
+  function add_symlink(self, path: string, target: string, opts?: Zip.EntryOptions): (true) | (nil, Failure)
     -- What a reader refuses an archive for, refused before it is written.
     if path:sub(-1) == "/" then
       return nil, Failure.new("zip: a symlink's path ends in /: " .. path)
@@ -1303,8 +1302,8 @@ local class EntryWriter is Zip.Writer
     end
     local refusal = nul_refusal(target, "in the target of symlink " .. path)
     if refusal ~= "" then return nil, Failure.new(refusal) end
-    fopts = fopts or {}
-    return put_entry(self, path, target, "store", S_IFLNK, fopts.mode or 0x1ff, fopts.mtime or 0)
+    opts = opts or {}
+    return put_entry(self, path, target, "store", S_IFLNK, opts.mode or 0x1ff, opts.mtime or 0)
   end
 
   function close(self): (true) | (nil, Failure)

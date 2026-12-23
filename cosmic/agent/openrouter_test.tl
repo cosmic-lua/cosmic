@@ -146,6 +146,20 @@ local function test_a_streamed_reply_is_put_back_together()
       '"cache_read_input_tokens":6,"cost":0.5,"input_tokens":4,"output_tokens":4}}', text)
 end
 
+--- Counts of tokens no request has are held to a size that adds up.
+local function test_a_reply_with_huge_token_counts_is_read()
+  for _, usage in ipairs({
+      '{"prompt_tokens":10,"completion_tokens":4,"prompt_tokens_details":{"cached_tokens":9223372036854775807,"cache_write_tokens":1}}',
+      '{"prompt_tokens":9223372036854775807,"completion_tokens":4,"prompt_tokens_details":{"cached_tokens":-1}}',
+  }) do
+    local wire = chunk('{"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}') ..
+      chunk('{"choices":[],"usage":' .. usage .. "}") .. "data: [DONE]\n\n"
+    local m = assert(OpenRouter.provider.message(reading(wire)))
+    local text = assert(Json.encode(m))
+    assert(has(text, '"output_tokens":4') and has(text, "9007199254740992"), text)
+  end
+end
+
 local function test_a_stream_that_fails_says_so()
   local failed, why = OpenRouter.provider.message(reading(chunk('{"error":{"code":429,"message":"slow down"}}')))
   assert(failed == nil and why == "the stream failed: 429: slow down", why)

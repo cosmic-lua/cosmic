@@ -1,0 +1,210 @@
+// The Huffman code of HTTP/2 header text (RFC 7541, 5.2 and Appendix B), both ways, for
+// core/hpack.c. core/hpack_wuffs.h is the C made of this file: doc/c.md says how to make it again.
+
+// The code of EOS is among the codes, which RFC 7541 5.2 refuses.
+pub status "#a string holds EOS"
+
+// What follows the last code is over 7 bits, or is not the start of EOS.
+pub status "#a string's padding is not the start of EOS"
+
+// dst has no room for what is left.
+pub status "#short output"
+
+// Each byte's code, by byte.
+pri const CODES : roarray[256] base.u32[..= 0x3FFF_FFFF] = [
+        0x0000_1FF8, 0x007F_FFD8, 0x0FFF_FFE2, 0x0FFF_FFE3, 0x0FFF_FFE4, 0x0FFF_FFE5, 0x0FFF_FFE6, 0x0FFF_FFE7,
+        0x0FFF_FFE8, 0x00FF_FFEA, 0x3FFF_FFFC, 0x0FFF_FFE9, 0x0FFF_FFEA, 0x3FFF_FFFD, 0x0FFF_FFEB, 0x0FFF_FFEC,
+        0x0FFF_FFED, 0x0FFF_FFEE, 0x0FFF_FFEF, 0x0FFF_FFF0, 0x0FFF_FFF1, 0x0FFF_FFF2, 0x3FFF_FFFE, 0x0FFF_FFF3,
+        0x0FFF_FFF4, 0x0FFF_FFF5, 0x0FFF_FFF6, 0x0FFF_FFF7, 0x0FFF_FFF8, 0x0FFF_FFF9, 0x0FFF_FFFA, 0x0FFF_FFFB,
+        0x0000_0014, 0x0000_03F8, 0x0000_03F9, 0x0000_0FFA, 0x0000_1FF9, 0x0000_0015, 0x0000_00F8, 0x0000_07FA,
+        0x0000_03FA, 0x0000_03FB, 0x0000_00F9, 0x0000_07FB, 0x0000_00FA, 0x0000_0016, 0x0000_0017, 0x0000_0018,
+        0x0000_0000, 0x0000_0001, 0x0000_0002, 0x0000_0019, 0x0000_001A, 0x0000_001B, 0x0000_001C, 0x0000_001D,
+        0x0000_001E, 0x0000_001F, 0x0000_005C, 0x0000_00FB, 0x0000_7FFC, 0x0000_0020, 0x0000_0FFB, 0x0000_03FC,
+        0x0000_1FFA, 0x0000_0021, 0x0000_005D, 0x0000_005E, 0x0000_005F, 0x0000_0060, 0x0000_0061, 0x0000_0062,
+        0x0000_0063, 0x0000_0064, 0x0000_0065, 0x0000_0066, 0x0000_0067, 0x0000_0068, 0x0000_0069, 0x0000_006A,
+        0x0000_006B, 0x0000_006C, 0x0000_006D, 0x0000_006E, 0x0000_006F, 0x0000_0070, 0x0000_0071, 0x0000_0072,
+        0x0000_00FC, 0x0000_0073, 0x0000_00FD, 0x0000_1FFB, 0x0007_FFF0, 0x0000_1FFC, 0x0000_3FFC, 0x0000_0022,
+        0x0000_7FFD, 0x0000_0003, 0x0000_0023, 0x0000_0004, 0x0000_0024, 0x0000_0005, 0x0000_0025, 0x0000_0026,
+        0x0000_0027, 0x0000_0006, 0x0000_0074, 0x0000_0075, 0x0000_0028, 0x0000_0029, 0x0000_002A, 0x0000_0007,
+        0x0000_002B, 0x0000_0076, 0x0000_002C, 0x0000_0008, 0x0000_0009, 0x0000_002D, 0x0000_0077, 0x0000_0078,
+        0x0000_0079, 0x0000_007A, 0x0000_007B, 0x0000_7FFE, 0x0000_07FC, 0x0000_3FFD, 0x0000_1FFD, 0x0FFF_FFFC,
+        0x000F_FFE6, 0x003F_FFD2, 0x000F_FFE7, 0x000F_FFE8, 0x003F_FFD3, 0x003F_FFD4, 0x003F_FFD5, 0x007F_FFD9,
+        0x003F_FFD6, 0x007F_FFDA, 0x007F_FFDB, 0x007F_FFDC, 0x007F_FFDD, 0x007F_FFDE, 0x00FF_FFEB, 0x007F_FFDF,
+        0x00FF_FFEC, 0x00FF_FFED, 0x003F_FFD7, 0x007F_FFE0, 0x00FF_FFEE, 0x007F_FFE1, 0x007F_FFE2, 0x007F_FFE3,
+        0x007F_FFE4, 0x001F_FFDC, 0x003F_FFD8, 0x007F_FFE5, 0x003F_FFD9, 0x007F_FFE6, 0x007F_FFE7, 0x00FF_FFEF,
+        0x003F_FFDA, 0x001F_FFDD, 0x000F_FFE9, 0x003F_FFDB, 0x003F_FFDC, 0x007F_FFE8, 0x007F_FFE9, 0x001F_FFDE,
+        0x007F_FFEA, 0x003F_FFDD, 0x003F_FFDE, 0x00FF_FFF0, 0x001F_FFDF, 0x003F_FFDF, 0x007F_FFEB, 0x007F_FFEC,
+        0x001F_FFE0, 0x001F_FFE1, 0x003F_FFE0, 0x001F_FFE2, 0x007F_FFED, 0x003F_FFE1, 0x007F_FFEE, 0x007F_FFEF,
+        0x000F_FFEA, 0x003F_FFE2, 0x003F_FFE3, 0x003F_FFE4, 0x007F_FFF0, 0x003F_FFE5, 0x003F_FFE6, 0x007F_FFF1,
+        0x03FF_FFE0, 0x03FF_FFE1, 0x000F_FFEB, 0x0007_FFF1, 0x003F_FFE7, 0x007F_FFF2, 0x003F_FFE8, 0x01FF_FFEC,
+        0x03FF_FFE2, 0x03FF_FFE3, 0x03FF_FFE4, 0x07FF_FFDE, 0x07FF_FFDF, 0x03FF_FFE5, 0x00FF_FFF1, 0x01FF_FFED,
+        0x0007_FFF2, 0x001F_FFE3, 0x03FF_FFE6, 0x07FF_FFE0, 0x07FF_FFE1, 0x03FF_FFE7, 0x07FF_FFE2, 0x00FF_FFF2,
+        0x001F_FFE4, 0x001F_FFE5, 0x03FF_FFE8, 0x03FF_FFE9, 0x0FFF_FFFD, 0x07FF_FFE3, 0x07FF_FFE4, 0x07FF_FFE5,
+        0x000F_FFEC, 0x00FF_FFF3, 0x000F_FFED, 0x001F_FFE6, 0x003F_FFE9, 0x001F_FFE7, 0x001F_FFE8, 0x007F_FFF3,
+        0x003F_FFEA, 0x003F_FFEB, 0x01FF_FFEE, 0x01FF_FFEF, 0x00FF_FFF4, 0x00FF_FFF5, 0x03FF_FFEA, 0x007F_FFF4,
+        0x03FF_FFEB, 0x07FF_FFE6, 0x03FF_FFEC, 0x03FF_FFED, 0x07FF_FFE7, 0x07FF_FFE8, 0x07FF_FFE9, 0x07FF_FFEA,
+        0x07FF_FFEB, 0x0FFF_FFFE, 0x07FF_FFEC, 0x07FF_FFED, 0x07FF_FFEE, 0x07FF_FFEF, 0x07FF_FFF0, 0x03FF_FFEE,
+]
+
+// How many bits each byte's code has.
+pri const LENGTHS : roarray[256] base.u8[..= 30] = [
+        13, 23, 28, 28, 28, 28, 28, 28, 28, 24, 30, 28, 28, 30, 28, 28,
+        28, 28, 28, 28, 28, 28, 30, 28, 28, 28, 28, 28, 28, 28, 28, 28,
+        6, 10, 10, 12, 13, 6, 8, 11, 10, 10, 8, 11, 8, 6, 6, 6,
+        5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 7, 8, 15, 6, 12, 10,
+        13, 6, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7,
+        7, 7, 7, 7, 7, 7, 7, 7, 8, 7, 8, 13, 19, 13, 14, 6,
+        15, 5, 6, 5, 6, 5, 6, 6, 6, 5, 7, 7, 6, 6, 6, 5,
+        6, 7, 6, 5, 5, 6, 7, 7, 7, 7, 7, 15, 11, 14, 13, 28,
+        20, 22, 20, 20, 22, 22, 22, 23, 22, 23, 23, 23, 23, 23, 24, 23,
+        24, 24, 22, 23, 24, 23, 23, 23, 23, 21, 22, 23, 22, 23, 23, 24,
+        22, 21, 20, 22, 22, 23, 23, 21, 23, 22, 22, 24, 21, 22, 23, 23,
+        21, 21, 22, 21, 23, 22, 23, 23, 20, 22, 22, 22, 23, 22, 22, 23,
+        26, 26, 20, 19, 22, 23, 22, 25, 26, 26, 26, 27, 27, 26, 24, 25,
+        19, 21, 26, 27, 27, 26, 27, 24, 21, 21, 26, 26, 28, 27, 27, 27,
+        20, 24, 20, 21, 22, 21, 21, 23, 22, 22, 25, 25, 24, 24, 26, 23,
+        26, 27, 26, 26, 27, 27, 27, 27, 27, 28, 27, 27, 27, 27, 27, 26,
+]
+
+// The bytes in the order of their codes. The code is canonical: of two codes, the longer one is the greater, read as the
+// start of a number of 30 bits, and the codes of one length are numbers in a row.
+pri const SYMBOLS : roarray[256] base.u8 = [
+        0x30, 0x31, 0x32, 0x61, 0x63, 0x65, 0x69, 0x6F, 0x73, 0x74, 0x20, 0x25, 0x2D, 0x2E, 0x2F, 0x33,
+        0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3D, 0x41, 0x5F, 0x62, 0x64, 0x66, 0x67, 0x68, 0x6C, 0x6D,
+        0x6E, 0x70, 0x72, 0x75, 0x3A, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48, 0x49, 0x4A, 0x4B, 0x4C,
+        0x4D, 0x4E, 0x4F, 0x50, 0x51, 0x52, 0x53, 0x54, 0x55, 0x56, 0x57, 0x59, 0x6A, 0x6B, 0x71, 0x76,
+        0x77, 0x78, 0x79, 0x7A, 0x26, 0x2A, 0x2C, 0x3B, 0x58, 0x5A, 0x21, 0x22, 0x28, 0x29, 0x3F, 0x27,
+        0x2B, 0x7C, 0x23, 0x3E, 0x00, 0x24, 0x40, 0x5B, 0x5D, 0x7E, 0x5E, 0x7D, 0x3C, 0x60, 0x7B, 0x5C,
+        0xC3, 0xD0, 0x80, 0x82, 0x83, 0xA2, 0xB8, 0xC2, 0xE0, 0xE2, 0x99, 0xA1, 0xA7, 0xAC, 0xB0, 0xB1,
+        0xB3, 0xD1, 0xD8, 0xD9, 0xE3, 0xE5, 0xE6, 0x81, 0x84, 0x85, 0x86, 0x88, 0x92, 0x9A, 0x9C, 0xA0,
+        0xA3, 0xA4, 0xA9, 0xAA, 0xAD, 0xB2, 0xB5, 0xB9, 0xBA, 0xBB, 0xBD, 0xBE, 0xC4, 0xC6, 0xE4, 0xE8,
+        0xE9, 0x01, 0x87, 0x89, 0x8A, 0x8B, 0x8C, 0x8D, 0x8F, 0x93, 0x95, 0x96, 0x97, 0x98, 0x9B, 0x9D,
+        0x9E, 0xA5, 0xA6, 0xA8, 0xAE, 0xAF, 0xB4, 0xB6, 0xB7, 0xBC, 0xBF, 0xC5, 0xE7, 0xEF, 0x09, 0x8E,
+        0x90, 0x91, 0x94, 0x9F, 0xAB, 0xCE, 0xD7, 0xE1, 0xEC, 0xED, 0xC7, 0xCF, 0xEA, 0xEB, 0xC0, 0xC1,
+        0xC8, 0xC9, 0xCA, 0xCD, 0xD2, 0xD5, 0xDA, 0xDB, 0xEE, 0xF0, 0xF2, 0xF3, 0xFF, 0xCB, 0xCC, 0xD3,
+        0xD4, 0xD6, 0xDD, 0xDE, 0xDF, 0xF1, 0xF4, 0xF5, 0xF6, 0xF7, 0xF8, 0xFA, 0xFB, 0xFC, 0xFD, 0xFE,
+        0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x0B, 0x0C, 0x0E, 0x0F, 0x10, 0x11, 0x12, 0x13, 0x14,
+        0x15, 0x17, 0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x1D, 0x1E, 0x1F, 0x7F, 0xDC, 0xF9, 0x0A, 0x0D, 0x16,
+]
+
+// By a length: the least number of 30 bits that starts with no code of that length or a shorter one.
+pri const LIMITS : roarray[31] base.u32[..= 0x3FFF_FFFF] = [
+        0x0000_0000, 0x0000_0000, 0x0000_0000, 0x0000_0000, 0x0000_0000, 0x1400_0000, 0x2E00_0000, 0x3E00_0000,
+        0x3F80_0000, 0x3F80_0000, 0x3FD0_0000, 0x3FE8_0000, 0x3FF0_0000, 0x3FFC_0000, 0x3FFE_0000, 0x3FFF_8000,
+        0x3FFF_8000, 0x3FFF_8000, 0x3FFF_8000, 0x3FFF_9800, 0x3FFF_B800, 0x3FFF_D200, 0x3FFF_EC00, 0x3FFF_FA80,
+        0x3FFF_FD80, 0x3FFF_FE00, 0x3FFF_FEF0, 0x3FFF_FF88, 0x3FFF_FFFC, 0x3FFF_FFFC, 0x3FFF_FFFF,
+]
+
+// By a length: what to add to a code of that length for its place in SYMBOLS, modulo 256.
+pri const OFFSETS : roarray[31] base.u8 = [
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xF6, 0xC8, 0x4C, 0x00, 0x52, 0x55, 0x58, 0x5C, 0x5E, 0x60,
+        0x00, 0x00, 0x00, 0x6F, 0x7C, 0x8E, 0xA5, 0xB9, 0xC4, 0xCE, 0xDE, 0xEF, 0xFE, 0x00, 0x01,
+]
+
+pub struct coder?(
+        // How many bytes the last decode wrote.
+        count : base.u64,
+)
+
+// decoded is how many bytes the last decode wrote.
+pub func coder.decoded() base.u64 {
+    return this.count
+}
+
+// decode writes the text whose code is src. A code has 5 bits or more, so dst needs 8 bytes for each 5 of src.
+pub func coder.decode!(dst: slice base.u8, src: roslice base.u8) base.status {
+    var s      : roslice base.u8
+    var d      : slice base.u8
+    var bits   : base.u64
+    var held   : base.u32[..= 37]
+    var next   : base.u32[..= 0x3FFF_FFFF]
+    var length : base.u32[..= 30]
+
+    s = args.src
+    d = args.dst
+    this.count = 0
+    while true {
+        while (held < 30) and (s.length() >= 1) {
+            bits = (bits ~mod<< 8) | (s[0] as base.u64)
+            s = s[1 ..]
+            held += 8
+        }
+        // next is the 30 bits that follow, with ones after the last of src.
+        if held >= 30 {
+            next = ((bits >> (held - 30)) & 0x3FFF_FFFF) as base.u32
+        } else {
+            next = (((bits ~mod<< (30 - held)) | (((1 as base.u64) << (30 - held)) - 1)) & 0x3FFF_FFFF) as base.u32
+        }
+        if next == 0x3FFF_FFFF {
+            if held >= 30 {
+                return "#a string holds EOS"
+            } else if held > 7 {
+                return "#a string's padding is not the start of EOS"
+            }
+            break
+        }
+        length = 5
+        while (length < 30) and (next >= LIMITS[length]) {
+            length += 1
+        }
+        if held < length {
+            return "#a string's padding is not the start of EOS"
+        }
+        held -= length
+        if d.length() < 1 {
+            return "#short output"
+        }
+        d[0] = SYMBOLS[((next >> (30 - length)) ~mod+ (OFFSETS[length] as base.u32)) & 0xFF]
+        d = d[1 ..]
+        this.count ~mod+= 1
+    }
+    return ok
+}
+
+// encoded_length is how many bytes encode writes for src.
+pub func coder.encoded_length(src: roslice base.u8) base.u64 {
+    var n : base.u64
+    var s : roslice base.u8
+
+    s = args.src
+    while s.length() >= 1 {
+        n ~mod+= LENGTHS[s[0]] as base.u64
+        s = s[1 ..]
+    }
+    return (n ~mod+ 7) / 8
+}
+
+// encode writes the code of src, its last byte filled with ones, the start of EOS.
+pub func coder.encode!(dst: slice base.u8, src: roslice base.u8) base.status {
+    var s    : roslice base.u8
+    var d    : slice base.u8
+    var bits : base.u64
+    var held : base.u32[..= 37]
+
+    s = args.src
+    d = args.dst
+    while s.length() >= 1 {
+        bits = (bits ~mod<< LENGTHS[s[0]]) | (CODES[s[0]] as base.u64)
+        // Never so: the loop below leaves 7 bits at most, which the compiler does not keep past it.
+        if held > 7 {
+            return "#short output"
+        }
+        held += LENGTHS[s[0]] as base.u32
+        s = s[1 ..]
+        while held >= 8 {
+            held -= 8
+            if d.length() < 1 {
+                return "#short output"
+            }
+            d[0] = ((bits >> held) & 0xFF) as base.u8
+            d = d[1 ..]
+        }
+    }
+    if (held > 0) and (held < 8) {
+        if d.length() < 1 {
+            return "#short output"
+        }
+        d[0] = (((bits ~mod<< (8 - held)) | (((1 as base.u64) << (8 - held)) - 1)) & 0xFF) as base.u8
+    }
+    return ok
+}

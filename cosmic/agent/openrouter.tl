@@ -450,8 +450,9 @@ end
 local STOPS <const>: {string: string} = { stop = "end_turn", tool_calls = "tool_use", length = "max_tokens",
   content_filter = "refusal", function_call = "tool_use" }
 
+--- A count of tokens a reply gives, held to 0 to 2^53, so that counts add up to an integer.
 local function count(v?: Json.Value): integer
-  return Json.integer_of(v) or 0
+  return math.max(0, math.min(Json.integer_of(v) or 0, 1 << 53))
 end
 
 --- What an error object says, as the provider wrote it.

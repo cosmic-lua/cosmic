@@ -92,7 +92,7 @@ local function make_app(opts: Session.Options, spec?: Web.AppSpec): Web.App
       return Web.text(Session.of(req):id())
     end),
     Web.get("/new", function(req: Web.Request): Web.Response
-      return Web.text(tostring(Session.of(req):is_new()))
+      return Web.text(tostring(Session.of(req):fresh()))
     end),
     Web.post("/login", function(req: Web.Request): Web.Response
       local handle = Session.of(req)
@@ -603,7 +603,7 @@ local function test_a_value_at_the_depth_limit_survives_and_one_past_it_raises_a
           return Web.text(tostring(Session.of(req):get(assert(req.params["key"])) ~= nil))
         end),
         Web.get("/new", function(req: Web.Request): Web.Response
-          return Web.text(tostring(Session.of(req):is_new()))
+          return Web.text(tostring(Session.of(req):fresh()))
         end),
       },
     }
