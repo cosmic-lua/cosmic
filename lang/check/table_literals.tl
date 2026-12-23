@@ -1252,7 +1252,11 @@ function TableLiterals.table_literal(ctx: Ctx, e: Ast.Table, expected: Type?): T
       if kind == "interface" then (if advised ~= nil then advised else "make the value with a class that lists " ..
           quoted(Types.decl_name(want.decl)) .. " (`class C is " .. want.decl.name .. "`)" end) else "write a value of " ..
           quoted(Types.decl_name(want.decl)) end, { show(ctx, want) })
-    TableLiterals.items_unshaped(ctx, e.items)
+    if kind == "interface" then
+      local _ = TableLiterals.literal_record(ctx, e, want)
+    else
+      TableLiterals.items_unshaped(ctx, e.items)
+    end
     return ctx.invalid
   elseif (want.tag == "array") then
     return TableLiterals.literal_array(ctx, e, want)
