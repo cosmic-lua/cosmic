@@ -103,13 +103,13 @@ local function test_each_option_sets_its_field()
   assert(letters(policy, "c") == "rwc" and letters(policy, "d") == "rwxc")
   same(ran.argv, { "prog" })
 
-  ran = run({ "--system", "--programs", "--isolate", "file", "--isolate", "proc", "--promise", "fork",
-    "--promise", "nest", "--network", "--connect", "github.com:443", "--loopback", "127.0.0.2", "--env", "HOME",
+  ran = run({ "--system", "--programs", "--isolate", "file", "--isolate", "proc", "--promise", "nest",
+    "--network", "--connect", "github.com:443", "--loopback", "127.0.0.2", "--env", "HOME",
     "--env", "TERM", "--set-env", "LANG=C", "--set-env", "EMPTY=", "--tmp", "prog" })
   policy = assert(ran.opts.policy)
   same(Sandbox.profiles(policy), { "system", "programs" })
   same(policy.isolate, { "file", "proc" })
-  same(Sandbox.calls(policy), { "fork", "nest" })
+  same(Sandbox.calls(policy), { "fork", "nest" }) -- fork is of --programs
   same(Sandbox.connects(policy), { "*:*", "github.com:443" })
   same(Sandbox.loopback(policy), { "127.0.0.2" })
   same(Sandbox.env(policy), { "HOME", "TERM" })
