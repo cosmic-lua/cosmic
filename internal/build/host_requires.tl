@@ -211,10 +211,9 @@ local record host_requires
     cpu_count?: function(): integer
     --- Whether this run's workers run sandboxed, each with a loopback of
     --- its own in its own network namespace: then `loopback` is present
-    --- (`worker`) where this process's namespace has none up, as a
-    --- sandboxed runner's may not, unless this process is refused the
-    --- sockets. Such a worker is never
-    --- root, so `root` is absent.
+    --- (`worker`) though this process's namespace may have none up, as a
+    --- sandboxed runner's, and absent where this process is refused the
+    --- sockets. Such a worker is never root, so `root` is absent.
     sandboxed_workers?: boolean
     --- Whether a worker can run sandboxed here: the runner's own
     --- [`internal.build.test_sandbox_probe`]'s `available` result. Without it `sandbox` is

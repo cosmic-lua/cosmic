@@ -346,8 +346,8 @@ end
 --- EPROTONOSUPPORT or ENOSYS, as a filter of address families gives. A
 --- network namespace with no loopback address up (EADDRNOTAVAIL) is one
 --- too, but not under `own_namespace`. There, any failure but a refusal
---- is of this process's namespace, which a child does not use. Elsewhere,
---- it cannot tell whether loopback is permitted, so it raises.
+--- says nothing of a child's namespace, so loopback is taken as permitted.
+--- Elsewhere, such a failure cannot tell, so it raises.
 --- @param kind the socket's, "TCP" or "UDP"
 --- @param why the failure
 --- @param own_namespace as [`confine.loopback_available`]'s
