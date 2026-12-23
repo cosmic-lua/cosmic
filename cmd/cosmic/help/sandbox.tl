@@ -174,8 +174,14 @@
 --- of its own for each run. Any other caller may name only itself.
 ---
 --- The program's standard streams are this program's own. It gets no
---- other descriptor except those that `--fd` names. Each standard
---- stream that is a terminal is given to the program as a terminal of
+--- other descriptor except those that `--fd` names.
+---
+--- On Linux, the program can empty and overwrite a file that it gets open
+--- for writing, also one opened to append to (`>> log`). To protect a log,
+--- use `| cat >> log`. The program can also open the other end of a pipe
+--- that the same user made, and read what others write to it.
+---
+--- Each standard stream that is a terminal is given to the program as a terminal of
 --- its own, a pty (a pipe or a file is given as it is):
 ---
 --- - What the program writes reaches the terminal as text and as the

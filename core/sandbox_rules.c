@@ -771,11 +771,10 @@ bool root_shows_no_socket (char *const *resolved, const char *const *at, int cou
  *   a standard stream is often one of them open one way.
  *
  * A directory or a regular file is refused before the start
- * (cosmic/child/hold.tl's `nest_descriptors`).
- *
- * TODO: refuse or relay an end of a pipe, once a run needs a nest program
- * kept from the other end: the program may open that one the same way,
- * where the pipe's owner may. */
+ * (cosmic/child/hold.tl's `nest_descriptors`). An end of a pipe is handed,
+ * and the program may open the other end the same way, where the pipe's
+ * owner may: a ruleset would not stop it, since Landlock governs no pipe
+ * without a name. */
 static const char *reopened_for_more (int fd) {
   struct stat st;
   int flags = fcntl(fd, F_GETFL);
