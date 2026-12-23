@@ -40,11 +40,11 @@ local record Fetch
   --- take before it calls. A table in it is no caller's, which could
   --- change it while the request waits.
   record Options
-    --- "2" for HTTP/2, over the network alone.
+    --- "2" for HTTP/2, else HTTP/1.1.
     version?: string
-    --- Opens each connection, over which the request goes as HTTP/1.1.
+    --- Opens each connection, in place of the network.
     dial?: function(host: string, port: integer): (Net.Conn) | (nil, Failure)
-    --- The unix socket each connection goes to, as HTTP/1.1 too.
+    --- The unix socket each connection goes to.
     via?: Net.Address
     --- What each connection reads, in place of a network, as HTTP/1.1:
     --- another for each attempt.
@@ -100,32 +100,6 @@ local record Fetch
     url: string
     body: Stream.Reader
   end
-end
-
---- The options a version 2 request heeds, here or in [`cosmic.http`].
---- Any other is refused, so one added to [`Http.Options`] is refused
---- until it is named here.
-local TAKEN <const>: {string: boolean} = {
-  ["body"] = true, ["body_length"] = true, ["ca"] = true, ["classical"] = true, ["connect_timeout_ns"] = true, ["decompress"] = true,
-  ["digests"] = true, ["fail_status"] = true, ["follow"] = true, ["headers"] = true, ["identity"] = true,
-  ["low_speed_bytes"] = true, ["low_speed_ns"] = true, ["max_bytes"] = true, ["max_redirects"] = true, ["method"] = true, ["pin"] = true,
-  ["redirect_protocols"] = true, ["roots"] = true, ["timeout_ns"] = true, ["version"] = true,
-  ["private_hosts"] = true, ["public_only"] = true,
-}
-
---- Why a version 2 request does not take `given`, an [`Http.Options`]:
---- the first by name of the options `TAKEN` does not hold, or a key that
---- is no name; "" where it takes them all.
-function Fetch.untaken(given: any): string
-  local members = require("cosmic.json").members(given)
-  if members.layout ~= "object" then return "http: opts.version \"2\" takes only named options" end
-  for _, key in ipairs(members.keys) do
-    local name = tostring(key)
-    if TAKEN[name] ~= true then
-      return ("http: opts.version \"2\" does not take opts.%s"):format(name)
-    end
-  end
-  return ""
 end
 
 --- How long connecting may take when `connect_timeout_ns` is nil, as curl's.
@@ -868,9 +842,6 @@ function Fetch.open(url: string, method: string, sent: Fetch.Sent, opts: Fetch.O
   if parts == nil then return nil, bad end
   if parts.scheme ~= "http" and parts.scheme ~= "https" then
     return nil, Failure.new(("http: the URL's scheme is %q, neither http nor https"):format(parts.scheme))
-  end
-  if not h1 and parts.userinfo ~= nil then
-    return nil, Failure.new("http: opts.version \"2\" sends no user info from the URL yet; send an Authorization header")
   end
   local follow = opts.follow ~= false
   local most = opts.max_redirects or 10
