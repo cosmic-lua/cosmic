@@ -638,9 +638,10 @@ store.query  The words a search matches in a note.
 
 ## discarding a failure on purpose
 
-A call that returns `nil, why` or `false, why` must be handled: `cosmic
-fix` reports a result whose failure is ignored. When the failure cannot
-matter, discard both results on purpose with `local _, _ = call()`. The
+A call that returns `nil, why` or `false, why`, or a `Failure?` alone,
+must be handled: `cosmic fix` reports a result whose failure is ignored.
+When the failure cannot matter, discard the results on purpose with
+`local _, _ = call()`, or `local _ = call()` for a `Failure?` alone. The
 usual case is a best-effort cleanup in a path that is already failing,
 such as a `ROLLBACK` after a statement fails, where the first error is
 the one to report.

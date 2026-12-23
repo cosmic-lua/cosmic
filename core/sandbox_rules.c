@@ -771,7 +771,7 @@ bool root_shows_no_socket (char *const *resolved, const char *const *at, int cou
  *   a standard stream is often one of them open one way.
  *
  * A directory or a regular file is refused before the start
- * (cosmic/child/hold.tl's `nest_descriptors`). An end of a pipe is handed,
+ * (cosmic/child/hold.tl's `refused_descriptor`). An end of a pipe is handed,
  * and the program may open the other end the same way, where the pipe's
  * owner may: a ruleset would not stop it, since Landlock governs no pipe
  * without a name. doc/threat_model.md says why streams are not relayed. */

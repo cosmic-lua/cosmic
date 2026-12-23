@@ -47,7 +47,7 @@ local record Held
   --- program, and under `nest`.
   layer?: mut {raw_process.Grant}
   --- Whether it promises `nest`, which no descriptor to a directory or to a
-  --- file open for less than both may be handed to ([`nest_descriptors`]).
+  --- file open for less than both may be handed to ([`refused_descriptor`]).
   nests: boolean
   --- The directory to start in, as a path the root of `isolate` file
   --- holds; nil to start in the caller's.
@@ -1325,8 +1325,12 @@ function Hold.make_tmp(held: Held): string
   return ""
 end
 
---- Why a descriptor the child would get cannot be handed to a `nest`
---- child, or "". Landlock, given up there, is what stopped a descriptor
+--- Why a descriptor the child would get cannot be handed to a held program, or
+--- "". A file open for appending is refused under every policy: it lets a
+--- program write anywhere in the file, since nothing keeps a program from
+--- clearing O_APPEND (fcntl) or from emptying the file (ftruncate).
+---
+--- A `nest` child is refused more. Landlock, given up there, is what stopped a descriptor
 --- reaching past itself: a directory is a way to every file beneath and
 --- above it (/proc/self/fd/N/..), and a regular file opened read-only or
 --- write-only is reopened through /proc/self/fd/N for what it was not
@@ -1335,9 +1339,10 @@ end
 --- refused, naming it. A pipe is handed, and a program that
 --- runs as its owner may open its other end, as under every policy ([`cosmic.child`]'s
 --- `fds`). A socket, a device and any descriptor opened with O_PATH are judged by the start itself (core/sandbox_rules.c's `cosmic_whole_descriptor`).
+---
 --- `slots` is `wire` in [`cosmic.child`]'s: the descriptor each child number copies, and
 --- 0 to 2 not in it are this process's own.
-function Hold.nest_descriptors(slots: {integer:integer}): string
+function Hold.refused_descriptor(slots: {integer:integer}, nests: boolean): string
   local numbers: mut {integer} = {}
   for number, _ in pairs(slots) do
     numbers[#numbers + 1] = number
@@ -1358,23 +1363,26 @@ function Hold.nest_descriptors(slots: {integer:integer}): string
     end)
     if not looked and not tostring(st):find("retained", 1, true) then error(st, 0) end
     if not looked then
+      if not nests then continue end
       return what .. " is one this runtime retains of its own (its artifact or core), which " ..
         "calls \"nest\" cannot hand a program: it is a file open for reading alone"
     end
-    if st ~= nil and st.kind == "dir" then
-      return what .. " is a directory, which calls \"nest\" cannot hand a program: " ..
-        "with Landlock given up, /proc/self/fd/" .. string.format("%d", number) .. " opens every file beneath " ..
-        "it and, by .., above it, and the root of its own holds no descriptor"
-    elseif st ~= nil and st.kind == "file" then
-      local info, _ = Fs.read("/proc/self/fdinfo/" .. tostring(fd))
-      local flags = if info ~= nil then info:match("flags:%s*(%d+)") else nil end
-      local mode = if flags ~= nil then (math.tointeger(tonumber(flags, 8)) or 0) & 3 else nil end
-      if mode ~= 2 then
+    if st ~= nil and st.kind == "file" then
+      local found, _ = sys.fd_status(fd)
+      local flags = found or 0
+      if (flags & sys.O_APPEND) ~= 0 and (flags & 3) ~= 0 then
+        return what .. " is a file open for appending, which a held program may not hold: it could clear O_APPEND, " ..
+          "or empty the file; pass a pipe, or run it with HeldRun.run (cosmic.sandbox.held_run), which pumps it"
+      elseif nests and (flags & 3) ~= 2 then
         return what .. " is a file not open for reading and writing, which promises " ..
           "\"nest\" cannot hand a program: with Landlock given up, /proc/self/fd/" ..
           string.format("%d", number) .. " reopens it for what it was not opened for wherever its owner may; " ..
           "open it O_RDWR, pass a pipe, or run it with HeldRun.run (cosmic.sandbox.held_run), which pumps it"
       end
+    elseif nests and st ~= nil and st.kind == "dir" then
+      return what .. " is a directory, which calls \"nest\" cannot hand a program: " ..
+        "with Landlock given up, /proc/self/fd/" .. string.format("%d", number) .. " opens every file beneath " ..
+        "it and, by .., above it, and the root of its own holds no descriptor"
     end
   end
   return ""
