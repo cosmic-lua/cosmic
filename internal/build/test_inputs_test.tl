@@ -32,7 +32,7 @@ end
 
 --- A declaration of what `fields` names, the rest left out.
 local function declaring(fields: Fields): PolicyRules.Declared
-  return { line = 1, reads = fields.reads or {}, host = fields.host or {},
+  return { reads = fields.reads or {}, host = fields.host or {},
     env = fields.env or {}, network = fields.network or {},
     tool = fields.tool == true, lua = fields.lua == true, nests = false,
     noexec = fields.noexec == true, store = fields.store == true,

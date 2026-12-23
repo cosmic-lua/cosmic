@@ -194,7 +194,7 @@ local function test_a_chunk_module_is_keyed_with_what_dash_e_loads(tmp: string)
   end
   assert(by_path["internal.build.standalone"]).requires = needed
   local function key_declaring(standalone: boolean): string
-    local declared: PolicyRules.Declared = { line = 1, reads = {}, host = {}, env = {},
+    local declared: PolicyRules.Declared = { reads = {}, host = {}, env = {},
       network = {}, tool = false, lua = true, nests = false, noexec = false,
       store = false, system = false, caches = {}, requires = {} }
     local m: positions.Module = { path = "suite.t_test", file = "suite/t_test.tl",

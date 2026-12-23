@@ -63,6 +63,8 @@ local LIB <const> = table.concat({
   "  return owned({ n = 3 })",
   "end",
   "",
+  "local Kin = require(\"kin\")",
+  "",
   "local record Lib",
   "  take: function(string, count?: integer): string",
   "  half: function(integer): integer",
@@ -71,10 +73,53 @@ local LIB <const> = table.concat({
   "  apply: function(function(string): string): string",
   "  owned: function(own?: Own): integer?",
   "  sound: function(): integer?",
+  "  kin: function(Kin.Kin): Kin.Kin",
+  "  hidden: function(integer, string, boolean, integer, string?): string",
+  "  own: function(): Own",
   "end",
   "",
-  "local lib: Lib = { take = take, half = half, loose = loose, boxed = boxed, apply = apply, owned = owned, sound = sound }",
+  "local record Holder",
+  "  mut kin: Kin.Kin",
+  "end",
+  "",
+  "local function kin_of(kin: Kin.Kin): Kin.Kin",
+  "  local holder: Holder = { kin = Kin.make(1) }",
+  "  holder.kin = kin",
+  "  return holder.kin",
+  "end",
+  "",
+  "local function own(): Own",
+  "  return { n = 5 }",
+  "end",
+  "",
+  "local function hidden(__cosmic_mt: integer, __cosmic_ty: string, __cosmic_tc: boolean, __cosmic_cl: integer, __fact?: string): string",
+  "  local said = __cosmic_ty .. tostring(__cosmic_mt + __cosmic_cl) .. tostring(__cosmic_tc)",
+  "  if __fact ~= nil then return said .. __fact end",
+  "  return said",
+  "end",
+  "",
+  "local lib: Lib = { take = take, half = half, loose = loose, boxed = boxed, apply = apply, owned = owned, sound = sound,",
+  "  kin = kin_of, hidden = hidden, own = own }",
   "return lib",
+  "",
+}, "\n")
+
+--- A module of the project that declares a class `lib` holds a parameter, a value returned and a field to.
+local KIN <const> = table.concat({
+  "local class Kin",
+  "  n: integer",
+  "end",
+  "",
+  "local record M",
+  "  type Kin = Kin",
+  "  make: function(n: integer): Kin",
+  "end",
+  "",
+  "function M.make(n: integer): Kin",
+  "  return { n = n }",
+  "end",
+  "",
+  "return M",
   "",
 }, "\n")
 
@@ -83,17 +128,19 @@ local LIB <const> = table.concat({
 --- its `return`; `boxed` of a float is four more, one at the chunk that calls it, one at the write to the field, one at the
 --- local that declares its type and one at the local that takes what `math.max` returns; and
 --- `apply` calls the function literal it is given, whose parameter takes its type from `apply`'s, with an integer, one
---- more row at the chunk that calls it; `owned` of a table that is no instance of the class it declares is one. The calls
+--- more row at the chunk that calls it; `owned` of a table that is no instance of the class it declares is one, and an instance
+--- of `lib`'s class where the class of `kin` is declared is three, a parameter, a field and a value returned. A function whose
+--- parameters have the names of the hooks is checked as any other. The calls
 --- are made by chunks of Lua text, which a
 --- program of the checker's grammar may `load` and pass a function to (an argument of `...: any`): the chunk is not
 --- checked against the types of the function it calls, as a library written in C would not be.
 local SUITE <const> = table.concat({
   "local Lib = require(\"lib\")",
-  "",
+  "local Kin = require(\"kin\")",
   "local function test_a_sound_call_passes()",
   "  assert(Lib.take(\"a\") == \"anil\" and Lib.take(\"b\", 2) == \"b2\" and Lib.half(7) == 3)",
-  "  assert(Lib.sound() == 3 and Lib.owned() == nil)",
-  "  assert(Lib.loose(\"x\", 1, 2) == \"x\" and Lib.loose(nil) == nil)",
+  "  assert(Lib.sound() == 3 and Lib.owned() == nil and Lib.kin(Kin.make(2)).n == 2)",
+  "  assert(Lib.loose(\"x\", 1, 2) == \"x\" and Lib.loose(nil) == nil and Lib.hidden(1, \"a\", false, 2, \"b\") == \"a3falseb\")",
   "end",
   "",
   "local function test_a_value_of_another_kind_is_found_at_the_caller_and_the_function_runs_on()",
@@ -105,6 +152,8 @@ local SUITE <const> = table.concat({
   "  assert(tostring(boxed(Lib.boxed)) == \"2.5\")",
   "  local owned = assert(load(\"local owned = ...; return owned({ n = 4 })\", \"=owned_sender\"))",
   "  assert(tostring(owned(Lib.owned)) == \"4\")",
+  "  local kin = assert(load(\"local kin, own = ...; return kin(own).n\", \"=kin_sender\"))",
+  "  assert(tostring(kin(Lib.kin, Lib.own())) == \"5\")",
   "  assert(Lib.apply(function(s) return tostring(s) end) == \"7\")",
   "end",
   "",
@@ -115,6 +164,7 @@ local function project(tmp: string): string
   local root = tmp .. "/project"
   assert(Fs.mkdirs(root))
   assert(Fs.write(root .. "/lib.tl", LIB))
+  assert(Fs.write(root .. "/kin.tl", KIN))
   assert(Fs.write(root .. "/boundary_test.tl", SUITE))
   return root
 end
@@ -133,7 +183,7 @@ local function test_a_checked_run_reports_the_parameter_that_is_false_at_the_cal
   local checked, text = invoke(root, tmp, { "--check-types" })
   assert(checked.ok, text)
   assert(text:find("test: 2 tests passed in ", 1, true) ~= nil, text)
-  assert(text:find("run-time types: 9 violations, 9 distinct, at 9 places", 1, true) ~= nil, text)
+  assert(text:find("run-time types: 12 violations, 12 distinct, at 12 places", 1, true) ~= nil, text)
 
   local rows = violations(root)
   local seen: mut {string} = {}
@@ -141,20 +191,20 @@ local function test_a_checked_run_reports_the_parameter_that_is_false_at_the_cal
     seen[#seen + 1] = table.concat(row:as_texts(), " | ")
   end
   local want = {
-    "parameter | apply_sender:1 | parameter s of function (boundary_test.tl:18) | string | integer | 1",
+    "parameter | apply_sender:1 | parameter s of function (boundary_test.tl:20) | string | integer | 1",
     "parameter | boundary_test.tl:11 | parameter name of take (lib.tl:1) | string | integer | 1",
     "parameter | boundary_test.tl:13 | parameter n of half (lib.tl:5) | integer | float | 1",
-    "parameter | boundary_test.tl:17 | parameter own of owned (lib.tl:34) | class Own|nil | table | 1",
+    "parameter | boundary_test.tl:17 | parameter own of owned (lib.tl:34) | class lib.Own|nil | table | 1",
     "parameter | boxed_sender:1 | parameter n of boxed (lib.tl:17) | integer | float | 1",
+    "parameter | kin_sender:1 | parameter kin of kin_of (lib.tl:61) | class kin.Kin | class lib.Own | 1",
     "field | lib.tl:19 | field Box.count | integer | float | 1",
     "local | lib.tl:20 | local kept | integer | float | 1",
     "local | lib.tl:21 | local most | integer | float | 1",
     "return | lib.tl:6 | return value 1 of half | integer | float | 1",
+    "field | lib.tl:63 | field Holder.kin | class kin.Kin | class lib.Own | 1",
+    "return | lib.tl:64 | return value 1 of kin_of | class kin.Kin | class lib.Own | 1",
   }
-  assert(#seen == #want, table.concat(seen, "\n"))
-  for i, line in ipairs(want) do
-    assert(seen[i] == line, seen[i])
-  end
+  assert(table.concat(seen, "\n") == table.concat(want, "\n"), table.concat(seen, "\n"))
 end
 
 --- An unchecked run writes no check: the same calls report nothing, because the Lua carries no call of the hook.
