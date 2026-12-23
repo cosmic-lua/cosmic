@@ -54,7 +54,7 @@ function Example.record_of()
   local wrong, _ = Json.decode('{"tag": "v2", "assets": [1]}')
   local _, why = RELEASE:into(wrong)
   print(why)
-  assert(why == "Entry: $.assets[0]: want string, got integer", why)
+  assert(tostring(why) == "Entry: $.assets[0]: want string, got integer", why)
 end
 
 --- Text that is JSON is decoded and checked in one call: the result is a
@@ -72,7 +72,7 @@ function Example.decode_into()
   assert(release.tag == "v1" and release.assets[1] == "lua")
   local _, shape = Shape.decode_into('{"tag": 1, "assets": []}', RELEASE.spec)
   print(shape)
-  assert(shape == "$.tag: want string, got integer", shape)
+  assert(tostring(shape) == "$.tag: want string, got integer", shape)
 end
 
 --- A value that does not fit names the first place it went wrong.
@@ -84,7 +84,7 @@ function Example.into_failure()
   local RELEASE <const> = Shape.record_of("Release")
   local _, err = Shape.into(decoded(), RELEASE.spec)
   print(err)
-  assert(err == "$.assets[0]: want integer, got string", err)
+  assert(tostring(err) == "$.assets[0]: want integer, got string", err)
 end
 
 --- `into` names the first value that does not fit, in the order the
@@ -101,7 +101,7 @@ function Example.first_failure_only()
   local release, err = Shape.into(decoded(), RELEASE.spec)
   assert(release == nil)
   print(err)
-  assert(err == "$.assets[0]: want integer, got string", err)
+  assert(tostring(err) == "$.assets[0]: want integer, got string", err)
 end
 
 --- An enumeration: a level is one of a few strings, and anything else
@@ -110,7 +110,7 @@ function Example.one_of()
   local LEVEL <const> = Shape.one_of("debug", "info", "warn")
   local _, err = Shape.into("loud", LEVEL)
   print(err)
-  assert(err == '$: want one of "debug", "info", "warn", got "loud"', err)
+  assert(tostring(err) == '$: want one of "debug", "info", "warn", got "loud"', err)
 end
 
 --- A config file refuses a key its record does not name, so a misspelled
@@ -125,7 +125,7 @@ function Example.strict()
   assert(got1 ~= nil, tostring(why1))
   local _, err = SERVER:into(got1)
   print(err)
-  assert(err == "Server: $.prot: unknown key", err)
+  assert(tostring(err) == "Server: $.prot: unknown key", err)
 end
 
 --- A map from names to numbers: `map` checks every value, and `number`
@@ -172,7 +172,7 @@ function Example.any()
   local mixed, _ = Json.decode('["a", 3]')
   local _, bad = Shape.into(mixed, NAMES)
   print(bad)
-  assert(bad == "$[1]: want string, got integer", bad)
+  assert(tostring(bad) == "$[1]: want string, got integer", bad)
 end
 
 return Example -- checked: export_not_declared

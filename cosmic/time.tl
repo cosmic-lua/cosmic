@@ -1249,19 +1249,17 @@ local function written_name(path: string): string?
   return nil
 end
 
---- The host's zone when `TZ` is unset: the carried zone the
---- /etc/localtime link names, else the one /etc/timezone names, else UTC.
---- TODO: say so when the host names a zone this binary does not carry
---- -- one IANA added since its database was built -- rather than taking
---- UTC in silence: [`local_zone`] returns no reason on this path today;
---- a warning, or a way to ask why, would carry `NEWER_ZONES`.
-local function host_zone(localtime: string, timezone: string): Time.Zone
-  local function carried(name: string?): Time.Zone?
-    if name == nil then return nil end
-    local zone, _ = zone_of(name)
-    return zone
-  end
-  return carried(linked_name(localtime)) or carried(written_name(timezone)) or Time.UTC
+--- The host's zone when `TZ` is unset: the one the /etc/localtime link
+--- names, else the one /etc/timezone names, else UTC. Nil and why where the
+--- binary does not carry the zone named: the link's is never passed over for
+--- /etc/timezone's, which may be stale.
+local function host_zone(localtime: string, timezone: string): Time.Zone?, string
+  local path, name = localtime, linked_name(localtime)
+  if name == nil then path, name = timezone, written_name(timezone) end
+  if name == nil then return Time.UTC, "" end
+  local zone, why = zone_of(name)
+  if zone == nil then return nil, path .. ": " .. why end
+  return zone, ""
 end
 
 --- `rest`, a name that is no path, less a `posix/` or `right/` before it.
@@ -1290,8 +1288,7 @@ local unset_local: mut {Time.Zone} = {}
 --- With `TZ` unset, the zone is the one the /etc/localtime link names by
 --- where it points (`.../zoneinfo/Europe/Berlin`), else the one the
 --- first line of /etc/timezone names, else UTC. An /etc/localtime that is
---- a copy rather than a link, or is missing, gives UTC unless
---- /etc/timezone says otherwise, and never a failure.
+--- a copy rather than a link, or is missing, names no zone.
 ---
 --- With `TZ` set:
 ---
@@ -1307,9 +1304,12 @@ local unset_local: mut {Time.Zone} = {}
 ---   named with no rules takes the United States', `M3.2.0,M11.1.0`, as
 ---   glibc does.
 ---
---- Nil and a [`Failure`] only for a `TZ` it cannot use: a `:Name` or path naming no
---- zone the binary carries, or a bare `TZ` that is neither a carried zone
---- nor a POSIX TZ string.
+--- Nil and a [`Failure`] where the host names a zone the binary does not carry,
+--- one IANA added since its tz database was built, say: UTC in its place would be
+--- a wrong time with nothing to show it. The link, /etc/timezone and a `TZ` of
+--- `:Name` or a path each fail so, and /etc/timezone is not read where the link
+--- names a zone. A bare `TZ` that is neither a carried zone nor a POSIX TZ string
+--- fails too.
 ---
 --- `opts.tz` stands in for `TZ` (nil reads the environment's, unless
 --- `opts.unset` reads as though it were unset), `opts.localtime` for
@@ -1335,7 +1335,9 @@ function Time.local_zone(opts?: Time.LocalOptions): (Time.Zone) | (nil, Failure)
   if tz ~= nil and tz:gsub("^:", "") == "" then
     zone = Time.UTC
   elseif tz == nil then
-    zone = host_zone(localtime, timezone)
+    local why: string
+    zone, why = host_zone(localtime, timezone)
+    if zone == nil then return refuse(why) end
   elseif tz:sub(1, 1) == ":" or tz:sub(1, 1) == "/" then
     local name = tz_name((tz:gsub("^:", "")))
     if name == nil then

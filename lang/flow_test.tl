@@ -100,6 +100,116 @@ local function test_an_assignment_takes_away_the_facts_of_its_local_from_a_merge
   assert(Flow.get(Flow.assign(g, 12, nil), "12.b") == nil)
 end
 
+local function test_an_assignment_takes_away_a_fact_that_two_levels_hold_and_shares_the_levels_that_hold_none()
+  local f = narrowed(Flow.start(), "1")
+  for i = 1, 40 do
+    f = narrowed(f, "2.f" .. tostring(i))
+  end
+  -- Local 1 is in the oldest level, and narrowed again in the newest: both go, and it is counted once.
+  local again = Flow.narrow(f, "1", store.string, store.integer)
+  assert(again.facts.count == 41 and #again.facts.levels > 1)
+  local assigned = Flow.assign(again, 1, nil)
+  assert(Flow.fact(assigned, "1") == nil and assigned.facts.count == 40 and assigned.paths == 40)
+  -- Narrowed once more, it is in the newest level alone: the others are the very tables they were.
+  local newest = Flow.assign(narrowed(assigned, "1"), 1, nil)
+  assert(newest.facts.levels[1] == assigned.facts.levels[1] and Flow.same(newest, assigned))
+end
+
+--- Takes facts of a few locals and of their fields away and gives them at random, and holds the state to a table of what
+--- it should have, each level to at least twice the size of the next, and their roots to the places in them.
+local function test_facts_given_and_taken_at_random_are_those_a_plain_table_holds()
+  local seed = 7
+  local function pick(n: integer): integer
+    seed = (seed * 1103515245 + 12345) % 2147483648
+    return seed // 65536 % n + 1
+  end
+  local f = Flow.start()
+  local model: mut {string: Types.Type} = {}
+  local function forget(root: integer)
+    for k in pairs(model) do
+      if Flow.root(k) == root then
+        model[k] = nil
+      end
+    end
+  end
+  for _ = 1, 3000 do
+    local root = pick(6)
+    local key = if pick(4) == 1 then tostring(root) else tostring(root) .. ".f" .. tostring(pick(12)) end
+    local step = pick(20)
+    if step == 1 then
+      f = Flow.assign(f, root, nil)
+      forget(root)
+    elseif step == 2 then
+      f = Flow.enter(f, { [root] = true })
+      forget(root)
+    elseif step <= 5 then
+      f = Flow.narrow(f, key, store.integer, store.integer)
+      model[key] = nil
+    else
+      local to = if pick(2) == 1 then store.boolean else store.string end
+      f = Flow.narrow(f, key, to, store.integer)
+      model[key] = to
+    end
+    local count, paths = 0, 0
+    for k, held in pairs(model) do
+      assert(Flow.fact(f, k)!.type == held, k)
+      count = count + 1
+      if k:find(".", 1, true) ~= nil then
+        paths = paths + 1
+      end
+    end
+    assert(f.facts.count == count and f.paths == paths)
+    local facts = f.facts
+    for i, level in ipairs(facts.levels) do
+      local size = 0
+      for k in pairs(level) do
+        assert(model[k] ~= nil and facts.roots[i]![Flow.root(k)] == true, k)
+        size = size + 1
+      end
+      assert(size > 0 and size == facts.sizes[i] and (i == 1 or facts.sizes[i - 1]! >= 2 * size))
+    end
+  end
+end
+
+local function test_a_removal_of_many_facts_walks_no_more_for_each_where_there_are_more()
+  -- Half of the facts are of local 1, whose first is in the oldest level.
+  local function walked(n: integer): number
+    local f = Flow.start()
+    for i = 1, n do
+      f = narrowed(f, tostring(i % 2 + 1) .. ".f" .. tostring(i))
+    end
+    local before = Flow.visits()
+    local left = Flow.assign(f, 1, nil)
+    assert(left.facts.count == n - n // 2)
+    return (Flow.visits() - before) / n
+  end
+  local few, many = walked(255), walked(4095)
+  assert(many < few * 1.2, ("%.2f facts walked for each of 4095, %.2f of 255"):format(many, few))
+end
+
+local function test_two_locals_narrowed_before_many_places_are_assigned_in_turn_without_a_walk_of_them_all()
+  local f = Flow.start()
+  for i = 1, 500 do
+    f = narrowed(f, "1.f" .. tostring(i))
+  end
+  f = narrowed(narrowed(f, "2"), "3")
+  for i = 501, 1000 do
+    f = narrowed(f, "1.f" .. tostring(i))
+  end
+  -- The first round takes both from the oldest level, which has their facts no more.
+  local before = 0
+  for round = 1, 21 do
+    if round == 2 then
+      before = Flow.visits()
+    end
+    for _, id in ipairs({ 2, 3 }) do
+      f = narrowed(Flow.assign(f, id, nil), tostring(id))
+    end
+  end
+  local each = (Flow.visits() - before) / 40
+  assert(f.facts.count == 1002 and each < 100, ("%.1f facts walked for each assignment"):format(each))
+end
+
 local function test_a_join_keeps_the_places_both_edges_hold_whichever_holds_fewer()
   local base = narrowed(narrowed(Flow.start(), "1.a"), "1.b")
   local many = base

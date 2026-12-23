@@ -108,18 +108,13 @@ local function test_the_agents_own_program_is_read_and_run()
   assert(not allows(outside, beside .. "/other", "r"))
 end
 
---- A run's mark lies in the agent's data, which no grant may reach, and is
---- granted all the same, read only; its directory and the file beside it
---- are not.
-local function test_a_marks_file_is_read_in_the_data_kept_out()
-  local dir, data = scratch(), scratch()
-  local mark = assert(Sandbox.mark(data))
-  local p = assert(Policy.of(dir, { mode = "write", network = false, grants = {}, kept_out = { data }, mark = mark }))
-  assert(allows(p, mark.marked, "r") and not allows(p, mark.marked, "w"))
-  assert(not allows(p, mark.unmarked, "r") and not allows(p, mark.dir, "r"))
-  local refused, why = Policy.of(dir, { mode = "write", network = false, grants = { mark.grant }, kept_out = { data } })
-  assert(refused == nil and why:find("which no tool may change", 1, true) ~= nil, why)
-  Sandbox.unmark(mark)
+--- A run's mark is in the policy its commands are held to, so that the
+--- run's end finds what they leave.
+local function test_a_runs_mark_is_in_its_policy()
+  local dir = scratch()
+  local mark = assert(Sandbox.mark())
+  local p = assert(Policy.of(dir, { mode = "write", network = false, grants = {}, mark = mark }))
+  assert(assert(p.setup).mark == mark)
 end
 
 --- In a checkout, the launcher is read and run too: bin, and internal/build/paths.tl that names what to run. Elsewhere

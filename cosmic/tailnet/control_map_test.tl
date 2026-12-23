@@ -36,7 +36,8 @@ local FIRST <const> = ('{"Node":%s,"Peers":[%s,%s],"Domain":"example.ts.net",' .
   '"DERPMap":{"Regions":{"1":{"RegionID":1,"RegionCode":"one","Nodes":[]},"9":null},' ..
   '"HomeParams":{"RegionScore":{"1":0.5}}},' ..
   '"UserProfiles":[{"ID":1,"LoginName":"me@example.com","DisplayName":"Me"},' ..
-  '{"ID":2,"LoginName":"two@example.com","DisplayName":"Two"},{"ID":3,"LoginName":"three@example.com",' ..
+  '{"ID":2,"LoginName":"two@example.com","DisplayName":"Two",' ..
+  '"ProfilePicURL":"https://example.com/two.png"},{"ID":3,"LoginName":"three@example.com",' ..
   '"DisplayName":"Three"},{"ID":5,"LoginName":"five@example.com","DisplayName":"Five"}],' ..
   '"PacketFilter":[{"SrcIPs":["*"],"DstPorts":[{"IP":"*","Ports":{"First":0,"Last":65535}}]}],' ..
   '"DNSConfig":{"Domains":["example.ts.net"]}}'):format(SELF, peer(5, 5, '"DERP":"127.3.3.40:5"'),
@@ -80,6 +81,8 @@ local function test_the_first_response_is_the_whole_map()
   assert(m.self.id == 1 and m.self.name == "me.example.ts.net." and m.self.hostname == "me")
   assert(m.self.key == raw(1) and m.self.machine == raw(200) and m.self.home_derp == 1)
   assert(m.node_key == raw(1) and m.machine_key == raw(200))
+  assert(table.concat(m.self.ips, ",") == "100.64.0.1,fd7a:115c:a1e0::1")
+  assert(m.self.ip_bytes[1] == "\100\64\0\1" and #m.self.ip_bytes == 2 and #m.self.ip_bytes[2]! == 16)
   assert(#m.self.addresses == 2 and m.self.allowed_ips[2] == "fd7a:115c:a1e0::1/128")
   assert(ids(m) == "2,5", ids(m))
   local two, five = m.peers[1]!, m.peers[2]!
@@ -91,6 +94,7 @@ local function test_the_first_response_is_the_whole_map()
   assert(m.domain == "example.ts.net")
   -- Only the profiles the self node and the peers name are kept.
   assert(m.user_profiles[1]!.login_name == "me@example.com" and m.user_profiles[2] ~= nil)
+  assert(m.user_profiles[1]!.picture_url == nil and m.user_profiles[2]!.picture_url == "https://example.com/two.png")
   assert(m.user_profiles[5]!.display_name == "Five" and m.user_profiles[3] == nil)
   local regions = assert(m.derp_map!.regions)
   assert(regions[1] ~= nil and regions[9] == nil, "a null region is dropped")
@@ -192,6 +196,8 @@ local function test_a_bad_response_changes_nothing()
     '{"PeersRemoved":["two"]}',
     '{"PeersChangedPatch":[{"NodeID":2,"Endpoints":"x"}],"PeersRemoved":[5]}',
     '{"Node":{"ID":1}}',
+    '{"PeersChanged":[' .. peer(9, 9):gsub("100%.64%.0%.9/32", "100.64.0/32") .. '],"PeersRemoved":[2]}',
+    '{"DERPMap":{"Regions":{"one":{"RegionID":1}}},"PeersRemoved":[2]}',
     '{"Domain":7}',
     '{"ControlTime":7}',
     '{"OnlineChange":{"2":"yes"}}',

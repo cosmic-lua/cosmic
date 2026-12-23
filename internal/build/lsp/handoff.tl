@@ -183,7 +183,7 @@ function handoff.take(home: string, file?: string): handoff.Session?, string
   if text == nil then return nil, "the session handed over: " .. tostring(read_trouble) end
   local _, _ = Fs.remove(path)
   local session, trouble = SESSION:decode_into(text)
-  if session == nil then return nil, path .. ": " .. trouble end
+  if session == nil then return nil, path .. ": " .. tostring(trouble) end
   if session.version ~= VERSION then
     return nil, path .. ": version " .. tostring(session.version) .. ", not " .. tostring(VERSION)
   end

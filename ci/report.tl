@@ -221,7 +221,7 @@ local ARTIFACTS <const> = Shape.record_of("ArtifactsAnswer")
 --- first), without their jobs or suites.
 function Report.runs(text: string): {Report.Run}
   local answer, why = RUNS:decode_into(text)
-  assert(answer ~= nil, "the runs list: " .. why)
+  assert(answer ~= nil, "the runs list: " .. tostring(why))
   local out: mut {Report.Run} = {}
   for _, run in ipairs(answer.workflow_runs) do
     out[#out + 1] = { id = tostring(run.id), event = run.event,
@@ -236,7 +236,7 @@ end
 --- steps, slowest first.
 function Report.jobs(text: string): {Report.Job}
   local answer, why = JOBS:decode_into(text)
-  assert(answer ~= nil, "the jobs list: " .. why)
+  assert(answer ~= nil, "the jobs list: " .. tostring(why))
   local out: mut {Report.Job} = {}
   for _, job in ipairs(answer.jobs) do
     local steps: mut {Report.Step} = {}
@@ -258,7 +258,7 @@ end
 --- the newest (by `created_at`), which a run's latest attempt uploaded.
 function Report.driver_artifacts(text: string): {Report.Artifact}
   local answer, why = ARTIFACTS:decode_into(text)
-  assert(answer ~= nil, "the artifacts list: " .. why)
+  assert(answer ~= nil, "the artifacts list: " .. tostring(why))
   local newest: mut {string:Report.Artifact} = {}
   local names: mut {string} = {}
   for _, artifact in ipairs(answer.artifacts) do

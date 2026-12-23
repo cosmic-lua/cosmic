@@ -30,7 +30,7 @@ local record CompileReads
     --- What stands for its whole text: its slot, its kind and its hash.
     line: string
     requires: {string}
-    --- [`ShapeKey.reads`]'s text; one with no line `u`, or "", for a source that is read whole.
+    --- [`ShapeKey.reads`]'s text; "" for a source that is read whole.
     reads: string
   end
 
@@ -83,21 +83,6 @@ end
 
 local function node_of(text: string): Node
   return { text = text, to = {}, place = 0, low = 0 }
-end
-
---- The modules that the checker reads for `source`: those it requires, and those its templates' stages name, which the build
---- writes a `require` of.
-local function led_to(source: CompileReads.Source): {string}
-  local line = ("\n" .. source.reads):match("\ns\t([^\n]*)")
-  if line == nil then return source.requires end
-  local out: mut {string} = {}
-  for _, name in ipairs(source.requires) do
-    out[#out + 1] = name
-  end
-  for name in line:gmatch("[^\t]+") do
-    out[#out + 1] = name
-  end
-  return out
 end
 
 --- The words of `text` between tabs, from the field `from`.
@@ -203,7 +188,7 @@ function CompileReads.over(resolve: CompileReads.Resolve): function(slot: string
     -- One that cannot be read is refused where it is read.
     local source, _ = resolve(name, name)
     if source ~= nil then
-      for _, required in ipairs(led_to(source)) do
+      for _, required in ipairs(source.requires) do
         low = math.min(low, find_circles(required) or low)
       end
     end
@@ -274,7 +259,7 @@ function CompileReads.over(resolve: CompileReads.Resolve): function(slot: string
       local none = node_of("none\n" .. name)
       return { whole = none, head = none, named = {} }, ""
     end
-    local requires = led_to(source)
+    local requires = source.requires
     local circle = circle_of(name)
     if source.reads:sub(1, 2) ~= "u\t" then
       local whole = node_of(circle .. source.line)
@@ -354,7 +339,7 @@ function CompileReads.over(resolve: CompileReads.Resolve): function(slot: string
     if source == nil then
       return nil, if trouble ~= "" then trouble else "there is no module " .. name end
     end
-    local requires = led_to(source)
+    local requires = source.requires
     local uses = source.reads:match("^u\t([^\n]*)")
     local root = node_of(circle_of(name) .. source.line)
     root.leads = function(): {Node}?, string

@@ -1829,6 +1829,7 @@ local Doc = require("cosmic.doc")
 local Flags = require("cosmic.flags")
 local Store = require("cosmic.store")
 local Test = require("cosmic.test")
+local Testing = require("cosmic.flags.testing")
 local Till = require("till")
 
 Test.policy { store_text = true }
@@ -1869,6 +1870,15 @@ end
 local function test_docs_finds_a_command_by_a_word_of_its_page()
   local ran = assert(Till.run({ "docs", "newest" }))
   assert(ran.help:find("Commands.journal", 1, true) ~= nil, ran.help)
+end
+
+local function test_a_check_of_the_commands_reads_their_pages()
+  local paged: Testing.Checks = { program = "till", documented = { pages = "commands" } }
+  local ring, journal, void = Commands.ring, Commands.journal, Commands.void
+  Testing.check({ ring = ring, journal = journal, void = void }, paged)
+  local given = { ring = ring, refund = { about = "give the money back" } }
+  Test.raises(function() Testing.check(given, paged) end, "till refund has no page")
+  Testing.check(given, { ...paged, plain = { refund = true } })
 end
 ]]
 
@@ -2392,7 +2402,7 @@ end
 local function test_a_projects_test_of_its_help_reads_the_documentation_it_declares(tmp: string)
   write_till(tmp)
   local ran = verbs_fixture.run(tmp, { "test" })
-  assert(ran.code == 0 and ran.stdout:find("5 tests passed", 1, true) ~= nil, ran.stdout .. ran.stderr)
+  assert(ran.code == 0 and ran.stdout:find("6 tests passed", 1, true) ~= nil, ran.stdout .. ran.stderr)
 end
 
 --- A tool that carries a core for each of three systems, stood in by byte strings that no machine runs: it
