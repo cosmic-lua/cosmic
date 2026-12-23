@@ -116,6 +116,10 @@ local function test_a_class_is_named_and_beside_another_table_is_a_table()
   assert(as_value ~= nil and as_value.classes == nil)
   local optional = Boundaries.kinds(w.store:optional(file))
   assert(optional ~= nil and optional.classes ~= nil and #optional.classes == 1)
+  -- A spec is split at these characters, which the path of a module may hold.
+  local odd = w.store:declare("class", "a;b|c", { "Odd" }, 0)
+  w.store:define(odd, { tparams = {}, supers = {}, fields = {}, methods = {}, values = {} })
+  same(spec(w.store:named(odd)), "class a,b,c.Odd")
   -- The values of a schema are the database's handles, which are no instances of its table.
   local schema = w.store:declare("class", "m", { "Notes" }, 0)
   w.store:define(schema, { tparams = {}, supers = {}, fields = {}, methods = {}, values = {}, schema = "" })

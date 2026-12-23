@@ -54,7 +54,8 @@ local record Boundaries
   --- the `classes`, by its [`Boundaries.class_name`].
   spec: function(kinds: Kinds?): string
 
-  --- The name a checked run knows the class `decl` by: its module's and its own, which no other declaration has.
+  --- The name a checked run knows the class `decl` by: its module's and its own, with "," for a character that ends a word
+  --- of a spec.
   class_name: function(decl: Types.Decl): string
 end
 
@@ -229,7 +230,7 @@ function Boundaries.kinds(t: Types.Type): Boundaries.Kinds?
 end
 
 function Boundaries.class_name(decl: Types.Decl): string
-  return decl.module .. "." .. decl.name
+  return (decl.module:gsub("[;|]", ",")) .. "." .. decl.name
 end
 
 function Boundaries.spec(kinds: Boundaries.Kinds?): string

@@ -289,11 +289,14 @@ function BoundaryChecks.written(rows: {Check.Boundary}, file: string, line: inte
 end
 
 --- Adds to `fields` what names each class of `decls` to the run, by the id of its `class` statement. A `schema` is left
---- out: its values are handles of the database, which no check holds to a class.
+--- out: its values are handles of the database, which no check holds to a class. So is a class declared in a block, whose
+--- module is written `<module>@<id>`: the checker takes no literal of one, and the run would keep a table of it, and what
+--- its methods hold, for each time the block ran.
 local function name_classes(fields: mut {integer: string}, decls: {integer: Types.Decl})
   for id, decl in pairs(decls) do
     local body = decl.body
-    if decl.kind == "class" and #decl.names == 1 and (body == nil or body.schema == nil) then
+    if decl.kind == "class" and #decl.names == 1 and decl.module:find("@", 1, true) == nil and
+        (body == nil or body.schema == nil) then
       fields[id] = "if _ENV.__cosmic_tc then _ENV.__cosmic_cl[" .. decl.name .. "] = " ..
         quoted(Boundaries.class_name(decl)) .. " end"
     end

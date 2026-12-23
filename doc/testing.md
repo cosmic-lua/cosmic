@@ -1048,8 +1048,8 @@ those not checked are:
 - an assignment to a `local` after its declaration
 - a value typed `any`, a type variable or `Coroutine`
 
-A check compares the kind of the value, and that an integer of an enum is
-one of its members. So it does not see a wrong element of an array, a
+A check compares the kind of the value, that an integer of an enum is one
+of its members, and that a table is an instance of the class declared. So it does not see a wrong element of an array, a
 string that its enum does not have, or a table of another shape than its
 record's. A table of a metatable the run has no name for (one that a test
 made, or of a class whose module loaded before the hooks) passes for an

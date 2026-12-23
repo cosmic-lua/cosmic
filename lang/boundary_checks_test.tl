@@ -3,6 +3,7 @@
 --- does with the statements is in [`lang.codegen_test`]; the run end to end in [`internal.build.boundary_hook_tool_test`].
 local BoundaryChecks = require("lang.boundary_checks")
 local Boundaries = require("lang.boundaries")
+local Codegen = require("lang.codegen")
 local Hash = require("cosmic.hash")
 local Programs = require("lang.check_programs")
 local Test = require("cosmic.test")
@@ -178,17 +179,24 @@ local function test_a_class_the_code_cannot_name_is_checked_too()
   assert(next(checks_of(stored).fields) == nil)
 end
 
---- A class declared in a function has a name of its own, apart from a class of its name elsewhere in the module, and the
---- name its statement gives is the one the checks read.
-local function test_a_class_of_a_function_has_a_name_of_its_own()
-  local source = "local class C\n  n: integer\nend\ndo\n  local class C\n    s: string\n  end\n  local function f(c: C) end\nend\n"
-  local read = assert(statement_of(source, "f"):match('_cl%[@c%] ~= "([^"]+)"'))
-  assert(read ~= "t.C", read)
-  local given = false
-  for _, each in pairs(checks_of(source).fields) do
-    given = given or each:find('"' .. read .. '"', 1, true) ~= nil
-  end
-  assert(given, read)
+--- A run that named a class declared in a block would keep the table of each time the block ran, and what its methods hold.
+local function test_a_class_of_a_block_is_not_named_to_the_run()
+  local source = "do\n  local class C\n    s: string\n  end\n  local function f(c: C) end\nend\n"
+  assert(next(checks_of(source).fields) == nil)
+  assert(statement_of(source, "f"):find('_ENV.__cosmic_cl[@c] ~= "t@', 1, true) ~= nil)
+end
+
+--- What names a class follows its last method, on the line of its `end`, and no line moves.
+local function test_a_class_is_named_after_its_methods_and_no_line_moves()
+  local source = "local class Box<T>\n  v: T\n  function get(self): T\n    return self.v\n  end\nend\nlocal after = 1\n"
+  local checks, run = checks_of(source)
+  local with = Codegen.generate(run.chunk, run.scoped, { fields = checks.fields }).text
+  local without = Codegen.generate(run.chunk, run.scoped).text
+  local named = ' if _ENV.__cosmic_tc then _ENV.__cosmic_cl[Box] = "t.Box" end'
+  local at, last = with:find(named, 1, true)
+  assert(at ~= nil and last ~= nil, with)
+  assert(with:sub(1, at - 1) .. with:sub(last + 1) == without, with)
+  assert(with:sub(last + 1):find("^\n+local after") ~= nil, with)
 end
 
 local function test_a_return_a_field_and_a_local_are_held_to_a_class()
