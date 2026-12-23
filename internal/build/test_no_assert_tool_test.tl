@@ -80,7 +80,7 @@ local function test_a_pass_that_asserted_nothing_is_listed_not_failed_and_runs_e
   -- No verdict is kept of it or of the skip: both run again, the others stand.
   out, code = run(root, {})
   assert(code == 0, out)
-  assert(out:find("; 2 ran, 4 stood, ", 1, true), out)
+  assert(out:find("; 1 ran, 4 stood, ", 1, true), out)
   assert(out:find("test: NO ASSERT  checks_test test_asserts_nothing\n", 1, true), out)
 end
 

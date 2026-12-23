@@ -35,6 +35,7 @@ local Usage = require("cosmic.doc.usage")
 local Pages = require("cosmic.doc.pages")
 local Members = require("cosmic.doc.members")
 local Resolve = require("cosmic.doc.resolve")
+local Declared = require("cosmic.doc.declared")
 local NOTE_LIMIT = Search.NOTE_LIMIT
 local across = Usage.across
 local clipped = Search.clipped
@@ -82,6 +83,7 @@ local record Doc
   type Taking = Types.Taking
   type Use = Types.Use
   type Unused = Types.Unused
+  type Source = Types.Source
 end
 
 --- Whether `db` holds documentation at all: what a caller asks of a database before it lists it among a view's,
@@ -579,6 +581,20 @@ function Doc.unused(view: Doc.View): ({Doc.Unused}) | (nil, Failure)
   local found, trouble = Usage.unused_across(view)
   if found == nil then return nil, Failure.new(trouble) end
   return found
+end
+
+--- Each declaration of `name` in the Teal files `paths`, with the comment above it, as the files hold it now: it reads
+--- the files alone, no database, so a declaration no build has seen is found too, and one that is private. `name` is a
+--- function, a method, a type or a file's own variable, whole ([`Shell.Hit`]) or by its last part (`Hit`).
+--- None where nothing declares it; where only others of its last part are declared, a failure that names them. It goes
+--- by the layout `cosmic fix` gives a file: a declaration ends at the first `end` of its own indent. A record's field, a
+--- function assigned to a field and the second name of a `local a, b` are no declarations here.
+---
+---     for _, at in ipairs(assert(Doc.source("Doc.source", { "cosmic/doc/init.tl" }))) do
+---       print(at.path .. ":" .. tostring(at.first), at.text)
+---     end
+function Doc.source(name: string, paths: {string}): (mut {Doc.Source}) | (nil, Failure)
+  return Declared.source(name, paths)
 end
 
 --- The exported functions that take a parameter named `word`, as their signatures write it: what a module named for a

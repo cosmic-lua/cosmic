@@ -105,8 +105,8 @@ local CASES <const>: {Case} = {
   },
   {
     name = "a policy outside a test", file = "p.tl", kind = "module",
-    refused = "2:1: test.policy: only a test or example module declares what its tests read; call it in each test " ..
-      "module that requires this one",
+    refused = "2:1: test.policy: only a test or example module declares what its tests read (policy_unread): " ..
+      "move the call to each test module that requires this one",
     required = 'cosmic.test@1:22', text = 'local Test = require("cosmic.test")\nTest.policy{}\nreturn {}\n',
   },
   {
