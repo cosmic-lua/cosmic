@@ -47,15 +47,16 @@ local function test_a_frame_of_a_numbered_chunk_is_shown_at_the_line_its_functio
   assert(guide == "  doc.x: in function <doc.x:40>", guide)
 end
 
+--- The lines `runs` spells, the last of them `largest`, as a report's are read.
+local function lines_of(runs: string, largest: integer): worker.Lines
+  return { runs = runs, largest = largest }
+end
+
 --- The hits of `files` modules of `lines` lines each, none of them a file that turns on the processor.
-local function module_hits(files: integer, lines: integer): {string:{integer:boolean}}
-  local hits: mut {string:mut {integer:boolean}} = {}
+local function module_hits(files: integer, lines: integer): {string:worker.Lines}
+  local hits: mut {string:worker.Lines} = {}
   for file = 1, files do
-    local per_line: mut {integer:boolean} = {}
-    for line = 1, lines do
-      per_line[line] = true
-    end
-    hits["internal.build.module_" .. tostring(file)] = per_line
+    hits["internal.build.module_" .. tostring(file)] = lines_of("1+" .. tostring(lines - 1), lines)
   end
   return hits
 end
@@ -68,8 +69,8 @@ local function test_the_feature_check_reads_the_lines_of_the_files_that_turn_on_
     { key = "core/crypto.c:sha", path = "core/crypto.c", lines = { 40 }, why = "chooses SHA by the processor" },
     { key = "core/vector.c:dot", path = "core/vector.c", lines = { 7 }, why = "chooses a dot product by the processor" },
   }
-  local loading: mut {string:{integer:boolean}} = { ["core/crypto.c"] = { [3] = true, [11] = true }, ["internal.build.lib"] = { [10] = true } }
-  local ran: mut {string:{integer:boolean}} = { ["core/crypto.c"] = { [40] = true }, ["core/other.c"] = { [7] = true } }
+  local loading: {string:worker.Lines} = { ["core/crypto.c"] = lines_of("3,11", 11), ["internal.build.lib"] = lines_of("10", 10) }
+  local ran: {string:worker.Lines} = { ["core/crypto.c"] = lines_of("40", 40), ["core/other.c"] = lines_of("7", 7) }
   local reached = test.reached(reaches, loading, ran)
   local crypto = assert(reached["core/crypto.c"])
   assert(crypto[3] == true and crypto[11] == true and crypto[40] == true, "a line of the load or of the test was left out")
@@ -80,7 +81,7 @@ local function test_the_feature_check_reads_the_lines_of_the_files_that_turn_on_
   local said = dispatch_sites.failure(reaches, reached)
   assert(said == dispatch_sites.failure(reaches, whole) and said:find("core/crypto.c:aes", 1, true) ~= nil and
       said:find("core/crypto.c:sha", 1, true) ~= nil and said:find("core/vector.c", 1, true) == nil, said)
-  assert(dispatch_sites.failure(reaches, test.reached(reaches, { ["internal.build.lib"] = { [10] = true } }, {})) == "")
+  assert(dispatch_sites.failure(reaches, test.reached(reaches, { ["internal.build.lib"] = lines_of("10", 10) }, {})) == "")
 end
 
 --- Four times the modules a worker loaded cost the check no more: it folded every line of every one of them, for

@@ -694,55 +694,86 @@ static int read_digits (const char *s, size_t len, size_t *at, lua_Integer *valu
   return 1;
 }
 
-/* `line_set(text, longest)`: the set of the integers `text` spells as
- * `runs` writes them, the largest of them, and whether `text` is as `runs`
- * would write that set: ascending, no run that could be joined to the one
- * before it, no `+0`, no leading zero. Nil where `text` is empty or no such
- * list, or a run counts `longest` or more past its first. */
-static int text_line_set (lua_State *L) {
-  size_t len = 0;
+/* Reads the item of `s` at `*at`, one of a list of lines as `runs` writes
+ * it, and moves `*at` to the next, or to `len` past the last. False where
+ * there is no such item: one that is no number or run of fewer than
+ * `longest` past its first, or is spelled otherwise than `runs` does (a
+ * leading zero, a `+0`), or begins at or before the line after `last`, the
+ * last line of the item before it, which `runs` would have joined to it. */
+static int read_run (const char *s, size_t len, size_t *at, lua_Integer last, lua_Integer longest,
+                     lua_Integer *from, lua_Integer *to) {
+  size_t low_at = *at;
+  lua_Integer count = 0;
+  if (!read_digits(s, len, at, from)) return 0;
+  if (*at - low_at > 1 && s[low_at] == '0') return 0;
+  if (*at < len && s[*at] == '+') {
+    size_t more_at = ++*at;
+    if (!read_digits(s, len, at, &count) || s[more_at] == '0') return 0;
+  }
+  if (count >= longest || *from > LUA_MAXINTEGER - count || *from - 1 <= last) return 0;
+  *to = *from + count;
+  if (*at == len) return 1;
+  if (s[*at] != ',' || *at + 1 == len) return 0;
+  ++*at;
+  return 1;
+}
+
+/* `runs_end(text, longest)`: the last and largest line of `text`, a list of
+ * lines from 0 up as `runs` writes a set of them, one line or more. Nil
+ * where `text` is no such list, or a run counts `longest` or more past its
+ * first. */
+static int text_runs_end (lua_State *L) {
+  size_t len = 0, at = 0;
   const char *s = luaL_checklstring(L, 1, &len);
-  lua_Integer longest = luaL_checkinteger(L, 2);
-  if (len == 0) {
-    lua_pushnil(L);
-    return 1;
-  }
-  lua_newtable(L);
-  int canonical = 1;
-  lua_Integer last = LUA_MININTEGER, highest = LUA_MININTEGER;
-  size_t at = 0;
-  for (;;) {
-    size_t low_at = at, more_at = 0;
-    lua_Integer from = 0, count = 0;
-    if (!read_digits(s, len, &at, &from)) goto refused;
-    size_t low_len = at - low_at, more_len = 0;
-    int plus = at < len && s[at] == '+';
-    if (plus) {
-      more_at = ++at;
-      if (!read_digits(s, len, &at, &count)) goto refused;
-      more_len = at - more_at;
+  lua_Integer longest = luaL_checkinteger(L, 2), from = 0, last = -2;
+  do {
+    if (!read_run(s, len, &at, last, longest, &from, &last)) {
+      lua_pushnil(L);
+      return 1;
     }
-    if (count >= longest || from > LUA_MAXINTEGER - count) goto refused;
-    if (from - 1 <= last || (plus && count == 0) || (low_len > 1 && s[low_at] == '0') ||
-        (more_len > 1 && s[more_at] == '0'))
-      canonical = 0;
-    lua_Integer to = from + count;
-    last = to;
-    if (to > highest) highest = to;
+  } while (at < len);
+  lua_pushinteger(L, last);
+  return 1;
+}
+
+/* `add_runs(set, text, base, places)`: puts each line of `text`, a list
+ * `runs_end` took, in the table `set` as a key whose value is true. Where
+ * `places` is given, a line past `base` is not itself put there but the
+ * integer the table `places` holds at the line less `base`. Returns the
+ * first of those `places` holds no integer for, which are left out, or nil.
+ * An error where `text` is no list of lines: the lines before the fault are
+ * then in `set`. */
+static int text_add_runs (lua_State *L) {
+  size_t len = 0, at = 0;
+  luaL_checktype(L, 1, LUA_TTABLE);
+  const char *s = luaL_checklstring(L, 2, &len);
+  int placing = !lua_isnoneornil(L, 4);
+  lua_Integer base = placing ? luaL_checkinteger(L, 3) : LUA_MAXINTEGER;
+  if (placing) luaL_checktype(L, 4, LUA_TTABLE);
+  luaL_argcheck(L, base >= 0, 3, "below 0");
+  lua_Integer from = 0, last = -2, missed = -1;
+  lua_settop(L, 4);
+  do {
+    if (!read_run(s, len, &at, last, LUA_MAXINTEGER, &from, &last))
+      return luaL_argerror(L, 2, "not a list of lines");
     for (lua_Integer line = from;; line++) {
-      lua_pushboolean(L, 1);
-      lua_rawseti(L, -2, line);
-      if (line == to) break;
+      lua_Integer put = line;
+      int is_place = 1;
+      if (line > base) {
+        lua_rawgeti(L, 4, line - base);
+        put = lua_tointegerx(L, -1, &is_place);
+        lua_pop(L, 1);
+        if (!is_place && missed < 0) missed = line;
+      }
+      if (is_place) {
+        lua_pushboolean(L, 1);
+        lua_rawseti(L, 1, put);
+      }
+      if (line == last) break;
     }
-    if (at == len) break;
-    if (s[at] != ',' || at + 1 == len) goto refused;
-    at++;
-  }
-  lua_pushinteger(L, highest);
-  lua_pushboolean(L, canonical);
-  return 3;
-  refused:
-  lua_pushnil(L);
+  } while (at < len);
+  if (missed < 0) lua_pushnil(L);
+  else lua_pushinteger(L, missed);
   return 1;
 }
 
@@ -1210,19 +1241,20 @@ static int text_slices (lua_State *L) {
 }
 
 static const luaL_Reg module[] = {
+  {"add_runs", text_add_runs},
   {"base64", text_base64},
   {"hex", text_hex},
   {"http_controls", text_http_controls},
   {"http_field_lines", text_http_field_lines},
   {"http_fields", text_http_fields},
   {"http_token", text_http_token},
-  {"line_set", text_line_set},
   {"lines", text_lines},
   {"mask", text_mask},
   {"newlines", text_newlines},
   {"packed", text_packed},
   {"query_pair", text_query_pair},
   {"runs", text_runs},
+  {"runs_end", text_runs_end},
   {"slices", text_slices},
   {"sort", text_sort},
   {"unbase64", text_unbase64},

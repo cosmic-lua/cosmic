@@ -8,6 +8,7 @@ local Context = require("lang.check.context")
 local Naming = require("lang.check.naming")
 local Names = require("lang.check.names")
 local Tests = require("lang.check.tests")
+local Unfilled = require("lang.check.unfilled")
 local type Type = Types.Type
 local type Fn = Types.Fn
 local type Alt = Types.Alt
@@ -240,17 +241,9 @@ local function read_at_creation(ctx: Ctx, fn_id: integer, whole: Ast.Node)
   end
 end
 
---- Checks a function body: its parameters are the variables of the types in `ft`, its `return`s are checked against
---- `ft`'s return list. `names` are the type parameters of a generic function, for display. The body starts from the
---- facts of the code around it that hold inside it ([`Flow.State`]'s `enter`), and a function that returns values
---- reaches its end only where the flow does not.
-function Functions.function_body(ctx: Ctx, params: {Ast.Param}, body: Ast.Block, ft: Type, names: {string}, whole: Ast.Node,
-                                 declared: boolean, fn_id: integer, owner: string)
-  read_at_creation(ctx, fn_id, whole)
-  if ctx.quiet > 0 then
-    -- A pass that is settling a loop reports nothing, and a function's body changes nothing of the code around it.
-    return
-  end
+--- Walks the function body that [`Functions.function_body`] checks.
+local function walk_body(ctx: Ctx, params: {Ast.Param}, body: Ast.Block, ft: Type, names: {string}, whole: Ast.Node,
+                         declared: boolean, fn_id: integer, owner: string)
   local f: Fn? = (ft.tag == "fn") and ft or nil -- checked: and_ternary
   local generic = f ~= nil and #f.tparams > 0
   if generic and f ~= nil then
@@ -357,6 +350,23 @@ function Functions.function_body(ctx: Ctx, params: {Ast.Param}, body: Ast.Block,
     ctx.judge:leave()
     ctx.binders[#ctx.binders] = nil
     ctx.bounds[#ctx.bounds] = nil
+  end
+end
+
+--- Checks a function body: its parameters are the variables of the types in `ft`, its `return`s are checked against
+--- `ft`'s return list. `names` are the type parameters of a generic function, for display. The body starts from the
+--- facts of the code around it that hold inside it ([`Flow.State`]'s `enter`), and a function that returns values
+--- reaches its end only where the flow does not. A quiet walk reports nothing, so it asks a body only for the types it
+--- gives the tables around it that have none yet ([`Unfilled.asked_of_body`]).
+function Functions.function_body(ctx: Ctx, params: {Ast.Param}, body: Ast.Block, ft: Type, names: {string}, whole: Ast.Node,
+                                 declared: boolean, fn_id: integer, owner: string)
+  read_at_creation(ctx, fn_id, whole)
+  if ctx.quiet > 0 then
+    Unfilled.asked_of_body(ctx, fn_id, ft, body, function()
+      walk_body(ctx, params, body, ft, names, whole, declared, fn_id, owner)
+    end)
+  else
+    walk_body(ctx, params, body, ft, names, whole, declared, fn_id, owner)
   end
 end
 
