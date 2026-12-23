@@ -356,12 +356,8 @@ build. C only when two things hold. a benchmark on a real scenario
 says the Teal is too slow, and a fuzzed, vendorable C implementation
 exists.
 
-- HTTP/1.1 framing and DNS started in C on the second half of that
-  rule. curl and c-ares are each fuzzed upstream (OSS-Fuzz).
-  [`cosmic.http`] needed a TLS client, AWS-LC under curl, before a
-  Teal one could be written and fuzzed. its client is Teal now, over
-  [`cosmic.net`]. curl stays in the tree until that client has served
-  one driver pin.
+- DNS starts in C on the second half of that rule. c-ares is fuzzed
+  upstream (OSS-Fuzz). HTTP is Teal, over [`cosmic.net`].
 - JSON starts in C on the same half. every program that talks to a
   service parses it. yyjson is fuzzed upstream (OSS-Fuzz) and keeps
   64-bit integers exact. it reads RFC 8259, unless a caller names
@@ -1664,8 +1660,7 @@ later addition that rewrites no bindings.
 AWS-LC, vendored whole and built by [`internal/build/vendor_libs.zig`] from
 its own source lists and its pre-generated assembly
 ([`internal/build/aws_lc.zig`]), with no CMake. it serves TLS with post-quantum key exchange. cosmic pins its
-own policy, for both curl and [`core/tls.c`] (`cosmic_tls_policy` in
-[`core/http.c`], the lists in [`core/http.h`]), rather than take
+own policy (`tls_policy` and the lists beside it in [`core/tls.c`]), rather than take
 AWS-LC's defaults, which a vendor bump could change unseen. by default
 a connection takes TLS 1.3 and the hybrid ML-KEM groups only
 (`COSMIC_TLS_HYBRID_GROUPS`), so a recorded session stays closed to a
@@ -2069,7 +2064,6 @@ with the status `proposed`.
 [`ci/place_tree.tl`]: ../ci/place_tree.tl
 [`core/bigint.c`]: ../core/bigint.c
 [`core/bridge.lua`]: ../core/bridge.lua
-[`core/http.c`]: ../core/http.c
 [`core/trust.c`]: ../core/trust.c
 [`core/unzstd.c`]: ../core/unzstd.c
 [`core/process.h`]: ../core/process.h
@@ -2137,7 +2131,6 @@ with the status `proposed`.
 [`Test.policy`]: ../cosmic/test.tl
 
 [`Child.start`]: ../cosmic/child/init.tl
-[`core/http.h`]: ../core/http.h
 [`core/lexer.c`]: ../core/lexer.c
 [`cosmic.clock.testing`]: ../cosmic/clock/testing.tl
 [`cosmic.codec`]: ../cosmic/codec.tl

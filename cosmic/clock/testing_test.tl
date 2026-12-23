@@ -110,7 +110,7 @@ local function test_a_busy_task_gives_way_though_the_clock_stands_still()
 end
 
 --- curl keeps a request's limit by the host's clock, so the held one keeps pace with it, and no timer beside it is early.
-local function test_the_clock_runs_with_the_host_while_a_request_waits()
+local function test_a_requests_limit_is_the_held_clocks()
   local time <close> = Testing.hold()
   local early = false
   Poll.run(function()
@@ -119,12 +119,12 @@ local function test_the_clock_runs_with_the_host_while_a_request_waits()
       if Clock.sleep(Clock.minutes(10)) then early = true end
     end)
     local url = ("http://127.0.0.1:%d/"):format(assert(silent.address.port))
-    local got, why = Http.get(url, { timeout_ns = Clock.ms(300) })
+    local got, why = Http.get(url, { timeout_ns = Clock.seconds(30) })
     assert(got == nil and why.kind == "timeout", tostring(why))
     assert(not early, "a timer of ten minutes ended")
     timer:cancel()
   end)
-  assert(time:passed() >= Clock.ms(200) and time:passed() < Clock.minutes(1), tostring(time:passed()))
+  assert(time:passed() == Clock.seconds(30), tostring(time:passed()))
 end
 
 local function test_a_hold_in_a_run_and_a_sleep_past_the_clocks_end_raise()

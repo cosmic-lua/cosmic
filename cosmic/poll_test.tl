@@ -9,7 +9,6 @@ local ClockTesting = require("cosmic.clock.testing")
 local Failure = require("cosmic.failure")
 local Test = require("cosmic.test")
 local Waits = require("internal.cosmic.waits")
-local http = require("internal.cosmic.http")
 local testing = require("internal.cosmic.testing")
 
 local owned = assert(Waits.owned, "cosmic.poll sets owned as it loads")
@@ -2214,7 +2213,7 @@ local function polls_of(f: function(), held?: boolean, seen?: function(integer))
   end, function(epoll: integer, ms: integer): ({integer}) | (nil, string, integer)
     waited[#waited + 1] = ms
     return epoll_wait(epoll, limit(ms))
-  end, http.pump_fds, http.pump)
+  end)
   f()
   return waited, fallen
 end

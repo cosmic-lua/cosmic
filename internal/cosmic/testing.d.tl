@@ -56,17 +56,13 @@ local record testing
 
   --- The bytes, then the blocks, live on the core's own C heap: what
   --- its C allocated through core/memory.h and has not yet freed, and
-  --- what liblzma, bzlib, zstd and yyjson allocate through it. A library
-  --- that allocates with libc (curl) is not counted.
+  --- what liblzma, bzlib, zstd and yyjson allocate through it.
   c_heap: function(): integer, integer
 
   --- Arms the fault point `point` (core/fault.h) to fail once, after
   --- letting `skip` calls through it (default 0); with no `point`,
   --- disarms. Either way, returns whether the point armed before was
-  --- left unfired. The points are "curl_multi_init", "curl_easy_init",
-  --- "curl_multi_add_handle", "curl_multi_poll", "curl_multi_perform",
-  --- "curl_slist_append" and "curl_easy_setopt(CURLOPT_<NAME>)" for
-  --- each option core/http.c sets, and "json_malloc" for each block
+  --- left unfired. The points are "json_malloc" for each block
   --- yyjson allocates (core/json.c; not its reallocations); each makes
   --- its call report a failure of its library's own shape instead of
   --- being made. "readdir_d_type" is passed once per entry [`sys.readdir`]
@@ -86,16 +82,12 @@ local record testing
   fail_at: function(point?: string, skip?: integer): boolean
 
   --- The most bytes the Lua allocator and the core's own C heap
-  --- (core/memory.h and AWS-LC's blocks; not sqlite's, curl's or libc's
+  --- (core/memory.h and AWS-LC's blocks; not sqlite's or libc's
   --- own) gained together since the mark was reset, and what they have
   --- gained now, which is below 0 where more was freed than made; with
   --- `reset`, or on the first call, the mark starts again from 0. It
   --- counts through the state's allocator, so it needs no hook.
   heap_peak: function(reset?: boolean): integer, integer
-
-  --- How many HTTP transfers hold curl state: made by an open, and not
-  --- yet released by a close, a failure or the collector.
-  live_transfers: function(): integer
 
   --- How many stores of a request's own roots (`opts.roots`, `opts.ca`) core/trust.c has read, each the first time
   --- those exact roots were asked for, or again once dropped for newer ones.
@@ -153,17 +145,14 @@ local record testing
   process_seen: function(pid: integer): string?, string?, integer?, boolean
 
   --- Puts these in the place of the functions of the same names of
-  --- [`cosmic.sys`] and, the last two, [`internal.cosmic.http`], until
-  --- [`release_waits`]; real in every core. Raises where some are in place
+  --- [`cosmic.sys`], until [`release_waits`]; real in every core. Raises where some are in place
   --- already. For [`cosmic.clock.testing`]. Code that took one of the
   --- functions in a local before keeps the host's.
   hold_waits: function(
     clock_gettime: function(clock: integer): (integer) | (nil, string, integer),
     nanosleep: function(ns: integer): (true) | (false, string, integer),
     poll: function(fds: {integer}, events: {integer}, timeout_ms: integer): ({integer}) | (nil, string, integer),
-    epoll_wait: function(epfd: integer, timeout_ms: integer): ({integer}) | (nil, string, integer),
-    pump_fds: function(): {integer}, {integer}, integer,
-    pump: function(): boolean?, string)
+    epoll_wait: function(epfd: integer, timeout_ms: integer): ({integer}) | (nil, string, integer))
 
   --- Puts back the functions [`hold_waits`] took out.
   release_waits: function()

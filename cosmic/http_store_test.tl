@@ -44,7 +44,7 @@ local NO_SERVER <const>: {string} = { "unsupported certificate purpose", "extend
 --- alone.
 local UNTRUSTED <const>: {string} = { "self signed certificate", "not correctly signed by the trusted CA" }
 
---- Whether `why` says any of `words`, curl's and [`cosmic.tls`]'s.
+--- Whether `why` says any of `words`.
 local function says(why: any, words: {string}): boolean
   for _, one in ipairs(words) do
     if tostring(why):find(one, 1, true) ~= nil then return true end
@@ -63,8 +63,8 @@ local function carried_root(label: string): string
 end
 
 --- An https connection is verified against the CA roots the binary's
---- own database carries (core/http.c's `use_roots`): a server
---- presenting one of them is trusted -- and refused only because a root
+--- own database carries: a server presenting
+--- one of them is trusted -- and refused only because a root
 --- is no server's certificate -- while the same certificate with its
 --- signature broken is not.
 local function test_an_https_peer_is_verified_against_the_carried_roots()

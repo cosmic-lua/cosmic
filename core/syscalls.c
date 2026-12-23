@@ -337,7 +337,7 @@ static const struct {
   const char *module, *name;
 } waits[] = {
   {"cosmic.sys", "clock_gettime"}, {"cosmic.sys", "nanosleep"},           {"cosmic.sys", "poll"},
-  {"cosmic.sys", "epoll_wait"},    {"internal.cosmic.http", "pump_fds"}, {"internal.cosmic.http", "pump"},
+  {"cosmic.sys", "epoll_wait"},
 };
 #define WAITS ((int)(sizeof waits / sizeof *waits))
 

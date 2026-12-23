@@ -1,8 +1,8 @@
 --- Coverage for cosmic.http without the network: option and URL
 --- validation, a connection refused on a closed local port, and every
 --- response-handling case through the scripted transport
---- ([`Http.Options.script`]), where each connection curl opens reads a canned
---- reply and records what curl sent.
+--- ([`Http.Options.script`]), where each connection opened reads a canned
+--- reply and records what was sent.
 
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
@@ -11,7 +11,6 @@ local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Http = require("cosmic.http")
-local Both = require("internal.build.http_both_fixture")
 local Poll = require("cosmic.poll")
 local Signal = require("cosmic.signal")
 local Stream = require("cosmic.stream")
@@ -31,10 +30,10 @@ local url = "http://cosmic.test/"
 local reply = HttpReplyFixture.whole
 
 --- Opens `url` over `script`, reads the whole body, and returns the
---- response (closed), its body, and what curl sent.
+--- response (closed), its body, and what was sent.
 local function fetch(script: {string}, opts?: Http.OpenOptions): Http.Response, string, string
   local given: Http.OpenOptions = opts or { timeout_ns = Clock.seconds(60) }
-  local response = assert(Both.open(url, { ...given, script = script }))
+  local response = assert(Http.open(url, { ...given, script = script }))
   local parts: mut {string} = {}
   while true do
     local chunk, trouble = response:read()
@@ -58,10 +57,10 @@ local function count(haystack: string, needle: string): integer
   end
 end
 
---- A limit of 0, which curl reads as none, is refused, naming the field.
+--- A limit of 0 is refused, naming the field.
 local function test_a_request_with_a_time_limit_of_0_raises()
   local ok, why = pcall(function()
-    local _, _ = Both.request("GET", url, { timeout_ns = 0, script = {} })
+    local _, _ = Http.request("GET", url, { timeout_ns = 0, script = {} })
   end)
   assert(not ok and tostring(why):find("timeout_ns is required", 1, true) ~= nil, tostring(why))
 end
@@ -102,7 +101,7 @@ local function test_a_redirect_is_not_followed_when_follow_is_false()
 end
 
 local function test_a_redirect_to_a_scheme_outside_redirect_protocols_is_refused()
-  local response, why = Both.open(url, { timeout_ns = Clock.seconds(60), redirect_protocols = { "https" },
+  local response, why = Http.open(url, { timeout_ns = Clock.seconds(60), redirect_protocols = { "https" },
     script = { reply("302 Found", "Location: http://other.test/next\r\n"), reply("200 OK", "", "no") } })
   assert(response == nil, "the redirect to http was followed")
   assert(tostring(why):find("disabled (in redirect)", 1, true) ~= nil or
@@ -121,7 +120,7 @@ end
 local function test_a_redirect_to_https_is_attempted_when_only_https_is_listed()
   -- a canned reply cannot finish a TLS handshake, so the hop fails there:
   -- what matters is that it is a TLS failure, not a refused scheme
-  local response, why = Both.open(url, { timeout_ns = Clock.seconds(60), redirect_protocols = { "https" },
+  local response, why = Http.open(url, { timeout_ns = Clock.seconds(60), redirect_protocols = { "https" },
     script = { reply("302 Found", "Location: https://other.test/next\r\n"), reply("200 OK", "", "no") } })
   assert(response == nil)
   assert(tostring(why):find("not supported or disabled", 1, true) == nil, why)
@@ -180,7 +179,7 @@ local function test_a_custom_method_is_sent_as_is()
 end
 
 local function test_a_method_that_is_no_token_is_refused()
-  local response, trouble = Both.open(url, { timeout_ns = Clock.seconds(60), method = "GET / HTTP/1.1\r\nX-Evil: 1\r\n", script = {} })
+  local response, trouble = Http.open(url, { timeout_ns = Clock.seconds(60), method = "GET / HTTP/1.1\r\nX-Evil: 1\r\n", script = {} })
   assert(response == nil)
   assert(tostring(trouble):find("method", 1, true) ~= nil, trouble)
 end
@@ -216,7 +215,7 @@ local function test_a_chunked_body_is_decoded()
 end
 
 local function test_a_body_shorter_than_its_content_length_is_a_read_error()
-  local response = assert(Both.open(url, { timeout_ns = Clock.seconds(60), script = {
+  local response = assert(Http.open(url, { timeout_ns = Clock.seconds(60), script = {
     "HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\nonly ten b",
   } }))
   local chunk, _ = response:read()
@@ -224,7 +223,7 @@ local function test_a_body_shorter_than_its_content_length_is_a_read_error()
   local after, _ = response:read()
   assert(after == nil, "a truncated body is an error, not a clean end")
   local _, _ = response:close()
-  local got, get_trouble = Both.get(url, { timeout_ns = Clock.seconds(60), script = {
+  local got, get_trouble = Http.get(url, { timeout_ns = Clock.seconds(60), script = {
     "HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\nonly ten b",
   } })
   assert(got == nil and tostring(get_trouble) ~= "")
@@ -235,20 +234,20 @@ local function test_open_returns_once_the_headers_arrive_before_any_body()
   -- the first body byte would fail here (and, on a live server that
   -- stalls after its headers, trip the low-speed limit) though the
   -- response's headers had arrived.
-  local response, trouble = Both.open(url, { timeout_ns = Clock.seconds(60), script = {
+  local response, trouble = Http.open(url, { timeout_ns = Clock.seconds(60), script = {
     "HTTP/1.1 200 OK\r\nContent-Length: 10\r\nX-Here: yes\r\n\r\n",
   } })
   assert(response ~= nil, trouble)
   assert(response.status == 200 and response.headers["x-here"] == "yes")
   local chunk, read_trouble = response:read()
   assert(chunk == nil, "a missing body is a read error")
-  -- curl's message, with no newline left on the end of it
+  -- no newline is left on the end of the message
   assert(tostring(read_trouble):find("%s$") == nil, "[" .. tostring(read_trouble) .. "]")
   local _, _ = response:close()
 end
 
 local function test_open_waits_past_a_followed_redirect_for_the_final_headers()
-  local response = assert(Both.open(url, { timeout_ns = Clock.seconds(60), script = {
+  local response = assert(Http.open(url, { timeout_ns = Clock.seconds(60), script = {
     "HTTP/1.1 302 Found\r\nLocation: /next\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
     "HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n",
   } }))
@@ -257,10 +256,10 @@ local function test_open_waits_past_a_followed_redirect_for_the_final_headers()
   local _, _ = response:close()
 end
 
---- The request line curl wrote for `target`, a URL's text past
+--- The request line written for `target`, a URL's text past
 --- "http://cosmic.test", with a script standing in for the server.
 local function request_line(target: string): string
-  local response = assert(Both.open("http://cosmic.test" .. target, { timeout_ns = Clock.seconds(60), script = { reply("200 OK", "", "ok") } }))
+  local response = assert(Http.open("http://cosmic.test" .. target, { timeout_ns = Clock.seconds(60), script = { reply("200 OK", "", "ok") } }))
   local sent = response:sent()
   local _, _ = response:close()
   return (assert(sent:match("^GET (.-) HTTP/1%.1\r\n"), sent))
@@ -271,14 +270,13 @@ local function test_a_url_with_a_space_control_or_non_ascii_byte_is_sent_escaped
   assert(request_line("/caf\xc3\xa9.txt") == "/caf%C3%A9.txt")
   assert(request_line("/a\tb?q=x\ny\127") == "/a%09b?q=x%0Ay%7F")
   assert(request_line('/"<>\\^`{|}') == "/%22%3C%3E%5C%5E%60%7B%7C%7D")
-  local got = assert(Both.get(url .. "a b", { timeout_ns = Clock.seconds(60), script = { reply("200 OK", "", "ok") } }))
+  local got = assert(Http.get(url .. "a b", { timeout_ns = Clock.seconds(60), script = { reply("200 OK", "", "ok") } }))
   assert(got.status == 200 and got.body == "ok")
-  got = assert(Both.request("PUT", url .. "a b", { timeout_ns = Clock.seconds(60), body = "x", script = { reply("200 OK", "", "ok") } }))
+  got = assert(Http.request("PUT", url .. "a b", { timeout_ns = Clock.seconds(60), body = "x", script = { reply("200 OK", "", "ok") } }))
   assert(got.status == 200)
 end
 
 local function test_a_url_with_a_nul_byte_in_its_path_is_sent_escaped()
-  -- curl reads the URL as a C string, which would stop at a raw NUL
   assert(request_line("/a\0.evil/") == "/a%00.evil/")
 end
 
@@ -294,20 +292,20 @@ local function test_a_percent_not_before_two_hex_digits_is_sent_as_25()
 end
 
 local function test_a_space_or_control_byte_before_the_path_is_refused_naming_it()
-  local response, trouble = Both.open("http://cosmic.test\0.evil/", { timeout_ns = Clock.seconds(60), script = {} })
+  local response, trouble = Http.open("http://cosmic.test\0.evil/", { timeout_ns = Clock.seconds(60), script = {} })
   assert(response == nil)
   assert(tostring(trouble) == "http: the URL holds a NUL at byte 19, in its host, which holds none", trouble)
-  local got, why = Both.get("http://us er@cosmic.test/", { timeout_ns = Clock.seconds(60), script = {} })
+  local got, why = Http.get("http://us er@cosmic.test/", { timeout_ns = Clock.seconds(60), script = {} })
   assert(got == nil and tostring(why) == "http: the URL holds a space at byte 10, in its user info; " ..
       "a user name or password goes in through Url.escape", why)
-  got, why = Both.request("PUT", "cosmic\n.test/a b", { timeout_ns = Clock.seconds(60), script = {} })
+  got, why = Http.request("PUT", "cosmic\n.test/a b", { timeout_ns = Clock.seconds(60), script = {} })
   assert(got == nil and tostring(why):find("control byte 0x0a at byte 7, in its host,", 1, true) ~= nil, why)
-  got, why = Both.get("http:/co smic.test/a", { timeout_ns = Clock.seconds(60), script = {} })
+  got, why = Http.get("http:/co smic.test/a", { timeout_ns = Clock.seconds(60), script = {} })
   assert(got == nil and tostring(why):find("a space at byte 9, in its host,", 1, true) ~= nil, why)
 end
 
 local function test_a_url_escaped_with_url_escape_is_sent_as_written()
-  local response = assert(Both.open(url .. Url.escape("a b/c"), { timeout_ns = Clock.seconds(60), script = { reply("200 OK", "", "ok") } }))
+  local response = assert(Http.open(url .. Url.escape("a b/c"), { timeout_ns = Clock.seconds(60), script = { reply("200 OK", "", "ok") } }))
   assert(response.status == 200)
   local sent = response:sent()
   local _, _ = response:close()
@@ -328,8 +326,8 @@ local function test_a_body_over_the_pause_threshold_arrives_whole()
   -- through leaves `first`'s body piling up unread until the write
   -- callback pauses it; reading `first` afterwards has to resume it.
   local data = big(3 * 1024 * 1024)
-  local first = assert(Both.open(url, { timeout_ns = Clock.seconds(60), script = { reply("200 OK", "", data) } }))
-  local second = assert(Both.open(url, { timeout_ns = Clock.seconds(60), script = { reply("200 OK", "", data) } }))
+  local first = assert(Http.open(url, { timeout_ns = Clock.seconds(60), script = { reply("200 OK", "", data) } }))
+  local second = assert(Http.open(url, { timeout_ns = Clock.seconds(60), script = { reply("200 OK", "", data) } }))
   for _, response in ipairs({ second, first }) do
     local parts: mut {string} = {}
     while true do
@@ -355,14 +353,12 @@ local function test_repeated_headers_keep_every_value()
 end
 
 local function test_a_post_body_outlives_the_options_that_held_it()
-  -- curl is still sending the body when `open` returns: the handle has
-  -- to keep it alive through a collection, and the bytes that reach
-  -- the far end have to be the ones given. The reply leaves the
-  -- connection open, or curl would stop sending once it was read.
+  -- The bytes that reach the far end have to be the ones given, though
+  -- the options are collected once `open` returned.
   local size = 8 * 1024 * 1024
   local opts: Http.OpenOptions? = { timeout_ns = Clock.seconds(60), method = "POST", body = string.rep("A", size),
     headers = { Expect = "" }, script = { "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" } }
-  local response = assert(Both.open(url, opts))
+  local response = assert(Http.open(url, opts))
   opts = nil
   collectgarbage()
   collectgarbage()
@@ -380,14 +376,14 @@ local function test_a_post_body_outlives_the_options_that_held_it()
 end
 
 local function test_a_script_without_enough_connections_fails_cleanly()
-  local response, trouble = Both.open(url, { timeout_ns = Clock.seconds(60), script = {} })
+  local response, trouble = Http.open(url, { timeout_ns = Clock.seconds(60), script = {} })
   assert(response == nil)
   assert(tostring(trouble) ~= "")
 end
 
 local function test_a_non_string_option_throws()
   local function raises(opts: Http.OpenOptions): boolean
-    local ok, _ = pcall(function() local _, _ = Both.open(url, opts) end)
+    local ok, _ = pcall(function() local _, _ = Http.open(url, opts) end)
     return not ok
   end
   assert(raises({ timeout_ns = Clock.seconds(60), body = {} as string, script = {} })) -- checked: cast_refused, literal_needs_type
@@ -396,24 +392,22 @@ local function test_a_non_string_option_throws()
 end
 
 local function test_a_malformed_url_fails()
-  -- A port out of range is rejected outright (CURLE_URL_MALFORMAT), with
-  -- no network access attempted. Other odd URLs would be looked up:
-  -- curl reads "http:///no-host-here" as "http://no-host-here", and
-  -- guesses "http://" onto a bare "example.com/".
-  local response, trouble = Both.open("http://127.0.0.1:99999/", { timeout_ns = Clock.seconds(60) })
+  -- A port out of range is refused outright, with no network access
+  -- attempted.
+  local response, trouble = Http.open("http://127.0.0.1:99999/", { timeout_ns = Clock.seconds(60) })
   assert(response == nil)
   assert(tostring(trouble):lower():find("url", 1, true) ~= nil, trouble)
 end
 
 local function test_an_unsupported_scheme_fails()
-  local response, trouble = Both.open("ftp://example.com/", { timeout_ns = Clock.seconds(60) })
+  local response, trouble = Http.open("ftp://example.com/", { timeout_ns = Clock.seconds(60) })
   assert(response == nil)
   assert(tostring(trouble) ~= "")
 end
 
 local function test_connection_refused_on_a_closed_local_port()
   -- Nothing binds port 1, so the connection is refused.
-  local response, trouble = Both.open("http://127.0.0.1:1/",
+  local response, trouble = Http.open("http://127.0.0.1:1/",
     { timeout_ns = Clock.seconds(60), connect_timeout_ns = Clock.seconds(2) })
   assert(response == nil)
   assert(tostring(trouble) ~= "")
@@ -422,7 +416,7 @@ local function test_connection_refused_on_a_closed_local_port()
 end
 
 local function test_get_reports_the_same_failure_as_open()
-  local got, trouble = Both.get("http://127.0.0.1:1/",
+  local got, trouble = Http.get("http://127.0.0.1:1/",
     { timeout_ns = Clock.seconds(60), connect_timeout_ns = Clock.seconds(2) })
   assert(got == nil)
   assert(tostring(trouble) ~= "")
@@ -503,52 +497,52 @@ local function test_download_reports_the_same_failure_as_open(tmp: string)
 end
 
 -- A header name or value carrying CR or LF could otherwise smuggle a
--- second header, or even a whole extra request, past curl and onto the
+-- second header, or even a whole extra request, past the client and onto the
 -- wire (CRLF/header injection). This is caught before any connection
 -- is attempted: the script offers none, so a request that got that far
 -- would fail for a different reason.
 local function test_a_header_value_with_crlf_is_rejected()
-  local response, trouble = Both.open(url,
+  local response, trouble = Http.open(url,
     { timeout_ns = Clock.seconds(60), headers = { ["X-Evil"] = "value\r\nX-Injected: yes" }, script = {} })
   assert(response == nil)
   assert(tostring(trouble):find("header X-Evil: its value holds a control byte", 1, true) ~= nil, trouble)
 end
 
 local function test_a_header_value_with_a_bare_lf_is_rejected()
-  local response, trouble = Both.open(url,
+  local response, trouble = Http.open(url,
     { timeout_ns = Clock.seconds(60), headers = { ["X-Evil"] = "value\nX-Injected: yes" }, script = {} })
   assert(response == nil)
   assert(tostring(trouble):find("its value holds a control byte", 1, true) ~= nil, trouble)
 end
 
 local function test_a_header_name_with_crlf_is_rejected()
-  local response, trouble = Both.open(url,
+  local response, trouble = Http.open(url,
     { timeout_ns = Clock.seconds(60), headers = { ["X-Evil\r\nX-Injected"] = "yes" }, script = {} })
   assert(response == nil)
   assert(tostring(trouble):find("its name is no token", 1, true) ~= nil, trouble)
 end
 
 local function test_a_header_name_with_a_colon_is_rejected()
-  local response, trouble = Both.open(url,
+  local response, trouble = Http.open(url,
     { timeout_ns = Clock.seconds(60), headers = { ["X-Evil: yes\r\nX-Injected"] = "yes" }, script = {} })
   assert(response == nil)
   assert(tostring(trouble):find("its name is no token", 1, true) ~= nil, trouble)
 end
 
 local function test_an_empty_header_name_is_rejected()
-  local response, trouble = Both.open(url,
+  local response, trouble = Http.open(url,
     { timeout_ns = Clock.seconds(60), headers = { [""] = "yes" }, script = {} })
   assert(response == nil)
   assert(tostring(trouble):find("its name is no token", 1, true) ~= nil, trouble)
 end
 
 -- Header lines a client sends hold to the rule of every line cosmic writes: a name with a space, or a value
--- with a control byte other than a tab, would reach curl as given.
+-- with a control byte other than a tab, would be sent as given.
 local function test_a_header_line_fields_refuse_is_not_sent()
   local refused: {{string:string}} = { { ["X Evil"] = "v" }, { ["X-Bell"] = "a\7b" }, { ["X-Del"] = "a\127b" },
     { ["X-Esc"] = "a\27b" } }
   for _, headers in ipairs(refused) do
-    local response, trouble = Both.open(url, { timeout_ns = Clock.seconds(60), headers = headers, script = {} })
+    local response, trouble = Http.open(url, { timeout_ns = Clock.seconds(60), headers = headers, script = {} })
     assert(response == nil and tostring(trouble):find("header ", 1, true) ~= nil, tostring(trouble))
   end
   local _, _, sent = fetch({ reply("200 OK", "") }, { timeout_ns = Clock.seconds(60), headers = { ["X-Tab"] = "a\tb" } })
@@ -575,7 +569,7 @@ local function test_a_header_with_an_empty_value_is_sent()
     body = string.rep("A", 2000000), headers = { Expect = "", ["Content-Type"] = "" } })
   assert(posted:find("Expect", 1, true) == nil and posted:find("Content-Type", 1, true) == nil, posted)
   local signed = url:gsub("^(%a+://)", "%1u:p@")
-  local response = assert(Both.open(signed, { timeout_ns = Clock.seconds(60), headers = { Authorization = " " },
+  local response = assert(Http.open(signed, { timeout_ns = Clock.seconds(60), headers = { Authorization = " " },
     script = { reply("200 OK", "") } }))
   local _, _ = response:read()
   local unsigned = response:sent()
@@ -589,7 +583,7 @@ local function test_a_request_without_a_user_agent_sends_cosmic()
   assert(sent:find("\r\nUser-Agent: cosmic\r\n", 1, true) ~= nil, sent)
 end
 
--- curl lets a custom header replace its own, whatever the name's case.
+-- A caller's header replaces the client's own, whatever the name's case.
 local function test_the_default_user_agent_goes_with_decompress_headers()
   local _, _, sent = fetch({ reply("200 OK", "") }, { timeout_ns = Clock.seconds(60), decompress = true })
   assert(sent:find("\r\nUser-Agent: cosmic\r\n", 1, true) ~= nil, sent)
@@ -612,25 +606,25 @@ local function test_a_callers_user_agent_replaces_the_default()
   end
 end
 
--- curl reads a method, header name and header value as C strings, so a
--- NUL would cut each short: `X-A: v1` would go out for "v1\0INJECT" and
--- a plain GET for "GET\0junk". Each is refused before any connection.
+-- A server that reads a method, header name or header value as a C
+-- string would cut it short at a NUL. Each is refused before any
+-- connection.
 local function test_a_header_value_with_a_nul_is_rejected()
-  local response, trouble = Both.open(url,
+  local response, trouble = Http.open(url,
     { timeout_ns = Clock.seconds(60), headers = { ["X-A"] = "v1\0INJECT" }, script = { reply("200 OK", "") } })
   assert(response == nil)
   assert(tostring(trouble):find("header X-A: its value holds a control byte", 1, true) ~= nil, trouble)
 end
 
 local function test_a_header_name_with_a_nul_is_rejected()
-  local response, trouble = Both.open(url,
+  local response, trouble = Http.open(url,
     { timeout_ns = Clock.seconds(60), headers = { ["X-A\0junk"] = "v" }, script = { reply("200 OK", "") } })
   assert(response == nil)
   assert(tostring(trouble):find('header "X-A\\0junk": its name is no token', 1, true) ~= nil, trouble)
 end
 
 local function test_a_method_with_a_nul_is_refused()
-  local response, trouble = Both.open(url,
+  local response, trouble = Http.open(url,
     { timeout_ns = Clock.seconds(60), method = "GET\0junk", script = { reply("200 OK", "") } })
   assert(response == nil)
   assert(tostring(trouble):find("method", 1, true) ~= nil, trouble)
@@ -639,19 +633,18 @@ end
 --- The message [`Http.open`] raises with for `opts`.
 local function raised(opts: Http.OpenOptions): string
   local ok, err = pcall(function()
-    local _, _ = Both.open(url, { ...opts, script = opts.script or {} })
+    local _, _ = Http.open(url, { ...opts, script = opts.script or {} })
   end)
   assert(not ok, "expected a raise")
   return tostring(err)
 end
 
 local function test_a_negative_timeout_is_refused_not_ignored()
-  -- curl refuses -5 and keeps its default, which is no timeout at all.
   local err = raised({ timeout_ns = -5 })
   assert(err:find("http: opts.timeout_ns must be between 0 and", 1, true) ~= nil, err)
 end
 
-local function test_an_integer_option_curl_would_clamp_is_refused()
+local function test_an_integer_option_out_of_range_is_refused()
   local err = raised({ timeout_ns = Clock.seconds(60), max_redirects = 40000 })
   assert(err:find("http: opts.max_redirects must be between 0 and 32767", 1, true) ~= nil, err)
   err = raised({ timeout_ns = Clock.seconds(60), low_speed_ns = Clock.seconds(70000) })
@@ -760,22 +753,14 @@ local function test_a_non_string_script_entry_raises()
   assert(err:find("http: opts.script must be a list of strings", 1, true) ~= nil, err)
 end
 
-local function test_an_option_curl_refuses_is_an_error_naming_it()
-  -- curl refuses a string option over 8 MB. Ignoring the refusal would
-  -- send the request with no URL set at all.
-  local response, trouble = Both.open(url .. string.rep("a", 8000000), { timeout_ns = Clock.seconds(60), script = {} })
-  assert(response == nil)
-  assert(tostring(trouble):find("CURLOPT_URL", 1, true) ~= nil, trouble)
-end
-
 local function test_read_refuses_a_max_bytes_below_one()
-  local response = assert(Both.open(url, { timeout_ns = Clock.seconds(60), script = { reply("200 OK", "", "body") } }))
+  local response = assert(Http.open(url, { timeout_ns = Clock.seconds(60), script = { reply("200 OK", "", "body") } }))
   Test.raises(function() local _, _ = response:read(0) end, "http: read's max_bytes must be positive")
   local _, _ = response:close()
 end
 
 local function test_read_returns_an_empty_second_value_on_success()
-  local response, opened = Both.open(url, { timeout_ns = Clock.seconds(60), script = { reply("200 OK", "", "body") } })
+  local response, opened = Http.open(url, { timeout_ns = Clock.seconds(60), script = { reply("200 OK", "", "body") } })
   assert(response ~= nil and opened == nil, tostring(opened))
   local chunk, trouble = response:read()
   assert(chunk == "body" and trouble == nil, tostring(trouble))
@@ -787,7 +772,7 @@ end
 local function test_a_close_variable_closes_the_response()
   local kept: Http.Response
   do
-    local response <close> = assert(Both.open(url, { timeout_ns = Clock.seconds(60), script = { reply("200 OK", "", "x") } }))
+    local response <close> = assert(Http.open(url, { timeout_ns = Clock.seconds(60), script = { reply("200 OK", "", "x") } }))
     kept = response
   end
   local chunk, trouble = kept:read()
@@ -800,7 +785,7 @@ end
 --- takes a body the same way.
 local function test_a_response_is_a_stream_reader()
   local body = string.rep("0123456789", 10000)
-  local response = assert(Both.open(url, { timeout_ns = Clock.seconds(60), script = { reply("200 OK", "", body) } }))
+  local response = assert(Http.open(url, { timeout_ns = Clock.seconds(60), script = { reply("200 OK", "", body) } }))
   local reader: Stream.Reader = response
   local head = assert(Stream.read_exact(reader, 10))
   assert(head == "0123456789")
@@ -810,87 +795,36 @@ local function test_a_response_is_a_stream_reader()
   assert(reader:close())
 end
 
-local revived: mut {integer: Http.Response} = {}
-
---- A table whose finalizer hands back the response it holds.
-local class Reviver
-  response: Http.Response
-  function __gc(self)
-    revived[1] = self.response
-  end
-end
-
-local function test_a_response_a_finalizer_revives_is_closed()
-  -- The table's finalizer runs in the same collection as the handle's
-  -- and brings the response back after the handle released its curl
-  -- state: every method has to see a closed handle, not freed memory.
-  do
-    local response = assert(Both.open(url, { timeout_ns = Clock.seconds(60), script = { reply("200 OK", "", "x") } }))
-    local _: Reviver = { response = response }
-  end
-  collectgarbage()
-  collectgarbage()
-  local response = revived[1]
-  assert(response ~= nil, "the finalizer ran")
-  revived[1] = nil
-  local ok, err = pcall(function() local _, _ = response:read() end)
-  assert(not ok and tostring(err):find("http: the response is closed", 1, true) ~= nil, tostring(err))
-  ok, err = pcall(function() response:sent() end)
-  assert(not ok and tostring(err):find("http: the response is closed", 1, true) ~= nil, tostring(err))
-  local _, _ = response:close()
-end
-
---- The raw handle's close returns nothing: it cannot fail, so a `true`
---- would tell its caller nothing.
-local function test_the_raw_handle_close_returns_no_values()
-  local raw = require("internal.cosmic.http") as {string: function(string, {string: any}): any, string} -- cast: the table -- checked: cast_refused
-  -- internal/cosmic/http.d.tl declares, called with a script that its `Options` have no field for
-  local handle = assert(raw.open(url, { script = { reply("200 OK", "", "body") } })) -- checked: cast_refused
-    as {string: function(any): any...}
-  assert(select("#", handle.close(handle)) == 0, "close returns no values")
-  assert(select("#", handle.close(handle)) == 0, "closing twice returns no values")
-end
-
---- Runs `call`, which reads a response itself, with each client.
-local function each_client(call: function())
-  call()
-  Both.by_curl(call)
-end
-
 --- A signal a guard caught ends a read though the body's next bytes are
 --- at hand, so the guard alone ends a body that never makes a read wait.
 local function test_a_caught_signal_ends_a_read_with_data_at_hand()
-  each_client(function()
-    local response <close> = assert(Http.open(url, { timeout_ns = Clock.seconds(60),
-      script = { reply("200 OK", "", string.rep("x", 200000)) } }))
-    local first, _ = response:read(1000)
-    assert(first == string.rep("x", 1000), "the first chunk")
-    local guard = assert(Signal.guard())
-    assert(sys.kill(sys.getpid(), sys.SIGINT))
-    local data, why = response:read(1000)
-    local again, still = response:read(1000)
-    local caught = assert(guard:release())
-    assert(data == nil and why.kind == "cancelled" and why.message == "interrupted", tostring(why))
-    assert(again == nil and tostring(still) == "interrupted", "a later read went on: " .. tostring(still))
-    assert(caught == sys.SIGINT, tostring(caught))
-  end)
+  local response <close> = assert(Http.open(url, { timeout_ns = Clock.seconds(60),
+    script = { reply("200 OK", "", string.rep("x", 200000)) } }))
+  local first, _ = response:read(1000)
+  assert(first == string.rep("x", 1000), "the first chunk")
+  local guard = assert(Signal.guard())
+  assert(sys.kill(sys.getpid(), sys.SIGINT))
+  local data, why = response:read(1000)
+  local again, still = response:read(1000)
+  local caught = assert(guard:release())
+  assert(data == nil and why.kind == "cancelled" and why.message == "interrupted", tostring(why))
+  assert(again == nil and tostring(still) == "interrupted", "a later read went on: " .. tostring(still))
+  assert(caught == sys.SIGINT, tostring(caught))
 end
 
 --- The read that would find the body's end asks the guard too: a signal
 --- caught once the whole body was read is still one, so a download
 --- never renames a file into place after it.
 local function test_a_caught_signal_ends_the_read_that_finds_the_end()
-  each_client(function()
-    local response <close> = assert(Http.open(url, { timeout_ns = Clock.seconds(60),
-      script = { reply("200 OK", "", "hello") } }))
-    local body, _ = response:read()
-    assert(body == "hello", tostring(body))
-    local guard = assert(Signal.guard())
-    assert(sys.kill(sys.getpid(), sys.SIGINT))
-    local ended, why = response:read()
-    local _ = assert(guard:release())
-    assert(ended == nil and tostring(why) == "interrupted", tostring(why))
-  end)
+  local response <close> = assert(Http.open(url, { timeout_ns = Clock.seconds(60),
+    script = { reply("200 OK", "", "hello") } }))
+  local body, _ = response:read()
+  assert(body == "hello", tostring(body))
+  local guard = assert(Signal.guard())
+  assert(sys.kill(sys.getpid(), sys.SIGINT))
+  local ended, why = response:read()
+  local _ = assert(guard:release())
+  assert(ended == nil and tostring(why) == "interrupted", tostring(why))
 end
 
 local function test_a_download_never_interrupted_completes(tmp: string)
@@ -908,7 +842,7 @@ end
 local function test_a_caught_signal_ends_an_open_that_waits()
   local guard = assert(Signal.guard())
   assert(sys.kill(sys.getpid(), sys.SIGINT))
-  local response, why = Both.open(url, { timeout_ns = Clock.seconds(60), script = { reply("200 OK", "", "x") } })
+  local response, why = Http.open(url, { timeout_ns = Clock.seconds(60), script = { reply("200 OK", "", "x") } })
   local caught = assert(guard:release())
   assert(response == nil and tostring(why) == "interrupted", tostring(why))
   assert(caught == sys.SIGINT, tostring(caught))
@@ -1199,7 +1133,7 @@ local function test_a_download_interleaved_publishers_own_their_staged_files(tmp
 end
 
 local function test_request_reads_the_whole_response()
-  local got, trouble = Both.request("PATCH", url,
+  local got, trouble = Http.request("PATCH", url,
     { timeout_ns = Clock.seconds(60), body = "x", script = { reply("201 Created", "X-One: 1\r\n", "made") } })
   assert(got ~= nil, trouble)
   assert(got.status == 201 and got.body == "made" and got.headers["x-one"] == "1", got.body)
@@ -1209,9 +1143,9 @@ end
 --- of the same reply would wait for the 1000 bytes it promises and fail.
 local function test_request_sends_its_method()
   local head = "HTTP/1.1 200 OK\r\nContent-Length: 1000\r\nConnection: close\r\n\r\n"
-  local got, trouble = Both.request("HEAD", url, { timeout_ns = Clock.seconds(60), script = { head } })
+  local got, trouble = Http.request("HEAD", url, { timeout_ns = Clock.seconds(60), script = { head } })
   assert(got ~= nil and got.body == "", trouble)
-  local get, _ = Both.request("GET", url, { timeout_ns = Clock.seconds(60), script = { head } })
+  local get, _ = Http.request("GET", url, { timeout_ns = Clock.seconds(60), script = { head } })
   assert(get == nil, "a GET read a body that never came")
 end
 
@@ -1224,17 +1158,17 @@ local function test_request_refuses_what_it_would_not_send_as_asked()
     HEAD = { timeout_ns = Clock.seconds(60), body = "x", script = script },
   }
   for method, opts in pairs(refused) do
-    local ok, why = pcall(function() local _, _ = Both.request(method, url, opts) end)
+    local ok, why = pcall(function() local _, _ = Http.request(method, url, opts) end)
     assert(not ok and tostring(why):find("Http.request", 1, true) ~= nil, method .. ": " .. tostring(why))
   end
-  local got, trouble = Both.request("PUT", url, { timeout_ns = Clock.seconds(60), script = script })
+  local got, trouble = Http.request("PUT", url, { timeout_ns = Clock.seconds(60), script = script })
   assert(got ~= nil and got.status == 200, trouble)
 end
 
 --- A GET with a body goes as a GET, the body with it: CURLOPT_POSTFIELDS
 --- alone would make it a POST.
 local function test_a_get_with_a_body_goes_as_a_get()
-  local got, trouble = Both.request("GET", url,
+  local got, trouble = Http.request("GET", url,
     { timeout_ns = Clock.seconds(60), body = '{"q":1}', script = { reply("200 OK", "", "found") } })
   assert(got ~= nil and got.body == "found", trouble)
   local _, _, sent = fetch({ reply("200 OK", "") }, { timeout_ns = Clock.seconds(60), method = "GET", body = "q=1" })
@@ -1247,7 +1181,7 @@ end
 --- The options a caller passes are left as they were.
 local function test_request_leaves_its_options_alone()
   local opts: Http.RequestOptions = { timeout_ns = Clock.seconds(60), body = "x", script = { reply("204 No Content", "") } }
-  assert(Both.request("PUT", url, opts))
+  assert(Http.request("PUT", url, opts))
   assert(opts.body == "x" and opts.max_bytes == nil)
 end
 
@@ -1296,7 +1230,7 @@ end
 local function test_a_close_variable_closes_a_decoded_response()
   local kept: Http.Response
   do
-    local response <close> = assert(Both.open(url, { timeout_ns = Clock.seconds(60), decompress = true,
+    local response <close> = assert(Http.open(url, { timeout_ns = Clock.seconds(60), decompress = true,
       script = { reply("200 OK", "Content-Encoding: gzip\r\n", encoded("gzip", "x")) } }))
     kept = response
     assert(Test.chunk(response) == "x")
@@ -1338,7 +1272,7 @@ local function test_decompress_keeps_an_accept_encoding_the_caller_names()
 end
 
 local function test_decompress_refuses_a_coding_it_cannot_read()
-  local response, trouble = Both.open(url, { timeout_ns = Clock.seconds(60), decompress = true,
+  local response, trouble = Http.open(url, { timeout_ns = Clock.seconds(60), decompress = true,
     script = { reply("200 OK", "Content-Encoding: gzip, br\r\n", "whatever") } })
   assert(response == nil and tostring(trouble) == 'http: cannot decode a body of Content-Encoding "br"', trouble)
 end
@@ -1358,7 +1292,7 @@ local function test_decompress_fails_a_corrupt_truncated_or_trailed_body()
     { body = "\40", trouble = "http: cannot decode the zstd body: compress: truncated zstd stream" },
   }
   for _, case in ipairs(cases) do
-    local response = assert(Both.open(url, { timeout_ns = Clock.seconds(60), decompress = true,
+    local response = assert(Http.open(url, { timeout_ns = Clock.seconds(60), decompress = true,
       script = { reply("200 OK", "Content-Encoding: zstd\r\n", case.body) } }))
     local trouble: string
     while true do
@@ -1379,7 +1313,7 @@ end
 local function test_decompress_fails_a_one_byte_deflate_body_without_raising()
   local bodies: {string} = { "x", "\8" }
   for _, body in ipairs(bodies) do
-    local response = assert(Both.open(url, { timeout_ns = Clock.seconds(60), decompress = true,
+    local response = assert(Http.open(url, { timeout_ns = Clock.seconds(60), decompress = true,
       script = { reply("200 OK", "Content-Encoding: deflate\r\n", body) } }))
     local chunk, why = response:read()
     while chunk ~= nil do chunk, why = response:read() end
@@ -1399,7 +1333,7 @@ end
 
 local function test_decompress_gives_a_bomb_out_in_pieces_no_larger_than_asked()
   local plain = string.rep("\0", 4 << 20)
-  local response = assert(Both.open(url, { timeout_ns = Clock.seconds(60), decompress = true,
+  local response = assert(Http.open(url, { timeout_ns = Clock.seconds(60), decompress = true,
     script = { reply("200 OK", "Content-Encoding: zstd\r\n", encoded("zstd", plain)) } }))
   local total = 0
   while true do
@@ -1418,7 +1352,7 @@ end
 local function test_request_and_download_decompress_too(tmp: string)
   local plain = string.rep("downloaded and decoded ", 100)
   local script = { reply("200 OK", "Content-Encoding: gzip\r\n", encoded("gzip", plain)) }
-  local got = assert(Both.get(url, { timeout_ns = Clock.seconds(60), decompress = true, script = script }))
+  local got = assert(Http.get(url, { timeout_ns = Clock.seconds(60), decompress = true, script = script }))
   assert(got.body == plain)
   local path = tmp .. "/decoded"
   assert(Http.download(url, path, { timeout_ns = Clock.seconds(60), decompress = true, digests = { ["sha256"] = Hash.hex_sha256(plain) }, script = script }))
@@ -1433,7 +1367,7 @@ local CREDENTIALS <const>: {string:string} = {
   Accept = "application/json", ["If-None-Match"] = "\"v1\"",
 }
 
---- What curl sent to the hop whose request line starts with `line`:
+--- What was sent to the hop whose request line starts with `line`:
 --- from that line to the blank line that ends its head.
 local function hop(sent: string, line: string): string
   local at = assert(sent:find(line, 1, true), sent)
@@ -1500,12 +1434,12 @@ local function test_a_redirect_within_the_origin_keeps_credentials()
 end
 
 --- A redirect to another origin that would send the request's body
---- again -- a 307 or a 308, or a 301 or 302 after a method curl keeps
---- the body for -- fails the request before that hop; one within the
+--- again -- a 307 or a 308, or a 301 or 302 after a method that keeps
+--- its body -- fails the request before that hop; one within the
 --- origin sends it, and one that turns the request into a GET sends none.
 local function test_a_redirect_to_another_origin_never_sends_the_body_there()
   local function to(status: string, location: string, method: string): Http.Response?, string, string
-    local response, why = Both.open(url, { timeout_ns = Clock.seconds(60), method = method, body = "secret-body",
+    local response, why = Http.open(url, { timeout_ns = Clock.seconds(60), method = method, body = "secret-body",
       script = { reply(status, "Location: " .. location .. "\r\n"), reply("200 OK", "", "done") } })
     if response == nil then return nil, tostring(why), "" end
     while true do
@@ -1535,7 +1469,7 @@ local function test_a_redirect_to_another_origin_never_sends_the_body_there()
   local turned_at = assert((after:find("GET /next HTTP/1.1", 1, true)))
   assert(count(after:sub(turned_at), "secret-body") == 0, after)
   -- Once a 303 has made it a GET, a later 307 has no body to send.
-  local through = assert(Both.open(url, { timeout_ns = Clock.seconds(60), method = "POST", body = "secret-body",
+  local through = assert(Http.open(url, { timeout_ns = Clock.seconds(60), method = "POST", body = "secret-body",
     script = { reply("303 See Other", "Location: /a\r\n"), reply("307 Temporary Redirect",
       "Location: http://other.test/n\r\n"), reply("200 OK", "", "done") } }))
   assert(through.status == 200)
@@ -1546,15 +1480,15 @@ end
 --- Content-Length says so, else once the byte past the limit arrives.
 local function test_a_body_over_max_bytes_fails_the_request()
   local script = { reply("200 OK", "", "hello") }
-  local got, why = Both.request("GET", url, { timeout_ns = Clock.seconds(60), max_bytes = 4, script = script })
+  local got, why = Http.request("GET", url, { timeout_ns = Clock.seconds(60), max_bytes = 4, script = script })
   assert(got == nil and tostring(why) == "http: the body is longer than opts.max_bytes, 4 bytes", why)
   local chunked = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n" ..
     "3\r\nabc\r\n3\r\ndef\r\n0\r\n\r\n"
-  got, why = Both.get(url, { timeout_ns = Clock.seconds(60), max_bytes = 5, script = { chunked } })
+  got, why = Http.get(url, { timeout_ns = Clock.seconds(60), max_bytes = 5, script = { chunked } })
   assert(got == nil and tostring(why) == "http: the body is longer than opts.max_bytes, 5 bytes", why)
-  got, why = Both.get(url, { timeout_ns = Clock.seconds(60), max_bytes = 6, script = { chunked } })
+  got, why = Http.get(url, { timeout_ns = Clock.seconds(60), max_bytes = 6, script = { chunked } })
   assert(got ~= nil and got.body == "abcdef", why)
-  got, why = Both.get(url, { timeout_ns = Clock.seconds(60), max_bytes = 5, script = script })
+  got, why = Http.get(url, { timeout_ns = Clock.seconds(60), max_bytes = 5, script = script })
   assert(got ~= nil and got.body == "hello", why)
 end
 
@@ -1565,7 +1499,7 @@ local function test_a_body_over_the_default_limit_is_refused_unread()
   -- more than an integer holds.
   for _, length in ipairs({ tostring((16 << 20) + 1), "1000000000000000000", "99999999999999999999" }) do
     local head = "HTTP/1.1 200 OK\r\nContent-Length: " .. length .. "\r\nConnection: close\r\n\r\n"
-    local got, why = Both.get(url, { timeout_ns = Clock.seconds(60), script = { head } })
+    local got, why = Http.get(url, { timeout_ns = Clock.seconds(60), script = { head } })
     assert(got == nil and tostring(why) == "http: the body is longer than opts.max_bytes, 16777216 bytes", why)
   end
 end
@@ -1574,15 +1508,15 @@ end
 local function test_max_bytes_counts_the_decoded_body()
   local plain = string.rep("a", 1000)
   local script = { reply("200 OK", "Content-Encoding: gzip\r\n", encoded("gzip", plain)) }
-  local got, why = Both.get(url, { timeout_ns = Clock.seconds(60), decompress = true, max_bytes = 999, script = script })
+  local got, why = Http.get(url, { timeout_ns = Clock.seconds(60), decompress = true, max_bytes = 999, script = script })
   assert(got == nil and tostring(why):find("max_bytes", 1, true) ~= nil, why)
-  got, why = Both.get(url, { timeout_ns = Clock.seconds(60), decompress = true, max_bytes = 1000, script = script })
+  got, why = Http.get(url, { timeout_ns = Clock.seconds(60), decompress = true, max_bytes = 1000, script = script })
   assert(got ~= nil and got.body == plain, why)
 end
 
 local function test_max_bytes_takes_an_integer_of_at_least_0()
   local ok, why = pcall(function()
-    local _, _ = Both.get(url, { timeout_ns = Clock.seconds(60), max_bytes = -1, script = { reply("200 OK", "") } })
+    local _, _ = Http.get(url, { timeout_ns = Clock.seconds(60), max_bytes = -1, script = { reply("200 OK", "") } })
   end)
   assert(not ok and tostring(why):find("opts.max_bytes must be an integer", 1, true) ~= nil, tostring(why))
 end
@@ -1591,16 +1525,16 @@ end
 --- 304's -- refuses nothing, however large.
 local function test_a_bodiless_response_is_not_refused_for_its_content_length()
   local large = "Content-Length: 20000000\r\nConnection: close\r\n\r\n"
-  local got, why = Both.request("HEAD", url, { timeout_ns = Clock.seconds(60), script = { "HTTP/1.1 200 OK\r\n" .. large } })
+  local got, why = Http.request("HEAD", url, { timeout_ns = Clock.seconds(60), script = { "HTTP/1.1 200 OK\r\n" .. large } })
   assert(got ~= nil and got.status == 200 and got.body == "", why)
   for _, status in ipairs({ "204 No Content", "304 Not Modified" }) do
-    got, why = Both.get(url, { timeout_ns = Clock.seconds(60), script = { "HTTP/1.1 " .. status .. "\r\n" .. large } })
+    got, why = Http.get(url, { timeout_ns = Clock.seconds(60), script = { "HTTP/1.1 " .. status .. "\r\n" .. large } })
     assert(got ~= nil and got.body == "", status .. ": " .. tostring(why))
   end
 end
 
---- An empty Location before the real one: curl passes over it, and so
---- must the checks of a redirect.
+--- An empty Location before the real one is passed over, by the checks
+--- of a redirect too.
 local function test_an_empty_location_before_another_does_not_hide_the_redirect()
   local both = "Location:\r\nLocation: http://other.test/next\r\n"
   local response, _, sent = fetch({ reply("302 Found", both), reply("200 OK", "", "done") },
@@ -1608,62 +1542,41 @@ local function test_an_empty_location_before_another_does_not_hide_the_redirect(
   assert(response.status == 200, tostring(response.status))
   local later = hop(sent, "GET /next HTTP/1.1")
   assert(stripped(later), later)
-  local got, why = Both.request("POST", url, { timeout_ns = Clock.seconds(60), body = "secret-body",
+  local got, why = Http.request("POST", url, { timeout_ns = Clock.seconds(60), body = "secret-body",
     script = { reply("307 Temporary Redirect", both), reply("200 OK", "", "done") } })
   assert(got == nil and tostring(why):find("another origin would send the request's body", 1, true) ~= nil, tostring(why))
-  -- curl does not read a first line led by a blank as a header, though
-  -- its header API lists it, so it follows the second. The Teal client
-  -- refuses such a head.
-  local led = "HTTP/1.1 %s\r\n Location: /x\r\nLocation: http://other.test/next\r\nContent-Length: 0\r\n\r\n"
-  Both.by_curl(function()
-    local blank <close> = assert(Http.open(url, { timeout_ns = Clock.seconds(60), headers = CREDENTIALS,
-      script = { led:format("302 Found"), reply("200 OK", "", "done") } }))
-    local after = hop(blank:sent(), "GET /next HTTP/1.1")
-    assert(stripped(after), after)
-    local none, refused = Http.request("POST", url, { timeout_ns = Clock.seconds(60), body = "secret-body",
-      script = { led:format("307 Temporary Redirect"), reply("200 OK", "", "done") } })
-    assert(none == nil and tostring(refused):find("another origin would send the request's body", 1, true) ~= nil, tostring(refused))
-    local unpinned, unpinned_why = Http.get(url, { timeout_ns = Clock.seconds(60), pin = "sha256//" .. string.rep("A", 43) .. "=",
-      script = { led:format("302 Found"), reply("200 OK", "", "done") } })
-    assert(unpinned == nil and tostring(unpinned_why):find("opts.pin does not pin", 1, true) ~= nil, tostring(unpinned_why))
-  end)
   -- With no other, it is no redirect.
-  local only = assert(Both.get(url, { timeout_ns = Clock.seconds(60), script = { reply("302 Found", "Location:\r\n") } }))
+  local only = assert(Http.get(url, { timeout_ns = Clock.seconds(60), script = { reply("302 Found", "Location:\r\n") } }))
   assert(only.status == 302, tostring(only.status))
 end
 
---- One link-local address on two links is two hosts; on one, it is one.
---- Over curl alone: [`Url.parse`] refuses a zone.
-local function test_a_redirect_to_another_ipv6_zone_leaves_the_origin()
-  Both.by_curl(function()
-    for target, kept in pairs({ ["http://[fe80::1%25eth0]/next"] = false, ["http://[fe80::1]/next"] = false,
-        ["http://[fe80::1%25lo]/next"] = true }) do
-      local response <close> = assert(Http.open("http://[fe80::1%25lo]/", { timeout_ns = Clock.seconds(60), headers = CREDENTIALS,
-        script = { reply("302 Found", "Location: " .. target .. "\r\n"), reply("200 OK", "", "done") } }))
-      local later = hop(response:sent(), "GET /next HTTP/1.1")
-      assert(if kept then count(later, "secret-") == 6 else stripped(later) end, target .. ": " .. later)
-    end
-  end)
+--- [`Url.parse`] refuses an IPv6 zone, so no request, and no redirect, goes to one.
+local function test_a_url_with_an_ipv6_zone_is_refused()
+  local got, why = Http.get("http://[fe80::1%25lo]/", { timeout_ns = Clock.seconds(60), script = { reply("200 OK", "", "x") } })
+  assert(got == nil and tostring(why) ~= "", tostring(why))
+  got, why = Http.get(url, { timeout_ns = Clock.seconds(60), headers = CREDENTIALS,
+    script = { reply("302 Found", "Location: http://[fe80::1%25eth0]/next\r\n"), reply("200 OK", "", "x") } })
+  assert(got == nil and tostring(why) ~= "", tostring(why))
 end
 
 --- `opts.pin` names the key of the URL's origin, so a redirect to
---- another, which curl would hold to no pin, fails.
+--- another, whose key it does not name, fails.
 local function test_a_redirect_to_another_origin_fails_with_a_pin()
   local pin = "sha256//" .. string.rep("A", 43) .. "="
-  local got, why = Both.get(url, { timeout_ns = Clock.seconds(60), pin = pin,
+  local got, why = Http.get(url, { timeout_ns = Clock.seconds(60), pin = pin,
     script = { reply("302 Found", "Location: http://other.test/next\r\n"), reply("200 OK", "", "done") } })
   assert(got == nil and tostring(why):find("whose key opts.pin does not pin", 1, true) ~= nil, tostring(why))
-  local within = assert(Both.get(url, { timeout_ns = Clock.seconds(60), pin = pin,
+  local within = assert(Http.get(url, { timeout_ns = Clock.seconds(60), pin = pin,
     script = { reply("302 Found", "Location: /next\r\n"), reply("200 OK", "", "done") } }))
   assert(within.body == "done")
 end
 
 --- Each coding is a decoder with a window of its own, so a response
---- names no more of them than curl takes.
+--- names no more of them than the client takes.
 local function test_a_body_of_more_than_five_codings_is_refused()
   local function answer(codings: integer): (Http.Body) | (nil, Failure)
     local named = string.rep("gzip, ", codings - 1) .. "gzip"
-    return Both.get(url, { timeout_ns = Clock.seconds(60), decompress = true,
+    return Http.get(url, { timeout_ns = Clock.seconds(60), decompress = true,
       script = { reply("200 OK", "Content-Encoding: " .. named .. "\r\n") } })
   end
   local refused, why = answer(6)
@@ -1681,7 +1594,7 @@ local function test_a_failure_shows_no_user_info_and_no_raw_byte_of_the_body(tmp
       ["bob:hunter2@cosmic.test/x"] = "cosmic.test/x",
       ["http:/bob:hunter2@cosmic.test/x"] = "http:/cosmic.test/x",
   }) do
-    local none, why = Both.get(given, { timeout_ns = Clock.seconds(60), fail_status = true, script = { refusal } })
+    local none, why = Http.get(given, { timeout_ns = Clock.seconds(60), fail_status = true, script = { refusal } })
     assert(none == nil and tostring(why) == "GET " .. seen .. ": status 404: no\\xc2\\x9bA\\x1b[2J", tostring(why))
     local path = tmp .. "/got"
     local kept, unkept = Http.download(given, path, { timeout_ns = Clock.seconds(60), script = { refusal } })
@@ -1693,17 +1606,17 @@ end
 --- body, with the status as its code; without it every status is returned.
 local function test_fail_status_fails_a_status_of_400_or_more_and_otherwise_returns_it()
   local gone = "HTTP/1.1 410 Gone\r\nContent-Length: 13\r\n\r\nserved\n once\n"
-  local plain = assert(Both.get(url, { timeout_ns = Clock.seconds(60), script = { gone } }))
+  local plain = assert(Http.get(url, { timeout_ns = Clock.seconds(60), script = { gone } }))
   assert(plain.status == 410)
-  local got, why = Both.get(url, { timeout_ns = Clock.seconds(60), fail_status = true, script = { gone } })
+  local got, why = Http.get(url, { timeout_ns = Clock.seconds(60), fail_status = true, script = { gone } })
   assert(got == nil and why.code == 410, tostring(why))
   assert(tostring(why) == "GET " .. url .. ": status 410: served once", tostring(why))
-  local _, put = Both.request("PUT", url, { timeout_ns = Clock.seconds(60), body = "x", fail_status = true, script = { gone } })
+  local _, put = Http.request("PUT", url, { timeout_ns = Clock.seconds(60), body = "x", fail_status = true, script = { gone } })
   assert(tostring(put):find("PUT " .. url .. ": status 410", 1, true) ~= nil, tostring(put))
   local padded = "HTTP/1.1 500 Oops\r\nContent-Length: 605\r\n\r\n" .. string.rep(" ", 600) .. "error"
-  local _, wide = Both.get(url, { timeout_ns = Clock.seconds(60), fail_status = true, script = { padded } })
+  local _, wide = Http.get(url, { timeout_ns = Clock.seconds(60), fail_status = true, script = { padded } })
   assert(tostring(wide) == "GET " .. url .. ": status 500: error", tostring(wide))
-  local ok = assert(Both.get(url, { timeout_ns = Clock.seconds(60), fail_status = true,
+  local ok = assert(Http.get(url, { timeout_ns = Clock.seconds(60), fail_status = true,
     script = { "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nhi" } }))
   assert(ok.body == "hi")
 end
