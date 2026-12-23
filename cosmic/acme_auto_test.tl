@@ -335,22 +335,18 @@ local function test_web_serve_takes_an_auto_as_its_acme(tmp: string)
     end) },
   }
   local seen = ""
-  assert(Web.serve(app, {
-    acme = auto,
-    listeners = { Net.tcp("127.0.0.1", 0) },
-    clear = { Net.tcp("127.0.0.1", 0) },
-    on_listen = listens(clear),
-    on_ready = function(addresses: {Net.Address}, server: Net.Server)
+  assert(Web.serve(app, { server = {
+    listeners = { Net.tcp("127.0.0.1", 0) }, clear = { Net.tcp("127.0.0.1", 0) }, on_listen = listens(clear), on_ready = function(addresses: {Net.Address}, server: Net.Server)
       local tls_port = assert(addresses[1]).port
       local got = assert(Http.get("https://localhost:" .. tostring(tls_port) .. "/", { ca = TlsFixture.read("d.pem"), timeout_ns = WAIT }))
       local plain = assert(Http.get("http://127.0.0.1:" .. tostring(clear.port) .. "/", { follow = false, timeout_ns = WAIT }))
       seen = got.body .. " " .. tostring(plain.status)
       server:stop()
     end,
-  }))
+  }, acme = auto }))
   assert(seen == "from the app 308", seen)
   local ok, why = pcall(function()
-    local _, _ = Web.serve(app, { acme = auto, tls = auto.certs })
+    local _, _ = Web.serve(app, { server = { tls = auto.certs }, acme = auto })
   end)
   assert(not ok and tostring(why):find("one of acme, tls and tailnet", 1, true) ~= nil, tostring(why))
 end
@@ -368,13 +364,8 @@ local function test_a_clear_request_keeps_the_servers_body_limit_under_acme(tmp:
     end, { body_limit = 1000 }) },
   }
   local seen: mut {string} = {}
-  assert(Web.serve(app, {
-    acme = auto,
-    limits = { body_bytes = 10 },
-    listeners = { Net.tcp("127.0.0.1", 0) },
-    clear = { Net.tcp("127.0.0.1", 0) },
-    on_listen = listens(clear),
-    on_ready = function(addresses: {Net.Address}, server: Net.Server)
+  assert(Web.serve(app, { server = {
+    limits = { body_bytes = 10 }, listeners = { Net.tcp("127.0.0.1", 0) }, clear = { Net.tcp("127.0.0.1", 0) }, on_listen = listens(clear), on_ready = function(addresses: {Net.Address}, server: Net.Server)
       local over_tls = "https://localhost:" .. tostring(assert(addresses[1]).port) .. "/up"
       local in_clear = "http://127.0.0.1:" .. tostring(clear.port) .. "/up"
       local function sent(url: string, size: integer)
@@ -386,7 +377,7 @@ local function test_a_clear_request_keeps_the_servers_body_limit_under_acme(tmp:
       sent(in_clear, 500)
       server:stop()
     end,
-  }))
+  }, acme = auto }))
   assert(table.concat(seen, " ") == "200 308 413", table.concat(seen, " "))
 end
 

@@ -13,7 +13,6 @@ local type Acme = require("cosmic.acme")
 local type Ip = require("internal.cosmic.ip")
 local type Json = require("cosmic.json")
 local type Tailscale = require("cosmic.tailscale")
-local type Tls = require("cosmic.tls")
 local Url = require("cosmic.url")
 
 local record Types
@@ -695,7 +694,7 @@ local record Types
     --- passes requests to (`tailnet = { via = "serve" }`): who asks is
     --- the last `X-Forwarded-For` entry, which the daemon sets.
     "serve"
-    --- One of [`ServeOptions.listening`] (a stack's, such as a
+    --- One of `server.listening` of [`Web.serve`] (a stack's, such as a
     --- [`cosmic.tailnet`] node's): the machine's daemon knows nothing of
     --- its addresses, so it names no one there.
     "stack"
@@ -744,66 +743,33 @@ local record Types
   end
 
   record ServeOptions
-    --- Where to listen, as [`Server.ServeSpec.listeners`]; nil, or more
-    --- besides, with `tailnet`.
-    listeners?: {Net.Address}
-    --- Listeners already open, as [`Server.ServeSpec.listening`]: a
-    --- [`cosmic.netstack`] stack's, to serve the app over a tunnel.
-    listening?: {Net.Acceptor}
-    --- How each of `listeners` and `clear` is listened at, as
-    --- [`Server.ServeSpec.listen`]: a socket file only its owner may
-    --- reach, which takes the name of a stale one a server of its own
-    --- left, is `{ mode = 0x180, stale = "replace" }`.
-    listen?: Net.ListenOptions
-    --- Serves HTTPS, as [`Server.ServeSpec.tls`].
-    tls?: Tls.Certs
+    --- Where and how the server listens, as [`Server.serve`] takes it:
+    --- `listeners`, `tls`, `limits`, the timeouts, `compress`, `on_ready`
+    --- and the rest of [`Server.Transport`]. The app gives the server its
+    --- own `handle` and limits each route's body. `grace_ns` is 10
+    --- seconds here: the server's own default waits for every request, and
+    --- an event stream never ends. [`on_stop`] is called after
+    --- `app:stopping()` is true and the functions of `app:on_stop` have
+    --- run. It can be nil where `tailnet` or `acme` says where to listen.
+    server?: Server.Options
     --- Serves the app to the tailnet over HTTPS: at each of the node's
     --- tailnet addresses, port 443, with the certificate the machine's
     --- tailscaled gets for its `ts.net` name and renews
     --- ([`cosmic.tailscale.Client.certs`]); `true` for the defaults, or a
     --- [`TailnetServe`]. The node's addresses and name are read once,
     --- as the server starts: a daemon that cannot be asked, or a tailnet
-    --- without HTTPS, fails [`Web.serve`], saying why. With `tls` too it
-    --- raises. Pair it with [`Web.tailnet`] to know who each request
-    --- comes from.
+    --- without HTTPS, fails [`Web.serve`], saying why. With `server.tls`
+    --- too it raises. Pair it with [`Web.tailnet`] to know who each
+    --- request comes from.
     tailnet?: boolean | TailnetServe
     --- Serves HTTPS with a certificate from an ACME CA, kept current
     --- ([`Acme.auto`]): its certificate is the server's `tls`, and each
     --- request in the clear is the CA's http-01 check, responded to, or is
-    --- redirected to HTTPS (308). With no `listeners` the app listens at
-    --- port 443 of every IPv4 address, and with no `clear` at port 80.
-    --- With `tls` or `tailnet` too it raises.
+    --- redirected to HTTPS (308). With no `server.listeners` the app
+    --- listens at port 443 of every IPv4 address, and with no
+    --- `server.clear` at port 80. With `server.tls` or `tailnet` too it
+    --- raises.
     acme?: Acme.Auto
-    --- Where to serve plain HTTP beside `listeners`, as
-    --- [`Server.ServeSpec.clear`]; it needs `tls`, `tailnet` or `acme`.
-    clear?: {Net.Address}
-    --- As [`Server.ServeSpec.limits`].
-    limits?: Server.ServeSpec.Limits
-    --- As [`Server.ServeSpec.timeout_ns`].
-    timeout_ns?: integer
-    --- As [`Server.ServeSpec.idle_ns`].
-    idle_ns?: integer
-    --- As [`Server.ServeSpec.head_ns`].
-    head_ns?: integer
-    --- As [`Server.ServeSpec.body_ns`].
-    body_ns?: integer
-    --- Compresses replies for the request's `Accept-Encoding`, as
-    --- [`Server.ServeSpec.compress`]: `true` for the defaults, or a
-    --- [`Server.Compression`]. Read what it says first: of secrets beside
-    --- reflected input (BREACH), and of a slow [`Web.stream`] of a text
-    --- type, which the compressor holds back until it has a block.
-    compress?: boolean | Server.Compression
-    --- How long requests in flight have to finish once the server stops
-    --- (10 seconds): the server's own default waits for every request,
-    --- and an event stream never ends.
-    grace_ns?: integer
-    --- As [`Server.ServeSpec.on_ready`].
-    on_ready?: function({Net.Address}, Net.Server)
-    --- As [`Server.ServeSpec.on_listen`]: before `acme` first issues.
-    on_listen?: function({Net.Address}, Net.Server)
-    --- Called when the server begins to stop, after `app:stopping()` is
-    --- true and the functions of `app:on_stop` have run.
-    on_stop?: function(Net.Server)
   end
 
   --- What a constructor takes beside its body.

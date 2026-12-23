@@ -18,7 +18,7 @@
 ---       },
 ---       middleware = { Web.access_log() },
 ---     }
----     assert(Web.serve(app, { listeners = { Net.tcp("127.0.0.1", 8080) } }))
+---     assert(Web.serve(app, { server = { listeners = { Net.tcp("127.0.0.1", 8080) } } }))
 ---
 --- - A [`Web.Request`] wraps the server's, with the canonical path, the
 ---   matched route's `params`, lazy `bytes`, `text` and `query`, and typed

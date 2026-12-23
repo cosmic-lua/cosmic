@@ -27,7 +27,7 @@ local record Refusals
   --- What the fix of a value that is none of the arms of a recursive alias adds, and what a table literal wanted as an
   --- interface is told in place of the generic fix, by the type (`<module> <name>`): the library's own advice for the type it
   --- declares, in words that name its functions.
-  advice: {string: string}
+  advice: mut {string: string}
 end
 
 Refusals.advice = {
@@ -70,6 +70,13 @@ Refusals.advice = {
   ["cosmic.fs Fs .listdir"] = "`Fs.list(path)` lists the names in a directory",
   ["cosmic.fs Fs .readdir"] = "`Fs.list(path)` lists the names in a directory",
 }
+
+-- What [`Web.serve`] took beside its own options before they were under `server`.
+for _, name in ipairs({ "listeners", "listening", "listen", "tls", "clear", "limits", "timeout_ns", "idle_ns", "head_ns",
+    "body_ns", "compress", "grace_ns", "on_ready", "on_listen", "on_stop" }) do
+  Refusals.advice["cosmic.web.types Types.ServeOptions ." .. name] = "it is under `server`: write `{ server = { " .. name ..
+    " = ... } }`"
+end
 
 --- The library's advice for a field `name` that `decl` lacks, or nil. The key of a library of the language is `lua:`, for
 --- whatever module declares it.

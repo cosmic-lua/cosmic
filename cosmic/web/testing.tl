@@ -79,7 +79,7 @@ local record Testing
   --- What [`Testing.with_server`] gives [`Web.serve`] besides the
   --- listener and `on_ready`, which are its own.
   record ServerOptions
-    --- As [`Types.ServeOptions.compress`].
+    --- As [`Server.Transport.compress`].
     compress?: boolean | Server.Compression
   end
 
@@ -749,10 +749,8 @@ end
 function Testing.with_server(app: Types.App, fn: function(client: Testing.Loopback), opts?: Testing.ServerOptions)
   -- Why the test or its connection failed, if either did.
   local failures: mut {string} = {}
-  local ok, why = App.serve(app, {
-    listeners = { Net.tcp("127.0.0.1", 0) },
-    compress = opts and opts.compress,
-    on_ready = function(addresses: {Net.Address}, server: Net.Server)
+  local ok, why = App.serve(app, { server = {
+    listeners = { Net.tcp("127.0.0.1", 0) }, compress = opts and opts.compress, on_ready = function(addresses: {Net.Address}, server: Net.Server)
       local address = addresses[1]
       if address == nil then
         failures[1] = "web: with_server: the server listened on no address"
@@ -777,7 +775,7 @@ function Testing.with_server(app: Types.App, fn: function(client: Testing.Loopba
       local _, _ = conn:close()
       server:stop()
     end,
-  })
+  } })
   if failures[1] ~= nil then error(failures[1], 0) end
   if not ok then error("web: with_server: " .. tostring(why), 2) end
 end

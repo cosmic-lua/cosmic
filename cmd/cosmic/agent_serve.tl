@@ -603,9 +603,8 @@ function Serve.main(command: {string}, port: integer, say: function(line: string
   local guard, _ = Signal.guard()
   local code = 0
   local signalled: integer? = nil
-  local served, trouble = Web.serve(built.app, {
-    listeners = { Net.tcp(at, port) },
-    on_ready = function(_addresses: {Net.Address}, server: Net.Server)
+  local served, trouble = Web.serve(built.app, { server = {
+    listeners = { Net.tcp(at, port) }, on_ready = function(_addresses: {Net.Address}, server: Net.Server)
       say(("serve: open http://127.0.0.1:%d/login?token=%s"):format(port, token))
       built.feed(opening)
       local watcher: Poll.Task? = nil
@@ -640,7 +639,7 @@ function Serve.main(command: {string}, port: integer, say: function(line: string
         end)
       end
     end,
-  })
+  } })
   over = true
   local _, _ = stdin:close()
   local _, _ = child:close()
