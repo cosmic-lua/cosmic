@@ -645,6 +645,18 @@ local function extract_streamed(file: string, source: Stream.Reader, dest: strin
   return print_written(written, to)
 end
 
+--- Makes the directory `dest` and says whether this process did: it did not
+--- where something is there, or where it cannot be made, which is for the
+--- caller to meet and say. The directories above it may be made even so.
+local function made_new(dest: string): boolean
+  local there, _, errno = sys.lstat(dest)
+  if there ~= nil or errno ~= sys.ENOENT then return false end
+  local parents, _ = Fs.mkdirs(Fs.dirname(dest))
+  if not parents then return false end
+  local made, _ = sys.mkdir(dest)
+  return made == true
+end
+
 local function extract(file: string, dest: string, force: boolean, members: {string}, limits: Limits,
                        to: verb.Io): Outcome
   local wanted: mut {string} = {}
@@ -663,6 +675,27 @@ local function extract(file: string, dest: string, force: boolean, members: {str
     return false
   end
   return with_archive(file, to, function(path: string): Outcome
+    -- A directory made here holds nothing to replace, so where no member
+    -- is named there is nothing to look for, and a compressed tar is
+    -- decompressed once. Opened first, so that a file that is no archive
+    -- makes no directory.
+    if #wanted == 0 then
+      local reader, open_why = Archive.open(path)
+      if reader == nil then return fail(bare.undone, trouble_of(file, path, tostring(open_why))) end
+      if made_new(dest) then
+        local written, new_why = Archive.extract(reader, dest, {
+          links = "create",
+          max_bytes = limits.max_bytes,
+          max_entry_bytes = limits.max_entry_bytes,
+        })
+        if written ~= nil then return print_written(written, to) end
+        -- Only a directory nothing was written in goes. Those made above
+        -- it stay, since another extraction may be about to use them.
+        local _, _ = sys.rmdir(dest)
+        return fail(bare.undone, trouble_of(file, path, tostring(new_why)))
+      end
+      local _, _ = reader:close()
+    end
     -- One look first, for what a walk that writes would find too late:
     -- a member that is not in the archive, and files it would replace.
     local entries, why = Archive.list(path)
@@ -692,7 +725,7 @@ local function extract(file: string, dest: string, force: boolean, members: {str
     -- No rollback: [`Archive.extract`] streams entries out as it reads
     -- them, so a refusal partway (an escaping link, a path through a
     -- symlink, a corrupt body) leaves the entries before it written.
-    -- A file is read twice anyway (the look above, then this), and an
+    -- A file is read twice here (the look above, then this), and an
     -- archive that arrives as a stream is staged instead
     -- ([`extract_streamed`]); a file, which is the caller's own, keeps
     -- `tar -x`'s way of extracting into a directory that already holds
