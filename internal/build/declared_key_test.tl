@@ -1130,7 +1130,8 @@ local function test_every_table_of_the_program_is_held_by_a_name(tmp: string)
     local bytes = assert(artifact.host_program({ bytes = "core", target_id = 1, configuration_id = 1,
       digest = Hash.sha256("core") }, assert(Fs.read(path .. ".db"))))
     assert(Fs.write(path, bytes))
-    identities[#identities + 1] = declared_key.program_identity(declared_key.digests(root), { path })
+    local identity = declared_key.program_identity(declared_key.digests(root), { path })
+    identities[#identities + 1] = identity
     return (assert(declared_key.program_parts(declared_key.digests(root), path)))
   end
   local rows = "INSERT INTO modules VALUES ('a', 'k', 'b'); INSERT INTO imports VALUES ('a', 'x');"
