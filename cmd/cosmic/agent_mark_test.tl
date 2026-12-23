@@ -78,7 +78,7 @@ local function ask(base: string, args: {string}, replies: {Json.Value}, killed?:
   local asked = 0
   local running: Child.Handle? = nil
   local ran: Child.Result? = nil
-  local _served = assert(Server.serving({ handle = function(_: Server.Request): Server.Reply
+  local troubles = assert(Server.serving({ handle = function(_: Server.Request): Server.Reply
     asked = asked + 1
     local reply = replies[asked]
     if reply == nil then
@@ -95,6 +95,7 @@ local function ask(base: string, args: {string}, replies: {Json.Value}, killed?:
     running = child
     ran = assert(child:wait())
   end))
+  assert(#troubles == 0, table.concat(troubles, "\n"))
   return assert(ran)
 end
 

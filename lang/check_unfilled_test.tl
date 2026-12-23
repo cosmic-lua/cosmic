@@ -119,6 +119,113 @@ local function test_a_table_let_out_by_the_statement_that_first_stores_in_it_is_
   accepted("local timers = {}\ntimers[\"a\"] = function(): integer\n  timers[\"a\"] = nil\n  return 1\nend\n")
 end
 
+--- The value of a first store is checked against the type it gives the table, for the code of it that runs once the value
+--- is stored.
+local function test_the_value_of_a_first_store_reads_the_table_as_the_store_leaves_it()
+  refused("local a = {}\na.x = function(): string? return a[\"x\"] end\n", "not_assignable")
+  refused("local a = {}\nfor _ = 1, 2 do\n  a.x = #(a.x or \"s\")\nend\n", "or_mix")
+  refused("local kept: mut {{string: string}} = {}\nlocal function keep(t: {string: string}): integer\n" ..
+      "  kept[#kept + 1] = t\n  return 1\nend\nlocal a = {}\na.x = keep(a)\n", "not_assignable")
+  accepted("local a = {}\na.x = function(): integer return if a.x ~= nil then 1 else 2 end end\n")
+  accepted("local groups = {}\nfor _, k in ipairs({ \"a\" }) do\n  groups[k] = groups[k] or { n = 1 }\nend\n")
+  -- What its value gets wrong is said once.
+  refused("local a = {}\na.n = (a.n or 0) + \"s\"\n", "operand_type")
+  refused("local a = {}\na.n = a.n + 1\n", "nil_not_allowed")
+end
+
+--- A value that reads its table and has a part with no type is refused for that part.
+local function test_a_value_that_reads_its_table_is_refused_for_what_has_no_type()
+  refused("local a = {}\na.x = function(v): integer\n  return if a.x ~= nil then 1 else 2 end\nend\n", "param_untyped")
+  refused("local a = {}\na.x = { f = a.x ~= nil, g = function(v) end }\n", "param_untyped")
+  refused("local a = {}\na[1] = { { l = {}, n = #a } }\n", "literal_needs_type")
+  refused("local function mk<T>(): {T}\n  return {}\nend\nlocal a = {}\na.x = { l = mk(), n = a.x == nil }\n", "cannot_infer")
+end
+
+--- A loop that starts from a fact is walked quietly until its head settles, and one that starts from none is not. Both are
+--- refused alike.
+local function test_a_loop_is_refused_alike_with_and_without_a_fact_before_it()
+  for _, head in ipairs({ "", "local n = tonumber(\"1\")\nif n == nil then return end\nprint(n)\n" }) do
+    local function loop(body: string, codes: string)
+      refused(head .. "local a = {}\nfor _ = 1, 2 do\n  " .. body .. "\nend\n", codes)
+    end
+    loop("print(#a)", "literal_needs_type")
+    loop("print(#a)\n  a[#a + 1] = 1", "literal_needs_type")
+    loop("a[1] = nil", "literal_needs_type")
+    loop("a[#a + 1] = a", "literal_needs_type")
+    loop("a.x = function(v): integer return 1 end", "param_untyped")
+    loop("a.x = { { l = {} } }", "literal_needs_type")
+    accepted(head .. "local a = {}\nfor i = 1, 2 do\n  a[#a + 1] = { n = i, l = { i } }\nend\nprint(#a)\n")
+    accepted(head .. "local a = {}\nfor i = 1, 2 do\n  a[#a + 1] = i\n  print(#a)\nend\nprint(#a)\n")
+  end
+end
+
+--- A function made in a loop may make the first store, before one in the loop itself: the facts the loop settles on and the
+--- type the table gets go by the same store.
+local function test_a_first_store_by_a_function_in_a_loop_gives_the_type()
+  local head = "local function mk(): integer | string return \"s\" end\nlocal z: integer | string = 1\nlocal c = 0\n"
+  local body = "  local f = function() a.x = mk() end\n  f()\n  a.y = 1\n  z = a.x or 0\nend\n"
+  local read = "  c = c + 1\n  local i: integer = z\n  print(i + 1)\n"
+  refused(head .. "local a = {}\nwhile c < 3 do\n" .. read .. body, "not_assignable", "`z` is `integer | string`")
+  refused(head .. "while c < 3 do\n" .. read .. "  local a = {}\n" .. body, "not_assignable", "`z` is `integer | string`")
+  refused(head .. "local a = {}\nfor _ = 1, 3 do\n" .. read .. body, "not_assignable", "`z` is `integer | string`")
+  -- A function in the function, and a loop in a function that the table is outside of.
+  local within = "  local f = function()\n    local g = function() a.x = mk() end\n    g()\n  end\n  f()\n  a.y = 1\n  z = a.x or 0\nend\n"
+  refused(head .. "local a = {}\nwhile c < 3 do\n" .. read .. within, "not_assignable", "`z` is `integer | string`")
+  refused("local function mk(): integer | string return \"s\" end\nlocal a = {}\nlocal function outer()\n" ..
+      "local z: integer | string = 1\nlocal c = 0\nwhile c < 3 do\n" .. read .. body .. "end\nouter()\n", "not_assignable",
+    "`z` is `integer | string`")
+end
+
+--- A function that collects into a table the loop then reads is taken with and without a fact before the loop.
+local function test_a_function_in_a_loop_collects_into_a_table()
+  for _, head in ipairs({ "", "local n = tonumber(\"1\")\nif n == nil then return end\nprint(n)\n" }) do
+    accepted(head .. "local function visit(k: integer, f: function(integer)) f(k) end\nfor i = 1, 3 do\n  local out = {}\n" ..
+        "  visit(i, function(x: integer) out[#out + 1] = x end)\n  for _, v in ipairs(out) do print(v + 1) end\n  print(#out)\nend\n")
+    accepted(head .. "local a = {}\nfor _ = 1, 2 do\n  local f = function() a.x = 1 end\n  f()\n  print(a.x)\nend\n")
+  end
+end
+
+--- A parameter with no type written takes it from the call, which the passes of a loop may give another.
+local function test_a_function_in_a_loop_stores_a_parameter_the_call_types()
+  refused("local function visit<T>(v: T, f: function(T)) f(v) end\nlocal function mk(): integer | string return \"s\" end\n" ..
+      "local z: integer | string = 1\nlocal w: integer | string = 1\nfor _ = 1, 4 do\n  local i: integer = w\n  print(i + 1)\n" ..
+      "  local y = z\n  z = mk()\n  local a = {}\n  visit(y, function(v) a.x = v end)\n  w = a.x or 0\nend\n", "not_assignable",
+    "`w` is `integer | string`")
+end
+
+--- The passes of a loop may give a local the same type and tie it to other types of the lists of its call.
+local function test_a_function_in_a_loop_stores_a_local_tied_to_another()
+  refused("local function visit(f: function()) f() end\nlocal function mk(): integer | string return \"s\" end\n" ..
+      "local function pick<T>(v: T): (true, T) | (false, string) return true, v end\n" ..
+      "local z: integer | string = 1\nlocal w: integer | string = 1\nfor _ = 1, 4 do\n  local i: integer = w\n  print(i + 1)\n" ..
+      "  local y = z\n  z = mk()\n  local ok, r = pick(y)\n  local a = {}\n  visit(function() if ok then a.x = r end end)\n" ..
+      "  w = a.x or 0\nend\n", "not_assignable", "`w` is `integer | string`")
+end
+
+--- What a function in a loop stores may have its type only once the loop has settled.
+local function test_a_function_in_a_loop_stores_what_the_passes_settle_on()
+  local visit = "local function visit(f: function()) f() end\n"
+  accepted(visit .. "local prev: string? = nil\nfor _ = 1, 3 do\n  local p = prev\n  if p ~= nil then\n    local out = {}\n" ..
+      "    visit(function() out[#out + 1] = p end)\n    print(#out)\n  end\n  prev = \"s\"\nend\n")
+  accepted(visit .. "local prev: string? = nil\nfor _ = 1, 3 do\n  local p = prev\n  local out = {}\n" ..
+      "  visit(function() if p ~= nil then out[#out + 1] = p end end)\n  print(#out)\n  prev = \"s\"\nend\n")
+  accepted(visit .. "local n: integer | string = 1\nfor i = 1, 3 do\n  local cur = n\n  local log = {}\n" ..
+      "  visit(function() log[#log + 1] = cur end)\n  print(#log)\n  n = if i == 2 then \"two\" else i end\nend\n")
+end
+
+--- A function in a loop is not walked again while what it is asked with stays, so loops and functions may nest.
+local function test_functions_nested_in_loops_are_checked_in_time_that_does_not_double()
+  local source = "local n = tonumber(\"1\")\nif n == nil then return end\nprint(n)\n"
+  local inner, close = "", ""
+  for i = 1, 12 do
+    source = source .. "local t" .. tostring(i) .. " = {}\n"
+    inner = inner .. "for i" .. tostring(i) .. " = 1, 2 do t" .. tostring(i) .. ".x = function() print(t" .. tostring(i) .. ".x ~= nil, i" ..
+      tostring(i) .. ")\n"
+    close = "end end\n" .. close
+  end
+  accepted(source .. inner .. close)
+end
+
 local function test_a_passed_table_takes_the_type_the_parameter_wants()
   accepted("local function fill(t: mut {string})\n  t[#t + 1] = \"a\"\nend\nlocal out = {}\nfill(out)\n")
 end

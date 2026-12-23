@@ -641,7 +641,7 @@ local function test_a_function_that_declares_a_failure_record_and_never_fails_is
   assert(#problems_of(never, exempting("exempt", { "x.tl:g" }), FAILURE_MODULES) == 0)
 end
 
-local function test_a_union_of_other_lists_is_read_by_no_rule()
+local function test_a_union_with_no_failure_record_is_read_by_no_rule()
   local other = "local function h(n: integer): (true, integer) | (false, string)\n" ..
     "  if n > 0 then return true, n end\n  return false, 'no'\nend\nh(1)\n"
   local found = problems_of(other, nil, FAILURE_MODULES)
@@ -668,6 +668,93 @@ local function test_a_failure_record_is_read_with_its_lists_in_either_order()
     "  local e: Failure = { message = 'no' }\n  return nil, e\nend\nf(1)\n"
   local found = problems_of(reversed, nil, FAILURE_MODULES)
   assert(#found == 1 and found[1]:find("f: its failure is ignored", 1, true) ~= nil, table.concat(found, "\n"))
+end
+
+--- Functions whose failure stands beside lists of other shapes, or has a value after its record.
+local BESIDE <const> = UNION .. table.concat({
+  "local function h(n: integer): (integer, string) | (nil, Failure)",
+  "  if n > 0 then return n, 'x' end",
+  "  local _, e = f(n)",
+  "  return nil, assert(e)",
+  "end",
+  "local function send(n: integer): (true) | (false) | (nil, Failure)",
+  "  if n > 1 then return true elseif n > 0 then return false end",
+  "  local _, e = f(n)",
+  "  return nil, assert(e)",
+  "end",
+  "local function again(n: integer): (integer) | (nil, Failure, boolean)",
+  "  if n > 0 then return n end",
+  "  local _, e = f(n)",
+  "  return nil, assert(e), true",
+  "end",
+  "local function both(n: integer): (true) | (false, Failure) | (nil, Failure)",
+  "  if n > 0 then return true end",
+  "  local _, e = f(n)",
+  "  return nil, assert(e)",
+  "end",
+  "local function effect(n: integer): (true, integer) | (false, Failure)",
+  "  if n > 0 then return true, n end",
+  "  local _, e = f(n)",
+  "  return false, assert(e)",
+  "end",
+  "",
+}, "\n")
+
+local function test_a_failure_beside_lists_of_any_shape_is_held_to_rule_1()
+  for body, wanted in pairs({
+      ["h(1)"] = "h: its failure is ignored", ["send(1)"] = "send: its failure is ignored",
+      ["effect(1)"] = "effect: its failure is ignored",
+      ["use(h(1))"] = "h: its failure is never read", ["use(h(1) or 0)"] = "h: its failure is never read",
+      ["use(again(1) or 0)"] = "again: its failure is never read", ["again(1)"] = "again: its failure is ignored",
+      ["use(send(1))"] = "send: its failure is never read", ["both(1)"] = "both: its failure is ignored",
+      ["local done = both(1)\nuse(done)"] = "both: its error slot is dropped",
+      ["local function two(_a: any, _b: any) end\ntwo((h(1)), 2)"] = "h: its failure is never read",
+  }) do
+    local said = problems_of(BESIDE .. body .. "\n", nil, FAILURE_MODULES)
+    assert(#said == 1 and said[1]:find(wanted, 1, true) ~= nil, body .. ": " .. table.concat(said, "\n"))
+  end
+  for _, body in ipairs({
+      "local n, s = h(1)\nuse(n, s)", "local n = h(1)\nif n ~= nil then use(n) end", "local ok, e = send(1)\nuse(ok, e)",
+      "local ok, n = effect(1)\nuse(ok, n)",
+      -- the second parameter takes the failure, and a repeated record is no failure's list
+      "local function two(_a: any, _b: any) end\ntwo(h(1))",
+      "local function g(n: integer): (integer) | (nil, Failure...)\n  return n + 1\nend\nuse(g(1) or 0)",
+      "use(assert(h(1)))", "local _, _ = h(1)",
+      "local function on(n: integer): (integer, string) | (nil, Failure) return h(n) end\nuse(on)",
+  }) do
+    local said = problems_of(BESIDE .. body .. "\n", nil, FAILURE_MODULES)
+    assert(#said == 0, body .. ": " .. table.concat(said, "\n"))
+  end
+end
+
+local function test_a_failure_beside_lists_of_any_shape_that_never_happens_is_refused()
+  local never = "g: every return answers a value, so the declared failure never happens"
+  for _, body in ipairs({
+      "local function g(n: integer): (integer, string) | (nil, Failure)\n  return n, 'x'\nend\nuse(g)",
+      "local function g(n: integer): (true) | (false) | (nil, Failure)\n  if n > 0 then return true end\n  return false\nend\nuse(g)",
+      "local function g(n: integer): (true, integer) | (false, Failure)\n  return true, n\nend\nuse(g)",
+      "local function g(n: integer): (integer) | (nil, Failure, boolean)\n  return n + 1\nend\nuse(g)",
+      "local function g(n: integer): (true, integer) | (false, Failure)\n  local yes: true = true\n  return yes, n\nend\nuse(g)",
+  }) do
+    local said = problems_of(BESIDE .. body .. "\n", nil, FAILURE_MODULES)
+    assert(#said == 1 and said[1]:find(never, 1, true) ~= nil, body .. ": " .. table.concat(said, "\n"))
+  end
+  for _, body in ipairs({
+      -- a `false` beside a second value is the failure, spelled out or not
+      "local function g(e: Failure): (true, integer) | (false, Failure)\n  return false, e\nend\nuse(g)",
+      "local function g(n: integer, e: Failure): (true) | (nil, Failure) | (false, Failure)\n  if n > 0 then return true end\n" ..
+        "  return false, e\nend\nuse(g)",
+      "local function g(n: integer, e: Failure): (true) | (false, Failure) | (nil, Failure)\n  if n > 0 then return true end\n" ..
+        "  return nil, e\nend\nuse(g)",
+      "local function g(n: integer, e: Failure): (true) | (false, Failure) | (nil, Failure)\n  if n > 0 then return true end\n" ..
+        "  return false, e\nend\nuse(g)",
+      "local function g(e: Failure, done: boolean): (boolean, integer) | (false, Failure)\n  return done, e\nend\nuse(g)",
+      "local function g(n: integer): (true) | (false, Failure...)\n  if n > 0 then return true end\n  return false\nend\nuse(g)",
+      "local function g(e: Failure, no: false): (true, integer) | (false, Failure)\n  return no, e\nend\nuse(g)",
+  }) do
+    local said = problems_of(BESIDE .. body .. "\n", nil, FAILURE_MODULES)
+    assert(#said == 0, body .. ": " .. table.concat(said, "\n"))
+  end
 end
 
 --- A record and a class with functions that may fail, called on a value: `o:from_field()`, `r:from_statement()`,

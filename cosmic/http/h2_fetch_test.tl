@@ -403,7 +403,7 @@ local function test_an_identity_is_not_shown_to_another_origin_a_redirect_leads_
   local a_base = "https://127.0.0.1:" .. tostring(assert(a.address.port))
   local b_base = "https://127.0.0.1:" .. tostring(assert(b.address.port))
   local seen: mut {string} = {}
-  assert(Server.serving({
+  local troubles = assert(Server.serving({
     listening = { a, b },
     tls = Tls.certs(Tls.static({ TlsFixture.pair("b") }),
       { alpn = { "h2" }, clients = { ca = TlsFixture.read("client-ca.pem"), required = false } }),
@@ -424,6 +424,7 @@ local function test_an_identity_is_not_shown_to_another_origin_a_redirect_leads_
     }))
     assert(got.status == 200 and got.body == "ok", got.body)
   end))
+  assert(#troubles == 0, table.concat(troubles, "\n"))
   local said = table.concat(seen, ", ")
   assert(said == "/ client, /b none, /back client", said)
 end
@@ -436,7 +437,7 @@ local function test_a_redirect_to_another_origin_fails_with_a_pin()
   local a_base = "https://127.0.0.1:" .. tostring(assert(a.address.port))
   local b_base = "https://127.0.0.1:" .. tostring(assert(b.address.port))
   local seen: mut {string} = {}
-  assert(Server.serving({
+  local troubles = assert(Server.serving({
     listening = { a, b },
     tls = Tls.certs(Tls.static({ TlsFixture.pair("b") }), { alpn = { "h2" } }),
     handle = function(req: Server.Request): Server.Reply
@@ -448,5 +449,6 @@ local function test_a_redirect_to_another_origin_fails_with_a_pin()
       pin = assert(Http.public_key_pin(TlsFixture.read("b.pem"))) })
     assert(got == nil and tostring(why):find("whose key opts.pin does not pin", 1, true) ~= nil, tostring(why))
   end))
+  assert(#troubles == 0, table.concat(troubles, "\n"))
   assert(table.concat(seen, ", ") == "/", table.concat(seen, ", "))
 end
