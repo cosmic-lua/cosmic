@@ -27,6 +27,19 @@ local record TestSelection
     test?: string
   end
 
+  --- One selector of a [`TestSelection.Index`].
+  record Named
+    selector: string
+    --- The one test it names, if any.
+    test?: string
+  end
+
+  --- Selectors by the module name or path each names ([`TestSelection.index`]), so that a module asks for its own
+  --- names and its directories', and not for every selector: a run may be given thousands.
+  record Index
+    named: {string:{TestSelection.Named}}
+  end
+
   --- What [`TestSelection.explained`] returns.
   record Explained
     --- The lines to show, in order.
@@ -279,7 +292,8 @@ end
 --- Whether one test module is named by a selector. A module name and its
 --- source path match exactly; a directory matches only at a `/` boundary.
 --- This keeps `test foo` from also selecting `foobar_test.tl`. A selector
---- naming one test (`split`) matches its module only exactly.
+--- naming one test (`split`) matches its module only exactly. [`TestSelection.matching`] answers the same for many
+--- selectors at once: change both together.
 function TestSelection.matches(selector: string, path: string, file: string): boolean
   local parts = TestSelection.split(selector)
   selector = normalized(parts.module)
@@ -289,11 +303,38 @@ function TestSelection.matches(selector: string, path: string, file: string): bo
   return Fs.within(file, selector)
 end
 
---- Whether a selector chooses the test `name` of one test module: every
---- test of a module it matches, or only the one it names.
-function TestSelection.selects(selector: string, path: string, file: string, name: string): boolean
-  local named = TestSelection.split(selector).test
-  return TestSelection.matches(selector, path, file) and (named == nil or named == name)
+--- `selectors` by what each names, for [`TestSelection.matching`].
+function TestSelection.index(selectors: {string}): TestSelection.Index
+  local named: mut {string: mut {TestSelection.Named}} = {}
+  for _, selector in ipairs(selectors) do
+    local parts = TestSelection.split(selector)
+    local key = normalized(parts.module)
+    local list = named[key] or {}
+    list[#list + 1] = { selector = selector, test = parts.test }
+    named[key] = list
+  end
+  return { named = named }
+end
+
+--- The selectors of `index` that match one test module ([`TestSelection.matches`]).
+function TestSelection.matching(index: TestSelection.Index, path: string, file: string): {TestSelection.Named}
+  local out: mut {TestSelection.Named} = {}
+  for _, one in ipairs(index.named[path] or {}) do
+    out[#out + 1] = one
+  end
+  for _, one in ipairs(index.named[file] or {}) do
+    out[#out + 1] = one
+  end
+  -- The directories that hold the file, the root last. A selector that names a test never matches by a directory.
+  local directory = file
+  while directory ~= "." do
+    directory = Fs.dirname(directory)
+    if directory == "/" then directory = "." end
+    for _, one in ipairs(index.named[directory] or {}) do
+      if one.test == nil then out[#out + 1] = one end
+    end
+  end
+  return out
 end
 
 --- The positions in the compile's refusals `lines` ([`importer.Result`]'s `refused`, each beginning with its file) of

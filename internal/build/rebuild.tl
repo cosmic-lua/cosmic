@@ -286,7 +286,7 @@ local function project(root: string, verb: string, start: boolean, carried?: str
   local signed = writer.signed()
   local made_key = if written and not writer.held() and signed.signature ~= "" and #result.left_out == 0 and
       #unexpected == 0 then
-    run_stamp.key(handle.db, root, found.standing.own, tool, run_stamp.whole, signed.links) else nil end
+    run_stamp.key_of(tool, run_stamp.whole, signed.rows, signed.links) else nil end
   local _, _ = work.close(handle)
   if not written then return false, write_trouble end
   if writer.held() then last_held = "another run holds the rebuild lock" end
