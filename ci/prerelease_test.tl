@@ -761,9 +761,9 @@ end
 --- A staged release and a fake repository for it. The client is the live
 --- one with its transport replaced, so its upload origin is the real
 --- derivation's.
-local function repo(tmp: string, bytes?: string, name?: string): Repo
+local function repo(tmp: string, name?: string): Repo
   local s = stage_context(tmp, name)
-  s.products = products(tmp .. "/staged-products", bytes or product_of(tmp))
+  s.products = products(tmp .. "/staged-products", product_of(tmp))
   Prerelease.stage(s)
   local client = assert(GithubApi.live({ GH_TOKEN = "fake-token", GITHUB_API_URL = "https://api.test" }))
   local r: Repo = { client = client, release = s.release, temp = tmp .. "/runner",
@@ -849,7 +849,7 @@ end
 
 local function test_publish_tags_the_commit_by_its_committer_date(tmp: string)
   local made = "20261019-" .. commit
-  local r = repo(tmp, nil, made)
+  local r = repo(tmp, made)
   r.committed = "2026-10-19T00:00:00Z"
   assert(publish(r) == "prerelease published and verified: " .. made)
   assert(r.tags[made] == commit and r.tags[tag] == nil)
@@ -1280,10 +1280,11 @@ local function test_driver_stages_and_refuses_to_publish_without_a_token(tmp: st
   unprivileged_or_skip()
   -- The tool this test runs on, as the lanes' product: the driver runs what it releases. It is tens of MB, which
   -- each stage rewrites a dozen times, so only the driver stages it.
+  local tool = read((assert(Proc.executable())))
   local project = tmp .. "/driver-project"
   local program = DriverFixture.placed(project)
   local env = Maps.with(Maps.without(Env.all(), { "GH_TOKEN", "GITHUB_TOKEN" }), {
-    PRODUCTS = products(tmp .. "/staged-products", read((assert(Proc.executable())))),
+    PRODUCTS = products(tmp .. "/staged-products", tool),
     RELEASE = tmp .. "/driver-release",
     RELEASE_NAME = tag,
     SOURCE_COMMIT = commit,
@@ -1298,9 +1299,11 @@ local function test_driver_stages_and_refuses_to_publish_without_a_token(tmp: st
   end
   local staged_run = driver("prerelease-stage")
   assert(staged_run.ok, staged_run.stderr)
-  local released = assert(env["RELEASE"])
-  assert(read(released .. "/source.json") ==
-      Prerelease.source_json(commit, Hash.hex_sha256(read(released .. "/cosmic")), run_prefix .. "7"))
+  local release_dir = assert(env["RELEASE"])
+  local released = ArtifactRow.with(tool, tmp .. "/released.db", nil, tag)
+  assert(read(release_dir .. "/cosmic") == released, "the driver released another tool")
+  assert(read(release_dir .. "/source.json") ==
+      Prerelease.source_json(commit, Hash.hex_sha256(released), run_prefix .. "7"))
   local refusal = driver("prerelease-publish")
   assert(not refusal.ok and refusal.code == 1, refusal.stdout)
   assert(output(refusal.stderr):find("prerelease-publish: ", 1, true) and

@@ -380,7 +380,7 @@ function Prerelease.smoke_policy(path: string, cache: string): Sandbox.Policy
 end
 
 --- Runs the tool at `path` with `help`, under [`Prerelease.smoke_policy`], and raises unless it succeeds. It fails
---- for a root caller, whose child runs as a user of its own, whom the 0700 cache is not open to: CI's runner is none.
+--- for root: the sandbox runs root's child as another user, who cannot open the 0700 cache. CI's runner is not root.
 function Prerelease.smoke(path: string)
   local cache = assert(Fs.mkdtemp("cosmic-release-smoke-"))
   -- Seatbelt refuses a read of an ungranted start directory; the cache is granted.
