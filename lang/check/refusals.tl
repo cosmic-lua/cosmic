@@ -333,10 +333,10 @@ function Refusals.refused(ctx: Ctx, node: Ast.Node, got: Type, want: Type, r: Re
   -- An argument of a library's function, or a field of its record: the program cannot edit what that takes.
   local argument = ctx.argument
   local library = Naming.fixed(ctx, if argument ~= nil then argument.module else ctx.wanted_by end)
-  -- What a call of a library's function answers is made there, so the program declares a copy. A global (`assert`, `select`)
-  -- may answer what it was given.
+  -- What a call of a library's function answers is made there, so the program declares a copy. A global
+  -- (`assert`, `select`) may answer what it was given.
   local maker = if e.kind == "Call" or e.kind == "MethodCall" then ctx.given_by[e.id] else nil end
-  local answered = maker ~= nil and maker ~= Naming.GLOBALS
+  local answered = maker ~= nil and not (e.kind == "Call" and peel(e.callee).kind == "Name" and maker == Naming.GLOBALS)
   if code == "nil" then
     -- A function given may be called with nil where it takes none: `r` is of the parameter alone.
     local first, second = r.path[1], r.path[2]

@@ -172,6 +172,8 @@ local function test_no_other_path_tells_a_program_to_edit_a_library()
       ["Box.keyed({ a = 3 })\n"] = "pass a value of type `string`",
       ["local function take(l: mut {string})\n  l[#l + 1] = \"b\"\nend\nlocal xs: {string} = { \"a\" }\ntake(assert(xs))\n"] =
         "declare `assert(xs)` `mut {string}` where it is made or received",
+      ["local xs: mut {integer} = table.pack(1, \"a\")\nprint(xs)\n"] = "copy what it holds into a collection of your own",
+      ["for x in string.upper, 3 do\n  print(x)\nend\n"] = "pass a value of type `string`",
       [named .. "local function f(p: Box.Plain): Named\n  return p\nend\nprint(f)\n"] = "pass a value of your own that has it: " ..
         "a program adds no field to what a library declares",
       [named .. "local function show<T is Named>(x: T): string\n  return x.title\nend\n" ..

@@ -387,7 +387,7 @@ local record Ctx
   --- The module that declares the callee of the call being dispatched, "" where the walk does not know it.
   mut callee_module: string
   --- The library module that a node was given by, by the node's id: the function that a call calls or that a local is a name
-  --- of (`local run = Child.run`), and what wants the table literal or declares the field written. No other node is here.
+  --- of (`local run = Child.run`), what wants the table literal, and the member read or written. No other node is here.
   given_by: mut {integer: string}
   --- The module of the declaration the last member read took its member from, "" where it had none.
   mut member_module: string

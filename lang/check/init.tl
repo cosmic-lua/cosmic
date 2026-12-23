@@ -2459,7 +2459,9 @@ local function for_generic(ctx: Ctx, s: Ast.ForIn)
       local at = s.iterators[math.min(place + 1, #s.iterators)]
       if given ~= nil and at ~= nil then
         if wanted ~= nil then
+          ctx.wanted_by = if stepped ~= nil then declared_by(ctx, stepped) else "" end
           local _ = expect_argument(ctx, at, given, wanted, " as the " .. role .. " of the iterator")
+          ctx.wanted_by = ""
         elseif given.tag ~= "nil" and given.tag ~= "invalid" then
           -- A `function()` may be one with an optional parameter of any type, which the value would fill.
           report(ctx, "arity", at, "the iterator takes no " .. role .. ", but the `for` gives it " .. tq(ctx, given),
