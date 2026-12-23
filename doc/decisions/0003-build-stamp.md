@@ -39,7 +39,7 @@ Three facts shape the answer:
    committer date, not the day in the committer's own time zone. No source
    file is written, so there is no lock and nothing to put back.
 2. **Git is read through cosmic.git, once per build.** The build opens the
-   repository that holds the project root (`Git.open(root, true)`, which
+   repository that holds the project root (`Git.open(root, { plain = true })`, which
    reads no GIT_DIR: a git hook sets it, and the worktree would then be the
    project root, not the repository's top), reads HEAD and its commit, and
    runs `status` once, and once in each submodule under the project

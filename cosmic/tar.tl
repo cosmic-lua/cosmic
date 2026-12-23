@@ -23,6 +23,7 @@ local String = require("cosmic.string")
 --- is no hash and the C sum keeps the bytes off the Lua loop.
 
 local sums = require("internal.cosmic.hash")
+local text_raw = require("internal.cosmic.text")
 
 local record Tar
   --- A tar's entry: a [`Stream.ArchiveEntry`] that also says who owns it
@@ -249,50 +250,32 @@ end
 --- some 20.
 local NUMBER_LIMIT <const> = 128
 
---- The `key=value` records of a pax extended header body, each
---- prefixed with its own decimal byte length. Only the keys [`apply_pax`]
---- reads are kept, and every `GNU.sparse.*` key folds into one
---- valueless `GNU.sparse.` marker, so global (`g`) headers, which last
---- for the reader's lifetime, retain a handful of values however many
---- distinct keys an archive sends. Each entry after a global header reads
---- its values again, so nothing long may stay: a number of more than
---- [`NUMBER_LIMIT`] bytes is refused, and so, in a header that is
---- `for_all` entries, is a `path` or `linkpath`, which would give every
+--- What the `key=value` records of a pax extended header's body say of the
+--- keys [`apply_pax`] reads, the last record of a key standing. Every
+--- `GNU.sparse.*` key is one valueless `GNU.sparse.` marker, so global
+--- (`g`) headers, which last for the reader's lifetime, retain a handful of
+--- values however many distinct keys an archive sends. Each entry after a
+--- global header reads its values again, so nothing long may stay: a number
+--- of more than [`NUMBER_LIMIT`] bytes is refused, and so, in a header that
+--- is `for_all` entries, is a `path` or `linkpath`, which would give every
 --- entry one name. A `path` or `linkpath` that holds a NUL byte is
 --- refused too.
 local function parse_pax(body: string, for_all: boolean): ({string:string}) | (nil, Failure)
-  local out: mut {string:string} = {}
-  local at = 1
-  while at <= #body do
-    local sp = body:find(" ", at, true)
-    if sp == nil then break end
-    local len = math.tointeger(tonumber(body:sub(at, sp - 1)))
-    if len == nil or len <= 0 or len > #body - at + 1 then break end
-    -- A record holds its own length and the space after it. One that says
-    -- less would have the same digits read again from the next byte on.
-    if at + len <= sp then break end
-    local rec = body:sub(at, at + len - 1)
-    local eq = rec:find("=", 1, true)
-    if eq ~= nil then
-      local key = rec:sub(sp - at + 2, eq - 1)
-      if key:sub(1, 11) == "GNU.sparse." then
-        out["GNU.sparse."] = ""
-      elseif key == "path" or key == "linkpath" then
-        if for_all then return refuse("a pax global header gives every entry one " .. key) end
-        local value = rec:sub(eq + 1, #rec - 1) -- drop the trailing newline
-        local refusal = nul_refusal(value, "inside a pax " .. key)
-        if refusal ~= "" then return nil, Failure.new(refusal) end
-        out[key] = value
-      elseif key == "size" or key == "mtime" or key == "uid" or key == "gid" then
-        local value = rec:sub(eq + 1, #rec - 1)
-        if #value > NUMBER_LIMIT then
-          return refuse("a pax " .. key .. " of " .. String.counted(#value, "byte") .. " is over the " ..
-              tostring(NUMBER_LIMIT) .. "-byte limit")
-        end
-        out[key] = value
-      end
+  local out = text_raw.pax_fields(body)
+  for _, key in ipairs({ "path", "linkpath" }) do
+    local value = out[key]
+    if value ~= nil then
+      if for_all then return refuse("a pax global header gives every entry one " .. key) end
+      local refusal = nul_refusal(value, "inside a pax " .. key)
+      if refusal ~= "" then return nil, Failure.new(refusal) end
     end
-    at = at + len
+  end
+  for _, key in ipairs({ "size", "mtime", "uid", "gid" }) do
+    local value = out[key]
+    if value ~= nil and #value > NUMBER_LIMIT then
+      return refuse("a pax " .. key .. " of " .. String.counted(#value, "byte") .. " is over the " ..
+          tostring(NUMBER_LIMIT) .. "-byte limit")
+    end
   end
   return out
 end

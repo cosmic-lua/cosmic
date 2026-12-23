@@ -13,10 +13,10 @@ local text_of = FailureFixture.text_of
 local function test_check_holds_letters_to_the_canonical_order_only_when_exact()
   local grant: Sandbox.Policy = { grants = { { path = "a", letters = "xr" } } }
   assert(Sandbox.check(grant).ok)
-  local verdict = Sandbox.check(grant, true)
+  local verdict = Sandbox.check(grant, { exact = true })
   local ok, why = verdict.ok, verdict.why
   assert(not ok and why:find("^sandbox: %$%.grants%[0%]%.letters: ") ~= nil and why:find('"rx"', 1, true) ~= nil, why)
-  assert(Sandbox.check({ grants = { { path = "a", letters = "rx" } } }, true).ok)
+  assert(Sandbox.check({ grants = { { path = "a", letters = "rx" } } }, { exact = true }).ok)
   verdict = Sandbox.check({ grants = { { connect = "nope" } } })
   local bad, trouble = verdict.ok, verdict.why
   assert(not bad and trouble:find("$.grants[0].connect", 1, true) ~= nil, trouble)
@@ -130,7 +130,7 @@ local function test_check_refuses_a_cap_that_leaves_more_than_r_or_rx()
   local up, up_why = verdict.ok, verdict.why
   assert(not up and tostring(up_why):find("..", 1, true) ~= nil, tostring(up_why))
   assert(not Sandbox.check({ grants = { { at_most = "", letters = "r" } } }).ok)
-  assert(not Sandbox.check({ grants = { { at_most = "xr", letters = "xr" } } }, true).ok)
+  assert(not Sandbox.check({ grants = { { at_most = "xr", letters = "xr" } } }, { exact = true }).ok)
   assert(Sandbox.check({ grants = { { at_most = "xr", letters = "xr" } } }).ok)
 end
 

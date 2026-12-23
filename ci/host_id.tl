@@ -36,8 +36,9 @@
 --- (internal/build/declared_key.tl's `host_cpu`). Each defaults to standard
 --- output, for a run by hand. The step also says, on standard error, what
 --- it hashed and read of the host ([`HostId.describe`]): the kernel's
---- release and version and the processor's features a core chooses code
---- by, which CI's logs then show to differ between runners. A leg with
+--- release and version, the machine and, where /proc/cpuinfo names one,
+--- the processor's model, so CI's logs show which differs between
+--- runners. A leg with
 --- neither IMAGE nor RUNNER, and one with no IMAGE where the runner names
 --- no image (ImageOS or ImageVersion unset or empty), is refused, as is a
 --- container engine that does not respond, before anything is written.
@@ -46,8 +47,7 @@
 --- cache, so a byte that moves renames them all. host_id_test.tl holds
 --- them to vectors recorded from the original shell implementation, and
 --- internal/build/host_features_test.tl holds `declared_key.host_kernel` to the
---- same vectors (testdata/host_features), as it holds the features
---- `describe` lists to `declared_key.host_cpu`'s.
+--- same vectors (testdata/host_features).
 local Child = require("cosmic.child")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
@@ -70,8 +70,6 @@ local record HostId
     release?: string
     --- A file's bytes, nil where it is missing or unreadable.
     read: function(path: string): string?
-    --- What `sysctl -n NAME` prints on macOS, nil where it fails.
-    sysctl: function(name: string): string?
     --- What `docker version --format '{{.Server.Version}}'` prints,
     --- the container engine's server version, or nil and why where it
     --- fails.
@@ -91,23 +89,10 @@ local record HostId
   --- can tell of a kernel where its module declares it (Landlock's ABI,
   --- a procfs of its own). The processor's features are not part of it.
   kernel: function(facts: Facts): string
-  --- The processor's features a key holds for a module that declares
-  --- `cpu_features` (internal/build/declared_key.tl's `host_cpu`), by the names
-  --- /proc/cpuinfo lists them under ("flags" on x86, "Features" on arm),
-  --- each once, in byte order, less those a core on this machine chooses
-  --- no code by (`keep`), with the vector state the system saves on x86
-  --- (`osxsave`, `xcr0_ymm`, `xcr0_zmm`) as Linux's flags imply it, and
-  --- `genuine_intel` where its vendor_id is GenuineIntel -- on macOS, where there is no /proc, those of
-  --- core/syscalls.c's `cpu_features` that sysctl prints 1 for
-  --- (`darwin_features`). On Linux the key asks the processor itself
-  --- (cpuid, the auxiliary vector) where this reads /proc/cpuinfo: the
-  --- two differ only where the kernel hides a flag the processor has,
-  --- which costs a cache hit, not a verdict.
-  cpu_flags: function(facts: Facts): {string}
   --- What a step logs of the host: the kernel `kernel` hashes, and its
-  --- release and version, the processor's model, the features a key
-  --- holds ([`cpu_flags`]) and those a core chooses code by that this
-  --- processor lacks, a line each, ending in a line break.
+  --- release and version, and the machine with its processor's model
+  --- ("" where /proc/cpuinfo names none), a line each, ending in a
+  --- line break.
   describe: function(facts: Facts): string
   --- `leg-host-id`'s step in `env` (NAME IMAGE RUNNER STARTED in
   --- `words`) with `facts`; `say` takes what $GITHUB_ENV and
@@ -119,103 +104,14 @@ local record HostId
   command: function(argv: {string}): integer
 end
 
--- The features a core on this machine chooses code by, as
--- internal/build/declared_key.tl's `dispatched` lists them, where `host_identity`
--- says which code reads each: a feature added there is added here. A
--- machine no audit has read keeps every feature (nil).
-local keep: {string:{string}} = {
-  x86_64 = { "adx", "aes", "avx", "avx2", "avx512_vbmi2", "avx512_vnni", "avx512_vpopcntdq", "avx512bw",
-    "avx512cd", "avx512dq", "avx512f", "avx512ifma", "avx512vl", "avx_vnni", "bmi1", "bmi2", "genuine_intel", "movbe",
-    "osxsave", "pclmulqdq", "sha_ni", "sse4_1", "ssse3", "vaes", "vpclmulqdq", "xcr0_ymm", "xcr0_zmm", "xsave" },
-  aarch64 = { "aes", "asimd", "pmull", "sha1", "sha2", "sha3", "sha512" },
-}
-
--- Each sysctl name core/syscalls.c's `cpu_features` asks on macOS, by
--- the feature's name.
-local record DarwinFeature
-  name: string
-  sysctl: string
-end
-
-local darwin_features: {DarwinFeature} = {
-  { name = "aes", sysctl = "hw.optional.arm.FEAT_AES" },
-  { name = "asimd", sysctl = "hw.optional.AdvSIMD" },
-  { name = "pmull", sysctl = "hw.optional.arm.FEAT_PMULL" },
-  { name = "sha1", sysctl = "hw.optional.arm.FEAT_SHA1" },
-  { name = "sha2", sysctl = "hw.optional.arm.FEAT_SHA256" },
-  { name = "sha3", sysctl = "hw.optional.armv8_2_sha3" },
-  { name = "sha512", sysctl = "hw.optional.armv8_2_sha512" },
-}
-
 local darwin_system <const> = "/System/Library/CoreServices/SystemVersion.plist"
 -- The OS cryptex's, which a Rapid Security Response updates in place of the sealed volume.
 local darwin_cryptex <const> = "/System/Cryptexes/OS/System/Library/CoreServices/SystemVersion.plist"
-
--- The names core/syscalls.c's `cpu_features` gives the vector state the
--- system saves, which /proc/cpuinfo does not list, by the flag Linux
--- lists only where it holds: it turns OSXSAVE on wherever it lists
--- `xsave`, and lists `avx` and `avx512f` only where it saves their
--- registers (XCR0's bits 1 and 2, and 1, 2 and 5 to 7).
-local saved_state: {string:string} = { xsave = "osxsave", avx = "xcr0_ymm", avx512f = "xcr0_zmm" }
-
--- The name core/syscalls.c's `cpu_features` gives an Intel processor
--- (cpuid's vendor "GenuineIntel"), which AWS-LC chooses code by and
--- /proc/cpuinfo writes on its vendor_id line, not among the flags.
-local function intel(text: string): boolean
-  return ("\n" .. text):find("\nvendor_id%s*:%s*GenuineIntel") ~= nil
-end
 
 --- `text` without the line breaks that end it, as a shell's command
 --- substitution leaves it.
 local function chomp(text: string): string
   return (text:gsub("\n+$", ""))
-end
-
---- A line's features: what follows "flags" or "Features" and a colon,
---- split at spaces and tabs.
-local function listed(text: string): {string}
-  local found: mut {string} = {}
-  for line in (text .. "\n"):gmatch("([^\n]*)\n") do
-    local flags = line:match("^flags%s*:%s*(.*)$") or line:match("^Features%s*:%s*(.*)$")
-    for flag in (flags or ""):gmatch("[^ \t]+") do
-      found[#found + 1] = flag
-    end
-  end
-  return found
-end
-
-function HostId.cpu_flags(facts: HostId.Facts): {string}
-  local found: mut {string} = {}
-  if facts.sysname == "Darwin" then
-    for _, feature in ipairs(darwin_features) do
-      if chomp(facts.sysctl(feature.sysctl) or "") == "1" then found[#found + 1] = feature.name end
-    end
-  else
-    local cpuinfo = facts.read("/proc/cpuinfo") or ""
-    for _, flag in ipairs(listed(cpuinfo)) do
-      found[#found + 1] = flag
-      local state = if facts.machine == "x86_64" then saved_state[flag] else nil end
-      if state ~= nil then found[#found + 1] = state end
-    end
-    if facts.machine == "x86_64" and intel(cpuinfo) then found[#found + 1] = "genuine_intel" end
-  end
-  table.sort(found)
-  local wanted: {string:boolean}?
-  local kept = keep[facts.machine]
-  if kept ~= nil then
-    local set: mut {string:boolean} = {}
-    for _, flag in ipairs(kept) do
-      set[flag] = true
-    end
-    wanted = set
-  end
-  local out: mut {string} = {}
-  local last: string?
-  for _, flag in ipairs(found) do
-    if flag ~= last and (wanted == nil or wanted[flag] == true) then out[#out + 1] = flag end
-    last = flag
-  end
-  return out
 end
 
 --- The kernel's release and version as `facts` holds them, which
@@ -257,24 +153,12 @@ function HostId.describe(facts: HostId.Facts): string
   local model = (facts.read("/proc/cpuinfo") or ""):match("\n?model name%s*:%s*([^\n]*)") or
     (facts.read("/proc/cpuinfo") or ""):match("\n?Model%s*:%s*([^\n]*)")
   lines[#lines + 1] = "cpu " .. facts.machine .. " " .. string.format("%q", chomp(model or ""))
-  local flags = HostId.cpu_flags(facts)
-  lines[#lines + 1] = "  keyed features " .. table.concat(flags, " ")
-  local have: mut {string:boolean} = {}
-  for _, flag in ipairs(flags) do
-    have[flag] = true
-  end
-  local lacking: mut {string} = {}
-  for _, flag in ipairs(keep[facts.machine] or {}) do
-    if have[flag] ~= true then lacking[#lacking + 1] = flag end
-  end
-  lines[#lines + 1] = "  dispatched features absent " .. table.concat(lacking, " ")
   return table.concat(lines, "\n") .. "\n"
 end
 
--- No test runs this: none runs the system's docker or sysctl, and the
--- tests hold every name to what a recorded host printed. Where
--- one goes wrong, the step fails or the host names fewer features, which
--- a leg's first run shows.
+-- No test runs this: none runs the system's docker, and the tests hold
+-- every name to what a recorded host printed. Where it goes wrong, the
+-- step fails, which a leg's first run shows.
 function HostId.live(env: {string:string}): HostId.Facts
   local names, _ = sys.uname()
   local sysname, machine = "", ""
@@ -288,13 +172,6 @@ function HostId.live(env: {string:string}): HostId.Facts
     read = function(path: string): string?
       local text, _ = Fs.read(path)
       return text
-    end,
-    -- By its path: /usr/sbin is not on every shell's default PATH.
-    sysctl = function(name: string): string?
-      local result, _ = Child.run({ "/usr/sbin/sysctl", "-n", name }, { env = env, stdin = "null",
-        stdout = "capture", stderr = "null", timeout_ns = Clock.seconds(30) })
-      if result == nil or not result.ok then return nil end
-      return result.stdout or ""
     end,
     docker_version = function(): string?, string
       if docker == nil then return nil, "docker: not found" end

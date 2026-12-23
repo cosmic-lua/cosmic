@@ -12,7 +12,7 @@ local Shape = require("cosmic.shape")
 local Test = require("cosmic.test")
 
 --- The recorded hosts, which internal/build/host_features_test.tl holds
---- `declared_key.host_kernel` and `host_cpu` to as well.
+--- `declared_key.host_kernel` to as well.
 Test.policy{
   grants = { { path = "ci/testdata/host_features", letters = "r" } },
 }
@@ -26,9 +26,7 @@ local record Vector
   --- The OS cryptex's SystemVersion.plist, on macOS.
   cryptex?: string
   version?: string
-  sysctl?: {string:string}
   kernel: string
-  kept: string
 end
 local VECTOR <const> = Shape.record_of("Vector")
 local VECTORS <const> = Shape.list(VECTOR.spec)
@@ -64,10 +62,6 @@ local function facts_of(vector: Vector, docker?: string): HostId.Facts
     machine = vector.machine,
     release = release,
     read = function(path: string): string? return files[path] end,
-    sysctl = function(name: string): string?
-      local answer = (vector.sysctl or {})[name]
-      return if answer ~= nil then answer .. "\n" else nil end
-    end,
     docker_version = function(): string?, string
       if docker == nil then return nil, "Cannot connect" end
       return docker, ""
@@ -85,15 +79,12 @@ end
 --- Every recorded host is named as its vector says: x86_64,
 --- aarch64 and a machine no audit has read; spaces, tabs, CRLF, no final
 --- line break, bytes beyond ASCII; a host with no cpuinfo or no kernel
---- files; and macOS, which asks sysctl. The features it keys are the
---- vector's `kept`.
+--- files; and macOS.
 local function test_every_recorded_host_is_named_as_the_script_named_it()
   local count = 0
   for _, vector in ipairs(vectors()) do
     local named = HostId.kernel(facts_of(vector))
     assert(named == vector.kernel, vector.name .. ": " .. named .. ", the script " .. vector.kernel)
-    local kept = table.concat(HostId.cpu_flags(facts_of(vector)), " ")
-    assert(kept == vector.kept, vector.name .. ": " .. kept .. ", recorded " .. vector.kept)
     count = count + 1
   end
   assert(count >= 20, "the recorded hosts are gone")
@@ -108,7 +99,7 @@ local function test_what_moves_the_kernel_of_a_host()
   local x86 = vector_named("x86")
   local function kernel(cpuinfo: string, osrelease: string, version: string): string
     return HostId.kernel(facts_of({ name = "", sysname = "Linux", machine = "x86_64",
-      cpuinfo = cpuinfo, osrelease = osrelease, version = version, kernel = "", kept = "" }))
+      cpuinfo = cpuinfo, osrelease = osrelease, version = version, kernel = "" }))
   end
   local start = kernel("flags : aes pclmulqdq sse4_1 ssse3\n", "6.17.0-1022-azure\n", "#22-Ubuntu SMP\n")
   assert(kernel("flags : aes pclmulqdq\n", "6.17.0-1022-azure\n", "#22-Ubuntu SMP\n") == start,
@@ -128,7 +119,7 @@ local function test_a_macos_cryptex_moves_the_kernel()
   local function with_cryptex(text?: string): string
     local facts = facts_of(darwin)
     local read = facts.read
-    return HostId.kernel({ sysname = facts.sysname, machine = facts.machine, sysctl = facts.sysctl,
+    return HostId.kernel({ sysname = facts.sysname, machine = facts.machine,
       docker_version = facts.docker_version, read = function(path: string): string?
         if path == "/System/Cryptexes/OS/System/Library/CoreServices/SystemVersion.plist" then
           return text
@@ -143,30 +134,17 @@ local function test_a_macos_cryptex_moves_the_kernel()
   assert(with_cryptex("<key>ProductVersionExtra</key><string>(b)</string>\n") ~= responded)
 end
 
---- The features a host keys are those a core on it chooses code by, once,
---- in byte order: features no core chooses code by, and their order,
---- are not among them.
-local function test_what_the_features_of_a_host_are()
-  local function flags(cpuinfo: string): string
-    return table.concat(HostId.cpu_flags(facts_of({ name = "", sysname = "Linux", machine = "x86_64",
-      cpuinfo = cpuinfo, osrelease = "r\n", version = "v\n", kernel = "", kept = "" })), " ")
-  end
-  assert(flags("flags : sse4_1 aes ssse3 pclmulqdq avx512er aes\n") == "aes pclmulqdq sse4_1 ssse3")
-  assert(flags("flags : bmi2 avx512bw avx2 avx512ifma avx512er\n") == "avx2 avx512bw avx512ifma bmi2")
-  assert(flags("") == "")
-end
-
 --- What the step logs of a host names the kernel's release and version it
---- hashes and the features it keys, and those it lacks, so CI's logs say
---- which part differs between runners.
+--- hashes and the processor's model, so CI's logs say which part differs
+--- between runners.
 local function test_the_step_describes_the_host_it_hashed()
   local text = HostId.describe(facts_of(vector_named("x86")))
   assert(text:find("kernel " .. vector_named("x86").kernel, 1, true) ~= nil, text)
   assert(text:find('release "6.17.0-1022-azure"', 1, true) ~= nil, text)
-  assert(text:find("keyed features aes", 1, true) ~= nil, text)
+  assert(text:find('\ncpu x86_64 ""\n', 1, true) ~= nil, text)
+  local amd = HostId.describe(facts_of(vector_named("x86-amd")))
+  assert(amd:find('\ncpu x86_64 "AMD EPYC 7763 64-Core Processor"\n', 1, true) ~= nil, amd)
   assert(text:find("model name", 1, true) == nil and text:sub(-1) == "\n", text)
-  local lacking = HostId.describe(facts_of(vector_named("x86-noaes")))
-  assert(lacking:find("dispatched features absent .*aes") ~= nil, lacking)
   local responded = HostId.describe(facts_of(vector_named("darwin-cryptex")))
   assert(responded:find("kernel " .. vector_named("darwin-cryptex").kernel, 1, true) ~= nil, responded)
   assert(responded:find("  cryptex ", 1, true) ~= nil, responded)
@@ -179,12 +157,10 @@ local function test_a_host_with_no_files_is_still_named()
   local bare: HostId.Facts = {
     sysname = "", machine = "",
     read = function(_path: string): string? return nil end,
-    sysctl = function(_name: string): string? return nil end,
     docker_version = function(): string?, string return nil, "" end,
   }
   -- sha256 of nothing, 16 hex digits.
   assert(HostId.kernel(bare) == "e3b0c44298fc1c14", HostId.kernel(bare))
-  assert(#HostId.cpu_flags(bare) == 0)
 end
 
 --- How many recorded runs have been made, where `named` can count it.
@@ -249,16 +225,16 @@ local function test_a_host_whose_uname_is_not_its_proc_is_refused(tmp: string)
   local function with_release(release: string): HostId.Facts
     local facts = facts_of(vector_named(LINUX), "28.0.4")
     return { sysname = facts.sysname, machine = facts.machine, release = release, read = facts.read,
-      sysctl = facts.sysctl, docker_version = facts.docker_version }
+      docker_version = facts.docker_version }
   end
   local said: mut {string} = {}
   local function say(text: string) said[#said + 1] = text end
   assert(HostId.leg_host_id(words, env, with_release("6.17.0-1022-azure"), say) == 0)
   assert(HostId.leg_host_id(words, env, with_release("6.18.0-1-azure"), say) == 1)
-  local bare = facts_of({ name = "", sysname = "Linux", machine = "x86_64", kernel = "", kept = "" }, "28.0.4")
+  local bare = facts_of({ name = "", sysname = "Linux", machine = "x86_64", kernel = "" }, "28.0.4")
   assert(bare.release == nil and HostId.leg_host_id(words, env, bare, say) == 0)
   local unread: HostId.Facts = { sysname = bare.sysname, machine = bare.machine, release = "6.18.0-1-azure",
-    read = bare.read, sysctl = bare.sysctl, docker_version = bare.docker_version }
+    read = bare.read, docker_version = bare.docker_version }
   assert(HostId.leg_host_id(words, env, unread, say) == 0)
 end
 

@@ -138,6 +138,16 @@ local record Git
     filtered: {string}
   end
 
+  record OpenOptions
+    --- Read none of GIT_DIR, GIT_WORK_TREE and GIT_INDEX_FILE.
+    plain?: boolean
+  end
+
+  record RemoveOptions
+    --- Remove the worktree even with changed or untracked files in it.
+    force?: boolean
+  end
+
   record AddOptions
     --- How long the call may take: once it passes, `add` fails with kind
     --- "timeout". It is looked at before each path and each attributes
@@ -510,9 +520,9 @@ local record Git
     worktree_add: function(Repo, path: string, rev: string): (Repo) | (nil, Failure)
     --- Removes the linked worktree at `path` and its files, as `git
     --- worktree remove` does. Refused: a path no worktree of the
-    --- repository is at, a locked worktree, and, unless `force`, one with
+    --- repository is at, a locked worktree, and, unless `opts.force`, one with
     --- changes to tracked files or untracked files.
-    worktree_remove: function(Repo, path: string, force?: boolean): (true) | (nil, Failure)
+    worktree_remove: function(Repo, path: string, opts?: Git.RemoveOptions): (true) | (nil, Failure)
     --- Takes out the files of each linked worktree whose directory is
     --- gone, as `git worktree prune` does; a locked one stays. The names
     --- of those taken out.
@@ -7746,7 +7756,7 @@ local class Repository is Git.Repo
     end
     local shared, share_trouble = share_path(self.config, admin .. "/HEAD")
     if not shared then return undo(nil, share_trouble) end
-    local wt, otrouble = Late.open(top, true)
+    local wt, otrouble = Late.open(top, { plain = true })
     if wt == nil then return undo(nil, otrouble) end
     local lock, ktrouble = take_lock(wt.config, wt:index_path(), "")
     if lock == nil then return undo(nil, ktrouble!) end
@@ -7766,7 +7776,7 @@ local class Repository is Git.Repo
     return wt
   end
 
-  function worktree_remove(self, path: string, force?: boolean): (true) | (nil, Failure)
+  function worktree_remove(self, path: string, opts?: Git.RemoveOptions): (true) | (nil, Failure)
     local top, atrouble = absolute_new(path)
     if top == nil then return nil, atrouble end
     local listed, wtrouble = self:worktrees()
@@ -7805,13 +7815,13 @@ local class Repository is Git.Repo
     if names_real == nil or names_real ~= own_real then
       return refuse(top .. "/.git names " .. tostring(names) .. ", not the worktree's files " .. found.gitdir)
     end
-    if force ~= true then
-      local wt, otrouble = Late.open(top, true)
+    if opts == nil or opts.force ~= true then
+      local wt, otrouble = Late.open(top, { plain = true })
       if wt == nil then return nil, otrouble end
       local st, strouble = wt:status()
       if st == nil then return nil, strouble end
       if #st.staged > 0 or #st.unstaged > 0 or #st.unmerged > 0 or #st.untracked > 0 or #st.filtered > 0 then
-        return refuse(top .. " has changes or untracked files; pass force to remove them too")
+        return refuse(top .. " has changes or untracked files; pass { force = true } to remove them too")
       end
     end
     local removed, rtrouble = Fs.remove_tree(top)
@@ -7897,12 +7907,13 @@ local function system_config_files(): {string}
 end
 
 --- What [`Git.open`] does, its repository as this module makes it.
-function Late.open(path?: string, plain?: boolean): (Repository) | (nil, Failure)
+function Late.open(path?: string, opts?: Git.OpenOptions): (Repository) | (nil, Failure)
+  local plain = opts ~= nil and opts.plain == true
   local start, atrouble = Fs.absolute(path or ".")
   if start == nil then return nil, atrouble end
   local top = start:gsub("/+$", "")
   local gitdir: string
-  local given_dir = if plain == true then nil else Env.get("GIT_DIR") end
+  local given_dir = if plain then nil else Env.get("GIT_DIR") end
   if given_dir ~= nil and given_dir ~= "" then
     local named, ntrouble = Fs.absolute(given_dir)
     if named == nil then return nil, ntrouble end
@@ -7922,7 +7933,7 @@ function Late.open(path?: string, plain?: boolean): (Repository) | (nil, Failure
       top = top:match("^(.*)/[^/]*$") or ""
     end
   end
-  local given_tree = if plain == true then "" else Env.get("GIT_WORK_TREE") or "" end
+  local given_tree = if plain then "" else Env.get("GIT_WORK_TREE") or "" end
   local env_tree = given_tree ~= ""
   if env_tree then
     local named, ntrouble = Fs.absolute(given_tree)
@@ -7931,7 +7942,7 @@ function Late.open(path?: string, plain?: boolean): (Repository) | (nil, Failure
   end
   if top == "" then top = "/" end
   local index_file = gitdir .. "/index"
-  local given_index = if plain == true then nil else Env.get("GIT_INDEX_FILE") end
+  local given_index = if plain then nil else Env.get("GIT_INDEX_FILE") end
   if given_index ~= nil and given_index ~= "" then
     local named, ntrouble = Fs.absolute(given_index)
     if named == nil then return nil, ntrouble end
@@ -8045,10 +8056,10 @@ end
 --- repository's own directory, and the worktree is then `path` (git:
 --- the current directory) unless GIT_WORK_TREE names it; GIT_WORK_TREE
 --- alone moves the worktree of the repository found by looking up from
---- `path`; GIT_INDEX_FILE names the index file. With `plain` true none of
+--- `path`; GIT_INDEX_FILE names the index file. With `opts.plain` true none of
 --- the three is read: the repository is the one found by looking up from `path`.
-function Git.open(path?: string, plain?: boolean): (Git.Repo) | (nil, Failure)
-  return Late.open(path, plain)
+function Git.open(path?: string, opts?: Git.OpenOptions): (Git.Repo) | (nil, Failure)
+  return Late.open(path, opts)
 end
 
 --- What the config `files` name on the file system that git obeys, with

@@ -93,6 +93,11 @@ local record text
   -- hex digits stays where `lenient`; else the answer is nil and the
   -- 1-based place of the first such `%`.
   url_unescape: function(text: string, lenient: boolean): string?, integer
+  -- What the records of a pax header's `body` say of `path`, `linkpath`,
+  -- `size`, `mtime`, `uid` and `gid`, by key, the last record of a key
+  -- standing; and "" at `GNU.sparse.` where a key starts so. A record with
+  -- a length it cannot have ends the records.
+  pax_fields: function(body: string): {string: string}
   -- The first pair of the query or form `text` at or after byte `at`, empty
   -- pieces passed over: where to go on for the next, its name and its
   -- value, a `+` in each read as a space and then its escapes as

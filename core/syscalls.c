@@ -1641,8 +1641,7 @@ struct cpu_feature {
  * `xcr0` mask holds where its own bit (`avx`'s, `avx512f`'s) and OSXSAVE
  * are set and XCR0 has every bit of the mask, as the kernel lists `avx`
  * and `avx512f` only then.
- * /proc/cpuinfo lists none of the three: ci/host_id.tl derives them
- * from what the kernel lists.
+ * /proc/cpuinfo lists none of the three.
  *
  * AWS-LC also chooses code by two bits no feature above holds:
  * `genuine_intel`, leaf 0's vendor "GenuineIntel", which cpu_intel.c
@@ -1650,7 +1649,7 @@ struct cpu_feature {
  * AVX code, the AES-CBC-HMAC C and the AES-CBC-SHA1 assembly take it); and `xsave`, leaf
  * 1's XSAVE bit (ECX bit 26), by which it turns ADX off and takes
  * ChaCha20's Silvermont path. /proc/cpuinfo lists `xsave` as a flag, and
- * the vendor on its vendor_id line, which ci/host_id.tl reads. */
+ * the vendor on its vendor_id line. */
 #define CPU_VENDOR_INTEL 4u
 static const struct cpu_feature cpu_features[] = {
   { "adx", 7, 0, 1, 19, 0 }, { "aes", 1, 0, 2, 25, 0 }, { "avx", 1, 0, 2, 28, 0 }, { "avx2", 7, 0, 1, 5, 0 },

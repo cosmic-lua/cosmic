@@ -563,8 +563,8 @@ local function test_a_varint_in_more_bytes_than_it_needs_is_its_value()
 end
 
 local function test_a_varint_of_more_than_64_bits_is_refused()
-  -- A tenth byte with a bit past the 64th: the reference implementations drop such bits, and nanopb, which reads
-  -- the bytes here, refuses them.
+  -- A tenth byte with a bit past the 64th: the reference implementations drop such bits, and the core refuses
+  -- them.
   for _, hex in ipairs({ "08ffffffffffffffffff02", "08ffffffffffffffffff7f", "08" .. ("ff"):rep(10) .. "01" }) do
     local message, why = Protobuf.decode(bytes_of(hex))
     assert(message == nil and tostring(why) == "protobuf: byte 1: field 1: a varint holds more than 64 bits", why)
@@ -630,6 +630,8 @@ local function test_a_length_past_63_bits_is_past_the_end()
   -- A length that goes back to the start of the bytes: -2 from the byte after it.
   _, why = Protobuf.decode(bytes_of("72feffffffffffffffff01"))
   assert(tostring(why) == "protobuf: byte 1: the length of field 14 passes the end of the bytes", why)
+  _, why = Protobuf.decode(bytes_of("72ffffffffffffffffff02"))
+  assert(tostring(why) == "protobuf: byte 1: field 14: a varint holds more than 64 bits", why)
 end
 
 local function test_a_malformed_packed_field_fails_the_read_and_not_the_decode()

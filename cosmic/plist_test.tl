@@ -45,8 +45,8 @@ local CASES <const>: {Case} = {
       Plist.integer(-1),
       Plist.integer(-255),
       Plist.integer(math.mininteger),
-      Plist.integer(math.mininteger, true),
-      Plist.integer(-1, true),
+      Plist.unsigned(math.mininteger),
+      Plist.unsigned(-1),
     }),
     binary = "62706c6973743030ae0102030405060708090a0b0c0d0e1000100110ff11010011ffff120001000012ffffffff130000" ..
       "000100000000137fffffffffffffff13ffffffffffffffff13ffffffffffffff01138000000000000000140000000000" ..
@@ -1653,8 +1653,8 @@ local function test_binary_integers_are_read_at_each_width()
   refused(bplist({ "\x1F" .. ("\0"):rep(64) }), "integer wider than 16 bytes")
   -- What was read wide is written at the width `plistlib` gives it.
   assert(written(Plist.integer(5)) == bplist({ "\x10\x05" }))
-  assert(written(Plist.integer(-1, true)) == bplist({ "\x14" .. ("\0"):rep(8) .. ("\xFF"):rep(8) }))
-  assert(same(Plist.integer(5, true), Plist.integer(5)))
+  assert(written(Plist.unsigned(-1)) == bplist({ "\x14" .. ("\0"):rep(8) .. ("\xFF"):rep(8) }))
+  assert(same(Plist.unsigned(5), Plist.integer(5)))
 end
 
 local function test_binary_reals_and_dates_are_numbers()
