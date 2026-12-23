@@ -231,7 +231,8 @@ local function matching_core(root: string, work: string, plan: SeededBoot.Plan):
   local pin, _ = Fs.read(root .. "/ci/cosmic-driver.pin")
   local pinned = (pin or ""):match("^(%x+)\n")
   local core = own_core()
-  if pinned == nil or core == nil then return nil, "no release is pinned" end
+  if pinned == nil then return nil, "ci/cosmic-driver.pin names none" end
+  if core == nil then return nil, "this cosmic was started from no release" end
   local why = same_c(root, pinned, work, plan.offline)
   if why ~= "" then return nil, why end
   return { core = core, named = "the pinned release " .. pinned:sub(1, 12) }, ""
@@ -377,7 +378,7 @@ function SeededBoot.main(argv: {string}): integer
   local found, why = matching_core(root, work, plan)
   local status = 4
   if found == nil then
-    say("the pinned release's core is not this tree's (" .. why .. "); building it with zig")
+    say("not taking the pinned release's core (" .. why .. "); building the core with zig")
   else
     say("the tree's C is that of " .. found.named .. ": taking its core, with no zig")
     local trouble: string
