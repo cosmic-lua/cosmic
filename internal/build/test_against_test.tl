@@ -1,5 +1,6 @@
 --- What `cosmic test --bench --against` refuses before it starts a side.
 
+local type Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Log = require("cosmic.log")
 local logger = require("internal.build.logger")
@@ -11,9 +12,9 @@ local function refused(ask: test_against.Ask): integer, string
   local said: mut {string} = {}
   local log = logger.log
   local complain = log.complain
-  log.complain = function(_: Log.Logger, line: string): boolean, string
+  log.complain = function(_: Log.Logger, line: string): Failure?
     said[#said + 1] = line
-    return true, ""
+    return nil
   end
   local code = 0
   local ran, err = pcall(function() code = test_against.run(ask) end)
