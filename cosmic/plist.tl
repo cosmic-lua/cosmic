@@ -350,7 +350,7 @@ end
 local function integer_text(n: integer, unsigned: boolean): string
   if n >= 0 or not unsigned then return ("%d"):format(n) end
   local half = n >> 1
-  return ("%d%d"):format(half // 5, half % 5 * 2 + (n & 1))
+  return ("%d%d"):format(half // 5, (half % 5) * 2 + (n & 1))
 end
 
 --- The text of a refusal: the place, then why.
