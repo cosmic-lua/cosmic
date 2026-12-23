@@ -53,8 +53,9 @@
 --- that lists `""` never binds from text: an empty value is "required" (or
 --- nil if optional) before the list is consulted.
 ---
---- A JSON body goes through [`Shape.into`] unchanged, so only its first
---- failure is reported. A JSON client should read an error's `pointer`, not
+--- A JSON body is checked as [`Shape.into`] checks it, and each value that
+--- does not fit is an error, up to [`Shape.MOST_MISSES`]; only the first is
+--- for a lenient record ([`Shape.Typed.lenient`]). A JSON client should read an error's `pointer`, not
 --- its `field`: the dotted `field` is ambiguous for a key that holds a `.`.
 --- @public
 
@@ -1015,14 +1016,22 @@ local function missed(miss: Shape.Miss, source: string, pointer?: string): Types
   return { source = source, field = dotted(miss.steps), code = miss.code, message = miss.message, pointer = pointer }
 end
 
---- Binds the decoded `value` to `spec` by its check, as the result or the one error it reports.
+--- Binds the decoded `value` to `spec` by its check, as the result or an error for each value that does not fit: the
+--- first alone where the spec cannot say more.
 local function bind_json<T>(value: any, spec: Shape.Spec<T>): Types.Parsed<T>
-  -- TODO: report every failure of a JSON body, as a form's are, once a check of cosmic.shape goes on past the first.
   local fits, found = spec.check(value)
   if not fits then
-    -- Nil for a name that is not UTF-8, which no body decodes to.
-    local pointer, _ = Json.pointer(found.steps)
-    return { invalid = invalid(422, { missed(found, "body", pointer) }) }
+    local misses: {Shape.Miss} = {}
+    if spec.misses ~= nil then misses = spec.misses(value) end
+    -- Never an empty refusal, whatever a spec written by hand says.
+    if #misses == 0 then misses = { found } end
+    local errors: mut {Types.FieldError} = {}
+    for i, miss in ipairs(misses) do
+      -- Nil for a name that is not UTF-8, which no body decodes to.
+      local pointer, _ = Json.pointer(miss.steps)
+      errors[i] = missed(miss, "body", pointer)
+    end
+    return { invalid = invalid(422, errors) }
   end
   return { value = found }
 end
@@ -1147,9 +1156,10 @@ function Input.multipart_into<T>(req: Types.Request, typed: Shape.Typed<T>, opts
 end
 
 --- The JSON body of `req` read by [`Input.json`] and checked against
---- `typed` by [`Shape.into`], whose first failure is the one error: its
---- `pointer` is the JSON Pointer of the failing value and its `field` the
---- same dotted (`/items/0/name` is `items.0.name`).
+--- `typed` by [`Shape.into`], each failure an error, up to the bound of
+--- [`Shape.Spec.misses`]: its `pointer` is the JSON Pointer of the
+--- failing value and its `field` the same dotted (`/items/0/name` is
+--- `items.0.name`).
 --- @param req Types.Request The request
 --- @param typed Shape.Typed<T> The record and its spec
 --- @param opts Types.InputOptions | nil The limit
