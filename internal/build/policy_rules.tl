@@ -8,6 +8,7 @@
 --- Reading the call off a syntax tree is [`internal.build.syntax_analyzer`]'s: it ends
 --- in a [`policy_rules.PolicyData`] and the rules here.
 
+local type BuildCodes = require("internal.build.build_codes")
 local cache_names = require("internal.build.cache_names")
 local host_names = require("internal.build.host_names")
 -- A leaf that requires nothing, so it adds no module to what this one reaches.
@@ -20,8 +21,8 @@ local record policy_rules
   --- data, as the [`Test.Needs`] it stands for -- see `inputs_of` of the analyzers. A flag
   --- it does not make reads as one never declared.
   record Declared
-    --- The line the declaration starts on.
-    mut line: integer
+    --- Where the call that declares it stands; nil for one no source holds.
+    mut place?: BuildCodes.Place
     reads: mut {string}
     --- The paths of `reads` its tests may run ([`Test.policy`]'s grants of
     --- "rx" on a path of the tree); nil or empty for none.
@@ -69,8 +70,8 @@ local record policy_rules
   entry_trouble: function(field: string, value: string): string
 
   --- The declaration the policy `data` stands for ([`Test.needs_of`] of cosmic.test, whose refusals these are): nil and
-  --- why where it is none. `line` is the line the policy starts on.
-  declared: function(data: PolicyData, line: integer): Declared?, string
+  --- why where it is none. `place` is where the call that declares it stands.
+  declared: function(data: PolicyData, place?: BuildCodes.Place): Declared?, string
 end
 
 --- The rule a policy's `loopback` is held to, as a refusal names it.
@@ -151,13 +152,13 @@ end
 --- The declaration the policy `data` stands for ([`test_policy.declared`],
 --- which [`Test.needs_of`] takes too, with the caches and the host's
 --- requirements the build knows): nil and why where it is none.
-function policy_rules.declared(data: policy_rules.PolicyData, line: integer): policy_rules.Declared?, string
+function policy_rules.declared(data: policy_rules.PolicyData, place?: BuildCodes.Place): policy_rules.Declared?, string
   local found, trouble = TestPolicy.declared(data, cache_fault)
   if found == nil then return nil, trouble end
   local fine, why = host_names.check(found.requires, { system = found.system, host = found.host, env = found.env })
   if not fine then return nil, why end
   return {
-    line = line, reads = found.reads, runs = found.runs, host = found.host, env = found.env, network = found.network,
+    place = place, reads = found.reads, runs = found.runs, host = found.host, env = found.env, network = found.network,
     tool = found.tool, lua = found.lua, nests = found.nests, setid = found.setid, noexec = found.noexec, store = found.store,
     system = found.system, cpu_features = found.cpu_features, store_text = found.store_text,
     caches = found.caches, parent = found.parent, requires = found.requires, timeout = found.timeout,

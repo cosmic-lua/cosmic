@@ -433,7 +433,7 @@ end
 --- no policy at all, requires only what it writes.
 local function test_declared_loopback_addresses_require_loopback()
   local function requirements(network: mut {string}, requires: mut {string}, declares: boolean): string
-    local declared: PolicyRules.Declared = { line = 1, reads = {}, host = {}, env = {},
+    local declared: PolicyRules.Declared = { reads = {}, host = {}, env = {},
       network = network, tool = false, lua = false, nests = false, noexec = false,
       store = false, system = false, caches = {}, requires = requires }
     local m: plans.Module = { path = "net_test", file = "net_test.tl", kind = "test", source = "",

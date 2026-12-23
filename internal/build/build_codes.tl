@@ -37,6 +37,20 @@ local record BuildCodes
     fix: string
   end
 
+  --- Where a refusal stands: its line, column, offset and length in bytes.
+  record Place
+    y: integer
+    x: integer
+    offset: integer
+    length: integer
+  end
+
+  --- The place of the tokens `first` to `last` of `tokens`.
+  place: function(tokens: Lexer.Tokens, first: integer, last: integer): Place
+
+  --- The refusal `code` at the place `at`: `msg` says what is wrong and `fix` what to write.
+  placed: function(code: Code, at: Place, msg: string, fix: string): SourceParse.Problem
+
   --- The refusal `code` at the tokens `first` to `last` of `tokens`: `msg` says what is wrong and `fix` what to write.
   problem: function(code: Code, tokens: Lexer.Tokens, first: integer, last: integer, msg: string, fix: string): SourceParse.Problem
 
@@ -129,20 +143,30 @@ BuildCodes.catalog = {
       "`Schema.enum_of(\"Name\", { value = 1 })`, with a declaration that the module can name",
   },
   {
-    code = "policy_unread", rule = "a test module declares its policy once, as one table written out as a literal, whose fields are " ..
-      "those of `Test.Policy`",
+    code = "policy_unread", rule = "a test or example module, and no other, declares its policy once, as one table written out as a " ..
+      "literal, whose fields are those of `Test.Policy`",
     why = "the build reads the policy as data, before the module runs, to key its tests and to hold them to it",
-    fix = "write `Test.policy { ... }` as a statement at the module's top level, each field a literal",
+    fix = "write `Test.policy { ... }` as a statement at the module's top level, each field a literal; a module that is no test has none, " ..
+      "and each test module that requires it declares what it reads",
   },
 }
 
+function BuildCodes.place(tokens: Lexer.Tokens, first: integer, last: integer): BuildCodes.Place
+  local offset = Lexer.offset(tokens, first)
+  return { y = Lexer.y(tokens, first), x = Lexer.x(tokens, first), offset = offset,
+    length = math.max(Lexer.stop(tokens, last) - offset, 0) }
+end
+
+function BuildCodes.placed(code: BuildCodes.Code, at: BuildCodes.Place, msg: string, fix: string): SourceParse.Problem
+  return {
+    kind = "error", stage = "build", code = tostring(code), msg = msg, fix = fix, y = at.y, x = at.x,
+    offset = at.offset, length = at.length, removed = false,
+  }
+end
+
 function BuildCodes.problem(code: BuildCodes.Code, tokens: Lexer.Tokens, first: integer, last: integer, msg: string,
                             fix: string): SourceParse.Problem
-  local offset = Lexer.offset(tokens, first)
-  return {
-    kind = "error", stage = "build", code = tostring(code), msg = msg, fix = fix, y = Lexer.y(tokens, first), x = Lexer.x(tokens, first),
-    offset = offset, length = math.max(Lexer.stop(tokens, last) - offset, 0), removed = false,
-  }
+  return BuildCodes.placed(code, BuildCodes.place(tokens, first, last), msg, fix)
 end
 
 local codes: mut {BuildCodes.Code} = {}

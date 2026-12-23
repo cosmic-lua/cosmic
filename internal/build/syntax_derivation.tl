@@ -199,7 +199,10 @@ local function insert_test_inputs(db: Sqlite.Handle, source_hash: string, declar
     end
   end
   if declared ~= nil then
-    table.insert(rows, { field = "line", value = tostring(declared.line) })
+    -- The first row, so that a policy that grants nothing has one.
+    local at = declared.place
+    local place = if at ~= nil then { at.y, at.x, at.offset, at.length } else { 1, 1, 0, 0 } end
+    table.insert(rows, { field = "place", value = table.concat(place, " ") })
     each("reads", declared.reads)
     each("runs", declared.runs or {})
     each("host", declared.host)

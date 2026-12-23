@@ -1743,7 +1743,7 @@ local function inputs_of(chunk: Ast.Chunk): ({PolicyRules.Declared}) | (nil, Sou
   if data == nil then
     return nil, refused_for(why)
   end
-  local declared, trouble = PolicyRules.declared(data, found_line)
+  local declared, trouble = PolicyRules.declared(data, BuildCodes.place(tokens, Node.base(found).first, Node.base(found).last))
   if declared == nil then
     return nil, refused_for(trouble)
   end

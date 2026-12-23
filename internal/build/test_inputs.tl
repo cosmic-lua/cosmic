@@ -581,7 +581,7 @@ end
 --- ([`internal.build.policy_rules`]), for `canonical`: nil for none.
 function test_inputs.as_declared(needs: inputs.Needs?): PolicyRules.Declared?
   if needs == nil then return nil end
-  return { line = 0, reads = needs.reads or {}, runs = needs.runs or {}, host = needs.host or {},
+  return { reads = needs.reads or {}, runs = needs.runs or {}, host = needs.host or {},
     env = needs.env or {}, network = needs.network or {},
     tool = needs.tool == true, lua = needs.lua == true,
     nests = needs.nests == true,

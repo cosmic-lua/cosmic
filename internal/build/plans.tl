@@ -11,10 +11,12 @@ local type SyntaxReceivers = require("internal.build.syntax_receivers")
 local AnalysisSchema = require("internal.build.analysis_schema")
 local artifact = require("internal.build.artifact")
 local bind = require("internal.build.bind")
+local BuildCodes = require("internal.build.build_codes")
 local CompileReads = require("internal.build.compile_reads")
 local GraphDigest = require("internal.build.graph_digest")
 local Positions = require("internal.build.positions")
 local ShapeKey = require("internal.build.shape_key")
+local SourceParse = require("internal.build.source_parse")
 local standard_text = require("internal.build.standard_text")
 local type Markers = require("internal.build.markers")
 local type module = require("internal.build.module")
@@ -55,6 +57,11 @@ end
 local type Keys = plans.Keys
 local text = bind.text
 
+--- The number `digits` spell, 0 for none.
+local function whole(digits: string?): integer
+  return math.tointeger(tonumber(digits)) or 0
+end
+
 --- What `test_inputs` holds, by source hash: each [`Test.policy`]
 --- declaration, as the [`Test.Needs`] it stands for.
 local function test_inputs_by_hash(db: Database): {string:PolicyRules.Declared}?, string
@@ -68,13 +75,14 @@ local function test_inputs_by_hash(db: Database): {string:PolicyRules.Declared}?
     local hash, field, value = row:text(1), row:text(2), row:text(3)
     local one = declared[hash]
     if one == nil then
-      one = { line = 0, reads = {}, host = {}, env = {}, network = {},
+      one = { reads = {}, host = {}, env = {}, network = {},
         tool = false, lua = false, nests = false, noexec = false, store = false,
         system = false, cpu_features = false, caches = {}, requires = {} }
       declared[hash] = one
     end
-    if field == "line" then
-      one.line = math.tointeger(tonumber(value)) or 0
+    if field == "place" then
+      local y, x, offset, length = value:match("^(%d+) (%d+) (%d+) (%d+)$")
+      one.place = { y = whole(y), x = whole(x), offset = whole(offset), length = whole(length) }
     elseif field == "reads" then
       one.reads[#one.reads + 1] = value
     elseif field == "host" then
@@ -359,19 +367,19 @@ function plans.dependency_keys(db: Database, modules: {Module},
   return out, ""
 end
 
---- Why a build refuses the module `file` of `kind` that declares what
+--- Why a build refuses a module of `kind` that declares what
 --- its tests read (`inputs`, [`Test.policy`]), or nil when it does not:
 --- a declaration holds for the tests of its own module, and a module
 --- that is no test's has none. What a module it requires reads, the
 --- test declares.
-function plans.policy_refusal(file: string, kind: string,
-                              inputs: PolicyRules.Declared?): string?
+function plans.policy_refusal(kind: string,
+                              inputs: PolicyRules.Declared?): SourceParse.Problem?
   if inputs == nil or kind == "test" or kind == "example" then
     return nil
   end
-  return file .. ":" .. tostring(inputs.line) .. ": test.policy: only a test or example " ..
-    "module declares what its tests read; call it in each test module that " ..
-    "requires this one"
+  return BuildCodes.placed("policy_unread", inputs.place or { y = 1, x = 1, offset = 0, length = 0 },
+    "test.policy: only a test or example module declares what its tests read",
+    "move the call to each test module that requires this one")
 end
 
 --- A row of a query, under the text it is sorted by.
@@ -423,9 +431,9 @@ function plans.collect(db: Database): {Module}?, string
     local path, file, kind, origin = keyed.key, row:text(2), row:text(3), row:text(4)
     local source, source_hash, has_return = row:text(5), row:text(6), row:integer(7) == 1
     local inputs = declared[source_hash]
-    local misplaced = plans.policy_refusal(file, kind, inputs)
+    local misplaced = plans.policy_refusal(kind, inputs)
     if misplaced ~= nil then
-      return nil, misplaced
+      return nil, SourceParse.line(file, misplaced)
     end
     out[#out + 1] = {
       path = path,
