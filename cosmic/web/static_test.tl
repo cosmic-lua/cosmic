@@ -1,3 +1,4 @@
+local Failure = require("cosmic.failure")
 local Clock = require("cosmic.clock")
 local Assets = require("cosmic.web.assets")
 local Compress = require("cosmic.compress")
@@ -580,9 +581,9 @@ local function test_the_mount_refuses_a_hidden_or_strange_segment_before_any_sou
   local held = assert(Assets.memory({ ["x"] = "secret" }):get("x"))
   local asked: mut {string} = {}
   local source: Assets.Source = {
-    get = function(_self: Assets.Source, path: string): Assets.Asset?, string
+    get = function(_self: Assets.Source, path: string): (Assets.Asset) | (nil, Failure)
       asked[#asked + 1] = path
-      return held, ""
+      return held
     end,
     paths = function(_self: Assets.Source): {string} return { "x" } end,
     dynamic = function(_self: Assets.Source): boolean return false end,

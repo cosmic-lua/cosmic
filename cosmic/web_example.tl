@@ -283,10 +283,10 @@ function Example.client()
         return Web.text("welcome back")
       end),
     },
-    lifespan = function(app: Web.App): Web.Shutdown?, string
+    lifespan = function(app: Web.App): (Web.Shutdown) | (nil, Failure)
       local opened = true
       app.state["opened"] = opened
-      return function() print("closed") end, ""
+      return function() print("closed") end
     end,
   }
   Web.with_client(app, function(client: Web.TestClient)

@@ -967,9 +967,9 @@ local function test_a_node_serves_https_at_its_ts_net_name(tmp: string)
       return Web.text("over tls to " .. (if who ~= nil then who.login_name else req.client!.host end))
     end) },
     middleware = { Web.tailnet({ node = wiki, required = false }) },
-    lifespan = function(_: Web.App): (function()?, string)
+    lifespan = function(_: Web.App): (Web.Shutdown) | (nil, Failure)
       assert(wiki:up(WAIT))
-      return function() wiki:close() end, ""
+      return function() wiki:close() end
     end,
   }
   local got: mut {string} = {}
@@ -1051,9 +1051,9 @@ local function test_a_serve_says_how_to_turn_https_certificates_on()
   local wiki = Tailnet.new(options(world, "wiki", 1))
   local app = Web.app{
     routes = {},
-    lifespan = function(_: Web.App): (function()?, string)
+    lifespan = function(_: Web.App): (Web.Shutdown) | (nil, Failure)
       assert(wiki:up(WAIT))
-      return function() wiki:close() end, ""
+      return function() wiki:close() end
     end,
   }
   local ok, why = Web.serve(app, { listening = { assert(wiki:listen(443)) }, tls = wiki:certs({ dir = "/nowhere", ca_classical = true }) })
@@ -3039,9 +3039,9 @@ local function test_one_server_hosts_two_services_with_caps_apart()
       return Web.text("caps=" .. table.concat(names, ","))
     end) },
     middleware = { Web.tailnet({ node = host }) },
-    lifespan = function(_: Web.App): (function()?, string)
+    lifespan = function(_: Web.App): (Web.Shutdown) | (nil, Failure)
       assert(host:up(WAIT))
-      return function() host:close() end, ""
+      return function() host:close() end
     end,
   }
   local got: mut {string: string} = {}

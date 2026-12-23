@@ -159,11 +159,11 @@ local function test_stopping_ends_a_stream_and_runs_the_stop_functions_in_order(
         close = function(_self: Stream.Reader): (true) | (nil, Failure) return true end,
       }, "text/event-stream")
     end) },
-    lifespan = function(_app: Web.App): Web.Shutdown?, string
+    lifespan = function(_app: Web.App): (Web.Shutdown) | (nil, Failure)
       -- In the server's run: it may wait on Poll.
       assert(Clock.sleep(Clock.ms(1)))
       events[#events + 1] = "lifespan start"
-      return function() events[#events + 1] = "lifespan stop" end, ""
+      return function() events[#events + 1] = "lifespan stop" end
     end,
   }
   app:on_stop(function() events[#events + 1] = "app stop 1" end)
@@ -197,8 +197,8 @@ end
 
 local function test_a_lifespan_that_fails_stops_serve_before_it_listens()
   local listened: boolean = false
-  local app = Web.app{ routes = {}, lifespan = function(_app: Web.App): Web.Shutdown?, string
-    return nil, "no database"
+  local app = Web.app{ routes = {}, lifespan = function(_app: Web.App): (Web.Shutdown) | (nil, Failure)
+    return nil, Failure.new("no database")
   end }
   local ok, why = Web.serve(app, { listeners = { Net.tcp("127.0.0.1", 0) },
     on_ready = function(_addresses: {Net.Address}, _server: Net.Server) listened = true end })

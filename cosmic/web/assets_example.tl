@@ -15,7 +15,7 @@ function Example.embedded()
   assert(#source:paths() == 0 and source:dynamic() == false)
   local asset, why = source:get("css/app.css")
   assert(asset == nil)
-  assert(why:find("no such asset", 1, true))
+  assert(tostring(why):find("no such asset", 1, true))
   print(why)
 end
 
