@@ -62,8 +62,8 @@ local class Peer is Stream.Duplex
     self.limit = wait_ns
   end
 
-  function shutdown(self, _how: Stream.Shutdown): boolean, string
-    return true, ""
+  function shutdown(self, _how: Stream.Shutdown): (true) | (nil, Failure)
+    return true
   end
 
   function close(self): (true) | (nil, Failure)

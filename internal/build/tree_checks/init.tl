@@ -596,7 +596,7 @@ local function orphaned(directory: string, name: string, pid_text: string): bool
   local pid = math.tointeger(tonumber(pid_text))
   if pid == nil or pid == Proc.pid() then return false end
   local gone, _ = Proc.gone(pid)
-  if not gone then return false end
+  if gone ~= true then return false end
   local st, _ = Fs.stat(directory .. "/" .. name)
   return st ~= nil and Clock.now_ns() // 1000000000 - st.mtime > ORPHAN_SECONDS
 end
