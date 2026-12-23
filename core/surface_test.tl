@@ -134,9 +134,10 @@ end
 --- shorter than it grew shrinks: every string made that way, and every
 --- one made after its blocks were freed and handed out again, holds
 --- exactly its own bytes. A `gsub` that puts one byte for another grows its
---- buffer step by step, past what a string of 25,000 bytes needs.
+--- buffer step by step: one for 30,000 bytes grows past the 32 KiB from
+--- which blocks are kept, and ends below it.
 local function test_big_strings_keep_their_bytes_through_reused_blocks()
-  local sizes = { 25000, 30000, 33000, 40960, 40961, 65536, 65537, 100000, 1 << 20,
+  local sizes = { 30000, 33000, 40960, 40961, 65536, 65537, 100000, 1 << 20,
     (2 << 20) - 1, 2 << 20, (2 << 20) + 1, 3 << 20 }
   for round = 1, 3 do
     local made: mut {string} = {}

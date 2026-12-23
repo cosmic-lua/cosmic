@@ -341,7 +341,7 @@ static void clear_field (lua_State *L, const char *table, const char *field) {
  * replaced it -- is only ever handed out for as much as it holds.
  */
 #define CACHE_SIZES 24         /* 40, 48, 56, 64, 80, ... 2048 KiB */
-#define CACHE_ABOVE (32 << 10) /* only a block Lua asked for as more is kept */
+#define CACHE_ABOVE (32 << 10) /* no block Lua asked for as this or less is kept */
 #define CACHE_BUDGET (8 << 20) /* bytes kept in all */
 /* Blocks kept per size: as many as the budget holds of the smallest, 204. */
 #define CACHE_DEPTH (CACHE_BUDGET / (5 << 13))
