@@ -3046,6 +3046,12 @@ local function test_a_generic_for_holds_what_it_passes_its_iterator_to_the_param
     assert(#r.before == 0 and #r.errors == 1 and Array.at(r.errors, 1).msg:find(msg, 1, true) ~= nil,
       Programs.codes(r) .. " in\n" .. source)
   end
+  -- The fix names a type that takes the value the loop names too, and says nothing of a parameter the program may not own.
+  local step = "local function step(_s: string, last: string): integer?\n  return if last == \"b\" then nil else 1 end\nend\n"
+  local named = Array.at(Programs.run(step .. loop("step, \"a\", \"b\"")).errors, 1).fix
+  assert(named:find("declare its second parameter `integer | string`", 1, true) ~= nil, named)
+  local other = Array.at(Programs.run(step .. "local again = step\n" .. loop("again, \"a\", \"b\"")).errors, 1).fix
+  assert(other:find("declare", 1, true) == nil, other)
 end
 
 --- An iterator that ends after two values, and a function that returns it with `values` after it.

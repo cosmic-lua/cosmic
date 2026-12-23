@@ -2314,8 +2314,8 @@ end
 
 --- Holds what a `for` passes its iterator beside the values the loop names to the parameters. Lua calls it with the state
 --- and the control value, which are the second and third of the values `given` and nil where the loop names none, and passes
---- the first value of each pass, of type `first`, back as the control value of the next. `own` says that the program
---- declares the iterator.
+--- the first value of each pass, of type `first`, back as the control value of the next. `own` says that the iterator
+--- is a local function, whose parameters the program can change.
 local function passed_back(ctx: Ctx, at: Ast.Node, iterator: Fn, given: {Type}, first: Type?, own: boolean)
   for place, role in ipairs({ "state", "first control value" }) do
     local param = iterator.params[place]
@@ -2332,8 +2332,8 @@ local function passed_back(ctx: Ctx, at: Ast.Node, iterator: Fn, given: {Type}, 
       return
     elseif place == 2 and first ~= nil and first.tag ~= "invalid" and not below(ctx, first, wanted) and
         (named == nil or below(ctx, named, wanted)) then
-      -- The first pass gives it nil where the loop names no control value.
-      local takes = if named == nil then ctx.store:optional(first) else first end
+      -- The first pass gives it the value that the loop names, or nil.
+      local takes = ctx.store:union({ named or ctx.nil_type, first })
       report(ctx, "not_assignable", at, "the iterator answers " .. tq(ctx, first) .. " first, which a `for` passes back to it as " ..
           "its second argument, and it takes " .. tq(ctx, wanted) .. " there",
         (if own then "declare its second parameter " .. tq(ctx, takes) .. ", or loop" else "loop" end) ..
@@ -2478,9 +2478,9 @@ local function for_generic(ctx: Ctx, s: Ast.ForIn)
     end
     if stepped ~= nil and vals.tail == nil then
       local at = peel(stepped)
-      local library = at.kind == "Name" and at.binding == nil or
-        ctx.member_node == at and Naming.fixed(ctx, ctx.member_module)
-      passed_back(ctx, stepped, iterator, vals.types, types[1], not library)
+      local bound = if at.kind == "Name" then at.binding else nil end
+      local held = if bound ~= nil then ctx.scoped.vars[bound] else nil end
+      passed_back(ctx, stepped, iterator, vals.types, types[1], held ~= nil and held.kind == "function")
     end
   else
     report(ctx, "not_callable", s.iterators[1], subject(ctx, s.iterators[1]) .. " is " .. tq(ctx, iterator) .. -- checked: index_may_be_nil*2
