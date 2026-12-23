@@ -307,7 +307,7 @@ local function run_parsed(parsed: Flags.Parsed): integer
   end
   local file = held
   if file ~= nil then
-    bytes = file.bytes
+    bytes = file.bytes!
   else
     local read, read_trouble = Flags.read(path)
     if read == nil then return fail(tostring(read_trouble)) end

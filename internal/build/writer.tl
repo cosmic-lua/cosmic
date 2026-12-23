@@ -225,6 +225,14 @@ local insert_uses =
   "JOIN refs r ON r.source_hash = i.source_hash " ..
   "ORDER BY r.module, r.member, p.path, r.line"
 
+--- The places a declaration requires a module: uses with no symbol. A declaration's other uses are of types, which
+--- [`insert_uses`] leaves out.
+local insert_declared_requires <const> =
+  "INSERT OR IGNORE INTO out.uses (module, symbol, from_module, from_file, line) " ..
+  "SELECT r.module, r.member, i.path, i.file, r.line " ..
+  "FROM inputs i JOIN refs r ON r.source_hash = i.source_hash AND r.member = '' " ..
+  "WHERE " .. AnalysisSchema.declaration("i.kind") .. " ORDER BY r.module, i.path, r.line"
+
 --- The record-field uses build.receivers found while each planned
 --- module was compiled, kept under the compile's key: `w:add_file(...)`
 --- on a [`Zip.Writer`] is a use of `Writer.add_file` in [`cosmic.zip`].
@@ -339,9 +347,7 @@ local unstubbed_modules =
 --- each planned module: every literal `return nil, ...` under a
 --- top-level function. The guidance a match prints, where `text` is
 --- left NULL here, is a line naming that function ([`Errors.guidance`]). `id` is left for SQLite to assign, in this SELECT's own
---- deterministic order -- the hand-authored rows below claim the low
---- ids first, so this always continues after them the same way on
---- every build.
+--- deterministic order, the same on every build.
 local insert_catalog_extracted =
   "INSERT INTO out.catalog (kind, module, symbol, message, text, file, " ..
   "line) SELECT 'error', p.path, c.symbol, c.message, NULL, " ..
@@ -432,7 +438,8 @@ local insert_typed_uses_reusing <const> =
   "ORDER BY r.module, r.member, p.path, r.line"
 
 --- The uses of the modules that stand, which both statements above
---- left out: each is a row of the base, whichever of the two wrote it.
+--- left out: each is a row of the base, whichever of the two wrote it. No
+--- declaration stands, so its rows are read anew ([`insert_declared_requires`]).
 local carry_uses <const> =
   "INSERT OR IGNORE INTO out.uses (module, symbol, from_module, from_file, line) " ..
   "SELECT module, symbol, from_module, from_file, line FROM prev.uses " ..
@@ -831,9 +838,9 @@ end
 local function extraction(reusing: boolean): {string}
   if reusing then
     return { insert_catalog_extracted, insert_docs_reusing, insert_uses_reusing,
-      insert_typed_uses_reusing, carry_uses, insert_examples }
+      insert_typed_uses_reusing, carry_uses, insert_declared_requires, insert_examples }
   end
-  return { insert_catalog_extracted, insert_docs, insert_uses, insert_typed_uses, insert_examples }
+  return { insert_catalog_extracted, insert_docs, insert_uses, insert_typed_uses, insert_declared_requires, insert_examples }
 end
 
 --- Fills `temp.reused` ([`make_reused`]) from the base, and returns
@@ -1438,7 +1445,7 @@ function writer.write_result(handle: work.Handle, out: string,
       -- A module left out is in no signature, so its file may be gone while the projection stands.
       local took, _ = hold_lock(handle, out, reader)
       if took ~= nil then
-        local _, _ = LeftRows.again(db, layout)
+        local _, _ = LeftRows.again(db, layout, pending)
         if took then rebuild_lock.release() end
       end
     end
@@ -1524,7 +1531,7 @@ function writer.write_result(handle: work.Handle, out: string,
   end
   -- Kept only for what reads the documentation, so a failure costs the modules left out their pages, not the write.
   if ok and partial and is_projection then
-    local _, _ = LeftRows.keep(db, layout)
+    local _, _ = LeftRows.keep(db, layout, pending)
   end
   if ok then
     local vacuumed, vacuum_why = db:run("VACUUM out INTO ?1", { text(out .. ".building") })

@@ -65,9 +65,9 @@ local record Stream
     --- How long each later read and write waits, in nanoseconds; nil
     --- for no limit.
     set_timeout: function(Duplex, wait_ns: integer?)
-    --- Ends one direction of the connection, or both: true, or false
+    --- Ends one direction of the connection, or both: true, or nil
     --- and why.
-    shutdown: function(Duplex, how: Shutdown): boolean, string
+    shutdown: function(Duplex, how: Shutdown): (true) | (nil, Failure)
   end
 
   --- How [`Stream.from_fd`] and [`Stream.to_fd`] wait for a descriptor
@@ -126,7 +126,7 @@ local record Stream
     --- The raw digest of everything written so far, or nil and why
     --- the hasher could not finish; the Writer takes no more writes
     --- afterward, and asking again returns the same.
-    digest: function(Hashing): string?, string
+    digest: function(Hashing): (string) | (nil, Failure)
   end
 
   --- What [`Stream.transform_writer`] takes beyond its two arguments.
@@ -166,11 +166,11 @@ local record Stream
     --- ends at the last one, at a failure, or at a timeout or a cancel,
     --- which `failure` then says.
     each: function(Lines): function(): string?
-    --- Why the lines ended early, or "" when they have not: after an
-    --- `each` loop, "" means every line was read. After a read that
+    --- Why the lines ended early, or nil when they have not: after an
+    --- `each` loop, nil means every line was read. After a read that
     --- timed out or was cancelled it says so, until a later read gives
     --- a line or the end.
-    failure: function(Lines): string
+    failure: function(Lines): Failure?
     --- The rest of the stream as a Reader, for a protocol that turns
     --- from lines to bytes (a head, then a body): the bytes these lines
     --- read ahead past the last line given, then whatever the Reader
@@ -766,7 +766,8 @@ local class PrependReader is Stream.Reader
     if self.closed then return nil, Failure.of_words(closed_reader) end
     local prefix, at = self.prefix, self.at
     if at <= #prefix then
-      local want = max_bytes or (#prefix - at + 1)
+      -- Held to what is left first: a huge `max_bytes` wraps where it is added to.
+      local want = math.min(max_bytes or math.maxinteger, #prefix - at + 1)
       local chunk = prefix:sub(at, at + want - 1)
       self.at = at + #chunk
       return chunk
@@ -942,17 +943,18 @@ local default_line_limit <const> = 1 << 20
 local rested <const> = "stream: these lines ended at `rest`; read the Reader it gave"
 
 -- What `rest` gives once the Reader has nothing more to read through:
--- `why` on every read ("" for the end), and the Reader closed on close.
+-- `why` on every read, or the end with none, and the Reader closed on close.
 local class SpentReader is Stream.Reader
   source: Stream.Reader
-  why: string
+  why?: Failure
   mut closed: boolean
 
   function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
     wanted(max_bytes)
     if self.closed then return nil, Failure.of_words(closed_reader) end
-    if self.why == "" then return false end
-    return nil, Failure.of_words(self.why)
+    local why = self.why
+    if why ~= nil then return nil, why end
+    return false
   end
 
   function close(self): (true) | (nil, Failure)
@@ -962,14 +964,13 @@ local class SpentReader is Stream.Reader
   end
 end
 
-local function too_long(self: LineReader): string
-  return "stream: a line is longer than " .. String.counted(self.limit, "byte")
+local function too_long(self: LineReader): Failure
+  return Failure.new("stream: a line is longer than " .. String.counted(self.limit, "byte"))
 end
 
--- Ends the lines with `why`, which every later read returns too.
-local function fail(self: LineReader, why: string, given?: Failure): Failure
-  local failure = given or Failure.of_words(why)
-  self.failed, self.held_failure = why, failure
+-- Ends the lines with `failure`, which every later read returns too.
+local function fail(self: LineReader, failure: Failure): Failure
+  self.failed = failure
   self.chunk, self.at, self.parts, self.held = "", 1, {}, 0
   return failure
 end
@@ -986,23 +987,18 @@ local class LineReader is Stream.Lines
   mut parts: mut {string}
   mut held: integer
   mut ended: boolean
-  mut failed: string
-  --- The failure every read returns once `failed` is set: the
-  --- Reader's own, its kind kept.
-  mut held_failure?: Failure
-  -- Why the last read stopped short and may be made again: a timeout or a cancel; "" after one that did not.
-  mut paused: string
+  -- What every read returns once it is set: the Reader's own failure, its kind kept.
+  mut failed?: Failure
+  -- Why the last read stopped short and may be made again: a timeout or a cancel; nil after one that did not.
+  mut paused?: Failure
   -- Set once `rest` has given the stream away.
   mut rested: boolean
 
   function read(self): (string | false) | (nil, Failure)
     if self.rested then error(rested, 2) end
-    if self.failed ~= "" then
-      local failure = self.held_failure
-      if failure ~= nil then return nil, failure end
-      return nil, Failure.of_words(self.failed)
-    end
-    self.paused = ""
+    local failed = self.failed
+    if failed ~= nil then return nil, failed end
+    self.paused = nil
     local limit = self.limit
     while true do
       local chunk, at = self.chunk, self.at
@@ -1037,10 +1033,10 @@ local class LineReader is Stream.Lines
         -- A wait that ran out or was cancelled resumes; a caught signal
         -- ("interrupted", also of kind "cancelled") does not.
         if trouble.message == Poll.TIMEOUT or trouble.message == Poll.CANCELLED then
-          self.paused = trouble.message
+          self.paused = trouble
           return nil, trouble
         end
-        return nil, fail(self, tostring(trouble), trouble)
+        return nil, fail(self, trouble)
       elseif read == false then
         self.ended = true
       else
@@ -1054,12 +1050,12 @@ local class LineReader is Stream.Lines
     return function(): string?
       -- A line the chunk in hand ends, with nothing held from before it, is cut here without a call of `read`:
       -- most lines are such, and the call cost a third of a line's time.
-      if self.held == 0 and self.failed == "" and not self.rested then
+      if self.held == 0 and self.failed == nil and not self.rested then
         local chunk, at = self.chunk, self.at
         local newline = chunk:find("\n", at, true)
         if newline ~= nil and newline - at <= self.limit then
           self.at = newline + 1
-          self.paused = ""
+          self.paused = nil
           return chunk:sub(at, newline - 1)
         end
       end
@@ -1069,9 +1065,8 @@ local class LineReader is Stream.Lines
     end
   end
 
-  function failure(self): string
-    if self.failed ~= "" then return self.failed end
-    return self.paused
+  function failure(self): Failure?
+    return self.failed or self.paused
   end
 
   function rest(self): Stream.Reader
@@ -1081,7 +1076,7 @@ local class LineReader is Stream.Lines
     -- a line when the Reader raised in the middle of one.
     local ahead = table.concat(self.parts) .. self.chunk:sub(self.at)
     self.chunk, self.at, self.parts, self.held = "", 1, {}, 0
-    if self.failed ~= "" or self.ended then
+    if self.failed ~= nil or self.ended then
       local spent: SpentReader = { source = self.source, why = self.failed,
         closed = false, skip = nil }
       return Stream.prepend(ahead, spent)
@@ -1110,7 +1105,7 @@ end
 ---     local reader = assert(Stream.open("log.txt"))
 ---     local lines = Stream.lines(reader)
 ---     for line in lines:each() do print(line) end
----     assert(lines:failure() == "", lines:failure())
+---     assert(lines:failure() == nil, lines:failure())
 ---     assert(reader:close())
 function Stream.lines(reader: Stream.Reader, max_bytes?: integer): Stream.Lines
   local limit = max_bytes or default_line_limit
@@ -1118,7 +1113,7 @@ function Stream.lines(reader: Stream.Reader, max_bytes?: integer): Stream.Lines
     error("stream: max_bytes must be at least 1", 2)
   end
   local lines: LineReader = { source = reader, limit = limit,
-    chunk = "", at = 1, parts = {}, held = 0, ended = false, failed = "", held_failure = nil, paused = "",
+    chunk = "", at = 1, parts = {}, held = 0, ended = false, failed = nil, paused = nil,
     rested = false }
   return lines
 end
@@ -1311,7 +1306,7 @@ local class HashingWriter is Stream.Hashing
   hasher: Hash.Hasher
   mut closed: boolean
   mut result?: string
-  mut failure: string
+  mut failure?: Failure
 
   function write(self, data: string): (true) | (nil, Failure)
     if self.closed or self.result ~= nil then return nil, Failure.of_words(closed_writer) end
@@ -1324,19 +1319,19 @@ local class HashingWriter is Stream.Hashing
     return true
   end
 
-  function digest(self): string?, string
-    if self.result == nil and self.failure == "" then
+  function digest(self): (string) | (nil, Failure)
+    if self.result == nil and self.failure == nil then
       self.closed = true
       local digest, digest_trouble = self.hasher:digest()
       if digest == nil then
-        self.failure = tostring(digest_trouble)
-        return nil, self.failure
+        self.failure = digest_trouble
+        return nil, digest_trouble
       end
       self.result = digest
     end
     local result = self.result
-    if result == nil then return nil, self.failure end
-    return result, ""
+    if result ~= nil then return result end
+    return nil, self.failure or Failure.of_words(closed_writer)
   end
 
   function abort(self): (true) | (nil, Failure)
@@ -1360,7 +1355,7 @@ end
 function Stream.hashing(algorithm: Hash.Algorithm, key?: string): (Stream.Hashing) | (nil, Failure)
   local hasher, why = hasher_for(algorithm, key)
   if hasher == nil then return nil, why end
-  local h: HashingWriter = { hasher = hasher, closed = false, result = nil, failure = "" }
+  local h: HashingWriter = { hasher = hasher, closed = false, result = nil, failure = nil }
   return h
 end
 

@@ -166,20 +166,20 @@ local class MdnsResponder
   --- Internal: the socket. No caller reads it.
   socket: Net.Datagram
   --- Internal: responds to the queries that reach the socket until a wait fails.
-  answering: function(): boolean, string
+  answering: function(): Failure
   --- Internal: set by `close`.
   mut closed: boolean
 
   --- Responds to the questions that come about the responder's instances, until `close`: true
-  --- once it is closed, from another task or before the call. False and why where a wait fails
-  --- first: [`Poll.CANCELLED`] in a cancelled task, "interrupted" where a [`cosmic.signal`] guard
+  --- once it is closed, from another task or before the call. Nil and why where a wait fails
+  --- first: of kind "cancelled" in a cancelled task, or where a [`cosmic.signal`] guard
   --- catches a signal. In a task of [`Poll.run`] the other tasks go on meanwhile, and have a turn
   --- after every 16 datagrams however fast those come; anywhere else it holds the thread. A
   --- response the system does not take is dropped, as the network drops one.
-  function serve(self): boolean, string
-    local _, why = self.answering()
-    if self.closed then return true, "" end
-    return false, why
+  function serve(self): (true) | (nil, Failure)
+    local why = self.answering()
+    if self.closed then return true end
+    return nil, why
   end
 
   --- Closes the socket, which leaves the group and ends `serve`. Safe to call more than once.
@@ -1268,13 +1268,13 @@ local function replies(published: {Publication}, query: Dns.Message, legacy: boo
 end
 
 --- Responds to the queries that reach `socket`, bound at `port`, for `published`, to `group` by
---- `vias` or to the sender, until a wait fails: false and why.
+--- `vias` or to the sender, until a wait fails: why.
 local function respond(socket: Net.Datagram, port: integer, group: Net.Address, vias: {string},
-                       published: {Publication}): boolean, string
+                       published: {Publication}): Failure
   local heard = 0
   while true do
     local packet, why = socket:receive()
-    if packet == nil then return false, why.message end
+    if packet == nil then return why end
     -- A member's query (from the group's port) is sent with 255 hops; one that arrived with
     -- fewer came from past the link, and draws no response to the group (RFC 6762 section 11).
     -- A query from another port is a program's that is no member, sent with the hops the
@@ -1301,7 +1301,7 @@ local function respond(socket: Net.Datagram, port: integer, group: Net.Address, 
     if heard >= YIELD_AFTER and Poll.in_task() then
       heard = 0
       local went_on, cancelled = Clock.sleep(0)
-      if not went_on then return false, cancelled.message end
+      if not went_on then return cancelled end
     end
   end
 end
@@ -1355,7 +1355,7 @@ local function responder_text(instances: {Mdns.Published}, opts?: Mdns.Responder
     address = socket.address,
     socket = socket,
     closed = false,
-    answering = function(): boolean, string
+    answering = function(): Failure
       return respond(socket, bound, group, vias, published)
     end,
   }

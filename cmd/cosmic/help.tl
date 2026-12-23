@@ -122,8 +122,8 @@ Every verb exits with one of these codes:
   1  the answer is no: a test failed, a file needs a fix, nothing was found,
      two digests differ
   2  the command line was refused: a verb, an option or a word it does not take
-  3  the tool is older than the tree, and did not rebuild itself
-     (`COSMIC_AUTO_BOOT=0`, or a rebuild that failed)
+  3  the tool is missing or older than the tree, and no build made it anew
+     (`COSMIC_AUTO_BOOT=0`, or a build that failed)
   4  the code to build, test or run does not compile; `check` and `fix`, which
      are asked whether it does, give 1
   5  it could not be done: a file that is not there or cannot be read or
@@ -131,7 +131,7 @@ Every verb exits with one of these codes:
 
 `cosmic sandbox` adds 124 to 127, and `cosmic lsp` gives 1 the meaning its
 protocol does. A verb that runs a program (a file run, `-e`, `--standalone`,
-`sandbox`, `tailscale run`) exits with the program's status.
+`sandbox`, `tailscale run`) exits with the program's status, or 1 if it raised.
 
 Standard output holds the result alone. Standard error says what went wrong,
 and ends with a summary: `fix: 3 Teal files, 0 fixed, 12 ms`. A verb whose
@@ -267,7 +267,7 @@ local function index_help(): string
       "More:",
       "  cosmic help <verb>       a verb's full text, with its options",
       "  cosmic help exit         exit codes and summaries",
-      "  cosmic docs              every module of the standard library",
+      "  cosmic docs              every module: your own, then the library's",
       "  cosmic docs <module>     a module, or a symbol such as Fs.read",
       "  cosmic - [args]          run the Teal that standard input holds",
       "  cosmic --profile <dir> <file.tl|verb> ...",

@@ -121,8 +121,9 @@ local record wire
   interface Body is Stream.Reader
     --- How the body stands.
     mut state: BodyState
-    --- Why it failed, as every read after returns; "" until then.
-    mut failure: string
+    --- Nil until it fails; then why, which each read returns until the
+    --- body is closed.
+    mut failure?: Failure
     --- Called once, before the first byte is read from the connection:
     --- where the server sends `100 Continue`.
     on_first_read?: function()
@@ -559,8 +560,8 @@ end
 --- transfer coding before chunked; 505 a version other than 1.0 or
 --- 1.1), and what HTTP asks of a request beyond its grammar (400 a Host
 --- missing, repeated or malformed, or a target of no form a server
---- reads; 417 an expectation other than 100-continue); or, with status
---- 0, why reading failed, "" where the source ended before the
+--- reads; 417 an expectation other than 100-continue); or 408, where a
+--- read of the source timed out; or, with status 0, why reading failed, "" where the source ended before the
 --- request's first line.
 function wire.read_head(input: wire.Input, limits: wire.Limits): (wire.Head) | (nil, wire.Refusal)
   local grammar = grammar_of(limits)
@@ -576,7 +577,9 @@ function wire.read_head(input: wire.Input, limits: wire.Limits): (wire.Head) | (
   while true do
     if not wire.buffered(input) then
       local ok, why = wire.fill(input)
-      if ok == nil then return refused(0, tostring(why)) end
+      if ok == nil then
+        return refused(if why.kind == "timeout" then 408 else 0 end, tostring(why))
+      end
       if ok == false then
         if parser:finish().step == "empty" then return refused(0, "") end
         return refused(0, "the connection ended within a head")
@@ -666,23 +669,19 @@ end
 local class BodyReader is wire.Body
   input: wire.Input
   parser: wire.Parser
-  mut failure: string
-  --- The Failure `failure` says in words, with its kind.
-  mut held?: Failure
   mut closed: boolean
 
-  --- Fails the body for good: `state` says how, `why` is what every
-  --- later read returns, and `failure` its words.
+  --- Fails the body for good: `state` says how, and `why` is what every
+  --- later read returns.
   function fail(self, state: wire.BodyState, why: Failure): (nil, Failure)
-    self.state, self.failure, self.held = state, tostring(why), why
+    self.state, self.failure = state, why
     return nil, why
   end
 
   function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
     if self.closed then return nil, Failure.new("http: the request body is closed") end
-    local held = self.held
-    if held ~= nil then return nil, held end
-    if self.failure ~= "" then return nil, Failure.of_words(self.failure) end
+    local failure = self.failure
+    if failure ~= nil then return nil, failure end
     if self.state == "done" then return false end
     local most = max_bytes or CHUNK
     if most < 1 then error("http: read's max_bytes must be positive", 2) end
@@ -747,7 +746,7 @@ end
 function wire.body(input: wire.Input, head: wire.Head, on_first_read?: function()): wire.Body
   local bodied = assert(head.parser:message()).bodied
   local r: BodyReader = {
-    input = input, parser = head.parser, failure = "", held = nil, closed = false, touched = false,
+    input = input, parser = head.parser, failure = nil, closed = false, touched = false,
     on_first_read = on_first_read, state = if bodied then "open" else "done" end, skip = nil,
   }
   return r
@@ -1499,7 +1498,10 @@ local class StepParser is wire.Parser
       else
         local want = self.left
         if most ~= nil and most < want then want = most end
-        local piece = if pos == 1 and want >= size then chunk else chunk:sub(pos, pos + want - 1) end
+        -- Held to what is here first: a length of `math.maxinteger`, which
+        -- one of more than 18 digits is read as, wraps where it is added to.
+        want = math.min(want, size - pos + 1)
+        local piece = if pos == 1 and want == size then chunk else chunk:sub(pos, pos + want - 1) end
         pos = pos + #piece
         self.body_size = self.body_size + #piece
         self.used = self.used + #piece

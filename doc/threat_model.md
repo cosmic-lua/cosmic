@@ -62,7 +62,10 @@ parts of a policy that a running process can take on. `cosmic run` and
 - **a granted host is a way out.** a program may send all it can read to
   a host it is granted. the relay checks the server name of a TLS
   connection, and does not read what is inside it. it passes bytes that
-  are not TLS, and does not see an upgrade such as STARTTLS.
+  are not TLS, and refuses a TLS hello only where a server would find it
+  by skipping those bytes as TLS records. so it does not see an upgrade
+  such as STARTTLS, and it cuts a plaintext connection whose bytes hold a
+  whole hello at such a place.
 - **an upstream proxy resolves names itself.** where the caller sets
   `https_proxy`, the relay connects to that proxy, and cannot check the
   address a name leads to. a grant of `*` may then reach the hosts of

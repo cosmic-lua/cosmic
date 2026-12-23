@@ -96,8 +96,8 @@
 --- The tree is the working directory, with one exception. When no build
 --- of the working directory has written its projection (cosmic.db in its
 --- build directory, as `run` names it), and an ancestor below the home
---- directory has one whose build staged the working directory, the tree
---- is that ancestor. Then the tree is named on stderr, and paths are read
+--- directory has one whose build read Teal or Markdown in the working
+--- directory or beneath it, the tree is that ancestor. Then the tree is named on stderr, and paths are read
 --- from the working directory. COSMIC_TREE=<dir> names the tree outright,
 --- with `.` for the working directory.
 --- @public
@@ -172,7 +172,7 @@ local command: Flags.Command = {
         "fails the test that passes it (COSMIC_TEST_CHECK_TYPES=1)" },
     ["--mutate"] = { value = "file", about = "for each refusal of this Teal file (an `if` or `elseif` whose body is one " ..
         "`return nil, ...`, `return false`, `error(...)` or return of a call named for a refusal), turn its " ..
-        "condition off, run the tests that reach the file (or the selectors), nearest first, until one fails, and " ..
+        "condition off, run the tests that may reach it (of the selectors, if any), nearest first, until one fails, and " ..
         "say on stdout whether a test caught it; `file:12,40` mutates those lines alone. It edits the file in " ..
         "place and puts it back. A comment line `-- mutation: redundant: <why>` or `-- mutation: race: <why>` " ..
         "above a refusal accepts its survival. Fails (status 1) where a refusal survives unaccepted, or an " ..

@@ -64,6 +64,23 @@ function child_policy_fixture.unsandboxable(why: string): boolean
   return false
 end
 
+--- The requirement a skip for `why`, a refusal [`child_policy_fixture.unsandboxable`] says is the host's, stands for
+--- ([`Test.skip`]'s `need`), so that a CI leg that promises it fails rather than skip what it no longer checks. A
+--- refusal of an idmapped mount, a namespace or a root is of `nest`, which promises a sandbox of a start's own.
+--- @param why the start's failure
+--- @return the requirement
+function child_policy_fixture.need(why: string): string
+  -- Before the namespace its remedy names.
+  if why:find("own /proc", 1, true) ~= nil then return "own_proc" end
+  if why:find("Landlock is not available", 1, true) ~= nil then return "landlock" end
+  -- A kernel with an older Landlock lacks no more than the version, which a leg that promises `landlock` never did.
+  local version = why:match("Landlock ABI (%d+)")
+  if version ~= nil then return "landlock:" .. version end
+  -- What a start says of ENOSYS, whichever of the two the kernel lacks.
+  if why:find("held by Landlock and seccomp", 1, true) ~= nil then return "sandbox" end
+  return "nest"
+end
+
 --- Runs the case `args` in `program` under `policy`, starting in `cwd`: its output
 --- (stderr beside stdout) and how it ended. Skips the test where the host
 --- gives no sandbox; fails it where the start is refused for another
@@ -80,7 +97,7 @@ function child_policy_fixture.under(program: string, policy: Sandbox.Policy, cwd
     { timeout_ns = Child.FOREVER, policy = policy, cwd = cwd, stdout = "capture", stderr = "stdout", fds = fds })
   if result == nil then
     assert(child_policy_fixture.unsandboxable(tostring(why)), "the start was refused: " .. tostring(why))
-    Test.skip(tostring(why))
+    Test.skip(tostring(why), child_policy_fixture.need(tostring(why)))
     error("Test.skip ends the test where it is called")
   end
   return { code = result.code or -1, said = result.stdout or "" }
@@ -100,7 +117,7 @@ function child_policy_fixture.refused(program: string, policy: Sandbox.Policy, c
   end
   -- A refusal of the policy itself, which no system call gave, is the result; the host's is a skip.
   if why.errno ~= 0 and child_policy_fixture.unsandboxable(tostring(why)) then
-    Test.skip(tostring(why))
+    Test.skip(tostring(why), child_policy_fixture.need(tostring(why)))
   end
   return tostring(why)
 end

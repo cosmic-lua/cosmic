@@ -1,82 +1,14 @@
---- Searches in words, over the standard library's own documentation as
---- a project outside cosmic's tree sees it: each query a person would
---- type finds the symbol they meant among its first three results. Kept
---- in a module of its own because it reads every module's rows
---- (`store`), so it runs again on any edit to a doc comment.
+--- What the tool's own database records as the public standard library, which a search or a lookup of a project outside
+--- cosmic's tree is held to. That a search in words finds the symbol a person means is a check of the tree
+--- ([`docs_checks.searches`]), so an edit of a doc comment that breaks one is told by `cosmic check`.
 
 local Sqlite = require("cosmic.sqlite")
 local Store = require("cosmic.store")
 local Test = require("cosmic.test")
-local docs = require("internal.build.docs")
-local Doc = require("cosmic.doc")
-local String = require("cosmic.string")
 
 Test.policy{
   grants = { { path = "core", letters = "r" }, { path = "o/cosmic.db", letters = "r" } },
 }
-
-local record Query
-  query: string
-  reaches: {string}
-end
-
---- The queries, each with the symbols any one of which must be among the
---- first three results. A trailing `.` names every symbol under a
---- prefix (`Hash.` is any of `Hash`'s).
-local QUERIES: {Query} = {
-  { query = "read a file", reaches = { "Fs.read" } },
-  { query = "reading files", reaches = { "Fs.read" } },
-  { query = "run a program", reaches = { "Child.run" } },
-  { query = "parse json", reaches = { "Json.decode" } },
-  { query = "write a test", reaches = { "Layout", "cosmic.layout", "cosmic.test" } },
-  { query = "sleep", reaches = { "Clock.sleep" } },
-  { query = "http get", reaches = { "Http.get" } },
-  { query = "sha256", reaches = { "Hash." } },
-  { query = "temporary directory", reaches = { "Fs.mkdtemp" } },
-  { query = "command line options", reaches = { "Flags.parse" } },
-}
-
-local function shown(entry: Doc.Entry): string
-  if entry.symbol == "" then return entry.module end
-  return entry.source_symbol
-end
-
-local function names(view: Doc.View, query: string): {string}
-  local found = assert(Doc.lookup(view, query))
-  local out: mut {string} = {}
-  for _, entry in ipairs(found) do
-    if #out == 3 then break end
-    out[#out + 1] = shown(entry)
-  end
-  return out
-end
-
---- What a person types finds what they meant: the words are stemmed
---- ("reading files" finds a comment that says "a file"), a query that no one
---- symbol matches whole still finds the ones that match part of it, and
---- a member named for a word comes before prose that only says it.
-local function test_a_search_in_words_finds_the_symbol_meant()
-  local databases: {Sqlite.Handle} = Store.databases()
-  local public: mut {boolean} = {}
-  for index = 1, #databases do
-    public[index] = true
-  end
-  local view = assert(docs.view(databases, public))
-  for _, row in ipairs(QUERIES) do
-    local top = names(view, row.query)
-    local found = false
-    for _, reach in ipairs(row.reaches) do
-      for _, name in ipairs(top) do
-        if name == reach or (reach:sub(-1) == "." and
-            String.starts_with(name, reach)) then
-          found = true
-        end
-      end
-    end
-    assert(found, "'" .. row.query .. "' should reach " .. table.concat(row.reaches, " or ") ..
-        " in its first three answers, not " .. table.concat(top, ", "))
-  end
-end
 
 --- The tool records the public standard library as public and nothing
 --- else: a module of the library any module may require, a declaration of
@@ -108,7 +40,7 @@ local function test_the_tool_records_the_public_library()
   assert(row:integer(6) == 2, "a verb's help page is public: " .. tostring(row:integer(6)))
   -- Every module of the library a closed directory keeps. One more here is a module whose docs a project has lost:
   -- say `--- @public` in it, or name it here on purpose.
-  local kept = "cosmic.agent.prompt_data cosmic.agent.prompt_text cosmic.agent.run_text cosmic.agent.run_text_data cosmic.agent.where_text cosmic.child.hold cosmic.doc.examples cosmic.doc.members cosmic.doc.pages cosmic.doc.resolve cosmic.doc.search cosmic.doc.usage cosmic.http.fetch cosmic.http.h1 cosmic.http.h2_rules cosmic.http.h2_server cosmic.http.proxy cosmic.http.script cosmic.http.upload cosmic.http.wire cosmic.mcp.wire cosmic.netstack.rack cosmic.netstack.tcp cosmic.sandbox.policy cosmic.sandbox.term_filter " ..
+  local kept = "cosmic.agent.prompt_data cosmic.agent.prompt_text cosmic.agent.run_text cosmic.agent.run_text_data cosmic.agent.where_text cosmic.child.hold cosmic.doc.examples cosmic.doc.members cosmic.doc.pages cosmic.doc.resolve cosmic.doc.search cosmic.doc.usage cosmic.http.fetch cosmic.http.h1 cosmic.http.h2_rules cosmic.http.h2_server cosmic.http.meter cosmic.http.proxy cosmic.http.script cosmic.http.upload cosmic.http.wire cosmic.mcp.wire cosmic.netstack.rack cosmic.netstack.rate cosmic.netstack.tcp cosmic.sandbox.policy cosmic.sandbox.term_filter " ..
     "cosmic.tailnet.exchange cosmic.tailnet.ingress cosmic.tailnet.noise_state cosmic.tailnet.tsmp cosmic.tailnet.wireguard.allowedips cosmic.tailnet.wireguard.noise cosmic.tailnet.wireguard.replay " ..
     "cosmic.template.codegen cosmic.template.context " ..
     "cosmic.template.dialect.html cosmic.template.lex cosmic.template.markup cosmic.template.parse " ..

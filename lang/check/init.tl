@@ -86,6 +86,7 @@ local type Type = Types.Type
 local type Fn = Types.Fn
 local type Alt = Types.Alt
 local type Decl = Types.Decl
+local type Scopes = require("lang.scopes")
 
 local Context = require("lang.check.context")
 local Naming = require("lang.check.naming")
@@ -826,19 +827,57 @@ local function no_value_fix(ctx: Ctx, values: {Ast.Exp}, n: integer, what: strin
   return "give " .. plural(n, "value") .. ", or remove the " .. what .. "s that have none"
 end
 
---- The one name `node` gives a value to and drops it by: a local that begins with `_` and nothing reads. Nil for any other
---- statement. A `<close>` local is read where its block ends.
-local function dropping_name(ctx: Ctx, node: Ast.Node): string?
+--- Whether the assignment `s` gives the local `held` a value that nothing reads: each read of it stands before `s`, in the
+--- function that declares it, and no loop that began after `held` was declared brings one round again.
+local function unread_after(ctx: Ctx, s: Ast.Node, held: Scopes.Var): boolean
+  if #held.captures > 0 or #held.reads == 0 then
+    return #held.reads == 0
+  end
+  local last = Writes.privacy(ctx).last_reads[held.id] or 0
+  if last >= s.first then
+    return false
+  end
+  for _, loop in ipairs(Writes.privacy(ctx).loops) do
+    if loop.first > held.declared and loop.first <= last and loop.last >= s.first then
+      return false
+    end
+  end
+  return true
+end
+
+--- The name that the statement `node` gives its value `i` to and drops it by: a local that begins with `_` and that nothing
+--- reads, or nothing after an assignment. Nil for any other. A `<close>` local is read where its block ends.
+local function dropping_name(ctx: Ctx, node: Ast.Node, i: integer): string?
   local id: integer? = nil
   if node.kind == "Local" then
-    local b = node.bindings[1]
+    local b = node.bindings[i]
     id = if b ~= nil and b.attr ~= "close" then b.id else nil end
   elseif node.kind == "Assign" then
-    local target = node.targets[1]
+    local target = node.targets[i]
     id = if target ~= nil and target.kind == "Name" then target.binding else nil end
   end
   local held = if id ~= nil then ctx.scoped.vars[id] else nil end
-  return if held ~= nil and held.name:sub(1, 1) == "_" and #held.reads == 0 then held.name else nil end
+  if held == nil or held.name:sub(1, 1) ~= "_" then
+    return nil
+  end
+  local unread = if node.kind == "Assign" then unread_after(ctx, node, held) else #held.reads == 0 end
+  return if unread then held.name else nil end
+end
+
+--- Reports each of `values`, given by the statement `node` to `n` names, that is a call whose lists of values one unread
+--- name drops: Lua keeps the first value alone of a call in parentheses, of one before the last value ([`Ctx.kept`]), and
+--- of the last value, whose lists are `lists`, where no name is left to take the rest. [`check_counts`] tells one given to a
+--- lone name.
+local function check_dropped(ctx: Ctx, node: Ast.Node, n: integer, lists: {Alt}?, values: {Ast.Exp})
+  for i, value in ipairs(values) do
+    local call = peel(value)
+    local expanded = call == value and i == #values
+    local several = if not expanded then ctx.kept[call.id] elseif i == n and n > 1 then lists else nil end
+    local dropped = if several ~= nil then dropping_name(ctx, node, i) else nil end
+    if several ~= nil and dropped ~= nil then
+      ValueLists.ignored(ctx, call, several, "given to " .. quoted(dropped) .. " alone it")
+    end
+  end
 end
 
 --- Checks that `n` names or targets are given `vals`, reporting the names left without a value and the values no name
@@ -849,7 +888,7 @@ local function check_counts(ctx: Ctx, node: Ast.Node, n: integer, vals: Values, 
   local open = vals.tail ~= nil or vals.lists ~= nil
   local several, last = vals.lists, vals.last
   if several ~= nil and last ~= nil and n == 1 and written == 1 then
-    local dropped = dropping_name(ctx, node)
+    local dropped = dropping_name(ctx, node, 1)
     if dropped ~= nil then
       ValueLists.ignored(ctx, last, several, "given to " .. quoted(dropped) .. " alone it")
       return false
@@ -1189,6 +1228,7 @@ local function local_statement(ctx: Ctx, s: Ast.Local)
   local reported = #ctx.errors
   local vals = values_of(ctx, s.values, wants, nil)
   local counted = check_counts(ctx, s, n, vals, s.values, "name")
+  check_dropped(ctx, s, n, vals.lists, s.values)
   for i, b in ipairs(s.bindings) do
     if unfilled[i] == true then
       declare_local(ctx, b.id, false)
@@ -1586,10 +1626,8 @@ local function check_assignment(ctx: Ctx, s: Ast.Assign): Values?
       local muted = ctx.muted
       local asking = ctx.asking
       ctx.asking = true
-      Unfilled.own_schemas(ctx, function()
-        Unfilled.quietly(ctx, function()
-          asked = values_of(ctx, s.values, wants, nil)
-        end)
+      Unfilled.quietly(ctx, function()
+        asked = values_of(ctx, s.values, wants, nil)
       end)
       ctx.asking = asking
       ctx.flow = before
@@ -1722,6 +1760,7 @@ local function assign_statement(ctx: Ctx, s: Ast.Assign)
     end
   end
   local vals = check_assignment(ctx, s)
+  check_dropped(ctx, s, #s.targets, if vals ~= nil then vals.lists else nil end, s.values)
   given_by(ctx, s)
   for i, target in ipairs(s.targets) do
     -- A nil at an index may take the last element of an array, whatever name the array has.
@@ -1891,9 +1930,16 @@ local function check_return(ctx: Ctx, s: Ast.Return)
   local several = vals.lists
   if several ~= nil then
     for _, got in ipairs(several) do
+      -- The values before the last one stand ahead of each of its lists.
+      local items: mut {Type} = {}
+      for _, list in ipairs({ vals.types, got.items }) do
+        for _, item in ipairs(list) do
+          items[#items + 1] = item
+        end
+      end
       local fits = false
       for _, alt in ipairs(alts) do
-        fits = fits or list_fits(ctx, got.items, got.tail, alt)
+        fits = fits or list_fits(ctx, items, got.tail, alt)
       end
       if not fits then
         report(ctx, "not_assignable", last, subject(ctx, last) .. " answers a list of values this function does not", -- checked: nil_not_allowed*2
@@ -2164,6 +2210,9 @@ local function for_numeric(ctx: Ctx, s: Ast.ForNum)
     step = numeric_bound(ctx, step_node, "step")
   end
   ctx.vars[s.var.id] = (from == 1 and step == 1) and ctx.store.integer or ctx.store.number -- checked: and_ternary
+  if Writes.counts_up(s) then
+    ctx.positive[s.var.id] = true
+  end
   local entry = ctx.flow
   -- The calls of the limit and the body, whose arguments say whether they run code of the program
   -- ([`Writes.keeps_length`]).
@@ -2249,6 +2298,22 @@ local function for_generic(ctx: Ctx, s: Ast.ForIn)
   local before = #ctx.errors
   local generic_iterator: Fn? = nil
   local solved: Instance? = nil
+  local stepped, over = s.iterators[1], vals.types[2]
+  local by_next = if stepped ~= nil then peel(stepped) else nil end
+  if by_next ~= nil and by_next.kind == "Name" and by_next.binding == nil and by_next.text == "next" and over ~= nil then
+    local walked = s.iterators[2] or by_next
+    local walking = ctx.store:non_nil(over)
+    local list = walking.tag == "array" or (walking.tag == "named" and Calls.hooks(ctx).array_part(walking) ~= nil)
+    if list or walking.tag == "named" or Context.is_text(walking) then
+      report(ctx, if walking.tag == "named" and not Context.is_text(walking) then "record_as_map" else "not_assignable" end, walked, subject(ctx, walked) .. " is " ..
+          tq(ctx, over) .. ", and `next` walks a map",
+        (if nilable(over) then "test it for nil first, and " else "" end) .. if list then "walk an array with `for i, v in ipairs(" .. text_of(ctx, walked) .. ") do`" ..
+            (if walking.tag == "named" then ", and read the named fields by name" else "" end)
+          elseif Context.is_text(walking) then "give `next` a map"
+          else "read its fields by name, or keep the values in a map `{string: T}`" end, { show(ctx, over) })
+      iterator = ctx.invalid
+    end
+  end
   if iterator ~= nil and (iterator.tag == "fn") and #iterator.tparams > 0 then
     -- An iterator that is a generic function is called with the state and the control value.
     local known: mut {integer: Type} = {}
@@ -2345,6 +2410,7 @@ local function for_generic(ctx: Ctx, s: Ast.ForIn)
   local index = s.vars[1]
   if index ~= nil and Writes.counts_ipairs(ctx, s) then
     grow = Writes.grow_in(ctx, s, index, s.body)
+    ctx.positive[index.id] = true
   end
   ctx.flow = run_loop(ctx, entry, function(head: Flow.State): Flow.State, Flow.State
     -- The iterator runs before each pass and when the loop ends, and may shorten an array.
@@ -2819,13 +2885,14 @@ function Check.check(program: Declarations.Program, input: Declarations.Input, l
     end, function(_node: Ast.Node, _spelled: string, _found: LoadOrder.Found) end),
     literals = {}, spreads = {}, tags = {}, lists = {}, receivers = {}, declared = {}, union_fields = {}, spine = {},
     ternaries = {}, right_types = {}, spare = {}, plain_calls = {}, invalid = store.invalid, nil_type = store:atom("nil"), flow = Flow.start(), unfixed_now = {}, string_subs = {}, annotated = {}, assigning = {}, quiet = 0, muted = 0, proving = 0, closers = 0, callee_module = "", member_module = "", moves = {},
-    loops = {}, ranges = {}, lost_ranges = {}, map_reads = {}, keys = {}, edges = {}, guards = {}, ties = {}, coroutine_reads = {}, top = tops, module_table = module_table(input, lowered), initialized = {}, given = {}, handed = false, reads = {}, unfixed = {}, narrowed = {}, inert = {}, runs = {}, inferred = {}, boundaries = {}, types = {}, callees = {}, consts = {}, unread_schemas = {}, unfilled = {}, unfilled_literals = {}, united_literals = {}, unfilled_n = 0, body_fills = {}, asking = false, field_maps = {}, discards = {}, call_columns = {}, row_lists = {}, row_columns = {}, starts = {}, library = {}, typed = typed ~= false, warnings = {},
+    loops = {}, ranges = {}, lost_ranges = {}, map_reads = {}, positive = {}, ranged = {}, keys = {}, edges = {}, guards = {}, ties = {}, coroutine_reads = {}, top = tops, module_table = module_table(input, lowered), initialized = {}, given = {}, handed = false, reads = {}, unfixed = {}, narrowed = {}, inert = {}, runs = {}, inferred = {}, boundaries = {}, types = {}, callees = {}, consts = {}, unread_schemas = {}, unfilled = {}, unfilled_literals = {}, united_literals = {}, unfilled_n = 0, body_fills = {}, asking = false, field_maps = {}, discards = {}, call_columns = {}, row_lists = {}, row_columns = {}, starts = {}, library = {}, typed = typed ~= false, warnings = {},
     unite = function(a: Type, b: Type): Type
       return store:union({ a, b })
     end,
     covers = function(declared: Type, united: Type): boolean
       return declared == united
     end,
+    kept = {},
   }
   ctx.covers = function(declared: Type, united: Type): boolean
     return below(ctx, declared, united)

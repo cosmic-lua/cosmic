@@ -67,6 +67,18 @@ local function refused(body: string, codes: string, head?: string)
   assert(got == codes, "wanted " .. codes .. ", got " .. got .. " in\n" .. body)
 end
 
+--- A tag of several values is a chain of comparisons on a value read as a name, and one of one value a comparison.
+local function test_a_tag_of_several_values_is_a_chain_of_comparisons()
+  local head = "local enum Round \"circle\" \"oval\" end\nlocal enum Flat \"line\" end\nlocal record A\n  kind: Round\nend\n" ..
+    "local record B\n  kind: Flat\nend\nlocal function of(n: integer): A | B\n  if n == 1 then\n    local a: A = { kind = \"oval\" }\n" ..
+    "    return a\n  end\n  local b: B = { kind = \"line\" }\n  return b\nend\n"
+  local body = "local v = of(1)\nprint(v is A, v is B, of(2) is A, not (of(1) is A))\n"
+  stands(body, "true\tfalse\tfalse\tfalse", head)
+  local x = Programs.execute(head .. body, false)
+  assert(x.lua:find('(type(v) == "table" and (v.kind == "circle" or v.kind == "oval"))', 1, true) ~= nil and
+      x.lua:find('(type(v) == "table" and v.kind == "line")', 1, true) ~= nil, x.lua)
+end
+
 --- The type of the last variable called `name` after checking `body`.
 local function type_of(body: string, name: string, head?: string): string
   local r = Programs.run((head or HEAD) .. body)
@@ -363,4 +375,19 @@ end
   stands("local function f(u: A | B): integer\n  if u.kind == \"x\" or u.kind == \"y\" then\n    return 0\n  end\n  return u.b + 1\nend\nprint(f(one()))\n", "0", head)
   stands("local function f(u: A | B): integer\n  if u.kind == \"x\" then\n    return 0\n  end\n  if u.mode == \"y\" then\n    return 0\n  end\n" ..
       "  if u.mode == \"x\" then\n    return 0\n  end\n  return u.b + 1\nend\nprint(f(one()))\n", "0", head)
+end
+
+local function test_a_field_of_the_empty_name_is_no_tag()
+  -- The code generator names a table by its tag, and "" there says the value may be any table.
+  local head = "local enum K \"k\" end\nlocal enum L \"l\" end\n"
+  for _, types in ipairs({ { "integer", "integer" }, { "K", "L" } }) do
+    local none = Programs.run(head .. "local record A\n  [\"\"]: " .. types[1]! .. "\nend\nlocal record B\n  [\"\"]: " .. types[2]! ..
+        "\nend\nlocal type Either = A | B\n")
+    assert(table.concat(none.before, " ") == "untagged_union", table.concat(none.before, " "))
+  end
+  -- the next field that tells the record does, wherever `[""]` is declared
+  for _, fields in ipairs({ "  [\"\"]: K\n  a: integer\n", "  a: integer\n  [\"\"]: K\n" }) do
+    stands(head .. "local record A\n" .. fields .. "end\nlocal record B\n  [\"\"]: L\n  b: integer\nend\nlocal function f(v: A | B): boolean\n  return v is A\nend\n" ..
+        "local b: B = { [\"\"] = \"l\", b = 1 }\nprint(f(b))\n", "false", "")
+  end
 end

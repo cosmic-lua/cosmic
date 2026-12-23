@@ -1105,7 +1105,7 @@ local function test_a_snippet_requires_a_module_of_the_working_directory_and_see
       "  if n < 0 then return nil, 1 end\n  return n * 2, 0\nend\nreturn U\n"))
   local held = run(w, "local U = require(\"util\")\nreturn { n = U.twice(1) }\n", nil, dir)
   local said = Json.to_array(held["refused"])!
-  assert(tostring(said[1]):find("^util%.tl:3: U%.twice: a failure's reason is exactly a string") ~= nil, shown(held))
+  assert(tostring(said[1]):find("^util%.tl:3:1: U%.twice: a failure's reason is exactly a string") ~= nil, shown(held))
   worker_close(w)
 end
 
@@ -1180,6 +1180,24 @@ local function test_a_snippet_checks_a_file_it_wrote_without_running_it()
   assert(deep["ok"] ~= true and tostring(deep["error"]):find("util.tl:3:", 1, true) ~= nil, shown(deep))
   local after = run(w, "local U = require(\"util\")\nreturn { n = U.twice(2) }\n", nil, dir)
   assert(after["refused"] ~= nil, shown(after))
+  -- A file whose grammar is refused is told of the modules it does not require in the same answer, each once, and of no
+  -- name that is no module.
+  assert(Fs.write(dir .. "/top.tl", "type Row = {n: integer}\nlocal a = Fs.read(\"a\")\nlocal b = Fs.read(\"b\")\n" ..
+      "local c = Shell.find(\".\")\nreturn { a, b, c, Zork }\n"))
+  local both = tostring(run(w, "Host.check(\"top.tl\")\n", nil, dir)["error"])
+  assert(both:find("(bare_declaration)", 1, true) ~= nil, both)
+  assert(both:find("where it means these, add at its top `local Fs = require(\"cosmic.fs\")`, " ..
+      "`local Shell = require(\"cosmic.shell\")`", 1, true) ~= nil, both)
+  assert(both:find("zork", 1, true) == nil, both)
+  -- Where the grammar passes, each name not declared has a line of its own, and nothing is added.
+  assert(Fs.write(dir .. "/top.tl", "return Fs.read(\"a\")\n"))
+  local scoped = tostring(run(w, "Host.check(\"top.tl\")\n", nil, dir)["error"])
+  assert(scoped:find("(unknown_variable)", 1, true) ~= nil and scoped:find("where it means these", 1, true) == nil, scoped)
+  -- Nor where the grammar refused is that of a module it requires.
+  assert(Fs.write(dir .. "/util.tl", "type Row = {n: integer}\nreturn {}\n"))
+  assert(Fs.write(dir .. "/top.tl", "local util = require(\"util\")\nreturn { util, Fs.read(\"a\") }\n"))
+  local near = tostring(run(w, "Host.check(\"top.tl\")\n", nil, dir)["error"])
+  assert(near:find("util.tl:1:", 1, true) ~= nil and near:find("where it means these", 1, true) == nil, near)
   local gone = run(w, "Host.check(\"none.tl\")\n", nil, dir)
   assert(gone["ok"] ~= true, shown(gone))
   worker_close(w)

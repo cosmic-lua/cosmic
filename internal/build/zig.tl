@@ -783,6 +783,9 @@ end
 local MS <const> = Clock.ms(1)
 local POLL_NS <const> = Clock.ms(20)
 local PASS_ON_NS <const> = Clock.ms(250)
+--- When a build first says what it is at, and how long after that it says so again.
+local FIRST_NOTE_NS <const> = Clock.seconds(30)
+local NOTE_NS <const> = Clock.minutes(1)
 
 --- What [`Zig.run`] shares with the function that watches its child.
 local record Signals
@@ -791,9 +794,10 @@ local record Signals
 end
 
 --- The parent of each process of this host, by pid: Linux's /proc, and
---- what `ps` lists elsewhere. nil where neither can be read, as where a
---- signal this process was sent ended the `ps`.
-local function parents(): {integer:integer}?
+--- what `ps` lists elsewhere, with each one's command line if `commanded`. nil where
+--- neither can be read, as where a signal this process was sent ended the
+--- `ps`.
+local function parents(commanded: boolean): {integer:integer}?, {integer:string}?
   local found: mut {integer:integer} = {}
   local names, _ = Fs.list("/proc")
   for _, name in ipairs(names or {}) do
@@ -806,13 +810,60 @@ local function parents(): {integer:integer}?
       if parent ~= nil then found[pid] = parent end
     end
   end
-  if next(found) ~= nil then return found end
-  local listed, _ = Child.run({ "/bin/ps", "-axo", "pid=,ppid=" }, { stdout = "capture", stderr = "null",
+  if next(found) ~= nil then return found, nil end
+  local listed, _ = Child.run({ "/bin/ps", "-axww", "-o", if commanded then "pid=,ppid=,command=" else "pid=,ppid=" end }, { stdout = "capture", stderr = "null",
     timeout_ns = Clock.seconds(5) })
-  if listed == nil or not listed.ok then return nil end
-  for own, above in (listed.stdout or ""):gmatch("(%d+)[ \t]+(%d+)") do
+  if listed == nil or not listed.ok then return nil, nil end
+  local commands: mut {integer:string} = {}
+  for own, above, command in (listed.stdout or ""):gmatch("[ \t]*(%d+)[ \t]+(%d+)([^\n]*)") do
     local pid, parent = math.tointeger(tonumber(own)), math.tointeger(tonumber(above))
-    if pid ~= nil and parent ~= nil then found[pid] = parent end
+    if pid ~= nil and parent ~= nil then
+      found[pid] = parent
+      commands[pid] = command
+    end
+  end
+  return found, commands
+end
+
+--- What the command lines `commands`, a build's processes, are at, most telling first, for a person who waits: nil for
+--- none it knows. zig shows its steps on a terminal alone, and names none that is not finished.
+function Zig.doing(commands: {string}): string?
+  local at: mut {string} = {}
+  local function add(what: string, pattern: string)
+    for _, command in ipairs(commands) do
+      if (command .. " "):find(pattern) ~= nil then
+        at[#at + 1] = what
+        return
+      end
+    end
+  end
+  add("linking the vendored libraries (a minute or two)", "zig ld%.lld .*%-%-lto%-obj%-path=")
+  add("compiling the tree's Teal (a minute or two)", "cosmic%-core .*%-%-boot ")
+  add("compiling C", "zig clang .* %-c ")
+  if #at == 0 then return nil end
+  return table.concat(at, ", ")
+end
+
+--- The command line of each process descended from `pid`, its words joined by spaces.
+function Zig.descended(pid: integer): {string}
+  local above, listed = parents(true)
+  local found: mut {string} = {}
+  if above == nil then return found end
+  for each in pairs(above) do
+    -- The steps up to `pid` are bounded: a pid used again while the list was read could make a circle of parents.
+    local at: integer? = each
+    for _ = 1, 32 do
+      at = if at ~= nil then above[at] else nil end
+      if at == pid then
+        -- nil for a process that has ended since.
+        local command = if listed ~= nil then listed[each] else (Fs.read("/proc/" .. tostring(each) .. "/cmdline")) end
+        if command ~= nil then
+          local words = command:gsub("[%z\n]", " ")
+          found[#found + 1] = words
+        end
+        break
+      end
+    end
   end
   return found
 end
@@ -841,7 +892,7 @@ function Zig.signal_tree(pid: integer, signal: integer)
   local seen: mut {integer:boolean} = { [pid] = true }
   local failed = 0
   while failed < 3 do
-    local above = parents()
+    local above = parents(false)
     if above == nil then failed = failed + 1 end
     local grew = above == nil
     -- Each pass takes the children of what is held; a grandchild waits
@@ -884,7 +935,10 @@ end
 --- too, and one it caught cleanly within the quarter second looks here
 --- just like a SIGINT sent to this process alone. A terminal never sends
 --- SIGTERM.
-function Zig.run(argv: {string}, env?: {string:string}): integer
+---
+--- With `noted`, a run that goes on says what it is at ([`Zig.doing`]) after half a minute and each minute from then:
+--- the link of the vendored libraries alone is over a minute in which zig says nothing.
+function Zig.run(argv: {string}, env?: {string:string}, noted?: boolean): integer
   local opened, guard_trouble = Signal.guard()
   if opened == nil then
     log:complain("signal guard: " .. tostring(guard_trouble))
@@ -900,6 +954,8 @@ function Zig.run(argv: {string}, env?: {string:string}): integer
       return nil, tostring(trouble)
     end
     local pass_on_at = 0
+    local started = Clock.monotonic_ns()
+    local note_at = started + FIRST_NOTE_NS
     while true do
       local state, wait_trouble = h:try_wait()
       if state == nil then
@@ -922,6 +978,12 @@ function Zig.run(argv: {string}, env?: {string:string}): integer
       if signals.pending ~= 0 and now >= pass_on_at then
         Zig.signal_tree(h.pid, signals.pending)
         signals.pending = 0
+      end
+      if noted == true and now >= note_at then
+        note_at = now + NOTE_NS
+        local what = Zig.doing(Zig.descended(h.pid))
+        log:complain("still building after " .. tostring((now - started) // Clock.seconds(1)) .. " s" ..
+            (if what ~= nil then ": " .. what else "" end))
       end
       local _, _ = sys.nanosleep(POLL_NS)
     end
@@ -1167,6 +1229,9 @@ local class Lock
   end
 end
 
+--- Asks for both halves of `lock` on `path`, waiting up to `wait_ns` in all: "held", "busy", or "gone" where `path` is
+--- no longer the file asked for, as `cosmic cache clean` sets a build directory aside under its lock. Nil and why
+--- where it cannot be asked for.
 local function take(lock: Lock, path: string, wait_ns: integer): string?, string
   local started = Clock.monotonic_ns()
   local flocked, trouble, errno = sys.flock(lock.fd, "exclusive", Clock.ceil(wait_ns, MS))
@@ -1174,6 +1239,9 @@ local function take(lock: Lock, path: string, wait_ns: integer): string?, string
     if sys.errno_name(errno) == "ETIMEDOUT" then return "busy", "" end
     return nil, path .. ": " .. trouble
   end
+  local own, _ = sys.fstat(lock.fd)
+  local st, _ = sys.stat(path)
+  if own == nil or st == nil or own.dev ~= st.dev or own.ino ~= st.ino then return "gone", "" end
   local kind, kind_trouble = sys.flock_kind(lock.fd)
   if kind == nil then return nil, path .. ": " .. kind_trouble end
   if kind == "apart" then
@@ -1183,7 +1251,7 @@ local function take(lock: Lock, path: string, wait_ns: integer): string?, string
       db = lock_db
     else
       local opened, db_trouble = Sqlite.open(path, { writable = true })
-      if opened == nil then return nil, path .. ": " .. tostring(db_trouble) end
+      if opened == nil then return nil, path .. ": " .. db_trouble.message end
       lock.db = opened
       db = opened
     end
@@ -1193,25 +1261,24 @@ local function take(lock: Lock, path: string, wait_ns: integer): string?, string
   return "held", ""
 end
 
---- Takes the boot's lock, or accepts a parent's handoff only when it
---- names the held descriptor's inode. One wait budget covers both halves.
---- Both are let go when the callback ends, including on an exception.
-function Zig.with_lock(output: string, environment: {string:string},
-                       run: function({string:string}): integer): integer
-  local out = output
-  local made, made_trouble = Fs.mkdirs(out)
+--- Runs `run` under the lock of the build directory `out`, as [`Zig.with_lock`] says; nil where that directory is gone
+--- once the lock is had, or was before it was asked for.
+local function under_lock(out: string, environment: {string:string},
+                          run: function({string:string}): integer): integer?
+  local made, made_trouble = Fs.mkdirs(out, 0x1c0)
   if not made then
     log:complain(out .. ": " .. tostring(made_trouble))
     return 1
   end
   local path = out .. lock_name
-  local fd, open_trouble = sys.open(path, sys.O_RDWR | sys.O_CREAT, 0x1a4)
+  local fd, open_trouble, open_errno = sys.open(path, sys.O_RDWR | sys.O_CREAT, 0x1a4)
   if fd == nil then
+    if open_errno == sys.ENOENT then return nil end
     log:complain(path .. ": " .. open_trouble)
     return 1
   end
   local descriptor: integer = fd
-  local function hold(lock: Lock): integer
+  local function hold(lock: Lock): integer?
     local taken, trouble = take(lock, path, 0)
     local handed = false
     if taken == "busy" then
@@ -1242,6 +1309,7 @@ function Zig.with_lock(output: string, environment: {string:string},
       log:complain(trouble)
       return 1
     end
+    if taken == "gone" then return nil end
     if not handed then
       local aside = out .. holder_name .. "." .. tostring(Proc.pid())
       local written, _ = Fs.write(aside, tostring(Proc.pid()) .. "\nrebuild\n")
@@ -1258,12 +1326,27 @@ function Zig.with_lock(output: string, environment: {string:string},
   return hold(lock)
 end
 
+--- Takes the boot's lock, or accepts a parent's handoff only when it
+--- names the held descriptor's inode. One wait budget covers both halves.
+--- Both are let go when the callback ends, including on an exception.
+--- A build directory that is gone once the wait ends is made again, and its lock asked for, three times in all.
+function Zig.with_lock(output: string, environment: {string:string},
+                       run: function({string:string}): integer): integer
+  for _ = 1, 3 do
+    local status = under_lock(output, environment, run)
+    if status ~= nil then return status end
+  end
+  log:complain(output .. ": the lock taken is not the one in the build directory, three times in a row; run the command again")
+  return 1
+end
+
 --- The exit status of a boot that ended where its stage refused the tree,
---- a seeded boot's or zig's ([`Zig.stage_refused`]), having said why: one
---- no other way out of bin/zig gives (a zig build exits 1, and the pinned
---- release's refusal of this file exits 4), so internal/build/reboot.tl can
---- tell it says the findings.
-Zig.refused_status = 5
+--- a seeded boot's or zig's ([`Zig.stage_refused`]), having said why:
+--- internal/build/exit_status.tl's `uncompiled`, what every verb exits with
+--- for code that does not compile. The pinned release exits with it too
+--- where it refuses this file; the mark the stage leaves tells
+--- internal/build/reboot.tl the two apart.
+Zig.refused_status = 4
 
 --- The mark internal/build/boot.tl's `--stage` leaves in the build directory where the tree's checker refused the
 --- tree, by its name there (internal/build/paths.tl's [`Layout.refused`], which internal/build/zig_test.tl holds this
@@ -1465,7 +1548,8 @@ function Zig.enter(argv: {string}, script: string): integer
             given, Proc.cpu_count(), options)) do
           build_argv[#build_argv + 1] = a
         end
-        return Zig.run(build_argv, zig_env)
+        -- On a terminal zig shows its steps itself.
+        return Zig.run(build_argv, zig_env, not Proc.is_tty(2))
       end)
       -- Nor is a refusal of a tree that has moved since one of the tree as it stands.
       if built.moved and Zig.boots(given) then local _, _ = Fs.remove(output .. refused_name) end

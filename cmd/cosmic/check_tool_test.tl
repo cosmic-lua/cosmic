@@ -50,6 +50,29 @@ local function test_a_file_of_a_project_is_checked_in_its_tree(tmp: string)
       forced.err:find("check: 1 of 2 files refused", 1, true) ~= nil, forced.out .. forced.err)
 end
 
+--- A declaration file of a project is refused for its own errors, though no module uses what is wrong in it, as one
+--- failure for the file; a run that names other files does not tell them.
+local function test_a_declaration_file_of_a_project_is_refused_for_its_errors(tmp: string)
+  local root = tmp .. "/declared"
+  assert(Fs.mkdirs(root))
+  assert(Fs.write(root .. "/a.d.tl", "--- A binding.\n--- @kind binding\n\nlocal record A\n  type T = A.U\n  type U = A.T\n" ..
+      "  size: Missing\nend\n\nreturn A\n"))
+  assert(Fs.write(root .. "/b.d.tl", "--- A binding.\n--- @kind binding\n\nlocal record B\n  size: integer\nend\n\nreturn B\n"))
+  assert(Fs.write(root .. "/user.tl", 'local type B = require("b")\n\nlocal b: B = { size = 1 }\nprint(b.size)\n'))
+  local whole = tool_fixture.cosmic(root, { "check", "." })
+  assert(whole.code == 1 and whole.out:find("a.d.tl:6:12: ", 1, true) ~= nil and whole.out:find("(alias_cycle)", 1, true) ~= nil and
+      whole.out:find("a.d.tl:7:9: ", 1, true) ~= nil and whole.out:find("(unknown_type)", 1, true) ~= nil and
+      whole.out:find("b.d.tl", 1, true) == nil and whole.err:find("check: 1 of 3 files refused", 1, true) ~= nil,
+    whole.out .. whole.err)
+  local others = tool_fixture.cosmic(root, { "check", "user.tl", "b.d.tl" })
+  assert(others.code == 0, others.out .. others.err)
+  -- a link to a declaration file outside the project is read by its name, as a source is
+  assert(Fs.rename(root .. "/a.d.tl", tmp .. "/a.d.tl"))
+  assert(Fs.symlink(tmp .. "/a.d.tl", root .. "/a.d.tl"))
+  local linked = tool_fixture.cosmic(root, { "check", "a.d.tl" })
+  assert(linked.code == 1 and linked.out:find("a.d.tl:7:9: ", 1, true) ~= nil, linked.out .. linked.err)
+end
+
 --- `--standalone` checks types alone: a layout is not its to refuse. It needs a file, and has no `--changed`.
 local function test_standalone_checks_types_only(tmp: string)
   assert(Fs.write(tmp .. "/unlaid.tl", 'local n   =  1\nprint(n)\n'))

@@ -13,6 +13,7 @@ Test.policy{
     { path = "lang/declarations.tl", letters = "r" },
     { path = "lang/check_codes.tl", letters = "r" },
     { path = "lang/warnings.tl", letters = "r" },
+    { path = "internal/build/build_codes.tl", letters = "r" },
   },
 }
 
@@ -111,6 +112,7 @@ local function test_the_codes_each_module_lists_are_the_codes_of_its_enum_so_tha
   local Codes = require("lang.check_codes")
   local Warnings = require("lang.warnings")
   local Codegen = require("lang.codegen")
+  local BuildCodes = require("internal.build.build_codes")
   local modules: {Listed} = {
     { path = "lang/syntax_codes.tl", named = "LexerCode", listed = joined(strings(Lexer.codes)) },
     { path = "lang/syntax_codes.tl", named = "ParserCode", listed = joined(strings(Parser.codes)) },
@@ -119,6 +121,7 @@ local function test_the_codes_each_module_lists_are_the_codes_of_its_enum_so_tha
     { path = "lang/check_codes.tl", named = "Code", listed = joined(strings(Codes.codes)) },
     { path = "lang/warnings.tl", named = "Code", listed = joined(strings(Warnings.codes)) },
     { path = "lang/syntax_codes.tl", named = "GeneratorCode", listed = joined(strings(Codegen.codes)) },
+    { path = "internal/build/build_codes.tl", named = "Code", listed = joined(strings(BuildCodes.codes)) },
   }
   local emitted = emitted_codes()
   for _, m in ipairs(modules) do
@@ -149,6 +152,8 @@ local function test_a_code_two_stages_emit_has_one_row_under_the_stage_that_find
   assert(row_of("unused_variable").stage == "warning" and row_of("unused_variable").kind == "unused")
   assert(row_of("method_dot").kind == "hint")
   assert(row_of("reserved_word").stage == "parser")
+  assert(row_of("failure_ignored").stage == "checker" and row_of("call_ignored").stage == "build")
+  assert(row_of("failure_dropped").stage == "build" and row_of("failure_dropped").module == "internal.build.build_codes")
   assert(row_of("class_nested_refused").stage == "generator" and row_of("class_nested_refused").module == "lang.codegen")
 end
 

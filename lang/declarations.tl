@@ -2299,8 +2299,11 @@ local function lower_field(ctx: Ctx, build: Build, m: Ast.FieldDecl)
   local ft = lower_type(ctx, m.type)
   -- A field that may be nil (`name?: T`, or a type that has `nil` in it) is never a metamethod.
   if m.omittable or nilable(ft) then
-    -- A class refuses every such name already (`class_metamethod`), and one mistake is one error.
-    if build.decl.kind ~= "class" and metamethod_name(m.name.name) then
+    -- A class refuses every such name already (`class_metamethod`), and one mistake is one error. The global `metatable` is
+    -- the type of a metatable, and not of a value that has one: `getmetatable` returns it, with the fields it was given.
+    local node = build.node
+    local is_metatable = node.kind == "Record" and node.scope == "global" and build.decl.name == "metatable"
+    if build.decl.kind ~= "class" and not is_metatable and metamethod_name(m.name.name) then
       report_at(ctx, "optional_metamethod", m.name, "the field " .. quoted(m.name.name) .. " of " ..
           quoted(build.decl.name) .. " is named for a metamethod and may be nil, so Lua may find it missing where it " ..
           "calls it",
@@ -3114,7 +3117,7 @@ function Declarations.presence_field(store: Store, judge: Relation.Judge, record
     return t ~= nil and (t.tag == "named") and t.decl.kind == "enum"
   end
   for _, f in ipairs(fields) do
-    local everywhere = enum_typed(f.type)
+    local everywhere = f.name ~= "" and enum_typed(f.type)
     for _, of_m in ipairs(fields_of_others) do
       local g = field_named(of_m, f.name)
       everywhere = everywhere and g ~= nil and enum_typed(g.type)
@@ -3125,7 +3128,8 @@ function Declarations.presence_field(store: Store, judge: Relation.Judge, record
   end
   for _, f in ipairs(fields) do
     local t = f.type
-    if f.mut ~= true and f.omittable ~= true and not nilable(t) and t.tag ~= "any" and t.tag ~= "var" and
+    -- A field of the empty name tells no record: the `tags` of [`Check.Checked`] name the one table a value may be by it.
+    if f.name ~= "" and f.mut ~= true and f.omittable ~= true and not nilable(t) and t.tag ~= "any" and t.tag ~= "var" and
         t.tag ~= "invalid" then
       local alone = true
       for _, held in ipairs(others) do
@@ -3207,6 +3211,10 @@ local function check_union(ctx: Ctx, site: UnionSite): boolean
   local blamed = ""
   local shared = false
   for _, candidate in ipairs(first_fields) do
+    -- The name is no tag ([`Declarations.presence_field`]).
+    if candidate.name == "" then
+      continue
+    end
     local values: mut {string: Named} = {}
     local good = true
     local why = ""

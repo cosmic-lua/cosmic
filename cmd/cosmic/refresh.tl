@@ -243,7 +243,7 @@ local INDEX <const> = Shape.record_of("Index")
 function refresh.tzdata_release(text: string): refresh.Source?, string
   local index, trouble = INDEX:decode_into(text)
   if index == nil then
-    return nil, "PyPI's description of tzdata: " .. trouble
+    return nil, "PyPI's description of tzdata: " .. tostring(trouble)
   end
   if not index.info.version:match("^[%w%.]+$") then
     return nil, "PyPI's description of tzdata names an odd version: " .. index.info.version
@@ -713,7 +713,7 @@ local tzdata: refresh.Dataset = {
     end
     local entries, trouble = Archive.list(path)
     if entries == nil then
-      return nil, path .. ": " .. tostring(trouble)
+      return nil, path .. ": " .. trouble.message
     end
     -- The sdist's one top directory names its version.
     local version: string? = nil
@@ -923,7 +923,7 @@ function refresh.binary(binary: string, out: string, chosen: {refresh.Dataset},
     -- written back below, and only this file's own SQL runs on it.
     local opened, open_trouble = Sqlite.open(path, { writable = true, defensive = false })
     if opened == nil then
-      return path .. ": " .. tostring(open_trouble)
+      return tostring(open_trouble)
     end
     local db: Sqlite.Handle = opened
     local function done(why: string): string

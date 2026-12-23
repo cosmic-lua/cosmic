@@ -184,6 +184,23 @@ local function test_a_file_finds_its_words_at_its_top_level(tmp: string)
     tostring(result.stdout) .. tostring(result.stderr))
 end
 
+--- An `error(e, 2)` at the top level of a program, or in the function it returns, has no caller of the program's to
+--- blame, so it names no line, and none of the tool's: in a file run alone and a chunk of `-e`.
+local function test_an_error_of_the_top_levels_caller_blames_no_line_of_the_tool(tmp: string)
+  local top, inner = tmp .. "/top.tl", tmp .. "/inner.tl"
+  assert(Fs.write(top, 'error("boom", 2)\n'))
+  assert(Fs.write(inner, 'return function(_argv: {string}): integer\n  error("boom", 2)\nend\n'))
+  local runs: {{string}} = { { "--standalone", top }, { "--standalone", inner }, { "-e", 'error("boom", 2)' } }
+  for _, words in ipairs(runs) do
+    local started = Test.cosmic(words, { cwd = tmp, stdout = "capture", stderr = "capture",
+      timeout_ns = Clock.seconds(30) })
+    local result = assert(Child.run(started.argv, started.options))
+    local said = result.stderr or ""
+    assert(result.code == 1 and said:sub(1, 13) == "cosmic: boom\n", table.concat(words, " ") .. ": " .. said)
+    assert(said:find("internal.build", 1, true) == nil, said)
+  end
+end
+
 --- COSMIC_STANDALONE=1 runs a file as `--standalone` does: its words
 --- reach it, and nothing is written beside it.
 local function test_cosmic_standalone_runs_a_file_standalone(tmp: string)

@@ -58,6 +58,7 @@
 -- judged.
 local AnalysisSchema = require("internal.build.analysis_schema")
 local Ast = require("lang.ast")
+local BuildCodes = require("internal.build.build_codes")
 local type Driver = require("internal.build.driver")
 local GenSyscalls = require("internal.build.gen_syscalls")
 local Lexer = require("lang.lexer")
@@ -73,18 +74,20 @@ local type Subject = Report.Subject
 local record SyntaxContracts
   --- What the check of a module found.
   record Result
-    --- Every breach, `file:line: ...` each, in line order.
-    problems: {string}
+    --- Every breach, in source order, at its place in the text the tree was read from ([`Driver.filed`] places it in the file).
+    problems: {Driver.Problem}
+    --- What is wrong of the module that no place in it is at fault for, a line that names the file each: an exemption no
+    --- rule needed, a table of C bindings the program lost.
+    unplaced: {string}
     --- The exemptions it found use for, one `<table> <file>:<function>` each, sorted: an entry of the tables that no check
     --- needs is stale.
     used: {string}
     --- How many places each rule judged, by rule: `calls` (rule 1), `functions` (2 to 5), `exports` (10), `wrappers` (11), `readings` (6),
     --- `casts` (7), `types` (8), `modes` (9). A rule that judged nothing over a tree of some size reads nothing.
     sites: {string: integer}
-    --- How many calls the checker gave no function (the callee is `invalid`) and that are no `require`: calls no rule judged.
-    untyped: integer
-    --- The line of each of those calls, in the order of the program: the places `[untyped]` markers hold ([`internal.build.ceilings`]).
-    untyped_lines: {integer}
+    --- The calls the checker gave no function (the callee is `invalid`) and that are no `require`, in the order of the
+    --- program: calls no rule judged, which `untyped` markers hold ([`internal.build.ceilings`]).
+    untyped: {Driver.Problem}
   end
 
   --- The breaches of the discipline in `subject`, a module of cosmic's own tree that was checked with its types kept.
@@ -96,7 +99,7 @@ local record SyntaxContracts
   --- code are told. A breach is kept when its line is in a top-level statement, and no top-level statement on that line holds
   --- an error, a node typed `invalid` or a call the checker gave no function. A statement like that is where the next
   --- edit goes, and what a rule reads of a place lies in the place's own statement or in the declarations. `untyped` is
-  --- then 0 and no stale exemption is told, since a rule that skipped a place used none there.
+  --- then empty and no stale exemption is told, since a rule that skipped a place used none there.
   ---
   --- `private` says the module is private to its directory ([`SyntaxContracts.is_private`]): its exports are the
   --- package's own and no API, so rule 10 does not hold them.
@@ -524,20 +527,19 @@ local function scope_names(index: Index, bound: {integer: string}): {integer: st
   return out
 end
 
---- The line the fork gives a node: the open parenthesis of a call, the operator of a binary or cast operation, the
---- first token of anything else.
-local function line_of(subject: Subject, n: Ast.Node): integer
-  local base = Node.base(n)
+--- The token a problem of a node is told at: the name a call calls (the last token of any other callee), the operator of a
+--- binary or cast operation, the first token of anything else.
+local function token_of(n: Ast.Node): integer
   if (n.kind == "Call") then
-    return Report.line(subject, Node.base(n.callee).last + 1)
+    return Node.base(n.callee).last
   elseif (n.kind == "MethodCall") then
-    return Report.line(subject, Node.base(n.object).last + 3)
+    return Node.base(n.object).last + 2
   elseif (n.kind == "Binary") then
-    return Report.line(subject, Node.base(n.left).last + 1)
+    return Node.base(n.left).last + 1
   elseif (n.kind == "Cast") then
-    return Report.line(subject, Node.base(n.value).last + 1)
+    return Node.base(n.value).last + 1
   end
-  return Report.line(subject, base.first)
+  return Node.base(n).first
 end
 
 local function is_empty_string(n: Ast.Node): boolean
@@ -612,20 +614,22 @@ local record Run
   --- Whether the module is private to its directory, which rule 10 does not hold.
   private: boolean
   used: Used
-  mut problems: mut {string}
+  mut problems: mut {Driver.Problem}
+  unplaced: mut {string}
   sites: mut {string: integer}
   --- The name the exemption tables key the code of each node under, by id.
   mut scopes: {integer: string}
-  --- The line of each `function M.R.f(...)` statement, by its path.
-  static_lines: mut {string: integer}
+  --- The first token of each `function M.R.f(...)` statement, by its path.
+  statics: mut {string: integer}
 end
 
 local function judged(run: Run, rule: string)
   run.sites[rule] = (run.sites[rule] or 0) + 1
 end
 
-local function report(run: Run, line: integer, text: string)
-  table.insert(run.problems, string.format("%s:%d: %s", run.subject.file, line, text))
+--- Files the breach `code` at the token `at`: `msg` says what is wrong and `fix` what to write.
+local function report(run: Run, code: BuildCodes.Code, at: integer, msg: string, fix: string)
+  table.insert(run.problems, BuildCodes.problem(code, run.subject.chunk.tokens, at, at, msg, fix))
 end
 
 local function callee_fn(run: Run, call: Ast.Node): Types.Type?
@@ -672,21 +676,21 @@ end
 local function rules_2_to_5(run: Run, fn: Ast.Node, parts: Parts, stand_in: boolean, declared: {Types.Type},
                             effect: boolean, value: boolean, name: string)
   local rets = assert(parts.rets)
-  local line = line_of(run.subject, fn)
+  local at = token_of(fn)
   local second = declared[2]
   if tag_of(second) ~= "string" then
     -- A boolean beside a count (`boolean, integer`) is two results, not a failure; beside a value that admits nil, an
     -- integer is an error code standing where the reason belongs.
     if (value and tag_of(second) == "integer") or holds(second, "string") then
-      report(run, line, string.format("%s: a failure's reason is exactly a string; this second result is not: " ..
-          "declare it `string`, and return \"\" for it on success", name))
+      report(run, "reason_not_string", at, name .. ": a failure's reason is exactly a string; this second result is not",
+        "declare it `string`, and return \"\" for it on success")
     end
     return
   end
   -- A variadic tail (`T | nil, string...`) is as many slots as a caller cares to bind.
   if (#declared > 2 or rets.variadic[1] == true) and not stand_in then
-    report(run, line, string.format("%s: a fallible function answers two results and nothing in a third; " ..
-        "fold it into the reason or a structured error record (only cosmic.sys answers an errno)", name))
+    report(run, "failure_extra_result", at, name .. ": a fallible function answers two results and nothing in a third",
+      "fold it into the reason or a structured error record (only cosmic.sys answers an errno)")
     return
   end
   local returns = returns_of(run, parts.body)
@@ -699,17 +703,18 @@ local function rules_2_to_5(run: Run, fn: Ast.Node, parts: Parts, stand_in: bool
     local handed_on = stand_in and e1 ~= nil and e2 ~= nil and e3 ~= nil and (#exps == 3 or #exps == 4) and
       (e1.kind == "Name") and (e2.kind == "Name") and (e3.kind == "Name") and (e4 == nil or e4.kind == "Name")
     if e1 ~= nil and e2 ~= nil and not handed_on and not is_empty_string(e2) and not is_failure(e1, effect) then
-      report(run, Report.line(run.subject, Node.base(r).first), string.format(
-        "%s: a failure answers %s beside its reason, never a value; a success's reason is \"\"", name,
-        if effect then "false" else "nil" end))
+      local head = if effect then "false" else "nil" end
+      report(run, "failure_with_value", Node.base(r).first,
+        name .. ": a failure answers " .. head .. " beside its reason, never a value",
+        "return " .. head .. " beside the reason; a success's reason is \"\"")
     end
     if #exps ~= 2 or e1 == nil or e2 == nil or not is_empty_string(e2) or not never_nil(run.subject, e1) then
       all_values = false
     end
   end
   if value and all_values then
-    report(run, line, string.format("%s: every return answers a value, so the declared failure never happens; " ..
-        "return the value alone", name))
+    report(run, "failure_never", at, name .. ": every return answers a value, so the declared failure never happens",
+      "return the value alone")
   end
 end
 
@@ -859,10 +864,9 @@ local function check_union_function(run: Run, fn: Ast.Node, parts: Parts, head: 
   local lists: {{Ast.RType}} = if parts.rets ~= nil then parts.rets.lists else {} end
   local alone = #lists == 2 and (#nth(lists, 1) == 1 or #nth(lists, 2) == 1)
   -- The checker takes a class for any interface it has the shape of, listed or not: only a list tells it here.
-  report(run, line_of(run.subject, fn), string.format("%s: every return answers a value, so the declared failure never " ..
-      "happens; %s%s", name,
-    if alone then "return the value alone" else "declare only what it returns" end,
-    if (fn.kind == "Method") then ", or list the interface that declares it (`local class C is I`)" else "" end))
+  report(run, "failure_never", token_of(fn), name .. ": every return answers a value, so the declared failure never happens",
+    (if alone then "return the value alone" else "declare only what it returns" end) ..
+      (if (fn.kind == "Method") then ", or list the interface that declares it (`local class C is I`)" else "" end))
 end
 
 --- Rules 2 to 5, over one function's declared results and returns. A stand-in for a [`cosmic.sys`] binding keeps the
@@ -1085,7 +1089,7 @@ local function binding_tables(run: Run): {Types.Decl: string}
     elseif run.subject.program.modules[name] ~= nil then
       -- A program without the module (it requires none, or `external` leaves it untyped) has no calls to judge; one
       -- that holds it as something that is no table has lost it from the contract, which must be told.
-      table.insert(run.problems, string.format("%s: %s is a table of C bindings, but the program holds a module of " ..
+      table.insert(run.unplaced, string.format("%s: %s is a table of C bindings, but the program holds a module of " ..
           "that name that declares no table: its calls are no longer held to the contract", run.subject.file, name))
     end
   end
@@ -1725,8 +1729,8 @@ local function check_inspections(run: Run)
     judged(run, "readings")
     if flagged[Node.base(via).id] ~= true and holds_reason({ read }) then
       flagged[Node.base(via).id] = true
-      report(run, line_of(subject, via), string.format("%s: a failure's reason is read for what it says; a failure with " ..
-          "meaning answers it in a shape of its own (a value, a field, a record), not a message to parse", source_text(read)))
+      report(run, "reason_parsed", token_of(via), source_text(read) .. ": a failure's reason is read for what it says",
+        "answer a failure with meaning in a shape of its own (a value, a field, a record), not a message to parse")
     end
   end
 end
@@ -1776,9 +1780,10 @@ local function check_casts(run: Run)
       elseif run.exemptions.casts[key] ~= nil then
         run.used.casts[key] = true
       else
-        report(run, line_of(run.subject, n), string.format("%s: a cast tells the checker what it could not prove; tighten the " ..
-            "declaration, narrow with `is`, or name the function in internal/build/contract_rules.tl's casts with the reason",
-          if scope == "" then "the top level" else scope end))
+        report(run, "cast_unproved", token_of(n),
+          (if scope == "" then "the top level" else scope end) .. ": a cast tells the checker what it could not prove",
+          "tighten the declaration, narrow with `is`, or name the function in internal/build/contract_rules.tl's casts with " ..
+            "the reason")
       end
     end
   end
@@ -1796,7 +1801,8 @@ end
 local record Exported
   name: string
   type: Types.Fn
-  line: integer
+  --- The first token of what declares it.
+  token: integer
 end
 
 --- `key` under `path`, as a caller spells it: `M.f`, `M:f`, or `f` alone at the top of a module that returns a constructor.
@@ -1846,11 +1852,11 @@ local function exported_functions(run: Run): {Exported}
       for _, static in ipairs(static_names) do
         local f = known(statics, static).type
         if (f.tag == "fn") then
-          out[#out + 1] = { name = joined(prefix, static, false), type = f, line = run.static_lines[prefix .. "." .. static] or 0 }
+          out[#out + 1] = { name = joined(prefix, static, false), type = f, token = run.statics[prefix .. "." .. static] or Node.base(n).first }
         end
       end
       for _, member in ipairs(members_of(n)) do
-        local at = Report.line(subject, Node.base(member).first)
+        local at = Node.base(member).first
         if (member.kind == "FieldDecl") then
           -- A field of a function type is a function the module exports, written as the type or as a name that stands for
           -- it (`local type F = function(...)`, then `spread: F`): the type the checker gave the field is the one judged.
@@ -1866,13 +1872,13 @@ local function exported_functions(run: Run): {Exported}
           end
           for _, one in ipairs(held) do
             if (one.tag == "fn") then
-              out[#out + 1] = { name = joined(prefix, member.name.name, false), type = one, line = at }
+              out[#out + 1] = { name = joined(prefix, member.name.name, false), type = one, token = at }
             end
           end
         elseif (member.kind == "Method") then
           local f = subject.types[Node.base(member).id]
           if f ~= nil and (f.tag == "fn") then
-            out[#out + 1] = { name = joined(prefix, member.name.name, true), type = f, line = at }
+            out[#out + 1] = { name = joined(prefix, member.name.name, true), type = f, token = at }
           end
         end
       end
@@ -1901,8 +1907,8 @@ local function check_exports(run: Run, exported: {Exported})
       elseif said[key] ~= true then
         -- A field that may be one of several functions is told once.
         said[key] = true
-        report(run, e.line, string.format("%s: an exported function answers one result, or a value or an effect and its " ..
-            "reason; answer a record to hand back more", e.name))
+        report(run, "results_not_a_record", e.token, e.name .. ": an exported function answers one result, or a value or an " ..
+            "effect and its reason", "answer a record to hand back more")
       end
     end
   end
@@ -2065,8 +2071,9 @@ local function check_wrappers(run: Run, defined: {Defined})
         if run.exemptions.exempt[key] ~= nil then
           run.used.exempt[key] = true
         else
-          report(run, line_of(run.subject, d.node), string.format("%s: calls %s itself and answers a bare boolean; answer " ..
-              "its failure too: boolean, string", d.exported.name, binding))
+          report(run, "binding_failure_dropped", token_of(d.node),
+            d.exported.name .. ": calls " .. binding .. " itself and answers a bare boolean",
+            "answer its failure too: boolean, string")
         end
       end
     end
@@ -2145,9 +2152,9 @@ local function check_stutter(run: Run)
         judged(run, "types")
         local rest = repeated(module_name, field)
         if rest ~= nil then
-          report(run, Report.line(run.subject, Node.base(member).first), string.format(
-            "%s.%s: a type repeats its module's name, which every use already says; call it %s", path, field,
-            if rest ~= "" then path .. "." .. rest else "by what it is" end))
+          report(run, "type_stutter", Node.base(member).first,
+            path .. "." .. field .. ": a type repeats its module's name, which every use already says",
+            "call it " .. (if rest ~= "" then path .. "." .. rest else "by what it is" end))
         end
         visit(path .. "." .. field, member)
       end
@@ -2161,7 +2168,8 @@ end
 --- A string field of a record the chunk declares: where, and how its declaration reads (`Record.field`).
 local record Declared
   path: string
-  y: integer
+  --- The first token of the field's type.
+  token: integer
 end
 
 --- Whether a field declared as `t` holds a string and nothing else but nil: `string`, or `string | nil`.
@@ -2190,7 +2198,7 @@ local function string_fields(run: Run): {Types.Decl: {string: Declared}}
       if (member.kind == "FieldDecl") then
         if decl ~= nil and stringish(subject.types[Node.base(member.type).id]) and path:match("Options$") ~= nil then
           local own = out[decl] or {}
-          own[member.name.name] = { path = path .. "." .. member.name.name, y = Report.line(subject, Node.base(member.type).first) }
+          own[member.name.name] = { path = path .. "." .. member.name.name, token = Node.base(member.type).first }
           out[decl] = own
         end
       else
@@ -2394,8 +2402,9 @@ local function check_modes(run: Run)
       if run.exemptions.modes[key] ~= nil then
         run.used.modes[key] = true
       else
-        report(run, field.y, string.format("%s: a string compared with %s is a closed set of modes; declare an enum, or " ..
-            "name it in internal/build/contract_rules.tl's modes with why", field.path, table.concat(spelled_set, ", ")))
+        report(run, "modes_as_strings", field.token,
+          field.path .. ": a string compared with " .. table.concat(spelled_set, ", ") .. " is a closed set of modes",
+          "declare an enum, or name it in internal/build/contract_rules.tl's modes with why")
       end
     end
   end
@@ -2417,17 +2426,13 @@ local function stale(run: Run, name: string, exemptions: {string: string}, used:
   table.sort(keys)
   for _, key in ipairs(keys) do
     if String.starts_with(key, stubbed) then
-      table.insert(run.problems, string.format("%s: contracts.%s names %s; no table may name a function of " ..
+      table.insert(run.unplaced, string.format("%s: contracts.%s names %s; no table may name a function of " ..
           "internal/build/importer.tl, which a test's tree stubs", file, name, key))
     elseif String.starts_with(key, prefix) and used[key] ~= true then
-      table.insert(run.problems, string.format("%s: contracts.%s names %s, which no longer needs it; drop the entry",
+      table.insert(run.unplaced, string.format("%s: contracts.%s names %s, which no longer needs it; drop the entry",
         file, name, key))
     end
   end
-end
-
-local function problem_line(problem: string): integer
-  return math.tointeger(tonumber(problem:match("^[^:]*:(%d+):"))) or 0
 end
 
 --- The lines a breach may be told at in a module the checker refused with `errors` ([`SyntaxContracts.check`]): those of the
@@ -2474,7 +2479,7 @@ function SyntaxContracts.check(subject: Subject, given?: Rules.Exemptions, decla
   local run: Run = {
     subject = subject, index = index_of(subject), exemptions = given or Rules.own_exemptions(), declared = declared or {},
     private = private == true,
-    used = { exempt = {}, parsing = {}, casts = {}, modes = {} }, problems = {}, sites = {}, scopes = {}, static_lines = {},
+    used = { exempt = {}, parsing = {}, casts = {}, modes = {} }, problems = {}, unplaced = {}, sites = {}, scopes = {}, statics = {},
   }
   run.scopes = scope_names(run.index, bound_names(subject))
   for _, n in ipairs(run.index.order) do
@@ -2483,19 +2488,19 @@ function SyntaxContracts.check(subject: Subject, given?: Rules.Exemptions, decla
       for _, part in ipairs(n.path) do
         names[#names + 1] = part.text
       end
-      run.static_lines[table.concat(names, ".")] = Report.line(subject, Node.base(n).first)
+      run.statics[table.concat(names, ".")] = Node.base(n).first
     end
   end
   for _, rule in ipairs(SyntaxContracts.rules) do
     run.sites[rule] = 0
   end
   local kept, statements, stood = keeping(run), standing(run), stand_ins(run)
-  local untyped = 0
-  local untyped_lines: mut {integer} = {}
+  local untyped: mut {Driver.Problem} = {}
   for _, n in ipairs(run.index.order) do
     if errors == nil and is_call(n) and callee_fn(run, n) == nil and not is_require(n) then
-      untyped = untyped + 1
-      untyped_lines[#untyped_lines + 1] = line_of(subject, n)
+      local at = token_of(n)
+      untyped[#untyped + 1] = BuildCodes.problem("call", subject.chunk.tokens, at, at,
+        "a call the checker gave no function, which no rule of the discipline judged", "type what it calls through")
     end
     local head = if is_call(n) and not is_assert(n) then failure_union(callee_fn(run, n)) else "" end
     local fallible = head ~= "" or (is_call(n) and not is_assert(n) and fallible_type(callee_fn(run, n)))
@@ -2505,20 +2510,20 @@ function SyntaxContracts.check(subject: Subject, given?: Rules.Exemptions, decla
     if fallible and kept[Node.base(n).id] ~= true then
       if statements[Node.base(n).id] == true then
         if not is_quiet(run, n) then
-          report(run, line_of(subject, n), string.format("%s: its failure is ignored; handle it, or discard both " ..
-              "results on purpose: local _, _ = ...", callee_text(n)))
+          report(run, "call_ignored", token_of(n), callee_text(n) .. ": its failure is ignored",
+            "handle it, or discard both results on purpose: local _, _ = ...")
         end
       elseif head == "nil" then
         -- A value read alone from `(T) | (nil, Failure)` is `T?`: bound or tested, its nil is the failure, the record left
         -- unread. An effect's lone `boolean` is no such value, and is held as a dropped slot.
         local why = unread(run, n)
         if why ~= "" then
-          report(run, line_of(subject, n), string.format("%s: its failure is never read: %s; bind both results and " ..
-              "test the failure, or discard it on purpose: local v, _ = ...", callee_text(n), why))
+          report(run, "failure_unread", token_of(n), callee_text(n) .. ": its failure is never read: " .. why,
+            "bind both results and test the failure, or discard it on purpose: local v, _ = ...")
         end
       else
-        report(run, line_of(subject, n), string.format("%s: its error slot is dropped; bind both results, wrap it in " ..
-            "assert(...), or return it whole", callee_text(n)))
+        report(run, "failure_dropped", token_of(n), callee_text(n) .. ": its error slot is dropped",
+          "bind both results, wrap it in assert(...), or return it whole")
       end
     elseif is_function(n) then
       local parts = parts_of(n)
@@ -2536,9 +2541,9 @@ function SyntaxContracts.check(subject: Subject, given?: Rules.Exemptions, decla
   check_modes(run)
   if errors ~= nil then
     local sound = sound_lines(run, errors)
-    local told: mut {string} = {}
+    local told: mut {Driver.Problem} = {}
     for _, problem in ipairs(run.problems) do
-      if sound[problem_line(problem)] == true then
+      if sound[problem.y] == true then
         told[#told + 1] = problem
       end
     end
@@ -2549,12 +2554,11 @@ function SyntaxContracts.check(subject: Subject, given?: Rules.Exemptions, decla
     stale(run, "casts", run.exemptions.casts, run.used.casts)
     stale(run, "modes", run.exemptions.modes, run.used.modes)
   end
-  table.sort(run.problems, function(a: string, b: string): boolean
-    local la, lb = problem_line(a), problem_line(b)
-    if la ~= lb then
-      return la < lb
+  table.sort(run.problems, function(a: Driver.Problem, b: Driver.Problem): boolean
+    if a.offset ~= b.offset then
+      return a.offset < b.offset
     end
-    return a < b
+    return a.msg < b.msg
   end)
   local used: mut {string} = {}
   local tables: {string: {string: boolean}} = {
@@ -2566,7 +2570,7 @@ function SyntaxContracts.check(subject: Subject, given?: Rules.Exemptions, decla
     end
   end
   table.sort(used)
-  return { problems = run.problems, used = used, sites = run.sites, untyped = untyped, untyped_lines = untyped_lines }
+  return { problems = run.problems, unplaced = run.unplaced, used = used, sites = run.sites, untyped = untyped }
 end
 
 return SyntaxContracts

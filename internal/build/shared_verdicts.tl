@@ -32,6 +32,7 @@
 
 local compress = require("internal.cosmic.compress")
 local Env = require("cosmic.env")
+local type Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
 local raw_text = require("internal.cosmic.text")
@@ -226,12 +227,19 @@ function shared_verdicts.packed_line(whole: string): string
   return packed_text(whole)
 end
 
+--- What to say of the statement that was to do `what` and failed for `why`: SQLite's extended code too, which tells
+--- apart what the words of `disk I/O error` do not (a read, a write, a sync, a temporary file that could not be made).
+local function unsettled(what: string, why: Failure): string
+  local code = why.extended_code or why.code
+  return what .. ": " .. tostring(why) .. (if code ~= nil then " (SQLite " .. tostring(code) .. ")" else "" end)
+end
+
 --- Whether `db`'s table of this format has its `parts` column, which a
 --- file from a binary without it lacks.
 local function has_parts(db: Sqlite.Handle): boolean?, string
   local rows, trouble = db:rows("SELECT 1 FROM pragma_table_info('" ..
       declared .. "') WHERE name = 'parts'")
-  if rows == nil then return nil, tostring(trouble) end
+  if rows == nil then return nil, unsettled("read the columns of " .. declared, trouble) end
   return #rows > 0, ""
 end
 
@@ -247,25 +255,25 @@ local function prepare(db: Sqlite.Handle): boolean, string
   local rows, trouble = db:rows(
     "SELECT name FROM sqlite_schema WHERE type = 'table' AND name IN ('" .. declared ..
       "', '" .. stores .. "', '" .. observed .. "')")
-  if rows == nil then return false, tostring(trouble) end
+  if rows == nil then return false, unsettled("list the tables", trouble) end
   if #rows > 2 then
     local named, named_trouble = has_parts(db)
     if named == nil then return false, named_trouble end
     if named then return true, "" end
   end
   local begun, begin_trouble = db:exec("BEGIN IMMEDIATE")
-  if not begun then return false, tostring(begin_trouble) end
+  if not begun then return false, unsettled("begin", begin_trouble) end
   local function steps(): boolean, string
     for _, statement in ipairs(schema) do
       local ok, statement_trouble = db:exec(statement)
-      if not ok then return false, tostring(statement_trouble) end
+      if not ok then return false, unsettled("make the tables", statement_trouble) end
     end
     -- Another run may have added it since the look above.
     local named, named_trouble = has_parts(db)
     if named == nil then return false, named_trouble end
     if named then return true, "" end
     local done, done_why = db:exec("ALTER TABLE " .. declared .. " ADD COLUMN parts TEXT NOT NULL DEFAULT ''")
-    if not done then return false, tostring(done_why) end
+    if not done then return false, unsettled("add the parts column", done_why) end
     return true, ""
   end
   local ok, step_trouble = steps()
@@ -274,7 +282,7 @@ local function prepare(db: Sqlite.Handle): boolean, string
     return false, step_trouble
   end
   local done, done_why = db:exec("COMMIT")
-  if not done then return false, tostring(done_why) end
+  if not done then return false, unsettled("commit", done_why) end
   return true, ""
 end
 
@@ -496,13 +504,13 @@ function shared_verdicts.settle(cache: shared_verdicts.Cache, origin: string,
   local db = cache.db
   local parts = owed.parts or ""
   local begun, begin_trouble = db:exec("BEGIN IMMEDIATE")
-  if not begun then return false, tostring(begin_trouble) end
+  if not begun then return false, unsettled("begin", begin_trouble) end
   local function steps(): boolean, string
     local tables: {string} = { declared }
     for _, key in ipairs(owed.failed) do
       for _, name in ipairs(tables) do
         local ok, trouble = db:run("DELETE FROM " .. name .. " WHERE key = ?1", { text(key) })
-        if not ok then return false, tostring(trouble) end
+        if not ok then return false, unsettled("forget a failure", trouble) end
       end
     end
     for _, kept in ipairs(owed.kept) do
@@ -513,22 +521,22 @@ function shared_verdicts.settle(cache: shared_verdicts.Cache, origin: string,
           "origin, parts) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         { text(kept.key), text(kept.test), { blob = deflated },
           { integer = kept.elapsed_ns }, { integer = now_ns }, text(origin), text(parts) })
-      if not ok then return false, tostring(trouble) end
+      if not ok then return false, unsettled("keep a verdict", trouble) end
     end
     for _, key in ipairs(owed.used) do
       for _, name in ipairs(tables) do
         local ok, trouble = db:run("UPDATE " .. name .. " SET used_ns = ?1, " ..
             "parts = CASE WHEN parts = '' THEN ?3 ELSE parts END WHERE key = ?2",
           { { integer = now_ns }, text(key), text(parts) })
-        if not ok then return false, tostring(trouble) end
+        if not ok then return false, unsettled("date a verdict", trouble) end
       end
       local ok, trouble = db:run("UPDATE " .. observed .. " SET used_ns = ?1 WHERE verdict = ?2",
         { { integer = now_ns }, text(key) })
-      if not ok then return false, tostring(trouble) end
+      if not ok then return false, unsettled("date a verdict's reads", trouble) end
     end
     for _, rest_key in ipairs(owed.unread or {}) do
       local ok, trouble = db:run("DELETE FROM " .. observed .. " WHERE rest_key = ?1", { text(rest_key) })
-      if not ok then return false, tostring(trouble) end
+      if not ok then return false, unsettled("forget reads", trouble) end
     end
     for _, read in ipairs(owed.reads or {}) do
       local names, deflate_trouble = deflate(read.names)
@@ -536,7 +544,7 @@ function shared_verdicts.settle(cache: shared_verdicts.Cache, origin: string,
       local ok, trouble = db:run("INSERT OR REPLACE INTO " .. observed ..
           " (rest_key, names, digest, verdict, used_ns) VALUES (?1, ?2, ?3, ?4, ?5)",
         { text(read.rest_key), { blob = names }, text(read.digest), text(read.verdict), { integer = now_ns } })
-      if not ok then return false, tostring(trouble) end
+      if not ok then return false, unsettled("keep reads", trouble) end
     end
     local stored = owed.stores or {}
     local addresses: mut {string} = {}
@@ -553,7 +561,7 @@ function shared_verdicts.settle(cache: shared_verdicts.Cache, origin: string,
       local ok, trouble = db:run("INSERT OR REPLACE INTO " .. stores ..
           " (address, digest, used_ns) VALUES (?1, ?2, ?3)",
         { text(address), text(digest), { integer = now_ns } })
-      if not ok then return false, tostring(trouble) end
+      if not ok then return false, unsettled("keep a store's digest", trouble) end
     end
     local bounds: {Bound} = { { name = declared, key = "key" }, { name = stores, key = "address" },
       { name = observed, key = "rest_key" } }
@@ -561,11 +569,11 @@ function shared_verdicts.settle(cache: shared_verdicts.Cache, origin: string,
       local name, key = bound.name, bound.key
       local aged, age_trouble = db:run("DELETE FROM " .. name .. " WHERE used_ns < ?1",
         { { integer = now_ns - kept_ns } })
-      if not aged then return false, tostring(age_trouble) end
+      if not aged then return false, unsettled("drop old rows of " .. name, age_trouble) end
       local bounded, bound_trouble = db:run("DELETE FROM " .. name ..
           " WHERE " .. key .. " IN (SELECT " .. key .. " FROM " .. name .. " " ..
           "ORDER BY used_ns DESC LIMIT -1 OFFSET " .. tostring(shared_verdicts.rows_kept(cache.path)) .. ")")
-      if not bounded then return false, tostring(bound_trouble) end
+      if not bounded then return false, unsettled("bound " .. name, bound_trouble) end
     end
     return true, ""
   end
@@ -575,7 +583,7 @@ function shared_verdicts.settle(cache: shared_verdicts.Cache, origin: string,
     return false, trouble
   end
   local done, done_why = db:exec("COMMIT")
-  if not done then return false, tostring(done_why) end
+  if not done then return false, unsettled("commit", done_why) end
   return true, ""
 end
 

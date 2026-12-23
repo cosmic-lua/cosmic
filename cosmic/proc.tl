@@ -89,12 +89,13 @@ function Proc.pid(): integer
 end
 
 --- Whether no process `pid` runs: `kill(pid, 0)` failed with `ESRCH`. A process this one may not signal (`EPERM`) runs, so
---- it is not gone, and why `kill` failed comes second; a pid the system gave again to another process is not gone either.
-function Proc.gone(pid: integer): boolean, string
-  local alive, why, errno = sys.kill(pid, 0)
-  if alive then return false, "" end
-  if errno == sys.ESRCH then return true, "" end
-  return false, tostring(why)
+--- it is not gone; a pid the system gave again to another process is not gone either. Nil and a [`Failure`] where the
+--- system does not say.
+function Proc.gone(pid: integer): (boolean) | (nil, Failure)
+  local alive, _, errno = sys.kill(pid, 0)
+  if alive or errno == sys.EPERM then return false end
+  if errno == sys.ESRCH then return true end
+  return nil, Failure.system(errno)
 end
 
 --- The logical path that directly relaunches this program. A portable program

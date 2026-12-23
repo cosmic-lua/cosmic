@@ -39,8 +39,12 @@
 --- and the steps after it. The context is read once a run from
 --- OpenRouter's list of the model's endpoints; where it cannot be (a
 --- router such as openrouter/auto has no one context), the limit is
---- 100k tokens. A step that leaves no room for a summary of it in the
---- context still fails, with the provider's own words.
+--- 100k tokens. A refusal as too long that names a smaller context is
+--- taken at its word while the session keeps its model, and one that
+--- names none lowers what is taken for the context for that turn, so
+--- the next request asks for a shorter reply. A step that leaves no
+--- room for a summary of it in the context still fails, with the
+--- provider's own words.
 ---
 --- There is no cache warming. The cache is the provider's: OpenAI's,
 --- DeepSeek's and the like cache on their own. Anthropic's models cache
@@ -596,8 +600,11 @@ local function message(read: Stream.Read, delta?: function(piece: Stream.Piece))
   local bad: mut {string: Json.Value} = {}
   if finish == "error" then
     local reason = native
-    return nil, "the stream failed: the model stopped with an error" ..
+    local why_failed = "the stream failed: the model stopped with an error" ..
       (if reason ~= nil and reason ~= "error" then " (" .. reason .. ")" else "" end)
+    -- With no word of what it used, it is a plain failure: a usage of nothing would be kept as a count of 0.
+    if next(usage) == nil then return nil, why_failed end
+    return { failed = why_failed, usage = usage }, ""
   end
   local text = table.concat(words)
   if text ~= "" then content[#content + 1] = { type = "text", text = text } end

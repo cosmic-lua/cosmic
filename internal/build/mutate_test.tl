@@ -120,6 +120,12 @@ local function test_each_form_of_a_refusal_is_a_site()
   assert(table.concat(found, "; ") == "4 y == 2; 7 y == 3; 9 y == 4; 13 x == \"a\" or\n      x == \"b\"; 18 y == 5; 18 y == 6",
     table.concat(found, "; "))
   assert(sites[2]!.accepted == "race" and sites[1]!.accepted == nil)
+  -- The lines a run that takes the arm reaches: the body's, or the whole refusal's where they share a line.
+  local reached: mut {string} = {}
+  for i, site in ipairs(sites) do
+    reached[i] = tostring(site.first) .. "-" .. tostring(site.last)
+  end
+  assert(table.concat(reached, " ") == "5-5 7-7 10-10 16-16 18-18 18-18", table.concat(reached, " "))
   local text = mutate.mutant(FORMS, sites[1]!)
   assert(text:find("\n  elseif (y == 2) and false then\n", 1, true) ~= nil, text)
   text = mutate.mutant(FORMS, sites[4]!)
@@ -153,6 +159,7 @@ end
 local function test_a_child_takes_no_reboot_mark()
   local env = mutate.child_environment({ COSMIC_REBOOTED = "1", COSMIC_REBOOTED_TOOL = "/t", PATH = "/bin" })
   assert(env["COSMIC_REBOOTED"] == nil and env["COSMIC_REBOOTED_TOOL"] == nil and env["PATH"] == "/bin")
+  assert(env["COSMIC_TEST_ON_CHECKED"] == "0", "a mutant would be judged on the checked core")
 end
 
 --- The tests are the modules whose imports reach the module, those that import it first, then those named like it; in

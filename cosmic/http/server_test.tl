@@ -14,6 +14,7 @@ local Poll = require("cosmic.poll")
 local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
+local Connection = require("internal.cosmic.connection")
 
 Test.policy{ loopback = { "127.0.0.1" } }
 
@@ -143,8 +144,8 @@ end
 --- Runs a server of `handle` (and `tuning`'s fields) on the loopback
 --- at a port the kernel chooses, running `client` with its address once it listens,
 --- and stops it once `client` returns. Returns what went to on_error.
-local function serving(handle: function(Server.Request): Server.Reply,
-                       client: function(Net.Address), tuning?: Tuning): {string}
+local function troubles_of(handle: function(Server.Request): Server.Reply,
+                           client: function(Net.Address), tuning?: Tuning): {string}
   local chosen: Tuning = tuning or {}
   return assert(Server.serving({
     handle = handle,
@@ -159,6 +160,14 @@ local function serving(handle: function(Server.Request): Server.Reply,
     body_limit = chosen.body_limit,
     on_start = chosen.on_start,
   }, client))
+end
+
+--- Serves as [`troubles_of`] does, and fails the test where anything went to on_error: a raise after a correct reply
+--- shows nowhere else.
+local function serving(handle: function(Server.Request): Server.Reply,
+                       client: function(Net.Address), tuning?: Tuning)
+  local troubles = troubles_of(handle, client, tuning)
+  assert(#troubles == 0, table.concat(troubles, "\n"))
 end
 
 --- Returns, for each request, its method, path and query.
@@ -219,7 +228,7 @@ end
 --- connection, which stays open for another after them; each reply
 --- carries a Date and its Content-Length, and no Connection header.
 local function test_pipelined_requests_are_answered_in_order_on_one_connection()
-  local troubles = serving(echo, function(address: Net.Address)
+  serving(echo, function(address: Net.Address)
     local p <close> = peer(address)
     send(p, get("/a?x=1") .. get("/b") ..
         "PUT /c HTTP/1.1\r\nHost: test\r\nContent-Length: 3\r\n\r\nabc")
@@ -235,7 +244,6 @@ local function test_pipelined_requests_are_answered_in_order_on_one_connection()
     send(p, get("/d"))
     assert(reply(p).body == "GET /d  ")
   end)
-  assert(#troubles == 0, troubles[1])
 end
 
 --- `Connection: close` from the client, `close` in a reply, and an
@@ -330,7 +338,7 @@ end
 --- algorithm on, each reply's body would wait for the client's delayed
 --- ACK, about 40 ms on Linux, and ten would take some 400 ms.
 local function test_streamed_replies_on_one_connection_are_not_held_back()
-  local troubles = serving(function(_: Server.Request): Server.Reply
+  serving(function(_: Server.Request): Server.Reply
     return { status = 200, headers = { ["Content-Type"] = "text/plain" }, body = Stream.from_string("streamed\n") }
   end, function(address: Net.Address)
     local p <close> = peer(address)
@@ -343,7 +351,6 @@ local function test_streamed_replies_on_one_connection_are_not_held_back()
     local took = Clock.monotonic_ns() - began
     assert(took < Clock.ms(300), ("ten streamed replies took %d ms"):format(took // Clock.ms(1)))
   end)
-  assert(#troubles == 0, troubles[1])
 end
 
 --- `Expect: 100-continue` gets `100 Continue` when the handler
@@ -381,7 +388,7 @@ end
 local function test_each_limit_is_answered()
   local _time <close> = HeldClock.hold()
   local handled: integer = 0
-  local troubles = serving(function(req: Server.Request): Server.Reply
+  serving(function(req: Server.Request): Server.Reply
     handled = handled + 1
     return { status = 200, body = assert(Stream.read_all(req.body)) }
   end, function(address: Net.Address)
@@ -414,7 +421,6 @@ local function test_each_limit_is_answered()
     local _, _ = first.conn:close()
     assert(reply(second).status == 200)
   end, { limits = { head_bytes = 1024, body_bytes = 100, connections = 1 } })
-  assert(#troubles == 0, troubles[1])
 end
 
 --- [`body_limit`] sets each route's own limit in place of body_bytes: an
@@ -425,7 +431,7 @@ end
 --- the body there fails.
 local function test_body_limit_is_each_routes_own()
   local peeked: mut {string} = {}
-  local troubles = serving(function(req: Server.Request): Server.Reply
+  serving(function(req: Server.Request): Server.Reply
     return { status = 200, body = tostring(#assert(Stream.read_all(req.body))) }
   end, function(address: Net.Address)
     local function put(path: string, size: integer, extra?: string): Got
@@ -480,7 +486,6 @@ local function test_body_limit_is_each_routes_own()
     if path == "/form" then return 10 end
     return nil
   end })
-  assert(#troubles == 0, troubles[1])
   assert(#peeked == 1, tostring(#peeked))
   assert(assert(peeked[1]):find("^nil http: body_limit reads no body") ~= nil, peeked[1])
 end
@@ -490,7 +495,7 @@ end
 --- nothing to limit, and asks for none.
 local function test_body_limit_that_fails_gets_500()
   local handled = 0
-  local troubles = serving(function(_req: Server.Request): Server.Reply
+  local troubles = troubles_of(function(_req: Server.Request): Server.Reply
     handled = handled + 1
     return { status = 200 }
   end, function(address: Net.Address)
@@ -518,7 +523,7 @@ end
 --- having listened nowhere.
 local function test_on_start_runs_before_listening()
   local order: mut {string} = {}
-  local troubles = serving(echo, function(_address: Net.Address)
+  serving(echo, function(_address: Net.Address)
     order[#order + 1] = "ready"
   end, { on_start = function(): (true) | (nil, Failure)
     assert(Poll.in_task(), "on_start runs in a task")
@@ -526,7 +531,6 @@ local function test_on_start_runs_before_listening()
     order[#order + 1] = "start"
     return true
   end })
-  assert(#troubles == 0, troubles[1])
   assert(table.concat(order, ",") == "start,ready", table.concat(order, ","))
   local listened = false
   local ok, why = Server.serve{
@@ -568,7 +572,7 @@ local function test_a_failing_handler_is_answered_500()
   }
   local paths = { "/raise", "/nil", "/owned", "/cr", "/nocontent", "/interim", "/typo", "/unsent",
     "/mismatch", "/crlist", "/lenlist", "/datelist", "/numlist", "/numname", "/holelist", "/length", "/close" }
-  local troubles = serving(function(req: Server.Request): Server.Reply
+  local troubles = troubles_of(function(req: Server.Request): Server.Reply
     if req.path == "/raise" then error("the handler failed") end
     local answer: any = bad[req.path]
     return answer as Server.Reply -- checked: cast_refused
@@ -610,7 +614,7 @@ end
 --- `length` and no body: the size is sent, and no bytes, so the next
 --- reply on the connection follows at once.
 local function test_a_handler_may_give_the_content_length()
-  local troubles = serving(function(req: Server.Request): Server.Reply
+  serving(function(req: Server.Request): Server.Reply
     if req.path == "/match" then
       return { status = 200, headers = { ["content-length"] = "5" }, body = "hello" }
     elseif req.path == "/reader" then
@@ -637,13 +641,12 @@ local function test_a_handler_may_give_the_content_length()
     assert(reader.headers["transfer-encoding"] == nil)
     assert(p.buf == "", p.buf)
   end)
-  assert(#troubles == 0, troubles[1])
 end
 
 --- A reply's list header reaches the wire as one line per element, in
 --- order: two cookies are two Set-Cookie lines, never one joined.
 local function test_a_list_header_is_sent_as_one_line_per_element()
-  local troubles = serving(function(_req: Server.Request): Server.Reply
+  serving(function(_req: Server.Request): Server.Reply
     return { status = 200, headers = { ["Set-Cookie"] = { "a=1", "b=2" } }, body = "ok" }
   end, function(address: Net.Address)
     local p <close> = peer(address)
@@ -655,7 +658,6 @@ local function test_a_list_header_is_sent_as_one_line_per_element()
     local _, lines = p.buf:gsub("\r\nSet%-Cookie:", "")
     assert(lines == 2, p.buf)
   end)
-  assert(#troubles == 0, troubles[1])
 end
 
 --- A head sent slower than head_ns gets 408 and its connection closed,
@@ -687,15 +689,39 @@ local function test_a_slow_head_and_an_idle_connection_are_closed()
   end, { head_ns = Clock.ms(200), idle_ns = Clock.ms(200), timeout_ns = Clock.ms(200) })
 end
 
---- Serving in a task of another run is refused, saying how to send the server requests from one program.
+--- Serving in a task of another run is refused, saying how to send the server requests from one program,
+--- at the caller of [`Server.serve`] and of [`Server.serving`] alike.
 local function test_serving_in_a_task_says_how_to_reach_the_server_from_one_program()
   Poll.run(function()
-    Test.raises(function()
+    local of_serve = Test.raises(function()
       local _, _ = Server.serve{ listeners = { Net.tcp("127.0.0.1", 0) }, handle = function(_: Server.Request): Server.Reply
         return { status = 200, body = "ok" }
       end }
     end, "make them in a task that `spec.on_ready` spawns (`Poll.spawn`), ending with `server:stop()`")
+    local of_serving = Test.raises(function()
+      local _, _ = Server.serving({ handle = echo }, function(_: Net.Address) end)
+    end, "make them in the function it is given")
+    for _, why in ipairs({ of_serve, of_serving }) do
+      assert(why:find("^cosmic%.http%.server_test:") ~= nil, why)
+    end
   end)
+end
+
+--- [`Server.serving`] refuses the fields it sets itself, and serves by every other: a bad `listen` reaches
+--- [`Net.serve`], which refuses it.
+local function test_serving_refuses_the_fields_it_sets_and_takes_the_rest()
+  local function run(spec: Server.ServeSpec)
+    local _, _ = Server.serving(spec, function(_: Net.Address) end)
+  end
+  Test.raises(function() run({ handle = echo, listeners = { Net.tcp("127.0.0.1", 0) } }) end,
+    "serving sets spec.listeners itself")
+  Test.raises(function()
+    run({ handle = echo, on_ready = function(_: {Net.Address}, _: Net.Server) end })
+  end,
+    "serving sets spec.on_ready itself")
+  Test.raises(function() run({ handle = echo, on_error = function(_: string) end }) end,
+    "serving sets spec.on_error itself")
+  Test.raises(function() run({ handle = echo, listen = { backlog = -1 } }) end, "backlog")
 end
 
 --- Stopping closes a kept-alive connection idle at once, rather than
@@ -706,32 +732,26 @@ local function test_stopping_closes_idle_connections_at_once()
   local idle_ended: boolean = false
   local in_flight: Got? = nil
   local release: boolean = false
-  assert(Server.serve{
-    listeners = { Net.tcp("127.0.0.1", 0) },
-    idle_ns = Clock.seconds(60),
-    handle = function(req: Server.Request): Server.Reply
-      if req.path == "/slow" then
-        while not release do assert(Clock.sleep(Clock.ms(5))) end
-      end
-      return { status = 200, body = "ok" }
-    end,
-    on_ready = function(addresses: {Net.Address}, server: Net.Server)
-      local listening = assert(addresses[1], "the server listens")
-      local idle = peer(listening)
-      send(idle, get("/"))
-      assert(reply(idle).status == 200)
-      local busy = peer(listening)
-      send(busy, get("/slow"))
-      assert(Clock.sleep(Clock.ms(20)))
-      Poll.spawn(function()
-        idle_ended = ended(idle)
-        release = true
-        in_flight = reply(busy)
-        assert(ended(busy))
-      end)
-      server:stop()
-    end,
-  })
+  serving(function(req: Server.Request): Server.Reply
+    if req.path == "/slow" then
+      while not release do assert(Clock.sleep(Clock.ms(5))) end
+    end
+    return { status = 200, body = "ok" }
+  end, function(address: Net.Address)
+    local idle = peer(address)
+    send(idle, get("/"))
+    assert(reply(idle).status == 200)
+    local busy = peer(address)
+    send(busy, get("/slow"))
+    assert(Clock.sleep(Clock.ms(20)))
+    -- Read once the server stops, as it does when this returns.
+    Poll.spawn(function()
+      idle_ended = ended(idle)
+      release = true
+      in_flight = reply(busy)
+      assert(ended(busy))
+    end)
+  end, { idle_ns = Clock.seconds(60) })
   assert(idle_ended)
   local in_flight_value = in_flight
   assert(in_flight_value ~= nil, "the reply in flight never came")
@@ -745,7 +765,7 @@ end
 local function test_a_large_string_body_reaches_a_slow_reader()
   local _time <close> = HeldClock.hold()
   local size = 32 * 1024 * 1024
-  local troubles = serving(function(_: Server.Request): Server.Reply
+  serving(function(_: Server.Request): Server.Reply
     return { status = 200, body = string.rep("x", size) }
   end, function(address: Net.Address)
     local slow <close> = peer(address)
@@ -760,7 +780,6 @@ local function test_a_large_string_body_reaches_a_slow_reader()
     -- At 26 MB a second the body takes about 1.3 s, past the 500 ms.
     assert(got > size, ("read %d bytes of a %d byte body"):format(got, size))
   end, { timeout_ns = Clock.ms(500) })
-  assert(#troubles == 0, troubles[1])
 end
 
 --- At the connection limit, a client that comes is served in the place
@@ -770,7 +789,7 @@ local function test_a_full_server_closes_an_idle_connection_for_a_client_waiting
   local _time <close> = HeldClock.hold()
   local started = Clock.monotonic_ns()
   local release: boolean = false
-  local troubles = serving(function(req: Server.Request): Server.Reply
+  serving(function(req: Server.Request): Server.Reply
     if req.path == "/slow" then
       while not release do assert(Clock.sleep(Clock.ms(5))) end
     end
@@ -796,7 +815,6 @@ local function test_a_full_server_closes_an_idle_connection_for_a_client_waiting
     assert(ended(waiting), "the connection that made room stayed open")
     assert(reply(third).body == "/third")
   end, { limits = { connections = 1 }, idle_ns = Clock.seconds(60) })
-  assert(#troubles == 0, troubles[1])
   assert(Clock.monotonic_ns() - started < Clock.seconds(10))
 end
 
@@ -845,7 +863,7 @@ end
 --- A Reader body that ends short of its length cuts the reply short:
 --- the connection closes, and why goes to on_error.
 local function test_a_reader_body_short_of_its_length_closes_the_connection()
-  local troubles = serving(function(_req: Server.Request): Server.Reply
+  local troubles = troubles_of(function(_req: Server.Request): Server.Reply
     return { status = 200, body = Stream.from_string("abc"), length = 10 }
   end, function(address: Net.Address)
     local p <close> = peer(address)
@@ -915,7 +933,7 @@ end
 --- goes to on_error.
 local function test_a_reply_body_that_raises_closes_the_connection()
   local raising: Raising = { closed = false, skip = nil }
-  local troubles = serving(function(_req: Server.Request): Server.Reply
+  local troubles = troubles_of(function(_req: Server.Request): Server.Reply
     return { status = 200, body = raising, length = 5 }
   end, function(address: Net.Address)
     local p <close> = peer(address)
@@ -969,7 +987,7 @@ end
 local function test_a_request_carries_its_peer_address()
   local seen: Net.Address? = nil
   local server_port: integer = 0
-  local troubles = serving(function(req: Server.Request): Server.Reply
+  serving(function(req: Server.Request): Server.Reply
     seen = req.peer
     return { status = 200, body = "ok" }
   end, function(address: Net.Address)
@@ -978,7 +996,6 @@ local function test_a_request_carries_its_peer_address()
     send(p, get("/"))
     assert(reply(p).status == 200)
   end)
-  assert(#troubles == 0, troubles[1])
   local seen_value = seen
   assert(seen_value ~= nil and seen_value.kind == "tcp" and seen_value.host == "127.0.0.1", "no peer")
   assert(assert(seen_value.port) > 0 and seen_value.port ~= server_port)
@@ -993,7 +1010,7 @@ local function test_a_callers_on_stop_runs_once_and_its_raise_is_reported()
   local given: Net.Server? = nil
   local idle_ended: boolean = false
   local idle_peer: Peer? = nil
-  local troubles = serving(echo, function(address: Net.Address)
+  local troubles = troubles_of(echo, function(address: Net.Address)
     local idle = peer(address)
     idle_peer = idle
     send(idle, get("/"))
@@ -1016,7 +1033,7 @@ end
 --- connection for the next request; so does a 5xx it chose, and a
 --- `close` it asked for still closes.
 local function test_a_handlers_error_reply_keeps_the_connection()
-  local troubles = serving(function(req: Server.Request): Server.Reply
+  serving(function(req: Server.Request): Server.Reply
     if req.path == "/missing" then return { status = 404, body = "no" } end
     if req.path == "/bad" then return { status = 400 } end
     if req.path == "/busy" then return { status = 503, body = "later" } end
@@ -1037,14 +1054,13 @@ local function test_a_handlers_error_reply_keeps_the_connection()
     assert(gone.status == 410 and gone.headers["connection"] == "close")
     assert(ended(p))
   end)
-  assert(#troubles == 0, troubles[1])
 end
 
 --- An error reply to a request whose body the handler never read still
 --- frames: the body, whole or chunked, is dropped, and the request
 --- pipelined behind it gets its reply.
 local function test_an_unread_body_with_a_4xx_reply_still_frames()
-  local troubles = serving(function(req: Server.Request): Server.Reply
+  serving(function(req: Server.Request): Server.Reply
     if req.path:find("^/refuse") then return { status = 401, body = "who" } end
     return { status = 200, body = req.path }
   end, function(address: Net.Address)
@@ -1057,7 +1073,6 @@ local function test_an_unread_body_with_a_4xx_reply_still_frames()
     assert(second.status == 401 and second.headers["connection"] == nil)
     assert(third.status == 200 and third.body == "/after", third.body)
   end)
-  assert(#troubles == 0, troubles[1])
 end
 
 --- A 4xx to a body that cannot be dropped (past body_bytes) closes the
@@ -1131,6 +1146,95 @@ local function test_a_body_slower_than_body_ns_is_answered_408()
     assert(ended(p))
   end, { body_ns = Clock.ms(200), timeout_ns = Clock.seconds(2) })
   assert(read_failed, "the handler's read did not fail")
+end
+
+--- A connection that reads `text`, then times out in words of its own, and keeps what is written.
+local class Tunnel is Connection.Carrier
+  mut text: string
+  mut written: string
+  skip?: function(Tunnel, n: integer): (true) | (nil, Failure)
+
+  function read(self, _max_bytes?: integer): (string | false) | (nil, Failure)
+    local text = self.text
+    if text == "" then return nil, Failure.timeout("the tunnel gave nothing in time") end
+    self.text = ""
+    return text
+  end
+
+  function write(self, data: string): (true) | (nil, Failure)
+    self.written = self.written .. data
+    return true
+  end
+
+  function close(self): (true) | (nil, Failure)
+    return true
+  end
+
+  function abort(self): (true) | (nil, Failure)
+    return true
+  end
+
+  function shutdown(self, _: Stream.Shutdown): (true) | (nil, Failure)
+    return true
+  end
+
+  function set_timeout(self, _: integer?)
+  end
+
+  function peer(self): (Net.Address) | (nil, Failure)
+    return nil, Failure.new("a tunnel has no peer")
+  end
+
+  function address(self): (Net.Address) | (nil, Failure)
+    return nil, Failure.new("a tunnel has no address")
+  end
+
+  function peer_user(self): (integer) | (nil, Failure)
+    return nil, Failure.new("a tunnel has no peer")
+  end
+
+  function gone(self): boolean
+    return false
+  end
+
+  function wait_gone(self, _?: integer): (true) | (nil, Failure)
+    return nil, Failure.new("a tunnel has no peer to wait for")
+  end
+end
+
+--- An acceptor of one connection, which then waits for another until its task is cancelled.
+local class Once is Net.Acceptor
+  address: Net.Address
+  mut conn?: Net.Conn
+
+  function accept(self, _wait_ns?: integer): (Net.Conn) | (nil, Failure)
+    local conn = self.conn
+    self.conn = nil
+    while conn == nil do
+      if not Clock.sleep(Clock.seconds(1)) then return nil, Failure.cancelled() end
+    end
+    return conn
+  end
+
+  function close(self): (true) | (nil, Failure)
+    return true
+  end
+end
+
+--- A read that timed out gets 408 whatever its failure says: a connection that is no socket has words of its own.
+local function test_a_timeout_in_other_words_is_answered_408()
+  for _, text in ipairs({ "PUT / HTTP/1.1\r\nHost: test\r\nContent-Length: 4\r\n\r\nab", "PUT / HTTP/1.1\r\nHo" }) do
+    local tunnel: Tunnel = { text = text, written = "", skip = nil }
+    local once: Once = { address = Net.tcp("127.0.0.1", 1), conn = Connection.over(tunnel) }
+    local troubles = assert(Server.serving({ handle = echo, listening = { once } }, function(_: Net.Address)
+      local until_ns = Clock.monotonic_ns() + Clock.seconds(5)
+      while tunnel.written == "" and Clock.monotonic_ns() < until_ns do
+        assert(Clock.sleep(Clock.ms(1)))
+      end
+    end))
+    assert(#troubles == 0, troubles[1])
+    assert(tunnel.written:find("^HTTP/1%.1 408 ") ~= nil, tunnel.written)
+  end
 end
 
 --- A handler that reads its body again after body_ns has passed gets a
@@ -1226,7 +1330,7 @@ end
 local function test_a_slow_handler_reading_a_prompt_body_gets_it()
   local _time <close> = HeldClock.hold()
   local read: string? = nil
-  local troubles = serving(function(req: Server.Request): Server.Reply
+  serving(function(req: Server.Request): Server.Reply
     assert(Clock.sleep(Clock.ms(500)))
     read = assert(Stream.read_all(req.body))
     return { status = 200, body = read }
@@ -1238,7 +1342,6 @@ local function test_a_slow_handler_reading_a_prompt_body_gets_it()
     local got = reply(p)
     assert(got.status == 200 and got.body == "abc", tostring(got.status))
   end, { body_ns = Clock.ms(200), timeout_ns = Clock.seconds(2) })
-  assert(#troubles == 0, troubles[1])
   assert(read == "abc")
 end
 
@@ -1247,7 +1350,7 @@ end
 --- body is dropped in a window of its own before the next request.
 local function test_a_slow_handler_ignoring_a_prompt_body_keeps_the_connection()
   local _time <close> = HeldClock.hold()
-  local troubles = serving(function(req: Server.Request): Server.Reply
+  serving(function(req: Server.Request): Server.Reply
     if req.path == "/slow" then assert(Clock.sleep(Clock.ms(500))) end
     return { status = 200, body = req.path }
   end, function(address: Net.Address)
@@ -1262,7 +1365,6 @@ local function test_a_slow_handler_ignoring_a_prompt_body_keeps_the_connection()
     local second = reply(p)
     assert(second.status == 200 and second.body == "/next", tostring(second.status))
   end, { body_ns = Clock.ms(200), timeout_ns = Clock.seconds(2) })
-  assert(#troubles == 0, troubles[1])
 end
 
 --- A client waiting on `Expect: 100-continue` whose request is refused
@@ -1270,7 +1372,7 @@ end
 --- for a body it never sends.
 local function test_a_refused_100_continue_closes_without_waiting()
   local started = Clock.monotonic_ns()
-  local troubles = serving(function(_req: Server.Request): Server.Reply
+  serving(function(_req: Server.Request): Server.Reply
     return { status = 401, body = "who" }
   end, function(address: Net.Address)
     local p <close> = peer(address)
@@ -1279,14 +1381,13 @@ local function test_a_refused_100_continue_closes_without_waiting()
     assert(got.status == 401 and got.headers["connection"] == "close", tostring(got.status))
     assert(ended(p))
   end)
-  assert(#troubles == 0, troubles[1])
   assert(Clock.monotonic_ns() - started < Clock.seconds(3))
 end
 
 --- A 404 to a HEAD request that carries a body sends no body and drops
 --- the request's, so the next request on the connection gets its reply.
 local function test_a_head_with_a_body_and_a_404_keeps_the_connection()
-  local troubles = serving(function(req: Server.Request): Server.Reply
+  serving(function(req: Server.Request): Server.Reply
     if req.method == "HEAD" then return { status = 404, body = "no" } end
     return { status = 200, body = "after" }
   end, function(address: Net.Address)
@@ -1297,7 +1398,6 @@ local function test_a_head_with_a_body_and_a_404_keeps_the_connection()
     local next_reply = reply(p)
     assert(next_reply.status == 200 and next_reply.body == "after", tostring(next_reply.status))
   end)
-  assert(#troubles == 0, troubles[1])
 end
 
 --- The caller's on_stop runs after the server has marked itself stopping
@@ -1310,7 +1410,7 @@ local function test_on_stop_runs_after_the_server_has_stopped_taking_work()
   local idle_ended_at_stop: boolean = false
   local release: boolean = false
   local in_flight: Got? = nil
-  local troubles = serving(function(req: Server.Request): Server.Reply
+  serving(function(req: Server.Request): Server.Reply
     if req.path == "/slow" then
       while not release do assert(Clock.sleep(Clock.ms(5))) end
     end
@@ -1331,7 +1431,6 @@ local function test_on_stop_runs_after_the_server_has_stopped_taking_work()
   end })
   local _, _ = assert(idle_peer).conn:close()
   local _, _ = assert(busy_peer).conn:close()
-  assert(#troubles == 0, troubles[1])
   assert(idle_ended_at_stop, "the idle connection was open when on_stop ran")
   local in_flight_value = in_flight
   assert(in_flight_value ~= nil and in_flight_value.status == 200 and in_flight_value.headers["connection"] == "close",
@@ -1358,7 +1457,7 @@ end
 --- expands to the handler's bytes. Without the option, or for a request
 --- that sends no Accept-Encoding, it is sent as given.
 local function test_a_reply_is_compressed_for_the_accept_encoding()
-  local troubles = serving(function(_req: Server.Request): Server.Reply
+  serving(function(_req: Server.Request): Server.Reply
     return { status = 200, headers = TEXT_TYPE, body = TEXT }
   end, function(address: Net.Address)
     local p = peer(address)
@@ -1387,7 +1486,6 @@ local function test_a_reply_is_compressed_for_the_accept_encoding()
     assert(bare.body == TEXT and bare.headers["content-encoding"] == nil)
     assert(bare.headers["vary"] == "Accept-Encoding")
   end, { compress = true })
-  assert(#troubles == 0, troubles[1])
   serving(function(_req: Server.Request): Server.Reply
     return { status = 200, headers = TEXT_TYPE, body = TEXT }
   end, function(address: Net.Address)
@@ -1405,7 +1503,7 @@ end
 local function test_a_reply_that_is_not_to_be_compressed_is_sent_as_given()
   local small = "tiny"
   local png = { ["Content-Type"] = "image/png" }
-  local troubles = serving(function(req: Server.Request): Server.Reply
+  serving(function(req: Server.Request): Server.Reply
     local path = req.path
     if path == "/encoded" then
       return { status = 200, headers = { ["Content-Type"] = "text/plain", ["content-encoding"] = "identity" },
@@ -1464,7 +1562,6 @@ local function test_a_reply_that_is_not_to_be_compressed_is_sent_as_given()
     local missing = once("/other")
     assert(missing.status == 404 and missing.headers["content-encoding"] == "zstd")
   end, { compress = true })
-  assert(#troubles == 0, troubles[1])
 end
 
 --- A 304 carries the `Vary` and the weak `ETag` of the 200 it stands
@@ -1473,7 +1570,7 @@ end
 --- identity, a type that is not compressed, a coding of the handler's
 --- and no-transform.
 local function test_a_304_has_the_vary_and_etag_of_the_compressed_200()
-  local troubles = serving(function(req: Server.Request): Server.Reply
+  serving(function(req: Server.Request): Server.Reply
     local headers: mut {string:string} = { ETag = '"v1"', ["Content-Type"] = "text/plain" }
     if req.path == "/image" then
       headers["Content-Type"] = "image/png"
@@ -1512,7 +1609,6 @@ local function test_a_304_has_the_vary_and_etag_of_the_compressed_200()
       assert(got.headers["vary"] == nil and got.headers["etag"] == '"v1"', accept)
     end
   end, { compress = true })
-  assert(#troubles == 0, troubles[1])
 end
 
 --- `min_bytes` moves the threshold: a body at it is compressed, one
@@ -1533,7 +1629,7 @@ end
 --- A HEAD whose reply has a body gets the head its GET gets, with the
 --- compressed length and no bytes; one with a size alone is as given.
 local function test_head_has_the_compressed_head_of_a_get()
-  local troubles = serving(function(req: Server.Request): Server.Reply
+  serving(function(req: Server.Request): Server.Reply
     if req.path == "/sized" then
       return { status = 200, headers = { ["Content-Type"] = "text/plain", ["Content-Length"] = "4000" } }
     end
@@ -1552,14 +1648,13 @@ local function test_head_has_the_compressed_head_of_a_get()
     assert(sized.headers["vary"] == nil)
     assert(reply(p).body == full.body)
   end, { compress = true })
-  assert(#troubles == 0, troubles[1])
 end
 
 --- The handler's own Vary is kept and Accept-Encoding joins it, once:
 --- on a string, on a list's own line, and not at all where it is named
 --- or `*`.
 local function test_vary_is_merged_with_the_handlers()
-  local troubles = serving(function(req: Server.Request): Server.Reply
+  serving(function(req: Server.Request): Server.Reply
     local vary: string | {string}
     if req.path == "/string" then
       vary = "Cookie"
@@ -1598,7 +1693,6 @@ local function test_vary_is_merged_with_the_handlers()
     assert(table.concat(lines("/star"), "|") == "vary: *")
     assert(table.concat(lines("/other"), "|") == "vary: Accept-Encoding")
   end, { compress = true })
-  assert(#troubles == 0, troubles[1])
 end
 
 --- A strong ETag is weakened on a compressed body, which is another
@@ -1623,7 +1717,7 @@ end
 --- refused.
 local function test_a_client_refusing_identity_is_answered_406()
   local refused_body = Stream.from_string(TEXT)
-  local troubles = serving(function(req: Server.Request): Server.Reply
+  serving(function(req: Server.Request): Server.Reply
     if req.path == "/stream" then
       return { status = 200, headers = TEXT_TYPE, body = refused_body }
     elseif req.path == "/small" then
@@ -1648,7 +1742,6 @@ local function test_a_client_refusing_identity_is_answered_406()
     send(p, get("/small", "Accept-Encoding: identity;q=0\r\n"))
     assert(reply(p).body == "tiny")
   end, { compress = true })
-  assert(#troubles == 0, troubles[1])
   local piece, _ = refused_body:read()
   assert(piece == nil, "the refused Reader was closed")
 end
@@ -1657,7 +1750,7 @@ end
 --- or not the handler gave its length (which is the identity size);
 --- an HTTP/1.0 client has it until the connection closes.
 local function test_a_reader_body_is_compressed_and_goes_chunked()
-  local troubles = serving(function(req: Server.Request): Server.Reply
+  serving(function(req: Server.Request): Server.Reply
     local reader = Stream.from_string(TEXT .. TEXT)
     if req.path == "/sized" then
       return { status = 200, headers = TEXT_TYPE, body = reader, length = 2 * #TEXT }
@@ -1678,7 +1771,6 @@ local function test_a_reader_body_is_compressed_and_goes_chunked()
     assert(got.headers["content-encoding"] == "gzip" and got.headers["connection"] == "close")
     assert(expanded("gzip", got.body) == TEXT .. TEXT)
   end, { compress = true })
-  assert(#troubles == 0, troubles[1])
 end
 
 --- A body that does not shrink is sent as it was, and a spec that
@@ -1768,7 +1860,7 @@ end
 --- same reason.
 local function test_a_compressed_reader_that_fails_midway_is_closed_and_reported()
   local source = Stream.from_string(("not gzip at all, but long enough to read\n"):rep(60))
-  local troubles = serving(function(_req: Server.Request): Server.Reply
+  local troubles = troubles_of(function(_req: Server.Request): Server.Reply
     local decoder = assert(Compress.decoder("gzip"))
     return { status = 200, headers = TEXT_TYPE, body = Stream.transform(source, decoder) }
   end, function(address: Net.Address)
@@ -1787,7 +1879,7 @@ end
 --- unread, and the head of the GET is sent.
 local function test_a_compressed_reader_on_a_head_is_closed()
   local source = Stream.from_string(TEXT)
-  local troubles = serving(function(_req: Server.Request): Server.Reply
+  serving(function(_req: Server.Request): Server.Reply
     return { status = 200, headers = TEXT_TYPE, body = source }
   end, function(address: Net.Address)
     local p = peer(address)
@@ -1799,7 +1891,6 @@ local function test_a_compressed_reader_on_a_head_is_closed()
   end, { compress = true })
   local piece, _ = source:read()
   assert(piece == nil, "the Reader was closed unread")
-  assert(#troubles == 0, troubles[1])
 end
 
 --- A streamed body that says "start", then asks `req.gone` every 20 ms for
@@ -1920,7 +2011,7 @@ local function test_the_server_closes_a_quiet_reply_as_its_client_leaves()
   for _, compress in ipairs({ false, true }) do
     local quiet: Quiet? = nil
     local left_ns = 0
-    local troubles = serving(function(_req: Server.Request): Server.Reply
+    local troubles = troubles_of(function(_req: Server.Request): Server.Reply
       local made: Quiet = { notifier = Poll.notifier(), started = false, closed_ns = nil, skip = nil }
       quiet = made
       return { status = 200, headers = TEXT_TYPE, body = made, until_gone = true }
@@ -1970,7 +2061,7 @@ end
 --- that half-closes after its request and still reads, arrives whole:
 --- only a reply marked `until_gone` ends with its client.
 local function test_a_client_that_half_closes_still_gets_a_slow_reply_whole()
-  local troubles = serving(function(_req: Server.Request): Server.Reply
+  serving(function(_req: Server.Request): Server.Reply
     local slow: Slow = { at = 0, skip = nil }
     return { status = 200, headers = TEXT_TYPE, body = slow }
   end, function(address: Net.Address)
@@ -1980,7 +2071,6 @@ local function test_a_client_that_half_closes_still_gets_a_slow_reply_whole()
     while more(p) do end
     assert(p.buf:sub(-#"one two three") == "one two three", p.buf)
   end)
-  assert(#troubles == 0, troubles[1])
 end
 
 --- A streamed body waiting on `req.wait_gone` is not woken by a request
@@ -2018,7 +2108,7 @@ end
 local function test_a_request_pipelined_during_a_stream_gets_its_reply()
   local _time <close> = HeldClock.hold()
   local watching: Watching? = nil
-  local troubles = serving(function(req: Server.Request): Server.Reply
+  serving(function(req: Server.Request): Server.Reply
     if req.path == "/next" then return echo(req) end
     local made: Watching = { req = req, started = false, seen_ns = nil, asked = 0, skip = nil }
     watching = made
@@ -2035,7 +2125,6 @@ local function test_a_request_pipelined_during_a_stream_gets_its_reply()
     local got = reply(p)
     assert(got.status == 200 and got.body == "GET /next  ", got.body)
   end, { timeout_ns = Clock.seconds(10) })
-  assert(#troubles == 0, troubles[1])
   local seen = assert(watching)
   assert(seen.seen_ns == nil, "the pipelined request read as the client gone")
   assert(seen.asked > 10, tostring(seen.asked))

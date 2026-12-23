@@ -16,7 +16,6 @@ Test.policy{
     { path = "core/", letters = "r" },
     { path = "vendor/bzip2/", letters = "r" },
     { path = "vendor/cares/include/", letters = "r" },
-    { path = "vendor/curl/include/", letters = "r" },
     { path = "vendor/expat/lib/", letters = "r" },
     { path = "vendor/lua/src/", letters = "r" },
     { path = "vendor/aws-lc/include/", letters = "r" },
@@ -82,14 +81,22 @@ local function test_the_analyzer_fails_a_null_dereference_and_passes_its_fix(tmp
   end
 end
 
---- While dumps and analyses are both left, the dumps have one slot and the analyzer the others.
-local function test_a_dump_has_a_slot_until_none_is_left()
-  assert(not c.analysis_next(3, 0, 0, 4), "no analysis is left")
-  assert(c.analysis_next(0, 2, 3, 4), "no dump is left")
-  assert(c.analysis_next(3, 2, 2, 4))
-  assert(not c.analysis_next(3, 2, 3, 4), "the analyzer took the dumps' slot")
-  assert(not c.analysis_next(3, 2, 0, 1), "with one slot the dumps go first")
-  assert(c.analysis_next(0, 2, 0, 1))
+--- Code only one target compiles is analyzed for that target, on every host, and what two targets find is said once.
+local function test_the_analyzer_reads_the_branches_of_every_target(tmp: string)
+  local function found(text: string): string
+    assert(Fs.write(tmp .. "/case.c", text))
+    local outcome = assert(c.check(root, { "case.c" }, tmp, nil, nil, { ["case.c"] = true })[1])
+    local out: mut {string} = {}
+    for _, f in ipairs((assert(outcome.findings, outcome.trouble))) do
+      if f.rule == "analyzer" then
+        out[#out + 1] = tostring(f.line) .. " " .. table.concat(assert(f.variants), ",")
+      end
+    end
+    return table.concat(out, "\n")
+  end
+  assert(found("#ifdef __APPLE__\n" .. dereferenced .. "#endif\n") == "6 aarch64-macos")
+  assert(found("#ifdef __aarch64__\n" .. dereferenced .. "#endif\n") == "6 aarch64-linux-musl")
+  assert(found("#ifndef __APPLE__\n#endif\n" .. dereferenced) == "7 x86_64-linux-musl,aarch64-macos")
 end
 
 --- A file whose compile reads what it read where main's checks ran passes the analyzer there, and is not analyzed; a

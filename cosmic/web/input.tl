@@ -1100,7 +1100,7 @@ end
 --- @param typed Shape.Typed<T> The record and its spec
 --- @param opts Types.InputOptions | nil `repeated`, `secret`
 --- @return Types.Parsed<T> The record, or why not
-function Input.query_into<T>(req: Types.Request, typed: Shape.Typed<T>, opts?: Types.InputOptions): Types.Parsed<T>
+function Input.query_into<T is Some>(req: Types.Request, typed: Shape.Typed<T>, opts?: Types.InputOptions): Types.Parsed<T>
   local read = Input.query(req)
   local read_invalid = read.invalid
   if read_invalid ~= nil then return { invalid = read_invalid } end
@@ -1115,7 +1115,7 @@ end
 --- @param typed Shape.Typed<T> The record and its spec
 --- @param opts Types.InputOptions | nil `max_bytes`, `repeated`, `secret`
 --- @return Types.Parsed<T> The record, or why not
-function Input.form_into<T>(req: Types.Request, typed: Shape.Typed<T>, opts?: Types.InputOptions): Types.Parsed<T>
+function Input.form_into<T is Some>(req: Types.Request, typed: Shape.Typed<T>, opts?: Types.InputOptions): Types.Parsed<T>
   local read = Input.form(req, opts)
   local read_invalid = read.invalid
   if read_invalid ~= nil then return { invalid = read_invalid } end
@@ -1170,7 +1170,7 @@ end
 --- @param typed Shape.Typed<T> The record and its spec
 --- @param opts Types.InputOptions | nil The limits, `repeated`, `secret`
 --- @return Types.Parsed<T> The record, or why not
-function Input.multipart_into<T>(req: Types.Request, typed: Shape.Typed<T>, opts?: Types.InputOptions): Types.Parsed<T>
+function Input.multipart_into<T is Some>(req: Types.Request, typed: Shape.Typed<T>, opts?: Types.InputOptions): Types.Parsed<T>
   local read = Input.multipart(req, opts)
   local read_invalid = read.invalid
   if read_invalid ~= nil then return { invalid = read_invalid } end
@@ -1187,7 +1187,7 @@ end
 --- @param typed Shape.Typed<T> The record and its spec
 --- @param opts Types.InputOptions | nil The limit
 --- @return Types.Parsed<T> The record, or why not
-function Input.json_into<T>(req: Types.Request, typed: Shape.Typed<T>, opts?: Types.InputOptions): Types.Parsed<T>
+function Input.json_into<T is Some>(req: Types.Request, typed: Shape.Typed<T>, opts?: Types.InputOptions): Types.Parsed<T>
   local read = Input.json(req, opts)
   local read_invalid = read.invalid
   if read_invalid ~= nil then return { invalid = read_invalid } end
@@ -1201,7 +1201,7 @@ end
 --- @param typed Shape.Typed<T> The record and its spec
 --- @param opts Types.InputOptions | nil `secret`
 --- @return Types.Parsed<T> The record, or status 422
-function Input.path_into<T>(req: Types.Request, typed: Shape.Typed<T>, opts?: Types.InputOptions): Types.Parsed<T>
+function Input.path_into<T is Some>(req: Types.Request, typed: Shape.Typed<T>, opts?: Types.InputOptions): Types.Parsed<T>
   local sorted: mut {Url.Pair} = {}
   for name, value in pairs(req.params) do
     sorted[#sorted + 1] = { name = name, value = value }

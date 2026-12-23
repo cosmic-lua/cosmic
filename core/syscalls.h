@@ -331,6 +331,16 @@ COSMIC_SYSCALL(remove_tree, 1);
 COSMIC_SYSCALL(rename, 2);
 
 /*
+ * --- Moves a name to one that is not there yet: EEXIST where `to` is there, a link included, with nothing moved. A file system that has no such move takes a hard link and an unlink instead, so there a crash between the two can leave both names, a directory is refused (EPERM, also for one moved into itself), and so is any name where there are no hard links either.
+ * ---@param from string the name to move
+ * ---@param to string where to move it
+ * ---@return boolean ok false on failure
+ * ---@return string error what went wrong, when ok is false
+ * ---@return integer errno the error number, when ok is false
+ */
+COSMIC_SYSCALL(rename_new, 2);
+
+/*
  * --- Opens the directory `path` names, reached with no link anywhere on it, its last part included: a link met is ELOOP, a part that is no directory ENOTDIR. Each part is opened from the one before it, so a link a process swaps in on the path meanwhile is met, not followed. The descriptor is for the *at calls below (`openat`, `fstatat`, `mkdirat`, `renameat`, `unlinkat`, `rmdirat`, `symlinkat`), which act on one name in it; on Linux it is an O_PATH descriptor, which reads nothing itself.
  * ---@param path string the directory
  * ---@return integer|nil fd the descriptor, or nil on failure
@@ -412,6 +422,16 @@ COSMIC_SYSCALL(unlinkat, 2);
  * ---@return integer errno the error number, when ok is false
  */
 COSMIC_SYSCALL(rmdirat, 2);
+
+/*
+ * --- Removes the file, or the empty directory, that `fd` holds, by `path`, the name it was opened by, or else by the name it has now, wherever it was moved since. One name goes, and only while it is this file: another file put in its place stays (ESTALE), and a link in its place is not followed. A link above it in `path` is.
+ * ---@param fd integer a descriptor of the file or directory
+ * ---@param path string the path it was opened by
+ * ---@return boolean ok false on failure
+ * ---@return string error what went wrong, when ok is false
+ * ---@return integer errno the error number, when ok is false
+ */
+COSMIC_SYSCALL(remove_held, 2);
 
 /*
  * --- Makes `name`, in the directory `dir` holds, a symbolic link holding `target`. A name with "/", or "." or "..", is EINVAL.

@@ -101,7 +101,7 @@ cosmic's code is Teal, typed Lua: see [teal-language.org](https://teal-language.
 The tool documents itself, in a release binary too:
 
 - `cosmic help` lists every verb, and `cosmic help <verb>` describes one.
-- `cosmic docs` lists the standard library and the guides, and
+- `cosmic docs` lists your modules, the standard library and the guides, and
   `cosmic docs <name or words>` shows one or searches them all.
 - `cosmic docs quickstart` is a tour of the standard library, and
   `cosmic docs project` builds a first project: its files, tests,

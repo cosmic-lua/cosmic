@@ -534,7 +534,7 @@ end
 --- every row of it.
 local function read_basis(whole: string, pure?: boolean): closure_store.Basis?, string
   local opened, trouble = Sqlite.open(whole)
-  if opened == nil then return nil, whole .. ": " .. tostring(trouble) end
+  if opened == nil then return nil, tostring(trouble) end
   local db: Sqlite.Handle = opened
   local function read(): closure_store.Basis?, string
     local rows, rows_trouble = db:rows(
@@ -1031,7 +1031,7 @@ local function closed(uses_from: string, image: boolean, bare: boolean): {string
     -- which a closure finds by source module without scanning the rest.
     "INSERT INTO main.uses SELECT * FROM " .. uses_from .. " WHERE from_module IN temp.wanted " ..
       "ORDER BY module, symbol, from_module, line",
-    -- The links its modules and declarations make, as the uses: one from
+    -- The links its modules and declarations make: one from
     -- a Markdown, C or Zig file (from_module "") is no module's, so no
     -- closure's.
     "INSERT INTO main.links SELECT * FROM whole.links WHERE from_module IN temp.wanted " ..

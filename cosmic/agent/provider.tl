@@ -91,7 +91,8 @@ local record Provider
   headers: function(signed: {string: string}): {string: string}
   --- The request's body.
   body: function(input: Provider.Input): {string: Json.Value}
-  --- The message a streamed reply says, or nil and why. `delta` is told of each piece as it comes.
+  --- The message a streamed reply says, or nil and why. `delta` is told of each piece as it comes. Where the model
+  --- failed but said what it used, a message of `failed`, why, and `usage` alone, so that what it cost is counted.
   message: function(read: Stream.Read, delta?: function(piece: Stream.Piece)): {string: Json.Value}?, string
   --- What a request that failed with `status` and `body` says, for the one who reads it.
   explain: function(status: integer, body: string): string

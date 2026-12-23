@@ -14,6 +14,9 @@
 --- - `agent` is the home of the agent's programs. `cosmic agent policy
 ---   clear-home` empties it, and `clean` does not. `evals` holds results,
 ---   and `clean` leaves it too.
+--- - `temp-cores` is what `cores` is for a run where neither
+---   `HOME` nor `XDG_CACHE_HOME` is an absolute path, in `TMPDIR` or `/tmp`. `clean` leaves it: remove it
+---   yourself.
 --- - A name that starts with `$` is a variable that puts a cache at a path
 ---   you chose. `clean` does not remove that path.
 ---
@@ -21,7 +24,8 @@
 --- line for each directory it removed, and for each it left with why. It
 --- removes nothing while another run of `test`, `build` or a rebuild of
 --- the tool uses a build directory in your cache, or in the one that
---- `COSMIC_BUILD_HOME` names. It does not see other runs, such as a
+--- `COSMIC_BUILD_HOME` names. A build directory that a run begins to use
+--- meanwhile stays. It does not see other runs, such as a
 --- download by [`bin/zig`], which then starts over.
 ---
 --- `clean` removes only what cosmic makes. A directory with the name of a

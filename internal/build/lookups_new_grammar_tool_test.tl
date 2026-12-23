@@ -224,9 +224,12 @@ local function test_uses_finds_a_call_through_a_method_and_a_call_of_a_module_fu
   -- a call of a function of the module, by the name the module requires
   assert((looked_up(root, tmp, { "uses", "Queue.new" })) ==
       "cmd/tally/main.tl:6: queue new\nqueue_example.tl:8: queue new\nqueue_test.tl:4: queue new\n")
-  -- every use the build recorded of the new module, in one question: a read of `.width` and of `.label` are uses of those fields
+  -- a module names the files of the project that require it, and not the uses of its members
+  assert((looked_up(root, tmp, { "uses", "counter" })) == "cmd/tally/main.tl:2: counter\ncounter_test.tl:1: counter\n")
+  assert((looked_up(root, tmp, { "docs", "counter" })):find("\n  used in 2 places; cosmic uses counter\n", 1, true) ~= nil)
+  -- every use the build recorded of the new module, in one question: its `require`, and a read of `.width` and of `.label` are uses of those fields
   local rows = looked_up(root, tmp, { "sql", "SELECT symbol, from_file, line FROM uses WHERE module = 'shapes' ORDER BY symbol, line" })
-  assert(rows == "symbol\tfrom_file\tline\nBox.grow\tshapes_test.tl\t5\nBox.label\tshapes_test.tl\t7\n" ..
+  assert(rows == "symbol\tfrom_file\tline\n\tshapes_test.tl\t1\nBox.grow\tshapes_test.tl\t5\nBox.label\tshapes_test.tl\t7\n" ..
       "Box.width\tshapes_test.tl\t6\nBox.width\tshapes.tl\t18\nnew\tshapes_test.tl\t4\n", rows)
 end
 

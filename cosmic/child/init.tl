@@ -628,7 +628,7 @@ local record Options
   --- meets the file it names in another, and a grant whose name does not
   --- resolve is refused ([`Sandbox.real`]). An empty list is refused, as
   --- it would hold the child to nothing; so is a list whose layers name
-  --- different setup (`set_env`, `user`, `group`, `database`).
+  --- different setup (`set_env`, `user`, `group`, `database`, `mark`).
   ---
   ---     local base = { grants = { { path = "/srv", letters = "rwc" }, { calls = "fork" } } }
   ---     local tool = { grants = { { path = "/srv/data", letters = "r" } } }
@@ -3595,8 +3595,8 @@ local function held_by_seatbelt(argv: {string}, opts: Options, policy: Rules.Pol
     if real == nil then return nil, trouble! end
     path = real
   end
-  -- An xcrun shim of /usr/bin (git, python3, make, ...) cannot run under a
-  -- profile ([`Rules.loaders`]): the start runs the developer directory's
+  -- An xcrun shim of /usr/bin (git, python3, make, ...) needs more than
+  -- a start grants ([`Rules.loaders`]): the start runs the developer directory's
   -- tool the shim would run in its place, with the SDKROOT xcrun would set,
   -- argv as given; a script whose interpreter is a shim, the tool with the
   -- script ahead of its arguments.

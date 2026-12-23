@@ -712,7 +712,7 @@ local function test_a_streamed_body_takes_bounded_memory()
   end
   local pieces: mut {string} = {}
   for first = 1, #block, 4096 do
-    pieces[#pieces + 1] = string.char(table.unpack(block, first, first + 4095))
+    pieces[#pieces + 1] = string.char(table.unpack(block, first, math.min(first + 4095, #block)))
   end
   local chunk = table.concat(pieces)
   local rounds = 48 -- 3 MiB through each method
@@ -1317,6 +1317,13 @@ local function test_a_body_whose_source_times_out_keeps_the_kind_in_the_writer()
   local ok, why = w:add_file("f", slow)
   assert(not ok and is_failure(why, "timeout", 0), said(why))
   assert(tostring(why) == "zip: add_file: timed out", tostring(why))
+end
+
+local function test_a_file_that_is_no_zip_is_named(tmp: string)
+  local path = tmp .. "/text.zip"
+  assert(Fs.write(path, "not a zip file at all"))
+  local none, why = Zip.open(path)
+  assert(none == nil and is_failure(why, "other", 0, path), said(why))
 end
 
 local function test_a_failed_read_of_the_file_keeps_its_errno_and_path(tmp: string)

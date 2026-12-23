@@ -2,7 +2,7 @@
 --- (RACK, RFC 8985): a segment is lost once one sent later has come and
 --- the wait for a reordered one has passed. [`cosmic.netstack.tcp`] keeps
 --- one [`Times`] per connection, and what the peer holds; this module
---- knows times and stream offsets alone.
+--- knows times, stream offsets and counts of bytes alone.
 
 local MS <const> = 1000000
 --- How long the least round trip stands before a longer one takes its
@@ -31,12 +31,13 @@ end
 --- The times of one connection.
 local class Times
   --- What went once, oldest first, from `first` to `last`: the stream
-  --- offset just past each burst, when it went, and its place in the
-  --- order all went in. One burst is all that went at one time, with
-  --- nothing sent again between.
+  --- offset just past each burst, when it went, its place in the order
+  --- all went in, and how many bytes had come when its end went. One
+  --- burst is all that went at one time, with nothing sent again between.
   ends: mut {integer: integer}
   times: mut {integer: integer}
   orders: mut {integer: integer}
+  had: mut {integer: integer}
   mut first: integer
   mut last: integer
   --- What was sent again and has not come, oldest first.
@@ -48,8 +49,12 @@ local class Times
   mut newest: integer
   mut newest_end: integer
   mut rtt: integer
+  --- How many bytes had come when the segment last measured went.
+  mut had_then: integer
   --- The offset below which all that went once and has not come is lost.
   mut lost_to: integer
+  --- When the last went of those sent again and lost again.
+  mut lost_time: integer
   --- The least round trip of late, 0 before one, and when it was seen.
   mut min_rtt: integer
   mut min_rtt_at: integer
@@ -57,8 +62,8 @@ local class Times
   mut reordered: boolean
 
   --- Notes that the bytes up to `to` went at `now`, for the first time or
-  --- in order again after a timeout.
-  function sent(self, to: integer, now: integer)
+  --- in order again after a timeout, `come` bytes in all having come.
+  function sent(self, to: integer, come: integer, now: integer)
     local last = self.last
     if last < self.first or self.times[last] ~= now or self.orders[last] ~= self.order then
       last = last + 1
@@ -66,7 +71,7 @@ local class Times
       self.order = self.order + 1
       self.times[last], self.orders[last] = now, self.order
     end
-    self.ends[last] = to
+    self.ends[last], self.had[last] = to, come
   end
 
   --- The burst that holds the byte before `to`, or the last where that is
@@ -151,6 +156,7 @@ local class Times
     if i <= self.last and top > (if i > self.first then self.ends[i - 1]! else self.lost_to end) and
         top <= self.ends[i]! then
       measured = self:came(top, self.times[i]!, self.orders[i]!, now, top <= doubt)
+      if measured then self.had_then = self.had[i]! end
     end
     while self.first <= self.last and self.ends[self.first]! <= una do self:forget() end
     if self.lost_to < una then self.lost_to = una end
@@ -159,8 +165,9 @@ local class Times
 
   --- Forgets the oldest burst.
   function forget(self)
-    self.ends[self.first], self.times[self.first], self.orders[self.first] = nil, nil, nil
-    self.first = self.first + 1
+    local i = self.first
+    self.ends[i], self.times[i], self.orders[i], self.had[i] = nil, nil, nil, nil
+    self.first = i + 1
   end
 
   --- How long past a round trip a segment may take to come: a quarter of
@@ -195,6 +202,7 @@ local class Times
       if r.order < self.newest and not r.lost then
         if r.time + wait <= now then
           r.lost = true
+          self.lost_time = math.max(self.lost_time, r.time)
         elseif next_at == nil or r.time + wait < next_at then
           next_at = r.time + wait
         end
@@ -229,7 +237,7 @@ local class Times
     while self.first <= self.last do self:forget() end
     self.again = {}
     self.newest, self.newest_end, self.rtt = 0, 0, 0
-    self.lost_to = una
+    self.lost_to, self.lost_time = una, -1
   end
 end
 
@@ -241,7 +249,7 @@ end
 --- The times of a connection that has sent nothing.
 function rack.new(): Times
   return {
-    ends = {}, times = {}, orders = {}, first = 1, last = 0, again = {}, order = 0, newest = 0, newest_end = 0, rtt = 0, lost_to = 0,
+    ends = {}, times = {}, orders = {}, had = {}, first = 1, last = 0, again = {}, order = 0, newest = 0, newest_end = 0, rtt = 0, had_then = 0, lost_to = 0, lost_time = -1,
     min_rtt = 0, min_rtt_at = 0, reordered = false,
   }
 end

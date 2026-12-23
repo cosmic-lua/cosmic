@@ -33,9 +33,8 @@ conflict with the parent's squash.
    worktree's commits.
 4. `bin/zig build boot` there: the host's core, taken from a release
    where the tree's C is the pinned release's
-   ([`internal/build/seeded_boot.tl`]; `COSMIC_BOOT_SEED=0` builds the core, `pin`
-   asks the network nothing, and `newest` also tries the newest release), and the
-   tree, which is all the loop below runs. Copying an existing cosmic
+   ([`internal/build/seeded_boot.tl`]; `COSMIC_BOOT_SEED=0` builds the core, and
+   `pin` asks the network nothing), and the tree, which is all the loop below runs. Copying an existing cosmic
    executable is not a substitute. That tool carries the host's core
    alone; `cosmic build` of a portable program (`--host` needs none) runs
    `bin/zig build boot -Dboot-cores=all` itself, once, and goes on (with
@@ -98,10 +97,10 @@ conflict with the parent's squash.
   the harness's code. see "changing the harness" in [`doc/testing.md`]
   for the `epoch` bump a change outside its code may need.
 - a change to how the running tool rebuilds itself (`internal/build/reboot`,
-  `internal/build/identity`, the seed, the startup handshake): `ci/run-local build
+  `internal/build/identity`, the seed, the startup handshake): `ci/run-local boot
   self-rebuild`. It boots a candidate and runs CI's self-rebuild fixtures
-  on it, as only the full run-local does otherwise; about 3 minutes after the
-  build ([`ci/README.md`]).
+  on it, as only the full run-local does otherwise; about 2 minutes after the
+  boot ([`ci/README.md`]).
 - a scripted edit (`sed`, a string replace) says nothing where its text is
   not found, and `cosmic fix` may have laid that text out anew since you
   read it. make the script fail unless it replaced as many places as you
@@ -268,9 +267,11 @@ regressions, and those tests of the checked core that load what the change chang
 so runs only the tests the change reaches. its last check is named `gate`,
 not `ci`, since these jobs are not enough to move main. once it is green
 and reviewed, mark the pull request ready (`gh pr ready`): that hands it to
-the next train, so keep it a draft until then. a comment on it says which
-train it is on, and where one puts it off, and why; push a fix, and it boards
-again. make it a draft again to keep a change from landing: the next step of the train action then drops its train, unless it holds suspects or the change at fault in it is looked for, and the others board the next. do not merge it by the button, and do not turn auto-merge
+the next train, so keep it a draft until then. the trains comment on it only
+where one failed or could not take it, or main was merged into it, and the
+comment says why. where it puts the head off, push a fix, and it boards
+again. joining a train and landing leave no comment: the train's commit names the
+pull request, and the action closes it once main holds it. make it a draft again to keep a change from landing: the next step of the train action then drops its train, unless it holds suspects or the change at fault in it is looked for, and the others board the next. do not merge it by the button, and do not turn auto-merge
 on. start a next PR that depends on this one only once it has landed.
 
 a change under .github/workflows/ is put off with a comment, since the App that

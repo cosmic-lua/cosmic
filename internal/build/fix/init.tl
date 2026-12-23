@@ -30,7 +30,7 @@
 --- ([`internal.build.tree_checks`]), and that every public example and user-guide example compiles as shown, alone
 --- ([`internal.build.example_checks`]). A tree that does not build fails, since the checks need its projection, and a note on the
 --- standard library fails the run instead of being a note. A run over some paths of cosmic's own tree makes the few of
---- these that cost it seconds -- the doc references, the public and rendered docs of the Teal files named -- and holds their
+--- these that cost it seconds -- the doc references, the public and rendered docs of the Teal files named, and the docs searches -- and holds their
 --- markers to the merge base.
 ---
 --- `--changed` names the paths that changed since the whole tree passed
@@ -69,7 +69,7 @@ local Landed = require("internal.build.landed")
 local FixRead = require("internal.build.fix.read")
 local ReadMemo = require("internal.build.fix.read_memo")
 local ReadFan = require("internal.build.fix.read_fan")
-local MemoFan = require("internal.build.fix.memo_fan")
+local MemoFan = require("internal.build.memo_fan")
 local FixRewrites = require("internal.build.fix.rewrites")
 local Format = require("internal.build.fix.format")
 local link_files = require("internal.build.link_files")
@@ -1040,7 +1040,7 @@ end
 --- A shorter list is looked up whole.
 local sampled <const> = 32
 
---- Works out, in copies of this process ([`internal.build.fix.memo_fan`]), the verdict of each of `files` that `kept`
+--- Works out, in copies of this process ([`internal.build.memo_fan`]), the verdict of each of `files` that `kept`
 --- does not hold, and keeps it, so that [`fix.links`] then resolves none of them. `opened` runs in a copy, which can use
 --- no database this process opened: it gives what the copy resolves against and recalls reads by, as [`fix.links`]
 --- takes them. Where a sample of the files finds most of them held, none is worked out here: to read and look up each file
@@ -1208,9 +1208,9 @@ end
 
 --- Where `fix` reads what links name, over the project at `root`: its
 --- databases (`databases`, as [`docs.databases`] returns), opened when
---- a link first names a symbol. A run over part of the tree builds the
---- project first (`rebuild_here`), so an edit is seen; a `whole` run
---- reads the projection its tree checks just wrote. Outside cosmic's
+--- a link first names a symbol. The project is built first
+--- (`rebuild_here`), so an edit is seen; a run whose own checks built the
+--- tree answers how that went there, and builds nothing. Outside cosmic's
 --- own tree (`own`), a project with no projection once that build
 --- has run (one that failed, or a `rebuild_here` that made none) has no
 --- symbols of its own yet, which the context says rather than failing
@@ -1220,7 +1220,7 @@ end
 --- context says did not build ([`Context.refused`]). A build that
 --- refused only files apart from the tool built all the same
 --- ([`rebuild.apart`]), and lists them too.
-function fix.link_context(root: string, whole: boolean, own: boolean,
+function fix.link_context(root: string, own: boolean,
                           rebuild_here: function(string): boolean, string,
                           databases: function(): docs.Sources,
                           refused?: function(): {string}): fix.LinkSource
@@ -1228,16 +1228,14 @@ function fix.link_context(root: string, whole: boolean, own: boolean,
   local source: fix.LinkSource?
   local not_built: mut {string: boolean} = {}
   local function open(): Doc.View?, string
-    if not whole then
-      local rebuilt, rebuild_trouble = rebuild_here(voice.verb)
-      if not rebuilt then
-        -- Opened only once the context below is made and holds this source.
-        leave_why(assert(source, "the link context opened before it was made"), rebuild_trouble)
-      end
-      if refused ~= nil then
-        for _, file in ipairs(refused()) do
-          not_built[file] = true
-        end
+    local rebuilt, rebuild_trouble = rebuild_here(voice.verb)
+    if not rebuilt then
+      -- Opened only once the context below is made and holds this source.
+      leave_why(assert(source, "the link context opened before it was made"), rebuild_trouble)
+    end
+    if refused ~= nil then
+      for _, file in ipairs(refused()) do
+        not_built[file] = true
       end
     end
     local found = databases()
@@ -1466,6 +1464,8 @@ local record Fix
 
   -- The tree checks ([`run_tree_checks`]).
   mut findings?: {string}
+  --- Why their build of the whole tree failed, where it did.
+  mut tree_unbuilt?: tree_checks.Unbuilt
   --- The check of `ci/` on the pinned release, running beside the tree's ([`internal.build.fix.pinned_ci`]).
   mut ci?: PinnedCi.Started
 
@@ -1707,15 +1707,10 @@ local function lay_out_c(ctx: Fix)
     local opened, _ = Sqlite.open(build_paths.resolve(root).translate_check, { writable = true })
     memo = opened
   end
-  -- The core's own C that build.zig's `analyze` reads is also run through clang's static analyzer, as `bin/zig build
-  -- analyze` runs it, so that a finding fails here and not in CI's checked leg alone.
-  local analyzed: mut {string: boolean} = {}
-  for _, name in ipairs(c_check.analyzed) do
-    analyzed["core/" .. name] = true
-  end
+  -- The core's own C is also run through clang's static analyzer.
   local analyze: mut {string: boolean} = {}
   for _, file in ipairs(compiled) do
-    if analyzed[under(root, file) or file] == true then analyze[file] = true end
+    if c_check.analyzed(under(root, file) or file) then analyze[file] = true end
   end
   -- Every variant's dump is made under the core's warnings, so a warning only macOS's or aarch64's branch of a file makes
   -- fails here and not first in that leg's CI.
@@ -1962,7 +1957,7 @@ function fix.read_teal(given: fix.TealGiven): fix.TealRead
     end
   end
   if reads_kept then
-    check_memo.finish(assert(memo), READS, nil, not (picked.whole == true and picked.every == nil and #failures == 0 and not given.failed), true)
+    check_memo.finish(assert(memo), READS, not (picked.whole == true and picked.every == nil and #failures == 0 and not given.failed), true)
   end
   if kept ~= nil then
     laid.finish(kept, picked.whole == true and picked.every == nil and #failures == 0 and not given.failed)
@@ -2253,10 +2248,29 @@ local function named_files_of(root: string, files: {string}): {string: string}
   return out
 end
 
+--- In a project that is not cosmic's own tree, the errors of the declaration files the run names
+--- ([`tree_checks.project_declarations`]), after its build: one failure for each file.
+local function hold_project_declarations(ctx: Fix, root: string)
+  local named: mut {string: boolean} = {}
+  local files = assert(ctx.picked).files
+  local real = named_files_of(root, files)
+  for _, file in ipairs(files) do
+    -- A link to a file outside the project is an input by the name it has in it.
+    local path = real[file] or under(root, file)
+    if path ~= nil and String.ends_with(file, ".d.tl") then named[path] = true end
+  end
+  if next(named) == nil then return end
+  local failures = copied(assert(ctx.failures))
+  for _, lines in ipairs(tree_checks.project_declarations(root, named)) do
+    failures[#failures + 1] = table.concat(lines, "\n" .. voice.verb .. ": FAIL  ")
+  end
+  ctx.failures = failures
+end
+
 --- Over the whole of cosmic's own tree, what only the whole tree can settle ([`tree_checks.whole`]), and the stale
 --- markers it found removed where the run mends; over some paths of it, the checks that cost a few seconds
 --- ([`tree_checks.named`]). A finding is the tree's, not a file's, so it
---- is counted apart.
+--- is counted apart. In any other project, the errors of its declaration files.
 local function run_tree_checks(ctx: Fix)
   local picked = assert(ctx.picked)
   local root = assert(ctx.root)
@@ -2269,6 +2283,7 @@ local function run_tree_checks(ctx: Fix)
     for _, line in ipairs(found.lines) do
       findings[#findings + 1] = line
     end
+    ctx.tree_unbuilt = found.unbuilt
     if mends then mend_markers(ctx, found.sink) end
   elseif assert(ctx.standing).own then
     hold_named_markers(root, picked.files, findings)
@@ -2278,6 +2293,9 @@ local function run_tree_checks(ctx: Fix)
         findings[#findings + 1] = line
       end
     end
+  end
+  if not assert(ctx.standing).own and ctx.unbuilt == nil then
+    hold_project_declarations(ctx, root)
   end
   local ci = ctx.ci
   if ci ~= nil then
@@ -2389,23 +2407,32 @@ local function check_links(ctx: Fix)
   local links_unbuilt: string? = nil
   do
     -- Built even where no build has been made yet, so that a link resolves alike whether or not a `cosmic test` ran first.
+    -- A whole run's tree checks have built it already, or say why it does not build.
+    local tree_unbuilt = ctx.tree_unbuilt
     local function context(): fix.LinkSource
-      return fix.link_context(root, picked.whole, own,
+      return fix.link_context(root, own,
         function(verb: string): boolean, string
-          if ctx.fresh == true then return true, "" end
+          if tree_unbuilt ~= nil then return false, tree_unbuilt.why end
+          if picked.whole or ctx.fresh == true then return true, "" end
           return rebuild.here(verb, true)
         end,
-        function(): docs.Sources return docs.databases() end, rebuild.refused)
+        function(): docs.Sources return docs.databases() end,
+        function(): {string}
+          if picked.whole then
+            return if tree_unbuilt ~= nil then tree_unbuilt.refused else {} end
+          end
+          return rebuild.refused()
+        end)
     end
     local source = context()
     local memo: Sqlite.Handle? = nil
     local kept: fix.LinkMemo? = nil
     -- Only cosmic's own tree holds the code that resolves, which the salt is made of, and only a projection built from
-    -- the tree as it stands says it: a whole run's tree checks have just written it, and a narrowed run built it
-    -- ([`find_unbuilt`]) unless that build failed. A narrowed run keeps the verdicts it did not ask for.
+    -- the tree as it stands says it: a whole run's tree checks have just written it, unless the tree did not
+    -- build, and a narrowed run built it ([`find_unbuilt`]), unless that build failed. A narrowed run keeps the verdicts it did not ask for.
     local whole = picked.whole == true and picked.every == nil
     -- A run of `--changed` is whole: its tree checks wrote the projection, and its links are every file's.
-    local fresh = picked.whole == true or (picked.every == nil and ctx.unbuilt == nil)
+    local fresh = tree_unbuilt == nil and (picked.whole == true or (picked.every == nil and ctx.unbuilt == nil))
     if ctx.checking == true and own and fresh then
       memo, kept = link_memo(root)
     end
@@ -2421,13 +2448,13 @@ local function check_links(ctx: Fix)
       kept, reads)
     close_reads()
     if memo ~= nil then
-      check_memo.finish(memo, "links", nil, not whole)
+      check_memo.finish(memo, "links", not whole)
       local _, _ = memo:close()
     end
     source.close()
     local unbuilt = source.unbuilt
-    -- A refusal the build above met already fails the run.
-    if unbuilt ~= nil and ctx.unbuilt == nil then
+    -- A refusal the build above met, or the tree checks', already fails the run.
+    if unbuilt ~= nil and ctx.unbuilt == nil and tree_unbuilt == nil then
       links_unbuilt = "links: not rebuilt, resolved from the last build: " .. unbuilt
     end
   end

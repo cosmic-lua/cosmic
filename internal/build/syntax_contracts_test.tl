@@ -306,7 +306,7 @@ end
 
 local function test_a_type_repeating_its_module_is_flagged()
   local stutters = "a type repeats its module's name"
-  breaches("Zip.ZipReader: " .. stutters .. ", which every use already says; call it Zip.Reader", {
+  breaches("Zip.ZipReader: " .. stutters .. ", which every use already says (type_stutter): call it Zip.Reader", {
     "local record Zip\n  record ZipReader\n    n: integer\n  end\nend\nreturn Zip",
   })
   breaches("Zip.Zip: " .. stutters, { "local record Zip\n  enum Zip\n    \"a\"\n  end\nend\nreturn Zip" })
@@ -798,10 +798,10 @@ local function test_a_result_that_admits_nil_as_any_does_and_every_value_that_ca
   keeps({ "local function f(r: {string}?): {string}?, string\n  return r, ''\nend\nuse(f)" })
 end
 
-local function test_a_callee_whose_last_parameter_is_no_string_does_not_take_the_reason_and_two_problems_on_a_line_come_in_text_order()
+local function test_a_callee_whose_last_parameter_is_no_string_does_not_take_the_reason_and_two_problems_on_a_line_come_in_source_order()
   breaches("its error slot is dropped", { "local function other(_v: integer?, _why: any) end\nother(get())" })
   local found = problems_of("put() use(get())")
-  assert(#found == 2 and found[1]:find("get: ", 1, true) ~= nil and found[2]:find("put: ", 1, true) ~= nil, table.concat(found, "\n"))
+  assert(#found == 2 and found[1]:find(":1: put: ", 1, true) ~= nil and found[2]:find(":11: get: ", 1, true) ~= nil, table.concat(found, "\n"))
 end
 
 --- The modules a program that answers a [`cosmic.failure`] record reads.

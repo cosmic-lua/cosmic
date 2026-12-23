@@ -138,6 +138,10 @@ end
 
 local module_columns = { "path", "file", "kind", "source_hash", "key",
   "bytecode", "tests", "source" }
+--- What a program's modules are read as, column for column of `module_columns`: every one but the key, which only a
+--- build reads ([`internal.build.writer`]): a copy of it would be a read of this program that no part of a test's key
+--- covers ([`internal.build.declared_key`]'s "keys of modules").
+local module_values = "path, file, kind, source_hash, X'', bytecode, tests, source"
 local module_column_list = table.concat(module_columns, ", ")
 local catalog_columns = { "kind", "module", "symbol", "message", "text",
   "file", "line" }
@@ -380,6 +384,45 @@ local function copy_documentation(out: Sqlite.Handle, readable: Readable): boole
   return answered, ""
 end
 
+--- Copies into `out` the standard library `binary`, the running program's database, holds: its modules, what each
+--- requires, and every declaration. Read as the modules and declarations it copies, by name, so a test that builds a
+--- program is told it read those, not every module of this one (the build's own among them): the lists of their names
+--- are told apart. False and why where a table cannot be copied.
+local function copy_library(binary: Sqlite.Handle, out: Sqlite.Handle): boolean, string
+  local library = LibraryNames.where("path")
+  local names: mut {string} = {}
+  -- Of every kind, as the edges copied are.
+  local listed, trouble = binary:rows("SELECT path FROM modules WHERE " .. library .. " UNION ALL SELECT path FROM decls")
+  if listed == nil then return false, tostring(trouble) end
+  for _, row in ipairs(listed) do
+    names[#names + 1] = row:text(1)
+  end
+  -- A binary written before `decl_imports` existed has no such table,
+  -- and one written by a tool that lacked the rows has an empty one:
+  -- the project's own rows fill in for any module it holds byte for byte.
+  local has_edges, edges_trouble = binary:rows("SELECT 1 FROM sqlite_master WHERE name = 'decl_imports'")
+  if has_edges == nil then return false, tostring(edges_trouble) end
+  local copied, why = false, ""
+  local _ = artifact.read_as(names, function(): boolean
+    copied, why = copy_rows(binary, out, "modules", module_columns,
+      "SELECT " .. module_values .. " FROM modules WHERE kind = 'module' AND " .. library .. " ORDER BY path")
+    if copied then
+      copied, why = copy_rows(binary, out, "imports", { "path", "requires" },
+        "SELECT path, requires FROM imports WHERE " .. library .. " ORDER BY path, requires")
+    end
+    if copied and #has_edges > 0 then
+      copied, why = copy_rows(binary, out, "decl_imports", { "path", "requires" },
+        "SELECT path, requires FROM decl_imports WHERE " .. library .. " ORDER BY path, requires")
+    end
+    if copied then
+      copied, why = copy_rows(binary, out, "decls", { "path", "source" }, "SELECT path, source FROM decls ORDER BY path")
+    end
+    return copied
+  end)
+  if not copied then return false, why end
+  return true, ""
+end
+
 --- The database one executable carries, as bytes: the project's own
 --- projection at `project` joined with what the running binary holds
 --- that a program needs at run time -- every `cosmic.*` module, every
@@ -409,7 +452,7 @@ function embed.database(project: string, main: string, roots?: string, stamp?: s
   local _, _ = Fs.remove(building .. ".vacuumed")
   local opened, open_trouble = Sqlite.open(building, { writable = true })
   if opened == nil then
-    return nil, building .. ": " .. tostring(open_trouble)
+    return nil, tostring(open_trouble)
   end
   -- Written aside, read back whole and removed, and begun again from nothing if a build is cut short: a journal
   -- on disk and a sync at each commit would only cost time. MEMORY, not OFF, which a defensive handle refuses.
@@ -429,40 +472,7 @@ function embed.database(project: string, main: string, roots?: string, stamp?: s
   local made, trouble = out:transact(function(): (true) | (nil, Failure)
     -- The standard library first, so a project's row never stands in
     -- for a `cosmic.*` module; then the project's own modules.
-    local copied, copy_trouble = copy_rows(binary, out, "modules",
-      module_columns,
-      "SELECT " .. module_column_list .. " FROM modules WHERE kind = " ..
-        "'module' AND " .. LibraryNames.where("path") .. " ORDER BY path")
-    if not copied then
-      return nil, Failure.new(copy_trouble)
-    end
-    copied, copy_trouble = copy_rows(binary, out, "imports",
-      { "path", "requires" },
-      "SELECT path, requires FROM imports WHERE " .. LibraryNames.where("path") .. " " ..
-        "ORDER BY path, requires")
-    if not copied then
-      return nil, Failure.new(copy_trouble)
-    end
-    -- A binary written before `decl_imports` existed has no such table,
-    -- and one written by a tool that lacked the rows has an empty one:
-    -- the project's own rows fill in below for any module it holds
-    -- byte for byte.
-    local has_edges, edges_trouble = binary:rows(
-      "SELECT 1 FROM sqlite_master WHERE name = 'decl_imports'")
-    if has_edges == nil then
-      return nil, edges_trouble
-    end
-    if #has_edges > 0 then
-      copied, copy_trouble = copy_rows(binary, out, "decl_imports",
-        { "path", "requires" },
-        "SELECT path, requires FROM decl_imports WHERE " .. LibraryNames.where("path") .. " " ..
-          "ORDER BY path, requires")
-      if not copied then
-        return nil, Failure.new(copy_trouble)
-      end
-    end
-    copied, copy_trouble = copy_rows(binary, out, "decls",
-      { "path", "source" }, "SELECT path, source FROM decls ORDER BY path")
+    local copied, copy_trouble = copy_library(binary, out)
     if not copied then
       return nil, Failure.new(copy_trouble)
     end
@@ -551,7 +561,7 @@ function embed.database(project: string, main: string, roots?: string, stamp?: s
       "UNION SELECT i.requires FROM project.imports i " ..
       "JOIN carried c ON i.path = c.path) " ..
       "INSERT OR IGNORE INTO modules (" .. module_column_list .. ") " ..
-      "SELECT " .. module_column_list .. " FROM project.modules " ..
+      "SELECT " .. module_values .. " FROM project.modules " ..
       "WHERE path IN (SELECT path FROM carried) ORDER BY path"
     local pages_roots: mut {string} = { main }
     local read_list: mut {string} = {}

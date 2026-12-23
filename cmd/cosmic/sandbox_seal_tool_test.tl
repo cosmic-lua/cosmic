@@ -13,12 +13,14 @@
 --- of o/cosmic.db and the program's own database give.
 
 local Child = require("cosmic.child")
+local Clock = require("cosmic.clock")
 local Defer = require("cosmic.defer")
 local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
 local Store = require("cosmic.store")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
+local ChildPolicy = require("internal.build.child_policy_fixture")
 local searchable = require("internal.build.searchable")
 local fixture = require("cmd.cosmic.sandbox_tool_fixture")
 
@@ -72,6 +74,61 @@ local function test_closure_runs_a_script_on_the_modules_it_requires(tmp: string
   assert(again.code == 3 and again.out:find("main\tnil", 1, true) ~= nil, again.out .. again.err)
 end
 
+--- A script that says it runs, and then waits.
+local WAITS <const> = [[
+local Clock = require("cosmic.clock")
+local Fs = require("cosmic.fs")
+return function(): integer
+  assert(Fs.put(Fs.stdout, "up\n"))
+  assert(Clock.sleep(Clock.seconds(60)))
+  return 0
+end
+]]
+
+--- A signal ends a run that sealed its program by that signal, and leaves neither the directory the program is sealed in
+--- nor the one it is built in: one that comes as soon as there is a directory, and one that comes as the program runs.
+local function test_a_signal_leaves_no_directory_of_a_sealed_program(tmp: string)
+  local top = assert(sys.realpath(tmp)) .. "/top"
+  assert(Fs.mkdirs(top))
+  assert(Fs.write(tmp .. "/run.tl", WAITS))
+  searchable.share(tmp .. "/run.tl")
+  searchable.open(tmp)
+  local env: mut {string:string} = {}
+  for name, value in pairs(Test.environment()) do
+    env[name] = value
+  end
+  env["TMPDIR"] = top
+  local words = { "sandbox", "--closure", "--", assert(Proc.executable()), "run.tl" }
+  -- The running program first: a host that gives no sandbox skips the test there.
+  for _, running in ipairs({ true, false }) do
+    for _, signal in ipairs({ sys.SIGTERM, sys.SIGINT }) do
+      local started = Test.cosmic(words, {
+        cwd = tmp, env = env, stdin = "null", stdout = "stream", stderr = "capture", timeout_ns = Clock.seconds(60),
+      })
+      local run <close> = assert(Child.start(started.argv, started.options))
+      if running then
+        local said, _ = assert(run.stdout_stream):read(3)
+        if said ~= "up\n" then
+          local refused = assert(run:wait())
+          if ChildPolicy.unsandboxable(refused.stderr or "") then
+            Test.skip(refused.stderr or "")
+          end
+          assert(false, tostring(refused.code) .. ": " .. (refused.stderr or ""))
+        end
+      else
+        while #assert(Fs.list(top)) == 0 do
+          assert(not assert(run:try_wait()).finished, "the run ended before it made a directory")
+        end
+      end
+      assert(sys.kill(run.pid, signal))
+      local ended = assert(run:wait())
+      assert(ended.signal == signal and ended.stderr == "", tostring(ended.code) .. ": " .. (ended.stderr or ""))
+      local left = assert(Fs.list(top))
+      assert(#left == 0, table.concat(left, " "))
+    end
+  end
+end
+
 --- A script in the new grammar (`mut`) is compiled by the new checker, and the modules it requires are read from its syntax
 --- tree: the closure is sealed from them.
 local NEW_SCRIPT <const> = [[
@@ -95,6 +152,23 @@ local function test_closure_takes_the_requires_of_a_script_in_the_new_grammar_fr
   local ran = cosmic(tmp, { "sandbox", "--closure", "--", program, "new.tl", "x" })
   assert(ran.code == 3 and ran.out == 'json\t{"a":1}\nprobed\ttrue\nmain\tx\n', tostring(ran.code) .. ": " .. ran.out .. ran.err)
   assert(#left_over() == 0, table.concat(left_over(), " "))
+end
+
+--- An error nothing caught in a script sealed without [`cosmic.errors`] still names its place, but not beside a message that
+--- names a line of the script already.
+local function test_a_sealed_script_names_where_it_raised(tmp: string)
+  local program = (assert(Proc.executable()))
+  local function said(name: string, source: string): string
+    assert(Fs.write(tmp .. "/" .. name, source))
+    searchable.share(tmp .. "/" .. name)
+    local ran = cosmic(tmp, { "sandbox", "--closure", "--", program, name })
+    assert(ran.code == 1, tostring(ran.code) .. ran.out .. ran.err)
+    return ran.err
+  end
+  assert(said("plain.tl", 'print("on")\nerror("plain", 0)\n') == "cosmic: plain\ncosmic: at plain.tl:2\n")
+  assert(said("late.tl", 'error("... at 10:30: late", 0)\n') == "cosmic: ... at 10:30: late\ncosmic: at late.tl:1\n")
+  assert(said("named.tl", 'error("named.tl: no words", 0)\n') == "cosmic: named.tl: no words\ncosmic: at named.tl:1\n")
+  assert(said("blame.tl", 'local function f() error("two", 2) end\nf()\n') == "cosmic: blame.tl:2: two\n")
 end
 
 --- The core's own modules ([`cosmic.sys`]) are no database's, and a require

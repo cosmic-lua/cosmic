@@ -65,6 +65,7 @@ local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local Cipher = require("cosmic.cipher")
 local Derp = require("cosmic.tailnet.derp")
+local DerpMap = require("cosmic.tailnet.derp_map")
 local Disco = require("cosmic.tailnet.disco")
 local Failure = require("cosmic.failure")
 local Ip = require("internal.cosmic.ip")
@@ -552,7 +553,7 @@ local function sorted_keys<K is Key & Ordered, V>(map: {K: V}): {K}
 end
 
 --- Whether `region` can be home: a DERP server, not to be avoided.
-local function homes(region: Derp.Region): boolean
+local function homes(region: DerpMap.Region): boolean
   if region.avoid or region.no_measure_no_home then return false end
   for _, node in ipairs(region.nodes) do
     if not node.stun_only then return true end
@@ -664,7 +665,7 @@ local class Socket
   --- Internal: the port the UDP sockets were last bound at.
   mut port: integer
   --- Internal: the DERP map.
-  mut derp_map?: Derp.Map
+  mut derp_map?: DerpMap.Map
   --- Internal: the home region.
   mut home: integer
   --- Internal: the DERP connections by region.
@@ -1704,25 +1705,36 @@ local class Socket
     return math.max(DERP_ROOM - #c.queue, 0)
   end
 
-  --- Takes the DERP map control sent ([`Derp.map`]). As in a netmap
-  --- after the first, a field that is nil (`regions`, `home_params`)
-  --- keeps its value. Connections to regions the map no longer has are
-  --- closed, and a STUN round starts, to pick a home.
-  function set_derp_map(self, map: Derp.Map)
-    local old = self.derp_map
-    local merged: Derp.Map = {
-      regions = map.regions or (if old ~= nil then old.regions else nil end),
-      home_params = map.home_params or (if old ~= nil then old.home_params else nil end),
-      omit_default_regions = map.omit_default_regions,
-    }
-    self.derp_map = merged
-    local regions = merged.regions or {}
-    for id, c in pairs(self.derps) do
-      if regions[id] == nil then self:close_conn(c) end
+  --- Takes the DERP map of the last netmap, whole. Connections to
+  --- regions the map no longer has, or gives other servers, are closed,
+  --- the home region's made anew (Go's derp-region-redefined), and a STUN
+  --- round starts, to pick a home.
+  function set_derp_map(self, map: DerpMap.Map)
+    local last = self.derp_map
+    local before: {integer: DerpMap.Region} = if last ~= nil then last.regions or {} else {} end
+    self.derp_map = map
+    local regions = map.regions or {}
+    -- Closed over a snapshot, and quietly, as [`rebind`] does.
+    local queued = false
+    for _, id in ipairs(sorted_keys(self.derps)) do
+      local old, new = before[id], regions[id]
+      if new == nil or (old ~= nil and old.nodes_text ~= new.nodes_text) then
+        local c = self.derps[id]!
+        if #c.queue > 0 then queued = true end
+        self:close_conn(c, true)
+      end
     end
-    if self.home ~= 0 and regions[self.home] == nil then self:set_home(0) end
+    if self.home ~= 0 then
+      if regions[self.home] == nil then
+        self:set_home(0)
+      else
+        self:conn(self.home).preferred = true
+      end
+    end
     self.round = nil
     self.next_stun = self.clock()
+    local on_room = self.opts.on_room
+    if on_room ~= nil and queued then on_room() end
     self:poke()
   end
 
@@ -1804,7 +1816,7 @@ local class Socket
   function home_up(self): boolean
     if self.home == 0 then
       local map = self.derp_map
-      local regions: {integer: Derp.Region} = if map ~= nil then map.regions or {} else {} end
+      local regions: {integer: DerpMap.Region} = if map ~= nil then map.regions or {} else {} end
       for _, region in pairs(regions) do
         if homes(region) then return false end
       end

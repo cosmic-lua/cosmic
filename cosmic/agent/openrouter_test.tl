@@ -317,9 +317,14 @@ end
 
 local function test_a_model_that_stops_with_an_error_says_the_providers_reason()
   local wire = chunk('{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{"}}]},"finish_reason":"error",' ..
-      '"native_finish_reason":"MALFORMED_FUNCTION_CALL"}]}') .. "data: [DONE]\n\n"
-  local m, why = OpenRouter.provider.message(reading(wire))
+      '"native_finish_reason":"MALFORMED_FUNCTION_CALL"}]}')
+  local m, why = OpenRouter.provider.message(reading(wire .. "data: [DONE]\n\n"))
   assert(m == nil and has(why, "stopped with an error (MALFORMED_FUNCTION_CALL)"), why)
+  -- What it used, where it says so, comes with why, so that it is counted.
+  local told = assert(OpenRouter.provider.message(reading(wire ..
+      chunk('{"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":90,"cost":0.01}}') .. "data: [DONE]\n\n")))
+  assert(told["failed"] == why and told["content"] == nil)
+  assert(has(assert(Json.encode(told["usage"]!)), '"cost":0.01') and has(assert(Json.encode(told["usage"]!)), '"output_tokens":90'))
 end
 
 --- A reply of `text` alone, as OpenRouter streams it, having read `read` tokens of input, ended for `finish` (stop).
@@ -327,6 +332,14 @@ local function streamed_text(text: string, read: integer, finish?: string): stri
   return chunk(assert(Json.encode({ id = "g", model = "x/y", choices = { { delta = { content = text },
     finish_reason = finish or "stop" } } }))) .. chunk('{"choices":[],"usage":{"prompt_tokens":' .. tostring(read) ..
         ',"completion_tokens":3,"cost":0.01}}') .. "data: [DONE]\n\n"
+end
+
+--- A streamed reply that calls SAY with `text`, having read `read` tokens.
+local function streamed_call(text: string, read: integer): string
+  return chunk(assert(Json.encode({ id = "g", model = "x/y", choices = { { delta = { tool_calls = { { index = 0, id = "c1",
+    ["function"] = { name = "say", arguments = assert(Json.encode({ text = text })) } } } },
+    finish_reason = "tool_calls" } } }))) .. chunk('{"choices":[],"usage":{"prompt_tokens":' .. tostring(read) ..
+        ',"completion_tokens":3}}') .. "data: [DONE]\n\n"
 end
 
 --- A session on OpenRouter whose API replies with each of `replies` in turn (a stream, or a status and body where it
@@ -337,12 +350,12 @@ local function session_on(replies: {string}, context?: integer, tools?: {Tools.T
     Agent.Session, {{string: Json.Value}}, {string}
   local sent: mut {{string: Json.Value}} = {}
   local shown: mut {string} = {}
-  -- The context is asked for once a session.
-  local asked = 0
+  -- The context is asked for once a session, and again after a refusal that does not name it.
+  local asked, unnamed = 0, false
   local function send(url: string, opts: Http.OpenOptions): (Agent.Reply) | (nil, Failure)
     if url == "https://or.test/models/x/y/endpoints" then
       asked = asked + 1
-      assert(asked == 1 and opts.method == "GET" and assert(opts.headers)["authorization"] == "Bearer k")
+      assert((asked == 1 or unnamed) and opts.method == "GET" and assert(opts.headers)["authorization"] == "Bearer k")
       if context == nil then
         return { status = 404, headers = {}, body = Stream.from_string("{}") }
       end
@@ -356,6 +369,9 @@ local function session_on(replies: {string}, context?: integer, tools?: {Tools.T
     if reply == nil then return nil, Failure.new("no more replies") end
     local status = reply:match("^(%d%d%d) ")
     if status ~= nil then
+      if has(reply, "past the maximum context length") or has(reply, "length is exceeded") then
+        unnamed = true
+      end
       return { status = math.tointeger(tonumber(status))!, headers = {}, body = Stream.from_string(reply:sub(5)) }
     end
     return { status = 200, headers = {}, body = Stream.from_string(reply) }
@@ -373,6 +389,64 @@ end
 --- The messages of the `i`th body of `sent`, as JSON text.
 local function messages_sent(sent: {{string: Json.Value}}, i: integer): string
   return (assert(Json.encode(assert(sent[i], "no request " .. tostring(i))["messages"]!)))
+end
+
+--- The stream of a model that fails, after `text`, as its finish reason says.
+local function failed_stream(text: string): string
+  return chunk('{"choices":[{"delta":{"content":"' .. text .. '"},"finish_reason":"error"}]}') .. "data: [DONE]\n\n"
+end
+
+--- A model that fails before any word or call is asked once more, and no more than once in a row.
+local function test_a_model_that_fails_having_said_nothing_is_asked_once_more()
+  local empty = failed_stream("")
+  local s, sent = session_on({ empty, streamed_text("an answer", 10) })
+  local requests: mut {string} = {}
+  s.on = function(e: Agent.Event)
+    if e.kind == "request" then requests[#requests + 1] = e.request.error or "" end
+  end
+  assert(s:prompt("a question"))
+  assert(#sent == 2 and messages_sent(sent, 1) == messages_sent(sent, 2), "the same request goes again")
+  assert(#s.messages == 2 and #requests == 2 and has(requests[1]!, "stopped with an error") and requests[2] == "")
+
+  -- An error told in the stream, as OpenRouter does where a provider breaks off.
+  local broke = chunk('{"error":{"code":502,"message":"Provider disconnected"},' ..
+      '"choices":[{"delta":{"content":""},"finish_reason":"error"}]}')
+  local t, t_sent = session_on({ broke, empty, streamed_text("an answer", 10) })
+  local twice, twice_why = t:prompt("a question")
+  assert(not twice and #t_sent == 2 and has(twice_why, "stopped with an error"), twice_why)
+
+  -- A reply that said something was shown: it is not asked for again.
+  local u, u_sent = session_on({ failed_stream("wo"), streamed_text("an answer", 10) })
+  local whole, whole_why = u:prompt("a question")
+  assert(not whole and #u_sent == 1 and has(whole_why, "stopped with an error"), whole_why)
+
+  -- Nor is one that began a call.
+  local half = chunk('{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"say","arguments":"{"}}]},' ..
+      '"finish_reason":"error"}]}')
+  local c, c_sent = session_on({ half, streamed_text("an answer", 10) }, nil, { agent_fixture.SAY })
+  assert(not c:prompt("a question") and #c_sent == 1)
+
+  -- A reply between them, and each of two failures is asked once more.
+  local r, r_sent = session_on({ empty, streamed_call("x", 10), empty, streamed_text("an answer", 10) }, nil,
+    { agent_fixture.SAY })
+  assert(r:prompt("a question"))
+  assert(#r_sent == 4)
+
+  -- What the failed request used counts: where it spent the budget, the turn ends with why it failed.
+  local dear = chunk('{"choices":[{"delta":{"content":""},"finish_reason":"error"}]}') ..
+    chunk('{"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":90,"cost":0.01}}') .. "data: [DONE]\n\n"
+  local budgets: {Agent.Budget} = { { turns = 1 }, { cost = 0.005 }, { tokens = 100 } }
+  for _, budget in ipairs(budgets) do
+    local v, v_sent = session_on({ dear, streamed_text("an answer", 10) })
+    v.budget = budget
+    local ok, why = v:prompt("a question")
+    assert(not ok and #v_sent == 1 and has(why, "stopped with an error"), why)
+  end
+
+  -- The user's stop as it failed ends the turn, unasked.
+  local w, w_sent = session_on({ empty, streamed_text("an answer", 10) })
+  w.stopping = function(): boolean return #w_sent > 0 end
+  assert(not w:prompt("a question") and #w_sent == 1 and w.stopped)
 end
 
 local function test_a_long_conversation_is_summed_up_and_sent_from_the_summary()
@@ -422,14 +496,6 @@ local function test_a_long_conversation_is_summed_up_and_sent_from_the_summary()
   local direct = agent_fixture.said(k.api, 1)
   assert(has(direct, '[{"content":[{"content":"the summary","type":"compaction"}],"role":"assistant"},' ..
       '{"content":"second question","role":"user"},') and not has(direct, "carried"), direct)
-end
-
---- A streamed reply that calls SAY with `text`, having read `read` tokens.
-local function streamed_call(text: string, read: integer): string
-  return chunk(assert(Json.encode({ id = "g", model = "x/y", choices = { { delta = { tool_calls = { { index = 0, id = "c1",
-    ["function"] = { name = "say", arguments = assert(Json.encode({ text = text })) } } } },
-    finish_reason = "tool_calls" } } }))) .. chunk('{"choices":[],"usage":{"prompt_tokens":' .. tostring(read) ..
-        ',"completion_tokens":3}}') .. "data: [DONE]\n\n"
 end
 
 local function test_a_model_of_a_small_context_is_summed_up_before_it_overflows()
@@ -657,6 +723,82 @@ local function test_a_model_that_takes_less_than_is_said_is_summed_up_once_it_re
     '400 {"error":{"message":"max_tokens is too large: 32000. This model supports at most 16384 completion tokens"}}' },
     128000)
   assert(most:prompt("first question") and not most:prompt("second question") and #most_sent == 2)
+end
+
+local function test_a_refusal_as_too_long_lowers_the_next_max_tokens()
+  -- What the model takes is not known, and the refusal does not say.
+  local s, sent = session_on({}, nil, nil, nil, strict(16000, 0, "done"))
+  local ok, why = s:prompt("hello")
+  assert(ok, why)
+  assert(sent[1]!["max_tokens"] == 32000)
+  for i = 2, #sent do
+    assert(Json.integer_of(sent[i]!["max_tokens"])! < Json.integer_of(sent[i - 1]!["max_tokens"])!)
+  end
+  -- That was a guess, for the turn alone: the next finds out anew.
+  assert(s:prompt("again") and #sent == 4 and sent[3]!["max_tokens"] == 32000 and not s.refused)
+  -- One that the refusal names is taken at its word.
+  for _, said in ipairs({ "This endpoint's maximum context length is 16,000 tokens. However, you requested 32010 tokens",
+      "prompt is too long: 32010 tokens > 16000 maximum",
+      "input length and `max_tokens` exceed context limit: 10 + 32000 > 16000",
+      "the request exceeds the available context size (16000 tokens)", "it has a context window of 16000",
+      "The prompt is too long: 32010, model maximum context length: 16000",
+      "`inputs` tokens + `max_new_tokens` must be <= 16000. Given: 10 `inputs` tokens" }) do
+    local named, named_sent = session_on({ "400 " .. assert(Json.encode({ error = { message = said } })),
+      streamed_text("done", 10), streamed_text("done", 10) })
+    local named_ok, named_why = named:prompt("hello")
+    assert(named_ok, said .. ": " .. named_why)
+    assert(named.context == 16000 and #named_sent == 2 and named_sent[2]!["max_tokens"] == 4000, said)
+    -- It holds in the next turn too.
+    assert(named:prompt("again") and #named_sent == 3 and named_sent[3]!["max_tokens"] == 4000, said)
+  end
+end
+
+local function test_a_refusal_whose_number_is_no_context_is_not_believed()
+  for _, said in ipairs({ "maximum context length of 20k tokens", "a context window of 1M tokens", "context length is 12" }) do
+    local s = session_on({ '400 {"error":{"message":"' .. said .. '"}}', streamed_text("done", 10) })
+    assert(s:prompt("hello"))
+    assert(s.context! > 15000, said)
+  end
+end
+
+local function test_what_is_guessed_of_a_server_that_refuses_all_is_gone_the_next_turn()
+  local down = true
+  local s, sent = session_on({}, 200000, { agent_fixture.SAY }, agent_fixture.history(200, 1200),
+    function(_: {string: Json.Value}): string
+      if down then return '400 {"error":{"message":"the context length is exceeded"}}' end
+      return streamed_text("done", 20000)
+    end)
+  assert(not s:prompt("hello") and #sent < 15, tostring(#sent))
+  assert(s.context! >= 4000)
+  down = false
+  local before = #sent
+  local ok, why = s:prompt("go on")
+  assert(ok, why)
+  assert(s.context == 200000 and #sent <= before + 3, tostring(#sent - before))
+  -- A limit of the reply alone is no context.
+  local most = session_on({ '400 {"error":{"message":"`max_new_tokens` must be <= 4096"}}' }, 200000)
+  assert(not most:prompt("hello") and most.context == 200000)
+end
+
+local function test_a_turn_asks_for_a_shorter_reply_a_few_times_at_most()
+  -- Each refusal names a little less.
+  local takes = 60000
+  local s, sent = session_on({}, nil, nil, nil, function(_: {string: Json.Value}): string
+    takes = takes - 40
+    return '400 {"error":{"message":"maximum context length is ' .. tostring(takes) .. ' tokens"}}'
+  end)
+  assert(not s:prompt("hello") and #sent == 4, tostring(#sent))
+end
+
+local function test_a_refused_summary_asks_for_fewer_tokens_the_next_time()
+  -- The API says 40000 tokens, and the server that replies takes 28000: a step of 21000 leaves a summary of it 7000.
+  local s, sent = session_on({}, 40000, nil, { { role = "user", content = string.rep("word", 21000) },
+    { role = "assistant", content = "read" } }, strict(28000, 0, "done"))
+  local ok, why = s:prompt("go on")
+  assert(ok, why)
+  local first, second = Json.integer_of(sent[1]!["max_tokens"])!, Json.integer_of(sent[2]!["max_tokens"])!
+  assert(has(messages_sent(sent, 1), "replaced by your summary") and has(messages_sent(sent, 2), "replaced by your summary"))
+  assert(second < first, tostring(first) .. " " .. tostring(second))
 end
 
 --- Each prompt of `cosmic agent ask --continue` is a process of its own, and its summary may spend the budget.

@@ -407,6 +407,42 @@ local function fuzz_feeding_in_pieces_agrees_with_feeding_the_whole(): Fuzz.Targ
   return Fuzz.targets(properties)
 end
 
+--- Records of any kind, version and length, then a hello.
+local function gen_hidden(src: Fuzz.Source): string
+  local text = ""
+  while Fuzz.more(src, #text, 40) do
+    text = text .. string.char(src:int(0, 130), src:int(0, 4), src:int(0, 4)) .. string.pack(">s2", Fuzz.bytes(src, 8))
+  end
+  return text .. gen_hello(src)
+end
+
+--- The watch for a hidden hello answers alike however its bytes are split.
+local function fuzz_the_watch_agrees_in_pieces(): Fuzz.Target
+  return Fuzz.target({
+    name = "hidden client hello in pieces",
+    gen = gen_hidden,
+    requires = { "hidden", "passed" },
+    shares = { hidden = 0.1, passed = 0.05 },
+    check = function(input: string): boolean, string
+      local all = Wire.hello_watch():feed(input)
+      Fuzz.label(if all ~= nil then "hidden" else "passed" end)
+      for cut = 0, #input do
+        local watch = Wire.hello_watch()
+        local first = watch:feed(input:sub(1, cut))
+        if (first or watch:feed(input:sub(cut + 1))) ~= all then
+          return false, ("fed %d bytes and then the rest, it does not answer %s"):format(cut, tostring(all))
+        end
+      end
+      local watch = Wire.hello_watch()
+      local found: string? = nil
+      for at = 1, #input do
+        found = found or watch:feed(input:sub(at, at))
+      end
+      return found == all, "fed a byte at a time it answers " .. tostring(found)
+    end,
+  })
+end
+
 local function authority_of(host: string, kind: string, port: integer): string
   return (if kind == "ipv6" then "[" .. host .. "]" else host end) .. ":" .. tostring(port)
 end

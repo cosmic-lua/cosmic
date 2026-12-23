@@ -167,7 +167,7 @@ const core_sources = [_][]const u8{
 /// at least what any configuration reads; a quoted name found neither
 /// beside the includer nor in core/ is a library's, which an include path
 /// of the library's own tree finds (and keys). [`closureChecks`] holds the
-/// scan to the compiler's own list, in `analyze`.
+/// scan to the compiler's own list, in `closures`.
 ///
 /// Only a quoted `#include` of a name is followed: one of a macro, a
 /// `..` path, or an angle-bracket name that is a header of core/ fails the
@@ -176,8 +176,7 @@ const core_sources = [_][]const u8{
 /// [`core/coverage_map.zig`] maps a line back to the tree by it. The
 /// checked core's sanitizer names the tree's `core/x.c` (`checked_flags`)
 /// -- except in an unnamed type's name, which holds the copy's path, so
-/// the core's own C names its types -- and the analyzer reads the tree's
-/// own files (`analyze`).
+/// the core's own C names its types.
 // TODO: name the tree's file in a compile's error, not its copy in the
 // cache: clang has no flag remapping a diagnostic's path, so bin/zig
 // would rewrite zig's output, `<cache>/o/<digest>/` to the tree's root.
@@ -393,7 +392,6 @@ pub fn build(b: *std.Build) void {
         .{ "bzip2", vendor_sources.bzip2 },
         .{ "xz", vendor_sources.xz },
         .{ "cares", vendor_sources.cares },
-        .{ "curl", vendor_sources.curl },
         .{ "yyjson", vendor_sources.yyjson },
         .{ "sqlite-ext", vendor_sources.sqlite_ext },
         .{ "zstd", vendor_sources.zstd },
@@ -711,12 +709,9 @@ pub fn build(b: *std.Build) void {
     // traps. Not vfprintf's `%n` check or longjmp's stack check, which
     // are no size compares.
     const sanitized = b.step("sanitized", "build and boot the checked core, beside the host's release core (-Dboot-cores=all: every one)");
-    const analyzed = b.step("analyze", "run the static analyzer over the tree's own C");
-    analyze(b, analyzed, sources);
-    // The checked build is where CI already looks for what the release
-    // build would only do quietly; the analyzer's findings are the same
-    // kind of thing, found without running anything.
-    sanitized.dependOn(analyzed);
+    const closures = b.step("closures", "hold the headers each copy of the tree's own C carries to the ones the compiler reads");
+    closureChecks(b, closures, sources);
+    sanitized.dependOn(closures);
     const checked_target = hostTarget(b);
     const checked_host = baselineTarget(b, checked_target.query);
     const checked_vendor = vendor_libs.emitted(b, vendor_libs.vendorLibraries(b, checked_target, sanitized_configuration, checked_host, vendor_sources));
@@ -1033,69 +1028,6 @@ fn patchedTrees(b: *std.Build) []const u8 {
     };
 }
 
-/// Clang's static analyzer, the one `bin/zig cc` carries, over every C
-/// file of this tree's own that a core is built from, with the includes,
-/// defines and warnings those builds use: a finding fails the step. The
-/// vendored libraries are not analyzed; their findings are theirs. It reads
-/// them for the host's shipped target ([`hostTarget`]), as the checked core
-/// is built: zig's native target would take the build machine's libc
-/// (glibc on a glibc runner), which no core links, and whose headers hide
-/// what musl's declare, so a file passed `cosmic fix` (which analyzes for
-/// x86_64-linux-musl, internal/build/c/init.tl) and failed here alone.
-fn analyze(
-    b: *std.Build,
-    step: *std.Build.Step,
-    sources: Sources,
-) void {
-    const extra = [_][]const u8{
-        "entry.c", "startup_hook.c", "testing.c", "testing_checked.c", "unzstd.c",
-    };
-    for (core_sources ++ extra) |file| {
-        // -S, not -c: `zig cc` would take the analyzer's report for an
-        // object and try to link it; as assembly it is left alone.
-        const run = zigCommand(b, &.{ "cc", "-S", "--analyze", "-Xanalyzer", "-analyzer-werror" });
-        run.setName(b.fmt("analyze core/{s}", .{file}));
-        // A target's name is also its `zig cc` triple. Its CPU model and
-        // features are left out, as `cosmic fix` leaves them: no own C
-        // branches on them, only on the architecture the name keeps.
-        run.addArgs(&.{ "-target", hostTarget(b).name });
-        addSyntaxFlags(b, run, sources);
-        run.addArg("-o");
-        _ = run.addOutputFileArg2(b.fmt("{s}.analysis", .{file}), .{});
-        // The tree's own file, so a finding names it: a file argument's
-        // key is its path under the build root and its contents, the same
-        // from every checkout, where a compile's is its absolute path.
-        const path = b.fmt("core/{s}", .{file});
-        run.addFileArg2(b.path(path), .{});
-        // The tree's headers it includes are inputs too: an include
-        // directory's key is its path, not what it holds. closureChecks
-        // holds the list to what the compiler reads.
-        for (sources.own.closure(path).files) |included| run.addFileInput(b.path(included));
-        step.dependOn(&run.step);
-    }
-    closureChecks(b, step, sources);
-}
-
-/// The flags the analyzer and the closure check read the tree's own C
-/// with: the warnings, defines and include directories a core is built
-/// with, but for the tree's own, which a file finds beside it.
-fn addSyntaxFlags(b: *std.Build, run: *std.Build.Step.Run, sources: Sources) void {
-    run.addArgs(&own_c);
-    // `zig cc` passes options the analyzer has no use for.
-    run.addArg("-Wno-unused-command-line-argument");
-    run.addArgs(&.{
-        "-DLUA_USE_POSIX",
-        "-DMINIZ_NO_ZLIB_COMPATIBLE_NAMES",
-        "-DCOSMIC_TARGET_ID=1",
-        "-DCOSMIC_TARGET_NAME=\"analyze\"",
-        "-DCOSMIC_CONFIGURATION_ID=1",
-        "-DCOSMIC_CONFIGURATION_NAME=\"analyze\"",
-        b.fmt("-DCOSMIC_PORTABLE_REQUIRED_TARGET_MASK=UINT64_C({d})", .{requiredTargetMask()}),
-        b.fmt("-DCOSMIC_PORTABLE_RELEASE_CONFIGURATION_ID={d}", .{release_configuration.id}),
-    });
-    for (libraryIncludes(b, sources.vendored)) |dir| run.addDirectoryArg2(dir, .{ .prefix = "-I" });
-}
-
 /// Every C file of the tree a core, a check or a helper is built from.
 const closure_checked = [_][]const u8{
     "core/entry.c",                     "core/startup_hook.c",
@@ -1112,9 +1044,17 @@ const closure_checked = [_][]const u8{
 /// each must be in the copy's closure, or the file would compile from a
 /// copy that lacks one -- an error where the header is missing, but a
 /// stale object where another header of the same name is found. It runs
-/// for the host's target and the other cores' (their `#if` branches keep
-/// different includes) and the checked core's defines, over every C file a
-/// core is built from.
+/// for each target a core ships for (their `#if` branches keep different
+/// includes) and with the checked core's defines, over every C file a core
+/// is built from. None is zig's native target: that takes the build
+/// machine's libc, which no core links.
+///
+/// Both steps are cached, for each checkout: the compiler runs at the tree's
+/// root and is given paths under it, so its list names no checkout, but
+/// zig keys a step by the directory it runs in.
+/// The files of the closure are inputs of its run. One it read that they
+/// lack fails the check, and a list is only used again with the same
+/// closure, so a list that passed names nothing that is no input.
 fn closureChecks(b: *std.Build, step: *std.Build.Step, sources: Sources) void {
     const checker = b.addExecutable(.{
         .name = "closure-check",
@@ -1124,36 +1064,49 @@ fn closureChecks(b: *std.Build, step: *std.Build.Step, sources: Sources) void {
             .optimize = .debug,
         }),
     });
-    const variants = [_]struct { name: []const u8, flags: []const []const u8 }{
-        .{ .name = "host", .flags = &.{} },
-        .{ .name = "aarch64-linux-musl", .flags = &.{ "-target", "aarch64-linux-musl" } },
-        .{ .name = "aarch64-macos", .flags = &.{ "-target", "aarch64-macos" } },
-        .{ .name = "checked", .flags = &.{ "-DCOSMIC_CHECKED", "-DLUAI_ASSERT", "-DLUA_USE_APICHECK" } },
+    const Variant = struct { name: []const u8, target: []const u8, flags: []const []const u8 = &.{} };
+    var variants: [targets.len + 1]Variant = undefined;
+    for (targets, variants[0..targets.len]) |target, *variant| variant.* = .{ .name = target.name, .target = target.name };
+    variants[targets.len] = .{
+        .name = "checked",
+        .target = hostTarget(b).name,
+        .flags = &.{ "-DCOSMIC_CHECKED", "-DLUAI_ASSERT", "-DLUA_USE_APICHECK" },
     };
     var paths: std.ArrayList([]const u8) = .empty;
     for (core_sources) |name| paths.append(b.allocator, b.fmt("core/{s}", .{name})) catch @panic("OOM");
     paths.appendSlice(b.allocator, &closure_checked) catch @panic("OOM");
     for (variants) |variant| for (paths.items) |path| {
-        const deps = b.addSystemCommand(&.{ b.graph.zig_exe, "cc", "-MM" });
+        const deps = zigCommand(b, &.{ "cc", "-MM" });
+        deps.setName(b.fmt("headers of {s} for {s}", .{ path, variant.name }));
+        deps.setCwd(b.path("."));
+        deps.addArgs(&.{ "-target", variant.target });
         deps.addArgs(variant.flags);
-        addSyntaxFlags(b, deps, sources);
+        deps.addArgs(&own_c);
+        // `zig cc` passes options a run that compiles nothing has no use for.
+        deps.addArg("-Wno-unused-command-line-argument");
+        deps.addArgs(&.{
+            "-DLUA_USE_POSIX",
+            "-DMINIZ_NO_ZLIB_COMPATIBLE_NAMES",
+            "-DCOSMIC_TARGET_ID=1",
+            "-DCOSMIC_TARGET_NAME=\"closure\"",
+            "-DCOSMIC_CONFIGURATION_ID=1",
+            "-DCOSMIC_CONFIGURATION_NAME=\"closure\"",
+            b.fmt("-DCOSMIC_PORTABLE_REQUIRED_TARGET_MASK=UINT64_C({d})", .{requiredTargetMask()}),
+            b.fmt("-DCOSMIC_PORTABLE_RELEASE_CONFIGURATION_ID={d}", .{release_configuration.id}),
+        });
+        for (libraryIncludes(b, sources.vendored)) |dir| deps.addDirectoryArg2(dir, .{ .prefix = "-I" });
         // A file outside core/ finds core/'s headers as its copy does, by
-        // the header beside it that includes them. Each path of the tree
-        // is a lazy one, resolved where the tree is when the step runs: zig
-        // reuses a configured graph from another checkout (its key holds no
-        // build root), so a string naming the root would name that one.
-        if (!std.mem.startsWith(u8, path, "core/")) deps.addDirectoryArg2(b.path("core"), .{ .prefix = "-I", .make_absolute = true });
+        // the header beside it that includes them.
+        if (!std.mem.startsWith(u8, path, "core/")) deps.addArg("-Icore");
         deps.addArg("-MF");
         const list = deps.addOutputFileArg2(b.fmt("{s}-{s}.d", .{ variant.name, std.fs.path.basename(path) }), .{});
-        deps.addFileArg2(b.path(path), .{ .make_absolute = true });
-        // The headers it reads are no input of this step, so it asks again
-        // each run; the check below stands on the list.
-        deps.has_side_effects = true;
+        deps.addArg(path);
+        const closure = sources.own.closure(path).files;
+        for (closure) |name| deps.addFileInput(b.path(name));
         const check = b.addRunArtifact(checker);
-        check.addFileArg2(b.path(path), .{ .make_absolute = true });
         check.addArg(path);
         check.addFileArg2(list, .{});
-        check.addArgs(sources.own.closure(path).files);
+        check.addArgs(closure);
         step.dependOn(&check.step);
     };
 }
@@ -1285,7 +1238,7 @@ fn prebuiltVendor(b: *std.Build, dir: []const u8) []const std.Build.LazyPath {
 /// The include directories of the vendored libraries' public headers, which
 /// the core's own C reads to call into them, in the order a name is looked
 /// up.
-fn libraryIncludes(b: *std.Build, trees: vendor_libs.Sources) [15]std.Build.LazyPath {
+fn libraryIncludes(b: *std.Build, trees: vendor_libs.Sources) [14]std.Build.LazyPath {
     return [_]std.Build.LazyPath{
         trees.lua.path(b, "src"),
         trees.sqlite,
@@ -1305,7 +1258,6 @@ fn libraryIncludes(b: *std.Build, trees: vendor_libs.Sources) [15]std.Build.Lazy
         // root holds only directories, so no header of a core/ name.
         trees.aws_lc,
         trees.cares.path(b, "include"),
-        trees.curl.path(b, "include"),
     };
 }
 
@@ -1491,8 +1443,8 @@ fn core(
     // One section per function and per object, so the linker's garbage
     // collection (on by default in a release link) drops each unreachable
     // function rather than keeping a whole file's code for the one
-    // function something calls: the parts of bzip2, curl,
-    // AWS-LC and SQLite this core never reaches. Mach-O links get the
+    // function something calls: the parts of bzip2, AWS-LC and SQLite this
+    // core never reaches. Mach-O links get the
     // same effect from subsections-via-symbols already.
     exe.link_function_sections = true;
     exe.link_data_sections = true;

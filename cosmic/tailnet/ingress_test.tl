@@ -2,6 +2,7 @@
 --- Funnel: the rules of Go's `peerapi.go`, `serve.go` and
 --- `ipn.CheckFunnelAccess`.
 
+local Clock = require("cosmic.clock")
 local Ingress = require("cosmic.tailnet.ingress")
 local type Json = require("cosmic.json")
 local type Message = require("cosmic.http.message")
@@ -101,4 +102,59 @@ local function test_a_peer_with_no_grant_is_refused_unread()
     local answer = client:read()
     assert(logged == "" and answer is string and answer:match("^HTTP/1%.1 403 ") ~= nil, tostring(answer))
   end)
+end
+
+--- An accept whose wait has ended, but that is cancelled before it goes on, leaves what came.
+local function test_an_accept_cancelled_as_one_comes_leaves_it()
+  local server <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0), { timeout_ns = Clock.seconds(5) }))
+  local listener <close> = Ingress.listener(443, Clock.seconds(5), 10, function() end)
+  local coming = assert(Net.connect(server.address))
+  Poll.run(function()
+    local kind = "took one"
+    local task = Poll.spawn(function()
+      local conn, why = listener:accept()
+      if conn == nil then kind = why.kind end
+    end)
+    assert(Clock.sleep(0))
+    listener:offer(coming, Net.tcp("203.0.113.7", 4242))
+    task:cancel()
+    assert(task:join())
+    assert(kind == "cancelled", kind)
+  end)
+  assert(assert(listener:accept(0)):close())
+end
+
+--- A cancelled task's accept leaves what is queued to the next call, and a
+--- loop that always has a connection to take can be cancelled.
+local function test_a_busy_accept_loop_can_be_cancelled()
+  local server <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0), { timeout_ns = Clock.seconds(5) }))
+  local listener <close> = Ingress.listener(443, Clock.seconds(5), 10, function() end)
+  local queued = 10
+  for _ = 1, queued do
+    listener:offer(assert(Net.connect(server.address)), Net.tcp("203.0.113.7", 4242))
+  end
+  local kind, taken = "", 0
+  Poll.run(function()
+    local task = Poll.spawn(function()
+      while taken < queued do
+        local conn, why = listener:accept()
+        if conn == nil then
+          kind = why.kind
+          return
+        end
+        taken = taken + 1
+        assert(conn:close())
+        -- Work that waits for nothing, longer in all than a task may hold the run.
+        local began = Clock.monotonic_ns()
+        while Clock.monotonic_ns() - began < Clock.ms(10) do end
+      end
+    end)
+    assert(Clock.sleep(Clock.ms(1)))
+    task:cancel()
+    assert(task:join())
+  end)
+  assert(kind == "cancelled", kind)
+  for _ = taken + 1, queued do
+    assert(assert(listener:accept(0)):close())
+  end
 end

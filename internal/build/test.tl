@@ -149,7 +149,7 @@ local GrammarMode = require("internal.build.grammar_mode")
 local plural = require("internal.build.plural")
 local reboot = require("internal.build.reboot")
 local rebuild_lock = require("internal.build.rebuild_lock")
-local retire = require("internal.build.retire")
+local launcher_cores = require("internal.build.launcher_cores")
 local run_stamp = require("internal.build.run_stamp")
 local tree = require("internal.build.tree")
 local raw_text = require("internal.cosmic.text")
@@ -169,10 +169,12 @@ local hashing = require("internal.build.digest")
 local identity = require("internal.build.identity")
 local host_names = require("internal.build.host_names")
 local host_requires = require("internal.build.host_requires")
+local test_checked = require("internal.build.test_checked")
 local worker = require("internal.build.test_worker")
 local results = require("internal.build.results")
 local test_key = require("internal.build.test_key")
 local TestCoverage = require("internal.build.test_coverage")
+local TestReached = require("internal.build.test_reached")
 local TestHits = require("internal.build.test_hits")
 local TestSelection = require("internal.build.test_selection")
 local type State = require("internal.build.test_state")
@@ -212,6 +214,8 @@ local record test
     --- The tree's root, absolute.
     root: string
     limits: State.Limits
+    --- The options of the command line that set `limits`, for a run this one starts.
+    limit_words: {string}
     --- What [`test_sandbox.mode`] answered.
     sandbox_mode: string
     --- The selectors, each as [`internal.build.test_selection`]'s `selector` spells it.
@@ -312,8 +316,13 @@ local kept_snapshots = 10
 --- so a run where every test fails drops no other test's history.
 local kept_failures = 10
 
---- Drops every verdict no run has relied on lately, the
---- `hits_by_test` rows that only such verdicts credited (and the old `coverage_by_test` rows alike), every
+--- How many of each test's newest passes `observed_passes` keeps, each with its row of hits (some 25 KB): enough to go
+--- back and forth between a few branches, where every edit to what a key holds beside the program makes another.
+local kept_passes = 4
+
+--- Drops every verdict no run has relied on lately, each test's `observed_passes` but the newest `kept_passes`, the
+--- `hits_by_test` rows that only such verdicts credited (and the old `coverage_by_test` rows alike) and that no test
+--- may stand on by what it read (`observed_passes`), every
 --- `coverage` snapshot older than the newest `kept_snapshots` runs,
 --- any `test_runs` row no table references any more, and every
 --- `failures` row older than its test's newest `kept_failures`. A
@@ -325,8 +334,16 @@ function test.prune_history(handle: Sqlite.Handle, run: integer): boolean, strin
   if not dropped then
     return false, tostring(drop_trouble)
   end
+  local pruned_passes, passes_trouble = handle:exec(
+    "DELETE FROM observed_passes WHERE rest_key IN (SELECT rest_key FROM (SELECT rest_key, row_number() OVER " ..
+      "(PARTITION BY test ORDER BY run_at_ns DESC, rest_key) AS newer FROM observed_passes) WHERE newer > " ..
+      tostring(kept_passes) .. ")")
+  if not pruned_passes then
+    return false, tostring(passes_trouble)
+  end
   local pruned_credits, credits_trouble = handle:exec(
-    "DELETE FROM hits_by_test WHERE ran_at_ns NOT IN (SELECT run_at_ns FROM verdicts); " ..
+    "DELETE FROM hits_by_test WHERE ran_at_ns NOT IN (SELECT run_at_ns FROM verdicts) " ..
+      "AND (ran_at_ns, test) NOT IN (SELECT run_at_ns, test FROM observed_passes); " ..
       "DELETE FROM coverage_by_test WHERE ran_at_ns NOT IN (SELECT run_at_ns FROM verdicts)")
   if not pruned_credits then
     return false, tostring(credits_trouble)
@@ -402,7 +419,7 @@ local function instruction_lines_of(rec: Recording, path: string): {integer}?, s
   local projection = rec.projection
   if projection == nil then return nil, "the run has no projection" end
   local opened, trouble = Sqlite.open(projection)
-  if opened == nil then return nil, projection .. ": " .. tostring(trouble) end
+  if opened == nil then return nil, tostring(trouble) end
   local db: Sqlite.Handle = opened
   local rows, rows_trouble = db:rows("SELECT chunk(bytecode) FROM modules WHERE path = ?1", { text(path) })
   local _, _ = db:close()
@@ -1885,13 +1902,13 @@ local function prune_trees(root: string)
   end
 end
 
---- Removes the cores the launcher keeps that no start has used for thirty days ([`internal.build.retire`]'s `cores`),
+--- Removes the cores the launcher keeps that no start has used for thirty days ([`internal.build.launcher_cores`]),
 --- from the cache this program's own core runs from, saying so when it removes any. It fails no run.
 local function prune_cores()
   local core, _ = sys.core_path()
   -- A core run from elsewhere, as a raw one of a build is, names no cache to look in.
   if core == nil or Fs.basename(core):find("^core%-") == nil then return end
-  local removed = retire.cores(Fs.dirname(core), Fs.basename(core), Clock.now_ns() // Clock.seconds(1))
+  local removed = launcher_cores.retire(Fs.dirname(core), Fs.basename(core), Clock.now_ns() // Clock.seconds(1))
   if #removed > 0 then
     log:say("test: removed " .. plural.count(#removed, "cached core") .. " no start used for thirty days")
   end
@@ -2967,6 +2984,71 @@ local function file_lines(handle: Sqlite.Handle, run_at_ns: integer): {test_repo
   return files, ""
 end
 
+--- Writes which lines of the module `asked` names each chosen test reached, from the rows of the tests that ran and of
+--- those that stood, or says why it could not: the program that asked then takes every test to reach them all.
+local function write_reached(ctx: Run, asked: TestReached.Asked)
+  local rec, records = assert(ctx.rec), assert(ctx.records)
+  local by_test, selected_tests = assert(ctx.by_test), assert(ctx.selected_tests)
+  local stood: mut {string:integer} = {}
+  for run_at_ns, ids in pairs(assert(ctx.credited)) do
+    for _, id in ipairs(ids) do
+      stood[id] = run_at_ns
+    end
+  end
+  local module: string? = nil
+  -- The lines of each module that may copy the process of the test that runs them.
+  local forks: mut {string:{integer}} = {}
+  for _, m in ipairs(assert(ctx.result).modules) do
+    if m.file == asked.file then module = m.path end
+    local source, _ = Fs.read(assert(ctx.root) .. "/" .. m.file)
+    local lines = TestReached.fork_lines(source or "")
+    if #lines > 0 then forks[m.path] = lines end
+  end
+  local tests: mut {TestReached.Test} = {}
+  if module ~= nil then
+    local lines_of = function(path: string): {integer}?, string
+      return instruction_lines_of(rec, path)
+    end
+    local function lines_in(row: string, path: string): {integer:boolean}?
+      return TestHits.lines_in(row, path, rec.taking.identities, lines_of, codes_of(rec))
+    end
+    for _, m in ipairs(assert(ctx.selected_modules)) do
+      -- A module whose requirement the host does not meet runs no test, and reaches nothing.
+      local names: {string} = {}
+      if rec.unmet[m.path] == nil then names = chosen_tests(selected_tests, m) end
+      local forking: mut {string} = {}
+      for _, path in ipairs(rec.closures[m.path] or {}) do
+        if forks[path] ~= nil then forking[#forking + 1] = path end
+      end
+      for _, name in ipairs(names) do
+        local id = m.path .. " " .. name
+        local parts, run_at_ns = by_test[id], stood[id]
+        local row: string? = if parts ~= nil then table.concat(parts) else nil end
+        if row == nil and run_at_ns ~= nil then
+          local kept, _ = records:one("SELECT hits FROM hits_by_test WHERE ran_at_ns = ?1 AND test = ?2",
+            { { integer = run_at_ns }, text(id) })
+          if kept ~= nil then row = kept:text(1) end
+        end
+        local lines: {integer:boolean}? = nil
+        if row ~= nil and not test_key.may_turn_on(rec, m, id, module, asked.file) then
+          lines = lines_in(row, module)
+          for _, path in ipairs(forking) do
+            local ran = lines_in(row, path)
+            for _, line in ipairs(forks[path] or {}) do
+              if ran == nil or ran[line] == true then lines = nil end
+            end
+          end
+        end
+        tests[#tests + 1] = { selector = TestReached.selector(m.file, name), lines = lines }
+      end
+    end
+  end
+  local wrote, why = Fs.write(asked.into, if module ~= nil then TestReached.encode(tests) else "" end)
+  if not wrote then
+    log:complain("test: the lines reached: " .. asked.into .. ": " .. tostring(why))
+  end
+end
+
 --- What the finished tests leave: their coverage and the history and
 --- digests kept, the working database closed and the shared cache
 --- settled. Everything it meets goes in `errors`, never an exit.
@@ -3140,6 +3222,9 @@ local function settle(ctx: Run)
       errors[#errors + 1] = if not kept then "type violations: " .. keep_trouble else violated end
     end
   end
+  -- Before the prune and the commit, whose failure would leave the rows of this run unread.
+  local asked = TestReached.asked()
+  if asked ~= nil then write_reached(ctx, asked) end
   local pruned, prune_trouble = test.prune_history(records, handle.run)
   if not pruned then
     errors[#errors + 1] = "prune: " .. prune_trouble
@@ -3422,12 +3507,27 @@ local function list_tests(ctx: Run): integer
   return if #refused > 0 then exit_status.uncompiled else 0 end
 end
 
+--- Appends to `on_checked` each chosen test, as the selector that runs it, that is not applicable for want of the
+--- checked core. One may lack another requirement too, for which the checked core then skips it.
+local function append_checked(ctx: Run, on_checked: mut {string})
+  local rec = assert(ctx.rec)
+  for _, m in ipairs(assert(ctx.selected_modules)) do
+    local unmet = rec.unmet[m.path]
+    if ctx.own_tree == true and unmet ~= nil and unmet.kind == "na" and unmet.why:find("requires checked:", 1, true) ~= nil then
+      for _, name in ipairs(chosen_tests(assert(ctx.selected_tests), m)) do
+        on_checked[#on_checked + 1] = m.file .. ":" .. name
+      end
+    end
+  end
+end
+
 --- Builds the tree at `options.root` and runs every test it
 --- discovered that its selectors choose ([`internal.build.test_selection`]'s `matching`), printing its
 --- summary and returning the exit code: 0
 --- when every test passed. Each phase above does one part, in order,
---- and the first to return an exit code ends the run.
-local function run(options: test.Options, held?: logger.Held): integer
+--- and the first to return an exit code ends the run. The tests that only
+--- the checked core can run are appended to `on_checked`.
+local function run(options: test.Options, on_checked: mut {string}, held?: logger.Held): integer
   -- Captured once, up front, and threaded through everything below as
   -- this run's own identifier: see internal/build/work.tl for why a nanosecond
   -- timestamp, not an autoincrement id, identifies a run.
@@ -3478,21 +3578,31 @@ local function run(options: test.Options, held?: logger.Held): integer
   spent.workers = assert(ctx.limits).jobs
   phase:next("test settling")
   settle(ctx)
+  append_checked(ctx, on_checked)
   spent.settling_ns = Clock.monotonic_ns() - mark
   phase:next("test reporting")
   return report(ctx)
 end
 
+--- [`run`], then, of a run by hand that names files, what it found for the checked core alone ([`test_checked`]). A run
+--- that fails stops before that.
 function test.run(options: test.Options): integer
-  if options.quiet ~= true then
-    local code = run(options)
-    rebuild_lock.release()
-    return code
+  local on_checked: mut {string} = {}
+  local code: integer
+  if options.quiet == true then
+    local held <close> = logger.hold()
+    code = run(options, on_checked, held)
+  else
+    code = run(options, on_checked)
   end
-  local held <close> = logger.hold()
-  local code = run(options, held)
   rebuild_lock.release()
-  return code
+  local asked: test_checked.Asked = { root = options.root, selectors = options.selectors, limit_words = options.limit_words,
+    forced = options.forced, consult = options.consult, bail = options.bail, show_output = options.show_output,
+    alone = options.quiet == true or options.limits.deadline_s ~= nil or options.checks or options.census or options.accept_foreign or options.list == true or
+      options.fuzz_deep == true or options.fuzz_case ~= nil or options.bench ~= nil or options.profile ~= nil or
+      options.shard ~= nil or options.floors ~= nil }
+  if code ~= 0 or #on_checked == 0 or not test_checked.wanted(asked) then return code end
+  return test_checked.run(asked, on_checked)
 end
 
 return test

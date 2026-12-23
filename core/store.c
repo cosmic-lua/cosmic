@@ -182,15 +182,6 @@ static void watch_binary (const char *named, const char *column) {
   cosmic_store_observe_all(why);
 }
 
-void cosmic_store_observe (const char *name, bool begin) {
-  if (!begin) {
-    observed.by_name--;
-    return;
-  }
-  observe(name);
-  observed.by_name++;
-}
-
 void cosmic_store_write_observed (int fd) {
   if (cosmic_store_unfolded)
     cosmic_store_observe_all("a process gathered its own processes' reads and took none into its own");
@@ -727,6 +718,50 @@ static int store_searcher (lua_State *L) {
     lua_concat(L, 3);
   }
   return 1;
+}
+
+/* The preloaded loader of the module named by upvalue 3: calls the loader
+ * the store's searcher found, upvalue 1, with the elements of upvalue 2. It
+ * serves one load, so it takes itself out of package.preload. */
+static int loader_with_words (lua_State *L) {
+  lua_settop(L, 0);
+  lua_getfield(L, LUA_REGISTRYINDEX, LUA_PRELOAD_TABLE);
+  lua_pushvalue(L, lua_upvalueindex(3));
+  lua_pushnil(L);
+  lua_settable(L, -3);
+  lua_pushvalue(L, lua_upvalueindex(1));
+  lua_Unsigned count = lua_rawlen(L, lua_upvalueindex(2));
+  if (count >= INT_MAX || !lua_checkstack(L, (int)count + 1))
+    return luaL_error(L, "too many words to run a program with");
+  for (int i = 1; i <= (int)count; i++) lua_rawgeti(L, lua_upvalueindex(2), i);
+  lua_call(L, (int)count, 1);
+  return 1;
+}
+
+int cosmic_store_give_words (lua_State *L) {
+  const char *name = luaL_checkstring(L, 1);
+  luaL_checktype(L, 2, LUA_TTABLE);
+  lua_settop(L, 2);
+  lua_getfield(L, LUA_REGISTRYINDEX, LUA_LOADED_TABLE);
+  lua_getfield(L, 3, name);
+  if (lua_toboolean(L, -1)) {
+    return 0;
+  }
+  lua_getfield(L, 3, "package");
+  lua_getfield(L, -1, "searchers");
+  lua_geti(L, -1, 2);
+  lua_pushvalue(L, 1);
+  lua_call(L, 1, 2);
+  if (lua_isfunction(L, -2) && lua_type(L, -1) == LUA_TSTRING) {
+    lua_pop(L, 1);
+    lua_getfield(L, LUA_REGISTRYINDEX, LUA_PRELOAD_TABLE);
+    lua_insert(L, -2);
+    lua_pushvalue(L, 2);
+    lua_pushvalue(L, 1);
+    lua_pushcclosure(L, loader_with_words, 3);
+    lua_setfield(L, -2, name);
+  }
+  return 0;
 }
 
 static void release_database (void *db) { sqlite3_close_v2(db); }

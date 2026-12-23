@@ -2,6 +2,7 @@
 
 local test_report = require("internal.build.test_report")
 local Array = require("cosmic.array")
+local Fs = require("cosmic.fs")
 
 local function test_a_selector_is_printed_as_one_shell_word()
   local function shell_word(word: string): string
@@ -66,6 +67,19 @@ local function test_a_pass_with_no_assert_is_told_of_skip()
   assert(#test_report.unchecked({}) == 0)
 end
 
+--- The command is of the checkout's own build directory, and a tool of none is given no command.
+local function test_what_requires_the_checked_core_is_told_the_command(tmp: string)
+  local tool = tmp .. "/bin/cosmic"
+  local checked = { "core.z test_c: requires checked" }
+  local line = "test: N/A  core.z: 1 test, requires checked"
+  assert(table.concat(test_report.nas(checked, tool), "\n") == line)
+  assert(Fs.write(tmp .. "/build.db", ""))
+  local told = table.concat(test_report.nas(checked, tool), "\n")
+  assert(told == line .. "\n  hint: the checked core runs what requires checked: bin/zig build sanitized, then " ..
+      tmp .. "/sanitized/bin/cosmic test FILE", told)
+  assert(#test_report.nas({ "core.z test_a: requires proc: none" }, tool) == 1)
+end
+
 local function test_summaries_keep_the_figures_ci_reads_in_order()
   assert(test_report.passed({ total = 9, modules = 3, ran = 4, cached = 5,
     skipped = 1, every = 2, shared = 3 }, "7 ms; sandboxed") ==
@@ -77,8 +91,8 @@ local function test_summaries_keep_the_figures_ci_reads_in_order()
       "9 tests passed in 3 modules; 4 ran, 3 stood, 1 skipped (this host could not check it), " ..
       "2 n/a (this platform has none of what they check), 7 ms")
   local nas = table.concat(test_report.nas({ "core.z test_b: requires proc: none", "core.a test_x: requires proc: none",
-    "core.z test_a: requires proc: none", "core.z test_c: requires checked", "odd" }), "\n")
-  assert(nas == "test: N/A  core.a: 1 test, requires proc: none\ntest: N/A  core.z: 1 test, requires checked\n" ..
+    "core.z test_a: requires proc: none", "odd" }), "\n")
+  assert(nas == "test: N/A  core.a: 1 test, requires proc: none\n" ..
       "test: N/A  core.z: 2 tests, requires proc: none\ntest: N/A  odd", nas)
   assert(test_report.failed(2, 9, 1, "7 ms") ==
       "2 of 9 tests failed, 1 infrastructure error, 7 ms")
