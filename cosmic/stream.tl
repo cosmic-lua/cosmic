@@ -869,7 +869,7 @@ function Stream.read_all(reader: Stream.Reader): (string) | (nil, Failure)
   end
 end
 
---- Reads a Reader to its end when that is at most `n` bytes away, and
+--- Reads a Reader to its end when that is at most `n` (0 or more) bytes away, and
 --- says whether it went on past them: the stream's bytes and `false`,
 --- or its first `n` bytes and `true`. It reads at most the one byte past
 --- `n` that tells the two apart, which is dropped with a longer stream's
@@ -883,7 +883,7 @@ function Stream.read_at_most(reader: Stream.Reader, n: integer): (string, boolea
   local most = if n < math.maxinteger then n + 1 else n end
   local data, trouble = Stream.read_all(Stream.limit(reader, most))
   if data == nil then return nil, trouble end
-  if #data > n then return data:sub(1, math.max(n, 0)), true end
+  if #data > n then return data:sub(1, n), true end
   return data, false
 end
 

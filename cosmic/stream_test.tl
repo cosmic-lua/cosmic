@@ -1369,6 +1369,11 @@ local function test_read_up_to_answers_a_failure_and_drops_what_was_read()
   assert(got == nil and tostring(why) == "disk on fire", tostring(why))
 end
 
+local function test_read_at_most_fails_as_the_reader_does()
+  local got, why = Stream.read_at_most(chunked({ "ab" }, "disk on fire"), 4)
+  assert(got == nil and tostring(why):find("disk on fire", 1, true) ~= nil, tostring(why))
+end
+
 local function test_reading_helpers_keep_the_readers_failure_as_it_is()
   local timeout = Failure.timeout(Poll.TIMEOUT, "/dev/tty")
   local reads: {string: function(Stream.Reader): (string) | (nil, Failure)} = {

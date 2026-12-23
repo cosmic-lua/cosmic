@@ -650,18 +650,14 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
     if response == nil then
       return nil, { code = bare.undone, why = url .. ": " .. tostring(open_trouble) }
     end
-    local body, read_trouble: string?, string = nil, ""
-    if response.status >= 200 and response.status < 300 then
-      -- One byte past the cap tells a body at it from one over it.
-      local body_got, read_trouble_failure = Stream.read_all(Stream.limit(response, max_small + 1))
-      body, read_trouble = body_got, if body_got == nil then tostring(read_trouble_failure) else "" end
-    end
-    local _, _ = response:close()
     if response.status < 200 or response.status >= 300 then
+      local _, _ = response:close()
       return nil, { code = bare.undone, why = url .. ": HTTP " .. tostring(response.status) }
     end
-    if body == nil then return nil, { code = bare.undone, why = url .. ": " .. read_trouble } end
-    if #body > max_small then
+    local body, over = Stream.read_at_most(response, max_small)
+    local _, _ = response:close()
+    if body == nil then return nil, { code = bare.undone, why = url .. ": " .. tostring(over) } end
+    if over then
       return nil, { code = bare.failed, why = url .. ": more than " .. plural.count(max_small, "byte") }
     end
     return body, { code = bare.ok, why = "" }
@@ -751,10 +747,10 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
       local _, _ = response:close()
       return undone(binary .. ": HTTP " .. tostring(response.status))
     end
-    local body, read_trouble = Stream.read_all(Stream.limit(response, max_binary + 1))
+    local body, over = Stream.read_at_most(response, max_binary)
     local _, _ = response:close()
-    if body == nil then return undone(binary .. ": " .. tostring(read_trouble)) end
-    if #body > max_binary then
+    if body == nil then return undone(binary .. ": " .. tostring(over)) end
+    if over then
       return fail(binary .. ": more than " .. plural.count(max_binary, "byte"))
     end
     local got = Hash.hex_sha256(body)
