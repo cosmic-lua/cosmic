@@ -1345,13 +1345,13 @@ local function test_json_reads_a_large_text_without_a_document_of_it()
   local rows = ('[1,null,"two"],'):rep(20000) .. "0"
   local space = (" "):rep(40 * 1024)
   for what, text in pairs({
-      rows = "[" .. rows .. "]",
-      nested = ("["):rep(40) .. rows .. ("]"):rep(40),
+      ["rows"] = "[" .. rows .. "]",
+      ["nested"] = ("["):rep(40) .. rows .. ("]"):rep(40),
       ["many large"] = "[" .. ("[" .. ("[1],"):rep(9000) .. "1],"):rep(40) .. "0]",
       ["quotes, brackets and backslashes in strings"] = "[" ..
         ('"a\\"]b","[\\\\",{"\\\\\\"}":"' .. ("\\\\"):rep(33) .. '"},'):rep(4000) .. "0]",
       ["lone surrogates"] = "[" .. rows .. ',"\\ud83d"]',
-      ["a small array before a long space"] = '{"a":[' .. rows .. '],"b":[1]' .. space .. "}",
+      ["a small array before a long space"] = "[[" .. rows .. "],[1]" .. space .. "]",
   }) do
     testing.fail_at("json_malloc")
     local value, why = Json.decode(text, { lone_surrogates = true })
