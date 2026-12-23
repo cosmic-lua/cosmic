@@ -306,7 +306,7 @@ local record Http
   --- against the URL's host, and a followed redirect calls `dial` again
   --- for the host and port it names, whatever they are. No proxy is
   --- used, and no name is resolved. The connection is the request's to
-  --- close. One whose response is read to its end is kept for a later
+  --- close. By default one whose response is read to its end is kept for a later
   --- request of the same [`Poll.run`], as one over the network is, with
   --- the same `dial` function to the same host and port, with the same
   --- `classical`, `roots`, `ca`, `pin` and `identity`, which then dials nothing: so make the

@@ -40,11 +40,11 @@ local record Fetch
   --- take before it calls. A table in it is no caller's, which could
   --- change it while the request waits.
   record Options
-    --- "2" for HTTP/2, over the network alone.
+    --- "2" for HTTP/2, else HTTP/1.1.
     version?: string
-    --- Opens each connection, over which the request goes as HTTP/1.1.
+    --- Opens each connection, in place of the network.
     dial?: function(host: string, port: integer): (Net.Conn) | (nil, Failure)
-    --- The unix socket each connection goes to, as HTTP/1.1 too.
+    --- The unix socket each connection goes to.
     via?: Net.Address
     --- What each connection reads, in place of a network, as HTTP/1.1:
     --- another for each attempt.
