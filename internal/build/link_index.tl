@@ -137,13 +137,6 @@ local record link_index
     resolved_by: string?
   end
 
-  --- Every link the parse recorded in a planned module or a declaration,
-  --- each under the module its docs name, in file and line order. The compiler a boot puts in, which [`internal.build.derivation`] names
-  --- `lang/`, is the tree's by no link: it is that tree's Lua.
-  --- Then every link the stage read of a file that is no module (`linked`).
-  --- Its columns are those of [`link_index.Raw`].
-  raw_links: string
-
   --- The row of `meta` a tool's database names its library by ([`link_index.library_digest`]).
   library_key: string
 
@@ -205,9 +198,13 @@ end
 
 local text = bind.text
 
-link_index.raw_links =
-  "SELECT m.path AS from_module, i.file AS from_file, l.line, l.column, l.form, " ..
-  "CASE l.doc WHEN 1 THEN 'doc' ELSE 'comment' END AS source, l.text, l.target, l.own, l.alias " ..
+--- Every link the parse recorded in a planned module or a declaration,
+--- each under the module its docs name, in file and line order. The compiler a boot puts in, which [`internal.build.derivation`] names
+--- `lang/`, is the tree's by no link: it is that tree's Lua.
+--- Then every link the stage read of a file that is no module (`linked`).
+local raw_links =
+  "SELECT m.path, i.file, l.line, l.column, l.form, " ..
+  "CASE l.doc WHEN 1 THEN 'doc' ELSE 'comment' END, l.text, l.target, l.own, l.alias " ..
   "FROM (SELECT path FROM plan UNION SELECT path FROM inputs WHERE " .. AnalysisSchema.declaration("kind") .. ") m " ..
   "JOIN inputs i ON i.path = m.path AND i.origin <> 'vendor' " ..
   "JOIN links l ON l.source_hash = i.source_hash " ..
@@ -216,7 +213,7 @@ link_index.raw_links =
   "FROM linked f JOIN linked_found l ON l.sha256 = f.sha256 AND l.kind = f.kind " ..
   "ORDER BY 2, 3, 4"
 
---- One digest of what the rows of [`link_index.raw_links`] are a function of, without reading a link: the links of a source are
+--- One digest of what the rows of [`raw_links`] are a function of, without reading a link: the links of a source are
 --- what `meta`'s `analyzer` parsed of the text its hash names, and those of a file that is no module what its
 --- `links_by` found in the bytes `linked` names, so the two, the sources and files with their hashes, which of them
 --- are parsed, and the plan say every row. A change to either code forgets the rows it made
@@ -577,9 +574,9 @@ local function remember(db: Database, fingerprint: string, code: string, root: s
   put:close()
 end
 
---- The rows of [`link_index.raw_links`] in `db`, or nil and why.
+--- The rows of [`raw_links`] in `db`, or nil and why.
 local function raw_rows(db: Database): {link_index.Raw}?, string
-  local found, trouble = db:rows(link_index.raw_links)
+  local found, trouble = db:rows(raw_links)
   if found == nil then
     return nil, tostring(trouble)
   end
@@ -711,14 +708,14 @@ function link_index.digest(db: Database, root: string, library: link_index.Libra
   return pending.digest, ""
 end
 
---- The `docs` of the projection under `qualifier`, held in memory, with
+--- Adds to `out` the `docs` of the database under `qualifier`, with
 --- each module it covers ([`symbols.owned_modules`]) set in `held`.
-local function index_of(db: Database, qualifier: string,
-                        held: mut {string: boolean}): symbol_index.Index?, string
-  local out = symbol_index.new()
+--- `database` tells its rows from another's.
+local function add_docs(out: symbol_index.Index, db: Database, qualifier: string, database: integer,
+                        held: mut {string: boolean}): boolean, string
   local modules, modules_trouble = db:rows(symbols.owned_modules(qualifier))
   if modules == nil then
-    return nil, tostring(modules_trouble)
+    return false, tostring(modules_trouble)
   end
   for _, row in ipairs(modules) do
     symbol_index.module(out, row:text(1))
@@ -728,18 +725,14 @@ local function index_of(db: Database, qualifier: string,
     "SELECT module, symbol, source_symbol, file, kind, signature, exported, id FROM " ..
       qualifier .. "docs ORDER BY module, exported DESC, id")
   if rows == nil then
-    return nil, tostring(trouble)
+    return false, tostring(trouble)
   end
   for _, row in ipairs(rows) do
     symbol_index.add(out, { module = row:text(1), symbol = row:text(2), source_symbol = row:text(3),
       file = row:text(4), kind = row:text(5), signature = row:text(6), exported = row:integer(7) == 1,
-      shown = true, database = 1, id = row:integer(8) })
+      shown = true, database = database, id = row:integer(8) })
   end
-  local bound, bound_trouble = symbol_index.add_bound(out, db, qualifier)
-  if not bound then
-    return nil, bound_trouble
-  end
-  return out, ""
+  return symbol_index.add_bound(out, db, qualifier)
 end
 
 --- Adds to `index` the rows of `library`'s databases that `cosmic docs`
@@ -800,11 +793,12 @@ local record Answer
 end
 
 --- A function that resolves one of `pending`'s links against the `docs` of
---- the projection under `qualifier`: its [`Answer`], false where it names
+--- the projection under `qualifier`, and of the database under `beside`
+--- where that is given: its [`Answer`], false where it names
 --- no one thing, or nil and why. The symbols are read the first time a
 --- link is resolved, so a fill that resolves none reads none.
 local function resolving(db: Database, pending: link_index.Pending,
-                         qualifier: string): function(link_index.Raw): (Answer | boolean) | (nil, string)
+                         qualifier: string, beside?: string): function(link_index.Raw): (Answer | boolean) | (nil, string)
   local held: mut {string: boolean} = {}
   local index: symbol_index.Index = symbol_index.new()
   local resolver: link_resolve.Resolver? = nil
@@ -864,11 +858,14 @@ local function resolving(db: Database, pending: link_index.Pending,
   local root = pending.root
   return function(raw: link_index.Raw): (Answer | boolean) | (nil, string)
     if resolver == nil then
-      local indexed, index_trouble = index_of(db, qualifier, held)
-      if indexed == nil then
+      local indexed, index_trouble = add_docs(index, db, qualifier, 1, held)
+      -- The library's databases are numbered from 2.
+      if indexed and beside ~= nil then
+        indexed, index_trouble = add_docs(index, db, beside, 0, held)
+      end
+      if not indexed then
         return nil, index_trouble
       end
-      index = indexed
       resolver = link_resolve.resolver(remembering(root, pending.memo, symbols_of, member_of))
     end
     local using = assert(resolver)
@@ -908,6 +905,13 @@ local function resolving(db: Database, pending: link_index.Pending,
     end
     return false
   end
+end
+
+--- The row of `links` for `raw`, which names `answer`.
+local function row_of(raw: link_index.Raw, answer: Answer): link_index.Row
+  return { module = answer.module, symbol = answer.symbol, path = answer.path, anchor = answer.anchor,
+    from_file = raw.from_file, line = raw.line, column = raw.column, from_module = raw.from_module,
+    kind = answer.kind, form = raw.form, source = raw.source, text = raw.text }
 end
 
 --- Writes `rows` to the projection's `links` under `qualifier`, in key order.
@@ -1060,12 +1064,7 @@ function link_index.fill(db: Database, pending: link_index.Pending,
       now[key] = answer
     end
     if answer is Answer then
-      rows[#rows + 1] = {
-        module = answer.module, symbol = answer.symbol, path = answer.path, anchor = answer.anchor,
-        from_file = raw.from_file, line = raw.line, column = raw.column,
-        from_module = raw.from_module, kind = answer.kind, form = raw.form,
-        source = raw.source, text = raw.text,
-      }
+      rows[#rows + 1] = row_of(raw, answer)
     end
   end
   local written, write_trouble = write_rows(db, rows, qualifier)
@@ -1096,6 +1095,46 @@ function link_index.fill(db: Database, pending: link_index.Pending,
     end
   end
   return true, ""
+end
+
+--- Writes to the `links` of the database under `kept` each of `pending`'s links that names a symbol of a module whose
+--- rows that database holds, and the projection under `qualifier` lacks ([`internal.build.left_rows`]). Only a link
+--- that the projection takes for no symbol can: one it does not resolve, and one to the file of such a module, whose
+--- label may name a symbol of it. A link that such a module makes is among its own rows.
+function link_index.fill_kept(db: Database, pending: link_index.Pending, qualifier: string,
+                              kept: string): boolean, string
+  local modules, modules_trouble = db:rows("SELECT path, file FROM " .. kept .. "modules")
+  if modules == nil then return false, tostring(modules_trouble) end
+  if #modules == 0 then return true, "" end
+  local lacking: mut {string: boolean} = {}
+  local files: mut {string: boolean} = {}
+  for _, row in ipairs(modules) do
+    lacking[row:text(1)] = true
+    files[row:text(2)] = true
+  end
+  local found, trouble = db:rows("SELECT from_file, line, column, kind, path FROM " .. qualifier .. "links")
+  if found == nil then return false, tostring(trouble) end
+  local function place(file: string, line: integer, column: integer): string
+    return file .. "\0" .. tostring(line) .. "\0" .. tostring(column)
+  end
+  local settled: mut {string: boolean} = {}
+  for _, row in ipairs(found) do
+    if row:text(4) ~= "file" or files[row:text(5)] ~= true then
+      settled[place(row:text(1), row:integer(2), row:integer(3))] = true
+    end
+  end
+  local resolve = resolving(db, pending, qualifier, kept)
+  local rows: mut {link_index.Row} = {}
+  for _, raw in ipairs(pending.rows) do
+    if lacking[raw.from_module] ~= true and settled[place(raw.from_file, raw.line, raw.column)] ~= true then
+      local answer, why = resolve(raw)
+      if answer == nil then return false, why end
+      if answer is Answer and answer.kind == "symbol" and lacking[answer.module] == true then
+        rows[#rows + 1] = row_of(raw, answer)
+      end
+    end
+  end
+  return write_rows(db, rows, kept)
 end
 
 return link_index

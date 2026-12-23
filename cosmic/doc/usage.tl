@@ -147,17 +147,24 @@ function Usage.uses_of(db: Sqlite.Handle, public: boolean, query: string): {Use}
   return out, ""
 end
 
+--- A function no code outside its file uses, and the name `uses` and `docs` have for it (`format`), where
+--- [`Unused.symbol`] is the one its module declares it by (`Money.format`).
+local record Candidate
+  name: string
+  unused: Unused
+end
+
 --- The exported functions of `db`'s own modules that no code outside their file uses, a test's left out: a module
 --- whose name ends in `_test`. A link is no use. None of a public source, whose callers are elsewhere, no `main`,
 --- which the launcher calls, and none whose doc has a line `@entry <who calls it>`: a function called from outside the
 --- tree's typed code (by name from an agent's snippet, from code the build emits, or from Lua that loads it).
-function Usage.unused_of(db: Sqlite.Handle, public: boolean): {Unused}?, string
+local function unused_of(db: Sqlite.Handle, public: boolean): {Candidate}?, string
   if public then return {}, "" end
   local rows, trouble = db:rows(
     "SELECT d.module, d.source_symbol, d.file, d.line, " ..
       "EXISTS (SELECT 1 FROM uses u WHERE u.module = d.module AND u.symbol = d.symbol AND u.from_file = d.file), " ..
       "EXISTS (SELECT 1 FROM uses u WHERE u.module = d.module AND u.symbol = d.symbol AND " ..
-      "u.from_module GLOB '*_test') " ..
+      "u.from_module GLOB '*_test'), d.symbol " ..
       "FROM docs d WHERE d.exported = 1 AND d.kind = 'function' AND d.symbol <> 'main' " ..
       "AND NOT " .. link_text.tagged_sql("d.text") .. " " ..
       "AND d.module NOT GLOB '*_test' AND NOT EXISTS (SELECT 1 FROM uses u WHERE u.module = d.module AND " ..
@@ -166,10 +173,10 @@ function Usage.unused_of(db: Sqlite.Handle, public: boolean): {Unused}?, string
   if rows == nil then
     return nil, tostring(trouble)
   end
-  local out: mut {Unused} = {}
+  local out: mut {Candidate} = {}
   for _, row in ipairs(rows) do
-    out[#out + 1] = { module = row:text(1), symbol = row:text(2), file = row:text(3), line = row:integer(4),
-      own_file = row:integer(5) == 1, tests = row:integer(6) == 1 }
+    out[#out + 1] = { name = row:text(7), unused = { module = row:text(1), symbol = row:text(2), file = row:text(3),
+      line = row:integer(4), own_file = row:integer(5) == 1, tests = row:integer(6) == 1 } }
   end
   return out, ""
 end
@@ -240,11 +247,11 @@ function Usage.linked_module(use: Use): string
   return if use.link then use.module else "" end
 end
 
---- The functions [`Usage.unused_of`] finds in each database of `view`, less those that a module of another uses: one
+--- The functions [`unused_of`] finds in each database of `view`, less those that a module of another uses: one
 --- the build lacks, whose last good rows are in a database of their own ([`View.kept`]).
 function Usage.unused_across(view: View): {Unused}?, string
-  local found, trouble = Usage.across(view, Usage.unused_of, function(u: Unused): string
-    return u.module
+  local found, trouble = Usage.across(view, unused_of, function(c: Candidate): string
+    return c.unused.module
   end)
   if found == nil then return nil, trouble end
   -- By the function's module and name: whether a module that is no test uses it.
@@ -263,8 +270,9 @@ function Usage.unused_across(view: View): {Unused}?, string
     end
   end
   local out: mut {Unused} = {}
-  for _, one in ipairs(found) do
-    local by = used[one.module .. "\n" .. one.symbol]
+  for _, candidate in ipairs(found) do
+    local one = candidate.unused
+    local by = used[one.module .. "\n" .. candidate.name]
     if by ~= true then
       out[#out + 1] = { module = one.module, symbol = one.symbol, file = one.file, line = one.line,
         own_file = one.own_file, tests = one.tests or by == false }
