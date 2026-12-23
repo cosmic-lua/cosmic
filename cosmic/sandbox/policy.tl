@@ -1750,11 +1750,14 @@ local record Holding
   crossed: boolean
 end
 
---- Another name of a cap ([`cap_aliases`]), and whether a write there is
---- copied, and so leaves the cap's files as they are.
+--- Another name of a cap ([`cap_aliases`]); whether a write there is
+--- copied, and so leaves the cap's files as they are; and whether the files
+--- there are those the cap's are made of (an overlay's directory), which
+--- have other names of their own.
 local record Alias
   path: string
   copied: boolean
+  made_of: boolean
 end
 
 --- A host path the file system `dev` of type `kind` shows ([`Mount`]'s
@@ -2007,7 +2010,12 @@ local function cap_aliases(at: string, shown: Shown): {Alias}
   local out: mut {Alias} = {}
   for _, each in ipairs(found) do
     for _, name in ipairs(names(each.place)) do
-      if not within(name, at) then out[#out + 1] = { path = name, copied = each.copied } end
+      if not within(name, at) then
+        -- A mount made later may show something else by the name.
+        local here = place_of(name, shown.by_point)
+        local shows_it = here ~= nil and here.dev == each.place.dev and within(here.file, each.place.file)
+        out[#out + 1] = { path = name, copied = each.copied, made_of = each.behind and not each.copied and shows_it }
+      end
     end
   end
   return out
@@ -2176,7 +2184,9 @@ end
 --- a file a cap holds by another of the file's names (a hard link), or nil.
 --- `names` and `reals` are each of `grants`' paths, as named and real.
 --- `mounts` is empty where the mounts are not known (macOS), and a walk
---- then crosses them.
+--- then crosses them. `made_of` is where the files are that the capped ones
+--- are made of ([`Alias`]): a grant that reaches one there by its path is
+--- refused before this ([`rules.caps_unreached`]), so a name there is held.
 ---
 --- The files beneath the caps are read first, on the file systems a grant
 --- writes: only where one has more names than the caps hold, or a
@@ -2186,7 +2196,7 @@ end
 --- A name made after this looks, by a program no sandbox holds, is not
 --- met; one a sandbox holds cannot link a file its own caps hold.
 local function linked_name_meets_cap(grants: {rules.Path}, names: {string}, reals: {string}, caps: {rules.Cap},
-                                     mounts: {Mount}, named: function(string): string): string?
+                                     mounts: {Mount}, made_of: {string}, named: function(string): string): string?
   local plain: mut {string:boolean} = {}
   for i, grant in ipairs(grants) do
     if grant.letters:find("w", 1, true) ~= nil and names[i] == reals[i] then
@@ -2300,6 +2310,12 @@ local function linked_name_meets_cap(grants: {rules.Path}, names: {string}, real
       end
     end
   end
+  for _, path in ipairs(made_of) do
+    if read[path] == nil then
+      read[path] = true
+      read_cap(path, mount_at(path, by_point))
+    end
+  end
   -- The file systems another name may be on, each with a capped file that has one.
   local outside: mut {string:LinkedName} = {}
   for key, name in pairs(inside) do
@@ -2402,7 +2418,7 @@ local function shown_source_meets_cap(grants: {rules.Path}, names: {string}, rea
           source = reals[i]
         end
         if source ~= nil then
-          local places: mut {Alias} = { { path = source, copied = false } }
+          local places: mut {Alias} = { { path = source, copied = false, made_of = false } }
           for _, alias in ipairs(cap_aliases(source, shown)) do
             places[#places + 1] = alias
           end
@@ -2481,7 +2497,9 @@ function rules.caps_unreached(merged: rules.Policy, base?: string): string?
     names[#names + 1] = name
     reals[#reals + 1] = found or name
   end
-  if rules.on_macos() then return linked_name_meets_cap(grants, names, reals, caps, {}, named) end
+  if rules.on_macos() then
+    return linked_name_meets_cap(grants, names, reals, caps, {}, {}, named)
+  end
   -- A bind of the cap, of one above it or of what it holds, or a mount from a path beneath it, shows the capped
   -- files at another name, which the merge does not meet; a grant of that name, or of one above it, reaches them
   -- with its own letters, unless a cap of that name, giving no more, holds it there too. Where the mounts cannot
@@ -2492,10 +2510,12 @@ function rules.caps_unreached(merged: rules.Policy, base?: string): string?
       "shows what the cap holds at a name it does not meet cannot be told; mount /proc"
   end
   local shown = shown_by(mounts)
+  local made_of: mut {string} = {}
   for _, cap in ipairs(caps) do
     local at = named(cap.at_most)
     for _, other_name in ipairs(cap_aliases(at, shown)) do
       local alias, copied = other_name.path, other_name.copied
+      if other_name.made_of then made_of[#made_of + 1] = alias end
       local covered = false
       for _, other in ipairs(caps) do
         if within(alias, named(other.at_most)) and not gives_more({ path = alias, letters = other.letters }, cap, copied) then
@@ -2535,7 +2555,7 @@ function rules.caps_unreached(merged: rules.Policy, base?: string): string?
   end
   local shown_why = shown_source_meets_cap(grants, names, reals, caps, shown, named)
   if shown_why ~= nil then return shown_why end
-  return linked_name_meets_cap(grants, names, reals, caps, mounts, named)
+  return linked_name_meets_cap(grants, names, reals, caps, mounts, made_of, named)
 end
 
 --- `p` with `connect` in place of its own: what [`Child.start`] runs a

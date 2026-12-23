@@ -250,6 +250,17 @@ test_child.register("overlay", function(args: {string}): integer
   through("written", more .. "/under/at/kept", more .. "/fresh/kept")
   through("shown", more .. "/under/at/kept", more .. "/links/kept")
   through("beside", more .. "/under/at/kept", more .. "/fresh/beside")
+  through("twin", more .. "/under/at/kept", more .. "/fresh/other")
+  through("lowertwin", more .. "/under/at/kept", more .. "/links/paired")
+  through("owntwin", more .. "/under/at/kept", more .. "/under/at/other")
+  -- One mounted over the directory that holds its upper one shows that at a name of its own files.
+  local over_self, self_why = testing.mount("overlay", more .. "/self", "overlay", 0,
+    "lowerdir=" .. lower .. ",upperdir=" .. more .. "/self/up,workdir=" .. more .. "/self/work")
+  if not over_self then
+    print("skip=mount self overlay: " .. tostring(self_why))
+    return 0
+  end
+  through("self", more .. "/self/up", more .. "/links/side")
   through("deeper", more .. "/top/plus", capped .. "/plus")
   -- One of a directory holds the mount beneath it, and so what that shows.
   if not step(more .. "/fresh", more .. "/outer/inner", nil, 4096) then return 0 end
@@ -319,7 +330,7 @@ local function test_a_grant_of_an_overlay_of_a_capped_dir_is_refused(tmp: string
       more .. "/escaped", more .. "/linked", more .. "/moving", more .. "/moved", capped .. "/c:d", capped .. "/e,f",
       capped .. "/bound", more .. "/colon", more .. "/comma", more .. "/bound", more .. "/alias",
       more .. "/upper", more .. "/links", more .. "/work", more .. "/under/at", more .. "/work2",
-      more .. "/fresh/kept", more .. "/fresh/beside", more .. "/links/kept", more .. "/outer/inner", more .. "/top",
+      more .. "/fresh/kept", more .. "/fresh/beside", more .. "/fresh/other", more .. "/links/paired", more .. "/self/up/up", more .. "/self/work", more .. "/links/kept", more .. "/outer/inner", more .. "/top",
       more .. "/again", capped .. "/plus/plus", more .. "/upper-one", more .. "/upper-two", more .. "/work-one",
       more .. "/work-two", more .. "/pair/one", more .. "/pair/two", more .. "/links/side", more .. "/aside",
       more .. "/masked", more .. "/nest/cap", more .. "/proj/up/cap", more .. "/proj/work", more .. "/kept", more .. "/over",
@@ -332,6 +343,10 @@ local function test_a_grant_of_an_overlay_of_a_capped_dir_is_refused(tmp: string
   assert(Fs.write(more .. "/masked/file", ""))
   assert(Fs.write(capped .. "/config", "kept"))
   assert(sys.link(capped .. "/config", more .. "/links/config"))
+  assert(Fs.write(more .. "/fresh/kept/twin", "twin"))
+  assert(sys.link(more .. "/fresh/kept/twin", more .. "/fresh/other/twin"))
+  assert(Fs.write(more .. "/links/kept/lower", "lower"))
+  assert(sys.link(more .. "/links/kept/lower", more .. "/links/paired/lower"))
   assert(sys.symlink(capped, more .. "/link"))
   local started = Test.cosmic(test_child.words(base, "cosmic.sandbox_caps_file_test", "overlay",
     { capped, base .. "/lower", capped .. "/upper", base .. "/merged", base .. "/work", base .. "/hiding", more }),
@@ -350,8 +365,12 @@ local function test_a_grant_of_an_overlay_of_a_capped_dir_is_refused(tmp: string
     assert((got[name] or ""):find("which a mount makes another name of cap", 1, true) ~= nil, name .. ": " .. said)
   end
   assert(got["sibling"] == "" and got["hidden"] == "" and got["under"] == "" and got["beside"] == "", said)
-  assert(got["copied"] == "" and got["aside"] == "" and got["masked"] == "" and
+  assert(got["copied"] == "" and got["self"] == "" and got["aside"] == "" and got["masked"] == "" and
       got["lower"] == "", said)
+  -- A file a cap holds through an overlay has other names beside it in the overlay's directories.
+  assert((got["twin"] or ""):find("fresh/other/twin, another name of", 1, true) ~= nil, said)
+  assert((got["lowertwin"] or ""):find("links/paired/lower, another name of", 1, true) ~= nil, said)
+  assert((got["owntwin"] or ""):find("twin, another name of", 1, true) ~= nil, said)
   -- An overlay writes its upper directory's files, another name of a capped file among them.
   assert((got["upper"] or ""):find("more/links/config, another name of", 1, true) ~= nil, said)
 end
