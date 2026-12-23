@@ -102,7 +102,7 @@ local function of_file(path: string, command: string, out: string?, started: int
   local wrote, write_trouble = Fs.write(copy, split.database)
   if not wrote then return fail(tostring(write_trouble)) end
   local db, open_trouble = Sqlite.open(copy)
-  if db == nil then return fail(path .. ": " .. tostring(open_trouble)) end
+  if db == nil then return fail(path .. ": " .. open_trouble.message) end
   local _ <close> = Defer.new(function() local _, _ = db:close() end)
   local binary, hold_trouble = Sqlite.hold(db, build_schema.Build)
   if binary == nil then

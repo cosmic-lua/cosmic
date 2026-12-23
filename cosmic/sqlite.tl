@@ -302,6 +302,9 @@ end
 --- SQLite's code for a lock another connection holds.
 local BUSY <const> = 5
 
+--- SQLite's code for a file it could not open.
+local CANTOPEN <const> = 14
+
 --- The first pause of a wait at a lock in a task, and the longest: each
 --- pause doubles, as the core's busy handler's do.
 local FIRST_PAUSE <const> = 1000000
@@ -1879,11 +1882,34 @@ local function file_mode(path: string, mode: integer, create: boolean): (true) |
   return true
 end
 
+--- The failure of an open of the file at `path` that SQLite refused as
+--- `outcome`, naming the file, and for a file that is not there, what
+--- would make it.
+local function open_refusal(outcome: raw_sqlite.Outcome, path: string, writable: boolean, create: boolean): Failure
+  local why = failed(outcome)
+  local message = why.message
+  if outcome.code == CANTOPEN then
+    local st, _, errno = sys.stat(path)
+    if st == nil and errno == sys.ENOENT then
+      if not writable then
+        message = message .. ": there is no such file, and a read-only open makes none; pass writable = true to make it"
+      elseif not create then
+        message = message .. ": there is no such file, and create = false makes none"
+      else
+        message = message .. ": the directory it goes in is not there"
+      end
+    end
+  end
+  return Failure.coded(message, outcome.code, outcome.extended_code, why.kind, path)
+end
+
 --- Opens the database file at `path`: read-only unless `opts.writable`
 --- is true, in which case a missing file is created unless `opts.create`
---- is false. Returns the handle, or `nil` and why, with SQLite's codes
---- ([`Failure`]'s `code` and `extended_code`): [`Sqlite.NOTADB`] for a
---- file that is no database. `opts` that is not a table raises.
+--- is false. Returns the handle, or `nil` and why, naming `path`, with
+--- SQLite's codes ([`Failure`]'s `code` and `extended_code`):
+--- [`Sqlite.NOTADB`] for a file that does not begin as a database does,
+--- unless a writer holds it locked (its first statement then says so).
+--- An empty file is an empty database. `opts` that is not a table raises.
 --- SQLite's special empty and `:memory:` paths still open temporary
 --- databases, including with `create = false`.
 ---
@@ -1996,7 +2022,9 @@ function Sqlite.open(path: string, opts?: Sqlite.OpenOptions): (Sqlite.Handle) |
     end
     return nil, Failure.coded("sqlite: " .. why, MISUSE)
   end
-  if opened.code ~= OK then return nil, failed(opened) end
+  if opened.code ~= OK then
+    return nil, open_refusal(opened, path, writable == true, create ~= false)
+  end
   local handle = handle_of(opened.handle)
   local function refused(why: Failure): nil, Failure
     local _, _ = handle:close()
@@ -2005,11 +2033,11 @@ function Sqlite.open(path: string, opts?: Sqlite.OpenOptions): (Sqlite.Handle) |
   if wait ~= nil then handle:busy_timeout(wait) end
   if wal then
     local switched, why = handle:wal()
-    if not switched then return refused(why) end
+    if not switched then return refused(Failure.about(why, path)) end
   end
   if syncs ~= nil then
     local set, why = handle:exec("PRAGMA main.synchronous = " .. syncs)
-    if not set then return refused(why) end
+    if not set then return refused(Failure.about(why, path)) end
   end
   local schema = opts and opts.schema
   if schema ~= nil then
@@ -2018,7 +2046,7 @@ function Sqlite.open(path: string, opts?: Sqlite.OpenOptions): (Sqlite.Handle) |
   end
   if held then
     local holding, why = handle:reads_only()
-    if not holding then return refused(why) end
+    if not holding then return refused(Failure.about(why, path)) end
   end
   return handle
 end

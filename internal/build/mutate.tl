@@ -333,7 +333,7 @@ end
 --- test starts hold the tree's modules; a project's tests are its import closure alone.
 function mutate.chosen(projection: string, file: string, own: boolean): {{string}}?, string
   local db, why = Sqlite.open(projection)
-  if db == nil then return nil, projection .. ": " .. tostring(why) end
+  if db == nil then return nil, tostring(why) end
   local named, named_why = db:map("SELECT path FROM modules WHERE file = ?1", { file },
     function(r: Sqlite.Row): string return r:text(1) end)
   if named == nil or #named == 0 then

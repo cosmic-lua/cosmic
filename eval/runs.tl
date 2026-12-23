@@ -214,7 +214,7 @@ end
 --- arm of a round.
 function Runs.open(path: string): (Runs.Store) | (nil, string)
   local db, why = Sqlite.open(path, { writable = true, wal = true, synchronous = "normal" })
-  if db == nil then return nil, "runs database " .. path .. ": " .. tostring(why) end
+  if db == nil then return nil, "runs database " .. tostring(why) end
   local made, made_why = db:transact(function(): (true) | (nil, Failure)
     return db:exec(SHARED .. DDL)
   end)

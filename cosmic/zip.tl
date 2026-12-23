@@ -843,7 +843,8 @@ local function open_reader(bytes: Fs.Positional, closer: function(): (true) | (n
 end
 
 --- A reader over the zip file at `path`, walked with positional reads
---- rather than loaded whole into memory.
+--- rather than loaded whole into memory. A file that is no zip is nil
+--- and a [`Failure`] that names `path`.
 function Zip.open(path: string): (Zip.Reader) | (nil, Failure)
   local file, trouble = Fs.open_read(path)
   if file == nil then return nil, trouble end
@@ -866,7 +867,7 @@ function Zip.open(path: string): (Zip.Reader) | (nil, Failure)
   if reader == nil then
     bytes.close()
     local _, _ = Fs.close(fd)
-    return nil, otrouble
+    return nil, Failure.about(otrouble, path)
   end
   return reader
 end

@@ -898,6 +898,26 @@ static const char *immutable_uri (lua_State *L, const char *path,
   return lua_tostring(L, -1);
 }
 
+/* Whether the file `db` opened holds bytes that do not begin as a database
+ * does. Read through SQLite's own descriptor, since closing another of the
+ * file would drop the locks this process holds on it. It takes no lock, so
+ * a writer part way through a file's first transaction can be met: a true
+ * answer is only a cause to ask SQLite itself. */
+static bool foreign_header (sqlite3 *db) {
+  static const char magic[] = "SQLite format 3"; /* 16 bytes with its NUL */
+  char head[sizeof magic];
+  sqlite3_file *file = NULL;
+  sqlite3_int64 size = 0;
+  if (sqlite3_file_control(db, "main", SQLITE_FCNTL_FILE_POINTER, (void *)&file) != SQLITE_OK ||
+      file == NULL || file->pMethods == NULL)
+    return false;
+  if (file->pMethods->xFileSize(file, &size) != SQLITE_OK || size == 0) return false;
+  int rc = file->pMethods->xRead(file, head, (int)sizeof head, 0);
+  /* A short read fills the rest with zeros. */
+  if (rc != SQLITE_OK && rc != SQLITE_IOERR_SHORT_READ) return false;
+  return memcmp(head, magic, sizeof head) != 0;
+}
+
 static int open_database (lua_State *L, bool result) {
   size_t path_len;
   const char *path = luaL_checklstring(L, 1, &path_len);
@@ -951,12 +971,19 @@ static int open_database (lua_State *L, bool result) {
   /* The program's own file named through a descriptor of it
    * (/proc/self/fd/<n>) opens here, past cosmic.sys's `open` refusal
    * (core/syscalls_fs.c's `artifact_through_descriptor`): harmless, since
-   * SQLite finds no database at the launcher's "#!" and refuses it
-   * (SQLITE_NOTADB) without writing, and the database the program carries
+   * SQLite finds no database at the launcher's "#!" and the open refuses
+   * it (SQLITE_NOTADB) without writing, and the database the program carries
    * lies past that header, where only core/vfs.c's offset reaches it.
    * TODO: refuse it here too, through the same check, if a portable
    * artifact ever begins with its database. */
   int rc = sqlite3_open_v2(name, &h->db, flags, NULL);
+  /* SQLite opens any file, and refuses one that is no database at its first
+   * read. The read is made here for a file that looks like none, with no
+   * busy handler yet, so it waits at no lock; what else it meets is left
+   * for the caller's own first statement. */
+  if (rc == SQLITE_OK && foreign_header(h->db) &&
+      sqlite3_exec(h->db, "PRAGMA schema_version", NULL, NULL, NULL) == SQLITE_NOTADB)
+    rc = SQLITE_NOTADB;
   /* Another process may hold the file's lock: two builds of one tree, or a
    * reader meeting a writer's commit. Wait for it rather than failing, as
    * [`handle_busy_timeout`] waits, so a guard's signal stops the wait. */

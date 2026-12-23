@@ -1,7 +1,9 @@
 --- How [`cosmic.sqlite`] waits at a lock and sets a file's journal as it
---- opens it: `wait`, `wal` and `synchronous`, and [`Sqlite.Handle.wal`].
+--- opens it: `wait`, `wal` and `synchronous`, and [`Sqlite.Handle.wal`];
+--- and what it says of a file it does not open.
 
 local Clock = require("cosmic.clock")
+local Fs = require("cosmic.fs")
 local Signal = require("cosmic.signal")
 local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
@@ -46,7 +48,6 @@ local function test_options_that_cannot_hold_raise(tmp: string)
   -- From Lua, which no enum holds to the four settings.
   local untyped = assert(load("local open, path = ...; return open(path, { writable = true, synchronous = 'sometimes' })"))
   raises_saying("synchronous is", function() local _ = untyped(Sqlite.open, path) end)
-  local Fs = require("cosmic.fs")
   assert(not assert(Fs.status(path)).exists, "an open that raised made the file")
 end
 
@@ -164,4 +165,55 @@ local function test_wait_holds_for_the_switch_and_a_transaction_refuses_it(tmp: 
   assert(holder:in_transaction())
   assert(holder:exec("COMMIT"))
   assert(holder:close())
+end
+
+--- A file that is no database is refused at the open, named, whatever the open is for, and is left as it was.
+--- An empty one is an empty database.
+local function test_a_file_that_is_no_database_is_refused_at_open(tmp: string)
+  local ways: {Sqlite.OpenOptions} = { {}, { writable = true }, { immutable = true }, { writable = true, create = false } }
+  for _, held in ipairs({ string.rep("a text file.....", 512), "short", string.rep("\0", 8192) }) do
+    local path = tmp .. "/text"
+    assert(Fs.write(path, held))
+    for _, opts in ipairs(ways) do
+      local db, why = Sqlite.open(path, opts)
+      assert(db == nil and why.code == Sqlite.NOTADB and why.path == path, tostring(why))
+      assert(tostring(why) == path .. ": file is not a database", tostring(why))
+    end
+    assert(assert(Fs.read(path)) == held)
+  end
+  assert(Fs.write(tmp .. "/empty", ""))
+  local empty <close> = assert(Sqlite.open(tmp .. "/empty"))
+  assert(answer(empty, "SELECT count(*) FROM sqlite_schema") == "0")
+end
+
+--- A new database whose first page its writer has not written yet is no foreign file: the open does not wait at
+--- the writer's lock, and the handle reads the commit.
+local function test_a_database_in_its_first_transaction_opens(tmp: string)
+  local path = tmp .. "/new.db"
+  local writer = assert(Sqlite.open(path, { writable = true }))
+  assert(writer:exec("PRAGMA cache_size = 1; BEGIN EXCLUSIVE; CREATE TABLE t (x)"))
+  assert(writer:exec("INSERT INTO t SELECT randomblob(3000) FROM generate_series(1, 200)"))
+  local spilled = assert(Fs.read(path))
+  assert(#spilled > 0 and spilled:sub(1, 6) ~= "SQLite", "the transaction wrote the first page")
+  local started = Clock.monotonic_ns()
+  local reader = assert(Sqlite.open(path))
+  assert(Clock.monotonic_ns() - started < Clock.seconds(5), "the open waited at the lock")
+  assert(writer:exec("COMMIT"))
+  assert(answer(reader, "SELECT count(*) FROM t") == "200")
+  assert(reader:close())
+  assert(writer:close())
+end
+
+--- A file that is not there is named, with what would make it.
+local function test_a_missing_file_is_named_with_what_makes_it(tmp: string)
+  local path = tmp .. "/new.db"
+  local read, read_why = Sqlite.open(path)
+  assert(read == nil and read_why.code == 14 and read_why.path == path, tostring(read_why))
+  assert(tostring(read_why):find("pass writable = true", 1, true) ~= nil, tostring(read_why))
+  local kept, kept_why = Sqlite.open(path, { writable = true, create = false })
+  assert(kept == nil and tostring(kept_why):find("create = false makes none", 1, true) ~= nil, tostring(kept_why))
+  local below, below_why = Sqlite.open(tmp .. "/none/new.db", { writable = true })
+  assert(below == nil and tostring(below_why):find("/none/new.db: ", 1, true) ~= nil, tostring(below_why))
+  assert(tostring(below_why):find("the directory it goes in is not there", 1, true) ~= nil, tostring(below_why))
+  assert(not assert(Fs.status(path)).exists)
 end

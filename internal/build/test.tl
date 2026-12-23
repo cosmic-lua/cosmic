@@ -401,7 +401,7 @@ local function instruction_lines_of(rec: Recording, path: string): {integer}?, s
   local projection = rec.projection
   if projection == nil then return nil, "the run has no projection" end
   local opened, trouble = Sqlite.open(projection)
-  if opened == nil then return nil, projection .. ": " .. tostring(trouble) end
+  if opened == nil then return nil, tostring(trouble) end
   local db: Sqlite.Handle = opened
   local rows, rows_trouble = db:rows("SELECT chunk(bytecode) FROM modules WHERE path = ?1", { text(path) })
   local _, _ = db:close()

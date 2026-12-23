@@ -923,7 +923,7 @@ function refresh.binary(binary: string, out: string, chosen: {refresh.Dataset},
     -- written back below, and only this file's own SQL runs on it.
     local opened, open_trouble = Sqlite.open(path, { writable = true, defensive = false })
     if opened == nil then
-      return path .. ": " .. tostring(open_trouble)
+      return tostring(open_trouble)
     end
     local db: Sqlite.Handle = opened
     local function done(why: string): string

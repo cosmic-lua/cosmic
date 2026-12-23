@@ -1110,6 +1110,7 @@ local function take(lock: Lock, path: string, wait_ns: integer): string?, string
       db = lock_db
     else
       local opened, db_trouble = Sqlite.open(path, { writable = true })
+      -- TODO: leave `path` out once ci/cosmic-driver.pin names a release whose Sqlite.open names it.
       if opened == nil then return nil, path .. ": " .. tostring(db_trouble) end
       lock.db = opened
       db = opened
