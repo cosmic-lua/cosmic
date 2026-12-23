@@ -767,6 +767,7 @@ end
 --- outcome when one cannot be archived.
 local function gather(paths: {string}, skip_file: string?): {Item}?, Outcome
   local by_name: mut {string:Item} = {}
+  local skip_name = if skip_file ~= nil then Fs.basename(skip_file):lower() else nil end
   -- The paths given that were the output file itself, left out of the archive.
   local left_out: mut {string} = {}
   local function add(name: string, full: string): Outcome?
@@ -775,7 +776,9 @@ local function gather(paths: {string}, skip_file: string?): {Item}?, Outcome
     local item: Item = { name = name, full = full, kind = st.kind, mode = st.mode & 0x1ff,
       mtime = st.mtime, size = st.size, target = "" }
     if st.kind == "file" then
-      if skip_file ~= nil then
+      -- A path is resolved only where its last name is the output's: the walk costs no lookups for the others.
+      -- The case is let go, for a file system that ignores it.
+      if skip_file ~= nil and Fs.basename(full):lower() == skip_name then
         local same, _ = Fs.absolute(full)
         if same == skip_file then
           left_out[#left_out + 1] = full
