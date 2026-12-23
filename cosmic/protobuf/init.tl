@@ -32,11 +32,10 @@
 --- above 536870911, a length that passes the end, a value the bytes end inside, the wire types the
 --- format does not have (6 and 7), and a group (wire types 3 and 4, which only proto2 writes). A varint written
 --- in more bytes than it needs is read as its value. One whose tenth byte holds more than the 64th bit is
---- refused, where the reference implementations drop the bits past it: the bytes are read by nanopb, in the
---- core, and that is its rule. A decode holds [`Protobuf.Options`]' `max_fields` fields at most
---- and messages nest `max_depth` deep at most: past either, the result is nil and why. A decode costs time and
---- memory in proportion to the bytes and copies none of them: an embedded message is read in place when it is
---- asked for.
+--- refused, where the reference implementations drop the bits past it. A decode holds [`Protobuf.Options`]'
+--- `max_fields` fields at most and messages nest `max_depth` deep at most: past either, the result is nil and
+--- why. A decode costs time and memory in proportion to the bytes and copies none of them: an embedded message
+--- is read in place when it is asked for.
 --- @computes
 
 local Failure = require("cosmic.failure")

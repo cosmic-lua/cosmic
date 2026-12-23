@@ -623,8 +623,8 @@ and their verdicts. A build or version string of one series is in
 neither the name nor a key. The processor's
 features are in neither the name nor a key, but for the key of a module
 that declares `cpu_features` (doc/testing.md, "processor features"), so
-runners of other processors restore one cache; the step logs the kernel
-and the features it read, to show which differs. The step was "name the leg's container", as
+runners of other processors restore one cache; the step logs the kernel,
+the machine and the processor's model where /proc/cpuinfo names one, to show which differs. The step was "name the leg's container", as
 `leg-container.sh` still calls it: an edit to that file moves every
 Linux leg's `COSMIC_HOST_ID`, and so its verdicts, which an edit to
 ci.yml does not, so the stale name waits for its next real change.

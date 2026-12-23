@@ -7,8 +7,7 @@
 --- each of those features is keyed for its machine. A vendor refetch or
 --- a patch that brings a new site, or a new question to a named one,
 --- fails here, naming its file, until its features are keyed (in
---- `dispatched`, [`sys.cpu_features`] and ci/host_id.tl
---- alike) and it is named below.
+--- `dispatched` and [`sys.cpu_features`] alike) and it is named below.
 ---
 --- The walk does not reach zig's own lib (compiler_rt) or musl, which
 --- the audit that chose `dispatched` read: a change of the zig pin is
@@ -38,7 +37,6 @@ Test.policy{
     { path = "vendor/lua/", letters = "r" },
     { path = "vendor/mimalloc/", letters = "r" },
     { path = "vendor/miniz/", letters = "r" },
-    { path = "vendor/nanopb/", letters = "r" },
     { path = "vendor/sha1dc/", letters = "r" },
     { path = "vendor/sqlite/", letters = "r" },
     { path = "vendor/simdutf/", letters = "r" },
@@ -51,7 +49,7 @@ Test.policy{
 
 --- The vendored libraries vendor_libs.zig compiles C from, each walked whole.
 local LIBRARIES <const> = { "aws-lc", "cares", "expat", "lua", "mimalloc", "miniz",
-  "nanopb", "sha1dc", "simdutf", "sqlite", "sqlite-ext", "wuffs", "yyjson", "zstd" }
+  "sha1dc", "simdutf", "sqlite", "sqlite-ext", "wuffs", "yyjson", "zstd" }
 
 --- The vendored trees build.zig patches that hold no C: the Teal
 --- compiler, which the core loads as Lua.
@@ -241,8 +239,8 @@ local function test_every_site_that_asks_the_processor_is_named()
     local digest = Hash.hex_sha256(table.concat(lines, "\n")):sub(1, 16)
     if site == nil then
       problems[#problems + 1] = path .. " asks what the processor can do: key the features " ..
-        "it reads in internal/build/declared_key.tl's `dispatched`, core/syscalls.c's `cpu_features` " ..
-        "and ci/host_id.tl, and name it in internal/build/dispatch_sites.tl's `sites` (lines = \"" .. digest ..
+        "it reads in internal/build/declared_key.tl's `dispatched` and core/syscalls.c's `cpu_features`, " ..
+        "and name it in internal/build/dispatch_sites.tl's `sites` (lines = \"" .. digest ..
         "\"), or name it with `reads = {}` if it reads none"
     elseif site.lines ~= digest then
       problems[#problems + 1] = path .. " asks the processor otherwise than internal/build/dispatch_sites.tl's `sites` say " ..

@@ -6,6 +6,7 @@
 
 local Array = require("cosmic.array")
 local Clock = require("cosmic.clock")
+local Number = require("cosmic.number")
 local Sqlite = require("cosmic.sqlite")
 local shared_verdicts = require("internal.build.shared_verdicts")
 
@@ -352,8 +353,8 @@ local function packed_in_lua(whole: string): string
     local spelled = lines:gsub("(%d+)(%+?)(%d*)", function(first_digits: string, plus: string,
                                                            more_digits: string): string
       local first = math.tointeger(tonumber(first_digits)) or 0
-      local distance = first - last
-      last = if more_digits == "" then first else first + (math.tointeger(tonumber(more_digits)) or 0) end
+      local distance = Number.wrapping_sub(first, last)
+      last = if more_digits == "" then first else Number.wrapping_add(first, math.tointeger(tonumber(more_digits)) or 0) end
       return tostring(distance) .. plus .. more_digits
     end)
     return head .. "\t" .. spelled .. "\n"

@@ -28,3 +28,19 @@ local function test_a_cache_is_where_its_tool_puts_it()
   assert(#caches.all({ "zig" }, "/repo", {}) == 0)
   assert(#caches.all({ "nothing" }, "/repo", env) == 0)
 end
+
+--- With no COSMIC_PORTABLE_CACHE, macOS keeps the launcher's cores in ~/Library/Caches where XDG_CACHE_HOME names no
+--- absolute path, and any other system in ~/.cache. The variable moves them on this host, whichever it is.
+local function test_the_cores_are_where_each_system_keeps_them()
+  local mac, other = "/h/Library/Caches/cosmic/cores", "/h/.cache/cosmic/cores"
+  for _, env in ipairs({ { HOME = "/h" }, { HOME = "/h", XDG_CACHE_HOME = "relative" } }) do
+    assert(caches.default_cores(env, "Darwin") == mac)
+    assert(caches.default_cores(env, "Linux") == other)
+  end
+  for _, system in ipairs({ "Darwin", "Linux" }) do
+    assert(caches.default_cores({ HOME = "/h", XDG_CACHE_HOME = "/c" }, system) == "/c/cosmic/cores")
+    assert(caches.default_cores({ XDG_CACHE_HOME = "/c" }, system) == "/c/cosmic/cores")
+    assert(caches.default_cores({ HOME = "relative" }, system) == nil)
+  end
+  assert(caches.cores({ HOME = "/h", COSMIC_PORTABLE_CACHE = "/p" }) == "/p")
+end

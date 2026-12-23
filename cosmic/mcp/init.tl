@@ -26,6 +26,7 @@
 ---     local said = Mcp.text("3")
 ---     assert(said.type == "text" and said.text == "3")
 --- @public
+--- @computes
 
 local Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
