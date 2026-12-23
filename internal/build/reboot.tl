@@ -1367,8 +1367,9 @@ function reboot.lean_exit(argv: {string}, seen?: reboot.Seen): integer?
         "run `bin/zig build boot` there"))
     return 3
   end
-  -- A settle that went through replaced this process; one that failed leaves a tool that runs only `--version`, and a session.
-  log:complain("this lean tool runs nothing but `--version` until it is built again: fix what failed above, or run " ..
+  -- A settle that went through replaced this process; one that failed leaves a tool that runs only `--version`, `help`
+  -- ([`cmd.cosmic.dispatch`] goes on with it past this), and a session.
+  log:complain("this lean tool runs nothing but `--version` and `help` until it is built again: fix what failed above, or run " ..
       "`bin/zig build boot` in " .. home)
   return code
 end

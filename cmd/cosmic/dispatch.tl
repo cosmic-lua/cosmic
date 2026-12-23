@@ -558,10 +558,10 @@ function Dispatch.main(argv: {string}): integer
     return profiled(argv, Dispatch.main)
   end
   -- A lean tool (internal.build.writer's `lean_key`) builds itself again before anything but `--version`, or an editor's
-  -- session it was handed, runs on it.
+  -- session it was handed, runs on it. Where it cannot be built, it still says what its commands are.
   if require("cosmic.store").meta("lean") ~= nil and not require("cmd.cosmic.stale").goes_on(argv) then
     local lean = require("internal.build.reboot").lean_exit(argv)
-    if lean ~= nil then return lean end
+    if lean ~= nil and word ~= "help" and word ~= "--help" and word ~= "-h" then return lean end
   end
   -- `run`, `eval` and `version` name the pages `cosmic help run`, `help eval` and `help version`, so each word is
   -- taken as its page's short form: `eval` as `-e`, `version` as `--version` and `run <file>` as `<file>`.
