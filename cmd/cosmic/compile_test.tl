@@ -113,7 +113,7 @@ local function test_several_files_give_one_output_each_raw(tmp: string)
   -- A private file written again stays private.
   assert(Fs.chmod(tmp .. "/deep/out/a.lua", 0x180)) -- 0600
   assert(run({ "-o", tmp .. "/deep/out", a }).code == 0)
-  assert(assert(Fs.stat(tmp .. "/deep/out/a.lua")).mode & 0x1ff == 0x180)
+  assert((assert(Fs.stat(tmp .. "/deep/out/a.lua")).mode & 0x1ff) == 0x180)
 end
 
 --- Each refusal of the command line says how to fix it.

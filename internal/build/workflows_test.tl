@@ -27,6 +27,10 @@ Test.policy{
     { path = "ci/cosmic-driver.pin", letters = "r" },
     { path = "ci", letters = "r" },
     { path = "ci/images", letters = "r" },
+    -- mcp-conformance.yml's path filter names them.
+    { path = "test/mcp_conformance", letters = "r" },
+    { path = "cosmic/mcp", letters = "r" },
+    { path = "cosmic/oauth.tl", letters = "r" },
   },
 }
 
@@ -972,6 +976,25 @@ local function holds(sparse: {string}?, path: string): boolean
   return false
 end
 
+--- What `script`, which holds `text`, says it and what it starts read of
+--- the checkout: the paths of its `# reads:` lines, each a file or
+--- directory there is. A script a job runs from a sparse checkout must
+--- name some, since the job would otherwise find a file it lacks missing
+--- only when it runs.
+local function reads_of(script: string, text: string): {string}
+  local paths: mut {string} = {}
+  for line in ("\n" .. text):gmatch("\n# reads:([^\n]*)") do
+    for path in line:gmatch("%S+") do
+      local named = normal(path)
+      assert(assert(Fs.status(named)).exists, script .. " says it reads " .. path .. ", which is not there")
+      paths[#paths + 1] = named
+    end
+  end
+  assert(#paths > 0, script .. " runs from a sparse checkout and its `# reads:` lines name nothing: " ..
+      "name there each path of the checkout that it reads, or the script itself where it reads no other")
+  return paths
+end
+
 --- The metadata file of the local action in `dir`, its `action.yml` or
 --- `action.yaml`, or nil when it has neither.
 local function action_file(dir: string): string?
@@ -1035,11 +1058,17 @@ local function walk_steps(where: string, steps: {Step}, holders: {{string: strin
     -- What `text` names under SCRIPTS, from `base` (a `run` starts in its
     -- step's working directory; the files a `hashFiles` hashes lie
     -- under the checkout's root wherever the step starts).
-    local function scripts_in(text: string, base: string)
+    local function scripts_in(text: string, base: string, runs: boolean)
       for named in text:gmatch("[%w_./%-]*%.github/scripts/[%w_./%-]+") do
         local script = normal(base .. "/" .. named)
         assert(walk.checkout, where .. " runs " .. script .. " before any checkout")
         assert(holds(walk.sparse, script), where .. "'s sparse checkout does not hold " .. script)
+        if runs and walk.sparse ~= nil then
+          for _, path in ipairs(reads_of(script, (assert(Fs.read(script))))) do
+            assert(holds(walk.sparse, path), where .. "'s sparse checkout does not hold " .. path .. ", which " ..
+                script .. " reads")
+          end
+        end
         walk.scripts[#walk.scripts + 1] = script
       end
     end
@@ -1055,9 +1084,9 @@ local function walk_steps(where: string, steps: {Step}, holders: {{string: strin
         return ""
       end)
       -- Only a `run` runs what it names; an `env` value names what it hashes.
-      if text == run then scripts_in(rest, directory(step, holders)) end
+      if text == run then scripts_in(rest, directory(step, holders), true) end
       for _, call in ipairs(hashed) do
-        scripts_in(call, ".")
+        scripts_in(call, ".", false)
       end
     end
   end
@@ -1069,11 +1098,8 @@ end
 --- either must check out a tree holding it first: it comes from the
 --- checkout, and a job that runs only on main would otherwise find it
 --- missing only there. A sparse checkout must also hold the directory
---- each `run` step starts in. An action's own steps count as the job's.
--- TODO: hold a sparse checkout to what the scripts it runs read in
--- turn, as cosmic-driver.sh reads bin/cosmic-bootstrap and ci/'s pin:
--- that needs each script to declare what it reads (a header line the
--- test could parse), since finding it in the shell text is guesswork.
+--- each `run` step starts in, and what each script it runs says it reads
+--- ([`reads_of`]). An action's own steps count as the job's.
 local function scripts_run(path: string, workflow: Workflow): {string}, {string: boolean}
   local walk: Walk = { checkout = false, scripts = {}, actions = {}, env = {} }
   for name, job in pairs(workflow.jobs) do
@@ -1212,15 +1238,31 @@ local function test_a_sparse_checkout_holds_the_local_actions_a_job_uses()
       ".github/scripts/cosmic-driver.sh", 1, true), got)
   got = refusal({ sparse("/.github/\n"), { uses = DRIVER } })
   assert(got:find("does not hold ci, where a step runs", 1, true), got)
-  assert(refusal({ sparse("/ci/\n/.github/scripts/cosmic-driver.sh\n/.github/actions/cosmic-driver/\n"),
-    { uses = DRIVER } }) == "")
+  -- So must what the script says it reads.
+  got = refusal({ sparse("/ci/\n/.github/scripts/cosmic-driver.sh\n/.github/actions/cosmic-driver/\n"), { uses = DRIVER } })
+  assert(got:find("does not hold bin/cosmic-bootstrap, which .github/scripts/cosmic-driver.sh reads", 1, true), got)
+  -- One that does not say is refused, in a sparse checkout alone.
+  local silent = { run = "sh .github/scripts/root-tests.sh" }
+  got = refusal({ sparse("/.github/\n"), silent })
+  assert(got:find(".github/scripts/root-tests.sh runs from a sparse checkout and its `# reads:` lines name nothing", 1, true), got)
+  assert(refusal({ { uses = CHECKOUT }, silent }) == "")
+  assert(refusal({ sparse("/.github/\n"), { env = { KEY = "${{ hashFiles('.github/scripts/root-tests.sh') }}" } } }) == "")
   -- A list in the workflow's env is read as one in the step.
-  local whole = "/ci/\n/.github/scripts/cosmic-driver.sh\n/.github/actions/cosmic-driver/\n"
+  local whole = "/ci/\n/bin/cosmic-bootstrap\n/.github/scripts/cosmic-driver.sh\n/.github/actions/cosmic-driver/\n"
+  assert(refusal({ sparse(whole), { uses = DRIVER } }) == "")
   assert(refusal({ sparse("${{ env.FILES }}"), { uses = DRIVER } }, { FILES = whole }) == "")
   got = refusal({ sparse("${{ env.FILES }}"), { uses = DRIVER } }, { FILES = "/ci/\n" })
   assert(got:find("job j's sparse checkout does not hold .github/actions/cosmic-driver", 1, true), got)
   got = refusal({ sparse("${{ env.ELSEWHERE }}"), { uses = DRIVER } }, { FILES = whole })
   assert(got:find("names env.ELSEWHERE, which no job or workflow sets", 1, true), got)
+end
+
+--- Every `# reads:` line counts, and each path of one is there.
+local function test_a_scripts_reads_are_paths_there_are()
+  local got = reads_of("a.sh", "# reads: ci/ ./bin/zig.pin\nset -eu\n# reads: bin/cosmic-bootstrap\n")
+  assert(table.concat(got, ",") == "ci,bin/zig.pin,bin/cosmic-bootstrap", table.concat(got, ","))
+  local ok, err = pcall(reads_of, "a.sh", "# reads: ci/gone.pin\n")
+  assert(not ok and tostring(err):find("a.sh says it reads ci/gone.pin, which is not there", 1, true) ~= nil, tostring(err))
 end
 
 --- A job whose `run` steps default to a shell of their own -- one that
@@ -1241,8 +1283,8 @@ local function test_a_job_passes_its_shell_to_its_actions()
       end
       for _, step in ipairs(if shell ~= nil then job.steps else {} end) do -- checked: literal_needs_type
         local uses = step.uses
-        local dir = uses is string and uses:match("^%./") and normal(uses) or nil
-        local file = dir and action_file(dir) or nil
+        local dir = (uses is string and uses:match("^%./") and normal(uses)) or nil
+        local file = (dir and action_file(dir)) or nil
         if dir ~= nil and file ~= nil then
           local inputs = read_as(ACTION, file, (assert(Fs.read(file)))).inputs or {}
           if inputs["shell"] ~= nil then
@@ -1432,7 +1474,7 @@ local function test_a_job_moves_its_tree_once_and_puts_it_back_once()
         -- last step it is) comes first.
         local bootstrap = 0
         for i, step in ipairs(steps) do
-          if step.id == "driver" and step.uses == DRIVER or step.id == "setup" and step.uses == LEG_SETUP then
+          if (step.id == "driver" and step.uses == DRIVER) or (step.id == "setup" and step.uses == LEG_SETUP) then
             bootstrap = i
           end
         end
@@ -1863,7 +1905,7 @@ local function test_the_vendor_part_hashes_the_trees_and_records_but_not_the_app
   assert(vendor == "${{ hashFiles('bin/zig.pin', 'build.zig', 'internal/build/aws_lc.zig', 'internal/build/vendor_libs.zig', 'build.zig.zon', 'internal/build/zig.tl', " ..
       "'vendor/**', '!vendor/tzdata/**', '!vendor/cacert/**', '!vendor/onecrl/**', '!vendor/htmx/**', '!vendor/htmx-ext-sse/**', '!vendor/wpt-url/**', '!vendor/html5lib-tokenizer/**', '!vendor/wpt-html-parsing/**', 'patch/**', " ..
       "'core/ares_config.h', 'core/bytes.h', 'core/chars.h', 'core/expat_config.h', " ..
-      "'core/simd_text.cpp', 'core/simd_text.h', 'core/xz_config/**', 'core/vendor_symbols.zig', " ..
+      "'core/simd_text.cpp', 'core/simd_text.h', 'core/vendor_symbols.zig', " ..
       "'core/darwin-compat/**', 'core/checked-libc/**') }}", "the vendor cache hashes different inputs: " .. assert(vendor))
   for _, wanted in ipairs({ "'vendor/**'", "'patch/**'", "'build.zig'", "'internal/build/zig.tl'" }) do
     assert(assert(vendor):find(wanted, 1, true), "the vendor part hashes no " .. wanted .. ": " .. assert(vendor))
@@ -2209,7 +2251,7 @@ local function test_each_kind_of_run_has_its_legs()
   for name, job in pairs(push) do
     local half = train[name] == nil
     for key, value in pairs(job) do
-      assert(half and (key == "name" or key == "shard") or assert(train[name] or train[name .. "-1of2"])[key] == value,
+      assert((half and (key == "name" or key == "shard")) or assert(train[name] or train[name .. "-1of2"])[key] == value,
         "a push runs " .. name .. " otherwise: " .. key)
     end
   end
@@ -2662,8 +2704,8 @@ local function test_a_run_of_a_change_runs_the_checked_phases_in_shares()
   end
   for _, kind in ipairs({ "train", "full", "dispatch" }) do
     for _, entry in ipairs(legs_of(checked, kind)) do
-      assert(entry["phase"] == "checked" and entry["worker"] == "linux-x86_64-checked" or
-          entry["phase"] == "narrowing" and entry["worker"] == "linux-x86_64-checked-narrowing",
+      assert((entry["phase"] == "checked" and entry["worker"] == "linux-x86_64-checked") or
+          (entry["phase"] == "narrowing" and entry["worker"] == "linux-x86_64-checked-narrowing"),
         "a checked job's phase and worker do not match: " .. tostring(entry["phase"]) .. " " .. tostring(entry["worker"]))
     end
   end
@@ -2691,10 +2733,10 @@ local function test_a_run_of_a_change_runs_the_checked_phases_in_shares()
       local phase = assert(entry["phase"])
       local like = manual[assert(entry["name"])] or assert(manual["linux-x86_64-checked-" .. (if phase == "narrowing" then "narrowing-" else "" end) .. "1"])
       for key, value in pairs(like) do
-        assert(entry[key] == value or like["name"] ~= entry["name"] and (key == "name" or key == "shard"),
+        assert(entry[key] == value or (like["name"] ~= entry["name"] and (key == "name" or key == "shard")),
           "a train runs " .. tostring(entry["name"]) .. " otherwise: " .. key)
       end
-      assert(entry["shard"] == "2/4" or whole_suite and phase == "checked", "a train runs another share: " .. tostring(entry["shard"]))
+      assert(entry["shard"] == "2/4" or (whole_suite and phase == "checked"), "a train runs another share: " .. tostring(entry["shard"]))
     end
   end
   local env = map_of(checked.env)
@@ -2738,7 +2780,7 @@ local function test_only_a_push_reports_the_check_main_requires()
   end
   for path, workflow in pairs(decoded_workflows()) do
     for name, job in pairs(workflow.jobs) do
-      assert(job == job_of(ci.jobs, "ci") or path == DIR .. "/ci.yml" and name == "ci" or (job.name or name) ~= "ci",
+      assert(job == job_of(ci.jobs, "ci") or (path == DIR .. "/ci.yml" and name == "ci") or (job.name or name) ~= "ci",
         path .. ": " .. name .. " reports a check named ci")
     end
   end

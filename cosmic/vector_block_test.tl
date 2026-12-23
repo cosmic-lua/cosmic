@@ -326,7 +326,7 @@ local function test_malformed_blocks_are_refused()
     assert(info.dims == 2 and info.storage == storage and info:count() == 3, storage)
     -- Offsets of the sections for three rows.
     local inverse_at = 16 + 3 * 8
-    local codes_at = (inverse_at + 3 * 4 + 7) // 8 * 8
+    local codes_at = ((inverse_at + 3 * 4 + 7) // 8) * 8
     local function with(at: integer, bytes: string): string
       return good:sub(1, at) .. bytes .. good:sub(at + #bytes + 1)
     end
@@ -683,7 +683,7 @@ local function test_an_int8_block_is_scored_by_its_row_headers()
   assert(math.abs(cosine[2].distance - 0.5) < 1e-6, tostring(cosine[2].distance))
   -- |a|^2 + |b|^2 - 2 a.b, of which the first is four times the others.
   local l2 = found("l2")
-  local far = 2 / 127 * math.sqrt(3 * squares)
+  local far = (2 / 127) * math.sqrt(3 * squares)
   assert(#l2 == 2 and l2[1].id == 2 and l2[2].id == 1)
   assert(math.abs(l2[2].distance - far) < 1e-5, tostring(l2[2].distance))
   local _, _ = db:close()

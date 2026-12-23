@@ -39,8 +39,8 @@ local function core_names(): {string}
       return string.char(math.tointeger(tonumber(octal, 8)) or 0)
     end)
     local there, _ = sys.stat(point)
-    if there ~= nil and there.kind == "file" and (there.dev == core.dev and there.ino == core.ino or
-        core_name ~= nil and point:match("/(core%-[^/]+)$") == core_name) then
+    if there ~= nil and there.kind == "file" and ((there.dev == core.dev and there.ino == core.ino) or
+        (core_name ~= nil and point:match("/(core%-[^/]+)$") == core_name)) then
       out[#out + 1] = point
     end
   end

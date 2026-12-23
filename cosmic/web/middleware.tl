@@ -95,7 +95,7 @@ function Middleware.access_log(opts?: Middleware.AccessLogOptions): Types.Middle
         end
         local client = req.client
         line = ("%s %s %d %dms %s client=%s"):format(req.method, path, res.status,
-          elapsed // 1000000, size_of(res), client and client.host or "-")
+          elapsed // 1000000, size_of(res), (client and client.host) or "-")
       end
       sink:line(line)
       return res

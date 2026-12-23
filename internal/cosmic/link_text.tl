@@ -7,6 +7,7 @@
 --- resolves to is [`internal.build.link_resolve`]'s.
 ---
 --- See [`internal.build.links`] for the forms a link takes and what is prose.
+--- @computes
 
 local String = require("cosmic.string")
 
@@ -234,7 +235,7 @@ local function interrupts(content: string, within: boolean): boolean
     return content:match("^[-+*][ \t]+%S") ~= nil or content:match("^1[.)][ \t]+%S") ~= nil
   end
   local marker = content:match("^[-+*]") or content:match("^%d%d?%d?%d?%d?%d?%d?%d?%d?[.)]")
-  return marker ~= nil and content:sub(#marker + 1):match("^[ \t]") ~= nil or content == marker
+  return (marker ~= nil and content:sub(#marker + 1):match("^[ \t]") ~= nil) or content == marker
 end
 
 --- The number of `>` a line is quoted to, what follows them and the
@@ -402,14 +403,14 @@ local function visible_of(text: string): string, {integer: boolean}
     local column = raw - shift
     local content = rest:sub(from)
     local hidden = false
-    if in_comment and (blank or depth >= comment_depth and column >= comment_base) then
+    if in_comment and (blank or (depth >= comment_depth and column >= comment_base)) then
       hidden = true
       in_comment = line:find("-->", 1, true) == nil
     elseif fence ~= nil and depth > fence_depth and
         (fence_depth > 0 or indent_of(line) - (least or 0) >= fence_base) then
       -- A `>` in the fence's container, past its quote, is its code.
       hidden = true
-    elseif fence ~= nil and (blank or depth == fence_depth and column >= fence_base) then
+    elseif fence ~= nil and (blank or (depth == fence_depth and column >= fence_base)) then
       hidden = true
       local closer = content:match("^" .. fence:sub(1, 1) .. "+")
       if closer ~= nil and #closer >= #fence and column - fence_base < 4 and
@@ -462,7 +463,7 @@ local function visible_of(text: string): string, {integer: boolean}
           while not thematic(content) do
             local marker = content:match("^[-+*]") or content:match("^%d%d?%d?%d?%d?%d?%d?%d?%d?[.)]")
             local after = if marker ~= nil then content:sub(#marker + 1) else "" end
-            if marker == nil or after ~= "" and after:match("^[ \t]") == nil then
+            if marker == nil or (after ~= "" and after:match("^[ \t]") == nil) then
               break
             end
             local reached, past = indent_of(after, raw + #marker)
@@ -697,12 +698,12 @@ local function scan(text: string, continues: {integer: boolean}, spans?: mut {li
       end
       at = past
     elseif c == "[" then
-      at = link_at(at) or at + 1
+      at = link_at(at) or (at + 1)
     end
     at = text:find("[\\`%[]", at)
   end
   table.sort(out, function(a: link_text.Link, b: link_text.Link): boolean
-    return a.line < b.line or a.line == b.line and a.column < b.column
+    return a.line < b.line or (a.line == b.line and a.column < b.column)
   end)
   return out
 end

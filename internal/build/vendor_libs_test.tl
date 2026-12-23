@@ -162,7 +162,7 @@ end
 --- A tree with each of the key's inputs, and its manifest.
 local function tree(tmp: string): string, string
   local root = tmp .. "/tree"
-  for _, dir in ipairs({ "/bin", "/internal/build", "/core/darwin-compat/SystemConfiguration", "/core/xz_config",
+  for _, dir in ipairs({ "/bin", "/internal/build", "/core/darwin-compat/SystemConfiguration",
       "/patch/zig-lib/std" }) do
     assert(Fs.mkdirs(root .. dir))
   end

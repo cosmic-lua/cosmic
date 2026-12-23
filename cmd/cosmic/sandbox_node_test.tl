@@ -109,7 +109,7 @@ local function test_a_node_is_up_before_the_program_and_closed_after_it(tmp: str
   local code, _, what = through(tmp .. "/node", {})
   -- What the node says as the program runs waits for its end.
   assert(code == 4 and what == "joining up run close mid-run", what)
-  assert(assert(sys.stat(tmp .. "/node")).mode & 0x1ff == 0x1c0, "the keys' directory is not its user's alone")
+  assert((assert(sys.stat(tmp .. "/node")).mode & 0x1ff) == 0x1c0, "the keys' directory is not its user's alone")
   -- Let go: the next run has it.
   assert(through(tmp .. "/node", {}) == 4)
 end

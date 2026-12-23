@@ -432,13 +432,13 @@ local function unsafe_parent(parent: string): string
   end
   local me = sys.getuid()
   if st.uid ~= me then return parent .. ": another user owns it, so what is in it stays" end
-  if st.mode & 0x12 ~= 0 then
+  if (st.mode & 0x12) ~= 0 then
     return parent .. ": other users can write it, so what is in it stays"
   end
   local above, above_trouble = sys.stat(Fs.dirname(parent))
   if above == nil then return Fs.dirname(parent) .. ": " .. above_trouble end
   -- In a sticky directory (0x200) no one else can rename or remove this user's.
-  if (above.uid ~= me and above.uid ~= 0) or (above.mode & 0x12 ~= 0 and above.mode & 0x200 == 0) then
+  if (above.uid ~= me and above.uid ~= 0) or ((above.mode & 0x12) ~= 0 and (above.mode & 0x200) == 0) then
     return Fs.dirname(parent) .. ": other users can write it, so what is in " .. parent .. " stays (`chmod go-w` it)"
   end
   return ""

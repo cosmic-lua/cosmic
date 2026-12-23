@@ -496,7 +496,7 @@ function Orchestration.bound_lines(name: string, elapsed_ns: integer, bound_ns: 
   assert(bound_ns > 0, "a fixture's bound is more than nothing")
   local what = kind or "fixture"
   local second = Clock.seconds(1)
-  local share = elapsed_ns * 100 // bound_ns
+  local share = (elapsed_ns * 100) // bound_ns
   local said = tostring(elapsed_ns // second) .. " s of its " .. tostring(bound_ns // second) ..
     " s bound (" .. tostring(share) .. "%)"
   local lines: mut {string} = { what .. ": " .. name .. ": took " .. said }
@@ -2168,19 +2168,18 @@ function Orchestration.seed_compiles(env: {string:string},
       return false, path .. ": not a " .. (if kind == "dir" then "directory" else kind end)
     end
     if st.uid ~= sys.getuid() then return false, path .. ": owned by another user" end
-    if st.mode & 0x12 ~= 0 then
+    if (st.mode & 0x12) ~= 0 then
       return false, path .. ": writable by its group or others"
     end
   end
-  if assert(Fs.status(destination)).exists then
-    return false, destination .. ": already exists"
-  end
   local db, open_trouble = Sqlite.open(source)
   if db == nil then return false, source .. ": " .. open_trouble.message end
-  local quoted = (destination:gsub("'", "''"))
-  local copied, copy_trouble = db:exec("VACUUM INTO '" .. quoted .. "'")
+  local copied, copy_trouble = db:snapshot(destination)
   local _, _ = db:close()
-  if not copied then return false, source .. ": " .. tostring(copy_trouble) end
+  if not copied then
+    if copy_trouble.errno == sys.EEXIST then return false, destination .. ": already exists" end
+    return false, source .. ": " .. tostring(copy_trouble)
+  end
   return true, ""
 end
 

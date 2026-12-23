@@ -79,8 +79,8 @@ local function doc_start(tokens: Lexer.Tokens, i: integer, comments: {Lexer.Comm
   local floor = if i > 1 then Lexer.yend(tokens, i - 1) else 0 end
   local from = #comments + 1
   for k = #comments, 1, -1 do
-    local comment = comments[k]
-    if comment == nil or comment.y ~= line or comment.y <= floor then
+    local comment = comments[k]!
+    if comment.y ~= line or comment.y <= floor then
       break
     end
     from = k
@@ -111,7 +111,7 @@ function Equiv.read(source: string, name: string, dialect: Ast.Dialect): Equiv.S
   end
   local shebang: string? = nil
   if source:sub(1, 2) == "#!" then
-    shebang = source:sub(1, (source:find("[\r\n]", 3) or #source + 1) - 1)
+    shebang = source:sub(1, (source:find("[\r\n]", 3) or (#source + 1)) - 1)
   end
   local side: Equiv.Side = {
     trouble = trouble, shebang = shebang, tokens = tokens, kept = {}, comments = {}, operators = {}, shape = "",

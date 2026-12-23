@@ -246,8 +246,8 @@ local function test_the_inline_test_of_a_class_agrees_with_the_hook()
   local function check(value: any, fits: boolean, said: string)
     local before = BoundariesFixture.violations_met()
     worker.cross(text, value)
-    assert((BoundariesFixture.violations_met() > before) == not fits, "the hook on " .. said)
-    assert(inline(hooks, value) == not fits, "the inline test on " .. said)
+    assert((BoundariesFixture.violations_met() > before) == (not fits), "the hook on " .. said)
+    assert(inline(hooks, value) == (not fits), "the inline test on " .. said)
   end
   for _, name in ipairs({ "m.File", "m.Other" }) do
     check(instance(name), true, name)
@@ -265,7 +265,7 @@ local function test_the_inline_test_of_a_class_agrees_with_the_hook()
   assert(BoundariesFixture.violations_met() == before + 1 and #worker.violations() == #met, "the row of a class is counted again")
   local named_row = false
   for _, each in ipairs(met) do
-    named_row = named_row or each.actual == "class m.Third" and each.declared == "string|class m.File|class m.Other"
+    named_row = named_row or (each.actual == "class m.Third" and each.declared == "string|class m.File|class m.Other")
   end
   assert(named_row, "a row names the class of the value")
   -- A class whose module loaded before the hooks were defined.

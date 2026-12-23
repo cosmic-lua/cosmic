@@ -103,6 +103,68 @@ local function test_a_guide_entry_with_companions_may_read_tmp(dir: string)
   assert(#found > 0 and found[1]:find("Fs", 1, true) ~= nil, table.concat(found, "\n"))
 end
 
+--- The `file=` blocks of an example are compiled as the project they are: each requires another, a template among them, and
+--- a finding is told at the guide's own line.
+local function test_a_guide_s_file_blocks_are_compiled_as_a_project(dir: string)
+  local function guide(count: string, called: string, markup: string): string
+    return source(
+      "# Fixture", "",
+      "```teal file=site/page.tl",
+      "--- What a page shows.",
+      "local record Site",
+      "  record Page",
+      "    count: integer",
+      "  end",
+      "end",
+      "return Site",
+      "```", "", "```teal file=pages/home.tmpl",
+      "{{type Page from site.page}}",
+      markup,
+      "```", "", "```teal file=main_test.tl",
+      "local Home = require(\"pages.home\")",
+      "",
+      "local function test_home()",
+      "  print(Home." .. called .. "({ count = " .. count .. " }))",
+      "end",
+      "```", "", "```teal", "print(tmp)", "```")
+  end
+  local found = found_in_guide(dir, guide("1", "render", "<p>{{.count}}</p>"))
+  assert(#found == 0, table.concat(found, "\n"))
+  found = found_in_guide(dir, guide("\"one\"", "render", "<p>{{.count}}</p>"))
+  assert(#found > 0 and table.concat(found, "\n"):find("\ndoc/guides/fixture%.md:22:%d+: .*%(in main_test%.tl%)") ~= nil,
+    table.concat(found, "\n"))
+  found = found_in_guide(dir, guide("1", "rendered", "<p>{{.count}}</p>"))
+  assert(#found > 0 and table.concat(found, "\n"):find("\ndoc/guides/fixture%.md:22:%d+: ") ~= nil, table.concat(found, "\n"))
+  -- A field the template's type has not, at the template's own line.
+  found = found_in_guide(dir, guide("1", "render", "<p>{{.total}}</p>"))
+  assert(#found > 0 and table.concat(found, "\n"):find("\ndoc/guides/fixture%.md:15:%d+: [^\n]*%(in pages/home%.tmpl%)") ~= nil, table.concat(found, "\n"))
+  -- What the template's compiler refuses.
+  found = found_in_guide(dir, guide("1", "render", "<p>{{if}}</p>"))
+  assert(#found == 1 and found[1]:find("^doc/guides/fixture%.md:15:.*%(in pages/home%.tmpl%)$") ~= nil,
+    table.concat(found, "\n"))
+end
+
+--- A file of a guide opens with its own doc block, so a `#!` line or a `--- @public` there is read as in a file; one that
+--- is no source is not compiled; the last of two of one path stands.
+local function test_a_guide_s_file_blocks_are_read_as_files(dir: string)
+  local found = found_in_guide(dir, source(
+    "# Fixture", "",
+    "```teal file=main.tl", "#!/usr/bin/env cosmic", "local n: string = 1", "print(n)", "```", "",
+    "```teal file=notes.txt", "not (Teal", "```", "",
+    "```teal file=held.d.tl", "--- @kind binding", "local record held", "  size: integer", "end", "return held", "```", "",
+    "```teal file=main.tl", "#!/usr/bin/env cosmic", "print(\"hi\")", "```", "",
+    "```teal", "print(tmp)", "```"))
+  assert(#found == 0, table.concat(found, "\n"))
+  -- What the checker refuses of a declaration is told, though a declaration writes no Lua.
+  for _, wrong in ipairs({ ": integer", "Nope" }) do
+    found = found_in_guide(dir, source(
+      "# Fixture", "",
+      "```teal file=held.d.tl", "--- @kind binding", "local record held", "  size: " .. wrong, "end", "return held", "```", "",
+      "```teal", "print(tmp)", "```"))
+    assert(table.concat(found, "\n"):find("doc/guides/fixture.md:6:9: ", 1, true) ~= nil, table.concat(found, "\n"))
+  end
+end
+
 --- The text shown is the one function, so a call of a sibling example
 --- (`Example.other`), which the reader has not copied, is refused.
 local function test_an_example_calling_a_sibling_is_refused(dir: string)

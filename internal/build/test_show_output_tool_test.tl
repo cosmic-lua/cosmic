@@ -52,7 +52,7 @@ local function beneath(text: string, head: string): string
   local at = assert(text:find(head, 1, true), head .. " is not in: " .. text)
   local rest = text:sub(at)
   local stop = rest:find("\ntest: ", 2, true)
-  return stop and rest:sub(1, stop) or rest
+  return (stop and rest:sub(1, stop)) or rest
 end
 
 --- A passing test's output is shown beneath it with the flag and is not

@@ -1208,7 +1208,7 @@ end
 local function test_the_working_database_is_read_through_a_map(tmp: string)
   local handle = assert(work.open(tmp))
   local size = support.nth(assert(handle.db:rows("PRAGMA mmap_size")), 1):integer(1)
-  assert(size >= 1 << 30, "the map holds " .. tostring(size) .. " bytes")
+  assert(size >= (1 << 30), "the map holds " .. tostring(size) .. " bytes")
   assert(work.close(handle))
 end
 

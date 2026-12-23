@@ -125,7 +125,7 @@ local function parse(pattern: string, mount: boolean): Parsed?, string
   local seen: mut {string:boolean} = {}
   local at = 1
   while at <= #rest + 1 do
-    local slash = rest:find("/", at, true) or #rest + 1
+    local slash = rest:find("/", at, true) or (#rest + 1)
     local piece = rest:sub(at, slash - 1)
     if piece == "" then return nil, "the pattern holds an empty segment" end
     if parsed.wild then return nil, "'*name' must be the last segment" end

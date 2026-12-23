@@ -272,7 +272,7 @@ function Seatbelt.compile(policy: rules.Policy, opts?: Seatbelt.Options): (Seatb
   end
   local grants: mut {rules.Grant} = {}
   local directories: mut {string:boolean} = {}
-  local paths = opts and opts.paths or {}
+  local paths = (opts and opts.paths) or {}
   local function add(path: string, letters: string): string
     local held = paths[path]
     if held == nil then
@@ -635,6 +635,11 @@ function Seatbelt.resolve(policy: rules.Policy, base?: string, core?: string, da
       local reached = PlantedLink.walk(from_base(at), roots)
       if reached.refused ~= "" then return reached.refused end
       walked = reached.real
+      if walked == nil then
+        -- Not there when it was walked: one there by now was not judged.
+        local now, trouble = sys.realpath(from_base(at))
+        return if now == nil then trouble else "it was not there when it was walked" end
+      end
     end
     local real = walked
     if real == nil then
@@ -670,7 +675,7 @@ function Seatbelt.resolve(policy: rules.Policy, base?: string, core?: string, da
     end
   end
   local policy_database = setup.database
-  for _, name in ipairs({ core or "", database or "", policy_database and policy_database.path or "" }) do
+  for _, name in ipairs({ core or "", database or "", (policy_database and policy_database.path) or "" }) do
     if name ~= "" then
       local trouble = look(name, name, true)
       if trouble ~= "" then return refuse(string.format("%q", name) .. ": " .. trouble) end

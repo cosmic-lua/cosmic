@@ -1778,7 +1778,7 @@ end
 local function owned_dir(path: string): boolean
   local st, _ = sys.lstat(path)
   if st == nil or st.kind ~= "dir" or not owned(path) then return false end
-  return st.mode & 0x12 == 0
+  return (st.mode & 0x12) == 0
 end
 
 --- Where tailscaled listens by default under `root` ("" for /), looked
