@@ -2078,6 +2078,181 @@ local function test_an_owned_descriptor_ready_between_waits_wakes_the_next_one()
   assert(spent < Clock.ms(150), "the run spent " .. tostring(spent) .. " ns of CPU asleep")
 end
 
+--- A lock is given in the order it was asked for, and to one task at a time.
+local function test_a_lock_is_held_by_one_task_at_a_time()
+  local lock = Poll.lock("someone holds it")
+  local order: mut {integer} = {}
+  local holding = 0
+  Poll.run(function()
+    assert(lock:acquire())
+    for i = 1, 5 do
+      Poll.spawn(function()
+        assert(lock:acquire())
+        holding = holding + 1
+        assert(holding == 1, "two tasks hold the lock")
+        assert(Clock.sleep(0))
+        order[#order + 1] = i
+        holding = holding - 1
+        lock:release()
+      end)
+    end
+    assert(Clock.sleep(0))
+    assert(#order == 0, "a held lock was given")
+    lock:release()
+  end)
+  assert(table.concat(order, " ") == "1 2 3 4 5", table.concat(order, " "))
+end
+
+--- The turn passes to the next task where the one it was offered is cancelled or killed: it is never lost.
+local function test_a_lock_offered_to_a_task_that_ends_goes_to_the_next()
+  for _, how in ipairs({ "cancelled first", "cancelled after", "killed first", "killed after" }) do
+    local lock = Poll.lock("someone holds it")
+    local got = false
+    Poll.run(function()
+      assert(lock:acquire())
+      local first = Poll.spawn(function()
+        if lock:acquire() then lock:release() end
+      end)
+      local second = Poll.spawn(function()
+        got = lock:acquire() == true
+      end)
+      assert(Clock.sleep(0))
+      if how:find("after", 1, true) ~= nil then lock:release() end
+      if how:find("killed", 1, true) ~= nil then first:kill() else first:cancel() end
+      if how:find("first", 1, true) ~= nil then lock:release() end
+      local ok, why = second:join(Clock.seconds(5))
+      assert(ok, how .. ": " .. words(why))
+    end)
+    assert(got, how)
+  end
+end
+
+--- A task that lets a lock go and asks for it again at once waits its turn behind those that asked before.
+local function test_a_lock_asked_for_again_at_once_goes_to_the_one_that_waits()
+  local lock = Poll.lock("someone holds it")
+  local order: mut {string} = {}
+  Poll.run(function()
+    assert(lock:acquire())
+    Poll.spawn(function()
+      assert(lock:acquire())
+      order[#order + 1] = "waiter"
+      assert(Clock.sleep(0))
+      lock:release()
+    end)
+    assert(Clock.sleep(0))
+    lock:release()
+    assert(lock:acquire())
+    order[#order + 1] = "again"
+    lock:release()
+  end)
+  assert(table.concat(order, " ") == "waiter again", table.concat(order, " "))
+end
+
+--- A task cancelled as it waits for a lock does not have it, and says why.
+local function test_a_cancelled_wait_for_a_lock_leaves_it_held()
+  local lock = Poll.lock("someone holds it")
+  Poll.run(function()
+    assert(lock:acquire())
+    local kind: string? = nil
+    local waiter = Poll.spawn(function()
+      local ok, why = lock:acquire()
+      if not ok then kind = why.kind end
+    end)
+    assert(Clock.sleep(0))
+    waiter:cancel()
+    assert(waiter:join())
+    assert(kind == "cancelled", tostring(kind))
+    lock:release()
+  end)
+end
+
+--- A lock and a flight belong to no run: they are used outside one, and in one run after another.
+local function test_a_lock_and_a_flight_belong_to_no_run()
+  local lock, flight = Poll.lock("someone holds it"), Poll.flight("someone is at it")
+  local function used()
+    assert(lock:acquire())
+    lock:release()
+    assert(flight:wait_out())
+    do
+      local _ <close> = flight:begin()
+      assert(flight:under_way())
+    end
+    assert(not flight:under_way())
+  end
+  used()
+  Poll.run(used)
+  Poll.run(used)
+  assert(lock:acquire())
+  local ok, why = lock:acquire()
+  assert(not ok and words(why) == "someone holds it", words(why))
+  lock:release()
+  Test.raises(function() lock:release() end, "a lock no one holds")
+  local _ <close> = flight:begin()
+  ok, why = flight:wait_out()
+  assert(not ok and words(why) == "someone is at it", words(why))
+  do
+    local _ <close> = flight:begin()
+  end
+  assert(flight:under_way(), "the work ended with the second of two that do it")
+end
+
+--- Work that one run leaves under way is waited on in the next, and by no coroutine of a task's own.
+local function test_a_flight_begun_in_one_run_is_waited_on_in_the_next()
+  local flight = Poll.flight("someone is at it")
+  local begun: mut {Defer} = {}
+  Poll.run(function() begun[1] = flight:begin() end)
+  Poll.run(function()
+    coroutine.wrap(function()
+      local ok, why = flight:wait_out()
+      assert(not ok and words(why) == "someone is at it", words(why))
+    end)()
+    local waiter = Poll.spawn(function() assert(flight:wait_out()) end)
+    assert(Clock.sleep(0))
+    -- Closed twice, it ends once.
+    Array.at(begun, 1).run()
+    Array.at(begun, 1).run()
+    do
+      local _ <close> = flight:begin()
+      assert(flight:under_way())
+    end
+    assert(waiter:join(Clock.seconds(5)))
+  end)
+end
+
+--- Every task that waits on a flight goes on as it ends, though the task whose work it was is killed; a cancelled one goes on first.
+local function test_a_flight_wakes_those_that_wait_however_it_ends()
+  for _, how in ipairs({ "ends", "killed" }) do
+    local flight = Poll.flight("someone is at it")
+    local woken, cut = 0, 0
+    Poll.run(function()
+      local at_work = Poll.spawn(function()
+        local _ <close> = flight:begin()
+        local _, _ = Clock.sleep(if how == "ends" then Clock.ms(5) else Clock.seconds(60) end)
+      end)
+      assert(Clock.sleep(0))
+      local tasks: mut {Poll.Task} = {}
+      for i = 1, 3 do
+        tasks[i] = Poll.spawn(function()
+          local ok, why = flight:wait_out()
+          if ok then
+            woken = woken + 1
+          elseif why.kind == "cancelled" then
+            cut = cut + 1
+          end
+        end)
+      end
+      assert(Clock.sleep(0))
+      Array.at(tasks, 2):cancel()
+      assert(Array.at(tasks, 2):join())
+      assert(cut == 1 and woken == 0 and flight:under_way())
+      if how == "killed" then at_work:kill() end
+      assert(Array.at(tasks, 1):join(Clock.seconds(5)))
+      assert(Array.at(tasks, 3):join(Clock.seconds(5)))
+    end)
+    assert(woken == 2 and not flight:under_way(), how)
+  end
+end
+
 --- A [`Poll.Waiters`] outlives the run its waits are made in, wakes every wait, and fails as it says it does.
 local function test_waiters_belong_to_no_run()
   local waiters = Poll.waiters("no task to wait in")
