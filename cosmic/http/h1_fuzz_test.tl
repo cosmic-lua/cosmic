@@ -48,19 +48,19 @@ local class Pieces is Connection.Carrier
     return self:close()
   end
 
-  function shutdown(self, _: Stream.Shutdown): boolean, string
-    return true, ""
+  function shutdown(self, _: Stream.Shutdown): (true) | (nil, Failure)
+    return true
   end
 
   function set_timeout(self, _: integer?)
   end
 
-  function peer(self): Net.Address?, string
-    return nil, "none"
+  function peer(self): (Net.Address) | (nil, Failure)
+    return nil, Failure.new("none")
   end
 
-  function address(self): Net.Address?, string
-    return nil, "none"
+  function address(self): (Net.Address) | (nil, Failure)
+    return nil, Failure.new("none")
   end
 
   function peer_user(self): (integer) | (nil, Failure)

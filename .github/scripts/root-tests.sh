@@ -23,10 +23,11 @@ status=0
 # internal/build/workflows_test.tl holds this one to) fail a test that skips
 # for want of one of them, such as a root worker.
 COSMIC_TEST_LEG=linux-x86_64-root \
-COSMIC_TEST_PROMISES=root,sandbox,landlock,userns,nest,path:/bin/sh,loopback \
+COSMIC_TEST_PROMISES=root,sandbox,landlock,userns,nest,path:/bin/sh,path:/usr/bin/setpriv,loopback \
 timeout 900 "$tool" test cosmic/child_policy_cosmic_test.tl cosmic/child_policy_user_test.tl \
   cosmic/child_policy_root_user_test.tl cosmic/child_policy_isolate_test.tl \
   cosmic/child_policy_grants_test.tl cosmic/child_policy_overflow_link_test.tl \
+  cosmic/tailscale_owner_test.tl \
   cmd/cosmic/sandbox_seal_tool_test.tl cmd/cosmic/sandbox_nest_tool_test.tl \
   cmd/cosmic/sandbox_test.tl:test_explain_prints_the_layers_and_starts_nothing \
   ci/bootstrap_test.tl:test_a_stamp_another_user_owns_is_not_taken \

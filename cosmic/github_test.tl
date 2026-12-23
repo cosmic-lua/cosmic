@@ -320,7 +320,7 @@ local function test_download_asset_asks_the_api_by_id()
   assert(how.follow == true and how.max_redirects == 1 and how.classical == true)
   local protocols = how.redirect_protocols or {}
   assert(#protocols == 1 and protocols[1] == "https")
-  assert((how.digests or {})["sha256"] == "aa")
+  assert((how.digests or {})["sha256"] == "aa" and how.max_bytes == asset.size)
   local _, mismatch = Github.download_asset("ghs_x", repo, asset, "o/tool", opts, "aa")
   assert(mismatch ~= nil and mismatch.kind == "mismatch" and mismatch.message:find("tool", 1, true) ~= nil,
     tostring(mismatch))

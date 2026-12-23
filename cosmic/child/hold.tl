@@ -15,6 +15,7 @@ local type Seatbelt = require("cosmic.sandbox.seatbelt")
 local sys = require("cosmic.sys")
 local type TsStatus = require("cosmic.tailscale.node")
 local type raw_process = require("internal.cosmic.process")
+local holders = require("internal.cosmic.holders")
 local raw = require("internal.cosmic.process")
 
 --- The unprivileged user and group a root caller's program runs as.
@@ -776,33 +777,28 @@ local SHARED_CORES <const> = "/run/cosmic-sandbox-cores"
 --- set forward by more than this makes every copy no process runs stale.
 local UNUSED_S <const> = 30 * 24 * 3600
 
---- Whether a process `procs` can see runs the file `st` names (its
---- /proc/<pid>/exe is that file): a child of a root caller's start runs
---- its copy again by path, and Landlock holds its grant to that inode,
---- so a copy a live process runs is kept however old its date. A process
---- in a pid namespace `procs` does not show is not seen.
-local function run_by_any(st: sys.Stat, procs: string): boolean
-  local pids, _ = Fs.list(procs)
-  for _, pid in ipairs(pids or {}) do
-    if pid:find("^%d+$") ~= nil then
-      local exe, _ = sys.stat(procs .. "/" .. pid .. "/exe")
-      if exe ~= nil and exe.ino == st.ino and exe.dev == st.dev then return true end
-    end
-  end
-  return false
-end
-
 --- Removes from `dir` each copy of a core (a regular file named
 --- `core-...`) but `keep` that no start dated for thirty days before
---- `now`, in seconds, and that no process `procs` (/proc) shows runs;
---- and the staged copies of starts that died, by their staged name or
---- the name [`Fs.write`] writes it under first. It is what [`shared_core`]
---- calls under its lock, where every start dates the copy it runs and
---- stages its copy. Nothing else in `dir` is touched -- no link, no
+--- `now`, in seconds, and that no process `procs` (/proc) shows runs
+--- ([`internal.cosmic.holders`]): a child of a root caller's start runs
+--- its copy again by path, and Landlock holds its grant to that inode,
+--- so a copy a live process runs is kept however old its date, and every
+--- copy where `procs` shows no process. A process in a pid namespace
+--- `procs` does not show is not seen. It also removes the staged copies
+--- of starts that died, by their staged name or the name [`Fs.write`]
+--- writes it under first. It is what [`shared_core`] calls under its
+--- lock, where every start dates the copy it runs and stages its copy.
+--- Nothing else in `dir` is touched -- no link, no
 --- directory -- and nothing here fails a start: what cannot be removed
 --- stays. Returns the names it removed.
 function Hold.retire_copies(dir: string, keep: string, now: integer, procs: string): {string}
   local removed: mut {string} = {}
+  --- Whether no process runs the copy at `path`, as far as can be told. Asked anew for each old copy, of which there
+  --- are few.
+  local function free(path: string): boolean
+    local running = holders.programs(procs)
+    return running ~= nil and holders.holder_of(path, running) == nil
+  end
   local names, _ = Fs.list(dir)
   for _, name in ipairs(names or {}) do
     -- A start stages under the lock this runs under, so a staged name left is a dead start's.
@@ -812,7 +808,7 @@ function Hold.retire_copies(dir: string, keep: string, now: integer, procs: stri
       local path = dir .. "/" .. name
       local st, _ = sys.lstat(path)
       if st ~= nil and st.kind == "file" and
-          (staged or now - st.mtime > UNUSED_S and not run_by_any(st, procs)) then
+          (staged or now - st.mtime > UNUSED_S and free(path)) then
         local gone, _ = sys.unlink(path)
         if gone then removed[#removed + 1] = name end
       end

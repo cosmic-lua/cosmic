@@ -7,9 +7,9 @@
 # started, rebuilds itself when older than the tree (AGENTS.md, step 3).
 #
 # Where there is no tool yet it runs `bin/zig build boot` first, its
-# output on stderr, and exits with a failed boot's status; with
-# COSMIC_AUTO_BOOT=0 it refuses instead, exiting 3, as the tool does
-# when it would have to boot.
+# output on stderr; with COSMIC_AUTO_BOOT=0 it refuses instead. Either
+# way, no tool is exit 3, as `cosmic help exit` has it, whatever a failed
+# boot's own status was; one a signal ended keeps its status.
 set -eu
 
 # ${0%/*}, not dirname(1): a fork less on every call.
@@ -94,7 +94,11 @@ keep_output() {
 }
 
 if [ -z "$record" ] || ! kept_output; then
-  output=$("$root/bin/cosmic-bootstrap" --standalone "$root/internal/build/paths.tl" "$root")
+  output=$("$root/bin/cosmic-bootstrap" --standalone "$root/internal/build/paths.tl" "$root") || {
+    status=$?
+    [ "$status" -ge 128 ] || status=3
+    exit "$status"
+  }
   [ -z "$record" ] || keep_output
 fi
 tool=$output/bin/cosmic
@@ -118,11 +122,12 @@ if [ ! -x "$tool" ]; then
           grep -Eq '^.+:[0-9]+:[0-9]+: '; then
       printf 'bin/cosmic: internal/build/zig.tl is in ci/bootstrap-files.txt, so it runs on the release ci/cosmic-driver.pin names, not on the tree, and that release'\''s checker refuses it (bin/cosmic-bootstrap --standalone --check internal/build/zig.tl lists what; the check is stricter than a run): where the tree changed an API it uses, keep the old call, or a shape both the pinned release and the tree accept, until the pin moves (doc/contributing.md, "moving the driver pin")\n' >&2
     fi
+    [ "$status" -ge 128 ] || status=3
     exit "$status"
   fi
   if [ ! -x "$tool" ]; then
     printf 'bin/cosmic: bin/zig build boot wrote no tool at %s\n' "$tool" >&2
-    exit 1
+    exit 3
   fi
 fi
 exec "$tool" "$@"

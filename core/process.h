@@ -94,6 +94,10 @@ int cosmic_open_process (lua_State *L);
  * it reads is not known (core/store.h's `cosmic_store_observe_all`). */
 void cosmic_observe_started (lua_State *L, const char *path);
 
+/* Removes what `fd` holds by the name it has now: [`cosmic.sys`]'s
+ * `remove_held` (core/syscalls_fs.c). 0, or an errno. */
+int cosmic_remove_held (int fd, const char *path);
+
 /* Records the working directory the runtime was entered in, for
  * `relaunch`'s `cwd`. */
 void cosmic_process_entered (void);

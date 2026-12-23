@@ -32,6 +32,7 @@ local build_paths = require("internal.build.paths")
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
+local exit_status = require("internal.build.exit_status")
 local Fs = require("cosmic.fs")
 local gen_syscalls = require("internal.build.gen_syscalls")
 local Proc = require("cosmic.proc")
@@ -133,6 +134,13 @@ local function host_only_tool(): boolean
   return prefix ~= nil and artifact.host_only(prefix)
 end
 
+--- The command that builds the checked core and its tool, run as `zig`, of the cores the running tool carries, as
+--- [`reboot.boot_command`] is.
+function reboot.sanitized_command(zig: string): {string}
+  if host_only_tool() then return { zig, "build", "sanitized" } end
+  return { zig, "build", "sanitized", "-Dboot-cores=all" }
+end
+
 --- What a tool stale against the core says when it does not boot.
 local function core_refusal(): string
   return "the tool is stale; run " ..
@@ -152,8 +160,8 @@ local foreign_refusal = "this cosmic is stale against the tree and is not " ..
 -- TODO: once a sanitized tool builds into a directory of its own, let it rebuild itself there.
 local function sanitized_refusal(): string
   return "the sanitized tool is stale or unsettled against the tree, and it rebuilds nothing, " ..
-    "since that would write the build directory another run may be using; run bin/zig build sanitized" ..
-    (if host_only_tool() then "" else " -Dboot-cores=all" end)
+    "since that would write the build directory another run may be using; run " ..
+    table.concat(reboot.sanitized_command("bin/zig"), " ")
 end
 
 --- Whether `tool`, the path the running tool was started as (by default this process's), is the checked suite's
@@ -1040,14 +1048,18 @@ local function boot(root: string, argv: {string}, host_only: boolean, why: strin
   if rebuild_lock.holds(root) then
     boot_environment = rebuild_lock.hand(run_in, root)
   end
+  -- The mark an earlier boot's stage left would say that this one's refused the tree where it never ran.
+  local mark = build_paths.resolve(root).refused
+  local _, _ = Fs.remove(mark)
   local result, trouble = Child.run(reboot.boot_command(root .. "/bin/zig", host_only),
     { timeout_ns = Child.FOREVER, cwd = root, env = boot_environment, stdout = 2 })
   if result == nil then
     return command .. ": " .. tostring(trouble), false
   end
-  -- internal/build/zig.tl's `refused_status`: the boot's stage, seeded or zig's, refused the tree and said why. This file
-  -- cannot require that one, which runs on the pinned release.
-  if result.code == 5 then
+  -- The boot's stage, seeded or zig's, refused the tree and said why (internal/build/zig.tl's `refused_status`). With no
+  -- mark, it is internal/build/zig.tl that the pinned release refused.
+  local marked, _ = Fs.status(mark)
+  if result.code == exit_status.uncompiled and marked ~= nil and marked.exists then
     return command .. " refused the tree with its own checker, as it said above; fix that and run this again", true
   end
   if not result.ok then

@@ -137,7 +137,7 @@ local function sweep(directory: string, keep: string)
       local st, _ = Fs.stat(path)
       if st ~= nil and now - st.mtime > OLD_SECONDS then old = true end
       local gone, _ = Proc.gone(pid)
-      if pid == sys.getpid() or old or gone then
+      if pid == sys.getpid() or old or gone == true then
         local _, _ = Fs.remove(path)
       end
     end

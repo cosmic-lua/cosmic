@@ -70,10 +70,8 @@ local record Driver
   --- A line that refuses a module, and what it tells: an error or a warning, how many errors a line has
   --- ([`Ceilings.Count`]), or neither, where another part of the build words it.
   --
-  -- TODO: give a problem to the lines that have none and name a place in their text (`file:line:` or `file:line:column:`),
-  -- which the editor, a guide's lines and [`Pipeline.implied`] read back out of it: the breaches of
-  -- [`SyntaxContracts.check`], once it returns their places; the refusals of [`ProjectRefusals.check`], once
-  -- [`ProjectRefusals.places`] has a code, a fix and a length for each; and the untyped calls the pipeline judges.
+  -- TODO: give a problem to the refusals of [`TreeProgram.splice`] (a call of [`Shape.record_of`]), which name a place in their
+  -- text alone (`file:line:`), once the resolvers of the calls return the place, the code and the fix of each.
   record Told
     --- The line as a build prints it.
     text: string
@@ -301,6 +299,9 @@ local record Driver
   --- ([`Driver.Outcome.text`]), as [`SourceParse.placed`] tells one.
   placed: function(result: Outcome, offset: integer, length: integer): SourceParse.Placed
 
+  --- `problem`, whose place is one of the text `result`'s tree was read from, at the place it is in the file.
+  filed: function(result: Outcome, problem: Problem): Problem
+
   --- `words`, a message or a fix of the checker's, with each place they name (`declared at 3:14`, "nested in `R` (3:14)")
   --- told as the line and column `place` returns for it.
   retold: function(words: string, place: function(y: integer, x: integer): (integer, integer)): string
@@ -443,6 +444,12 @@ end
 
 function Driver.placed(result: Driver.Outcome, offset: integer, length: integer): SourceParse.Placed
   return stepped(result.source, SourceParse.placed(result.splices, result.source.text, offset, length))
+end
+
+function Driver.filed(result: Driver.Outcome, problem: Driver.Problem): Driver.Problem
+  if not moved(result) then return problem end
+  local at = Driver.placed(result, problem.offset, problem.length)
+  return { ...problem, y = at.y, x = at.x, offset = at.offset, length = at.length, tree_offset = problem.offset }
 end
 
 function Driver.retold(words: string, place: function(y: integer, x: integer): (integer, integer)): string

@@ -28,7 +28,7 @@ local function test_a_cancelled_relay_ends_its_program_and_restores_the_terminal
       local result, run_why = TermRelay.run({ "/bin/sh", "-c", "echo up; read x; echo more" },
         { timeout_ns = Clock.seconds(60) }, { input = caller.slave, output = caller.slave, error = caller.slave })
       assert(result == nil, "the cancelled run answered a result")
-      answer = run_why
+      answer = run_why.kind
     end)
     local shown = ""
     while shown:find("up", 1, true) == nil do
@@ -40,11 +40,11 @@ local function test_a_cancelled_relay_ends_its_program_and_restores_the_terminal
     -- A second run would save the raw mode as the terminal's own.
     local second, second_why = TermRelay.run({ "/bin/sh", "-c", "echo two" }, { timeout_ns = Clock.seconds(10) },
       { input = caller.slave, output = caller.slave, error = caller.slave })
-    assert(second == nil and second_why:find("another run of this process holds its terminal", 1, true) ~= nil, second_why)
+    assert(second == nil and tostring(second_why):find("another run of this process holds its terminal", 1, true) ~= nil, second_why)
     runner:cancel()
     assert(runner:join(Clock.seconds(20)))
   end)
-  assert(ticks > 0 and answer == Poll.CANCELLED, answer)
+  assert(ticks > 0 and answer == "cancelled", answer)
   assert(termios.same(assert(sys.tcgetattr(caller.slave)), before, assert(sys.uname()).sysname), "the terminal was not put back")
   assert(sys.close(caller.slave))
   assert(sys.close(caller.master))
