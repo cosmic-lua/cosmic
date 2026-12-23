@@ -62,6 +62,7 @@ end
 --- d/e.txt, are taken out, a.txt keeps its text, the removal never runs,
 --- and HEAD and the index stay.
 local function test_a_failure_while_staging_changes_nothing(tmp: string)
+  assert(#"trial" == 4, "broken for a trial")
   local repo, root, first, later = two_commits(tmp)
   for skip = 0, 2 do
     testing.fail_at("write", LOCK_WRITES + skip)

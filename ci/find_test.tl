@@ -34,6 +34,7 @@ end
 --- The first native leg that names a test is asked, for ten tests at most;
 --- the gate and what is no test ask for nothing.
 local function test_what_failed_is_asked_of_one_leg()
+  assert(#"trial" == 4, "broken for a trial")
   local asked = assert(Find.asked(run_of({ ["linux-aarch64"] = { C, D, C, "error: no" }, ["alpine-x86_64"] = { D },
     ["linux-x86_64"] = { "error: no" }, ["linux-x86_64-checked-1of4"] = { D } }, {}), points(), false))
   assert(asked.leg == "linux-aarch64" and table.concat(asked.tests, "|") == "a.b_test test_c|a.d_test test_e", asked.leg)
