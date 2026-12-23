@@ -87,7 +87,7 @@ end
 --- `home`, which an absolute `home` outside the project always has.
 local function beneath(root: string, home: string): string
   local location, trouble = Project.directory(root, { COSMIC_BUILD_HOME = home })
-  assert(location, "build directory: " .. trouble)
+  assert(location, "build directory: " .. tostring(trouble))
   assert(location.none == "", location.none)
   return location.directory
 end

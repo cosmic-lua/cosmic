@@ -150,6 +150,40 @@ assert(released ~= 0)]])
   assert(assert(h:wait()).ok)
 end
 
+--- A child that reads nothing of its stdin, a stream.
+local function idle(): Child.Handle
+  return start('assert(require("cosmic.clock").sleep(require("cosmic.clock").seconds(20)))',
+    { timeout_ns = Clock.seconds(20), stdin = "stream" })
+end
+
+--- A write to the child's stdin that a signal ended with a part of it written ends the stream; one of which nothing went does
+--- not, so the next is tried.
+local function test_a_write_a_signal_ended_part_way_ends_the_stdin_stream()
+  local guard = assert(Signal.guard())
+  assert(sys.kill(sys.getpid(), sys.SIGTERM))
+  do
+    local h <close> = idle()
+    local stdin = assert(h.stdin_stream)
+    local ok, why = stdin:write(("x"):rep(1 << 20))
+    assert(not ok and why.kind == "cancelled", tostring(why))
+    local again, same = stdin:write("y")
+    assert(not again and same == why, tostring(same))
+  end
+  local h <close> = idle()
+  local stdin = assert(h.stdin_stream)
+  -- so small a write goes whole or not at all
+  local piece = ("x"):rep(512)
+  local full: Failure? = nil
+  while full == nil do
+    local ok, why = stdin:write(piece)
+    if not ok then full = why end
+  end
+  local again, other = stdin:write(piece)
+  assert(not again and other.kind == "cancelled" and other ~= full, tostring(other))
+  local released, _ = guard:release()
+  assert(released == sys.SIGTERM)
+end
+
 local function test_invalid_bounds_and_sink_mapping_consume_nothing()
   local h <close> = start('assert(require("cosmic.fs").put(1, "safe"))')
   local out = Stream.collect()

@@ -505,7 +505,7 @@ local function address_of(run: Running, name: string, kind: Wire.Kind, port: int
   end
   local chosen, trouble = Address.permitted(answers, port, grants, run.own)
   if chosen == nil then
-    return { addresses = {}, refused = refusal(("%s: %s"):format(shown, trouble), 403, "not_allowed") }
+    return { addresses = {}, refused = refusal(("%s: %s"):format(shown, tostring(trouble)), 403, "not_allowed") }
   end
   local addresses: mut {string} = {}
   for i, answer in ipairs(chosen) do

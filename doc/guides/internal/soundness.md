@@ -35,59 +35,21 @@ for the hole and nothing else.
 ## what a checked run finds
 
 A checked run (`cosmic test --check-types`) finds a false type where a
-test narrowed a place, at a typed parameter, and at most returns and
-writes of a record's field. [`doc/testing.md`] has the limits. Of the
-open programs:
+test narrowed a place, at a typed parameter, at the declaration of a
+`local` that has a type or takes what a function of the Lua library
+returns, and at most
+returns and writes of a record's field. [`doc/testing.md`] has the
+limits. Of the open programs:
 
 - it fails the fixed field.
-- it reports the comparator and both computed patterns, and fails
-  nothing.
+- it reports the comparator, the computed pattern, the large float and
+  the field that is never given, and fails nothing.
 - it misses the coroutine, because it does not check a parameter of the
   type `Yielder` (`lang-boundaries-thread-kind-for-coroutine`).
 - it misses the chunk of `load`, because Lua loaded at run time holds no
   check.
-- it misses the others, because it checks neither the value of a `local`
-  that declares its type nor what a function of the Lua library returns
-  (`lang-checked-run-declared-locals`).
 
 ## open
-
-### a fixed field is a view of a field that changes
-
-Todo `lang-fixed-field-view-of-a-mut-field`. The record of a literal
-with no type has a `mut` field where the program assigns one. It is
-below a declared record whose field is fixed, and a test of a fixed
-field holds across a call. So the call can write nil, or another member
-of a union, through the literal's own name.
-
-```teal file=fixed_view.tl
-local record Job
-  note: string?
-end
-
-local function note(): string?
-  return "by size"
-end
-
-local function read(job: Job, run: function()): string
-  if job.note ~= nil then
-    run()
-    return job.note
-  end
-  return ""
-end
-
-local mine = { note = note() }
-print(type(read(mine, function() mine.note = nil end)))
-```
-
-```sh
-cosmic fixed_view.tl
-```
-
-```output
-nil
-```
 
 ### a field of a module is read and never given
 
@@ -110,33 +72,6 @@ cosmic static_field.tl
 
 ```output
 nil
-```
-
-### a comparator of table.sort that shortens the array is given nil
-
-Todo `lang-sort-comparator-shortens-the-array`. `table.sort` reads
-elements by the length it took at the start.
-
-```teal file=sort_shrinks.tl
-local xs: mut {integer} = { 4, 3, 2, 1 }
-local _, _ = pcall(function()
-  table.sort(xs, function(a: integer, b: integer): boolean
-    if math.type(a) ~= "integer" then
-      print(type(a), type(b))
-      error("stop")
-    end
-    xs[#xs] = nil
-    return a < b
-  end)
-end)
-```
-
-```sh
-cosmic sort_shrinks.tl
-```
-
-```output
-nil	number
 ```
 
 ### math.floor and math.ceil return a float past the integers
@@ -232,6 +167,42 @@ string
 ```
 
 ## closed
+
+### a fixed field is a view of a field that changes
+
+The record of a literal with no type has a `mut` field where the program
+assigns one. A test of a fixed field holds across a call. So where the
+type of the field may be tested (a union, an optional or an enum), such
+a record is not below one that declares the field fixed: the call could
+write another member through the literal's own name.
+
+```teal file=fixed_view.tl
+local record Job
+  note: string?
+end
+
+local function note(): string?
+  return "by size"
+end
+
+local function read(job: Job, run: function()): string
+  if job.note ~= nil then
+    run()
+    return job.note
+  end
+  return ""
+end
+
+local mine = { note = note() }
+print(type(read(mine, function() mine.note = nil end)))
+```
+
+```sh
+cosmic fixed_view.tl # exits 4
+```
+
+```output
+```
 
 ### a function stored first in an untyped table reads itself
 
@@ -360,6 +331,30 @@ cosmic next_field_kind.tl
 
 ```output
 number	string
+```
+
+### a comparator of table.sort that shortens the array is given nil
+
+Lua takes the length of the list once and sorts in place. So a
+comparator that took elements away was given nil. `table.sort` now sorts
+a copy and writes it back.
+
+```teal file=sort_shrinks.tl
+local xs: mut {integer} = { 4, 3, 2, 1 }
+table.sort(xs, function(a: integer, b: integer): boolean
+  if math.type(a) ~= "integer" then print(type(a), type(b)) end
+  xs[#xs] = nil
+  return a < b
+end)
+print(table.concat(xs, " "))
+```
+
+```sh
+cosmic sort_shrinks.tl
+```
+
+```output
+1 2 3 4
 ```
 
 ### gsub calls a function with fewer strings than it takes

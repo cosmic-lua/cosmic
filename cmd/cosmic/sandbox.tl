@@ -432,7 +432,9 @@ local function policy_of(request: Request, database: string?): Sandbox.Policy?, 
   end
   local json, json_why = Json.encode_any(fields)
   if json == nil then return nil, tostring(json_why) end
-  return PolicyJson.decode(json)
+  local policy, trouble = PolicyJson.decode(json)
+  if policy == nil then return nil, tostring(trouble) end
+  return policy, ""
 end
 
 --- `path` from `cwd` (this process's own directory where nil).

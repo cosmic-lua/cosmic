@@ -26,7 +26,7 @@ function Example.directory()
   assert(inside.directory == "" and inside.none ~= "")
   local refused, why = Project.directory(dir .. "/notes", { COSMIC_BUILD_HOME = "builds" })
   print(refused, why)
-  assert(refused == nil and why == "COSMIC_BUILD_HOME=builds is not an absolute path")
+  assert(refused == nil and tostring(why) == "COSMIC_BUILD_HOME=builds is not an absolute path")
   assert(Fs.remove_tree(dir))
 end
 

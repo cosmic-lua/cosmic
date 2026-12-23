@@ -158,8 +158,11 @@ local CHUNK <const> = 16384
 local REALM <const> = "cosmic tailscale proxy"
 local target <const> = Front.target
 local send <const> = Front.send
---- What a refusal of [`Proxy.tailnet`] says, which [`failed`] looks for.
+--- What a refusal of [`Proxy.tailnet`] says.
 local OUTSIDE <const> = "the proxy reaches the tailnet alone"
+--- The `code` of such a refusal ([`Proxy.is_outside`]): below 0, as no HTTP status is, so a dial that failed
+--- on an HTTP answer of 403 is not taken for it, and its host dialed on the machine's own network ([`Proxy.or_direct`]).
+local OUTSIDE_CODE <const> = -403
 --- The ranges of Tailscale's addresses, as [`cosmic.tailnet`] reads them.
 local TAILSCALE_V4 <const> = assert(Ip.prefix("100.64.0.0/10"))
 local TAILSCALE_V6 <const> = assert(Ip.prefix("fd7a:115c:a1e0::/48"))
@@ -195,10 +198,10 @@ function Proxy.tailnet(node: Proxy.Node, suffix?: function(): string): Proxy.Dia
       if tail ~= "" and (name == tail or name:sub(-#tail - 1) == "." .. tail) then
         return nil, Failure.new("no node or service of the tailnet is named " .. host)
       end
-      return nil, Failure.new(host .. " is no name of the tailnet (" .. OUTSIDE .. ")")
+      return nil, Failure.coded(host .. " is no name of the tailnet (" .. OUTSIDE .. ")", OUTSIDE_CODE)
     end
     if not on_tailnet(address) then
-      return nil, Failure.new(address .. " is no address of the tailnet (" .. OUTSIDE .. ")")
+      return nil, Failure.coded(address .. " is no address of the tailnet (" .. OUTSIDE .. ")", OUTSIDE_CODE)
     end
     return node:dial(address, port, { timeout_ns = timeout_ns })
   end
@@ -440,14 +443,14 @@ end
 --- Whether `why` is [`Proxy.tailnet`]'s refusal of a host that is not
 --- the tailnet's.
 function Proxy.is_outside(why: Failure): boolean
-  return why.message:find(OUTSIDE, 1, true) ~= nil
+  return why.kind == "library" and why.code == OUTSIDE_CODE
 end
 
 --- The refusal that tells of a dial to `host` that failed with `why`.
 local function failed(why: Failure): Front.Refusal
   local words = tostring(why)
   if Proxy.is_outside(why) then return Front.refusal(words, 403, "not_allowed") end
-  if why.message == Poll.TIMEOUT then return Front.unreached(words, why.message) end
+  if why.kind == "timeout" then return Front.unreached(words, Poll.TIMEOUT) end
   -- The client chose the host's name, whose words must not choose the
   -- reply: a message that names it (cut short, from a further proxy) gives
   -- no cause, and the cause of any other is past its last ": ". No host
@@ -569,9 +572,12 @@ function Proxy.through(address: Net.Address, password?: string): Proxy.Dial
     local deadline = Clock.monotonic_ns() + timeout_ns
     local conn, gone = Net.connect(address, { timeout_ns = timeout_ns })
     if conn == nil then return nil, Failure.within(gone, "the tailnet proxy") end
-    local function fail(why: string): (Net.Conn) | (nil, Failure)
+    local function failed_by(why: Failure): (Net.Conn) | (nil, Failure)
       local _, _ = conn:close()
-      return nil, Failure.new(why)
+      return nil, why
+    end
+    local function fail(why: string): (Net.Conn) | (nil, Failure)
+      return failed_by(Failure.new(why))
     end
     local named = target(host, port)
     if named:find("[%c ]") ~= nil then
@@ -584,10 +590,10 @@ function Proxy.through(address: Net.Address, password?: string): Proxy.Dial
     local head = ""
     while head:sub(-4) ~= "\r\n\r\n" do
       local left = deadline - Clock.monotonic_ns()
-      if left <= 0 then return fail(Poll.TIMEOUT) end
+      if left <= 0 then return failed_by(Failure.timeout(Poll.TIMEOUT)) end
       conn:set_timeout(left)
       local byte, why = conn:read(1)
-      if byte == nil then return fail(why.message) end
+      if byte == nil then return failed_by(why) end
       if byte == false or #head > ANSWER_MOST then
         return fail("the tailnet proxy gave no answer")
       end
@@ -595,8 +601,9 @@ function Proxy.through(address: Net.Address, password?: string): Proxy.Dial
     end
     local status, reason = head:match("^HTTP/1%.%d (%d%d%d) ?([^\r]*)")
     if status == nil then return fail("the tailnet proxy gave no answer") end
-    if status == "403" and reason!:find(OUTSIDE, 1, true) == nil then
-      return fail(host .. ": " .. OUTSIDE)
+    if status == "403" then
+      local said = if reason!:find(OUTSIDE, 1, true) ~= nil then reason! else host .. ": " .. OUTSIDE end
+      return failed_by(Failure.coded(said, OUTSIDE_CODE))
     end
     if status ~= "200" then return fail(reason!) end
     conn:set_timeout(nil)

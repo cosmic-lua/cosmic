@@ -171,15 +171,10 @@ const core_sources = [_][]const u8{
 ///
 /// Only a quoted `#include` of a name is followed: one of a macro, a
 /// `..` path, or an angle-bracket name that is a header of core/ fails the
-/// build, naming the line. Debug information names the copy, which is
-/// there to read, and whose path ends in the tree's own (`.../core/x.c`):
-/// [`core/coverage_map.zig`] maps a line back to the tree by it. The
-/// checked core's sanitizer names the tree's `core/x.c` (`checked_flags`)
-/// -- except in an unnamed type's name, which holds the copy's path, so
-/// the core's own C names its types.
-// TODO: name the tree's file in a compile's error, not its copy in the
-// cache: clang has no flag remapping a diagnostic's path, so bin/zig
-// would rewrite zig's output, `<cache>/o/<digest>/` to the tree's root.
+/// build, naming the line. A copy names itself by the file's path in the
+/// tree ([`under`]), so a compile's error, the lines of the debug information,
+/// which [`core/coverage_map.zig`] reads, and the checked core's sanitizer all
+/// name `core/x.c`.
 const Own = struct {
     b: *std.Build,
     /// Each source file copied so far, by its path in the tree, to the
@@ -338,6 +333,68 @@ const Own = struct {
         return done;
     }
 
+    /// The text of `path`, a C file of the tree, as its copy holds it
+    /// ([`under`]).
+    fn named(own: *Own, path: []const u8) []const u8 {
+        const b = own.b;
+        const source = own.text(path).?;
+        const out = b.allocator.alloc(u8, source.len) catch @panic("OOM");
+        if (!under(b.fmt("#line 1 \"{s}\"\n", .{path}), source, out))
+            fail(path, 1, "begin this file with a comment that says what it is, at least 20 characters longer than its path (build.zig's Own.under)");
+        return out;
+    }
+
+    /// Writes `source`, a C file, to `out`, as long, under `directive`, a
+    /// `#line` that names the file, so that whatever the compiler says of a
+    /// copy, in an error, debug information or a sanitizer's report, names
+    /// the tree's file. zig prints an error's line from the file it names,
+    /// at the byte the error is at in the copy, so the directive's length is
+    /// taken out of the file's first comment; an error above that comment
+    /// is shown with another line's text. False where no comment starts a
+    /// line, or the first that does is too short.
+    fn under(directive: []const u8, source: []const u8, out: []u8) bool {
+        if (out.len < directive.len) return false;
+        var open: usize = 0;
+        while (true) {
+            open = std.mem.indexOfNonePos(u8, source, open, " ") orelse return false;
+            if (std.mem.startsWith(u8, source[open..], "/*")) break;
+            const end = std.mem.indexOfScalarPos(u8, source, open, '\n') orelse return false;
+            // A comment opened at a line's end may hold any later line.
+            const line = source[open..end];
+            if (std.mem.lastIndexOf(u8, line, "/*")) |at| if (std.mem.indexOfPos(u8, line, at + 2, "*/") == null) return false;
+            open = end + 1;
+        }
+        open += 2;
+        const close = std.mem.indexOfPos(u8, source, open, "*/") orelse return false;
+        @memcpy(out[0..directive.len], directive);
+        var at = directive.len;
+        var left = directive.len;
+        for (source, 0..) |byte, from| {
+            if (left > 0 and from >= open and from < close and byte != '\n') {
+                left -= 1;
+            } else {
+                if (at == out.len) return false;
+                out[at] = byte;
+                at += 1;
+            }
+        }
+        return left == 0;
+    }
+
+    comptime {
+        // The lines keep their numbers, and the code its place in the file.
+        const directive = "#line 1 \"a.c\"\n";
+        const source = "#include <b.h>\n/* what it\n * is, at length */\nint c;\n";
+        var out: [source.len]u8 = undefined;
+        std.debug.assert(under(directive, source, &out));
+        std.debug.assert(std.mem.eql(u8, &out, directive ++ "#include <b.h>\n/*\n at length */\nint c;\n"));
+        // No code is taken for a comment, and none is cut.
+        for ([_][]const u8{ "// core/*.c, and so on\nint c; /* d */\n", "int c; /* a comment that is long */\n", "int c; /* a\n/* comment that is long */\n", "/* short */\nint c;\n", "/* x */\n", "" }) |refused| {
+            var unused: [64]u8 = undefined;
+            std.debug.assert(!under(directive, refused, unused[0..refused.len]));
+        }
+    }
+
     fn lessThan(_: void, x: []const u8, y: []const u8) bool {
         return std.mem.lessThan(u8, x, y);
     }
@@ -349,7 +406,7 @@ const Own = struct {
         if (own.roots.get(path)) |found| return found;
         const files = b.addWriteFiles();
         const closed = own.closure(path);
-        for (closed.files) |name| _ = files.addCopyFile(b.path(name), name);
+        for (closed.files) |name| _ = files.add(name, own.named(name));
         for (closed.forwards) |forward|
             _ = files.add(forward.at, b.fmt("#include \"{s}\"\n", .{forward.relative}));
         const copied = files.getDirectory();
@@ -731,9 +788,8 @@ pub fn build(b: *std.Build) void {
     );
     // Its tool carries the release cores the boot's does (`-Dboot-cores`),
     // so a host-only one waits for the host's alone.
-    // TODO: split this boot into a stage and an assembly as the release
-    // one is, once a cold `bin/zig build sanitized` shows the checked core
-    // linked well before the cores it waits for: nothing measures that yet.
+    // One run, not a stage and an assembly as the release boot is: from a
+    // cold cache the split took 208 s, and this 203 s.
     const checked_boot = b.addRunArtifact(checked);
     checked_boot.addArg("--boot");
     checked_boot.addDirectoryArg2(b.path("."), .{});
@@ -1139,11 +1195,6 @@ fn observedCore(
     write_map.addArg("write");
     write_map.addFileArg2(first.getEmittedBin(), .{});
     const map = write_map.addOutputFileArg2("coverage_map.c", .{});
-    // Where each file the core observes was compiled from: a copy holds
-    // the headers it includes.
-    for (ownCoreFiles(b, configuration, false)) |path| {
-        write_map.addDirectoryArg2(sources.own.root(path), .{});
-    }
     const second = core(b, target_record, configuration, target, sources, vendor, false, .{ .map = map });
     const check_map = b.addRunArtifact(mapper);
     check_map.addArg("check");
@@ -1397,11 +1448,8 @@ fn core(
     // COSMIC_CHECKED gives the checked core's own C its instruments:
     // core/memory.h's counted allocator and core/fault.h's fault points.
     // Every other core compiles both to the plain call they wrap.
-    // Its sanitizer's reports name a file by its last two components,
-    // `core/x.c`, rather than the copy it was compiled from ([`Own`]).
     const checked_flags = core_flags ++ lua_checks ++ [_][]const u8{
         "-DCOSMIC_CHECKED",
-        "-fsanitize-undefined-strip-path-components=-2",
     };
     const checked_observed_flags = checked_flags ++ observed;
     const own_flags: []const []const u8 = switch (native_coverage) {

@@ -791,8 +791,8 @@ end
 local record DialOptions
   --- As [`SocketOptions.max_message_bytes`].
   max_message_bytes?: integer
-  --- As [`SocketOptions.timeout_ns`]; for [`WebSocket.connect`], each
-  --- name lookup and connect too.
+  --- As [`SocketOptions.timeout_ns`]; for [`WebSocket.connect`], the
+  --- lookup and the connecting together too.
   timeout_ns?: integer
   --- As [`SocketOptions.compress`].
   compress?: Compression
@@ -806,6 +806,10 @@ local record DialOptions
   --- The TLS client for a `wss://` URL ([`Tls.client`]'s defaults when
   --- nil).
   tls?: Tls.Client
+  --- Whether [`WebSocket.connect`] is to reach a public address alone,
+  --- for a URL that is not trusted, as [`Net.DialOptions.public_only`] says. A redirect is
+  --- never followed, so the one connection is all there is to check.
+  public_only?: boolean
 end
 
 --- Which end of a connection a [`Socket`] is: a client masks what it
@@ -1175,7 +1179,7 @@ end
 
 --- Opens a socket to `url`, `ws://` (or `wss://`, over TLS), as
 --- [`WebSocket.client`] does over a connection to its host: looks the
---- host up and tries each of its addresses in turn. Nil and a
+--- host up and races its addresses, as [`Net.dial`] does. Nil and a
 --- [`Failure`] where no connection is made or the handshake fails. A
 --- URL with a fragment, or of another scheme, fails. It goes through no
 --- proxy: where the proxy variable of the URL's scheme is set, `http_proxy`
@@ -1186,6 +1190,9 @@ end
 function WebSocket.connect(url: string, opts?: DialOptions): (Socket) | (nil, Failure)
   opts = opts or {}
   check_options(opts.max_message_bytes, opts.timeout_ns, 2)
+  if opts.public_only ~= nil and type(opts.public_only) ~= "boolean" then
+    error("websocket: opts.public_only must be a boolean", 2)
+  end
   local parts, why = Url.parse(url)
   if parts == nil then return nil, Failure.within(why, "websocket") end
   if parts.scheme ~= "ws" and parts.scheme ~= "wss" then
@@ -1209,6 +1216,7 @@ function WebSocket.connect(url: string, opts?: DialOptions): (Socket) | (nil, Fa
   end
   local default_port = DEFAULT_PORTS[parts.scheme]
   local port: integer = parts.port or default_port or 0
+  if port == 0 then return nil, Failure.new("websocket: port 0: there is no such port") end
   local name = if parts.host:find(":", 1, true) ~= nil then "[" .. parts.host .. "]" else parts.host end
   local host = if port == default_port then name else name .. ":" .. tostring(port) end
   local query = parts.query
@@ -1224,21 +1232,12 @@ function WebSocket.connect(url: string, opts?: DialOptions): (Socket) | (nil, Fa
     end
   end
   local timeout_ns = opts.timeout_ns or Clock.seconds(30)
-  local found, resolve_why = Net.resolve(parts.host, { timeout_ns = timeout_ns })
-  if found == nil then
-    return nil, Failure.within(resolve_why, "websocket: looking up " .. parts.host)
-  end
-  local last: Failure = Failure.new("websocket: " .. parts.host .. " has no address")
-  for _, resolved in ipairs(found) do
-    -- A DNS answer for *.localhost must not lead off the machine.
-    if not local_only or Ip.loopback(resolved.address) then
-      local conn, connect_why = Net.connect(Net.tcp(resolved.address, port),
-        { timeout_ns = timeout_ns, tls = client, server_name = if client ~= nil then parts.host else nil end })
-      if conn ~= nil then return WebSocket.client(conn, host, target, opts) end
-      last = Failure.within(connect_why, "websocket")
-    end
-  end
-  return nil, last
+  -- A DNS answer for *.localhost must not lead off the machine.
+  local addresses = if local_only and Ip.address(parts.host) == nil then { "127.0.0.1", "::1" } else nil end
+  local conn, connect_why = Net.dial(parts.host, port, { timeout_ns = timeout_ns, tls = client, addresses = addresses,
+    public_only = opts.public_only })
+  if conn == nil then return nil, Failure.within(connect_why, "websocket: cannot connect") end
+  return WebSocket.client(conn, host, target, opts)
 end
 
 return WebSocket

@@ -213,7 +213,7 @@ local function test_a_zone_is_read_only()
   rawset(ny as {string:string}, "name", "X][!evil=1") -- checked: cast_refused
   assert(Time.format_rfc3339(0, ny, { zone_name = true }) ==
       "1969-12-31T19:00:00-05:00[America/New_York]")
-  rawset(ny as {string:any}, "name", nil) -- checked: array_of_optional, cast_refused*2
+  rawset(ny as {string:any}, "name", nil) -- checked: array_of_optional, cast_refused
   assert(ny.name == "America/New_York")
 end
 

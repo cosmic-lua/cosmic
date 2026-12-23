@@ -245,6 +245,11 @@ local function test_functions_nested_in_loops_are_checked_in_time_that_does_not_
   accepted(source .. inner .. close)
 end
 
+local function test_an_inserted_call_whose_type_nothing_fixes_is_told_once()
+  local r = Programs.run("local function mk<T>(): {T}\n  return {}\nend\nlocal b = {}\ntable.insert(b, mk())\n")
+  assert(Programs.codes(r) == "cannot_infer", Programs.codes(r))
+end
+
 local function test_a_passed_table_takes_the_type_the_parameter_wants()
   accepted("local function fill(t: mut {string})\n  t[#t + 1] = \"a\"\nend\nlocal out = {}\nfill(out)\n")
 end

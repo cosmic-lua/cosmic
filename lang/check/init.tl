@@ -217,7 +217,8 @@ local record Check
     --- The typed boundaries the program declares, in source order ([`Check.Boundary`]): the parameters of every function
     --- whose body was checked, bar the variadic one, a `self`, one whose type is `any`, and one with no type written (a function
     --- literal that takes its parameters' types from where it is passed), the values a `return` of a declared list gives,
-    --- and the fields of a record, class or interface an assignment writes.
+    --- the fields of a record, class or interface an assignment writes, and the locals of a `local` that declares its types
+    --- or takes what a function of the Lua library returns.
     boundaries: {Boundary}
     --- The type of each expression that was typed, by the id of its node (empty where the check was asked not to keep them,
     --- `typed` false; kept by default): the type report the readers of the build take ([`internal.build.driver`]). A name, a
@@ -464,7 +465,7 @@ local function apply_call(ctx: Ctx, node: Ast.Call, ft: Type, expected: Type?): 
   end
   ctx.cands, ctx.cand_node = nil, nil
   -- The read of a field callee was the last member read, and left its declaration's module.
-  local module = if ctx.member_node == callee then ctx.member_module elseif callee.kind == "Name" and
+  local module = if ctx.member_node == peel(callee) then ctx.member_module elseif callee.kind == "Name" and
       callee.binding == nil then Naming.GLOBALS else "" end
   local callee_text = text_of(ctx, callee)
   if (callee.kind == "Name") and callee.binding == nil then
@@ -1167,6 +1168,52 @@ local function tie_locals(ctx: Ctx, s: Ast.Local, vals: Values, errors: integer)
   end
 end
 
+--- Whether the value of `e` is one the checker has seen the kind of: a literal, which no code can make lie.
+local function literal_kind(e: Ast.Exp): boolean
+  local k = e.kind
+  return k == "Nil" or k == "Boolean" or k == "Integer" or k == "Float" or k == "String" or k == "Table" or k == "FunctionLit"
+end
+
+--- Whether `e` calls a function of the Lua library by its global name: `next(t)`, `math.floor(x)`. `pcall` and `xpcall`
+--- return what the function they are given does, which is checked at its own `return`.
+local function calls_library(e: Ast.Exp): boolean
+  local call = peel(e)
+  if call.kind ~= "Call" then
+    return false
+  end
+  local callee = peel(call.callee)
+  while callee.kind == "Field" do
+    callee = peel(callee.object)
+  end
+  return callee.kind == "Name" and callee.binding == nil and callee.text ~= "pcall" and callee.text ~= "xpcall"
+end
+
+--- Lists the names of the `local` `s` a checked run checks once it has run ([`Check.Boundary`]): each that declares its
+--- type, and each that takes what a function of the Lua library returns, whose type is only declared. A name given a
+--- literal is not.
+local function local_boundaries(ctx: Ctx, s: Ast.Local, wants: {integer: Type})
+  if ctx.quiet > 0 then
+    return
+  end
+  local at, y = Lexer.offset(ctx.tokens, s.first), Lexer.y(ctx.tokens, s.first)
+  for i, b in ipairs(s.bindings) do
+    local value = s.values[math.min(i, #s.values)]
+    local want = wants[i]
+    if want == nil and value ~= nil and calls_library(value) then
+      want = ctx.vars[b.id]
+    end
+    -- `local _, _ = f()`: the name is the later one's.
+    local hidden = false
+    for j, other in ipairs(s.bindings) do
+      hidden = hidden or (j > i and other.name == b.name)
+    end
+    if value ~= nil and want ~= nil and want.tag ~= "any" and not hidden and not (i <= #s.values and literal_kind(value)) then
+      ctx.boundaries[b.id] = { id = s.id, role = "local", name = b.name, param = i, owner = "", type = want,
+        optional = false, at = at, y = y }
+    end
+  end
+end
+
 --- `local a, b: T, U = f(), g()`.
 local function local_statement(ctx: Ctx, s: Ast.Local)
   local n = #s.bindings
@@ -1296,6 +1343,7 @@ local function local_statement(ctx: Ctx, s: Ast.Local)
   if counted and next(wants) == nil then
     tie_locals(ctx, s, vals, reported)
   end
+  local_boundaries(ctx, s, wants)
 end
 
 --- The type of `object` to write a member of, after reporting what it may not be.
@@ -1318,12 +1366,6 @@ local function inits_module(ctx: Ctx, s: Ast.Assign, target: Ast.Field): boolean
   end
   ctx.initialized[target.name] = true
   return true
-end
-
---- Whether the value of `e` is one the checker has seen the kind of: a literal, which no code can make lie.
-local function literal_kind(e: Ast.Exp): boolean
-  local k = e.kind
-  return k == "Nil" or k == "Boolean" or k == "Integer" or k == "Float" or k == "String" or k == "Table" or k == "FunctionLit"
 end
 
 --- The type a write of the field `name` of a value of the union `base` puts in: each member is a record or a class that
@@ -1356,6 +1398,19 @@ local function union_field_fixed(ctx: Ctx, target: Ast.Exp, base: Types.Union)
       "every member", { show(ctx, base) })
 end
 
+--- Reports the write `target` of the field `name`, of type `t`, that the declaration of `base` does not declare `mut`.
+local function report_fixed(ctx: Ctx, target: Ast.Exp, base: Types.Named, name: string, t: Type)
+  local owner = quoted(Naming.owner(base.decl))
+  local written = "`mut " .. name .. (if t.open == 0 then ": " .. show(ctx, t) else "" end) .. "`"
+  local another = "make a new " .. owner
+  report(ctx, "field_fixed", target, quoted(Naming.owner(base.decl) .. "." .. name) .. " is fixed: it is not declared `mut`",
+    if Types.shape_record(base.decl) then "declare a record (`local record R ... end`) with " .. written ..
+        ", and name it in place of the braces, or " .. another elseif not Naming.fixed(ctx, base.decl.module) then
+      "declare " .. written .. " in " .. owner .. ", or " .. another elseif base.value then
+      "keep the value in a local of your own: a program does not change what a library holds" else another end,
+    { show(ctx, base) })
+end
+
 --- The place `target` writes, reporting what may not be written. It is the `at`th target of the statement `s`, which `removes`
 --- if it is the only one and gives it a literal nil. A write to an array that is no append, or is one in a statement that runs `runs_code`, is left in `pending`.
 local function place_of_target(ctx: Ctx, s: Ast.Assign, target: Ast.Exp, at: integer, removes: boolean, runs_code: boolean,
@@ -1380,11 +1435,7 @@ local function place_of_target(ctx: Ctx, s: Ast.Assign, target: Ast.Exp, at: int
       if fixed and Types.inferred_record(base.decl) then
         TableLiterals.fixed(ctx, target, base, target.name)
       elseif fixed then
-        report(ctx, "field_fixed", target, quoted(Types.decl_name(base.decl) .. "." .. target.name) .. " is fixed: it is not declared `mut`",
-          (if Types.shape_record(base.decl) then "declare a record (`local record R ... end`) with `mut " .. target.name ..
-              ": " .. show(ctx, field.type) .. "`, and name it in place of the braces" else "declare `mut " .. target.name ..
-              ": " .. show(ctx, field.type) .. "` in " .. quoted(Types.decl_name(base.decl)) end) ..
-            ", or make a new " .. quoted(Types.decl_name(base.decl)), { show(ctx, base) })
+        report_fixed(ctx, target, base, target.name, field.type)
       end
       local want = put_in(ctx, base, field.type)
       local value = s.values[at]
@@ -1498,12 +1549,7 @@ local function place_of_target(ctx: Ctx, s: Ast.Assign, target: Ast.Exp, at: int
           if fixed and Types.inferred_record(base.decl) then
             TableLiterals.fixed(ctx, target, base, only)
           elseif fixed then
-            local written = "`mut " .. only .. ": " .. show(ctx, field.type) .. "`"
-            report(ctx, "field_fixed", target, quoted(Types.decl_name(base.decl) .. "." .. only) .. " is fixed: it is not declared `mut`",
-              (if Types.shape_record(base.decl) then "declare a record (`local record R ... end`) with " .. written ..
-                  ", and name it in place of the braces" else "declare " .. written .. " in " ..
-                  quoted(Types.decl_name(base.decl)) end) .. ", or make a new " .. quoted(Types.decl_name(base.decl)),
-              { show(ctx, base) })
+            report_fixed(ctx, target, base, only, field.type)
           end
           return put_in(ctx, base, field.type), false
         end
@@ -2884,7 +2930,7 @@ function Check.check(program: Declarations.Program, input: Declarations.Input, l
       return false
     end, function(_node: Ast.Node, _spelled: string, _found: LoadOrder.Found) end),
     literals = {}, spreads = {}, tags = {}, lists = {}, receivers = {}, declared = {}, union_fields = {}, spine = {},
-    ternaries = {}, right_types = {}, spare = {}, plain_calls = {}, invalid = store.invalid, nil_type = store:atom("nil"), flow = Flow.start(), unfixed_now = {}, string_subs = {}, annotated = {}, assigning = {}, quiet = 0, muted = 0, proving = 0, closers = 0, callee_module = "", member_module = "", moves = {},
+    ternaries = {}, right_types = {}, spare = {}, plain_calls = {}, invalid = store.invalid, nil_type = store:atom("nil"), flow = Flow.start(), unfixed_now = {}, string_subs = {}, annotated = {}, assigning = {}, quiet = 0, muted = 0, proving = 0, closers = 0, callee_module = "", member_module = "", wanted_by = "", moves = {},
     loops = {}, ranges = {}, lost_ranges = {}, map_reads = {}, positive = {}, ranged = {}, keys = {}, edges = {}, guards = {}, ties = {}, coroutine_reads = {}, top = tops, module_table = module_table(input, lowered), initialized = {}, given = {}, handed = false, reads = {}, unfixed = {}, narrowed = {}, inert = {}, runs = {}, inferred = {}, boundaries = {}, types = {}, callees = {}, consts = {}, unread_schemas = {}, unfilled = {}, unfilled_literals = {}, united_literals = {}, unfilled_n = 0, body_fills = {}, asking = false, field_maps = {}, discards = {}, call_columns = {}, row_lists = {}, row_columns = {}, starts = {}, library = {}, typed = typed ~= false, warnings = {},
     unite = function(a: Type, b: Type): Type
       return store:union({ a, b })
@@ -3034,6 +3080,14 @@ function Check.check(program: Declarations.Program, input: Declarations.Input, l
     end
     return position[a] < position[b] -- checked: nil_not_allowed
   end)
+  -- An argument of a call is typed again where what the call takes changes with it: one fault is told once.
+  local errors: mut {Codes.Error} = {}
+  for _, e in ipairs(ctx.errors) do
+    local last = errors[#errors]
+    if last == nil or last.offset ~= e.offset or last.code ~= e.code or last.msg ~= e.msg then
+      errors[#errors + 1] = e
+    end
+  end
   local narrowed: mut {Check.Narrowed} = {}
   for _, n in pairs(ctx.narrowed) do
     narrowed[#narrowed + 1] = n
@@ -3067,7 +3121,7 @@ function Check.check(program: Declarations.Program, input: Declarations.Input, l
     return a.param < b.param
   end)
   return {
-    errors = ctx.errors, vars = ctx.vars, literals = ctx.literals, spreads = ctx.spreads, tags = ctx.tags, lists = ctx.lists, receivers = ctx.receivers, narrowed = narrowed, boundaries = boundaries,
+    errors = errors, vars = ctx.vars, literals = ctx.literals, spreads = ctx.spreads, tags = ctx.tags, lists = ctx.lists, receivers = ctx.receivers, narrowed = narrowed, boundaries = boundaries,
     types = ctx.types, callees = ctx.callees, warnings = warnings,
   }
 end

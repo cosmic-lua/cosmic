@@ -2130,13 +2130,13 @@ local function test_every_leg_has_its_promises_and_no_other_does()
 end
 
 --- find.yml tests a commit as ci.yml's leg does: the same worker, target, shell, set-up and boot, and the vendor
---- libraries from source.
+--- libraries from source. The worker is a checked suite's where that is the leg, as in ci.yml's `checked`.
 local function test_a_search_tests_as_the_leg_does()
   local find = assert(decoded_workflows()[DIR .. "/find.yml"])
   local at, platform = job_of(find.jobs, "at"), job_of(ci_workflow().jobs, "platform")
-  for _, name in ipairs({ "COSMIC_WORKER", "TARGET" }) do
-    assert(map_of(at.env)[name] == map_of(platform.env)[name], "find.yml names another " .. name)
-  end
+  assert(map_of(at.env)["TARGET"] == map_of(platform.env)["TARGET"], "find.yml names another TARGET")
+  assert(map_of(at.env)["COSMIC_WORKER"] == map_of(job_of(ci_workflow().jobs, "checked").env)["COSMIC_WORKER"],
+    "find.yml names another COSMIC_WORKER")
   local key <const> = "COSMIC_VENDOR_LIBS"
   assert(map_of(at.env)[key] == map_of(ci_workflow().env)[key], "find.yml names another " .. key)
   step_running(at.steps, "cosmic-ci platform boot")

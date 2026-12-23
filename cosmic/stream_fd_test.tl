@@ -174,7 +174,7 @@ local function test_a_wait_the_caller_gives_replaces_the_poll(tmp: string)
     calls = calls + 1
     assert(fd == writer and events == sys.POLLOUT and left == nil)
     local failure = fail
-    if failure ~= nil then return nil, Failure.new(failure) end
+    if failure ~= nil then return nil, Failure.of_words(failure) end
     table.insert(seen, drained(reader))
     return true
   end })

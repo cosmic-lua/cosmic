@@ -8,7 +8,7 @@
 //! as C indexed by block, with whether each block is its function's entry
 //! and, for an entry, its function's name from the first link's symbols:
 //!
-//!     coverage-map write <first> <out.c> <root>...
+//!     coverage-map write <first> <out.c>
 //!     coverage-map check <first> <second>
 //!
 //! `write` maps a first link, which has no table and keeps its debug
@@ -16,12 +16,12 @@
 //! and stripped like any shipped core, to the first: the table is only
 //! true of a link with the same blocks in the same order, so the two must
 //! have as many blocks, each with the same flags, at the same distance
-//! from the first block. Only blocks on lines of files under a `<root>/core/`
-//! are mapped, by repository path; any other block (inlined from a vendored
+//! from the first block. Only blocks on lines of the tree's own files are
+//! mapped, by repository path; any other block (inlined from a vendored
 //! header, or on compiler-made code with no line) is mapped to nothing.
-//! Each `<root>` is a copy of the tree's own sources in zig's cache, as
-//! the core is compiled from them (build.zig's `Own`), laid out as the
-//! tree is: its `core/x.c` is the tree's.
+//! The core is compiled from copies of its own files, each of which names
+//! itself by its path in the tree (build.zig's `Own`), so its lines are in
+//! `core/x.c`, a relative path; a vendored or system file's is absolute.
 
 const std = @import("std");
 const Io = std.Io;
@@ -36,8 +36,8 @@ pub fn main(init: std.process.Init) !void {
     const io = init.io;
     const args = try init.minimal.args.toSlice(arena);
     const mode = if (args.len > 1) args[1] else "";
-    if (std.mem.eql(u8, mode, "write") and args.len >= 5) {
-        const table = try generate(arena, io, args[2], args[4..]);
+    if (std.mem.eql(u8, mode, "write") and args.len == 4) {
+        const table = try generate(arena, io, args[2]);
         try Io.Dir.cwd().writeFile(io, .{ .sub_path = args[3], .data = table });
     } else if (std.mem.eql(u8, mode, "check") and args.len == 4) {
         const first = try blocksOf(arena, io, args[2]);
@@ -51,7 +51,7 @@ pub fn main(init: std.process.Init) !void {
                 fatal("{s}: block {d} is not the one {s} mapped; " ++ different_code, .{ args[3], i, args[2] });
         }
     } else {
-        fatal("usage: coverage-map write <first> <out.c> <root>... | check <first> <second>", .{});
+        fatal("usage: coverage-map write <first> <out.c> | check <first> <second>", .{});
     }
 }
 
@@ -264,7 +264,7 @@ fn read(comptime T: type, file: []const u8, at: u64) T {
     return std.mem.readInt(T, file[at..][0..@sizeOf(T)], .little);
 }
 
-fn generate(arena: Allocator, io: Io, core_path: []const u8, roots: []const []const u8) ![]const u8 {
+fn generate(arena: Allocator, io: Io, core_path: []const u8) ![]const u8 {
     const found = try blocksOf(arena, io, core_path);
     const kind = found.format;
     const pcs = found.pcs;
@@ -308,34 +308,19 @@ fn generate(arena: Allocator, io: Io, core_path: []const u8, roots: []const []co
     }
     const files = try arena.alloc(?[]const u8, count);
     var paths: std.StringArrayHashMapUnmanaged(void) = .empty;
-    // A root, and a line's directory, may be relative to the directory
-    // the build runs in -- zig's cache named relative to it, as a local
-    // CI run's under the candidate's o/ is -- which is this one's too.
-    const here = try std.process.currentPathAlloc(io, arena);
-    const prefixes = try arena.alloc([]const u8, roots.len);
-    for (prefixes, roots) |*prefix, root| {
-        const absolute = try std.fs.path.resolvePosix(arena, &.{ here, root });
-        prefix.* = try std.fmt.allocPrint(arena, "{s}/", .{std.mem.trimEnd(u8, absolute, "/")});
-    }
     for (blocks.items(.index), blocks.items(.location)) |index, location| {
         lines[index] = location.line;
         files[index] = null;
         if (location.file == .invalid or location.line == 0) continue;
         const source = coverage.fileAt(location.file);
         const directory = coverage.stringAt(coverage.directories.keys()[source.directory_index]);
-        const absolute = try std.fs.path.resolvePosix(arena, &.{
-            here, directory, coverage.stringAt(source.basename),
-        });
-        for (prefixes) |prefix| {
-            if (!std.mem.startsWith(u8, absolute, prefix)) continue;
-            const relative = absolute[prefix.len..];
-            if (!std.mem.startsWith(u8, relative, "core/")) continue;
-            files[index] = relative;
-            try paths.put(arena, relative, {});
-            break;
-        }
+        // Relative to the compile's directory, `.` (vendor_libs.zig's `debug_dir`).
+        const path = try std.fs.path.resolvePosix(arena, &.{ directory, coverage.stringAt(source.basename) });
+        if (!std.mem.startsWith(u8, path, "core/")) continue;
+        files[index] = path;
+        try paths.put(arena, path, {});
     }
-    if (paths.count() == 0) fatal("{s}: no block resolves to a line under a root's core/", .{core_path});
+    if (paths.count() == 0) fatal("{s}: no block resolves to a line under core/", .{core_path});
     if (paths.count() >= no_path) fatal("{s}: too many files to index", .{core_path});
     paths.sort(struct {
         keys: []const []const u8,

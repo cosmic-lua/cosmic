@@ -44,7 +44,7 @@ end
 --- directory its cosmic.project names, which its internal.build.paths gives too.
 function BuildPaths.driven(root: string): string
   local location, trouble = Project.directory(root)
-  assert(location, "build directory: " .. trouble)
+  assert(location, "build directory: " .. tostring(trouble))
   assert(location.none == "", "build directory: " .. location.none)
   return location.directory
 end

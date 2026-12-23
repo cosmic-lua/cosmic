@@ -7,7 +7,7 @@ local NO_OWN: {{integer}} = {}
 --- addresses, and the reason.
 local function refused(address: string): boolean, string
   local ok, why = relay_address.check(address, 443, NONE, NO_OWN)
-  return not ok, why
+  return not ok, tostring(why)
 end
 
 local function bytes_of(address: string): {integer}
@@ -31,8 +31,7 @@ end
 local function expect_allowed(addresses: {string})
   for _, address in ipairs(addresses) do
     local ok, why = relay_address.check(address, 443, NONE, NO_OWN)
-    assert(ok, address .. " should be allowed: " .. why)
-    assert(why == "", why)
+    assert(ok, address .. " should be allowed: " .. tostring(why))
   end
 end
 
@@ -250,7 +249,7 @@ local function test_a_literal_grant_opens_exactly_one_address_and_port()
   assert(relay_address.check("169.254.169.254", 80, grants, NO_OWN))
   local ok, why = relay_address.check("169.254.169.254", 22, grants, NO_OWN)
   assert(not ok)
-  assert(why:find("--connect 169.254.169.254:22", 1, true), why)
+  assert(tostring(why):find("--connect 169.254.169.254:22", 1, true), why)
   assert(relay_address.check("fd00:ec2::254", 1, grants, NO_OWN))
   assert(relay_address.check("FD00:EC2:0::254", 65535, grants, NO_OWN))
   assert(relay_address.check("10.0.0.5", 8080, grants, NO_OWN))
@@ -275,7 +274,7 @@ end
 --- lengths are never the same.
 local function test_addresses_of_two_lengths_are_never_the_same()
   local ok, why = relay_address.check("a00:1::", 443, { "10.0.0.1:443" }, NO_OWN)
-  assert(not ok and why:find("a00:1::", 1, true) == 1, tostring(why))
+  assert(not ok and tostring(why):find("a00:1::", 1, true) == 1, tostring(why))
   assert(relay_address.check("10.0.0.1", 443, { "10.0.0.1:443" }, NO_OWN))
   local own = relay_address.own_addresses({ "2001:db8::1" })
   assert(relay_address.check("32.1.13.184", 443, NONE, own))
@@ -286,19 +285,19 @@ local function test_the_hosts_own_addresses_are_refused_as_their_own()
     "2606:4700::6810:84e5" })
   local ok, why = relay_address.check("8.8.4.4", 443, NONE, own)
   assert(not ok)
-  assert(why:find("8.8.4.4 is one of this host's own addresses", 1, true), why)
+  assert(tostring(why):find("8.8.4.4 is one of this host's own addresses", 1, true), why)
   assert(relay_address.check("8.8.8.8", 443, NONE, own))
   ok, why = relay_address.check("2606:4700::6810:84e5", 443, NONE, own)
   assert(not ok)
-  assert(why:find("own addresses", 1, true), why)
+  assert(tostring(why):find("own addresses", 1, true), why)
   assert(relay_address.check("2606:4700::6810:84e6", 443, NONE, own))
   -- A form that carries one of them is refused undecoded.
   ok, why = relay_address.check("::ffff:8.8.4.4", 443, NONE, own)
   assert(not ok)
-  assert(why:find("an IPv4-mapped address, which cosmic does not decode", 1, true), why)
+  assert(tostring(why):find("an IPv4-mapped address, which cosmic does not decode", 1, true), why)
   ok, why = relay_address.check("64:ff9b::8.8.4.4", 443, NONE, own)
   assert(not ok)
-  assert(why:find("a NAT64 address", 1, true), why)
+  assert(tostring(why):find("a NAT64 address", 1, true), why)
   -- A literal grant opens it.
   assert(relay_address.check("8.8.4.4", 443, { "8.8.4.4:443" }, own))
 end
@@ -307,11 +306,11 @@ end
 --- before the other refused ranges.
 local function test_classes_keep_their_order()
   local _, why = relay_address.check("169.254.169.254", 80, NONE, relay_address.own_addresses({ "169.254.169.254" }))
-  assert(why:find("a metadata address", 1, true), why)
+  assert(tostring(why):find("a metadata address", 1, true), why)
   _, why = relay_address.check("10.0.0.5", 80, NONE, relay_address.own_addresses({ "10.0.0.5" }))
-  assert(why:find("own addresses", 1, true), why)
+  assert(tostring(why):find("own addresses", 1, true), why)
   _, why = relay_address.check("10.0.0.6", 80, NONE, relay_address.own_addresses({ "10.0.0.5" }))
-  assert(not why:find("own addresses", 1, true), why)
+  assert(not tostring(why):find("own addresses", 1, true), why)
 end
 
 local function test_an_ipv4_mapped_own_address_is_the_ipv4_address()
@@ -321,7 +320,7 @@ local function test_an_ipv4_mapped_own_address_is_the_ipv4_address()
   assert(#first == 4 and #second == 4)
   local ok, why = relay_address.check("1.2.3.4", 80, NONE, own)
   assert(not ok)
-  assert(why:find("one of this host's own addresses", 1, true), why)
+  assert(tostring(why):find("one of this host's own addresses", 1, true), why)
   assert(not relay_address.check("::ffff:1.2.3.4", 80, NONE, own))
   assert(relay_address.check("1.2.3.5", 80, NONE, own))
 end
@@ -337,12 +336,12 @@ end
 
 local function test_a_refusal_names_the_class_and_the_remedy()
   local _, why = relay_address.check("169.254.169.254", 80, NONE, NO_OWN)
-  assert(why == "169.254.169.254 is a metadata address: grant it literally with " ..
+  assert(tostring(why) == "169.254.169.254 is a metadata address: grant it literally with " ..
       "--connect 169.254.169.254:80", why)
   _, why = relay_address.check("::1", 8080, NONE, NO_OWN)
-  assert(why == "::1 is a loopback address: grant it literally with --connect [::1]:8080", why)
+  assert(tostring(why) == "::1 is a loopback address: grant it literally with --connect [::1]:8080", why)
   _, why = relay_address.check("::ffff:192.168.1.1", 22, NONE, NO_OWN)
-  assert(why == "::ffff:192.168.1.1 is an IPv4-mapped address, which cosmic does not decode: " ..
+  assert(tostring(why) == "::ffff:192.168.1.1 is an IPv4-mapped address, which cosmic does not decode: " ..
       "grant it literally with --connect [::ffff:192.168.1.1]:22", why)
 end
 
@@ -355,20 +354,20 @@ local function test_text_that_is_no_numeric_address_is_refused()
       "::1:2:3:4:5:6:7:8", string.rep("1:", 30) .. "1" }) do
     local ok, why = relay_address.check(text, 80, { "x:80" }, NO_OWN)
     assert(not ok, ("%q"):format(text))
-    assert(why:find("is not a numeric address", 1, true), why)
+    assert(tostring(why):find("is not a numeric address", 1, true), why)
     assert(relay_address.parse(text) == nil, ("%q"):format(text))
   end
   local ok, why = relay_address.check("a\nb\255", 80, NONE, NO_OWN)
   assert(not ok)
-  assert(why == "\"a?b?\" is not a numeric address", why)
+  assert(tostring(why) == "\"a?b?\" is not a numeric address", why)
 end
 
 local function test_a_not_numeric_reason_is_cut_to_64_bytes()
   local ok, why = relay_address.check(string.rep("a", 200), 80, NONE, NO_OWN)
   assert(not ok)
-  assert(why == "\"" .. string.rep("a", 64) .. "...\" is not a numeric address", why)
+  assert(tostring(why) == "\"" .. string.rep("a", 64) .. "...\" is not a numeric address", why)
   ok, why = relay_address.check(string.rep("a", 64), 80, NONE, NO_OWN)
-  assert(why == "\"" .. string.rep("a", 64) .. "\" is not a numeric address", why)
+  assert(tostring(why) == "\"" .. string.rep("a", 64) .. "\" is not a numeric address", why)
 end
 
 local function test_the_longest_address_text_parses_and_one_more_does_not()
@@ -416,7 +415,6 @@ local function test_selection_keeps_every_allowed_answer_in_order_and_only_those
   local allowed, why = relay_address.permitted(answers, 443, NONE, NO_OWN)
   assert(allowed ~= nil and #allowed == 2 and allowed[1].address == "93.184.216.34" and
       allowed[2].address == "8.8.8.8", why)
-  assert(why == "")
   -- An earlier address a grant opens is allowed, and first.
   allowed = relay_address.permitted(answers, 443, { "10.0.0.1:443" }, NO_OWN)
   assert(allowed ~= nil and #allowed == 3 and allowed[1].address == "10.0.0.1")
@@ -433,12 +431,12 @@ local function test_selection_refuses_when_no_answer_is_allowed_and_says_why_for
     { address = "bogus", family = "inet" },
   }, 80, NONE, NO_OWN)
   assert(allowed == nil)
-  assert(why:find("127.0.0.1 is a loopback address: grant it literally with --connect 127.0.0.1:80", 1, true), why)
-  assert(why:find("::1 is a loopback address", 1, true), why)
-  assert(why:find("169.254.169.254 is a metadata address", 1, true), why)
-  assert(why:find("\"bogus\" is not a numeric address", 1, true), why)
+  assert(tostring(why):find("127.0.0.1 is a loopback address: grant it literally with --connect 127.0.0.1:80", 1, true), why)
+  assert(tostring(why):find("::1 is a loopback address", 1, true), why)
+  assert(tostring(why):find("169.254.169.254 is a metadata address", 1, true), why)
+  assert(tostring(why):find("\"bogus\" is not a numeric address", 1, true), why)
   allowed, why = relay_address.permitted({}, 80, NONE, NO_OWN)
-  assert(allowed == nil and why:find("no addresses", 1, true) ~= nil, why)
+  assert(allowed == nil and tostring(why):find("no addresses", 1, true) ~= nil, why)
 end
 
 local function test_granted_names_only_a_literal_grant_of_the_address_and_port()
