@@ -77,8 +77,7 @@ local function test_only_a_root_of_grants_gives_watches_and_attributes_by_path(t
   -- The host's files are at their names: neither call works, on a granted path or another.
   local held: {{Sandbox.Isolate}} = { {}, { "proc" } }
   for _, isolate in ipairs(held) do
-    local said = said_under(isolate)
-    if said == nil then return end
+    local said = assert(said_under(isolate), "Test.skip ends the test")
     for _, path in ipairs({ work, other }) do
       has(said, "watch:" .. path .. "=ENOSYS")
       has(said, "attribute:" .. path .. "=EOPNOTSUPP")
@@ -86,8 +85,7 @@ local function test_only_a_root_of_grants_gives_watches_and_attributes_by_path(t
     end
   end
   -- Its own root: both work, and the ungranted path is not there.
-  local said = said_under({ "file" })
-  if said == nil then return end
+  local said = assert(said_under({ "file" }), "Test.skip ends the test")
   has(said, "watch:" .. work .. "=ok")
   has(said, "watch:" .. other .. "=ENOENT")
   has(said, "attribute:" .. other .. "=ENOENT")
