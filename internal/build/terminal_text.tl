@@ -25,14 +25,21 @@ local record TerminalText
 end
 
 --- Whether code point `c` is a C1 control or a format character that
---- reorders or hides the text around it: a zero-width space, joiner or
+--- reorders or hides the text around it, or carries text of its own that
+--- nobody sees: a soft hyphen (U+00AD), the Arabic letter mark (U+061C),
+--- the Mongolian vowel separator (U+180E), a zero-width space, joiner or
 --- mark (U+200B to U+200F), a line or paragraph separator or a bidi
---- embedding or override (U+2028 to U+202E), a bidi isolate (U+2066 to
---- U+2069), the Arabic letter mark, U+061C, or the byte order mark, U+FEFF. A peer could otherwise show
---- a name that reads as another's.
+--- embedding or override (U+2028 to U+202E), a word joiner, an invisible
+--- operator, a bidi isolate or a deprecated format character (U+2060 to
+--- U+206F), the byte order mark (U+FEFF), an interlinear annotation mark
+--- (U+FFF9 to U+FFFB) or a tag (U+E0000 to U+E007F). A peer could otherwise
+--- show a name that reads as another's. A variation selector passes, though a
+--- row of them can hide bytes: emoji and Chinese and Japanese names hold
+--- them.
 function TerminalText.spoofing(c: integer): boolean
   return (c >= 0x80 and c <= 0x9F) or (c >= 0x200B and c <= 0x200F) or (c >= 0x2028 and c <= 0x202E) or
-    (c >= 0x2066 and c <= 0x2069) or c == 0x061C or c == 0xFEFF
+    (c >= 0x2060 and c <= 0x206F) or (c >= 0xFFF9 and c <= 0xFFFB) or (c >= 0xE0000 and c <= 0xE007F) or
+    c == 0xAD or c == 0x061C or c == 0x180E or c == 0xFEFF
 end
 
 --- `text` with each byte from 0x80 on as `\xHH`, unless it starts a
