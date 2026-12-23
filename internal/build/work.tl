@@ -932,8 +932,8 @@ local function is_input(file: string, own_tree: boolean): boolean
   return false
 end
 
---- The columns a row keeps of the stat its file was staged under, as `stands` reads them from the second on. A time
---- not kept, of a file staged before it settled, reads as -1, which no stat matches.
+--- The columns a row keeps of the stat its file was staged under, as `stands` reads them from the second on. The
+--- times of a file staged before it settled are not kept, and read as -1, which no change time is.
 local STAT_COLUMNS <const> = "ifnull(size, 0), ifnull(mtime_ns, -1), ifnull(ctime_ns, -1), ifnull(ino, 0), ifnull(dev, 0)"
 
 --- Whether a file now stated as `st` is as `row`, its path and `STAT_COLUMNS`, says it was when it was staged. The
@@ -1503,9 +1503,6 @@ local function staging(db: Database, root: string, own_tree: boolean, handle?: w
       end
     end
     if input or tool or scan or link_kind ~= nil then
-      local mtime_ns = Clock.seconds(st.mtime) + st.mtime_ns
-      local settled = st.ctime_ns ~= nil and -- checked: compare_disjoint
-        math.max(mtime_ns, Clock.seconds(st.ctime) + st.ctime_ns) < now - settle_ns
       if input or tool then
         staged.files = staged.files + 1
       end
@@ -1523,10 +1520,20 @@ local function staging(db: Database, root: string, own_tree: boolean, handle?: w
         write_files, write_tool, write_scanned, write_linked = false, false, false, false
       end
       if write_files or write_tool or write_scanned or write_linked then
+        -- Asked again: the first look at it may be thousands of files ago, and a row keeps the stat its bytes were read
+        -- under.
+        local stat, stat_trouble = Fs.stat(root .. "/" .. file)
+        if stat == nil then
+          finish(put)
+          return nil, tostring(stat_trouble)
+        end
+        local mtime_ns = Clock.seconds(stat.mtime) + stat.mtime_ns
+        local settled = stat.ctime_ns ~= nil and -- checked: compare_disjoint
+          math.max(mtime_ns, Clock.seconds(stat.ctime) + stat.ctime_ns) < now - settle_ns
         -- At most the size the stat saw: a file that grows while it is
         -- read (a strace log in the tree, written as this run reads)
         -- is staged as it stood at the stat, not read without end.
-        local data, read_trouble = Fs.read(root .. "/" .. file, st.size)
+        local data, read_trouble = Fs.read(root .. "/" .. file, stat.size)
         if data == nil then
           finish(put)
           return nil, tostring(read_trouble)
@@ -1546,7 +1553,7 @@ local function staging(db: Database, root: string, own_tree: boolean, handle?: w
             return nil, file .. ": " .. why
           end
         end
-        local stat, content: sys.Stat, string = st, data
+        local content: string = data
         local function write(wanted: boolean, statement: Sqlite.Statement, kind?: string): boolean, string
           if not wanted then
             return true, ""
