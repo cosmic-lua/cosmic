@@ -543,7 +543,9 @@ end
 --- Rows to stdout; complaints and the summary to stderr.
 local standard: sql.Output = {
   out = function(line: string): boolean, string
-    return log:say(line)
+    local why = log:say(line)
+    if why ~= nil then return false, tostring(why) end
+    return true, ""
   end,
   err = function(line: string)
     local _, _ = Fs.put(Fs.stderr, line .. "\n")

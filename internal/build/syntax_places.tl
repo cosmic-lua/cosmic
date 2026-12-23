@@ -4,7 +4,7 @@
 --- document that differs from the staged file ([`internal.build.lsp.definition`]).
 ---
 --- A symbol is the dotted path from the top of the module: a type `R`, one nested in it `R.Inner`, a field or method `R.f`, an
---- enum's value [`Color.red`], and a `function R.f` statement, which adds to the type `R` outside its declaration. A type
+--- enum's value `Color.red`, and a `function R.f` statement, which adds to the type `R` outside its declaration. A type
 --- declared in a `do` block of the module has the path from that block. Declared members come before the `function` statements, so that the first of
 --- a symbol's places is the one a declaration gives and not an addition to it.
 local Ast = require("lang.ast")

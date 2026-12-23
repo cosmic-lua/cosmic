@@ -118,13 +118,6 @@ function held.document(self: Program, source: Driver.Source, reading?: SourcePar
   return outcome
 end
 
---- Puts `text` in place of the document's, which the calls of [`Shape.record_of`] it makes are resolved in.
-function held.respell(self: Program, text: string): Driver.Outcome?
-  local focus = self.slot.focus
-  if focus == nil then return nil end
-  return self.build:replace(focus.module, text)
-end
-
 --- The program as [`Pipeline.review`] reads it for the document `text`, the file `file`, the module `module`: the index it
 --- judges a standard-library module's stub by is made of the document alone.
 function held.built(self: Program, file: string, text: string, module: string, tests: boolean): Pipeline.Built

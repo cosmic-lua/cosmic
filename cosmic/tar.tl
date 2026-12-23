@@ -8,6 +8,12 @@
 --- Compression, when there is any, wraps the underlying
 --- [`Stream.Reader`]/[`Stream.Writer`] before it reaches this module --
 --- see [`cosmic.archive`].
+---
+--- What a header says of the entries after it is bounded, since a few
+--- kilobytes of a compressed archive can hold a great deal of it. Refused
+--- are more than 1 MiB of long-name and pax headers before one entry, and a
+--- pax global header that names a `path` or `linkpath`, which would be
+--- every entry's.
 
 local Failure = require("cosmic.failure")
 local Stream = require("cosmic.stream")
@@ -42,7 +48,7 @@ local record Tar
     --- lumps together as "other".
     typeflag: string
     --- This entry's body, as a Stream.Reader bounded to its size. Valid only
-    --- until the next `Reader.next` call; reading it afterwards
+    --- until the next [`Reader.next`] call; reading it afterwards
     --- fails, and so does opening it twice.
     open: function(Entry): (Stream.Reader) | (nil, Failure)
   end
@@ -108,9 +114,9 @@ local refuse <const> = Failure.refuser("tar")
 local chunk_size <const> = 1 << 16
 --- 8^11, what 11 octal digits hold.
 local OCTAL_11_LIMIT <const> = 1 << 33
---- The largest `L`/`K`/`x`/`g` body read into memory. Real ones are a
---- path or a handful of records; a header claiming more is refused
---- rather than allocated.
+--- The most bytes the `L`, `K`, `x` and `g` bodies before one entry may
+--- hold together. Real ones are a path or a handful of records; a header
+--- claiming more is refused rather than read into memory.
 local SPECIAL_BODY_LIMIT <const> = 1 << 20
 
 ------------------------------------------------------------------
@@ -208,10 +214,12 @@ local function padding_of(size: integer): integer
 end
 
 --- Reads `size` raw bytes and the padding after them, up to the next
---- block boundary, for an `L`/`K`/`x`/`g` special entry's own body.
-local function read_special_body(raw: Stream.Reader, size: integer): (string) | (nil, Failure)
-  if size < 0 or size > SPECIAL_BODY_LIMIT then
+--- block boundary, for an `L`/`K`/`x`/`g` special entry's own body, where
+--- the ones since the last entry held `before` bytes.
+local function read_special_body(raw: Stream.Reader, size: integer, before: integer): (string) | (nil, Failure)
+  if size < 0 or size > SPECIAL_BODY_LIMIT - before then
     return refuse("a long-name or pax header body of " .. String.counted(size, "byte") ..
+        (if before > 0 then ", after " .. String.counted(before, "byte") .. " for the same entry," else "" end) ..
         " is over the " .. tostring(SPECIAL_BODY_LIMIT) .. "-byte limit")
   end
   local data, trouble = Stream.read_exact(raw, size)
@@ -247,10 +255,12 @@ local NUMBER_LIMIT <const> = 128
 --- valueless `GNU.sparse.` marker, so global (`g`) headers, which last
 --- for the reader's lifetime, retain a handful of values however many
 --- distinct keys an archive sends. Each entry after a global header reads
---- its values again, so what is long is judged here, once: a `path` or
---- `linkpath` that holds a NUL byte is refused, and so is a number of more
---- than [`NUMBER_LIMIT`] bytes.
-local function parse_pax(body: string): ({string:string}) | (nil, Failure)
+--- its values again, so nothing long may stay: a number of more than
+--- [`NUMBER_LIMIT`] bytes is refused, and so, in a header that is
+--- `for_all` entries, is a `path` or `linkpath`, which would give every
+--- entry one name. A `path` or `linkpath` that holds a NUL byte is
+--- refused too.
+local function parse_pax(body: string, for_all: boolean): ({string:string}) | (nil, Failure)
   local out: mut {string:string} = {}
   local at = 1
   while at <= #body do
@@ -268,6 +278,7 @@ local function parse_pax(body: string): ({string:string}) | (nil, Failure)
       if key:sub(1, 11) == "GNU.sparse." then
         out["GNU.sparse."] = ""
       elseif key == "path" or key == "linkpath" then
+        if for_all then return refuse("a pax global header gives every entry one " .. key) end
         local value = rec:sub(eq + 1, #rec - 1) -- drop the trailing newline
         local refusal = nul_refusal(value, "inside a pax " .. key)
         if refusal ~= "" then return nil, Failure.new(refusal) end
@@ -572,6 +583,8 @@ local class EntryReader is Tar.Reader
     local long_name: string?
     local long_link: string?
     local pax_local: {string:string}?
+    -- What the special bodies before this entry hold, in bytes.
+    local special_bytes = 0
 
     while true do
       local block, trouble = read_block_or_eof(src)
@@ -594,14 +607,15 @@ local class EntryReader is Tar.Reader
       if typeflag == "L" or typeflag == "K" or typeflag == "x" or typeflag == "g" then
         local special_size = numeric_at(block, 125, 12)
         if special_size == nil then return fail(self, out_of_range("size")) end
-        local data, rtrouble = read_special_body(src, special_size)
+        local data, rtrouble = read_special_body(src, special_size, special_bytes)
         if data == nil then return fail(self, rtrouble) end
+        special_bytes = special_bytes + special_size
         if typeflag == "L" or typeflag == "K" then
           local value, ltrouble = long_field(data)
           if value == nil then return fail(self, ltrouble) end
           if typeflag == "L" then long_name = value else long_link = value end
         else
-          local records, ptrouble = parse_pax(data)
+          local records, ptrouble = parse_pax(data, typeflag == "g")
           if records == nil then return fail(self, ptrouble) end
           if typeflag == "x" then
             pax_local = records

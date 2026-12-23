@@ -113,7 +113,7 @@ local function test_the_addresses_found_say_why_the_dial_failed()
     assert(listener:close())
     local asked: Net.ResolveOptions = { ...resolve, timeout_ns = Clock.ms(200) }
     local conn, why = Net.dial("dial.example.test", port, { resolve = asked, timeout_ns = Clock.seconds(20) })
-    assert(conn == nil and why.kind == "other" and
+    assert(conn == nil and why.errno == sys.ECONNREFUSED and
         why.message == "dial.example.test:" .. tostring(port) .. ": 127.0.0.1: Connection refused", tostring(why))
   end)
 end
@@ -126,7 +126,7 @@ local function test_a_dial_refused_everywhere_says_so_at_its_deadline()
     assert(listener:close())
     local conn, why = Net.dial("dial.example.test", port, { resolve = resolve, timeout_ns = Clock.seconds(3) })
     assert(time:passed() >= Clock.seconds(3) and time:passed() < Clock.seconds(4), tostring(time:passed()))
-    assert(conn == nil and why.kind == "other" and
+    assert(conn == nil and why.errno == sys.ECONNREFUSED and
         why.message == "dial.example.test:" .. tostring(port) .. ": 127.0.0.1: Connection refused", tostring(why))
   end)
 end

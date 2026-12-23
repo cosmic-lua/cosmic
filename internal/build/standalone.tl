@@ -541,7 +541,7 @@ function standalone.run(argv: {string}, by_environment?: boolean, name?: string)
     local unfound = outcome.unfound == true
     local hint = if unfound then project_hint(file, source, by_environment) else "" end
     if hint ~= "" then
-      local _, _ = log:complain(hint)
+      log:complain(hint)
       return exit_status.uncompiled
     end
     local shown = require("internal.build.error_render").annotated(trouble, function(named: string): string?
@@ -550,7 +550,7 @@ function standalone.run(argv: {string}, by_environment?: boolean, name?: string)
     end)
     local _, _ = Fs.put(Fs.stderr, require("internal.build.terminal_text").lines(shown) .. "\n")
     if unfound and by_environment == true and requires_other(file, source) then
-      local _, _ = log:complain("this file ran alone, where only cosmic.* modules are found, because COSMIC_STANDALONE=1 " ..
+      log:complain("this file ran alone, where only cosmic.* modules are found, because COSMIC_STANDALONE=1 " ..
           "(as under `cosmic sandbox`): COSMIC_STANDALONE=0 builds the tree around it, which finds its own")
     end
     return if outcome.refused then exit_status.uncompiled else 5 end

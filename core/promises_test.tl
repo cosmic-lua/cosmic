@@ -325,13 +325,13 @@ local NEVER: {string} = {
   "finit_module", "delete_module", "add_key", "request_key", "keyctl", "io_uring_setup",
   "io_uring_enter", "io_uring_register", "userfaultfd", "setns", "name_to_handle_at",
   "open_by_handle_at", "pidfd_getfd", "process_madvise", "vmsplice", "setuid", "setgid",
-  "setresuid", "chroot", "sethostname", "reboot", "pidfd_send_signal", "sched_setattr",
+  "setresuid", "umount2", "pivot_root", "sethostname", "reboot", "pidfd_send_signal", "sched_setattr",
 }
 
 --- The calls that reach the program's own namespaces and mounts, which
 --- only `nest` grants.
 local NESTED: {string} = {
-  "mount", "umount2", "pivot_root", "move_mount", "open_tree", "mount_setattr", "unshare",
+  "mount", "chroot", "move_mount", "open_tree", "mount_setattr", "unshare",
 }
 
 local function never(): {Case}
@@ -593,10 +593,18 @@ local function test_nest_grants_the_calls_a_sandbox_is_built_with()
     cases[#cases + 1] = call("unshare", "allow", flag)
     everything = everything | flag
   end
-  for _, name in ipairs({ "mount", "umount2", "pivot_root", "move_mount", "open_tree",
+  for _, name in ipairs({ "mount", "chroot", "move_mount", "open_tree",
       "mount_setattr", "setrlimit" }) do
     cases[#cases + 1] = call(name, "allow")
   end
+  -- With the flags a start gives them, and no other: not a mount beneath
+  -- another (0x200), nor a tree in a namespace of its own (2).
+  cases[#cases + 1] = call("move_mount", "allow", 0, 0, 0, 0, 0x44)
+  cases[#cases + 1] = call("move_mount", "EPERM", 0, 0, 0, 0, 0x200)
+  cases[#cases + 1] = call("move_mount", "EPERM", 0, 0, 0, 0, 0x244)
+  cases[#cases + 1] = call("open_tree", "allow", 0, 0, 0x89001)
+  cases[#cases + 1] = call("open_tree", "EPERM", 0, 0, 2)
+  cases[#cases + 1] = call("open_tree", "EPERM", 0, 0, 0x89002)
   cases[#cases + 1] = call("unshare", "allow", everything)
   cases[#cases + 1] = call("unshare", "allow", 0)
   for _, flag in ipairs(NEST_REFUSED) do
@@ -626,7 +634,6 @@ local function test_nest_grants_the_calls_a_sandbox_is_built_with()
   -- Whatever it promised, it holds no process's descriptor or a namespace of the host's.
   cases[#cases + 1] = call("setns", "EPERM")
   cases[#cases + 1] = call("fsopen", "EPERM")
-  cases[#cases + 1] = call("chroot", "EPERM")
   cases[#cases + 1] = call("sethostname", "EPERM")
   cases[#cases + 1] = call("fork", "EPERM")
   cases[#cases + 1] = call("chmod", "EPERM", 0, 0x1a4)

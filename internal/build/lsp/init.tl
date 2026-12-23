@@ -27,9 +27,13 @@
 --- is staged by the tool as it is. Over standard input and output it holds the
 --- tool to the tree before each message that stages one, and where the tool is older than the tree and no run holds
 --- the locks, it is replaced in its process by the rebuilt tool, which serves
---- the same editor and the same open documents ([`internal.build.lsp.handoff`]); a
---- listener holds nothing to the tree after it started. Complaints go to
---- standard error as `cosmic: lsp: ...`.
+--- the same editor and the same open documents ([`internal.build.lsp.handoff`]). A
+--- listener asks the same before such a message of any of its editors
+--- ([`reboot.outdated`]), of the checkout its tool was built from alone; where
+--- that is older, it ends every connection, and the rebuilt tool takes its
+--- place at the same addresses, or it listens again itself where the rebuild
+--- fails ([`lsp.listening`]): an editor connects again and opens its documents
+--- again. Complaints go to standard error as `cosmic: lsp: ...`.
 
 local Verb = require("cmd.cosmic.help.lsp")
 local Clock = require("cosmic.clock")
@@ -52,6 +56,18 @@ local record lsp
   --- How a session holds its tool to the tree ([`lsp.reentry`] says how).
   reentry: function(recheck: function(root: string, before_enter: function(): {string:string}?, string): integer?,
     release: function(), seen?: fresh_tool.Seen): function(root: string, state: function(): handoff.Session): integer?
+
+  --- How a listener holds its tool to the checkout it was built from: what a test stands in for.
+  record Holding
+    --- A digest of the files the tool is older than, nil where it is not or that cannot be told ([`reboot.outdated`]).
+    outdated: function(): string?
+    --- Replaces the process by the rebuilt tool running `argv`, which is told the files `outdated` it is replaced for, and
+    --- returns only where it did not, having said why ([`reboot.recheck`]).
+    replace: function(argv: {string}, outdated: string)
+  end
+
+  --- Listens at `listeners` until a signal and returns the exit status ([`lsp.listening`] says how it starts again).
+  listening: function(root: string, listeners: {Net.Address}, holding: lsp.Holding, replaced_for?: string): integer
 end
 
 local spec = Verb.spec or {}
@@ -112,16 +128,45 @@ end
 local record Open
   conns: mut {Net.Conn: boolean}
   mut stopping: boolean
+  mut server?: Net.Server
+  --- Where it listens, once it does: the port the system chose for a port 0 among them.
+  mut addresses?: {Net.Address}
+  --- Set where it stops for the tool to be replaced: the files the tool is older than ([`lsp.Holding`]'s `outdated`).
+  mut outdated?: string
 end
+
+--- The files a listener stopped for and was not replaced, and when, on the monotonic clock.
+local record Tried
+  digest: string
+  at_ns: integer
+end
+
+--- How long a listener that was not replaced goes on with its tool while the checkout does not change: what kept it may be
+--- outside the checkout, and each try ends every connection.
+local RETRY_NS <const> = Clock.seconds(120)
 
 --- How long a connection has to end once the server stops, after its
 --- close: a session in a check ends the check first.
 local GRACE_NS <const> = Clock.seconds(5)
 
 --- Serves each editor that connects at `listeners`, a session of its own
---- below `root` each, until SIGHUP, SIGINT or SIGTERM. Returns the exit code.
-local function listen(root: string, listeners: {Net.Address}): integer
+--- below `root` each, until SIGHUP, SIGINT or SIGTERM, or until a message that stages the tree finds the tool `outdated`.
+--- Returns the exit code, and how it left `open`.
+local function listen(root: string, listeners: {Net.Address}, outdated: function(): string?): (integer, Open)
   local open: Open = { conns = {}, stopping = false }
+  --- Stops the server where the tool is outdated. The message is handled all the same: its replies find no connection.
+  local function hold(_root: string, _state: function(): handoff.Session): integer?
+    local server = open.server
+    if server == nil or open.stopping then return nil end
+    local digest = outdated()
+    if digest ~= nil then
+      bare.err("cosmic: lsp: this tool is older than the checkout it was built from: ending every connection to replace " ..
+          "it; connect again")
+      open.outdated, open.stopping = digest, true
+      server:stop()
+    end
+    return nil
+  end
   local ok, trouble = Net.serve({
     listeners = listeners,
     serve = function(conn: Net.Conn)
@@ -133,6 +178,7 @@ local function listen(root: string, listeners: {Net.Address}): integer
           if not open.stopping then bare.err(line) end
         end,
         store = nil,
+        reenter = hold,
       })
       local _ = session.serve(s, conn, function(text: string): boolean, string
         local wrote, why = conn:write(text)
@@ -144,7 +190,8 @@ local function listen(root: string, listeners: {Net.Address}): integer
     limits = nil,
     timeout_ns = nil,
     grace_ns = GRACE_NS,
-    on_ready = function(addresses: {Net.Address}, _server: Net.Server)
+    on_ready = function(addresses: {Net.Address}, server: Net.Server)
+      open.server, open.addresses = server, addresses
       for _, address in ipairs(addresses) do
         bare.err("cosmic: lsp: listening at " .. named(address))
         if not Net.is_loopback(address) then
@@ -169,9 +216,42 @@ local function listen(root: string, listeners: {Net.Address}): integer
   })
   if not ok then
     bare.err("cosmic: lsp: " .. tostring(trouble))
-    return bare.undone
+    return bare.undone, open
   end
-  return bare.ok
+  return bare.ok, open
+end
+
+--- Serves editors at `listeners` until a signal, and returns the exit code. Where `holding` says that the tool is older than
+--- its checkout, the server stops, every connection with it, and only then is the tool rebuilt and entered: a rebuild runs
+--- in no session's task, and the socket files are gone for the successor to make. The successor is given the addresses
+--- listened at, a port the system chose among them. Where the process was not replaced, it listens at them again, and is
+--- held by the same files again only after [`RETRY_NS`]. Nothing holds the addresses while the tool is rebuilt: where another
+--- program took one, the listener ends as one that cannot listen.
+--- @param replaced_for the files the listener was replaced for whose place this one takes: a tool still older than those
+---   very files after its rebuild is not replaced for them at once again
+function lsp.listening(root: string, listeners: {Net.Address}, holding: lsp.Holding, replaced_for?: string): integer
+  local tried: Tried? = nil
+  if replaced_for ~= nil then tried = { digest = replaced_for, at_ns = Clock.monotonic_ns() } end
+  local at = listeners
+  while true do
+    local code, left = listen(root, at, function(): string?
+      local digest = holding.outdated()
+      local last = tried
+      if last ~= nil and last.digest == digest and Clock.monotonic_ns() - last.at_ns < RETRY_NS then
+        return nil
+      end
+      return digest
+    end)
+    local digest = left.outdated
+    if digest == nil or code ~= bare.ok then return code end
+    at = left.addresses or at
+    local argv: mut {string} = { "lsp" }
+    for _, address in ipairs(at) do
+      argv[#argv + 1] = (if address.kind == "unix" then "--socket=" else "--listen=" end) .. named(address)
+    end
+    holding.replace(argv, digest)
+    tried = { digest = digest, at_ns = Clock.monotonic_ns() }
+  end
 end
 
 --- Why a listener does not listen at the socket file `path`, or nil
@@ -291,7 +371,27 @@ function lsp.run(argv: {string}): integer
       return bare.undone
     end
   end
-  return listen(root, listeners)
+  --- Holds the tool to its checkout, replacing this process where it is older.
+  local function replace(words: {string}, outdated: string)
+    local home = fresh_tool.checkout()
+    if home == nil then return end
+    local _ = reboot.recheck(words, home, nil, function(): {string:string}?, string
+      return handoff.listening(outdated), ""
+    end)
+  end
+  -- Checked as the tool started, but for one that took the place of a listener ([`handoff.listener`]): a process a reboot
+  -- entered rebuilds no more until it has been ([`reboot.release_entry`]).
+  local replaced_for = handoff.listener()
+  if replaced_for ~= nil then replace(argv, replaced_for) end
+  reboot.release_entry()
+  return lsp.listening(root, listeners, {
+    outdated = function(): string?
+      local home = fresh_tool.checkout()
+      if home == nil then return nil end
+      return reboot.outdated(home)
+    end,
+    replace = replace,
+  }, replaced_for)
 end
 
 return lsp

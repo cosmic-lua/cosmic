@@ -185,6 +185,8 @@ enum rule {
   RULE_PRCTL,
   RULE_PRCTL_NEST,
   RULE_UNSHARE_NEST,
+  RULE_OPEN_TREE,
+  RULE_MOVE_MOUNT,
   RULE_SOCKET_UNIX,
   RULE_SOCKETPAIR_STREAM,
   RULE_SOCKET_INET,
@@ -224,7 +226,8 @@ struct grant {
  *   a hard limit (COSMIC_HELD_LIMITS): it may then lower its limits, and
  *   raise a soft one to its hard one. A start that sets soft and hard
  *   together (`rlimits`) leaves it no more than it began with.
- * - SysV IPC, chroot, mount and the namespace calls, which `nest` grants.
+ * - SysV IPC, umount2 and pivot_root.
+ * - chroot, mount and the namespace calls, which `nest` grants.
  * - pidfd_send_signal, which signals through a descriptor no pid rule sees,
  *   unless the signal scope holds (see RULE_SIGNAL).
  * - socket, except where the process is held to a root, network namespace
@@ -353,9 +356,13 @@ static const struct grant basics[] = {
  *   (RULE_UNSHARE_NEST): not cgroup, whose filesystem would then be
  *   mountable, UTS, which a program that builds a sandbox needs none of,
  *   or time.
- * - mount, umount2, pivot_root, and open_tree, move_mount and
- *   mount_setattr, which a mount of an idmapped tree and a flag
- *   change are made with.
+ * - mount, chroot, and open_tree, move_mount and mount_setattr, which a
+ *   mount of an idmapped tree and a flag change are made with, the
+ *   first two with the flags a start gives them alone
+ *   (RULE_OPEN_TREE, RULE_MOVE_MOUNT). Not umount2 or pivot_root: the
+ *   root this start built, and what it mounted there, stay where they
+ *   are in every namespace the program makes. A start of its own puts its
+ *   root over the old one (core/sandbox_root.c's `enter_root`).
  * - clone into those namespaces, and with CLONE_PARENT, as a start from
  *   a sandbox of its own makes its init: only beside `fork`, which is
  *   what makes a process.
@@ -374,7 +381,7 @@ static const struct grant basics[] = {
  *   file` gives and the start of `nest` requires (core/spawn.c's
  *   `spawn`), and it has no Landlock signal scope to make it so.
  * The calls that only the filesystem a mount shows or the host's own
- * namespaces could make dangerous (setns, fsopen and its kind, chroot,
+ * namespaces could make dangerous (setns, fsopen and its kind,
  * sethostname) stay refused.
  *
  * Limits left, which no rule of this filter can close, since it cannot
@@ -390,8 +397,8 @@ static const struct grant basics[] = {
  *   process that started it a child, one inside the sandbox that the
  *   host process then has to reap. */
 static const struct grant nest_calls[] = {
-  R(unshare, UNSHARE_NEST), A(mount), A(umount2), A(pivot_root),
-  A(mount_setattr), A(open_tree), A(move_mount), A(setrlimit),
+  R(unshare, UNSHARE_NEST), A(mount), A(chroot), A(mount_setattr),
+  R(open_tree, OPEN_TREE), R(move_mount, MOVE_MOUNT), A(setrlimit),
   R(prlimit64, PRLIMIT_NEST), R(prctl, PRCTL_NEST), A(kill), A(tgkill), A(tkill),
   A(rt_sigqueueinfo), A(rt_tgsigqueueinfo), R(ioctl, IOCTL_NEST),
 };
@@ -493,6 +500,15 @@ static const struct grant fattr_calls[] = {
  * namespaces, and clone's CLONE_PARENT. */
 #define NEST_NAMESPACES 0x78020000u
 #define CLONE_FORBIDDEN_NEST ((CLONE_NAMESPACES & ~NEST_NAMESPACES) | 0x2000u)
+
+/* The flags `nest` lets open_tree and move_mount take, a start's own
+ * (core/sandbox_root.c): OPEN_TREE_CLONE, OPEN_TREE_CLOEXEC,
+ * AT_EMPTY_PATH and AT_RECURSIVE; MOVE_MOUNT_F_EMPTY_PATH and
+ * MOVE_MOUNT_T_EMPTY_PATH. Not what mounts beneath a mount, or in a
+ * namespace of its own. */
+#define OPEN_TREE_FLAGS (0x1u | 0x80000u | 0x1000u | 0x8000u)
+#define MOVE_MOUNT_FLAGS (0x4u | 0x40u)
+
 #define CLONE_THREAD_REQUIRED (0x100u | 0x400u | 0x800u | 0x10000u)
 
 /* What a rule's block is built with: instructions appended to `code`,
@@ -705,6 +721,16 @@ static void rule_block (struct builder *b, enum rule rule, uint32_t pid, enum co
      * does not know, past the low 32 bits too. */
     load(&k, DATA_ARGUMENT(0) + DATA_LOW);
     mask(&k, ~NEST_NAMESPACES);
+    test(&k, OP_EQ, 0, JUMP_ALLOW, JUMP_DENY);
+    break;
+    case RULE_OPEN_TREE:
+    load(&k, DATA_ARGUMENT(2) + DATA_LOW);
+    mask(&k, ~OPEN_TREE_FLAGS);
+    test(&k, OP_EQ, 0, JUMP_ALLOW, JUMP_DENY);
+    break;
+    case RULE_MOVE_MOUNT:
+    load(&k, DATA_ARGUMENT(4) + DATA_LOW);
+    mask(&k, ~MOVE_MOUNT_FLAGS);
     test(&k, OP_EQ, 0, JUMP_ALLOW, JUMP_DENY);
     break;
     case RULE_SIGNAL:
