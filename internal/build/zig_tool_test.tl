@@ -115,11 +115,11 @@ local function build_with_fake(tmp: string, script: string): Child.Result
   return (assert(h:wait(Clock.seconds(30))))
 end
 
---- Whether a file is at `path` within twenty seconds.
-local function appears(path: string): boolean
+--- Whether the file at `path` holds `text` within twenty seconds.
+local function holds(path: string, text: string): boolean
   local deadline = Clock.monotonic_ns() + Clock.seconds(20)
   while Clock.monotonic_ns() < deadline do
-    if assert(Fs.status(path)).exists then return true end
+    if Fs.read(path) == text then return true end
     assert(Clock.sleep(Clock.ms(20)))
   end
   return false
@@ -173,12 +173,14 @@ local function test_a_signal_passed_on_reaches_what_the_child_started(tmp: strin
     stdout = "capture", stderr = "capture", process_group = false,
   })
   local h <close> = assert(Child.start(started.argv, started.options))
-  assert(appears(tmp .. "/compiling"), "the compile never started")
+  assert(holds(tmp .. "/compiling", ""), "the compile never started")
   assert(sys.kill(h.pid, sys.SIGINT))
   local result = assert(h:wait(Clock.seconds(20)))
   assert(result.signal == sys.SIGINT, tostring(result.code) .. " " .. tostring(result.stderr))
-  assert(appears(tmp .. "/ended"), "the compile outlived the build")
-  assert(appears(tmp .. "/clang-ended"), "what the compile started outlived the build")
+  -- The SIGINT itself, and not the SIGTERM a fake's end sends what it started.
+  for _, ended in ipairs({ "/ended", "/clang-ended" }) do
+    assert(holds(tmp .. ended, tostring(sys.SIGINT)), ended .. ": the signal passed on did not end it")
+  end
 end
 
 --- A build of the boot step holds the checkout's rebuild lock while zig

@@ -891,8 +891,7 @@ function Zig.run(argv: {string}, env?: {string:string}): integer
     while true do
       local state, wait_trouble = h:try_wait()
       if state == nil then
-        -- End the child, and what it started, rather than leave them running unsupervised.
-        Zig.signal_tree(h.pid, sys.SIGTERM)
+        -- End the child rather than leave it running unsupervised.
         local _, _ = h:close()
         return nil, tostring(wait_trouble)
       end

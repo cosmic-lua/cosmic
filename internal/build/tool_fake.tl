@@ -17,9 +17,10 @@
 ---   which it says so and ends with status 4);
 --- - `started`: writes that file, empty: whatever `trap` holds is held;
 --- - `starts`: starts the program at that path, in its own process group,
----   and leaves it running;
+---   and sends it nothing before the end of this one, whose own end
+---   sends it SIGTERM where it still runs;
 --- - `sleep_ms`: sleeps that long, and where `trap` ends the sleep, writes
----   `trapped`, where given, as an empty file.
+---   the number of the signal it caught to `trapped`, where given.
 ---
 --- Then it ends with `code`, 0 when not given. A key it does not know
 --- is refused, with status 1.
@@ -121,15 +122,22 @@ local function main(argv: {string}): integer
     end
   end
   if given.started ~= nil then assert(Fs.write(given.started, "")) end
+  -- Held to the end: a handle nothing holds is collected, which ends its child.
+  local begun: Child.Handle? = nil
   if given.starts ~= nil then
-    assert(Child.start({ given.starts }, { process_group = false, timeout_ns = Child.FOREVER }))
+    begun = assert(Child.start({ given.starts }, { process_group = false, timeout_ns = Child.FOREVER }))
   end
   if given.sleep_ms ~= nil and slept_into_a_signal(Clock.ms(given.sleep_ms), guard) then
-    if given.trapped ~= nil then assert(Fs.write(given.trapped, "")) end
+    if given.trapped ~= nil and guard ~= nil then
+      assert(Fs.write(given.trapped, tostring(guard:cancelled())))
+    end
     return given.trap or 0
   end
-  if guard ~= nil and guard:cancelled() ~= 0 then return given.trap or 0 end
-  return given.code or 0
+  local status = given.code or 0
+  if guard ~= nil and guard:cancelled() ~= 0 then status = given.trap or 0 end
+  -- Read here, so that it is held until now.
+  if begun ~= nil and begun.pid == 0 then return fail("no child") end
+  return status
 end
 
 return main
