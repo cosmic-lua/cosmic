@@ -75,7 +75,7 @@ end
 --- is no origin, not a string, or a "null" or "*" `opts` does not take.
 ---
 ---     local set = Origin.set({ "HTTPS://App.example.com:443" }, "allow_origins")
----     assert(set["https://app.example.com"])
+---     assert(set["https://app.example.com"] == true)
 --- @param list {string} | nil The origins, nil for none
 --- @param what string The option's name, for a refusal
 --- @param opts SetOptions | nil What it takes besides origins

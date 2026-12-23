@@ -1247,7 +1247,7 @@ end
 ---
 ---     local w = Stream.to_fd(fd, { nonblocking = true, timeout_ns = Clock.seconds(5) })
 ---     local ok, why = w:write(body)
----     if not ok and why.kind == "timeout" then print(w:written() .. " bytes went") end
+---     if not ok and why.kind == "timeout" then print(tostring(w:written()) .. " bytes went") end
 function Stream.to_fd(fd: integer, opts?: Stream.FdOptions): Stream.FdWriter
   local w: ToFdWriter = { fd = fd, options = fd_options(opts, 2),
     closed = false, failed = nil, went = 0 }

@@ -418,7 +418,7 @@ local function run(argv: {string}): integer
   if parsed == nil then
     return Flags.refuser(Verb, "cosmic pack", function(line: string)
       log:complain("pack: " .. line)
-    end)(trouble)
+    end)(tostring(trouble))
   end
   return run_parsed(parsed)
 end
@@ -432,7 +432,6 @@ pack.spec = {
     "cmd.cosmic.refresh_store_test" },
   run = function(argv: {string}): integer return run(argv) end,
   bare = false,
-  takes = "a file",
   fresh = true,
 }
 

@@ -1550,7 +1550,7 @@ local commands: {string:Flags.Command} = {
 again["line"] = function(argv: {string}): integer
   local ran, why = Flags.dispatch(argv, 1, commands, "cosmic todos", { topics = TOPICS })
   if ran == nil then
-    log:complain(why)
+    log:complain(tostring(why))
     return Flags.REFUSED
   end
   if ran.help ~= "" then say(ran.help) end

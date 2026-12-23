@@ -4,6 +4,7 @@
 --- testdata/tls's, issued by a CA of its own.
 
 local Clock = require("cosmic.clock")
+local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Net = require("cosmic.net")
 local Stream = require("cosmic.stream")
@@ -65,9 +66,9 @@ end
 --- here a call of `load` stands in for the start.
 function Example.certs()
   local asked = 0
-  local certs = Tls.certs(function(_min_validity_ns?: integer): {Tls.Pair}?, string
+  local certs = Tls.certs(function(_min_validity_ns?: integer): ({Tls.Pair}) | (nil, Failure)
     asked = asked + 1
-    return { pair() }, ""
+    return { pair() }
   end)
   assert(asked == 0 and certs:renews_at() == nil)
   assert(certs:load())

@@ -6,7 +6,7 @@
 ---     local Shell = require("cosmic.shell")
 ---     local files = assert(Shell.find(".", ".tl"))
 ---     for _, hit in ipairs(assert(Shell.grep("TODO", files, { syntax = "plain" }))) do
----       print(hit.path .. ":" .. hit.line .. ": " .. hit.text)
+---       print(hit.path .. ":" .. tostring(hit.line) .. ": " .. hit.text)
 ---     end
 ---     local ranked = Shell.top(Shell.uniq({ "b", "a", "b" }), 10)
 ---

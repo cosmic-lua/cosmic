@@ -1479,7 +1479,7 @@ end
 local function read_command(ctx: Fix): integer?
   local parsed, parse_trouble = Flags.parse(ctx.argv, 2, assert(if ctx.checking == true then CheckVerb.spec else Verb.spec end))
   if parsed == nil then
-    voice.complain(parse_trouble)
+    voice.complain(tostring(parse_trouble))
     return 2
   end
   ctx.paths = parsed.words

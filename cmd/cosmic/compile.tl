@@ -149,7 +149,7 @@ end
 function verb.run(argv: {string}, streams?: verb.Io): integer
   local parsed, trouble = Flags.parse(argv, 2, spec)
   if parsed == nil then
-    return Flags.refuser(Verb, "cosmic compile", bare.complainer("compile", (streams or { out = bare.out, err = bare.err }).err))(trouble)
+    return Flags.refuser(Verb, "cosmic compile", bare.complainer("compile", (streams or { out = bare.out, err = bare.err }).err))(tostring(trouble))
   end
   return verb.run_parsed(parsed, streams)
 end
@@ -373,8 +373,7 @@ verb.spec = {
   run = function(argv: {string}): integer return verb.run(argv) end,
   parsed = function(read: verb_spec.Read): integer return verb.run_parsed(read.line) end,
   bare = true,
-  takes = "the .tl files to compile",
-  exits = "`compile` prints the Lua of one file, or writes one .lua per file under `-o`, and exits 4 for a syntax error, 2 for a command line it refused, 5 for a file it could not read or write.",
+  exits = "`compile` prints the Lua of one file, or writes one .lua per file under `-o`, and exits 0 when the Lua is written, 4 for a syntax error or a `.d.tl` whose text a build refuses, 2 for a command line it refused, 5 for a file it could not read or write.",
   passthrough = "its output is the Lua asked for, so its exit status is the verdict (cmd/cosmic/compile_test.tl)",
 }
 

@@ -35,8 +35,6 @@ local function test_every_listed_module_has_its_spec()
       local run: any = spec.run -- checked: any_use
       local bare: any = spec.bare -- checked: any_use
       assert(type(run) == "function", name .. ": no run")
-      local takes: any = spec.takes -- checked: any_use
-      assert(type(takes) == "string", name .. ": say what it takes")
       assert(type(bare) == "boolean", name .. ": say whether it is bare")
     end
   end
@@ -128,11 +126,10 @@ end
 --- page of that verb alone, so a clause leans on no other verb's ("instead", "likewise").
 local function test_a_spec_prose_stands_by_itself()
   for _, spec in ipairs(verb_list.specs()) do
-    for _, prose in ipairs({ spec.takes, spec.exits or "" }) do
-      for _, word in ipairs({ "instead", "likewise" }) do
-        assert(not prose:find(word, 1, true),
-          spec.name .. ": \"" .. word .. "\" leans on the verb before it in help")
-      end
+    local prose = spec.exits or ""
+    for _, word in ipairs({ "instead", "likewise" }) do
+      assert(not prose:find(word, 1, true),
+        spec.name .. ": \"" .. word .. "\" leans on the verb before it in help")
     end
   end
 end

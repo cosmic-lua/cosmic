@@ -259,13 +259,6 @@ end
 
 local text = bind.text
 
---- A run's key as `runs` holds it: its key, then, when it has one,
---- its shared key after a space.
-local function run_key(key: string, shared: string?): string
-  if shared == nil then return key end
-  return key .. " " .. shared
-end
-
 local function record_run(handle: Sqlite.Handle, path: string, name: string,
                           passed: boolean, message: string, ran_at_ns: integer,
                           key: string, run_at_ns: integer, elapsed: integer): boolean, string
@@ -281,7 +274,7 @@ end
 --- Keeps a failure of the test `name` of `path` in `failures`, which a
 --- later run of it does not replace as it replaces its `runs` row: so a
 --- test that failed once and then passed is still named, with its message.
---- `key` is as `runs` holds it ([`run_key`]).
+--- `key` is as `runs` holds it.
 function test.record_failure(handle: Sqlite.Handle, path: string, name: string, message: string,
                              ran_at_ns: integer, key: string, run_at_ns: integer): boolean, string
   local kept, why = handle:run(
@@ -321,7 +314,7 @@ local kept_failures = 10
 local kept_passes = 4
 
 --- Drops every verdict no run has relied on lately, each test's `observed_passes` but the newest `kept_passes`, the
---- `hits_by_test` rows that only such verdicts credited (and the old `coverage_by_test` rows alike) and that no test
+--- `hits_by_test` rows that only such verdicts credited and that no test
 --- may stand on by what it read (`observed_passes`), every
 --- `coverage` snapshot older than the newest `kept_snapshots` runs,
 --- any `test_runs` row no table references any more, and every
@@ -343,8 +336,7 @@ function test.prune_history(handle: Sqlite.Handle, run: integer): boolean, strin
   end
   local pruned_credits, credits_trouble = handle:exec(
     "DELETE FROM hits_by_test WHERE ran_at_ns NOT IN (SELECT run_at_ns FROM verdicts) " ..
-      "AND (ran_at_ns, test) NOT IN (SELECT run_at_ns, test FROM observed_passes); " ..
-      "DELETE FROM coverage_by_test WHERE ran_at_ns NOT IN (SELECT run_at_ns FROM verdicts)")
+      "AND (ran_at_ns, test) NOT IN (SELECT run_at_ns, test FROM observed_passes)")
   if not pruned_credits then
     return false, tostring(credits_trouble)
   end
@@ -365,8 +357,7 @@ function test.prune_history(handle: Sqlite.Handle, run: integer): boolean, strin
   -- Each table's key leads with `ran_at_ns`, so each run is one look in it.
   local pruned_runs, runs_trouble = handle:exec(
     "DELETE FROM test_runs WHERE NOT EXISTS (SELECT 1 FROM coverage c WHERE c.ran_at_ns = test_runs.ran_at_ns) " ..
-      "AND NOT EXISTS (SELECT 1 FROM hits_by_test h WHERE h.ran_at_ns = test_runs.ran_at_ns) " ..
-      "AND NOT EXISTS (SELECT 1 FROM coverage_by_test b WHERE b.ran_at_ns = test_runs.ran_at_ns)")
+      "AND NOT EXISTS (SELECT 1 FROM hits_by_test h WHERE h.ran_at_ns = test_runs.ran_at_ns)")
   if not pruned_runs then return false, tostring(runs_trouble) end
   local pruned_failures, failures_trouble = handle:exec(
     "DELETE FROM failures WHERE (path, test, ran_at_ns) IN (SELECT path, test, ran_at_ns FROM " ..
@@ -401,7 +392,7 @@ local function stand(rec: Recording, credited: TestHits.Credited, m: Module,
   credited[stood.run_at_ns] = owed
   owed[#owed + 1] = id
   local kept, keep_trouble = record_run(rec.records, m.path, name, true, "",
-    Clock.now_ns(), run_key(key, rec.shared_keys[key]), stood.run_at_ns, stood.elapsed_ns)
+    Clock.now_ns(), key, stood.run_at_ns, stood.elapsed_ns)
   if not kept then
     rec.errors[#rec.errors + 1] = id .. ": record: " .. keep_trouble
   end
@@ -465,7 +456,7 @@ local function share(rec: Recording, m: Module, name: string, id: string,
       return instruction_lines_of(rec, path)
     end, codes_of(rec)) }
   local kept, keep_trouble = record_run(rec.records, m.path, name, true, "",
-    Clock.now_ns(), run_key(key, key), rec.run_at_ns, elsewhere.elapsed_ns)
+    Clock.now_ns(), key, rec.run_at_ns, elsewhere.elapsed_ns)
   if not kept then
     rec.errors[#rec.errors + 1] = id .. ": record: " .. keep_trouble
   end
@@ -877,7 +868,7 @@ local function finish(rec: Recording, job: Job, result: Child.Result?,
   -- ([`test_sandbox.Plan`]'s `held`); unsandboxed, nothing does, and the
   -- key trusts its declaration as it trusts the test's own.
   if key == nil and job.unrun ~= true then rec.tally.every = rec.tally.every + 1 end
-  local ran_at_ns, recorded_key = Clock.now_ns(), run_key(key or "", key)
+  local ran_at_ns, recorded_key = Clock.now_ns(), key or ""
   if job.unrun ~= true then
     rec.ran_ns[id] = elapsed
     -- Only a test its worker reported on ran: one refused or that never started has no time to keep.
@@ -2527,7 +2518,7 @@ local function make_recording(ctx: Run)
       unplaced = {} },
     by_test = by_test, packed_by_test = {}, stale = {}, timed = false, own_tree = ctx.own_tree == true, c_texts = ctx.c_texts,
     tally = tally, not_run = 0,
-    owed = { kept = {}, used = {}, failed = {}, stores = {} }, shared_keys = {},
+    owed = { kept = {}, used = {}, failed = {}, stores = {} },
     consult_shared = ctx.consult == true,
     accept_foreign = ctx.accept_foreign == true and ctx.consult == true and ctx.sandboxed == true,
     origin = checkout_id(records, assert(ctx_root), ctx.run_at_ns),
@@ -2538,7 +2529,7 @@ local function make_recording(ctx: Run)
     closures = {}, tree_names = {}, effective = {},
     stores = {}, built = {}, store_digests = {}, store_kept = {}, store_names = {},
     store_bases = {}, store_owns = {}, store_bare = {}, store_mismatched = {}, sealed = {},
-    sealed_written = 0, sealed_bytes = 0, sealed_ns = 0, sealed_reused = 0, sealed_reused_bytes = 0,
+    sealed_written = 0, sealed_bytes = 0, sealed_ns = 0,
     written = 0, written_bytes = 0, writing_ns = 0,
     rerun_prefix = (if sandbox_mode == "on" then (test_sandbox.switch .. "=1 ") elseif
       sandbox_mode == "off" then (test_sandbox.switch .. "=0 ") else "" end),
@@ -2726,7 +2717,6 @@ local function look_up_verdicts(ctx: Run)
         if found.outcome == "run" then
           table.insert(jobs, test_key.job_of(found, m, name, id))
         elseif found.outcome == "stand" then
-          rec.shared_keys[assert(key)] = key
           stand(rec, credited, m, name, id, found)
         else
           share(rec, m, name, id, found)
@@ -3140,10 +3130,6 @@ local function settle(ctx: Run)
     log:say(string.format("%s%s written (%s) in %.1f ms", ctx.keying,
       plural.count(rec.sealed_written, "sealed database"), plural.count(rec.sealed_bytes, "byte"),
       rec.sealed_ns / 1e6))
-  end
-  if rec.sealed_reused > 0 then
-    log:say(string.format("%s%s copied from those kept (%s)", ctx.keying,
-      plural.count(rec.sealed_reused, "sealed database"), plural.count(rec.sealed_reused_bytes, "byte")))
   end
   ctx.total = tally.ran + tally.cached + tally.na
 

@@ -1154,7 +1154,7 @@ end
 --- Reads the command line: the options of `SPEC`, and nothing else.
 function Agent.parse(argv: {string}): Agent.Options?, string
   local got, trouble = Flags.parse(argv, 1, SPEC)
-  if got == nil then return nil, trouble .. "; " .. USAGE end
+  if got == nil then return nil, tostring(trouble) .. "; " .. USAGE end
   if #got.words > 0 then
     return nil, "it takes options alone, not " .. got.words[1]! .. "; " .. USAGE
   end

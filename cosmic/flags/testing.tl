@@ -254,7 +254,7 @@ local function check_page(commands: {string: Flags.Command}, name: string, typed
   end
   local line = if name == "help" then { "help", "--help" } else { "help", name } end
   local shown, why = Flags.dispatch(line, 1, asked, checks.program, documented)
-  assert(shown ~= nil, typed .. ": " .. why)
+  assert(shown ~= nil, typed .. ": " .. tostring(why))
   assert(shown.help ~= Flags.help(asked[name]!, joined(checks.program, name), documented.width), typed .. " has no page")
 end
 
@@ -285,7 +285,7 @@ function Testing.check(commands: {string: Flags.Command}, checks: Testing.Checks
   local function try(words: {string}): string?, string
     last.path = ""
     local answered, why = Flags.dispatch(words, 1, held, checks.program, topics)
-    if answered == nil then return nil, why end
+    if answered == nil then return nil, tostring(why) end
     return last.path, ""
   end
   assert(try({ "--help" }))

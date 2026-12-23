@@ -12,7 +12,6 @@ local Parser = require("lang.parser")
 local Programs = require("lang.scopes_programs")
 local Scopes = require("lang.scopes")
 local Test = require("cosmic.test")
-local Truthy = require("lang.truthy")
 
 Test.policy{}
 
@@ -370,7 +369,7 @@ local function writes_lua(input: string): boolean, string
     Fuzz.label("unparsed")
     return true, ""
   end
-  local ours = Codegen.generate(parsed.chunk, Scopes.build(parsed.chunk, "p.tl", {}), Truthy.never_false)
+  local ours = Codegen.generate(parsed.chunk, Scopes.build(parsed.chunk, "p.tl", {}))
   if #ours.errors > 0 then
     return false, "the generator refused: " .. ours.errors[1].msg .. "\n" .. input
   end

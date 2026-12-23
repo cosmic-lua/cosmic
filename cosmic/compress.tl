@@ -101,7 +101,7 @@ local record Compress
   ---     while s:pending() do
   ---       out = assert(s:update(""))          -- use out
   ---     end
-  ---     ...                                   -- at end of input:
+  ---     -- at end of input:
   ---     local last = assert(s:finish())       -- a small tail at most
   ---
   --- `finish` fails as `update` does, and a decoder's also when the

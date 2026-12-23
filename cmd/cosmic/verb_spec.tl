@@ -2,7 +2,7 @@
 --- registered by one value in its own module (listed in cmd/cosmic/verb_list.tl)
 --- rather than by a line in each place that has to know it: the dispatch
 --- table, the set of verbs that print no summary, the help prose that says
---- what a verb takes and how it exits, and the cases in cmd/cosmic/verb_cases.tl.
+--- how a verb exits, and the cases in cmd/cosmic/verb_cases.tl.
 --- What a person reads about a verb -- its description and options -- stays
 --- in its module of [`cmd.cosmic.cli`] (cmd/cosmic/help/<verb>.tl).
 
@@ -54,9 +54,6 @@ local record verb_spec
     --- fix (`fix`). Another verb summarizes only a run that passed; a
     --- failure's complaint says why.
     summarizes_failure?: boolean
-    --- What the verb takes after its name, as `cosmic help <verb>` phrases it
-    --- ("a path and a file").
-    takes: string
     --- The sentence `cosmic help <verb>` gives a bare verb's output and exit codes
     --- ("`json` prints its value ... and exits 0 when it ..."), starting
     --- with its name in backticks, on one line: help wraps it. Nil for a
@@ -125,7 +122,7 @@ end
 function verb_spec.read(verb: string, command: Flags.Command, argv: {string}): string, verb_spec.Read?, string
   local read: mut {verb_spec.Read} = {}
   local ran, why = Flags.dispatch(argv, 1, { [verb] = described_only(command, read, {}) }, "cosmic")
-  if ran == nil then return why, nil, "" end
+  if ran == nil then return tostring(why), nil, "" end
   return "", read[1], ran.help
 end
 

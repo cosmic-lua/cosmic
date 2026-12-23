@@ -52,7 +52,7 @@
 ---
 ---     local client = assert(Tls.client({ alpn = { "http/1.1" } }))
 ---     local conn = assert(Net.connect(Net.tcp(address, 443), { tls = client, server_name = "example.com" }))
----     print(assert(conn:tls()).peer.issuer)
+---     print(assert(conn:tls()).peer!.issuer)
 
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
@@ -86,8 +86,8 @@ end
 --- a load succeeds, and where none is due and only those the source
 --- lacks are asked for): a source that keeps certificates
 --- of its own renews one that expires sooner. It returns 1 to 64 pairs,
---- or nil and why.
-local type Source = function(min_validity_ns?: integer): {Pair}?, string
+--- or nil and a [`Failure`] that says why.
+local type Source = function(min_validity_ns?: integer): ({Pair}) | (nil, Failure)
 
 --- Which clients a server asks for a certificate, as
 --- [`CertsOptions.clients`] says.
@@ -195,7 +195,7 @@ local class Certs
   function load(self, min_validity_ns?: integer): (true) | (nil, Failure)
     local ran, obtained, why = pcall(self.source, min_validity_ns)
     if not ran then return nil, Failure.new("tls: the source raised: " .. tostring(obtained)) end
-    if obtained == nil then return nil, Failure.new(why) end
+    if obtained == nil then return nil, why end
     if #obtained == 0 then return nil, Failure.new("tls: the source answered no pair") end
     if #obtained > 64 then
       return nil, Failure.new("tls: the source answered more than 64 pairs")
@@ -612,9 +612,9 @@ end
 --- A source that always returns the pairs `held`: certificates the program
 --- holds already, renewed only by a new program.
 function Tls.static(held: {Pair}): Source
-  return function(_?: integer): {Pair}?, string
-    if #held == 0 then return nil, "tls: static holds no pair" end
-    return held, ""
+  return function(_?: integer): ({Pair}) | (nil, Failure)
+    if #held == 0 then return nil, Failure.new("tls: static holds no pair") end
+    return held
   end
 end
 

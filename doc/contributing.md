@@ -239,8 +239,13 @@ removed lines in `git diff origin/main...HEAD | grep '^-.*TODO:'`.
   re-run the checks and the TODO listing, and review again if the
   merge conflicted. CI on a
   branch cut from an old main can fail on what main has since fixed.
-- `git push -u origin <branch>`, and open the PR as a draft (`gh pr create
-  --draft`): its check is a ready one's.
+- once its review is done and its findings are fixed,
+  `bin/cosmic ci/driver.tl hand-over --title "area: summary" --body FILE`
+  ([`ci/hand_over.tl`]) merges main, checks the tree, runs the changed tests with
+  `--check-types` and the whole suite, pushes the branch and opens the PR, ready for
+  a train; with `--draft` too, a draft. where a check fails it says which lines failed and pushes nothing.
+  without options it only checks: run that before the review, and a test whose inputs did not change
+  since is not run again. to open a PR it needs `GH_TOKEN`.
 - title it `area: summary`.
 - the description says what changed and why, how it was verified, what
   review found and what was done about it, and lists each TODO added
@@ -265,9 +270,9 @@ with `COSMIC_TEST_SANDBOX=0`. `product` runs linux-x86_64's assemble and
 regressions, and those tests of the checked core that load what the change changed.
 `linux-x86_64` runs the native suite, which stands on main's verdicts and
 so runs only the tests the change reaches. its last check is named `gate`,
-not `ci`, since these jobs are not enough to move main. once it is green
-and reviewed, mark the pull request ready (`gh pr ready`): that hands it to
-the next train, so keep it a draft until then. the trains comment on it only
+not `ci`, since these jobs are not enough to move main. a train takes a pull
+request that is ready once `gate` is green, so one that was reviewed before its push is
+opened ready; one still to be reviewed is opened with `--draft`. the trains comment on it only
 where one failed or could not take it, or main was merged into it, and the
 comment says why. where it puts the head off, push a fix, and it boards
 again. joining a train and landing leave no comment: the train's commit names the
@@ -431,6 +436,7 @@ the tool named can be older than the tree's generator.
 [`ci/bootstrap-files.txt`]: ../ci/bootstrap-files.txt
 [`ci/changed_tests.tl`]: ../ci/changed_tests.tl
 [`ci/cosmic-driver.pin`]: ../ci/cosmic-driver.pin
+[`ci/hand_over.tl`]: ../ci/hand_over.tl
 [`ci/README.md`]: ../ci/README.md
 [`ci/run-local`]: ../ci/run-local
 [`ci/train.tl`]: ../ci/train.tl
