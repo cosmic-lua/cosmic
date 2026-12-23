@@ -76,7 +76,7 @@
 ---   a value that is not there, or [`Json.null`], is `$.rows[1].id: missing`. A failure of
 ---   [`record_of`]'s `into` starts with the record's name, as
 ---   `Envelope: $.rows[1].id: missing`. A record's
----   fields and a map's keys are checked in byte order, and a list's
+---   fields and a map's keys are reported in byte order, and a list's
 ---   elements in index order, so the same value
 ---   always reports the same failure. Only the first is returned: a
 ---   config file whose author wants every mistake sees them one at a
@@ -297,7 +297,8 @@ local record Shape
   sparse_list: function<A>(of: Spec<A?>): Spec<{integer: A}>
 
   --- A table whose every key is a string and every value has shape `of`,
-  --- the empty table included.
+  --- the empty table included. The values are checked in no fixed order, and
+  --- the failure is that of the first key in byte order.
   --- @param of Spec<A> Each value's shape
   --- @return Spec<{string: A}> The map's shape
   map: function<A>(of: Spec<A>): Spec<{string: A}>
@@ -531,8 +532,8 @@ local function as_table(v: any): Shape.Table?
   return nil
 end
 
---- `v` as the `T` the caller says. The one cast of the module, for [`Shape.list`], which marks a dense array of what its
---- element spec checked (the mark is a call on a map, [`Json.with_holes`], and the array it marks is the same table).
+--- `v` as the `T` the caller says. The one cast of the module, for [`Shape.list`], which types as an array the dense table of
+--- what its element spec checked, before [`Json.array`] marks it.
 local function trust<T>(v: any): T
   return v as T -- checked: cast_refused
 end
@@ -556,6 +557,19 @@ local record Listed
   count: integer
 end
 
+local NO_KEYS <const>: {integer | string} = {}
+
+--- How many elements `t` holds, where its keys are 1 to that and a walk meets them in order, as it does those of an
+--- array that [`Json.decode`] or a loop filled; nil where the walk meets any other key, which tells nothing of `t`.
+local function dense_length(t: Shape.Table): integer?
+  local n = 0
+  for k in next, t do
+    n = n + 1
+    if k ~= n then return nil end
+  end
+  return n
+end
+
 local GAPS <const>: Json.MembersOptions = { gaps = true }
 
 --- The list `value`, before any element is looked at.
@@ -563,6 +577,8 @@ local function listed(value: any): (true, Listed) | (false, Shape.Miss)
   if absent(value) then return false, missing() end
   local t = as_table(value)
   if t == nil then return false, mismatch("type", "list", value) end
+  local length = dense_length(t)
+  if length ~= nil then return true, { t = t, keys = NO_KEYS, count = length } end
   -- A key the list refuses fails it where it stands, and no element is looked at.
   local members = Json.members(t, GAPS)
   if members.layout == "mixed" or (members.layout == "object" and #members.keys > 0) then
@@ -578,11 +594,23 @@ local function index_at(list: Listed, i: integer): integer
   return if key is integer then key else i end
 end
 
---- The members of the map `value`, whose keys are strings, in byte order, before any is looked at.
-local function mapped(value: any): (true, Listed) | (false, Shape.Miss)
+--- Whether `t` is a JSON array: the mark of one is its metatable.
+local function is_marked(t: Shape.Table): boolean
+  return getmetatable(t) ~= nil and Json.is_array(t)
+end
+
+--- The table of the map `value`, before any key is looked at.
+local function map_table(value: any): (true, Shape.Table) | (false, Shape.Miss)
   if absent(value) then return false, missing() end
   local t = as_table(value)
-  if t == nil or Json.is_array(t) then return false, mismatch("type", "map", value) end
+  if t == nil or is_marked(t) then return false, mismatch("type", "map", value) end
+  return true, t
+end
+
+--- The members of the map `value`, whose keys are strings, in byte order, before any is looked at.
+local function mapped(value: any): (true, Listed) | (false, Shape.Miss)
+  local fine, t = map_table(value)
+  if not fine then return false, t end
   local members = Json.members(t)
   if members.layout ~= "object" then
     return false, refusal("map", least_refused(t, is_name))
@@ -596,13 +624,26 @@ local function list_of<A>(value: any, of: Shape.Spec<A?>, sparse: boolean): (tru
   local fine, list = listed(value)
   if not fine then return false, list end
   local out: mut {integer: A} = {}
+  local t, check = list.t, of.check
+  if #list.keys == 0 then
+    for i = 1, list.count do
+      local fits, got = check(rawget(t, i))
+      if not fits then return false, under(got, i) end
+      if got ~= nil then
+        out[i] = got
+      elseif not sparse then
+        return false, under(missing(), i)
+      end
+    end
+    return true, out
+  end
   local after = 0
   for i = 1, list.count do
     local k = index_at(list, i)
     -- A hole is a missing element, and each run of holes is one miss, at its first index.
     if not sparse and k > after + 1 then return false, under(missing(), after + 1) end
     after = k
-    local fits, got = of.check(rawget(list.t, k))
+    local fits, got = check(rawget(t, k))
     if not fits then return false, under(got, k) end
     if got ~= nil then
       out[k] = got
@@ -619,10 +660,8 @@ local function list<A>(of: Shape.Spec<A>): Shape.Spec<{A}>
       local fits, items = list_of(value, of, false)
       if not fits then return false, items end
       -- `items` holds every index from 1 to its length, so it is an array: marked as one, it is returned as `{A}`.
-      local marked, trouble = Json.with_holes(items)
-      assert(marked, trouble)
-      local array: {A} = trust(marked)
-      return true, array
+      local array: {A} = trust(items)
+      return true, Json.array(array)
     end,
   }
 end
@@ -643,18 +682,27 @@ end
 local function map_of<A>(of: Shape.Spec<A?>): Shape.Spec<{string: A}>
   return {
     check = function(value: any): (true, {string: A}) | (false, Shape.Miss)
-      -- Every key is checked before any value, so a map with a key it refuses fails where it stands; the values go in
-      -- key order, so the same map always reports the same miss.
-      local fine, map = mapped(value)
-      if not fine then return false, map end
+      local fine, t = map_table(value)
+      if not fine then return false, t end
       local out: mut {string: A} = {}
-      for _, k in ipairs(map.keys) do
-        if k is string then
-          local fits, got = of.check(rawget(map.t, k))
-          if not fits then return false, under(got, k) end
-          if got ~= nil then out[k] = got end
+      local check = of.check
+      -- The same map always reports the same miss, whatever order the walk meets its keys in: that of a key it refuses,
+      -- or else that of the first key in byte order whose value does not fit.
+      local least: string? = nil
+      local worst: Shape.Miss? = nil
+      for k, v in next, t do
+        if not (k is string) then return false, refusal("map", least_refused(t, is_name)) end
+        -- After a miss, only an earlier key can change the answer, so a map of misses builds few of them.
+        if least == nil or key_before(k, least) then
+          local fits, got = check(v)
+          if not fits then
+            least, worst = k, got
+          elseif got ~= nil then
+            out[k] = got
+          end
         end
       end
+      if least ~= nil then return false, under(worst!, least) end
       return true, out
     end,
   }
@@ -749,10 +797,8 @@ local function build_list<A>(mode: Shape.Mode, of: Shape.Spec<A>): Shape.Spec<{A
           out[n] = v
         end
       end
-      local marked, trouble = Json.with_holes(out)
-      assert(marked, trouble)
-      local array: {A} = trust(marked)
-      return true, array
+      local array: {A} = trust(out)
+      return true, Json.array(array)
     end,
   }
 end
@@ -765,7 +811,7 @@ end
 local BUILD: Shape.Build = {
   object = function(value: any, names: {string}, mode: Shape.Mode): (true, Shape.Table) | (false, Shape.Miss)
     local t = as_table(value)
-    if t == nil or Json.is_array(t) then return false, mismatch("type", "record", value) end
+    if t == nil or is_marked(t) then return false, mismatch("type", "record", value) end
     if mode == "strict" then
       local unknown = unknown_keys(t, names, 1)[1]
       if unknown ~= nil then return false, unknown end
@@ -780,7 +826,7 @@ local BUILD: Shape.Build = {
   end,
   arm = function(value: any, names: {string}): (true, integer) | (false, Shape.Miss)
     local t = as_table(value)
-    if t == nil or Json.is_array(t) then return false, mismatch("type", "record", value) end
+    if t == nil or is_marked(t) then return false, mismatch("type", "record", value) end
     local found: integer? = nil
     for i, name in ipairs(names) do
       if not absent(rawget(t, name)) then
