@@ -6,6 +6,7 @@ local Clock = require("cosmic.clock")
 local Hash = require("cosmic.hash")
 local Sqlite = require("cosmic.sqlite")
 local Speed = require("lang.speed")
+local raw_text = require("internal.cosmic.text")
 local type PolicyRules = require("internal.build.policy_rules")
 local type plans = require("internal.build.plans")
 local test = require("internal.build.test")
@@ -49,7 +50,8 @@ end
 
 --- The lines `runs` spells, the last of them `largest`, as a report's are read.
 local function lines_of(runs: string, largest: integer): worker.Lines
-  return { runs = runs, largest = largest }
+  local _, count = raw_text.runs_end(runs, 1 << 24)
+  return { runs = runs, largest = largest, count = assert(count, runs) }
 end
 
 --- The hits of `files` modules of `lines` lines each, none of them a file that turns on the processor.
