@@ -98,15 +98,21 @@ local function test_help_is_the_verbs_before_the_program_and_the_programs_after(
   assert(bare.code == 0 and bare.out == "--zzqq\n", tostring(bare.code) .. bare.out .. bare.err)
 end
 
+--- A shell runs each command of a pipeline in a process of its own.
+local function test_programs_runs_a_pipeline(tmp: string)
+  local ran = cosmic(tmp, { "sandbox", "--system", "--programs", "--", "sh", "-c", "echo carried | cat" })
+  assert(ran.code == 0 and ran.out == "carried\n", tostring(ran.code) .. ran.out .. ran.err)
+end
+
 local function test_fd_hands_the_callers_descriptor_to_the_program(tmp: string)
   assert(Fs.write(tmp .. "/data", "carried\n"))
   local fd = assert(sys.open(tmp .. "/data", sys.O_RDONLY))
-  local ran = cosmic(tmp, { "sandbox", "--system", "--programs", "--fd", "5", "--promise", "fork", "--", "sh", "-c", "cat <&5" }, { [5] = fd })
+  local ran = cosmic(tmp, { "sandbox", "--system", "--programs", "--fd", "5", "--", "sh", "-c", "cat <&5" }, { [5] = fd })
   local _, _ = sys.close(fd)
   assert(ran.code == 0 and ran.out == "carried\n", tostring(ran.code) .. ran.out .. ran.err)
   -- Not named, it is not the program's, though the caller holds it.
   local other = assert(sys.open(tmp .. "/data", sys.O_RDONLY))
-  local shut = cosmic(tmp, { "sandbox", "--system", "--programs", "--promise", "fork", "--", "sh", "-c", "cat <&5" }, { [5] = other })
+  local shut = cosmic(tmp, { "sandbox", "--system", "--programs", "--", "sh", "-c", "cat <&5" }, { [5] = other })
   local _, _ = sys.close(other)
   assert(shut.code ~= 0 and shut.out == "", tostring(shut.code) .. shut.out)
   -- A descriptor the caller does not hold fails the start.
