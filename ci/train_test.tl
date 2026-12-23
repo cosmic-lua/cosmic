@@ -1505,7 +1505,7 @@ end
 --- and the smaller trains are wide, whatever they change.
 local function test_what_failed_wide_is_looked_for_wide()
   local cases: {string:boolean} = { ["linux-x86_64-checked-1"] = true,
-    ["linux-x86_64-checked-2"] = true, ["linux-x86_64-checked-3"] = true, ["ci"] = true,
+    ["linux-x86_64-checked-2"] = true, ["linux-x86_64-checked-3"] = true, ["linux-x86_64-checked-4"] = true, ["ci"] = true,
     ["linux-x86_64-checked-2of4"] = false, ["linux-x86_64"] = false }
   for job, wide in pairs(cases) do
     local line = "Checked-share: 2/4" .. (if wide then " wide" else "" end)

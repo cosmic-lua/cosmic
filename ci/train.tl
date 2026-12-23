@@ -287,8 +287,10 @@ local CHECKED_JOBS <const> = "^linux%-x86_64%-checked"
 --- Those of them that ran one, as ci/train_suites.tl names them.
 local SHARED_JOBS <const> = "^linux%-x86_64%-checked.*%-%dof%d$"
 --- The jobs a train runs only where its share is wide, or its change is.
-local WIDE_JOBS: {string:boolean} = { ["linux-x86_64-checked-1"] = true,
-  ["linux-x86_64-checked-2"] = true, ["linux-x86_64-checked-3"] = true }
+local WIDE_JOBS: {string:boolean} = {
+  ["linux-x86_64-checked-1"] = true, ["linux-x86_64-checked-2"] = true,
+  ["linux-x86_64-checked-3"] = true, ["linux-x86_64-checked-4"] = true,
+}
 --- The most error annotations GitHub keeps of a step.
 local MOST_KEPT <const> = 10
 --- The most commits a comment names.
