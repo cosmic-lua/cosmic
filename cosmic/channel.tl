@@ -66,7 +66,8 @@ local record Channel
   --- and returns nil and a [`Failure`] of kind "timeout" or "cancelled"
   --- as every wait does. In a cancelled task [`send`] and [`receive`] fail
   --- so even where they would not wait, or the queue is closed, and queue
-  --- or take nothing; [`try_send`] still queues. A task that has held the
+  --- or take nothing; [`try_send`] still queues, and cleanup that has to
+  --- wait calls them inside [`Poll.shielded`]. A task that has held the
   --- thread a while gives the others a turn as it calls [`send`] or
   --- [`receive`], so what [`len`] returned before may be out of date.
   ---
