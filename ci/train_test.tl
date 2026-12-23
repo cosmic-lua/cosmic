@@ -2368,11 +2368,8 @@ local function test_a_bump_that_met_mains_keeps_neither_value()
   local function epoch_file(token: string): string
     return 'harness_epoch.epoch = "' .. token .. '" -- on a conflict\n'
   end
-  local function moves_of(token: string): string
-    return 'log --max-count=1 --format=%H -S"' .. token .. '" ' .. MAIN .. " -- " .. EPOCH_FILE
-  end
   -- Whether a branch that set the token `bumped`, on top of main's bump where `after`, and ends on `kept`, boards.
-  -- Main holds "main", and held "landed" before it.
+  -- Main holds "main".
   local function boards(bumped: string, kept: string, after?: boolean): boolean
     local w = world()
     w.get["git/matching-refs/heads/train/run-"] = "[]"
@@ -2380,9 +2377,7 @@ local function test_a_bump_that_met_mains_keeps_neither_value()
     w.git[bumps_of("aa1")] = "\0c0de\n\n@@ -1 +1 @@\n-" .. epoch_file("before") .. "+" .. epoch_file(bumped)
     w.git["show " .. MAIN .. ":" .. EPOCH_FILE] = epoch_file("main")
     w.git["show treeaa1:" .. EPOCH_FILE] = epoch_file(kept)
-    w.git[moves_of("main")] = "ab1e\n"
-    w.git[moves_of("landed")] = "ab1e\n"
-    w.git[moves_of("own")] = ""
+    w.git['log --max-count=1 --format=%H -S"main" ' .. MAIN .. " -- " .. EPOCH_FILE] = "ab1e\n"
     w.git["merge-base --is-ancestor ab1e c0de"] = if after == true then "" else "!" end
     local said = step(w)
     if said:find("holds 1: #1", 1, true) ~= nil then return true end
@@ -2395,10 +2390,8 @@ local function test_a_bump_that_met_mains_keeps_neither_value()
   assert(boards("own", "fresh"), "it drew a fresh one")
   -- On top of main's bump: one kept, and one taken back.
   assert(boards("own", "own", true) and boards("own", "main", true))
-  -- A bump that landed with another change, whose commits this branch holds, is not this one's.
-  assert(boards("main", "main") and boards("landed", "main"))
-  -- Unless the branch ends on it, over main's newer one.
-  assert(not boards("landed", "landed"), "it put back a token main held before")
+  -- A bump that landed with another change, whose commits this branch holds, is not this one's while main ends on it.
+  assert(boards("main", "main"))
 end
 
 --- One that main holds already is put off; one that git fails for waits,

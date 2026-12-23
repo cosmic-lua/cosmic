@@ -644,10 +644,9 @@ local EPOCH_LINE <const> = 'harness_epoch%.epoch = "([^"]+)"'
 --- Why `tree`, main with the change that `range` names ([`own_range`]), may stand on verdicts no run of it earned, "" where it
 --- does not. A branch that bumped the epoch before it held main's newest bump must end on a token of neither: under
 --- either stand the verdicts earned without the other's change. A bump made on top of main's is no such one, whatever
---- token it sets, nor is one whose token main once held, which came with a change that landed, unless the branch ends on
---- it. The rule errs to refuse, which costs a merge of main and a fresh token drawn on top of it: a bump that the branch
---- took back counts, and so does one that came with another change whose token main never held, as
---- history does not tell either from a resolution that kept a value. What it does not see is a rebase, which leaves no
+--- token it sets. The rule errs to refuse, which costs a merge of main and a fresh token drawn on top of it: a bump that
+--- the branch took back counts, and so does one that came with another change, landed or not, as history does not tell
+--- either from a resolution that kept a value, nor a change that main took back from one that stands. What it does not see is a rebase, which leaves no
 --- trace of when a bump was made. `--full-history`, as git else leaves out the side of a merge whose file was not
 --- kept, and `--cc`, which shows a token drawn in a merge.
 local function epoch_kept(c: Train.Context, range: {string}, tree: string): string
@@ -662,18 +661,13 @@ local function epoch_kept(c: Train.Context, range: {string}, tree: string): stri
   local kept = if merged.ok then merged.output:match(EPOCH_LINE) else nil end
   -- A change to the file's place or form is no bump, and harness_epoch_test.tl holds what it makes of it.
   if current == nil or kept == nil then return "" end
-  --- The newest commit of main to add or drop `token`, nil where main never held it.
-  local function moved_token(token: string): string?
-    return git(c, { "log", "--max-count=1", "--format=%H", '-S"' .. token .. '"', MAIN, "--", EPOCH_FILE }):match("^%x+")
-  end
-  -- The commit that brought main its token, as main's tip holds it.
-  local brought = moved_token(current)
+  -- The commit that brought main its token: the newest to add or drop it, as main's tip holds it.
+  local brought = git(c, { "log", "--max-count=1", "--format=%H", '-S"' .. current .. '"', MAIN, "--", EPOCH_FILE }):match("^%x+")
   local missed = false
   local taken = kept == current
   for commit, patch in bumps:gmatch("%z(%x+)([^%z]*)") do
     for token in patch:gmatch("\n%++" .. EPOCH_LINE) do
-      local landed = token ~= kept and moved_token(token) ~= nil
-      if token ~= current and not landed and (brought == nil or not c.git({ "merge-base", "--is-ancestor", brought, commit }).ok) then
+      if token ~= current and (brought == nil or not c.git({ "merge-base", "--is-ancestor", brought, commit }).ok) then
         missed = true
         if token == kept then taken = true end
       end
