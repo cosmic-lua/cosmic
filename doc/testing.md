@@ -1009,8 +1009,10 @@ declared elsewhere is reported, and the function runs on. A variadic
 parameter, `self` and a parameter typed `any` are not checked.
 
 The values of a `return` and of a write of a record's field are checked
-too ([`lang.boundary_checks`]). A wrong one raises in the code of `cosmic/`
-outside its tests, and is reported elsewhere. The compile is keyed apart
+too ([`lang.boundary_checks`]). A wrong one raises in the code of the
+library outside its tests, and is reported elsewhere. Four are not
+checked: a last value that is a call or `...`, a literal, a field given in
+a table literal, and an assignment of more than one line. The compile is keyed apart
 from an unchecked one ([`importer.checked_tool`]). cosmic's callers are
 typed Teal, so a module need not re-check a declared type at run time. It
 checks the values a type cannot express and data from outside the

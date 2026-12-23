@@ -1624,9 +1624,9 @@ hook at each read of a place a test narrowed (`if x then`, `~= nil`,
 `is`, `type()`, `assert`). the call carries the place, the kinds the
 test took out, and the classes and tags it told apart. the hook raises
 "fact violated at file:y:x" for a value the fact is false of. that
-fails the test, and is kept as a row of `type_violations`. so what is
-checked is exactly what a test concluded, and nothing the declared
-type said. the programs the checker accepts that the run fails are its
+fails the test, and is kept as a row of `type_violations`. it also
+checks typed parameters, returns and writes of a record's field against
+their declared types ([`lang.boundary_checks`]). the programs the checker accepts that the run fails are its
 holes, found by real runs ([`doc/testing.md`] has the rest). the known
 holes are in the [soundness
 record](guides/internal/soundness.md), each with a program. the run
@@ -2196,6 +2196,7 @@ with the status `proposed`.
 [`internal/build/sandbox_probe.tl`]: ../internal/build/sandbox_probe.tl
 [`internal/build/vendor_libs.zig`]: ../internal/build/vendor_libs.zig
 [`Json.TextLayout`]: ../cosmic/json.tl
+[`lang.boundary_checks`]: ../lang/boundary_checks.tl
 [`lang.lexer`]: ../lang/lexer.tl
 [`Proc.find`]: ../cosmic/proc.tl
 [`Rand.uuid`]: ../cosmic/rand.tl

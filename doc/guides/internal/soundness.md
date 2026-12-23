@@ -3,16 +3,17 @@
 <!-- policy: profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } -->
 
 This record lists the programs known to pass `cosmic check` and still
-hold a value that its declared type does not allow. Each open hole has a program and what
-it prints. The build runs them, so a change that closes a hole fails
-this doc until the hole moves to [closed](#closed).
+hold a value that its declared type does not allow. Each open hole has a
+program and what it prints. The build runs them, so a change that closes
+a hole fails this doc until the hole moves to [closed](#closed).
 
-A pass of the checker means that no value breaks its declared type, but
-for the holes here. The checker takes three things without proof: the
-declarations of the bindings of C, those of the Lua library
+A program that passes the checker is meant to hold no value that breaks
+its declared type. The holes here are where that is known to be false.
+The checker takes three things without proof, and each can hide more:
+the declarations of the bindings of C, those of the Lua library
 ([`lang/stdlib.d.tl`], [`lang/prelude.d.tl`]), and the findings that the
 tree's markers hold. A program needs no marker to meet a false
-declaration, so each one is a hole and has a section.
+declaration, so one that is known has a section.
 [`doc/design.md`] has the rules of the language.
 
 ## add a hole
@@ -33,15 +34,18 @@ for the hole and nothing else.
 
 ## what a checked run finds
 
-A checked run (`cosmic test --check-types`, [`doc/testing.md`]) finds a
-false type where a test narrowed a place, at a typed parameter, at a
-`return` and at a write of a record's field. Of the open programs:
+A checked run (`cosmic test --check-types`) finds a false type where a
+test narrowed a place, at a typed parameter, and at most returns and
+writes of a record's field. [`doc/testing.md`] has the limits. Of the
+open programs:
 
 - it fails the fixed field and the unpacked range.
 - it reports the comparator and both computed patterns, and fails
   nothing.
 - it misses the coroutine, because it does not check a parameter of the
   type `Yielder` (`lang-boundaries-thread-kind-for-coroutine`).
+- it misses the chunk of `load`, because Lua loaded at run time holds no
+  check.
 - it misses the others, because it checks neither the value of a `local`
   that declares its type nor what a function of the Lua library returns
   (`lang-checked-run-declared-locals`).
@@ -320,6 +324,35 @@ cosmic yielder.tl
 ```output
 nil
 true
+```
+
+### a chunk of load writes a field of any type
+
+Todo `lang-load-chunk-writes-what-it-is-given`. `load` runs Lua that
+nothing checks, and the function that it returns takes `...: any`. So the
+chunk can write a value of any type into a record that is passed to it.
+
+```teal file=load_write.tl
+local record Count
+  mut n: integer
+end
+
+local count: Count = { n = 1 }
+local run, why = load("local count = ... count.n = 'x'")
+if run == nil then
+  print(why)
+else
+  run(count)
+end
+print(type(count.n))
+```
+
+```sh
+cosmic load_write.tl
+```
+
+```output
+string
 ```
 
 ## closed
