@@ -11,8 +11,8 @@
 --- searched ([`Store.alone`]), as a started binary searches it: not the
 --- test's tree, which its worker attached. An uncaught error is written
 --- as the binary writes one, `cosmic: <message>` and what
---- [`cosmic.errors`] says beneath it, and exits 1; a main that returns no exit status from 0 to 255 exits 2, as the
---- core refuses one.
+--- [`cosmic.errors`] says beneath it, and exits 1; a main that returns no
+--- exit status from 0 to 255 exits 2, as the core refuses one.
 ---
 --- Where it cannot be the same, the caller gets an error rather than a
 --- run that differs: a file run and `--standalone` load a file's modules

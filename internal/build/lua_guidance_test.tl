@@ -37,7 +37,8 @@ local function test_an_uncaught_error_names_the_programs_line(tmp: string)
       nil, bang)
   local asserted = said('local Fs = require("cosmic.fs")\nassert(Fs.read("/nope"))\n')
   assert(asserted:find("cosmic: at " .. file .. ':2: assert(Fs.read("/nope"))\n', 1, true) ~= nil, asserted)
-  local within = said('local Json = require("cosmic.json")\nlocal function f() error("plain", 0) end\n' ..
-      'local _ = Json\nf()\n')
-  assert(within:find("cosmic: at " .. file .. ':2: local function f() error("plain", 0) end\n', 1, true) ~= nil, within)
+  local caught = said('local Test = require("cosmic.test")\nTest.raises(function() end)\n')
+  assert(caught:find("cosmic: at " .. file .. ":2: Test.raises(function() end)\n", 1, true) ~= nil, caught)
+  local blamed = said('local function f() error("two", 2) end\nf()\n')
+  assert(blamed:find("cosmic: at " .. file .. ":2: f()\n", 1, true) ~= nil, blamed)
 end

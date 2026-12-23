@@ -9,6 +9,7 @@
 local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
 local Store = require("cosmic.store")
+local LibraryNames = require("internal.cosmic.library_names")
 local errors = require("internal.cosmic.errors")
 local source_run = require("internal.cosmic.source_run")
 
@@ -324,34 +325,54 @@ local function shown(name: string, line: integer): string?
   return "cosmic: at " .. file .. ":" .. tostring(line) .. ": " .. said .. "\n"
 end
 
+--- The line `message` opens with as one of the chunk `chunk`, `chunk:line: `,
+--- or nil. Lua cuts a long name's front in a message: `...e/file.tl:2: `.
+local function line_said(message: string, chunk: string): string?
+  if message:sub(1, #chunk + 1) == chunk .. ":" then
+    return message:match("^(%d+):", #chunk + 2)
+  end
+  local tail, line = message:match("^%.%.%.([^\n]-):(%d+):")
+  if tail ~= nil and tail ~= "" and chunk:sub(-#tail) == tail then
+    return line
+  end
+  return nil
+end
+
 --- Where the uncaught error whose text is `message` was raised, as the line
 --- `cosmic: at <file>:<line>: <that line>` cosmic prints beneath it, or nil.
---- The place is the `module:line: ` a Lua error opens with, where it names a
---- module of the program. Otherwise it is `raised`, the "chunk:line" the error was
---- raised at, since a value raised by `!`, `assert` or `error(e, 0)` carries
---- none; one whose source cannot be read is told as it is, unless the
---- message opens with it already.
+--- The place is the `chunk:line: ` a Lua error opens with, where it names a
+--- module or the chunk of `raised`. Otherwise it is `raised`, the "chunk:line" the
+--- error was raised at, since a value raised by `!`, `assert` or `error(e, 0)`
+--- names none; so it is too where the message names a module of the standard
+--- library, since the program's own line is the one to look at. A place
+--- whose source cannot be read is told as it is, unless the message opens
+--- with it already.
 function Errors.position(message: string, raised?: string): string?
+  local chunk, number = (raised or ""):match("^(.*):(%d+)$")
   local name, line = message:match("^([%w%._%-]+):(%d+):")
+  local own = if chunk ~= nil then line_said(message, chunk) else nil end
+  if own ~= nil then
+    name, line = chunk, own
+  elseif name ~= nil and (Store.module_source(name) == nil or
+      chunk ~= nil and LibraryNames.has(name) and not LibraryNames.has(chunk)) then
+    name = nil
+  end
+  if name == nil or line == nil then
+    name, line = chunk, number
+  end
   local at = if line ~= nil then math.tointeger(tonumber(line)) else nil end
-  if name ~= nil and at ~= nil and at > 0 and Store.module_source(name) ~= nil then
-    return shown(name, at)
-  end
-  if raised == nil then
+  if name == nil or at == nil or at < 1 then
     return nil
   end
-  local chunk, number = raised:match("^(.*):(%d+)$")
-  local raised_at = if number ~= nil then math.tointeger(tonumber(number)) else nil end
-  if chunk ~= nil and raised_at ~= nil then
-    local said = shown(chunk, raised_at)
-    if said ~= nil then
-      return said
-    end
+  local said = shown(name, at)
+  if said ~= nil then
+    return said
   end
-  if message:sub(1, #raised + 1) == raised .. ":" then
+  local place = name .. ":" .. tostring(at)
+  if message:sub(1, #place + 1) == place .. ":" then
     return nil
   end
-  return "cosmic: at " .. raised .. "\n"
+  return "cosmic: at " .. place .. "\n"
 end
 
 --- The call stack as text, with `message` at the top when one is given.

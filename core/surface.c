@@ -3,6 +3,7 @@
 #include <errno.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -166,7 +167,10 @@ bool cosmic_surface_raised (lua_State *L, int level, char *out, size_t size) {
       continue;
     }
     found = true;
-    snprintf(out, size, "%s:%d", chunk, ar.currentline);
+    int length = snprintf(out, size, "%s:%d", chunk, ar.currentline);
+    if (length < 0 || (size_t)length >= size) {
+      snprintf(out, size, "%s:%d", ar.short_src, ar.currentline);
+    }
     if (!library) {
       break;
     }
@@ -177,7 +181,7 @@ bool cosmic_surface_raised (lua_State *L, int level, char *out, size_t size) {
 /* [`cosmic_surface_raised`] for a message handler written in Teal, which
  * calls this: the frame that raised is above the handler's, at 2. */
 static int surface_raised (lua_State *L) {
-  char place[256];
+  char place[COSMIC_RAISED_CAPACITY];
   if (cosmic_surface_raised(L, 2, place, sizeof place)) {
     lua_pushstring(L, place);
   } else {

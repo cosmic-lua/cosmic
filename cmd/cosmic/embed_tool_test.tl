@@ -967,8 +967,8 @@ end
     "and the guidance that matches it: " .. err)
 end
 
---- An error that is not a string is reported as a failure with nothing
---- beneath it: no line to name, and no message to find guidance for.
+--- An error that is not a string is reported as a failure with its line
+--- alone beneath it: it has no message to find guidance for.
 local function test_an_uncaught_error_that_is_no_string_says_it_failed(tmp: string)
   assert(Fs.mkdirs(tmp .. "/cmd/boom"))
   assert(Fs.write(tmp .. "/cmd/boom/main.tl", [[
@@ -981,14 +981,15 @@ end
   assert(names ~= nil and names[1] == "boom", trouble)
   local r = run_program(support.build_dir(tmp) .. "/bin/boom")
   assert(r.code == 1, "exit " .. tostring(r.code))
-  -- Its report is one line and nothing beneath it.
+  -- Its report is that and its line, with no guidance for a text it has not.
   local reported: mut {string} = {}
   for line in assert(r.stderr):gmatch("[^\n]+") do
     if line:sub(1, 8) == "cosmic: " then
       reported[#reported + 1] = line
     end
   end
-  assert(#reported == 1 and reported[1] == "cosmic: failed", tostring(r.stderr))
+  assert(#reported == 2 and reported[1] == "cosmic: failed" and
+      reported[2] == "cosmic: at cmd/boom/main.tl:3: error(failure)", tostring(r.stderr))
 end
 
 --- A [`cosmic.failure`] that nothing catches is reported by the text its

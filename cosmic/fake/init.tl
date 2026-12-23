@@ -48,7 +48,7 @@ local _ = require("internal.cosmic.fake_reply")
 local Json = require("cosmic.json")
 -- What the core itself requires of the program it runs, beside its main
 -- module: [`cosmic.errors`], for an uncaught error's guidance (core/main.c's
--- `ask_guidance`). Required so it is of the closure too.
+-- `ask_errors`). Required so it is of the closure too.
 local type _ = require("cosmic.errors")
 
 local record Fake

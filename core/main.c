@@ -193,9 +193,9 @@ static bool open_database (const char *path, int given,
 }
 
 /* Where the stack stood when the error that ended the program was raised
- * ([`cosmic_surface_raised`]), or "" where no Lua frame did. Kept here and
+ * (core/surface.c), or "" where no Lua frame did. Kept here and
  * not in the state, since noting it must not allocate. */
-static char raised[256];
+static char raised[COSMIC_RAISED_CAPACITY];
 
 /* The message handler of the program's run: notes where the error was
  * raised, before the stack unwinds, and hands the error on. */
@@ -208,8 +208,9 @@ static int note_raised (lua_State *L) {
 }
 
 /* Calls [`cosmic.errors`]'s function named by the light userdata at 1 with
- * the uncaught error at 2 and where it was raised, and returns what it says
- * beneath the error, as lines to print, or nothing. */
+ * the uncaught error at 2 and where it was raised, which `position` takes and
+ * `guidance` does not, and returns what it says beneath the error, as lines
+ * to print, or nothing. */
 static int ask_errors (lua_State *L) {
   const char *ask = lua_touserdata(L, 1);
   lua_getglobal(L, "require");
@@ -227,23 +228,26 @@ static int ask_errors (lua_State *L) {
 }
 
 /* Prints what [`cosmic.errors`]'s function `ask` says beneath the uncaught
- * error on top of the stack, and leaves the stack as it was. The state is
- * sound after the failed call that raised it; anything that goes wrong
- * asking -- memory, a catalog that raises -- prints nothing more. */
-static void print_beneath (lua_State *L, char *ask) {
+ * error on top of the stack, leaves the stack as it was, and says whether
+ * the function could be asked. The state is sound after the failed call that
+ * raised the error; anything that goes wrong asking -- memory, a catalog
+ * that raises, a sealed program without the module -- prints nothing. */
+static bool print_beneath (lua_State *L, char *ask) {
   int top = lua_gettop(L);
   if (!lua_checkstack(L, 3)) {
-    return;
+    return false;
   }
   lua_pushcfunction(L, ask_errors);
   lua_pushlightuserdata(L, ask);
   lua_pushvalue(L, top);
-  if (lua_pcall(L, 2, 1, 0) == LUA_OK && lua_type(L, -1) == LUA_TSTRING) {
+  bool asked = lua_pcall(L, 2, 1, 0) == LUA_OK;
+  if (asked && lua_type(L, -1) == LUA_TSTRING) {
     size_t len = 0;
     const char *text = lua_tolstring(L, -1, &len);
     fwrite(text, 1, len, stderr);
   }
   lua_settop(L, top);
+  return asked;
 }
 
 /* The text of the error object at 1 that is no string or number: what
@@ -262,7 +266,8 @@ static int error_text (lua_State *L) {
 /* An uncaught error: its message, then where in the Teal source it was
  * raised, then the guidance the catalog holds for it. An error object
  * that is a value with a `__tostring` is reported by the text that
- * `__tostring` returns, or by the error it raised. */
+ * `__tostring` returns, or by the error it raised; one with no text is
+ * `failed` and its place. */
 static int failed (lua_State *L) {
   if (!lua_isstring(L, -1) && lua_checkstack(L, 3)) {
     int top = lua_gettop(L);
@@ -284,12 +289,15 @@ static int failed (lua_State *L) {
   fprintf(stderr, "cosmic: %s\n", message == NULL ? "failed" : message);
   static char position[] = "position", guidance[] = "guidance";
   if (message == NULL) {
-    /* The error left has no text: its place is asked for a message of none. */
     lua_pushliteral(L, "");
-    print_beneath(L, position);
-    lua_pop(L, 1);
-  } else {
-    print_beneath(L, position);
+    message = "";
+  }
+  if (!print_beneath(L, position) && raised[0] != '\0' &&
+      strncmp(message, raised, strlen(raised)) != 0) {
+    /* No source to read the line from: the place as it is. */
+    fprintf(stderr, "cosmic: at %s\n", raised);
+  }
+  if (message[0] != '\0') {
     print_beneath(L, guidance);
   }
   return 1;
