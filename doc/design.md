@@ -1626,10 +1626,13 @@ hook at each read of a place a test narrowed (`if x then`, `~= nil`,
 `is`, `type()`, `assert`). the call carries the place, the kinds the
 test took out, and the classes and tags it told apart. the hook raises
 "fact violated at file:y:x" for a value the fact is false of. that
-fails the test, and is kept as a row of `type_violations`. so what is
-checked is exactly what a test concluded, and nothing the declared
-type said. the programs the checker accepts that the run fails are its
-holes, found by real runs ([`doc/testing.md`] has the rest). the run
+fails the test, and is kept as a row of `type_violations`. a
+checked run also checks the kind of the value at typed parameters, and
+at the greater part of returns and of writes of a record's field
+([`lang.boundary_checks`]). the programs the checker accepts that the run
+fails are its holes, found by real runs ([`doc/testing.md`] has the
+rest). the known holes are in the [soundness
+record](guides/internal/soundness.md), each with a program. the run
 changes the Lua. so its compiler has an identity of its own
 ([`internal.build.importer`]'s `checked_tool`) in every compile key. its
 projection is written aside (`cosmic.checked.db`). the tree's
@@ -2196,6 +2199,7 @@ with the status `proposed`.
 [`internal/build/sandbox_probe.tl`]: ../internal/build/sandbox_probe.tl
 [`internal/build/vendor_libs.zig`]: ../internal/build/vendor_libs.zig
 [`Json.TextLayout`]: ../cosmic/json.tl
+[`lang.boundary_checks`]: ../lang/boundary_checks.tl
 [`lang.lexer`]: ../lang/lexer.tl
 [`Proc.find`]: ../cosmic/proc.tl
 [`Rand.uuid`]: ../cosmic/rand.tl

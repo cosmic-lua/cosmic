@@ -305,6 +305,17 @@ local function test_the_loopback_client_refuses_a_chunk_size_that_is_garbage()
   end)
 end
 
+--- A header that would end its line and begin another is refused, not sent as two.
+local function test_the_loopback_client_refuses_a_request_no_client_may_write()
+  Web.with_server(Web.app{ routes = {} }, function(client: Web.LoopbackClient)
+    local ok, why = pcall(function()
+      local _, _ = client:get("/", { headers = { ["x-a"] = "1\r\nx-b: 2" } })
+    end)
+    assert(not ok and tostring(why):find("send a request no client may send with `raw`", 1, true) ~= nil, tostring(why))
+    assert(assert(client:get("/")).status == 404)
+  end)
+end
+
 --- All that `client` sent `peer`, once it can send no more: its connection is closed, so none is still on its way.
 local function all_sent(client: Web.LoopbackClient, peer: Net.Conn): string
   assert(client.conn:close())

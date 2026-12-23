@@ -27,6 +27,7 @@
 local Ast = require("lang.ast")
 local Blocks = require("internal.build.fix.blocks")
 local Lexer = require("lang.lexer")
+local Nodes = require("internal.build.fix.nodes")
 
 local record Continuation
   --- A bracket, at the token that opens it.
@@ -124,8 +125,8 @@ local record Continuation
     mut rows: mut {integer: integer}
   end
 
-  --- The plan of `chunk`, a parse without errors, whose levels are `levels`.
-  of: function(chunk: Ast.Chunk): Plan
+  --- The plan of the tree `listed` holds, a parse without errors.
+  of: function(listed: Nodes.Listed): Plan
 
   --- A cursor at the start of the file.
   start: function(plan: Plan, levels: Blocks.Levels): Cursor
@@ -167,8 +168,8 @@ local function rest(kids: {Ast.Node}, from: integer): {Ast.Node}
   return found
 end
 
-function Continuation.of(chunk: Ast.Chunk): Continuation.Plan
-  local tokens = chunk.tokens
+function Continuation.of(listed: Nodes.Listed): Continuation.Plan
+  local tokens = listed.chunk.tokens
   local count = Lexer.count(tokens)
   local opens: mut {integer: Continuation.Open} = {}
   local closes: mut {integer: boolean} = {}
@@ -365,14 +366,8 @@ function Continuation.of(chunk: Ast.Chunk): Continuation.Plan
 
   -- A node is read before its children, so a body nested in a header unmarks its own tokens after the header
   -- marked them.
-  local queue: mut {Ast.Node} = { chunk }
-  for _, node in ipairs(queue) do
-    local kids: mut {Ast.Node} = {}
-    Ast.children(node, function(child: Ast.Node)
-      kids[#kids + 1] = child
-      queue[#queue + 1] = child
-    end)
-    note(node, kids)
+  for at, node in ipairs(listed.nodes) do
+    note(node, listed.kids[at]!)
   end
 
   return {
