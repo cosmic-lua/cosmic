@@ -536,15 +536,40 @@ local function test_a_body_that_stalls_gets_408()
 end
 
 local function test_an_idle_connection_gets_goaway_after_idle_ns()
-  local said = assert(Server.serving({ idle_ns = Clock.ms(100), handle = function(_: Server.Request): Server.Reply
+  local _time <close> = HeldClock.hold()
+  for _, ms in ipairs({ 100, 400 }) do
+    local said = assert(Server.serving({ idle_ns = Clock.ms(ms), handle = function(_: Server.Request): Server.Reply
+      return { status = 200 }
+    end }, function(address: Net.Address)
+      local started = Clock.monotonic_ns()
+      local r = raw(address)
+      local away = assert(until_frame(r, H2.GOAWAY), "a GOAWAY")
+      local took = Clock.monotonic_ns() - started
+      assert(took >= Clock.ms(ms) and took < Clock.ms(ms + 50), ("%d ms took %d ns"):format(ms, took))
+      local _, code = string.unpack(">I4I4", away.payload)
+      assert(code == H2.NO_ERROR)
+      local f, _ = r.frames:next()
+      assert(f == false or f == nil, "the connection ends after it")
+      local _, _ = r.conn:close()
+    end))
+    assert(#said == 0, table.concat(said, "\n"))
+  end
+end
+
+--- A client's GOAWAY before its first stream ends the connection at once.
+local function test_a_clients_goaway_before_any_stream_ends_the_connection()
+  local _time <close> = HeldClock.hold()
+  local said = assert(Server.serving({ handle = function(_: Server.Request): Server.Reply
     return { status = 200 }
   end }, function(address: Net.Address)
     local r = raw(address)
-    local away = assert(until_frame(r, H2.GOAWAY), "a GOAWAY")
-    local _, code = string.unpack(">I4I4", away.payload)
-    assert(code == H2.NO_ERROR)
-    local f, _ = r.frames:next()
-    assert(f == false or f == nil, "the connection ends after it")
+    local started = Clock.monotonic_ns()
+    send(r, H2.GOAWAY, 0, 0, string.pack(">I4I4", 0, H2.NO_ERROR))
+    while true do
+      local f, _ = r.frames:next()
+      if f == false or f == nil then break end
+    end
+    assert(Clock.monotonic_ns() - started < Clock.ms(100), "it waited for a request")
     local _, _ = r.conn:close()
   end))
   assert(#said == 0, table.concat(said, "\n"))

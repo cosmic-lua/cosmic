@@ -1135,10 +1135,11 @@ function h2_server.serve(source: Stream.Reader, writer: Stream.Writer, first: st
       end_all()
     end
   end)
-  local settled_at = Clock.monotonic_ns() + math.min(FRESH_NS, o.idle_ns)
+  local began = Clock.monotonic_ns()
+  local settled_at = began + math.min(FRESH_NS, o.idle_ns)
   --- How long the connection is still fresh, 0 once it is not.
   local function fresh(): integer
-    return if c.last_id == 0 then math.max(0, settled_at - Clock.monotonic_ns()) else 0 end
+    return if c.last_id == 0 and not c.draining then math.max(0, settled_at - Clock.monotonic_ns()) else 0 end
   end
   local leaving = false
   o.started(function()
@@ -1161,7 +1162,9 @@ function h2_server.serve(source: Stream.Reader, writer: Stream.Writer, first: st
       o.idle(true)
       -- A full server ends it at once, before there is a wait to wake.
       if not c.draining then
-        local ok, why = c.busy:wait(o.idle_ns)
+        -- The time it was fresh is idle time too.
+        local waited = if c.last_id == 0 then Clock.monotonic_ns() - began else 0 end
+        local ok, why = c.busy:wait(math.max(0, o.idle_ns - waited))
         if not ok then
           if why.kind ~= "timeout" then
             o.idle(false)
