@@ -1626,7 +1626,7 @@ test took out, and the classes and tags it told apart. the hook raises
 "fact violated at file:y:x" for a value the fact is false of. that
 fails the test, and is kept as a row of `type_violations`. a
 checked run also checks the kind of the value at typed parameters, and
-at most returns and writes of a record's field
+at the greater part of returns and of writes of a record's field
 ([`lang.boundary_checks`]). the programs the checker accepts that the run
 fails are its holes, found by real runs ([`doc/testing.md`] has the
 rest). the known holes are in the [soundness
