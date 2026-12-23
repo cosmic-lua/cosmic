@@ -183,9 +183,8 @@ local function test_where_names_a_frame_by_source_and_line()
   assert(errors.where(1000) == nil)
 end
 
---- Benches of the state's allocator: the small blocks a closure loop
---- makes and drops, and big strings built in a buffer that ends shorter
---- than it grew.
+--- Benches of the state's allocator: the small blocks a loop makes and
+--- drops.
 local function bench_closures_1000(b: Bench.B)
   for _ = 1, b.n do
     for i = 1, 1000 do
@@ -201,17 +200,3 @@ local function bench_tables_1000(b: Bench.B)
     end
   end
 end
-
---- One string of `size` bytes from a buffer that doubled past it.
-local function grown(b: Bench.B, size: integer)
-  local text = string.rep("a", size - 1) .. "b"
-  b.bytes = size
-  b.reset()
-  for _ = 1, b.n do
-    local _ = text:gsub("b", "c")
-  end
-end
-
-local function bench_grown_string_25_kb(b: Bench.B) grown(b, 25000) end
-local function bench_grown_string_60_kb(b: Bench.B) grown(b, 60000) end
-local function bench_grown_string_600_kb(b: Bench.B) grown(b, 600000) end

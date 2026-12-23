@@ -376,10 +376,11 @@ static int cache_floor (size_t usable) {
   return i;
 }
 
-/* Frees `block`, which Lua knows as `osize` bytes, or keeps it. Lua's
- * small blocks, nearly all it frees, go to the C library with no look at
- * what they hold: one that holds enough for an entry, as a shrunk one
- * can, is freed as well as kept. */
+/* Frees `block`, which Lua asked for as `osize` bytes, or keeps it.
+ * Nearly every block Lua frees is small, and asking the C library what
+ * one holds costs about as much as freeing it, so a small one is freed
+ * unasked. A block never holds less than `osize`, but may hold more: what
+ * is kept is filed by what it holds. */
 static void cache_release (void *block, size_t osize) {
   if (osize <= CACHE_ABOVE) {
     free(block);
