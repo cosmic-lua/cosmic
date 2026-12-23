@@ -1026,126 +1026,6 @@ end
 --- What the log says of one that is no suspect while a train of others goes.
 local ANOTHER <const> = "waits for the train that goes"
 
---- Builds and pushes the next trains from `pulls`, beside those that are `going`, and says what it did, and who waits.
-local function built(c: Train.Context, pulls: {PullItem}, going: {Going}): string
-  local aboard: mut {integer:boolean} = {}
-  local below: Going? = nil
-  local failed = 0
-  for _, train in ipairs(going) do
-    for _, number in ipairs(train.numbers) do
-      aboard[number] = true
-    end
-    if train.failed then failed = failed + 1 end
-    -- One that failed keeps the others waiting no longer; a second one does, as main may be at fault.
-    if train.stands.state ~= "suspect" and (not train.failed or (failed > 1 and below == nil)) then
-      below = train
-    end
-  end
-  local others, suspects: mut {PullItem}, mut {PullItem} = {}, {}
-  local said: mut {string} = {}
-  local suspects_share: TrainSuites.Share = { number = 0, wide = false }
-  local whole = true
-  local from: string? = nil
-  for _, first in ipairs({ true, false }) do
-    for _, pull in ipairs(pulls) do
-      if has_label(pull, FIRST) == first and aboard[pull.number] ~= true then
-        local why: string? = nil
-        local stands: Standing = { state = "", more = "", from = "" }
-        -- One the API fails for keeps no other off.
-        local called, trouble = pcall(function()
-          -- A train of others goes already, so only suspects can board: a step runs whenever any run of ci ends, and
-          -- GitHub's API answers a job's token some 1000 times an hour.
-          if below ~= nil and not pull.draft and pull.locked ~= true and
-              standing(c, pull.number, pull.head.sha).state ~= "suspect" then
-            why = ANOTHER
-          else
-            why, stands = waits(c, pull)
-          end
-        end)
-        if not called then
-          why = "its state could not be read: " .. tostring(trouble):gsub("[\r\n].*", "")
-        end
-        if why ~= nil then
-          local line = (if why == ANOTHER then ANOTHER else "not ready, " .. why! end) .. ": #" .. tostring(pull.number)
-          said[#said + 1] = line
-        elseif stands.state ~= "suspect" then
-          others[#others + 1] = pull
-        elseif from == nil or from == stands.from then
-          from = stands.from
-          suspects[#suspects + 1] = pull
-          whole = whole and stands.more:find("whole$") ~= nil
-          -- One marked before a mark named its share names none: that train ran every share.
-          local number, wide = stands.more:match("^(%d)(%a*)$")
-          if number ~= nil then
-            suspects_share = { number = math.tointeger(tonumber(number)) or 0, wide = wide!:find("^wide") ~= nil }
-          end
-        else
-          local line = "waits for the suspects of " .. from .. ": #" .. tostring(pull.number)
-          said[#said + 1] = line
-        end
-      end
-    end
-  end
-  -- The other half goes already.
-  for _, train in ipairs(going) do
-    if train.stands.state == "suspect" and train.stands.from == from then whole = true end
-  end
-  local following = next_share(c, MAIN)
-  local made = 0
-  local tried: mut {integer:boolean} = {}
-
-  --- Pushes a train of at most `most` of `group` on `base`; the commit it stands at, nil for none.
-  local function train_of(group: {PullItem}, most: integer, share: TrainSuites.Share, base: string, under?: string): string?
-    if counted(going) + made >= AT_ONCE or #group == 0 then return nil end
-    git(c, { "checkout", "--quiet", "--detach", "--force", base })
-    local on: mut {string} = {}
-    local numbers: mut {integer} = {}
-    for _, pull in ipairs(group) do
-      if #on < most and tried[pull.number] ~= true then
-        tried[pull.number] = true
-        local named = "#" .. tostring(pull.number)
-        local became = board(c, pull, share, said)
-        if became == "on" then
-          on[#on + 1] = named
-          numbers[#numbers + 1] = pull.number
-        else
-          said[#said + 1] = (if became == "waits" then "left for the next train: " else "put off: " end) .. named
-        end
-      end
-    end
-    if #on == 0 then return nil end
-    made = made + 1
-    local name = "train/" .. c.name .. (if made == 1 then "" else "-" .. tostring(made) end)
-    local branch = "refs/heads/" .. name
-    local sha = git(c, { "rev-parse", "HEAD" })
-    -- A lease on no value: the push makes the branch, and refuses one that exists.
-    assert(pushed(c, "HEAD:" .. branch, branch .. ":"), "the push of the train was refused: " .. branch)
-    local holds = name .. " holds " .. tostring(#on) .. ": " .. table.concat(on, ", ") ..
-      (if under ~= nil then ", on " .. under else "" end)
-    said[#said + 1] = holds
-    -- What put an older head off is past, and one that main's failure held is held no more. A suspect stays one.
-    if group == others then clear_each(c, numbers) end
-    return sha
-  end
-
-  local base = MAIN
-  local under: string? = nil
-  if below ~= nil then
-    if below.sound then base, under = below.sha, below.name end
-  else
-    local sha = train_of(others, c.most, following, MAIN)
-    if sha ~= nil then base, under = sha, "train/" .. c.name end
-  end
-  -- The tests that failed are in the share the failed train ran.
-  local again: TrainSuites.Share = { number = if suspects_share.number ~= 0 then suspects_share.number else following.number end,
-    wide = suspects_share.wide }
-  train_of(suspects, if whole then c.most else (#suspects + 1) // 2 end, again, base, under)
-  -- With no other train to test, the other half goes at once.
-  if under == nil then train_of(suspects, c.most, again, MAIN) end
-  if made == 0 and #going == 0 then said[#said + 1] = "no pull request can board: no train" end
-  return table.concat(said, "\n")
-end
-
 --- The newest run of ci, or of the workflow file `of`, a push of the train's branch started on `sha`, nil for none.
 local function run_of(c: Train.Context, name: string, sha: string, of?: string): RunItem?
   local text = assert(GithubApi.get(c.client, path_of(c, "actions/workflows/" .. (of or "ci.yml") .. "/runs?event=push&branch=" .. name ..
@@ -1466,7 +1346,7 @@ end
 
 --- The first pull request of a train made by hand that its name does not
 --- name, so that is of the train it stands on; nil for none.
-local function under(name: string, members: {Member}): Member?
+local function unnamed_in(name: string, members: {Member}): Member?
   local numbers = (name:match("^train/hand(%-.*)%-%d+$") or "") .. "-"
   for _, member in ipairs(members) do
     if numbers:find("-" .. tostring(member.number) .. "-", 1, true) == nil then return member end
@@ -1494,7 +1374,7 @@ local function by_hand_first(c: Train.Context, on?: string): string
       local age = c.now - (math.tointeger(tonumber(train.name:match("%d+$"))) or 0)
       local members = members_of(c, train.sha)
       if age > -HAND_WITHIN and age < HAND_WITHIN and members ~= nil and
-          (if on == nil then under(train.name, members) == nil else c.git({ "merge-base", "--is-ancestor", on, train.sha }).ok end) then
+          (if on == nil then unnamed_in(train.name, members) == nil else c.git({ "merge-base", "--is-ancestor", on, train.sha }).ok end) then
         local run = run_of(c, train.name, train.sha)
         if (run == nil or run.status ~= "completed" or run.conclusion == "success") and changed(c, members) == "" then
           first = train.name
@@ -1503,6 +1383,137 @@ local function by_hand_first(c: Train.Context, on?: string): string
     end
   end
   return first
+end
+
+--- Builds and pushes the next trains from `pulls`, beside those that are `going`, and says what it did, and who waits.
+local function built(c: Train.Context, pulls: {PullItem}, going: {Going}): string
+  local aboard: mut {integer:boolean} = {}
+  local below: Going? = nil
+  local failed = 0
+  for _, train in ipairs(going) do
+    for _, number in ipairs(train.numbers) do
+      aboard[number] = true
+    end
+    if train.failed then failed = failed + 1 end
+    -- One that failed keeps the others waiting no longer; a second one does, as main may be at fault.
+    if train.stands.state ~= "suspect" and (not train.failed or (failed > 1 and below == nil)) then
+      below = train
+    end
+  end
+  local others, suspects: mut {PullItem}, mut {PullItem} = {}, {}
+  local said: mut {string} = {}
+  local suspects_share: TrainSuites.Share = { number = 0, wide = false }
+  local whole = true
+  local from: string? = nil
+  for _, first in ipairs({ true, false }) do
+    for _, pull in ipairs(pulls) do
+      if has_label(pull, FIRST) == first and aboard[pull.number] ~= true then
+        local why: string? = nil
+        local stands: Standing = { state = "", more = "", from = "" }
+        -- One the API fails for keeps no other off.
+        local called, trouble = pcall(function()
+          -- A train of others goes already, so only suspects can board: a step runs whenever any run of ci ends, and
+          -- GitHub's API answers a job's token some 1000 times an hour.
+          if below ~= nil and not pull.draft and pull.locked ~= true and
+              standing(c, pull.number, pull.head.sha).state ~= "suspect" then
+            why = ANOTHER
+          else
+            why, stands = waits(c, pull)
+          end
+        end)
+        if not called then
+          why = "its state could not be read: " .. tostring(trouble):gsub("[\r\n].*", "")
+        end
+        if why ~= nil then
+          local line = (if why == ANOTHER then ANOTHER else "not ready, " .. why! end) .. ": #" .. tostring(pull.number)
+          said[#said + 1] = line
+        elseif stands.state ~= "suspect" then
+          others[#others + 1] = pull
+        elseif from == nil or from == stands.from then
+          from = stands.from
+          suspects[#suspects + 1] = pull
+          whole = whole and stands.more:find("whole$") ~= nil
+          -- One marked before a mark named its share names none: that train ran every share.
+          local number, wide = stands.more:match("^(%d)(%a*)$")
+          if number ~= nil then
+            suspects_share = { number = math.tointeger(tonumber(number)) or 0, wide = wide!:find("^wide") ~= nil }
+          end
+        else
+          local line = "waits for the suspects of " .. from .. ": #" .. tostring(pull.number)
+          said[#said + 1] = line
+        end
+      end
+    end
+  end
+  -- The other half goes already.
+  for _, train in ipairs(going) do
+    if train.stands.state == "suspect" and train.stands.from == from then whole = true end
+  end
+  local following = next_share(c, MAIN)
+  local made = 0
+  local tried: mut {integer:boolean} = {}
+  -- One made by hand that was pushed meanwhile, beside which none goes.
+  local by_hand = ""
+
+  --- Pushes a train of at most `most` of `group` on `base`; the commit it stands at, nil for none.
+  local function train_of(group: {PullItem}, most: integer, share: TrainSuites.Share, base: string, under?: string): string?
+    if counted(going) + made >= AT_ONCE or #group == 0 or by_hand ~= "" then return nil end
+    git(c, { "checkout", "--quiet", "--detach", "--force", base })
+    local on: mut {string} = {}
+    local numbers: mut {integer} = {}
+    for _, pull in ipairs(group) do
+      if #on < most and tried[pull.number] ~= true then
+        tried[pull.number] = true
+        local named = "#" .. tostring(pull.number)
+        local became = board(c, pull, share, said)
+        if became == "on" then
+          on[#on + 1] = named
+          numbers[#numbers + 1] = pull.number
+        else
+          said[#said + 1] = (if became == "waits" then "left for the next train: " else "put off: " end) .. named
+        end
+      end
+    end
+    if #on == 0 then return nil end
+    -- One made by hand may have been pushed while this was built. This would wait for it, and then be built again.
+    by_hand = by_hand_first(c)
+    if by_hand ~= "" then
+      local line = by_hand .. " goes first: no train of " .. table.concat(on, ", ")
+      said[#said + 1] = line
+      return nil
+    end
+    made = made + 1
+    local name = "train/" .. c.name .. (if made == 1 then "" else "-" .. tostring(made) end)
+    local branch = "refs/heads/" .. name
+    local sha = git(c, { "rev-parse", "HEAD" })
+    -- A lease on no value: the push makes the branch, and refuses one that exists.
+    assert(pushed(c, "HEAD:" .. branch, branch .. ":"), "the push of the train was refused: " .. branch)
+    local holds = name .. " holds " .. tostring(#on) .. ": " .. table.concat(on, ", ") ..
+      (if under ~= nil then ", on " .. under else "" end)
+    said[#said + 1] = holds
+    -- What put an older head off is past, and one that main's failure held is held no more. A suspect stays one.
+    if group == others then clear_each(c, numbers) end
+    return sha
+  end
+
+  local base = MAIN
+  local under: string? = nil
+  if below ~= nil then
+    if below.sound then base, under = below.sha, below.name end
+  else
+    local sha = train_of(others, c.most, following, MAIN)
+    if sha ~= nil then base, under = sha, "train/" .. c.name end
+  end
+  -- The tests that failed are in the share the failed train ran.
+  local again: TrainSuites.Share = { number = if suspects_share.number ~= 0 then suspects_share.number else following.number end,
+    wide = suspects_share.wide }
+  train_of(suspects, if whole then c.most else (#suspects + 1) // 2 end, again, base, under)
+  -- With no other train to test, the other half goes at once.
+  if under == nil then train_of(suspects, c.most, again, MAIN) end
+  if made == 0 and #going == 0 and by_hand == "" then
+    said[#said + 1] = "no pull request can board: no train"
+  end
+  return table.concat(said, "\n")
 end
 
 --- How the trains hold the pull requests of a train: as its last, since the first may be of the train it stands on.
@@ -1813,8 +1824,10 @@ local function built_by_hand(c: Train.Context, numbers: {integer}): string
   local first = by_hand_first(c)
   assert(first == "", first .. " goes first: land it, or wait until it is over")
   local base, stands_on = MAIN, ""
+  local seen: mut {string:boolean} = {}
   for _, each in ipairs(met(c)) do
     local train = each.branch
+    seen[train.name] = true
     local run = run_of(c, train.name, train.sha)
     -- Another goes on main beside one that failed, and may land first.
     local failed = run ~= nil and run.conclusion ~= "success" and (run.status == "completed" or run.run_attempt > 1)
@@ -1851,6 +1864,10 @@ local function built_by_hand(c: Train.Context, numbers: {integer}): string
         (if stands_on == "" then "" else ", or with " .. stands_on .. ": wait until that one landed" end))
     named = named .. "-" .. tostring(number)
   end
+  -- One the action pushed while this was built stands beside it, so only one of the two could land: build on that one.
+  for _, train in ipairs(trains(c, "run")) do
+    if seen[train.name] ~= true then return built_by_hand(c, numbers) end
+  end
   local name = "train/hand" .. named .. "-" .. tostring(c.now)
   assert(pushed(c, "HEAD:refs/heads/" .. name, ""), "the push of the train was refused: " .. name)
   return name .. " is pushed" .. (if stands_on == "" then "" else ", on " .. stands_on end) .. ". Its tests run at\n  " ..
@@ -1870,7 +1887,7 @@ local function landed_by_hand(c: Train.Context, name: string): string
     return name .. " landed already: " .. sha
   end
   local members = assert(members_of(c, sha), name .. " holds a commit that names no pull request: build it again")
-  local below = under(name, members)
+  local below = unnamed_in(name, members)
   assert(below == nil, name .. " stands on a train that has not landed (#" .. tostring(below and below.number) ..
       "). Wait for that one; if it failed, build this one again")
   local run = run_of(c, name, sha)
