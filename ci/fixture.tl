@@ -292,19 +292,14 @@ function Fixture.source_tree(tree: string)
   assert(copied, "source tree: " .. tostring(trouble))
 end
 
---- Removes the test modules (`*_test.tl`) of the tree at `tree`, a copy ([`source_tree`]), but for those `kept` names
---- by their paths from its root. The tool carries no test, yet a rebuild compiles every module of its tree, and over
---- half of them are tests: a case that checks the tool a rebuild writes needs none of them. What the tool holds is the
---- same without them, which ci/fixtures/fixed_point_test.tl's comparison with the booted tool shows.
-function Fixture.leave_out_tests(tree: string, kept?: {string})
-  local keep: mut {string:boolean} = {}
-  for _, path in ipairs(kept or {}) do
-    assert(assert(Fs.status(tree .. "/" .. path)).exists, "no such test in the source tree: " .. path)
-    keep[path] = true
-  end
+--- Removes the test modules (`*_test.tl`) of the tree at `tree`, a copy ([`source_tree`]). The tool carries no test,
+--- yet a rebuild compiles every module of its tree, and over half of them are tests: a case that checks the tool a
+--- rebuild writes needs none of them. What the tool holds is the same without them, which
+--- ci/fixtures/fixed_point_test.tl's comparison with the booted tool shows.
+function Fixture.leave_out_tests(tree: string)
   local removed = 0
   for _, path in ipairs((assert(Fs.walk(tree)))) do
-    if path:match("_test%.tl$") ~= nil and keep[path] ~= true then
+    if path:match("_test%.tl$") ~= nil then
       assert(Fs.remove(tree .. "/" .. path))
       removed = removed + 1
     end
@@ -421,8 +416,8 @@ end
 --- fixture's own run shares one file with the leg's other fixtures ([`ci.orchestration.fixture`]), but a tree a child builds (a
 --- fresh checkout's boot, the product rebuilding itself) is what a
 --- fixture checks compiles, and work another child or fixture left in
---- that file would stand in for it (fixed_point_test's compiler cases'
---- settles, self_rebuild_test's docs verb). A case that checks a rebuild's
+--- that file would stand in for it (fixed_point_test's cold settles). A
+--- case that checks a rebuild's
 --- way and not its compile names a file of its own (self_rebuild_test's
 --- and fixed_point_test's `seeded_compiles`).
 ---

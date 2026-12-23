@@ -89,7 +89,7 @@ local function rebuilds_in(err: string): {Rebuild}
 end
 
 --- A copy of the leg's compiles (COSMIC_FIXTURE_COMPILES, orchestration.tl's
---- `seed_compiles`) for one case's edited stage to take back
+--- `seed_compiles`) for one case's rebuilds to take back
 --- (COSMIC_BUILD_CACHE), in a directory of its own and 0700, since
 --- internal/build/shared_compiles.tl's `open` refuses a file in a directory another
 --- user could write, as a umask of 002 leaves the case's.
@@ -130,11 +130,12 @@ end
 -- Each identity hashes its modules' code text, so an edit to a comment moves none; nor does an edit outside all three.
 --
 -- `cold` says which stages' settles take back no compile and so compile the whole tree with the tool the stage's first
--- rebuild wrote. Every other rebuild takes back the leg's compiles (COSMIC_FIXTURE_COMPILES, [`seeded_compiles`]),
--- which the boot made under the product's compiler identity, and compiles only what the edit moves, as any rebuild in a
--- booted checkout does. What a rebuilt compiler compiles is one case's subject ([`test_a_rebuilt_compiler_lands_on_the_booted_tool`]):
--- both its settles are cold. The two that redefine the compiler's identity compile cold under the redefined one, which
--- no row stands under; undone, their settle takes the leg's compiles back, as their subject is the rebuild's way.
+-- rebuild wrote. Every other rebuild compiles only what the edit moves, as any rebuild in a booted checkout does: it
+-- takes the rest back from the leg's compiles (COSMIC_FIXTURE_COMPILES, [`seeded_compiles`]), which the boot made under
+-- the product's compiler identity, or from the checkout's own working database. What a rebuilt compiler compiles is one
+-- case's subject ([`test_a_rebuilt_compiler_lands_on_the_booted_tool`]): both its settles are cold. The two that
+-- redefine the compiler's identity compile cold under the redefined one, which no row stands under; undone, their
+-- settle takes the leg's compiles back, as their subject is the rebuild's way.
 --
 -- The trees hold no tests ([`Fixture.leave_out_tests`]): the tool carries none, and they would double each compile.
 local function run_fixed_point_case(tmp: string, name: string, file: string,

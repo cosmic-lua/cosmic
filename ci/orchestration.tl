@@ -710,11 +710,11 @@ local self_rebuild_test_timeout_ns <const> = Clock.seconds(600)
 -- (`rebuild_timeout_ns` in fixtures/self_rebuild_test.tl, 270 s).
 local self_rebuild_per_test_timeout_s <const> = "300"
 -- Each fixed-point test rebuilds the product twice from a fresh tree without its tests (fixtures/fixed_point_test.tl
--- says why), taking back the leg's compiles (COSMIC_FIXTURE_COMPILES) but in four settles, which compile that tree
--- (970 modules on December 23, 2026) cold: both of the compiler case's and one of each identity case's. So the file
--- ends about when the compiler case does.
--- Those settles' cost follows the tree, so these bounds can be passed again. Each fixture says its time against its
--- bound, and warns from 75% of it ([`Orchestration.bound_lines`]), so the growth shows on a run that passes.
+-- says why). Four settles compile that tree (970 modules on December 23, 2026) cold: both of the compiler case's and
+-- one of each identity case's; every other rebuild takes back what its edit leaves alone. So the file ends about when
+-- the compiler case does. Those settles' cost follows the tree, so these bounds can be passed again. Each fixture says
+-- its time against its bound, and warns from 75% of it ([`Orchestration.bound_lines`]), so the growth shows on a run
+-- that passes.
 local fixed_point_test_timeout_ns <const> = Clock.seconds(440)
 local fixed_point_per_test_timeout_s <const> = "340"
 --- The whole suite on the checked core: see [`checked_suite`]'s comment
@@ -974,9 +974,8 @@ end
 --- to the next, nor the boot's work taken back. A child a fixture starts
 --- takes none ([`Fixture.environment`]): what a fresh tree compiles, and
 --- what the tool built from it compiles again (fixed_point_test's
---- compiler case's settles), it must
---- compile and parse. The self-rebuild cases, and every other fixed-point
---- rebuild, take a copy of the leg's ([`seed_compiles`]).
+--- cold settles), it must compile and parse. The self-rebuild and fixed-point
+--- cases' other rebuilds take a copy of the leg's ([`seed_compiles`]).
 ---
 --- Where the leg promises (COSMIC_TEST_PROMISES), each COSMIC_FIXTURE_* variable `env` sets is promised too (`env:`
 --- NAME): a fixture requires each it reads, and the leg's run fails one whose variable the driver did not set, rather
@@ -2398,8 +2397,7 @@ local function phase_fixtures(p: PlatformContext): integer
   s = self_rebuild_fixture(p, source)
   if s ~= 0 then return s end
   -- The fixed-point regression is the slowest fixture on every leg
-  -- (about 275 s on the x86-64 legs: `fixed_point_test_timeout_ns` says
-  -- why), and what it checks, that the compiler compiles itself to
+  -- (`fixed_point_test_timeout_ns` says why), and what it checks, that the compiler compiles itself to
   -- itself, is the same on every platform. So no gating run runs it (ci.yml sets
   -- COSMIC_CI_FIXED_POINT=skip); main's Sunday scheduled run, and a
   -- dispatch with ci.yml's `fixed_point` input, run it on every leg.
