@@ -1,0 +1,26 @@
+file: src/lobject.c
+note: lua_arith's operations, which arithmetic on a string's number takes, raise as the instructions do (patch/lua/66-overflow-declared.txt).
+--- find
+    case LUA_OPADD: return intop(+, v1, v2);
+    case LUA_OPSUB:return intop(-, v1, v2);
+    case LUA_OPMUL:return intop(*, v1, v2);
+--- replace
+    case LUA_OPADD: {
+      lua_Integer r;
+      if (l_unlikely(__builtin_add_overflow(v1, v2, &r)))
+        luaG_overflow(L, "+", v1, v2);
+      return r;
+    }
+    case LUA_OPSUB: {
+      lua_Integer r;
+      if (l_unlikely(__builtin_sub_overflow(v1, v2, &r)))
+        luaG_overflow(L, "-", v1, v2);
+      return r;
+    }
+    case LUA_OPMUL: {
+      lua_Integer r;
+      if (l_unlikely(__builtin_mul_overflow(v1, v2, &r)))
+        luaG_overflow(L, "*", v1, v2);
+      return r;
+    }
+--- end

@@ -1,0 +1,12 @@
+file: src/lobject.c
+note: As patch/lua/71-overflow-arith.txt, for unary minus.
+--- find
+    case LUA_OPUNM: return intop(-, 0, v1);
+--- replace
+    case LUA_OPUNM: {
+      lua_Integer r;
+      if (l_unlikely(__builtin_sub_overflow((lua_Integer)0, v1, &r)))
+        luaG_overflow(L, "-", (lua_Integer)0, v1);
+      return r;
+    }
+--- end
