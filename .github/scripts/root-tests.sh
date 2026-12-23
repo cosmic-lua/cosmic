@@ -18,6 +18,12 @@ export XDG_CACHE_HOME="$proof/cache"
 export COSMIC_PORTABLE_CACHE="$proof/cache/cores"
 export COSMIC_TEST_SANDBOX=0
 export COSMIC_VERDICT_CACHE=0
+# The runner's compiles, as root's own: the tool refuses a cache another user owns, and compiled the whole tree again.
+if [ "${COSMIC_PROBE_OLD-}" != 1 ] && [ -f "${COSMIC_BUILD_CACHE-}" ]; then
+  mkdir -m 0700 "$proof/build-cache"
+  cp "$COSMIC_BUILD_CACHE" "$proof/build-cache/cache.db"
+  export COSMIC_BUILD_CACHE="$proof/build-cache/cache.db"
+fi
 status=0
 # The leg whose promises (ci/capabilities.json's list, which
 # internal/build/workflows_test.tl holds this one to) fail a test that skips
