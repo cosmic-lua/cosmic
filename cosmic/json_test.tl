@@ -371,7 +371,7 @@ local function test_null_policy()
   assert(decoded("null", { null_value = Json.null }) == Json.null, "a null document")
   assert(encoded(nil) == "null" and encoded(Json.null) == "null", "nil and the stand-in")
   assert(tostring(Json.null) == "null", "the stand-in prints as null")
-  assert(not pcall(function(): any return (Json.null as {string: any}).x end), -- checked: alternatives_as_value, cast_refused
+  assert(not pcall(function(): any return (Json.null as {string: any})["x"] end), -- checked: alternatives_as_value, cast_refused
     "indexing the stand-in raises")
 end
 

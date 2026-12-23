@@ -90,7 +90,7 @@ local function test_the_check_answers_the_record_and_drops_what_it_does_not_name
   local home, deep_k = profile.by_key["home"], profile.inner.deep["k"]
   assert(home ~= nil and deep_k ~= nil, "the decoded profile holds a home and a deep k")
   assert(home.street == "Oak" and deep_k[2] == 2)
-  assert((profile as {string: any}).unlisted == nil, "a key the record lacks was kept") -- checked: cast_refused
+  assert((profile as {string: any})["unlisted"] == nil, "a key the record lacks was kept") -- checked: cast_refused
 end
 
 --- `into` returns a value of the record's own type: no annotation chooses it.

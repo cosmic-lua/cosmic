@@ -119,14 +119,14 @@ local function test_a_checked_run_allows_the_checks_their_instructions()
     }
   end
   -- A checked run has the hook already: take it away, and give it back.
-  local globals = _G as {string:any} -- checked: cast_refused, unchecked_binding
-  local saved = globals.__cosmic_tc
-  globals.__cosmic_tc = nil
+  local globals = _G as mut {string:any} -- checked: cast_refused, unchecked_binding
+  local saved = globals["__cosmic_tc"]
+  globals["__cosmic_tc"] = nil
   local unhooked_ok, unhooked_held, unhooked_why = pcall(Fuzz.replay, property(), "input")
   -- A hook that returns the values, as `select` does.
-  globals.__cosmic_tc = select -- checked: overload_value
+  globals["__cosmic_tc"] = select -- checked: overload_value
   local ok, hooked_held, hooked_why = pcall(Fuzz.replay, property(), "input")
-  globals.__cosmic_tc = saved
+  globals["__cosmic_tc"] = saved
   assert(unhooked_ok and unhooked_held == false and
       tostring(unhooked_why):find("spent its budget of 100000 VM instructions", 1, true) ~= nil, tostring(unhooked_why))
   assert(ok and hooked_held == true, tostring(hooked_why))

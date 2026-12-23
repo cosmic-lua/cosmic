@@ -68,7 +68,8 @@ function Narrowing.condition(ctx: Ctx, node: Ast.Exp): Type
   -- so `ok and why == nil` of an effect's `true?` holds, and `ok and flag` of a `boolean?` flag is refused.
   local asked, asked_type = node, t
   local at = peel(node)
-  while (at.kind == "Binary") and (at.op == "and" or at.op == "or") and asked_type.tag ~= "invalid" do
+  while (at.kind == "Binary") and (at.op == "and" or at.op == "or") and asked_type.tag ~= "invalid" and
+      ctx.refused_logic[at.id] ~= true do
     local right = ctx.right_types[at.id]
     if right == nil then
       break

@@ -233,7 +233,7 @@ local function holds_key_twice(compact: string?): boolean?
       objects[#objects] = nil
       expecting = false
     elseif c == "," then
-      expecting = #open > 0 and objects[#open] -- checked: or_mix
+      expecting = #open > 0 and objects[#open] == true
     end
     i = i + 1
   end
@@ -626,7 +626,7 @@ local function spell(src: Fuzz.Source, key: string, json5: boolean, large: boole
       -- Mostly a lone escape, so two spellings of one key read as one are often two different escapes.
       body[#body + 1] = if src:int(0, 3) ~= 0 then Fuzz.pick(src, LONE_ESCAPES) else Fuzz.pick(src, forms) end
     else
-      body[#body + 1] = varied and src:int(0, 2) == 0 and Fuzz.pick(src, forms) or forms[1] -- checked: and_ternary
+      body[#body + 1] = if varied and src:int(0, 2) == 0 then Fuzz.pick(src, forms) else forms[1]! end
     end
   end
   return quote .. table.concat(body) .. quote

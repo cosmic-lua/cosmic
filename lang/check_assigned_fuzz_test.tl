@@ -310,7 +310,7 @@ local function reads_unassigned(code: string): boolean
       error(stopped, 0)
     end,
   }
-  local chunk = assert(load("local function f()\n  local x\n" .. code .. "\nend\nreturn f", "oracle", "t", hooks as table)) -- checked: cast_refused
+  local chunk = assert(load("local function f()\n  local x\n" .. code .. "\nend\nreturn f", "oracle", "t", hooks as mut {string:any})) -- checked: cast_refused
   local run = chunk() as function() -- checked: cast_refused
   local pending: mut {{boolean}} = { {} }
   local runs = 0

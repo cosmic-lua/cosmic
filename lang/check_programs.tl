@@ -290,8 +290,15 @@ local function lower(program: Declarations.Program, module: string, source: stri
   local name = module .. (if dialect == "decl" then ".d.tl" else ".tl" end)
   local parsed = read or Parser.parse(Lexer.lex(source, name), name, dialect)
   local scoped = Scopes.build(parsed.chunk, name, globals)
+  -- The lines with a marker of the checker's, as the build gives them ([`Declarations.Input.held`]).
+  local held: mut {integer: boolean} = {}
+  local y = 1
+  for line in (source .. "\n"):gmatch("([^\n]*)\n") do
+    if line:find(" -- checked: ", 1, true) ~= nil then held[y] = true end
+    y = y + 1
+  end
   local input: Declarations.Input = {
-    module = module, filename = name, chunk = parsed.chunk, scoped = scoped, dialect = dialect,
+    module = module, filename = name, chunk = parsed.chunk, scoped = scoped, dialect = dialect, held = held,
     entry = module:match("^cmd%.[^.]+%.main$") ~= nil or module == "lone",
   }
   local lowered = program:lower(input)
@@ -597,6 +604,11 @@ function Programs.lua(run: Programs.Run): string
   return generated(run, {}, nil)
 end
 
+--- Puts `value`, of whatever type, in `env` under `name`.
+local function put(env: mut {string: any}, name: string, value: any)
+  env[name] = value
+end
+
 function Programs.execute(source: string, facts: boolean, modules?: {string: string}, kind_only?: boolean,
                           hook?: Programs.FactHook, anyway?: boolean): Programs.Execution
   local run = Programs.run(source, modules)
@@ -618,15 +630,15 @@ function Programs.execute(source: string, facts: boolean, modules?: {string: str
       return loader(name)
     end,
   }
-  env.print = function(...: any) -- checked: map_field
+  put(env, "print", function(...: any)
     local parts: mut {string} = {}
     for i = 1, select("#", ...) do
       parts[i] = tostring((select(i, ...)))
     end
     local line = table.concat(parts, "\t")
     done.printed[#done.printed + 1] = line -- checked: view_written
-  end
-  env.__fact = hook or own_fact -- checked: map_field
+  end)
+  put(env, "__fact", hook or own_fact)
   local loaded: {string: any} = {}
   loader = function(name: string): any
     local held = loaded[name]

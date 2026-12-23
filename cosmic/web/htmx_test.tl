@@ -66,13 +66,13 @@ local function test_an_htmx_request_without_the_optional_headers_leaves_them_nil
 end
 
 local function test_only_the_literal_true_sets_a_flag()
-  local flags = {} as {boolean} -- checked: cast_refused, literal_needs_type
+  local flags: {boolean} = {}
   through(function(req: Web.Request): Web.Response
     local seen = Htmx.request(req)
     flags = { seen.active, seen.boosted, seen.history_restore }
     return Web.text("")
   end, { ["HX-Request"] = "TRUE", ["HX-Boosted"] = "1", ["HX-History-Restore-Request"] = "yes" })
-  assert(not flags[1] and not flags[2] and not flags[3])
+  assert(flags[1] == false and flags[2] == false and flags[3] == false)
 end
 
 local function test_a_fragment_is_wanted_only_by_a_plain_htmx_request()

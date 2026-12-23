@@ -24,25 +24,25 @@ local function test_href_agrees_with_the_whatwg_url_data()
     -- The data's few strings are comments between its entries.
     if raw is table then
       local entry = raw as {string:any} -- checked: cast_refused
-      local input, base = entry.input, entry.base
-      if input is string and entry.failure == nil and (base == nil or base is string) and
+      local input, base = entry["input"], entry["base"]
+      if input is string and entry["failure"] == nil and (base == nil or base is string) and
           Html.raw_url(Html.href(input)) ~= "about:invalid" then
         checked = checked + 1
-        local protocol = entry.protocol
+        local protocol = entry["protocol"]
         if input:find("^%a[%w+.-]*:") then
           assert(protocol == "http:" or protocol == "https:" or protocol == "mailto:",
             ("%q resolves to %s"):format(input, tostring(protocol)))
         else
           relative = relative + 1
           local base_text = assert(base, "a relative input has a base") as string -- checked: cast_refused
-          assert(protocol == base_text:match("^%a[%w+.-]*:"):lower(),
+          assert(protocol == base_text:match("^%a[%w+.-]*:")!:lower(),
             ("%q against %s resolves to %s"):format(input, base_text, tostring(protocol)))
           -- The data's web bases hold at most a user name and a lower-case
           -- host, which this reads where a URL parser would.
           local authority = base_text:match("^https?://([^/?#]*)")
           if authority ~= nil then
-            assert(entry.host == authority:gsub("^.*@", ""):lower(),
-              ("%q against %s resolves to host %s"):format(input, base_text, tostring(entry.host)))
+            assert(entry["host"] == authority:gsub("^.*@", ""):lower(),
+              ("%q against %s resolves to host %s"):format(input, base_text, tostring(entry["host"])))
           end
         end
       end

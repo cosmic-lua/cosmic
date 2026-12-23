@@ -1,6 +1,7 @@
 local Bench = require("cosmic.bench")
 local Json = require("cosmic.json")
 local Shape = require("cosmic.shape")
+local Untyped = require("internal.build.untyped_fixture")
 
 local record Server
   host: string
@@ -374,8 +375,8 @@ local function test_a_key_that_is_not_an_identifier_is_quoted_in_the_path()
 end
 
 local function test_a_cyclic_value_is_walked_as_deep_as_the_spec()
-  local t: {string: any} = { name = "loop" } -- checked: any_use
-  t.self = t -- checked: map_field
+  local t: mut {string: any} = { name = "loop" } -- checked: any_use
+  Untyped.put(t, "self", t)
   local v, err = Shape.into(t, Shape.record_of("Looping").spec)
   assert(v ~= nil, err)
   assert(assert(Json.encode_any(v)) == '{"name":"loop","self":{"name":"loop"}}')
@@ -388,19 +389,19 @@ end
 
 local function test_into_answers_only_the_first_of_several_failures()
   local spec = Shape.record_of("Cfg").spec
-  local value: {string: any} = {
+  local value: mut {string: any} = {
     port = "8080", level = "warn", -- checked: any_use*2
     rows = untyped({ { id = 1 }, { id = "b" }, { id = true } }),
     tags = untyped({ b = 1, a = "x", c = true }),
   }
   fails(value, spec, "$.host: missing")
-  value.host = "h" -- checked: map_field
+  Untyped.put(value, "host", "h")
   fails(value, spec, '$.level: want one of "debug", "info", got "warn"')
-  value.level = "info" -- checked: map_field
+  Untyped.put(value, "level", "info")
   fails(value, spec, "$.port: want integer, got string")
-  value.port = 8080 -- checked: map_field
+  Untyped.put(value, "port", 8080)
   fails(value, spec, "$.rows[0].id: want string, got integer")
-  value.rows = { { id = "a" } } -- checked: map_field
+  Untyped.put(value, "rows", { { id = "a" } })
   fails(value, spec, "$.tags.a: want boolean, got string")
 end
 

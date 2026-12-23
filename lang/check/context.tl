@@ -300,9 +300,9 @@ local record Ctx
   --- Set while the arguments of a generic call are checked: a function there is held to the parameters of the type it is
   --- instantiated to, which no declaration spells, so it never drops a trailing parameter.
   mut no_drop: boolean
-  members: {Decl: Members}
+  members: mut {Decl: Members}
   --- The same for a declaration used as a value, which also has its statics.
-  value_members: {Decl: Members}
+  value_members: mut {Decl: Members}
   --- The `function R.m(...)` statements at the top of the module that the walk has not passed, by declaration and name.
   pending: mut {Decl: mut {string: boolean}}
   --- What the functions read of those statics, for the functions the module runs as it loads ([`lang.load_order`]).
@@ -347,6 +347,9 @@ local record Ctx
   mut cand_node: Ast.Node?
   --- The `or` that has an `and` for its left operand, by the id of the `and`.
   ternaries: mut {integer: Ast.Binary}
+  --- The `and` and `or` operators that were refused, by id: what holds one as a condition says nothing more of it, where
+  --- it still has a type ([`Context.kept`]).
+  refused_logic: mut {integer: boolean}
   --- The type of the right operand of each `and` and `or`, by the id of the operator: as a condition, the right operand
   --- is the one whose value is asked (the left is checked where it is walked).
   right_types: mut {integer: Type}
@@ -550,6 +553,19 @@ local show = Context.show
 
 function Context.tq(ctx: Ctx, t: Type): string
   return quoted(show(ctx, t))
+end
+
+--- The type of an expression refused at `node`, which is `t` were it let stand. It has none, so that one mistake is told
+--- once, but where a marker holds the refusal: then the program goes on with its value, and a wrong use of it is another
+--- mistake ([`Declarations.Input.held`]).
+function Context.kept(ctx: Ctx, node: Ast.Node, t: Type): Type
+  return if Context.on_held_line(ctx, node) then t else ctx.invalid end
+end
+
+--- Whether `node` begins on a line where a marker holds what the checker finds.
+function Context.on_held_line(ctx: Ctx, node: Ast.Node): boolean
+  local held = ctx.input.held
+  return held ~= nil and held[Lexer.y(ctx.tokens, base_of(node).first)] == true
 end
 
 --- The text of the tokens of `node`, cut at a length a message can hold.

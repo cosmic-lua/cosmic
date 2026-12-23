@@ -1880,7 +1880,7 @@ local function test_a_module_that_returns_a_function_gives_its_importers_the_typ
   expect_codes("local g = require(\"typed\")\nlocal n: integer = g(\"a\")\n", "", modules)
   -- a module whose value has no written type is reported where it is returned and where it is required
   expect_codes("local t = require(\"plain\")\n", "unchecked_binding", modules)
-  assert(Programs.codes(Programs.run(modules.plain)) == "export_not_declared") -- checked: map_field
+  assert(Programs.codes(Programs.run(modules["plain"]!)) == "export_not_declared")
 end
 
 local function test_a_returned_local_declared_with_a_type_of_an_imported_module_is_an_export()
@@ -1890,7 +1890,7 @@ local function test_a_returned_local_declared_with_a_type_of_an_imported_module_
   }
   local r = Programs.run("local U = require(\"mu\")\nlocal v: integer = U.n\n", modules)
   assert(#r.before == 0 and Programs.codes(r) == "", Programs.codes(r) .. (r.errors[1] ~= nil and r.errors[1].msg or "")) -- checked: and_ternary
-  assert(r.program.modules.mu.export ~= nil) -- checked: map_field
+  assert(r.program.modules["mu"]!.export ~= nil)
 end
 
 local function test_a_loop_over_a_call_that_gives_no_iterator_is_reported()
@@ -3711,4 +3711,101 @@ local function test_a_union_of_enums_and_strings_is_text_to_every_string_operato
   local maybe = "local enum A\n  \"a\"\nend\nlocal enum B\n  \"b\"\nend\nlocal function f(x: (A | B)?, n: A | integer)\n"
   assert(codes_of(maybe .. "  print(#x)\nend\n") == "nil_not_allowed", codes_of(maybe .. "  print(#x)\nend\n"))
   assert(codes_of(maybe .. "  print(n < \"a\")\nend\n") == "operand_type", codes_of(maybe .. "  print(n < \"a\")\nend\n"))
+end
+
+--- A marker lets a refused expression stand, so the program goes on with its value: it has the type it answers, and a
+--- wrong use of it is told after it. With no marker the refusal is all that is told: one mistake is one error.
+local function test_a_marked_expression_keeps_its_type_for_what_uses_it()
+  local head = "local function g(c: boolean): (string) | (nil, string)\n  if c then return \"a\" end\n  return nil, \"b\"\nend\n" ..
+    "local function f(c: boolean, m: {string: string}, n: integer, s: string, o: string?, b: boolean?, v: any)\n"
+  local as_integer = "local y: integer = x\n  print(y)"
+  local as_string = "local y: string = x\n  print(y)"
+  for _, case in ipairs({
+      { code = "and_ternary", value = "c and s or o", wrong = "print(#x)", after = "nil_not_allowed" },
+      { code = "and_ternary", value = "c and n or s", wrong = as_integer, after = "not_assignable" },
+      { code = "and_ternary", value = "c and nil or nil", wrong = as_integer, after = "nil_not_allowed" },
+      { code = "condition_type", value = "b and s or n", wrong = as_string, after = "not_assignable" },
+      { code = "any_use", value = "v and s or \"d\"", wrong = as_integer, after = "not_assignable" },
+      { code = "or_mix", value = "c or s", wrong = as_string, after = "not_assignable" },
+      { code = "or_mix", value = "o or n", wrong = as_string, after = "not_assignable" },
+      { code = "or_mix", value = "c and (n > 1) and s", wrong = as_integer, after = "not_assignable" },
+      { code = "concat_type", value = "s .. n", wrong = as_integer, after = "not_assignable" },
+      { code = "operand_type", value = "n | s", wrong = as_string, after = "not_assignable" },
+      { code = "operand_type", value = "~s", wrong = as_string, after = "not_assignable" },
+      { code = "operand_type", value = "n + s", wrong = as_string, after = "not_assignable" },
+      { code = "operand_type", value = "n // s", wrong = as_string, after = "not_assignable" },
+      { code = "operand_type", value = "-s", wrong = as_string, after = "not_assignable" },
+      { code = "arms_differ", value = "{ n, s }", wrong = as_string, after = "not_assignable" },
+      { code = "arms_differ", value = "{ [n] = n, [s] = s }", wrong = as_string, after = "not_assignable" },
+      { code = "operand_type", value = "#n", wrong = as_string, after = "not_assignable" },
+      { code = "cast_refused", value = "n as string", wrong = as_integer, after = "not_assignable" },
+      { code = "map_field", value = "m.a", wrong = "print(#x)", after = "nil_not_allowed" },
+      { code = "alternatives_as_value", value = "pcall(g, c)", wrong = as_integer, after = "not_assignable" },
+      { code = "array_of_optional", value = "{ s, o }", wrong = "local y: {integer} = x\n  print(y)", after = "not_assignable" },
+      { code = "arms_differ", value = "if c then n else s end", wrong = as_integer, after = "not_assignable" },
+  }) do
+    local marked = head .. "  local x = " .. case.value .. " -- checked: " .. case.code .. "\n"
+    expect_codes(marked .. "  print(x)\nend\n", case.code)
+    expect_codes(marked .. "  " .. case.wrong .. "\nend\n", case.code .. " " .. case.after)
+    expect_codes(head .. "  local x = " .. case.value .. "\n  " .. case.wrong .. "\nend\n", case.code)
+  end
+end
+
+--- A refused `and` or `or` is not told again as the condition it is, marked or not.
+local function test_a_refused_and_or_or_is_told_once()
+  local head = "local function f(b: boolean?, c: boolean, d: boolean, n: integer, s: string, o: string?)\n  "
+  for _, case in ipairs({
+      { code = "or_mix", text = "if c and n then print(s) end" },
+      { code = "or_mix", text = "if not (c or n) then print(s) end" },
+      { code = "or_mix", text = "if o or n then print(s) end" },
+      { code = "or_mix", text = "assert(c and s)" },
+      { code = "condition_type", text = "if b and n > 1 then print(s) end" },
+      { code = "condition_type", text = "if (b and n > 1) or c then print(s) end" },
+      { code = "condition_type", text = "if b and c and d then print(s) end" },
+      { code = "and_ternary", text = "local x: string = c and s or \"\" print(x)" },
+      { code = "and_ternary", text = "local x = c and n or 0 print(x + 1)" },
+  }) do
+    expect_codes(head .. case.text .. "\nend\n", case.code)
+    expect_codes(head .. case.text .. " -- checked: " .. case.code .. "\nend\n", case.code)
+  end
+end
+
+--- The arms of a ternary that a marker holds are given the type the whole is wanted as, as those of an `if` expression are.
+local function test_a_marked_ternary_answers_what_it_is_wanted_as()
+  local head = "local enum E \"x\" \"y\" end\nlocal record K\n  k: E\nend\nlocal function want(_: E) end\n" ..
+    "local function f(c: boolean, v: any)\n  "
+  for _, case in ipairs({
+      { code = "and_ternary", text = "local e: E = c and \"x\" or \"y\"" },
+      { code = "and_ternary", text = "want(c and \"x\" or \"y\")", after = "" },
+      { code = "and_ternary", text = "local e: {E} = c and { \"x\" } or {}" },
+      { code = "and_ternary", text = "local e: K = c and { k = \"x\" } or { k = \"y\" }" },
+      { code = "any_use", text = "local e: E = v and \"x\" or \"y\"" },
+  }) do
+    local use = if case.after == "" then "" else "\n  print(e)" end
+    expect_codes(head .. case.text .. " -- checked: " .. case.code .. use .. "\nend\n", case.code)
+  end
+  expect_codes(head .. "local e: E = c and \"x\" or \"z\" -- checked: and_ternary\n  print(e)\nend\n", "and_ternary enum_member")
+end
+
+--- The marker stands on the line of the refusal, wherever what holds the refused value begins.
+local function test_a_refusal_marked_inside_parentheses_keeps_its_type()
+  local head = "local function f(c: boolean, n: integer, s: string)\n  local x = (\n    c or s -- checked: or_mix\n  ) and n\n"
+  expect_codes(head .. "  print(x)\nend\n", "or_mix")
+  expect_codes(head .. "  local y: string = x\n  print(y)\nend\n", "or_mix not_assignable")
+end
+
+--- A write to a field of a map is refused as the read is, and where a marker holds it its value is held to the map's.
+local function test_a_field_written_to_a_map_is_held_to_the_maps_value()
+  local map = "local m: mut {string: integer} = {}\n"
+  expect_codes(map .. "m.a = 1 -- checked: map_field\n", "map_field")
+  expect_codes(map .. "m.a = \"x\" -- checked: map_field\n", "map_field not_assignable")
+  expect_codes(map .. "m.a = \"x\"\n", "map_field")
+  local view = "local function f(m: {string: integer})\n  m.a = 1"
+  expect_codes(view .. " -- checked: map_field\nend\n", "map_field view_written")
+  expect_codes(view .. "\nend\n", "map_field")
+end
+
+--- An array of nothing but nil has no type of an element to go on with, marked or not.
+local function test_a_literal_of_nil_alone_has_no_type()
+  expect_codes("local a = { nil } -- checked: array_of_optional\nfor _, x in ipairs(a) do\n  print(x)\nend\n", "array_of_optional")
 end

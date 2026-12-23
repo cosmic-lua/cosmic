@@ -110,7 +110,7 @@ local function test_a_test_module_hands_its_tests_back_and_none_is_unused()
   local made = assert(generated(source, "test", { "test_a", "test_b" }))
   assert(made.lua:find("\nreturn { test_a = test_a, test_b = test_b }\n", 1, true) ~= nil, made.lua)
   local tests = value_of(made.lua) as {string: function(): integer} -- checked: cast_refused
-  assert(tests.test_a() == 1 and tests.test_b() == 2)
+  assert(tests["test_a"]!() == 1 and tests["test_b"]!() == 2)
   -- the same module is not a test: its functions are unused
   local plain, why = generated(source)
   assert(plain == nil and why:find("unused_function", 1, true) ~= nil, tostring(why))
@@ -183,7 +183,7 @@ end
 local function test_an_if_expression_over_a_value_that_is_never_false_is_not_written_as_a_call()
   -- the middle is a cast to a string: no literal, so only what [`Truthy.never_false`] knows of it keeps the `and` and `or`
   local made = assert(generated("local n = 3\nlocal y: any = \"v\" -- checked: any_use\n" ..
-      "local s: string = n > 2 and (y as string) or \"z\" -- checked: cast_refused\nreturn s\n", "example"))
+      "local s: string = n > 2 and (y as string) or \"z\" -- checked: and_ternary, cast_refused\nreturn s\n", "example"))
   assert(made.lua:find("function", 1, true) == nil, made.lua)
   assert(value_of(made.lua) == "v")
 end
@@ -549,7 +549,7 @@ local function test_a_staged_project_is_built_from_its_inputs_and_compiles_to_wh
       local made = assert(Pipeline.generate(m, pipeline))
       assert(#made.bytecode > 0)
       if m.path == "m" then
-        assert((value_of(made.lua) as {string: function(integer): integer}).double(21) == 42) -- checked: cast_refused
+        assert((value_of(made.lua) as {string: function(integer): integer})["double"]!(21) == 42) -- checked: cast_refused
       else
         assert(made.lua:find("return { test_m = test_m }", 1, true) ~= nil)
       end

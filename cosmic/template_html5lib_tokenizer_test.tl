@@ -883,7 +883,7 @@ local function check_case(
   if state ~= "data" then
     local wrapping = assert(WRAPPERS[state], "STATES names the state " .. state .. ", which WRAPPERS does not")
     local named: string
-    if last ~= nil and wrapping.names[last] then -- checked: or_mix
+    if last ~= nil and wrapping.names[last] == true then
       named = last
     else
       borrowed = last ~= nil
