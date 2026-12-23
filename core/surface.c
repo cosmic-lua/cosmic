@@ -341,7 +341,7 @@ static void clear_field (lua_State *L, const char *table, const char *field) {
  * replaced it -- is only ever handed out for as much as it holds.
  */
 #define CACHE_SIZES 24         /* 40, 48, 56, 64, 80, ... 2048 KiB */
-#define CACHE_ABOVE ((size_t)32 << 10) /* a block Lua asks for no more is not kept */
+#define CACHE_ABOVE (32 << 10) /* only a block Lua asked for as more is kept */
 #define CACHE_BUDGET (8 << 20) /* bytes kept in all */
 /* Blocks kept per size: as many as the budget holds of the smallest, 204. */
 #define CACHE_DEPTH (CACHE_BUDGET / (5 << 13))
@@ -378,9 +378,9 @@ static int cache_floor (size_t usable) {
 
 /* Frees `block`, which Lua asked for as `osize` bytes, or keeps it.
  * Nearly every block Lua frees is small, and asking the C library what
- * each one holds took a tenth of the instructions of a loop that makes
- * closures, so a small one is freed unasked. A block never holds less than `osize`, but may hold more: what
- * is kept is filed by what it holds. */
+ * each one holds is a tenth of the instructions of a loop that makes
+ * closures, so a small one is freed unasked. That frees the block of a
+ * buffer that shrank to a small size in place, too. */
 static void cache_release (void *block, size_t osize) {
   if (osize <= CACHE_ABOVE) {
     free(block);

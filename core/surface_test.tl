@@ -133,9 +133,10 @@ end
 --- that grows through its sizes moves between them, and one that ends
 --- shorter than it grew shrinks: every string made that way, and every
 --- one made after its blocks were freed and handed out again, holds
---- exactly its own bytes.
+--- exactly its own bytes. A `gsub` that puts one byte for another grows its
+--- buffer step by step, past what a string of 25,000 bytes needs.
 local function test_big_strings_keep_their_bytes_through_reused_blocks()
-  local sizes = { 30000, 33000, 40960, 40961, 65536, 65537, 100000, 1 << 20,
+  local sizes = { 25000, 30000, 33000, 40960, 40961, 65536, 65537, 100000, 1 << 20,
     (2 << 20) - 1, 2 << 20, (2 << 20) + 1, 3 << 20 }
   for round = 1, 3 do
     local made: mut {string} = {}
@@ -147,6 +148,10 @@ local function test_big_strings_keep_their_bytes_through_reused_blocks()
       local joined = table.concat(pieces)
       local repeated = string.rep(byte, size)
       assert(#joined == size and joined == repeated, "size " .. tostring(size))
+      if size <= 100000 then
+        local grown = (string.rep("-", size - 1) .. byte):gsub("-", byte)
+        assert(grown == repeated, "grown to " .. tostring(size))
+      end
       made[index] = joined:sub(2) .. "!"
     end
     collectgarbage("collect")
@@ -183,8 +188,9 @@ local function test_where_names_a_frame_by_source_and_line()
   assert(errors.where(1000) == nil)
 end
 
---- Benches of the state's allocator: the small blocks a loop makes and
---- drops.
+-- Benches of the state's allocator: the small blocks a loop makes and
+-- drops.
+
 local function bench_closures_1000(b: Bench.B)
   for _ = 1, b.n do
     for i = 1, 1000 do
