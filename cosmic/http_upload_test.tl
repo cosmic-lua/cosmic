@@ -75,7 +75,7 @@ end
 --- URL in a task of the server's run. Returns what each request sent.
 local function serving(fn: function(base: string)): {Took}
   local list: mut {Took} = {}
-  assert(Server.serving({
+  local troubles = assert(Server.serving({
     body_limit = function(_: Server.Request): integer? return math.maxinteger end,
     handle = function(req: Server.Request): Server.Reply
       local bytes = 0
@@ -97,6 +97,7 @@ local function serving(fn: function(base: string)): {Took}
   }, function(address: Net.Address)
     fn("http://127.0.0.1:" .. tostring(assert(address.port)) .. "/")
   end))
+  assert(#troubles == 0, table.concat(troubles, "\n"))
   return list
 end
 
@@ -165,7 +166,7 @@ end
 
 local function test_a_redirect_that_would_send_the_body_again_fails()
   local seen = 0
-  assert(Server.serving({
+  local troubles = assert(Server.serving({
     handle = function(req: Server.Request): Server.Reply
       seen = seen + 1
       local _, _ = Stream.read_all(req.body)
@@ -177,6 +178,7 @@ local function test_a_redirect_that_would_send_the_body_again_fails()
     assert(got == nil, "the redirect was followed")
     assert(tostring(why):find("a redirect would send the request's body again", 1, true) ~= nil, tostring(why))
   end))
+  assert(#troubles == 0, table.concat(troubles, "\n"))
   assert(seen == 1, tostring(seen))
 end
 
