@@ -187,7 +187,7 @@ local function served(call: function(clear: integer, secure: integer, asked: Ask
 end
 
 --- Gets `url`, trusting the fixtures' CA.
-local function get(url: string): (Http.Body) | (nil, Failure)
+local function get(url: string): (Http.Reply) | (nil, Failure)
   return Http.get(url, { timeout_ns = Clock.seconds(20), roots = "none", ca = TlsFixture.read("ca.pem") })
 end
 

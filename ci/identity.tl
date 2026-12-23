@@ -37,12 +37,20 @@ local record Started
   close: function()
 end
 
+--- What a GET answered, as far as it is read here: a record of this module's own, since the pinned release and the tree
+--- each name the library's reply otherwise.
+local record Answer
+  status: integer
+  body: string
+end
+
 local record Identity
+  type Answer = Answer
   type Started = Started
   --- The calls into the host, so a test can replace them.
   record Host
     --- One GET of `url` with `headers`: the status and the body, or nil and why.
-    get: function(url: string, headers: {string:string}): Http.Body?, string
+    get: function(url: string, headers: {string:string}): Identity.Answer?, string
     --- Trades the GitHub token `jwt` for an access token by the federation `env` names, or nil and why.
     trade: function(env: {string:string}, jwt: string): string?, string
     --- A new directory only this user may read, or nil and why.
@@ -187,11 +195,11 @@ function Identity.run(argv: {string}, env: {string:string}, host: Identity.Host)
 end
 
 --- One GET over the network.
-local function fetched(url: string, headers: {string:string}): Http.Body?, string
+local function fetched(url: string, headers: {string:string}): Identity.Answer?, string
   -- `classical`: GitHub's API offered no hybrid ML-KEM key exchange (2026-12-08).
   local got, why = Http.get(url, { headers = headers, timeout_ns = Clock.seconds(10), classical = true })
   if got == nil then return nil, tostring(why) end
-  return got, ""
+  return { status = got.status, body = got.body }, ""
 end
 
 --- The trade, by the agent's own sign-in, which says it as the header of a request.

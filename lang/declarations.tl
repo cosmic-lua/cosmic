@@ -1044,6 +1044,12 @@ local function rest_of(path: {string}): {string}
   return out
 end
 
+--- What to write for a type the library no longer declares, by `<module> <name>`.
+local MOVED_TYPES <const>: {string:string} = {
+  ["cosmic.fetch Response"] = "it is `Http.Reply` now, of `cosmic.http`",
+  ["cosmic.http Body"] = "it is `Http.Reply` now",
+}
+
 --- The entry `rest` names under `base`, reporting the module or record that does not declare it.
 local function follow(ctx: Ctx, t: Ast.TypeName, base: Entry, rest: {string}): Entry?
   if #rest == 0 then
@@ -1068,10 +1074,10 @@ local function follow(ctx: Ctx, t: Ast.TypeName, base: Entry, rest: {string}): E
         field = field or f.name == what
       end
     end
+    local fix = if field then "write `type " .. what .. " = ...` inside " .. quoted(owner) .. ": a field is not a type" else
+      "declare " .. quoted(what) .. " inside " .. quoted(owner) .. ", or name a type it does declare" end
     report_at(ctx, "member_missing", t, quoted(owner) .. " declares no type " .. quoted(what) ..
-        (if field then ", only a field of that name" else "" end),
-      (if field then "write `type " .. what .. " = ...` inside " .. quoted(owner) .. ": a field is not a type" else
-        "declare " .. quoted(what) .. " inside " .. quoted(owner) .. ", or name a type it does declare" end))
+        (if field then ", only a field of that name" else "" end), MOVED_TYPES[base.module .. " " .. what] or fix)
   end
   return found
 end

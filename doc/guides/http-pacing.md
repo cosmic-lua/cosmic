@@ -48,14 +48,14 @@ local backoff_ns = Clock.ms(50)
 local api = Http.pacer(interval_ns)
 
 -- `script` is for tests alone: a real call leaves it nil.
-local function fetch(id: integer, script: {string}?): (Http.Body) | (nil, Failure)
+local function fetch(id: integer, script: {string}?): (Http.Reply) | (nil, Failure)
   return Http.get("http://api.test/items/" .. tostring(id), { timeout_ns = Clock.seconds(30),
     pace = api, retry = { attempts = 3, backoff_ns = backoff_ns }, script = script,
   })
 end
 
 local function crawl(ids: {integer},
-    get: function(integer): (Http.Body) | (nil, Failure)): {string}, string
+    get: function(integer): (Http.Reply) | (nil, Failure)): {string}, string
   local bodies: mut {string} = {}
   for _, id in ipairs(ids) do
     local got, trouble = get(id)
@@ -76,7 +76,7 @@ local canned: mut {integer: {string}} = {
   [2] = { reply("429 Too Many Requests", "", "slow down"), reply("200 OK", "", "two") },
   [3] = { reply("200 OK", "", "three") },
 }
-local function get_canned(id: integer): (Http.Body) | (nil, Failure) return fetch(id, canned[id]) end
+local function get_canned(id: integer): (Http.Reply) | (nil, Failure) return fetch(id, canned[id]) end
 
 local began = Clock.monotonic_ns()
 local items = assert(crawl({ 1, 2, 3 }, get_canned))
@@ -107,7 +107,7 @@ https to http itself.
 local Url = require("cosmic.url")
 
 local function get_paced(url: string, pacer: Http.Pacer, limit: integer,
-    script_for: function(integer): {string}?): (Http.Body) | (nil, Failure)
+    script_for: function(integer): {string}?): (Http.Reply) | (nil, Failure)
   local here = url
   for hop = 0, limit do
     local got, trouble = Http.get(here, { timeout_ns = Clock.seconds(30),
@@ -189,13 +189,13 @@ Stopping is the polite one: keep what was fetched, say where it stopped
 and what the server asked, and let the next run start from there.
 
 ```teal continue
-local function refused(id: integer, got: Http.Body): string?
+local function refused(id: integer, got: Http.Reply): string?
   if got.status ~= 429 and got.status ~= 503 then return nil end
   return ("item %d: HTTP %d, try again after %s s"):format(id, got.status,
     got.headers["retry-after"] or "?")
 end
 
-local function crawl_politely(ids: {integer}, get: function(integer): (Http.Body) | (nil, Failure)
+local function crawl_politely(ids: {integer}, get: function(integer): (Http.Reply) | (nil, Failure)
     ): {string}, string
   local bodies: mut {string} = {}
   for _, id in ipairs(ids) do
@@ -288,7 +288,7 @@ local function wait(ns: integer, stopped: function(): boolean): boolean
   return ns <= 0 or not stopped()
 end
 
-local function crawl_slowly(ids: {integer}, get: function(integer): (Http.Body) | (nil, Failure),
+local function crawl_slowly(ids: {integer}, get: function(integer): (Http.Reply) | (nil, Failure),
     second_ns: integer, stopped: function(): boolean, each: function(integer)): {string}, string
   local bodies: mut {string} = {}
   for i, id in ipairs(ids) do
@@ -334,7 +334,7 @@ every way out of the block. These examples close it by hand:
 local function fetch_all(ids: {integer}): {string}, string
   local guard = assert(Signal.guard())
   local bodies, why = crawl_slowly(ids,
-    function(id: integer): (Http.Body) | (nil, Failure) return fetch(id, nil) end,
+    function(id: integer): (Http.Reply) | (nil, Failure) return fetch(id, nil) end,
     one_second, function(): boolean return guard:cancelled() ~= 0 end, nothing)
   assert(guard:close())
   return bodies, why
@@ -412,8 +412,8 @@ pacer spaces them too.
 ```teal continue
 -- Sends a request again when it fails with no response, `tries` in all, waiting
 -- `first_wait_ns` and then twice as long between them. Idempotent requests only.
-local function send_again(send: function(): (Http.Body) | (nil, Failure), tries: integer,
-    first_wait_ns: integer, stopped: function(): boolean): (Http.Body) | (nil, Failure)
+local function send_again(send: function(): (Http.Reply) | (nil, Failure), tries: integer,
+    first_wait_ns: integer, stopped: function(): boolean): (Http.Reply) | (nil, Failure)
   local trouble = Failure.new("no tries")
   local pause = first_wait_ns
   for try = 1, tries do
@@ -433,7 +433,7 @@ end
 --   function() return Http.get(url, { timeout_ns = Clock.seconds(30), pace = api, retry = { attempts = 3 } }) end
 local replies = { "not http\r\n\r\n", "not http\r\n\r\n", reply("200 OK", "", "one") }
 local tries_made = 0
-local function flaky(): (Http.Body) | (nil, Failure)
+local function flaky(): (Http.Reply) | (nil, Failure)
   tries_made = tries_made + 1
   local script = { assert(replies[tries_made]) }
   return Http.get("http://api.test/items/1", { timeout_ns = Clock.seconds(30), pace = api, script = script })

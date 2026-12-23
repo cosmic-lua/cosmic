@@ -57,7 +57,7 @@ local function instance(): Server.Instance
 end
 
 --- A hand-written call of `tool` to `url` with `bearer`, where given; with `progress`, asked for as a stream.
-local function call(url: string, tool: string, bearer?: string, progress?: boolean): Http.Body
+local function call(url: string, tool: string, bearer?: string, progress?: boolean): Http.Reply
   local headers: mut {string: string} = { ["Content-Type"] = "application/json",
     Accept = "application/json, text/event-stream", ["MCP-Protocol-Version"] = Mcp.VERSION, ["Mcp-Method"] = "tools/call",
     ["Mcp-Name"] = tool }

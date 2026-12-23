@@ -1094,7 +1094,7 @@ local function streamed_response(response: Http.Response, req: Request): (wire.M
 end
 
 --- The response message to `id` in `got`, or nil and why there is none.
-local function http_response(got: Http.Body, id: string, method: string): (wire.Message) | (nil, Failure)
+local function http_response(got: Http.Reply, id: string, method: string): (wire.Message) | (nil, Failure)
   local kind = ((got.headers["content-type"] or ""):match("^%s*([^;%s]+)") or ""):lower()
   local messages: {string} = {}
   if kind == "text/event-stream" then
@@ -1163,7 +1163,7 @@ function McpClient.http(url: string, opts: McpClient.HttpOptions): McpClient.Ses
       headers["Mcp-Param-" .. header] = Mcp.header_text(value)
     end
     local body = wire.request(req.id, req.method, req.params)
-    local got: Http.Body
+    local got: Http.Reply
     local message: wire.Message
     local timeout_ns = if req.forever then Http.FOREVER else opts.timeout_ns end
     local opened, owhy = Http.open(url, { method = "POST", timeout_ns = timeout_ns, headers = headers,

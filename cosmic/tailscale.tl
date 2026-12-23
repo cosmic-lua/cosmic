@@ -948,7 +948,7 @@ end
 --- `method` sent to `path` at `endpoint`, with `extra` headers, and the
 --- whole reply, within `timeout_ns` (0 for no limit) in all.
 local function sent(endpoint: Endpoint, timeout_ns: integer, method: string, path: string, body?: string,
-                    extra?: {string: string}): Http.Body?, string
+                    extra?: {string: string}): Http.Reply?, string
   local deadline = if timeout_ns == 0 then nil else Clock.monotonic_ns() + timeout_ns end
   local answered, why = exchange(endpoint, { method = method, path = path, headers = extra, body = body,
     most = REPLY_BYTES, limit = function(_: boolean): integer? return Clock.left(deadline) end })
@@ -1161,7 +1161,7 @@ local class Client is Types.Source
   --- with `body` when given, and the whole reply, whatever its status.
   ---
   ---     local got = assert(ts:request("GET", "/localapi/v0/derpmap"))
-  function request(self, method: string, path: string, body?: string): (Http.Body) | (nil, Failure)
+  function request(self, method: string, path: string, body?: string): (Http.Reply) | (nil, Failure)
     if path:sub(1, 1) ~= "/" then error("tailscale: path must start with /", 2) end
     local got, why = sent(self.endpoint, self.timeout_ns, method, path, body)
     if got == nil then return nil, Failure.new(why) end
@@ -1169,7 +1169,7 @@ local class Client is Types.Source
   end
 
   --- A GET of `path`, as [`Client.request`] sends it.
-  function get(self, path: string): (Http.Body) | (nil, Failure)
+  function get(self, path: string): (Http.Reply) | (nil, Failure)
     return self:request("GET", path)
   end
 

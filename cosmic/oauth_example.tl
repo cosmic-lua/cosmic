@@ -40,7 +40,7 @@ function Example.tokens()
   local pkce = assert(Oauth.pkce())
   local state = assert(Oauth.random(16))
   local sent = ""
-  local function endpoint(_method: string, _url: string, how: Http.RequestOptions): (Http.Body) | (nil, Failure)
+  local function endpoint(_method: string, _url: string, how: Http.RequestOptions): (Http.Reply) | (nil, Failure)
     local body = how.body
     if body is string then sent = body end
     return { status = 200, headers = {},
@@ -94,7 +94,7 @@ end
 --- status; [`Oauth.error_of`] reads its code, for a program that acts on it
 --- (here, to sign in again), and [`Oauth.tokens`] fails with words for a person.
 function Example.error_of()
-  local function endpoint(_method: string, _url: string, _how: Http.RequestOptions): (Http.Body) | (nil, Failure)
+  local function endpoint(_method: string, _url: string, _how: Http.RequestOptions): (Http.Reply) | (nil, Failure)
     return { status = 400, headers = {}, body = '{"error":"invalid_grant","error_description":"the token was revoked"}' }
   end
   local got = assert(Oauth.post("https://as.example.test/token", {

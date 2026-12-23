@@ -42,6 +42,11 @@ Refusals.advice = {
     "`grants = { { connect = \"github.com:443\" } }`, and read them with `Sandbox.connects(policy)`",
   ["internal.cosmic.test_policy test_policy.Policy .promises"] = "a promise is a grant now: write " ..
     "`grants = { { calls = \"nest\" } }`",
+  ["cosmic.fetch Fetch.Options .timeout"] = "it is `timeout_ns`, in nanoseconds: write " ..
+    "`timeout_ns = Clock.seconds(30)`",
+  ["cosmic.fetch Fetch.Options .any_status"] = "it is `fail_status`, true by default: write `fail_status = false` " ..
+    "for `any_status = true`",
+  ["cosmic.fetch Fetch .MOST_SECONDS"] = "it is `Fetch.MOST_TIMEOUT_NS`, in nanoseconds, not seconds",
   -- The names other languages give what these records have under another, which programs guess most.
   ["cosmic.json Json .parse"] = "`Json.decode(text)` reads JSON text: `local value, why = Json.decode(text)`",
   ["cosmic.json Json .stringify"] = "`Json.encode(value)` writes JSON text: `local text, why = Json.encode(value)`",

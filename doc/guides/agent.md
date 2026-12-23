@@ -315,7 +315,7 @@ give values in place of text, and raise where they fail:
   (a Lua pattern, plain text or a regex, by `syntax`), each as
   `{path, line, text, before, after}`, with `context` lines around it.
 - [`Host.edit`] (exact replacements, `{ { old = "...", new = "..." } }`, each old text in the file once) and [`Host.write`].
-- [`Fetch.request`] (`url, options?`): an HTTP request to a public address
+- [`Fetch.request`] (`url, opts?`): an HTTP request to a public address
   with `--network`, or to a `--connect` target. It follows no
   redirect.
 - [`Host.git_status`], [`Host.git_diff`], [`Host.git_log`], [`Host.git_add`]
@@ -463,7 +463,7 @@ cosmic agent ask 'do the external (http) links in the docs still work?'
 > ...
 > ```teal
 > local url = "https://www.iana.org/assignments/media-types/media-types.xhtml"
-> local res, err = Fetch.request(url, { any_status = true })
+> local res, err = Fetch.request(url, { fail_status = false })
 > if res ~= nil then
 >   print(tostring(res.status))
 > else
@@ -488,7 +488,7 @@ cosmic agent ask --continue --network 'ok, try again'
 > cosmic: agent: going on with session 3 (10 messages, claude-haiku-5-5)
 > ```teal
 > local url = "https://www.iana.org/assignments/media-types/media-types.xhtml"
-> local res, err = Fetch.request(url, { any_status = true })
+> local res, err = Fetch.request(url, { fail_status = false })
 > if res ~= nil then
 >   print(tostring(res.status))
 > else

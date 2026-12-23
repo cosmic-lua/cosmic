@@ -117,7 +117,7 @@ local function test_a_refusal_that_is_no_message_names_its_status()
 end
 
 --- A hand-written POST to `url`.
-local function post(url: string, body: string, headers: {string: string}): Http.Body
+local function post(url: string, body: string, headers: {string: string}): Http.Reply
   local all: mut {string: string} = { ["Content-Type"] = "application/json", Accept = "application/json, text/event-stream" }
   for k, v in pairs(headers) do
     all[k] = v

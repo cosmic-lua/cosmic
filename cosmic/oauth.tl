@@ -43,7 +43,7 @@ local record Oauth
   end
 
   --- What sends a request: [`Http.request`] is one. A test hands its own.
-  type Request = function(method: string, url: string, opts: Http.RequestOptions): (Http.Body) | (nil, Failure)
+  type Request = function(method: string, url: string, opts: Http.RequestOptions): (Http.Reply) | (nil, Failure)
 
   --- How [`Oauth.post`] sends the form.
   record PostOptions
@@ -136,7 +136,7 @@ end
 --- Posts `form` to the token endpoint `url`, form-encoded, with the
 --- client's credentials as `opts` says: the reply, whatever its
 --- status, or why there is none. No redirect is followed.
-function Oauth.post(url: string, form: {Url.Pair}, opts: Oauth.PostOptions): (Http.Body) | (nil, Failure)
+function Oauth.post(url: string, form: {Url.Pair}, opts: Oauth.PostOptions): (Http.Reply) | (nil, Failure)
   local pairs_: mut {Url.Pair} = {}
   for _, pair in ipairs(form) do
     pairs_[#pairs_ + 1] = pair
@@ -165,7 +165,7 @@ end
 --- The `error` code of a token endpoint's reply `got`, where it holds
 --- one (RFC 6749 section 5.2): GitHub's device flow answers 200 with
 --- `authorization_pending` while it waits.
-function Oauth.error_of(got: Http.Body): string?
+function Oauth.error_of(got: Http.Reply): string?
   local object = Json.decode_object(got.body)
   if object == nil then return nil end
   return Json.string_of(object["error"])
@@ -175,7 +175,7 @@ end
 --- none: a status that is not 200, an `error`, a body that is not a
 --- JSON object, no `access_token`, or a `token_type` that is not
 --- Bearer.
-function Oauth.tokens(got: Http.Body): (Oauth.Tokens) | (nil, Failure)
+function Oauth.tokens(got: Http.Reply): (Oauth.Tokens) | (nil, Failure)
   local object, bad = Json.decode_object(got.body)
   local err = if object ~= nil then Json.string_of(object["error"]) else nil end
   if object ~= nil and (got.status ~= 200 or err ~= nil) then

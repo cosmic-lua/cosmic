@@ -96,13 +96,13 @@ local function provider_new(): Provider
   }
 end
 
-local function json_body(value: Json.Value): Http.Body
+local function json_body(value: Json.Value): Http.Reply
   return { status = 200, body = assert(Json.encode(value)), headers = { ["content-type"] = "application/json" } }
 end
 
 --- The provider's fetch.
 local function fetch_of(p: Provider): Web.OidcFetch
-  return function(method: string, url: string, opts: Http.RequestOptions): (Http.Body) | (nil, Failure)
+  return function(method: string, url: string, opts: Http.RequestOptions): (Http.Reply) | (nil, Failure)
     p.fetched[url] = (p.fetched[url] or 0) + 1
     -- A redirect would take the fetch to a URL no check has seen.
     if opts.follow ~= false then error("a fetch of " .. url .. " follows redirects") end

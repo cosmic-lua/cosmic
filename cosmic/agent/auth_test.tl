@@ -21,7 +21,7 @@ local function test_federation_exchanges_the_identity_token()
   local function get(name: string): string? return env[name] end
   local bodies: mut {{string: Json.Value}} = {}
   local status = 200
-  local send = function(method: string, url: string, opts: Http.RequestOptions): Http.Body?, string
+  local send = function(method: string, url: string, opts: Http.RequestOptions): Http.Reply?, string
     assert(method == "POST" and url == "https://api.test/v1/oauth/token", url)
     local given = opts.body
     local decoded = assert(Json.decode_object(if given is string then given else "" end))

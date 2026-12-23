@@ -1602,7 +1602,7 @@ end
 --- Each coding is a decoder with a window of its own, so a response
 --- names no more of them than the client takes.
 local function test_a_body_of_more_than_five_codings_is_refused()
-  local function answer(codings: integer): (Http.Body) | (nil, Failure)
+  local function answer(codings: integer): (Http.Reply) | (nil, Failure)
     local named = string.rep("gzip, ", codings - 1) .. "gzip"
     return Http.get(url, { timeout_ns = Clock.seconds(60), decompress = true,
       script = { reply("200 OK", "Content-Encoding: " .. named .. "\r\n") } })
