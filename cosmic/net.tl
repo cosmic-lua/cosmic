@@ -626,8 +626,8 @@ local record Net
     --- not trusted, such as one in a URL a user gave: each address, just
     --- before it is dialed and whether looked up or given, is held to the
     --- classes [`cosmic.relay.address`] refuses (loopback, private,
-    --- link-local, metadata and the like) and to this machine's own
-    --- addresses ([`Net.interfaces`]). One refused is passed over, and
+    --- link-local, metadata, NAT64 and the like) and to this machine's
+    --- own addresses ([`Net.interfaces`]). One refused is passed over, and
     --- the dial fails where none is left. No second lookup is made, so a
     --- name cannot show one address to the check and another to the
     --- connection. False by default.
@@ -1689,7 +1689,7 @@ local function race(left: Untried, port: integer, deadline: integer?, delay_ns: 
       local bar = if barred ~= nil then barred(host) else "" end
       if bar ~= "" then
         -- Nothing is started, and the loop takes the next at once.
-        failed[place] = host .. " is " .. bar .. ", which public_only refuses"
+        failed[place] = host .. " is " .. bar .. " (refused by public_only)"
         continue
       end
       local socket, trouble, errno = raw.start(address)

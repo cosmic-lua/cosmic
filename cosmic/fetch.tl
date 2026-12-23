@@ -10,9 +10,10 @@
 --- any status: a program that reads an error's body as data asks for it. It takes http and https alone, and a 3xx is
 --- returned, its `location` header with it: a program that follows it makes a new call. It reads at most
 --- [`Fetch.MOST_BYTES`] of a body, which keeps what a program prints or returns within a reply, and takes at most
---- [`Fetch.MOST_SECONDS`]. Where it may connect is the sandbox's to say, as for any connection of a program: in a
---- sandbox with no network it reaches none, and cosmic agent's with --network refuses loopback, private, link-local
---- and the host's own addresses, whatever a name resolves to, but an address --connect names. [`cosmic.http`] is the
+--- [`Fetch.MOST_SECONDS`]. Where it may connect is the sandbox's to say, as for any connection of a program, and
+--- [`Fetch.Options.public_only`]'s: in a sandbox with no network it reaches none, and cosmic agent's with --network
+--- refuses loopback, private, link-local and the host's own addresses, whatever a name resolves to, but an address
+--- --connect names. [`cosmic.http`] is the
 --- fuller client (redirects, retries, downloads).
 
 local Clock = require("cosmic.clock")

@@ -334,10 +334,10 @@ local record Http
   --- names the hosts that may be at any address, as the URL writes them:
   --- with `public_only` a request to an internal service, and one no
   --- redirect leads astray, is one that lists that service. A proxy the
-  --- environment names looks the host up itself, so a request that would go
+  --- environment names makes the connection itself, so a request that would go
   --- through one fails; `dial` and `via` say themselves where the request
   --- goes, so either with `public_only` raises. A connection made without
-  --- `public_only` is never reused for a request with it.
+  --- the check is never reused for a request that needs it.
   ---
   --- `script` is for tests: instead of connecting anywhere, the Nth
   --- connection opened (one request each) reads `script[N]` as the
@@ -1315,11 +1315,14 @@ local function stated(opts: Http.Options)
     local listed = type(hosts) == "table" and public == true
     if listed then
       for _, host in ipairs(hosts) do
-        if type(host) ~= "string" or host == "" then listed = false end
+        -- One colon, or one past a bracket, is before a port.
+        if type(host) ~= "string" or host == "" or host:find("^[^:]*:[^:]*$") ~= nil or host:find("]:", 1, true) ~= nil then
+          listed = false
+        end
       end
     end
     if not listed then
-      error("http: opts.private_hosts must be a list of hosts, beside opts.public_only", 3)
+      error("http: opts.private_hosts must be a list of hosts with no port, beside opts.public_only", 3)
     end
   end
   local protocols = opts.redirect_protocols

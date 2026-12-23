@@ -264,7 +264,7 @@ local function test_public_only_dials_no_address_of_this_machine_or_its_network(
   for _, opts in ipairs(ways) do
     local conn, why = Net.dial("dial.example.test", port, { ...opts, public_only = true, timeout_ns = Clock.seconds(20) })
     assert(conn == nil and why.message == "dial.example.test:" .. tostring(port) ..
-        ": 127.0.0.1 is a loopback address, which public_only refuses", tostring(why))
+        ": 127.0.0.1 is a loopback address (refused by public_only)", tostring(why))
     local none, _ = live:accept()
     assert(none == nil, "the listener was reached")
     local _open <close> = assert(Net.dial("dial.example.test", port, { ...opts, timeout_ns = Clock.seconds(20) }))
@@ -272,6 +272,6 @@ local function test_public_only_dials_no_address_of_this_machine_or_its_network(
   end
   local _, why = Net.dial("dial.example.test", port, { public_only = true, timeout_ns = Clock.seconds(20),
     addresses = { "0.0.0.0", "10.0.0.1", "169.254.169.254", "::1", "::ffff:127.0.0.1", "64:ff9b::7f00:1" } })
-  local _, refused = tostring(why):gsub("which public_only refuses", "")
+  local _, refused = tostring(why):gsub("refused by public_only", "")
   assert(refused == 6, tostring(why))
 end

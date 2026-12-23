@@ -384,9 +384,9 @@ local function roots_of(opts: Fetch.Options): string
 end
 
 --- `host` as one text for each way to write it: lower case, with no dot
---- at its end, an address in its shortest form.
+--- at its end, an address in its shortest form without brackets.
 local function plain(host: string): string
-  local bytes = Ip.address(host)
+  local bytes = Ip.address(host:match("^%[(.*)%]$") or host)
   if bytes ~= nil then return Ip.text(bytes) end
   return (host:lower():gsub("%.$", ""))
 end
@@ -569,7 +569,7 @@ local function proxy_of(hop: Hop, opts: Fetch.Options): Proxy.Chosen?, string
   if proxy == nil then return nil, unread end
   if public_alone(hop, opts) then
     return nil, ("http: opts.public_only cannot hold %s to a public address through the proxy that %s names, " ..
-      "which looks it up itself: name the host in no_proxy or opts.private_hosts"):format(host, proxy.variable)
+      "which makes the connection itself: name the host in no_proxy to go to it directly"):format(host, proxy.variable)
   end
   return proxy, ""
 end

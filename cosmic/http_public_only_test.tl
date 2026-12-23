@@ -48,7 +48,7 @@ local function test_a_url_that_leads_to_this_machine_is_refused_before_a_connect
       end
     end
     local got, why = Fetch.request("http://127.0.0.1:" .. port .. "/", { public_only = true })
-    assert(got == nil and tostring(why):find("which public_only refuses", 1, true) ~= nil, tostring(why))
+    assert(got == nil and tostring(why):find("refused by public_only", 1, true) ~= nil, tostring(why))
     assert(had() == 0, tostring(had()))
     assert(Http.get("http://127.0.0.1:" .. port .. "/", { timeout_ns = Clock.seconds(20) }))
   end)
@@ -61,8 +61,13 @@ local function test_a_redirect_is_held_to_public_addresses_as_the_url_is()
     local start = "http://127.0.0.1:" .. port .. "/to?"
     for i, host in ipairs({ "localhost", "0.0.0.0", "10.0.0.1", "169.254.169.254" }) do
       local got, why = get(start .. "http://" .. host .. ":" .. port .. "/", { "127.0.0.1" })
-      assert(got == nil and tostring(why):find("which public_only refuses", 1, true) ~= nil, host .. ": " .. tostring(why))
+      assert(got == nil and tostring(why):find("refused by public_only", 1, true) ~= nil, host .. ": " .. tostring(why))
       assert(had() == i, host .. ": " .. tostring(had()))
+    end
+    -- Past the check, however ::1 is written; nothing listens there.
+    for _, named in ipairs({ "::1", "[::1]", "0:0:0:0:0:0:0:1" }) do
+      local _, why = get("http://[::1]:" .. port .. "/", { named })
+      assert(why ~= nil and tostring(why):find("public_only", 1, true) == nil, named .. ": " .. tostring(why))
     end
     assert(get(start .. "http://LocalHost.:" .. port .. "/", { "127.0.0.1", "LOCALHOST" }))
   end)
@@ -98,5 +103,7 @@ local function test_options_that_do_not_go_together_raise()
   local via = Net.unix("/nowhere.sock")
   assert(Test.raises(open({ timeout_ns = Clock.seconds(1), public_only = true, via = via }), "takes no opts.dial or opts.via"))
   assert(Test.raises(open({ timeout_ns = Clock.seconds(1), private_hosts = { "a" } }), "beside opts.public_only"))
-  assert(Test.raises(open({ timeout_ns = Clock.seconds(1), public_only = true, private_hosts = { "" } }), "a list of hosts"))
+  for _, host in ipairs({ "", "127.0.0.1:80", "site.example:80", "[::1]:80" }) do
+    assert(Test.raises(open({ timeout_ns = Clock.seconds(1), public_only = true, private_hosts = { host } }), "a list of hosts"), host)
+  end
 end
