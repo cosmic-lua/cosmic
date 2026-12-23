@@ -37,6 +37,7 @@
 --- and messages nest `max_depth` deep at most: past either, the result is nil and why. A decode costs time and
 --- memory in proportion to the bytes and copies none of them: an embedded message is read in place when it is
 --- asked for.
+--- @computes
 
 local Failure = require("cosmic.failure")
 local Raw = require("internal.cosmic.protobuf")

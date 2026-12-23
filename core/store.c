@@ -268,6 +268,7 @@ static const struct raw_value {
   {"internal.cosmic.html", cosmic_open_html, 1},
   {"internal.cosmic.vector", cosmic_open_vector, 1},
   {"internal.cosmic.process", cosmic_open_process, 1},
+  {"internal.cosmic.errnos", cosmic_open_errnos, 1},
   {"internal.cosmic.compress", cosmic_open_compress, 1},
   {"internal.cosmic.x509", cosmic_open_x509, 1},
   {"internal.cosmic.socket", cosmic_open_socket, 1},

@@ -20,6 +20,7 @@
 ---
 --- Nothing here raises on its text: a function that fails returns `nil`
 --- and why, under the module's name.
+--- @computes
 
 local Failure = require("cosmic.failure")
 local Ip = require("internal.cosmic.ip")
