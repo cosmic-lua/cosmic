@@ -30,13 +30,10 @@ local function try(name: string, script: string, dir: string, extra: {string:str
   end
 end
 local ALL <const> = "git --version; python3 -c 'print(1)'; xcrun --find git; xcrun git --version; make --version | head -1; echo 'int main(void){return 0;}' > a.c; cc -o a a.c && echo built; printf 'all:\\n\\t@cc -o b a.c && echo nested\\n' > Makefile; make; ls $TMPDIR"
-try("xcode, plist, tmp", ALL, app, {}, true, true)
-try("xcode, plist, no tmp", ALL, app, {}, true, false)
-try("xcode, plist, tmp, one git", "git --version", app, {}, true, true)
-if sys.stat(clt) ~= nil then
-  try("clt, no plist, tmp", ALL, clt, { DEVELOPER_DIR = clt }, false, true)
-  try("clt, no plist, no tmp", ALL, clt, { DEVELOPER_DIR = clt }, false, false)
-end
+try("dev only, plist, tmp", ALL, dev, {}, true, true)
+try("dev only, plist, tmp, git", "git --version", dev, {}, true, true)
+try("dev only, no plist, tmp, git", "git --version", dev, {}, false, true)
+try("dev only, plist, tmp, SDKROOT, git", "git --version", dev, { SDKROOT = dev .. "/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk" }, true, true)
 T
 "$D" --version; "$D" /tmp/x.tl
 echo "--- denials"; /usr/bin/log show --last 3m --style compact --predicate 'eventMessage CONTAINS "Sandbox: "' | grep -E "xcrun|git|python3|xcodebuild|sh\(|make|cc|clang" | sed 's/.*Sandbox: //' | sort | uniq -c | sort -rn | head -80

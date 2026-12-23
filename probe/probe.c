@@ -92,6 +92,6 @@ int main(void){
   snprintf(p,sizeof p,"%s/other",dir);close(open(p,O_CREAT|O_WRONLY,0600));
 
 
-  rx(2000,20);rx(2000,100);rx(2000,400);rx(4000,20);rx(4000,100);rx(4000,400);
+  rx(200,20);
   bytes();
 }
