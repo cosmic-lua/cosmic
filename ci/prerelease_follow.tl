@@ -26,6 +26,7 @@
 local Env = require("cosmic.env")
 local String = require("cosmic.string")
 local GithubApi = require("ci.github_api")
+local MainBranch = require("ci.main_branch")
 local Report = require("ci.report")
 local Shape = require("cosmic.shape")
 local Clock = require("cosmic.clock")
@@ -69,12 +70,6 @@ local record IssueItem
 end
 local ISSUE <const> = Shape.record_of("IssueItem")
 
---- What `follow` reads of a `.../commits/main` response.
-local record CommitItem
-  sha: string
-end
-local COMMIT <const> = Shape.record_of("CommitItem")
-
 --- The title of the issue a red push run of main opens.
 local red_title <const> = "main is red"
 
@@ -99,8 +94,7 @@ end
 --- an older run ends out of order, so it would open the issue while
 --- main's tip is green, or close it while the tip is red.
 local function behind_tip(c: PrereleaseFollow.Context): string?
-  local text = assert(GithubApi.get(c.client, "repos/" .. c.repository .. "/commits/main"))
-  local tip = assert(COMMIT:decode_into(text)).sha
+  local tip = MainBranch.tip(c.client, c.repository)
   if tip == c.head_sha then return nil end
   return "the run tested " .. c.head_sha .. ", not main's tip " .. tip .. ": the issue is left as it is"
 end
@@ -137,10 +131,6 @@ local function report_green(c: PrereleaseFollow.Context): string
   return "main is green: issue #" .. tostring(open) .. " is closed; "
 end
 
---- The runs that test all four legs and so publish a prerelease
---- (prerelease.yml's `publish`).
-local full_events <const>: {string:boolean} = { schedule = true, workflow_dispatch = true }
-
 --- Six hours: at most four runs a day this starts, beside the daily one.
 local default_window <const> = 6 * 3600
 
@@ -160,7 +150,7 @@ end
 local function newest_full(runs: {RunItem}): integer?
   local newest: integer? = nil
   for _, run in ipairs(runs) do
-    if full_events[run.event] == true and counts(run) then
+    if MainBranch.is_full(run.event) and counts(run) then
       local at = Report.seconds_of(run.created_at)
       if at ~= nil and (newest == nil or at > newest) then newest = at end
     end
@@ -172,7 +162,7 @@ end
 --- in the window, and says what it did.
 local function start_full(c: PrereleaseFollow.Context, base: string): string
   local runs: mut {RunItem} = {}
-  for _, event in ipairs({ "schedule", "workflow_dispatch" }) do
+  for _, event in ipairs(MainBranch.FULL_EVENTS) do
     local text = assert(GithubApi.get(c.client, base .. "/workflows/ci.yml/runs?branch=main&event=" .. event ..
         "&per_page=5"))
     for _, run in ipairs(assert(RUNS:decode_into(text)).workflow_runs) do
@@ -194,7 +184,7 @@ end
 function PrereleaseFollow.follow(c: PrereleaseFollow.Context): string
   if c.branch ~= "main" then return "a run of " .. c.branch .. ": nothing follows" end
   local base = "repos/" .. c.repository .. "/actions"
-  if full_events[c.event] == true then
+  if MainBranch.is_full(c.event) then
     if c.conclusion ~= "failure" then
       return "a full run that ended " .. c.conclusion .. ": nothing follows"
     end
