@@ -12,9 +12,9 @@
 --- reports no `ci`: its jobs' names and annotations are the whole answer
 --- ([`Find.read`]).
 local ChangedPaths = require("ci.changed_paths")
+local StepEnv = require("ci.step_env")
 local Env = require("cosmic.env")
 local Failures = require("ci.failures")
-local Github = require("ci.github")
 local Jobs = require("ci.jobs")
 local PrereleaseSweep = require("ci.prerelease_sweep")
 
@@ -215,13 +215,13 @@ function Find.matrix(asked: Find.Asked): string
 end
 
 --- The step that reads HEAD's message with `git`: writes `at=`, the matrix,
---- and `tests=`, the tests' modules with a space between, to `host`'s
+--- and `tests=`, the tests' modules with a space between, to `step`'s
 --- outputs. 0, or 1 where HEAD asks for nothing.
-function Find.choose(host: Github.Host, git: ChangedPaths.Git): integer
+function Find.choose(step: StepEnv.Step, git: ChangedPaths.Git): integer
   local message = git({ "log", "-1", "--format=%B", "HEAD" }, 60)
   local asked = if message.ok then Find.named(message.output) else nil end
   if asked == nil then
-    host.print("find-jobs: HEAD's message names no leg, test and commit to look at (ci/find.tl)")
+    step.print("find-jobs: HEAD's message names no leg, test and commit to look at (ci/find.tl)")
     return 1
   end
   local modules: mut {string} = {}
@@ -233,15 +233,15 @@ function Find.choose(host: Github.Host, git: ChangedPaths.Git): integer
       modules[#modules + 1] = module
     end
   end
-  host.output("at=" .. Find.matrix(asked))
-  host.output("tests=" .. table.concat(modules, " "))
+  step.output("at=" .. Find.matrix(asked))
+  step.output("tests=" .. table.concat(modules, " "))
   return 0
 end
 
 --- `driver.tl find-jobs`, in the process's environment.
 function Find.command(_argv: {string}): integer
   local env = Env.all()
-  return Find.choose(Github.live(env), ChangedPaths.live_git(env))
+  return Find.choose(StepEnv.live(env), ChangedPaths.live_git(env))
 end
 
 return Find

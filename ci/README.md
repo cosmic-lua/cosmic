@@ -322,7 +322,7 @@ ci.yml, with its leg actions, runs:
   over [`ci/cache_trim.tl`]
 - `checks-seal`: [`ci/checks_seal.tl`]
 - `ref-caches`: [`ci/ref_caches.tl`]
-- `github-reach`: [`ci/github.tl`]
+- `github-reach`: [`ci/github_reach.tl`]
 - `zig-prune`, `zig-restat` (fuzz.yml and tailnet-interop.yml run this one):
   [`ci/zig_prune.tl`] and [`ci/zig_restat.tl`]
 - `ceilings-base`: [`ci/ceilings_base.tl`]
@@ -687,7 +687,7 @@ the first tried once, with the clearing and sleeping step between them.
 [`ci/failures.tl`]: failures.tl
 [`ci/find.tl`]: find.tl
 [`ci/fuzz.tl`]: fuzz.tl
-[`ci/github.tl`]: github.tl
+[`ci/github_reach.tl`]: github_reach.tl
 [`ci/host_id.tl`]: host_id.tl
 [`ci/identity.tl`]: identity.tl
 [`ci/images.tl`]: images.tl

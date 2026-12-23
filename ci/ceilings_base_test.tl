@@ -5,7 +5,7 @@
 --- that fails every call with a 500 holds it to.
 local CeilingsBase = require("ci.ceilings_base")
 local ChangedPaths = require("ci.changed_paths")
-local GithubFake = require("ci.github_fake")
+local StepFake = require("ci.step_fake")
 
 local SHA <const> = "0123456789abcdef0123456789abcdef01234567"
 local BASE <const> = "fedcba9876543210fedcba9876543210fedcba98"
@@ -40,17 +40,16 @@ local record Step
   --- What it wrote to $GITHUB_OUTPUT, and what it said.
   output: string
   said: string
-  --- The git calls it made, the API calls, and its waits in seconds.
+  --- The git calls it made, and its waits in seconds.
   git: {string}
-  calls: {string}
   sleeps: {integer}
 end
 
 --- [`CeilingsBase.ceilings_base`] in `env`, against a git that returns, for each call by its arguments, the next of
 --- `answers` for it (the last one again once they run out; false for a call that fails) and fails the test on a call
---- they do not name, and an API that fails every call with 500.
+--- they do not name.
 local function step(env: {string: string}, answers: {string: {string | boolean}}): Step
-  local fake = GithubFake.new(function(_path: string, _nth: integer): string? return nil end)
+  local fake = StepFake.new()
   local made: mut {string} = {}
   local asked: mut {string: integer} = {}
   local function git(argv: {string}, _seconds: integer): ChangedPaths.Ran
@@ -63,9 +62,9 @@ local function step(env: {string: string}, answers: {string: {string | boolean}}
     if answer is string then return { ok = true, output = answer } end
     return { ok = false, output = "" }
   end
-  local code = CeilingsBase.ceilings_base(env, fake.host, git)
-  return { code = code, output = GithubFake.text(fake.outputs), said = GithubFake.text(fake.printed), git = made,
-    calls = fake.calls, sleeps = fake.sleeps }
+  local code = CeilingsBase.ceilings_base(env, fake.step, git)
+  return { code = code, output = StepFake.text(fake.outputs), said = StepFake.text(fake.printed), git = made,
+    sleeps = fake.sleeps }
 end
 
 local TRAIN <const>: {string: string} = { EVENT = "push", REF = TRAIN_REF, SHA = SHA, REPOSITORY = "o/r" }
@@ -90,7 +89,7 @@ end
 local function test_a_pull_request_for_main_reads_its_base_from_the_checkout_and_asks_the_api_nothing()
   local ran = step(PULL, { ["rev-list --parents -n 1 " .. SHA] = { SHA .. " " .. TIP .. " " .. HEAD .. "\n" } })
   assert(ran.code == 0 and ran.output == "sha=" .. TIP .. "\n", tostring(ran.code) .. ran.output .. ran.said)
-  assert(#ran.calls == 0 and #ran.git == 1 and #ran.sleeps == 0, table.concat(ran.git, "\n"))
+  assert(#ran.git == 1 and #ran.sleeps == 0, table.concat(ran.git, "\n"))
   assert(ran.said:find("first parent", 1, true) ~= nil, ran.said)
 end
 
@@ -100,7 +99,7 @@ end
 local function test_a_train_holds_the_markers_to_the_commit_of_main_its_history_grew_from()
   local ran = step(TRAIN, grown_from_one())
   assert(ran.code == 0 and ran.output == "sha=" .. BASE .. "\n", ran.output .. ran.said)
-  assert(#ran.calls == 0 and #ran.git == 3 and ran.git[1] == fetch("refs/heads/main", SHA), table.concat(ran.git, "\n"))
+  assert(#ran.git == 3 and ran.git[1] == fetch("refs/heads/main", SHA), table.concat(ran.git, "\n"))
   assert(not ran.output:find(ENTRY, 1, true), "another change of the train was named as the base")
 end
 
@@ -138,7 +137,7 @@ local function test_a_history_cut_off_at_several_commits_is_held_to_mains_tip_or
   local at_tip = merged()
   at_tip[names] = { BASE .. "\trefs/heads/main\n" .. SHA .. "\trefs/heads/topic\n" }
   local ran = step(MANUAL, at_tip)
-  assert(ran.code == 0 and ran.output == "sha=" .. BASE .. "\n" and #ran.calls == 0, ran.output .. ran.said)
+  assert(ran.code == 0 and ran.output == "sha=" .. BASE .. "\n", ran.output .. ran.said)
 
   local function behind(cut_at: string, topic: string): Step
     local answers = merged()
@@ -151,7 +150,7 @@ local function test_a_history_cut_off_at_several_commits_is_held_to_mains_tip_or
     return step(MANUAL, answers)
   end
   local met = behind(BASE, SHA)
-  assert(met.code == 0 and met.output == "sha=" .. BASE .. "\n" and #met.calls == 0, met.output .. met.said)
+  assert(met.code == 0 and met.output == "sha=" .. BASE .. "\n", met.output .. met.said)
   -- a commit of main the run's history does not hold as a parent is no base of it
   local stranger = behind(string.rep("5", 40), SHA)
   assert(stranger.code == 1 and stranger.output == "", stranger.output .. stranger.said)
@@ -194,7 +193,7 @@ local function test_a_fetch_that_fails_is_made_again_and_fails_the_step_when_non
     [fetch(TRAIN_REF, "refs/heads/main")] = { false },
   }
   local never = step(TRAIN, down)
-  assert(never.code == 1 and never.output == "" and #never.calls == 0, tostring(never.code) .. never.output)
+  assert(never.code == 1 and never.output == "", tostring(never.code) .. never.output)
   assert(#never.sleeps == 10 and never.said:find("the job fails here", 1, true) ~= nil, never.said)
   local once = step({ EVENT = "push", REF = TRAIN_REF, SHA = SHA, TRIES = "1" }, down)
   assert(once.code == 1 and #once.sleeps == 0 and #once.git == 3, once.said)
@@ -240,6 +239,6 @@ local function test_an_unreadable_environment_is_refused()
   local unreadable: {{string: string}} = { { FETCH_SECONDS = "soon" }, { TRIES = "-1" } }
   for _, env in ipairs(unreadable) do
     local ran = step(env, {})
-    assert(ran.code == 2 and #ran.git == 0 and #ran.calls == 0)
+    assert(ran.code == 2 and #ran.git == 0)
   end
 end

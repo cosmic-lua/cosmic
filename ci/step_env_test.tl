@@ -49,6 +49,16 @@ local function test_writers_without_a_file_take_the_fallback()
   assert(#said == 2 and said[1] == "b=2\n" and said[2] == "page")
 end
 
+--- The live step's output and summary are lines of their files.
+local function test_the_live_step_writes_lines(tmp: string)
+  local step = StepEnv.live({ GITHUB_OUTPUT = tmp .. "/output", GITHUB_STEP_SUMMARY = tmp .. "/summary" })
+  step.output("a=1")
+  step.output("b=2")
+  step.summary("page")
+  assert(assert(Fs.read(tmp .. "/output")) == "a=1\nb=2\n")
+  assert(assert(Fs.read(tmp .. "/summary")) == "page\n")
+end
+
 --- A write that fails says why, naming the file.
 local function test_writer_reports_a_failed_append(tmp: string)
   local ok, why = StepEnv.output({ GITHUB_OUTPUT = tmp .. "/missing/output" }, "b=2\n")

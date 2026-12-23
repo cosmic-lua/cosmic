@@ -29,7 +29,6 @@ local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
-local Github = require("ci.github")
 local String = require("cosmic.string")
 local Proc = require("cosmic.proc")
 local StepEnv = require("ci.step_env")
@@ -47,8 +46,10 @@ local record ChangedPaths
   --- [`ChangedPaths.Git`] for the host's `git`, found on `env`'s PATH,
   --- run in `env`.
   live_git: function(env: {string:string}): Git
-  --- The step, in `env`, with `git` and `host`'s outputs and lines.
-  changed_paths: function(env: {string:string}, host: Github.Host, git: Git): integer
+  --- Whether `text` is a whole commit id.
+  is_commit: function(text: string): boolean
+  --- The step, in `env`, with `git` and `step`'s outputs and lines.
+  changed_paths: function(env: {string:string}, step: StepEnv.Step, git: Git): integer
   --- The first of `listed`'s paths (each ended by a NUL) that assemble
   --- and the regressions run on, or nil where none is.
   reaching_product: function(listed: string): string?
@@ -69,6 +70,10 @@ local product_paths <const>: {string} = {
   "ci/runtime_setup.tl", "test/portable/", "bin/cosmic-bootstrap", "bin/zig", "bin/zig.pin", "build.zig",
   "internal/build/aws_lc.zig", "internal/build/vendor_libs.zig",
 }
+
+function ChangedPaths.is_commit(text: string): boolean
+  return #text == 40 and text:match("^[0-9a-f]+$") ~= nil
+end
 
 function ChangedPaths.reaching_product(listed: string): string?
   for path in listed:gmatch("[^%z]+") do
@@ -103,7 +108,7 @@ function ChangedPaths.live_git(env: {string:string}): ChangedPaths.Git
   end
 end
 
-function ChangedPaths.changed_paths(env: {string:string}, host: Github.Host, git: ChangedPaths.Git): integer
+function ChangedPaths.changed_paths(env: {string:string}, step: StepEnv.Step, git: ChangedPaths.Git): integer
   local out = env["OUT"]
   if out == nil or out == "" then
     local _, _ = Fs.put(Fs.stderr, "changed-paths: OUT names the file to write the paths to\n")
@@ -112,8 +117,8 @@ function ChangedPaths.changed_paths(env: {string:string}, host: Github.Host, git
   -- A stale list must not outlive a refusal: a later step reads OUT.
   local _, _ = Fs.remove(out)
   local function whole_tree(reason: string): integer
-    host.output("product=run")
-    host.print("the format check covers the whole tree: " .. reason)
+    step.output("product=run")
+    step.print("the format check covers the whole tree: " .. reason)
     return 0
   end
   local limit, why = whole(env, "LIMIT", 400)
@@ -124,7 +129,7 @@ function ChangedPaths.changed_paths(env: {string:string}, host: Github.Host, git
     return 2
   end
   local base = env["BASE"] or ""
-  if not Github.is_commit(base) then return whole_tree("no base on main") end
+  if not ChangedPaths.is_commit(base) then return whole_tree("no base on main") end
   if not git({ "fetch", "--quiet", "--no-tags", "--depth=1", "origin", base }, wait).ok then
     return whole_tree("could not fetch " .. base)
   end
@@ -142,19 +147,19 @@ function ChangedPaths.changed_paths(env: {string:string}, host: Github.Host, git
   if not written then
     return whole_tree("could not write " .. out)
   end
-  host.output("paths=" .. out)
-  host.print("the format check lays out the " .. String.counted(paths, "path") .. " changed since " .. base)
+  step.output("paths=" .. out)
+  step.print("the format check lays out the " .. String.counted(paths, "path") .. " changed since " .. base)
   local reached = ChangedPaths.reaching_product(listed)
   if reached ~= nil then
-    host.output("product=run")
-    host.print("a pull request runs assemble and the regressions: " .. reached .. " changed")
+    step.output("product=run")
+    step.print("a pull request runs assemble and the regressions: " .. reached .. " changed")
   end
   return 0
 end
 
 function ChangedPaths.command(_argv: {string}): integer
   local env = Env.all()
-  return ChangedPaths.changed_paths(env, Github.live(env), ChangedPaths.live_git(env))
+  return ChangedPaths.changed_paths(env, StepEnv.live(env), ChangedPaths.live_git(env))
 end
 
 return ChangedPaths

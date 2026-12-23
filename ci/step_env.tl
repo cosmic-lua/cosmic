@@ -1,9 +1,22 @@
 --- Reads of a workflow step's environment that the steps share, and
 --- the shape of a driver command that runs one.
+local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local Seams = require("ci.seams")
 
 local record StepEnv
+  --- Where a step's words go, and its waits, as one record a test
+  --- replaces ([`ci.step_fake`]). None of these raises.
+  record Step
+    --- A line of the step's outputs ($GITHUB_OUTPUT), `name=value`.
+    output: function(line: string)
+    --- A line of the job's summary ($GITHUB_STEP_SUMMARY), if it has one.
+    summary: function(line: string)
+    --- A line on the step's standard output.
+    print: function(line: string)
+    --- Waits `seconds`.
+    sleep: function(seconds: integer)
+  end
 end
 
 --- `env[name]`, which must be set and not empty. A missing one raises: it is
@@ -54,6 +67,26 @@ end
 --- (`NAME=value` lines), as [`append`] does.
 function StepEnv.variables(env: {string:string}, text: string, fallback?: function(text: string)): boolean, string
   return append(env, "GITHUB_ENV", text, fallback)
+end
+
+--- The step the process's environment `env` names. An output goes to
+--- standard output where `env` names no file for it (a run by hand).
+function StepEnv.live(env: {string:string}): StepEnv.Step
+  local function put(text: string)
+    local _, _ = Fs.put(Fs.stdout, text)
+  end
+  return {
+    output = function(line: string)
+      local _, _ = StepEnv.output(env, line .. "\n", put)
+    end,
+    summary = function(line: string)
+      local _, _ = StepEnv.summary(env, line .. "\n")
+    end,
+    print = function(line: string) put(line .. "\n") end,
+    sleep = function(seconds: integer)
+      local _, _ = Clock.sleep(Clock.seconds(seconds))
+    end,
+  }
 end
 
 --- Runs `action` as `driver.tl NAME`, which takes no arguments (`argv`
