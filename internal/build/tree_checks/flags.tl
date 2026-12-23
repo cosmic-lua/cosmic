@@ -1,5 +1,5 @@
 --- The check of the tree that no function of the standard library takes a flag by its place: a call such as
---- `Git.open(".", { plain = true })` does not say what `true` means.
+--- `Git.open(".", true)` does not say what `true` means.
 
 local _ = require("internal.build.reads.all")
 local symbols = require("internal.cosmic.symbols")
