@@ -4,10 +4,10 @@
 --- @kind binding
 
 local record sign
-  -- An Ed25519 or RSA secret read once, to sign with many times. Opaque,
-  -- so that a signature is always under the public key of its own secret;
-  -- wiped when it is collected. A function of the other algorithm raises
-  -- on it.
+  -- An Ed25519, RSA or ML-DSA secret read once, to sign with many times.
+  -- Opaque, so that a signature is always under the public key of its own
+  -- secret; wiped when it is collected. A function of another algorithm
+  -- raises on it.
   record SigningKey
     userdata
   end
@@ -65,18 +65,20 @@ local record sign
   -- Whether signature is the RSASSA-PSS signature rsa_pss makes of message
   -- under the DER RSAPublicKey, its salt 32 bytes; false as rsa_verify is.
   rsa_pss_verify: function(public: string, message: string, signature: string): boolean
-  -- The raw ML-DSA public key (1312, 1952 or 2592 bytes) that a
-  -- 32-byte seed expands to at level (44, 65 or 87). Raises on another
-  -- level or a seed of another length.
-  mldsa_public: function(level: integer, seed: string): string
-  -- The expanded ML-DSA private key (2560, 4032 or 4896 bytes) that a
-  -- 32-byte seed expands to at level. Raises as mldsa_public does.
-  mldsa_expanded: function(level: integer, seed: string): string
-  -- The ML-DSA signature (2420, 3309 or 4627 bytes) of message at level
-  -- under the key a 32-byte seed expands to, in the pure mode with
-  -- context (empty when nil, at most 255 bytes) and hedged by fresh
-  -- random bytes. Raises as mldsa_public does, and on a longer context.
-  mldsa: function(level: integer, seed: string, message: string, context?: string): string
+  -- The signing key a 32-byte ML-DSA seed expands to at level (44, 65 or
+  -- 87). Raises on another level or a seed of another length.
+  mldsa_key: function(level: integer, seed: string): SigningKey
+  -- The raw public key (1312, 1952 or 2592 bytes) of an ML-DSA signing
+  -- key.
+  mldsa_public: function(key: SigningKey): string
+  -- The expanded private key (2560, 4032 or 4896 bytes) of an ML-DSA
+  -- signing key.
+  mldsa_expanded: function(key: SigningKey): string
+  -- The ML-DSA signature (2420, 3309 or 4627 bytes) of message under an
+  -- ML-DSA signing key, in the pure mode with context (empty when nil, at
+  -- most 255 bytes) and hedged by fresh random bytes. Raises on a longer
+  -- context.
+  mldsa: function(key: SigningKey, message: string, context?: string): string
   -- Whether signature is one of message under the raw public key at
   -- level with context (empty when nil); false for any key or signature
   -- of the wrong size or shape. Raises on another level or a context of

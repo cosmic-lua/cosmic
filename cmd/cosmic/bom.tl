@@ -170,12 +170,14 @@ local function run(argv: {string}): integer
   local none: {string:boolean | Flags.Option} = {}
   local parsed, parse_trouble = Flags.parse(argv, if named then 3 else 2 end, described.spec or none)
   if parsed == nil then return refuse(parse_trouble) end
+  for _, word in ipairs(parsed.words) do
+    if word == "" then return refuse("an empty word names no file") end
+  end
   if #parsed.words > 1 then return refuse("takes one file, not " .. parsed.words[2] .. " too") end
   local file = parsed.words[1]
   if not named and file ~= nil and subcommands[file] ~= nil then
     return refuse("name the command first, as in `cosmic bom " .. file .. "`")
   end
-  if file == "" then return refuse("an empty word names no file") end
   local ask: Ask = { out = parsed.values["-o"], json = parsed.set["--json"] == true }
   if file ~= nil then return of_file(file, command, ask, started) end
   local databases = Store.databases()
