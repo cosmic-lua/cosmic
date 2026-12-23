@@ -1,9 +1,10 @@
---- What [`Csv.load`] copies: CSV, from text or a file, into a table through
+--- What [`CsvFile.load`] copies: CSV, from text or a file, into a table through
 --- the `csv` virtual table (core/csv.c), and what that table reads.
 
 local Array = require("cosmic.array")
 local Clock = require("cosmic.clock")
 local Csv = require("cosmic.csv")
+local CsvFile = require("cosmic.csv.file")
 local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
 local Test = require("cosmic.test")
@@ -21,7 +22,7 @@ end
 
 local function test_load_types_cells_as_cosmic_sql_does()
   local db = assert(Sqlite.memory())
-  local loaded = assert(Csv.load(db, "t",
+  local loaded = assert(CsvFile.load(db, "t",
     { text = "id,n,x\n1,007,\n-0,1e999,2.5\n12345678901234567890,-3,\"a, \"\"b\"\"\"\n" }))
   assert(loaded.count == 3, tostring(loaded.count))
   local got = quoted(db, "SELECT quote(id), quote(n), quote(x) FROM t ORDER BY rowid")
@@ -32,7 +33,7 @@ end
 
 local function test_load_keeps_text_as_written_when_raw()
   local db = assert(Sqlite.memory())
-  assert(assert(Csv.load(db, "t", { text = "a,b\n1,\n", raw = true })).count == 1)
+  assert(assert(CsvFile.load(db, "t", { text = "a,b\n1,\n", raw = true })).count == 1)
   local got = quoted(db, "SELECT quote(a), quote(b) FROM t")
   assert(got == "'1'|''", got)
   assert(db:close())
@@ -56,10 +57,10 @@ local function test_load_refuses_in_tables_words(tmp: string)
   local path = tmp .. "/bad.csv"
   for _, text in ipairs({ "a,b\n1\n", "a,b\n1,2\n3,4,5\n", 'a\n"x', 'a,b\n1,"x"y\n', 'a,b\n\n1,x"y\n', 'a"\n' }) do
     local _, expected = Csv.table(text)
-    local _, from_text = Csv.load(db, "t", { text = text })
+    local _, from_text = CsvFile.load(db, "t", { text = text })
     assert(tostring(from_text) == tostring(expected), tostring(from_text))
     assert(Fs.write(path, text))
-    local _, from_path = Csv.load(db, "t", { path = path })
+    local _, from_path = CsvFile.load(db, "t", { path = path })
     assert(tostring(from_path):find(tostring(expected), 1, true), tostring(from_path))
   end
   assert(db:close())
@@ -74,7 +75,7 @@ local function test_load_reads_records_across_its_window(tmp: string)
     local text = "\xEF\xBB\xBFh\n" .. ("b"):rep(size) .. '\r\n\r\n"x""y\n"\r\n' .. ("z"):rep(70000) .. "\n\n"
     assert(Fs.write(path, text))
     local made = assert(Csv.table(text))
-    assert(assert(Csv.load(db, "t", { path = path, raw = true })).count == #made.rows and #made.rows == 4)
+    assert(assert(CsvFile.load(db, "t", { path = path, raw = true })).count == #made.rows and #made.rows == 4)
     local rows = assert(db:rows("SELECT h FROM t ORDER BY rowid"))
     for index, row in ipairs(rows) do
       assert(row:text(1) == Array.at(made.rows, index)["h"], "row " .. tostring(index) .. " at size " .. tostring(size))
@@ -149,8 +150,8 @@ local function test_load_lets_go_of_its_text()
   local db = assert(Sqlite.memory())
   local _ = db:limit("sql_length", 2000)
   local text = "a,b\n" .. ("1,2\n"):rep(2000)
-  assert(assert(Csv.load(db, "t", { text = text })).count == 2000)
-  assert(Csv.load(db, "u", { text = text .. "3\n" }) == nil)
+  assert(assert(CsvFile.load(db, "t", { text = text })).count == 2000)
+  assert(CsvFile.load(db, "u", { text = text .. "3\n" }) == nil)
   -- Each test runs in a process of its own, so its loads are the first.
   for n = 1, 100 do
     local held = "cosmic_csv_load_" .. tostring(n)
@@ -187,13 +188,13 @@ end
 local function test_load_takes_the_widest_header()
   local db = assert(Sqlite.memory())
   local line = ("1,"):rep(1999) .. "1\n"
-  assert(assert(Csv.load(db, "t", { text = line .. line })).count == 1)
+  assert(assert(CsvFile.load(db, "t", { text = line .. line })).count == 1)
   assert(db:close())
 end
 
 local function test_load_names_columns_as_csv_table_does()
   local db = assert(Sqlite.memory())
-  assert(assert(Csv.load(db, "t", { text = "\xEF\xBB\xBFa,A,,rowid\n1,2,3,4\n" })).count == 1)
+  assert(assert(CsvFile.load(db, "t", { text = "\xEF\xBB\xBFa,A,,rowid\n1,2,3,4\n" })).count == 1)
   local got = quoted(db, "SELECT group_concat(name, ',') FROM pragma_table_info('t')")
   assert(got == "a,A_2,_,rowid_2", got)
   assert(db:close())
@@ -203,7 +204,7 @@ local function test_load_reads_a_file(tmp: string)
   local path = tmp .. "/rows.csv"
   assert(Fs.write(path, "id,city\n1,\"Lagos, Nigeria\"\n2,Paris\n"))
   local db = assert(Sqlite.memory())
-  assert(assert(Csv.load(db, "rows", { path = path })).count == 2)
+  assert(assert(CsvFile.load(db, "rows", { path = path })).count == 2)
   assert(quoted(db, "SELECT city FROM rows WHERE id = 1") == "Lagos, Nigeria")
   assert(db:close())
 end
@@ -215,7 +216,7 @@ local function test_load_failures_leave_nothing(tmp: string)
   assert(db:exec("CREATE TABLE taken (a)"))
   local record Case
     table: string
-    source: Csv.Source
+    source: CsvFile.Source
     why: string
   end
   local cases: {Case} = {
@@ -225,12 +226,12 @@ local function test_load_failures_leave_nothing(tmp: string)
     { table = "fresh", source = { path = tmp .. "/absent.csv" }, why = "cannot open" },
   }
   for _, case in ipairs(cases) do
-    local copied, why = Csv.load(db, case.table, case.source)
+    local copied, why = CsvFile.load(db, case.table, case.source)
     assert(copied == nil and tostring(why):find(case.why, 1, true) ~= nil, why)
   end
   assert(quoted(db, "SELECT count(*) FROM sqlite_schema WHERE name = 'fresh'") == "0")
   assert(quoted(db, "SELECT count(*) FROM sqlite_temp_schema") == "0")
-  Test.raises(function() local _, _ = Csv.load(db, "t", {}) end, "one of them")
+  Test.raises(function() local _, _ = CsvFile.load(db, "t", {}) end, "one of them")
   assert(db:close())
 end
 
@@ -260,7 +261,7 @@ end
 local function test_load_writes_the_main_schema()
   local db = assert(Sqlite.memory())
   assert(db:exec("CREATE TEMP TABLE t (x, y)"))
-  assert(assert(Csv.load(db, "t", { text = "a,b\n1,2\n" })).count == 1)
+  assert(assert(CsvFile.load(db, "t", { text = "a,b\n1,2\n" })).count == 1)
   assert(quoted(db, "SELECT count(*) FROM temp.t") == "0")
   assert(quoted(db, "SELECT a, b FROM main.t") == "1|2")
   assert(db:close())
@@ -270,7 +271,7 @@ end
 --- would make of the rest of the record.
 local function test_a_quote_fault_mid_record_is_named()
   local db = assert(Sqlite.memory())
-  local copied, why = Csv.load(db, "t", { text = 'a,b,c\n1,"x"y,2\n' })
+  local copied, why = CsvFile.load(db, "t", { text = 'a,b,c\n1,"x"y,2\n' })
   assert(copied == nil and tostring(why):find("after a closing quote, expected the delimiter or the end of the line at line 2, column 6", 1, true) ~= nil, why)
   assert(db:close())
 end
@@ -279,7 +280,7 @@ end
 --- sql` reads them; one too large stays text. `atan2` tells -0.0 from 0.0.
 local function test_load_types_underflow_and_negative_zero_as_sql_does()
   local db = assert(Sqlite.memory())
-  assert(assert(Csv.load(db, "t", { text = "a,b,c\n1e-400,-0.0,1e400\n" })).count == 1)
+  assert(assert(CsvFile.load(db, "t", { text = "a,b,c\n1e-400,-0.0,1e400\n" })).count == 1)
   local got = quoted(db, "SELECT typeof(a), a, atan2(b, -1) > 0, typeof(c) FROM t")
   assert(got == "real|0.0|1|text", got)
   assert(db:close())
@@ -289,15 +290,15 @@ end
 --- renamed while the keys stay the header's.
 local function test_load_takes_a_delimiter_and_reserved_names()
   local db = assert(Sqlite.memory())
-  local loaded = assert(Csv.load(db, "t", { text = "a\t_json\tc,d\n1\t\"x\ty\"\t2,3\n", delimiter = "\t",
+  local loaded = assert(CsvFile.load(db, "t", { text = "a\t_json\tc,d\n1\t\"x\ty\"\t2,3\n", delimiter = "\t",
     reserved = { "_json" } }))
   assert(loaded.count == 1)
   assert(table.concat(loaded.keys, " ") == "a _json c,d", table.concat(loaded.keys, " "))
   assert(table.concat(loaded.columns, " ") == "a _json_2 c,d", table.concat(loaded.columns, " "))
   assert(quoted(db, "SELECT a, _json_2, \"c,d\" FROM t") == "1|x\ty|2,3")
-  assert(assert(Csv.load(db, "q", { text = "a'b\n1'2\n", delimiter = "'" })).count == 1)
+  assert(assert(CsvFile.load(db, "q", { text = "a'b\n1'2\n", delimiter = "'" })).count == 1)
   assert(quoted(db, "SELECT a + b FROM q") == "3")
-  Test.raises(function() local _, _ = Csv.load(db, "z", { text = "a\n", delimiter = "\0" }) end, "NUL")
+  Test.raises(function() local _, _ = CsvFile.load(db, "z", { text = "a\n", delimiter = "\0" }) end, "NUL")
   assert(db:close())
 end
 
@@ -308,7 +309,7 @@ local function test_load_reads_a_high_byte_delimiter()
   for index, delimiter in ipairs({ "\xa7", "\xff", "\x80", "\xEF", "\xBB", "\xBF" }) do
     local text = "x" .. delimiter .. "y\n1" .. delimiter .. '"2' .. delimiter .. '3"\n'
     local made = assert(Csv.table(text, { delimiter = delimiter }))
-    local loaded = assert(Csv.load(db, "t" .. tostring(index), { text = text, delimiter = delimiter, raw = true }))
+    local loaded = assert(CsvFile.load(db, "t" .. tostring(index), { text = text, delimiter = delimiter, raw = true }))
     assert(table.concat(loaded.columns, ",") == table.concat(made.columns, ","), table.concat(loaded.columns, ","))
     assert(quoted(db, "SELECT x, y FROM t" .. tostring(index)) == "1|2" .. delimiter .. "3")
   end
