@@ -23,6 +23,7 @@ Test.policy{
   grants = {
     { path = ".github/", letters = "r" },
     { path = "bin/cosmic-bootstrap", letters = "r" },
+    { path = "bin/zig.pin", letters = "r" },
     { path = "ci/cosmic-driver.pin", letters = "r" },
     { path = "ci", letters = "r" },
     { path = "ci/images", letters = "r" },

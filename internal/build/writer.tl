@@ -54,7 +54,7 @@ local record writer
 
   --- The row of `meta` a lean write ([`writer.write_result`]'s `lean`) adds to its projection, and the tool carries:
   --- a tool that holds it holds none of what a reader asks for, and builds itself again before it answers one
-  --- ([`internal.build.reboot`]).
+  --- ([`internal.build.reboot`]), or prints help alone where it cannot.
   lean_key: string
 end
 

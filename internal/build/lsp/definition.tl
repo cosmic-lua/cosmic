@@ -5,7 +5,7 @@
 ---
 --- - A name that refers to a local, a parameter, a function or a type of the document: where that binding is declared.
 --- - A type path ([`Stream.Reader`]) at its last name: the declaration of the type it names, in the module that declares it.
---- - A field, a method or an enum value (`shapes.sides`, `r:area()`, `{ sides = 3 }`, [`Color.red`]): where the type the
+--- - A field, a method or an enum value (`shapes.sides`, `r:area()`, `{ sides = 3 }`, `Color.red`): where the type the
 ---   object has (or the interface it lists) declares it, or the `function R.f()` that adds it, in the module that
 ---   declares the type.
 --- - A name that is declared where it stands (a binding, the name in a `function R.f`): itself.

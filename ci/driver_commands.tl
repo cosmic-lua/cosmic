@@ -28,13 +28,13 @@ local PrereleaseGate = require("ci.prerelease_gate")
 local PrereleaseSweep = require("ci.prerelease_sweep")
 local ReleasePromote = require("ci.release_promote")
 local Runs = require("ci.runs")
-local Report = require("ci.report")
 local State = require("ci.state")
 local Train = require("ci.train")
 local Unentered = require("ci.unentered")
 local SuiteOutput = require("ci.suite_output")
 local RefCaches = require("ci.ref_caches")
 local Verdicts = require("ci.verdicts")
+local ZigCopy = require("ci.zig_copy")
 local ZigMirrors = require("ci.zig_mirrors")
 local ZigRestat = require("ci.zig_restat")
 
@@ -76,9 +76,7 @@ local function summarize(_argv: {string}): integer
       end
       lines[#lines + 1] = "| " .. table.concat(cells, " | ") .. " |\n"
     end
-    -- Each suite's row (orchestration's `record_suite`), for a reader
-    -- and for `report`, which reads the same rows from the uploaded
-    -- database.
+    -- Each suite's row (orchestration's `record_suite`).
     if #suites > 0 then
       lines[#lines + 1] = "\n## Cosmic CI suites\n\n"
       lines[#lines + 1] = SuiteOutput.markdown(suites)
@@ -175,6 +173,8 @@ local commands: {string:Command} = {
     usage = "", handler = Images.build_command },
   ["image-publish"] = { about = "join one image's architectures under one tag",
     usage = "", handler = Images.publish_command },
+  ["zig-copy"] = { about = "publish this project's copy of the zig release bin/zig.pin names, where there is none yet",
+    usage = "", handler = ZigCopy.command },
   ["zig-mirrors"] = { about = "fail where internal/build/zig_fetch.tl's mirrors differ from those zig publishes",
     usage = "", handler = ZigMirrors.command },
   ["identity-run"] = { about = "run a command with a Claude access token, traded for the job's GitHub OIDC token and kept fresh in a file, for agent-eval.yml",
@@ -184,8 +184,6 @@ local commands: {string:Command} = {
     options = function(got: Flags.Parsed): integer return HandOver.command(got) end },
   failed = { about = "say what the failed jobs of a run of ci.yml said failed, and which tests main's newest full run failed too, from GitHub's API",
     usage = "RUN", handler = function(words: {string}): integer return Failed.command(words) end },
-  report = { about = "print CI's recent runs' times and suites, from GitHub's API",
-    usage = "[options]", spec = Report.spec(), options = Report.command },
 }
 
 DriverCommands.commands = commands

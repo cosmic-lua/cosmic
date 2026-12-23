@@ -584,11 +584,12 @@ cosmic agent ask --continue --budget turns=6 'go on'
 > I added an [ignore] section to docs/configuration.md, in place of the line that said it was not documented yet. It reads: "## [ignore]" then "The `[ignore]` table lists file names tidy never moves." This directory holds only docs and no tidy source, so I could not check the key format or how tidy reads the table. The section gives no key syntax for that reason.
 
 `--model sonnet` costs less than the default, `opus`, and `--model haiku`
-costs least: its list price is a twentieth of sonnet's. A session keeps
-the model it used last, until `--model` names another. `--effort low`
-to `max` sets how hard the model thinks (default `low` for haiku, which
-cost a quarter more at `medium` on the same evals and passed no more, and
-`medium` for the rest).
+costs least: its input and output cost a twentieth of sonnet's, or a
+quarter for a prompt over 100,000 tokens. A session keeps the model it
+used last, until `--model` names another. `--effort low` to `max` sets
+how hard the model thinks (default `low` for haiku, which cost a quarter
+more at `medium` on the same evals and passed no more, and `medium` for
+the rest).
 
 ## sessions
 
