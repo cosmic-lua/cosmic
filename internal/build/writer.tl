@@ -347,9 +347,7 @@ local unstubbed_modules =
 --- each planned module: every literal `return nil, ...` under a
 --- top-level function. The guidance a match prints, where `text` is
 --- left NULL here, is a line naming that function ([`Errors.guidance`]). `id` is left for SQLite to assign, in this SELECT's own
---- deterministic order -- the hand-authored rows below claim the low
---- ids first, so this always continues after them the same way on
---- every build.
+--- deterministic order, the same on every build.
 local insert_catalog_extracted =
   "INSERT INTO out.catalog (kind, module, symbol, message, text, file, " ..
   "line) SELECT 'error', p.path, c.symbol, c.message, NULL, " ..

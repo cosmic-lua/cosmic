@@ -5,7 +5,8 @@
 --- the path and that message, written `path: No such file or directory`
 --- by `tostring`. The message is the same on every
 --- OS ([`sys.errno_message`] returns it). `cosmic docs ENOENT`, or any
---- field below, finds this page.
+--- field below, finds this page, and an uncaught error that ends with one
+--- of the messages is followed by what its field says ([`Errors.guidance`]).
 local record Errno
   --- the path does not exist -- check it is spelled right, and that
   --- every parent directory already exists; cosmic.fs creates no
@@ -30,16 +31,9 @@ local record Errno
   EMFILE: string
 end
 
--- TODO: an uncaught error whose message matches one of these finds no
--- guidance: internal/build/syntax_analyzer.tl records a module's
--- literal failures, not these fields, so no catalog row holds them.
--- Have it record each field's value as a row joined to its doc
--- comment; [`Errors.guidance`] would then find it beneath an uncaught
--- error whose own message matches.
-
 -- Each field's own value is the exact message text it stands for, not
--- a description of it: what an uncaught error's message carries, and
--- what [`Errors.guidance`] would match once the TODO above is done.
+-- a description of it: what an uncaught error's message ends with, and
+-- what [`Errors.guidance`] finds the field's comment by.
 local errno: Errno = {
   ENOENT = "No such file or directory",
   EACCES = "Permission denied",
