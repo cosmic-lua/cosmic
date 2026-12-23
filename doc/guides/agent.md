@@ -729,11 +729,11 @@ docker run --security-opt systempaths=unconfined \
 - `seccomp=unconfined` drops all of Docker's profile. Its default with
   only `unshare`, `mount`, `umount2`, `mount_setattr`, `open_tree`,
   `move_mount` and `pivot_root` added is enough, and better:
-  `.github/scripts/seccomp-profile.sh` writes it.
+  [`.github/scripts/seccomp-profile.sh`] writes it.
 - A host with AppArmor (Ubuntu, Debian) also needs
   `--security-opt apparmor=PROFILE`: Docker's profile with `mount`,
   `umount`, `pivot_root` and `userns` allowed, as
-  `.github/scripts/leg-container.sh` loads. Where the host's
+  [`.github/scripts/leg-container.sh`] loads. Where the host's
   `kernel.apparmor_restrict_unprivileged_userns` is 1, set it to 0.
 
 Start the agent as an ordinary user there, not as root. As root, its
@@ -745,6 +745,8 @@ refuses that mount, and so the start fails. A start as root needs
 `-v repo:/repo -v home:/root`. The container's root is then close to
 the host's root, so do this only on a machine you can lose.
 
+[`.github/scripts/leg-container.sh`]: ../../.github/scripts/leg-container.sh
+[`.github/scripts/seccomp-profile.sh`]: ../../.github/scripts/seccomp-profile.sh
 [`cosmic.agent.policy`]: ../../cosmic/agent/policy.tl
 [`cosmic.agent.show`]: ../../cosmic/agent/show.tl
 [`cosmic.agent`]: ../../cosmic/agent/init.tl
