@@ -181,7 +181,7 @@ local function errno_guidance(handles: {Sqlite.Handle}, message: string): string
           return guidance_lines(symbol, row:text(1))
         end
       end
-      return "cosmic: cosmic docs " .. symbol .. "\n"
+      return "cosmic: the message is " .. symbol .. "; cosmic docs " .. symbol .. "\n"
     end
   end
   return nil
@@ -300,11 +300,11 @@ end
 --- What cosmic says beneath an uncaught error's `message`, one
 --- `cosmic: ` line per line: the [`hint`] a message Lua wrote earns,
 --- ahead of the catalog, whose rows share only common words ("call",
---- "value") with such a message; else what [`cosmic.errno`] says to check,
---- where the message ends with one of its own; else the guidance the first database
+--- "value") with such a message; else the guidance the first database
 --- in search order (a project's own ahead of the binary's) holds for
 --- the error it matches, a row's own text or a line naming the function
---- the message came from; or nil when none matches it. The core prints
+--- the message came from; else what [`cosmic.errno`] says to check, where
+--- the message ends with one of its own; or nil. The core prints
 --- it for an error nothing caught.
 function Errors.guidance(message: string): string?
   local hint = Errors.hint(message)
@@ -312,17 +312,13 @@ function Errors.guidance(message: string): string?
     return "cosmic: hint: " .. hint .. "\n"
   end
   local handles = Store.databases()
-  local checked = errno_guidance(handles, message)
-  if checked ~= nil then
-    return checked
-  end
   for _, handle in ipairs(handles) do
     local found = Errors.guidance_in(handle, message)
     if found ~= nil then
       return found
     end
   end
-  return nil
+  return errno_guidance(handles, message)
 end
 
 --- The call stack as text, with `message` at the top when one is given.
