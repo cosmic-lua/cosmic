@@ -3125,8 +3125,8 @@ function test_key.ask_host(rec: Recording, modules: {Module},
     local names = test_key.requirements(m)
     if #names > 0 then
       if host == nil then
-        -- COSMIC_TEST_PLATFORM=other, for a test of this runner alone, stands in
-        -- for a platform without Linux's requirements or a portable artifact on
+        -- COSMIC_TEST_PLATFORM=other, for a test of this runner and for CI's
+        -- run of tests as macOS runs them, stands in for a platform without Linux's requirements or a portable artifact on
         -- a host that has them: it makes modules not applicable, which keeps
         -- no verdict and fails no run.
         local linux: boolean? = nil

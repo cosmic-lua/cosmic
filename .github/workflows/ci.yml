@@ -394,6 +394,22 @@
           shell: "leg-shell --admin {0}",
           run: "sh .github/scripts/root-tests.sh",
         },
+        # What else a train or macOS alone would fail of a pull request's tests
+        # (ci/changed_tests.tl): the test modules it changed, on a checked run
+        # and unsandboxed. The second runs whatever the first found, so one run
+        # names what fails in either.
+        {
+          name: "run the changed tests with type checks",
+          if: "!cancelled() && steps.boot.outcome == 'success' && github.event_name == 'pull_request' && matrix.part == 'check' && steps.changed.outputs.paths != ''",
+          env: {COSMIC_CI_FORMAT_CHANGED: "${{ steps.changed.outputs.paths }}"},
+          run: "cosmic-ci platform changed-types",
+        },
+        {
+          name: "run the changed tests unsandboxed",
+          if: "!cancelled() && steps.boot.outcome == 'success' && github.event_name == 'pull_request' && matrix.part == 'check' && steps.changed.outputs.paths != ''",
+          env: {COSMIC_CI_FORMAT_CHANGED: "${{ steps.changed.outputs.paths }}"},
+          run: "cosmic-ci platform changed-unsandboxed",
+        },
         # The macOS leg's darwin-branch tests, which stand on no verdict
         # (ci/darwin-tests.txt).
         {

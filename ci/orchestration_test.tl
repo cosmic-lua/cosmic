@@ -2384,6 +2384,52 @@ local function test_the_format_check_lays_out_only_the_paths_changed(tmp: string
   end
 end
 
+--- A pull request's `check` job runs the test modules it changed with type checks and unsandboxed, each from the
+--- tree's own tool. A change that reaches none, or a list that cannot be read, starts nothing; a run that fails fails its phase.
+local function test_the_changed_tests_run_on_what_only_a_train_has(tmp: string)
+  local base, project = command(tmp)
+  local fake, runner_temp = tmp .. "/tree", tmp .. "/runner-temp"
+  for _, dir in ipairs({ fake .. "/o/bin", fake .. "/bin", fake .. "/ci", runner_temp .. "/cosmic-ci" }) do
+    assert(Fs.mkdirs(dir))
+  end
+  assert(Fs.write(fake .. "/AGENTS.md", "fixture\n"))
+  local db = assert(Sqlite.open(fake .. "/o/cosmic.db", { writable = true }))
+  assert(db:exec("CREATE TABLE modules (path TEXT, file TEXT, kind TEXT); " ..
+      "INSERT INTO modules VALUES ('a', 'a.tl', 'module'), ('a_test', 'a_test.tl', 'test')"))
+  assert(db:close())
+  Fixture.write(fake .. "/o/bin/cosmic", "#!/bin/sh\nprintf '%s|%s|%s|%s|%s\\n' \"$*\" \"$COSMIC_TEST_SANDBOX\" \"$COSMIC_TEST_TIMEOUT\" " ..
+      "\"$COSMIC_TEST_LEG\" \"$COSMIC_TEST_PLATFORM\" >> \"$0.ran\"\n" ..
+      "if [ -e unchecked ]; then :; else echo 'test: run-time types: 3 fact wraps and 2 parameter checks written in the compile'; fi\n" ..
+      "if [ -e writes ]; then echo x >> written; fi\n", 493)
+  local ran_by = fake .. "/o/bin/cosmic.ran"
+  for _, case in ipairs({
+      { phase = "changed-types", listed = "a.tl\na_test.tl\n", ok = "yes",
+          ran = "test --all --check-types a_test.tl|1|120|linux-x86_64|\n" },
+      { phase = "changed-unsandboxed", listed = "a.tl\na_test.tl\n", ok = "yes",
+          ran = "test --all a_test.tl|0||macos-aarch64|other\n" },
+      { phase = "changed-types", listed = "a.tl\n", ok = "yes" },
+      { phase = "changed-unsandboxed", ok = "yes" },
+      -- A checked run that carried no check, and an unsandboxed one that wrote into the checkout, fail.
+      { phase = "changed-types", listed = "a_test.tl\n", ok = "no", mark = "unchecked",
+          ran = "test --all --check-types a_test.tl|1|120|linux-x86_64|\n" },
+      { phase = "changed-unsandboxed", listed = "a_test.tl\n", ok = "no", mark = "writes",
+          ran = "test --all a_test.tl|0||macos-aarch64|other\n" },
+  }) do
+    if case.mark ~= nil then assert(Fs.write(fake .. "/" .. case.mark, "")) end
+    local _, _ = Fs.remove(ran_by)
+    local list = tmp .. "/changed-paths"
+    local _, _ = Fs.remove(list)
+    if case.listed ~= nil then assert(Fs.write(list, case.listed)) end
+    local phase = assert(case.phase)
+    local outcome = Fixture.call(phase, append(base, { "platform", phase }), project, tmp .. "/logs",
+      context(fake, runner_temp, { TARGET = "x86_64-linux-musl", TMPDIR = tmp, COSMIC_WORKER = "linux-x86_64",
+        COSMIC_CI_REQUIRE_SANDBOX = "1", COSMIC_CI_EVENT = "pull_request", COSMIC_CI_FORMAT_CHANGED = list }))
+    assert(outcome.result.ok == (case.ok == "yes"), phase .. ": " .. Fixture.read(outcome.err))
+    local ran, _ = Fs.read(ran_by)
+    assert(ran == case.ran, phase .. " ran " .. tostring(ran))
+  end
+end
+
 --- A suite stops starting tests its margin before the driver would end
 --- it (COSMIC_TEST_DEADLINE), so a suite that runs out of time keeps the
 --- verdicts it reached; what else its environment holds stays.

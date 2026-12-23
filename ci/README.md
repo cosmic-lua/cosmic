@@ -390,7 +390,11 @@ macOS among them, for the prerelease. Any other branch's push runs nothing.
   main (driver.tl changed-paths, `cosmic check --changed`, which lays out
   only those and makes every check spanning files, the markers held to
   that base among them, over the whole tree), and runs the root caller's
-  tests. Where the pull request moves the driver's pin or changes a
+  tests. It then runs what else a train or macOS alone would fail of the
+  change's tests ([`ci/changed_tests.tl`]): the test modules it changed,
+  with `--check-types` (`changed-types`) and unsandboxed
+  (`changed-unsandboxed`), at most 30 of them, and none where the paths
+  changed are not known. Where the pull request moves the driver's pin or changes a
   fixture or what runs them ([`ci/changed_paths.tl`]'s `product_paths`),
   `check` also runs linux-x86_64's assemble and regressions, which else
   run first on a train, where a break stops every change in it,
@@ -675,6 +679,7 @@ the first tried once, with the clearing and sleeping step between them.
 [`ci/cache_trim.tl`]: cache_trim.tl
 [`ci/ceilings_base.tl`]: ceilings_base.tl
 [`ci/changed_paths.tl`]: changed_paths.tl
+[`ci/changed_tests.tl`]: changed_tests.tl
 [`ci/checks_seal.tl`]: checks_seal.tl
 [`ci/compiles.tl`]: compiles.tl
 [`ci/driver.tl`]: driver.tl

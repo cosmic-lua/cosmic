@@ -1782,7 +1782,8 @@ local type Value = string | boolean
 --- What `${{ <text> }}` gives on a run of `event` to `ref`, for a leg
 --- of `leg`'s values, in as much of GitHub's expression syntax as a
 --- leg's switches use: string literals, `matrix.<key>`,
---- `github.event_name`, `github.ref` and any other name `named` holds, `==`, `!=`, `!`, `&&`, `||` and parentheses. As GitHub's docs ("Operators") say, '' and false are
+--- `github.event_name`, `github.ref`, `cancelled()` (false) and any other name `named` holds,
+--- `==`, `!=`, `!`, `&&`, `||` and parentheses. As GitHub's docs ("Operators") say, '' and false are
 --- falsy, and `a && b` and `a || b` give an operand, not a boolean.
 --- It compares two strings ignoring case, as GitHub does, so a
 --- literal cased otherwise than the value it names compares as it would
@@ -1798,7 +1799,7 @@ local function evaluate(text: string, leg: {string: string}, event: string, ref:
     if space ~= nil then
       at = at + #space
     else
-      local token = inner:match("^'[^']*'", at) or inner:match("^[%a_][%w_.-]*", at) or
+      local token = inner:match("^'[^']*'", at) or inner:match("^cancelled%(%)", at) or inner:match("^[%a_][%w_.-]*", at) or
         inner:match("^[=!]=", at) or inner:match("^&&", at) or inner:match("^||", at) or
         inner:match("^[!()]", at)
       assert(token ~= nil, "an expression this test cannot read: " .. inner:sub(at))
@@ -1823,6 +1824,8 @@ local function evaluate(text: string, leg: {string: string}, event: string, ref:
       return token:sub(2, -2)
     elseif token:sub(1, 7) == "matrix." then
       return leg[token:sub(8)] or ""
+    elseif token == "cancelled()" then
+      return false
     elseif token == "github.event_name" then
       return event
     elseif token == "github.ref" then
@@ -2362,8 +2365,9 @@ local function test_a_train_runs_each_part_in_a_job()
   -- Each job runs its part's phases, as GitHub would choose them.
   local named <const>: {string: Value} = {
     ["runner.os"] = "Linux", ["github.event.schedule"] = "",
-    -- Which runs the product's parts in a pull request's `check` alone.
+    -- Which runs the product's parts, and the changed tests, in a pull request's `check` alone.
     ["steps.ceilings-base.outputs.sha"] = "base", ["steps.changed.outputs.product"] = "run", ["steps.changed.outcome"] = "success",
+    ["steps.changed.outputs.paths"] = "changed-paths", ["steps.boot.outcome"] = "success",
   }
   local want <const>: {string: string} = {
     suite = "boot local-suite local-boundary darwin-suite sandbox",
@@ -2906,12 +2910,13 @@ local function test_a_pull_request_runs_the_suites_and_the_light_check()
   local steps = job_of(ci.jobs, "platform").steps
   local want <const>: {string: string} = {
     ["linux-x86_64"] = "boot local-suite local-boundary darwin-suite sandbox",
-    check = "boot format",
+    check = "boot format changed-types changed-unsandboxed",
   }
   for name, leg in pairs(platform_legs("pr")) do
     local named <const>: {string: Value} = {
       ["runner.os"] = if leg["image"] == "" then "macOS" else "Linux" end, ["github.event.schedule"] = "",
       ["steps.ceilings-base.outputs.sha"] = "base", ["steps.changed.outputs.product"] = "", ["steps.changed.outcome"] = "success",
+      ["steps.changed.outputs.paths"] = "changed-paths", ["steps.boot.outcome"] = "success",
     }
     local ran: mut {string} = {}
     for _, step in ipairs(steps) do
@@ -2941,8 +2946,11 @@ local function test_a_pull_request_runs_the_suites_and_the_light_check()
   assert(changed["if"] == "matrix.leg == 'linux-x86_64' && " .. CHECK_PART .. " && (github.event_name == 'pull_request' || " ..
       ON_TRAIN .. ") && steps.ceilings-base.outputs.sha != ''" and map_of(changed.env)["BASE"] == "${{ steps.ceilings-base.outputs.sha }}" and
       (changed.run or ""):find("cosmic-ci changed-paths", 1, true) ~= nil, "the paths changed are named otherwise")
-  assert(map_of(step_named(steps, "check the tree's format").env)["COSMIC_CI_FORMAT_CHANGED"] ==
-      "${{ steps.changed.outputs.paths }}", "the check is not given the paths changed")
+  for _, name in ipairs({ "check the tree's format", "run the changed tests with type checks",
+      "run the changed tests unsandboxed" }) do
+    assert(map_of(step_named(steps, name).env)["COSMIC_CI_FORMAT_CHANGED"] == "${{ steps.changed.outputs.paths }}",
+      name .. " is not given the paths changed")
+  end
   local base = step_named(steps, "find the base the markers are held to")
   assert(base["if"] == FORMAT_RUNS,
     "the markers are held to no base on a pull request")

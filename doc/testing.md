@@ -1112,7 +1112,8 @@ on the scheduled run and a manual run of main, in three shares at once
 `-3`) on a manual run of a branch, and one share of four on a train
 (`linux-x86_64-checked-narrowing-2of4`), the next train the next. It stands on the
 checked verdicts of earlier runs, as the legs' suites stand on theirs
-(ci/README.md's "what runs where"). `bin/cosmic test --check-types` runs
+(ci/README.md's "what runs where"). A pull request runs so the test modules it
+changed ([`ci/changed_tests.tl`]). `bin/cosmic test --check-types` runs
 it anywhere.
 
 The wraps slow some code more than other code, so a speed test that
@@ -1620,7 +1621,9 @@ Other rules:
   `COSMIC_TEST_SANDBOX=1` or `COSMIC_CI_REQUIRE_SANDBOX=1`. CI's Linux legs hold theirs.
 - Never set `COSMIC_TEST_HARNESS_EPOCH`, `COSMIC_TEST_HARNESS_SALT` or
   `COSMIC_TEST_PLATFORM=other` to run a suite. They are for the runner's own tests
-  ([`internal.build.sandboxed_verdicts_test`]).
+  ([`internal.build.sandboxed_verdicts_test`]). The one exception is a pull
+  request's run of its changed tests as macOS runs them, which sets the last
+  so that a module that requires what only Linux has is n/a there.
 - A tool's database carries, as stamps, the identities a run keys by that
   are functions of the tool's own rows ([`internal.build.stamps`]).
   `COSMIC_STAMPS=0` has a run work them out instead, and reach the same
@@ -1647,6 +1650,7 @@ Other rules:
 [`Check.Checked.narrowed`]: ../lang/check/init.tl
 [`Child.Options`]: ../cosmic/child/init.tl
 [`ci/capabilities.json`]: ../ci/capabilities.json
+[`ci/changed_tests.tl`]: ../ci/changed_tests.tl
 [`Clock.sleep`]: ../cosmic/clock.tl
 [`confine.own_proc_given`]: ../internal/build/confine.tl
 [`confine.userns_available`]: ../internal/build/confine.tl

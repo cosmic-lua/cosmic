@@ -255,8 +255,10 @@ that are ready and whose checks passed ([`ci/train.tl`]). a push to any other br
 locally, are the branch's.
 
 a pull request runs two jobs. `check` runs `cosmic check` of what it
-changed, with the checks spanning files over the whole tree, and the root
-caller's tests; where the change moves the driver's pin, a fixture or what
+changed, with the checks spanning files over the whole tree, the root
+caller's tests, and what of the change's tests the native suite does not say
+([`ci/changed_tests.tl`]): the test modules it changed with `--check-types` and
+with `COSMIC_TEST_SANDBOX=0`; where the change moves the driver's pin, a fixture or what
 runs them ([`ci/changed_paths.tl`]), it also runs linux-x86_64's assemble
 and regressions, and asks GitHub's API for an answer through the driver.
 `linux-x86_64` runs the native suite, which stands on main's verdicts and
@@ -424,6 +426,7 @@ the tool named can be older than the tree's generator.
 [`bin/zig`]: ../bin/zig
 [`ci/bootstrap-files.txt`]: ../ci/bootstrap-files.txt
 [`ci/changed_paths.tl`]: ../ci/changed_paths.tl
+[`ci/changed_tests.tl`]: ../ci/changed_tests.tl
 [`ci/cosmic-driver.pin`]: ../ci/cosmic-driver.pin
 [`ci/README.md`]: ../ci/README.md
 [`ci/run-local`]: ../ci/run-local

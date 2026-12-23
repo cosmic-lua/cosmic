@@ -1,5 +1,6 @@
 local BuildPaths = require("ci.build_paths")
 local Capabilities = require("ci.capabilities")
+local ChangedTests = require("ci.changed_tests")
 local Clock = require("cosmic.clock")
 local ContextEnv = require("ci.context")
 local Env = require("cosmic.env")
@@ -879,6 +880,8 @@ local suite_margin_ns <const> = Clock.seconds(210)
 --- Bounds on what [`phase_named_suite`] runs, within find.yml's job's limit and tests.yml's.
 local named_timeout_ns <const> = Clock.seconds(900)
 local given_timeout_ns <const> = Clock.seconds(1800)
+--- The bound on each run of a pull request's changed tests ([`changed_run`]).
+local changed_timeout_ns <const> = Clock.seconds(600)
 --- The checked suites' margin: their tests are slower, and so is settling.
 local checked_margin_ns <const> = Clock.seconds(240)
 
@@ -1791,6 +1794,26 @@ local function release_promises(values: {string:string}): {string:string}
   return Maps.with(values, { COSMIC_TEST_PROMISES = table.concat(promised, ",") })
 end
 
+--- 0 where the checked run `what`, whose stdout is the file `out`, carried checks, else 1, saying so. A run that prints no
+--- "run-time types" line (the summary of a checked run) was not one: its modules carried no checks. Nor was one whose
+--- compile wrote no check, however many of its tests stood: the line counts what the compile wrote (cache hits
+--- included), not what the workers met.
+local function carried_checks(what: string, out: string): integer
+  local text = read(out)
+  if text:find("test: run-time types:", 1, true) == nil then
+    local _, _ = Fs.put(Fs.stderr, what .. ": the run reported nothing of the checks, so it carried none\n")
+    return 1
+  end
+  local wraps, checks = text:match("test: run%-time types: (%d+) fact wraps? and (%d+) parameter checks? written")
+  if wraps == nil or wraps == "0" or checks == "0" then
+    local _, _ = Fs.put(Fs.stderr, what .. ": the compile wrote " ..
+        String.counted(math.tointeger(tonumber(wraps or "0")) or 0, "fact wrap") .. " and " ..
+        String.counted(math.tointeger(tonumber(checks or "0")) or 0, "parameter check") .. ", so the run carried none\n")
+    return 1
+  end
+  return 0
+end
+
 --- The whole suite on a checked run (`cosmic test --check-types`), on the
 --- linux-x86_64 target alone: each read the checker narrowed by a test is
 --- written as a check of the test's fact, and a test that meets a read
@@ -1826,23 +1849,7 @@ local function phase_checked_narrowing(p: PlatformContext): integer
   local status = logged(c, "checked narrowing", Orchestration.with_share(argv, named("COSMIC_CI_NARROWING_SHARD")), out,
     p.local_diagnostics .. "/checked-narrowing-test.err", checked_narrowing_timeout_ns, c.root,
     Orchestration.deadlined(values, checked_narrowing_timeout_ns, checked_margin_ns))
-  -- A run that prints no "run-time types" line (the summary of a checked
-  -- run) was not one: its modules carried no checks.
-  local text = read(out)
-  if status == 0 and text:find("test: run-time types:", 1, true) == nil then
-    local _, _ = Fs.put(Fs.stderr, "checked narrowing: the run reported nothing of the checks, so it carried none\n")
-    return 1
-  end
-  -- Nor was one whose compile wrote no check, however many of its tests stood: the line counts what the compile
-  -- wrote (cache hits included), not what the workers met.
-  local wraps, checks = text:match("test: run%-time types: (%d+) fact wraps? and (%d+) parameter checks? written")
-  if status == 0 and (wraps == nil or wraps == "0" or checks == "0") then
-    local _, _ = Fs.put(Fs.stderr, "checked narrowing: the compile wrote " ..
-        String.counted(math.tointeger(tonumber(wraps or "0")) or 0, "fact wrap") .. " and " ..
-        String.counted(math.tointeger(tonumber(checks or "0")) or 0, "parameter check") .. ", so the run carried none\n")
-    return 1
-  end
-  return status
+  return if status == 0 then carried_checks("checked narrowing", out) else status end
 end
 
 --- The native suite, on the tree `boot` built: the `build` phase
@@ -1899,6 +1906,74 @@ local function phase_named_suite(p: PlatformContext): integer
   local run = Orchestration.suite_run(Orchestration.suite_env("local", p.work, Env.all()))
   return logged(c, "named suite", argv, p.local_diagnostics .. "/named-test.out", p.local_diagnostics .. "/named-test.err",
     timeout, c.root, Orchestration.deadlined(run.env, timeout, suite_margin_ns))
+end
+
+--- The test modules a pull request changed ([`ChangedTests.modules`]), of the paths COSMIC_CI_FORMAT_CHANGED lists, over
+--- the projection of the booted tree; none, said on stderr, where the list cannot be read. `what` names the run.
+local function changed_modules(p: PlatformContext, what: string): {string}
+  local listed, trouble = Fs.read(named("COSMIC_CI_FORMAT_CHANGED") or "")
+  if listed == nil then
+    local _, _ = Fs.put(Fs.stderr, what .. ": what changed is not known, so a train runs these first: " ..
+        tostring(trouble) .. "\n")
+    return {}
+  end
+  local db = assert(Sqlite.open(BuildPaths.directory(p.root) .. "/cosmic.db"))
+  local chosen = ChangedTests.modules(db, listed)
+  assert(db:close())
+  if #chosen.files == 0 then
+    local _, _ = Fs.put(Fs.stderr, what .. ": this change changes no test module\n")
+  elseif chosen.left_out > 0 then
+    local _, _ = Fs.put(Fs.stderr, what .. ": " .. String.counted(chosen.left_out, "changed test module") ..
+        " past the first " .. tostring(#chosen.files) .. " left to a train\n")
+  end
+  return chosen.files
+end
+
+--- Where the output of the run `what` goes, less its extension.
+local function changed_stem(p: PlatformContext, what: string): string
+  return p.local_diagnostics .. "/" .. what:gsub(" ", "-")
+end
+
+--- Runs `files` by the tree's own tool as `what`, with `flags` after `test --all`, in `env`.
+local function changed_run(p: PlatformContext, what: string, flags: {string}, files: {string}, env: {string:string}): integer
+  local argv: mut {string} = { BuildPaths.directory(p.root) .. "/bin/cosmic", "test", "--all" }
+  for _, words in ipairs({ flags, files }) do
+    for _, word in ipairs(words) do
+      argv[#argv + 1] = word
+    end
+  end
+  mkdir(p.local_diagnostics)
+  local stem = changed_stem(p, what)
+  return logged(p.operation, what, argv, stem .. ".out", stem .. ".err", changed_timeout_ns, p.root,
+    Orchestration.deadlined(env, changed_timeout_ns, checked_margin_ns))
+end
+
+--- The test modules a pull request changed, on a checked run, as a train's `checked-narrowing` phase runs them.
+local function phase_changed_types(p: PlatformContext): integer
+  local what = "changed tests with type checks"
+  local files = changed_modules(p, what)
+  if #files == 0 then return 0 end
+  local run = Orchestration.suite_run(Maps.with(Orchestration.suite_env("local", p.work, Env.all()),
+    { COSMIC_TEST_TIMEOUT = checked_narrowing_test_timeout_s }))
+  local status = changed_run(p, what, { "--check-types" }, files, run.env)
+  return if status == 0 then carried_checks(what, changed_stem(p, what) .. ".out") else status end
+end
+
+--- The test modules a pull request changed, as the macOS leg runs them: unsandboxed, so a worker is given whole
+--- stores and sees the host's files, by a run that stands in for a platform without what only Linux has
+--- (COSMIC_TEST_PLATFORM), so that a module macOS does not run is n/a, under that leg's promises and test limits. A test
+--- that asks which system it is on still takes its Linux branch. As on that leg, a test that writes into the checkout fails the run.
+local function phase_changed_unsandboxed(p: PlatformContext): integer
+  local what = "changed tests unsandboxed"
+  local files = changed_modules(p, what)
+  if #files == 0 then return 0 end
+  local run = Orchestration.suite_run(Maps.with(Orchestration.suite_env("local", p.work, Env.all()),
+    { COSMIC_WORKER = "macos-aarch64", COSMIC_CI_REQUIRE_SANDBOX = "0", COSMIC_TEST_SANDBOX = "0",
+      COSMIC_TEST_PLATFORM = "other" }))
+  local before, trouble = tree_now(p.root)
+  local status = changed_run(p, what, {}, files, run.env)
+  local wrote = tree_written(p.root, what, before, trouble)
+  return if status == 0 then wrote else status end
 end
 
 --- `boot`, then the native suite (`local-suite`): ci/run-local's first
@@ -2616,6 +2691,10 @@ local function platform_impl(phase: string, p: PlatformContext): integer
     return phase_local_suite(p)
   elseif phase == "named-suite" then
     return phase_named_suite(p)
+  elseif phase == "changed-types" then
+    return phase_changed_types(p)
+  elseif phase == "changed-unsandboxed" then
+    return phase_changed_unsandboxed(p)
   elseif phase == "local-boundary" then
     return phase_local_boundary(p)
   elseif phase == "checked-narrowing" then
