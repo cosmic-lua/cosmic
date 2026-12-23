@@ -14,11 +14,25 @@ end
 
 --- A string, a local bound to one, whatever its scope, and no value a call makes.
 local function test_a_name_the_file_writes_is_found()
-  assert(named('f({ pages = "a" })\nf({ ["pages"] = "b" })\n') == "a b")
+  assert(named('f({ pages = "a" })\nf({ pages = ("b") })\n') == "a b")
   assert(named('local P <const> = "a"\nf({ pages = P })\ndo local P = "b" end\n') == "a b")
   assert(named('f({ pages = make("a") }, { page = "b" })\n') == "")
   assert(named("f({ pages = P })\n") == "")
   assert(named("local function\n") == "", "a file that does not parse names none")
+end
+
+--- Only a table literal gives a `pages`: an assignment to a field of that name is of another record.
+local function test_an_assigned_field_is_no_pages()
+  assert(named('State.pages = "a"\nf({ ["pages"] = "b" })\n') == "")
+end
+
+--- The operators that pass a value on, an index by a string, and a local given its value after it is declared.
+local function test_a_value_that_is_one_of_several_is_each()
+  assert(named('f({ pages = if c then "a" elseif d then "b" else "c" end })\n') == "a b c")
+  assert(named('local Names = { page = "a" }\nf({ pages = Names.page or "b" })\nf({ pages = Names.page! })\n') == "a b")
+  assert(named('f({ pages = on and "a" or nil })\n') == "a")
+  assert(named('local row = { title = "a" }\nf({ pages = row["title"] })\n') == "a")
+  assert(named('local page: string = ""\npage = "a"\nf({ pages = page })\n') == " a")
 end
 
 --- A field of a module, by a local, by the `require` itself, in parentheses, and in every way the module binds it.
@@ -57,4 +71,12 @@ local function test_names_bound_in_a_circle_end()
   assert(named('f({ pages = require("one").pages })\n', modules) == "y")
   -- Each name takes a field of the one before it.
   assert(named('local node = { next = "z" }\n' .. ("local node = node.next\n"):rep(200) .. "f({ pages = node })\n") == "z")
+  -- Every value of each name reaches every other.
+  local lines: mut {string} = {}
+  for n = 1, 300 do
+    lines[#lines + 1] = 'local a = a.text\nlocal t = { text = "s' .. tostring(n) .. '" }\nlocal a = { text = a or t.text }\n'
+  end
+  local all = named(table.concat(lines) .. "f({ pages = a })\n")
+  local _, count = all:gsub("s%d+", "")
+  assert(count == 300, tostring(count))
 end

@@ -538,9 +538,9 @@ function embed.database(project: string, main: string, roots?: string, stamp?: s
     -- example is a root beside main, whether main requires it or not: no
     -- other program may require it, and a module [`Flags.Documented`]'s
     -- `pages` names by a string alone is often one.
-    -- A module a carried one names as the `pages` of a `.dispatch` call
+    -- A module a carried one names as the `pages` of a table
     -- ([`PagesNamed.of`]) is a root too, with what it requires, until none is
-    -- named that the program does not carry: the call reaches it by a string,
+    -- named that the program does not carry: the program reaches it by a string,
     -- and without it the commands it documents would have no page.
     local own = own_prefix(main)
     if own == nil then
