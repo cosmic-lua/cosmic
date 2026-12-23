@@ -678,8 +678,8 @@ local function test_a_template_documents_what_it_takes_and_renders()
     for _, entry in ipairs(analyzed(source, "pages/list.tmpl").docs) do
       assert(entry.exported, entry.symbol)
       if entry.kind == "module" then
-        assert(entry.text:find("^A template: ") ~= nil and entry.signature == "", entry.text)
-        out[#out + 1] = if entry.text:find("as HTML", 1, true) ~= nil then "html" else "text" end
+        assert(entry.signature == "", entry.signature)
+        out[#out + 1] = entry.text
       else
         out[#out + 1] = tostring(entry.line) .. " " .. entry.symbol .. "=" .. entry.signature
       end
@@ -688,10 +688,10 @@ local function test_a_template_documents_what_it_takes_and_renders()
   end
   local html = documented("{{type List from site.lists}}\n<ul>{{range .items}}{{. | row}}{{end}}</ul>\n" ..
       "{{define row Item}}<li>{{.name}}</li>{{end}}\n")
-  assert(html == "html\n1 render=function render(d: site.lists.List): cosmic.html.SafeHtml\n" ..
+  assert(html == "An HTML template.\n1 render=function render(d: site.lists.List): cosmic.html.SafeHtml\n" ..
       "3 row=function row(d: site.lists.Item): cosmic.html.SafeHtml", html)
   local plain = documented("{{type List from site.lists}}{{mode text}}\nNo slot.\n")
-  assert(plain == "text\n1 render=function render(d: site.lists.List): string", plain)
+  assert(plain == "A text template.\n1 render=function render(d: site.lists.List): string", plain)
 end
 
 --- A `TODO:` note is the maintainers', never documentation: a module whose opening run of `--` lines is one has no doc.

@@ -51,7 +51,8 @@ local record Analyzer
     --- `"module"`, `"function"`, `"method"`, `"record"`, `"interface"`, `"enum"`, `"type"`, `"field"`, `"metamethod"`,
     --- `"value"`.
     kind: string
-    --- The declaration as the source wrote it, one line.
+    --- The declaration as the source wrote it, one line. A template's function has the types it takes and returns by
+    --- the path of their module.
     signature: string
     --- The doc comment, leaders stripped, one line per source line.
     text: string
@@ -112,7 +113,7 @@ local record Analyzer
   analyze: function(source: string, name: string): Analysis?, string
 
   --- A chunk's doc entries, as [`Analyzer.analysis_of`] gives them but for the module entry's signature, and no more
-  --- of its analysis.
+  --- of its analysis; of a template's compiled source, the entries of that source.
   docs: function(chunk: Ast.Chunk, source: string): {DocEntry}
 end
 
@@ -1693,8 +1694,7 @@ local function template_docs(chunk: Ast.Chunk, lines: {string}): mut {Entry}
     end
   end
   local out: mut {Entry} = { { symbol = "", source_symbol = "", exported = true, kind = "module", signature = "",
-    text = if markup then "A template: each function renders the record it takes as HTML, each value escaped for its place." else
-      "A template: each function renders the record it takes as text, with nothing escaped." end, line = 1 } }
+    text = if markup then "An HTML template." else "A text template." end, line = 1 } }
   for _, entry in ipairs(functions) do
     out[#out + 1] = entry
   end
