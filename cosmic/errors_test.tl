@@ -107,6 +107,31 @@ local function test_a_row_with_words_the_message_lacks_is_passed_over()
   assert(most ~= nil and most:find("Stray.", 1, true) ~= nil, "five of six words fit: " .. tostring(most))
 end
 
+--- The words of any comparison are no evidence: a row that has only those to share, or those and one word the message
+--- lacks, is no match, and one that shares two others beside them is.
+local function test_the_words_of_a_comparison_are_not_enough()
+  local db = catalog({ row(": want , got ", "Bare."), row(" zorblax: want , got ", "One.", 13),
+    row("zorb: truncated: wanted , got ", "Truncated.", 14) })
+  assert(Errors.guidance_in(db, "x: want 1, got 2") == nil)
+  assert(Errors.guidance_in(db, "wanted 3, got 4 as expected") == nil)
+  local truncated = Errors.guidance_in(db, "zorb: truncated: wanted 8, got 3")
+  assert(truncated ~= nil and truncated:find("Truncated.", 1, true) ~= nil, tostring(truncated))
+end
+
+--- Where functions word a failure alike, each is named, one said twice once; where more than three do, none is.
+local function test_functions_that_share_a_message_are_each_named()
+  local function from(module: string, symbol: string, line: integer): Row
+    return { message = "the zorblax is zero", text = nil, module = module, symbol = symbol, file = module .. ".tl", line = line }
+  end
+  local message = "zorb: the zorblax is zero"
+  local prove, verify = from("zorb", "Zorb.prove", 48), from("zorb", "Zorb.verify", 53)
+  local said = Errors.guidance_in(catalog({ prove, verify, from("zorb", "Zorb.prove", 60) }), message)
+  assert(said == "cosmic: from Zorb.prove (zorb.tl:48) or Zorb.verify (zorb.tl:53); `cosmic docs <name>` says more of each\n",
+    tostring(said))
+  local four = catalog({ prove, verify, from("quux", "Quux.a", 1), from("quux", "Quux.b", 2) })
+  assert(Errors.guidance_in(four, message) == nil, "four functions are too many to name")
+end
+
 --- A row with no guidance of its own prints one line naming its
 --- function and `cosmic docs`, not the function's whole doc comment, and
 --- a row with no line names its file. A row with text of its own, as

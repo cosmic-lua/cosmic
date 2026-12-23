@@ -61,8 +61,8 @@ function Example.hint()
   local err = tostring(raised)
   local text = assert(Errors.hint(err))
   print(text)
-  assert(text == "'bump' is nil on that value: either it was made as a table literal, " ..
-      "which gets none of R's methods (make it with `setmetatable({ ... }, { __index = R })`), " ..
+  assert(text == "'bump' is nil on that value: either it was made as a table literal that no class " ..
+      "types, which gets no methods (declare a `class R` with them and write `local v: R = { ... }`), " ..
       "or R declares 'bump' and nothing defines `function R:bump`", text)
   assert(Errors.guidance(err) == "cosmic: hint: " .. text .. "\n")
   assert(Errors.hint("nothing whatever like any message") == nil)

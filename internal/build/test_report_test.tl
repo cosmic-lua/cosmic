@@ -169,8 +169,8 @@ local function test_a_missing_method_is_told_the_metatable()
   local text = table.concat(lines, "\n")
   assert(text ==
       "test: FAIL  kv_example basic_usage: kv_example:9: attempt to call a nil value (method 'set')\n" ..
-      "  hint: 'set' is nil on that value: either it was made as a table literal, " ..
-      "which gets none of R's methods (make it with `setmetatable({ ... }, { __index = R })`), " ..
+      "  hint: 'set' is nil on that value: either it was made as a table literal that no class " ..
+      "types, which gets no methods (declare a `class R` with them and write `local v: R = { ... }`), " ..
       "or R declares 'set' and nothing defines `function R:set`\n" ..
       "  its directory is kept: /tmp/x\n" ..
       "  rerun: cosmic test kv_example.tl:basic_usage", text)

@@ -18,13 +18,16 @@ end
 --- nothing about two messages being related ("Not a directory" shares
 --- "not" with anything that says "is not available"). Deliberately
 --- short: the English function words cosmic's own messages use, not a
---- general-purpose list.
+--- general-purpose list. The words any comparison is reported with stand
+--- beside them: `x: want 1, got 2` is anyone's message, and a row that
+--- shares only those with it says nothing of it.
 local stopwords: mut {string:boolean} = {}
 for _, word in ipairs({
     "a", "an", "the", "is", "are", "was", "were", "be",
     "to", "of", "in", "on", "at", "for", "and", "or",
     "not", "no", "this", "that", "it", "its", "as", "by",
     "with", "from", "own",
+    "want", "wants", "wanted", "expected", "got", "gave",
 }) do
   stopwords[word] = true
 end
@@ -131,6 +134,15 @@ local function guidance_lines(head: string, text: string): string
   return table.concat(lines, "\n") .. "\n"
 end
 
+--- A catalog row's function as guidance names it: `symbol (file:line)`, a
+--- `line` of 0 left out.
+local function place(symbol: string, file: string, line: integer): string
+  if line > 0 then
+    return symbol .. " (" .. file .. ":" .. tostring(line) .. ")"
+  end
+  return symbol .. " (" .. file .. ")"
+end
+
 --- Whether the first line of `message`, less a `chunk:line: ` location,
 --- is one of the runtime messages the Lua VM and its argument checks write:
 --- `attempt to ...`, `module '...' not found` or `bad argument #n to ...`
@@ -157,7 +169,9 @@ end
 --- or an empty guidance on the row that fits. A row with no guidance of
 --- its own gets one line, naming its function and `cosmic docs`: the
 --- function's whole doc comment describes its use, not this failure, and
---- would bury the message. A message Lua itself wrote
+--- would bury the message. Where functions word a failure alike, that line
+--- names each of them, up to three; where more do, the message tells none
+--- of them from the rest, and there is no guidance. A message Lua itself wrote
 --- (`attempt to ...`, `module '...' not found`, `bad argument #n to ...`),
 --- or the core's `must` (`e!` of a nil `e`), has none: the catalog is for the messages cosmic's own code raises.
 --- [`Errors.guidance`] asks each database the store holds in turn. A program run from its source
@@ -224,15 +238,25 @@ function Errors.guidance_in(handle: Sqlite.Handle, message: string): string?
   if has_text and text == "" then
     return nil
   end
-  local line = row:integer(5)
-  local head: string
-  if line > 0 then
-    head = symbol .. " (" .. file .. ":" .. tostring(line) .. ")"
-  else
-    head = symbol .. " (" .. file .. ")"
-  end
+  local head = place(symbol, file, row:integer(5))
   if not has_text then
-    return "cosmic: from " .. head .. "; cosmic docs " .. symbol .. "\n"
+    values[1] = { text = row:text(2) }
+    local alike, _ = handle:rows(
+      "SELECT ifnull(catalog.symbol, ''), catalog.file, min(catalog.line) FROM main.catalog " ..
+        "WHERE catalog.message = ?1 AND catalog.text IS NULL" .. carried ..
+        " GROUP BY catalog.module, catalog.symbol ORDER BY min(catalog.id) LIMIT 4",
+      values)
+    if alike == nil or #alike < 2 then
+      return "cosmic: from " .. head .. "; cosmic docs " .. symbol .. "\n"
+    end
+    if #alike > 3 then
+      return nil
+    end
+    local named: mut {string} = {}
+    for _, other in ipairs(alike) do
+      named[#named + 1] = place(other:text(1), other:text(2), other:integer(3))
+    end
+    return "cosmic: from " .. table.concat(named, " or ") .. "; `cosmic docs <name>` says more of each\n"
   end
   return guidance_lines(head, text)
 end
@@ -244,19 +268,18 @@ end
 ---
 --- `attempt to call a nil value (method 'set')`, in a Teal program the
 --- checker passed, calls a method the value's type declares and the
---- value lacks. Either the value was made as a table literal, which
---- reaches the record's own table, where `function R:set` puts the
---- method, only as its metatable's `__index`; or R declares `set`
---- (an interface's method, a function-typed field) and nothing defines
---- it. The message tells the two apart by nothing, so both are named.
+--- value lacks. Either the value was made as a table literal that no
+--- class types, and only a literal typed as a class gets the class's
+--- methods; or R declares `set` (an interface's method, a function-typed
+--- field) and nothing defines it. The message tells the two apart by nothing, so both are named.
 function Errors.hint(message: string): string?
   local method = message:match("^[^\n]*attempt to call a nil value %(method '([%a_][%w_]*)'%)\n") or
     message:match("^[^\n]*attempt to call a nil value %(method '([%a_][%w_]*)'%)$")
   if method == nil then
     return nil
   end
-  return "'" .. method .. "' is nil on that value: either it was made as a table literal, " ..
-    "which gets none of R's methods (make it with `setmetatable({ ... }, { __index = R })`), " ..
+  return "'" .. method .. "' is nil on that value: either it was made as a table literal that no class " ..
+    "types, which gets no methods (declare a `class R` with them and write `local v: R = { ... }`), " ..
     "or R declares '" .. method .. "' and nothing defines `function R:" .. method .. "`"
 end
 

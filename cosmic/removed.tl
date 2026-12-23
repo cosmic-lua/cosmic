@@ -134,9 +134,9 @@ local replacements: {string:string} = {
   ["debug.getmetatable"] = "use getmetatable(value); it answers a table's or a " ..
     "string's metatable, but its `__metatable` field in place of one that sets it, " ..
     "and there is no way past that field",
-  ["debug.setmetatable"] = "use setmetatable(table, metatable); it sets a table's " ..
-    "alone, refuses one whose metatable has a `__metatable` field, and there is no " ..
-    "way to set the metatable of a number, function, boolean or nil value",
+  ["debug.setmetatable"] = "there is no replacement: declare a `class` with the " ..
+    "methods, whose metatable the compiler writes and gives each value typed as the " ..
+    "class; no other value's metatable can be set",
   ["debug.gethook"] = "there is no replacement: a program installs no hook",
   ["debug.sethook"] = "there is no replacement: a program installs no hook",
   ["debug.getlocal"] = "there is no replacement: a running function's locals " ..
