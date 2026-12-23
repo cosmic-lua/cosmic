@@ -288,7 +288,7 @@ local function test_a_csr_refuses_no_names_and_a_name_that_is_no_dns_name()
 end
 
 local function test_an_ed25519_or_ml_dsa_key_is_refused_as_account_and_as_certificate_key()
-  local algs: {Key.Alg} = { "ed25519", "ml-dsa-65" }
+  local algs: {Key.Algorithm} = { "ed25519", "ml-dsa-65" }
   for _, alg in ipairs(algs) do
     local key = Key.generate(alg)
     local made, why = pcall(Acme.client, { directory = BASE .. "/directory", key = key })

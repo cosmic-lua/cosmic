@@ -507,7 +507,7 @@ local function test_fetch_cuts_and_deepens_the_history(tmp: string)
   local body = sent[2]!:match("\r\n\r\n(.*)$")!
   assert(body:find(pkt("want " .. THIRD .. " ofs-delta agent=git/cosmic shallow include-tag\n"), 1, true) == 1, body)
   assert(body:find(pkt("deepen 1\n") .. "0000", 1, true) ~= nil, body)
-  assert(repo:is_shallow() and Fs.read(root .. "/.git/shallow") == THIRD .. "\n")
+  assert(repo:shallow() and Fs.read(root .. "/.git/shallow") == THIRD .. "\n")
   assert((assert(Fs.stat(root .. "/.git/shallow")).mode & 0x1B0) == 0x1B0, "shallow is not the group's")
   assert((assert(Fs.stat(root .. "/.git/objects/pack")).mode & 0x1F8) == 0x1F8, "objects/pack is not the group's")
   assert(repo:rev("refs/remotes/origin/main") == THIRD and not repo:has(SECOND))
@@ -535,7 +535,7 @@ local function test_fetch_cuts_and_deepens_the_history(tmp: string)
   assert(got ~= nil, tostring(why))
   body = sent[2]!:match("\r\n\r\n(.*)$")!
   assert(body:find(pkt("shallow " .. THIRD .. "\n") .. pkt("deepen 5\n") .. "0000", 1, true) ~= nil, body)
-  assert(not repo:is_shallow() and not assert(Fs.status(root .. "/.git/shallow")).exists)
+  assert(not repo:shallow() and not assert(Fs.status(root .. "/.git/shallow")).exists)
   assert(#assert(repo:log({ from = THIRD })) == 3)
   -- A cut the fetch did not ask for is refused.
   local other = tmp .. "/o"
@@ -647,7 +647,7 @@ local function test_fetch_sees_a_pack_kept_since_the_last_read(tmp: string)
   })
   assert(got ~= nil, tostring(why))
   assert(sent[2]!:find(pkt("shallow " .. THIRD .. "\n"), 1, true) ~= nil, sent[2]!)
-  assert(#assert(repo:log({ from = THIRD })) == 3 and not repo:is_shallow())
+  assert(#assert(repo:log({ from = THIRD })) == 3 and not repo:shallow())
 end
 
 --- Fetches main into the repository at `root` from a server on the
@@ -720,7 +720,7 @@ local function test_a_fetch_keeps_what_another_deepened_meanwhile(tmp: string)
     assert(none == nil and tostring(why):find("the cut at " .. THIRD .. " went while the fetch ran", 1, true) ~= nil,
       tostring(why))
     local repo = assert(Git.open(root))
-    assert(not repo:is_shallow() and #assert(repo:log({ from = THIRD })) == 3)
+    assert(not repo:shallow() and #assert(repo:log({ from = THIRD })) == 3)
     assert(not assert(Fs.status(root .. "/.git/shallow.lock")).exists)
   end
 end
@@ -773,7 +773,7 @@ local function test_fetch_from_a_shallow_remote(tmp: string)
     timeout_ns = Clock.seconds(30),
     script = { advertised_with({ { "HEAD", THIRD }, { "refs/heads/main", THIRD } }, CAPS, pkt("shallow " .. SECOND .. "\n")) },
   })
-  assert(got ~= nil and not whole:is_shallow(), tostring(why))
+  assert(got ~= nil and not whole:shallow(), tostring(why))
 end
 
 --- The store a killed fetch leaves: `oid` with its tree, uncut, its
@@ -866,7 +866,7 @@ local function test_fetch_looks_past_a_cut_it_takes_out(tmp: string)
     script = { refs, packed_after(uncut, seal({}, 0)), packed_after(uncut, (assert(source:pack({ SECOND }, {})))) },
   })
   assert(got ~= nil, tostring(trouble))
-  assert(not repo:is_shallow() and #assert(repo:log({ from = THIRD })) == 3)
+  assert(not repo:shallow() and #assert(repo:log({ from = THIRD })) == 3)
 end
 
 --- A pack may name a tree the store holds: one with a part missing is
@@ -1255,7 +1255,7 @@ local function test_fetch_by_hash(tmp: string)
       packed_after(pkt("shallow " .. SECOND .. "\n") .. "0000", cut_pack(source, SECOND)) },
   })
   assert(got ~= nil and got.refs[SECOND] == SECOND, tostring(why))
-  assert(repo:has(SECOND) and not repo:has(THIRD) and repo:is_shallow())
+  assert(repo:has(SECOND) and not repo:has(THIRD) and repo:shallow())
 end
 
 --- A delta that copies all of `base` (up to 65535 bytes) and adds `more`.

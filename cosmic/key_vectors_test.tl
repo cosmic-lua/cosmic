@@ -20,7 +20,7 @@ local KeyFixture = require("internal.build.key_fixture")
 local record Sign
 end
 
-local function secret_key(alg: Key.Alg, bytes: string): Key.Secret
+local function secret_key(alg: Key.Algorithm, bytes: string): Key.Secret
   return assert(Key.secret(alg, bytes))
 end
 
@@ -348,7 +348,7 @@ end
 -- Lua finalizes the newest first, so a key made after what holds it is
 -- wiped before the holder's own finalizer runs.
 local function test_a_key_that_was_collected_signs_nothing()
-  local algs: {Key.Alg} = { "ed25519", "rsa", "ml-dsa-44" }
+  local algs: {Key.Algorithm} = { "ed25519", "rsa", "ml-dsa-44" }
   for _, alg in ipairs(algs) do
     local said: mut {string} = {}
     local function hold()
@@ -812,7 +812,7 @@ end
 --- NIST ACVP ML-DSA keyGen (FIPS 204), the first case of each parameter
 --- set: the seed in hex, and the SHA-256 of the public key it expands to.
 local record MlDsaKeyGen
-  alg: Key.Alg
+  alg: Key.Algorithm
   seed: string
   public_sha256: string
 end
@@ -1247,7 +1247,7 @@ local function test_the_acvp_ml_dsa_65_signatures_verify_or_are_refused_as_nist_
 end
 
 local function test_an_ml_dsa_key_signs_and_verifies_at_each_level()
-  local algs: {Key.Alg} = { "ml-dsa-44", "ml-dsa-65", "ml-dsa-87" }
+  local algs: {Key.Algorithm} = { "ml-dsa-44", "ml-dsa-65", "ml-dsa-87" }
   for _, alg in ipairs(algs) do
     local key = Key.generate(alg)
     local signature = key:sign("message")
