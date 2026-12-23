@@ -777,8 +777,8 @@ local function write_line(link: Link, text: string): (true) | (nil, Failure)
   -- An earlier line, or the one this waited for, may have been cut.
   local before = link.cut
   if before ~= nil then return nil, before end
-  -- What a kill leaves standing.
-  link.cut = Failure.new("mcp: the task writing to the server ended within a line, so no line can follow it")
+  -- What a kill, or a raise of the writer, leaves standing.
+  link.cut = Failure.new("mcp: a line to the server was cut off as it was written, so no line can follow it")
   whole(function()
     local wrote, why = link.writer:write(text .. "\n")
     link.cut = if wrote then nil else Failure.within(why, "mcp: writing to the server") end
@@ -927,7 +927,8 @@ local function link_send(link: Link, req: Request): (wire.Message) | (nil, Failu
   if in_task then wake = Poll.notifier() end
   local w: Waiter = { req = req, wake = wake, notices = {}, parked = false }
   link.waiting[req.id] = w
-  -- Called as soon as the request is over, and by the close where its task is killed.
+  -- Called as soon as the request is over, before a notice of its cancel, whose write may wait, holds the others;
+  -- and by the close however else this ends.
   local function put_away()
     if link.waiting[req.id] == nil then return end
     link.waiting[req.id] = nil

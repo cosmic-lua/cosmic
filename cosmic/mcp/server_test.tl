@@ -664,7 +664,7 @@ local function test_a_writer_killed_mid_line_fails_the_calls_after_it()
     writer:kill()
     local started = Clock.monotonic_ns()
     local none, why = session:tools()
-    assert(none == nil and why.message:find("within a line", 1, true) ~= nil, tostring(why))
+    assert(none == nil and why.message:find("was cut off", 1, true) ~= nil, tostring(why))
     assert(waiter:join(Clock.seconds(20)))
     assert(late ~= nil and up.held:sub(-1) ~= "\n" and Clock.monotonic_ns() - started < Clock.seconds(1), tostring(late))
     local answer: DuctWriter = { duct = down }
