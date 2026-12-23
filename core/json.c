@@ -415,7 +415,7 @@ static enum problem push_value (struct decoding *d, yyjson_val *val,
  * around, in the table on top of the stack, from position `before` + 1;
  * or returns what decode refuses in one, the table left on top. */
 static enum problem set_elements (struct decoding *d, yyjson_val *val,
-                                         int depth, lua_Integer before) {
+                                  int depth, lua_Integer before) {
   size_t idx;
   size_t max;
   yyjson_val *item;
@@ -438,6 +438,17 @@ static bool has_key (lua_State *L) {
   return found;
 }
 
+/* Sets the key and value on top of the stack in the table below them. With
+ * `check`, a nil is set as `null_member`, and `*held` to true. */
+static inline void set_member (lua_State *L, bool check, bool *held) {
+  if (check && lua_isnil(L, -1)) {
+    lua_pop(L, 1);
+    lua_pushlightuserdata(L, (void *)&null_member);
+    *held = true;
+  }
+  lua_rawset(L, -3);
+}
+
 /* Sets each member of the object `val`, which `depth` others are open
  * around, in the table on top of the stack; or returns what decode
  * refuses in one, the table left on top. The member at index `repeat` is
@@ -446,8 +457,8 @@ static bool has_key (lua_State *L) {
  * member read as nil is set to `null_member`, and `*held` to true:
  * [`drop_nulls`] takes those out once the object is whole. */
 static enum problem set_members (struct decoding *d, yyjson_val *val,
-                                        int depth, size_t repeat, bool check,
-                                        bool *held) {
+                                 int depth, size_t repeat, bool check,
+                                 bool *held) {
   lua_State *L = d->L;
   size_t idx;
   size_t max;
@@ -472,12 +483,7 @@ static enum problem set_members (struct decoding *d, yyjson_val *val,
       prepend_key(&d->path, yyjson_get_str(key), yyjson_get_len(key));
       return found;
     }
-    if (check && lua_isnil(L, -1)) {
-      lua_pop(L, 1);
-      lua_pushlightuserdata(L, (void *)&null_member);
-      *held = true;
-    }
-    lua_rawset(L, -3);
+    set_member(L, check, held);
   }
   return NO_PROBLEM;
 }
@@ -1021,8 +1027,8 @@ static int refused (lua_State *L) {
  * values, its outer arrays and objects are cut at commas into pieces, each
  * read as a small array or object and turned into Lua values before the
  * next. yyjson reads every byte, so it still decides what is JSON: a cut
- * decides only where a piece ends. Where anything is refused, the text is
- * read again whole, which finds the failure decode names and its place. */
+ * decides only where a piece ends. A text refused in pieces is read again
+ * whole, which finds the failure decode names and its place. */
 
 /* The bytes a text has at least to be read in pieces; the bytes after
  * which a piece ends at the next comma; and the most a piece holds. */
@@ -1031,7 +1037,7 @@ static int refused (lua_State *L) {
 #define PIECE_MOST (32 * 1024)
 
 /* How many large containers may stand one in another around most of the
- * text, before it is read whole instead. */
+ * text. A text with more is read whole, for the time it would take. */
 #define LARGE_NESTED 16
 
 /* The memory each piece is read in, in turn. */
@@ -1040,9 +1046,8 @@ struct scratch {
    * for each piece it would cost the heap two system calls or more a
    * time. */
   _Alignas(16) char values[256 * 1024];
-  /* The text of a piece, with `{` before it and `:0}` after it at most,
-   * and yyjson's padding. */
-  char text[PIECE_MOST + 4 + YYJSON_PADDING_SIZE];
+  /* The text of a piece between two brackets, and yyjson's padding. */
+  char text[PIECE_MOST + 2 + YYJSON_PADDING_SIZE];
 };
 
 /* A yyjson allocator that lends `values` of the struct scratch `ctx`. A
@@ -1067,9 +1072,10 @@ static void *scratch_realloc (void *ctx, void *block, size_t old_size, size_t si
 
 struct pieces {
   struct decoding *d;
-  /* Holds the document of the piece being read. */
+  /* Holds the document being read, unless it is in `scratch`. */
   struct cosmic_guard *guard;
   yyjson_read_flag flags;
+  bool lone_surrogates;
   const char *end;
   struct scratch *scratch;
   /* The bytes that may still be looked through to count the elements of a
@@ -1182,39 +1188,60 @@ static const char *skip_space (const char *at, const char *end) {
   return at;
 }
 
-/* Reads the `n` bytes at `s`, PIECE_MOST at most, between `open` and
- * `close`, and returns the value they are, its document the guard's; or
- * NULL. */
-static yyjson_val *read_piece (struct pieces *p, const char *open,
-                               const char *s, size_t n, const char *close) {
-  size_t before = strlen(open), after = strlen(close);
-  char *text = p->scratch->text;
-  memcpy(text, open, before);
-  memcpy(text + before, s, n);
-  memcpy(text + before + n, close, after);
-  size_t len = before + n + after;
-  memset(text + len, 0, YYJSON_PADDING_SIZE);
-  const yyjson_alc lent = {scratch_malloc, scratch_realloc, scratch_free, p->scratch};
-  yyjson_doc *doc = yyjson_read_opts(text, len, p->flags | YYJSON_READ_INSITU,
-                                     &lent, NULL);
-  p->guard->resource = doc;
+/* Reads the `n` bytes at `s`, PIECE_MOST at most, as the elements of an
+ * array or object, and returns it; or NULL. */
+static yyjson_val *read_piece (struct pieces *p, bool object, const char *s,
+                               size_t n) {
+  struct scratch *scratch = p->scratch;
+  const yyjson_alc lent = {scratch_malloc, scratch_realloc, scratch_free, scratch};
+  yyjson_doc *doc = NULL;
+  for (int tries = 0; doc == NULL && tries < 2; tries++) {
+    /* A read in place writes over the text it reads. */
+    scratch->text[0] = object ? '{' : '[';
+    memcpy(scratch->text + 1, s, n);
+    scratch->text[n + 1] = object ? '}' : ']';
+    memset(scratch->text + n + 2, 0, YYJSON_PADDING_SIZE);
+    if (tries > 0 && (!p->lone_surrogates || repair_surrogates(scratch->text, n + 2) == 0)) {
+      return NULL;
+    }
+    doc = yyjson_read_opts(scratch->text, n + 2, p->flags | YYJSON_READ_INSITU,
+                           &lent, NULL);
+  }
+  if (doc != NULL && (void *)doc != scratch->values) {
+    /* The guard must not hold what is in `scratch`, nor call on it: where
+     * a raise leaves both to the collector, `scratch` may be freed first. */
+    doc->alc = allocator;
+    p->guard->resource = doc;
+  }
   return yyjson_doc_get_root(doc);
 }
 
-/* Pushes the string that opens at `*from`, of any length, and moves
- * `*from` past its closing quote; or returns false when it is refused. */
-static bool push_long_string (struct pieces *p, const char **from) {
-  const char *stop = string_end(*from, p->end);
-  if (stop == NULL) return false;
-  yyjson_doc *doc = yyjson_read_opts((char *)*from, (size_t)(stop - *from),
-                                     p->flags, &allocator, NULL);
+/* Pushes the string, number or literal at `*from`, of any length, and
+ * moves `*from` past it; or returns false when it is refused. */
+static bool push_scalar (struct pieces *p, const char **from) {
+  lua_State *L = p->d->L;
+  const char *at = *from;
+  const char *stop = string_end(at, p->end);
+  if (stop == NULL) {
+    stop = at;
+    while (stop < p->end && strchr(" \t\n\r,:]}", *stop) == NULL) stop++;
+  }
+  size_t n = (size_t)(stop - at);
+  yyjson_doc *doc = yyjson_read_opts((char *)at, n, p->flags, &allocator, NULL);
+  if (doc == NULL && p->lone_surrogates) {
+    char *copy = lua_newuserdatauv(L, n, 0);
+    memcpy(copy, at, n);
+    if (repair_surrogates(copy, n) > 0) {
+      doc = yyjson_read_opts(copy, n, p->flags, &allocator, NULL);
+    }
+    lua_pop(L, 1);
+  }
   if (doc == NULL) return false;
   p->guard->resource = doc;
-  yyjson_val *val = yyjson_doc_get_root(doc);
-  lua_pushlstring(p->d->L, yyjson_get_str(val), yyjson_get_len(val));
+  bool pushed = push_value(p->d, yyjson_doc_get_root(doc), p->d->max_depth) == NO_PROBLEM;
   cosmic_guard_release(p->guard);
   *from = stop;
-  return true;
+  return pushed;
 }
 
 /* Pushes the array or object that opens at `*from`, `depth` others open
@@ -1230,17 +1257,9 @@ static bool push_in_pieces (struct pieces *p, const char **from, int depth) {
   size_t commas = 0;
   const char *close = find_cut(at + 1, p->end, SIZE_MAX, p->spare, &commas);
   if (close == NULL || *close != (object ? '}' : ']')) return false;
-  size_t length = (size_t)(close - at);
-  p->spare -= length;
-  /* Only text that is not JSON has more commas than elements this short
-   * would, `1,` or `"":1,`: it is refused, and gets no table so large. */
-  size_t most = length / (object ? 5 : 2);
-  int room = (int)((commas < most ? commas : most) + 1);
-  lua_createtable(L, object ? 0 : room, object ? room : 0);
-  if (!object) {
-    lua_pushvalue(L, d->array_index);
-    lua_setmetatable(L, -2);
-  }
+  /* Nothing but space may follow the outermost, or the text is refused. */
+  if (depth == 0 && skip_space(close + 1, p->end) != p->end) return false;
+  p->spare -= (size_t)(close - at);
   bool check = object && !d->duplicate_keys;
   bool held = false;
   lua_Integer count = 0;
@@ -1250,51 +1269,53 @@ static bool push_in_pieces (struct pieces *p, const char **from, int depth) {
     at = skip_space(at + 1, p->end);
     size_t passed = 0;
     const char *cut = find_cut(at, close + 1, PIECE_ENOUGH, PIECE_MOST, &passed);
+    size_t size = 1;
+    yyjson_val *piece = NULL;
     if (cut != NULL) {
-      yyjson_val *piece = read_piece(p, object ? "{" : "[", at,
-                                     (size_t)(cut - at), object ? "}" : "]");
+      piece = read_piece(p, object, at, (size_t)(cut - at));
       if (piece == NULL) return false;
+      size = yyjson_get_len(piece);
       /* An empty container has no elements; beside a comma, one is
        * missing. */
-      size_t size = yyjson_get_len(piece);
       if (size == 0 && (count > 0 || *cut == ',')) return false;
+    }
+    /* The table waits for elements that read, so that commas alone, which
+     * are not JSON, get none with room for as many. */
+    if (count == 0) {
+      int room = commas < INT32_MAX ? (int)commas + 1 : INT32_MAX;
+      lua_createtable(L, object ? 0 : room, object ? room : 0);
+      if (!object) {
+        lua_pushvalue(L, d->array_index);
+        lua_setmetatable(L, -2);
+      }
+    }
+    if (piece != NULL) {
       enum problem found = object
           ? set_members(d, piece, depth, size, check, &held)
           : set_elements(d, piece, depth, count);
       if (found != NO_PROBLEM) return false;
       cosmic_guard_release(p->guard);
-      count += (lua_Integer)size;
       at = cut;
-      continue;
-    }
-    /* The next element is too large for a piece. */
-    if (object) {
-      at = skip_space(at, p->end);
-      const char *stop = string_end(at, p->end);
-      if (stop == NULL || stop - at > PIECE_MOST) return false;
-      yyjson_val *piece = read_piece(p, "{", at, (size_t)(stop - at), ":0}");
-      if (piece == NULL) return false;
-      yyjson_val *key = unsafe_yyjson_get_first(piece);
-      lua_pushlstring(L, yyjson_get_str(key), yyjson_get_len(key));
-      cosmic_guard_release(p->guard);
-      if (check && has_key(L)) return false;
-      at = skip_space(stop, p->end);
-      if (at == p->end || *at++ != ':') return false;
-    }
-    at = skip_space(at, p->end);
-    if (at == p->end) return false;
-    if (*at == '[' || *at == '{') {
-      if (!push_in_pieces(p, &at, depth + 1)) return false;
-    } else if (!push_long_string(p, &at)) {
-      return false;
-    }
-    count++;
-    if (object) {
-      lua_rawset(L, -3);
     } else {
-      lua_rawseti(L, -2, count);
+      /* The element is too large for a piece, or the space after it is. */
+      if (object) {
+        if (*at != '"' || !push_scalar(p, &at) || (check && has_key(L))) return false;
+        at = skip_space(at, p->end);
+        if (at == p->end || *at != ':') return false;
+        at = skip_space(at + 1, p->end);
+      }
+      if (at == p->end) return false;
+      bool pushed = *at == '[' || *at == '{' ? push_in_pieces(p, &at, depth + 1)
+                                             : push_scalar(p, &at);
+      if (!pushed) return false;
+      if (object) {
+        set_member(L, check, &held);
+      } else {
+        lua_rawseti(L, -2, count + 1);
+      }
+      at = skip_space(at, p->end);
     }
-    at = skip_space(at, p->end);
+    count += (lua_Integer)size;
   } while (at < close && *at == ',');
   if (at != close) return false;
   if (held) drop_nulls(L);
@@ -1313,12 +1334,13 @@ static bool push_large (struct decoding *d, const struct reading *r,
   p.d = d;
   p.guard = guard;
   p.flags = r->flags;
+  p.lone_surrogates = r->lone_surrogates;
   p.end = r->text + r->len;
   p.spare = r->len > SIZE_MAX / LARGE_NESTED ? SIZE_MAX : r->len * LARGE_NESTED;
   const char *at = skip_space(r->text, p.end);
   if (at == p.end || (*at != '[' && *at != '{')) return false;
   p.scratch = lua_newuserdatauv(L, sizeof *p.scratch, 0);
-  if (push_in_pieces(&p, &at, 0) && skip_space(at, p.end) == p.end) {
+  if (push_in_pieces(&p, &at, 0)) {
     lua_remove(L, -2);
     return true;
   }
@@ -1342,15 +1364,17 @@ static bool push_decoded (struct decoding *d, struct reading *r,
   d->duplicate_keys = r->duplicate_keys;
   /* A text in JSON5, or with `#` comments, is read whole: a cut knows
    * only RFC 8259's strings. */
+  bool walk = only != 0;
   if (only == 0 && r->len >= LARGE_TEXT &&
-      (r->flags & ~YYJSON_READ_BIGNUM_AS_RAW) == 0 &&
-      push_large(d, r, guard)) {
-    return true;
+      (r->flags & ~YYJSON_READ_BIGNUM_AS_RAW) == 0) {
+    if (push_large(d, r, guard)) return true;
+    /* It is refused, mostly, so look for why before building it again. */
+    walk = true;
   }
   /* With a selection, the whole text is checked as `check` checks it
    * first, so a text decode refuses is refused whatever it selects; then
    * only the selected values are built. */
-  yyjson_doc *doc = read_text(L, r, guard, only != 0);
+  yyjson_doc *doc = read_text(L, r, guard, walk);
   if (doc == NULL) return false;
   yyjson_val *root = yyjson_doc_get_root(doc);
   if (only != 0) d->duplicate_keys = true;

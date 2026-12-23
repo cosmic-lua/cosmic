@@ -99,6 +99,7 @@ local function test_a_large_text_reads_as_it_does_whole()
   local rows = many(ROW, LARGE)
   local members = many('"k%d": %d, "n%d": null', LARGE)
   local some, others = many(ROW, LARGE // 2), many('"k%d": %d', LARGE // 2)
+  local space = (" "):rep(PAST_A_PIECE)
   local long = '"' .. ("x\\n\\\\\\\""):rep(LARGE // 6) .. '"'
   local texts: {string: string} = {
     ["an array"] = " \t\r\n[" .. rows .. " ] \n",
@@ -111,7 +112,15 @@ local function test_a_large_text_reads_as_it_does_whole()
     ["long strings"] = "[" .. long .. ", " .. long .. ' ,{"k":' .. long .. "}, 1]",
     ["only space"] = "[" .. (" "):rep(LARGE) .. "]",
     ["a lone string"] = long,
-    ["lone surrogates"] = "[" .. rows .. ',"\\ud83d"]',
+    ["lone surrogates"] = '["\\ude00",' .. rows .. ',"\\ud83d","' .. ("x"):rep(PAST_A_PIECE) .. '\\udbff"]',
+    ["a long key"] = "{" .. members .. ',"\\u0061' .. ("x"):rep(PAST_A_PIECE) .. '" : 1, "b":2}',
+    ["a long number"] = "[" .. rows .. ",0." .. ("1"):rep(PAST_A_PIECE) .. ",1]",
+    ["space around small elements"] = "[" .. rows .. "," .. space .. "1" .. space .. "," .. space .. "[" .. space ..
+      "]" .. space .. ", null" .. space .. "]",
+    ["space around small members"] = "{" .. members .. "," .. space .. '"a"' .. space .. ":" .. space .. "null" .. space ..
+      ',"b":{"c":1}' .. space .. "}",
+    ["more large containers nested than are read in pieces"] = ("["):rep(5) .. ('{"a":['):rep(15) .. rows ..
+      ("]}"):rep(15) .. ("]"):rep(5),
   }
   for what, text in pairs(texts) do
     agrees(text, true, what)
@@ -127,6 +136,8 @@ local function test_a_large_text_is_refused_as_it_is_whole()
     ["the wrong close"] = "[" .. rows .. "}",
     ["the wrong close of a large element"] = "[[" .. rows .. "},1]",
     ["text after"] = "[" .. rows .. "] 1",
+    ["a literal misspelled before a long space"] = "[" .. rows .. ",nul" .. (" "):rep(PAST_A_PIECE) .. "]",
+    ["a long number that is none"] = "[" .. rows .. ",1" .. ("1"):rep(PAST_A_PIECE) .. "x]",
     ["a comma last"] = "[" .. rows .. ",]",
     ["a comma first"] = "[," .. rows .. "]",
     ["two commas"] = "[" .. rows .. ",," .. rows .. "]",
@@ -149,7 +160,8 @@ end
 local function test_a_key_twice_in_a_large_object_is_found_across_its_pieces()
   local members = many('"k%d":null', LARGE)
   local large = "[" .. many("%d", PAST_A_PIECE) .. "]"
-  for what, last in pairs({ small = "1", null = "null", large = large }) do
+  for what, last in pairs({ ["small"] = "1", ["null"] = "null", ["large"] = large,
+      ["null before a long space"] = "null" .. (" "):rep(PAST_A_PIECE) }) do
     local text = '{"a":null,' .. members .. ',"\\u0061":' .. last .. "}"
     agrees(text, true, what)
     local value, why = Json.decode(text)
@@ -174,7 +186,7 @@ end
 --- then that mostly breaks it.
 local function gen_large(src: Fuzz.Source): string
   local small: {string} = { "1", "null", "-2.5e3", '""', '"a\\\\"', '"\\"]"', "[]", '{"a":[{}]}', "[1,[2],3]", " true ",
-    '"\xc3\xa9\\u00e9"', "18446744073709551616" }
+    '"\xc3\xa9\\u00e9"', "18446744073709551616", '"\\ud83d"', (" "):rep(PAST_A_PIECE) .. "null" .. (" "):rep(PAST_A_PIECE) }
   local function run(object: boolean, bytes: integer, salt: string): string
     local parts: mut {string} = {}
     local length = 0
