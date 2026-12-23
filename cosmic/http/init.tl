@@ -235,7 +235,8 @@ local record Http
   --- fails the request, unread past the limit, and one whose
   --- Content-Length says it is longer fails before any of it is read.
   --- With `decompress` the limit counts the decoded bytes.
-  --- [`Http.open`] and the downloads take no `max_bytes`: their caller
+  --- [`Http.download`] is held to its own `max_bytes` so (1 GiB by
+  --- default), and leaves no file. [`Http.open`] takes none: its caller
   --- reads the body a chunk at a time. A response's headers are bounded
   --- to 300 KiB, past which the request fails.
   ---
@@ -592,6 +593,9 @@ local record Http
     --- download fails naming the algorithm, the digest wanted and the one
     --- got, leaving no file. An empty digest raises.
     digests?: {Hash.Algorithm:string}
+    --- The most bytes of the body it writes, 1 GiB by default;
+    --- `math.maxinteger` lifts it.
+    max_bytes?: integer
     --- The file's permission bits, less the umask, as [`Fs.create`] takes them; 0644 when nil, whatever file was at
     --- the path ([`Fs.output_mode`] is what keeps a replaced file's).
     mode?: integer
@@ -1462,10 +1466,13 @@ end
 --- when `opts.max_bytes` is not given.
 local DEFAULT_MAX_BYTES <const> = 16 << 20
 
---- `given`, an `opts.max_bytes`, or the default; raises at the caller
+--- The same for [`Http.download`], whose body goes to the disk.
+local DOWNLOAD_MAX_BYTES <const> = 1 << 30
+
+--- `given`, an `opts.max_bytes`, or `default`; raises at the caller
 --- of the public entry point for one that is no integer of at least 0.
-local function body_limit(given: integer?): integer
-  if given == nil then return DEFAULT_MAX_BYTES end
+local function body_limit(given: integer?, default: integer): integer
+  if given == nil then return default end
   if math.type(given) ~= "integer" or given < 0 then
     error("http: opts.max_bytes must be an integer of at least 0", 3)
   end
@@ -1477,20 +1484,29 @@ local function over(limit: integer): string
   return "http: the body is longer than opts.max_bytes, " .. String.counted(limit, "byte")
 end
 
+--- Whether the Content-Length of `response` says that its body is longer
+--- than `limit`. `encoded` says the body is decoded from a
+--- Content-Encoding, whose Content-Length counts the bytes before
+--- decoding. That of a response to `method` HEAD, or of a 1xx, 204 or
+--- 304, names a body that is never sent (RFC 9110 8.6), so it says
+--- nothing.
+local function said_over(response: Response, limit: integer, encoded: boolean, method: string): boolean
+  local status = response.status
+  if encoded or method == "HEAD" or status // 100 == 1 or status == 204 or status == 304 then
+    return false
+  end
+  local length = Fields.length_or_most(response.headers["content-length"] or "")
+  return length ~= nil and length > limit
+end
+
 --- `response`'s whole body, read and closed, as [`Http.Body`]; nil and
 --- a [`Failure`] for one that fails to read or is longer than `limit`
---- bytes, read no further than the byte past it. `encoded` says the body
---- is decoded from a Content-Encoding, whose Content-Length counts the
---- bytes before decoding. The Content-Length of a response to `method`
---- HEAD, or of a 1xx, 204 or 304, names a body that is never sent (RFC
---- 9110 8.6), so it refuses nothing.
+--- bytes, read no further than the byte past it. `encoded` and `method`
+--- are [`said_over`]'s.
 local function whole(response: Response, limit: integer, encoded: boolean, method: string): (Http.Body) | (nil, Failure)
   -- A task killed as it reads leaves no connection behind.
   local held <close>: Response = response
-  local status = held.status
-  local bodiless = method == "HEAD" or status // 100 == 1 or status == 204 or status == 304
-  local length = Fields.length_or_most(response.headers["content-length"] or "")
-  if not encoded and not bodiless and length ~= nil and length > limit then
+  if said_over(held, limit, encoded, method) then
     local _, _ = response:close()
     return nil, Failure.new(over(limit))
   end
@@ -1579,7 +1595,7 @@ end
 --- `result.status`. [`Http.request`] sends any method, and a body.
 function Http.get(url: string, opts: Http.GetOptions): (Http.Body) | (nil, Failure)
   stated(opts)
-  local limit = body_limit(opts.max_bytes)
+  local limit = body_limit(opts.max_bytes, DEFAULT_MAX_BYTES)
   if opts.version == "2" then
     checked(opts)
     return within(function(): (Http.Body) | (nil, Failure)
@@ -1623,7 +1639,7 @@ function Http.request(method: string, url: string, opts: Http.RequestOptions): (
   if opts.body ~= nil and method == "HEAD" then
     error(("http: Http.request sends no body with %s"):format(method), 2)
   end
-  local limit = body_limit(opts.max_bytes)
+  local limit = body_limit(opts.max_bytes, DEFAULT_MAX_BYTES)
   if opts.version == "2" then
     local sent: Sent = { method = method, body = opts.body, length = opts.body_length }
     checked(opts, sent)
@@ -1734,7 +1750,7 @@ end
 
 --- [`Http.download`]'s work.
 local function downloading(url: string, path: string,
-                           opts: Http.DownloadOptions): DownloadResult
+                           opts: Http.DownloadOptions, limit: integer): DownloadResult
   local record Check
     algorithm: Hash.Algorithm
     hex: string
@@ -1760,6 +1776,9 @@ local function downloading(url: string, path: string,
   if response.status < 200 or response.status >= 300 then
     return { kind = "http_status", status = response.status, reason = "HTTP " .. tostring(response.status) }
   end
+  if said_over(response, limit, opts.decompress == true, "GET") then
+    return { kind = "failed", reason = over(limit) }
+  end
   local file, create_trouble = Stream.create(path, opts.mode)
   pending.file = file
   if file == nil then
@@ -1769,12 +1788,15 @@ local function downloading(url: string, path: string,
   for _, check in ipairs(checks) do
     sink = Stream.tee(sink, check.hashing)
   end
-  local copied, trouble = Stream.copy(response, sink)
+  -- One byte past the limit tells a body that ends at it from a longer one.
+  local body = if limit == math.maxinteger then response else Stream.limit(response, limit + 1) end
+  local copied, trouble = Stream.copy(body, sink)
   local _, _ = response:close()
   pending.response = nil
   if copied == nil then
     return { kind = "failed", reason = tostring(trouble), failure = trouble }
   end
+  if copied > limit then return { kind = "failed", reason = over(limit) } end
   for _, check in ipairs(checks) do
     local digest, digest_trouble = check.hashing:digest()
     if digest == nil then
@@ -1809,8 +1831,8 @@ end
 --- symlink is never followed) and renames it into place only once the
 --- transfer is complete, synced to disk and, when `opts.digests` is
 --- given, verified: a reader never sees a partial file at the final name. Fails on a non-2xx status (a
---- redirect `opts.follow` already took does not count) or a checksum
---- mismatch, and removes the temporary file on every failure, a signal
+--- redirect `opts.follow` already took does not count), a body longer
+--- than `opts.max_bytes` or a checksum mismatch, and removes the temporary file on every failure, a signal
 --- the innermost [`Signal.guard`] caught ("interrupted") included: every
 --- read of the body asks the guard, the last one, which finds the body's
 --- end, among them.
@@ -1823,15 +1845,16 @@ end
 --- "timeout" where a limit ran out, as [`Http.open`] gives them.
 function Http.download(url: string, path: string, opts: Http.DownloadOptions): (true) | (nil, Failure)
   stated(opts)
+  local limit = body_limit(opts.max_bytes, DOWNLOAD_MAX_BYTES)
   local result: DownloadResult
   if opts.version == "2" then
     checked(opts)
     digests_checked(opts)
     local got: DownloadResult? = nil
-    Poll.within(function() got = downloading(url, path, opts) end)
+    Poll.within(function() got = downloading(url, path, opts, limit) end)
     result = got or { kind = "failed", reason = "http: the download ended with no result" }
   else
-    result = downloading(url, path, opts)
+    result = downloading(url, path, opts, limit)
   end
   if result.kind == "downloaded" then return true end
   local status = result.status
