@@ -780,7 +780,7 @@ end
 --- come back in the order of `files`. A header two of them include is
 --- checked with each, and what is found in it is reported once. When
 --- `files` are every C file under `cwd`, a function no file but its own
---- refers to ("single-file") is found too, with the file defining it,
+--- refers to under any variant ("single-file") is found too, with the file defining it,
 --- as long as every one of them could be read. `limit` is the most bytes
 --- of one file's syntax tree that are read, by default `dump_limit`; a
 --- file whose tree is larger is refused rather than half checked. With `store`, a database for [`internal.build.check_memo`],
@@ -1090,21 +1090,17 @@ function c.check(root: string, files: {string}, cwd?: string, limit?: integer, s
   if not compiled then error(trouble, 0) end
   -- A file's outcome is the first variant's, with the findings of the
   -- others added; a variant that could not be read fails the file, named
-  -- when it is not the first. Only the first variant's tree is shared
-  -- across files (below): the others are partial, and which functions a
-  -- file refers to is the first's to say.
-  -- TODO: share a function across files under every variant's units, not
-  -- the first's: a function only a macOS-only (or checked-only) file refers
-  -- to is read as referred to by none in the first variant, and a header
-  -- function only the other variants' files refer to is not flagged. This
-  -- waits on rules.single_file taking one unit per variant and file.
-  local first_unit: mut {integer: rules.Unit} = {}
+  -- when it is not the first.
+  -- The unit made of each file under each variant it was read under, by that variant.
+  local by_variant: mut {integer: mut {integer: rules.Unit}} = {}
   local at: mut {string: rules.Finding} = {}
   for i, file in ipairs(files) do
     local variants: mut {string} = {}
     local findings: mut {rules.Finding} = {}
     local out: c.Outcome = { file = file, variants = variants }
     outcomes[i] = out
+    local made: mut {integer: rules.Unit} = {}
+    by_variant[i] = made
     for _, v in ipairs(held_in(ran, i)) do
       local job = 0
       for j, candidate in ipairs(jobs) do
@@ -1122,11 +1118,9 @@ function c.check(root: string, files: {string}, cwd?: string, limit?: integer, s
         out.trouble = (if v == 1 then "" else name .. ": " end) .. assert(result.trouble)
         break
       end
-      if v == 1 then
-        out.findings = findings
-        local first = units[job]
-        if first ~= nil then first_unit[i] = first end
-      end
+      if v == 1 then out.findings = findings end
+      local unit = units[job]
+      if unit ~= nil then made[v] = unit end
       for _, f in ipairs(reported) do
         local key = f.file .. ":" .. tostring(f.line) .. ":" .. f.rule .. ":" .. f.within
         local same = at[key]
@@ -1161,27 +1155,35 @@ function c.check(root: string, files: {string}, cwd?: string, limit?: integer, s
     end
   end
   if is_whole then
-    local every: mut {rules.Unit} = {}
-    local by_file: mut {string: c.Outcome} = {}
-    for i = 1, #files do
-      local unit = first_unit[i]
-      if unit ~= nil then every[#every + 1] = unit end
-      local own = nth(outcomes, i)
-      by_file[own.file] = own
-    end
     -- A file that could not be read refers to what is not known: its
     -- own trouble is the finding, rather than guesses about the rest.
-    local known = #every == #files
-    for _, f in ipairs(if known then rules.single_file(every) else {} end) do -- checked: literal_needs_type
-      for _, u in ipairs(every) do
-        local o = by_file[u.file]
-        if o ~= nil and u.defines[f.within] ~= nil then
-          local findings = o.findings
-          if findings ~= nil then
-            f.variants = { nth(c.variants, 1).name }
-            findings[#findings + 1] = f
+    local known = true
+    for i = 1, #files do
+      for _, v in ipairs(held_in(ran, i)) do
+        if held_in(by_variant, i)[v] == nil then known = false end
+      end
+    end
+    -- Every file's unit under each variant. A file not dumped under one has the same tree there as under the first.
+    local by_all: mut {{rules.Unit}} = {}
+    for v = 1, if known then #c.variants else 0 end do
+      local every: mut {rules.Unit} = {}
+      for i = 1, #files do
+        local made = held_in(by_variant, i)
+        every[i] = made[v] or held_in(made, 1)
+      end
+      by_all[v] = every
+    end
+    for i = 1, #files do
+      local findings = nth(outcomes, i).findings
+      for _, f in ipairs(rules.single_file(i, by_all)) do
+        local named: mut {string} = {}
+        for _, v in ipairs(held_in(ran, i)) do
+          if nth(nth(by_all, v), i).defines[f.within] ~= nil then
+            named[#named + 1] = nth(c.variants, v).name
           end
         end
+        f.variants = named
+        if findings ~= nil then findings[#findings + 1] = f end
       end
     end
   end
