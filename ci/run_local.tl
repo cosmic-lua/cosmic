@@ -6,6 +6,7 @@ local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
+local Git = require("cosmic.git")
 local Proc = require("cosmic.proc")
 local Signal = require("cosmic.signal")
 local Stream = require("cosmic.stream")
@@ -209,11 +210,6 @@ local record Ended
   mut status: integer
 end
 
---- What the snapshot of the checkout is, kept where the function that makes it under `pcall` can read it.
-local record Snapshot
-  mut commit: string
-end
-
 local function fallback_value(values: {string:string}, name: string, fallback: string): string
   local found = values[name]
   if found == nil or found == "" then return fallback end
@@ -277,6 +273,78 @@ local function resolved(path: string): string
   if leaf == "." then return base end
   if leaf == ".." then return Fs.dirname(base) end
   return (if base == "/" then "" else base end) .. "/" .. leaf
+end
+
+--- Whether something is at `path`, a link that leads nowhere included.
+local function named_there(path: string): boolean
+  local stat, _ = sys.lstat(path)
+  return stat ~= nil
+end
+
+--- Where the working tree at `root`, which `repo` is open on, differs from HEAD's commit, tracked and untracked files
+--- alike: each path from the top, with whether a file is there. A tracked file stays though an ignore rule names it; an
+--- ignored one that is not tracked is left out.
+local function working_changes(repo: Git.Repo, root: string): {string:boolean}
+  local status = assert(repo:status())
+  local changes: mut {string:boolean} = {}
+  for _, list in ipairs({ status.staged, status.unstaged }) do
+    for _, change in ipairs(list) do
+      changes[change.path] = change.kind ~= "deleted"
+    end
+  end
+  for _, list in ipairs({ status.unmerged, status.untracked, status.filtered }) do
+    for _, path in ipairs(list) do
+      changes[path] = named_there(root .. "/" .. path)
+    end
+  end
+  return changes
+end
+
+--- Makes a commit of `changes` ([`working_changes`]) in the fresh worktree `worktree` of HEAD's commit, taking each file from
+--- `root`, and returns its name; HEAD's own where nothing changed. The checkout's index and refs are not touched.
+local function commit_changes(worktree: Git.Repo, root: string, changes: {string:boolean}): string
+  local paths: mut {string} = {}
+  for path in pairs(changes) do
+    paths[#paths + 1] = path
+  end
+  if #paths == 0 then return assert(worktree:rev("HEAD")) end
+  table.sort(paths)
+  -- Every old file goes, from the index too, before a new one comes: a directory may stand where a file or a link was,
+  -- or a file where a directory was.
+  local old: mut {string} = {}
+  for _, path in ipairs(paths) do
+    local stat, _ = sys.lstat(worktree.worktree .. "/" .. path)
+    if stat ~= nil and stat.kind ~= "dir" then old[#old + 1] = path end
+  end
+  for _, path in ipairs(old) do
+    local at = worktree.worktree .. "/" .. path
+    assert(Fs.remove(at))
+    local parent = Fs.dirname(at)
+    while parent ~= worktree.worktree do
+      local emptied, _ = sys.rmdir(parent)
+      if not emptied then break end
+      parent = Fs.dirname(parent)
+    end
+  end
+  assert(worktree:add(old))
+  local new: mut {string} = {}
+  for _, path in ipairs(paths) do
+    if changes[path] == true then
+      new[#new + 1] = path
+      local from, to = root .. "/" .. path, worktree.worktree .. "/" .. path
+      local stat = assert(sys.lstat(from))
+      assert(Fs.mkdirs(Fs.dirname(to)))
+      if stat.kind == "link" then
+        assert(Fs.symlink(assert(sys.readlink(from)), to))
+      else
+        assert(Fs.write(to, assert(Fs.read(from)), stat.mode & 0x1ff))
+      end
+    end
+  end
+  assert(worktree:add(new))
+  local who: Git.Person = { name = "ci/run-local", email = "run-local@localhost",
+    time = Clock.now_ns() // Clock.seconds(1), tz = "+0000" }
+  return (assert(worktree:commit({ message = "ci/run-local snapshot\n", author = who, committer = who })))
 end
 
 local function owned_root(path: string)
@@ -376,7 +444,6 @@ local function execute(argv: {string}, program: string): integer
   local cache = fallback_value(env, "XDG_CACHE_HOME", (env["HOME"] or "") .. "/.cache") .. "/cosmic"
   local zig_global = fallback_value(env, "COSMIC_ZIG_GLOBAL_CACHE", cache .. "/zig-global")
   local seed = fallback_value(env, "COSMIC_ZIG_CACHE", cache .. "/zig-project")
-  local git = assert(current.proc_find("git"))
   local cksum = assert(current.proc_find("cksum"))
   local sum = assert(current.child_run({ cksum }, { timeout_ns = Child.FOREVER, input = root, stdout = "capture", stderr = "capture" }))
   successful(sum, "cksum")
@@ -641,15 +708,10 @@ local function execute(argv: {string}, program: string): integer
     phases = { "build", "local-boundary", "darwin-suite", "sandbox", "assemble",
       "fixtures", "portable", "portable-boundary" }
   end
-  local function git_run(words: {string}, values?: {string:string}, input?: string): string
-    local args = { git, "-C", root }
-    for _, word in ipairs(words) do
-      args[#args + 1] = word
-    end
-    local environment = values or caller_env
-    local result = privileged(args, { timeout_ns = Child.FOREVER, env = environment, input = input, stdout = "capture", stderr = "capture" })
-    successful(result, "git")
-    return ((result.stdout or ""):gsub("\n$", ""))
+  --- Removes the candidate, the worktree's files in the repository included where it is one.
+  local function remove_candidate(repo: Git.Repo)
+    local removed, _ = repo:worktree_remove(candidate, true)
+    if not removed then assert(Fs.remove_tree(candidate)) end
   end
   -- What every phase's driver is given.
   local driver_env: mut {string:string} = {}
@@ -679,39 +741,16 @@ local function execute(argv: {string}, program: string): integer
   for _, phase in ipairs(phases) do
     assert(phase:match("^[%w_-]+$"), "invalid phase: " .. phase)
     if phase == "build" then
-      local index_dir = assert(current.sys_mkdtemp(fallback_value(caller_env, "TMPDIR", "/tmp") .. "/cosmic-ci-local-index.XXXXXX"))
-      local taken: Snapshot = { commit = "" }
-      local worked, raised = pcall(function()
-        local values: mut {string:string} = {}
-        fill(values, caller_env)
-        local index_file = index_dir .. "/index"
-        values["GIT_INDEX_FILE"] = index_file
-        -- Keep the caller's tracked set, including force-added ignored files.
-        -- A blank index would silently drop them when add applies ignores.
-        local original = git_run({ "rev-parse", "--git-path", "index" })
-        if original:sub(1, 1) ~= "/" then original = root .. "/" .. original end
-        if present(original) then
-          assert(Fs.write(index_file, assert(current.fs_read(original)), 0x180))
-        end
-        git_run({ "add", "-A" }, values)
-        local tree = git_run({ "write-tree" }, values)
-        taken.commit = git_run({ "commit-tree", tree, "-p", "HEAD" }, nil, "ci/run-local snapshot\n")
-      end)
-      local removed, why = Fs.remove_tree(index_dir)
-      if not worked then error(raised) end
-      assert(removed, tostring(why))
-      local snapshot = taken.commit
+      local repo = assert(Git.open(root))
+      -- Read before the last candidate goes, so that a checkout that cannot be read keeps it.
+      local changes = working_changes(repo, root)
       owned_root(candidate)
-      if present(candidate) then
-        local removed_worktree = privileged({ git, "-C", root, "worktree", "remove", "--force", candidate },
-          { timeout_ns = Child.FOREVER, stdout = "null", stderr = "null" })
-        if not removed_worktree.ok then assert(Fs.remove_tree(candidate)) end
-      end
-      -- Always: a run stopped before it removed its worktree, or a candidate removed by hand, leaves one git
-      -- still names, at whose path `worktree add` refuses to add another.
-      git_run({ "worktree", "prune" })
+      if present(candidate) then remove_candidate(repo) end
+      -- Always: a run stopped before it removed its worktree, or a candidate removed by hand, leaves one the
+      -- repository still names, at whose path `worktree_add` refuses to add another.
+      assert(repo:worktree_prune())
       assert(Fs.remove_tree(state .. "/runner"))
-      git_run({ "worktree", "add", "--quiet", "--detach", candidate, snapshot })
+      local snapshot = commit_changes(assert(repo:worktree_add(candidate, "HEAD")), root, changes)
       reown(candidate, true)
       -- The candidate is a fresh checkout at the path the last one had, so
       -- the driver names it the build directory the last one built in,
@@ -739,11 +778,7 @@ local function execute(argv: {string}, program: string): integer
           driver_env), "candidate build directory removal")
       end)
       if not cleared then
-        local dropped = privileged({ git, "-C", root, "worktree", "remove", "--force", candidate },
-          { timeout_ns = Child.FOREVER, stdout = "null", stderr = "null" })
-        if not dropped.ok then
-          local _, _ = Fs.remove_tree(candidate)
-        end
+        local _, _ = pcall(remove_candidate, repo)
         error(clear_trouble)
       end
       say("candidate " .. snapshot .. " at " .. candidate)
