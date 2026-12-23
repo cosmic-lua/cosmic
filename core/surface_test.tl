@@ -2,6 +2,7 @@
 --- table, a traceback where `debug` used to be, and a name the surface
 --- removed saying what took its place.
 
+local Bench = require("cosmic.bench")
 local Fs = require("cosmic.fs")
 local Removed = require("cosmic.removed")
 local sys = require("cosmic.sys")
@@ -181,3 +182,36 @@ local function test_where_names_a_frame_by_source_and_line()
   assert(ok and viewed_value ~= nil and number(viewed_value) == line, tostring(viewed_value) .. " against " .. tostring(line))
   assert(errors.where(1000) == nil)
 end
+
+--- Benches of the state's allocator: the small blocks a closure loop
+--- makes and drops, and big strings built in a buffer that ends shorter
+--- than it grew.
+local function bench_closures_1000(b: Bench.B)
+  for _ = 1, b.n do
+    for i = 1, 1000 do
+      local _ = function(): integer return i end
+    end
+  end
+end
+
+local function bench_tables_1000(b: Bench.B)
+  for _ = 1, b.n do
+    for i = 1, 1000 do
+      local _ = { i, i }
+    end
+  end
+end
+
+--- One string of `size` bytes from a buffer that doubled past it.
+local function grown(b: Bench.B, size: integer)
+  local text = string.rep("a", size - 1) .. "b"
+  b.bytes = size
+  b.reset()
+  for _ = 1, b.n do
+    local _ = text:gsub("b", "c")
+  end
+end
+
+local function bench_grown_string_25_kb(b: Bench.B) grown(b, 25000) end
+local function bench_grown_string_60_kb(b: Bench.B) grown(b, 60000) end
+local function bench_grown_string_600_kb(b: Bench.B) grown(b, 600000) end
