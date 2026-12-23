@@ -93,12 +93,14 @@ cosmic position_capture.tl
 integer
 ```
 
-### a loop gives its iterator the last value
+### a loop gives its iterator values that are not checked
 
-Todo `lang-for-fills-a-hidden-parameter`. A `for` calls its iterator with
-the state and the last first value. A function with an optional parameter
-is a `function()`, so an iterator declared to take nothing may have a
-parameter that the last value fills.
+Todo `lang-for-iterator-parameters-unchecked`. A `for` calls its iterator
+with the state and the last first value. The checker holds a state and a
+first value that the loop names to the parameters. It does not hold the
+last value to the second parameter, nor refuse a state that is left out.
+An iterator declared to take nothing may also have an optional parameter
+that the last value fills.
 
 ```teal file=hidden_parameter.tl
 local n = 0
