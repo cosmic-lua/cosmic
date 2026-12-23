@@ -66,7 +66,7 @@ set -eu
 grep -Eq '^Groups:[[:space:]]*$' /proc/self/status
 if [ -n "$COSMIC_ZIG_CACHE_FROM" ]; then
   [ "$(cat "$COSMIC_ZIG_CACHE_FROM/entry")" = seeded ] && [ -w "$COSMIC_ZIG_CACHE_FROM/entry" ]
-else
+elif [ -z "${PROOF_UNSEEDED-}" ]; then
   [ -w "$COSMIC_ZIG_CACHE_SEED/zig-cache" ]
   printf 'kept\n' >> "$GITHUB_WORKSPACE/kept"
 fi
@@ -95,7 +95,7 @@ printf '%s\n' "$3" >> "$GITHUB_WORKSPACE/phases"
 printf 'error: fixture phase\n'
 [ "$3" != failure ] || exit 23
 ]=], 0x1ed))
-    local private = scratch .. "/private"
+    local private = callers .. "/private"
     assert(sys.mkdir(private, 0x1c0))
     assert(sys.mkdir(private .. "/seed", 0x1c0))
     assert(Fs.write(private .. "/seed/entry", "seeded"))
@@ -204,7 +204,7 @@ printf 'error: fixture phase\n'
     good(run({ "build" }))
     assert(missing(booting .. "/candidate/kept") and missing(booting .. "/zig-build.unfinished"))
     good(run({ "build" }))
-    assert((assert(Fs.read(booting .. "/candidate/kept"))) == "kept\n" and missing(booting .. "/zig-seed"))
+    assert((assert(Fs.read(booting .. "/candidate/kept"))) == "kept\n")
     assert(assert(Fs.stat(booting .. "/zig-build")).uid == account.uid)
     -- A first candidate's driver gets a copy of root's compiles, its own. Where another user could change which file
     -- the path leads to, or has put a link on it, nothing is copied: that file would be one root alone may read.
@@ -239,6 +239,23 @@ printf 'error: fixture phase\n'
       assert((refused.stderr or ""):find("another user than root can change it", 1, true), refused.stderr)
       assert(missing(kept .. "/cache/cosmic/build/cache.db"), "a cache another user can change was copied")
     end
+    -- Nor is a seed that another user could choose: a link, or a directory of theirs.
+    local seed_link = callers .. "/seed link"
+    assert(Fs.symlink(private .. "/seed", seed_link))
+    local theirs = private .. "/theirs"
+    assert(sys.mkdir(theirs, 0x1c0))
+    assert(Fs.write(theirs .. "/entry", "seeded"))
+    assert(sys.chown(theirs, account.uid, account.gid))
+    env["COSMIC_BUILD_CACHE"], env["PROOF_UNSEEDED"] = scratch .. "/named/cache.db", "1"
+    for number, seed in ipairs({ seed_link, theirs }) do
+      local kept = scratch .. "/unseeded" .. tostring(number)
+      env["COSMIC_ZIG_CACHE"], env["COSMIC_CI_LOCAL"] = seed, kept
+      local refused = run({ "build" })
+      good(refused)
+      assert((refused.stderr or ""):find("could not copy the seed (" .. seed .. ": a link, or another user than root can change it",
+        1, true), refused.stderr)
+    end
+    env["COSMIC_ZIG_CACHE"], env["COSMIC_BUILD_CACHE"], env["PROOF_UNSEEDED"] = private .. "/seed", nil, nil
     env["XDG_CACHE_HOME"] = assert(Env.get("XDG_CACHE_HOME"))
     env["PROOF_BOOTS"] = nil
     env["COSMIC_CI_LOCAL"] = state

@@ -264,7 +264,7 @@ locally, are the branch's.
 
 a pull request runs four jobs. `check` runs `cosmic check` of what it
 changed, with the checks spanning files over the whole tree, the root
-caller's tests, and what of the change's tests the native suite does not say
+caller's tests, the proof of [`ci/run-local`] as root where that changed, and what of the change's tests the native suite does not say
 ([`ci/changed_tests.tl`]): the test modules it changed with `--check-types` and
 with `COSMIC_TEST_SANDBOX=0`. `product` runs linux-x86_64's assemble and
 regressions, and those tests of the checked core that load what the change changed.
@@ -295,7 +295,9 @@ again. never push to main in any other way: GitHub does not stop an
 admin's push of an untested commit. land it as soon as it passed and the train it
 stands on, if any, landed: the others wait for it some five minutes more, and one that
 lands first means that yours is to be built again. while its tests run no new train
-starts, but one that already runs beside it lands if it passes. the next train
+starts, but one that already runs beside it lands if it passes. where it fails, the train action runs its failed jobs
+again once, as soon as the train it stands on, if any, landed, unless one test failed in two jobs, the tree does not build or a pull request in it was pushed to since;
+cancel that run to let others go before it ends. the next train
 closes its pull requests.
 
 on a failure, find the cause, fix it in the worktree, re-run the checks

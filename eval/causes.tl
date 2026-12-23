@@ -62,6 +62,7 @@ local RULES <const>: {Rule} = {
   -- A call that fails with a Failure has no form that raises where the model wants a value.
   { code = "alternatives_as_value", name = "a call that may fail used as a value", tag = "stdlib" },
   { code = "failure_ignored", name = "a failing call dropped as a statement", tag = "prompt" },
+  { code = "value_unused", name = "a computed value dropped as a statement", tag = "prompt" },
   -- The language reads an index and an optional as maybe nil; the models write the plain form.
   { code = "index_may_be_nil", name = "an index read may be nil", tag = "lang" },
   { code = "nil_not_allowed", name = "an optional used where its value is wanted", tag = "lang" },

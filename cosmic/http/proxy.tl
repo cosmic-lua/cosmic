@@ -109,15 +109,9 @@ local function direct(host: string): boolean
 end
 
 --- Whether `host` is this machine: a proxy elsewhere is not given a
---- request to it. The wildcard addresses reach it too, however spelled.
+--- request to it. The unspecified addresses reach it too, however spelled.
 local function here(host: string): boolean
-  if Url.loopback(host, true) then return true end
-  local bytes = Ip.address(host)
-  if bytes == nil then return false end
-  for _, byte in ipairs(Ip.unmapped(bytes)) do
-    if byte ~= 0 then return false end
-  end
-  return true
+  return Url.loopback(host, true) or Ip.unspecified(host)
 end
 
 --- The proxy that a request to `host` with `scheme` goes through, nil for

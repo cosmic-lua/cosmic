@@ -799,7 +799,7 @@ local function stamped_harness(binary: Sqlite.Handle, spelled: string): Harness?
   local names: mut {string} = {}
   local each: mut {string:string} = {}
   for i = 3, #lines do
-    local name, module_digest = (lines[i] or ""):match("^([^\t]+)\t(%x+)$")
+    local name, module_digest = lines[i]!:match("^([^\t]+)\t(%x+)$")
     if name == nil or module_digest == nil then
       return nil, "the binary's stamp of its harness holds a line that names no module"
     end

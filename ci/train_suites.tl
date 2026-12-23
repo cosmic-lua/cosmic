@@ -10,7 +10,7 @@
 --- whole.
 ---
 --- Where HEAD changed what the core is built from since BASE, its merge base
---- with main, the checked suite runs whole, in three shares, whose C
+--- with main, the checked suite runs whole, every share at once, whose C
 --- functions the gate joins (ci/unentered.tl). `Checked-share: 2/4 wide` asks
 --- for that whatever changed: a train that looks for the change that broke a
 --- wide one must run what failed there. No train runs macOS.
@@ -90,27 +90,32 @@ local function core_changed(git: ChangedPaths.Git, base: string): string?, strin
   return "", ""
 end
 
---- One job of ci.yml's `checked` matrix, as JSON: share `share` of `count`,
---- or, for a `count` of 1, the whole suite. A share is dealt by test name.
-local function job(phase: string, share: integer, count: integer): string
+--- One job of ci.yml's `checked` matrix, as JSON: the share `share`, dealt by
+--- test name, or, for 0, the whole suite. A share that runs `beside` the
+--- others is named otherwise than one alone: ci/train.tl tells by its name
+--- that only a wide train runs it.
+local function job(phase: string, share: integer, beside: boolean): string
   local worker = "linux-x86_64-checked" .. (if phase == "narrowing" then "-narrowing" else "" end)
-  local name = worker .. (if count == 1 then "" else "-" .. tostring(share) end) .. (if count == SHARES then "of" .. tostring(count) else "" end)
-  local shard = if count == 1 then "" else tostring(share) .. "/" .. tostring(count) end
+  local name, shard = worker, ""
+  if share > 0 then
+    shard = tostring(share) .. "/" .. tostring(SHARES)
+    name = worker .. "-" .. (if beside then tostring(share) else shard:gsub("/", "of") end)
+  end
   return ('{"name": "%s", "phase": "%s", "worker": "%s", "shard": "%s"}'):format(name, phase, worker, shard)
 end
 
---- The `checked` job's matrix for the share `share`, with the checked suite
---- `whole`, in three shares at once, or not. For a share of 0 the
+--- The `checked` job's matrix for the share `share`, with every share of the
+--- checked suite at once where `whole`, or not. For a share of 0 the
 --- narrowing suite runs whole too, as on a manual run of a branch.
 function TrainSuites.matrix(share: integer, whole: boolean): string
   local jobs: mut {string} = {}
   for _, phase in ipairs({ "checked", "narrowing" }) do
     if share == 0 or (whole and phase == "checked") then
-      for each = 1, 3 do
-        jobs[#jobs + 1] = job(phase, each, 3)
+      for each = 1, SHARES do
+        jobs[#jobs + 1] = job(phase, each, true)
       end
     else
-      jobs[#jobs + 1] = job(phase, share, SHARES)
+      jobs[#jobs + 1] = job(phase, share, false)
     end
   end
   return "[" .. table.concat(jobs, ", ") .. "]"
@@ -119,7 +124,7 @@ end
 --- The `checked` job's matrix of the scheduled run and a manual run of main:
 --- each suite one job, whose run checks the C functions, which a share cannot.
 function TrainSuites.unshared(): string
-  return "[" .. job("checked", 1, 1) .. ", " .. job("narrowing", 1, 1) .. "]"
+  return "[" .. job("checked", 0, false) .. ", " .. job("narrowing", 0, false) .. "]"
 end
 
 --- The step, in `env`, with `git` and `step`'s outputs and lines: 0, or 1

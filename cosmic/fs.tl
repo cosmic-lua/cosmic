@@ -357,6 +357,15 @@ local class Dir
     return true
   end
 
+  --- What the symbolic link `name` leads to, as [`Fs.readlink`]; a name that is no link fails, EINVAL.
+  function readlink(self, name: string): (string) | (nil, Failure)
+    local named = self.path .. "/" .. name
+    if self.fd < 0 then return nil, Failure.new("the directory is closed", named) end
+    local target, why, errno = sys.readlinkat(self.fd, name)
+    if target == nil then return nil, Failure.of_errno(errno, why, named) end
+    return target
+  end
+
   --- The directory `name` in this one, opened from this one's descriptor: a link at the name fails, ELOOP.
   function dir(self, name: string): (Dir) | (nil, Failure)
     local named = self.path .. "/" .. name

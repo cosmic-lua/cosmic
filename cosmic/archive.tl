@@ -146,25 +146,94 @@ end
 -- is made" says: a record of its own, with its methods on that record and
 -- its state in fields.
 
---- What [`draining`] returns.
-local class DrainingReader is Stream.ArchiveReader
-  tr: Tar.Reader
+--- How much of a compressed tar may be other than its entries' bodies, in
+--- bytes unpacked: any amount up to `HEADERS_ALLOWED`, and past it
+--- `HEADERS_AMPLIFICATION` for each byte of the file read so far. An entry's
+--- header, long names and pax records all take time to read and memory to
+--- list, and pack to almost nothing, and no limit on what is written counts
+--- them. The headers of an ordinary tree pack well too, some 500 to 1 when
+--- only the names differ, so the first is what 80,000 empty files with pax
+--- times come to. The second is passed only by a larger tree whose files
+--- pack to under 8 bytes each.
+local HEADERS_ALLOWED <const> = 128 << 20
+local HEADERS_AMPLIFICATION <const> = 200
+
+--- A compressed file as it is, with the bytes read of it counted.
+local class PackedReader is Stream.Reader
   source: Stream.Reader
+  mut count: integer
+
+  function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
+    local chunk, trouble = self.source:read(max_bytes)
+    if chunk == nil then return nil, trouble end
+    if chunk ~= false then self.count = self.count + #chunk end
+    return chunk
+  end
+
+  function close(self): (true) | (nil, Failure)
+    return self.source:close()
+  end
+end
+
+--- The tar a compressed file unpacks to, its headers held to
+--- `HEADERS_ALLOWED`.
+local class UnpackedReader is Stream.Reader
+  source: Stream.Reader
+  packed: PackedReader
+  mut count: integer
+  --- What the bodies of the entries met so far take in the tar.
+  mut bodies: integer
+  --- The refusal, which every read after it returns too.
+  mut failed?: Failure
+
+  function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
+    local failed = self.failed
+    if failed ~= nil then return nil, failed end
+    local chunk, trouble = self.source:read(max_bytes)
+    if chunk == nil then return nil, trouble end
+    if chunk == false then return false end
+    self.count = self.count + #chunk
+    local headers = self.count - self.bodies
+    if headers > HEADERS_ALLOWED and headers // HEADERS_AMPLIFICATION > self.packed.count then
+      local why = Failure.new("archive: the headers of the tar's entries unpack to more than " ..
+          tostring(HEADERS_ALLOWED >> 20) .. " MiB and " .. tostring(HEADERS_AMPLIFICATION) ..
+          " times the bytes read of the archive")
+      self.failed = why
+      return nil, why
+    end
+    return chunk
+  end
+
+  function close(self): (true) | (nil, Failure)
+    return self.source:close()
+  end
+end
+
+--- What [`unpacking`] returns.
+local class UnpackingReader is Stream.ArchiveReader
+  tr: Tar.Reader
+  unpacked: UnpackedReader
   mut finished: boolean
 
   function next(self): (Stream.ArchiveEntry | false) | (nil, Failure)
     local e, trouble = self.tr:next()
     if e == nil then return nil, trouble end
-    if e ~= false then return e end
+    local unpacked = self.unpacked
+    if e ~= false then
+      -- A body is filled up to whole blocks of 512 bytes.
+      unpacked.bodies = unpacked.bodies + (((e.size + 511) // 512) * 512)
+      return e
+    end
     if not self.finished then
-      self.finished = true
       while true do
-        local chunk, dtrouble = self.source:read()
+        -- What follows the tar's end is no header, and is not kept.
+        local chunk, dtrouble = unpacked.source:read()
         if chunk == nil then return nil, dtrouble end
         if chunk == false then
           break
         end
       end
+      self.finished = true
     end
     return false
   end
@@ -174,12 +243,16 @@ local class DrainingReader is Stream.ArchiveReader
   end
 end
 
---- `tr`, which reads the decompressed stream `source`: once the tar end
---- is reached, whatever follows it is read through to the decompressor's
---- own end, so its errors (a truncated stream, a bad checksum) surface
---- instead of vanishing with the unread tail.
-local function draining(tr: Tar.Reader, source: Stream.Reader): Archive.Reader
-  local r: DrainingReader = { tr = tr, source = source, finished = false }
+--- The entries of the tar that `source` unpacks to through `codec`. Once
+--- the tar end is reached, whatever follows it is read through to the
+--- decompressor's own end, so its errors (a truncated stream, a bad
+--- checksum) surface instead of vanishing with the unread tail.
+local function unpacking(source: Stream.Reader, codec: Compress.Stream): Archive.Reader
+  local packed: PackedReader = { source = source, count = 0, skip = nil }
+  local unpacked: UnpackedReader = {
+    source = Stream.transform(packed, codec), packed = packed, count = 0, bodies = 0, failed = nil, skip = nil,
+  }
+  local r: UnpackingReader = { tr = Tar.reader(unpacked), unpacked = unpacked, finished = false }
   return r
 end
 
@@ -202,8 +275,7 @@ local function open_tar(kind: string, source: Stream.Reader, label: string):
     local _, _ = source:close()
     return nil, Failure.within(ctrouble, "archive: " .. label)
   end
-  local transformed = Stream.transform(source, codec)
-  return draining(Tar.reader(transformed), transformed)
+  return unpacking(source, codec)
 end
 
 -- Archive.open of a path.
@@ -254,7 +326,10 @@ end
 --- lost. A zip is refused from a stream, since reading one means
 --- seeking in it: write the stream to a file and open that. Closing the
 --- reader closes the stream, which is closed here as well when this
---- fails. A failure to open or read the source is returned as it is:
+--- fails. A compressed tar whose entries' headers alone unpack to more
+--- than 128 MiB and 200 times the bytes read of it is refused, since a small
+--- file could ask for any amount of time and memory that way. A failure to
+--- open or read the source is returned as it is:
 --- a missing path's has the errno `ENOENT` and the path, a stream's
 --- timeout the kind "timeout".
 function Archive.open(source: string | Stream.Reader): (Archive.Reader) | (nil, Failure)

@@ -700,11 +700,13 @@ local function bracket_takes(p: string, open: integer, ch: string, fold: boolean
 end
 
 --- Whether `text` matches the glob `pattern` as git's wildmatch does
---- with WM_PATHNAME: `*` and `?` stop at `/`, `**` bounded by `/`
+--- with WM_PATHNAME: `*` and `?` stop at `/`, two stars or more bounded by `/`
 --- spans directories, `[...]` is a class (`!` or `^` negates, and
 --- `[:digit:]` and the other POSIX classes may appear in it), and `\`
 --- quotes. A bracket left open, or an unknown POSIX class, matches
 --- nothing, as in git. `fold` compares ASCII letters without case.
+--- Two rare patterns differ from git: it takes `**\/` for `**/` that needs a directory, and it folds no letter that is
+--- quoted or in a bracket.
 ---
 --- On a mismatch only the last `*`, then the last `**`, takes more of the
 --- text: what an earlier one took ends at the first place that what
@@ -727,7 +729,7 @@ local function wildmatch(pattern: string, text: string, fold: boolean): boolean
       if c == "*" then
         local after = pi
         while p:sub(after, after) == "*" do after = after + 1 end
-        if after == pi + 2 and (pi == 1 or p:sub(pi - 1, pi - 1) == "/") and
+        if after >= pi + 2 and (pi == 1 or p:sub(pi - 1, pi - 1) == "/") and
             (after > #p or p:sub(after, after) == "/") then
           if after > #p then return true end
           star, span, span_end = 0, after + 1, ti
@@ -753,7 +755,8 @@ local function wildmatch(pattern: string, text: string, fold: boolean): boolean
           ahead = true
         end
       else
-        if c == "\\" and pi < #p then
+        if c == "\\" then
+          -- One at the end quotes nothing, and matches nothing.
           pi = pi + 1
           c = p:sub(pi, pi)
         end
@@ -1205,6 +1208,19 @@ local function submodule_head(dir: string): string?
   return nil
 end
 
+--- Whether the pattern of an ignore or attributes line matches `path`, from the directory of its file: the whole path
+--- where it is `anchored`, else the last name. As git, it compares what an anchored pattern starts with before its first
+--- special character as it stands, and only the rest is a glob: so the `**` of `a**/x` is at its start, and spans
+--- directories.
+local function rule_matches(pattern: string, anchored: boolean, path: string, fold: boolean): boolean
+  if not anchored then return wildmatch(pattern, path:match("[^/]*$") or path, fold) end
+  local plain = pattern:match("^[^*?%[\\]*") or ""
+  local start = path:sub(1, #plain)
+  if start ~= plain and not (fold and start:lower() == plain:lower()) then return false end
+  if #plain == #pattern then return #path == #plain end
+  return wildmatch(pattern:sub(#plain + 1), path:sub(#plain + 1), fold)
+end
+
 --- The most bytes of an attributes file or an ignore file this module reads. git passes over an attributes file of
 --- 100 MiB, whose rules take gigabytes, and has no limit for the other. What a larger file than this may say something
 --- of is refused instead.
@@ -1276,8 +1292,7 @@ local function is_ignored(ignores: Ignores, path: string, is_dir: boolean, fold:
       local r = rules[i]!
       if (is_dir or not r.dir_only) and path:sub(1, #r.base) == r.base then
         local rel = path:sub(#r.base + 1)
-        local target = if r.anchored then rel else (rel:match("[^/]*$") or rel) end
-        if wildmatch(r.pattern, target, fold) then return not r.negate end
+        if rule_matches(r.pattern, r.anchored, rel, fold) then return not r.negate end
       end
     end
     at = at.above
@@ -1420,8 +1435,7 @@ local function attr_values(files: {AttrFile}, path: string, fold: boolean,
       local r = rules[k]!
       if path:sub(1, #r.base) == r.base then
         local rel = path:sub(#r.base + 1)
-        local target = if r.anchored then rel else (rel:match("[^/]*$") or rel) end
-        if wildmatch(r.pattern, target, fold) then settle(r.settings) end
+        if rule_matches(r.pattern, r.anchored, rel, fold) then settle(r.settings) end
       end
     end
   end
@@ -2292,13 +2306,12 @@ local record Seen
   recorded?: Recorded
 end
 
---- The bytes of the file at `path` beneath the worktree `top`, each
---- directory on the way opened from the one above it and the file from
---- the last ([`Fs.Dir`]): a link swapped in on the way after a check
---- fails, so what is read lies in the tree. A process that serves a
---- sandboxed one reads by this what that one may change. With `limit`, at
---- most that many bytes.
-local function read_beneath(top: string, path: string, limit?: integer): (string) | (nil, Failure)
+--- The directory that holds `path`, a path beneath the worktree `top`, and
+--- the path's last name: each directory on the way is opened from the one
+--- above it ([`Fs.Dir`]), so a link swapped in on the way after a check
+--- fails, and what is read by the name lies in the tree. A process that
+--- serves a sandboxed one reads by this what that one may change.
+local function open_beneath(top: string, path: string): (Fs.Dir, string) | (nil, Failure)
   local real, why = sys.realpath(top)
   if real == nil then return nil, Failure.new(why, top) end
   local parts: mut {string} = {}
@@ -2313,10 +2326,31 @@ local function read_beneath(top: string, path: string, limit?: integer): (string
     if inner == nil then return nil, next_trouble end
     at = inner
   end
-  local data, read_trouble = at:read(parts[#parts]!, limit)
-  at:close()
-  if data == nil then return nil, read_trouble end
+  return at, parts[#parts]!
+end
+
+--- The bytes of the file at `path` beneath the worktree `top`
+--- ([`open_beneath`]). With `limit`, at most that many bytes.
+local function read_beneath(top: string, path: string, limit?: integer): (string) | (nil, Failure)
+  local dir, name = open_beneath(top, path)
+  if dir == nil then return nil, name end
+  local data, trouble = dir:read(name, limit)
+  dir:close()
+  if data == nil then return nil, trouble end
   return data
+end
+
+--- What the link at `path` beneath the worktree `top` leads to
+--- ([`open_beneath`]), and what the link itself is.
+local function link_beneath(top: string, path: string): (string, sys.Stat) | (nil, Failure)
+  local dir, name = open_beneath(top, path)
+  if dir == nil then return nil, name end
+  local target, trouble = dir:readlink(name)
+  local st, why, errno = sys.fstatat(dir.fd, name)
+  dir:close()
+  if target == nil then return nil, trouble end
+  if st == nil then return nil, Failure.of_errno(errno, why, path) end
+  return target, st
 end
 
 --- `above` and then the rules of `text`, the ignore file `file`, for the paths under `base`; refused once the files
@@ -3743,11 +3777,11 @@ local class Repository is Git.Repo
       return nil, Failure.system(errno, full)
     end
     if st.kind == "link" then
-      local target, trouble = Fs.readlink(full)
-      if target == nil then return nil, trouble end
+      local target, link = link_beneath(self.worktree, path)
+      if target == nil then return nil, link end
       local oid, ntrouble = name_of("blob", target)
       if oid == nil then return nil, ntrouble end
-      return { st = st, blob = target, recorded = { mode = 0xA000, oid = raw_of(oid) } }
+      return { st = link, blob = target, recorded = { mode = 0xA000, oid = raw_of(oid) } }
     end
     if st.kind ~= "file" then return { st = st } end
     -- A file that grows while it is read is no reason to take all of memory.

@@ -78,6 +78,8 @@ local record Codes
     "alternatives_as_value"
     -- a call with several return lists, as a statement that drops which one it returned
     "failure_ignored"
+    -- a call of the library that does nothing but answer a value, as a statement that drops it
+    "value_unused"
     -- a type the value of a `match` may have that no arm takes
     "match_missing"
     -- a `match` arm no value reaches
@@ -474,6 +476,13 @@ Codes.catalog = {
       "statement, or given to one name that begins with `_` and nothing reads, drops which list it returned, so a failure would pass unseen",
     fix = "bind its values and test the one that tells them apart, most often the first (`local v, why = <call>`), or discard them on purpose: " ..
       "`local _, _ = <call>`",
+  },
+  {
+    code = "value_unused", rule = "a statement does something",
+    why = "a function of the library that only computes a value changes nothing it is given (`s:upper()` answers a new " ..
+      "string and leaves `s` as it was), so a call of it as a statement does nothing, and its value was meant to be used",
+    fix = "use the value (`s = s:upper()`, `local up = s:upper()`), delete the statement, or drop the value on purpose where the call " ..
+      "is made to raise (`local _ = s:rep(n)`)",
   },
   {
     code = "match_missing", rule = "a `match` takes every value",

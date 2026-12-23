@@ -43,3 +43,16 @@ local function test_sorting_a_repeated_key_is_not_quadratic()
   local ok, why = CpuTime.within(encode_repeats(2000), encode_repeats(8000), 8)
   assert(ok, "four times the entries cost more than eight times the time: " .. why)
 end
+
+--- Decodes an array of 2^14 integers as the innermost of `levels` map keys, each inside the next.
+local function decode_nested_keys(levels: integer): function()
+  local text = ("\xa1"):rep(levels) .. string.pack(">BI2", 0x99, 1 << 14) .. ("\1"):rep(1 << 14) .. ("\0"):rep(levels)
+  return function()
+    assert(assert(Cbor.decode(text)).kind == "map")
+  end
+end
+
+local function test_a_key_inside_keys_is_not_spelled_at_each_level()
+  local ok, why = CpuTime.within(decode_nested_keys(1), decode_nested_keys(60), 4)
+  assert(ok, "sixty levels of keys cost more than four times what one does: " .. why)
+end

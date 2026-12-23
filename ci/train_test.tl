@@ -1,6 +1,7 @@
 --- `train`, which lands ready pull requests together on one tested
 --- commit. It runs against a git and an API that answer from tables and
 --- keep every call; no test runs the host's git.
+local Failures = require("ci.failures")
 local GithubApi = require("ci.github_api")
 local GithubApiFake = require("ci.github_api_fake")
 local Test = require("cosmic.test")
@@ -1504,7 +1505,7 @@ end
 --- and the smaller trains are wide, whatever they change.
 local function test_what_failed_wide_is_looked_for_wide()
   local cases: {string:boolean} = { ["linux-x86_64-checked-1"] = true,
-    ["linux-x86_64-checked-2"] = true, ["linux-x86_64-checked-3"] = true, ["ci"] = true,
+    ["linux-x86_64-checked-2"] = true, ["linux-x86_64-checked-3"] = true, ["linux-x86_64-checked-4"] = true, ["ci"] = true,
     ["linux-x86_64-checked-2of4"] = false, ["linux-x86_64"] = false }
   for job, wide in pairs(cases) do
     local line = "Checked-share: 2/4" .. (if wide then " wide" else "" end)
@@ -1598,8 +1599,8 @@ local function test_one_that_fails_alone_is_put_off()
 end
 
 --- Makes `numbers` a train by hand at `hand`, made at second 900, whose run is `status`, `conclusion`.
-local function by_hand(w: World, name: string, numbers: {integer}, status: string, conclusion: string)
-  train(w, numbers, status, conclusion, 1)
+local function by_hand(w: World, name: string, numbers: {integer}, status: string, conclusion: string, attempt?: integer)
+  train(w, numbers, status, conclusion, attempt or 1)
   w.get["git/matching-refs/heads/train/hand-"] = '[{"ref":"refs/heads/' .. name .. '","object":{"sha":"' .. TRAIN_SHA .. '"}}]'
   w.get["actions/workflows/ci.yml/runs?event=push&branch=" .. name .. "&head_sha=" .. TRAIN_SHA .. "&per_page=1"] =
     assert(w.get["actions/workflows/ci.yml/runs?event=push&branch=train/run-5-1&head_sha=" .. TRAIN_SHA .. "&per_page=1"])
@@ -1784,7 +1785,7 @@ local function test_a_train_made_by_hand_goes_first()
   end
   assert(first("train/hand-1-900", { 1 }, "in_progress", ""))
   assert(first("train/hand-1-900", { 1 }, "completed", "success"))
-  assert(not first("train/hand-1-900", { 1 }, "completed", "failure"))
+  assert(not first("train/hand-1-900", { 1 }, "completed", "cancelled"))
   -- One that passed and that nobody lands holds the others for some minutes alone, from when main came to what it stands on.
   for _, case in ipairs({ { passed = 960, main = 0, sits = false }, { passed = 959, main = 0, sits = true },
       { passed = 0, main = 960, sits = false }, { passed = 0, main = 959, sits = true }, { passed = 0, main = -1, sits = false } }) do
@@ -1828,6 +1829,61 @@ local function test_a_train_made_by_hand_goes_first()
   open(w, { 1, 2 })
   by_hand(w, "train/hand-1-900", { 1 }, "in_progress", "")
   Test.raises(function() hand(w, "2") end, "train/hand-1-900 goes first")
+end
+
+--- A train made by hand that failed its first attempt has its failed jobs run again by the action, and goes first
+--- meanwhile; one whose failure is no flake, or that failed again, holds nothing up.
+local function test_a_failed_train_made_by_hand_runs_again_and_goes_first()
+  local again <const> = "POST actions/runs/3/rerun-failed-jobs"
+  local flake <const> = '[{"annotation_level":"failure","message":"test: FAIL  x_test test_y: no"}]'
+  for case, given in pairs({
+      ["a flake"] = { jobs = '{"id":8,"name":"a","conclusion":"failure"}', notes = flake, attempt = 1, status = 201, first = true, asked = true },
+      ["a failure in two jobs"] = { jobs = '{"id":8,"name":"a","conclusion":"failure"},{"id":8,"name":"b","conclusion":"failure"}',
+          notes = flake, attempt = 1, status = 201, first = false, asked = false },
+      ["a tree that does not build"] = { jobs = '{"id":8,"name":"a","conclusion":"failure"}',
+          notes = '[{"annotation_level":"failure","title":"boot' .. Failures.UNBUILT .. '","message":"a.tl:1:1: no"}]',
+          attempt = 1, status = 201, first = false, asked = false },
+      ["a second failure"] = { jobs = "", notes = "[]", attempt = 2, status = 201, first = false, asked = false },
+      ["one GitHub will not run again"] = { jobs = "", notes = "[]", attempt = 1, status = 403, first = false, asked = true },
+  }) do
+    local w = world()
+    open(w, { 1, 2 })
+    by_hand(w, "train/hand-1-900", { 1 }, "completed", "failure", given.attempt)
+    w.get["actions/runs/3/jobs?filter=latest&per_page=100"] = '{"jobs":[' .. given.jobs .. ']}'
+    w.get["check-runs/8/annotations?per_page=100"] = given.notes
+    w.status[again] = given.status
+    local said = step(w)
+    assert((said:find("train/hand-1-900 goes first: no train", 1, true) ~= nil) == given.first, case .. ": " .. said)
+    assert((at(w.api, again) ~= nil) == given.asked, case .. ": " .. table.concat(w.api, "|"))
+  end
+  -- What was pushed on top since may be the fix: neither the failure nor its second attempt holds that up.
+  for attempt, status in ipairs({ "completed", "in_progress" }) do
+    local w = world()
+    open(w, { 1, 2 })
+    by_hand(w, "train/hand-1-900", { 1 }, status, if status == "completed" then "failure" else "" end, attempt)
+    w.get["pulls/1"] = pull(1):gsub("aa1", "newer")
+    local said = step(w)
+    assert(said:find("goes first", 1, true) == nil and at(w.api, again) == nil, status .. ": " .. said)
+  end
+  -- Also beside two trains of the action's, where it builds none.
+  local w = world()
+  second(w, { 3 }, { 4 }, true, "in_progress", "")
+  open(w, { 1, 3, 4 })
+  local kept: mut {string:string} = {}
+  for path, answer in pairs(w.get) do
+    if path:find("train/run-", 1, true) ~= nil then kept[path] = answer end
+  end
+  by_hand(w, "train/hand-1-900", { 1 }, "completed", "failure")
+  for path, answer in pairs(kept) do
+    w.get[path] = answer
+  end
+  local said = step(w)
+  assert(at(w.api, again) ~= nil and #w.pushes == 0, said .. table.concat(w.api, "|"))
+  -- By hand, a failed one keeps nobody from building the next.
+  w = world()
+  open(w, { 1, 2 })
+  by_hand(w, "train/hand-1-900", { 1 }, "completed", "failure")
+  assert(hand(w, "2"):find("train/hand-2-1000 is pushed", 1, true) == 1 and at(w.api, again) == nil)
 end
 
 --- The context of `w`, where `pushes` makes another train as soon as a commit's message ends in `line`.

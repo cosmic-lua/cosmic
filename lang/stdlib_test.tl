@@ -55,6 +55,11 @@ local function test_a_move_of_elements_the_array_has_to_the_start_or_the_end_of_
   moves("local t = table\nt.move(xs, 1, #xs, 1, ys)\n", "")
 end
 
+local function test_a_statement_that_moves_on_the_generator_of_random_numbers_stands()
+  assert(Programs.codes(run("math.randomseed(1)\nmath.random()\ntostring(math.random(3))\nselect(\"#\", print(1))\nprint(1)\n")) == "")
+  assert(Programs.codes(run("math.floor(2.5)\nprint(1)\n")) == "value_unused")
+end
+
 local function test_a_range_of_a_global_array_is_held_as_one_of_a_local_is()
   local head = "local function takes(...: string)\nend\n"
   assert(Programs.codes(run(head .. "takes(table.unpack(arg, 1, #arg))\ntakes(table.unpack(arg, 2, math.min(3, #arg)))\n")) == "")
