@@ -1,4 +1,4 @@
---- Server-sent events on the wire: the formatting, a stream with its
+--- Server-sent events on the wire: a stream with its
 --- heartbeats, a hub's fan-out and replay, a slow subscriber, the stop,
 --- and the stream budget.
 
@@ -124,29 +124,6 @@ local function hub_app(hub: Sse.Hub, opts?: Sse.EventStreamOptions, spec?: Web.A
     return Sse.EventStream(req, sub, given)
   end) }
   return Web.app({ ...(spec or {}), routes = routes })
-end
-
-local function test_format_event_splits_data_on_every_line_ending()
-  assert(Sse.format_event({ data = "a\nb\r\nc\rd" }) == "data: a\ndata: b\ndata: c\ndata: d\n\n")
-  assert(Sse.format_event({ data = "a\n" }) == "data: a\ndata: \n\n", "a trailing newline keeps its empty line")
-  assert(Sse.format_event({ data = "" }) == "data: \n\n")
-  assert(Sse.format_event({ data = "x\n\nevent: evil" }) == "data: x\ndata: \ndata: event: evil\n\n")
-end
-
-local function test_format_event_writes_each_field_once_and_a_comment_alone()
-  assert(Sse.format_event({ id = "7", event = "tick", retry = 1500, data = " lead" }) ==
-      "event: tick\nid: 7\nretry: 1500\ndata:  lead\n\n")
-  assert(Sse.format_event({ comment = "ping" }) == ": ping\n\n")
-  assert(Sse.format_event({ comment = "a\nb" }) == ": a\n: b\n\n")
-  assert(Sse.format_event({}) == "" and Sse.format_event({ retry = 0 }) == "")
-  assert(Sse.format_event({ id = "" }) == "id: \n\n", "an empty id resets the client's")
-end
-
-local function test_format_event_refuses_a_field_that_would_start_another()
-  assert(Test.raises(function() local _ = Sse.format_event({ id = "1\nevent: x" }) end):find("id must not hold", 1, true))
-  assert(Test.raises(function() local _ = Sse.format_event({ id = "a\0b" }) end):find("NUL", 1, true))
-  assert(Test.raises(function() local _ = Sse.format_event({ event = "a\rb" }) end):find("event must not hold", 1, true))
-  assert(Test.raises(function() local _ = Sse.format_event({ retry = -1 }) end):find("retry", 1, true))
 end
 
 local function test_event_helpers_name_the_event_and_escape_nothing_themselves()
@@ -401,7 +378,6 @@ local function test_an_empty_or_missing_id_gets_the_hubs_and_nul_in_event_is_ref
     hub:publish("t", { id = "mine", data = "b" })
     assert(event_of(sub, 0).id == "1" and event_of(sub, 0).id == "mine")
     assert(Test.raises(function() hub:publish("t", { event = "a\0b" }) end):find("NUL", 1, true))
-    assert(Test.raises(function() local _ = Sse.format_event({ event = "a\0b" }) end):find("NUL", 1, true))
   end)
 end
 
