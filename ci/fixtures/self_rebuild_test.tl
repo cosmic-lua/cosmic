@@ -891,6 +891,20 @@ local function test_self_rebuild_fix_verb(tmp: string)
     assert((said:find(note, 1, true) ~= nil) == (index == 1),
       "check: naming " .. named .. ": the note that the run goes on without the refused files is wrong:\n" .. said)
   end
+
+  -- A refused module the tool carries: no tool is written, and `check` writes nothing. `fix` writes the checker's rewrite,
+  -- and goes on or, run again, passes.
+  local path = tree .. "/cmd/cosmic/docs.tl"
+  local broken = Fixture.read(path):gsub("\nreturn docs_verb\n$",
+    "\nlocal function mended_fixture(n: integer): string\n  return \"n=\" .. n\nend\nmended_fixture(1)\n%0")
+  Fixture.write(path, broken)
+  local checked = Fixture.call_with_environment("check-refused-module",
+    { program, "check", "cmd/cosmic/docs.tl" }, tree, diagnostics, values, rebuild_timeout_ns)
+  assert(checked.result.code == 3 and Fixture.read(path) == broken, "check: rewrote a refused module, or took it")
+  local mended = Fixture.call_with_environment("fix-refused-module",
+    { program, "fix", "cmd/cosmic/docs.tl" }, tree, diagnostics, values, rebuild_timeout_ns)
+  Fixture.contains(mended.err, "rewrote cmd/cosmic/docs.tl:")
+  Fixture.contains(path, "return \"n=\" .. tostring(n)")
 end
 
 -- A cosmic that is not the tree's own tool (one outside its build

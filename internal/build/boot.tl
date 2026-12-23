@@ -212,6 +212,17 @@ local function stage(root: string, working: build_paths.Layout, output: build_pa
       return nil, false
     end
     log:complain("boot: the tree did not build, so no tool is written from it")
+    -- The words of the `cosmic fix` that started this boot ([`internal.build.reboot`]), a line each after the first.
+    local mends = Env.get("COSMIC_BOOT_MENDS")
+    if mends ~= nil then
+      local words: mut {string} = {}
+      for word in mends:gmatch("[^\n]+") do
+        words[#words + 1] = word
+      end
+      for _, line in ipairs(require("internal.build.fix.mend").write(root, words, result.own_refused or {})) do
+        log:complain("boot: " .. line)
+      end
+    end
     return nil, true
   end
   local database_path = output.projection

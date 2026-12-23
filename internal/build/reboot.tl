@@ -664,7 +664,17 @@ local function into(handle: work.Handle, argv: {string}, settle: boolean): strin
         "if the checker as you changed it takes what this tool refuses, run bin/zig build boot"
       moved = false
     end
-    return not_built(handle, told, "the tree did not build, so no tool is written from it"), moved
+    local root = handle.root
+    told = not_built(handle, told, "the tree did not build, so no tool is written from it")
+    -- Where a boot goes on from here, it makes the rewrites, by the tree's own rules.
+    local FixMend = require("internal.build.fix.mend")
+    local words = if moved then nil else FixMend.words(argv) end
+    if words ~= nil then
+      for _, line in ipairs(FixMend.write(root, words, result.own_refused or {})) do
+        told = told .. "\n" .. line
+      end
+    end
+    return told, moved
   end
   local layout = build_paths.resolve(handle.root)
   -- A stale tool whose writer is not the tree's writes a tool that builds itself again at once with the tree's
@@ -1082,9 +1092,13 @@ local function boot(root: string, argv: {string}, host_only: boolean, why: strin
   log:complain(why .. "; running " .. command .. " (a cold rebuild takes a few minutes)")
   -- The boot takes the rebuild lock (internal/build/zig.tl), which a guard
   -- calling this holds: handed on, rather than waited for.
-  local boot_environment: {string:string} = run_in
-  if rebuild_lock.holds(root) then
-    boot_environment = rebuild_lock.hand(run_in, root)
+  local boot_environment: mut {string:string} = {}
+  for name, value in pairs(if rebuild_lock.holds(root) then rebuild_lock.hand(run_in, root) else run_in end) do
+    boot_environment[name] = value
+  end
+  local mended = require("internal.build.fix.mend").words(argv)
+  if mended ~= nil then
+    boot_environment["COSMIC_BOOT_MENDS"] = "\n" .. table.concat(mended, "\n")
   end
   -- The mark an earlier boot's stage left would say that this one's refused the tree where it never ran.
   local mark = build_paths.resolve(root).refused
