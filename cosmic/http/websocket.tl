@@ -164,7 +164,7 @@ local class Socket
   --- Internal: how long a write, and the close handshake, take at most.
   timeout_ns: integer
   --- Internal: where reads stop waiting, during the close handshake: set
-  --- once the close frame's write is over.
+  --- once the close frame is written, or the task writing it has ended.
   mut deadline?: integer
   --- Internal: a send is writing; others wait on `turn`.
   mut writing: boolean
@@ -404,7 +404,7 @@ local class Socket
   --- Internal: writes a close frame of `payload`, or, where another
   --- goes first, waits until that one's write is over. The connection is
   --- not shut before, which would cut the frame off, and the peer's time to
-  --- answer starts only then.
+  --- answer starts no sooner.
   function write_close(self, payload: string): (true) | (nil, Failure)
     self.sent_close = true
     self.closers = self.closers + 1
@@ -659,13 +659,14 @@ local class Socket
   end
 
   --- Closes the connection with `code` (1000, a normal close, when nil)
-  --- and `reason` (UTF-8, at most 123 bytes): sends the close frame,
-  --- after the sends that wait their turn, waits as long as the socket's `timeout_ns` for the peer's, dropping
-  --- what comes before it (or for the task receiving to read it), and
-  --- closes. True where it was already closed. Nil and a [`Failure`]
-  --- where the close frame could not be sent or the peer did not
-  --- answer in time; the connection is closed all the same. A code no
-  --- close frame may carry, and a bad reason, raise.
+  --- and `reason` (UTF-8, at most 123 bytes). Sends that wait their turn
+  --- go first, then the close frame. Then it waits as long as the socket's
+  --- `timeout_ns` for the peer's close, dropping what comes before it (or
+  --- for the task receiving to read it), and closes the connection. True
+  --- where it was already closed. Nil and a [`Failure`] where the close
+  --- frame could not be sent or the peer did not answer in time; the
+  --- connection is closed all the same. A code no close frame may carry,
+  --- and a bad reason, raise.
   function close(self, code?: integer, reason?: string): (true) | (nil, Failure)
     code = code or 1000
     reason = reason or ""
