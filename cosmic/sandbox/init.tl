@@ -885,15 +885,23 @@ end
 --- nil where `env` names SDKROOT already or neither is there.
 ---
 --- A start under a policy starts the tool with that SDKROOT, argv as
---- given, as the shim cannot run under one ([`Sandbox.loaders`]). The
---- start grants the tool alone: what else of the developer directory it
+--- given, as the shim runs under no such grants as a start makes
+--- ([`Sandbox.loaders`]). The start grants the tool alone: what else of the developer directory it
 --- reads (git's libexec, python3's framework, clang's SDK) is the
 --- policy's to grant. A script whose `#!` line names a shim, or names
 --- /usr/bin/env and a name it finds a shim for, starts that shim's tool
 --- with the script ([`XcrunStart`]'s `argv`), where env searches an
 --- absolute PATH. xcrun itself, TOOLCHAINS, env with flags (`-S`) or
---- with words after the name, and a shim the tool runs in turn are not
---- followed.
+--- with words after the name are not followed.
+---
+--- A shim that the program runs in turn (git of a shell, cc of make) runs
+--- as itself. It does under the "system" and "programs" profiles, `fork`,
+--- the policy's `tmp`, and `rx` to all that the developer directory is
+--- part of: /Library/Developer/CommandLineTools, or the whole Xcode .app
+--- (xcodebuild loads frameworks beside its Developer directory) with `r`
+--- to /Library/Preferences/com.apple.dt.Xcode.plist, which says that the
+--- license was agreed to. Without `tmp` each shim looks its tool up again,
+--- which takes seconds.
 ---
 ---     print(Sandbox.xcrun_start("/bin/sh")) -- nil
 function Sandbox.xcrun_start(path: string, cwd?: string, env?: {string:string}): Sandbox.XcrunStart?
@@ -950,8 +958,8 @@ end
 --- names does not exist. On macOS /bin/sh is followed by the shell it
 --- runs, the one /private/var/select/sh names, and an xcrun shim of
 --- /usr/bin (git, python3, make, ...) fails, naming the tool to start
---- instead where one is found, as no grant of the files a start reads
---- lets it run ([`Sandbox.xcrun_start`] names what a policy start runs
+--- instead where one is found, as the files a start reads are not all
+--- it needs ([`Sandbox.xcrun_start`] names what a policy start runs
 --- in its place). The developer directory is `env`'s DEVELOPER_DIR, the
 --- environment the program will run in, where it gives one.
 ---
