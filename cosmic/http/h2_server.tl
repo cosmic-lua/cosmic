@@ -153,14 +153,13 @@ local CONNECTION_WINDOW <const> = 1024 * 1024
 --- make each of `max_streams` streams hold one (HPACK makes a large one
 --- a few bytes on the wire).
 local HEADS_HELD <const> = 8
---- What one read of a reply's Reader asks for.
-local CHUNK <const> = 64 * 1024
 --- How many bytes of its replies a client must take for each `timeout_ns`
 --- they wait for its window: as many as one write of an HTTP/1.1 reply.
 local PACE <const> = 64 * 1024
---- The most one write sends.
+--- The most one write sends, but for a head in one larger frame.
 local WRITE_MOST <const> = 64 * 1024
---- The largest frame of a reply's body: one write takes it whole.
+--- The largest frame of a reply's body, and what one read of its Reader
+--- asks for: one write takes it whole.
 local FRAME_MOST <const> = WRITE_MOST - h2_rules.HEAD_BYTES
 --- How long the writer has to send what is queued once the connection ends.
 local FLUSH_NS <const> = Clock.seconds(1)
@@ -810,7 +809,7 @@ local function send_reply(c: Link, x: Exchange, method: string, reply: h2_server
   end)
   local left = length
   while true do
-    local piece, why = r:read(if left ~= nil then math.min(left, CHUNK) else CHUNK end)
+    local piece, why = r:read(if left ~= nil then math.min(left, FRAME_MOST) else FRAME_MOST end)
     if piece == nil then
       if not x.reset and c.core.failed == nil then
         c.o.report("http: " .. where .. ": the reply's body: " .. tostring(why))

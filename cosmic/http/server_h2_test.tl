@@ -957,11 +957,13 @@ local class Taking is Stream.Writer
   want: integer
   mut taken: integer
   mut largest: integer
+  mut writes: integer
 
   function write(self, bytes: string): (true) | (nil, Failure)
     assert(Clock.sleep(Clock.ms(1)))
     self.taken = self.taken + #bytes
     self.largest = math.max(self.largest, #bytes)
+    self.writes = self.writes + 1
     if self.taken >= self.want then self.over:notify_all() end
     return true
   end
@@ -982,27 +984,31 @@ local function test_a_reply_goes_64_kib_a_write()
   local most, size = 0x7FFFFFFF, 1024 * 1024
   local block = Hpack.encoder():encode({ { name = ":method", value = "GET" }, { name = ":scheme", value = "http" },
     { name = ":authority", value = "a" }, { name = ":path", value = "/" } })
-  Poll.run(function()
-    local over = Poll.notifier()
-    local source: Sent = { over = over, skip = nil, data = H2.PREFACE ..
-        H2.frame({ type = H2.SETTINGS, flags = 0, stream = 0, payload = string.pack(">I2I4I2I4", 0x4, most, 0x5, size) }) ..
-        H2.frame({ type = H2.WINDOW_UPDATE, flags = 0, stream = 0, payload = string.pack(">I4", most - 65535) }) ..
-        H2.frame({ type = H2.HEADERS, flags = H2.END_HEADERS | H2.END_STREAM, stream = 1, payload = block }) }
-    local sink: Taking = { over = over, want = size, taken = 0, largest = 0 }
-    h2_server.serve(source, sink, "", {
-      handle = function(_: h2_server.Call): h2_server.Reply?
-        return { status = 200, body = ("x"):rep(size) }
-      end,
-      report = function(trouble: string) error(trouble) end,
-      date = function(): string return "Mon, 21 Dec 2026 00:00:00 GMT" end,
-      idle = function(_: boolean) end,
-      started = function(_: function()) end,
-      max_streams = 4, head_bytes = 4096, max_headers = 20, line_bytes = 1024,
-      timeout_ns = TIMEOUT, idle_ns = TIMEOUT, body_ns = TIMEOUT,
-    })
-    assert(sink.taken >= size, tostring(sink.taken))
-    assert(sink.largest <= 64 * 1024, tostring(sink.largest))
-  end)
+  local body = ("x"):rep(size)
+  for _, whole in ipairs({ true, false }) do
+    Poll.run(function()
+      local over = Poll.notifier()
+      local source: Sent = { over = over, skip = nil, data = H2.PREFACE ..
+          H2.frame({ type = H2.SETTINGS, flags = 0, stream = 0, payload = string.pack(">I2I4I2I4", 0x4, most, 0x5, size) }) ..
+          H2.frame({ type = H2.WINDOW_UPDATE, flags = 0, stream = 0, payload = string.pack(">I4", most - 65535) }) ..
+          H2.frame({ type = H2.HEADERS, flags = H2.END_HEADERS | H2.END_STREAM, stream = 1, payload = block }) }
+      local sink: Taking = { over = over, want = size, taken = 0, largest = 0, writes = 0 }
+      h2_server.serve(source, sink, "", {
+        handle = function(_: h2_server.Call): h2_server.Reply?
+          return { status = 200, body = if whole then body else Stream.from_string(body) end }
+        end,
+        report = function(trouble: string) error(trouble) end,
+        date = function(): string return "Mon, 21 Dec 2026 00:00:00 GMT" end,
+        idle = function(_: boolean) end,
+        started = function(_: function()) end,
+        max_streams = 4, head_bytes = 4096, max_headers = 20, line_bytes = 1024,
+        timeout_ns = TIMEOUT, idle_ns = TIMEOUT, body_ns = TIMEOUT,
+      })
+      assert(sink.taken >= size, tostring(sink.taken))
+      assert(sink.largest <= 64 * 1024, tostring(sink.largest))
+      assert(sink.writes <= 24, tostring(sink.writes) .. " writes")
+    end)
+  end
 end
 
 --- `limits.line_bytes` bounds what HTTP/1.1 would write as one line.
