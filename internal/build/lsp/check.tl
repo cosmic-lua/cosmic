@@ -37,8 +37,8 @@
 --- with none of the modules it reads, its own listing or the hints moved since ([`Basis`]), publishes what it published then,
 --- and responds to the questions asked of its types from the result of that check ([`check.read`]), kept in memory for the few
 --- documents asked of last ([`KEPT_AT_MOST`]): it depends on the editor's unsaved text, which the working database does
---- not hold. A text being typed does not parse: completion reads the last text of the document that did
---- ([`check.last`]).
+--- not hold. A text being typed does not parse: completion reads the types of what the parser recovers of it
+--- ([`check.probe`]).
 
 local Ast = require("lang.ast")
 local Declarations = require("lang.declarations")
@@ -93,9 +93,6 @@ local record check
     --- It is the session's and not the working database's, since the text is the editor's and not a staged file's. Only
     --- the documents most recently asked of keep one ([`KEPT_AT_MOST`]).
     mut kept: Kept?
-    --- The last check of it whose text parsed, kept as `kept` is: a text being typed often does not parse, and completion
-    --- reads what the text was before ([`check.last`]).
-    mut parsed: Kept?
     --- Whether it is a probe ([`check.probe`]): a check made of it is counted toward no document's kept result.
     mut probe?: boolean
   end
@@ -153,12 +150,6 @@ local record check
     splices: {ShapeSpecs.Splice}
     --- The program the outcome is of ([`Checked`]'s `program`).
     program: Declarations.Program
-  end
-
-  --- The reading [`check.last`] returns, and the text of the document it was of.
-  record Last
-    reading: Reading
-    text: string
   end
 
   --- The databases a message's hint looks a name up in, and whether each is read as the public standard library's.
@@ -247,7 +238,7 @@ end
 function check.document(uri: string, name: string, text: string, outside?: boolean): Document
   return { uri = uri, text = text, name = name, outside = outside == true, hash = nil, published = nil,
     published_basis = nil, requires = nil, scanned = nil, scanned_hash = nil, reading = nil,
-    kept = nil, parsed = nil }
+    kept = nil }
 end
 
 --- Whether `document` is no module a build at the root reads
@@ -290,21 +281,15 @@ function check.regraphs(checker: Checker, document: Document): boolean
 end
 
 --- The most documents that keep the result of their check at once: the documents asked of least recently drop theirs ([`bounded`]).
---- Each holds the whole [`Declarations.Program`] of its check, two where the text last asked of does not parse. A larger cap
+--- Each holds the whole [`Declarations.Program`] of its check. A larger cap
 --- holds more programs for every session; a smaller one checks again the documents a person returns to, which a sweep of more
 --- open documents than the cap does for all of them. A document dropped publishes what it published where nothing it read
---- moved ([`Document`]'s `published_basis`), so only a question about its types checks it again. A document whose current text
---- has no result (it does not parse, or a build refuses it before it checks it) keeps its `parsed` (completion reads it,
---- [`check.last`]), so the bound is the cap and the open documents with no result.
+--- moved ([`Document`]'s `published_basis`), so only a question about its types checks it again.
 local KEPT_AT_MOST <const> = 8
 
---- Lets go of the result kept for `document`, and of its place among the most recently asked. Where `closing` it lets go of
---- the last that parsed too, which otherwise stays while the current text does not parse.
-local function forget(checker: Checker, document: Document, closing: boolean)
-  local kept = document.kept
-  local typing = kept ~= nil and kept.checked.outcome == nil
+--- Lets go of the result kept for `document`, and of its place among the most recently asked.
+local function forget(checker: Checker, document: Document)
   document.kept = nil
-  if closing or not typing then document.parsed = nil end
   for n, other in ipairs(checker.recent) do
     if other == document then
       table.remove(checker.recent, n)
@@ -325,7 +310,7 @@ local function bounded(checker: Checker, document: Document)
     end
   end
   table.insert(checker.recent, document)
-  while #checker.recent > KEPT_AT_MOST do forget(checker, assert(checker.recent[1]), false) end
+  while #checker.recent > KEPT_AT_MOST do forget(checker, assert(checker.recent[1])) end
 end
 
 --- Makes `document` one a `require` no longer reads. Where it stood for
@@ -336,7 +321,7 @@ end
 --- have closed or opened: every other open document is to be checked
 --- again ([`check.moved`]).
 function check.closed(checker: Checker, document: Document)
-  forget(checker, document, true)
+  forget(checker, document)
   -- The probe made for the document goes with it.
   local probed = checker.probed
   if probed ~= nil and probed.name == document.name then checker.probed = nil end
@@ -532,7 +517,24 @@ local function program_of(checker: Checker, path: string): held.Program
   return program
 end
 
---- Checks `document` in the session's program ([`program_of`]), as a build checks it.
+--- The session's program with `document` in it as the module `path`: `text`, which `parse` read.
+local function program_with(checker: Checker, document: Document, path: string, kind: string, text: string,
+                            parse: SourceParse.Reading): held.Program
+  local program = program_of(checker, path)
+  local dialect: Ast.Dialect = "tl"
+  if document.name:match("%.d%.tl$") ~= nil then dialect = "decl" end
+  local given = Driver.source(path, document.name, text, dialect, kind == "test")
+  if held.document(program, given, parse) == nil then
+    -- The program lost the module of the document before this one: a new program reads nothing it held.
+    program = program_of(checker, path)
+    assert(held.document(program, given, parse), "the checker's program has no module " .. path)
+  end
+  return program
+end
+
+--- Checks `document` in the session's program ([`program_of`]), as a build checks it. A build checks nothing of a text that
+--- does not parse, or that it refuses for more than its types; a probe ([`check.probe`]) is of the types of such a text, so
+--- it is told none of that and is checked as far as the parser recovered it.
 local function checked_of(checker: Checker, document: Document): Checked
   local none: {ShapeSpecs.Splice} = {}
   local generated = document.name:match("%.tmpl$") ~= nil
@@ -577,6 +579,15 @@ local function checked_of(checker: Checker, document: Document): Checked
   -- One parse of the text serves what it requires, its plan and the program: the plan's rows are read off it before the
   -- program sets its names' bindings again.
   local parse: SourceParse.Reading = if kept ~= nil and kept.text == text then kept else { text = text, parsed = Node.parsed(text, document.name) } end
+  if document.probe == true then
+    local probed = program_with(checker, document, path, kind, text, parse)
+    -- Where one call is refused, none is completed, and what they return has no type of its own.
+    local found = syntax_read.splices(probed.build, document.name, text, path, function() end, true)
+    local splices = if found.refusal == "" then found.splices else none end
+    local spliced = syntax_read.applied(text, splices)
+    if #splices > 0 then held.respell(probed, spliced) end
+    return checked({}, spliced, splices, probed.build:result(path, true, true), probed.build.program)
+  end
   local planned = syntax_read.plan_of(document.name, text, path, kind, own_tree, generated, parse)
   remember(checker, document, planned.requires, planned.parsed and not generated, planned.chunk, planned.known)
   local refusals = planned.refusals
@@ -591,15 +602,7 @@ local function checked_of(checker: Checker, document: Document): Checked
   end
   if planned.halted then return checked(refusals, text, none) end
   -- A text that does not parse halts the plan, so there is one here.
-  local program = program_of(checker, path)
-  local dialect: Ast.Dialect = "tl"
-  if document.name:match("%.d%.tl$") ~= nil then dialect = "decl" end
-  local given = Driver.source(path, document.name, text, dialect, kind == "test")
-  if held.document(program, given, parse) == nil then
-    -- The program lost the module of the document before this one: a new program reads nothing it held.
-    program = program_of(checker, path)
-    assert(held.document(program, given, parse), "the checker's program has no module " .. path)
-  end
+  local program = program_with(checker, document, path, kind, text, parse)
   local tally = checker.source.tally
   local resolution = syntax_read.splices(program.build, document.name, text, path, function()
     tally.whole_splices = tally.whole_splices + 1
@@ -644,8 +647,8 @@ end
 
 --- The modules the open document `other` requires now, of its text: not those of its last check, which a text edited since
 --- has not moved. A template is read as the Teal it compiles to. A text that does not parse requires none, and its key
---- moves when it does. With `keep`, for the document about to be checked, a parse made here is kept for that check
---- ([`check.Document.reading`]).
+--- moves when it does; a probe's ([`check.probe`]) requires what the parser recovered of it. With `keep`, for the document
+--- about to be checked, a parse made here is kept for that check ([`check.Document.reading`]).
 local function requires_of_open(other: Document, keep?: boolean): {string}
   local hash = hash_of(other)
   local scanned = other.scanned
@@ -658,7 +661,7 @@ local function requires_of_open(other: Document, keep?: boolean): {string}
   local names: mut {string} = {}
   local parsed = Node.parsed(text, other.name)
   if keep == true then other.reading = { text = text, parsed = parsed } end
-  if #parsed.errors == 0 then
+  if #parsed.errors == 0 or other.probe == true then
     for _, site in ipairs(Node.require_sites(parsed.chunk)) do
       names[#names + 1] = site.name
     end
@@ -744,7 +747,6 @@ local function checked_now(checker: Checker, document: Document): Checked
   local checked = checked_of(checker, document)
   -- The basis after the check, which may move the epoch (`remember`, [`program_of`]): the next ask is of the same program.
   document.kept = { basis = basis_of(checker, document, hints, reads, digest), checked = checked }
-  if checked.outcome ~= nil and not checked.generated then document.parsed = document.kept end
   bounded(checker, document)
   return checked
 end
@@ -870,24 +872,9 @@ function check.read(checker: Checker, document: Document): check.Reading?
   return { outcome = found, splices = checked.splices, program = declarations }
 end
 
---- What completion reads of `document`: the reading of its text ([`check.read`]), else, where the text does not parse (it
---- is being typed), the reading of the last text that did, with that text so that a place in the one is found in the other.
---- That reading may be of a program older than the present one: its types are what the person last saw. nil where there is
---- none.
-function check.last(checker: Checker, document: Document): check.Last?
-  local current = check.read(checker, document)
-  if current ~= nil then return { reading = current, text = document.text } end
-  local parsed = document.parsed
-  if parsed == nil then return nil end
-  local outcome, declarations = parsed.checked.outcome, parsed.checked.program
-  if outcome == nil or declarations == nil then return nil end
-  return { reading = { outcome = outcome, splices = parsed.checked.splices, program = declarations },
-    text = parsed.basis.text }
-end
-
---- What completion reads of `document` when its text does not parse (it is being typed): the reading of `text`, the text of the
---- document with what is needed to parse it (a name where the word is being typed, a statement made of a receiver), checked
---- as it would be if the person had typed it. nil where that is no text a build reads or its check read nothing. The check is
+--- What completion reads of `document` when its own check read nothing ([`check.read`]), as a text being typed does not
+--- parse: the reading of `text`, the text of the document with a name where the word is being typed, checked as far as the
+--- parser recovers its tree. nil where that is no text a build reads. The check is
 --- made by a document of its own that nothing opens, so that what the document last published and what it kept stand, and that
 --- takes no place of a document's kept result ([`bounded`]); the last is kept, so that a probe of the same text, as an
 --- editor asks again for each key typed or for an item's documentation, is served from its result. It counts as no check
@@ -900,7 +887,6 @@ function check.probe(checker: Checker, document: Document, text: string): check.
     probe.probe = true
     checker.probed = probe
   end
-  probe.requires = document.requires
   local checks, ran = checker.checks[document.name], checker.ran[document.name]
   local reading = check.read(checker, probe)
   if checks == nil then

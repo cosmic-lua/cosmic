@@ -3,8 +3,12 @@
 --- and never raises; and what one end sends, the other reads. `FUZZ_SEED` and `FUZZ_ITERS` pick the inputs
 --- (cosmic/fuzz.tl).
 
+local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local Fuzz = require("cosmic.fuzz")
+local Hash = require("cosmic.hash")
+local HeldClock = require("cosmic.clock.testing")
+local Poll = require("cosmic.poll")
 local type Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 local WebSocket = require("cosmic.http.websocket")
@@ -21,6 +25,10 @@ local class Peer is Stream.Duplex
   mut quiet: boolean
   mut wrote: string
   mut closed: boolean
+  --- The timeout set last, what each write found it to be, and what runs within a write, as another task would.
+  mut limit?: integer
+  limits: mut {integer}
+  mut meanwhile?: function()
 
   function read(self, _max_bytes?: integer): (string | false) | (nil, Failure)
     assert(not self.closed, "a read of a closed stream")
@@ -44,10 +52,14 @@ local class Peer is Stream.Duplex
   function write(self, data: string): (true) | (nil, Failure)
     assert(not self.closed, "a write to a closed stream")
     self.wrote = self.wrote .. data
+    table.insert(self.limits, self.limit or 0)
+    local meanwhile = self.meanwhile
+    if meanwhile ~= nil then meanwhile() end
     return true
   end
 
-  function set_timeout(self, _wait_ns: integer?)
+  function set_timeout(self, wait_ns: integer?)
+    self.limit = wait_ns
   end
 
   function shutdown(self, _how: Stream.Shutdown): boolean, string
@@ -65,7 +77,8 @@ local class Peer is Stream.Duplex
 end
 
 local function peer(text: string, cuts: {integer}): Peer
-  return { text = text, cuts = cuts, reads = 0, given = 0, before = 0, quiet = false, wrote = "", closed = false, skip = nil }
+  return { text = text, cuts = cuts, reads = 0, given = 0, before = 0, quiet = false, wrote = "", closed = false, limit = nil, limits = {},
+    meanwhile = nil, skip = nil }
 end
 
 --- `data` with each byte xored with the key's at its place, the slow and plain way.
@@ -85,13 +98,15 @@ local record Frame
 end
 
 --- The frame of `text` at `at`, and where the next starts; or nil, the close code of what is wrong with it (1006 for
---- `text` ending first), and how many bytes of `text` it takes to tell. A data frame of over `room` bytes is wrong.
-local function plain_frame(text: string, at: integer, from_client: boolean, room: integer): Frame?, integer, integer
+--- `text` ending first), and how many bytes of `text` it takes to tell. A data frame of over `room` bytes is wrong, and
+--- one marked compressed unless `packed`.
+local function plain_frame(text: string, at: integer, from_client: boolean, room: integer,
+                           packed?: boolean): Frame?, integer, integer
   if at + 1 > #text then return nil, 1006, #text + 1 end
   local b1, b2 = text:byte(at)!, text:byte(at + 1)!
   local opcode, size = b1 & 15, b2 & 127
   local control = opcode >= 8
-  if b1 & 0x70 ~= 0 or opcode > 10 or (opcode > 2 and opcode < 8) or (b2 >= 128) ~= from_client or
+  if b1 & (if packed == true then 0x30 else 0x70 end) ~= 0 or opcode > 10 or (opcode > 2 and opcode < 8) or (b2 >= 128) ~= from_client or
       (control and (b1 < 128 or size > 125)) then
     return nil, 1002, at + 1
   end
@@ -184,8 +199,7 @@ local function plain(text: string, from_client: boolean, max: integer): Told
   end
 end
 
---- The frames a socket wrote, but its own pings, which hold nothing and ask whether a quiet peer is there. Raises for
---- bytes that are no whole frames.
+--- The frames a socket wrote. Raises for bytes that are no whole frames.
 local function frames_of(wrote: string, from_client: boolean): {string}
   local out: mut {string} = {}
   local at = 1
@@ -193,9 +207,7 @@ local function frames_of(wrote: string, from_client: boolean): {string}
     local frame, past = plain_frame(wrote, at, from_client, math.maxinteger)
     assert(frame ~= nil, "the socket wrote no whole frame")
     assert(frame.fin, "the socket wrote a fragment")
-    if frame.opcode ~= 9 or frame.payload ~= "" then
-      table.insert(out, line("frame", frame.opcode, frame.payload))
-    end
+    table.insert(out, line("frame", frame.opcode, frame.payload))
     at = past
   end
   return out
@@ -211,15 +223,27 @@ local function differs(what: string, got: {string}, want: {string}): string
   return ""
 end
 
---- Whether a socket at the end `side` reads `text`, cut by `cuts`, as the plain reading does.
-local function reads_as_plain(side: WebSocket.End, text: string, max: integer, cuts: {integer}): boolean, string
+--- The next message or the end, with receives that have no time to wait where `hurried`: each gives up at a read that
+--- times out, and the next goes on from there.
+local function received(ws: WebSocket.Socket, hurried: boolean): (WebSocket.Message) | (nil, Failure)
+  while true do
+    local message, why = ws:receive(if hurried then 0 else nil end)
+    if message ~= nil then return message end
+    if why.kind ~= "timeout" or ws.ended ~= nil then return nil, why end
+    Fuzz.label("gave up and went on")
+  end
+end
+
+--- Whether a socket at the end `side` reads `text`, cut by `cuts`, as the plain reading does, its receives
+--- `hurried` or not.
+local function reads_as_plain(side: WebSocket.End, text: string, max: integer, cuts: {integer}, hurried: boolean): boolean, string
   local from_client = side == "server"
   local want = plain(text, from_client, max)
   local stream = peer(text, cuts)
   local ws = WebSocket.over(stream, side, { max_message_bytes = max })
   local heard: mut {string} = {}
   while true do
-    local message, why = ws:receive()
+    local message, why = received(ws, hurried)
     local n = #heard + 1
     table.insert(heard, if message ~= nil then line(message.kind, message.code, message.data)
       else "failed " .. tostring(why.code) end)
@@ -340,11 +364,146 @@ local function test_over_takes_a_stream_whose_handshake_is_done()
   end, "max_message_bytes")
 end
 
+--- A receive with no time to wait takes a message that has come in many reads, and no more than a message's worth of
+--- frames that are none.
+local function test_a_receive_out_of_time_reads_what_has_come_and_no_flood()
+  local data = ("x"):rep(200000)
+  local ws = WebSocket.over(peer("\x82\x7F" .. string.pack(">I8", #data) .. data, { 65536 }), "client")
+  assert(assert(ws:receive(0)).data == data)
+  local flood = peer(("\x8A\0"):rep(10000), { 2 })
+  ws = WebSocket.over(flood, "client", { max_message_bytes = 100 })
+  local none, why = ws:receive(0)
+  assert(none == nil and why.kind == "timeout" and ws.ended == nil, tostring(why))
+  assert(flood.given == 100, tostring(flood.given))
+end
+
+--- A receive that gives up at once while another task sends leaves the rest of the frame its own time.
+local function test_a_short_receive_leaves_a_send_its_time()
+  local stream = peer("", { 0 })
+  local ws = WebSocket.over(stream, "client", { timeout_ns = 1000 })
+  stream.meanwhile = function()
+    local none, why = ws:receive(0)
+    assert(none == nil and why.kind == "timeout" and ws.ended == nil, tostring(why))
+    -- The next read times out as this one did.
+    stream.quiet = false
+  end
+  assert(ws:send("hello"))
+  assert(#stream.limits == 2 and stream.limits[1] == 1000 and stream.limits[2] == 1000)
+end
+
+--- A ping read while another task's frame is being written is answered after it, by a later receive.
+local function test_a_ping_waits_for_a_write_no_longer_than_its_receive()
+  local stream = peer("\x89\x82\0\0\0\0hi", { 8 })
+  local ws = WebSocket.over(stream, "server")
+  stream.meanwhile = function()
+    stream.meanwhile = nil
+    local none, why = ws:receive(0)
+    assert(none == nil and why.kind == "timeout" and ws.ended == nil, tostring(why))
+  end
+  Poll.run(function()
+    assert(ws:send("a"))
+    local _, why = ws:receive()
+    assert(why ~= nil and why.code == 1006, tostring(why))
+  end)
+  assert(stream.wrote == "\x81\1a\x8A\2hi", stream.wrote)
+end
+
+--- An answer to a ping that a close got ahead of is dropped, and the peer's own close still heard.
+local function test_a_close_ahead_of_a_pong_leaves_the_peers_close_to_hear()
+  local _time <close> = HeldClock.hold()
+  local stream = peer("\x89\x80\0\0\0\0\x88\x80\0\0\0\0", { 6 })
+  local ws = WebSocket.over(stream, "server")
+  stream.meanwhile = function()
+    stream.meanwhile = nil
+    assert(Clock.sleep(Clock.ms(10)))
+  end
+  local kind = ""
+  Poll.run(function()
+    local closing = Poll.spawn(function()
+      assert(ws:send("a"))
+      assert(ws:close())
+    end)
+    -- Within the write of what it sends.
+    assert(Clock.sleep(Clock.ms(1)))
+    local message, why = ws:receive()
+    kind = if message ~= nil then message.kind else tostring(why) end
+    assert(closing:join())
+  end)
+  assert(kind == "close", kind)
+end
+
+--- The answer to the peer's close goes before the sends that wait their turn, which fail.
+local function test_the_peers_close_is_answered_before_waiting_sends()
+  local _time <close> = HeldClock.hold()
+  local stream = peer("\x88\x80\0\0\0\0", { 6 })
+  local ws = WebSocket.over(stream, "server")
+  stream.meanwhile = function()
+    stream.meanwhile = nil
+    assert(Clock.sleep(Clock.ms(10)))
+  end
+  local refused = 0
+  Poll.run(function()
+    local sending: mut {Poll.Task} = {}
+    for i, data in ipairs({ "a", "b", "c" }) do
+      sending[i] = Poll.spawn(function()
+        if (ws:send(data)) == nil then refused = refused + 1 end
+      end)
+    end
+    assert(Clock.sleep(Clock.ms(1)))
+    assert(assert(ws:receive()).kind == "close")
+    for _, task in ipairs(sending) do
+      assert(task:join())
+    end
+  end)
+  assert(refused == 2 and stream.wrote == "\x81\1a\x88\0", stream.wrote)
+end
+
+--- A message of bytes that do not compress is taken at the limit, though it is longer on the wire.
+local function test_compressed_messages_at_the_limit_are_taken()
+  local parts: mut {string} = {}
+  for i = 1, 2000 do
+    parts[i] = Hash.digest("sha256", tostring(i))
+  end
+  local data = table.concat(parts)
+  local sending = peer("", { 1 })
+  local ws = WebSocket.over(sending, "server", { compress = "shared" })
+  assert(ws:send(data, "binary"))
+  assert(#sending.wrote > #data + 10)
+  local other = WebSocket.over(peer(sending.wrote, { 4000 }), "client", { compress = "shared", max_message_bytes = #data })
+  assert(assert(other:receive()).data == data)
+  -- A peer with little memory keeps its stored blocks short.
+  local blocks: mut {string} = {}
+  for at = 1, #data, 120 do
+    local piece = data:sub(at, at + 119)
+    table.insert(blocks, string.pack("<BI2I2", 0, #piece, ~#piece & 0xFFFF) .. piece)
+  end
+  local short = table.concat(blocks) .. "\0"
+  local frame = string.pack(">BBI8", 0xC2, 127, #short) .. short
+  local third = WebSocket.over(peer(frame, { 4000 }), "client", { compress = "shared", max_message_bytes = #data })
+  assert(assert(third:receive()).data == data)
+end
+
+--- A length near the largest integer is past every limit.
+local function test_no_limit_takes_a_length_no_string_has()
+  local ws = WebSocket.over(peer("\x82\x7F" .. string.pack(">i8", math.maxinteger), { 10 }), "client",
+    { max_message_bytes = math.maxinteger })
+  local _, why = ws:receive()
+  assert(why ~= nil and why.code == 1009, tostring(why))
+end
+
+--- A closed socket says so, though no peer ended it.
+local function test_a_socket_closed_here_has_ended()
+  local stream = peer("", { 0 })
+  local ws = WebSocket.over(stream, "client", { timeout_ns = 1 })
+  local ok, why = ws:close()
+  assert(ok == nil and why.kind == "timeout" and ws.ended ~= nil and stream.closed, tostring(why))
+end
+
 local function fuzz_a_socket_reads_any_peer_as_a_plain_reading_does(): Fuzz.Target
   return Fuzz.target({
     name = "websocket frames cut anywhere",
     requires = { "text", "binary", "fragments joined", "a pong", "closed", "failed 1002", "failed 1006", "failed 1007",
-      "failed 1009" },
+      "failed 1009", "gave up and went on" },
     gen = function(src: Fuzz.Source): string
       local side = Fuzz.pick(src, { "server", "client" })
       return Fuzz.pack({ side, Fuzz.pick(src, { "50", "100000", "8", "8" }), draw_cuts(src),
@@ -355,11 +514,92 @@ local function fuzz_a_socket_reads_any_peer_as_a_plain_reading_does(): Fuzz.Targ
       local side: WebSocket.End = if fields[1] == "client" then "client" else "server" end
       local max = assert(math.tointeger(tonumber(fields[2])))
       local text = fields[4]!
-      for _, cuts in ipairs({ cuts_of(fields[3]!), { 1 }, { #text + 1 } }) do
-        local ok, why = reads_as_plain(side, text, max, cuts)
-        if not ok then return false, ("cut by %s: %s"):format(table.concat(cuts, ","), why) end
+      for _, cuts in ipairs({ cuts_of(fields[3]!), { 0 }, { #text + 1 } }) do
+        for _, hurried in ipairs({ false, true }) do
+          local ok, why = reads_as_plain(side, text, max, cuts, hurried)
+          if not ok then
+            return false, ("cut by %s%s: %s"):format(table.concat(cuts, ","), if hurried then ", hurried" else "" end, why)
+          end
+        end
       end
       return true, ""
+    end,
+  })
+end
+
+--- What a socket that takes compressed messages of `max` bytes hears of `text`, cut by `cuts`, and what it wrote.
+local function heard_packed(side: WebSocket.End, compress: WebSocket.Compression, text: string, max: integer,
+                            cuts: {integer}): {string}
+  local stream = peer(text, cuts)
+  local ws = WebSocket.over(stream, side, { max_message_bytes = max, compress = compress })
+  local out: mut {string} = {}
+  while true do
+    local message, why = received(ws, true)
+    if message == nil then
+      table.insert(out, "failed " .. tostring(why.code))
+      break
+    end
+    assert(#message.data <= max, "a message is past the limit")
+    assert(message.kind ~= "text" or utf8.len(message.data) ~= nil, "text is not UTF-8")
+    table.insert(out, line(message.kind, message.code, message.data))
+    if message.kind == "close" then break end
+  end
+  assert(stream.closed, "the stream is left open")
+  table.insert(out, table.concat(frames_of(stream.wrote, side == "client"), "\n"))
+  return out
+end
+
+--- Deflate data no compressor of ours writes: stored blocks, a stream ended within its message with nothing, a byte or
+--- another stream after it, a reference to before the first byte, and a block of the type that is none.
+local BLOCKS <const>: {string} = { "\0\5\0\250\255Hello\0", "\xf3\x48\xcd\xc9\xc9\7\0\0", "\xf3\x48\xcd\xc9\xc9\7\0",
+  "\3\0\3\0\0", "\xf2\0\x11\0\0", "\7", "", "\0" }
+
+local function fuzz_compressed_messages_read_alike_however_cut(): Fuzz.Target
+  return Fuzz.target({
+    name = "websocket compressed frames",
+    requires = { "text", "binary", "failed 1007", "failed 1009" },
+    gen = function(src: Fuzz.Source): string
+      local side: WebSocket.End = if src:int(0, 1) == 0 then "server" else "client" end
+      local compress: WebSocket.Compression = if src:int(0, 1) == 0 then "alone" else "shared" end
+      -- What the other end sends, compressed, and at times frames of other blocks or changed bytes.
+      local sending = peer("", { 1 })
+      local ws = WebSocket.over(sending, if side == "server" then "client" else "server" end, { compress = compress })
+      local out: mut {string} = {}
+      while Fuzz.more(src, #out, 6) do
+        if src:int(0, 6) == 6 then
+          local packed = Fuzz.pick(src, BLOCKS)
+          local frame = draw_frame(src, side == "server", src:int(1, 2), true, packed)
+          table.insert(out, string.char(frame:byte(1)! ~ 0x40) .. frame:sub(2))
+        else
+          local data = Fuzz.pick(src, PIECES):rep(Fuzz.pick(src, { 1, 1, 3, 200 }))
+          assert(ws:send(data, if utf8.len(data) ~= nil then "text" else "binary" end))
+          -- The client's masks are drawn from no seed, so its frames are written again.
+          local frame = assert(plain_frame(sending.wrote, 1, side == "server", math.maxinteger, true))
+          local first = sending.wrote:byte(1)!
+          sending.wrote = ""
+          local size = #frame.payload
+          local mask = if side == "server" then 0x80 else 0 end
+          local head = if size > 125 then string.pack(">BBI2", first, mask | 126, size)
+            else string.pack("BB", first, mask | size) end
+          table.insert(out, head .. (if mask ~= 0 then "\1\2\3\4" .. masked(frame.payload, "\1\2\3\4") else frame.payload end))
+        end
+      end
+      local text = table.concat(out)
+      if src:int(0, 1) == 1 then text = Fuzz.mutate(src, text, 3) end
+      return Fuzz.pack({ side, compress, Fuzz.pick(src, { "100", "300", "100000" }), draw_cuts(src), text })
+    end,
+    check = function(input: string): boolean, string
+      local fields = Fuzz.unpack(input)
+      local side: WebSocket.End = if fields[1] == "client" then "client" else "server" end
+      local compress: WebSocket.Compression = if fields[2] == "shared" then "shared" else "alone" end
+      local max = assert(math.tointeger(tonumber(fields[3])))
+      local text = fields[5]!
+      local whole = heard_packed(side, compress, text, max, { #text + 1 })
+      for _, told in ipairs(whole) do
+        Fuzz.label((told:match("^failed %d+")) or told:match("^%l+") or "wrote nothing")
+      end
+      local trouble = differs("message", heard_packed(side, compress, text, max, cuts_of(fields[4]!)), whole)
+      return trouble == "", trouble
     end,
   })
 end
@@ -367,10 +607,11 @@ end
 local function fuzz_what_one_end_sends_the_other_reads(): Fuzz.Target
   return Fuzz.target({
     name = "websocket messages read back",
-    requires = { "from the client", "from the server", "over 125 bytes", "over 65535 bytes" },
+    requires = { "from the client", "from the server", "over 125 bytes", "over 65535 bytes", "plain", "alone", "shared" },
     gen = function(src: Fuzz.Source): string
-      local fields: mut {string} = { Fuzz.pick(src, { "client", "server" }), draw_cuts(src) }
-      while Fuzz.more(src, #fields - 2, 5) do
+      local fields: mut {string} = { Fuzz.pick(src, { "client", "server" }), draw_cuts(src),
+        Fuzz.pick(src, { "plain", "alone", "shared" }) }
+      while Fuzz.more(src, #fields - 3, 5) do
         local times = Fuzz.pick(src, { 1, 1, 1, 125, 126, 127, 300, 65535, 65536 })
         fields[#fields + 1] = if times == 1 then Fuzz.bytes(src, 20) else Fuzz.pick(src, { "a", "\200" }):rep(times) end
       end
@@ -381,9 +622,12 @@ local function fuzz_what_one_end_sends_the_other_reads(): Fuzz.Target
       local from: WebSocket.End = if fields[1] == "client" then "client" else "server" end
       Fuzz.label("from the " .. from)
       local sending = peer("", { 1 })
-      local ws = WebSocket.over(sending, from)
+      local compress: WebSocket.Compression? = if fields[3] == "alone" then "alone"
+        elseif fields[3] == "shared" then "shared" else nil end
+      Fuzz.label(fields[3]!)
+      local ws = WebSocket.over(sending, from, { compress = compress })
       local want: mut {string} = {}
-      for i = 3, #fields do
+      for i = 4, #fields do
         local data = fields[i]!
         local kind = if utf8.len(data) ~= nil then "text" else "binary" end
         assert(ws:send(data, kind))
@@ -393,7 +637,8 @@ local function fuzz_what_one_end_sends_the_other_reads(): Fuzz.Target
       end
       -- Small cuts of a large stream cost a read a byte.
       local cuts = if #sending.wrote > 4096 then { 4000, 7 } else cuts_of(fields[2]!) end
-      local other = WebSocket.over(peer(sending.wrote, cuts), if from == "client" then "server" else "client" end)
+      local other = WebSocket.over(peer(sending.wrote, cuts), if from == "client" then "server" else "client" end,
+        { compress = compress })
       local got: mut {string} = {}
       while true do
         local message, why = other:receive()

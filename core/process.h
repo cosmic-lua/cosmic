@@ -99,16 +99,15 @@ void cosmic_process_entered (void);
 
 /* Whether the innermost open [`Signal.guard`] has yet to read a
  * SIGHUP, SIGINT or SIGTERM caught since it opened or last read (`child_signal_read`):
- * a wait of core/http.c's asks it each round, so a signal ends a read
- * or an open that no data would. It reads the signal without taking
+ * a wait asks it each round, so a signal ends one that nothing else
+ * would. It reads the signal without taking
  * it, so the guard's holder still sees it. */
 bool cosmic_signal_caught (void);
 
 /* The longest a wait sleeps before it asks again whether a guard caught
  * a signal. A signal that lands between that question and the sleep
  * only sets the guard's flag, so a sleep with no bound could outlast
- * it forever; each slice bounds how late it is seen, as core/http.c's
- * one-second polls and cosmic.child's do. */
+ * it forever; each slice bounds how late it is seen, as cosmic.child's do. */
 #define COSMIC_WAIT_SLICE_MS 100
 
 /* The deadline, on the monotonic clock in milliseconds, of a wait of `timeout`
@@ -516,7 +515,7 @@ COSMIC_SYSCALL(unix_socket, 0);
 COSMIC_SYSCALL(guard_child_signals, 0);
 
 /*
- * --- Closes one open guard. The last close restores the dispositions the first open found and closes the wake pipe; any other hands the waits of core/http.c to the guard now innermost, which has read up to `read_to`. With no guard open it closes nothing.
+ * --- Closes one open guard. The last close restores the dispositions the first open found and closes the wake pipe; any other hands the core's waits to the guard now innermost, which has read up to `read_to`. With no guard open it closes nothing.
  * ---@param read_to integer the stamp the guard innermost after this close last read; unread by the last close
  * ---@return integer|nil stamp the stamp as the guard closed, or nil when the dispositions could not be restored
  * ---@return string error what went wrong, when stamp is nil
@@ -525,7 +524,7 @@ COSMIC_SYSCALL(guard_child_signals, 0);
 COSMIC_SYSCALL(unguard_child_signals, 1);
 
 /*
- * --- The stamp now. When `innermost`, the innermost guard has read it, and the waits of core/http.c are no longer ended by the signals it counts.
+ * --- The stamp now. When `innermost`, the innermost guard has read it, and the core's waits are no longer ended by the signals it counts.
  * ---@param innermost boolean whether the innermost open guard reads it
  * ---@return integer stamp the stamp
  */
@@ -536,6 +535,20 @@ COSMIC_SYSCALL(child_signal_read, 1);
  * ---@return integer fd the descriptor, or -1
  */
 COSMIC_SYSCALL(child_signal_fd, 0);
+
+/*
+ * --- The numbers an epoll instance is on or a set holds ([`cosmic.sys`]'s `epoll_create`, `epoll_ctl` "add", until "del"; every number from 2^20) that were closed (`close`, a socket's close) or made another file's (`dup2`) since the last call, each once, in the order they were: the set keeps a closed descriptor's file while it is open elsewhere, and does not watch a file that took a number it watched, where its `poll` goes by the number. Past 4096 numbers it is false instead: the caller makes its set again, and gives up rather than closes an instance it cannot tell is its own. The read empties the list for the whole process, so one caller keeps it, cosmic/poll.tl's run, and none is public. A forked child starts with its parent's.
+ * ---@param epfd integer the caller's own epoll instance, or -1 for none
+ * ---@return {integer}|boolean closed the numbers, oldest first; true where there are none; false where `epfd` is one of them, or more were closed than are kept, so that the instance is not the caller's to close, and it makes another for all it watches
+ */
+COSMIC_SYSCALL(epoll_closed, 1);
+
+/*
+ * --- Closes the epoll instance `epfd` of the run that made it, a close `epoll_closed` does not tell of, unless its number was closed or made another file's since `epoll_closed` last read them, or more numbers were than are kept: then a program may own it. It takes no memory, so it is not refused any.
+ * ---@param epfd integer the instance, from [`cosmic.sys`]'s `epoll_create`
+ * ---@return boolean closed whether it was closed
+ */
+COSMIC_SYSCALL(epoll_end, 1);
 
 /*
  * --- Whether the innermost open guard has yet to read a signal caught since it opened or last read (`child_signal_read`), as the core's own waits ask: false while no guard is open. It reads the signal without taking it.

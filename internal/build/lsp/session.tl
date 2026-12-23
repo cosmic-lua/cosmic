@@ -46,6 +46,7 @@ local hover = require("internal.build.lsp.hover")
 local lines = require("internal.build.lsp.lines")
 local protocol = require("internal.build.lsp.protocol")
 local publish = require("internal.build.lsp.publish")
+local reboot = require("internal.build.reboot")
 local source = require("internal.build.lsp.source")
 
 local record session
@@ -97,7 +98,7 @@ local record session
     --- the tool was not checked against the tree: one message a session.
     mut told_outside: boolean
     reenter: (function(root: string, state: function(): handoff.Session): integer?)?
-    --- Whether the person was shown that a rebuild failed: one message a session.
+    --- Whether the last check or rebuild of the tool failed, which the person was shown once for each run of failures.
     mut told_stale: boolean
     --- The messages a predecessor read and did not handle, framed, which the stream gives first
     --- ([`session.handed`]).
@@ -531,10 +532,16 @@ local function reentering(s: Session, body: string, unanswered: function(): stri
   local code = reenter(s.root, function(): handoff.Session
     return handed_of(s, protocol.frame(body) .. unanswered())
   end)
-  if code == nil or s.told_stale then return nil end
+  if code == nil then
+    s.told_stale = false
+    return nil
+  end
+  if s.told_stale then return nil end
   s.told_stale = true
-  return "cosmic: the tool is older than the tree and could not be rebuilt (exit " .. tostring(code) ..
-    "; the server's log says why): it goes on with its own code, which stages nothing, until the tree builds"
+  local staged = if reboot.unchecked(s.root) then ", which stages nothing," else "" end
+  return "cosmic: the tool could not be rebuilt from the checkout it was built from (exit " .. tostring(code) ..
+    "; the server's log says why): it goes on as it is" .. staged .. " and tries again at a save, once the checkout has " ..
+    "changed or two minutes have passed"
 end
 
 --- The messages to send in reply to the message `body`, encoded, and what to show the person of a
@@ -558,7 +565,8 @@ local function answers(s: Session, body: string, unanswered: function(): string)
         shown = s.root .. " is not built yet, so its modules " ..
           "are not found and nothing is checked: run `cosmic test` (or `cosmic build`) there"
       else
-        shown = source.unchecked(s.checker.source)
+        -- Where a rebuild failed, that is why the tree is unchecked, and it was said ([`reentering`]).
+        if not s.told_stale then shown = source.unchecked(s.checker.source) end
         if shown ~= nil then s.err("cosmic: lsp: " .. shown) end
       end
       if shown ~= nil then

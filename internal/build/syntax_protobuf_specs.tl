@@ -37,8 +37,9 @@ local record ProtobufSpecs
 
   --- What a compile splices into `source`, the text `module` of `build` was read from: each call's functions, put
   --- after the call's table. None for a source with no such call, or that the compiler would refuse anyway. Where a
-  --- call cannot be resolved, none, and the refusal and the call's line.
-  splices: function(build: Driver.Build, module: string, file: string, source: string): Found
+  --- call cannot be resolved, none, and the refusal and the call's line. A text that does not parse has none, but with
+  --- `recovered`, for the calls in what the parser recovers of it.
+  splices: function(build: Driver.Build, module: string, file: string, source: string, recovered?: boolean): Found
 end
 
 local type Type = Types.Type
@@ -583,19 +584,19 @@ local function functions_of(g: Gen, planned: {Planned}): string
     "pb_b.close(pb_o)" end
   -- A record of no fields has nothing to read of its value.
   local value = if #planned == 0 and not g.keeps then "_pb_v" else "pb_v" end
-  local write = ("(function(): function(%s, into?: %s.Writing): string?, string " ..
+  local write = ("(function(): function(%s, into?: %s.Writing): (string) | (nil, %s.Failed) " ..
     "local pb_b <const> = %s.build " ..
-    "local function pb_write(%s: %s, pb_into?: %s.Writing): string?, string " ..
-    "local pb_o = pb_b.writer(pb_into) %s return %s end return pb_write end)()"):format(R, S, S, value, R, S,
+    "local function pb_write(%s: %s, pb_into?: %s.Writing): (string) | (nil, %s.Failed) " ..
+    "local pb_o = pb_b.writer(pb_into) %s return %s end return pb_write end)()"):format(R, S, S, S, value, R, S, S,
       table.concat(writes, " "), close)
-  local read = ("(function(): function(%s.Message, lenient?: boolean): %s?, string " ..
+  local read = ("(function(): function(%s.Message, lenient?: boolean): (%s) | (nil, %s.Failed) " ..
     "local pb_b <const> = %s.build " ..
     "local pb_p <const> = pb_b.plan({ %s }, { %s }) " ..
     "local pb_e <const>: {integer: function(integer): boolean} = { %s } " ..
-    "local function pb_read(pb_m: %s.Message, pb_l?: boolean): %s?, string " ..
+    "local function pb_read(pb_m: %s.Message, pb_l?: boolean): (%s) | (nil, %s.Failed) " ..
     "local pb_r = pb_b.open(pb_m, pb_p, pb_e, %s, pb_l == true) %s " ..
-    "local pb_t: %s = { %s } return pb_b.done(pb_r, pb_t) end return pb_read end)()"):format(S, R, S,
-      table.concat(wires, ", "), table.concat(names, ", "), table.concat(named, ", "), S, R, tostring(g.keeps),
+    "local pb_t: %s = { %s } return pb_b.done(pb_r, pb_t) end return pb_read end)()"):format(S, R, S, S,
+      table.concat(wires, ", "), table.concat(names, ", "), table.concat(named, ", "), S, R, S, tostring(g.keeps),
       table.concat(needed, " "), R, table.concat(reads, ", "))
   return ", " .. write .. ", " .. read
 end
@@ -769,7 +770,8 @@ local function calls_of(chunk: Ast.Chunk, schema: string, pattern: string): {Mat
   return calls, ""
 end
 
-function ProtobufSpecs.splices(build: Driver.Build, module: string, file: string, source: string): ProtobufSpecs.Found
+function ProtobufSpecs.splices(build: Driver.Build, module: string, file: string, source: string,
+                               recovered?: boolean): ProtobufSpecs.Found
   local none: {RecordCalls.Splice} = {}
   local nothing: ProtobufSpecs.Found = { splices = none, refusal = "", line = 0 }
   if not ProtobufSpecs.mentions(source) then return nothing end
@@ -798,7 +800,7 @@ function ProtobufSpecs.splices(build: Driver.Build, module: string, file: string
   end
   build:lower({ module })
   local outcome = build:result(module, false)
-  if outcome == nil or outcome.broken then return nothing end
+  if outcome == nil or (outcome.broken and recovered ~= true) then return nothing end
   local chunk = outcome.chunk
   local aliases = RecordCalls.required(chunk)
   local schema = aliases[SCHEMA]

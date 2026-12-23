@@ -33,9 +33,8 @@ conflict with the parent's squash.
    worktree's commits.
 4. `bin/zig build boot` there: the host's core, taken from a release
    where the tree's C is the pinned release's
-   ([`internal/build/seeded_boot.tl`]; `COSMIC_BOOT_SEED=0` builds the core, `pin`
-   asks the network nothing, and `newest` also tries the newest release), and the
-   tree, which is all the loop below runs. Copying an existing cosmic
+   ([`internal/build/seeded_boot.tl`]; `COSMIC_BOOT_SEED=0` builds the core, and
+   `pin` asks the network nothing), and the tree, which is all the loop below runs. Copying an existing cosmic
    executable is not a substitute. That tool carries the host's core
    alone; `cosmic build` of a portable program (`--host` needs none) runs
    `bin/zig build boot -Dboot-cores=all` itself, once, and goes on (with
@@ -100,7 +99,7 @@ conflict with the parent's squash.
 - a change to how the running tool rebuilds itself (`internal/build/reboot`,
   `internal/build/identity`, the seed, the startup handshake): `ci/run-local build
   self-rebuild`. It boots a candidate and runs CI's self-rebuild fixtures
-  on it, as only the full run-local does otherwise; about 3 minutes after the
+  on it, as only the full run-local does otherwise; about 2 minutes after the
   build ([`ci/README.md`]).
 - a scripted edit (`sed`, a string replace) says nothing where its text is
   not found, and `cosmic fix` may have laid that text out anew since you
@@ -405,7 +404,7 @@ the guide examples in `doc/guides/` are checked while the tool boots, with
 the seed's checker, so an example cannot show a checker rule or a language
 change until the pin moves to a release that has it.
 a change to what the generator in [`lang/codegen.tl`] writes also differs from
-the seed, which the bridge refuses unless the change adds `lang/SEED_DIFFERS`
+the seed, which the bridge refuses unless the change adds [`lang/SEED_DIFFERS`]
 naming, one a line, each seed source whose Lua differs ([`lang/codegen.tl`], ...):
 source paths, no comments. a difference in a file not listed still fails the
 boot, as does a listed file that does not differ; the pin move that takes a
@@ -453,4 +452,5 @@ the tool named can be older than the tree's generator.
 [`internal/build/vendor_libs.tl`]: ../internal/build/vendor_libs.tl
 [`internal/build/zig.tl`]: ../internal/build/zig.tl
 [`lang/codegen.tl`]: ../lang/codegen.tl
+[`lang/SEED_DIFFERS`]: ../lang/SEED_DIFFERS
 [`Proc.find`]: ../cosmic/proc.tl

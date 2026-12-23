@@ -154,7 +154,7 @@ function Example.lines()
       end
     end
   end
-  assert(lines:failure() == "", lines:failure())
+  assert(lines:failure() == nil, lines:failure())
   print(out:result())
   assert(out:result() == '{"level":"warn"}\n')
 end

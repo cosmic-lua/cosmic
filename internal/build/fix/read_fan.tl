@@ -1,9 +1,9 @@
---- Reads Teal files in copies of the process ([`internal.build.fix.memo_fan`]) for `cosmic fix`: what
+--- Reads Teal files in copies of the process ([`internal.build.memo_fan`]) for `cosmic fix`: what
 --- [`internal.build.fix.read`] reads off each, kept in the check memo ([`internal.build.check_memo`]) under the key the run
 --- looks it up by. A cold run over the tree otherwise parses and reads its 1800 files one after another in one process,
 --- some 22 s on four cores, which the copies cut to some 7 s.
 local FixRead = require("internal.build.fix.read")
-local MemoFan = require("internal.build.fix.memo_fan")
+local MemoFan = require("internal.build.memo_fan")
 local ReadMemo = require("internal.build.fix.read_memo")
 local Sqlite = require("cosmic.sqlite")
 local SyntaxNode = require("internal.build.syntax_node")

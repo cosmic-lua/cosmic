@@ -103,6 +103,14 @@ local record Store
     version: string
   end
 
+  --- A module's file and its text, from [`Store.module_source`].
+  record Source
+    --- The file, by its path from the root of the tree it was built in.
+    file: string
+    --- The file's Teal.
+    text: string
+  end
+
   --- A module [`Store.seal`] is handed rather than finds: what a row of
   --- the store holds of one, its compiled chunk and its source.
   record Extra
@@ -308,6 +316,26 @@ end
 --- asks about the shipped tables (`docs`, `uses`, `catalog`) queries.
 function Store.databases(): {Sqlite.Handle}
   return borrowed()
+end
+
+--- The module `name` as the first database in search order holds it: the
+--- file it was compiled from and its Teal source, which an uncaught error's
+--- line is read from ([`Errors.position`]). Nil where none holds it with its
+--- source.
+function Store.module_source(name: string): Store.Source?
+  local found = store.observed_as({ name }, function(): {Store.Source}
+    for _, handle in ipairs(borrowed()) do
+      local rows, _ = handle:rows(
+        "SELECT ifnull(file, path), inflate(source) FROM main.modules WHERE path = ?1 AND length(source) > 0",
+        { { text = name } })
+      local row = if rows ~= nil then rows[1] else nil end
+      if row ~= nil then
+        return { { file = row:text(1), text = row:bytes(2) } }
+      end
+    end
+    return {}
+  end)
+  return found[1]
 end
 
 --- One time zone's TZif file (RFC 8536), by IANA name, from the copy
@@ -630,7 +658,7 @@ local function write_database(names: {string}, file: string, main: string?,
   end
   local out, open_trouble = Sqlite.open(file, { writable = true })
   if out == nil then
-    return false, file .. ": " .. tostring(open_trouble)
+    return false, tostring(open_trouble)
   end
   local db: Handle = out
   local function fill(): boolean, string

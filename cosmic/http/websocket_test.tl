@@ -228,11 +228,11 @@ local function frame(opcode: integer, payload: string, fin?: boolean, bare?: boo
   return head .. key .. table.concat(masked)
 end
 
---- The close code the server answers `frames` with, after the handshake.
-local function closed_with(frames: string, opts?: WebSocket.AcceptOptions): integer
+--- The close code the server answers `frames` with, after the handshake with the header lines `extra`.
+local function closed_with(frames: string, opts?: WebSocket.AcceptOptions, extra?: string): integer
   local code = -1
   local troubles = assert(Server.serving({ handle = echo(opts) }, function(address: Net.Address)
-    local p <close> = raw_peer(address, handshake("/") .. frames)
+    local p <close> = raw_peer(address, handshake("/", extra) .. frames)
     assert(p:head() == 101)
     local opcode, payload = p:frame()
     assert(opcode == 0x8, "the server sent opcode " .. tostring(opcode) .. ", not a close")
@@ -524,6 +524,195 @@ local function test_a_close_as_a_ping_waits_its_turn_still_hears_the_client()
   end))
   assert(#troubles == 0, table.concat(troubles, "\n"))
   assert(kind == "close", tostring(kind))
+end
+
+--- A receive that runs out of its own time, or is cancelled, within a message leaves the next to get it whole.
+local function test_a_receive_out_of_time_keeps_the_socket_and_what_came()
+  local _time <close> = HeldClock.hold()
+  local got: mut {string} = {}
+  local handle = function(req: Server.Request): Server.Reply
+    return WebSocket.accept(req, function(ws: WebSocket.Socket)
+      local started = Clock.monotonic_ns()
+      local message, why = ws:receive(Clock.ms(100))
+      assert(message == nil and why.kind == "timeout" and ws.ended == nil, tostring(why))
+      assert(Clock.monotonic_ns() - started == Clock.ms(100))
+      local waiting = Poll.spawn(function()
+        local cut, cut_why = ws:receive()
+        assert(cut == nil and cut_why.kind == "cancelled" and ws.ended == nil, tostring(cut_why))
+      end)
+      assert(Clock.sleep(Clock.ms(100)))
+      waiting:cancel()
+      assert(waiting:join())
+      assert(ws:send("go on"))
+      got[1] = assert(ws:receive(Clock.seconds(5))).data
+      -- With no time to wait, only what has come.
+      local none, none_why = ws:receive(0)
+      assert(none == nil and none_why.kind == "timeout" and ws.ended == nil, tostring(none_why))
+    end)
+  end
+  local troubles = assert(Server.serving({ handle = handle }, function(address: Net.Address)
+    local p <close> = raw_peer(address, handshake("/") .. frame(0x1, "in ", false) .. frame(0x0, "two"):sub(1, 7))
+    assert(p:head() == 101)
+    local opcode, payload = p:frame()
+    assert(opcode == 0x1 and payload == "go on")
+    assert(p.conn:write(frame(0x0, "two"):sub(8)))
+    opcode = p:frame()
+    assert(opcode == 0x8)
+    assert(p.conn:write(frame(0x8, "\3\232")))
+  end))
+  assert(#troubles == 0, table.concat(troubles, "\n"))
+  assert(got[1] == "in two", tostring(got[1]))
+end
+
+--- A server that asks often, for less than `timeout_ns` at a time, still finds a silent client gone.
+local function test_short_receives_still_ping_and_close_a_silent_peer()
+  local _time <close> = HeldClock.hold()
+  local why: Failure? = nil
+  local handle = function(req: Server.Request): Server.Reply
+    return WebSocket.accept(req, function(ws: WebSocket.Socket)
+      while ws.ended == nil do
+        local message, failure = ws:receive(Clock.ms(30))
+        assert(message == nil and failure.kind == "timeout", tostring(failure))
+      end
+      why = ws.ended
+    end, { timeout_ns = Clock.ms(200) })
+  end
+  local troubles = assert(Server.serving({ handle = handle }, function(address: Net.Address)
+    local p <close> = raw_peer(address, handshake("/"))
+    assert(p:head() == 101)
+    local started = Clock.monotonic_ns()
+    local opcode, _ = p:frame()
+    assert(opcode == 0x9, tostring(opcode))
+    assert(not p:fill(#p.buf + 1), "the server closes the connection")
+    assert(Clock.monotonic_ns() - started <= Clock.ms(500))
+  end))
+  assert(#troubles == 0, table.concat(troubles, "\n"))
+  assert(assert(why).kind == "timeout", tostring(why))
+end
+
+--- A task that receives now and then finds a close under way in another, waits for it, and is told it ended.
+local function test_a_receive_during_a_close_waits_for_it()
+  local _time <close> = HeldClock.hold()
+  local kinds: mut {string} = {}
+  local handle = function(req: Server.Request): Server.Reply
+    return WebSocket.accept(req, function(ws: WebSocket.Socket)
+      local closing = Poll.spawn(function()
+        assert(ws:close())
+      end)
+      assert(Clock.sleep(Clock.ms(50)))
+      local _, early = ws:receive(Clock.ms(10))
+      kinds[1] = tostring(assert(early).kind)
+      local message, why = ws:receive()
+      assert(message == nil and ws.ended ~= nil and why.kind ~= "timeout", tostring(why))
+      assert(closing:join())
+    end)
+  end
+  local troubles = assert(Server.serving({ handle = handle }, function(address: Net.Address)
+    local p <close> = raw_peer(address, handshake("/"))
+    assert(p:head() == 101)
+    local opcode = p:frame()
+    assert(opcode == 0x8)
+    assert(Clock.sleep(Clock.ms(500)))
+    assert(p.conn:write(frame(0x8, "\3\232")))
+    assert(not p:fill(#p.buf + 1))
+  end))
+  assert(#troubles == 0, table.concat(troubles, "\n"))
+  assert(kinds[1] == "timeout", tostring(kinds[1]))
+end
+
+--- A cancelled close ends the socket at once and says so, whether it reads the peer's answer or another task does.
+local function test_a_cancelled_close_ends_the_socket_at_once()
+  local _time <close> = HeldClock.hold()
+  for _, heard_by_another in ipairs({ false, true }) do
+    local seen = ""
+    local handle = function(req: Server.Request): Server.Reply
+      return WebSocket.accept(req, function(ws: WebSocket.Socket)
+        local started = Clock.monotonic_ns()
+        local receiving = if heard_by_another then Poll.spawn(function()
+          local message = ws:receive()
+          assert(message == nil)
+        end) else nil end
+        assert(Clock.sleep(Clock.ms(5)))
+        local closing = Poll.spawn(function()
+          local ok, why = ws:close()
+          assert(ok == nil and why.kind == "cancelled", tostring(why))
+          seen = "cancelled"
+        end)
+        assert(Clock.sleep(Clock.ms(10)))
+        closing:cancel()
+        assert(closing:join())
+        if receiving ~= nil then assert(receiving:join()) end
+        assert(ws.ended ~= nil and Clock.monotonic_ns() - started < Clock.seconds(1))
+      end)
+    end
+    local troubles = assert(Server.serving({ handle = handle }, function(address: Net.Address)
+      local p <close> = raw_peer(address, handshake("/"))
+      assert(p:head() == 101)
+      local opcode = p:frame()
+      assert(opcode == 0x8)
+      assert(not p:fill(#p.buf + 1))
+    end))
+    assert(#troubles == 0, table.concat(troubles, "\n"))
+    assert(seen == "cancelled")
+  end
+end
+
+--- Messages are compressed where both ends ask for it, as each asks, and go as they are where one does not.
+local function test_compression_is_agreed_on_in_the_handshake()
+  local text = ("a line that is much like the next\n"):rep(200)
+  local both: {WebSocket.Compression} = { "alone", "shared" }
+  for _, served in ipairs(both) do
+    local troubles = assert(Server.serving({ handle = echo({ compress = served }) }, function(address: Net.Address)
+      for _, asked in ipairs(both) do
+        local ws = assert(WebSocket.connect(url(address, "/"), { compress = asked }))
+        assert(ws.codec ~= nil)
+        for _ = 1, 3 do
+          assert(ws:send(text) and ws:send("\255\0", "binary") and ws:send(""))
+          assert(assert(ws:receive()).data == text and assert(ws:receive()).data == "\255\0" and assert(ws:receive()).data == "")
+        end
+        assert(ws:close())
+      end
+      local plain = assert(WebSocket.connect(url(address, "/")))
+      assert(plain.codec == nil)
+      assert(plain:send(text))
+      assert(assert(plain:receive()).data == text)
+      assert(plain:close())
+      local p <close> = raw_peer(address, handshake("/", "Sec-WebSocket-Extensions: permessage-deflate; client_max_window_bits\r\n") ..
+          frame(0x41, "\xf2\x48\xcd\xc9\xc9\7\0") .. frame(0x41, "\xf2\x48\xcd\xc9\xc9\7\0"))
+      assert(p:head() == 101)
+      local _, first = p:frame()
+      local _, second = p:frame()
+      -- "Hello" alone is no shorter compressed, and goes as it is; after another it is.
+      if served == "alone" then
+        assert(first == "Hello" and second == "Hello")
+      else
+        assert(#second <= 5 and #second < #first and second ~= "Hello", second)
+      end
+    end))
+    assert(#troubles == 0, table.concat(troubles, "\n"))
+  end
+  local troubles = assert(Server.serving({ handle = echo() }, function(address: Net.Address)
+    local ws = assert(WebSocket.connect(url(address, "/"), { compress = "shared" }))
+    assert(ws.codec == nil)
+    assert(ws:send(text))
+    assert(assert(ws:receive()).data == text)
+    assert(ws:close())
+  end))
+  assert(#troubles == 0, table.concat(troubles, "\n"))
+end
+
+--- A small message that inflates past the limit is refused, and a frame marked compressed where it may not be.
+local function test_a_compressed_message_is_held_to_the_limit_and_the_agreement()
+  local packed = "\xf2\x48\xcd\xc9\xc9\7\0"
+  local offer = "Sec-WebSocket-Extensions: permessage-deflate\r\n"
+  local agreed: WebSocket.AcceptOptions = { compress = "shared", max_message_bytes = 8 }
+  assert(closed_with(frame(0x42, "\x4a\x4c\x84\2\0"), agreed, offer) == 1009, "nine bytes")
+  assert(closed_with(frame(0x40, packed), agreed, offer) == 1002, "a continuation")
+  assert(closed_with(frame(0x49, ""), agreed, offer) == 1002, "a ping")
+  assert(closed_with(frame(0x61, packed), agreed, offer) == 1002, "another reserved bit")
+  assert(closed_with(frame(0x41, "\7"), agreed, offer) == 1007, "no deflate data")
+  assert(closed_with(frame(0x41, packed), agreed) == 1002, "a client that offered none")
+  assert(closed_with(frame(0x41, packed), nil, offer) == 1002, "a server that took none")
 end
 
 --- Sockets leave the rest of the server's connections to requests.

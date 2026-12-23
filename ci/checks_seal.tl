@@ -40,7 +40,7 @@ function ChecksSeal.seal(path: string, since_s?: integer): ChecksSeal.Said
   end
   local db, opened = Sqlite.open(path, { writable = true })
   if db == nil then
-    return { code = 1, out = "", err = "checks-seal: " .. path .. ": " .. tostring(opened) .. "\n" }
+    return { code = 1, out = "", err = "checks-seal: " .. path .. ": " .. opened.message .. "\n" }
   end
   local function refused(why: string): ChecksSeal.Said
     local _, _ = db:close()
