@@ -61,7 +61,12 @@ local record rules
     --- `isolate` file, and only where no grant is a directory or a socket
     --- not granted `u`, since nothing else tells the granted socket from
     --- the root's others). A grant on a directory reaches what is beneath
-    --- it.
+    --- it, so a grant beneath another takes nothing away: a cap does. Only
+    --- under `isolate` file does one that may not be written, or not run,
+    --- hold its path so beneath one that may (not one shown there `from`
+    --- elsewhere), and the directories between
+    --- the two may then not be renamed or removed, and a file renamed out
+    --- of one is copied (EXDEV), as with those above a cap.
     letters: string
     --- The host's path, when it differs from `path`: the program sees this
     --- file or directory under another name. Needs `isolate` file.
