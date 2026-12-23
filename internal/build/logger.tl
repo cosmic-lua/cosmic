@@ -12,7 +12,13 @@ local record Holding
   mut lines?: mut {string}
 end
 
+--- Why the first write to stdout that did not go was lost ([`logger.out`]), or nil where every one went.
+local record Losing
+  mut why?: string
+end
+
 local holding: Holding = {}
+local losing: Losing = {}
 
 --- What [`logger.hold`] returns: the hold ends as a `<close>` local of it does.
 local class Held
@@ -39,12 +45,42 @@ local record logger
   --- another program reads (`cosmic test --list`), which it then writes itself.
   mut said_to: integer
   type Held = Held
+  out: function(text: string): boolean, string
+  verdict: function(verb: string, code: integer): integer
   hold: function(): Held
   settle: function(line: string): boolean, string
   summary: function(verb: string, detail: string): boolean, string
 end
 
 logger.said_to = Fs.stdout
+
+--- Writes `text` to stdout, as given. False and why where the bytes did not all go, which [`logger.verdict`] says of
+--- the run too, so a caller with nothing to stop may ignore it.
+function logger.out(text: string): boolean, string
+  local wrote, why = Fs.put(Fs.stdout, text)
+  if wrote then return true, "" end
+  losing.why = losing.why or tostring(why)
+  return false, tostring(why)
+end
+
+--- The exit code of a run of `verb` that ended with `code`: 5 and a complaint where it would pass, but a write to
+--- stdout was lost, since a result cut by a full disk or a closed pipe is no whole one. A run that did not pass keeps
+--- its own code, and the loss is said beside it, unless the code is 5: that run has said what it could not do.
+function logger.verdict(verb: string, code: integer): integer
+  local why = losing.why
+  losing.why = nil
+  if why == nil or code == 5 then return code end
+  logger.log:complain(verb .. ": standard output: " .. why)
+  return if code == 0 then 5 else code end
+end
+
+--- `line` where the logger says: stdout, or stderr, where a lost line is no lost result.
+local function put(line: string): boolean, string
+  if logger.said_to == Fs.stdout then return logger.out(line .. "\n") end
+  local wrote, why = Fs.put(logger.said_to, line .. "\n")
+  if not wrote then return false, tostring(why) end
+  return true, ""
+end
 
 --- The logger of a program, which writes a line as it is.
 local raw <const> = Log.new("cosmic")
@@ -57,9 +93,7 @@ logger.log = {
       held[#held + 1] = line
       return true, ""
     end
-    local wrote, why = Fs.put(logger.said_to, line .. "\n")
-    if not wrote then return false, tostring(why) end
-    return true, ""
+    return put(line)
   end,
   complain = function(self: Log.Logger, line: string): boolean, string
     return raw.complain(self, TerminalText.lines(line))
@@ -76,8 +110,8 @@ end
 
 --- Writes `line` where the logger says, in place of every line held.
 function logger.settle(line: string): boolean, string
-  local wrote, why = Fs.put(logger.said_to, line .. "\n")
-  if not wrote then return false, tostring(why) end
+  local wrote, why = put(line)
+  if not wrote then return false, why end
   if holding.lines ~= nil then holding.lines = {} end
   return true, ""
 end

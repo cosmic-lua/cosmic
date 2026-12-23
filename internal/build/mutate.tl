@@ -1025,7 +1025,7 @@ function mutate.run(options: mutate.Options): integer
     end
   end
   if #chosen == 0 then
-    print(options.file .. ": no refusal to mutate")
+    logger.log:say(options.file .. ": no refusal to mutate")
     return 0
   end
   local stages: Stages = { list = {}, named = #options.selectors > 0, unproven = false }
@@ -1088,7 +1088,7 @@ function mutate.run(options: mutate.Options): integer
     local went, trouble = run_stages(work, chosen, guard, function(verdict: mutate.Verdict)
       counts[verdict.kind] = (counts[verdict.kind] or 0) + 1
       if PASSES[verdict.kind] ~= true then code = 1 end
-      print(mutate.line(options.file, verdict))
+      logger.log:say(mutate.line(options.file, verdict))
       done = done + 1
       local _, _ = logger.summary("test", "--mutate: " .. tostring(done) .. " of " .. tostring(#chosen) .. " done")
     end)

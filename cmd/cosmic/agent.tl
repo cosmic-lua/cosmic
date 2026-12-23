@@ -1283,6 +1283,11 @@ local function sessions(r: Run, got: Flags.Parsed): integer
   return bare.written(r.complain, r.io.out(table.concat(lines)))
 end
 
+--- Writes `text` and its newline, all that a command prints, to standard output: the command's exit code.
+local function printed(r: Run, text: string): integer
+  return bare.written(r.complain, r.io.out(text .. "\n"))
+end
+
 --- `cosmic agent show`: a kept session as Markdown, the newest in this directory or the one `--session` names.
 local function show(r: Run, got: Flags.Parsed): integer
   if #got.words > 0 then
@@ -1319,8 +1324,7 @@ local function show(r: Run, got: Flags.Parsed): integer
     r.complain("show: " .. read_why)
     return bare.undone
   end
-  say(r.io, (Show.session(history, { most_lines = if got.set["--full"] == true then nil else 40 end }):gsub("\n$", "")))
-  return bare.ok
+  return printed(r, (Show.session(history, { most_lines = if got.set["--full"] == true then nil else 40 end }):gsub("\n$", "")))
 end
 
 local function prompt(r: Run, got: Flags.Parsed): integer
@@ -1356,8 +1360,7 @@ local function prompt(r: Run, got: Flags.Parsed): integer
   for _, t in ipairs(tools) do
     parts[#parts + 1] = "<tool name=\"" .. t.name .. "\">\n" .. Tools.described(t, commands) .. "\n</tool>"
   end
-  say(r.io, table.concat(parts, "\n\n"))
-  return bare.ok
+  return printed(r, table.concat(parts, "\n\n"))
 end
 
 --- Removes the commands' kept home, made writable first where a tool
@@ -1375,8 +1378,7 @@ local function clear_home(r: Run): integer
     r.complain("policy: " .. home .. ": " .. tostring(why))
     return bare.undone
   end
-  say(r.io, "removed " .. home)
-  return bare.ok
+  return printed(r, "removed " .. home)
 end
 
 local function policy(r: Run, got: Flags.Parsed): integer
@@ -1391,8 +1393,7 @@ local function policy(r: Run, got: Flags.Parsed): integer
       r.complain("policy: " .. why)
       return bare.refused
     end
-    say(r.io, "--sandbox off: no sandbox; the tools have your user's rights")
-    return bare.ok
+    return printed(r, "--sandbox off: no sandbox; the tools have your user's rights")
   end
   local merged, merged_why = Sandbox.union(p)
   if merged == nil then
@@ -1400,16 +1401,13 @@ local function policy(r: Run, got: Flags.Parsed): integer
     return bare.undone
   end
   -- The grants below hold Host.bash; without --commands the worker runs no program, however much x they give.
-  if got.set["--commands"] == true then
-    say(r.io, "programs: Host.bash runs those the grants below let it run (x)")
-  else
-    say(r.io, "programs: none run without --commands: the sandbox lets no file but cosmic's own run, " ..
-        "whatever x the grants below give")
-  end
+  local programs = if got.set["--commands"] == true then "Host.bash runs those the grants below let it run (x)"
+    else "none run without --commands: the sandbox lets no file but cosmic's own run, whatever x the grants below give" end
+  local lines: mut {string} = { "programs: " .. programs }
   for _, line in ipairs(Policy.describe(merged, sandbox_home(r))) do
-    say(r.io, line)
+    lines[#lines + 1] = line
   end
-  return bare.ok
+  return printed(r, table.concat(lines, "\n"))
 end
 
 --- `cosmic agent worker`: the process the `run` tool sends its snippets to ([`cmd.cosmic.agent_worker`]), required here
@@ -1992,7 +1990,7 @@ verb.spec = {
   run = function(argv: {string}): integer return verb.run(argv) end,
   bare = true,
   takes = "ask, chat, resume, rpc, serve, sessions, show, prompt, policy or worker, and its options",
-  exits = "`agent` prints the model's words or its events, and nothing after; it exits 0 when it did what was asked, 1 when a turn was stopped or spent its budget, or there is no session to show, 2 when it refuses its command line, 5 when a request failed, a file or the sessions database could not be read, a session could not start, or the list of sessions could not be written.",
+  exits = "`agent` prints the model's words or its events, and nothing after; it exits 0 when it did what was asked, 1 when a turn was stopped or spent its budget, or there is no session to show, 2 when it refuses its command line, 5 when a request failed, a file or the sessions database could not be read, a session could not start, or what `sessions`, `show`, `prompt` or `policy` prints could not be written.",
   passthrough = "its output is the model's words, so its exit status is the verdict (cmd/cosmic/agent_test.tl)",
 }
 

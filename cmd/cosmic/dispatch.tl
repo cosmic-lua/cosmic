@@ -623,7 +623,7 @@ function Dispatch.main(argv: {string}): integer
   if word == "--version" then
     -- Which build this is, with no tree and no staleness: the digest
     -- the release that published it records.
-    return require("cmd.cosmic.version").run(argv)
+    return logger.verdict("--version", require("cmd.cosmic.version").run(argv))
   end
   if word == "--standalone" then
     -- One file against this binary's own standard library: no tree is
@@ -809,7 +809,7 @@ function Dispatch.main(argv: {string}): integer
         code = stale
       end
     end
-    return code
+    return logger.verdict(verb, code)
   end
   if verb:sub(1, 1) == "-" then
     local retired = RETIRED_FLAGS[verb]
