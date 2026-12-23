@@ -76,7 +76,7 @@ local function with_proxy(opts: Settings, body: function(port: integer, dialed: 
         status = function(): string return "the status page\n" end,
         home = function(): string return "the home page" end,
         own = function(host: string): boolean return host == "laptop" end,
-        stats = opts.stats, timeouts = { idle = opts.idle, head = opts.head },
+        stats = opts.stats, timeouts = { idle_ns = opts.idle, head_ns = opts.head },
       })
     end, function(port: integer) body(port, dialed, logged) end)
   end)

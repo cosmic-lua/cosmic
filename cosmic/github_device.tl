@@ -54,7 +54,7 @@ local record GithubDevice
     --- Where the person enters it: `https://github.com/login/device`.
     verification_uri: string
     --- Seconds until both codes stop working (900).
-    expires_in: integer
+    expires_in_seconds: integer
     --- The fewest seconds between two polls (5): longer once GitHub asks to slow down.
     mut interval_seconds: integer
   end
@@ -136,7 +136,7 @@ end
 local function token_of(got: Http.Reply, now: integer): (GithubDevice.Token) | (nil, Failure)
   local made, why = Oauth.tokens(got)
   if made == nil then return nil, Failure.within(why, "github") end
-  local expires, refresh_expires = made.expires_in, made.refresh_expires_in
+  local expires, refresh_expires = made.expires_in_seconds, made.refresh_expires_in_seconds
   return {
     token = made.access_token,
     refresh = made.refresh_token,
@@ -160,7 +160,7 @@ function GithubDevice.start(client_id: string, opts: GithubDevice.Options): (Git
     return refuse("the device code reply has no codes" .. (if err ~= nil then ": " .. err else "" end))
   end
   return { device_code = device, user_code = user, verification_uri = uri,
-    expires_in = Json.integer_of(got["expires_in"]) or 900, interval_seconds = Json.integer_of(got["interval"]) or 5 }
+    expires_in_seconds = Json.integer_of(got["expires_in"]) or 900, interval_seconds = Json.integer_of(got["interval"]) or 5 }
 end
 
 --- Asks once whether the person entered the code of `device_code`: a token where they did, nothing yet where they

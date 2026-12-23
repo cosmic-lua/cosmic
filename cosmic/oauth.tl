@@ -75,12 +75,12 @@ local record Oauth
     token_type?: string
     --- Seconds the access token lasts, from the reply: nil where it
     --- does not say, or says a number that is not a whole one above 0.
-    expires_in?: integer
+    expires_in_seconds?: integer
     --- The refresh token, where the reply gave one.
     refresh_token?: string
     --- Seconds the refresh token lasts, where the reply says
     --- (`refresh_token_expires_in`, as GitHub sends).
-    refresh_expires_in?: integer
+    refresh_expires_in_seconds?: integer
     --- The scopes granted, where the reply names them.
     scopes?: {string}
     --- The ID token of an OpenID Connect reply.
@@ -194,8 +194,8 @@ function Oauth.tokens(got: Http.Reply): (Oauth.Tokens) | (nil, Failure)
     end
     scopes = list
   end
-  return { access_token = access, token_type = kind, expires_in = positive("expires_in"),
-    refresh_token = Json.string_of(object["refresh_token"]), refresh_expires_in = positive("refresh_token_expires_in"),
+  return { access_token = access, token_type = kind, expires_in_seconds = positive("expires_in"),
+    refresh_token = Json.string_of(object["refresh_token"]), refresh_expires_in_seconds = positive("refresh_token_expires_in"),
     scopes = scopes, id_token = Json.string_of(object["id_token"]) }
 end
 

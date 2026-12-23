@@ -387,6 +387,26 @@ local function test_a_quieted_method_no_record_declares_is_refused(dir: string)
   assert(support.nth(found, 2):find("^cosmic%.gone Gone is quieted") ~= nil, found[2])
 end
 
+--- A public field or parameter that names a length of time with no unit is refused by its place, and so is a listed
+--- one that names none; one that names its unit passes, and a listed one that does not passes.
+local function test_a_duration_with_no_unit_is_refused(dir: string)
+  local db = fixture.database(dir, {
+    ["cosmic/thing.tl"] = source(
+      "local record Thing",
+      "end",
+      "--- Waits.",
+      "function Thing.wait(_timeout: integer) end",
+      "--- Sleeps.",
+      "function Thing.sleep(_timeout_ns?: integer) end",
+      "return Thing"),
+  })
+  local found = tree_durations.durations(db, {})
+  assert(#found == 1, table.concat(found, "\n"))
+  assert(support.nth(found, 1):find("^cosmic/thing%.tl:4: cosmic%.thing wait names `_timeout`") ~= nil, found[1])
+  found = tree_durations.durations(db, { "cosmic.thing wait", "cosmic.thing gone" })
+  assert(#found == 1 and support.nth(found, 1):find("^cosmic%.thing gone is listed") ~= nil, table.concat(found, "\n"))
+end
+
 --- A public function that takes a flag by its place is refused by its place, and so is a listed one that takes none;
 --- one that takes an options record passes, and a listed one that does take a flag passes.
 local function test_a_flag_taken_by_its_place_is_refused(dir: string)

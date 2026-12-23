@@ -1,5 +1,5 @@
 --- How [`cosmic.sqlite`] waits at a lock and sets a file's journal as it
---- opens it: `wait`, `wal` and `synchronous`, and [`Sqlite.Handle.wal`];
+--- opens it: `busy_timeout_ns`, `wal` and `synchronous`, and [`Sqlite.Handle.wal`];
 --- and what it says of a file it does not open.
 
 local Clock = require("cosmic.clock")
@@ -97,7 +97,7 @@ local function test_the_default_wait_stops_at_a_guards_signal(tmp: string)
   assert(holder:close())
 end
 
---- `wait` gives up at its time with SQLite's busy code.
+--- `busy_timeout_ns` gives up at its time with SQLite's busy code.
 local function test_wait_gives_up_at_its_time(tmp: string)
   local path = tmp .. "/wait.db"
   local holder = assert(Sqlite.open(path, { writable = true }))
@@ -146,7 +146,7 @@ local function test_wal_on_handles_that_cannot_switch(tmp: string)
   assert(holder:close())
 end
 
---- `wait` is set before the switch to WAL, so the switch waits as long as it says; inside a transaction the
+--- `busy_timeout_ns` is set before the switch to WAL, so the switch waits as long as it says; inside a transaction the
 --- switch fails and the transaction stays open.
 local function test_wait_holds_for_the_switch_and_a_transaction_refuses_it(tmp: string)
   local path = tmp .. "/order.db"

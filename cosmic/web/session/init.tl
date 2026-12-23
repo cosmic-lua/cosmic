@@ -154,7 +154,8 @@ local record Session
     --- "__Host-" ("__Secure-" with a `domain`). A name given with either
     --- prefix raises: the middleware adds it.
     cookie_name?: string
-    --- The lifetime from the session's start, in nanoseconds, at least a second (14 days).
+    --- The lifetime from the session's start, in nanoseconds, at least a
+    --- second (14 days). It counts in whole seconds: a fraction is dropped.
     max_age_ns?: integer
     --- Extend the lifetime on use (false): once less than half of
     --- `max_age_ns` is left, a request that reads the session renews it, so

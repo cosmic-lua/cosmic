@@ -11,7 +11,7 @@ local record tree_durations
 end
 
 --- The words that name a length of time: a name that is one, or ends in `_` and one, says no unit.
-local WORDS: {string} = { "timeout", "interval", "ttl", "max_age", "wait", "grace" }
+local WORDS: {string} = { "timeout", "interval", "ttl", "max_age", "wait", "grace", "leeway", "keepalive", "expires_in" }
 
 --- The fields and parameters that still name no unit, by `<module> <symbol>`.
 -- TODO: rename [`Test.Policy`]'s `timeout` to `timeout_seconds` once ci/cosmic-driver.pin names a release with it,

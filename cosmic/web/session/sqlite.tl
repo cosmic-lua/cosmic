@@ -55,18 +55,20 @@ local record SessionSqlite
   record Options
     --- The table's name, a plain identifier ("web_sessions").
     table?: string
-    --- The least seconds between two opportunistic sweeps of expired rows,
-    --- run after a save, in nanoseconds, a whole number of seconds (600 of them).
+    --- The least time between two opportunistic sweeps of expired rows, run
+    --- after a save, in nanoseconds (600 seconds). It counts in whole
+    --- seconds: a fraction is dropped.
     sweep_interval_ns?: integer
     --- The most rows one sweep deletes (500).
     sweep_limit?: integer
     --- Set journal mode WAL, synchronous NORMAL and a 250 ms busy timeout
     --- on the handle (true); false leaves the connection as it is.
     configure?: boolean
-    --- The least seconds between two notes of a session as seen, its time
-    --- and its client address, which [`SessionSqlite.list`] shows (none:
-    --- not noted). Each note is a write, so a client that polls every
-    --- second costs one write per interval, not per request.
+    --- The least time between two notes of a session as seen, its time and
+    --- its client address, which [`SessionSqlite.list`] shows, in
+    --- nanoseconds, at least a second (none: not noted). It counts in whole
+    --- seconds: a fraction is dropped. Each note is a write, so a client
+    --- that polls every second costs one write per interval, not per request.
     seen_interval_ns?: integer
   end
 

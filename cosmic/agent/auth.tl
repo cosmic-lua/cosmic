@@ -116,7 +116,7 @@ local function exchange(env: function(string): string?, base: string, send: Auth
   end
   local made, bad = Oauth.tokens(got)
   if made == nil then return nil, "federation: " .. bad.message end
-  return { token = made.access_token, until_ns = started + Clock.seconds(made.expires_in or 3600) }, ""
+  return { token = made.access_token, until_ns = started + Clock.seconds(made.expires_in_seconds or 3600) }, ""
 end
 
 --- What signs every request with `headers`.

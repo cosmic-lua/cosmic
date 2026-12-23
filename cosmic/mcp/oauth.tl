@@ -513,7 +513,7 @@ local function tokens_of(got: Http.Reply, scopes: {string}, server: Issuer, reso
   if made.token_type == nil then
     return nil, Failure.new("mcp: oauth: the token endpoint gave a token_type that is not Bearer")
   end
-  local life = made.expires_in
+  local life = made.expires_in_seconds
   return { access_token = made.access_token, refresh_token = made.refresh_token or refresh,
     expires = if life ~= nil then Clock.now_ns() // 1000000000 + life else nil end, scopes = made.scopes or scopes,
     issuer = server.issuer, token_endpoint = server.token_endpoint, resource = resource }

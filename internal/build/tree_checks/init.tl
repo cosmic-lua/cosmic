@@ -11,7 +11,7 @@
 --- declaration's requires declared, every public failure a [`cosmic.failure`], every requirement a test module
 --- declares promised by a CI leg, every verb's spec listed and
 --- readable, no public doc citing the build or carrying a TODO, no
---- test returning early (a skip is [`Test.skip`]), no flag taken by its place, every file under ci/testdata
+--- test returning early (a skip is [`Test.skip`]), no flag taken by its place, no duration without its unit, every file under ci/testdata
 --- type-checking standalone, and every marker holding no more than its line has. Each asks the tree's projection,
 --- `cosmic.db`, which holds every module's docs, uses, imports,
 --- examples and source.

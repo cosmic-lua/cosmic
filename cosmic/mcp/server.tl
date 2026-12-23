@@ -355,7 +355,7 @@ local record McpServer
     --- The authorization server's signing keys ([`Jose.keys`] of its JWKS).
     keys: {Jose.Jwk}
     --- How far the issuer's clock may be from this one, in seconds (60).
-    leeway?: integer
+    leeway_seconds?: integer
     --- The header's `typ` a token must have ("at+jwt", as RFC 9068
     --- says): so an ID token the issuer signed is not taken for one.
     typ?: string
@@ -2573,7 +2573,7 @@ function McpServer.jwt(spec: McpServer.JwtSpec): function(token: string, resourc
   local typ = spec.typ or "at+jwt"
   return function(token: string, resource: string): (McpServer.Grant) | (nil, Failure)
     local claims, why = Jose.verify_jwt(token, spec.keys, { issuer = spec.issuer, audience = resource,
-      leeway = spec.leeway, require_exp = true, typ = typ })
+      leeway_seconds = spec.leeway_seconds, require_exp = true, typ = typ })
     if claims == nil then return nil, why end
     return { issuer = claims.iss, subject = claims.sub, scopes = scopes_of(claims.claims), expires = claims.exp }
   end

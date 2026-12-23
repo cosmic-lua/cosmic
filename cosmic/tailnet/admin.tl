@@ -88,7 +88,7 @@ local record Admin
     token: string
     --- Seconds it lasts from when it was made: 3600 as Tailscale makes
     --- them; nil where the reply does not say.
-    expires_in?: integer
+    expires_in_seconds?: integer
     --- The scopes it holds, where the reply names them.
     scopes?: {string}
   end
@@ -386,7 +386,7 @@ function Admin.oauth_token(id: string, secret: string, opts: Admin.TokenOptions)
   if got == nil then return refuse(JsonApi.scrub(tostring(trouble), secret)) end
   local tokens, refused = Oauth.tokens(got)
   if tokens == nil then return refuse(JsonApi.scrub(tostring(refused), secret)) end
-  return { token = tokens.access_token, expires_in = tokens.expires_in, scopes = tokens.scopes }
+  return { token = tokens.access_token, expires_in_seconds = tokens.expires_in_seconds, scopes = tokens.scopes }
 end
 
 --- The policy file, as HuJSON, with its ETag.

@@ -433,7 +433,7 @@ local function event_stream(req: Types.Request, source: Sse.EventSource,
   if full ~= nil then return refused(source, full) end
   local retry_ms = given.retry_ms or DEFAULT_RETRY_MS
   local first: mut {string} = {}
-  if retry_ms > 0 then first[1] = HttpSse.format({ retry = retry_ms }) end
+  if retry_ms > 0 then first[1] = HttpSse.format({ retry_ms = retry_ms }) end
   local initial: {Sse.Event} = given.initial or {}
   for _, ev in ipairs(initial) do
     local ok, text = pcall(HttpSse.format, ev)
@@ -601,7 +601,7 @@ function State.publish(self: State, name: string, ev: Sse.Event): integer
   -- rings are lost with the process anyway, and an app whose clients must
   -- resume across restarts publishes ids of its own.
   local kept: Sse.Event = { id = if ev_id ~= nil and ev_id ~= "" then ev_id else tostring(self.seq) end, event = ev.event, data = ev.data,
-    retry = ev.retry, comment = ev.comment }
+    retry_ms = ev.retry_ms, comment = ev.comment }
   local topic = topic_of(self, name)
   topic.touched = self.now()
   if self.replay > 0 then

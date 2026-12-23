@@ -175,7 +175,8 @@ local record Oidc
     --- fit in its cookie, and a login whose claims do not is a 500.
     keep_claims?: {string}
     --- How long a login counts, in nanoseconds, at least a second; nil for
-    --- as long as the session. It bounds no login with a passkey: [`Web.passkeys`] has its own.
+    --- as long as the session. It counts in whole seconds: a fraction is
+    --- dropped. It bounds no login with a passkey: [`Web.passkeys`] has its own.
     max_age_ns?: integer
     --- More parameters of the authorization request (`prompt`,
     --- `login_hint`, `hd`, ...). Those the flow sets itself are refused.
