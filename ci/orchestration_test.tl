@@ -884,7 +884,7 @@ end
 --- which it does not run. Each
 --- unsandboxed one names each variable it and its children read
 --- ([`Fixture.inherited`] and the COSMIC_FIXTURE_* it requires) and
---- declares nothing else but `tool` where it needs it: nothing holds it
+--- declares nothing else but `tool` and the host's zig cache where it needs them: nothing holds it
 --- to a declaration, and it shares no verdict for one to key, but a
 --- release that keys every unsandboxed run by declaration gives its
 --- worker only the variables it declares. Any fixture that asks

@@ -100,7 +100,7 @@ conflict with the parent's squash.
 - a change to how the running tool rebuilds itself (`internal/build/reboot`,
   `internal/build/identity`, the seed, the startup handshake): `ci/run-local build
   self-rebuild`. It boots a candidate and runs CI's self-rebuild fixtures
-  on it, as only the full run-local does otherwise; about 3 minutes after the
+  on it, as only the full run-local does otherwise; about 2 minutes after the
   build ([`ci/README.md`]).
 - a documentation-only edit needs no test run, but still
   `bin/cosmic fix` on the doc. comments follow [`doc/writing.md`].

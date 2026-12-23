@@ -703,8 +703,10 @@ local launcher_noexec_test_timeout_ns <const> = Clock.seconds(60)
 local launcher_packed_test_timeout_ns <const> = Clock.seconds(90)
 local self_rebuild_test_timeout_ns <const> = Clock.seconds(400)
 -- A self-rebuild test rebuilds the tool from the leg's compiles ([`seed_compiles`]) and runs it, past the fixtures'
--- default 30 s per test (`fixture_test_timeout_s`). The bound is above the case's own two, one after the other
--- (`rebuild_timeout_ns` and `rerun_timeout_ns` in fixtures/self_rebuild_test.tl, 150 and 90 s).
+-- default 30 s per test (`fixture_test_timeout_s`). The bound is above the longest two of a case's own, one after the
+-- other (`rebuild_timeout_ns` and `rerun_timeout_ns` in fixtures/self_rebuild_test.tl, 150 and 90 s), so a hung step is
+-- ended, and named, by its own. COSMIC_TEST_SLOWDOWN (3 on the aarch64 legs) scales it past the fixture's 400 s there;
+-- the case's own still end first.
 local self_rebuild_per_test_timeout_s <const> = "270"
 -- Each fixed-point test rebuilds the product twice from a fresh tree without its tests (fixtures/fixed_point_test.tl
 -- says why). Four settles compile that tree (970 modules on December 23, 2026) cold: both of the compiler case's and
@@ -920,7 +922,7 @@ end
 ---
 --- The rest run unsandboxed, as before, and share nothing: `format`,
 --- `self_rebuild`, `fixed_point` and `self_driven` write a checkout and
---- compile it cold, with zig's caches and the host's toolchain.
+--- build it, `format` and `self_driven` with zig and its caches on the host.
 --- `launcher_noexec` declares private noexec scratch and runs on Linux
 --- only; the ordinary launcher fixture still runs on every platform.
 local SANDBOXED_FIXTURES <const>: {string:boolean} = {

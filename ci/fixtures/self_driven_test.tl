@@ -17,7 +17,8 @@ local Test = require("cosmic.test")
 Test.policy{
   profiles = { "cosmic" },
   -- The zig a boot runs, and zig's caches, stay the host's: an unsandboxed worker that declares no host cache gets a
-  -- HOME of its own, where the boot would install zig again.
+  -- HOME of its own, where the boot would install zig again, from the network, in every run. So this does not check
+  -- that the product can install zig.
   grants = { { path = "o/bin", letters = "rx" }, { path = "/cache/zig", letters = "rwxc" } },
   env = {
     "COSMIC_FIXTURE_PRODUCT",
