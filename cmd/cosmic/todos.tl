@@ -175,7 +175,7 @@ function verb.run(argv: {string}, at?: string, seen?: reboot.Seen): integer
   local found_root, root_trouble = Fs.absolute(at or ".")
   if found_root == nil then
     log:complain("todos: " .. tostring(root_trouble))
-    return 1
+    return 5
   end
   local root: string = found_root
   local overlay, rest = overlay_of(argv)

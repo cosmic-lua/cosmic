@@ -438,7 +438,8 @@ local function test_database_sets_the_policys_database(tmp: string)
   assert(ran.code == 0 and ran.err == "", ran.err)
   assert(assert(assert(assert(ran.opts.policy).setup).database).path == real, tostring(assert(assert(assert(ran.opts.policy).setup).database).path))
   same(ran.argv, { (assert(Proc.executable())) })
-  local missing = refused({ "--database", tmp .. "/absent.db", "prog" })
+  local missing = run({ "--database", tmp .. "/absent.db", "prog" })
+  assert(missing.code == 125 and missing.argv == nil, missing.err)
   assert(missing.err:find("absent.db", 1, true), missing.err)
 end
 

@@ -37,44 +37,36 @@ local never: {string: boolean} = { ["o"] = true, ["vendor"] = true, ["patch"] = 
 --- the shell scripts under `bin/`, anything hidden but the skills of
 --- `.claude/skills/`, which are Markdown, and everything under a
 --- directory that is a checkout of its own (it holds a `.git`), such as
---- a worktree nested in this one, whose files are its own tree's. Each
---- directory is asked after once. A project's `static/`, and a program's
+--- a worktree nested in this one, whose files are its own tree's. A
+--- directory is asked after once, and what is found of it holds for every entry
+--- beneath. A project's `static/`, and a program's
 --- own `cmd/<name>/static/`, is carried verbatim ([`cosmic.layout`]'s
 --- `static`), so what is written in it is no source of the tree's.
 function link_files.skipper(dir: string): function(string): boolean
-  local checkouts: mut {string: boolean} = {}
-  local function checkout(path: string): boolean
-    local known = checkouts[path]
+  -- Whether the walk passes over everything in a directory, by its path.
+  local closed: mut {string: boolean} = {}
+  local function passes(path: string): boolean
+    local parent, name = path:match("^(.*)/([^/]*)$")
+    if parent == nil or name == nil then
+      return never[path] == true or path == "bin" or path == "static" or
+        (path:sub(1, 1) == "." and path ~= ".claude")
+    end
+    if never[name] == true or name:sub(1, 1) == "." or (parent == ".claude" and name ~= "skills") or
+        (name == "static" and parent:match("^cmd/[^/]+$") ~= nil) then
+      return true
+    end
+    local known = closed[parent]
     if known == nil then
-      local there_status, _ = Fs.status(dir .. "/" .. path .. "/.git")
-      local there = there_status ~= nil and there_status.exists
-      known = there == true
-      checkouts[path] = known
+      known = passes(parent)
+      if not known then
+        local there_status, _ = Fs.status(dir .. "/" .. parent .. "/.git")
+        known = there_status ~= nil and there_status.exists == true
+      end
+      closed[parent] = known
     end
     return known
   end
-  return function(entry: string): boolean
-    local parts: mut {string} = {}
-    for part in entry:gmatch("[^/]+") do
-      parts[#parts + 1] = part
-    end
-    for index, part in ipairs(parts) do
-      if never[part] == true or (index == 1 and (part == "bin" or part == "static")) or
-          (index == 3 and parts[1] == "cmd" and part == "static") then
-        return true
-      end
-      if part:sub(1, 1) == "." and not (index == 1 and part == ".claude") then
-        return true
-      end
-      if index == 2 and parts[1] == ".claude" and part ~= "skills" then
-        return true
-      end
-      if index < #parts and checkout(table.concat(parts, "/", 1, index)) then
-        return true
-      end
-    end
-    return false
-  end
+  return passes
 end
 
 --- Every file under `dir` a walk by [`link_files.skipper`] finds,

@@ -804,8 +804,7 @@ end
 --- one declares in its `requires` instead; outside a runner, where a
 --- skip does nothing, it raises. Any other failure, an executable or
 --- core that cannot be reopened, is a defect and raises. A test that
---- only starts this program uses [`Test.cosmic`], which starts it
---- either way.
+--- only starts this program uses [`Test.cosmic`].
 ---
 ---     local relaunch = Test.relaunch()
 ---     if relaunch.artifact == nil then Test.skip("this program is no portable artifact") return end
@@ -841,8 +840,9 @@ local handshake: {string} = {
 --- makes no core cache under XDG_CACHE_HOME or HOME, nor checks the one
 --- COSMIC_PORTABLE_CACHE names, stamps no core `.verified-`, and needs
 --- no PATH, HOME or TMPDIR to start. A test of any of that starts the
---- program itself, by [`Proc.executable`]. An executable or core that
---- cannot be reopened is a defect and raises.
+--- program itself, by [`Proc.executable`]. A program that cannot start
+--- again ([`Proc.relaunch`]) raises, and so do an `env` beside a policy
+--- and a descriptor of `opts.fds` that the relaunch hands the child.
 ---
 ---     local started = Test.cosmic({ "-e", "print(1)" }, { stdout = "capture", timeout_ns = Clock.seconds(30) })
 ---     local ran = assert(Child.run(started.argv, started.options))
@@ -855,6 +855,19 @@ function Test.cosmic(args: {string}, opts?: Child.Options): Test.Start
   local given: Child.Options = opts or { timeout_ns = -1 }
   -- A start with layers is held as one with a policy is.
   local held = given.policy ~= nil or given.layers ~= nil
+  -- What relaunch_command refuses of these options is refused here first, so that the raise names the caller's line.
+  if held and given.env ~= nil then
+    error("test: cosmic: env beside a policy: the policy's env and set_env are the child's whole environment", 2)
+  end
+  local relaunch = if held then nil else (Proc.relaunch()) end
+  if relaunch ~= nil then
+    for number in pairs(given.fds or {}) do
+      if relaunch.fds[number] ~= nil then
+        error("test: cosmic: descriptor " .. tostring(number) ..
+            " is the one the relaunch hands the program its artifact, core or database as", 2)
+      end
+    end
+  end
   local argv, found_env, fds = Proc.relaunch_command(args, given.env, given.fds, false, held)
   if argv == nil then
     error("test: cosmic: " .. tostring(found_env), 2)

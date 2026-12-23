@@ -97,8 +97,8 @@ holds, and what does not:
 
 What is not covered. A process running on the release can run its own binary
 (`Proc.executable()`, `Proc.relaunch()`), so no wrapper or entry point can stop
-it. The users of the binary's own path found by reading every `Proc.executable` and
-`Proc.relaunch` of `ci/` and the tree's scripts are these; a new one is the
+it. The users of the binary's own path found by reading every `Proc.executable`,
+`Proc.relaunch` and `Proc.relaunch_command` of `ci/` and the tree's scripts are these; a new one is the
 residual below:
 
 - `internal/build/zig.tl`, which runs `internal/build/patch.tl`, `internal/build/zig_fetch.tl`,
@@ -121,9 +121,9 @@ residual below:
   binary; it runs the proof's runner through the entry point it is given, so
   that run is held.
 - [`BuildPaths.driver`] itself, where the driver's command line is made
-  (`Proc.relaunch()`, and `Proc.executable()` where there is no launcher, or
-  the cosmic [`ci/launch.tl`] names for a host program of the driver): it
-  starts nothing, and its callers are the ones listed above.
+  (`Proc.relaunch_command`, or the cosmic [`ci/launch.tl`] names for a host
+  program of the driver): it starts nothing. Its callers that run a file
+  standalone are listed above; [`ci/cache_trim.tl`] runs a verb of cosmic's.
 - `cosmic release get --cache` (`cmd/cosmic/help/release.tl`), which writes the verified binary
   into the bootstrap cache; it runs no file.
 - [`ci/launch.tl`], which a host program of the driver (a test's, built

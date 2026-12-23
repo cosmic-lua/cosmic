@@ -53,7 +53,7 @@ end
 --- A failure is complained about, and gets no summary that repeats it.
 local function test_a_failure_says_why_and_no_summary(tmp: string)
   local failed = invoke.run({ "bom", "cyclonedx", "-o", tmp .. "/nowhere/bom.json" }, { cwd = tmp })
-  assert(failed.code == 1 and failed.stdout == "", failed.stdout)
+  assert(failed.code == 5 and failed.stdout == "", failed.stdout)
   assert(failed.stderr:find("^cosmic: bom: ") ~= nil and not failed.stderr:find("\nbom: "), failed.stderr)
 end
 
@@ -61,12 +61,12 @@ end
 --- subcommand names the subcommand.
 local function test_a_file_is_read_or_refused_by_name(tmp: string)
   local missing = invoke.run({ "bom", "licences" }, { cwd = tmp })
-  assert(missing.code == 1 and missing.stderr:find("licences: ", 1, true) ~= nil and
+  assert(missing.code == 5 and missing.stderr:find("licences: ", 1, true) ~= nil and
       missing.stderr:find("did you mean licenses?", 1, true) ~= nil, missing.stderr)
   assert(Fs.write(tmp .. "/plain", ("no artifact\n"):rep(20)))
   for _, words in ipairs({ { "bom", "plain" }, { "bom", "licenses", "plain" } }) do
     local plain = invoke.run(words, { cwd = tmp })
-    assert(plain.code == 1 and plain.stdout == "" and plain.stderr:find("bom: plain: ", 1, true) ~= nil, plain.stderr)
+    assert(plain.code == 5 and plain.stdout == "" and plain.stderr:find("bom: plain: ", 1, true) ~= nil, plain.stderr)
   end
   local two = invoke.run({ "bom", "list", "a", "b" }, { cwd = tmp })
   assert(two.code == 2 and two.stderr:find("takes one file, not b too", 1, true) ~= nil, two.stderr)

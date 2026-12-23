@@ -570,6 +570,181 @@ local function test_a_result_typed_by_a_binding_of_c_admits_nil()
   assert(#unknown.problems == 0, table.concat(unknown.problems, "\n"))
 end
 
+local function test_a_reason_is_followed_into_a_field_and_out_of_it()
+  local read = "a failure's reason is read for what it says"
+  local bound = "local v, err = get()\n"
+  local record_source = "local record R\n  e: string\n  n: integer?\nend\nlocal r: R = { e = '' }\n"
+  breaches("r.e: " .. read, {
+    record_source .. bound .. "r.e = err\nuse(v, r.e:find('x'))",
+    record_source .. "r.n, r.e = get()\nuse(r.e == 'x')",
+    record_source .. bound .. "r = { e = err }\nuse(v, r.e:find('x'))",
+    record_source .. bound .. "r['e'] = tostring(err)\nuse(v, r.e:find('x'))",
+    -- no order of the stores: another function may run one between
+    record_source .. "local function reads(): boolean\n  return r.e:find('x') ~= nil\nend\n" .. bound .. "r.e = err\nuse(v, reads)",
+    record_source .. bound .. "r.e = err\nr.e = ''\nuse(v, r.e:find('x'))",
+  })
+  breaches(read, {
+    record_source .. bound .. "local other: R = { e = err }\nuse(v, other, r.e:find('x'))",
+    record_source .. bound .. "local rs: {R} = { { e = err } }\nuse(v, rs, r.e:find('x'))",
+    record_source .. bound .. "local function made(): R return { e = err } end\nuse(v, made, r.e:find('x'))",
+    record_source .. bound .. "r.e = err\nuse(v, r['e']:find('x'))",
+    record_source .. bound .. "r.e = err\nlocal why = r.e\nuse(v, why:find('x'))",
+    record_source .. bound .. "r.e = err\nlocal maybe_r: R? = if v ~= nil then r else nil end\n" ..
+      "if maybe_r ~= nil then use(maybe_r.e:find('x')) end",
+    record_source .. bound .. "r.e = err\nuse(v, (r).e:find('x'))",
+    -- a table with no declared type is known by the name that holds it
+    bound .. "local m: mut {string: string} = {}\nm = { ['e'] = err }\nuse(v, (m['e'] or ''):find('x'))",
+    bound .. "local m: mut {string: {string: string}} = {}\nm['a'] = { e = err }\nuse(v, (m['a']!['e'] or ''):find('x'))",
+    "local m: mut {string: string} = {}\n" .. bound .. "m['e'] = err\nuse(v, (m['e'] or ''):find('x'))",
+    bound .. "local m: {string: string} = { e = err }\nuse(v, (m['e'] or ''):find('x'))",
+    -- a table in a table, by the path of keys that reaches it
+    bound .. "local m: {string: {string: string}} = { a = { e = err } }\nuse(v, (assert(m['a'])['e'] or ''):find('x'))",
+    bound .. "local m: {string: {string: string}} = { a = { e = err } }\nuse(v, (m['a']!['e'] or '') == 'x')",
+    bound .. "local m: {string: {string: string}} = { a = { e = err } }\nif m['a'] ~= nil then use(v, (m['a']['e'] or '') == 'x') end",
+  })
+  keeps({
+    record_source .. bound .. "r.e = err\nuse(v, r.e == '', 'get: ' .. r.e, #r.e > 0)",
+    record_source .. bound .. "r.e = 'get: ' .. err\nuse(v, r.e:find('x'))",
+    record_source .. "r.e = name()\nuse(r.e:find('x'))",
+    -- a field of the same name of another record, declared under the same name in another scope, or of another table
+    record_source .. bound .. "r.e = err\nlocal function f()\n  local record R\n    e: string\n  end\n" ..
+      "  local q: R = { e = name() }\n  use(q.e:find('x'))\nend\nuse(v, f)",
+    "local m: mut {string: string} = {}\nlocal o: mut {string: string} = {}\n" .. bound ..
+      "m['e'] = err\no['e'] = name()\nuse(v, (o['e'] or ''):find('x'))",
+    -- two fields given each other hold no reason
+    record_source .. "local record Q\n  held: string\nend\nlocal q: Q = { held = '' }\nr.e = q.held\nq.held = r.e\nuse(r.e:find('x'))",
+  })
+end
+
+--- Each field here is given what the next one holds, in both orders of the source, by a name and by the field itself.
+local function test_a_reason_is_followed_through_a_chain_of_fields()
+  local names = { "a", "b", "c", "d", "e", "f" }
+  local declared = "local record R\n"
+  local up: mut {string} = {}
+  local down: mut {string} = {}
+  for i, field in ipairs(names) do
+    declared = declared .. "  " .. field .. ": string?\n"
+    local after = names[i + 1]
+    if after ~= nil then
+      up[#up + 1] = "r." .. field .. " = r." .. after .. "\n"
+      table.insert(down, 1, "do local held = r." .. field .. " r." .. after .. " = held end\n")
+    end
+  end
+  declared = declared .. "end\nlocal r: R = {}\nlocal v, err = get()\n"
+  breaches("r.a: a failure's reason", { declared .. table.concat(up) .. "r.f = err\nuse(v, r.a == 'x')" })
+  breaches("r.f: a failure's reason", { declared .. table.concat(down) .. "r.a = err\nuse(v, r.f == 'x')" })
+end
+
+local function test_a_reason_is_not_seen_where_the_value_read_cannot_hold_one()
+  local bound = "local v, err = get()\n"
+  keeps({
+    -- a store after the read, whose loop may never come round to it
+    "local why = ''\nwhile true do\n  use(why:find('x'))\n  local v, err = get()\n  if v == nil then\n    why = err\n    break\n  end\nend",
+    -- a field of a generic record that holds no text here
+    "local record Box<T>\n  held: T\nend\n" .. bound .. "local a: Box<string> = { held = err }\nlocal b: Box<integer> = { held = 3 }\n" ..
+      "use(v, a, b.held == 4)",
+    -- a name or a field that a test narrows to no text
+    bound .. "local shown: integer | string = if v ~= nil then v else err end\nif shown is integer then use(shown == 4) end",
+    "local record W\n  why: string | integer\nend\n" .. bound .. "local w: W = { why = err }\nlocal why = w.why\nif why is integer then use(v, why > 3) end",
+    -- two literals of the same fields are two tables
+    bound .. "local bad = { ok = false, text = err }\nlocal good = { ok = true, text = name() }\nuse(v, bad, good.text:sub(1, 1) == '#')",
+    bound .. "local bad = { e = err }\nfor _, z in ipairs({ { e = 'q' } }) do use(v, bad, z.e == 'k') end",
+    -- two records of one tagged union, in one name
+    "local type Answer = {kind: 'text', body: string} | {kind: 'failed', body: string}\nlocal out: Answer = { kind = 'text', body = name() }\n" ..
+      bound .. "if v == nil then out = { kind = 'failed', body = err } end\nif out.kind == 'text' then use(out.body:sub(1, 1)) end",
+    "local record Box<T>\n  held: T\nend\nlocal enum E\n  'on'\n  'off'\nend\n" .. bound ..
+      "local a: Box<string> = { held = err }\nlocal b: Box<E> = { held = 'on' }\nuse(v, a, b.held == 'on')",
+    -- what it is compared with is no text
+    "local record W\n  why: string | boolean\nend\n" .. bound .. "local w: W = { why = err }\nuse(v, w.why == false)",
+    "local record W\n  why: string | integer\nend\n" .. bound .. "local w: W = { why = err }\nlocal function f(limit: integer?, either: integer | boolean)\n" ..
+      "  use(w.why == limit, w.why == either)\nend\nuse(v, f)",
+    -- a key that is written as the path of another
+    bound .. "local m: mut {string: {string: string}} = {}\nm['a'] = { b = name() }\nlocal record R\n  a: {string: string}\n  ['a.b']: string\nend\n" ..
+      "local r: R = { a = { b = name() }, ['a.b'] = err }\nuse(v, m, (r.a['b'] or '') == 'x')",
+    -- a method of either record of a union
+    "local record A\n  kind: 'a'\n  find: function(A, string): boolean\nend\nlocal record B\n  kind: 'b'\n  find: function(B, string): boolean\nend\n" ..
+      bound .. "local function f(db: A | B)\n  use(v, db:find(err))\nend\nuse(f)",
+    -- a method of a type parameter's bound, and of a local named as the library is
+    "local interface D\n  find: function(D, string): boolean\nend\n" .. bound ..
+      "local function f<T is D>(i: T)\n  use(i:find(err))\nend\nuse(v, f)",
+    "local record S\n  find: function(string, string): boolean\nend\n" .. bound ..
+      "local function f(string: S)\n  use(string.find(err, 'x'))\nend\nuse(v, f)",
+  })
+  breaches("a failure's reason", {
+    -- a value that may be nil, or either record of a union, may be the record that holds it
+    bound .. "local bad: {text: string}? = nil\nif v == nil then bad = { text = err } end\nif bad ~= nil then use(v, bad.text:find('x')) end",
+    "local type Answer = {kind: 'text', body: string} | {kind: 'failed', body: string}\nlocal out: Answer = { kind = 'text', body = name() }\n" ..
+      bound .. "if v == nil then out = { kind = 'failed', body = err } end\nuse(out.body:find('x'))",
+    -- a value of an enum is a text
+    "local enum E\n  'timeout'\n  'closed'\nend\nlocal want: E = 'timeout'\n" .. bound .. "use(v, err == want)",
+  })
+  breaches("bad.text: a failure's reason", {
+    bound .. "local bad = { ok = false, text = err }\nuse(v, bad.text:sub(1, 1) == '#')",
+  })
+  breaches("shown: a failure's reason", {
+    bound .. "local shown: integer | string = if v ~= nil then v else err end\nif shown is string then use(shown == 'x') end",
+  })
+  breaches("a.held: a failure's reason", {
+    "local record Box<T>\n  held: T\nend\n" .. bound .. "local a: Box<string> = { held = err }\nuse(v, a.held == 'x')",
+  })
+end
+
+local function test_a_reason_read_by_its_length_as_a_key_or_as_a_pattern_is_flagged()
+  local read = "err: a failure's reason is read for what it says"
+  local bound = "local v, err = get()\n"
+  local map = "local seen: mut {string: boolean} = {}\n"
+  breaches(read, {
+    bound .. "use(v, #err)", bound .. "use(v, #err > 80)", bound .. "use(v, 3 == #err:lower())",
+    bound .. "use(v, err:len())", bound .. "use(v, string.len(err) > 80)", bound .. "use(v, #err > 1, 1 == #err)", bound .. "use(v, #err <= 1)",
+    bound .. "use(v, string.gsub(err, 'x', '') == 'y')",
+    map .. bound .. "use(v, seen[err])", map .. bound .. "seen[err] = true\nuse(v)",
+    bound .. "local once: {string: boolean} = { [err] = true }\nuse(v, once)",
+    bound .. "use(v, name():find(err))", bound .. "use(v, name():find(err, 1, true))", bound .. "use(v, string.match(name(), err))",
+    bound .. "use(v, name():gsub(err, ''))", bound .. "for word in name():gmatch(err) do use(v, word) end",
+    bound .. "local text, n = err:gsub('x', '')\nuse(v, text, n)", bound .. "local n = 0\nlocal text = ''\ntext, n = err:gsub('x', '')\nuse(v, text, n)",
+    bound .. "use(v, select(2, err:gsub('x', '')))", bound .. "local text, n = string.gsub(err, 'x', '')\nuse(v, text, n)",
+    bound .. "local text = err:gsub('x', '')\nuse(v)\nuse(text)\nuse((err:gsub('x', '')):find('y'))",
+  })
+  keeps({
+    bound .. "use(v, #err == 0, 0 < #err, #err ~= 0, (#err) > 0, #err >= 1, #err < 1, 1 <= #err, 1 > #err, err:len() > 0)",
+    bound .. "local text = ''\nlocal _: integer\ntext, _ = err:gsub('x', '')\nuse(v, text)",
+    -- a method of a record is none of the library's
+    "local record DB\n  find: function(DB, string): boolean\nend\nlocal db: DB = { find = function(_: DB, _s: string): boolean return true end }\n" ..
+      bound .. "use(v, db:find(err))", bound .. "local text = err:gsub('x', '')\nuse(v, text)",
+    bound .. "local text, _ = err:gsub('x', '')\nuse(v, text)", bound .. "local text, _n = err:gsub('x', '')\nuse(v, text)", bound .. "use(v, select(1, err:gsub('x', '')))",
+    bound .. "use(v, name():gsub('x', err))", map .. bound .. "use(v, err, seen[name()], #name())",
+  })
+end
+
+local function test_a_reason_read_by_a_string_function_kept_in_a_local_is_flagged()
+  local read = "err: a failure's reason is read for what it says"
+  local bound = "local v, err = get()\n"
+  breaches(read, {
+    "local sf = string.find\n" .. bound .. "use(v, sf(err, 'x'))", "local sf <const> = string.find\nlocal again = sf\n" .. bound .. "use(v, again(err, 'x'))",
+    "local lower = string.lower\n" .. bound .. "use(v, lower(err) == 'x')", bound .. "use(v, (string.lower)(err):find('y'))",
+    "local sf = (string.find)\n" .. bound .. "use(v, sf(err, 'x'))",
+    "local cut, find = string.sub, string.find\n" .. bound .. "use(v, cut(err, 1, 2), find)",
+    "local sf = string.find\n" .. bound .. "use(v, sf(name(), err))",
+  })
+  keeps({
+    "local sf = string.find\nsf = function(_: string, _p: string): integer return 1 end\n" .. bound .. "use(v, sf(err, 'x'))",
+    "local sf = string.format\n" .. bound .. "use(v, sf('%s', err))",
+    "local sf = string.find\n" .. bound .. "local function f(sf: function(string, string): string)\n  use(sf(err, 'x'))\nend\nuse(v, f, sf)",
+  })
+end
+
+local function test_a_reason_is_followed_past_what_hands_it_on()
+  local read = "a failure's reason is read for what it says"
+  local bound = "local v, err = get()\n"
+  breaches(read, {
+    bound .. "use(v, assert(err):find('x'))", bound .. "use(v, (err or ''):find('x'))", bound .. "use(v, (name() or err) == 'x')",
+    bound .. "use((if v == nil then err else '' end):find('x'))", bound .. "use((if v == nil then '' else err end):find('x'))",
+    bound .. "use((v == nil and err) == 'x')", bound .. "use(v, string.lower(err) == 'x')",
+    bound .. "local why = err or name()\nuse(v, why:find('x'))",
+  })
+  keeps({ bound .. "use(v, (err == '' or name() == 'x'))", bound .. "use((if err == '' then name() else 'y' end):find('x'), v)" })
+end
+
 --- The corners of rules the first programs did not reach: each string method a reason is parsed with, a result that admits nil
 --- as `any` does, every expression that cannot be nil, a callee whose last parameter is no string, and two problems on a line.
 local function test_every_string_method_and_wrapper_a_reason_is_read_through_is_flagged()

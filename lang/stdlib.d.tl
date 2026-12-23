@@ -100,7 +100,8 @@ do
       "call" "tail call" "return" "line" "count"
     end
 
-    type HookFunction = function(HookEvent, integer)
+    -- The line is nil for an event other than "line", and in code with no line information.
+    type HookFunction = function(HookEvent, integer?)
 
     type AnyFunction = function(...: any):any...
 

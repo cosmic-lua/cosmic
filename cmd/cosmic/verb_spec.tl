@@ -57,8 +57,7 @@ local record verb_spec
     --- What the verb takes after its name, as `cosmic help <verb>` phrases it
     --- ("a path and a file").
     takes: string
-    --- The sentence `cosmic help <verb>` and `cosmic help exit` give a bare
-    --- verb's output and exit codes
+    --- The sentence `cosmic help <verb>` gives a bare verb's output and exit codes
     --- ("`json` prints its value ... and exits 0 when it ..."), starting
     --- with its name in backticks, on one line: help wraps it. Nil for a
     --- verb that is not bare, which `cosmic help exit` covers.

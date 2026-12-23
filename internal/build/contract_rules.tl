@@ -32,6 +32,9 @@ local exempt: {string: string} = {
 }
 
 local parsing: {string: string} = {
+  ["internal/build/lsp/source.tl:source.refusal.reported"] =
+    "`src.refusing` says the text is the derive's own refusal, never the host's: the find asks which one it is, by the " ..
+    "text the same function gives here",
   ["test/terminal/pty.tl:assert_terminal_refusal"] =
     "the CI terminal fixture checks the public rejection diagnostic, not a recovery decision",
 }

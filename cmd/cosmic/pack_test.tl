@@ -182,7 +182,7 @@ local function test_the_verb_refreshes_and_shows_a_host_program(tmp: string)
   assert(not assert(artifact.split(piped.stdout)).host)
   -- The file it reads is never written, the bill of materials included.
   local same = invoke.run({ "bom", "cyclonedx", tmp .. "/h", "-o", tmp .. "/h" }, { cwd = tmp })
-  assert(same.code == 1 and Fs.read(tmp .. "/h") == host, same.stderr)
+  assert(same.code == 5 and Fs.read(tmp .. "/h") == host, same.stderr)
   -- A command line wrong whatever the file is refused before it is read.
   local flags = invoke.run({ "pack", tmp .. "/none", "-o", tmp .. "/x", "--with", "linux-x86_64" }, { cwd = tmp })
   assert(flags.code == 2 and flags.stderr:find("--with takes launcher alone", 1, true) ~= nil, flags.stderr)
