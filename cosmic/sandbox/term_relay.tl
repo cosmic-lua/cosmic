@@ -74,7 +74,6 @@
 --- After the program has ended, what is queued is written
 --- for as long as the terminal makes progress, `STALL_MS` at most, and
 --- dropped past that or on a signal.
---- @public
 
 local Child = require("cosmic.child")
 local Defer = require("cosmic.defer")

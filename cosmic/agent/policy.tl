@@ -181,7 +181,7 @@ local record Policy
     mode: string
     --- Whether snippets may reach the network: every name, by the grant `*:*`.
     network: boolean
-    --- More `connect` targets, `host:port` ([`cosmic.relay.grant`]): an
+    --- More `connect` targets, `host:port` ([`Sandbox.Policy`]): an
     --- address written out here, loopback or private too, may be reached,
     --- as `--connect 127.0.0.1:8123` lets a local server be; a name
     --- reaches public addresses alone.
