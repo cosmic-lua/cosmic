@@ -1782,6 +1782,10 @@ local function dial_trouble(host: string, port: integer, opts: Net.DialOptions):
       delay > ATTEMPT_DELAY_MOST_NS) then
     return "opts.attempt_delay_ns must be nil or an integer from Clock.ms(10) to Clock.seconds(2)"
   end
+  -- One of another type would leave the check out, unseen.
+  if opts.public_only ~= nil and type(opts.public_only) ~= "boolean" then
+    return "opts.public_only must be a boolean"
+  end
   local addresses = opts.addresses
   if addresses ~= nil then
     if #addresses == 0 then return "opts.addresses must be nil or a list of one address or more" end
