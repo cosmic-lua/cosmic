@@ -1475,6 +1475,41 @@ static _Noreturn void start_unveiled (const struct spawn_plan *plan, const int *
   _exit(failure ? 127 : 0);
 }
 
+/* How much more a sandboxed child is preferred as the one to end where
+ * memory runs out, in thousandths of the machine's memory: a sandbox in
+ * a sandbox is raised twice, so the innermost goes first. */
+#define OOM_SCORE_RAISE 200
+#define OOM_SCORE_MOST 1000
+
+/* Raises this process's OOM score, which every process it starts
+ * inherits, so the kernel prefers a process of the sandbox to the one
+ * that started it. A help and no hold: the kernel weighs memory too, so a
+ * starter that holds far more is still ended first;
+ * the program may lower the score again where it may write its /proc; and
+ * where this process may not write its own (a host with no /proc, a
+ * Landlock domain that grants none) the start goes on with the score it
+ * had. Only this process's score is set, though its memory is the
+ * parent's: the kernel sets that of every process on the same memory, but
+ * for one started with CLONE_VFORK. */
+static void raise_oom_score (void) {
+  int saved = errno;
+  int fd = open("/proc/self/oom_score_adj", O_RDWR | O_CLOEXEC);
+  if (fd >= 0) {
+    char text[16];
+    ssize_t got = read(fd, text, sizeof text - 1);
+    if (got > 0) {
+      text[got] = '\0';
+      long score = strtol(text, NULL, 10) + OOM_SCORE_RAISE;
+      if (score > OOM_SCORE_MOST) score = OOM_SCORE_MOST;
+      int length = snprintf(text, sizeof text, "%ld", score);
+      ssize_t ignored = pwrite(fd, text, (size_t)length, 0);
+      (void)ignored;
+    }
+    close(fd);
+  }
+  errno = saved;
+}
+
 /* The child `spawn` starts on Linux, from its start to exec: on the
  * parent's memory, through clone(CLONE_VM | CLONE_VFORK) on a stack of
  * its own, the parent stopped until this execs or ends. So it neither
@@ -1543,6 +1578,7 @@ _Noreturn int spawn_child (void *argument) {
     report_child_error(status_fd, failure);
     _exit(127);
   }
+  if (plan->unveiling || plan->offline || plan->promising || plan->confine >= 0) raise_oom_score();
   /* The sandbox's own namespaces first: the root the rest resolves in,
    * and mounting, which Landlock and the promises filter would refuse. */
   if (plan->unveiling) start_unveiled(plan, pinned, confined, relayed, status_fd);
