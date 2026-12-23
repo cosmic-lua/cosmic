@@ -111,7 +111,7 @@ end
 --- Whether `host` is this machine: a proxy elsewhere is not given a
 --- request to it. The wildcard addresses reach it too, however spelled.
 local function here(host: string): boolean
-  if Url.loopback(host, true) then return true end
+  if Url.loopback(host, { browser = true }) then return true end
   local bytes = Ip.address(host)
   if bytes == nil then return false end
   for _, byte in ipairs(Ip.unmapped(bytes)) do
@@ -246,7 +246,7 @@ end
 
 --- The first address of `host`, looked up here, as "socks5" has it.
 local function looked_up(host: string, deadline: integer?): (string) | (nil, Failure)
-  if Url.loopback(host, true) then return "127.0.0.1" end
+  if Url.loopback(host, { browser = true }) then return "127.0.0.1" end
   local left = Clock.left(deadline)
   local found, why = Net.resolve(host, { timeout_ns = if left ~= nil then math.max(1, left) else nil end })
   if found == nil then return nil, why end

@@ -308,6 +308,14 @@ local record Check
   mut sent: boolean
 end
 
+--- How [`Socket.close_conn`] closes.
+local record CloseOptions
+  --- Leave `on_room` to the caller.
+  quiet?: boolean
+end
+
+local QUIET <const>: CloseOptions = { quiet = true }
+
 --- A DERP connection, kept up by its task, written by its writer.
 local record Conn
   --- The region connected to.
@@ -1620,9 +1628,9 @@ local class Socket
     end
   end
 
-  --- Internal: closes `c` and ends its tasks; `quiet` leaves
+  --- Internal: closes `c` and ends its tasks; `opts.quiet` leaves
   --- [`on_room`] to the caller.
-  function close_conn(self, c: Conn, quiet?: boolean)
+  function close_conn(self, c: Conn, opts?: CloseOptions)
     c.closed = true
     if self.derps[c.region] == c then self.derps[c.region] = nil end
     self:forget_routes(c)
@@ -1632,7 +1640,7 @@ local class Socket
     if c.writer ~= nil then c.writer!:cancel() end
     -- Peers whose datagrams it carried go another way now.
     local on_room = self.opts.on_room
-    if on_room ~= nil and #c.queue > 0 and quiet ~= true then on_room() end
+    if on_room ~= nil and #c.queue > 0 and (opts == nil or opts.quiet ~= true) then on_room() end
   end
 
   --- Internal: starts the tasks of connections that have none.
@@ -1749,7 +1757,7 @@ local class Socket
       if new == nil or (old ~= nil and old.nodes_text ~= new.nodes_text) then
         local c = self.derps[id]!
         if #c.queue > 0 then queued = true end
-        self:close_conn(c, true)
+        self:close_conn(c, QUIET)
       end
     end
     if self.home ~= 0 then
@@ -2053,7 +2061,7 @@ local class Socket
         if n ~= nil then n:notify_all() end
       else
         if #c.queue > 0 then queued = true end
-        self:close_conn(c, true)
+        self:close_conn(c, QUIET)
       end
     end
     if self.home ~= 0 and self.derps[self.home] == nil then
@@ -2216,6 +2224,8 @@ local record Magicsock
   type PeerState = PeerState
   --- Internal: a DERP connection a socket keeps.
   type Conn = Conn
+  --- Internal: how a socket closes a DERP connection.
+  type CloseOptions = CloseOptions
   --- Internal: a ping of a DERP connection's server.
   type Check = Check
   --- What [`Socket.ping`] found.

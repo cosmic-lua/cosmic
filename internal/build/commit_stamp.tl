@@ -99,7 +99,7 @@ local function with_submodules(top: string, files: {string:GitModule.TreeEntry},
   end
   while #waiting > 0 do
     local at = table.remove(waiting)!
-    local repo, _ = Git.open(top .. "/" .. at, true)
+    local repo, _ = Git.open(top .. "/" .. at, { plain = true })
     -- A submodule not checked out is an empty directory, from which the repository above is found.
     if repo ~= nil and Fs.absolute(repo.worktree) == top .. "/" .. at and repo:head() == all[at]!.oid then
       local inner, _ = repo:files(all[at]!.oid)
@@ -217,7 +217,7 @@ function commit_stamp.read(root: string, out?: string): string?, string
   end
   -- Plain: a git hook sets GIT_DIR, and with it the worktree would be `root`, not the repository's top, so every
   -- file of a project below the top would read as deleted.
-  local repo, open_trouble = Git.open(root, true)
+  local repo, open_trouble = Git.open(root, { plain = true })
   if repo == nil then
     return refused(root .. " is in no git checkout (" .. tostring(open_trouble) .. ")")
   end
@@ -297,7 +297,7 @@ end
 --- `YYYYMMDD-<commit>` of the commit the checkout at `root` is at, whatever its files hold: it takes no `status`,
 --- which reads every tracked file. Nil where git cannot say.
 function commit_stamp.head(root: string): string?
-  local repo, _ = require("cosmic.git").open(root, true)
+  local repo, _ = require("cosmic.git").open(root, { plain = true })
   if repo == nil then return nil end
   local head, _ = repo:head()
   if head == nil or head == false then return nil end

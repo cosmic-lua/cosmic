@@ -121,14 +121,20 @@ local record McpOAuth
     wait_ns?: integer
   end
 
+  --- How [`Auth.challenged`] may answer a challenge.
+  record ChallengeOptions
+    --- False to sign in again without trying the refresh token.
+    may_refresh?: boolean
+  end
+
   --- What [`McpOAuth.new`] makes: the sign-in state of one endpoint.
   record Auth
     --- The `Authorization` header to send, or nil before a sign-in.
     authorization: function(): string?
     --- After a response of `status` (401 or 403) with the challenge
-    --- `header`: refreshes (where `may_refresh`), signs in or steps up,
+    --- `header`: refreshes (unless `how.may_refresh` is false), signs in or steps up,
     --- for the request to be sent again; how, or why it cannot be.
-    challenged: function(status: integer, header?: string, may_refresh?: boolean): (Remedy) | (nil, Failure)
+    challenged: function(status: integer, header?: string, how?: ChallengeOptions): (Remedy) | (nil, Failure)
   end
 
   --- How a refusal was met: the token refreshed, or a sign-in (this
@@ -150,7 +156,7 @@ local clip <const> = Oauth.clip
 --- Whether `host` says that it is this machine: a loopback address, `localhost` or a name under it, or an
 --- unspecified address (`0.0.0.0`, `::`), which a connect takes for the loopback.
 local function on_this_machine(host: string): boolean
-  if Url.loopback(host, true) then return true end
+  if Url.loopback(host, { browser = true }) then return true end
   local bytes = Ip.address(host)
   if bytes == nil then return false end
   for _, byte in ipairs(Ip.unmapped(bytes)) do
@@ -694,7 +700,8 @@ function McpOAuth.new(resource: string, opts: McpOAuth.Options): McpOAuth.Auth
     end
   end
 
-  local function challenged(status: integer, header?: string, may_refresh?: boolean): (McpOAuth.Remedy) | (nil, Failure)
+  local function challenged(status: integer, header?: string, how?: McpOAuth.ChallengeOptions): (McpOAuth.Remedy) | (nil, Failure)
+    local may_refresh = how == nil or how.may_refresh ~= false
     while flight:under_way() do
       -- Another request of the session signs in or refreshes now: wait for it, and send again with what it got.
       local refresh = renewing
@@ -706,7 +713,7 @@ function McpOAuth.new(resource: string, opts: McpOAuth.Options): McpOAuth.Auth
     end
     local why = Failure.new("mcp: oauth: the sign-in failed")
     alone(false, function(): McpOAuth.Remedy?
-      local got, failure = answer(status, header, may_refresh ~= false)
+      local got, failure = answer(status, header, may_refresh)
       if got == nil then why = failure end
       return got
     end)

@@ -1093,7 +1093,7 @@ local function test_stamp_names_the_commit_a_program_is_built_from(tmp: string)
   assert(Fs.write(root .. "/cmd/ver/main.tl", stamp_source))
   -- 2026-01-01 00:05 UTC, a day earlier where it was committed.
   local who: Git.Person = { name = "Test", email = "test@example.com", time = 1767225900, tz = "-0800" }
-  local repo = assert(Git.open(root, true))
+  local repo = assert(Git.open(root, { plain = true }))
   assert(repo:add({ "cmd/ver/main.tl" }))
   local oid = assert(repo:commit({ message = "ver", author = who, committer = who }))
   local program = support.build_dir(root) .. "/bin/ver"

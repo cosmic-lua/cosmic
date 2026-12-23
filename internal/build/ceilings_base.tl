@@ -115,7 +115,7 @@ local class Live is CeilingsBase.Source
     if not self.opened then
       self.opened = true
       -- `plain`: no GIT_DIR or GIT_WORK_TREE of a hook may name another repository.
-      local repo, _ = Git.open(self.root, true)
+      local repo, _ = Git.open(self.root, { plain = true })
       self.repo = repo
     end
     return self.repo

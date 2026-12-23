@@ -70,6 +70,12 @@ local text = Examples.text
 local uses_text = Members.uses_text
 
 local record Doc
+  --- What [`Doc.records`] is told of the view.
+  record RecordsOptions
+    --- The view is of the last build, the tree not building as it stands: each entry says so.
+    stale?: boolean
+  end
+
   type Command = Types.Command
   type View = Types.View
   type Example = Types.Example
@@ -1089,11 +1095,11 @@ end
 ---   `kind` "module", with its `text` the first sentence, and `closed`
 ---   ([`Doc.Summary`]) where not every module may require it.
 --- A query that finds nothing has no line. Each object carries `stale`, true,
---- where `stale` is set: the lookup reads the last build, the tree not
+--- where `opts.stale` is set: the lookup reads the last build, the tree not
 --- building as it stands. Nil and a [`Failure`] when a database
 --- cannot be read; `found` is false when a query found nothing.
-function Doc.records(view: Doc.View, words: {string}, stale?: boolean): (Doc.Records) | (nil, Failure)
-  local value, why = records_text(view, words, stale)
+function Doc.records(view: Doc.View, words: {string}, opts?: Doc.RecordsOptions): (Doc.Records) | (nil, Failure)
+  local value, why = records_text(view, words, opts ~= nil and opts.stale == true)
   if value == nil then return nil, Failure.new(why) end
   return value
 end

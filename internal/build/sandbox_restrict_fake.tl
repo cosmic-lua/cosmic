@@ -48,7 +48,7 @@ local cases: {string:function({string}): integer} = {
     return 0
   end,
   swap = function(words: {string}): integer
-    return Steps.swap(words[1]!, words[2]!, words[3]!, words[4]!, true)
+    return Steps.swap(words[1]!, words[2]!, words[3]!, words[4]!, { rests = true })
   end,
 }
 

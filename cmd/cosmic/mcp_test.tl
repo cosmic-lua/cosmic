@@ -68,7 +68,9 @@ local function server(): McpServer.Instance
       tool = { name = "add", inputSchema = Mcp.object_schema({ a = { type = "integer" }, b = { type = "integer" } }) },
       call = function(args: {string: Json.Value}, _: McpServer.Call): (Mcp.ToolResult) | (nil, Failure)
         local a, b = math.tointeger(args["a"]), math.tointeger(args["b"])
-        if a == nil or b == nil then return Mcp.result({ "a and b must be integers" }, true) end
+        if a == nil or b == nil then
+          return Mcp.result({ "a and b must be integers" }, { failed = true })
+        end
         return Mcp.result({ tostring(a + b) })
       end,
     } },

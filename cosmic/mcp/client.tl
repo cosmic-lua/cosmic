@@ -1223,7 +1223,8 @@ function McpClient.http(url: string, opts: McpClient.HttpOptions): McpClient.Ses
       if auth == nil then return nil, why end
       local status, header = next(refusal)
       if status == nil or header == nil or answered[status] == true then return nil, why end
-      local remedy, awhy = auth.challenged(status, if header ~= "" then header else nil end, may_refresh)
+      local remedy, awhy = auth.challenged(status, if header ~= "" then header else nil end,
+        { may_refresh = may_refresh })
       if remedy == nil then return nil, awhy end
       if remedy == "refreshed" then may_refresh = false else answered[status] = true end
     end

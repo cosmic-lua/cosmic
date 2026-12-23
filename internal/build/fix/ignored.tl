@@ -22,7 +22,7 @@ end
 --- `root`, and directories (which are listed whole) by theirs.
 local function listed(root: string, say?: function(string)): {string: boolean}?, {string: boolean}?
   -- `plain`: no GIT_DIR or GIT_WORK_TREE of a hook may name another repository.
-  local opened, _ = Git.open(root, true)
+  local opened, _ = Git.open(root, { plain = true })
   local function unread(trouble: any): {string: boolean}?, {string: boolean}?
     if say ~= nil and trouble ~= nil then
       say("the ignored paths of " .. root .. " cannot be read (" .. tostring(trouble) ..

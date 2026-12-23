@@ -744,7 +744,7 @@ return function(_: {string}): integer
       tool = { name = "twice", description = "Twice n, as a café counts.", inputSchema = Mcp.object_schema({ n = { type = "integer" } }, { "n" }) },
       call = function(args: {string: Json.Value}, _: Server.Call): (Mcp.ToolResult) | (nil, Failure)
         local n = assert(math.tointeger(args["n"]))
-        if n < 0 then return Mcp.result({ "n is negative" }, true) end
+        if n < 0 then return Mcp.result({ "n is negative" }, { failed = true }) end
         return Mcp.result({ tostring(n * 2) })
       end,
     }, {
