@@ -699,8 +699,7 @@ local function raised(value: any, held: {string}): string
     if to:find(": rename to ", 1, true) ~= nil then return said end
     paths = { paths[1]!, to }
   end
-  -- The policy module is loaded only for a refused write; where it cannot be, the failure is told as one that nothing
-  -- holds.
+  -- The policy module is loaded only for a refused write; where it cannot be, the failure is told as it is.
   local copies = crosses and to ~= nil
   local ok, holds = pcall(function(): string
     local policy = require("cosmic.agent.policy")
@@ -715,9 +714,10 @@ local function raised(value: any, held: {string}): string
     end
     return told
   end)
-  local why_held = if ok then holds else "" end
-  if not copies then return said .. why_held end
-  return said .. why_held .. (if why_held == "" then ": the two paths are on different mounts"
+  if not ok then return said end
+  if not copies then return said .. holds end
+  -- One that names no hold may still be of a path no write reaches (/usr).
+  return said .. holds .. (if holds == "" then ": no rename crosses mounts: where the sandbox lets you write both paths"
     else "; with a grant of one name alone, a rename into or out of it still fails" end) ..
     ": write the file at its new path and remove the old one"
 end

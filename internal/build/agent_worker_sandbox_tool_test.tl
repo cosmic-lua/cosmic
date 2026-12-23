@@ -154,7 +154,8 @@ local function test_a_refused_write_names_the_cap_the_worker_was_started_under()
     { cwd = dir, policy = p, seconds = 60 }))
   assert(odd["ok"] == false and tostring(odd["error"]):find("--grant", 1, true) == nil, shown(odd))
   local away = assert(Worker.run(w, "Fs.rename(\"free.tl\", \"/usr/b.tl\")!\n", { cwd = dir, policy = p, seconds = 60 }))
-  assert(away["ok"] == false and tostring(away["error"]):find("--grant", 1, true) == nil, shown(away))
+  assert(away["ok"] == false and tostring(away["error"]):find("--grant", 1, true) == nil and
+      tostring(away["error"]):find("where the sandbox lets you write both paths", 1, true) ~= nil, shown(away))
   -- What stands before the path names no other: here the place of an error of a held module.
   local placed = assert(Worker.run(w, "error(\"cosmic/x.tl:7: /usr/x.tl: Read-only file system\", 0)\n",
     { cwd = dir, policy = p, seconds = 60 }))
