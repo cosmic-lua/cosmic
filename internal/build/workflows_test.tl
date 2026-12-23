@@ -2379,7 +2379,7 @@ local function test_a_train_runs_each_part_in_a_job()
     ["steps.boot.outcome"] = "success", ["steps.assemble.outcome"] = "success",
   }
   local want <const>: {string: string} = {
-    suite = "boot local-suite local-boundary darwin-suite sandbox",
+    suite = "boot local-suite local-boundary darwin-suite",
     product = "boot assemble fixtures",
     check = "boot format",
   }
@@ -2918,7 +2918,7 @@ local function test_a_pull_request_runs_the_suites_and_the_light_check()
   assert(ci["on"]["pull_request"] ~= nil, "a pull request runs nothing")
   local steps = job_of(ci.jobs, "platform").steps
   local want <const>: {string: string} = {
-    ["linux-x86_64"] = "boot local-suite local-boundary darwin-suite sandbox",
+    ["linux-x86_64"] = "boot local-suite local-boundary darwin-suite",
     check = "boot format changed-types changed-unsandboxed",
     product = "boot assemble fixtures changed-core",
   }
