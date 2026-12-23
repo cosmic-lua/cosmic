@@ -137,6 +137,9 @@ local record link_index
     resolved_by: string?
   end
 
+  --- The row of `meta` a tool's database names its library by ([`link_index.library_digest`]).
+  library_key: string
+
   --- A library of nothing: links name the projection's own symbols alone.
   mut none: Library
 end
@@ -145,19 +148,39 @@ link_index.none = {
   identity = "",
 }
 
+link_index.library_key = "library_docs"
+
+--- The digest of what a project's links may read of the library in `db` ([`add_library`]): the modules it covers, which
+--- are public, each row of its docs but the text and the line, which no link reads, and the names its modules bind. It
+--- holds the names every module binds, since a name may be followed through a module with no docs, so a new `require`
+--- in one moves it too. The builder of a tool's database records it there ([`internal.build.writer`]'s `carried`) under
+--- [`link_index.library_key`]. Nil and why where `db` cannot be read.
+function link_index.library_digest(db: Sqlite.Handle): string?, string
+  local row, trouble = db:one("SELECT lower(hex(sha256(" ..
+      "coalesce((SELECT group_concat(quote(path), char(10)) FROM (" .. symbols.owned_modules("") .. ")), '') " ..
+      "|| char(10, 10) || " ..
+      Stamp.joined("quote(path)", "public_modules", "path") .. " || char(10, 10) || " ..
+      Stamp.joined("quote(id) || ' ' || quote(module) || ' ' || quote(symbol) || ' ' || quote(source_symbol) || ' ' || " ..
+          "quote(file) || ' ' || quote(kind) || ' ' || quote(signature) || ' ' || quote(exported)", "docs", "id") ..
+      " || char(10, 10) || " ..
+      Stamp.joined("quote(path) || ' ' || quote(name) || ' ' || quote(requires)", "bound", "path, name") .. ")))")
+  if row == nil then return nil, tostring(trouble) end
+  return row:text(1), ""
+end
+
 --- The standard library of the binary running this build: its own
---- database, named by its `boot_hash`, which is over every file of the
---- tree it was built from ([`internal.build.identity.record_fingerprint`]), each
---- source whose docs it carries and the analyzer that read them
---- included. A binary with none carries no database, and no docs. What
+--- database, named by the digest of the docs a link reads there
+--- ([`link_index.library_digest`]), so a tool rebuilt with the same docs
+--- resolves a project's links to the same rows; or by its `boot_hash`,
+--- which is over every file of the tree it was built from
+--- ([`internal.build.identity.record_fingerprint`]), where it records none.
+--- A binary with neither carries no database, and no docs. What
 --- the store refuses (a test that does not declare `store`) is said as
 --- the library's.
--- TODO: sign a digest of the docs the binary carries rather than its
--- boot_hash, once writer.carried records one in meta: a binary whose
--- docs did not change rewrites a project's projection once.
 function link_index.running(): link_index.Library
+  local docs = Store.meta("library_docs")
   return {
-    identity = "binary " .. (Store.meta("boot_hash") or ""),
+    identity = if docs ~= nil then "library " .. docs else "binary " .. (Store.meta("boot_hash") or "") end,
     databases = function(): {Sqlite.Handle}?, string
       -- The binary's own is last, after any a process attached.
       local ok, all = pcall(Store.databases)

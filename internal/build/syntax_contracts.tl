@@ -12,11 +12,13 @@
 --- id of each type node), and a function that returns one of several lists of values ([`Ast.Rets`]) is none of the fork's
 --- fallible functions. A trailing `T...` is the last result with the list marked variadic.
 ---
---- **A failure as a value.** A function that answers its value alone or a [`cosmic.failure`] record (`(T) | (nil,
---- Failure)`, or `(true) | (false, Failure)` for an effect) is the failure convention of the new grammar. A call of one
---- that stands alone ignores the failure, and rule 1 refuses it. A value read alone from `(T) | (nil, Failure)` is `T?`,
---- whose nil is the failure: the checker holds it to a test, so its record may be left unread. The lone `boolean` of an
---- effect is a dropped slot, as a `boolean, string` function's is.
+--- **A failure as a value.** A function that returns its value alone or a [`cosmic.failure`] record (`(T) | (nil,
+--- Failure)`, or `(true) | (false, Failure)` for an effect) is the failure convention of the new grammar. The failure is
+--- read alike beside lists of any other shape (`(T, U) | (nil, Failure)`, `(true) | (false) | (nil, Failure)`) and with
+--- values after its record (`(T) | (nil, Failure, boolean)`). A call of one that stands alone ignores the failure, and
+--- rule 1 refuses it. A value read alone from `(T) | (nil, Failure)` is `T?`, whose nil is the failure: the checker holds
+--- it to a test, so its record may be left unread. The lone `boolean` of an effect is a dropped slot, as a `boolean,
+--- string` function's is.
 ---
 --- Two places lose the failure of a lone `T?` with no one told, and rule 1 refuses the call there. An `any` parameter takes
 --- the nil untested. An `or` whose value is used goes on with its right, whatever the failure on its left was (`f() or ""`,
@@ -26,8 +28,8 @@
 --- Rule 5 holds a function whose signature is its own: one whose every return gives a value never fails. Where a slot
 --- declares the signature, the slot declares the failure, so what fills it may never fail ([`fills_slot`]). A named function
 --- stored into a slot is let off by an exemption. Rules 2 to 4 need no reading of these functions, since the checker holds
---- each return to one of the two lists. Any other function that returns one of several lists (`(true, R) | (false, E)`) no
---- rule reads.
+--- each return to one of the lists. A function that returns one of several lists and none that is a failure's (`(true, R) |
+--- (false, E)`) no rule reads.
 ---
 --- **A name** is the binding the scope builder resolved it to ([`Scopes.Scoped.resolved`]), where the fork followed its
 --- text by position: a reason a statement stores is followed by the binding it stores into (rule 6 below says what it
@@ -223,23 +225,28 @@ local function is_failure_record(t: Types.Type?): boolean
   return decl ~= nil and decl.module == "cosmic.failure" and #decl.names == 1 and decl.names[1] == "Failure"
 end
 
---- How a function type that answers its value alone or a failure that is a [`cosmic.failure`] record begins its failure:
---- "nil" for `(T) | (nil, Failure)`, "false" for `(true) | (false, Failure)`, an effect, the lists in either order; ""
---- for any other function. The failure must be the named `Failure` itself, not an optional or an alias of a union.
+--- How the failure that a list of a function's results may be begins: "nil" or "false" where `first`, the first result,
+--- is that and `second` is a [`cosmic.failure`] record, and "" for a list that is none. The failure must be the named
+--- `Failure` itself, not an optional or an alias of a union.
+local function failure_head(first: Types.Type?, second: Types.Type?): string
+  local head = tag_of(first)
+  return if (head == "nil" or head == "false") and is_failure_record(second) then head else "" end
+end
+
+--- How a function type that returns a value or a failure begins its failure ([`failure_head`]): "nil" for
+--- `(T) | (nil, Failure)`, "false" for `(true) | (false, Failure)`, an effect, wherever the failure's list stands, and
+--- for one that may fail in both ways; "" for any other function.
 local function failure_union(f: Types.Type?): string
-  if f == nil or not ((f.tag == "fn")) or #f.rets ~= 2 then
-    return ""
-  end
-  for i, alt in ipairs(f.rets) do
-    local other = f.rets[3 - i]
-    local first = alt.items[1]
-    local head = tag_of(first)
-    if other ~= nil and #other.items == 1 and other.tail == nil and first ~= nil and #alt.items == 2 and
-        alt.tail == nil and (head == "nil" or head == "false") and is_failure_record(alt.items[2]) then
-      return head
+  local found = ""
+  if f ~= nil and (f.tag == "fn") and #f.rets > 1 then
+    for _, alt in ipairs(f.rets) do
+      local head = failure_head(alt.items[1], alt.items[2])
+      if head ~= "" and found ~= "false" then
+        found = head
+      end
     end
   end
-  return ""
+  return found
 end
 
 --- The results a function type declares, the repeated one last, and whether the list ends in a repeated one: for one that
@@ -706,23 +713,42 @@ local function rules_2_to_5(run: Run, fn: Ast.Node, parts: Parts, stand_in: bool
   end
 end
 
---- Whether a return list declares a value alone or a [`cosmic.failure`] record ([`failure_union`]), the lists in either order.
-local function declares_failure_union(run: Run, rets: Ast.Rets?): boolean
-  if rets == nil or #rets.lists ~= 2 then
-    return false
-  end
-  for i, list in ipairs(rets.lists) do
-    local other = rets.lists[3 - i]
-    local first, second = list[1], list[2]
-    if other ~= nil and #other == 1 and #list == 2 and rets.variadic[i] ~= true and rets.variadic[3 - i] ~= true and
-        first ~= nil and second ~= nil then
-      local head = run.subject.types[first.id]
-      if (tag_of(head) == "nil" or tag_of(head) == "false") and is_failure_record(run.subject.types[second.id]) then
-        return true
+--- How a return list that declares a value or a failure begins its failure, as [`failure_union`] tells it of a function
+--- type.
+local function declared_failure(run: Run, rets: Ast.Rets?): string
+  local types = run.subject.types
+  local found = ""
+  if rets ~= nil and #rets.lists > 1 then
+    for i, list in ipairs(rets.lists) do
+      local first, second = list[1], list[2]
+      -- `(nil, Failure...)` may hold no record, and so is no failure's list.
+      local repeated = rets.variadic[i] == true and #list == 2
+      if first ~= nil and second ~= nil and not repeated then
+        local head = failure_head(types[first.id], types[second.id])
+        if head ~= "" and found ~= "false" then
+          found = head
+        end
       end
     end
   end
-  return false
+  return found
+end
+
+--- Whether the return `r` of a function whose failure begins with `head` ([`declared_failure`]) cannot be that failure:
+--- its first value is never nil, and where the failure begins with `false` and another value follows, never false.
+local function never_fails(run: Run, r: Ast.Return, head: string): boolean
+  local first = r.values[1]
+  if first == nil or not never_nil(run.subject, first) then
+    return false
+  end
+  if head == "nil" or #r.values == 1 then
+    return true
+  end
+  if (first.kind == "Boolean") then
+    return first.value
+  end
+  local tag = tag_of(run.subject.types[Node.base(first).id])
+  return tag ~= "" and tag ~= "boolean" and tag ~= "false" and tag ~= "invalid"
 end
 
 --- The node that takes the value of `n` as it is, and the child of it that gives the value: past parentheses, an arm of an
@@ -808,9 +834,9 @@ local function fills_slot(run: Run, fn: Ast.Node): boolean
   return false
 end
 
---- Rule 5 over a function that declares a value alone or a failure ([`declares_failure_union`]): where every return
---- answers a value that is never nil, the declared failure never happens.
-local function check_union_function(run: Run, fn: Ast.Node, parts: Parts)
+--- Rule 5 over a function that declares a failure that begins with `head` ([`declared_failure`]): where no return can be
+--- it, the declared failure never happens.
+local function check_union_function(run: Run, fn: Ast.Node, parts: Parts, head: string)
   judged(run, "functions")
   if fills_slot(run, fn) then
     return
@@ -820,8 +846,7 @@ local function check_union_function(run: Run, fn: Ast.Node, parts: Parts)
     return
   end
   for _, r in ipairs(returns) do
-    local only = r.values[1]
-    if #r.values ~= 1 or only == nil or not never_nil(run.subject, only) then
+    if not never_fails(run, r, head) then
       return
     end
   end
@@ -831,9 +856,12 @@ local function check_union_function(run: Run, fn: Ast.Node, parts: Parts)
     run.used.exempt[key] = true
     return
   end
+  local lists: {{Ast.RType}} = if parts.rets ~= nil then parts.rets.lists else {} end
+  local alone = #lists == 2 and (#nth(lists, 1) == 1 or #nth(lists, 2) == 1)
   -- The checker takes a class for any interface it has the shape of, listed or not: only a list tells it here.
   report(run, line_of(run.subject, fn), string.format("%s: every return answers a value, so the declared failure never " ..
-      "happens; return the value alone%s", name,
+      "happens; %s%s", name,
+    if alone then "return the value alone" else "declare only what it returns" end,
     if (fn.kind == "Method") then ", or list the interface that declares it (`local class C is I`)" else "" end))
 end
 
@@ -842,8 +870,9 @@ end
 --- errno and all.
 local function check_function(run: Run, fn: Ast.Node, parts: Parts, stand_in: boolean)
   local rets = parts.rets
-  if declares_failure_union(run, rets) then
-    check_union_function(run, fn, parts)
+  local head = declared_failure(run, rets)
+  if head ~= "" then
+    check_union_function(run, fn, parts, head)
     return
   end
   local declared = declared_results(run, rets)
@@ -992,7 +1021,7 @@ local function unread(run: Run, call: Ast.Node): string
     return ""
   end
   local any, spare = lands_in_any(run, above, at)
-  if any and not (at == call and takes_failure(spare)) then
+  if any and not (at == call and (takes_failure(spare) or tag_of(spare) == "any")) then
     return callee_text(above) .. " takes `any`, so nothing tests the value for nil"
   end
   return ""
