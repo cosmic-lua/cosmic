@@ -336,6 +336,7 @@ end
 local function write_both(handle: work.Handle, out: string, whole: string, tool: string, own?: boolean): integer
   assert(work.stage(handle, { own = own == true }))
   local result = assert(importer.compile(handle, tool))
+  assert(#result.refused == 0, table.concat(result.refused, "\n"))
   assert(handle.db:exec("DROP TABLE IF EXISTS temp.reused"))
   assert(writer.write_result(handle, out, result))
   local taken = reused(handle)
@@ -410,6 +411,26 @@ local function test_an_edit_to_one_module_takes_the_unrelated_from_the_base(tmp:
   same_bytes(tmp .. "/out.db", tmp .. "/whole.db", "body edit")
   -- a1, b2, d4, e5 and main stand; c3 is edited, and d4 and e5 require it but read none of its bodies.
   assert(taken == 5, "five of six modules stand, took " .. tostring(taken))
+  assert(work.close(handle))
+end
+
+--- A guide's uses are at its own lines in a write from a base too, for a guide that moved and for one that stands.
+local function test_a_guide_s_uses_are_at_its_lines_in_a_write_from_a_base(tmp: string)
+  write_tree(tmp .. "/t", initial, "")
+  assert(Fs.mkdirs(tmp .. "/t/doc/guides"))
+  local example = "```teal\nlocal A = require(\"a1\")\nprint(A.value())\n```\n"
+  assert(Fs.write(tmp .. "/t/doc/guides/still.md", "# Still\n\n" .. example))
+  assert(Fs.write(tmp .. "/t/doc/guides/moved.md", "# Moved\n\n" .. example))
+  local handle = assert(work.open(tmp .. "/t"))
+  write_both(handle, tmp .. "/out.db", tmp .. "/whole.db", "writer-test")
+  assert(Fs.write(tmp .. "/t/doc/guides/moved.md", "# Moved\n\nMore.\n\n" .. example))
+  assert(write_both(handle, tmp .. "/out.db", tmp .. "/whole.db", "writer-test") > 0, "no module stood")
+  same_bytes(tmp .. "/out.db", tmp .. "/whole.db", "guide edit")
+  local db = assert(Sqlite.open(tmp .. "/out.db"))
+  local rows = assert(db:rows("SELECT group_concat(from_file || ':' || line, ' ' ORDER BY from_file, line) FROM uses " ..
+      "WHERE module = 'a1' AND symbol = 'value' AND from_module GLOB 'doc.guides.*'"))
+  assert(assert(rows[1]):text(1) == "doc/guides/moved.md:7 doc/guides/still.md:5", assert(rows[1]):text(1))
+  assert(db:close())
   assert(work.close(handle))
 end
 
