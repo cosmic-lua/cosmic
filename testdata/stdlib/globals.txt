@@ -121,34 +121,34 @@ global math record
   field type: function(any): math.NumberType?
   field ult: function(integer, integer): boolean
 global metatable record
-  field __call: function(?0.0, ...: any): any...
-  field __mode: metatable.Mode
-  field __name: string
-  field __tostring: function(?0.0): string
-  field __pairs: function<T, U>(?1.0): (function(): T, U)
+  field __call: (function(?0.0, ...: any): any...)?
+  field __mode: metatable.Mode?
+  field __name: string?
+  field __tostring: (function(?0.0): string)?
+  field __pairs: (function<T, U>(?1.0): (function(): T, U))?
   field __index: any
   field __newindex: any
-  field __gc: function(?0.0)
-  field __close: function(?0.0)
-  field __add: function<T, U, V>(T, U): V
-  field __sub: function<T, U, V>(T, U): V
-  field __mul: function<T, U, V>(T, U): V
-  field __div: function<T, U, V>(T, U): V
-  field __idiv: function<T, U, V>(T, U): V
-  field __mod: function<T, U, V>(T, U): V
-  field __pow: function<T, U, V>(T, U): V
-  field __band: function<T, U, V>(T, U): V
-  field __bor: function<T, U, V>(T, U): V
-  field __bxor: function<T, U, V>(T, U): V
-  field __shl: function<T, U, V>(T, U): V
-  field __shr: function<T, U, V>(T, U): V
-  field __concat: function<T, U, V>(T, U): V
-  field __len: function<T>(?1.0): T
-  field __unm: function<T>(?1.0): T
-  field __bnot: function<T>(?1.0): T
-  field __eq: function<T, U>(T, U): boolean
-  field __lt: function<T, U>(T, U): boolean
-  field __le: function<T, U>(T, U): boolean
+  field __gc: (function(?0.0))?
+  field __close: (function(?0.0))?
+  field __add: (function<T, U, V>(T, U): V)?
+  field __sub: (function<T, U, V>(T, U): V)?
+  field __mul: (function<T, U, V>(T, U): V)?
+  field __div: (function<T, U, V>(T, U): V)?
+  field __idiv: (function<T, U, V>(T, U): V)?
+  field __mod: (function<T, U, V>(T, U): V)?
+  field __pow: (function<T, U, V>(T, U): V)?
+  field __band: (function<T, U, V>(T, U): V)?
+  field __bor: (function<T, U, V>(T, U): V)?
+  field __bxor: (function<T, U, V>(T, U): V)?
+  field __shl: (function<T, U, V>(T, U): V)?
+  field __shr: (function<T, U, V>(T, U): V)?
+  field __concat: (function<T, U, V>(T, U): V)?
+  field __len: (function<T>(?1.0): T)?
+  field __unm: (function<T>(?1.0): T)?
+  field __bnot: (function<T>(?1.0): T)?
+  field __eq: (function<T, U>(T, U): boolean)?
+  field __lt: (function<T, U>(T, U): boolean)?
+  field __le: (function<T, U>(T, U): boolean)?
 global os record
   field clock: function(): number
   field date: function(os.DateMode, p2?: integer): os.DateTable
@@ -180,8 +180,8 @@ global string record
   field gsub: function(string, string, {integer: number | string}, p4?: integer): string, integer
   field gsub: function(string, string, (function(): (number | string)?), p4?: integer): string, integer
   field gsub: function(string, string, (function(string): (number | string)?), p4?: integer): string, integer
-  field gsub: function(string, string, (function(string, string): (number | string)?), p4?: integer): string, integer
-  field gsub: function(string, string, (function(string, string, string): (number | string)?), p4?: integer): string, integer
+  field gsub: function(string, string, (function(string, string?): (number | string)?), p4?: integer): string, integer
+  field gsub: function(string, string, (function(string, string?, string?): (number | string)?), p4?: integer): string, integer
   field len: function(string): integer
   field lower: function(string): string
   field match: function(string, string, p3?: integer): string...
@@ -208,7 +208,7 @@ global utf8 record
   field char: function(...: integer): string
   field charpattern: string
   field codepoint: function(string, p2?: integer, p3?: integer, p4?: boolean): integer...
-  field codes: function(string, p2?: boolean): ((function(string, p2?: integer): integer, integer), string, integer)
+  field codes: function(string, p2?: boolean): ((function(string, p2?: integer): (integer, integer) | (nil)), string, integer)
   field len: function(string, p2?: integer, p3?: integer, p4?: boolean): integer?, integer?
   field offset: function(string, integer, p3?: integer): integer?
 value _VERSION: string
@@ -232,7 +232,6 @@ value loadfile: function(p1?: string, p2?: string, p3?: mut {string: any}): ((fu
 value must: function<T>(T?): T
 value must: function<T, U>(T?, U, ...: any): T, U, any...
 value next: function<T is Key, U>({T: U}, p2?: T): T?, U?
-value next: function<T>({T}, p2?: integer): integer?, T?
 value pairs: function<T is Key, U>({T: U}): ((function({T: U}, p2?: T): (nil) | (T, U)), {T: U}, T)
 value pcall: function(function()): (true) | (false, any)
 value pcall: function<T>(function(): T): (true, T) | (false, any)

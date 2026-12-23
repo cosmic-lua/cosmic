@@ -9,9 +9,13 @@ local Sqlite = require("cosmic.sqlite")
 local record symbols
   --- The name of the `docs` index of a module's `local` declarations.
   mut local_index: string
+  --- The `meta` key that marks a database of the last good rows of modules a build lacks
+  --- ([`internal.build.left_rows`]).
+  kept_key: string
 end
 
 symbols.local_index = "docs_by_local"
+symbols.kept_key = "kept_rows"
 
 --- The SQL for the last dotted name of the SQL `symbol`, a method's `:`
 --- read as `.` (`Box:grow` and `X.Box.grow` both end in `grow`): what

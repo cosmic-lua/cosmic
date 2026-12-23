@@ -123,7 +123,7 @@ local function test_the_product_boots_its_own_tree_to_itself(tmp: string)
   assert(Fixture.stripped(written, tmp .. "/stripped.db") == Fixture.stripped(product, tmp .. "/stripped.db"),
     "the tool a boot the product drove wrote is not the product but for the path it was built from")
 
-  -- CI's boot of a tree with a refused file, a test alone, writes no tool and exits 5 (ci/orchestration.tl's
+  -- CI's boot of a tree with a refused file, a test alone, writes no tool and exits 4 (ci/orchestration.tl's
   -- `TREE_REFUSED`); a boot of one's own writes it.
   Fixture.write(tree .. "/internal/build/zz_refused_test.tl",
     "local function test_refused()\n  local x: integer = \"no\"\n  assert(x)\nend\n")
@@ -133,8 +133,8 @@ local function test_the_product_boots_its_own_tree_to_itself(tmp: string)
       COSMIC_PORTABLE_CACHE = tmp .. "/portable-cache",
       COSMIC_BOOT_WHOLE = "1",
     }), Clock.seconds(120))
-  assert(refused.result.code == 5, "a tree with a refused test: exit status was " .. tostring(refused.result.code) ..
-      ", want 5: " .. Fixture.read(refused.err))
+  assert(refused.result.code == 4, "a tree with a refused test: exit status was " .. tostring(refused.result.code) ..
+      ", want 4: " .. Fixture.read(refused.err))
 end
 
 --- The product, as the next pin, fetches and unpacks the zig bin/zig.pin names on a host that has none: `bin/zig

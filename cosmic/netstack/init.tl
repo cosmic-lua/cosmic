@@ -323,15 +323,15 @@ local class Conn is Connection.Carrier
   end
 
   --- The peer's address and port, as a "tcp" address.
-  function peer(self): Net.Address?, string
-    if self.closed then return nil, "netstack: the connection is closed" end
-    return Net.tcp(Packet.text(self.tcb.destination), self.tcb.destination_port), ""
+  function peer(self): (Net.Address) | (nil, Failure)
+    if self.closed then return nil, Failure.new("netstack: the connection is closed") end
+    return Net.tcp(Packet.text(self.tcb.destination), self.tcb.destination_port)
   end
 
   --- This end's address and port.
-  function address(self): Net.Address?, string
-    if self.closed then return nil, "netstack: the connection is closed" end
-    return Net.tcp(Packet.text(self.tcb.source), self.tcb.source_port), ""
+  function address(self): (Net.Address) | (nil, Failure)
+    if self.closed then return nil, Failure.new("netstack: the connection is closed") end
+    return Net.tcp(Packet.text(self.tcb.source), self.tcb.source_port)
   end
 
   --- Nil and a Failure: a peer over a stack has no user here.
@@ -359,8 +359,8 @@ local class Conn is Connection.Carrier
 
   --- Ends one direction or both: "write" sends a FIN after what is
   --- queued; "read" drops what has come and what comes.
-  function shutdown(self, how: Net.Shutdown): boolean, string
-    if self.closed then return false, "netstack: the connection is closed" end
+  function shutdown(self, how: Net.Shutdown): (true) | (nil, Failure)
+    if self.closed then return nil, Failure.new("netstack: the connection is closed") end
     local stack = self.stack
     stack.depth = stack.depth + 1
     local tcb, now = self.tcb, stack.clock()
@@ -374,7 +374,7 @@ local class Conn is Connection.Carrier
     end
     stack:settle()
     tcb.waiters:wake()
-    return true, ""
+    return true
   end
 
   --- Closes the connection: what was written still goes, then a FIN;

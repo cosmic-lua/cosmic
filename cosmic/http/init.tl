@@ -531,9 +531,9 @@ local record Http
     --- response not read to its end holds its run's tasks until it is
     --- closed. It goes through the proxy that the environment names, by
     --- CONNECT or SOCKS5, for http too.
-    --- It refuses `via`, `dial`, `script`, `retry`, `pace`,
-    --- `low_speed_bytes`, `low_speed_ns`, any option it does not know,
-    --- user info in the URL and a Host header (the URL names the host).
+    --- It refuses `via`, `dial`, `script`, `retry`, `pace`, any option
+    --- it does not know, user info in the URL and a Host header (the URL
+    --- names the host).
     --- [`Http.open`] with it runs in a task of
     --- [`Poll.run`]; [`Http.get`], [`Http.request`] and [`Http.download`]
     --- start a run where they are called outside one.
@@ -1842,7 +1842,7 @@ local function downloading(url: string, path: string,
   for _, check in ipairs(checks) do
     local digest, digest_trouble = check.hashing:digest()
     if digest == nil then
-      return { kind = "failed", reason = digest_trouble }
+      return { kind = "failed", reason = tostring(digest_trouble), failure = digest_trouble }
     end
     local hex = Codec.hex(digest)
     if hex ~= check.hex then

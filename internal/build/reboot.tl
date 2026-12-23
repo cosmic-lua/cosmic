@@ -32,6 +32,7 @@ local build_paths = require("internal.build.paths")
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
+local exit_status = require("internal.build.exit_status")
 local Fs = require("cosmic.fs")
 local gen_syscalls = require("internal.build.gen_syscalls")
 local Proc = require("cosmic.proc")
@@ -1047,14 +1048,18 @@ local function boot(root: string, argv: {string}, host_only: boolean, why: strin
   if rebuild_lock.holds(root) then
     boot_environment = rebuild_lock.hand(run_in, root)
   end
+  -- The mark an earlier boot's stage left would say that this one's refused the tree where it never ran.
+  local mark = build_paths.resolve(root).refused
+  local _, _ = Fs.remove(mark)
   local result, trouble = Child.run(reboot.boot_command(root .. "/bin/zig", host_only),
     { timeout_ns = Child.FOREVER, cwd = root, env = boot_environment, stdout = 2 })
   if result == nil then
     return command .. ": " .. tostring(trouble), false
   end
-  -- internal/build/zig.tl's `refused_status`: the boot's stage, seeded or zig's, refused the tree and said why. This file
-  -- cannot require that one, which runs on the pinned release.
-  if result.code == 5 then
+  -- The boot's stage, seeded or zig's, refused the tree and said why (internal/build/zig.tl's `refused_status`). With no
+  -- mark, it is internal/build/zig.tl that the pinned release refused.
+  local marked, _ = Fs.status(mark)
+  if result.code == exit_status.uncompiled and marked ~= nil and marked.exists then
     return command .. " refused the tree with its own checker, as it said above; fix that and run this again", true
   end
   if not result.ok then

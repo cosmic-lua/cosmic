@@ -177,10 +177,10 @@ same = function(a: any, b: any): boolean -- checked: not_assigned
     return rawequal(a, b)
   end
   local ta, tb = a as {any: any}, b as {any: any} -- declared: key_type*2 -- checked: cast_refused*2
-  for k, v in next, ta do -- checked: overload_value
+  for k, v in next, ta do
     if not same(v, rawget(tb, k)) then return false end
   end
-  for k in next, tb do -- checked: overload_value
+  for k in next, tb do
     if rawget(ta, k) == nil then return false end
   end
   return true
@@ -215,7 +215,7 @@ local function fits(v: any, spec: Shape.Node): boolean
   if kind == "list" then
     if not Json.is_array(t) then return false end
     local n = 0
-    for k, e in next, t do -- checked: overload_value
+    for k, e in next, t do
       if not (k is integer) or k < 1 or not fits(e, assert(spec.of)) then return false end
       if k > n then n = k end
     end
@@ -239,12 +239,12 @@ local function fits(v: any, spec: Shape.Node): boolean
     return found ~= nil and fits(v, found)
   end
   if kind == "map" then
-    for k, e in next, t do -- checked: overload_value
+    for k, e in next, t do
       if not (k is string) or not fits(e, assert(spec.of)) then return false end
     end
     return true
   end
-  for k in next, t do -- checked: overload_value
+  for k in next, t do
     if not (k is string) or assert(spec.fields)[k] == nil then return false end
   end
   for _, name in ipairs(names_of(spec)) do

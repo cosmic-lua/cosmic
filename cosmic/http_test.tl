@@ -1097,8 +1097,8 @@ local function test_a_download_digest_failure_is_not_a_mismatch(tmp: string)
   Stream.hashing = function(algorithm: Hash.Algorithm, key?: string): (Stream.Hashing) | (nil, Failure) -- checked: field_fixed
     local writer, why = hashing(algorithm, key)
     if writer == nil then return nil, why end
-    writer.digest = function(_self: Stream.Hashing): string?, string -- checked: field_fixed
-      return nil, reason
+    writer.digest = function(_self: Stream.Hashing): (string) | (nil, Failure) -- checked: field_fixed
+      return nil, Failure.new(reason)
     end
     return writer
   end

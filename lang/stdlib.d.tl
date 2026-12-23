@@ -334,8 +334,8 @@ do
     gsub: function(s: string, pattern: string, repl: {integer:string|integer|number}, n?: integer): string, integer
     gsub: function(s: string, pattern: string, repl: function(): ((string | number)?), n?: integer): string, integer
     gsub: function(s: string, pattern: string, repl: function(string): ((string | number)?), n?: integer): string, integer
-    gsub: function(s: string, pattern: string, repl: function(string, string): ((string | number)?), n?: integer): string, integer
-    gsub: function(s: string, pattern: string, repl: function(string, string, string): ((string | number)?), n?: integer): string, integer
+    gsub: function(s: string, pattern: string, repl: function(string, string?): ((string | number)?), n?: integer): string, integer
+    gsub: function(s: string, pattern: string, repl: function(string, string?, string?): ((string | number)?), n?: integer): string, integer
 
     len: function(s: string): integer
     lower: function(s: string): string
@@ -381,7 +381,7 @@ do
     char: function(...: integer): string
     charpattern: string
     codepoint: function(s: string, i?: integer, j?: integer, lax?: boolean): integer...
-    codes: function(s: string, lax?: boolean): (function(s: string, i?: integer): (integer, integer), string, integer)
+    codes: function(s: string, lax?: boolean): ((function(s: string, i?: integer): (integer, integer) | (nil)), string, integer)
     len: function(s: string, i?: integer, j?: integer, lax?: boolean): integer?, integer?
     offset: function(s: string, n: integer, i?: integer): integer?
   end
@@ -487,7 +487,6 @@ do
     loadfile: function(filename?: string, mode?: string, env?: mut {string:any}): ((function(...: any): any...)?, string?)
 
     next: function<K is Key, V>(t: {K:V}, index?: K): (K?, V?)
-    next: function<A>(t: {A}, index?: integer): (integer?, A?)
 
     pairs: function<K is Key, V>(t: {K:V}): ((function(t: {K:V}, index?: K): (K, V) | (nil)), {K:V}, K)
     -- One overload for each number of values passed on (0 to 6 for `pcall`, 0 to 3 for `xpcall`) and returned (0 to 3,

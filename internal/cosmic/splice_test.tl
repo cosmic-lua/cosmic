@@ -34,9 +34,9 @@ local class StandIn is Stream.Duplex
   function set_timeout(self, _wait_ns: integer?)
   end
 
-  function shutdown(self, _how: Stream.Shutdown): boolean, string
+  function shutdown(self, _how: Stream.Shutdown): (true) | (nil, Failure)
     self.ended = true
-    return true, ""
+    return true
   end
 
   function close(self): (true) | (nil, Failure)

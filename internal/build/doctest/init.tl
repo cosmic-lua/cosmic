@@ -185,10 +185,10 @@ end
 function doctest.in_doc(source: string, chunk: string, file: string, text: string): string
   local quoted = chunk:gsub("%p", "%%%0")
   local placed = ("\n" .. text):gsub("([%s<(\"'])" .. quoted .. ":(%d+)([:>])",
-    function(before: string, digits: string, after: string): string?
-      local at = math.tointeger(tonumber(digits))
+    function(before: string, digits: string?, after: string?): string?
+      local at = math.tointeger(tonumber(digits or ""))
       local doc = if at ~= nil then doctest.relocate(source, at) else nil end
-      if doc == nil then return nil end
+      if doc == nil or after == nil then return nil end
       return before .. file .. ":" .. tostring(doc) .. after
     end)
   return placed:sub(2)

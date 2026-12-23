@@ -2,36 +2,30 @@
 --- answered by a fake of GitHub's API.
 local Flags = require("cosmic.flags")
 local GithubApi = require("ci.github_api")
+local GithubApiFake = require("ci.github_api_fake")
 local Runs = require("ci.runs")
 local Time = require("cosmic.time")
 
 local NOW <const> = "2026-12-22T01:00:00Z"
 local ENV <const>: {string:string} = { GITHUB_REPOSITORY = "o/r" }
 
---- What one line answered, and the paths it asked for.
+--- What one line returned, and the requests it made.
 local record Asked
   answer: Runs.Answer
-  paths: {string}
+  calls: {string}
 end
 
 --- `driver.tl runs args`, at `NOW`, of an API that answers the paths below `runs`' own that `answers` names.
 local function runs(args: {string}, answers: {string:string}): Asked
-  local paths: mut {string} = {}
-  local client: GithubApi.Client = { base = "https://api.test",
-    fetch = function(_url: string, _path: string): boolean, string return false, "no download" end,
-    send = function(request: GithubApi.Request): GithubApi.Reply?, string
-      local path = (request.url:gsub("^https://api%.test/repos/o/r/actions/", ""))
-      paths[#paths + 1] = path
-      local body = answers[path]
-      if body == nil then
-        return { status = 404, headers = {}, body = '{"message":"Not Found"}' }, ""
-      end
-      local more = answers[path .. "&page=2"] ~= nil
-      return { status = 200, body = body,
-        headers = if more then { link = "<" .. request.url .. '&page=2>; rel="next"' } else {} end }, ""
-    end }
+  local fake = GithubApiFake.new(function(_method: string, path: string): GithubApi.Reply?
+    local body = answers[path]
+    if body == nil then return nil end
+    local more = answers[path .. "&page=2"] ~= nil
+    return { status = 200, body = body, headers = if more then
+      { link = "<https://api.test/repos/o/r/actions/" .. path .. '&page=2>; rel="next"' } else {} end }
+  end, "repos/o/r/actions/")
   local got = assert(Flags.parse(args, 1, Runs.spec()))
-  return { answer = Runs.answer(got, ENV, (assert(Time.parse_rfc3339(NOW))), client), paths = paths }
+  return { answer = Runs.answer(got, ENV, (assert(Time.parse_rfc3339(NOW))), fake.client), calls = fake.calls }
 end
 
 local function run_json(id: integer, more: string): string
@@ -86,7 +80,7 @@ local function test_the_jobs_of_a_run_that_ended_are_named()
   local out = asked.answer.out
   assert(out:find(",seconds,slowest,slowest_seconds,failed\n3,", 1, true) ~= nil and out:find(",,,,\n2,", 1, true) ~= nil and
       out:sub(-#",1205,product,420,check;macos-aarch64;ci;linux-aarch64\n") == ",1205,product,420,check;macos-aarch64;ci;linux-aarch64\n", out)
-  assert(#asked.paths == 2, table.concat(asked.paths, " "))
+  assert(#asked.calls == 2, table.concat(asked.calls, " "))
 end
 
 --- An attempt that ran the join alone has no slowest job: not the one it

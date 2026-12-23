@@ -3,6 +3,7 @@
 
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
+local Shape = require("cosmic.shape")
 local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
 local Analyzer = require("internal.build.syntax_analyzer")
@@ -336,11 +337,14 @@ local record Change<T>
   change: function(T)
 end
 
+--- Each takes a table with no entry: a text no value here is stands for none.
+local EMPTY <const> = Shape.map(Shape.one_of("\0"))
+local EMPTY_LIST <const> = Shape.list(Shape.one_of("\0"))
+
 --- Whether `value` holds something: not nil, false, "" or empty.
 local function populated(value: any): boolean
   if value == nil or value == false or value == "" then return false end
-  if value is table then return next(value) ~= nil end -- checked: overload_none
-  return true
+  return Shape.into(value, EMPTY) == nil and Shape.into(value, EMPTY_LIST) == nil
 end
 
 --- Every field `fields` lists, of the record `holder` finds in a value,

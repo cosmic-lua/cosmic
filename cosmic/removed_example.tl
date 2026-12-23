@@ -72,7 +72,7 @@ end
 --- comparison, concatenation, length, or conversion metamethod behavior.
 function Example.metatables_raw()
   local values: mut {string:integer} = { present = 2 }
-  local mt: metatable<mut {string:integer}> = { __index = function(): integer return 9 end } -- checked: literal_missing
+  local mt: metatable<mut {string:integer}> = { __index = function(): integer return 9 end }
   setmetatable(values, mt) -- checked: setmetatable_call
   assert(values["missing"] == 9 and rawget(values, "missing") == nil)
   rawset(values, "missing", 4)
