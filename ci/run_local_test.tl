@@ -410,6 +410,18 @@ local function test_named_rerun_refreshes_ci_but_keeps_candidate(tmp: string)
   assert(assert(Fs.read(assert(env["TRACE"]))) == "build\nfixtures\n")
 end
 
+--- `boot` makes a fresh candidate as `build` does, and asks the driver for no suite.
+local function test_boot_makes_a_fresh_candidate(tmp: string)
+  local root, env = checkout(tmp)
+  local state = assert(env["COSMIC_CI_LOCAL"])
+  assert(invoke(root, env, { "boot" }) == 0)
+  assert(assert(Fs.read(state .. "/candidate/tracked")) == "old\n")
+  assert(Fs.write(root .. "/tracked", "later\n"))
+  assert(invoke(root, env, { "boot", "self-rebuild" }) == 0)
+  assert(assert(Fs.read(state .. "/candidate/tracked")) == "later\n", "the last candidate was kept")
+  assert(assert(Fs.read(assert(env["TRACE"]))) == "boot\nboot\nself-rebuild\n")
+end
+
 --- A run keeps a record of itself in its state while it runs and removes it however it ends, and says its status
 --- last. A record left by a run killed outright is said of at the next: a host restarted under it, its process
 --- gone, or still running.
@@ -474,6 +486,8 @@ local function test_phases_that_would_stop_part_way_are_refused_first(tmp: strin
   assert(Local.missing_phase({ "build", "local-boundary", "assemble" }) == "")
   assert(Local.missing_phase({ "assemble", "fixtures" }) == "", "a rerun on the last candidate was refused")
   assert(Local.missing_phase({ "build", "self-rebuild" }) == "")
+  assert(Local.missing_phase({ "boot", "assemble", "fixtures" }) == "", "a candidate with no suite needs no boundary")
+  assert(Local.missing_phase({ "build", "boot", "assemble" }) == "")
   assert(Local.missing_phase({ "local-boundary", "build", "assemble" }) ~= "")
   assert(Local.missing_phase({ "build", "local-boundary", "build", "assemble" }) ~= "", "a second build kept the boundary")
   assert(Local.missing_phase({ "build", "darwin-suite", "sandbox", "assemble" }) ~= "")

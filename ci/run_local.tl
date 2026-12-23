@@ -343,6 +343,11 @@ local function remove_abandoned(base: string, kept: string)
   end
 end
 
+--- Whether `phase` starts a candidate: `build`, or `boot`, which is `build` without the suite.
+local function makes_candidate(phase: string): boolean
+  return phase == "build" or phase == "boot"
+end
+
 local function execute(argv: {string}, program: string): integer
   -- Before anything is copied, made or built.
   local out_of_order = Local.missing_phase(argv)
@@ -545,7 +550,7 @@ local function execute(argv: {string}, program: string): integer
   -- candidate, which a named phase does not make, starts another from the seed. Its driver's user removes it.
   local builds = #argv == 0
   for _, phase in ipairs(argv) do
-    builds = builds or phase == "build"
+    builds = builds or makes_candidate(phase)
   end
   if builds and not shared_state and present(zig_kept) and
       (present(zig_unfinished) or tree_bytes(zig_kept) > zig_kept_limit) then
@@ -686,7 +691,7 @@ local function execute(argv: {string}, program: string): integer
   if env["COSMIC_CI_FIXED_POINT"] == nil then driver_env["COSMIC_CI_FIXED_POINT"] = "skip" end
   for _, phase in ipairs(phases) do
     assert(phase:match("^[%w_-]+$"), "invalid phase: " .. phase)
-    if phase == "build" then
+    if makes_candidate(phase) then
       local index_dir = assert(current.sys_mkdtemp(fallback_value(caller_env, "TMPDIR", "/tmp") .. "/cosmic-ci-local-index.XXXXXX"))
       local taken: Snapshot = { commit = "" }
       local worked, raised = pcall(function()
@@ -756,7 +761,7 @@ local function execute(argv: {string}, program: string): integer
       end
       say("candidate " .. snapshot .. " at " .. candidate)
     end
-    assert(present(candidate), "no candidate; run the build phase first")
+    assert(present(candidate), "no candidate; run the build or boot phase first")
     owned_root(state .. "/runner")
     owned_root(state .. "/logs")
     owned_root(zig_kept)
@@ -822,7 +827,8 @@ function Local.missing_phase(phases: {string}): string
   for _, phase in ipairs(phases) do
     if phase == "build" or phase == "local-suite" then
       suite = phase
-    elseif phase == "local-boundary" then
+    elseif phase == "local-boundary" or phase == "boot" then
+      -- A fresh candidate holds no suite's snapshot.
       suite = nil
     elseif (phase == "assemble" or phase == "format") and suite ~= nil then
       return "phases: " .. phase .. " after " .. suite .. " needs local-boundary after " .. suite .. " and before " ..
