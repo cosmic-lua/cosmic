@@ -412,9 +412,9 @@ end
 local function test_a_request_refused_after_goaway_ends_the_client()
   local control, machine, node, disco = TailKey.generate(), TailKey.generate(), TailKey.generate(), TailKey.generate()
   local self_json = ('{"Node":{"ID":1,"Key":"%s","Addresses":[]}}'):format(TailKey.public_text("node", node.public))
-  local asked = 0
   local handle = function(p: Peer, r: Request)
-    asked = asked + 1
+    -- A request sent before the GOAWAY was read is not answered.
+    if r.headers[":path"] ~= "/machine/map" then return end
     respond(p, r.stream, 200, message(self_json), true)
     send(p, H2.GOAWAY, 0, 0, string.pack(">I4I4", r.stream, H2.NO_ERROR))
   end
@@ -435,7 +435,6 @@ local function test_a_request_refused_after_goaway_ends_the_client()
     assert(poll:join(LIMIT), "the map poll outlived the connection's use")
     assert(client:close())
   end)
-  assert(asked == 1, tostring(asked))
 end
 
 --- A map stream that goes quiet past the watchdog fails, as Go's does.

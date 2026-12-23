@@ -1221,6 +1221,8 @@ local class Node is WebTailnet.Node
           if why.kind == "cancelled" then return end
           self.log("the map poll ended: " .. why.message)
           limited = Control.retry_after(why)
+        else
+          self.log("the map poll ended: control ended it, or takes no more requests on its connection")
         end
       end
       if limited > 0 then
