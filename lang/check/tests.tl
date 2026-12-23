@@ -63,6 +63,10 @@ local record Tests
   --- Whether the read `object[key]` of an array is an element it has: `key` is an integer literal, or `#object`, and the
   --- flow has the array at least that long, or a local the flow has the array hold as a key.
   length_proves: function(ctx: Ctx, object: Ast.Exp, key: Ast.Exp): boolean
+  --- Whether the assignment to `target`, an index of the array type `base`, of a value of the type `written` overwrites an
+  --- element that a test shows to be there: `t[i], t[j] = t[j], t[i]` in the block of `if t[i] ~= nil and t[j] ~= nil`. The
+  --- statement must call no code of the program, which may shorten the array once the key is computed.
+  overwrites: function(ctx: Ctx, target: Ast.Index, base: Type, written: Type?): boolean
   --- Whether a call of `callee` runs no code of the program whatever it is given: `assert` and `type` of the standard library.
   quiet_callee: function(callee: Ast.Exp?): boolean
   --- Whether `t` holds no value that code of the program can run through a function of the standard library: scalars, enums,
@@ -524,6 +528,11 @@ function Tests.length_proves(ctx: Ctx, object: Ast.Exp, key: Ast.Exp): boolean
     return id ~= nil and Flow.knows_key(f, p.key, id)
   end
   return false
+end
+
+function Tests.overwrites(ctx: Ctx, target: Ast.Index, base: Type, written: Type?): boolean
+  return written ~= nil and Writes.present(written) and base.tag == "array" and Tests.dense(ctx, base.element) and
+    Tests.length_proves(ctx, target.object, target.key)
 end
 
 function Tests.quiet_callee(callee: Ast.Exp?): boolean

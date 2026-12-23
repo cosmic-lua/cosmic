@@ -940,7 +940,8 @@ end
 ---     the keys before it,
 ---   - at an integer `i` in the block of an `if` whose condition holds `i >= 1 and i <= #t` ([`Writes.ranges_of`]),
 --- overwrites an element and leaves the others where they are. A nil would take an element out of the middle, and a write at
---- the length (`t[#t] = v`) is at 0 where the array is empty, which is no key of an array.
+--- the length (`t[#t] = v`) is at 0 where the array is empty, which is no key of an array. A write at a key that a test shows
+--- to be there is [`Tests.overwrites`]'s.
 ---
 --- A write in a function made inside the loop (`saved = function() u[i] = 1 end`) or the block is refused only because the
 --- body of a function does not inherit `ctx.loops` or `ctx.ranges` ([`Functions.function_body`]), which hold the fill and the
@@ -977,8 +978,6 @@ function Writes.leaves_no_hole(ctx: Ctx, vals: Values, p: Pending): boolean
       end
     end
   end
-  -- TODO: let the swap `t[i], t[j] = t[j], t[i]` stand, whose values are elements that are there, once the checker narrows a
-  -- read of an index (`if t[i] ~= nil`) to the element type: `t[i]` is `T?` after any test now, so the swap is refused.
   return false
 end
 
@@ -1004,10 +1003,10 @@ function Writes.runs_code(s: Ast.Assign): boolean
 end
 
 --- The `array_hole` error of a write at an index that may leave a hole in an array, whether the array is `mut` or a view
---- (a view's write is also a `view_written`, so one run names both). The statement has the values `vals`. The fix offers
---- the range test of [`Writes.ranges_of`] only where it would let the write stand: a value that is not nil written to a
---- local at an integer local.
-function Writes.report_hole(ctx: Ctx, vals: Values, p: Pending)
+--- (a view's write is also a `view_written`, so one run names both). The statement has the values `vals`. The fix offers a
+--- test only where it would let the write stand: a value that is not nil written to a local at an integer local, by a test
+--- of the element where `dense` says no element is nil ([`Tests.dense`]), else by the range test of [`Writes.ranges_of`].
+function Writes.report_hole(ctx: Ctx, vals: Values, p: Pending, dense: boolean)
   local target = p.target
   if Writes.is_append(target) then
     report(ctx, "array_hole", target, subject(ctx, target) .. " is written by a statement that calls a function, which " ..
@@ -1021,9 +1020,10 @@ function Writes.report_hole(ctx: Ctx, vals: Values, p: Pending)
     if key.kind == "Name" and key.binding ~= nil and object.kind == "Name" and object.binding ~= nil and p.integral and
         written ~= nil and Writes.present(written) then
       local i = key.text
-      guard = "overwrite an element inside `if " .. i .. " >= 1 and " .. i .. " <= #" .. t .. " then` (a block that " ..
-        "calls no function but `math`'s, writes nil to no table, writes `" .. t .. "` at no other key and assigns " ..
-        "neither `" .. i .. "` nor `" .. t .. "`), "
+      guard = if dense then "overwrite an element inside `if " .. t .. "[" .. i .. "] ~= nil then`, with no call that may shorten `" ..
+          t .. "` between the test and the write, " else "overwrite an element inside `if " .. i .. " >= 1 and " .. i .. " <= #" .. t .. " then` (a block that " ..
+          "calls no function but `math`'s, writes nil to no table, writes `" .. t .. "` at no other key and assigns " ..
+          "neither `" .. i .. "` nor `" .. t .. "`), " end
     end
     report(ctx, "array_hole", target, subject(ctx, target) .. " may leave a hole in the array " .. p.owner,
       "append with `" .. t .. "[#" .. t .. " + 1] = v` or `table.insert`, " .. guard .. "remove with `table.remove`, " ..

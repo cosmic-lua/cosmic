@@ -1840,6 +1840,38 @@ local function test_a_write_to_an_array_that_leaves_no_hole_stands()
   expect_codes(head .. "for n = 1, #xs do\n  for m = 1, 2 do\n    xs[n] = m\n  end\nend\n", "")
 end
 
+local function test_a_write_at_a_key_a_test_shows_to_be_there_stands()
+  local head = "local xs: mut {integer} = {3, 1, 2}\nlocal v: integer = 3\nlocal function shrink(): integer\n  table.remove(xs)\n  return 7\nend\n"
+  local function put(test: string, body: string): string
+    return codes_of(head .. "local function put(t: mut {integer}, i: integer, j: integer)\n  if " .. test .. " then\n    " .. body ..
+        "\n  end\nend\n")
+  end
+  assert(put("t[i] ~= nil and t[j] ~= nil", "t[i], t[j] = t[j], t[i]") == "")
+  assert(put("t[i] ~= nil", "t[i] = v") == "")
+  assert(put("t[2] ~= nil", "t[1], t[2] = t[2], t[1]") == "")
+  assert(put("#t > 0", "t[#t] = v") == "")
+  -- a swap leaves both elements there
+  assert(put("t[i] ~= nil and t[j] ~= nil", "t[i], t[j] = t[j], t[i]\n    t[j] = v") == "")
+  -- one key tested, another array, a nil, and a key that is not the one tested
+  assert(put("t[i] ~= nil", "t[i], t[j] = v, v") == "array_hole")
+  assert(put("t[i] ~= nil", "xs[i] = v") == "array_hole")
+  assert(has(put("t[i] ~= nil", "t[i] = nil"), "array_hole"))
+  assert(put("t[i] ~= nil", "i = j\n    t[i] = v") == "array_hole")
+  assert(put("t[2] ~= nil", "t[3] = v") == "array_hole")
+  -- a call, a removal and an alias may shorten the array between the test and the write, as may a call in the statement once
+  -- its key is computed, whatever a test after that call shows
+  assert(put("t[i] ~= nil", "local _ = shrink()\n    t[i] = v") == "array_hole")
+  assert(put("t[i] ~= nil", "t[i] = shrink()") == "array_hole")
+  assert(put("t[i] ~= nil", "t[#t] = nil\n    t[i] = v") == "array_hole")
+  assert(put("t[i] ~= nil", "xs[#xs] = nil\n    t[i] = v") == "array_hole")
+  assert(put("t[1] ~= nil", "t[#t], i = shrink(), assert(t[1])") == "array_hole")
+  -- a function made there may run when the array is shorter
+  assert(put("t[i] ~= nil", "local f = function() t[i] = v end\n    f()") == "array_hole")
+  -- an array whose elements may be nil may have no element where the key is
+  assert(has(codes_of("local function put<T>(t: mut {T}, i: integer, v: T)\n  if t[i] ~= nil then\n    t[i] = v\n  end\nend\n"),
+    "array_hole"))
+end
+
 local function test_a_write_that_may_leave_a_hole_is_refused_with_its_fix()
   local head = "local xs: mut {integer} = {}\nlocal i: integer = 1\nlocal v: integer = 3\nlocal m: integer? = nil\n"
   expect_codes(head .. "xs[2] = v\n", "array_hole")
@@ -2013,11 +2045,14 @@ local function test_a_write_inside_a_range_test_of_its_index_overwrites_only_whi
     "array_hole"))
 end
 
-local function test_the_fix_of_a_write_that_may_leave_a_hole_shows_the_range_test_of_its_index()
-  local e = first_error("local xs: mut {integer} = {}\nlocal function put(id: integer)\n  xs[id] = 1\nend\n", "array_hole")
+local function test_the_fix_of_a_write_that_may_leave_a_hole_shows_a_test_of_its_index()
+  local said = first_error("local xs: mut {integer} = {}\nlocal function put(id: integer)\n  xs[id] = 1\nend\n", "array_hole")
+  assert(has(said.fix, "overwrite an element inside `if xs[id] ~= nil then`, with no call that may shorten `xs`"), said.fix)
+  -- a nil element says nothing of the key, so the test is of the range
+  local e = first_error("local xs: mut {any} = {}\nlocal function put(id: integer)\n  xs[id] = 1\nend\n", "array_hole")
   assert(has(e.fix, "overwrite an element inside `if id >= 1 and id <= #xs then`"), e.fix)
   assert(has(e.fix, "calls no function but `math`'s, writes nil to no table"), e.fix)
-  -- where the range test could not let the write stand, the fix does not offer it
+  -- where no test could let the write stand, the fix does not offer it
   local function fix_of(source: string): string
     return first_error(source, "array_hole").fix
   end
