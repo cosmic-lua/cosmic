@@ -109,9 +109,6 @@ function run_stamp.key(db: Database, root: string, own: boolean, tool: string, t
   parts[#parts + 1] = Store.meta("receivers") or ""
   parts[#parts + 1] = Store.meta("runtime_basis") or ""
   parts[#parts + 1] = Store.meta("writer") or ""
-  -- What the writer's rows of each payload come from (its `mime_digest`).
-  local mime, _ = Store.bytecode("cosmic.mime")
-  parts[#parts + 1] = Hash.hex_sha256(mime or "")
   return Hash.hex_sha256(table.concat(parts, "\0"))
 end
 

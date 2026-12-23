@@ -1,0 +1,10 @@
+file: src/lib/ares_options.c
+note: ares_save_options gives back only what the caller's own options set, so ndots read from resolv.conf, configd or RES_OPTIONS was left out, and nothing in c-ares's API says whether a name is asked as written before the search domains. core/socket.c asks that, to look a name's families up apart (`asked_as_written`).
+--- find
+  if (channel->optmask & ARES_OPT_NDOTS) {
+    options->ndots = (int)channel->ndots;
+  }
+--- replace
+  /* cosmic: the channel's own, whatever set it */
+  options->ndots = (int)channel->ndots;
+--- end

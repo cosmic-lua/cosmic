@@ -4,6 +4,7 @@
 
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
+local sys = require("cosmic.sys")
 
 Test.policy{ loopback = { "127.0.0.1" } }
 
@@ -62,4 +63,24 @@ local function test_a_lookup_of_records_answers_only_once_done()
   Test.raises(function() local _, _, _ = lookup:answer() end, "closed")
   Test.raises(function() local _, _, _ = socket.lookup("a.test", 1000, nil, nil, nil, 0) end, "1 to 65535")
   Test.raises(function() local _, _, _ = socket.lookup("a.test", 1000, nil, nil, nil, 65536) end, "1 to 65535")
+end
+
+--- A lookup apart asks the families in two queries only where the name is
+--- asked as written first, and says when search domains are left unasked.
+local function test_a_lookup_apart_says_whether_domains_are_left(tmp: string)
+  local hosts = tmp .. "/hosts"
+  assert(Fs.write(hosts, "192.0.2.1 a.example.test\n"))
+  assert(sys.setenv("LOCALDOMAIN", "corp.example.test"))
+  assert(sys.setenv("RES_OPTIONS", "ndots:1"))
+  for name, searches in pairs({ ["b.example.test"] = true, ["b.example.test."] = false, ["box"] = false,
+      ["a.example.test"] = false }) do
+    local lookup <close> = assert(socket.lookup(name, 1000, nil, hosts, false, nil, true))
+    assert(lookup:searches() == searches, name)
+  end
+  local found <close> = assert(socket.lookup("a.example.test", 1000, nil, hosts, false, nil, true))
+  local addresses, four, six = found:partial()
+  assert(#addresses == 1 and four and six)
+  local literal <close> = assert(socket.lookup("::1", 1000, nil, hosts, false, nil, true))
+  addresses, four, six = literal:partial()
+  assert(#addresses == 1 and four and six)
 end

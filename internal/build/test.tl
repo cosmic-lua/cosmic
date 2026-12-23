@@ -150,6 +150,7 @@ local reboot = require("internal.build.reboot")
 local rebuild_lock = require("internal.build.rebuild_lock")
 local retire = require("internal.build.retire")
 local tree = require("internal.build.tree")
+local raw_text = require("internal.cosmic.text")
 local work = require("internal.build.work")
 local writer = require("internal.build.writer")
 local confine = require("internal.build.confine")
@@ -437,10 +438,11 @@ local function share(rec: Recording, m: Module, name: string, id: string,
   local key, elsewhere = assert(found.key), assert(found.elsewhere)
   rec.tally.cached = rec.tally.cached + 1
   rec.tally.shared = rec.tally.shared + 1
-  rec.by_test[id] = TestHits.decode_kept(elsewhere.kept, rec.shared_folded, rec.hits, rec.identities, rec.stale,
-    rec.unowned, function(path: string): {integer}?, string
+  local taking = rec.taking
+  rec.by_test[id] = { TestHits.decode_kept(elsewhere.kept, rec.shared_folded, taking.hits, taking.identities, rec.stale,
+    taking.unowned, function(path: string): {integer}?, string
       return instruction_lines_of(rec, path)
-    end, codes_of(rec))
+    end, codes_of(rec)) }
   local kept, keep_trouble = record_run(rec.records, m.path, name, true, "",
     Clock.now_ns(), run_key(key, key), rec.run_at_ns, elsewhere.elapsed_ns)
   if not kept then
@@ -465,7 +467,7 @@ local function defined_lines_of(rec: Recording, path: string): {integer:integer}
 end
 
 --- `said` with each frame of a traceback that names a function of a numbered chunk (`function <module:ordinal>`, the
---- ordinal past [`lua_tail.ordinal_base`]: a pure store's import, `place_hits` of [`internal.build.test_hits`]) said at
+--- ordinal past [`lua_tail.ordinal_base`]: a pure store's import, `take` of [`internal.build.test_hits`]) said at
 --- the module's file, by `files`, and the line this run's text defines that function on, by `defined_of`. For what is
 --- shown alone: no key holds the line. A frame it cannot place is left as it is. A message says no position in such a
 --- chunk (`module:-1:`), which has no line information.
@@ -653,8 +655,8 @@ end
 
 --- The lines a worker ran, in its load and in its test, of the files `reaches` names: all that
 --- [`dispatch_sites.failure`] reads of its hits, and no line of another file.
-function test.reached(reaches: {dispatch_sites.Reach}, load_hits: Coverage.Hits,
-                      test_hits: Coverage.Hits): {string:{integer:boolean}}
+function test.reached(reaches: {dispatch_sites.Reach}, load_hits: {string:worker.Lines},
+                      test_hits: {string:worker.Lines}): {string:{integer:boolean}}
   local ran: mut {string:mut {integer:boolean}} = {}
   for _, each in ipairs(reaches) do
     local path = each.path
@@ -664,9 +666,7 @@ function test.reached(reaches: {dispatch_sites.Reach}, load_hits: Coverage.Hits,
         if lines ~= nil then
           local into = ran[path] or {}
           ran[path] = into
-          for line in pairs(lines) do
-            into[line] = true
-          end
+          local _ = raw_text.add_runs(into, lines.runs)
         end
       end
     end
@@ -803,33 +803,34 @@ local function finish(rec: Recording, job: Job, result: Child.Result?,
       return instruction_lines_of(rec, path)
     end
     -- The workers of one module's tests report the one table of its load's hits ([`worker.decode`]), which is
-    -- placed and folded once and spells the same part of each test's row.
-    local taken: State.LoadTaken? = nil
+    -- taken once and spells the same part of each test's row.
+    local loading: State.LoadTaken? = nil
     for _, known in ipairs(rec.loads_taken) do
-      if known.from == reported.load_hits then taken = known end
+      if known.from == reported.load_hits then loading = known end
     end
-    if taken == nil then
-      local placing = TestHits.place_hits(reported.load_hits, rec.identities, lines_of, rec.placed, rec.unplaced,
-        reported.load_largest)
-      local load_packed: mut {string} = {}
-      local row = TestHits.take_hits(rec.hits, rec.unowned, rec.folded, rec.spelled, reported.load_hits, rec.identities,
-        placing.hits, codes_of(rec), reported.load_runs, rec.packs, load_packed)
-      taken = { from = reported.load_hits, whole = placing.whole, row = row, packed = table.concat(load_packed) }
+    if loading == nil then
+      local taken = TestHits.take(rec.taking, reported.load_hits, lines_of, codes_of(rec))
+      loading = { from = reported.load_hits, row = table.concat(taken.rows), packed = table.concat(taken.packed),
+        whole = taken.whole }
       -- A report with no hits of a load has a table of its own, which no other report shares.
       if next(reported.load_hits) ~= nil then
         if #rec.loads_taken >= loads_kept then table.remove(rec.loads_taken, 1) end
-        rec.loads_taken[#rec.loads_taken + 1] = taken
+        rec.loads_taken[#rec.loads_taken + 1] = loading
       end
     end
-    local tested = TestHits.place_hits(reported.test_hits, rec.identities, lines_of, rec.placed, rec.unplaced,
-      reported.test_largest)
-    local test_packed: mut {string} = { taken.packed }
-    rec.by_test[id] = taken.row .. TestHits.take_hits(rec.hits, rec.unowned, rec.folded, rec.spelled,
-      reported.test_hits, rec.identities, tested.hits, codes_of(rec), reported.test_runs, rec.packs, test_packed)
-    rec.packed_by_test[id] = test_packed
+    local tested = TestHits.take(rec.taking, reported.test_hits, lines_of, codes_of(rec))
+    local rows: mut {string} = { loading.row }
+    local packed: mut {string} = { loading.packed }
+    for _, row in ipairs(tested.rows) do
+      rows[#rows + 1] = row
+    end
+    for _, line in ipairs(tested.packed) do
+      packed[#packed + 1] = line
+    end
+    rec.by_test[id], rec.packed_by_test[id] = rows, packed
     -- A row that lacks lines the test reached would credit too few to every run that stands on it, saying
     -- nothing: no verdict of it is kept, so the next run runs it again (and says why, as this one does).
-    if not (taken.whole and tested.whole) then
+    if not (loading.whole and tested.whole) then
       judged = { report = reported, passed = passed, message = message, skipped = judged.skipped,
         unchecked = judged.unchecked, deliberate = judged.deliberate, checked = false, clean = judged.clean }
     end
@@ -1060,6 +1061,12 @@ local function collect(run: JobRun, job: Job, result: Child.Result?, trouble: st
   own.recording_ns = own.recording_ns + (Clock.monotonic_ns() - recording)
 end
 
+--- Drops what `job`'s worker, which is over, leaves in memory: the job stays until the run ends, and the handle holds
+--- all its worker wrote, the profile of every test of a forking one among it. One that starts again is planned again.
+local function let_go(job: Job)
+  job.handle, job.plan = nil, nil
+end
+
 --- Puts `left` back at the head of what is still to start: together again with `fork`, else a worker each.
 local function requeue(run: JobRun, left: {Job}, fork: boolean)
   if #left == 0 then return end
@@ -1177,6 +1184,9 @@ local function over(run: JobRun, batch: Batch, ended: Child.Result?, trouble: st
     batch.settled = batch.settled + 1
     collect(run, flying, worker.unreported_result(ended, printed_by(batch)), trouble)
     batch.keep_scratch = flying.passed ~= true
+  end
+  for _, job in ipairs(batch.jobs) do
+    let_go(job)
   end
   local scratch = batch.scratch
   if scratch ~= nil and not batch.keep_scratch then
@@ -1375,10 +1385,12 @@ local function serve(run: JobRun)
       -- its settle failed; what the settle left is the Result's `remains`.
       local result, why = handle:wait()
       collect(run, job, result, words(why))
+      let_go(job)
     elseif trouble ~= "" then
       -- Supervision itself failed; end this worker and say why.
       local _, _ = handle:close()
       collect(run, job, nil, trouble)
+      let_go(job)
     elseif Clock.monotonic_ns() >= assert(job.deadline_ns) then
       -- Past its deadline: `wait(0)` ends it, and says why when the
       -- guard's signal came first. `close` makes sure it is gone. Where it waits is read first.
@@ -1391,6 +1403,7 @@ local function serve(run: JobRun)
         still[#still + 1] = job
       else
         collect(run, job, result, words(stop_trouble))
+        let_go(job)
       end
     else
       still[#still + 1] = job
@@ -1780,7 +1793,7 @@ local record Run
   mut failures?: mut {string}
   mut errors?: mut {string}
   mut hits?: Coverage.Tally
-  mut by_test?: {string:string}
+  mut by_test?: {string:{string}}
   mut native_lines?: Coverage.Hits
   mut rec?: Recording
 
@@ -2308,7 +2321,7 @@ local function make_recording(ctx: Run)
   -- Every hit line of the run, and each test's own, which is what lets
   -- a later run credit a standing verdict's lines to it by name.
   local hits: Coverage.Tally = {}
-  local by_test: mut {string: string} = {}
+  local by_test: mut {string: {string}} = {}
   ctx.hits, ctx.by_test = hits, by_test
   -- The core's C is cosmic's own: another project's run neither owns
   -- nor tests it, and counting it would make its lines most of that
@@ -2342,8 +2355,9 @@ local function make_recording(ctx: Run)
     ran_ns = {}, ran_times = {}, failures = failures, errors = errors, outputs = {}, reruns = {},
     show_output = ctx.show_output == true, shown = {}, printed = 0,
     failed = {}, skips = {}, unchecked = {}, deliberate = {}, stopped = {}, cases_checked = 0, cases_skipped = {}, held = ctx.held == true, promises = ctx.promises or {}, leg = ctx.leg or "", nas = {}, unmet = {}, answered = {},
-    hits = hits, by_test = by_test, packed_by_test = {}, packs = {}, unowned = unowned,
-    identities = TestHits.identities(assert(ctx.result).modules), stale = {}, timed = false, own_tree = ctx.own_tree == true,
+    taking = { hits = hits, unowned = unowned, identities = TestHits.identities(assert(ctx.result).modules), folded = {},
+      unplaced = {} },
+    by_test = by_test, packed_by_test = {}, stale = {}, timed = false, own_tree = ctx.own_tree == true,
     tally = tally, not_run = 0,
     owed = { kept = {}, used = {}, failed = {}, stores = {} }, shared_keys = {},
     consult_shared = ctx.consult == true,
@@ -2351,8 +2365,8 @@ local function make_recording(ctx: Run)
     origin = checkout_id(records, assert(ctx_root), ctx.run_at_ns),
     views = {}, caches = {}, unkeyed = {},
     forbiddable = {},
-    closure_sets = {}, plans = {}, spelled = {}, folded = {}, loads_taken = {}, shared_folded = {}, type_only = {}, declared_modules = {},
-    instruction_lines = {}, defined_lines = {}, placed = {}, unplaced = {},
+    closure_sets = {}, plans = {}, loads_taken = {}, shared_folded = {}, type_only = {}, declared_modules = {},
+    instruction_lines = {}, defined_lines = {},
     closures = {}, tree_names = {}, effective = {},
     stores = {}, built = {}, store_digests = {}, store_kept = {}, store_names = {},
     store_bases = {}, store_owns = {}, store_bare = {}, store_mismatched = {}, sealed = {},
@@ -2896,14 +2910,14 @@ local function settle(ctx: Run)
   end
   ctx.total = tally.ran + tally.cached + tally.na
 
-  local credited, credit_trouble = TestHits.credit_hits(records, assert(ctx.credited), hits, rec.identities, rec.stale,
+  local credited, credit_trouble = TestHits.credit_hits(records, assert(ctx.credited), hits, rec.taking.identities, rec.stale,
     function(path: string): {integer}?, string return instruction_lines_of(rec, path) end, codes_of(rec))
   if credited == nil then
     errors[#errors + 1] = "coverage credit: " .. credit_trouble
   end
   local credit = credited or ""
   -- A row of a test that ran keeps none of the lines it could not place, so the run that ran it says so.
-  for _, said in ipairs(TestHits.unplaced_errors(rec.unplaced)) do
+  for _, said in ipairs(TestHits.unplaced_errors(rec.taking.unplaced)) do
     errors[#errors + 1] = said
   end
 

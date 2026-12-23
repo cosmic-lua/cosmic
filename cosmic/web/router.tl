@@ -81,6 +81,15 @@ end
 --- [`Url.escape`] writes them, which `changed` does not count.
 --- @param path string The request's path as sent
 function Router.canonical(path: string): (Router.Canon) | (nil, Failure)
+  -- A path that is canonical as it is, as nearly every one is: of bytes [`Url.escape`] leaves alone, with no segment
+  -- empty or starting with ".".
+  if path:sub(1, 1) == "/" and not path:find("[^%w%-._~/]") and not path:find("/[./]") then
+    local pieces: mut {string} = {}
+    for piece in path:gmatch("[^/]+") do
+      pieces[#pieces + 1] = piece
+    end
+    return { path = path, segments = pieces, trailing = #pieces > 0 and path:byte(-1) == 47, changed = false }
+  end
   local segments, why = Url.segments(path)
   if segments == nil then return nil, why end
   local rest = path:sub(2)

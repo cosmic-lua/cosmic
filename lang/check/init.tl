@@ -1120,13 +1120,20 @@ local function tie_locals(ctx: Ctx, s: Ast.Local, vals: Values, errors: integer)
   if #selected == 0 or #rejected == 0 then
     return
   end
+  local last = ctx.ties[head.id]
+  local same = last ~= nil and last.by_nil == not by_bool and last.truth == (by_bool or truth)
   local rest: mut {TieSlot} = {}
   for i, b in ipairs(s.bindings) do
     if i > 1 then
-      rest[#rest + 1] = { id = b.id, yes = column(ctx, selected, i), no = column(ctx, rejected, i) }
+      local slot: TieSlot = { id = b.id, yes = column(ctx, selected, i), no = column(ctx, rejected, i) }
+      rest[#rest + 1] = slot
+      local was = if last ~= nil then last.rest[i - 1] else nil end
+      same = same and was ~= nil and was.yes == slot.yes and was.no == slot.no
     end
   end
-  ctx.ties[head.id] = { first = head.id, by_nil = not by_bool, truth = by_bool or truth, rest = rest }
+  if not same then
+    ctx.ties[head.id] = { first = head.id, by_nil = not by_bool, truth = by_bool or truth, rest = rest }
+  end
   for _, b in ipairs(s.bindings) do
     ctx.flow = Flow.narrow(ctx.flow, tie_key(ctx, b.id), ctx.store.boolean, ctx.store.integer)
   end
@@ -1569,22 +1576,46 @@ local function check_assignment(ctx: Ctx, s: Ast.Assign): Values?
         ctx.field_maps[store.id] = true
       end
       local provisional = Unfilled.provisional(ctx, (into.kind == "Index") and Writes.is_append(into), key_of(into))
-      -- The key of another target may be what read the local, and gave it a type or refused it.
-      -- TODO: check the value again once the table has its type. A function in it (`a.x = function(): string? return a["x"] end`),
-      -- a second pass of a loop (`a.x = #(a.x or "s")`) and a call that keeps the table (`a.x = keep(a)`) read what was
-      -- stored, where the first check finds nothing.
-      if provisional ~= nil and ctx.unfilled[store.id] ~= nil and not Unfilled.named_elsewhere(s, store) then
+      -- The key of another target may be what read the local, and gave it a type or refused it. [`Unfilled.hold`] types the
+      -- table as holding nothing, which is false once the statement has run, so the value of another target is not checked
+      -- with it.
+      if provisional ~= nil and ctx.unfilled[store.id] ~= nil and not Unfilled.named(s, store.id, store.at) then
         Unfilled.hold(ctx, store.id, provisional)
         held[#held + 1] = store
       end
     end
-    early = values_of(ctx, s.values, wants, nil)
+    -- A function in a value that reads its table, a second pass of a loop and a call that keeps the table read what is
+    -- stored, which the table as it is held does not say. Such a value is asked for its type alone, then checked below as
+    -- the value of a later store is. One with something to report has no type to go by, and is reported here.
+    local before = ctx.flow
+    local asked: Values = { types = {}, tail = nil, lists = nil, last = nil }
+    local later = false
+    for _, store in ipairs(held) do
+      later = later or Unfilled.named(s, store.id, nil)
+    end
+    if later then
+      local muted = ctx.muted
+      local asking = ctx.asking
+      ctx.asking = true
+      Unfilled.own_schemas(ctx, function()
+        Unfilled.quietly(ctx, function()
+          asked = values_of(ctx, s.values, wants, nil)
+        end)
+      end)
+      ctx.asking = asking
+      ctx.flow = before
+      later = ctx.muted == muted
+    end
+    if not later then
+      asked = values_of(ctx, s.values, wants, nil)
+      early = asked
+    end
     for _, store in ipairs(held) do
       Unfilled.release(ctx, store.id, store.lit)
     end
     for _, store in ipairs(stores) do
       local into = store.target
-      local given = value_at(ctx, early, store.at)
+      local given = value_at(ctx, asked, store.at)
       if given == nil then
         Unfilled.fill_store(ctx, store.id, ctx.invalid, true, nil)
       else
@@ -1982,11 +2013,13 @@ local ROUNDS <const> = 6
 local function run_loop(ctx: Ctx, entry: Flow.State, walk: function(head: Flow.State): Flow.State, Flow.State): Flow.State
   local head = entry
   if Flow.has_facts(entry) or next(entry.lens) ~= nil or entry.unsets > 0 then
-    ctx.quiet = ctx.quiet + 1
     local round = 0
     while true do
       round = round + 1
-      local back, _ = walk(head)
+      local back = entry
+      Unfilled.quietly(ctx, function()
+        back = walk(head)
+      end)
       local nxt = merge(ctx, entry, back)
       if round > ROUNDS then
         nxt = Flow.forget(nxt)
@@ -1996,7 +2029,6 @@ local function run_loop(ctx: Ctx, entry: Flow.State, walk: function(head: Flow.S
       end
       head = nxt
     end
-    ctx.quiet = ctx.quiet - 1
   end
   local _, leaves = walk(head)
   return leaves
@@ -2167,11 +2199,11 @@ local function for_numeric(ctx: Ctx, s: Ast.ForNum)
     -- run tests, and the walk after it tests this one with the outer proof held.
     local inert = may_be_inert(pending)
     if inert and ctx.proving == 0 then
-      ctx.quiet = ctx.quiet + 1
       ctx.proving = ctx.proving + 1
-      local _ = run_loop(ctx, entry, walk)
+      Unfilled.quietly(ctx, function()
+        local _ = run_loop(ctx, entry, walk)
+      end)
       ctx.proving = ctx.proving - 1
-      ctx.quiet = ctx.quiet - 1
       walked = true
       inert = all_inert(ctx, pending)
     end
@@ -2499,11 +2531,9 @@ local function if_statement(ctx: Ctx, s: Ast.If)
       -- walk has typed already, and the ranges stand if none runs code of the program.
       local inert = may_be_inert(pending)
       if inert and ctx.proving == 0 then
-        ctx.quiet = ctx.quiet + 1
         ctx.proving = ctx.proving + 1
-        walk()
+        Unfilled.quietly(ctx, walk)
         ctx.proving = ctx.proving - 1
-        ctx.quiet = ctx.quiet - 1
         ctx.flow = yes
         walked = true
         inert = all_inert(ctx, pending)
@@ -2794,8 +2824,8 @@ function Check.check(program: Declarations.Program, input: Declarations.Input, l
       return false
     end, function(_node: Ast.Node, _spelled: string, _found: LoadOrder.Found) end),
     literals = {}, spreads = {}, tags = {}, lists = {}, receivers = {}, declared = {}, union_fields = {}, spine = {},
-    ternaries = {}, right_types = {}, spare = {}, plain_calls = {}, invalid = store.invalid, nil_type = store:atom("nil"), flow = Flow.start(), unfixed_now = {}, string_subs = {}, annotated = {}, assigning = {}, quiet = 0, proving = 0, closers = 0, callee_module = "", member_module = "", moves = {},
-    loops = {}, ranges = {}, lost_ranges = {}, map_reads = {}, keys = {}, edges = {}, guards = {}, ties = {}, coroutine_reads = {}, top = tops, module_table = module_table(input, lowered), initialized = {}, given = {}, handed = false, reads = {}, unfixed = {}, narrowed = {}, inert = {}, runs = {}, inferred = {}, boundaries = {}, types = {}, callees = {}, consts = {}, unread_schemas = {}, unfilled = {}, unfilled_literals = {}, united_literals = {}, unfilled_n = 0, field_maps = {}, discards = {}, call_columns = {}, row_lists = {}, row_columns = {}, starts = {}, library = {}, typed = typed ~= false, warnings = {},
+    ternaries = {}, right_types = {}, spare = {}, plain_calls = {}, invalid = store.invalid, nil_type = store:atom("nil"), flow = Flow.start(), unfixed_now = {}, string_subs = {}, annotated = {}, assigning = {}, quiet = 0, muted = 0, proving = 0, closers = 0, callee_module = "", member_module = "", moves = {},
+    loops = {}, ranges = {}, lost_ranges = {}, map_reads = {}, keys = {}, edges = {}, guards = {}, ties = {}, coroutine_reads = {}, top = tops, module_table = module_table(input, lowered), initialized = {}, given = {}, handed = false, reads = {}, unfixed = {}, narrowed = {}, inert = {}, runs = {}, inferred = {}, boundaries = {}, types = {}, callees = {}, consts = {}, unread_schemas = {}, unfilled = {}, unfilled_literals = {}, united_literals = {}, unfilled_n = 0, body_fills = {}, asking = false, field_maps = {}, discards = {}, call_columns = {}, row_lists = {}, row_columns = {}, starts = {}, library = {}, typed = typed ~= false, warnings = {},
     unite = function(a: Type, b: Type): Type
       return store:union({ a, b })
     end,
