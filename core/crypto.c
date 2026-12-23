@@ -18,6 +18,7 @@
 #include <openssl/mem.h>
 
 #include "lua.h"
+#include "words.h"
 
 /* AWS-LC seeds its generator from the operating system, not from CPU
  * jitter: internal/build/vendor_libs.zig compiles it with

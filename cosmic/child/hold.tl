@@ -106,7 +106,9 @@ end
 --- temporary directory's included.
 local MAX_GRANTS <const> = raw.UNVEIL_MAX
 
---- Whether `file` is `grant` or beneath it.
+--- Whether `file` is `grant` or beneath it, both absolute. [`cosmic.sandbox.policy`]'s
+--- `within` is not used in its place: a start with no policy loads this module
+--- and not that one.
 function Hold.beneath(file: string, grant: string): boolean
   if grant == "/" or file == grant then return true end
   return file:sub(1, #grant + 1) == grant .. "/"
@@ -159,15 +161,6 @@ function Hold.isolates(merged: Rules.Policy, kind: Rules.Isolate): boolean
 end
 local isolates = Hold.isolates
 
---- Whether `merged` promises `nest`.
-function Hold.nests(merged: Rules.Policy): boolean
-  for _, promise in ipairs(require("cosmic.sandbox").calls(merged)) do
-    if promise == "nest" then return true end
-  end
-  return false
-end
-local nests = Hold.nests
-
 --- A policy's fields not yet met, by what each would need.
 function Hold.unmet(merged: Rules.Policy): string
   local Sandbox = require("cosmic.sandbox")
@@ -180,7 +173,7 @@ function Hold.unmet(merged: Rules.Policy): string
       (if file then ", and the sandbox's /proc is one more" else ", tmp's included" end) ..
       ", past the most a start takes, " .. tostring(most) .. "; grant a directory above them instead"
   end
-  if nests(merged) and not file then
+  if require("cosmic.sandbox").nests(merged) and not file then
     return "calls \"nest\" needs isolate \"file\": the root of the program's own is what " ..
       "holds its files once Landlock's hold is given up, since the kernel refuses a mount to " ..
       "a process Landlock holds"
@@ -676,15 +669,21 @@ local OR_NOT_ROOT <const> = "; or start the sandbox as a user other than root, w
 --- Whether every directory above `path`, an absolute real path, may be
 --- searched by `user`, the user of a root caller's sandbox, as it must to
 --- reach it in the host's own tree: "" or the directory that may not.
-local function unsearchable_above(path: string, user: MappedUser): string
+--- `searched` holds the directories earlier climbs for this user passed,
+--- where this one stops, and takes those it passes. A climb that is refused
+--- has marked the directories beneath the one it names, so `searched` is of
+--- no use after a refusal.
+local function unsearchable_above(path: string, user: MappedUser, searched: mut {string:boolean}): string
   local at = Fs.dirname(path)
-  while true do
+  while searched[at] ~= true do
     local st, _ = sys.stat(at)
     local by = if st ~= nil then require("cosmic.sandbox").reach("x", st, user.uid, user.gid).by else "other" end
     if by ~= "other" and by ~= "user" then return at end
+    searched[at] = true
     if at == "/" or at == "." then return "" end
     at = Fs.dirname(at)
   end
+  return ""
 end
 
 --- Which of `merged`'s grants `user`, the user of a root caller's sandbox,
@@ -700,10 +699,12 @@ function Hold.reached_by(merged: Rules.Policy, base: string, file: boolean,
                          user: MappedUser): {integer: boolean}?, string
   local Sandbox = require("cosmic.sandbox")
   local setup = merged.setup or {}
+  -- Thousands of grants may share the directories above them.
+  local searched: mut {string:boolean} = {}
   if setup.tmp == true and not file then
     local tmpdir = Fs.temp_dir()
     local real, _ = sys.realpath(tmpdir)
-    local above = if real ~= nil then unsearchable_above(real .. "/.", user) else "" end
+    local above = if real ~= nil then unsearchable_above(real .. "/.", user, searched) else "" end
     if above ~= "" then
       return nil, "tmp makes its directory in TMPDIR, " .. string.format("%q", tmpdir) ..
         ", which the user a root caller's program runs as cannot reach: " .. above ..
@@ -742,7 +743,7 @@ function Hold.reached_by(merged: Rules.Policy, base: string, file: boolean,
         idmap[index] = true
       elseif not file then
         local real, _ = sys.realpath(named_at)
-        local above = if real ~= nil then unsearchable_above(real, user) else "" end
+        local above = if real ~= nil then unsearchable_above(real, user, searched) else "" end
         if above ~= "" then
           return nil, what() .. " is beneath the directory " .. above .. ", which the user a " ..
             "root caller's program runs as cannot search: change its mode, or isolate " ..
@@ -752,7 +753,7 @@ function Hold.reached_by(merged: Rules.Policy, base: string, file: boolean,
     end
   end
   if not file then
-    local above = unsearchable_above(base .. "/.", user)
+    local above = unsearchable_above(base .. "/.", user, searched)
     if above ~= "" then
       return nil, "the directory the program starts in, " .. string.format("%q", base) ..
         ", or one above it, " .. above .. ", cannot be searched by the user a root caller's " ..
@@ -1248,13 +1249,6 @@ function Hold.seatbelt_credentials(merged: Rules.Policy): string
   return require("cosmic.sandbox.seatbelt").credentials_unmet(merged, effective_user(), effective_group())
 end
 
---- `p` with `grants` in place of its own. Field by field: a record has
---- no copy that keeps its type, so a field [`Sandbox.Policy`] gains is
---- copied here too.
-function Hold.grants_replaced(p: Rules.Policy, grants: {Rules.Grant}): Rules.Policy
-  return { grants = grants, isolate = p.isolate, setup = p.setup, limits = p.limits }
-end
-
 --- `p` with `extra` grants beside its own, every other field as it is:
 --- the policy a profile is compiled from once the start grants its
 --- program's start files, unmerged, as [`Seatbelt.compile`] takes it.
@@ -1266,7 +1260,7 @@ function Hold.with_grants(p: Rules.Policy, extra: {Rules.Path}): Rules.Policy
   for _, grant in ipairs(extra) do
     grants[#grants + 1] = grant
   end
-  return Hold.grants_replaced(p, grants)
+  return { ...p, grants = grants }
 end
 
 --- Points the program of `held`, held by Seatbelt, at its relay, which

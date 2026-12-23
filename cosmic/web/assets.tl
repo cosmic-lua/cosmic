@@ -13,6 +13,7 @@
 --- @public
 
 local Codec = require("cosmic.codec")
+local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Mime = require("cosmic.mime")
@@ -60,11 +61,11 @@ local record Assets
     integrity: function(self: Asset, algorithm?: Algorithm): string
   end
 
-  --- Where assets come from. `get` returns nil, and why, for a path
+  --- Where assets come from. `get` returns nil and a Failure for a path
   --- the source does not hold, and raises for none.
   record Source
-    --- The asset at `path` ("css/app.css"), or nil and why.
-    get: function(self: Source, path: string): Asset?, string
+    --- The asset at `path` ("css/app.css"), or nil and a Failure.
+    get: function(self: Source, path: string): (Asset) | (nil, Failure)
     --- Every path the source holds, sorted.
     paths: function(self: Source): {string}
     --- True when `get` may return something else later (a directory being
@@ -158,8 +159,8 @@ local function make(path: string, data: string, known: Known): Assets.Asset
 end
 
 --- A miss: nil and a reason naming `path`.
-local function miss(path: any, why: string): nil, string
-  return nil, ("no such asset: %s (%s)"):format(tostring(path), why)
+local function miss(path: any, why: string): (nil, Failure)
+  return nil, Failure.new(("no such asset: %s (%s)"):format(tostring(path), why))
 end
 
 --- A source of the given files, `path` to bytes: for tests and for files
@@ -197,12 +198,12 @@ function Assets.memory(files: {string:string}, opts?: Assets.MemoryOptions): Ass
   end
   table.sort(names)
   return {
-    get = function(_self: Assets.Source, path: string): Assets.Asset?, string
+    get = function(_self: Assets.Source, path: string): (Assets.Asset) | (nil, Failure)
       local why = path_refusal(path)
       if why ~= nil then return miss(path, why) end
       local asset = held[path]
       if asset == nil then return miss(path, "not held") end
-      return asset, ""
+      return asset
     end,
     paths = function(_self: Assets.Source): {string}
       local copy: mut {string} = {}
@@ -255,7 +256,7 @@ function Assets.directory(root: string): Assets.Source
   end
   local seen: mut {string:Seen} = {}
   return {
-    get = function(_self: Assets.Source, path: string): Assets.Asset?, string
+    get = function(_self: Assets.Source, path: string): (Assets.Asset) | (nil, Failure)
       local why = path_refusal(path)
       if why ~= nil then return miss(path, why) end
       if is_hidden(path) then return miss(path, "a hidden file") end
@@ -276,13 +277,13 @@ function Assets.directory(root: string): Assets.Source
       local before = seen[path]
       if before ~= nil and before.size == st.size and before.mtime == st.mtime and
           before.mtime_ns == st.mtime_ns then
-        return before.asset, ""
+        return before.asset
       end
       local data, read_why = Fs.read(real)
       if data == nil then return miss(path, tostring(read_why)) end
       local asset = make(path, data, { mtime = st.mtime })
       seen[path] = { mtime = st.mtime, mtime_ns = st.mtime_ns, size = st.size, asset = asset }
-      return asset, ""
+      return asset
     end,
     paths = function(_self: Assets.Source): {string}
       local list, _ = Fs.walk(root, { skip = function(_rel: string, name: string): boolean
@@ -314,11 +315,11 @@ end
 function Assets.embedded(): Assets.Source
   local held: mut {string:Assets.Asset} = {}
   return {
-    get = function(_self: Assets.Source, path: string): Assets.Asset?, string
+    get = function(_self: Assets.Source, path: string): (Assets.Asset) | (nil, Failure)
       local why = path_refusal(path)
       if why ~= nil then return miss(path, why) end
       local asset = held[path]
-      if asset ~= nil then return asset, "" end
+      if asset ~= nil then return asset end
       local rows = payload_query(
         "SELECT data, sha256, type, gzip, zstd " ..
           "FROM payload WHERE path = ?",
@@ -331,7 +332,7 @@ function Assets.embedded(): Assets.Source
       asset = make(path, row:bytes(1),
         { sha256 = row:text(2), type = row:text(3), gzip = packed, zstd = squeezed })
       held[path] = asset
-      return asset, ""
+      return asset
     end,
     paths = function(_self: Assets.Source): {string}
       local rows = payload_query("SELECT path FROM payload ORDER BY path", {})
@@ -367,14 +368,14 @@ end
 --- @return Assets.Source The source
 function Assets.layered(sources: {Assets.Source}): Assets.Source
   return {
-    get = function(_self: Assets.Source, path: string): Assets.Asset?, string
-      local why = ""
+    get = function(_self: Assets.Source, path: string): (Assets.Asset) | (nil, Failure)
+      local last: Failure? = nil
       for _, source in ipairs(sources) do
         local asset, missed = source:get(path)
-        if asset ~= nil then return asset, "" end
-        why = missed
+        if asset ~= nil then return asset end
+        last = missed
       end
-      if why ~= "" then return nil, why end
+      if last ~= nil then return nil, last end
       return miss(path, "no layer holds it")
     end,
     paths = function(_self: Assets.Source): {string}
@@ -412,12 +413,12 @@ function Assets.under(source: Assets.Source, prefix: string): Assets.Source
     error(("assets: the prefix %q does not end in a slash"):format(prefix), 2)
   end
   return {
-    get = function(_self: Assets.Source, path: string): Assets.Asset?, string
+    get = function(_self: Assets.Source, path: string): (Assets.Asset) | (nil, Failure)
       local refusal = path_refusal(path)
       if refusal ~= nil then return miss(path, refusal) end
       local asset, why = source:get(prefix .. path)
       if asset == nil then return nil, why end
-      return { ...asset, path = path }, ""
+      return { ...asset, path = path }
     end,
     paths = function(_self: Assets.Source): {string}
       local list: mut {string} = {}
@@ -442,7 +443,7 @@ function Assets.only(source: Assets.Source, names: {string}): Assets.Source
     listed[name] = true
   end
   return {
-    get = function(_self: Assets.Source, path: string): Assets.Asset?, string
+    get = function(_self: Assets.Source, path: string): (Assets.Asset) | (nil, Failure)
       if listed[path] == nil then return miss(path, "not one of the names this source answers") end
       return source:get(path)
     end,

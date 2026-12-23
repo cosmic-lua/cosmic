@@ -1111,3 +1111,9 @@ local function test_permits_refuses_from_grants_and_proc(tmp: string)
   local _, none = Sandbox.permits({ grants = { { profile = "nosuch" } } }, base, "read")
   assert(tostring(none):find("nosuch", 1, true) ~= nil, none)
 end
+
+local function test_nests_is_whether_a_grant_promises_nest()
+  assert(Sandbox.nests({ grants = { { path = "/a", letters = "r" }, { calls = "nest" } } }))
+  assert(not Sandbox.nests({ grants = { { path = "/a", letters = "r" }, { calls = "fork" } } }))
+  assert(not Sandbox.nests({}))
+end

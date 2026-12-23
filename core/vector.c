@@ -9,6 +9,7 @@
 
 #include "guard.h"
 #include "memory.h"
+#include "meta.h"
 #include "lauxlib.h"
 #include "process.h"
 #include "sqlite.h"
@@ -1981,7 +1982,8 @@ static int vector_nearest (lua_State *L) {
 }
 
 /* vector_kernel(name?): the int8 dot product in use, "generic",
- * "avx512_vnni" or "avx_vnni"; given a name, switches to it and returns
+ * "avx512_vnni" or "avx_vnni", which opening [`internal.cosmic.vector`]
+ * chooses ("generic" until then); given a name, switches to it and returns
  * it. Raises on a name this CPU cannot run. It is a member of
  * [`internal.cosmic.testing`], for tests that compare the kernels: a
  * corpus's `search` returns the same under each. */
@@ -2781,11 +2783,7 @@ int cosmic_open_vector (lua_State *L) {
     dot_i8_name = "avx_vnni";
   }
 #endif
-  luaL_newmetatable(L, CORPUS_TYPE);
-  lua_newtable(L);
-  luaL_setfuncs(L, corpus_methods, 0);
-  lua_setfield(L, -2, "__index");
-  lua_pop(L, 1);
+  cosmic_metatable(L, CORPUS_TYPE, NULL, NULL, corpus_methods);
   luaL_newlib(L, module);
   return 1;
 }

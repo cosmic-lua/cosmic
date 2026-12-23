@@ -398,7 +398,7 @@ end
 --- @param path string The asset's path, "css/app.css"
 function StaticFiles.url(source: Assets.Source, prefix: string, path: string): (string) | (nil, Failure)
   local asset, why = source:get(path)
-  if asset == nil then return nil, Failure.new(why) end
+  if asset == nil then return nil, why end
   local parts: mut {string} = {}
   for part in fingerprinted(path, asset.sha256):gmatch("[^/]+") do
     parts[#parts + 1] = Url.escape(part)

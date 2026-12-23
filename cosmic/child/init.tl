@@ -125,7 +125,6 @@ local by_path = Hold.by_path
 local without_database_fd = Hold.without_database_fd
 local database_holds = Hold.database_holds
 local effective_group = Hold.effective_group
-local grants_replaced = Hold.grants_replaced
 local holds_by_seatbelt = Hold.holds_by_seatbelt
 local copies_granted_core = Hold.copies_granted_core
 local isolated_unix = Hold.isolated_unix
@@ -137,7 +136,6 @@ local mapped_user = Hold.mapped_user
 local named = Hold.named
 local nest_descriptors = Hold.nest_descriptors
 local nest_unheld = Hold.nest_unheld
-local nests = Hold.nests
 local process_limit = Hold.process_limit
 local reached_by = Hold.reached_by
 local reaching = Hold.reaching
@@ -3297,7 +3295,7 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
   end
   local file = isolates(merged, "file")
   local proc = isolates(merged, "proc")
-  local nest = nests(merged)
+  local nest = require("cosmic.sandbox").nests(merged)
   local tmp_exec = false
   if file and setup_of(merged).tmp == true then
     local exec, tmp_trouble = own_tmp(merged)
@@ -4012,7 +4010,7 @@ local function resolved(layer: Rules.Policy, base: string): (Rules.Policy) | (ni
       grants[#grants + 1] = grant
     end
   end
-  return grants_replaced(merged, grants)
+  return { ...merged, grants = grants }
 end
 
 --- The policy `opts` holds a child to: `policy` met with each of

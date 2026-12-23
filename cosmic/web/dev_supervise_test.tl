@@ -5,6 +5,7 @@
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Dev = require("cosmic.web.dev")
+local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
 local fixture = require("internal.build.child_lua_fixture")
@@ -15,12 +16,10 @@ Test.policy{ profiles = { "cosmic" } }
 local DEADLINE_NS <const> = Clock.seconds(8)
 
 --- Starts the chunk `chunk` as the program, given the environment.
-local function program(chunk: string): function(env: {string:string}): Child.Handle?, string
-  return function(env: {string:string}): Child.Handle?, string
+local function program(chunk: string): function(env: {string:string}): (Child.Handle) | (nil, Failure)
+  return function(env: {string:string}): (Child.Handle) | (nil, Failure)
     local started = fixture.lua(chunk, nil, { timeout_ns = Child.FOREVER, env = env })
-    local handle, why = Child.start(started.argv, started.options)
-    if handle == nil then return nil, tostring(why) end
-    return handle, ""
+    return Child.start(started.argv, started.options)
   end
 end
 
@@ -71,7 +70,7 @@ local function test_a_change_replaces_the_program_with_a_counted_boot(tmp: strin
       return #pids == 2 and assert(Fs.status(tmp .. "/marks/2")).exists
     end,
   }
-  assert(ok and why == "")
+  assert(ok, why)
   assert(edited and #pids == 2 and pids[1] ~= pids[2])
   assert(not alive(pids[1]), "the first program was ended before the second began")
   local pids_2 = assert(pids[2], "expected pids[2]")
@@ -109,7 +108,7 @@ local function test_a_program_that_exits_is_not_started_again_until_a_change(tmp
       return boots == 2
     end,
   }
-  assert(ok and fixed and quiet_rounds >= 30, "the program was left alone for 30 looks after it exited")
+  assert(ok == true and fixed and quiet_rounds >= 30, "the program was left alone for 30 looks after it exited")
   local told = table.concat(lines, "\n")
   assert(told:find("exited with status 3; waiting for a change", 1, true))
 end
@@ -232,7 +231,7 @@ local function signal_the_supervisor(tmp: string, chunk: string, ready: string, 
       return false
     end,
   }
-  assert(ok and sent and pid ~= 0)
+  assert(ok == true and sent and pid ~= 0)
   return pid
 end
 
@@ -300,10 +299,10 @@ local function test_a_second_signal_during_the_grace_kills_the_program(tmp: stri
 end
 
 local function test_options_out_of_range_raise()
-  assert(Test.raises(function() Dev.supervise{ interval_ns = 0 } end):find("interval_ns", 1, true))
+  assert(Test.raises(function() assert(Dev.supervise{ interval_ns = 0 }) end):find("interval_ns", 1, true))
 end
 
 local function test_a_watched_directory_that_is_missing_is_refused(tmp: string)
   local ok, why = Dev.supervise{ start = program("return 0"), watch = { tmp .. "/absent" } }
-  assert(ok == false and why:find("absent", 1, true) ~= nil)
+  assert(ok == nil and why.errno ~= 0 and tostring(why):find("absent", 1, true) ~= nil)
 end

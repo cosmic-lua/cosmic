@@ -2,6 +2,7 @@
 --- the symbol each one demonstrates and run by `cosmic test` like any
 --- other test -- see doc/design.md's `examples` table.
 
+local Failure = require("cosmic.failure")
 local Json = require("cosmic.json")
 local Test = require("cosmic.test")
 local Testing = require("cosmic.web.testing")
@@ -46,9 +47,9 @@ function Example.with_client()
       events[#events + 1] = "request"
       return Web.empty()
     end) },
-    lifespan = function(_app: Web.App): Web.Shutdown?, string
+    lifespan = function(_app: Web.App): (Web.Shutdown) | (nil, Failure)
       events[#events + 1] = "open"
-      return function() events[#events + 1] = "close" end, ""
+      return function() events[#events + 1] = "close" end
     end,
   }
   Testing.with_client(app, function(client: Testing.Client)

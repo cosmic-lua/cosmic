@@ -1,0 +1,11 @@
+file: src/ldebug.c
+note: Coverage has the line hook for each instruction once a window. The same with a count set (a budget): the instruction is counted, and skips the line hook alone.
+--- find
+  if (mask & LUA_MASKLINE) {
+    /* 'L->oldpc' may be invalid; use zero in this case */
+--- replace
+  if ((mask & LUA_MASKLINE) && ishooked(p, pcRel(pc, p)))
+    L->oldpc = pcRel(pc, p);
+  else if (mask & LUA_MASKLINE) {
+    /* 'L->oldpc' may be invalid; use zero in this case */
+--- end

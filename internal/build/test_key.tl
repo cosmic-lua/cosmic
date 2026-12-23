@@ -854,15 +854,15 @@ end
 --- The harness's epoch every key holds (internal/build/harness_epoch.tl), or
 --- the one COSMIC_TEST_HARNESS_EPOCH names in its place, for a test
 --- alone, which stands in for a bump without a binary of its own
---- (internal/build/sandboxed_verdicts_test.tl): a count, a dash and hex digits,
---- as the file's is, so the census and key-parts lines, which say it
+--- (internal/build/sandboxed_verdicts_test.tl): letters, digits and dashes, as
+--- the file's is, so the census and key-parts lines, which say it
 --- as one word, stay parseable. Nil and why for another.
 function test_key.epoch_of(): string?, string
   local named = Env.read("COSMIC_TEST_HARNESS_EPOCH") or ""
   if named == "" then return harness_epoch.epoch, "" end
-  if not named:match("^%d+%-%x+$") then
-    return nil, string.format("COSMIC_TEST_HARNESS_EPOCH is %q, not a count, a dash and " ..
-        "hex digits, as internal/build/harness_epoch.tl's `epoch` is", named)
+  if not named:match("^[%w%-]+$") then
+    return nil, string.format("COSMIC_TEST_HARNESS_EPOCH is %q, not letters, digits and " ..
+        "dashes, as internal/build/harness_epoch.tl's `epoch` is", named)
   end
   return named, ""
 end
@@ -907,8 +907,8 @@ end
 
 --- The word the census and key-parts lines say a key's harness parts
 --- as (`cosmic test --census`): its epoch and the workers' timeout, one
---- word, which ci/report.tl compares whole, so a bump from
---- the same count says a moved harness.
+--- word, which ci/report.tl compares whole, so a bump says
+--- a moved harness.
 function test_key.harness_word(epoch: string, timeout_ns: integer): string
   return string.format("e%s-t%d", epoch, timeout_ns)
 end

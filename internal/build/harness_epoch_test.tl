@@ -4,15 +4,17 @@
 --- every key ([`test_key.harness_part`]), so an edit to the harness that
 --- changes what it does runs every test again with no word from anyone,
 --- and one that cannot (a comment, a blank line, a line number) runs none.
---- What stays by hand is `epoch` and `retired` (internal/build/harness_epoch.tl),
---- held here to the form they keep, and the rule the harness's modules
+--- What stays by hand is `epoch` (internal/build/harness_epoch.tl),
+--- held here to the form it keeps, and the rule the harness's modules
 --- are held to: the digests hold all the harness runs, every module of
 --- the tree the modules it runs require.
 
+local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local Rand = require("cosmic.rand")
 local Sqlite = require("cosmic.sqlite")
 local Test = require("cosmic.test")
+local Time = require("cosmic.time")
 local build_paths = require("internal.build.paths")
 local harness_epoch = require("internal.build.harness_epoch")
 local test_key = require("internal.build.test_key")
@@ -36,75 +38,6 @@ local LibraryNames = require("internal.cosmic.library_names")
 Test.policy{ grants = { { path = "o/cosmic.db", letters = "r" } }, timeout = 60 }
 
 local projection = build_paths.resolve(".").projection
-
---- The count and token of `epoch` (internal/build/harness_epoch.tl) when it
---- has the form the file keeps, a count, a dash and 8 lower-case hex
---- digits ("N-xxxxxxxx"), or nil where it has another.
-local function epoch_parts(epoch: string): integer?, string?
-  local count, token = epoch:match("^(%d+)%-(%x%x%x%x%x%x%x%x)$")
-  if count == nil or token == nil or token:find("%u") ~= nil then return nil, nil end
-  return math.tointeger(tonumber(count)), token
-end
-
---- The two edits of a bump from `epoch` and `retired`: the line to set
---- `epoch`'s to, with a token drawn from the system's entropy, and the
---- line to append to `retired`, nil where there is none to retire -- a
---- bare count, set on a conflict, whose token the merge retired
---- already. The count is one past `retired`, as it will be after the
---- append, so two bumps from one value -- on two branches -- append
---- the same line, which merges, and set their `epoch` lines apart,
---- which conflict.
-local function bump(epoch: string, retired: {string}): string, string?
-  local _, token = epoch_parts(epoch)
-  local retire: string? = nil
-  if token ~= nil and not support.holds(retired, token) then retire = token end
-  local count = #retired + (if retire ~= nil then 1 else 0 end) + 1
-  local line = string.format("harness_epoch.epoch = %q",
-    string.format("%d-%s", count, Codec.hex((assert(Rand.entropy(4))))))
-  return line, if retire ~= nil then string.format("  %q,", retire) else nil end
-end
-
---- The words that tell how to bump `epoch`, with the two edits to paste.
-local function how_to_bump(epoch: string, retired: {string}): string
-  local line, append = bump(epoch, retired)
-  return "To bump it, set the `epoch` line to\n" .. line .. "\nkeeping its comment" ..
-    (if append ~= nil then ", and append this line to `retired`:\n" .. append else
-      "; append nothing to `retired`: `epoch` has no token of its own to retire" end) ..
-    "\nThe token is drawn fresh here: never copy one from another branch."
-end
-
---- Nil where `epoch` and `retired` are as internal/build/harness_epoch.tl keeps
---- them, or what is wrong: `epoch` is a count and a token, the token is
---- not retired, and the count is one past how many are; `retired`
---- holds no token twice. So a bump that moves the count alone fails,
---- whether or not it retires the token it keeps.
----
---- A merge that keeps one side's `epoch` line, with the token both sides
---- retired, passes here, and stands on the verdicts that side earned
---- without the other's change. A tree alone does not say that it did: a
---- train reads the branch's own bumps beside main's, and puts such a
---- change off (ci/train.tl's `epoch_kept`).
-local function epoch_trouble(epoch: string, retired: {string}): string?
-  local seen: mut {string:boolean} = {}
-  for _, token in ipairs(retired) do
-    if seen[token] == true then return string.format("`retired` holds %q twice", token) end
-    seen[token] = true
-  end
-  local count, token = epoch_parts(epoch)
-  if count == nil or token == nil then
-    return string.format("`epoch` is %q, not a count, a dash and 8 lower-case hex digits",
-      epoch)
-  end
-  if seen[token] == true then
-    return string.format("`epoch`'s token %s is retired: a bump draws a new one", token)
-  end
-  if count ~= #retired + 1 then
-    return string.format("`epoch`'s count is %d, not %d, one past the %d tokens `retired` " ..
-        "holds: a bump appends the old token there and draws a new one", count,
-      #retired + 1, #retired)
-  end
-  return nil
-end
 
 --- The tree's projection copied into memory: every module the harness
 --- digests could hold ([`internal.build.test_key`]'s `harness` reads `modules` of
@@ -253,79 +186,13 @@ local function test_an_edit_outside_the_harness_moves_no_digest()
   local _, _ = copy:close()
 end
 
---- A `retired` of the bare counts "1" to `n`, as internal/build/harness_epoch.tl's
---- begins with the counts of the epochs that had no token.
-local function counted(n: integer): mut {string}
-  local retired: mut {string} = {}
-  for i = 1, n do
-    retired[i] = tostring(i)
-  end
-  return retired
-end
-
---- `epoch` and `retired` are as internal/build/harness_epoch.tl says: a count and
---- a token no bump before used, the count one past the tokens retired.
---- A bare count -- as a conflict's resolution sets it -- fails here,
---- printing a fresh value.
-local function test_the_epoch_is_a_count_and_an_unused_token()
-  local trouble = epoch_trouble(harness_epoch.epoch, harness_epoch.retired)
-  assert(trouble == nil, "internal/build/harness_epoch.tl: " .. tostring(trouble) .. ". " ..
-      how_to_bump(harness_epoch.epoch, harness_epoch.retired))
-end
-
---- What a bump's two edits, as `bump` prints them, leave `epoch` and
---- `retired` as.
-local function applied(line: string, append: string?, retired: {string}): string, {string}
-  local after: mut {string} = {}
-  for i, token in ipairs(retired) do
-    after[i] = token
-  end
-  if append ~= nil then after[#after + 1] = assert(append:match('^  "(%x+)",$'), append) end
-  return assert(line:match('^harness_epoch%.epoch = "(.*)"$'), line), after
-end
-
---- The form is held exactly; the count is held to `retired`, so a bump
---- of the count alone fails whether or not it retires the token it
---- keeps; and a bump as the guard prints it passes, and two drawn from
---- one value append the same line but set `epoch` apart.
-local function test_the_guard_holds_the_epoch_to_its_retired_tokens()
-  local retired = counted(7)
-  assert(epoch_trouble("8-072f7458", retired) == nil)
-  for _, malformed in ipairs({ "8", "", "8-", "-072f7458", "8-072f745", "8-072f74581",
-      "8-072F7458", "8-072g7458", "x-072f7458", "8_072f7458", " 8-072f7458" }) do
-    local trouble = epoch_trouble(malformed, retired)
-    assert(trouble ~= nil and trouble:find("not a count, a dash", 1, true) ~= nil,
-      string.format("%q was taken as an epoch: %s", malformed, tostring(trouble)))
-  end
-  local skipped = assert(epoch_trouble("9-072f7458", retired))
-  assert(skipped:find("count is 9, not 8", 1, true), skipped)
-  local more = counted(7)
-  more[#more + 1] = "072f7458"
-  local kept = assert(epoch_trouble("9-072f7458", more))
-  assert(kept:find("072f7458 is retired", 1, true), kept)
-  local twice = counted(7)
-  twice[#twice + 1] = "7"
-  local doubled = assert(epoch_trouble("9-aaaaaaaa", twice))
-  assert(doubled:find('holds "7" twice', 1, true), doubled)
-  -- Two branches bump from one value.
-  local one, one_append = bump("8-072f7458", retired)
-  local two, two_append = bump("8-072f7458", retired)
-  assert(one_append == '  "072f7458",' and two_append == one_append, tostring(one_append))
-  assert(one ~= two, "two bumps from one value drew one token: " .. one)
-  local epoch, after = applied(one, one_append, retired)
-  assert(epoch:match("^9%-"), epoch)
-  assert(epoch_trouble(epoch, after) == nil, tostring(epoch_trouble(epoch, after)))
-  -- Their conflict resolved as the epoch line's comment says: the bare
-  -- count, with the token the merge retired; the guard fails and
-  -- prints a bump that retires nothing more.
-  local bare = assert(epoch_trouble("9", after))
-  assert(bare:find("not a count, a dash", 1, true), bare)
-  local line, append = bump("9", after)
-  assert(append == nil, tostring(append))
-  assert(how_to_bump("9", after):find("append nothing to `retired`", 1, true))
-  local resolved, still = applied(line, append, after)
-  assert(resolved:match("^9%-") ~= nil and resolved ~= epoch, resolved)
-  assert(epoch_trouble(resolved, still) == nil, tostring(epoch_trouble(resolved, still)))
+--- `epoch` is a date and 8 random hex digits. Anything else, such as the "" a
+--- bump or a conflict sets, fails here and is told a fresh value.
+local function test_the_epoch_is_a_date_and_a_token()
+  assert(harness_epoch.epoch:find("^%d%d%d%d%-%d%d%-%d%d%-%x%x%x%x%x%x%x%x$") ~= nil, string.format(
+    "internal/build/harness_epoch.tl: `epoch` is %q, not a date and 8 hex digits. Set its line to\n" ..
+      "harness_epoch.epoch = %q\nand keep the comment. The digits are drawn fresh here: never copy them from another branch.",
+    harness_epoch.epoch, Time.format_rfc3339(Clock.now_ns()):sub(1, 11):gsub("T", "-") .. Codec.hex((assert(Rand.entropy(4))))))
 end
 
 --- A require the harness never follows: cosmic's main hands the

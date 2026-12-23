@@ -148,7 +148,7 @@ local record Reached
   certs?: Tls.Certs
   --- Through Serve: files the daemon's configuration, once the
   --- listener is open. The result takes it down when closed.
-  put_up?: function(): Tailscale.Serving?, string
+  put_up?: function(): (Tailscale.Serving) | (nil, Failure)
   --- Through Serve: removes the socket and its directory.
   cleanup?: function()
   --- Through Serve: the socket's path.
@@ -724,10 +724,10 @@ local function through_serve(client: Tailscale.Client, via: Types.TailnetVia,
   return {
     listeners = { Net.unix(socket) },
     certs = nil,
-    put_up = function(): Tailscale.Serving?, string
+    put_up = function(): (Tailscale.Serving) | (nil, Failure)
       local served, refused = client:serve(spec)
-      if served == nil then return nil, "web: tailnet: " .. tostring(refused) end
-      return served, ""
+      if served == nil then return nil, Failure.within(refused, "web: tailnet") end
+      return served
     end,
     cleanup = function()
       local _, _ = Fs.remove_tree(dir)

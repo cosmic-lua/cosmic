@@ -1659,11 +1659,10 @@ an edit to them moves every key, the ordinary suites' too.
 
 `epoch` stays as a lever for a change the modules' code does not show:
 the host or the toolchain a verdict stands on, or verdicts cached wrongly
-under the keys as they were. Bump it in that edit. A bump appends the old
-token to `retired` and draws a new one;
-[`internal.build.harness_epoch_test`] prints both lines. On a merge conflict in
-`epoch`, keep neither side. Set the bare count, and the test prints a
-fresh value. Two bumps conflict on that line by design.
+under the keys as they were. Bump it in that edit: set it to `""`, and
+[`internal.build.harness_epoch_test`] prints a fresh value. On a merge conflict in
+`epoch`, keep neither side and do the same. Two bumps conflict on that line by
+design.
 
 A train that finds the change's keys moved runs those tests,
 and the shared verdict cache has no entry under them.

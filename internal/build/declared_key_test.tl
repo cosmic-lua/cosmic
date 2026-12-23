@@ -285,10 +285,7 @@ local function test_each_input_moves_it(tmp: string)
   differs("the runtime", { ...base, runtime = "another core sandboxed" })
   differs("the compiler", { ...base, compiler = "another compiler" })
   differs("the host", { ...base, host = "another host" })
-  differs("the harness's epoch", { ...base, epoch = "2-00000000" })
-  -- Two bumps from one count, as two branches make: each draws its own
-  -- token, and the two keys differ (internal/build/harness_epoch.tl).
-  differs("another bump's token", { ...base, epoch = "1-3f9c2a1b" })
+  differs("the harness's epoch", { ...base, epoch = "2026-12-23-3f9c2a1b" })
   differs("the timeout its worker runs under", { ...base, timeout_ns = Clock.seconds(60) })
   -- A worker that may run the program undeclared keys it as declared.
   differs("the tool, run where it could not be refused", { ...base, runs_tool = true })

@@ -33,11 +33,7 @@ void cosmic_store_install (lua_State *L, sqlite3 *binary,
  * `raw_modules` table names every raw module there is. */
 void cosmic_store_set_raw (lua_State *L, const char *name);
 
-/* Opens and registers every raw module core C builds on its own: each
- * `raw_modules` entry in store.c with an `open` function. */
-void cosmic_store_open_raw (lua_State *L);
-
-/* Puts every registered raw value into package.preload under its own
+/* Opens every raw value and puts it into package.preload under its own
  * name, unconditionally. Boot mode is the only caller: before any
  * artifact database is opened, the whole tree is trusted source, and the
  * bridge's own searcher does not go through the trust-gated store

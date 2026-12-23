@@ -504,7 +504,6 @@ int cosmic_runtime_entry (const struct cosmic_startup *startup, int argc,
   }
   cosmic_store_install(L, db, startup->kind != COSMIC_STARTUP_NATIVE
                                   ? &artifact : NULL);
-  cosmic_store_open_raw(L);
   cosmic_startup_test_phase(startup, COSMIC_STARTUP_TEST_STORE_INSTALLED);
 
   if (db == NULL) {

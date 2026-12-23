@@ -227,6 +227,14 @@ function Sandbox.calls(p: Sandbox.Policy): {Sandbox.Promise}
   return rules.calls(p)
 end
 
+--- Whether `p` lets its program build sandboxes of its own: whether a
+--- grant of it is `{ calls = "nest" }`.
+---
+---     print(Sandbox.nests({ grants = { { calls = "nest" } } })) -- true
+function Sandbox.nests(p: Sandbox.Policy): boolean
+  return rules.nests(p)
+end
+
 --- The hosts the grants of `p` reach, "host:port", in its order.
 ---
 ---     local p: Sandbox.Policy = { grants = { { path = "data", letters = "r" }, { connect = "github.com:443" } } }
@@ -1107,10 +1115,8 @@ local function not_in_process(merged: Sandbox.Policy): string
         "is not shown to be in (" .. isolated .. "): start a child with Child.start and a policy instead"
     end
   end
-  for _, promise in ipairs(rules.calls(merged)) do
-    if promise == "nest" then
-      return "calls \"nest\" needs isolate file, which only a child can have"
-    end
+  if rules.nests(merged) then
+    return "calls \"nest\" needs isolate file, which only a child can have"
   end
   for _, grant in ipairs(rules.paths(merged)) do
     if grant.from ~= nil then

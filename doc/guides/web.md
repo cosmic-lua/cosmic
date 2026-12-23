@@ -668,7 +668,7 @@ local log = Log.new("tasks")
 return function(): integer
   local ok, why = Dev.supervise{}
   if not ok then
-    log:complain(why)
+    log:complain(tostring(why))
     return 1
   end
   return 0

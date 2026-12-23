@@ -263,10 +263,8 @@ local function start(client: Testing.Client)
   local lifespan = client.app.spec.lifespan
   if lifespan ~= nil then
     local cleanup, why = lifespan(client.app)
-    if cleanup == nil and why ~= nil and why ~= "" then -- checked: compare_disjoint
-      error("web: test client: the lifespan failed: " .. why, 0)
-    end
-    client.shutdown = cleanup
+    if cleanup == nil then error("web: test client: the lifespan failed: " .. tostring(why), 0) end
+    if cleanup ~= false then client.shutdown = cleanup end
   end
   client.started = true
 end

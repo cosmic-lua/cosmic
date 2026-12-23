@@ -59,3 +59,42 @@ local function test_without_it_load_lines_are_never_seen(tmp: string)
   local out = windows(tmp, false)
   assert(out == "unseen\tmissed\tmissed\n", "unexpected: " .. out)
 end
+
+--- Each window marks every line that runs in it, though the core gives the line hook each instruction once a window
+--- (patch/lua/63-line-hook-once-skip.txt): one that ran in an earlier window, one a loop first reaches late, and the
+--- line a window opens within, where a loop comes back to it.
+local function test_each_window_holds_every_line_that_runs_in_it(tmp: string)
+  assert(Fs.write(tmp .. "/again.tl", [[
+local Coverage = require("cosmic.coverage")
+
+local function step(i: integer): integer
+  if i == 3 then
+    return 0
+  end
+  return i
+end
+
+local function window(last: integer): string
+  local session: Coverage.Session? = nil
+  for i = 1, last do
+    session = session or Coverage.start() step(i)
+  end
+  local hits = assert(Coverage.stop(assert(session)))
+  local held: mut {string} = {}
+  for _, line in ipairs({ 4, 5, 7, 13 }) do
+    if (hits["again"] or {})[line] == true then held[#held + 1] = tostring(line) end
+  end
+  return table.concat(held, " ")
+end
+
+return function(): integer
+  print(window(2)) print(window(3)) print(window(2)) print(window(3))
+  return 0
+end
+]]))
+  local started = Test.cosmic({ "again.tl" },
+    { cwd = tmp, stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(30) })
+  local r = assert(Child.run(started.argv, started.options))
+  assert(r.ok, tostring(r.stderr))
+  assert(r.stdout == "4 7 13\n4 5 7 13\n4 7 13\n4 5 7 13\n", "unexpected: " .. tostring(r.stdout))
+end
