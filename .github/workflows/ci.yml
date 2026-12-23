@@ -396,10 +396,12 @@
           name: "move the tree to a path of its own",
           run: "cosmic-ci place-tree",
         },
+        # `product` and a checked suite's job build the checked core's tool in
+        # the same build, which stages the tree once.
         {
           name: "build release Cosmic",
           id: "boot",
-          run: "cosmic-ci platform boot",
+          run: "cosmic-ci platform boot ${{ matrix.part == 'product' && 'checked' || '' }}",
         },
         {
           name: "run release Cosmic's native suite",
@@ -540,7 +542,7 @@
           run: "cosmic-ci platform fixtures",
         },
         # The tests of the checked core that load what a pull request changed
-        # (ci/changed_tests.tl), on the one assemble built: the native suite
+        # (ci/changed_tests.tl), on the one the boot built: the native suite
         # finds them n/a, and a train's checked jobs would fail first. All of
         # them where the core changed, or what changed is not known.
         {
@@ -765,7 +767,7 @@
     #   deadline (#4241, #4245).
     # A train runs one share of four of each phase, and the checked one whole
     # where it changes the core (ci/train_suites.tl). That, and both phases
-    # of a manual run of a branch, are four shares at once (`cosmic test
+    # of a manual run of a branch, run in shares at once (`cosmic test
     # --shard`), each its own job (two checked shares took 16.4 and 11.8
     # minutes, since tests are dealt by name, not time); a share saves
     # nothing. Elsewhere each phase is one job, whose checked run checks
@@ -833,10 +835,10 @@
         {
           name: "build release Cosmic",
           id: "boot",
-          run: "cosmic-ci platform boot",
+          run: "cosmic-ci platform boot ${{ matrix.phase == 'checked' && 'checked' || '' }}",
         },
         {
-          name: "build the checked core and the format decoder",
+          name: "build the format decoder",
           if: "matrix.phase == 'checked'",
           run: "cosmic-ci platform checked-build",
         },

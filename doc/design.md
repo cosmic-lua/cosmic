@@ -224,7 +224,8 @@ null-argument and `_FORTIFY_SOURCE` checks, which musl's lack. a
 `TODO:` above the checked core in `build.zig` for each says how a
 header the checked build force-includes would recover them.
 
-`bin/zig build sanitized` boots with that core and embeds it in the
+`bin/zig build sanitized` stages the tree as a boot does, on the host's
+release core. the checked core then assembles the tool that embeds it, the
 build directory's `sanitized/bin/cosmic`, beside the release cores a
 boot would carry: the host's alone, or every one under
 `-Dboot-cores=all`, which CI passes. the scheduled
