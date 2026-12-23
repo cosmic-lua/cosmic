@@ -94,6 +94,10 @@ local function test_the_staged_code_is_the_code_the_binary_carries(tmp: string)
     ["internal/build/raw.d.tl"] = "--- @kind binding\nlocal record raw\n  n: integer\nend\nreturn raw\n",
     ["internal/build/page.tmpl"] = "{{type Page from internal.build.page_data}}{{mode text -}}\nTitle: {{.title}}\n",
     ["internal/build/page_data.tl"] = "local record page_data\n  record Page\n    title: string\n  end\nend\nreturn page_data\n",
+    ["internal/build/stamps.tl"] = "local raw = require(\"internal.build.raw\")\n" ..
+      "local record stamps\nend\nlocal _ = raw\nreturn stamps\n",
+    ["internal/build/link_index.tl"] = "local raw = require(\"internal.build.raw\")\n" ..
+      "local record link_index\nend\nlocal _ = raw\nreturn link_index\n",
     ["internal/build/writer.tl"] = "local page = require(\"internal.build.page\")\n" ..
       "local process = require(\"internal.cosmic.process\")\nlocal raw = require(\"internal.build.raw\")\n" ..
       "local record writer\nend\nlocal _, _, _ = page, process, raw\nreturn writer\n",
@@ -129,13 +133,15 @@ local function test_the_staged_code_is_the_code_the_binary_carries(tmp: string)
   assert(binary:close())
   work.close(handle)
 
-  -- A declaration says what C the core's image holds, and is no code of the writer's: an edit to it moves no identity.
+  -- A declaration says what C the core's image holds, and is no code a walk reaches: an edit to it moves no identity.
   assert(Fs.write(root .. "/internal/build/raw.d.tl",
     "--- @kind binding\nlocal record raw\n  n: integer\n  m: integer\nend\nreturn raw\n"))
   handle = assert(work.open(root))
   assert(work.stage(handle, { own = true }))
   assert(importer.derive(handle))
-  assert(assert(identity.record_identities(handle.db)).writer == identities.writer,
-    "an edit to a declaration moved the writer's identity")
+  local after = assert(identity.record_identities(handle.db))
+  assert(after.writer == identities.writer, "an edit to a declaration moved the writer's identity")
+  assert(after.stamper == identities.stamper, "an edit to a declaration moved the stamping code's identity")
+  assert(after.linker == identities.linker, "an edit to a declaration moved the links' code identity")
   work.close(handle)
 end

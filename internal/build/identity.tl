@@ -40,6 +40,9 @@ local record identity
   --- by its portable projection, so a tool always names what it actually
   --- is.
   ---
+  --- All but `runtime_basis` hold the modules a walk over `require` reaches, as the binary records them
+  --- ([`CodeHash.staged`]), and no module's declaration (`.d.tl`): one only types the C that the core image's hash holds.
+  ---
   --- `compiler` is what turns source into bytecode: the build's own
   --- modules a compile or a parse runs to decide what it stores
   --- ([`identity.compiler_identity`]), among them [`internal.build.withheld`], which names
@@ -71,7 +74,7 @@ local record identity
   --- `stamper` is the code that works out the stamps a tool's database
   --- carries ([`internal.build.stamps`]): that module and everything it requires
   --- ([`identity.modules`]), each by its code text, and the core
-  --- image. A tool writes stamps into the database of a tree only where the
+  --- image. A stale tool writes stamps into the database of a tree only where the
   --- tree's stamping code is its own by this identity, so an edit to a
   --- comment in it has no rebuilt tool write its database again.
   record Identities
@@ -720,7 +723,7 @@ local writer_left_out <const>: {string:string} = {
 --- The modules the writer's identity holds, sorted, as `requires`
 --- returns what a module of the tree requires: every one `require`
 --- reaches from `writer_roots`, the standard library's included (down
---- to the SQLite binding that vacuums a projection and the codec that
+--- to [`cosmic.sqlite`], which vacuums a projection, and the codec that
 --- decodes the CA roots into it), except what a root itself requires
 --- that `writer_left_out` names. internal/build/importer_test.tl's
 --- `test_the_writer_modules_are_closed_under_require` holds that list
