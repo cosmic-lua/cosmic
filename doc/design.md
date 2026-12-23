@@ -633,10 +633,12 @@ input to the build, never to the runtime. one database holds:
   `catalog_fts`, is where an uncaught error's message is looked up. a
   row's own text prints as guidance. a row with none prints one line
   naming the function the message came from and `cosmic docs
-  <symbol>`, which shows its doc comment. the runtime also prints the
-  Teal line the error was raised on. tl's generated Lua keeps the line
-  numbers of the Teal it came from. so the line a Lua error names is a
-  line of the module's own source, read straight out of `modules`.
+  <symbol>`, which shows its doc comment. where functions share a
+  message, the line names three of them at most and counts the rest,
+  and leaves `cosmic docs` out. the runtime also prints the Teal line
+  the error was raised on. tl's generated Lua keeps the line numbers of
+  the Teal it came from. so the line a Lua error names is a line of the
+  module's own source, read straight out of `modules`.
 
 A module has one type source. A `foo.d.tl` is the declaration of a
 module whose code is C. it says so with the line `--- @kind binding`
