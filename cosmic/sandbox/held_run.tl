@@ -23,7 +23,7 @@
 ---     local policy: Sandbox.Policy = { isolate = { "file" }, grants = { { profile = "system" }, { calls = "nest" } } }
 ---     local result = assert(HeldRun.run({ "/bin/echo", "hi" }, { policy = policy, timeout_ns = Child.FOREVER }))
 ---     print(result.code) -- 0
---- @tree
+--- @public
 
 local Child = require("cosmic.child")
 local Defer = require("cosmic.defer")
