@@ -130,8 +130,8 @@ local DERP_ROOM <const> = 192
 local MAX_PATHS <const> = 100
 --- The most endpoints taken from one call-me-maybe, and from a peer's
 --- entry in the netmap, which repeats what the peer told control. Go's
---- own clients usually send fewer than 20, those STUN found first; a path
---- past the 64 is found only by the peer's own ping. Each is a path every
+--- own clients usually send fewer than 20, their local addresses last; a
+--- path past the 64 is left to the peer's own ping to show. Each is a path every
 --- full ping sends to. Under [`MAX_PATHS`], so that a netmap alone leaves
 --- a peer's pings room for paths of their own.
 local MAX_ENDPOINTS <const> = 64
@@ -515,7 +515,8 @@ local function unroutable(host: string, loopback: boolean): boolean
 end
 
 --- Whether an endpoint at `host` that a peer named may be pinged: else a
---- peer could aim this socket's pings at addresses of its choice. Not one
+--- peer could aim this socket's pings at a whole network, or at what
+--- listens on this machine's loopback. Not one
 --- that is [`unroutable`], nor an IPv6 link-local one, which names no
 --- interface.
 local function pingable(host: string, loopback: boolean): boolean

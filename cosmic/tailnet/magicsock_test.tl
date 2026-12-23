@@ -904,6 +904,25 @@ local function test_netmap_endpoints_are_capped()
   end)
 end
 
+--- A socket not bound on loopback takes no loopback endpoint from the
+--- netmap: a peer that lists one names this machine, not its own.
+local function test_a_netmap_loopback_endpoint_is_passed_over()
+  Poll.run(function()
+    local sock = assert(Magicsock.new{
+      node = Key.generate("x25519"), disco = Key.generate("x25519"), clock = clock,
+      interfaces = function(): {Net.Interface} return {} end,
+      receive = function(_: string, _: string, _?: string) end,
+    })
+    local bob = keys()
+    local b_pub = bob.node.public.bytes
+    sock:set_peers({ { public = b_pub, disco = bob.disco.public.bytes, home_derp = 0,
+      endpoints = { "127.0.0.1:1", "[::1]:1", "192.0.2.1:1" } } })
+    local peer = sock.peers[b_pub]!
+    assert(peer.count == 1 and peer.paths["192.0.2.1:1"] ~= nil, tostring(peer.count))
+    sock:close()
+  end)
+end
+
 --- Where two peers have one disco key, a ping sealed with it is answered
 --- though the first of them has no room for its source: the other does.
 --- Where none has, it is not.
