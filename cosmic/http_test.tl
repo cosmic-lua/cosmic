@@ -420,6 +420,16 @@ local function test_get_reports_the_same_failure_as_open()
   assert(tostring(trouble) ~= "")
 end
 
+--- A Content-Length past what an integer holds is read as far as the body goes, and the response is cut short: the read
+--- once took no byte and never ended, `timeout_ns` or not.
+local function test_a_content_length_past_an_integer_ends_with_its_connection()
+  local response = assert(Http.open(url, { timeout_ns = Clock.seconds(60),
+    script = { "HTTP/1.1 200 OK\r\nContent-Length: 99999999999999999999\r\n\r\nabc" } }))
+  assert(response:read(2)! == "ab" and response:read()! == "c")
+  local none, why = response:read()
+  assert(none == nil and tostring(why):find("the stream ended within a message", 1, true) ~= nil, tostring(why))
+end
+
 local function test_download_writes_verifies_and_renames(tmp: string)
   local path = tmp .. "/got"
   local data = "downloaded bytes"
@@ -1637,4 +1647,45 @@ local function test_fail_status_fails_a_status_of_400_or_more_and_otherwise_retu
   local ok = assert(Http.get(url, { timeout_ns = Clock.seconds(60), fail_status = true,
     script = { "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nhi" } }))
   assert(ok.body == "hi")
+end
+
+--- A download is held to `max_bytes` as a get is: by its Content-Length before the body, by the bytes that come
+--- without one, and by the decoded ones with `decompress`. It leaves no file; one that ends at the limit is whole.
+local function test_a_download_longer_than_max_bytes_leaves_no_file(tmp: string)
+  local path = tmp .. "/bounded"
+  local chunked = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
+  local small = encoded("gzip", string.rep("x", 1000))
+  assert(#small < 100)
+  local record Case
+    script: string
+    max: integer
+    decompress?: boolean
+    ok: boolean
+  end
+  local cases: {Case} = {
+    { script = reply("200 OK", "", "12345"), max = 4, ok = false },
+    { script = reply("200 OK", "", "12345"), max = 5, ok = true },
+    { script = reply("200 OK", "", "12345"), max = math.maxinteger, ok = true },
+    -- Refused before the body, which breaks off.
+    { script = "HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\n", max = 99, ok = false },
+    { script = chunked .. "5\r\n12345\r\n0\r\n\r\n", max = 4, ok = false },
+    { script = chunked .. "5\r\n12345\r\n0\r\n\r\n", max = 5, ok = true },
+    { script = reply("200 OK", "Content-Encoding: gzip\r\n", small), max = 999, decompress = true, ok = false },
+    { script = reply("200 OK", "Content-Encoding: gzip\r\n", small), max = 1000, decompress = true, ok = true },
+  }
+  for i, case in ipairs(cases) do
+    local ok, why = Http.download(url, path, { timeout_ns = Clock.seconds(60), max_bytes = case.max,
+      decompress = case.decompress, script = { case.script } })
+    if case.ok then
+      assert(ok, tostring(i) .. ": " .. tostring(why))
+      assert(Fs.remove(path))
+    else
+      assert(not ok and tostring(why):find("longer than opts.max_bytes, " .. tostring(case.max) .. " byte", 1, true) ~= nil,
+        tostring(i) .. ": " .. tostring(why))
+    end
+    assert(#assert(Fs.list(tmp)) == 0, tostring(i))
+  end
+  assert(Test.raises(function()
+    local _, _ = Http.download(url, path, { timeout_ns = Clock.seconds(60), max_bytes = -1 })
+  end, "opts.max_bytes must be an integer of at least 0"))
 end

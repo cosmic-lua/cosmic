@@ -285,7 +285,8 @@ function compile_grammar.emit(build: Driver.Build, result: Driver.Outcome, facts
   local wrap_count, check_count = 0, 0
   if facts == true then
     wraps = FactWraps.of(checked.narrowed, result.source.filename, result.chunk)
-    local made = BoundaryChecks.of(checked.boundaries, result.source.filename)
+    local made = BoundaryChecks.of(checked.boundaries, result.source.filename, result.scoped, result.source.module,
+      result.chunk)
     boundary_checks, return_checks, field_checks = made.functions, made.returns, made.fields
     for _ in pairs(wraps) do
       wrap_count = wrap_count + 1

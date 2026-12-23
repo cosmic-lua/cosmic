@@ -103,7 +103,7 @@ local record Codegen
   --- ([`Truthy.never_false`]). `classes` names the class of each table literal that makes a value of one, by the id of
   --- its node: [`lang.check`]'s [`Checked.literals`] with the name of each class.
   --- `enums` gives the values of the enum a type node stands for, by the id of the node, and `v is E`
-  --- is then a test of membership, `({["a"] = true, ...})[v] == true`, not for the kind (`type(v) ==
+  --- is then a test of membership, `(v == "a" or v == "b")`, not for the kind (`type(v) ==
   --- "string"`): a string is no member of an enum for being a string, and a program that is told otherwise is wrong.
   --- `wraps` names, by the id of an expression, the arguments after its value of a call of `__fact` that wraps it:
   --- `__fact(v, <arguments>)`, which a run that checks what [`lang.check`] concluded of a read defines. A chunk with any begins
@@ -120,8 +120,9 @@ local record Codegen
   --- its parameters ([`lang.boundary_checks`]). It is written on the line of the `)` that ends the parameters, after it, so
   --- that no line of the program moves and the body is as written: nothing wraps a `return`, and a tail call stays one.
   --- `spreads` names, by the id of a table literal that begins with a spread, the fields the spread copies, in the order
-  --- the record declares them ([`lang.check`]'s [`Checked.spreads`]): the literal is then a function called on the spot with
-  --- the spread's value and the other items' values, so each is evaluated once and in the order written.
+  --- the record declares them ([`lang.check`]'s [`Checked.spreads`]): the literal is then a table of the fields of the
+  --- spread's name, or where the spread is no name a function called on the spot with its value and the other items'
+  --- values. Each is evaluated once and in the order written.
   --- `returns` names, by the id of an [`Ast.Return`], the check of the values it gives ([`lang.boundary_checks`]): the values
   --- up to the last one checked are bound to locals in a `do` block on the lines they are on, the statement checks them,
   --- and the `return` gives the locals and the values after them.
@@ -214,9 +215,12 @@ local record State
   mut lists: {integer: boolean}
   --- The Lua that reaches the table of the record a method call calls a function of, by the id of the call.
   mut receivers: {integer: string}
-  --- The locals of a loop over an array that hold it and, where the program names none, the index: no name of the chunk.
-  mut held_list: string
-  mut held_index: string
+  --- What the names of the variables the generator adds around the program's own code begin with, such that none is a name
+  --- of the chunk ([`Scopes.unused_name`]): `__cosmic_`, `__m` for the value of a `match`, and `__v` for the parameter that
+  --- holds the value of an `is`.
+  mut hidden: string
+  mut held_match: string
+  mut held_value: string
 end
 
 local NO_TOKENS <const>: Lexer.Tokens = Lexer.lex("", "").tokens
@@ -226,7 +230,7 @@ local G: State = {
   indent = 0, saved = {}, errors = {}, loops = {}, declarations = nil, matches = 0, body = nil,
   truthy = Truthy.never_false, guarded = nil, classes = {}, enums = {}, wraps = {}, kinds = {}, tags = {}, served = false,
   checks = {}, returns = {}, fields = {}, spreads = {}, lists = {}, receivers = {},
-  held_list = "", held_index = "",
+  hidden = "", held_match = "", held_value = "",
 }
 
 local base_of <const> = Ast.base
@@ -696,8 +700,55 @@ local function given_name(it: Ast.Item): string?
   return nil
 end
 
---- A literal `{ ...source, a = 1 }`: the copy is made first by a function called on the spot, and a second one sets the
---- fields after the spread into the copy: `(function(c, v1) c.a = v1 return c end)((function(s) return { a = s.a, b = s.b } end)(source), 1)`.
+--- A literal `{ ...source, a = 1 }` whose source is a name: one constructor, `{ b = source.b, a = 1 }`. The items of a
+--- constructor are evaluated in the order written, so the fields are copied before any value after the spread runs, and a
+--- name may be read for each of them. A field an item after the spread gives is not copied.
+local function named_spread(node: Ast.Table, source: Ast.Exp, copied: {string}): Output
+  local y = line_of(node.first)
+  local yend = line_of(node.last)
+  local given: mut {string: boolean} = {}
+  for _, it in ipairs(node.items) do
+    local name = given_name(it)
+    if name ~= nil then
+      given[name] = true
+    end
+  end
+  local source_y = line_of(source.first)
+  local out = new(y)
+  indent_in(y, source_y)
+  put(out, "{")
+  local written = 0
+  for _, name in ipairs(copied) do
+    if given[name] ~= true then
+      written = written + 1
+      if written > 1 then
+        put(out, ",")
+      end
+      local key, read = field_spelling(name)
+      local copy = new(source_y)
+      put(copy, key .. " = ")
+      add_child(copy, exp(source))
+      put(copy, read)
+      add_child(out, copy, " ", if source_y ~= y then G.indent else nil end)
+    end
+  end
+  for i, it in ipairs(node.items) do
+    if i > 1 then
+      if written > 0 or i > 2 then
+        put(out, ",")
+      end
+      local child = item(it)
+      add_child(out, child, " ", if child.y ~= y then G.indent else nil end)
+    end
+  end
+  indent_out(y, source_y)
+  add_child(out, text(yend, "}"), " ", G.indent)
+  return out
+end
+
+--- A literal `{ ...source, a = 1 }` whose source is no name: the copy is made first by a function called on the spot, and
+--- a second one sets the fields after the spread into the copy:
+--- `(function(c, v1) c.a = v1 return c end)((function(s) return { a = s.a, b = s.b } end)(source), 1)`.
 --- The arguments are evaluated in the order written, so the source is evaluated once and is copied before any value after
 --- it runs (a value that changes the source does not change the copy), and those values are evaluated where they are
 --- written, with the varargs of the function around them. The copy names the fields the record declares (`fields`),
@@ -757,6 +808,10 @@ local function table_literal(node: Ast.Table): Output
     local fields = G.spreads[node.id]
     if fields == nil then
       error("lang.codegen: a table literal has a spread that the checker did not resolve (generate takes `spreads`)")
+    end
+    local source = Ast.peel(spread.value)
+    if source.kind == "Name" and G.wraps[source.id] == nil then
+      return named_spread(node, source, fields)
     end
     return spread_literal(node, spread, fields)
   end
@@ -834,12 +889,50 @@ local function class_named(t: Ast.Type): Ast.Class?
   return nil
 end
 
+--- The values of the enum the tested type `declared` stands for, or nil where it is none.
+local function enum_values_of(declared: Ast.Type): {string}?
+  return G.enums[base_of(through_aliases(declared, 32)).id]
+end
+
+--- Appends to `out` the test that `read` of a value is one of `literals`, each a string of Lua: `v == "a"`, or
+--- `(v == "a" or v == "b")`. The value is a name, so it is read for each: `first` is the first read, and `again` writes
+--- the others.
+local function one_of(out: Output, first: Output, again: function(): Output, read: string, literals: {string})
+  if #literals == 0 then
+    -- No value is a member of an enum without one: false whatever the read gives, which a checked run may check.
+    put(out, "(")
+    add_child(out, first, "", G.indent)
+    put(out, read .. " == nil and false)")
+    return
+  end
+  if #literals > 1 then
+    put(out, "(")
+  end
+  for i, literal in ipairs(literals) do
+    if i > 1 then
+      put(out, " or ")
+    end
+    add_child(out, if i == 1 then first else again() end, "", G.indent)
+    put(out, read .. " == " .. literal)
+  end
+  if #literals > 1 then
+    put(out, ")")
+  end
+end
+
 --- The test of `value` for the type `t`, on the line `y`: one of three shapes, for what `t`
 --- stands for through its aliases, or for a class the test of its metatable: `@v == C`. `operand` is the
 --- expression `value` writes, which a prefix operator takes in parentheses where it binds looser.
 local function type_test(declared: Ast.Type, value: Output, y: integer, operand?: Ast.Exp, held?: string): Output
   local t = through_aliases(declared, 32)
   local out = new(y)
+  --- The value read again, as a name or as the parameter that holds it. A checked run checks its first read alone.
+  local function again(): Output
+    if operand ~= nil and operand.kind == "Name" then
+      return text(line_of(operand.first), operand.text)
+    end
+    return text(y, held or G.held_value)
+  end
   local tag = G.tags[declared.id]
   if tag ~= nil then
     -- A record the value may be is a table, and the one its tag names, or the one with a field only it has, where
@@ -859,25 +952,13 @@ local function type_test(declared: Ast.Type, value: Output, y: integer, operand?
         end
       end
       local read = if RESERVED_FIELDS[field] == true then "[\"" .. field .. "\"]" else "." .. field end
-      -- The value is read again, as a name or as the parameter that holds it.
-      local again = if operand ~= nil then exp(operand) else text(y, held or "__v") end
+      put(out, " and ")
       if #members == 0 then
         -- A field the record alone has, which a value of another never holds.
-        put(out, " and ")
-        add_child(out, again, "", G.indent)
+        add_child(out, again(), "", G.indent)
         put(out, read .. " ~= nil")
-      elseif #members == 1 then
-        put(out, " and ")
-        add_child(out, again, "", G.indent)
-        put(out, read .. " == " .. (members[1] or ""))
       else
-        local keyed: mut {string} = {}
-        for i, m in ipairs(members) do
-          keyed[i] = "[" .. m .. "] = true"
-        end
-        put(out, " and ({" .. table.concat(keyed, ", ") .. "})[")
-        add_child(out, again, "", G.indent)
-        put(out, read .. "] == true")
+        one_of(out, again(), again, read, members)
       end
     end
     if field ~= "" then put(out, ")") end
@@ -885,7 +966,7 @@ local function type_test(declared: Ast.Type, value: Output, y: integer, operand?
   end
   local class = class_named(t)
   local resolved = G.kinds[base_of(t).id]
-  local enum_values = G.enums[base_of(t).id]
+  local enum_values = enum_values_of(t)
   if class ~= nil then
     if operand ~= nil then
       guard(UNARY_PRECEDENCE, operand, value)
@@ -901,11 +982,9 @@ local function type_test(declared: Ast.Type, value: Output, y: integer, operand?
     -- A string that is the type's kind is no member of an enum: the test is for the values.
     local members: mut {string} = {}
     for i, v in ipairs(enum_values) do
-      members[i] = "[" .. Lexer.lua_string(v) .. "] = true"
+      members[i] = Lexer.lua_string(v)
     end
-    put(out, "({" .. table.concat(members, ", ") .. "})[")
-    add_child(out, value, "", G.indent)
-    put(out, "] == true")
+    one_of(out, value, again, "", members)
   elseif resolved == "integer" then
     put(out, "math.type(")
     add_child(out, value, "", G.indent)
@@ -946,11 +1025,12 @@ local function is_test(node: Ast.IsTest, value: Output): Output
   local value_node = node.value
   local members = union_members(node.type, 32)
   local tag = G.tags[node.type.id]
-  if members == nil and tag ~= nil and (tag[1] or "") ~= "" and not ((value_node.kind == "Name")) then
-    -- The test of a tag field reads the value twice: it is held in the parameter of a function called on the spot.
+  local rereads = (tag ~= nil and (tag[1] or "") ~= "") or enum_values_of(node.type) ~= nil
+  if members == nil and rereads and not ((value_node.kind == "Name")) then
+    -- The test of a tag field or for an enum reads the value more than once: it is held in the parameter of a function called on the spot.
     local held_out = new(line_of(node.value.last + 1))
-    put(held_out, "(function(__v) return ")
-    add_child(held_out, type_test(node.type, text(value.y, "__v"), value.y), "", G.indent)
+    put(held_out, "(function(" .. G.held_value .. ") return ")
+    add_child(held_out, type_test(node.type, text(value.y, G.held_value), value.y), "", G.indent)
     put(held_out, " end)(")
     add_child(held_out, value, "", G.indent)
     put(held_out, ")")
@@ -962,7 +1042,7 @@ local function is_test(node: Ast.IsTest, value: Output): Output
   local out = new(line_of(node.value.last + 1))
   local held = not ((value_node.kind == "Name"))
   if held then
-    put(out, "(function(__v) return ")
+    put(out, "(function(" .. G.held_value .. ") return ")
   end
   for i, member in ipairs(members) do
     if i > 1 then
@@ -970,7 +1050,7 @@ local function is_test(node: Ast.IsTest, value: Output): Output
     end
     local operand: Output
     if held then
-      operand = text(y, "__v")
+      operand = text(y, G.held_value)
     elseif i == 1 then
       operand = value
     else
@@ -1216,7 +1296,7 @@ local function checked_return(s: Ast.Return, returned: BoundaryChecks.Bound, hoi
   local out = new(line_of(s.first))
   local names: mut {string} = {}
   for position = 1, returned.count do
-    names[position] = "__cosmic_r" .. tostring(position)
+    names[position] = G.hidden .. "r" .. tostring(position)
   end
   local bound = table.concat(names, ", ")
   if hoisted ~= nil then
@@ -1609,17 +1689,18 @@ local function assign_statement(s: Ast.Assign): Output
     local targets: mut {string} = {}
     for position, each in ipairs(s.targets) do
       local n = tostring(position)
-      names[#names + 1] = "__cosmic_f" .. n
+      names[#names + 1] = G.hidden .. "f" .. n
+      local object, key = G.hidden .. "o" .. n, G.hidden .. "k" .. n
       if (each.kind == "Field") then
-        put(out, " local __cosmic_o" .. n .. " =")
+        put(out, " local " .. object .. " =")
         add_child(out, exp(each.object), " ")
-        targets[#targets + 1] = "__cosmic_o" .. n .. "[" .. string.format("%q", each.name) .. "]"
+        targets[#targets + 1] = object .. "[" .. string.format("%q", each.name) .. "]"
       elseif (each.kind == "Index") then
-        put(out, " local __cosmic_o" .. n .. ", __cosmic_k" .. n .. " =")
+        put(out, " local " .. object .. ", " .. key .. " =")
         add_child(out, exp(each.object), " ")
         put(out, ",")
         add_child(out, exp(each.key), " ")
-        targets[#targets + 1] = "__cosmic_o" .. n .. "[__cosmic_k" .. n .. "]"
+        targets[#targets + 1] = object .. "[" .. key .. "]"
       else
         -- A name: nothing to evaluate first.
         targets[#targets + 1] = (flatten(exp(each)):gsub("^%s+", ""))
@@ -1759,17 +1840,18 @@ local function list_loop(s: Ast.ForIn, items: Ast.Exp): Output
   local body_y = line_of(s.body.first)
   indent_in(y, body_y)
   local out = new(y)
-  put(out, "do local " .. G.held_list .. " =")
+  local held_list = G.hidden .. "list"
+  put(out, "do local " .. held_list .. " =")
   add_child(out, exp(items), " ")
   -- The grammar of a `for` has a name.
   local head = assert(s.vars[1], "a for statement without a name")
   -- A list loop binds the value alone; `ipairs` gives the index first, and the value to a second name.
   local index, value = head.name, s.vars[2]
   if G.lists[s.id] == true then
-    index, value = G.held_index, head
+    index, value = G.hidden .. "i", head
   end
   put(out, " for " .. index .. " = 1, " .. LAST_INDEX .. " do")
-  local read = G.held_list .. "[" .. index .. "]"
+  local read = held_list .. "[" .. index .. "]"
   if value ~= nil then
     put(out, " local " .. value.name .. " = " .. read)
     read = value.name
@@ -1830,7 +1912,7 @@ local function match_statement(s: Ast.Match): Output
   G.matches = G.matches + 1
   local y = line_of(s.first)
   local out = new(y)
-  local held = "__m" .. tostring(G.matches)
+  local held = G.held_match .. tostring(G.matches)
   put(out, "do local " .. held .. " =")
   add_child(out, exp(s.scrutinee), " ")
   local pieces: mut {Output} = {}
@@ -2044,17 +2126,6 @@ stat = function(s: Ast.Stat): Output
   return new(1)
 end
 
---- `name`, or where a variable of the chunk begins with it, a longer name than any that does.
-local function unused_name(scoped: Scopes.Scoped, name: string): string
-  local longest = -1
-  for _, var in ipairs(scoped.list) do
-    if var.name:sub(1, #name) == name then
-      longest = math.max(longest, #var.name - #name)
-    end
-  end
-  return name .. ("_"):rep(longest + 1)
-end
-
 function Codegen.generate(chunk: Ast.Chunk, scoped: Scopes.Scoped, truthy?: function(e: Ast.Exp): boolean,
                           classes?: {integer: string}, enums?: {integer: {string}}, wraps?: {integer: string},
                           kinds?: {integer: string}, served?: boolean, checks?: {integer: string},
@@ -2069,7 +2140,8 @@ function Codegen.generate(chunk: Ast.Chunk, scoped: Scopes.Scoped, truthy?: func
   G.fields = fields or {}
   G.spreads = spreads or {}
   G.lists = lists or {}
-  G.held_list, G.held_index = unused_name(scoped, "__cosmic_list"), unused_name(scoped, "__cosmic_i")
+  G.hidden = Scopes.unused_name(scoped, "__cosmic_")
+  G.held_match, G.held_value = Scopes.unused_name(scoped, "__m"), Scopes.unused_name(scoped, "__v")
   G.served = served == true
   G.truthy = truthy or Truthy.never_false
   G.classes = classes or {}

@@ -176,15 +176,19 @@ only the tests that an edit since then reaches, as a pull request's does on
 main's verdicts (`COSMIC_CI_EVENT=local`, [`ci/orchestration.tl`]'s `stands`);
 the unsandboxed fixtures run each time. On a host that
 can sandbox no test (macOS, or a Linux that refuses namespaces) nothing holds
-a test to what it declares, and every test runs on a new candidate. A `build`
+a test to what it declares, and every test runs on a new candidate. A `build` or `boot`
 starts the zig cache again after a boot that was cut off or failed (a tree the
 compiler refuses is no such failure), and past 4 GB.
 `COSMIC_CI_EVENT= ci/run-local` runs every test. On four cores a first run took
 55 minutes, and the next, after an edit of `ci/`, 20.
 
-`ci/run-local build self-rebuild` runs only the self-rebuild regression
+`boot` in place of `build` makes the candidate and boots it without the
+native suite. A run for the later phases alone starts with it, such as
+`ci/run-local boot assemble fixtures`.
+
+`ci/run-local boot self-rebuild` runs only the self-rebuild regression
 ([`fixtures/self_rebuild_test.tl`]: a rename or unlink under a running tool,
-refusals, a rebuild that fails and boots or does not, a rebuild by concurrent runs) on the tool the `build` phase booted.
+refusals, a rebuild that fails and boots or does not, a rebuild by concurrent runs) on the tool the `boot` phase booted.
 The `self-rebuild` phase makes what that fixture reads, the product, the hook
 cores and the fixture runtime, and leaves out the format check, the launcher,
 the checked suite and the other fixtures, which `assemble` and `fixtures`
@@ -227,10 +231,10 @@ unsandboxed.
 
 CI runs the driver unprivileged, and as root a permission a fixture expects
 to be refused may be granted. So invoked as root, run-local runs the driver
-as `$COSMIC_CI_LOCAL_USER` (default `$SUDO_USER` under sudo, else `nobody`)
-through `setpriv` or `runuser`, after handing it the state directory; the
-checkout stays root's and must be readable by that user. Where neither tool
-exists (macOS) it warns and runs as root. Where that user cannot read the zig seed (`/root` is
+as `$COSMIC_CI_LOCAL_USER` (default `$SUDO_USER` under sudo, else `daemon`;
+an account whose user or group is an overflow id, 65534 as `nobody`'s or
+65535, is refused, as a sandbox refuses it for its user), after handing it the state directory; the
+checkout stays root's and must be readable by that user. Where that user cannot read the zig seed (`/root` is
 private), run-local copies the seed into the state directory for it, so the build
 stays warm.
 

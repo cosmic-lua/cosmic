@@ -111,7 +111,7 @@ local STEP <const> = Shape.record_of("Step"):strict()
 
 --- The `typed` record `text` holds, read once; a file of another shape, or
 --- with a key no record names (each shape above is strict), fails, naming `path`.
-local function read_as<T>(typed: Shape.Typed<T>, path: string, text: string): T
+local function read_as<T is Some>(typed: Shape.Typed<T>, path: string, text: string): T
   local record, err = typed:decode_into(text, READ)
   assert(record ~= nil, path .. ": " .. tostring(err))
   return record
@@ -667,12 +667,12 @@ local SUITE_RUNS <const> = PR_SKIPS .. " && " .. SUITE_PART
 local WHOLE_LEG <const> = "matrix.part == 'all'"
 
 local function strings_of(value: any, what: string): {string}
-  local list, err: {string}?, string = Shape.into(value, Shape.list(Shape.string))
-  return (assert(list, what .. ": " .. err))
+  local list, err = Shape.into(value, Shape.list(Shape.string))
+  return (assert(list, what .. ": " .. tostring(err)))
 end
 
 local function object_of(value: any, what: string): {string: any}
-  local map, err: {string: any}?, string = Shape.into(value, Shape.map(Shape.any))
+  local map, err = Shape.into(value, Shape.map(Shape.any))
   return (assert(map, what .. ": " .. tostring(err)))
 end
 
@@ -756,9 +756,9 @@ end
 --- A matrix's `include` or `exclude` entries, each value as its text.
 local function entries_of(value: any): {{string: string}}
   if value == nil then return {} end
-  local list, err: {{string: any}}?, string = Shape.into(value, Shape.list(Shape.map(Shape.any)))
+  local list, err = Shape.into(value, Shape.list(Shape.map(Shape.any)))
   local out: mut {{string: string}} = {}
-  for _, entry in ipairs((assert(list, "a matrix entry: " .. err))) do
+  for _, entry in ipairs((assert(list, "a matrix entry: " .. tostring(err)))) do
     out[#out + 1] = texts_of(entry)
   end
   return out
@@ -1942,7 +1942,7 @@ local function test_the_vendor_part_hashes_the_trees_and_records_but_not_the_app
   local vendor = map_of(named.env)["VENDOR"]
   assert(vendor == "${{ hashFiles('bin/zig.pin', 'build.zig', 'internal/build/aws_lc.zig', 'internal/build/vendor_libs.zig', 'build.zig.zon', 'internal/build/zig.tl', " ..
       "'vendor/**', '!vendor/tzdata/**', '!vendor/cacert/**', '!vendor/onecrl/**', '!vendor/htmx/**', '!vendor/htmx-ext-sse/**', '!vendor/wpt-url/**', '!vendor/html5lib-tokenizer/**', '!vendor/wpt-html-parsing/**', 'patch/**', " ..
-      "'core/ares_config.h', 'core/bytes.h', 'core/chars.h', 'core/curl_config.h', 'core/expat_config.h', " ..
+      "'core/ares_config.h', 'core/bytes.h', 'core/chars.h', 'core/expat_config.h', " ..
       "'core/simd_text.cpp', 'core/simd_text.h', 'core/xz_config/**', 'core/vendor_symbols.zig', " ..
       "'core/darwin-compat/**', 'core/checked-libc/**') }}", "the vendor cache hashes different inputs: " .. assert(vendor))
   for _, wanted in ipairs({ "'vendor/**'", "'patch/**'", "'build.zig'", "'internal/build/zig.tl'" }) do

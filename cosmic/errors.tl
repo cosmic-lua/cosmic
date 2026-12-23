@@ -6,8 +6,12 @@
 --- is for the place that reports one to a person, where the message
 --- alone is not enough.
 
+local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
 local Store = require("cosmic.store")
+local String = require("cosmic.string")
+local errno = require("cosmic.errno")
+local LibraryNames = require("internal.cosmic.library_names")
 local errors = require("internal.cosmic.errors")
 local source_run = require("internal.cosmic.source_run")
 
@@ -212,6 +216,74 @@ local function lua_wrote(message: string): boolean
     line == "the value before `!` is nil"
 end
 
+--- The fields of [`cosmic.errno`], each with the message it stands for.
+local errnos: {{ name: string, message: string }} = {
+  { name = "ENOENT", message = errno.ENOENT },
+  { name = "EACCES", message = errno.EACCES },
+  { name = "EEXIST", message = errno.EEXIST },
+  { name = "ENOTDIR", message = errno.ENOTDIR },
+  { name = "EISDIR", message = errno.EISDIR },
+  { name = "ENOSPC", message = errno.ENOSPC },
+  { name = "EMFILE", message = errno.EMFILE },
+}
+
+--- The field of [`cosmic.errno`] whose message the first line of `message`
+--- ends with, whole or after a `: ` (`x.toml: No such file or directory`),
+--- and what comes before it; nil where it ends with none of them.
+local function errno_of(message: string): { symbol: string, before: string }?
+  local line = message:match("^[^\n]*") or ""
+  for _, one in ipairs(errnos) do
+    if line == one.message or String.ends_with(line, ": " .. one.message) then
+      return { symbol = "Errno." .. one.name, before = line:sub(1, #line - #one.message) }
+    end
+  end
+  return nil
+end
+
+--- What [`cosmic.errno`] says of the message `message` ends with
+--- ([`errno_of`]), in the lines [`Errors.guidance`] prints. A program built
+--- with `cosmic build` does not carry the library's docs, so there it is a
+--- line naming the page.
+local function errno_guidance(handles: {Sqlite.Handle}, message: string): string?
+  local ends = errno_of(message)
+  if ends == nil then
+    return nil
+  end
+  local symbol = ends.symbol
+  for _, handle in ipairs(handles) do
+    local rows, _ = handle:rows("SELECT text FROM main.docs WHERE module = 'cosmic.errno' AND symbol = ?1",
+      { { text = symbol } })
+    local row = if rows ~= nil then rows[1] else nil end
+    if row ~= nil then
+      return guidance_lines(symbol, row:text(1))
+    end
+  end
+  return "cosmic: the message is " .. symbol .. "; cosmic docs " .. symbol .. "\n"
+end
+
+--- Whether a row message `candidate` shares two words with `message` beside
+--- those of the errno it ends with, where it ends with one: `project/a.txt:
+--- No such file or directory` is no match for a row about a project's
+--- directory.
+local function beyond_errno(message: string, candidate: string): boolean
+  local ends = errno_of(message)
+  if ends == nil then
+    return true
+  end
+  local present: mut {string:boolean} = {}
+  for _, word in ipairs(significant(ends.before)) do
+    present[word] = #word > 1
+  end
+  local shared = 0
+  for _, word in ipairs(significant(candidate)) do
+    if present[word] == true then
+      present[word] = false
+      shared = shared + 1
+    end
+  end
+  return shared >= 2
+end
+
 --- What the catalog of the one database `handle` says beneath an
 --- uncaught error's `message`, in the lines [`Errors.guidance`] prints: the
 --- best row's guidance, or nil when it has none -- no catalog, no row
@@ -274,7 +346,7 @@ function Errors.guidance_in(handle: Sqlite.Handle, message: string): string?
   end
   local row: Sqlite.Row? = nil
   for _, ranked in ipairs(rows) do
-    if fits(message, ranked:text(2)) then
+    if fits(message, ranked:text(2)) and beyond_errno(message, ranked:text(2)) then
       row = ranked
       break
     end
@@ -324,20 +396,124 @@ end
 --- "value") with such a message; else the guidance the first database
 --- in search order (a project's own ahead of the binary's) holds for
 --- the error it matches, a row's own text or a line naming the function
---- the message came from; or nil when none matches it. The core prints
+--- the message came from; else what [`cosmic.errno`] says to check, where
+--- the message ends with one of its own; or nil. The core prints
 --- it for an error nothing caught.
 function Errors.guidance(message: string): string?
   local hint = Errors.hint(message)
   if hint ~= nil then
     return "cosmic: hint: " .. hint .. "\n"
   end
-  for _, handle in ipairs(Store.databases()) do
+  local handles = Store.databases()
+  for _, handle in ipairs(handles) do
     local found = Errors.guidance_in(handle, message)
     if found ~= nil then
       return found
     end
   end
-  return nil
+  return errno_guidance(handles, message)
+end
+
+--- Line `line` of `text` without its indent, or "" where it has none.
+local function line_of(text: string, line: integer): string
+  local at = 1
+  for _ = 2, line do
+    local newline = text:find("\n", at, true)
+    if newline == nil then
+      return ""
+    end
+    at = newline + 1
+  end
+  local found = text:match("^[ \t]*([^\r\n]*)", at)
+  return found or ""
+end
+
+--- `cosmic: at <file>:<line>: <that line>` for line `line` of the chunk
+--- `name`: a module some database holds, or else the file a run without a
+--- tree loaded -- the one `cosmic <file.tl>` was given, whose chunk is named
+--- as its module, or the path that ends in `.tl` which `--standalone`
+--- names its chunk by. Nil where the line cannot be read.
+local function shown(name: string, line: integer): string?
+  local held = Store.module_source(name)
+  local file = name
+  local text: string? = nil
+  if held ~= nil then
+    file, text = held.file, held.text
+  else
+    if name == source_run.main then
+      file = source_run.script or name
+    end
+    if file:sub(-3) == ".tl" then
+      local read, _ = Fs.read(file)
+      text = read
+    end
+  end
+  local said = if text ~= nil then line_of(text, line) else "" end
+  if said == "" then
+    return nil
+  end
+  return "cosmic: at " .. file .. ":" .. tostring(line) .. ": " .. said .. "\n"
+end
+
+--- How long a chunk's name is that Lua cut to fit a message, `...` before
+--- its end: `LUA_IDSIZE`, less the NUL.
+local CUT_NAME <const> = 59
+
+--- The line `message` opens with where the name before it is one Lua cut,
+--- or nil: a text of its own may start with three dots too.
+local function cut_line(message: string): string?
+  return if message:sub(1, 3) == "..." then message:match("^:(%d+):", CUT_NAME + 1) else nil end
+end
+
+--- The line `message` opens with as one of the chunk `chunk`, `chunk:line: `,
+--- or nil.
+local function line_said(message: string, chunk: string): string?
+  if message:sub(1, #chunk + 1) == chunk .. ":" then
+    return message:match("^(%d+):", #chunk + 2)
+  end
+  local line = cut_line(message)
+  local tail = message:sub(4, CUT_NAME)
+  return if line ~= nil and chunk:sub(-#tail) == tail then line else nil end
+end
+
+--- Where the uncaught error whose text is `message` was raised, as the line
+--- `cosmic: at <file>:<line>: <that line>` cosmic prints beneath it, or nil.
+--- The place is the `chunk:line: ` a Lua error opens with, where it names a
+--- module or the chunk of `raised`. Otherwise it is `raised`, the "chunk:line" the
+--- error was raised at, since a value raised by `!`, `assert` or `error(e, 0)`
+--- names none; so it is too where the message names a module of the standard
+--- library, since the program's own line is the one to look at. A place
+--- whose source cannot be read is told as it is, unless the message opens
+--- with it already.
+function Errors.position(message: string, raised?: string): string?
+  local chunk, number = (raised or ""):match("^(.*):(%d+)$")
+  local name, line = message:match("^([%w%._%-]+):(%d+):")
+  local own = if chunk ~= nil then line_said(message, chunk) else nil end
+  if own ~= nil then
+    name, line = chunk, own
+  elseif cut_line(message) ~= nil then
+    -- The cut name of another chunk: its line is in the message, and `raised` would name one beside it.
+    return nil
+  elseif name ~= nil and (Store.module_source(name) == nil or
+      chunk ~= nil and LibraryNames.has(name) and not LibraryNames.has(chunk)) then
+    name = nil
+  end
+  if name == nil or line == nil then
+    name, line = chunk, number
+  end
+  local at = if line ~= nil then math.tointeger(tonumber(line)) else nil end
+  if name == nil or at == nil or at < 1 then
+    return nil
+  end
+  local said = shown(name, at)
+  if said ~= nil then
+    return said
+  end
+  local at_line = name .. ":" .. tostring(at)
+  if message:sub(1, #at_line + 1) == at_line .. ":" then
+    return nil
+  end
+  return "cosmic: at " .. at_line .. "\n"
 end
 
 --- The call stack as text, with `message` at the top when one is given.

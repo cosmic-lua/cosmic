@@ -411,6 +411,18 @@ local function test_named_rerun_refreshes_ci_but_keeps_candidate(tmp: string)
   assert(assert(Fs.read(assert(env["TRACE"]))) == "build\nfixtures\n")
 end
 
+--- `boot` makes a fresh candidate as `build` does, and asks the driver for no suite.
+local function test_boot_makes_a_fresh_candidate(tmp: string)
+  local root, env = checkout(tmp)
+  local state = assert(env["COSMIC_CI_LOCAL"])
+  assert(invoke(root, env, { "boot" }) == 0)
+  assert(assert(Fs.read(state .. "/candidate/tracked")) == "old\n")
+  assert(Fs.write(root .. "/tracked", "later\n"))
+  assert(invoke(root, env, { "boot", "self-rebuild" }) == 0)
+  assert(assert(Fs.read(state .. "/candidate/tracked")) == "later\n", "the last candidate was kept")
+  assert(assert(Fs.read(assert(env["TRACE"]))) == "boot\nboot\nself-rebuild\n")
+end
+
 --- A run keeps a record of itself in its state while it runs and removes it however it ends, and says its status
 --- last. A record left by a run killed outright is said of at the next: a host restarted under it, its process
 --- gone, or still running.
@@ -475,6 +487,8 @@ local function test_phases_that_would_stop_part_way_are_refused_first(tmp: strin
   assert(Local.missing_phase({ "build", "local-boundary", "assemble" }) == "")
   assert(Local.missing_phase({ "assemble", "fixtures" }) == "", "a rerun on the last candidate was refused")
   assert(Local.missing_phase({ "build", "self-rebuild" }) == "")
+  assert(Local.missing_phase({ "boot", "assemble", "fixtures" }) == "", "a candidate with no suite needs no boundary")
+  assert(Local.missing_phase({ "build", "boot", "assemble" }) == "")
   assert(Local.missing_phase({ "local-boundary", "build", "assemble" }) ~= "")
   assert(Local.missing_phase({ "build", "local-boundary", "build", "assemble" }) ~= "", "a second build kept the boundary")
   assert(Local.missing_phase({ "build", "darwin-suite", "sandbox", "assemble" }) ~= "")
@@ -736,6 +750,29 @@ local function test_root_account_refusal_creates_no_state(tmp: string)
   for _, name in ipairs({ "root", "cosmic-user-that-does-not-exist-95672" }) do
     assert(invoke(root, Maps.with(env, { COSMIC_CI_LOCAL_USER = name }), { "build" }, 0) == 2)
     assert(assert(Fs.status(assert(env["COSMIC_CI_LOCAL"]))).exists == false and assert(Fs.status(assert(env["TRACE"]))).exists == false)
+  end
+end
+
+--- Root drops to "daemon" unless told otherwise, and to no account with an overflow id, user's or group's, which a
+--- sandbox refuses for its user: the run ends before it makes anything, at the default place of its state too.
+local function test_root_drops_to_daemon_and_to_no_overflow_id(tmp: string)
+  local root, env = checkout(tmp)
+  local bare = Maps.without(env, { "COSMIC_CI_LOCAL_USER", "SUDO_USER", "COSMIC_CI_LOCAL" })
+  local seams = Local.calls()
+  local original = seams.proc_user
+  for _, ids in ipairs({ { 65534, 65532 }, { 65532, 65534 }, { 65535, 65532 } }) do
+    local asked: Text = { value = "" }
+    seams.proc_user = function(name: string): Proc.User?, string
+      asked.value = name
+      return { uid = assert(ids[1]), gid = assert(ids[2]) }, ""
+    end
+    local tried = trying(root, bare, { "build" }, 0)
+    seams.proc_user = original
+    assert(tried.ok and tried.code == 2, tried.diagnostic .. tried.raised)
+    assert(asked.value == "daemon", asked.value)
+    assert(tried.diagnostic:find("an overflow id", 1, true) ~= nil and
+        tried.diagnostic:find("COSMIC_CI_LOCAL_USER", 1, true) ~= nil, tried.diagnostic)
+    assert(assert(Fs.status(tmp .. "/cosmic-ci-local-0")).exists == false, "a state was made before the refusal")
   end
 end
 

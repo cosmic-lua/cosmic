@@ -104,11 +104,6 @@ void cosmic_store_observe_file (void);
  * `fold_observed`): what it tells then is a read of every module. */
 extern bool cosmic_store_unfolded;
 
-/* With `begin`, tells that this process reads module `name` by name, and
- * that the queries of its database's contents until the call without
- * `begin` are that read, not a read of every module. */
-void cosmic_store_observe (const char *name, bool begin);
-
 /* Pushes the table `stat` answers for `st`: size, mode, the times and
  * their nanoseconds, ino, dev, nlink, uid, gid and kind (core/syscalls_fs.c). */
 void cosmic_push_stat (lua_State *L, const struct stat *st);

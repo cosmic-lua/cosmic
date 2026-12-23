@@ -173,6 +173,7 @@ local worker = require("internal.build.test_worker")
 local results = require("internal.build.results")
 local test_key = require("internal.build.test_key")
 local TestCoverage = require("internal.build.test_coverage")
+local TestReached = require("internal.build.test_reached")
 local TestHits = require("internal.build.test_hits")
 local TestSelection = require("internal.build.test_selection")
 local type State = require("internal.build.test_state")
@@ -2967,6 +2968,71 @@ local function file_lines(handle: Sqlite.Handle, run_at_ns: integer): {test_repo
   return files, ""
 end
 
+--- Writes which lines of the module `asked` names each chosen test reached, from the rows of the tests that ran and of
+--- those that stood, or says why it could not: the program that asked then takes every test to reach them all.
+local function write_reached(ctx: Run, asked: TestReached.Asked)
+  local rec, records = assert(ctx.rec), assert(ctx.records)
+  local by_test, selected_tests = assert(ctx.by_test), assert(ctx.selected_tests)
+  local stood: mut {string:integer} = {}
+  for run_at_ns, ids in pairs(assert(ctx.credited)) do
+    for _, id in ipairs(ids) do
+      stood[id] = run_at_ns
+    end
+  end
+  local module: string? = nil
+  -- The lines of each module that may copy the process of the test that runs them.
+  local forks: mut {string:{integer}} = {}
+  for _, m in ipairs(assert(ctx.result).modules) do
+    if m.file == asked.file then module = m.path end
+    local source, _ = Fs.read(assert(ctx.root) .. "/" .. m.file)
+    local lines = TestReached.fork_lines(source or "")
+    if #lines > 0 then forks[m.path] = lines end
+  end
+  local tests: mut {TestReached.Test} = {}
+  if module ~= nil then
+    local lines_of = function(path: string): {integer}?, string
+      return instruction_lines_of(rec, path)
+    end
+    local function lines_in(row: string, path: string): {integer:boolean}?
+      return TestHits.lines_in(row, path, rec.taking.identities, lines_of, codes_of(rec))
+    end
+    for _, m in ipairs(assert(ctx.selected_modules)) do
+      -- A module whose requirement the host does not meet runs no test, and reaches nothing.
+      local names: {string} = {}
+      if rec.unmet[m.path] == nil then names = chosen_tests(selected_tests, m) end
+      local forking: mut {string} = {}
+      for _, path in ipairs(rec.closures[m.path] or {}) do
+        if forks[path] ~= nil then forking[#forking + 1] = path end
+      end
+      for _, name in ipairs(names) do
+        local id = m.path .. " " .. name
+        local parts, run_at_ns = by_test[id], stood[id]
+        local row: string? = if parts ~= nil then table.concat(parts) else nil end
+        if row == nil and run_at_ns ~= nil then
+          local kept, _ = records:one("SELECT hits FROM hits_by_test WHERE ran_at_ns = ?1 AND test = ?2",
+            { { integer = run_at_ns }, text(id) })
+          if kept ~= nil then row = kept:text(1) end
+        end
+        local lines: {integer:boolean}? = nil
+        if row ~= nil and not test_key.may_turn_on(rec, m, id, module, asked.file) then
+          lines = lines_in(row, module)
+          for _, path in ipairs(forking) do
+            local ran = lines_in(row, path)
+            for _, line in ipairs(forks[path] or {}) do
+              if ran == nil or ran[line] == true then lines = nil end
+            end
+          end
+        end
+        tests[#tests + 1] = { selector = TestReached.selector(m.file, name), lines = lines }
+      end
+    end
+  end
+  local wrote, why = Fs.write(asked.into, if module ~= nil then TestReached.encode(tests) else "" end)
+  if not wrote then
+    log:complain("test: the lines reached: " .. asked.into .. ": " .. tostring(why))
+  end
+end
+
 --- What the finished tests leave: their coverage and the history and
 --- digests kept, the working database closed and the shared cache
 --- settled. Everything it meets goes in `errors`, never an exit.
@@ -3140,6 +3206,9 @@ local function settle(ctx: Run)
       errors[#errors + 1] = if not kept then "type violations: " .. keep_trouble else violated end
     end
   end
+  -- Before the prune and the commit, whose failure would leave the rows of this run unread.
+  local asked = TestReached.asked()
+  if asked ~= nil then write_reached(ctx, asked) end
   local pruned, prune_trouble = test.prune_history(records, handle.run)
   if not pruned then
     errors[#errors + 1] = "prune: " .. prune_trouble

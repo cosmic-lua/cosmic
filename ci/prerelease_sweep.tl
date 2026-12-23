@@ -24,6 +24,7 @@ local Env = require("cosmic.env")
 local Failures = require("ci.failures")
 local Fs = require("cosmic.fs")
 local GithubApi = require("ci.github_api")
+local MainBranch = require("ci.main_branch")
 local Report = require("ci.report")
 local Shape = require("cosmic.shape")
 local String = require("cosmic.string")
@@ -111,9 +112,6 @@ local job_token_login <const> = "github-actions[bot]"
 --- How old a run the sweep still acts on may be, in seconds.
 local horizon <const> = 24 * 3600
 
---- The runs that test all four legs and so publish a prerelease.
-local full_events <const>: {string:boolean} = { schedule = true, workflow_dispatch = true }
-
 --- The runs of ci.yml on main, newest first as GitHub lists them.
 local function main_runs(c: PrereleaseSweep.Context): {RunItem}
   local text = assert(GithubApi.get(c.client, "repos/" .. c.repository ..
@@ -129,7 +127,7 @@ local function newest_started(c: PrereleaseSweep.Context, runs: {RunItem}): RunI
   for _, run in ipairs(runs) do
     local at = Report.seconds_of(run.created_at)
     local ours = run.triggering_actor.login == job_token_login and run.head_branch == "main" and
-      full_events[run.event] == true
+      MainBranch.is_full(run.event)
     if ours and at ~= nil and c.now - at < horizon and at > newest_at then
       newest, newest_at = run, at
     end
@@ -190,7 +188,7 @@ local function repeats(c: PrereleaseSweep.Context, run: RunItem, runs: {RunItem}
   local earlier_at = 0
   for _, each in ipairs(runs) do
     local when = Report.seconds_of(each.created_at)
-    if each.id ~= run.id and each.conclusion == "failure" and full_events[each.event] == true and
+    if each.id ~= run.id and each.conclusion == "failure" and MainBranch.is_full(each.event) and
         when ~= nil and when < at and when > earlier_at then
       earlier, earlier_at = each, when
     end

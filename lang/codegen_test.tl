@@ -1909,7 +1909,7 @@ end
 local function with_and_without_checks(source: string): string, string
   local checked = Programs.run(source)
   assert(Programs.codes(checked) == "", Programs.codes(checked))
-  local checks = BoundaryChecks.of(checked.result.boundaries, "t.tl").functions
+  local checks = BoundaryChecks.of(checked.result.boundaries, "t.tl", checked.scoped).functions
   local with = Codegen.generate(checked.chunk, checked.scoped, nil, nil, nil, nil, nil, nil, checks)
   assert(#with.errors == 0)
   return with.text, Programs.lua(checked)
@@ -1989,13 +1989,50 @@ local function test_a_return_that_is_a_tail_call_stays_one()
   assert(with:find("return g(n)\nend", 1, true) ~= nil, with)
 end
 
+-- Names the generator adds ---------------------------------------------------------------------------------------------
+
+--- A program may name its variables as the generator names the ones it adds: each reads and writes its own.
+local function test_a_variable_named_as_one_a_match_or_a_test_adds_is_the_programs_own()
+  local a, b, c = run(program(
+    "local function f(v: string | integer): string",
+    "  local __m1 = \"mine\"",
+    "  match v do",
+    "  | string s then",
+    "    match #s do",
+    "    | integer __m2 then __m1 = __m1 .. __m2",
+    "    end",
+    "  | integer n then __m1 = __m1 .. \" \" .. n",
+    "  end",
+    "  return __m1",
+    "end",
+    "return f(\"abc\"), f(7)"))
+  assert(a == "mine3" and b == "mine 7" and c == nil, tostring(a) .. ", " .. tostring(b))
+  local d, e = run_classes(program(
+    "local class __v",
+    "  n: integer",
+    "end",
+    "local class Other",
+    "  s: string",
+    "end",
+    "local type Either = Other | __v",
+    "local function pick(of: integer): __v | Other | integer",
+    "  if of == 1 then",
+    "    local one: __v = { n = 1 }",
+    "    return one",
+    "  end",
+    "  return 2",
+    "end",
+    "return pick(1) is Either, pick(2) is Either"))
+  assert(d == true and e == false, tostring(d) .. ", " .. tostring(e))
+end
+
 -- Checks of the return values ------------------------------------------------------------------------------------------
 
 --- The Lua of `source` with the checks of both parameters and return values, and the Lua without any.
 local function with_return_checks(source: string): string, string
   local checked = Programs.run(source)
   assert(Programs.codes(checked) == "", Programs.codes(checked))
-  local made = BoundaryChecks.of(checked.result.boundaries, "t.tl")
+  local made = BoundaryChecks.of(checked.result.boundaries, "t.tl", checked.scoped)
   local with = Codegen.generate(checked.chunk, checked.scoped, nil, nil, nil, nil, nil, nil, made.functions, nil, nil, nil,
     made.returns, made.fields)
   assert(#with.errors == 0)
@@ -2143,6 +2180,39 @@ local function test_a_checked_field_write_binds_its_values_checks_them_and_assig
   local said = tostring(chunk(type, math.type, table, tostring))
   -- The hook of the parameters is given the first parameter, `r`, and that of the field the value.
   assert(said:find("^s 2 p;t%.tl:5;f;r=table;v=integer;w=string;x=integer table: [^ ]+ f;t%.tl:6;R%.n;integer 1%.5$") ~= nil, said)
+end
+
+--- The locals of a checked `return` and a checked assignment hide no variable of the program, whatever it is named: the
+--- values, the targets and the hook's arguments are what they are with other names.
+local function test_a_variable_named_as_a_local_of_a_check_is_the_programs_own()
+  local source = table.concat({
+    "local record R",
+    "  mut n: integer",
+    "end",
+    "local function rest(n: integer): integer return n end",
+    "local function f(r: R, __cosmic_r1: integer, up: boolean): integer, integer",
+    "  local __cosmic_f2 = 0",
+    "  local __cosmic_o1 = 5",
+    "  r.n, __cosmic_f2 = __cosmic_o1, 6",
+    "  return if up then __cosmic_r1 else __cosmic_f2 end, rest(__cosmic_r1)",
+    "end",
+    "local function g(__cosmic_r1: integer): integer",
+    "  return if __cosmic_r1 > 0 then __cosmic_r1 else 0 end",
+    "end",
+    "local _ = f",
+    "local _ = g",
+    "",
+  }, "\n")
+  local with, without = with_return_checks(source)
+  assert(lines_of(with) == lines_of(without), with)
+  assert(with:find("do local [%w_]+r1 if __cosmic_r1 > 0", 1) ~= nil and with:find("do local [%w_]+r1 =") ~= nil and
+      with:find("do local [%w_]+o1 = r local [%w_]+f1") ~= nil, with)
+  local hook = "local ty, mt, tbl, ts = ... local log = {} " ..
+    "local _ENV = { __cosmic_ty = ty, __cosmic_mt = mt, __cosmic_tc = function(n, spec, a) log[#log + 1] = spec .. ' ' .. ts(a) end } "
+  local chunk = assert(load(hook .. with .. "\nlocal r = {} local a, b = f(r, 1, false) local c, d = f(r, 2, true) " ..
+      "return tbl.concat({ a, b, c, d, r.n, g(3), g(1.5) }, ' ') .. '|' .. tbl.concat(log, '|')", "=t", "t", {}))
+  local said = tostring(chunk(type, math.type, table, tostring))
+  assert(said == "6 1 2 2 5 3 1.5|p;t.tl:11;g;__cosmic_r1=integer 1.5|r;t.tl:12;g;integer 1.5", said)
 end
 
 local function test_a_variadic_parameter_self_and_an_any_parameter_get_no_check()

@@ -72,8 +72,8 @@ function symbols.named_types(qualifier: string, public: string): string
   return "WITH RECURSIVE kinds AS MATERIALIZED (SELECT id, module, symbol, source_symbol, signature FROM " ..
     qualifier .. "docs WHERE symbol <> '' AND " ..
     "(kind IN ('record', 'interface', 'enum') OR signature GLOB 'type * = *')), " ..
-    -- Each name a declaration refers to: the one after `=`, or each base after `is`, less the `end` of a declaration
-    -- written on one line. A piece of any other type (`function(): a.B, c.D`) may name one too, which no page asks for.
+    -- Each name a declaration refers to: the one after `=`, less the `end` of a record that closes on an alias's line, or
+    -- each base after `is`. A piece of any other type (`function(): a.B, c.D`) may name one too, which no page asks for.
     "split(id, ref, rest) AS (SELECT id, '', CASE WHEN signature GLOB 'type * = *' " ..
     "THEN substr(signature, instr(signature, ' = ') + 3) ELSE substr(signature, instr(signature, ' is ') + 4) END " ..
     "|| ',' FROM kinds WHERE signature GLOB 'type * = *' OR signature GLOB '*record * is *' OR " ..
@@ -287,7 +287,7 @@ function symbols.named_where(alias: string): string
     "(" .. alias .. ".symbol = '' AND " .. alias .. ".module = ?1)) AND " .. candidates .. ")"
 end
 
---- The condition under which `alias` (a row of `docs`) is the own row
+--- The condition under which `alias` (a row of `docs`, or a use of or link to a module) is the own row
 --- of a module whose last dotted name is `?1` (`json` for `cosmic.json`),
 --- which a bare name means before any symbol: a module under
 --- `internal.cosmic`, a test module and an example module are never

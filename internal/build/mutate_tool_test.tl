@@ -200,7 +200,7 @@ end
 local function test_a_mutant_undone_during_its_run_gets_no_verdict(tmp: string)
   local root = project(tmp)
   assert(Fs.write(root .. "/suite/gate_undo_test.tl", "local Fs = require(\"cosmic.fs\")\n" ..
-      "local _ = require(\"suite.gate\")\n\nlocal function test_undo()\n" ..
+      "local gate = require(\"suite.gate\")\n\nlocal function test_undo()\n  local _, _ = gate.check(5)\n" ..
       "  assert(Fs.write([[" .. root .. "/suite/gate.tl]], [==[\n" .. GATE .. "]==]))\nend\n"))
   local ran = invoke(root, tmp, { "--mutate", "suite/gate.tl:6" })
   assert(ran.result.code == 5 and ran.out == "", ran.out .. ran.err)
@@ -212,7 +212,7 @@ end
 local function test_an_edit_over_a_mutant_is_kept_with_the_original(tmp: string)
   local root = project(tmp)
   assert(Fs.write(root .. "/suite/gate_over_test.tl", "local Fs = require(\"cosmic.fs\")\n" ..
-      "local _ = require(\"suite.gate\")\n\nlocal function test_over()\n" ..
+      "local gate = require(\"suite.gate\")\n\nlocal function test_over()\n  local _, _ = gate.check(5)\n" ..
       "  local text = assert(Fs.read([[" .. root .. "/suite/gate.tl]]))\n" ..
       "  if text:find(\") and \" .. \"false\", 1, true) == nil then return end\n" ..
       "  assert(Fs.write([[" .. root .. "/suite/gate.tl]], text .. \"-- an edit\\n\"))\nend\n"))

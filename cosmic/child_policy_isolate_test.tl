@@ -162,7 +162,7 @@ local function test_a_timeout_ends_a_child_of_a_pid_space_that_catches_nothing(t
     policy = { isolate = { "file" }, grants = at.grants }, stdout = "null", stderr = "null" })
   if ran == nil then
     assert(ChildPolicy.unsandboxable(tostring(why)), why)
-    Test.skip(tostring(why))
+    Test.skip(tostring(why), ChildPolicy.need(tostring(why)))
     return
   end
   assert(ran.timed_out and ran.signal == sys.SIGTERM, "ended by " .. tostring(ran.signal))
@@ -419,7 +419,7 @@ local function test_a_u_grant_beside_a_directory_of_sockets_is_refused_or_held(t
       assert(ChildPolicy.unsandboxable(tostring(why)), why)
       assert(granted:close())
       assert(other:close())
-      Test.skip(tostring(why))
+      Test.skip(tostring(why), ChildPolicy.need(tostring(why)))
       return
     end
   else
@@ -511,7 +511,7 @@ local function test_a_root_that_cannot_be_built_says_which_step_failed(tmp: stri
   assert(result == nil)
   if not why.message:find("Symbolic link loop", 1, true) then
     assert(ChildPolicy.unsandboxable(tostring(why)), why)
-    Test.skip(tostring(why))
+    Test.skip(tostring(why), ChildPolicy.need(tostring(why)))
     return
   end
   assert(why.message:find("root could not be built", 1, true) and why.message:find("step of making", 1, true), why)
@@ -525,7 +525,7 @@ local function test_a_directory_nothing_grants_cannot_be_started_in_under_isolat
     policy = { isolate = { "file" }, grants = at.grants } })
   assert(result == nil)
   if ChildPolicy.unsandboxable(tostring(why)) then
-    Test.skip(tostring(why))
+    Test.skip(tostring(why), ChildPolicy.need(tostring(why)))
     return
   end
   assert(why.message:find("must be at, beneath or above a grant", 1, true), why)

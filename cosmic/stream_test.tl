@@ -1048,12 +1048,13 @@ end
 
 --- A Reader's failure ends the lines with it, after the ones before.
 local function test_lines_stop_at_a_reader_failure()
+  local boom = Failure.new("boom", "disk")
   local inner = Stream.from_string("a\nb")
   local r: Stream.Reader = { -- checked: literal_shape
     read = function(_self: Stream.Reader, max_bytes?: integer): (string | false) | (nil, Failure)
       local chunk, trouble = inner:read(max_bytes)
       if chunk == nil then return nil, trouble end
-      if chunk == false then return nil, Failure.new("boom") end
+      if chunk == false then return nil, boom end
       return chunk
     end,
     close = function(_self: Stream.Reader): (true) | (nil, Failure) return true end,
@@ -1064,7 +1065,10 @@ local function test_lines_stop_at_a_reader_failure()
     seen[#seen + 1] = line
   end
   assert(#seen == 1 and seen[1] == "a", table.concat(seen, "|"))
-  assert(lines:failure() == "boom", lines:failure())
+  -- The Reader's own failure, its path kept, and from `rest` too.
+  assert(lines:failure() == boom, lines:failure())
+  local _, trouble = lines:rest():read()
+  assert(trouble == boom, trouble)
 end
 
 --- A Reader whose read returns its chunks in turn, an empty one as a
@@ -1096,9 +1100,9 @@ local function test_lines_survive_a_timeout_or_a_cancel()
     local lines = Stream.lines(r)
     local line, trouble = lines:read()
     assert(line == nil and tostring(trouble) == why, trouble)
-    assert(lines:failure() == why, "a loop that stops here is not taken for the end")
+    assert(lines:failure() == trouble, "a loop that stops here is not taken for the end")
     assert(Test.line(lines) == "partial")
-    assert(lines:failure() == "", lines:failure())
+    assert(lines:failure() == nil, lines:failure())
     assert(Test.line(lines) == "next")
     local last, _ = lines:read()
     assert(last == false)
@@ -1111,7 +1115,7 @@ local function test_each_reads_every_line_and_leaves_no_failure()
   for line in lines:each() do
     seen[#seen + 1] = line
   end
-  assert(table.concat(seen, "|") == "x|y" and lines:failure() == "")
+  assert(table.concat(seen, "|") == "x|y" and lines:failure() == nil)
 end
 
 --- `each` gives the lines `read` gives, whatever the chunks: a line one chunk ends, one spread over chunks, one past
@@ -1142,7 +1146,7 @@ local function test_each_gives_the_lines_read_gives()
       got[#got + 1] = line
     end
     assert(table.concat(got, "|") == "ab", table.concat(got, "|"))
-    assert(long:failure():find("longer than 5 bytes", 1, true) ~= nil, long:failure())
+    assert(tostring(long:failure()):find("longer than 5 bytes", 1, true) ~= nil, long:failure())
     local mixed = Stream.lines(make("a\nb\nc\nd\ne\n"))
     local next_line = mixed:each()
     assert(next_line() == "a" and Test.line(mixed) == "b" and next_line() == "c")
@@ -1217,7 +1221,7 @@ local function test_rest_after_a_failure_answers_the_failure()
   local rest = lines:rest()
   for _ = 1, 2 do
     local chunk, trouble = rest:read()
-    assert(chunk == nil and tostring(trouble) == tostring(why), trouble)
+    assert(chunk == nil and trouble == why, trouble)
   end
 end
 
@@ -1519,4 +1523,9 @@ local function bench_from_string_chunks_1_mib(b: Bench.B)
       if chunk == false then break end
     end
   end
+end
+
+local function test_a_prepended_reader_takes_any_max_bytes_within_its_prefix()
+  local reader = Stream.prepend("abc", Stream.from_string("de"))
+  assert(reader:read(1)! == "a" and reader:read(math.maxinteger)! == "bc" and reader:read(math.maxinteger)! == "de")
 end

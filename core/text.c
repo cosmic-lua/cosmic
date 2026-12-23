@@ -718,22 +718,25 @@ static int read_run (const char *s, size_t len, size_t *at, lua_Integer last, lu
   return 1;
 }
 
-/* `runs_end(text, longest)`: the last and largest line of `text`, a list of
- * lines from 0 up as `runs` writes a set of them, one line or more. Nil
- * where `text` is no such list, or a run counts `longest` or more past its
- * first. */
+/* `runs_end(text, most)`: the last and largest line of `text`, a list of
+ * lines from 0 up as `runs` writes a set of them, one line or more, and how
+ * many lines it names. Nil where `text` is no such list, or names more than
+ * `most`. */
 static int text_runs_end (lua_State *L) {
   size_t len = 0, at = 0;
   const char *s = luaL_checklstring(L, 1, &len);
-  lua_Integer longest = luaL_checkinteger(L, 2), from = 0, last = -2;
+  lua_Integer most = luaL_checkinteger(L, 2), from = 0, last = -2, count = 0;
   do {
-    if (!read_run(s, len, &at, last, longest, &from, &last)) {
+    /* A run read is of `most - count` lines at most, so the sum stays in it. */
+    if (!read_run(s, len, &at, last, most - count, &from, &last)) {
       lua_pushnil(L);
       return 1;
     }
+    count += last - from + 1;
   } while (at < len);
   lua_pushinteger(L, last);
-  return 1;
+  lua_pushinteger(L, count);
+  return 2;
 }
 
 /* `add_runs(set, text, base, places)`: puts each line of `text`, a list

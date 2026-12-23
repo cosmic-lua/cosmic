@@ -331,6 +331,7 @@ local function inferred_items(ctx: Ctx, e: Ast.Table, to_any: boolean): Type
   if shape == "positional" then
     local types = values_of(ctx, TableLiterals.positional_values(items), nil, item_want)
     local all = types.types
+    local given = #all
     local tail = types.tail
     if tail ~= nil then
       all[#all + 1] = tail
@@ -361,8 +362,13 @@ local function inferred_items(ctx: Ctx, e: Ast.Table, to_any: boolean): Type
       return ctx.invalid
     end
     if nilable(element) then
+      local present = true
+      for i = 1, given do
+        present = present and not nilable(all[i]!)
+      end
       report(ctx, "array_of_optional", e, "an element of this literal may be nil, and an array is dense",
-        "use a map `{integer: T}` for sparse data, or keep the missing element out", { show(ctx, element) })
+        (if last ~= nil and present then Refusals.range_fix(ctx, last) else nil end) or
+          "use a map `{integer: T}` for sparse data, or keep the missing element out", { show(ctx, element) })
       return ctx.invalid
     end
     return store:array(TableLiterals.widened(ctx, element), true)

@@ -422,6 +422,30 @@ local function test_rename_replaces_the_destination(tmp: string)
   end
 end
 
+local function test_rename_new_replaces_nothing(tmp: string)
+  local fd = create(tmp .. "/a")
+  local _, _ = sys.write(fd, "new")
+  local _, _ = sys.close(fd)
+  local _, _ = sys.close(create(tmp .. "/b"))
+  assert(sys.symlink("nowhere", tmp .. "/link"))
+  for _, there in ipairs({ "/b", "/link" }) do
+    local got, got_why, got_errno = sys.rename_new(tmp .. "/a", tmp .. there)
+    failed_with(sys.EEXIST, got, got_why, got_errno)
+  end
+  assert(assert(sys.stat(tmp .. "/a")).size == 3 and assert(sys.stat(tmp .. "/b")).size == 0)
+  local moved, trouble = sys.rename_new(tmp .. "/a", tmp .. "/c")
+  assert(moved == true, trouble)
+  assert(assert(sys.stat(tmp .. "/c")).size == 3)
+  -- Only the host's own move takes a directory: links cannot stand in for it.
+  assert(sys.mkdir(tmp .. "/dir", 448))
+  moved, trouble = sys.rename_new(tmp .. "/dir", tmp .. "/moved")
+  assert(moved == true, trouble)
+  do
+    local got, got_why, got_errno = sys.rename_new(tmp .. "/a", tmp .. "/d")
+    failed_with(sys.ENOENT, got, got_why, got_errno)
+  end
+end
+
 local function test_chmod(tmp: string)
   local _, _ = sys.close(create(tmp .. "/a"))
   local changed, trouble = sys.chmod(tmp .. "/a", 384)
@@ -1204,6 +1228,14 @@ local function test_every_path_call_refuses_an_embedded_nul(tmp: string)
   end
   do
     local got, got_why, got_errno = sys.rename(file, tmp .. "/moved\0x")
+    failed_with(sys.EINVAL, got, got_why, got_errno)
+  end
+  do
+    local got, got_why, got_errno = sys.rename_new(nul, tmp .. "/moved")
+    failed_with(sys.EINVAL, got, got_why, got_errno)
+  end
+  do
+    local got, got_why, got_errno = sys.rename_new(file, tmp .. "/moved\0x")
     failed_with(sys.EINVAL, got, got_why, got_errno)
   end
   do
@@ -2322,6 +2354,17 @@ local function test_epoll_closed_notes_only_numbers_a_set_holds()
   local _ = process.epoll_closed(-1)
   assert(not (closed is boolean) and #closed == 1 and closed[1] == held.reader, "only the held number is noted")
   assert(then_closed == true, "a read empties the list")
+end
+
+--- `epoll_end` closes a number none of whose closes is noted. macOS has no epoll, so there a pipe's end stands for the
+--- instance, as this is what enters the call on that platform.
+local function test_epoll_end_closes_a_number_with_no_close_noted()
+  local ends = assert(sys.pipe())
+  local _ = process.epoll_closed(-1)
+  assert(process.epoll_end(ends.writer), "no close of the number is noted")
+  assert(sys.read(ends.reader, 1) == "", "the write end is closed")
+  assert(sys.close(ends.reader))
+  local _ = process.epoll_closed(-1)
 end
 
 --- An instance is the caller's to close until its number is closed or made another file's, another instance's too:

@@ -65,6 +65,9 @@ local record DerpMap
     no_measure_no_home: boolean
     --- Its servers, the first the one to try first.
     nodes: {Node}
+    --- Internal: the JSON of `nodes`, which tells a region given other
+    --- servers.
+    nodes_text: string
   end
 
   --- Changes to how a client picks its home region.
@@ -187,7 +190,7 @@ function DerpMap.decode(value: string | Json.Value): (DerpMap.Map) | (nil, Failu
   if o == nil then return nil, Failure.new("derp_map: the DERP map is not an object") end
   local read = without_null_regions(o)
   local wire, bad = MAP_SHAPE:into(read)
-  if wire == nil then return nil, Failure.new("derp_map: the DERP map does not fit: " .. bad) end
+  if wire == nil then return nil, Failure.within(bad, "derp_map: the DERP map does not fit") end
   local home_params: DerpMap.HomeParams? = nil
   local home = wire.HomeParams
   if home ~= nil then
@@ -209,6 +212,7 @@ function DerpMap.decode(value: string | Json.Value): (DerpMap.Map) | (nil, Failu
   local regions: {integer: DerpMap.Region}? = nil
   local wire_regions = wire.Regions
   if wire_regions ~= nil then
+    local texts = Json.object_of(read["Regions"]) or {}
     local by_id: mut {integer: DerpMap.Region} = {}
     for key, r in pairs(wire_regions) do
       local id = region_id(key)
@@ -227,7 +231,7 @@ function DerpMap.decode(value: string | Json.Value): (DerpMap.Map) | (nil, Failu
       by_id[id] = {
         region_id = id, region_code = r.RegionCode or "", region_name = r.RegionName or "", latitude = r.Latitude or 0,
         longitude = r.Longitude or 0, avoid = r.Avoid == true, no_measure_no_home = r.NoMeasureNoHome == true,
-        nodes = nodes,
+        nodes = nodes, nodes_text = text_at(Json.object_of(texts[key]) or {}, "Nodes"),
       }
     end
     regions = by_id

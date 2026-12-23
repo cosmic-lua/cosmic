@@ -448,13 +448,13 @@ local function test_a_writer_swapped_for_a_link_is_never_followed(tmp: string)
     { timeout_ns = Child.FOREVER, process_group = false }))
   local met, ran, leaked = 0, 0, ""
   local deadline = Clock.monotonic_ns() + 20 * 1000000000
-  -- Until the swap has met a restriction at least once, and some
-  -- restrictions held besides; the swapping program is stopped whatever
-  -- a restriction does.
+  -- Until the swap has met many restrictions, few of which show a link
+  -- followed (300 found it in each of 29 runs), and some held besides;
+  -- the swapping program is stopped whatever a restriction does.
   local looped, trouble_looping = pcall(function()
     local spellings <const> = { "w", "w/", "./w", real .. "/w", real .. "//w", real .. "/via/w" }
     local turn = 0
-    while leaked == "" and (met == 0 or ran < 50) and Clock.monotonic_ns() < deadline do
+    while leaked == "" and (met < 300 or ran < 50) and Clock.monotonic_ns() < deadline do
       turn = turn + 1
       local said = restrict(spellings[turn % #spellings + 1]!)
       if said:find(inside .. "=read", 1, true) ~= nil and said:find(beside .. "=refused", 1, true) ~= nil then

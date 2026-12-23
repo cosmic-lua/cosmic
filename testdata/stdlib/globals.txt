@@ -203,7 +203,7 @@ global table record
   field remove: function<T>(mut {T}, p2?: integer): T?
   field sort: function<T is Ordered>(mut {T}, p2?: function(T, T): boolean)
   field sort: function<T>(mut {T}, function(T, T): boolean)
-  field unpack: function<T>({T}, p2?: integer, p3?: integer): T...
+  field unpack: function<T>({T}, p2?: integer, p3?: integer): T?...
 global utf8 record
   field char: function(...: integer): string
   field charpattern: string

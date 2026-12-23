@@ -43,7 +43,7 @@ local function prove(argv: {string}): integer
     return table.concat(names, "\n")
   end
   local initial_scratch = runtime_scratch()
-  local account = assert(Proc.user("nobody"))
+  local account = assert(Proc.user("daemon"))
   assert(account.uid ~= 0 and account.gid ~= 0)
   local scratch = assert(sys.mkdtemp("/tmp/cosmic-local-proof.XXXXXX"))
   local ok, why = pcall(function(): boolean
@@ -112,7 +112,7 @@ printf 'error: fixture phase\n'
     end
     env["GIT_AUTHOR_NAME"], env["GIT_COMMITTER_NAME"] = "Local proof", "Local proof"
     env["GIT_AUTHOR_EMAIL"], env["GIT_COMMITTER_EMAIL"] = "proof@example.invalid", "proof@example.invalid"
-    env["COSMIC_CI_LOCAL"], env["COSMIC_CI_LOCAL_USER"] = state, "nobody"
+    env["COSMIC_CI_LOCAL"], env["COSMIC_CI_LOCAL_USER"] = state, "daemon"
     env["COSMIC_ZIG_CACHE"], env["SSL_CERT_FILE"] = private .. "/seed", private .. "/ca"
     env["PROOF_UID"], env["PROOF_GID"] = tostring(account.uid), tostring(account.gid)
     env["PROOF_CORE_SHA"] = cache_digest
@@ -243,7 +243,7 @@ printf 'error: fixture phase\n'
     assert(run({ "later" }).code == 2)
     env["COSMIC_CI_LOCAL_USER"] = "cosmic-proof-account-does-not-exist"
     assert(run({ "later" }).code == 2)
-    env["COSMIC_CI_LOCAL_USER"] = "nobody"
+    env["COSMIC_CI_LOCAL_USER"] = "daemon"
     env["GIT_CONFIG_COUNT"] = "invalid"
     assert(run({ "later" }).code == 2)
     assert((assert(Fs.read(candidate .. "/phases"))) == "build\nfixtures\nfixtures\nfailure\n")

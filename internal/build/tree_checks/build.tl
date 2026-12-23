@@ -129,6 +129,8 @@ launcher_allowed["internal.build.c.rules_test"] = "names COSMIC_PORTABLE_CACHE i
   "c.own_caches, a pure function, and reads none from its own process"
 launcher_allowed["internal.build.declared_key_test"] = "names COSMIC_PORTABLE_CACHE as a variable of the " ..
   "environment a spec it keys holds, and reads none from its own process"
+launcher_allowed["internal.build.launcher_fuzz_test"] = "runs launchers it renders in children of its own, with " ..
+  "COSMIC_PORTABLE_CACHE named in their environment"
 launcher_allowed["internal.build.launcher_test"] = "renders the launcher's text with internal.build.launcher and runs " ..
   "it in a child of its own, with COSMIC_PORTABLE_TEST_KERNEL named in the " ..
   "child's environment"
@@ -226,7 +228,7 @@ function tree_build.legs(root: string): {string:{string}}?, string
   local text, read_trouble = Fs.read(path)
   if text == nil then return nil, tostring(read_trouble) end
   local capabilities, shape_trouble = Shape.decode_into(text, CAPABILITIES.spec)
-  if capabilities == nil then return nil, path .. ": " .. shape_trouble end
+  if capabilities == nil then return nil, path .. ": " .. tostring(shape_trouble) end
   return capabilities.legs, ""
 end
 

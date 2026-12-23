@@ -376,6 +376,14 @@ function Pages.compact_text(view: View, entry: Entry, most: integer): string?, s
   return head .. "\n" .. table.concat(names, ", ") .. tail, ""
 end
 
+--- How many places use `entry` and link to it, in words; "" for none. A use of a module is a `require` of it.
+local function referred(entry: Entry): string
+  local linked = "linked from " .. String.counted(entry.links, "place")
+  if entry.uses == 0 then return if entry.links > 0 then linked else "" end end
+  local used = "used in " .. String.counted(entry.uses, "place")
+  return if entry.links > 0 then used .. " and linked from " .. tostring(entry.links) else used end
+end
+
 -- Doc.render, its failure in words.
 function Pages.render_text(view: View, entry: Entry): {string}?, string
   local first_line = heading(entry)
@@ -601,31 +609,24 @@ function Pages.render_text(view: View, entry: Entry): {string}?, string
       end
     end
   end
-  if entry.links > 0 and entry.symbol == "" then
-    lines[#lines + 1] = "  linked from " .. String.counted(entry.links, "place") ..
-      "; cosmic uses " .. entry.module
+  if entry.symbol == "" then
+    local said = referred(entry)
+    if said ~= "" then lines[#lines + 1] = "  " .. said .. "; cosmic uses " .. entry.module end
   end
   if pointed ~= nil then
     lines[#lines + 1] = "  a symbol's own page has its whole doc and its examples: " .. docs_command(view) .. " " ..
       pointed
   end
   if entry.symbol ~= "" then
-    if entry.uses > 0 or entry.links > 0 then
-      local said: mut {string} = {}
-      if entry.uses > 0 then
-        said[#said + 1] = "used in " .. String.counted(entry.uses, "place")
-      end
-      if entry.links > 0 then
-        said[#said + 1] = (if entry.uses > 0 then "linked from " .. tostring(entry.links) else
-          "linked from " .. String.counted(entry.links, "place") end)
-      end
+    local said = referred(entry)
+    if said ~= "" then
       -- A member of the record the module's value is typed as is asked
       -- for by the module's name, which no other module's shares.
       local used, used_trouble = used_as(view, entry)
       if used == nil and used_trouble ~= "" then
         return nil, used_trouble
       end
-      lines[#lines + 1] = "  " .. table.concat(said, " and ") .. "; cosmic uses " ..
+      lines[#lines + 1] = "  " .. said .. "; cosmic uses " ..
         (if used ~= nil then entry.module .. "." .. used else entry.source_symbol end)
     end
     local examples, examples_trouble = across(view,

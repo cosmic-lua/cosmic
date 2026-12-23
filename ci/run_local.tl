@@ -222,13 +222,15 @@ local function fallback_value(values: {string:string}, name: string, fallback: s
 end
 
 --- The user a root caller's driver runs as: `COSMIC_CI_LOCAL_USER`, else
---- the user `sudo` came from, else "nobody".
+--- the user `sudo` came from, else "daemon", an account of every host this
+--- runs on. Never "nobody": Linux gives it the overflow id, which a sandbox
+--- refuses for its user (cosmic/sandbox/policy.tl).
 local function dropped_user(values: {string:string}): string
   local named = values["COSMIC_CI_LOCAL_USER"]
   if named ~= nil and named ~= "" then return named end
   local sudo = values["SUDO_USER"]
   if sudo ~= nil and sudo ~= "" and sudo ~= "root" then return sudo end
-  return "nobody"
+  return "daemon"
 end
 
 --- Adds the entries of `from` to `into`.
@@ -360,6 +362,11 @@ local function remove_abandoned(base: string, kept: string)
   end
 end
 
+--- Whether `phase` starts a candidate: `build`, or `boot`, which is `build` without the suite.
+local function makes_candidate(phase: string): boolean
+  return phase == "build" or phase == "boot"
+end
+
 local function execute(argv: {string}, program: string): integer
   -- Before anything is copied, made or built.
   local out_of_order = Local.missing_phase(argv)
@@ -400,6 +407,24 @@ local function execute(argv: {string}, program: string): integer
   local sum = assert(current.child_run({ cksum }, { timeout_ns = Child.FOREVER, input = root, stdout = "capture", stderr = "capture" }))
   successful(sum, "cksum")
   local key = assert((sum.stdout or ""):match("^(%d+) %d+\n$"), "cksum returned an invalid checksum")
+  local credentials: Child.Credentials? = nil
+  local user = ""
+  if uid == 0 then
+    user = dropped_user(env)
+    local account, why = current.proc_user(user)
+    local reason = why
+    if reason == "" then reason = "no user " .. user end
+    reason = reason .. "; set COSMIC_CI_LOCAL_USER"
+    assert(account ~= nil, reason)
+    assert(account.uid ~= 0 and account.gid ~= 0, "COSMIC_CI_LOCAL_USER must have nonzero user and group IDs")
+    -- Refused now, as the build takes minutes to reach the tests that would fail.
+    for _, id in ipairs({ account.uid, account.gid }) do
+      assert(id ~= 65534 and id ~= 65535, user .. " has the id " .. tostring(id) .. ", an overflow id, " ..
+          "which a sandbox refuses for its user, so the suite's sandbox tests fail; set COSMIC_CI_LOCAL_USER to another user, " ..
+          "such as daemon")
+    end
+    credentials = { user = account.uid, group = account.gid }
+  end
   local base = fallback_value(env, "TMPDIR", "/tmp") .. "/cosmic-ci-local-" .. tostring(uid)
   local state = env["COSMIC_CI_LOCAL"]
   if state == nil or state == "" then
@@ -428,18 +453,6 @@ local function execute(argv: {string}, program: string): integer
   local zig_kept = state .. "/zig-build"
   -- There while a candidate boots on it, and after a boot that did not end well ([`ci.orchestration`]'s `boot`).
   local zig_unfinished = zig_kept .. ".unfinished"
-  local credentials: Child.Credentials? = nil
-  local user = ""
-  if uid == 0 then
-    user = dropped_user(env)
-    local account, why = current.proc_user(user)
-    local reason = why
-    if reason == "" then reason = "no user " .. user end
-    reason = reason .. "; set COSMIC_CI_LOCAL_USER"
-    assert(account ~= nil, reason)
-    assert(account.uid ~= 0 and account.gid ~= 0, "COSMIC_CI_LOCAL_USER must have nonzero user and group IDs")
-    credentials = { user = account.uid, group = account.gid }
-  end
 
   -- A dropped user cannot execute root's private cached core (0500).
   -- Grant one nonwritable copy for this run without changing that cache.
@@ -556,7 +569,7 @@ local function execute(argv: {string}, program: string): integer
   -- candidate, which a named phase does not make, starts another from the seed. Its driver's user removes it.
   local builds = #argv == 0
   for _, phase in ipairs(argv) do
-    builds = builds or phase == "build"
+    builds = builds or makes_candidate(phase)
   end
   if builds and not shared_state and present(zig_kept) and
       (present(zig_unfinished) or tree_bytes(zig_kept) > zig_kept_limit) then
@@ -737,7 +750,7 @@ local function execute(argv: {string}, program: string): integer
   if env["COSMIC_CI_FIXED_POINT"] == nil then driver_env["COSMIC_CI_FIXED_POINT"] = "skip" end
   for _, phase in ipairs(phases) do
     assert(phase:match("^[%w_-]+$"), "invalid phase: " .. phase)
-    if phase == "build" then
+    if makes_candidate(phase) then
       local index_dir = assert(current.sys_mkdtemp(fallback_value(caller_env, "TMPDIR", "/tmp") .. "/cosmic-ci-local-index.XXXXXX"))
       local taken: Snapshot = { commit = "" }
       local worked, raised = pcall(function()
@@ -807,7 +820,7 @@ local function execute(argv: {string}, program: string): integer
       end
       say("candidate " .. snapshot .. " at " .. candidate)
     end
-    assert(present(candidate), "no candidate; run the build phase first")
+    assert(present(candidate), "no candidate; run the build or boot phase first")
     owned_root(state .. "/runner")
     owned_root(state .. "/logs")
     owned_root(zig_kept)
@@ -835,8 +848,8 @@ local function execute(argv: {string}, program: string): integer
         local reading <close>: Opened = { fd = opened }
         local reader = Stream.lines(Stream.from_fd(opened), 65536)
         local lines = 0
-        -- `each` and `failure`, which return alike on the pinned release
-        -- and this tree, whose reads end differently.
+        -- `each`, which returns alike on the pinned release and this
+        -- tree, whose reads end differently.
         for line in reader:each() do
           -- A complaint names the trouble; a failing test says FAIL.
           if line:match("^FAIL") ~= nil or line:find(" FAIL", 1, true) ~= nil or line:match("^cosmic: ") ~= nil or
@@ -846,8 +859,11 @@ local function execute(argv: {string}, program: string): integer
             if lines >= 20 then break end
           end
         end
-        local stopped = reader:failure()
-        if stopped ~= "" then say("log diagnostics stopped: " .. stopped) end
+        -- The pinned release answers "" for none, and this tree nil.
+        local stopped = tostring(reader:failure())
+        if stopped ~= "" and stopped ~= "nil" then
+          say("log diagnostics stopped: " .. stopped)
+        end
         local _, _ = reading:close()
       else
         say("cannot read phase log: " .. tostring(read_why))
@@ -870,7 +886,8 @@ function Local.missing_phase(phases: {string}): string
   for _, phase in ipairs(phases) do
     if phase == "build" or phase == "local-suite" then
       suite = phase
-    elseif phase == "local-boundary" then
+    elseif phase == "local-boundary" or phase == "boot" then
+      -- A fresh candidate holds no suite's snapshot.
       suite = nil
     elseif (phase == "assemble" or phase == "format") and suite ~= nil then
       return "phases: " .. phase .. " after " .. suite .. " needs local-boundary after " .. suite .. " and before " ..

@@ -320,6 +320,10 @@ run says so and why. It trusts the declaration. An undeclared read
 works, but its change moves no key, so the verdict goes stale. Declare
 every read anyway. A sandboxed run on another host enforces it.
 
+A start that fails with no sign that the host refused it fails the run,
+since cosmic may be at fault. So it does on a host whose root is an
+initramfs, or whose disk is full. Set `COSMIC_TEST_SANDBOX=0` there.
+
 A container that masks parts of /proc (Docker without
 `--security-opt systempaths=unconfined`) refuses a confined process a
 procfs of its own. Such a start fails rather than show the host's
@@ -398,7 +402,7 @@ The rules:
     (`{ connect = "host:port" }`),
   - `isolate` and `limits`,
   - `setup` and its fields (`set_env`, `set_env_digests`, `tmp`, `user`,
-    `group`, `database`): the harness chooses what a worker's start sets
+    `group`, `database`, `mark`): the harness chooses what a worker's start sets
     up.
 
   [`Test.policy`]'s doc lists them.
@@ -730,7 +734,10 @@ with an Io that keeps each line it writes, and returns its status and
 both streams. [`Testing.check`] holds every command to the rules of
 help: a line of its own, examples that say what they do and that its
 options take, and `see` names that exist. Its checks ask for more: an
-example for every command, a section of the index, a page.
+example for every command, a section of the index. Given the
+`documented` that `main` gives [`cosmic.flags`], it takes the program's
+topics from there, and asks for a page for every command where
+`documented` names `pages`.
 
     local Testing = require("cosmic.flags.testing")
     local ran = Testing.capture(function(io: Flags.Io): integer
@@ -804,6 +811,9 @@ requirement and the fix. Run `bin/zig version` to install the pinned zig.
 A test of what only the checked (sanitized) core reaches, such as a
 refused allocation or a fault point, declares `requires = { "checked" }`.
 Every other core finds it not applicable. The checked leg promises it.
+To run one here, build that core with `bin/zig build sanitized`. Then run
+`sanitized/bin/cosmic test FILE` of the build directory. The line that a
+run ends its n/a tests with gives the whole path.
 
 ### CI legs
 
@@ -1002,7 +1012,8 @@ check at the entry of a function for each typed parameter
 `)` that ends the parameters, so no line moves and a tail call stays one.
 It hands the hook the values and the kinds the declared types admit. A
 value of another kind is a row of kind `parameter` at the line of the
-caller.
+caller. So is a table that is no instance of the class a parameter
+declares, where the module declares the class above the function.
 
 A parameter declared under `cosmic/` or `internal/cosmic/` raises there,
 "parameter violated at <caller>: ...". So the first violation fails the
@@ -1027,7 +1038,8 @@ those not checked are:
 
 A check compares the kind of the value, and that an integer of an enum is
 one of its members. So it does not see a wrong element of an array, a
-string that its enum does not have, or a table of another class.
+string that its enum does not have, or a table of another class, but for a
+parameter of a class its own module declares above it.
 
 The compile is keyed apart from an unchecked one
 ([`importer.checked_tool`]). cosmic's callers are typed Teal, so a module

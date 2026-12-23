@@ -157,6 +157,9 @@ local function handshake(path: string, extra?: string): string
     "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n" .. (extra or "") .. "\r\n"
 end
 
+--- More than the buffers between a socket and a peer that does not read hold.
+local LARGE <const> = 12 * 1024 * 1024
+
 --- A peer that writes bytes as given, and what it has read.
 local class Raw
   conn: Net.Conn
@@ -228,11 +231,11 @@ local function frame(opcode: integer, payload: string, fin?: boolean, bare?: boo
   return head .. key .. table.concat(masked)
 end
 
---- The close code the server answers `frames` with, after the handshake.
-local function closed_with(frames: string, opts?: WebSocket.AcceptOptions): integer
+--- The close code the server answers `frames` with, after the handshake with the header lines `extra`.
+local function closed_with(frames: string, opts?: WebSocket.AcceptOptions, extra?: string): integer
   local code = -1
   local troubles = assert(Server.serving({ handle = echo(opts) }, function(address: Net.Address)
-    local p <close> = raw_peer(address, handshake("/") .. frames)
+    local p <close> = raw_peer(address, handshake("/", extra) .. frames)
     assert(p:head() == 101)
     local opcode, payload = p:frame()
     assert(opcode == 0x8, "the server sent opcode " .. tostring(opcode) .. ", not a close")
@@ -495,7 +498,7 @@ end
 local function test_a_close_as_a_ping_waits_its_turn_still_hears_the_client()
   local _time <close> = HeldClock.hold()
   local kind: string? = nil
-  local large = ("x"):rep(12 * 1024 * 1024)
+  local large = ("x"):rep(LARGE)
   local handle = function(req: Server.Request): Server.Reply
     return WebSocket.accept(req, function(ws: WebSocket.Socket)
       local receiving = Poll.spawn(function()
@@ -524,6 +527,185 @@ local function test_a_close_as_a_ping_waits_its_turn_still_hears_the_client()
   end))
   assert(#troubles == 0, table.concat(troubles, "\n"))
   assert(kind == "close", tostring(kind))
+end
+
+--- Reads the binary message of [`LARGE`] bytes that comes next, and drops it.
+local function drop_large(p: Raw)
+  assert(p:fill(10))
+  local left = 10 + LARGE - #p.buf
+  while left > 0 do
+    local piece, why = p.conn:read()
+    assert(piece is string, "the connection ended within the message: " .. tostring(why))
+    p.buf = piece
+    left = left - #piece
+  end
+  p.buf = if left < 0 then p.buf:sub(left) else "" end
+end
+
+--- A server that stops as sends to a slow peer wait their turn says so after the one under way, however late that
+--- one ends, and still hears the peer's answer. A pong that waits then, or a ping to a peer gone quiet, ends nothing.
+local function a_stop_during_a_slow_write(quiet: boolean)
+  local _time <close> = HeldClock.hold()
+  local large = ("x"):rep(LARGE)
+  local waited: Failure? = nil
+  local code = 0
+  local troubles: mut {string} = {}
+  local handle = function(req: Server.Request): Server.Reply
+    return WebSocket.accept(req, function(ws: WebSocket.Socket)
+      local first = Poll.spawn(function()
+        if quiet then assert(Clock.sleep(Clock.ms(700))) end
+        assert(ws:send(large, "binary"))
+      end)
+      local second = Poll.spawn(function()
+        assert(Clock.sleep(Clock.ms(if quiet then 710 else 10 end)))
+        local _, why = ws:send(large, "binary")
+        waited = why
+      end)
+      local message = assert(ws:receive())
+      assert(message.kind == "close")
+      assert(first:join())
+      assert(second:join())
+    end, { timeout_ns = Clock.seconds(1) })
+  end
+  assert(Server.serve{
+    listeners = { Net.tcp("127.0.0.1", 0) },
+    handle = handle,
+    grace_ns = Clock.seconds(10),
+    on_error = function(why: string) troubles[#troubles + 1] = why end,
+    on_ready = function(addresses: {Net.Address}, server: Net.Server)
+      Poll.spawn(function()
+        local p <close> = raw_peer(assert(addresses[1]), handshake("/"))
+        assert(p:head() == 101)
+        -- Past the socket's second of quiet, where the peer sends nothing.
+        assert(Clock.sleep(Clock.ms(if quiet then 1100 else 50 end)))
+        if not quiet then
+          assert(p.conn:write(frame(0x9, "")))
+          assert(Clock.sleep(Clock.ms(50)))
+        end
+        server:stop()
+        assert(Clock.sleep(Clock.ms(500)))
+        drop_large(p)
+        -- Past the socket's second since the stop.
+        assert(Clock.sleep(Clock.ms(600)))
+        local opcode, payload = p:frame()
+        assert(opcode == 0x8, tostring(opcode))
+        code = string.unpack(">I2", payload)
+        assert(p.conn:write(frame(0x8, payload)))
+        assert(not p:fill(#p.buf + 1))
+      end)
+    end,
+  })
+  assert(code == 1001 and #troubles == 0, tostring(code) .. " " .. table.concat(troubles, "\n"))
+  assert(assert(waited).code == 1000, tostring(waited))
+end
+
+local function test_a_stop_during_a_slow_write_still_says_going_away()
+  a_stop_during_a_slow_write(false)
+  a_stop_during_a_slow_write(true)
+end
+
+--- As `serve` returns while another task's close waits for a slow write, what the peer sends is still read: one that
+--- reads only once it has written reads that close, though it was quiet for the socket's `timeout_ns` before.
+local function a_second_close_reads_on(quiet: boolean)
+  local _time <close> = HeldClock.hold()
+  local handle = function(req: Server.Request): Server.Reply
+    return WebSocket.accept(req, function(ws: WebSocket.Socket)
+      if quiet then assert(Clock.sleep(Clock.ms(700))) end
+      Poll.spawn(function() assert(ws:send(("x"):rep(LARGE), "binary")) end)
+      Poll.spawn(function()
+        assert(Clock.sleep(Clock.ms(10)))
+        assert(ws:close(3001))
+      end)
+      assert(Clock.sleep(Clock.ms(20)))
+    end, { timeout_ns = Clock.seconds(1) })
+  end
+  local troubles = assert(Server.serving({ handle = handle }, function(address: Net.Address)
+    local p <close> = raw_peer(address, handshake("/"))
+    assert(p:head() == 101)
+    assert(Clock.sleep(Clock.ms(if quiet then 1100 else 50 end)))
+    assert(p.conn:write(frame(0x2, ("y"):rep(60000)):rep(250)))
+    drop_large(p)
+    local opcode, payload = p:frame()
+    assert(opcode == 0x8 and string.unpack(">I2", payload) == 3001, tostring(opcode))
+    assert(p.conn:write(frame(0x8, payload)))
+    assert(not p:fill(#p.buf + 1))
+  end))
+  assert(#troubles == 0, table.concat(troubles, "\n"))
+end
+
+local function test_a_second_close_reads_while_the_first_waits_its_turn()
+  a_second_close_reads_on(false)
+  a_second_close_reads_on(true)
+end
+
+--- A task killed as its close waits its turn cuts nothing off, and leaves the socket to another close, one that waits
+--- for it already or one that comes later.
+local function test_a_close_killed_as_it_waits_leaves_another_to_go()
+  for _, waiting in ipairs({ true, false }) do
+    local _time <close> = HeldClock.hold()
+    local handle = function(req: Server.Request): Server.Reply
+      return WebSocket.accept(req, function(ws: WebSocket.Socket)
+        for _ = 1, 2 do
+          Poll.spawn(function() assert(ws:send(("x"):rep(LARGE), "binary")) end)
+        end
+        assert(Clock.sleep(Clock.ms(10)))
+        local killed = Poll.spawn(function() local _, _ = ws:close(3001) end)
+        assert(Clock.sleep(Clock.ms(10)))
+        if waiting then
+          Poll.spawn(function()
+            assert(Clock.sleep(Clock.ms(10)))
+            killed:kill()
+          end)
+        else
+          killed:kill()
+        end
+        assert(ws:close(3002))
+      end, { timeout_ns = Clock.seconds(1) })
+    end
+    local troubles = assert(Server.serving({ handle = handle }, function(address: Net.Address)
+      local p <close> = raw_peer(address, handshake("/"))
+      assert(p:head() == 101)
+      -- The second message ends past a second from the kill.
+      assert(Clock.sleep(Clock.ms(700)))
+      drop_large(p)
+      assert(Clock.sleep(Clock.ms(700)))
+      drop_large(p)
+      local opcode, payload = p:frame()
+      assert(opcode == 0x8 and string.unpack(">I2", payload) == 3002, tostring(opcode))
+      assert(p.conn:write(frame(0x8, payload)))
+      assert(not p:fill(#p.buf + 1))
+    end))
+    assert(#troubles == 0, table.concat(troubles, "\n"))
+  end
+end
+
+--- A peer that closes, or breaks the protocol, as this end's close waits for a slow write still reads that close.
+local function test_a_peer_that_closes_reads_the_close_that_waits_its_turn()
+  for _, sent in ipairs({ frame(0x8, "\15\160"), frame(0x1, "bare", true, true) }) do
+    local _time <close> = HeldClock.hold()
+    local handle = function(req: Server.Request): Server.Reply
+      return WebSocket.accept(req, function(ws: WebSocket.Socket)
+        local sending = Poll.spawn(function() assert(ws:send(("x"):rep(LARGE), "binary")) end)
+        local receiving = Poll.spawn(function() local _, _ = ws:receive() end)
+        assert(Clock.sleep(Clock.ms(10)))
+        assert(ws:close(3001))
+        assert(sending:join())
+        assert(receiving:join())
+      end, { timeout_ns = Clock.seconds(1) })
+    end
+    local troubles = assert(Server.serving({ handle = handle }, function(address: Net.Address)
+      local p <close> = raw_peer(address, handshake("/"))
+      assert(p:head() == 101)
+      assert(Clock.sleep(Clock.ms(100)))
+      assert(p.conn:write(sent))
+      assert(Clock.sleep(Clock.ms(100)))
+      drop_large(p)
+      local opcode, payload = p:frame()
+      assert(opcode == 0x8 and string.unpack(">I2", payload) == 3001, tostring(opcode))
+      assert(not p:fill(#p.buf + 1))
+    end))
+    assert(#troubles == 0, table.concat(troubles, "\n"))
+  end
 end
 
 --- A receive that runs out of its own time, or is cancelled, within a message leaves the next to get it whole.
@@ -655,6 +837,64 @@ local function test_a_cancelled_close_ends_the_socket_at_once()
     assert(#troubles == 0, table.concat(troubles, "\n"))
     assert(seen == "cancelled")
   end
+end
+
+--- Messages are compressed where both ends ask for it, as each asks, and go as they are where one does not.
+local function test_compression_is_agreed_on_in_the_handshake()
+  local text = ("a line that is much like the next\n"):rep(200)
+  local both: {WebSocket.Compression} = { "alone", "shared" }
+  for _, served in ipairs(both) do
+    local troubles = assert(Server.serving({ handle = echo({ compress = served }) }, function(address: Net.Address)
+      for _, asked in ipairs(both) do
+        local ws = assert(WebSocket.connect(url(address, "/"), { compress = asked }))
+        assert(ws.codec ~= nil)
+        for _ = 1, 3 do
+          assert(ws:send(text) and ws:send("\255\0", "binary") and ws:send(""))
+          assert(assert(ws:receive()).data == text and assert(ws:receive()).data == "\255\0" and assert(ws:receive()).data == "")
+        end
+        assert(ws:close())
+      end
+      local plain = assert(WebSocket.connect(url(address, "/")))
+      assert(plain.codec == nil)
+      assert(plain:send(text))
+      assert(assert(plain:receive()).data == text)
+      assert(plain:close())
+      local p <close> = raw_peer(address, handshake("/", "Sec-WebSocket-Extensions: permessage-deflate; client_max_window_bits\r\n") ..
+          frame(0x41, "\xf2\x48\xcd\xc9\xc9\7\0") .. frame(0x41, "\xf2\x48\xcd\xc9\xc9\7\0"))
+      assert(p:head() == 101)
+      local _, first = p:frame()
+      local _, second = p:frame()
+      -- "Hello" alone is no shorter compressed, and goes as it is; after another it is.
+      if served == "alone" then
+        assert(first == "Hello" and second == "Hello")
+      else
+        assert(#second <= 5 and #second < #first and second ~= "Hello", second)
+      end
+    end))
+    assert(#troubles == 0, table.concat(troubles, "\n"))
+  end
+  local troubles = assert(Server.serving({ handle = echo() }, function(address: Net.Address)
+    local ws = assert(WebSocket.connect(url(address, "/"), { compress = "shared" }))
+    assert(ws.codec == nil)
+    assert(ws:send(text))
+    assert(assert(ws:receive()).data == text)
+    assert(ws:close())
+  end))
+  assert(#troubles == 0, table.concat(troubles, "\n"))
+end
+
+--- A small message that inflates past the limit is refused, and a frame marked compressed where it may not be.
+local function test_a_compressed_message_is_held_to_the_limit_and_the_agreement()
+  local packed = "\xf2\x48\xcd\xc9\xc9\7\0"
+  local offer = "Sec-WebSocket-Extensions: permessage-deflate\r\n"
+  local agreed: WebSocket.AcceptOptions = { compress = "shared", max_message_bytes = 8 }
+  assert(closed_with(frame(0x42, "\x4a\x4c\x84\2\0"), agreed, offer) == 1009, "nine bytes")
+  assert(closed_with(frame(0x40, packed), agreed, offer) == 1002, "a continuation")
+  assert(closed_with(frame(0x49, ""), agreed, offer) == 1002, "a ping")
+  assert(closed_with(frame(0x61, packed), agreed, offer) == 1002, "another reserved bit")
+  assert(closed_with(frame(0x41, "\7"), agreed, offer) == 1007, "no deflate data")
+  assert(closed_with(frame(0x41, packed), agreed) == 1002, "a client that offered none")
+  assert(closed_with(frame(0x41, packed), nil, offer) == 1002, "a server that took none")
 end
 
 --- Sockets leave the rest of the server's connections to requests.
