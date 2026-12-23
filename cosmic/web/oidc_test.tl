@@ -209,6 +209,10 @@ local function app_of(p: Provider, extra?: Extra): Web.App
         session:set("theme", "kept")
         return Web.empty()
       end),
+      Web.post("/bind", function(req: Web.Request): Web.Response
+        Session.of(req):bind_subject("account-1")
+        return Web.empty()
+      end),
       Web.get("/passkey", function(req: Web.Request): Web.Response
         local session = Session.of(req)
         return Web.text(tostring(session:get("_passkey") ~= nil) .. " " .. (session:get_string("theme") or "-"))
@@ -608,6 +612,21 @@ local function test_a_login_takes_the_place_of_a_passkey_s()
   assert(callback(client, start(client, p)).status == 303)
   assert(client:get("/"):text() == "user-1 ada@example.com Ada")
   assert(client:get("/passkey"):text() == "false kept")
+end
+
+--- The session is the provider's user's, and no longer the passkey's, whose login is gone; the app's own binding stays.
+local function test_a_login_s_session_ends_by_the_provider_s_user()
+  for _, case in ipairs({ { "YQ", "0" }, { "user-1", "1" }, { "account-1", "1" } }) do
+    local user, ended = assert(case[1]), assert(case[2])
+    local p = provider_new()
+    local store = assert(SessionSqlite.store((assert(Sqlite.memory()))))
+    local client = browser(app_of(p, { store = store }))
+    assert(client:post("/passkey").status == 204)
+    assert(client:post("/bind").status == 204)
+    assert(callback(client, start(client, p)).status == 303)
+    assert(tostring(assert(SessionSqlite.destroy_subject(store, user))) == ended, user)
+    assert(client:get("/"):text() == (if ended == "1" then "nobody" else "user-1 ada@example.com Ada" end))
+  end
 end
 
 local function test_a_fifth_login_drops_the_oldest()
