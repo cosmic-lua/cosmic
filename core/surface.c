@@ -381,7 +381,7 @@ static int cache_floor (size_t usable) {
  * what they hold: one that holds enough for an entry, as a shrunk one
  * can, is freed as well as kept. */
 static void cache_release (void *block, size_t osize) {
-  if (osize <= CACHE_ABOVE) {
+  if (osize <= CACHE_ABOVE / 2) {
     free(block);
     return;
   }
@@ -410,6 +410,10 @@ static void *cache_take (int i) {
 static void *cached_resize (void *block, size_t osize, size_t nsize) {
   int fit = cache_fit(nsize);
   if (block == NULL) return fit < 0 ? malloc(nsize) : cache_take(fit);
+  /* A buffer that ends no shorter than half of what its block holds keeps
+   * the block: a string made of one is not copied to save the rest. */
+  if (nsize < osize && osize > CACHE_ABOVE &&
+      nsize >= COSMIC_USABLE_SIZE(block) / 2) return block;
   if (fit < 0) return realloc(block, nsize);
   if (cache_floor(COSMIC_USABLE_SIZE(block)) == fit) return block;
   void *moved = cache_take(fit);
