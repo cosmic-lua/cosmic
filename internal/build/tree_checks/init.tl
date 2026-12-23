@@ -653,7 +653,7 @@ end
 
 --- The checks of the tree that cost a run of some paths in cosmic's own tree at `root` a few seconds, over the files
 --- `named` (each to its path under `root`): the public docs, rendered docs and doc references of those files,
---- what the searches in words find,
+--- what the docs searches find,
 --- and what their markers hold ([`marker_findings`]).
 --- A file outside them, the help, and what only every file can tell wait for a run of the whole tree. With `fresh`, the
 --- caller has just built the projection from the tree as it stands (`fresh`), and it is opened as it is.
