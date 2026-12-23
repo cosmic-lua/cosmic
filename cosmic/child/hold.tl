@@ -82,21 +82,9 @@ local record Held
   seatbelt_options?: Seatbelt.Options
 end
 
---- A directory on the way to a live cap that a root binds at its own
---- name ([`Hold.pins`]).
-local record Pin
-  --- The directory, absolute.
-  at: string
-  --- The deepest grant above it: the one whose bind it lies on.
-  under: Rules.Path
-  --- That grant's place among the policy's paths, for its idmap.
-  index: integer
-end
-
 local record Hold
   type MappedUser = MappedUser
   type Held = Held
-  type Pin = Pin
   holds_by_seatbelt: function(): boolean
   RELAY_MAIN: string
 end
@@ -241,66 +229,6 @@ function Hold.copies_granted_core(copy: string, grants: {Rules.Path}, core_grant
   return false, ""
 end
 
---- The directories on the way to each cap of `merged` that a grant above
---- gives more than ([`Rules.live_caps`]), named beneath `base`, that a
---- root binds at their own names, in the order of their names. A read-only
---- bind holds a cap's path by name, and a program that may make and remove
---- names in a directory above it could move that directory aside, with
---- the bind in it, and make a new one at its name, which the bind no
---- longer holds: what the program writes there is the host's at the
---- path the cap names. A mount point is what no rename or remove takes,
---- so each directory above the cap that lies beneath a grant, up to the
---- topmost grant, is bound over itself, as the grant it lies on is. One
---- that is a grant's path is a mount point already; one at or beneath a
---- cap is read-only already; and one in a bind that is not writable cannot
---- be moved. One in a grant of `w` alone is bound too: Landlock refuses
---- it a rename, but `nest` gives Landlock up, leaving the root alone.
-function Hold.pins(merged: Rules.Policy, base: string): {Pin}
-  local Sandbox = require("cosmic.sandbox")
-  local live = Sandbox.live_caps(merged, base)
-  if #live == 0 then return {} end
-  local paths = Sandbox.paths(merged)
-  local caps: mut {string} = {}
-  for _, cap in ipairs(Sandbox.caps(merged)) do
-    caps[#caps + 1] = named(cap.at_most, base)
-  end
-  local granted: mut {string:boolean} = {}
-  for _, grant in ipairs(paths) do
-    granted[named(grant.path, base)] = true
-  end
-  -- A directory walked from once has had every one above it walked too.
-  local seen: mut {string:boolean} = {}
-  local out: mut {Pin} = {}
-  for _, held in ipairs(live) do
-    local at = Fs.dirname(named(held.cap.at_most, base))
-    while at ~= "/" and at ~= "" and at ~= "." and seen[at] == nil do
-      seen[at] = true
-      local under: Rules.Path? = nil
-      local under_at, index = "", 0
-      for i, grant in ipairs(paths) do
-        local path = named(grant.path, base)
-        if path ~= at and beneath(at, path) and (under == nil or #path > #under_at) then
-          under, under_at, index = grant, path, i
-        end
-      end
-      -- Above every grant, the root holds no directory of the host's.
-      if under == nil then break end
-      local capped = false
-      for _, cap in ipairs(caps) do
-        if beneath(at, cap) then capped = true end
-      end
-      if granted[at] == nil and not capped and (lettered(under.letters, "w") or lettered(under.letters, "c")) then
-        out[#out + 1] = { at = at, under = under, index = index }
-      end
-      at = Fs.dirname(at)
-    end
-  end
-  table.sort(out, function(a: Pin, b: Pin): boolean
-    return a.at < b.at
-  end)
-  return out
-end
-
 --- `merged` with its relative paths and caps named beneath the real path
 --- of `cwd` (this process's own where nil) and merged again, so a cap and
 --- a grant named one relative and one absolute hold each other; nil and
@@ -334,33 +262,28 @@ function Hold.held_caps(merged: Rules.Policy, cwd: string?, file: boolean): Rule
     end
   end
   local most = if file then MAX_ISOLATED_GRANTS else MAX_GRANTS end
-  -- Only a root binds the directories on a cap's way.
-  local held = #require("cosmic.sandbox").paths(joined) + #live + (if file then #Hold.pins(joined, base) else 0 end)
+  local held = #require("cosmic.sandbox").paths(joined) + #live
   if held > most then
-    return nil, "grants: the policy holds " .. tostring(held) .. ", its caps' binds and those of the " ..
-      "directories on their way included, past " ..
+    return nil, "grants: the policy holds " .. tostring(held) .. ", its caps' binds included, past " ..
       "the most a start takes, " .. tostring(most) .. "; grant a directory above them instead"
   end
   return joined, ""
 end
 
 --- `binds`, the root's binds of `merged`'s grants at the names `placed`,
---- with a read-only bind for each cap a grant above gives more than
---- ([`Rules.live_caps`]): the host path the grant beneath which it lies
---- shows there, bound over that grant's, noexec where the cap leaves no
---- `x`, and idmapped as that grant is. Each comes after the grant it
---- lies under and before any grant beneath it, so a grant within the cap
---- is bound over the cap's in turn. A cap where a grant is named itself
---- needs none: the merge (cosmic/sandbox/policy.tl) cut that grant's letters to the cap's.
---- Each directory on the way to such a cap ([`Hold.pins`]) is bound over
---- itself too, so a program cannot move the cap's bind away from its name.
-local function with_caps(merged: Rules.Policy, base: string, binds: mut {raw_process.Bind}, placed: {string},
-                         idmap: {integer: boolean}): mut {raw_process.Bind}
+--- and after them a read-only bind for each cap a grant above gives more
+--- than ([`Rules.live_caps`]): over what that grant's bind shows at the
+--- cap's name, and noexec where the cap leaves no `x`. The start binds a
+--- shorter name before a longer (core/spawn.c), so each covers the grant it
+--- lies under and is covered by a grant within the cap, and it holds the
+--- directories between, so a program cannot move the cap's bind away from
+--- its name. A cap where a grant is named itself needs none: the merge
+--- (cosmic/sandbox/policy.tl) cut that grant's letters to the cap's.
+local function with_caps(merged: Rules.Policy, base: string, binds: mut {raw_process.Bind},
+                         placed: {string}): mut {raw_process.Bind}
   local Sandbox = require("cosmic.sandbox")
   local live = Sandbox.live_caps(merged, base)
   if #live == 0 then return binds end
-  local paths = Sandbox.paths(merged)
-  local pins = Hold.pins(merged, base)
   -- A cap that leaves no `x` holds every cap beneath it to none too.
   local unrun: mut {string} = {}
   for _, cap in ipairs(Sandbox.caps(merged)) do
@@ -376,71 +299,25 @@ local function with_caps(merged: Rules.Policy, base: string, binds: mut {raw_pro
     end
     return true
   end
-  local pending: mut {raw_process.Bind} = {}
-  local pending_at: mut {string} = {}
+  local granted: mut {string:boolean} = {}
+  for _, name in ipairs(placed) do
+    granted[name] = true
+  end
   for _, held in ipairs(live) do
     local at = named(held.cap.at_most, base)
-    local named_already = false
-    for _, name in ipairs(placed) do
-      if name == at then named_already = true end
-    end
-    if not named_already then
+    if granted[at] == nil then
       local under_at = named(held.under.path, base)
-      local index = 0
-      for i, grant in ipairs(paths) do
-        if grant == held.under then index = i end
-      end
       -- A strict ancestor: what follows its name starts with "/", or is all of `at` beneath "/".
       local suffix = if under_at == "/" then at else at:sub(#under_at + 1) end
       local source = named(held.under.from or held.under.path, base)
       if source == "/" then source = "" end
-      pending[#pending + 1] = { path = source .. suffix,
+      local bind: raw_process.Bind = { path = source .. suffix,
         at = if held.under.from ~= nil then at else nil end, writable = false,
-        noexec = not runs(at, held.cap.letters), idmap = idmap[index] == true }
-      pending_at[#pending_at + 1] = at
+        noexec = not runs(at, held.cap.letters), over = true, idmap = false }
+      binds[#binds + 1] = bind
     end
   end
-  -- Each directory on the way to a cap, bound over itself as the grant it
-  -- lies on is, so no rename takes it from under the cap's bind.
-  for _, pin in ipairs(pins) do
-    local under_at = named(pin.under.path, base)
-    local suffix = if under_at == "/" then pin.at else pin.at:sub(#under_at + 1) end
-    local source = named(pin.under.from or pin.under.path, base)
-    if source == "/" then source = "" end
-    pending[#pending + 1] = { path = source .. suffix,
-      at = if pin.under.from ~= nil then pin.at else nil end, writable = true,
-      noexec = not lettered(pin.under.letters, "x"), idmap = idmap[pin.index] == true }
-    pending_at[#pending_at + 1] = pin.at
-  end
-  -- A directory's bind comes before the binds beneath it.
-  local order: mut {integer} = {}
-  for i = 1, #pending do
-    order[i] = i
-  end
-  table.sort(order, function(a: integer, b: integer): boolean
-    return pending_at[a]! < pending_at[b]!
-  end)
-  local sorted: mut {raw_process.Bind} = {}
-  local sorted_at: mut {string} = {}
-  for i, j in ipairs(order) do
-    sorted[i] = pending[j]!
-    sorted_at[i] = pending_at[j]!
-  end
-  local out: mut {raw_process.Bind} = {}
-  local next_cap = 1
-  for i, name in ipairs(placed) do
-    -- The grants and the caps are each in the order of their paths, which puts a grant
-    -- above a cap before it and one beneath it after: the two are merged in that order.
-    while next_cap <= #sorted and sorted_at[next_cap]! < name do
-      out[#out + 1] = sorted[next_cap]!
-      next_cap = next_cap + 1
-    end
-    out[#out + 1] = binds[i]!
-  end
-  for j = next_cap, #sorted do
-    out[#out + 1] = sorted[j]!
-  end
-  return out
+  return binds
 end
 
 --- What `isolate` file builds from a policy's grants, resolved against the
@@ -480,7 +357,7 @@ function Hold.root_of(merged: Rules.Policy, base: string, idmap: {integer: boole
       noexec = (writable or nest) and not lettered(grant.letters, "x"), idmap = idmap[index] == true, fd = by }
     placed[#placed + 1] = name
   end
-  local held_binds = with_caps(merged, base, binds, placed, idmap)
+  local held_binds = with_caps(merged, base, binds, placed)
   if proc then held_binds[#held_binds + 1] = { path = "/proc", idmap = false } end
   local tmp: integer?
   if setup.tmp == true then tmp = TMP_BYTES end

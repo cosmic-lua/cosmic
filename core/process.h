@@ -257,6 +257,7 @@ COSMIC_SYSCALL(stream_pair, 0);
  * ---@field writable boolean|nil whether the child may change it; read-only otherwise
  * ---@field noexec boolean|nil whether the mount is noexec, so nothing there executes, nor maps executable, through any alias of it
  * ---@field fd integer|nil a descriptor this process holds on the file, which the root binds in place of the file `path` names when the child starts, so what the child sees there is what this process opened (and may have checked), whatever the path names by then; `path` still says where it is placed. Not with `idmap`. The child copies it above its own descriptors, closed on exec, as it does each it hands
+ * ---@field over boolean|nil whether it is bound from what the binds before it show at its name, not from `path`, which must name the same file: it is mapped as the bind it is over, and `writable` and `noexec` take away from that one. Not with `idmap` or `fd`
  * ---@field idmap boolean with `Sandbox`'s `user`, whether the mount is idmapped: the user and group that own the path -- and no other -- are the user and group the child runs as, so it reads and writes what only the owner may, and what it creates the owner owns on the host. Made by this process before the child's namespaces, so it needs CAP_SYS_ADMIN where the file system is mounted, Linux 5.12 and a file system that supports idmapped mounts (ext4, xfs, btrfs, tmpfs); a start that fails to make one fails with a message naming the path
  */
 
