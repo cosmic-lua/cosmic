@@ -53,9 +53,6 @@ local casts: {string: string} = {
     "_G is a record and rawset takes a map; the write is of a name the record does not declare",
   ["cosmic/time.tl:make_zone"] =
     "Teal's metatable record has no __metatable, which Lua reads; rawset takes a map",
-  ["cosmic/sqlite.tl:cells_of"] =
-    "a stored row is a record with an array part for its slots, and the pinned release's grammar " ..
-    "has no record with an array part that also implements Sqlite.Row",
 
   ["cosmic/shape.tl:trust"] =
     "the one cast from any, to the `{A}` of a list, of a dense table of what the element spec checked, " ..
