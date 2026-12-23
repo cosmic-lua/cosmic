@@ -21,7 +21,7 @@ local record Layout
   --- statement -- are discovered and run by `cosmic test`. No return
   --- value and no registration; the name alone is the rule. Its
   --- summary's "N ran, M stood" is [`test.Tally`]: ran counts
-  --- tests actually executed this time, stood the ones settled from
+  --- tests that ran and passed this time, not one skipped, stood the ones settled from
   --- an unchanged prior verdict instead. An edit to the test file, a
   --- comment included, runs its tests again; a comment in a module it
   --- imports runs them again only where the test is given that module's
