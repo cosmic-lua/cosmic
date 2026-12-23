@@ -461,18 +461,27 @@ local function project_module(file: string, source: string): string?
   return nil
 end
 
---- What a refusal of `file` checked alone ends with where the file requires a module of its project ([`project_module`]),
---- or ""; `by_environment` as [`standalone.run`] says.
+--- What `file`, refused alone, is told where it requires a module of its project ([`project_module`]), or "";
+--- `by_environment` as [`standalone.run`] says.
 local function project_hint(file: string, source: string, by_environment?: boolean): string
   local needed = project_module(file, source)
   if needed == nil then return "" end
   if by_environment == true then
     return file .. " belongs to a project (it requires " .. needed .. ", a module of the project), and " ..
       "COSMIC_STANDALONE=1 (as under `cosmic sandbox`) runs a file alone, with only cosmic.* modules: run it as " ..
-      "`COSMIC_STANDALONE=0 cosmic " .. file .. "`, which builds its project"
+      "`COSMIC_STANDALONE=0 cosmic " .. file .. "`, which builds its project, in a build directory it must be able to write"
   end
   return file .. " belongs to a project (it requires " .. needed .. ", a module of the project), and --standalone " ..
     "finds only cosmic.* modules: drop --standalone, or check it with `cosmic check " .. file .. "`"
+end
+
+--- Whether `file` requires, by a literal name, a module that is not `cosmic.*`.
+local function requires_other(file: string, source: string): boolean
+  local required, _ = standalone.requires(file, source)
+  for _, name in ipairs(required or {}) do
+    if name:sub(1, 7) ~= "cosmic." and name ~= "cosmic" then return true end
+  end
+  return false
 end
 
 --- Why the checker refuses `source`, the file `file`, checked alone as a run checks it but for an unused name, which
@@ -540,7 +549,7 @@ function standalone.run(argv: {string}, by_environment?: boolean, name?: string)
       return text
     end)
     local _, _ = Fs.put(Fs.stderr, require("internal.build.terminal_text").lines(shown) .. "\n")
-    if unfound and by_environment == true then
+    if unfound and by_environment == true and requires_other(file, source) then
       local _, _ = log:complain("this file ran alone, where only cosmic.* modules are found, because COSMIC_STANDALONE=1 " ..
           "(as under `cosmic sandbox`): COSMIC_STANDALONE=0 builds the tree around it, which finds its own")
     end

@@ -244,6 +244,8 @@ local function test_cosmic_standalone_is_named_where_a_module_is_not_found(tmp: 
       beside:find("has no module", 1, true) == nil, beside)
   local nowhere = refused('local shapes = require("shape")\nprint(shapes.n)\n')
   assert(nowhere:find("COSMIC_STANDALONE=0", 1, true) ~= nil and nowhere:find("has no module", 1, true) ~= nil, nowhere)
+  local misnamed = refused('local fss = require("cosmic.fss")\nprint(fss)\n')
+  assert(misnamed:find("COSMIC_STANDALONE", 1, true) == nil, misnamed)
   local other = refused('local n: integer = "one"\nprint(n)\n')
   assert(other:find("not_assignable", 1, true) ~= nil and other:find("COSMIC_STANDALONE", 1, true) == nil, other)
 end
