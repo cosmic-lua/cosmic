@@ -532,7 +532,8 @@ function Operators.tested(ctx: Ctx, node: Ast.Node, type_node: Ast.Type, value_n
     local decl = class.decl
     report(ctx, "class_scope", node, written .. " tests the metatable of " .. TableLiterals.out_of_reach(ctx, decl),
       TableLiterals.reach_fix(ctx, decl, "test in " .. quoted(decl.module) .. " with a function of the class (`function " ..
-          decl.name .. ".owns(v: any): boolean`), and call it here"), { show(ctx, tested) })
+          decl.name .. ".owns(v: any): boolean`), and call it here" ..
+          (if tested.tag == "union" then ", beside a test of each other member" else "" end)), { show(ctx, tested) })
   elseif class ~= nil and #class.args > 0 then
     refuse("the metatable tells the class and not its type arguments")
   elseif (tested.tag == "fn") then
