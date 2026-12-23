@@ -12,6 +12,7 @@ local Sandbox = require("cosmic.sandbox")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
 local searchable = require("internal.build.searchable")
+local ChildPolicy = require("internal.build.child_policy_fixture")
 
 --- A host program starts, so the system's own paths are given, and the
 --- program itself, which the host must have.
@@ -28,8 +29,8 @@ local CAT <const> = "/bin/cat"
 local function cat(policy: Sandbox.Policy, file: string): string, integer
   local result, why = Child.run({ CAT, file }, { timeout_ns = Child.FOREVER, policy = policy, stdout = "capture", stderr = "stdout" })
   if result == nil then
-    if why.message:find("Landlock", 1, true) or why.message:find("seccomp", 1, true) or why.message:find("not implemented", 1, true) then
-      Test.skip(tostring(why))
+    if ChildPolicy.unsandboxable(why.message) then
+      Test.skip(tostring(why), ChildPolicy.need(tostring(why)))
     end
     error("the start was refused: " .. tostring(why))
   end
@@ -78,8 +79,8 @@ local function test_the_system_profile_runs_no_program_and_programs_does(tmp: st
       { timeout_ns = Child.FOREVER, policy = { grants = with_profiles(profiles, { { path = tmp, letters = "r" }, { calls = "fork" } }) },
         stdout = "capture", stderr = "stdout" })
     if result == nil then
-      if why.message:find("Landlock", 1, true) or why.message:find("seccomp", 1, true) or why.message:find("not implemented", 1, true) then
-        Test.skip(tostring(why))
+      if ChildPolicy.unsandboxable(why.message) then
+        Test.skip(tostring(why), ChildPolicy.need(tostring(why)))
       end
       error("the start was refused: " .. tostring(why))
     end
@@ -119,8 +120,8 @@ local function test_the_elf_loader_runs_a_readable_program_with_no_x(tmp: string
     { timeout_ns = Child.FOREVER, policy = { grants = { { profile = "system" }, { path = tmp, letters = "r" }, { calls = "fork" } } },
       stdout = "capture", stderr = "stdout" })
   if result == nil then
-    if why.message:find("Landlock", 1, true) or why.message:find("seccomp", 1, true) or why.message:find("not implemented", 1, true) then
-      Test.skip(tostring(why))
+    if ChildPolicy.unsandboxable(why.message) then
+      Test.skip(tostring(why), ChildPolicy.need(tostring(why)))
     end
     error("the start was refused: " .. tostring(why))
   end
@@ -140,8 +141,8 @@ local function test_the_start_grants_no_program_the_policy_lets_be_written(tmp: 
     local result, why = Child.run({ script }, { timeout_ns = Child.FOREVER, stdout = "capture", stderr = "stdout",
       policy = { grants = { { profile = "system" }, { path = tmp .. "/w", letters = letters } } } })
     if result == nil then
-      if why.message:find("Landlock", 1, true) or why.message:find("seccomp", 1, true) or why.message:find("not implemented", 1, true) then
-        Test.skip(tostring(why))
+      if ChildPolicy.unsandboxable(why.message) then
+        Test.skip(tostring(why), ChildPolicy.need(tostring(why)))
       end
       return why.message
     end

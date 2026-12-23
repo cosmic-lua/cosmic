@@ -81,8 +81,10 @@ local record test_report
   end
 
   record Passed
+    --- Every test, those skipped and `na` too.
     total: integer
     modules: integer
+    --- How many ran and passed: a test that this host skipped is in `skipped` alone.
     ran: integer
     cached: integer
     skipped: integer
@@ -727,11 +729,12 @@ end
 --- A passing run's summary, after `test: `: an outcome a reader sees
 --- at a glance, then the figures. A figure the summary adds goes after
 --- `stood`: CI's driver reads the figures before it by their places
---- (ci/suite_output.tl). A run where none ran and some stood
+--- (ci/suite_output.tl). A test this host skipped, or has nothing to check with, is no pass and is counted apart, not
+--- among those that ran. A run where none ran and some stood
 --- says why, and how to run them, last of the figures.
 function test_report.passed(counts: test_report.Passed, elapsed: string): string
   local unchecked, na = counts.unchecked or 0, counts.na or 0
-  return plural.count(counts.total, "test") .. " passed in " ..
+  return plural.count(counts.total - counts.skipped - na, "test") .. " passed in " ..
     plural.count(counts.modules, "module") .. "; " ..
     tostring(counts.ran) .. " ran, " .. tostring(counts.cached) .. " stood, " ..
     (if counts.skipped > 0 then (tostring(counts.skipped) .. " skipped (this host could not check " ..
@@ -748,7 +751,7 @@ function test_report.passed(counts: test_report.Passed, elapsed: string): string
 end
 
 --- A passing `--quiet` run's one line, after `test: `: nothing that moves from run to run, such as a time or what
---- stood. A test this host skipped, or has nothing to check with, is no pass and is counted apart.
+--- stood. It counts passes as [`test_report.passed`] does.
 function test_report.quiet(counts: test_report.Passed): string
   local unchecked, na = counts.unchecked or 0, counts.na or 0
   return plural.count(counts.total - counts.skipped - na, "test") .. " passed" ..

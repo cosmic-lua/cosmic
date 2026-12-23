@@ -2,7 +2,6 @@ local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local DriverFixture = require("ci.driver_fixture")
 local Env = require("cosmic.env")
-local Fixture = require("ci.fixture")
 local Fs = require("cosmic.fs")
 local Descriptor = require("ci.descriptor")
 local Hash = require("cosmic.hash")
@@ -119,30 +118,6 @@ fi
 cp "$DOWNLOAD_SOURCE" "$output"
 ]], 0x1ed))
   return fake .. ":" .. assert(Env.get("PATH"))
-end
-
-local function seeded_bootstrap(tmp: string): string, string
-  local program = assert(Proc.executable())
-  local digest = Hash.hex_sha256((assert(Fs.read(program))))
-  local root, cache = bootstrap_root(tmp, string.rep("a", 40), digest)
-  assert(Fs.write(cache .. "/cosmic-" .. digest, (assert(Fs.read(program))), 0x1ed))
-  local result = bootstrap(tmp, root, tmp .. "/bootstrap.out")
-  local out = assert(Fs.read(tmp .. "/bootstrap.out"))
-  assert(result.ok, out)
-  local runner = out:gsub("\n$", "")
-  assert(runner == cache .. "/cosmic-" .. digest, out)
-  return runner, digest
-end
-
---- The self-check holds a write transaction on `ci/`'s `build.db` while
---- tests run, so a test that spawns the host on `driver.tl` must never
---- give it project root `ci/` -- it copies the namespace into its own
---- tmp project first, the way `orchestration_test.tl`'s `command()`
---- does for the same reason.
-local function driver_project(tmp: string): string
-  local project = tmp .. "/project"
-  Fixture.driver_project(project)
-  return project
 end
 
 --- A `YYYYMMDD-<commit>` tag names a release; no other prefix (the `next-<commit>` of the earliest releases among
@@ -858,25 +833,6 @@ local function test_the_entry_point_leaves_no_bootstrap_variable_in_the_releases
   assert(run_ok and out == "COSMIC_BOOTSTRAP=/given\nENTRY=unset\nVERIFY=unset\n", out)
 end
 
--- `summarize` runs `if: always()`, including after a failed checkout or a
--- failed self-check, so it must work from RUNNER_TEMP and
--- GITHUB_STEP_SUMMARY alone -- no GITHUB_WORKSPACE, COSMIC_WORKER, or any
--- of the rest of the full context `platform` and `provenance` need.
-local function test_summarize_reports_unavailable_database(tmp: string)
-  local runner = seeded_bootstrap(tmp)
-  local project = driver_project(tmp)
-  local driver = project .. "/ci/driver.tl"
-  local summary = tmp .. "/summary.md"
-  local result = call({ runner, driver, "summarize" }, project,
-    tmp .. "/summarize.out",
-    { RUNNER_TEMP = tmp .. "/runner-temp", GITHUB_STEP_SUMMARY = summary })
-  local said, _ = Fs.read(tmp .. "/summarize.out")
-  assert(result.ok, "summarize failed for a missing operation database: " .. (said or "<no output>"))
-  local text = assert(Fs.read(summary))
-  assert(text:find("## Cosmic CI operations", 1, true) and
-      text:find("unavailable", 1, true), "summary omitted the unavailable-database line")
-end
-
 local function test_driver_answers_help_and_refuses_an_unknown_command(tmp: string)
   -- The driver's words, not how CI starts it: the program built once
   -- ([`DriverFixture.placed`]), not `driver.tl` compiled cold for each of
@@ -897,7 +853,7 @@ local function test_driver_answers_help_and_refuses_an_unknown_command(tmp: stri
   end
   local helped, help = driver_says({ "--help" }, "help.out")
   assert(helped.code == 0, help)
-  for _, name in ipairs({ "platform", "provenance", "summarize" }) do
+  for _, name in ipairs({ "platform", "provenance", "failures" }) do
     assert(help:find("\n  " .. name .. " ", 1, true), help)
   end
   local one, one_help = driver_says({ "identity-run", "--help" }, "one-help.out")

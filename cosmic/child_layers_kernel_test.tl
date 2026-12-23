@@ -138,7 +138,7 @@ local function probed(argv: {string}, opts: Child.Options): string
   local result, why = Child.run(argv, opts)
   if result == nil then
     assert(ChildPolicy.unsandboxable(tostring(why)), "the start was refused: " .. tostring(why))
-    Test.skip(tostring(why))
+    Test.skip(tostring(why), ChildPolicy.need(tostring(why)))
   end
   local held = assert(result, "Test.skip ends the test where the start is refused")
   assert(held.code == 0, tostring(held.code) .. ": " .. tostring(held.stdout) .. tostring(held.stderr))

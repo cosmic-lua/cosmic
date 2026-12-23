@@ -67,7 +67,7 @@ end
 
 local function test_a_held_program_writes_to_files_open_for_writing_alone(tmp: string)
   local code, out, err = ran(tmp, true)
-  if code == 9 and ChildPolicy.unsandboxable(err) then Test.skip(err) end
+  if code == 9 and ChildPolicy.unsandboxable(err) then Test.skip(err, ChildPolicy.need(err)) end
   assert(code == 4 and out == "out\n" and err == "err\n", tostring(code) .. ": " .. out .. err)
 end
 
@@ -75,7 +75,7 @@ end
 local function test_without_it_the_start_is_refused_naming_it(tmp: string)
   local code, out, err = ran(tmp, false)
   if code == 9 and err:find("not open for reading and writing", 1, true) == nil and ChildPolicy.unsandboxable(err) then
-    Test.skip(err)
+    Test.skip(err, ChildPolicy.need(err))
   end
   assert(code == 9 and out == "" and err:find("a file not open for reading and writing", 1, true) ~= nil and
       err:find("HeldRun.run (cosmic.sandbox.held_run)", 1, true) ~= nil, tostring(code) .. ": " .. err)
@@ -170,7 +170,7 @@ local function routed(tmp: string, cancel: boolean): Routed
   end)
   local why = seen.why
   if why ~= nil and why.kind ~= "cancelled" and ChildPolicy.unsandboxable(why.message) then
-    Test.skip(why.message)
+    Test.skip(why.message, ChildPolicy.need(why.message))
   end
   return seen
 end
@@ -214,7 +214,9 @@ local function test_a_run_cancelled_as_it_starts_is_cancelled(tmp: string)
     -- Nil where the program had ended first.
     local why = seen
     if why ~= nil and why.kind ~= "cancelled" then
-      if ChildPolicy.unsandboxable(why.message) then Test.skip(why.message) end
+      if ChildPolicy.unsandboxable(why.message) then
+        Test.skip(why.message, ChildPolicy.need(why.message))
+      end
       error("cancelled after " .. tostring(after) .. " ms: " .. tostring(why))
     end
   end
@@ -230,7 +232,7 @@ local function test_a_routed_run_outside_a_task_is_refused()
   local said = tostring(why)
   assert(none == nil, "a routed run held the thread that would serve it")
   if said:find("Poll.run", 1, true) == nil and ChildPolicy.unsandboxable(said) then
-    Test.skip(said)
+    Test.skip(said, ChildPolicy.need(said))
   end
   assert(said:find("held run: start: ", 1, true) ~= nil and said:find("in a task of Poll.run", 1, true) ~= nil, said)
 end
