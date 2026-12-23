@@ -12,7 +12,8 @@ pub status "#undefined entity"
 pub status "#reference to a character XML cannot carry"
 
 // What next found. A start tag is START, its ATTRIBUTEs and then OPEN, or CLOSED where it ends in `/>`; the XML
-// declaration is DECLARATION, ATTRIBUTEs and DECLARED.
+// declaration is DECLARATION, ATTRIBUTEs and DECLARED. A CDATA section is SECTION, its text in pieces, each a CDATA, and
+// SECTION_END. TEXT comes in pieces too.
 pub const START       : base.u32 = 1
 pub const ATTRIBUTE   : base.u32 = 2
 pub const OPEN        : base.u32 = 3
@@ -25,6 +26,8 @@ pub const INSTRUCTION : base.u32 = 9
 pub const DOCTYPE     : base.u32 = 10
 pub const DECLARATION : base.u32 = 11
 pub const DECLARED    : base.u32 = 12
+pub const SECTION     : base.u32 = 13
+pub const SECTION_END : base.u32 = 14
 
 // What convert reads.
 pub const LATIN1   : base.u32 = 1
@@ -66,7 +69,7 @@ pub struct scanner?(
         token     : base.u32,
         as_is     : base.bool,
         open      : base.bool,
-        // The tag next is in: START, DECLARATION, or 0 outside one.
+        // What next is inside of: START, DECLARATION, SECTION, or 0.
         tag       : base.u32,
         // Where pass has come to, both from 0, and whether it passed a carriage return last.
         lines     : base.u64,
@@ -133,10 +136,12 @@ pub func scanner.column() base.u64 {
     return this.columns
 }
 
-// Begins again at the start of a text, outside any tag.
+// Begins again at the start of a text: outside any tag, or still in a CDATA section.
 pub func scanner.restart!() {
     this.pos = 0
-    this.tag = 0
+    if this.tag <> SECTION {
+        this.tag = 0
+    }
 }
 
 // Counts the lines and the characters of src, the text that follows what was passed before. `\r\n` ends one line.
@@ -451,6 +456,10 @@ pub func scanner.next!(src: roslice base.u8) base.status {
         return "#more"
     }
     s = args.src[this.pos ..]
+    if this.tag == SECTION {
+        status = this.section!(src: args.src, rest: s)
+        return status
+    }
     if this.tag <> 0 {
         status = this.in_tag!(src: args.src, rest: s)
         return status
@@ -778,10 +787,82 @@ pri func scanner.instruction!(src: roslice base.u8, rest: roslice base.u8) base.
     return "#more"
 }
 
-// What begins with `<!`: a comment, a CDATA section or a document type.
+// What is in a CDATA section: a piece of its text, or its end.
+pri func scanner.section!(src: roslice base.u8, rest: roslice base.u8) base.status {
+    var s     : roslice base.u8
+    var x     : base.u64
+    var y     : base.u64
+    var hit   : base.u64
+    var as_is : base.bool
+    var ended : base.bool
+    var bad   : base.bool
+
+    s = args.rest
+    this.from = args.src.length() ~mod- s.length()
+    as_is = true
+    while.all true {
+        // Eight bytes at a time, until one is ']' or a control character.
+        while.words s.length() >= 8 {
+            x = s.peek_u64le()
+            y = x ^ 0x5D5D_5D5D_5D5D_5D5D
+            hit = (y ~mod- 0x0101_0101_0101_0101) & (0xFFFF_FFFF_FFFF_FFFF ^ y)
+            hit |= (x ~mod- 0x2020_2020_2020_2020) & (0xFFFF_FFFF_FFFF_FFFF ^ x)
+            if (hit & 0x8080_8080_8080_8080) <> 0 {
+                break.words
+            }
+            s = s[8 ..]
+        }.words
+        if s.length() < 1 {
+            break.all
+        }
+        if s[0] == ']' {
+            // It may begin the end, which comes later.
+            if s.length() < 2 {
+                break.all
+            }
+            if s[1] == ']' {
+                if s.length() < 3 {
+                    break.all
+                }
+                if s[2] == '>' {
+                    ended = true
+                    break.all
+                }
+            }
+        } else if s[0] == 0x0D {
+            as_is = false
+            // Whether it is one line end with a line feed after it, the next byte says.
+            if s.length() < 2 {
+                break.all
+            }
+        } else if (s[0] < 0x20) and (s[0] <> 0x09) and (s[0] <> 0x0A) {
+            bad = true
+            break.all
+        }
+        s = s[1 ..]
+    }.all
+    this.to = args.src.length() ~mod- s.length()
+    this.pos = this.to
+    if this.to <> this.from {
+        this.token = CDATA
+        this.as_is = as_is
+        return ok
+    }
+    if ended {
+        this.token = SECTION_END
+        this.tag = 0
+        this.pos = this.to ~mod+ 3
+        return ok
+    }
+    if bad {
+        return "#not well-formed (invalid token)"
+    }
+    return "#more"
+}
+
+// What begins with `<!`: a comment, the beginning of a CDATA section or a document type.
 pri func scanner.declaration!(src: roslice base.u8, rest: roslice base.u8) base.status {
     var s      : roslice base.u8
-    var close  : base.u8
     var as_is  : base.bool
     var status : base.status
 
@@ -789,11 +870,7 @@ pri func scanner.declaration!(src: roslice base.u8, rest: roslice base.u8) base.
     if s.length() < 4 {
         return "#more"
     }
-    if (s[2] == '-') and (s[3] == '-') {
-        s = s[4 ..]
-        close = '-'
-        this.token = COMMENT
-    } else {
+    if (s[2] <> '-') or (s[3] <> '-') {
         if s.length() < 9 {
             return "#more"
         }
@@ -805,25 +882,26 @@ pri func scanner.declaration!(src: roslice base.u8, rest: roslice base.u8) base.
             this.pos = args.src.length() ~mod- s.length()
             return "#not well-formed (invalid token)"
         }
-        s = s[9 ..]
-        close = ']'
-        this.token = CDATA
+        this.token = SECTION
+        this.tag = SECTION
+        this.pos = (args.src.length() ~mod- s.length()) ~mod+ 9
+        return ok
     }
+    s = s[4 ..]
     this.from = args.src.length() ~mod- s.length()
     as_is = true
     while s.length() >= 3 {
-        if (s[0] == close) and (s[1] == close) {
-            if s[2] == '>' {
-                this.to = args.src.length() ~mod- s.length()
-                this.pos = this.to ~mod+ 3
-                this.as_is = as_is
-                return ok
-            }
+        if (s[0] == '-') and (s[1] == '-') {
+            this.to = args.src.length() ~mod- s.length()
             // A comment holds no `--` but the one it ends in.
-            if close == '-' {
-                this.pos = args.src.length() ~mod- s.length()
+            if s[2] <> '>' {
+                this.pos = this.to
                 return "#not well-formed (invalid token)"
             }
+            this.pos = this.to ~mod+ 3
+            this.token = COMMENT
+            this.as_is = as_is
+            return ok
         }
         if s[0] == 0x0D {
             as_is = false
@@ -880,6 +958,8 @@ pri func scanner.doctype!(src: roslice base.u8, rest: roslice base.u8) base.stat
                 break.all
             }
             named = true
+            this.name_from = args.src.length() ~mod- s.length()
+            this.name_to = this.name_from ~mod+ n
             s = s[n ..]
             continue.all
         }

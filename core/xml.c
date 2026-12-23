@@ -92,9 +92,10 @@ struct parser {
   /* The message a failed call left is the document's, or memory's, and
    * not one to raise. */
   bool refused;
-  /* The encoding, and in one that is converted, the bytes not converted
-   * yet. */
+  /* The encoding, whether a byte order mark said it, and in one that is
+   * converted, the bytes not converted yet. */
   uint32_t encoding;
+  bool marked;
   struct store raw;
   /* The document from the first byte not passed yet, in UTF-8. The
    * first `checked` bytes are characters XML can hold; what follows them
@@ -108,12 +109,14 @@ struct parser {
   /* How much of `text` was read before without finding the end of the token
    * it begins with. */
   size_t stalled;
-  /* The root element began, and a document type came. */
-  bool rooted, typed;
+  /* The root element began, a document type came, and the text is in a
+   * CDATA section. */
+  bool rooted, typed, section;
   /* Character data that is not an event yet, since more of its run may
-   * follow, the longest it may grow, and where it began. */
+   * follow, how many bytes of the document it was read from and how many
+   * that may be, and where it began. */
   struct store run;
-  size_t max_text;
+  size_t run_read, max_text;
   uint64_t line, column;
   /* Open elements, the namespaces bound in them, and the names of both. */
   struct store elements, bindings, names;
@@ -275,24 +278,31 @@ static void flush_run (lua_State *L, struct parser *p) {
   if (p->run.len == 0) return;
   add_text(L, p, "text", p->run.data, p->run.len);
   p->run.len = 0;
+  p->run_read = 0;
 }
 
-/* Reads the character data at `from`, `len` bytes of the token next found. */
-static void on_text (lua_State *L, struct parser *p, size_t from, size_t len, bool cdata) {
-  if (len == 0) return;
-  if (p->run.len == 0) {
+/* Refuses the run of character data that `len` more bytes at `from` would
+ * make too long. It is measured as the document writes it, so that a
+ * reference still open counts. */
+static void measure_run (lua_State *L, struct parser *p, size_t from, size_t len) {
+  if (p->run_read == 0) {
     locate(p, from);
     p->line = wuffs_xml__scanner__line(&p->scanner);
     p->column = wuffs_xml__scanner__column(&p->scanner);
   }
+  if (len <= p->max_text - p->run_read) return;
+  lua_pushfstring(L, "a run of text is longer than %I bytes", (lua_Integer)p->max_text);
+  refuse_there(L, p, p->line, p->column);
+}
+
+/* Reads the character data at `from`, `len` bytes of the token next found. */
+static void on_text (lua_State *L, struct parser *p, size_t from, size_t len, bool cdata) {
+  measure_run(L, p, from, len);
+  p->run_read += len;
   if (wuffs_xml__scanner__plain(&p->scanner)) {
     add(L, p, &p->run, at(&p->text, from), len);
   } else {
     unescape(L, p, &p->run, from, len, false, !cdata);
-  }
-  if (p->run.len > p->max_text) {
-    lua_pushfstring(L, "a run of text is longer than %I bytes", (lua_Integer)p->max_text);
-    refuse_there(L, p, p->line, p->column);
   }
 }
 
@@ -577,6 +587,7 @@ static bool find_encoding (struct parser *p, bool final) {
     if (come < len && !final) return false;
     if (come < len) continue;
     p->encoding = starts[i].encoding;
+    p->marked = starts[i].mark > 0;
     p->raw.len -= starts[i].mark;
     memmove(p->raw.data, at(&p->raw, starts[i].mark), p->raw.len);
     return true;
@@ -617,12 +628,13 @@ static void on_declared (lua_State *L, struct parser *p, size_t end) {
       if (next == 0) next = 3;
       else next++;
     }
-    bool good = next < 3;
+    /* No value it may have holds a reference or a line end. */
+    bool good = next < 3 && !a->written;
     if (next == 0) {
-      good = len > 2 && memcmp(value, "1.", 2) == 0;
+      good = good && len > 2 && memcmp(value, "1.", 2) == 0;
       for (size_t k = 2; good && k < len; k++) good = value[k] >= '0' && value[k] <= '9';
     } else if (next == 2) {
-      good = equals(value, len, "yes") || equals(value, len, "no");
+      good = good && (equals(value, len, "yes") || equals(value, len, "no"));
     }
     if (!good) refuse(L, p, a->name, "XML declaration not well-formed");
     if (next == 1) {
@@ -633,7 +645,7 @@ static void on_declared (lua_State *L, struct parser *p, size_t end) {
       else if (len == 8 && strncasecmp(value, "us-ascii", len) == 0) named = WUFFS_XML__ASCII;
       else if (len == 10 && strncasecmp(value, "iso-8859-1", len) == 0) named = WUFFS_XML__LATIN1;
       if (named == UNKNOWN) refuse(L, p, a->value, "unknown encoding");
-      if (wide != (named == WUFFS_XML__UTF16_LE)) {
+      if (wide != (named == WUFFS_XML__UTF16_LE) || (p->marked && !wide && named != UTF8)) {
         refuse(L, p, a->value, "encoding specified in XML declaration is incorrect");
       }
       if (named == WUFFS_XML__ASCII || named == WUFFS_XML__LATIN1) {
@@ -667,7 +679,13 @@ static size_t read_tokens (lua_State *L, struct parser *p) {
   for (;;) {
     wuffs_base__status status = wuffs_xml__scanner__next(scanner, slice(p->text.data, p->checked));
     size_t end = (size_t)wuffs_xml__scanner__at(scanner);
-    if (status.repr == wuffs_xml__error__more) return begin;
+    if (status.repr == wuffs_xml__error__more) {
+      /* A reference that has not ended is character data too. */
+      if (depth(p) > 0 && begin < p->checked && *at(&p->text, begin) == '&') {
+        measure_run(L, p, begin, p->checked - begin);
+      }
+      return begin;
+    }
     if (!wuffs_base__status__is_ok(&status)) refuse_as(L, p, end, status);
     size_t from = (size_t)wuffs_xml__scanner__start(scanner);
     size_t len = (size_t)wuffs_xml__scanner__end(scanner) - from;
@@ -696,13 +714,17 @@ static size_t read_tokens (lua_State *L, struct parser *p) {
       on_end(L, p, name, name_len);
       break;
       case WUFFS_XML__TEXT:
-      case WUFFS_XML__CDATA: {
-        bool cdata = wuffs_xml__scanner__kind(scanner) == WUFFS_XML__CDATA;
-        if (depth(p) > 0) on_text(L, p, from, len, cdata);
-        else if (cdata) refuse(L, p, begin, p->rooted ? "junk after document element" : INVALID);
-        else refuse_outside(L, p, from, len);
-        break;
-      }
+      case WUFFS_XML__CDATA:
+      if (depth(p) > 0) on_text(L, p, from, len, wuffs_xml__scanner__kind(scanner) == WUFFS_XML__CDATA);
+      else refuse_outside(L, p, from, len);
+      break;
+      case WUFFS_XML__SECTION:
+      if (depth(p) == 0) refuse(L, p, begin, p->rooted ? "junk after document element" : INVALID);
+      p->section = true;
+      break;
+      case WUFFS_XML__SECTION_END:
+      p->section = false;
+      break;
       case WUFFS_XML__COMMENT:
       on_note(L, p, from, len, 0, 0);
       break;
@@ -714,6 +736,10 @@ static size_t read_tokens (lua_State *L, struct parser *p) {
       break;
       case WUFFS_XML__DOCTYPE:
       if (p->rooted || p->typed) refuse(L, p, begin, INVALID);
+      if (p->namespaces && cosmic_find_byte(at(&p->text, name), ':', name_len) != NULL) {
+        status = wuffs_xml__scanner__qualify(scanner, slice(at(&p->text, name), name_len));
+        if (!wuffs_base__status__is_ok(&status)) refuse_as(L, p, name, status);
+      }
       p->typed = true;
       break;
       case WUFFS_XML__DECLARED:
@@ -743,6 +769,7 @@ static void read_text (lua_State *L, struct parser *p) {
 static void read_end (lua_State *L, struct parser *p) {
   read_text(L, p);
   if (p->raw.len > 0 || p->checked < p->text.len) refuse(L, p, p->checked, "partial character");
+  if (p->section) refuse(L, p, p->text.len, "unclosed CDATA section");
   if (p->text.len > 0) {
     const char *rest = p->text.data;
     if (*rest == '<' || *rest == '&') refuse(L, p, 0, "unclosed token");

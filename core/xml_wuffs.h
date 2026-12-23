@@ -1,7 +1,7 @@
 /* The C of core/xml.wuffs, which core/xml.c includes: do not edit it;
  * `bin/cosmic internal/build/write_wuffs_parsers.tl` writes it again.
  * wuffs-c 0.4.0-alpha.13
- * sha256 16df2350cf2096d78a91c00334d5482dc6deb37a7ac19b5746fa4626a8637e00 */
+ * sha256 104f3686c7385820414b9d0a23f398f8ec92cb9327c0774f1f40251b6b56acb1 */
 
 #pragma clang system_header
 
@@ -58,6 +58,10 @@ extern const char wuffs_xml__error__reference_to_a_character_xml_cannot_carry[];
 #define WUFFS_XML__DECLARATION 11u
 
 #define WUFFS_XML__DECLARED 12u
+
+#define WUFFS_XML__SECTION 13u
+
+#define WUFFS_XML__SECTION_END 14u
 
 #define WUFFS_XML__LATIN1 1u
 
@@ -510,6 +514,13 @@ wuffs_xml__scanner__instruction (
 
 WUFFS_BASE__GENERATED_C_CODE
 static wuffs_base__status
+wuffs_xml__scanner__section (
+    wuffs_xml__scanner* self,
+    wuffs_base__slice_u8 a_src,
+    wuffs_base__slice_u8 a_rest);
+
+WUFFS_BASE__GENERATED_C_CODE
+static wuffs_base__status
 wuffs_xml__scanner__declaration (
     wuffs_xml__scanner* self,
     wuffs_base__slice_u8 a_src,
@@ -815,7 +826,9 @@ wuffs_xml__scanner__restart (
   }
 
   self->private_impl.f_pos = 0u;
-  self->private_impl.f_tag = 0u;
+  if (self->private_impl.f_tag != 13u) {
+    self->private_impl.f_tag = 0u;
+  }
   return wuffs_base__make_empty_struct();
 }
 
@@ -1222,6 +1235,10 @@ wuffs_xml__scanner__next (
     return wuffs_base__make_status(wuffs_xml__error__more);
   }
   v_s = wuffs_base__slice_u8__subslice_i(a_src, self->private_impl.f_pos);
+  if (self->private_impl.f_tag == 13u) {
+    v_status = wuffs_xml__scanner__section(self, a_src, v_s);
+    return wuffs_private_impl__status__ensure_not_a_suspension(v_status);
+  }
   if (self->private_impl.f_tag != 0u) {
     v_status = wuffs_xml__scanner__in_tag(self, a_src, v_s);
     return wuffs_private_impl__status__ensure_not_a_suspension(v_status);
@@ -1567,6 +1584,82 @@ wuffs_xml__scanner__instruction (
   return wuffs_base__make_status(wuffs_xml__error__more);
 }
 
+// -------- func xml.scanner.section
+
+WUFFS_BASE__GENERATED_C_CODE
+static wuffs_base__status
+wuffs_xml__scanner__section (
+    wuffs_xml__scanner* self,
+    wuffs_base__slice_u8 a_src,
+    wuffs_base__slice_u8 a_rest) {
+  wuffs_base__slice_u8 v_s = {0};
+  uint64_t v_x = 0;
+  uint64_t v_y = 0;
+  uint64_t v_hit = 0;
+  bool v_as_is = false;
+  bool v_ended = false;
+  bool v_bad = false;
+
+  v_s = a_rest;
+  self->private_impl.f_from = ((uint64_t)(((uint64_t)(a_src.len)) - ((uint64_t)(v_s.len))));
+  v_as_is = true;
+  while (true) {
+    while (((uint64_t)(v_s.len)) >= 8u) {
+      v_x = wuffs_base__peek_u64le__no_bounds_check(v_s.ptr);
+      v_y = (v_x ^ 6727636073941130589u);
+      v_hit = (((uint64_t)(v_y - 72340172838076673u)) & (18446744073709551615u ^ v_y));
+      v_hit |= (((uint64_t)(v_x - 2314885530818453536u)) & (18446744073709551615u ^ v_x));
+      if ((v_hit & 9259542123273814144u) != 0u) {
+        break;
+      }
+      v_s = wuffs_base__slice_u8__subslice_i(v_s, 8u);
+    }
+    if (((uint64_t)(v_s.len)) < 1u) {
+      break;
+    }
+    if (v_s.ptr[0u] == 93u) {
+      if (((uint64_t)(v_s.len)) < 2u) {
+        break;
+      }
+      if (v_s.ptr[1u] == 93u) {
+        if (((uint64_t)(v_s.len)) < 3u) {
+          break;
+        }
+        if (v_s.ptr[2u] == 62u) {
+          v_ended = true;
+          break;
+        }
+      }
+    } else if (v_s.ptr[0u] == 13u) {
+      v_as_is = false;
+      if (((uint64_t)(v_s.len)) < 2u) {
+        break;
+      }
+    } else if ((v_s.ptr[0u] < 32u) && (v_s.ptr[0u] != 9u) && (v_s.ptr[0u] != 10u)) {
+      v_bad = true;
+      break;
+    }
+    v_s = wuffs_base__slice_u8__subslice_i(v_s, 1u);
+  }
+  self->private_impl.f_to = ((uint64_t)(((uint64_t)(a_src.len)) - ((uint64_t)(v_s.len))));
+  self->private_impl.f_pos = self->private_impl.f_to;
+  if (self->private_impl.f_to != self->private_impl.f_from) {
+    self->private_impl.f_token = 7u;
+    self->private_impl.f_as_is = v_as_is;
+    return wuffs_base__make_status(NULL);
+  }
+  if (v_ended) {
+    self->private_impl.f_token = 14u;
+    self->private_impl.f_tag = 0u;
+    self->private_impl.f_pos = ((uint64_t)(self->private_impl.f_to + 3u));
+    return wuffs_base__make_status(NULL);
+  }
+  if (v_bad) {
+    return wuffs_base__make_status(wuffs_xml__error__not_well_formed_invalid_token);
+  }
+  return wuffs_base__make_status(wuffs_xml__error__more);
+}
+
 // -------- func xml.scanner.declaration
 
 WUFFS_BASE__GENERATED_C_CODE
@@ -1576,7 +1669,6 @@ wuffs_xml__scanner__declaration (
     wuffs_base__slice_u8 a_src,
     wuffs_base__slice_u8 a_rest) {
   wuffs_base__slice_u8 v_s = {0};
-  uint8_t v_close = 0;
   bool v_as_is = false;
   wuffs_base__status v_status = wuffs_base__make_status(NULL);
 
@@ -1584,11 +1676,7 @@ wuffs_xml__scanner__declaration (
   if (((uint64_t)(v_s.len)) < 4u) {
     return wuffs_base__make_status(wuffs_xml__error__more);
   }
-  if ((v_s.ptr[2u] == 45u) && (v_s.ptr[3u] == 45u)) {
-    v_s = wuffs_base__slice_u8__subslice_i(v_s, 4u);
-    v_close = 45u;
-    self->private_impl.f_token = 8u;
-  } else {
+  if ((v_s.ptr[2u] != 45u) || (v_s.ptr[3u] != 45u)) {
     if (((uint64_t)(v_s.len)) < 9u) {
       return wuffs_base__make_status(wuffs_xml__error__more);
     }
@@ -1600,24 +1688,25 @@ wuffs_xml__scanner__declaration (
       self->private_impl.f_pos = ((uint64_t)(((uint64_t)(a_src.len)) - ((uint64_t)(v_s.len))));
       return wuffs_base__make_status(wuffs_xml__error__not_well_formed_invalid_token);
     }
-    v_s = wuffs_base__slice_u8__subslice_i(v_s, 9u);
-    v_close = 93u;
-    self->private_impl.f_token = 7u;
+    self->private_impl.f_token = 13u;
+    self->private_impl.f_tag = 13u;
+    self->private_impl.f_pos = ((uint64_t)(((uint64_t)(((uint64_t)(a_src.len)) - ((uint64_t)(v_s.len)))) + 9u));
+    return wuffs_base__make_status(NULL);
   }
+  v_s = wuffs_base__slice_u8__subslice_i(v_s, 4u);
   self->private_impl.f_from = ((uint64_t)(((uint64_t)(a_src.len)) - ((uint64_t)(v_s.len))));
   v_as_is = true;
   while (((uint64_t)(v_s.len)) >= 3u) {
-    if ((v_s.ptr[0u] == v_close) && (v_s.ptr[1u] == v_close)) {
-      if (v_s.ptr[2u] == 62u) {
-        self->private_impl.f_to = ((uint64_t)(((uint64_t)(a_src.len)) - ((uint64_t)(v_s.len))));
-        self->private_impl.f_pos = ((uint64_t)(self->private_impl.f_to + 3u));
-        self->private_impl.f_as_is = v_as_is;
-        return wuffs_base__make_status(NULL);
-      }
-      if (v_close == 45u) {
-        self->private_impl.f_pos = ((uint64_t)(((uint64_t)(a_src.len)) - ((uint64_t)(v_s.len))));
+    if ((v_s.ptr[0u] == 45u) && (v_s.ptr[1u] == 45u)) {
+      self->private_impl.f_to = ((uint64_t)(((uint64_t)(a_src.len)) - ((uint64_t)(v_s.len))));
+      if (v_s.ptr[2u] != 62u) {
+        self->private_impl.f_pos = self->private_impl.f_to;
         return wuffs_base__make_status(wuffs_xml__error__not_well_formed_invalid_token);
       }
+      self->private_impl.f_pos = ((uint64_t)(self->private_impl.f_to + 3u));
+      self->private_impl.f_token = 8u;
+      self->private_impl.f_as_is = v_as_is;
+      return wuffs_base__make_status(NULL);
     }
     if (v_s.ptr[0u] == 13u) {
       v_as_is = false;
@@ -1678,6 +1767,8 @@ wuffs_xml__scanner__doctype (
         break;
       }
       v_named = true;
+      self->private_impl.f_name_from = ((uint64_t)(((uint64_t)(a_src.len)) - ((uint64_t)(v_s.len))));
+      self->private_impl.f_name_to = ((uint64_t)(self->private_impl.f_name_from + v_n));
       v_s = wuffs_base__slice_u8__subslice_i(v_s, v_n);
       continue;
     }

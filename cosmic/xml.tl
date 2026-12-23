@@ -19,6 +19,8 @@
 --- needs. A run of character data is one `text` event however the
 --- chunks split it: it is held back, whole, until markup follows it or
 --- the input ends, and a run longer than `max_text` bytes is refused.
+--- Only runs of text have a limit: a tag, a comment and an instruction
+--- are held whole, however long.
 --- CDATA sections, character references and the five entities of XML
 --- itself (`&lt;`, `&gt;`, `&amp;`, `&quot;` and `&apos;`) are read into
 --- the text they stand for, and the text is UTF-8, whatever encoding the
@@ -92,7 +94,8 @@ local record Xml
     --- returns every event a chunk completes.
     eager?: boolean
     --- The longest run of text a parser holds, in bytes: 64 MiB when
-    --- absent. A longer one is refused. Under 1 raises.
+    --- absent, counted as the document writes it, in UTF-8 (`&lt;` is 4).
+    --- A longer one is refused. Under 1 raises.
     max_text?: integer
     --- Return a name in a namespace as its local part alone: `x:id` and
     --- `{urn:x}id` are both `id`. Namespaces are read as with

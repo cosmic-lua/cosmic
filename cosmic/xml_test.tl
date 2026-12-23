@@ -153,10 +153,15 @@ local function test_what_is_not_well_formed_is_refused()
     local why = refused(text)
     assert(why:match("no element found") ~= nil, text .. ": " .. why)
   end
-  for _, text in ipairs({ "<", "<a", "<a k='", "<a/><!-- ", "<a><![CDATA[x]]", "<a>&am", "<a/><?p", "<!DOCTYPE a" }) do
+  for _, text in ipairs({ "<", "<a", "<a k='", "<a/><!-- ", "<a>&am", "<a/><?p", "<!DOCTYPE a" }) do
     local why = refused(text)
     assert(why:match("unclosed token") ~= nil, text .. ": " .. why)
   end
+  for _, text in ipairs({ "<a><![CDATA[", "<a><![CDATA[x]]", "<a><![CDATA[x\r" }) do
+    local why = refused(text)
+    assert(why:match("unclosed CDATA section") ~= nil, text .. ": " .. why)
+  end
+  assert(read("<a><![CDATA[]]><![CDATA[]]]><![CDATA[]] >x]]]]></a>") == 'start a|text "]]] >x]]"|end a')
   assert(read("\n<!-- a --><?p?><a/>\n<!-- b -->\n") ==
       'comment " a "|instruction p ""|start a|end a|comment " b "')
 end
@@ -167,7 +172,8 @@ local function test_the_xml_declaration_is_held_to_its_form()
     assert(read("<?xml " .. inside .. "?><a/>") == "start a|end a", inside)
   end
   for _, inside in ipairs({ "", 'encoding="UTF-8"', 'version="2.0"', 'version="1."', 'version="1.0" standalone="maybe"',
-      'version="1.0" standalone="yes" encoding="UTF-8"', 'version="1.0" version="1.0"', 'version="1.0" a="b"' }) do
+      'version="1.0" standalone="yes" encoding="UTF-8"', 'version="1.0" version="1.0"', 'version="1.0" a="b"',
+      'version="1&#46;0"', 'version="1.0" encoding="utf&#45;8"' }) do
     local why = refused("<?xml " .. inside .. "?><a/>")
     assert(why:match("^xml: XML declaration not well%-formed at line 1") ~= nil, inside .. ": " .. why)
   end
@@ -186,6 +192,8 @@ local function test_encodings()
   assert(read("\xef\xbb\xbf" .. declared("UTF-8") .. "<a>\u{E9}</a>") == 'start a|text "\u{E9}"|end a')
   local why = refused(declared("US-ASCII") .. "<a>\xe9</a>")
   assert(why == "xml: not well-formed (invalid token) at line 1, column 45", why)
+  why = refused("\xef\xbb\xbf" .. declared("ISO-8859-1") .. "<a/>")
+  assert(why == "xml: encoding specified in XML declaration is incorrect at line 1, column 31", why)
   why = refused(declared("windows-1252") .. "<a/>")
   assert(why == "xml: unknown encoding at line 1, column 31", why)
   why = refused(declared("UTF-16") .. "<a/>")
@@ -222,9 +230,10 @@ local function test_namespaces_refuse_what_they_do_not_allow()
       "<a xmlns='http://www.w3.org/2000/xmlns/'/>" }) do
     assert(why(text) == "xml: a prefix or namespace that is reserved at line 1, column 4", text)
   end
-  for _, text in ipairs({ "<:a/>", "<a:/>", "<x:y:z xmlns:x='u'/>", "<a xmlns:='u'/>", "<a><?x:p?></a>" }) do
+  for _, text in ipairs({ "<:a/>", "<a:/>", "<x:y:z xmlns:x='u'/>", "<a xmlns:='u'/>", "<a><?x:p?></a>", "<!DOCTYPE a:b:c><a/>", "<!DOCTYPE :a><a/>" }) do
     assert(why(text):match("not well%-formed") ~= nil, text)
   end
+  assert(read("<!DOCTYPE x:a><a/>", { namespaces = true }) == "start a|end a")
   -- A binding ends with its element, and an empty default namespace is none.
   local got = read("<a xmlns='u'><b xmlns='v' xml:lang='en'/><c xmlns=''><d/></c><e/></a>", { namespaces = true })
   local lang = "{http://www.w3.org/XML/1998/namespace}lang=en"
@@ -397,8 +406,32 @@ local function test_a_run_of_text_past_max_text_is_refused()
   local why = refused("<a>" .. string.rep("x", 11) .. "</a>", { max_text = 10 })
   assert(why == "xml: a run of text is longer than 10 bytes at line 1, column 4", why)
   assert(read("<a>" .. string.rep("x", 10) .. "</a>", { max_text = 10 }) == 'start a|text "xxxxxxxxxx"|end a')
+  -- It is measured as the document writes it, over references and sections.
+  assert(read("<a>x&amp;<![CDATA[yyyy]]><!-- x -->&#33;xxxx</a>", { max_text = 10 }) ==
+      'start a|text "x&yyyy"|comment " x "|text "!xxxx"|end a')
+  why = refused("<a>x&amp;<![CDATA[yyyyy]]></a>", { max_text = 10 })
+  assert(why == "xml: a run of text is longer than 10 bytes at line 1, column 4", why)
   local ok, raised = pcall(function() local _, _ = Xml.parser({ max_text = 0 }) end)
   assert(not ok and tostring(raised):match("max_text must be at least 1") ~= nil, tostring(raised))
+end
+
+--- A section and a reference that never end are refused too, and not held as they grow.
+local function test_an_open_section_or_reference_is_held_to_max_text()
+  for _, open in ipairs({ "<![CDATA[", "&", "<b/>&#", "<![CDATA[]]>" }) do
+    for _, eager in ipairs({ false, true }) do
+      local p <close> = assert(Xml.parser({ max_text = 100, eager = eager }))
+      assert(p:feed("<a>" .. open))
+      local fed, why = 0, ""
+      while why == "" and fed < 1000 do
+        local events, refusal = p:feed("1111111")
+        if events == nil then why = refusal end
+        fed = fed + 7
+      end
+      assert(why:match("a run of text is longer than 100 bytes") ~= nil, open .. why)
+      -- What an open token holds is read again when it has doubled.
+      assert(fed <= 250, open .. tostring(fed))
+    end
+  end
 end
 
 --- Fed a byte at a time past a long attribute, an eager parser's `feed`
