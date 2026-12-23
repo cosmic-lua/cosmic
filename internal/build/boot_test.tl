@@ -6,6 +6,7 @@
 --- previous tool where it was.
 
 local Child = require("cosmic.child")
+local Clock = require("cosmic.clock")
 local Compress = require("cosmic.compress")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
@@ -257,7 +258,11 @@ local function test_a_refused_tree_and_no_other_leaves_the_mark(tmp: string)
     local code, said, marked = booted(unread)
     assert(code == 1 and not marked, said)
     local editor = rewriter(moving .. "/internal/build/thing.tl", bad, tmp .. "/next")
-    code, said, marked = booted(moving)
+    -- Again where this host gave the editor no turn between the stage's read and its end.
+    local deadline = Clock.monotonic_ns() + Clock.seconds(20)
+    repeat
+      code, said, marked = booted(moving)
+    until said:find("changed during the run", 1, true) ~= nil or Clock.monotonic_ns() > deadline
     assert(editor:close())
     assert(code == 1 and not marked, said)
     assert(said:find("thing.tl", 1, true) ~= nil, said)
