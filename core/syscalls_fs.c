@@ -713,6 +713,8 @@ COSMIC_SYSCALL(write, 4) {
     luaL_argcheck(L, most >= 0, 4, "count is negative");
     if ((lua_Unsigned)most < left) left = (size_t)most;
   }
+  /* The checked core's fault point fails a write as a full disk would. */
+  if (COSMIC_FAULT("write")) return cosmic_fail(L, ENOSPC);
   ssize_t put;
   COSMIC_RETRY(put, write(fd, data + start, left));
   if (put < 0) {
