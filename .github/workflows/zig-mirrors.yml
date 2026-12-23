@@ -8,7 +8,12 @@
   # drop (ci/zig_mirrors.tl). A stale list costs nothing unsafe, as each
   # download is held to bin/zig.pin's sha256, but a dropped mirror costs
   # an attempt and a new one goes unused.
+  #
+  # `copy` keeps this project's own copy of the pinned zig, which
+  # zig_fetch.tl asks before any mirror: it runs when a change of the pin
+  # lands, and each Monday again, so a copy that failed is made later.
   "on": {
+    push: {branches: ["main"], paths: ["bin/zig.pin", ".github/workflows/zig-mirrors.yml"]},
     schedule: [
       {cron: "47 6 * * 1"},
     ],
@@ -19,7 +24,7 @@
 
   jobs: {
     check: {
-      if: "github.repository == 'cosmic-lua/cosmic'",
+      if: "github.repository == 'cosmic-lua/cosmic' && github.event_name != 'push'",
       "runs-on": "ubuntu-24.04",
       "timeout-minutes": 10,
       steps: [
@@ -36,6 +41,38 @@
           "working-directory": "ci",
           env: {ZIG_FETCH: "${{ github.workspace }}/internal/build/zig_fetch.tl"},
           run: "cosmic-ci zig-mirrors",
+        },
+      ],
+    },
+
+    copy: {
+      # Main's copy alone holds the write token: a manual run of another
+      # branch would run that branch's ci/ with it.
+      if: "github.repository == 'cosmic-lua/cosmic' && github.ref == 'refs/heads/main' && github.ref_protected",
+      # To publish a release; nothing else.
+      permissions: {contents: "write"},
+      concurrency: {group: "zig-copy", "cancel-in-progress": false},
+      "runs-on": "ubuntu-24.04",
+      # Three tarballs of about 55 MB, from a server that may be slow.
+      "timeout-minutes": 90,
+      steps: [
+        {
+          uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", # v7.0.1
+          with: {"persist-credentials": false},
+        },
+        {
+          name: "bootstrap the pinned CI driver",
+          uses: "./.github/actions/cosmic-driver",
+        },
+        {
+          name: "publish the pinned zig's tarballs, where no release holds them",
+          "working-directory": "ci",
+          env: {
+            GH_TOKEN: "${{ github.token }}",
+            REPOSITORY: "${{ github.repository }}",
+            ZIG_PIN: "${{ github.workspace }}/bin/zig.pin",
+          },
+          run: "cosmic-ci zig-copy",
         },
       ],
     },
