@@ -7,8 +7,10 @@
 ---   `< in.txt`) goes through a pipe, which this process copies to or from the file while it waits on the program:
 ---   with Landlock given up, the program could reopen the file through /proc/self/fd for what it was not opened for.
 ---   Each stream gets a pipe of its own, so `> f 2>&1` keeps each stream's order but not their order between them.
---- * A pipe, a socket, a device and a file open for both are the program's as they are. A directory is refused, as
----   [`Child.start`] refuses it, and descriptors above 2 are handed only as the start's `fds` names them.
+--- * A pipe, a device, a file open for both and a socket are the program's as they are. A directory is refused,
+---   as [`Child.start`] refuses it, and so is, under "nest", a socket that can still reach a new address (any but a
+---   unix stream or seqpacket one that is connected or listening). Descriptors above 2 are handed only as the start's
+---   `fds` names them.
 ---
 --- The copy needs no other process, so any program can run one, a `cosmic build` one included. Once the program has
 --- ended, its outputs are copied until every holder of the pipe's other end has closed it: a descendant that left the
@@ -42,6 +44,8 @@ local POLL_MS <const> = 20
 
 --- Whether this process's descriptor `fd` may be handed as it is to a child that promises nest: not a regular file
 --- opened for less than reading and writing, which the child could open again for more through /proc/self/fd.
+--- TODO: relay a socket that [`Child.start`] refuses a nest child too, once a run is started with one as a standard
+--- stream (an inetd's, say): the copy takes a stream that never waits, which a socket is not.
 local function handable(fd: integer): boolean
   local st, _ = sys.fstat(fd)
   if st == nil or st.kind ~= "file" then return true end

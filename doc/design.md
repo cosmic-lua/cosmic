@@ -1806,8 +1806,9 @@ scoping. the scope holds a connect or send to an abstract name, not a
 bind: a held program with no network namespace of its own may bind a
 socket pair to a free name, which takes it from a host service that
 binds it later, and learns which names are taken (core/promises.c). a
-`nest` start has no Landlock domain, so no scope: its own network
-namespace (`offline`) is what keeps it from the host's names.
+`nest` start has no Landlock domain, so no scope. the filter lets it
+make a unix socket only in a network namespace of its own (`offline`),
+and the start refuses to hand it one that could still connect or send.
 intended: macOS reports them `skipped` by name. intended:
 every section reports `full`, `degraded`, or `skipped` from a
 conformance cell that ran, never from an ABI number. a Landlock ABI

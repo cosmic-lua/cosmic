@@ -315,7 +315,7 @@ int enforce_ruleset (int ruleset);
 
 _Noreturn int spawn_child (void *argument);
 
-int cosmic_whole_descriptor (int fd, int named, long abi, int inet, int unix_tmp, char *message, size_t room);
+int cosmic_whole_descriptor (int fd, int named, long abi, int inet, int unix_tmp, int nest, char *message, size_t room);
 
 bool root_shows_no_socket (char *const *resolved, const char *const *at, int count,
                            const int *source, int top);
