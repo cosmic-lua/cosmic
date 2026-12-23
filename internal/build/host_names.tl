@@ -290,12 +290,12 @@ function host_names.promised(promises: {string}, name: string): boolean
   return false
 end
 
--- TODO: infer requirements from the rest of a policy (the promise "nest"
--- is `nest`, a /proc grant is `proc`, `isolate` is `sandbox` and `userns`)
--- once a requirement can bind less than a whole module: inferred now, it
--- would make n/a off Linux every test of modules that run there today
--- (child_tool_test, syscalls_tool_test, declared_key_test and
--- declared_unenforced_test of ci/darwin-tests.txt). Split such modules first.
+-- A requirement is written, never inferred from the rest of a policy but for
+-- `loopback`: a grant says what a test may do, not what it cannot do without.
+-- Many modules that grant the call "nest", or hold the profile "proc", have
+-- tests that run where the host gives neither (macOS among them), and a
+-- requirement binds the whole module, so one inferred would keep them from
+-- running there. A test that alone needs a name goes in a module of its own.
 
 --- Whether `path` is /proc or beneath it, which a grant may name as a
 --- directory.
