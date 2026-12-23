@@ -179,7 +179,7 @@ local function mutation_run(root: string, asked: string, parsed: Flags.Parsed): 
   local absolute, absolute_trouble = Fs.absolute(file)
   if absolute == nil then
     log:complain("test: --mutate: " .. tostring(absolute_trouble))
-    return 2
+    return 5
   end
   if absolute:sub(1, #root + 1) ~= root .. "/" then
     log:complain("test: --mutate: " .. file .. " is not in the tree at " .. root)
@@ -220,7 +220,7 @@ local function options_of(argv: {string}): Read
   local root, root_trouble = Fs.absolute(".")
   if root == nil then
     log:complain("test: " .. tostring(root_trouble))
-    return { code = 1 }
+    return { code = 5 }
   end
   local parsed, parse_trouble = Flags.parse(argv, 2, assert(Verb.spec))
   if parsed == nil then
@@ -307,7 +307,7 @@ local function options_of(argv: {string}): Read
   local absent = TestSelection.absent(selectors, root)
   if #absent > 0 then
     log:complain(TestSelection.unmatched(absent, root))
-    return { code = 1 }
+    return { code = 5 }
   end
   local list = parsed.set["--list"] == true
   if list then

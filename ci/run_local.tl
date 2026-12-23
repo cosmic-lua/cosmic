@@ -348,22 +348,9 @@ local function execute(argv: {string}, program: string): integer
   local root = Fs.dirname(Fs.dirname((assert(Fs.absolute(program)))))
   local caller_env = current.env_all()
   local relaunch = assert(Proc.relaunch())
-  local resolver_argv: mut {string} = {}
-  local resolver_env: mut {string:string} = {}
-  fill(resolver_env, caller_env)
-  local resolver_fds: mut {integer:integer | string} = {}
-  for _, word in ipairs(relaunch.argv) do
-    resolver_argv[#resolver_argv + 1] = word
-  end
-  for name, value in pairs(relaunch.env) do
-    resolver_env[name] = value
-  end
-  for number, fd in pairs(relaunch.fds) do
-    resolver_fds[number] = fd
-  end
-  resolver_argv[#resolver_argv + 1] = "--standalone"
-  resolver_argv[#resolver_argv + 1] = root .. "/internal/build/paths.tl"
-  resolver_argv[#resolver_argv + 1] = root
+  local resolver_argv, resolver_env, resolver_fds = Proc.relaunch_command(
+    { "--standalone", root .. "/internal/build/paths.tl", root }, caller_env, nil, false)
+  if resolver_argv == nil then error(tostring(resolver_env)) end
   local named = assert(current.child_run(resolver_argv, { env = resolver_env, fds = resolver_fds,
     stdout = "capture", stderr = "capture", timeout_ns = Clock.seconds(30) }))
   successful(named, "build directory")
@@ -474,31 +461,18 @@ local function execute(argv: {string}, program: string): integer
     cosmic = tool
     assert(Fs.chmod(runtime.path, 0x1c9))
   end
-  -- Every invocation gets new tables; Proc.relaunch is cached.
   local function driven(tail: {string}, values?: {string:string}, input?: string, timeout_ns?: integer): Child.Result
-    local words: mut {string} = {}
-    for at, word in ipairs(relaunch.argv) do
-      if at == 1 and runtime.fd >= 0 then
-        words[#words + 1] = runtime.path .. "/core"
-      else
-        words[#words + 1] = word
-      end
+    local command, child_env, command_fds = Proc.relaunch_command(tail, values or env, nil, false)
+    if command == nil then error(tostring(child_env)) end
+    local words: mut {string} = { table.unpack(command) }
+    local fds: mut {integer:integer | string} = {}
+    for destination, given in pairs(command_fds) do
+      fds[destination] = given
     end
-    for _, word in ipairs(tail) do
-      words[#words + 1] = word
-    end
-    local child_env: mut {string:string} = {}
-    fill(child_env, values or env)
-    for name, value in pairs(relaunch.env) do
-      child_env[name] = value
-    end
-    local fds: mut {integer:integer} = {}
-    for destination, given in pairs(relaunch.fds) do
-      if destination == core_slot then
-        fds[destination] = runtime.fd
-      else
-        fds[destination] = given
-      end
+    -- The user the driver runs as reaches the copy of the core, not the one this process runs.
+    if runtime.fd >= 0 then
+      words[1] = runtime.path .. "/core"
+      if core_slot ~= nil then fds[core_slot] = runtime.fd end
     end
     local answer, why = current.child_run(words, { cwd = "/", env = child_env, fds = fds,
       credentials = credentials, input = input, stdout = "capture", stderr = "capture", timeout_ns = timeout_ns or Child.FOREVER })

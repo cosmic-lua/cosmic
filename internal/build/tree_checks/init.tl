@@ -54,7 +54,7 @@ local tree_ci = require("internal.build.tree_checks.ci")
 local tree_declares = require("internal.build.tree_checks.declares")
 local tree_docs = require("internal.build.tree_checks.docs")
 local tree_readers = require("internal.build.tree_checks.readers")
-local tree_tests = require("internal.build.tree_checks.tests")
+local tree_scans = require("internal.build.tree_checks.scans")
 local build_schema = require("internal.build.schema")
 local type Build = build_schema.Build
 
@@ -514,33 +514,18 @@ function tree_checks.whole(given: tree_checks.Whole): tree_checks.Found
   for _, line in ipairs(shown_examples(root, db, library)) do
     findings[#findings + 1] = "examples as shown: " .. line
   end
-  for _, line in ipairs(tree_ci.ci_testdata(root)) do
-    findings[#findings + 1] = "ci testdata: " .. line
+  -- What each check of a file's text found is kept in the build directory.
+  local memo, _ = Sqlite.open(build_paths.resolve(root).translate_check, { writable = true })
+  local core, _ = tree_checked.core_digest()
+  local declares = library
+  local declared = if declares ~= nil and core ~= nil then declares .. "\0" .. core else nil end
+  for _, line in ipairs(tree_scans.run(root, memo, declared)) do
+    findings[#findings + 1] = line
   end
   for _, line in ipairs(tree_ci.ci_requires(root)) do
     findings[#findings + 1] = "ci requires: " .. line
   end
-  for _, line in ipairs(tree_readers.package_readers(root)) do
-    findings[#findings + 1] = "package: " .. line
-  end
-  for _, line in ipairs(tree_readers.text_loaders(root)) do
-    findings[#findings + 1] = "loaders: " .. line
-  end
-  for _, line in ipairs(tree_readers.descriptor_senders(root)) do
-    findings[#findings + 1] = "sent descriptors: " .. line
-  end
-  for _, line in ipairs(tree_tests.test_returns(root)) do
-    findings[#findings + 1] = "early returns: " .. line
-  end
-  for _, line in ipairs(tree_tests.test_clones(root)) do
-    findings[#findings + 1] = "copied helpers: " .. line
-  end
-  for _, line in ipairs(tree_tests.undeclared_programs(root)) do
-    findings[#findings + 1] = "programs: " .. line
-  end
   local marks_began = Clock.monotonic_ns()
-  -- The markers each file holds are kept in the build directory, by the file's text.
-  local memo, _ = Sqlite.open(build_paths.resolve(root).translate_check, { writable = true })
   local marks = tree_checked.markers(root, memo)
   for _, line in ipairs(marks.lines) do
     findings[#findings + 1] = "markers: " .. line

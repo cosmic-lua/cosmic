@@ -17,7 +17,8 @@ run that gives a test's name alone needs the whole tree):
 The status is 4 when tests failed too. So a script that tries a changed
 tree (a mutation run) tells a change the checker refused from one a test
 caught. A refusal in a module that a named run does not need leaves the
-run at 0 or 1. So does a failure to read, stage or write. `cosmic build`,
+run at 0 or 1. With no failed test and no refused module, a failure to
+read, stage or write is 5. `cosmic build`,
 a file run, `-e` and `--standalone` exit 4 for the same reason. A program
 that returns 4 itself looks the same. `cosmic help exit` lists every
 status.
@@ -214,7 +215,7 @@ stands on another checkout's pass.
   A failure of the environment (no portable core, a build directory that
   cannot be made) removes no executable of its own. But a program refused
   in the same run has had its executable removed before the failure is
-  found. A failure to read, stage or write is status 1. It outranks the
+  found. A failure to read, stage or write is status 5. It outranks the
   refusal, which is named all the same.
 
   The Teal a template compiles to is written in the new grammar

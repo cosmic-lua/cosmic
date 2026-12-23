@@ -43,6 +43,8 @@ local OUTSIDE <const> = "netstack: a wait on a stack runs only in a task of Poll
 local GRANULARITY <const> = MS
 --- The RTO before any round trip is measured (RFC 6298 2.1).
 local INITIAL_RTO <const> = SECOND
+--- The least an RTO is past the round trip, as Linux and gVisor have it.
+local MIN_RTO <const> = 200 * MS
 --- The longest RTO, once backed off.
 local MAX_RTO <const> = 60 * SECOND
 --- How many retransmissions of one segment a connection makes before it
@@ -50,6 +52,12 @@ local MAX_RTO <const> = 60 * SECOND
 local MAX_RETRIES <const> = 12
 --- How many SYNs a connection sends in all before connecting fails.
 local MAX_SYNS <const> = 6
+--- How long an ACK of a lone segment waits for another to ride with.
+local DELAYED_ACK <const> = 40 * MS
+--- How long TIME-WAIT lasts, and FIN-WAIT-2 after a close: short, as
+--- tsnet's are, since a tunnel's peers rarely reuse a pair of ports at
+--- once.
+local TIME_WAIT <const> = SECOND
 --- How many times its own length TIME-WAIT may last, restarted by a
 --- peer re-sending its FIN: a peer cannot hold one forever.
 local MAX_TIME_WAITS <const> = 4
@@ -195,12 +203,6 @@ local record Options
   send_bytes: integer
   --- The MSS this end takes over IPv4, from the stack's MTU: 20 less over IPv6.
   mss: integer
-  --- How long TIME-WAIT lasts, and FIN-WAIT-2 after a close.
-  time_wait_ns: integer
-  --- The shortest RTO.
-  min_rto_ns: integer
-  --- How long an ACK of one segment may wait for a second.
-  delayed_ack_ns: integer
   --- How long a connection is quiet before a keepalive probe, and
   --- between probes; 0 for none.
   keepalive_ns: integer
@@ -337,7 +339,6 @@ local class Tcb
   mut srtt: integer
   mut rttvar: integer
   mut rto: integer
-  min_rto: integer
   mut retries: integer
   --- The segment being timed, and when it went, while one is.
   mut timing: boolean
@@ -416,8 +417,6 @@ local class Tcb
   --- one carried the FIN.
   mut unheard: integer
   mut fin_probed: boolean
-  time_wait: integer
-  delayed_ack: integer
 
   --- Why the connection failed: "" until it does. Set with CLOSED.
   mut failure: string
@@ -713,7 +712,7 @@ local class Tcb
     if self.ack_now then
       self:emit_ack()
     elseif self.unacked > 0 and self.delack_at == nil then
-      local at = now + self.delayed_ack
+      local at = now + DELAYED_ACK
       self.delack_at = at
       self:arm(at)
     end
@@ -759,7 +758,7 @@ local class Tcb
   --- Starts the timer that ends TIME-WAIT, or FIN-WAIT-2 after a close,
   --- again at `now`.
   function restart_wait(self, now: integer)
-    local at = now + self.time_wait
+    local at = now + TIME_WAIT
     self.wait_at = at
     self:arm(at)
   end
@@ -800,7 +799,7 @@ local class Tcb
   --- the peer delays may come that much later, and a timer that never
   --- waits for one never learns so.
   function estimate(self)
-    self.rto = math.min(self.srtt + math.max(self.min_rto, 4 * self.rttvar), MAX_RTO)
+    self.rto = math.min(self.srtt + math.max(MIN_RTO, 4 * self.rttvar), MAX_RTO)
     self.backed = false
   end
 
@@ -1476,7 +1475,7 @@ local class Tcb
     -- for any FIN, or a peer could keep it as long as it liked.
     local behind = diff(s.ack, self.snd_nxt)
     if self.state == "TIME-WAIT" and flags & FIN ~= 0 and flags & ACK ~= 0 and (behind == 0 or behind == -1) and
-        off + size == -1 and now - self.wait_since <= (MAX_TIME_WAITS - 1) * self.time_wait then
+        off + size == -1 and now - self.wait_since <= (MAX_TIME_WAITS - 1) * TIME_WAIT then
       self:restart_wait(now)
     end
     local again = size > 0 or flags & FIN ~= 0
@@ -2012,13 +2011,13 @@ function tcp.new(link: Link, key: string, source: string, source_port: integer, 
     tlp_end = -1, tlp_again = false, tlp_due = 0, backed = false, guessed = false, tlp_backoff = 0, cwnd = 10 * default, ssthresh = math.maxinteger,
     limited_at = iss, avoided = 0,
     dupacks = 0, recovering = false, recover = iss, srtt = 0, rttvar = 0, rto = INITIAL_RTO,
-    min_rto = opts.min_rto_ns, retries = 0, timing = false, rtt_seq = 0, rtt_at = 0,
+    retries = 0, timing = false, rtt_seq = 0, rtt_at = 0,
     irs = 0, rcv_nxt = 0, rcv_adv = 0, rcv_at = 0, recv = {}, recv_from = {}, recv_to = {}, recv_first = 1, recv_last = 0,
     recv_len = 0, receive_bytes = opts.receive_bytes, ooo_at = {}, ooo_data = {}, ooo_bytes = 0, ooo_fin = nil, ooo_last = -1,
     fin_received = false, read_shut = false, released = false, unacked = 0, ack_now = false,
     rto_at = nil, persist_at = nil, delack_at = nil, wait_at = nil, keep_at = nil, stalled_at = nil, reo_at = nil, tlp_at = nil, heard_at = 0, probes = 0,
     keepalive = opts.keepalive_ns, wait_since = 0, challenged_at = nil, persist_backoff = 0, unheard = 0, fin_probed = false,
-    time_wait = opts.time_wait_ns, delayed_ack = opts.delayed_ack_ns, failure = "", waiters = Poll.waiters(OUTSIDE), queued = false,
+    failure = "", waiters = Poll.waiters(OUTSIDE), queued = false,
   }
   return tcb
 end

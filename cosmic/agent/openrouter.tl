@@ -23,19 +23,24 @@
 --- sound in a tool's result goes in a user message after the results,
 --- since a message of role tool holds words.
 ---
---- There is no server-side compaction. Before a request that would read
---- more than three fifths of the model's context, and at most 150k tokens
---- ([`OpenRouter.compact_at`]), the model sums up the conversation by a
---- request of its own (no tool called), the next request sends that
---- summary, as a user message, in place of all but the newest step (the
---- last prompt, or the last calls and their results), and its reply is
---- kept headed by it as a compaction block, as the Messages API's server
---- keeps its own. A request after one sends the summary, that step and
---- what came since. The context is read once a run from OpenRouter's list
---- of the model's endpoints; where it cannot be (a router such as
---- openrouter/auto has no one context), the limit is 100k tokens. A step
---- larger than the context still fails, with the provider's own words, and
---- so does a session gone on with whose history is.
+--- There is no server-side compaction. Before a request that would
+--- read more than three fifths of the model's context, and at most
+--- 150k tokens ([`OpenRouter.compact_at`]), the model sums up the
+--- conversation by a request of its own (no tool called). The summary
+--- is kept as a message of its own, a compaction block, as the
+--- Messages API's server makes them, and each request after it sends
+--- it, as a user message, in place of all but the newest step (the
+--- last prompt, or the last calls and their results) and what came
+--- since. Where the conversation leaves no room in the context for a
+--- summary of 8000 tokens, or a summary was refused or cut off, it
+--- covers fewer of the oldest steps, and the next request sends the
+--- rest whole. Where that does not fit either, by the count here or
+--- as the provider says, further summaries each cover the one before
+--- and the steps after it. The context is read once a run from
+--- OpenRouter's list of the model's endpoints; where it cannot be (a
+--- router such as openrouter/auto has no one context), the limit is
+--- 100k tokens. A step that leaves no room for a summary of it in the
+--- context still fails, with the provider's own words.
 ---
 --- There is no cache warming. The cache is the provider's: OpenAI's,
 --- DeepSeek's and the like cache on their own. Anthropic's models cache
