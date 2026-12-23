@@ -187,7 +187,7 @@ function DerpMap.decode(value: string | Json.Value): (DerpMap.Map) | (nil, Failu
   if o == nil then return nil, Failure.new("derp_map: the DERP map is not an object") end
   local read = without_null_regions(o)
   local wire, bad = MAP_SHAPE:into(read)
-  if wire == nil then return nil, Failure.new("derp_map: the DERP map does not fit: " .. bad) end
+  if wire == nil then return nil, Failure.within(bad, "derp_map: the DERP map does not fit") end
   local home_params: DerpMap.HomeParams? = nil
   local home = wire.HomeParams
   if home ~= nil then

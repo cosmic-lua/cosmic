@@ -664,7 +664,7 @@ local function json_error(text: string): Types.FieldError
 end
 
 --- The fields a JSON body's errors name, each with its code, in order.
-local function json_errors<T>(text: string, typed: Shape.Typed<T>): string
+local function json_errors<T is Some>(text: string, typed: Shape.Typed<T>): string
   local named: mut {string} = {}
   with_request("POST", { body = text, content_type = "application/json" }, function(req: Web.Request)
     for _, e in ipairs(assert(Input.json_into(req, typed).invalid).errors) do
@@ -719,12 +719,12 @@ local function test_a_json_body_reports_where_it_failed()
 end
 
 --- A record of no declared shape, as the typed value of the JSON body binder: `spec` checks, and nothing describes fields.
-local function typed_by<T>(name: string, spec: Shape.Spec<T>): Shape.Typed<T>
-  local function into(_self: Shape.Typed<T>, _value: any): T?, string
-    return nil, ""
+local function typed_by<T is Some>(name: string, spec: Shape.Spec<T>): Shape.Typed<T>
+  local function into(_self: Shape.Typed<T>, _value: any): (T) | (nil, Failure)
+    return nil, Failure.new("not asked")
   end
-  local function decode_into(_self: Shape.Typed<T>, _text: string, _opts?: Json.DecodeOptions): T?, string
-    return nil, ""
+  local function decode_into(_self: Shape.Typed<T>, _text: string, _opts?: Json.DecodeOptions): (T) | (nil, Failure)
+    return nil, Failure.new("not asked")
   end
   local function strict(self: Shape.Typed<T>): Shape.Typed<T>
     return self

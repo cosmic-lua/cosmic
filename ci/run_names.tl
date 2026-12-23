@@ -41,7 +41,7 @@ function RunNames.names(): RunNames.Names
   local text, why = Fs.read(path)
   assert(text ~= nil, why)
   local decoded, trouble = DATA:decode_into(text)
-  assert(decoded ~= nil, path .. ": " .. trouble)
+  assert(decoded ~= nil, path .. ": " .. tostring(trouble))
   read.data = decoded
   return decoded
 end

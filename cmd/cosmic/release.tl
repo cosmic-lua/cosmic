@@ -519,7 +519,9 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
       local refs_value, refs_why = Github.get(token, repo, refs_path, github)
       if refs_value == nil then return nil, {}, why_failed(assert(refs_why)) end
       local refs, refs_trouble = Shape.into(refs_value, REFS)
-      if refs == nil then return nil, {}, refs_path .. ": no list of refs: " .. refs_trouble end
+      if refs == nil then
+        return nil, {}, refs_path .. ": no list of refs: " .. tostring(refs_trouble)
+      end
       local by_commit: mut {string:mut {string}} = {}
       local order: mut {string} = {}
       for _, ref in ipairs(refs) do
@@ -574,7 +576,9 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
       local value, why = Github.get(token, repo, path, github)
       if value == nil then return nil, why_failed(assert(why)) end
       local commits, shape_trouble = Shape.into(value, HISTORY)
-      if commits == nil then return nil, path .. ": no list of commits: " .. shape_trouble end
+      if commits == nil then
+        return nil, path .. ": no list of commits: " .. tostring(shape_trouble)
+      end
       for _, commit in ipairs(commits) do
         -- History that grew between two pages' requests repeats a commit.
         local commit_tags = tagged[commit.sha]
@@ -680,7 +684,7 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
   end
   local source, decode_trouble = Shape.decode_into(source_text, SOURCE.spec)
   if source == nil then
-    return fail(release.tag .. ": source.json is no source record: " .. decode_trouble)
+    return fail(release.tag .. ": source.json is no source record: " .. tostring(decode_trouble))
   end
   if source.commit ~= release.commit then
     return fail(release.tag .. ": source.json names commit " .. source.commit)

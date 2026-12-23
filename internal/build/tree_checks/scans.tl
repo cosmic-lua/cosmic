@@ -28,6 +28,9 @@ local FILE_CHECKS: {FileCheck} = {
   { word = "loaders", of = function(file: string, text: string): {string}
     return tree_readers.text_loaders(file, text)
   end },
+  { word = "cache names", of = function(file: string, text: string): {string}
+    return tree_readers.cache_names(file, text)
+  end },
   { word = "sent descriptors", of = function(file: string, text: string): {string}
     return tree_readers.descriptor_senders(file, text)
   end },

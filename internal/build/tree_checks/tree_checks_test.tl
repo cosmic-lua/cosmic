@@ -269,6 +269,46 @@ local function test_a_build_directory_spelled_by_hand_is_refused(dir: string)
   assert(#found == 1 and found[1]:find("^internal/build/says%.tl: excused") ~= nil, table.concat(found, "\n"))
 end
 
+--- A shared cache that `cosmic cache` does not know is refused, whether its name is given to the call or to a function
+--- that passes it on, and so are a name that is no literal and the function under another name. A comment, a string, a
+--- declaration, another function and a test are not.
+local function test_a_shared_cache_cosmic_cache_does_not_know_is_refused()
+  local passers: {string: {string}} = { ["internal/build/passes.tl"] = { "located" } }
+  local function found(file: string, ...: string): string
+    local lines = tree_readers.cache_names(file, source(...), { "listed" }, passers)
+    return (table.concat(lines, "\n"):gsub("[^\n]*:(%d+): ([^\n]*)", function(line: string, why: string): string
+      return line .. (why:match("^makes the shared cache (%S+),") or why:match("^(%l+)") or "?")
+    end))
+  end
+  local plain = found("internal/build/keeps.tl",
+    "local a, _ = Fs.cache_dir(\"listed\") -- Fs.cache_dir(said)",
+    "local b, _ = Fs.cache_dir(\"new\", { make = false })",
+    "local cache_dir = Fs.cache_dir",
+    "local c, _ = cache_dir ('newer')",
+    "local function at(): string? local d, _ = Fs.cache_dir(\"inner\") return d end",
+    "local e = Fs.program_cache_dir(\"program\") .. \"Fs.cache_dir(said)\"",
+    "local f, _ = Fs.cache_dir(tool)",
+    "local make = Fs.cache_dir",
+    "local ok = pcall(Fs.cache_dir, \"new\")",
+    "local g, _ = Fs.cache_dir(\"listed\" .. tool)",
+    "local h = shared_sqlite.location(variable, \"base\", \"file.db\")",
+    "local i = shared_sqlite.location(variable, tool, \"file.db\")",
+    "local j = shared_sqlite.location(pick(a, \"listed\"), \"nested\", \"file.db\")",
+    "local k = pcall(cache_dir, \"new\")")
+  assert(plain == "2new\n4newer\n5inner\n7asks\n8takes\n9takes\n10asks\n11base\n12asks\n13nested\n14takes", plain)
+  local passing = found("internal/build/passes.tl",
+    "local function located(variable: string, tool: string): string?",
+    "  local made, _ = Fs.cache_dir(tool)",
+    "  return made",
+    "end",
+    "return { a = located(\"V\", \"listed\"), b = located(\"V\", \"newest\") }")
+  assert(passing == "5newest", passing)
+  local declared = found("cosmic/fs.tl", "function Fs.cache_dir(tool: string): string",
+    "  return tool", "end", "local function cache_dir(): string return \"\" end", "local a = cache_dir()")
+  assert(declared == "", declared)
+  assert(found("internal/build/keeps_test.tl", "local a, _ = Fs.cache_dir(\"new\")") == "")
+end
+
 --- A function whose doc comment names the command it stands in for is
 --- what `cosmic docs <command>` shows first; one whose doc comment
 --- stopped naming it is refused.

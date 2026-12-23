@@ -28,7 +28,7 @@ Typed.no_body = NO_BODY
 
 --- What a handler is given for a slot the route does not read: the empty
 --- [`Web.None`] its spec builds from no fields.
-local function absent<T>(spec: Shape.Typed<T>): T
+local function absent<T is Some>(spec: Shape.Typed<T>): T
   return (must(spec:into({}))) -- checked: literal_needs_type
 end
 
@@ -40,7 +40,7 @@ local BODY_METHODS <const>: {string:boolean} = { POST = true, PUT = true, PATCH 
 --- default.
 --- @param t Shape.Typed<B> The body's record and spec
 --- @return Types.Body<B> The slot
-function Typed.json_body<B>(t: Shape.Typed<B>): Types.Body<B>
+function Typed.json_body<B is Some>(t: Shape.Typed<B>): Types.Body<B>
   return { kind = "json", typed = t }
 end
 
@@ -48,7 +48,7 @@ end
 --- cosmic.web.input.
 --- @param t Shape.Typed<B> The body's record and spec
 --- @return Types.Body<B> The slot
-function Typed.form_body<B>(t: Shape.Typed<B>): Types.Body<B>
+function Typed.form_body<B is Some>(t: Shape.Typed<B>): Types.Body<B>
   return { kind = "form", typed = t }
 end
 
@@ -67,7 +67,7 @@ end
 -- section 4 has it, once cosmic.shape can carry a marker kind a
 -- `record_of` field may name; until then a handler reads the files from
 -- `Input.multipart(req)`.
-function Typed.multipart_body<B>(t: Shape.Typed<B>): Types.Body<B>
+function Typed.multipart_body<B is Some>(t: Shape.Typed<B>): Types.Body<B>
   return { kind = "multipart", typed = t }
 end
 
@@ -77,7 +77,7 @@ end
 --- @param query Shape.Typed<Q> The query
 --- @param body Types.Body<B> The body
 --- @return Types.Input<P,Q,B> The bundle
-function Typed.input<P,Q,B>(path: Shape.Typed<P>, query: Shape.Typed<Q>, body: Types.Body<B>): Types.Input<P,Q,B>
+function Typed.input<P is Some, Q is Some, B is Some>(path: Shape.Typed<P>, query: Shape.Typed<Q>, body: Types.Body<B>): Types.Input<P,Q,B>
   return { path = path, query = query, body = body }
 end
 
@@ -164,8 +164,8 @@ end
 --- @param input Types.Input<P,Q,B> The slots, from [`Web.input`]
 --- @param fn function(Types.Request, P, Q, B): Types.Response The handler
 --- @return Types.TypedHandler What a route takes as its handler
-function Typed.typed<P,Q,B>(input: Types.Input<P,Q,B>,
-                            fn: function(Types.Request, P, Q, B): Types.Response): Types.TypedHandler
+function Typed.typed<P is Some, Q is Some, B is Some>(input: Types.Input<P,Q,B>,
+                                                      fn: function(Types.Request, P, Q, B): Types.Response): Types.TypedHandler
   local has_path = not rawequal(input.path, NONE)
   local has_query = not rawequal(input.query, NONE)
   local kind = input.body.kind

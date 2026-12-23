@@ -402,7 +402,7 @@ local record Types
 
   --- A route's body slot: see [`Web.json_body`], [`Web.form_body`] and
   --- [`Web.multipart_body`].
-  record Body<B>
+  record Body<B is Some>
     --- "json", "form", "multipart" or "none".
     kind: string
     --- The body's spec.
@@ -411,7 +411,7 @@ local record Types
 
   --- A route's three slots, which [`Web.typed`] binds before the
   --- handler runs: see [`Web.input`].
-  record Input<P,Q,B>
+  record Input<P is Some, Q is Some, B is Some>
     --- The path parameters' spec.
     path: Shape.Typed<P>
     --- The query's spec.

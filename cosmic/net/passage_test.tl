@@ -57,6 +57,99 @@ local function test_a_dialled_connection_names_its_peer()
   end)
 end
 
+--- A loop that always has a connection to take can be cancelled, and
+--- loses none of those it has not taken.
+local function test_a_busy_accept_loop_can_be_cancelled()
+  Poll.run(function()
+    local gate <close> = assert(Passage.open())
+    local listener <close> = child_side(gate)
+    gate:started()
+    local near: mut {Net.Conn} = {}
+    for _ = 1, 10 do
+      local conn = assert(gate:dial())
+      near[#near + 1] = conn
+    end
+    local kind, taken = "", 0
+    local task = Poll.spawn(function()
+      while taken < #near do
+        local conn, why = listener:accept()
+        if conn == nil then
+          kind = why.kind
+          return
+        end
+        taken = taken + 1
+        assert(conn:close())
+        -- Work that waits for nothing, longer in all than a task may hold the run.
+        local began = Clock.monotonic_ns()
+        while Clock.monotonic_ns() - began < Clock.ms(10) do end
+      end
+    end)
+    while taken == 0 do
+      assert(Clock.sleep(0))
+    end
+    task:cancel()
+    assert(task:join())
+    assert(kind == "cancelled", kind)
+    for _ = taken + 1, #near do
+      assert(assert(listener:accept(0)):close())
+    end
+    for _, conn in ipairs(near) do
+      assert(conn:close())
+    end
+  end)
+end
+
+--- An accept whose wait has ended, but that is cancelled before it goes on, leaves what came.
+local function test_an_accept_cancelled_as_one_comes_leaves_it()
+  Poll.run(function()
+    local gate <close> = assert(Passage.open())
+    local listener <close> = child_side(gate)
+    gate:started()
+    local tasks: mut {Poll.Task} = {}
+    -- Waits first on what accept waits on, so it goes on first.
+    local canceller = Poll.spawn(function()
+      assert(Poll.readable(listener.socket:fd()))
+      tasks[1]!:cancel()
+    end)
+    local kind = "took one"
+    local task = Poll.spawn(function()
+      local conn, why = listener:accept()
+      if conn == nil then kind = why.kind end
+    end)
+    tasks[#tasks + 1] = task
+    assert(Clock.sleep(Clock.ms(1)))
+    local near = assert(gate:dial())
+    assert(canceller:join() and task:join())
+    assert(kind == "cancelled", kind)
+    assert(assert(listener:accept(0)):close() and near:close())
+  end)
+end
+
+--- An accept cancelled while it reads an opening line says so.
+local function test_an_accept_cancelled_in_an_opening_line_fails_cancelled()
+  Poll.run(function()
+    local gate <close> = assert(Passage.open())
+    local listener <close> = child_side(gate)
+    gate:started()
+    local pair = assert(raw.pair())
+    local near, far = pair[1]!, pair[2]!
+    assert(raw.sendfds(gate.mine:fd(), { far:fd() }))
+    local kind = "took one"
+    local task = Poll.spawn(function()
+      local conn, why = listener:accept()
+      if conn == nil then kind = why.kind end
+    end)
+    -- The listener's word that it took the end: it waits for the line now.
+    assert(Poll.readable(gate.mine:fd()))
+    task:cancel()
+    assert(task:join())
+    assert(kind == "cancelled", kind)
+    assert(far:close())
+    assert(raw.recv(near:fd(), 1) == "", "the connection taken was left open")
+    assert(near:close())
+  end)
+end
+
 --- The starter holds each end it sent until the child says it took it
 --- (macOS shuts a socket in flight that no process holds), and lets go
 --- then; a child that writes anything but that word is gone.

@@ -522,24 +522,30 @@ function protocol.message_of(body: string): protocol.Message?, string
   end
   local message, invalid = Shape.into(decoded, MESSAGE.spec)
   if message == nil then
-    return nil, protocol.failure("null", protocol.INVALID_REQUEST, "not a message: " .. invalid)
+    return nil, protocol.failure("null", protocol.INVALID_REQUEST, "not a message: " .. tostring(invalid))
   end
   return message, ""
 end
 
 --- The params of a `textDocument/` method, or nil and why they do not fit.
 function protocol.document_params(params: any): protocol.DocumentParams?, string
-  return DOCUMENT_PARAMS:into(params)
+  local found, why = DOCUMENT_PARAMS:into(params)
+  if found == nil then return nil, tostring(why) end
+  return found, ""
 end
 
 --- The params of `completionItem/resolve`, or nil and why they do not fit.
 function protocol.resolve_params(params: any): protocol.ResolveParams?, string
-  return RESOLVE_PARAMS:into(params)
+  local found, why = RESOLVE_PARAMS:into(params)
+  if found == nil then return nil, tostring(why) end
+  return found, ""
 end
 
 --- The params of `initialize`, or nil and why they do not fit.
 function protocol.initialize_params(params: any): protocol.InitializeParams?, string
-  return INITIALIZE_PARAMS:into(params)
+  local found, why = INITIALIZE_PARAMS:into(params)
+  if found == nil then return nil, tostring(why) end
+  return found, ""
 end
 
 return protocol
