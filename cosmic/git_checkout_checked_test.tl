@@ -1,6 +1,6 @@
 --- cosmic.git's checkout against I/O failures the checked core's fault
---- points make: a write or a rename that fails as on a full
---- disk, while the writes are staged and after. Another core has no fault points, so
+--- points make: a write or a rename that fails as on a full disk, while
+--- the files are staged and after. Another core has no fault points, so
 --- this module requires `checked`.
 
 local Codec = require("cosmic.codec")
@@ -16,6 +16,10 @@ local WHO <const>: Git.Person = { name = "Test", email = "test@example.com", tim
 
 local loose = GitFixture.loose
 local loose_commit = GitFixture.loose_commit
+
+--- The writes a fast-forward makes before it stages a file: the ref's lock
+--- and ORIG_HEAD's.
+local LOCK_WRITES <const> = 2
 
 --- The worktree holds the files of `oid` and nothing else, status clean.
 local function matches(repo: Git.Repo, root: string, oid: string)
@@ -54,17 +58,18 @@ local function two_commits(tmp: string): (Git.Repo, string, string, string)
 end
 
 --- A write that fails while the files are staged (each is one write)
---- changes nothing: what was staged before it, and the
---- directory made for d/e.txt, are taken out, a.txt keeps its text, the
---- removal never runs, and HEAD and the index stay.
+--- changes nothing: what was staged before it, and the directory made for
+--- d/e.txt, are taken out, a.txt keeps its text, the removal never runs,
+--- and HEAD and the index stay.
 local function test_a_failure_while_staging_changes_nothing(tmp: string)
   local repo, root, first, later = two_commits(tmp)
   for skip = 0, 2 do
-    testing.fail_at("write", skip)
+    testing.fail_at("write", LOCK_WRITES + skip)
     local got, why = repo:fast_forward(later, WHO)
     assert(not testing.fail_at(), "staged write " .. tostring(skip) .. " was never made")
     assert(got == nil, "the fast-forward did not fail at staged write " .. tostring(skip))
-    assert(tostring(why):find("No space", 1, true) ~= nil or tostring(why):find("space", 1, true) ~= nil, tostring(why))
+    assert(tostring(why):find("space", 1, true) ~= nil, tostring(why))
+    assert(tostring(why):find(".cosmic-checkout-", 1, true) ~= nil, "no staged write failed: " .. tostring(why))
     assert(repo:head() == first)
     matches(repo, root, first)
   end
@@ -121,16 +126,17 @@ local function test_a_file_that_becomes_a_directory_is_staged(tmp: string)
     { "40000", "g", g } }, first)
   -- Four staged writes: a.txt, f/b.txt, f/c/d.txt and g/y.
   for skip = 0, 3 do
-    testing.fail_at("write", skip)
-    local got, _ = repo:fast_forward(later, WHO)
+    testing.fail_at("write", LOCK_WRITES + skip)
+    local got, why = repo:fast_forward(later, WHO)
     assert(not testing.fail_at(), "staged write " .. tostring(skip) .. " was never made")
     assert(got == nil and repo:head() == first, "the fast-forward did not fail at staged write " .. tostring(skip))
+    assert(tostring(why):find(".cosmic-checkout-", 1, true) ~= nil, "no staged write failed: " .. tostring(why))
     matches(repo, root, first)
     no_staged_name(root)
   end
   -- Four swaps (the first and those into staged directories), then each
   -- staged directory's: f's, then g's.
-  for _, skip in ipairs({ 0, 1, 2, 3, 4, 5 }) do
+  for skip = 0, 5 do
     testing.fail_at("renameat", skip)
     local got, _ = repo:fast_forward(later, WHO)
     assert(not testing.fail_at(), "rename " .. tostring(skip) .. " was never made")

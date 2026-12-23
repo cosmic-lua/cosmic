@@ -74,10 +74,9 @@ local record testing
   --- does not say leaves it, so the entry is asked with an lstat.
   --- "renameat" fails a rename and "write" a [`sys.write`] as a full disk
   --- would (ENOSPC), and "pread" a [`sys.pread`] as a failing disk would
-  --- (EIO). "spawn_pair_room"
-  --- leaves an unveiled start no room to record its init, as a nested
-  --- start that took the last would (core/spawn.c). "map_root" refuses
-  --- a start by root of a user namespace not the host's the map of its
+  --- (EIO). "spawn_pair_room" leaves an unveiled start no room to record
+  --- its init, as a nested start that took the last would (core/spawn.c).
+  --- "map_root" refuses a start by root of a user namespace not the host's the map of its
   --- root, as the kernel does once it gave CAP_SETFCAP up, so the child's
   --- user stays unmapped and its start fails (core/sandbox_root.c).
   --- "TIOCSWINSZ" fails a [`sys.setwinsize`] (EIO), and "restore_dumpable"
