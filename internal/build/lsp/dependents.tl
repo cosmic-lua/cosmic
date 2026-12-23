@@ -74,10 +74,11 @@ function dependents.new(): Queue
   return { due = {}, waiting = {}, queued = {}, served = {}, keying = {}, closing = {}, checked = 0 }
 end
 
---- The markers of `text` that hold an error of its scopes or its
---- declarations ([`internal.build.markers`]), each to its line's end and
---- numbered by its line. One inside a function's body is among them, though
---- no dependent is told of it; `checked` and `untyped` ones alone are not.
+--- The comments of `text` that name a marker of its scopes or its
+--- declarations ([`internal.build.markers`]), each from the line's first `--`,
+--- since the words before a marker say whether it is one, and numbered by
+--- its line. More are among them than hold an error a dependent is told of:
+--- one inside a function's body, the words in a string.
 local function held_by(text: string): string
   if not text:find("-- declared:", 1, true) and not text:find("-- scoped:", 1, true) then
     return ""
@@ -86,10 +87,8 @@ local function held_by(text: string): string
   local n = 0
   for line in text:gmatch("[^\n]*") do
     n = n + 1
-    local first = math.min(line:find("-- declared:", 1, true) or math.maxinteger,
-      line:find("-- scoped:", 1, true) or math.maxinteger)
-    if first <= #line then
-      out[#out + 1] = tostring(n) .. ":" .. line:sub(first)
+    if line:find("-- declared:", 1, true) or line:find("-- scoped:", 1, true) then
+      out[#out + 1] = tostring(n) .. ":" .. line:sub(line:find("--", 1, true) or 1)
     end
   end
   return table.concat(out, "\n")

@@ -115,10 +115,12 @@ local function test_a_change_of_a_marker_of_a_declaration_checks_the_dependents_
     { change(root, "helper.tl", holding("")) },
     { change(root, "helper.tl", holding(" -- checked: map_field")) },
     { change(root, "helper.tl", holding(" -- declared: thread_type")) },
+    -- One dash more makes it a doc comment, which is no marker.
+    { change(root, "helper.tl", holding(" --- declared: thread_type")) },
   }, function(_after: integer) end, nil, (assert(tree.built_from(root))))
   local told = told_main(ran)
-  assert(told:find("[][helper is refused (helper.tl:2:", 1, true) == 1 and told:sub(-3) == "][]", told)
-  assert(ran.dependents == 2, tostring(ran.dependents))
+  assert(told:find("^%[%]%[helper is refused %(helper%.tl:2:[^\n]*%]%[%]%[helper is refused %(helper%.tl:2:") ~= nil, told)
+  assert(ran.dependents == 3, tostring(ran.dependents))
 end
 
 --- Whether the request was sent.
