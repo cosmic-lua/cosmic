@@ -69,7 +69,7 @@ local raw_cipher = require("internal.cosmic.cipher")
 local raw_sign = require("internal.cosmic.sign")
 
 --- The algorithm of a key.
-local enum Alg
+local enum Algorithm
   "ed25519"
   "p256"
   "rsa"
@@ -101,7 +101,7 @@ local record MlDsa
 end
 
 --- The parameter set of each ML-DSA algorithm.
-local MLDSA <const>: {Alg: MlDsa} = {
+local MLDSA <const>: {Algorithm: MlDsa} = {
   ["ml-dsa-44"] = { level = 44, public_size = 1312, oid = "2.16.840.1.101.3.4.3.17" },
   ["ml-dsa-65"] = { level = 65, public_size = 1952, oid = "2.16.840.1.101.3.4.3.18" },
   ["ml-dsa-87"] = { level = 87, public_size = 2592, oid = "2.16.840.1.101.3.4.3.19" },
@@ -131,7 +131,7 @@ end
 --- anyone.
 local class Public
   --- Its algorithm.
-  alg: Alg
+  alg: Algorithm
   --- The key's bytes: the 32 bytes of an Ed25519 or X25519 key, the
   --- 65-byte uncompressed point of a P-256 key as SEC 1 spells it (the
   --- byte 0x04, then X and Y as 32 big-endian bytes each), the DER
@@ -292,7 +292,7 @@ end
 --- return.
 local class Secret
   --- Its algorithm.
-  alg: Alg
+  alg: Algorithm
   --- Its public key.
   public: Public
   --- Internal: the secret's bytes, as [`Key.secret`] takes them (for
@@ -435,7 +435,7 @@ local class Secret
 end
 
 local record Key
-  type Alg = Alg
+  type Algorithm = Algorithm
   type Public = Public
   type Secret = Secret
 
@@ -455,7 +455,7 @@ end
 
 --- The key of `alg` whose secret is `secret`, or nil and why it is
 --- refused.
-local function make(alg: Alg, secret: string): Secret?, string
+local function make(alg: Algorithm, secret: string): Secret?, string
   local function made(public: string, signer?: raw_sign.SigningKey): Secret
     return { alg = alg, secret = secret, signer = signer, public = { alg = alg, bytes = public } }
   end
@@ -481,8 +481,8 @@ local function make(alg: Alg, secret: string): Secret?, string
   return value, ""
 end
 
---- Raises unless `alg` is an algorithm of [`Key.Alg`].
-local function check_alg(alg: Alg)
+--- Raises unless `alg` is an algorithm of [`Key.Algorithm`].
+local function check_alg(alg: Algorithm)
   if alg ~= "ed25519" and alg ~= "p256" and alg ~= "rsa" and alg ~= "x25519" and MLDSA[alg] == nil and
       alg ~= "ml-kem-768" then
     error(("key: the algorithm is \"ed25519\", \"p256\", \"rsa\", \"x25519\", \"ml-dsa-44\", \"ml-dsa-65\", \"ml-dsa-87\" or \"ml-kem-768\", not %q"):format(tostring(alg)), 3)
@@ -497,7 +497,7 @@ end
 ---
 ---     local key = Key.generate("ed25519")
 ---     local big = Key.generate("rsa", { bits = 4096 })
-function Key.generate(alg: Key.Alg, opts?: Key.GenerateOptions): Key.Secret
+function Key.generate(alg: Key.Algorithm, opts?: Key.GenerateOptions): Key.Secret
   check_alg(alg)
   local bits = if opts == nil then nil else opts.bits end
   if bits ~= nil and alg ~= "rsa" then
@@ -534,7 +534,7 @@ end
 --- an algorithm not listed.
 ---
 ---     local key = assert(Key.secret("ed25519", (assert(Rand.entropy(32)))))
-function Key.secret(alg: Key.Alg, bytes: string): (Key.Secret) | (nil, Failure)
+function Key.secret(alg: Key.Algorithm, bytes: string): (Key.Secret) | (nil, Failure)
   check_alg(alg)
   local key, why = make(alg, bytes)
   if key == nil then return nil, Failure.new(why) end
@@ -551,7 +551,7 @@ end
 --- [`Public.verify`]. Raises on an algorithm not listed.
 ---
 ---     local public = assert(Key.public("ed25519", bytes))
-function Key.public(alg: Key.Alg, bytes: string): (Key.Public) | (nil, Failure)
+function Key.public(alg: Key.Algorithm, bytes: string): (Key.Public) | (nil, Failure)
   check_alg(alg)
   if (alg == "ed25519" or alg == "x25519") and #bytes ~= 32 then
     local name = if alg == "ed25519" then "Ed25519" else "X25519" end
@@ -643,7 +643,7 @@ end
 
 --- The ML-DSA algorithm whose object identifier, as DER, is `oid_der`,
 --- or nil.
-local function mldsa_of(oid_der: string): Alg?
+local function mldsa_of(oid_der: string): Algorithm?
   for alg, mldsa in pairs(MLDSA) do
     if Der.oid(mldsa.oid) == oid_der then return alg end
   end
@@ -655,7 +655,7 @@ end
 --- seed and the expanded key, when the expanded key is the one the seed
 --- of `alg` expands to, or nil and why. The expanded form alone holds no
 --- seed, and a key here is its seed.
-local function seed_of_private_key(alg: Alg, bytes: string): string?, string
+local function seed_of_private_key(alg: Algorithm, bytes: string): string?, string
   local name = if alg == "ml-kem-768" then "ML-KEM" else "ML-DSA" end
   local rfc = if alg == "ml-kem-768" then "RFC 9935's ML-KEM-PrivateKey" else "RFC 9881's ML-DSA-PrivateKey" end
   local whole = Der.read(bytes, 1)
@@ -728,7 +728,7 @@ local function pkcs8_secret(parts: {Der.Element}): Key.Secret?, string
     return sec1_key(inner.content, curve)
   end
   if oid_der == Der.oid(OID_ED25519) or oid_der == Der.oid(OID_X25519) then
-    local alg: Alg = if oid_der == Der.oid(OID_ED25519) then "ed25519" else "x25519" end
+    local alg: Algorithm = if oid_der == Der.oid(OID_ED25519) then "ed25519" else "x25519" end
     -- RFC 8410's CurvePrivateKey: the secret, an OCTET STRING inside the
     -- PrivateKeyInfo's own.
     local seed = Der.read(inner.content, 1)
@@ -737,7 +737,7 @@ local function pkcs8_secret(parts: {Der.Element}): Key.Secret?, string
     end
     return make(alg, seed.content)
   end
-  local mldsa: Alg? = if oid_der == Der.oid(OID_ML_KEM_768) then "ml-kem-768" else mldsa_of(oid_der) end
+  local mldsa: Algorithm? = if oid_der == Der.oid(OID_ML_KEM_768) then "ml-kem-768" else mldsa_of(oid_der) end
   if mldsa ~= nil then
     if parameters ~= nil then
       return nil, "key: an ML-DSA or ML-KEM key's algorithm has no parameters"

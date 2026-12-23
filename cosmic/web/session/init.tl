@@ -212,7 +212,7 @@ local record Session
     --- The pending messages, removed: each is shown once.
     take_flashes: function(Handle): {Flash}
     --- Whether the request came without a valid session.
-    is_new: function(Handle): boolean
+    fresh: function(Handle): boolean
     --- Whether what the session holds stays on the server
     --- ([`Store.on_server`]): false for a signed cookie, which the browser
     --- can read and which has little room.
@@ -499,7 +499,7 @@ local function make_handle(st: State): Session.Handle
       return out
     end,
     on_server = function(_: Session.Handle): boolean return st.opts.store.on_server == true end,
-    is_new = function(_: Session.Handle): boolean
+    fresh = function(_: Session.Handle): boolean
       ensure(st)
       return not st.valid
     end,

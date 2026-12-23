@@ -165,18 +165,18 @@ local function span(lines: {string}, first: integer, last: integer): {string}
 end
 
 --- Each line of the files `paths` that holds `pattern`, as `grep -n` finds them: in the order of `paths`, then of
---- lines. The pattern is a Lua pattern, or as `options.syntax` says: plain text, or a regular expression of
---- [`cosmic.regex`]. With `options.context`, each hit holds that many lines before and after it, as `grep -C` gives
+--- lines. The pattern is a Lua pattern, or as `opts.syntax` says: plain text, or a regular expression of
+--- [`cosmic.regex`]. With `opts.context`, each hit holds that many lines before and after it, as `grep -C` gives
 --- them. A malformed pattern is a failure.
 ---
 ---     for _, hit in ipairs(assert(Shell.grep("fn%(", files))) do print(hit.path, hit.line) end
 ---     local hits = assert(Shell.grep("TODO|FIXME", files, { syntax = "regex", context = 2 }))
-function Shell.grep(pattern: string, paths: {string}, options?: Shell.GrepOptions): (mut {Shell.Hit}) | (nil, Failure)
+function Shell.grep(pattern: string, paths: {string}, opts?: Shell.GrepOptions): (mut {Shell.Hit}) | (nil, Failure)
   local syntax: Shell.Syntax = "lua"
   local context = 0
-  if options ~= nil then
-    syntax = options.syntax or "lua"
-    context = options.context or 0
+  if opts ~= nil then
+    syntax = opts.syntax or "lua"
+    context = opts.context or 0
   end
   if context < 0 then
     return nil, Failure.new("grep: context is " .. tostring(context) .. "; give 0 or more")
@@ -230,16 +230,16 @@ end
 
 --- Replaces every match of `pattern` in the file `path` with `replacement`, as `sed -i 's/.../.../g'` does, line by
 --- line: `^` and `$` hold at each line's ends, a match spans no newline, and a `\r` before a newline stays. The
---- pattern is a Lua pattern (`%1` in the replacement is a capture), or as `options.syntax` says: plain text, both
+--- pattern is a Lua pattern (`%1` in the replacement is a capture), or as `opts.syntax` says: plain text, both
 --- pattern and replacement, or a regular expression of [`cosmic.regex`] (`$1` in the replacement is a group, as
 --- `sed -E` takes `\1`). How many it replaced; a file with none is not written. A malformed pattern is a failure, and
 --- so is a malformed replacement: at once for a regular expression, where a line matches for a Lua pattern.
 ---
 ---     local count = assert(Shell.sed("a.tl", "(%a+) = 1", "%1 = 2"))
 ---     local renamed = assert(Shell.sed("a.tl", "\\bold_name\\b", "new_name", { syntax = "regex" }))
-function Shell.sed(path: string, pattern: string, replacement: string, options?: Shell.SedOptions): (integer) | (nil, Failure)
+function Shell.sed(path: string, pattern: string, replacement: string, opts?: Shell.SedOptions): (integer) | (nil, Failure)
   local syntax: Shell.Syntax = "lua"
-  if options ~= nil then syntax = options.syntax or "lua" end
+  if opts ~= nil then syntax = opts.syntax or "lua" end
   local compiled: Regex.Pattern? = nil
   if syntax == "regex" then
     local made, why = Regex.compile(pattern)

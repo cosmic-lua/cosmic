@@ -187,7 +187,7 @@ function State.suite_rows(db: Sqlite.Handle): {State.SuiteRun}
     local texts: mut {string:string} = {}
     local figures: mut {string:integer} = {}
     for index, name in ipairs(SUITE_COLUMNS) do
-      if not cells:is_null(index) then
+      if cells:kind(index) ~= "null" then
         if integer_columns[name] == true then
           figures[name] = cells:integer(index)
         else
@@ -197,10 +197,10 @@ function State.suite_rows(db: Sqlite.Handle): {State.SuiteRun}
     end
     local column = #SUITE_COLUMNS + 1
     local held: string?
-    if not cells:is_null(column) then held = cells:text(column) end
+    if cells:kind(column) ~= "null" then held = cells:text(column) end
     local parts: mut {string:string} = {}
     for position, part in ipairs(KEY_PARTS) do
-      if not cells:is_null(column + position) then
+      if cells:kind(column + position) ~= "null" then
         parts[part.said] = cells:text(column + position)
       end
     end

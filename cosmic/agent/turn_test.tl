@@ -45,7 +45,7 @@ local function test_a_stream_that_fails_at_its_start_is_asked_for_once_more()
   assert(s:prompt("go"))
   assert(times() == 2 and #s.messages == 2)
   local rows = assert(db:rows("SELECT error, context FROM requests ORDER BY id"))
-  assert(#rows == 2 and rows[1]!:text(1):find("Overloaded", 1, true) ~= nil and rows[1]!:is_null(2) and rows[2]!:is_null(1))
+  assert(#rows == 2 and rows[1]!:text(1):find("Overloaded", 1, true) ~= nil and rows[1]!:null(2) and rows[2]!:null(1))
   local word = "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":" ..
     "{\"type\":\"text\",\"text\":\"\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\"," ..
     "\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"wo\"}}\n\n"

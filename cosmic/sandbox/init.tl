@@ -1370,13 +1370,13 @@ end
 --- so does a [`Child.start`] with a policy afterwards, since its child's
 --- profile would be a second one; a child started without one is held by
 --- this process's. Elsewhere it fails, saying so.
-function Sandbox.restrict(policy: Sandbox.Policy, options?: Sandbox.RestrictOptions): (true) | (nil, Failure)
+function Sandbox.restrict(policy: Sandbox.Policy, opts?: Sandbox.RestrictOptions): (true) | (nil, Failure)
   local merged, why = Sandbox.union(policy)
   if merged == nil then return nil, why end
   local trouble = not_in_process(merged)
   if trouble ~= "" then return denied(trouble) end
   local kept: mut {integer} = {}
-  for _, fd in ipairs(options and options.fds or {}) do
+  for _, fd in ipairs(opts and opts.fds or {}) do
     if math.type(fd) ~= "integer" or fd < 3 then
       return denied("fds names " .. tostring(fd) .. ", which is not a descriptor above 2")
     end

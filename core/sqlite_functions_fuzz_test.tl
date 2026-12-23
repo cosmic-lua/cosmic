@@ -33,7 +33,7 @@ local function value(sql: string, values: {Sqlite.Value}): string?, string
   if rows == nil then return nil, tostring(trouble) end
   assert(#rows == 1, sql .. ": " .. tostring(#rows) .. " rows")
   local row = first_row(rows)
-  if row:is_null(1) then return "NULL", "" end
+  if row:null(1) then return "NULL", "" end
   return (assert(row:as_text(1))), ""
 end
 

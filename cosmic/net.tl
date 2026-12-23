@@ -826,7 +826,7 @@ end
 --- number in the spelling the system writes a peer's in, never as a name,
 --- so `localhost` and `127.0.0.1.example` are not the loopback; a bare
 --- host string is read as [`Net.tcp`]'s is.
-function Net.is_loopback(address: Net.Address | string): boolean
+function Net.loopback(address: Net.Address | string): boolean
   local host: string
   if address is string then
     host = address
