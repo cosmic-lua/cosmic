@@ -755,12 +755,12 @@ end
 --- is replaced by the rebuilt tool running `argv` again and does not
 --- return. Returns nil where the tool is the tree's or the check was
 --- deferred, and otherwise the exit code of a check or a rebuild that
---- failed, or was deferred with a lean tool ([`reboot.lean_exit`]) running,
---- having said why on stderr: the tree is then left unchecked,
+--- failed, having said why on stderr: the tree is then left unchecked,
 --- as nothing this tool derives of it can be trusted. Where `root` is a
 --- project, the tool is held to the checkout it was built from, as
 --- [`reboot.stale_exit`] says: that is what is checked and rebuilt, and a
---- check deferred leaves the project staged by the tool as it is. `before_enter`,
+--- check deferred leaves the project staged by the tool as it is. With a
+--- lean tool ([`reboot.lean_exit`]) that is told on stderr, and 3 returned. `before_enter`,
 --- when given, is asked only once the rebuild has succeeded,
 --- immediately before the exec, and nothing is written for the
 --- successor earlier: it returns the environment entries the successor
@@ -778,16 +778,17 @@ function reboot.recheck(argv: {string}, root: string, seen?: reboot.Seen,
   entering = before_enter
   local code = reboot.stale_exit(argv, true, root, seen)
   entering = nil
-  -- A check that was made replaces a lean tool, so one that returned was deferred.
-  if code == nil and meta_of(writer.lean_key, seen) ~= nil then
-    log:complain("this tool is a lean one, without the docs among others, and could not be built again now: another run " ..
-        "holds the checkout it was built from, or that checkout is gone")
-    code = 3
-  end
   -- A root that can have no build directory (one the build home is in) stages nothing, so it needs no mark.
   if code ~= nil and directory ~= nil then unchecked_trees[directory] = true end
   -- A run that failed exits, which lets go of the rebuild lock it took; this process goes on.
   if code ~= nil then rebuild_lock.release() end
+  -- A check that is made replaces a lean tool, so this one was not. What the tool lacks is no code, so the project is
+  -- staged by it as it is.
+  if code == nil and meta_of(writer.lean_key, seen) ~= nil then
+    log:complain("this tool is a lean one, without the docs among others, and is not built again yet: another run may hold " ..
+        "the checkout it was built from, or that checkout may be gone")
+    return 3
+  end
   return code
 end
 
@@ -892,7 +893,7 @@ end
 --- there is no longer the one it runs (`replaced`) re-enters that
 --- tool too, rather than rebuild from an older one.
 ---
---- A re-entered run keeps `marker` as it was: a run a reboot entered
+--- A re-entered run keeps `marker` as it was, unless it let go of it: a run a reboot entered
 --- that waits on a rebuild that failed refuses rather than rebuild, so
 --- runs never rebuild one after another for good. The caller makes the
 --- `marker` refusal (`refusal`) before it comes here, so a run that
@@ -944,7 +945,7 @@ local function serialize(handle: work.Handle, root: string,
   end
   -- Released at once: the run entered below takes it again if it must.
   rebuild_lock.release()
-  log:complain(enter(out, argv, sys.environ()))
+  log:complain(enter(out, argv, running_in()))
   return 3
 end
 
@@ -1266,7 +1267,8 @@ end
 --- unchecked, a run in a project or one that finds the working database busy among them, may run with it. Waits
 --- for the rebuild lock and settles in the checkout the tool was built from ([`reboot.guard`]), re-entering `argv`.
 --- A `cosmic lsp` that goes on with a session is not brought here: it settles before the first message it was handed, by
---- [`reboot.recheck`], and until that goes well it tells the person and serves with what the tool has.
+--- [`reboot.recheck`], which waits for another run that is building this checkout's own tree, and where it is not made it
+--- tells the person and serves with what the tool has.
 --- Nil for a tool that is not lean, or for `--version`, which reads only the file the tool runs from and so runs on
 --- a lean tool whose settle the tree refuses; else the exit code, having said why.
 function reboot.lean_exit(argv: {string}, seen?: reboot.Seen): integer?
