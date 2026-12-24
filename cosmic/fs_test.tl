@@ -253,7 +253,8 @@ local function test_create_failures_name_the_path_and_stay(tmp: string)
   sys.write = function(_fd: integer, _data: string): (integer) | (nil, string, integer) -- checked: field_fixed
     return nil, "injected write failure", 0
   end
-  local ok, trouble = file:write("data")
+  -- Large enough to be written at once, not held back.
+  local ok, trouble = file:write(("data"):rep(25000))
   sys.write = real_write -- checked: field_fixed
   assert(not ok and tostring(trouble) == path .. ": injected write failure", tostring(trouble))
   local again, again_trouble = file:write("data")
@@ -1274,6 +1275,36 @@ local function many(dir: string, count: integer): string
   return root
 end
 
+local function test_small_writes_to_a_created_file_come_out_in_order(tmp: string)
+  local path = tmp .. "/held"
+  local wanted: mut {string} = {}
+  local file = Fs.create(path)!
+  -- Past the pieces held at most, then past the bytes, with a large write and a sync between small ones.
+  for i = 1, 2500 do
+    local line = ("line %d\n"):format(i)
+    wanted[#wanted + 1] = line
+    file:write(line)!
+  end
+  for _, piece in ipairs({ ("a"):rep(40000), ("b"):rep(40000), "", "c", ("d"):rep(200000), "e" }) do
+    wanted[#wanted + 1] = piece
+    file:write(piece)!
+  end
+  file:sync()!
+  file:write("last")!
+  file:close()!
+  assert(Fs.read(path)! == table.concat(wanted) .. "last")
+end
+
+local function test_a_time_set_after_small_writes_stays(tmp: string)
+  local path = tmp .. "/timed"
+  local file = Fs.create(path)!
+  file:write("small")!
+  file:set_mtime(1000000000)!
+  file:close()!
+  local st = Fs.stat(path)!
+  assert(st.mtime == 1000000000, tostring(st.mtime))
+end
+
 local function bench_read_1_mib(b: Bench.B)
   local file = b.dir .. "/one"
   assert(Fs.write(file, Rand.new(2026):bytes(MIB)))
@@ -1470,4 +1501,22 @@ local function test_take_at_reads_all_or_fails(tmp: string)
   assert(first ~= nil, "the failure names the file")
   assert(text:find(tmp .. "/f", first + 1, true) == nil, "and names it once: " .. text)
   assert(file:close())
+end
+
+local function bench_create_1000_lines(b: Bench.B)
+  local path = b.dir .. "/lines"
+  for _ = 1, b.n do
+    local file = Fs.create(path)!
+    for _ = 1, 1000 do
+      file:write("a line of the file\n")!
+    end
+    file:close()!
+  end
+end
+
+local function bench_write_a_small_file(b: Bench.B)
+  local path = b.dir .. "/small"
+  for _ = 1, b.n do
+    Fs.write(path, "hello")!
+  end
 end

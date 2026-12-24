@@ -490,56 +490,50 @@ local function default_vias(): {string}
 end
 
 --- Joins `group` on each interface of `vias`, or on the system's choice where there is none: true
---- where one joined, else false and why the last did not.
-local function join(socket: Net.Datagram, group: string, vias: {string}): boolean, string
-  if #vias == 0 then
-    local ok, why = socket:join(group)
-    if ok then return true, "" end
-    return false, why.message
-  end
-  local joined, trouble = false, ""
+--- where one joined, else nil and why the last did not.
+local function join(socket: Net.Datagram, group: string, vias: {string}): (true) | (nil, Failure)
+  if #vias == 0 then return socket:join(group) end
+  local joined = false
+  local trouble: Failure? = nil
   for _, via in ipairs(vias) do
     local ok, refused = socket:join(group, via)
-    if ok then joined = true else trouble = refused.message end
+    if ok then joined = true else trouble = refused end
   end
-  if joined then return true, "" end
-  return false, trouble
+  if not joined and trouble ~= nil then return nil, trouble end
+  return true
 end
 
 --- Sends `bytes` to `to` by each interface of `vias`, or by the system's choice where there is
---- none: true where one took it, else false and why the last did not.
-local function send_by(socket: Net.Datagram, vias: {string}, bytes: string, to: Net.Address): boolean, string
-  if #vias == 0 then
-    local ok, why = socket:send(bytes, to)
-    if ok then return true, "" end
-    return false, why.message
-  end
-  local sent, trouble = false, ""
+--- none: true where one took it, else nil and why the last did not.
+local function send_by(socket: Net.Datagram, vias: {string}, bytes: string, to: Net.Address): (true) | (nil, Failure)
+  if #vias == 0 then return socket:send(bytes, to) end
+  local sent = false
+  local trouble: Failure? = nil
   for _, via in ipairs(vias) do
     local ok, refused = socket:set_multicast({ via = via })
     if ok then ok, refused = socket:send(bytes, to) end
-    if ok then sent = true else trouble = refused.message end
+    if ok then sent = true else trouble = refused end
   end
-  if sent then return true, "" end
-  return false, trouble
+  if not sent and trouble ~= nil then return nil, trouble end
+  return true
 end
 
 --- The search `opts` describes, its socket bound and, for "group", joined; nil and why where the
 --- socket cannot be made so. Raises for a field out of range, at the caller of the public
---- function whose text body calls this.
-local function open(opts: Mdns.Options): Hunt?, string
-  Poll.checked_ns(opts.timeout_ns, "mdns", "timeout_ns", 4)
-  Poll.checked_ns(opts.retry_ns, "mdns", "retry_ns", 4)
-  Poll.checked_ns(opts.settle_ns, "mdns", "settle_ns", 4)
+--- function that calls this.
+local function open(opts: Mdns.Options): (Hunt) | (nil, Failure)
+  Poll.checked_ns(opts.timeout_ns, "mdns", "timeout_ns", 3)
+  Poll.checked_ns(opts.retry_ns, "mdns", "retry_ns", 3)
+  Poll.checked_ns(opts.settle_ns, "mdns", "settle_ns", 3)
   local retry_ns = opts.retry_ns or Clock.seconds(1)
-  if retry_ns < Clock.ms(1) then error("mdns: retry_ns must be 1 millisecond or more", 4) end
+  if retry_ns < Clock.ms(1) then error("mdns: retry_ns must be 1 millisecond or more", 3) end
   local port = opts.port or PORT
   if math.type(port) ~= "integer" or port < 1 or port > 65535 then
-    error("mdns: port must be an integer from 1 to 65535", 4)
+    error("mdns: port must be an integer from 1 to 65535", 3)
   end
   local limit = opts.limit or DEFAULT_LIMIT
   if math.type(limit) ~= "integer" or limit < 1 or limit > MAX_LIMIT then
-    error("mdns: limit must be an integer from 1 to " .. tostring(MAX_LIMIT), 4)
+    error("mdns: limit must be an integer from 1 to " .. tostring(MAX_LIMIT), 3)
   end
   local address = opts.address or GROUP
   local grouped = opts.listen == "group"
@@ -547,21 +541,19 @@ local function open(opts: Mdns.Options): Hunt?, string
   if not grouped then
     -- One that cannot be guessed tells a response from a datagram sent blind to the port.
     local drawn, why = Rand.entropy(2)
-    if drawn == nil then return nil, tostring(why) end
+    if drawn == nil then return nil, why end
     id = string.unpack(">I2", drawn)
   end
   local bound = Net.udp("0.0.0.0", if grouped then port else 0 end)
   local socket, why = Net.datagram(bound, { shared = grouped })
-  if socket == nil then return nil, tostring(why) end
+  if socket == nil then return nil, why end
   local vias: {string} = {}
   if is_group(address) then vias = opts.via or default_vias() end
   local set, failed = socket:set_multicast({ hops = HOPS })
-  local ready = set == true
-  local trouble = if failed ~= nil then failed.message else "" end
-  if ready and grouped then ready, trouble = join(socket, address, vias) end
-  if not ready then
+  if set and grouped then set, failed = join(socket, address, vias) end
+  if not set then
     local _, _ = socket:close()
-    return nil, trouble
+    return nil, failed
   end
   return {
     socket = socket,
@@ -585,25 +577,25 @@ local function open(opts: Mdns.Options): Hunt?, string
     host_order = {},
     -- Within an integer whatever the limit, which is MAX_LIMIT at most.
     questions_left = QUESTIONS_EACH * (limit + MAX_WAITING),
-  }, ""
+  }
 end
 
 --- Sends one message of `questions` by each interface of the search: true where one took it,
---- else false and why the last did not.
-local function send(hunt: Hunt, questions: {Dns.Question}): boolean, string
+--- else nil and why the last did not.
+local function send(hunt: Hunt, questions: {Dns.Question}): (true) | (nil, Failure)
   local message: Dns.Message = { ...Dns.query(".", Dns.PTR, hunt.id), recursion_desired = false,
     questions = questions }
   local bytes, why = Dns.encode(message)
-  if bytes == nil then return false, tostring(why) end
+  if bytes == nil then return nil, why end
   return send_by(hunt.socket, hunt.vias, bytes, hunt.to)
 end
 
 --- Sends `questions`, a message's worth at a time: true where every message was sent by some
 --- interface.
-local function ask(hunt: Hunt, questions: {Dns.Question}): boolean, string
+local function ask(hunt: Hunt, questions: {Dns.Question}): (true) | (nil, Failure)
   local batch: mut {Dns.Question} = {}
   local size = 0
-  local trouble = ""
+  local trouble: Failure? = nil
   for i, question in ipairs(questions) do
     batch[#batch + 1] = question
     size = size + #question.name + 6
@@ -613,8 +605,8 @@ local function ask(hunt: Hunt, questions: {Dns.Question}): boolean, string
       batch, size = {}, 0
     end
   end
-  if trouble ~= "" then return false, trouble end
-  return true, ""
+  if trouble ~= nil then return nil, trouble end
+  return true
 end
 
 --- A question for the records of type `rtype` at `name`. It never asks for a unicast response:
@@ -886,9 +878,9 @@ local function follow_ups(hunt: Hunt, now: integer, due: mut {Dns.Question}, wak
 end
 
 --- Asks and listens until the search's time has passed or `done` says, after a datagram, that it
---- may end, with how long from then. False and why where the first questions could not be sent
+--- may end, with how long from then. Nil and why where the first questions could not be sent
 --- or a wait failed.
-local function run(hunt: Hunt, done: function(): integer?): boolean, string
+local function run(hunt: Hunt, done: function(): integer?): (true) | (nil, Failure)
   local now = Clock.monotonic_ns()
   local deadline = now + hunt.timeout_ns
   local next_query, gap = now, hunt.retry_ns
@@ -910,7 +902,7 @@ local function run(hunt: Hunt, done: function(): integer?): boolean, string
     wake = follow_ups(hunt, now, due, wake)
     if #due > 0 then
       local sent, why = ask(hunt, due)
-      if not sent and not asked then return false, why end
+      if not sent and not asked then return nil, why end
       asked = true
     end
     local packet, why = hunt.socket:receive(math.max(0, wake - now))
@@ -923,20 +915,20 @@ local function run(hunt: Hunt, done: function(): integer?): boolean, string
       if heard >= YIELD_AFTER and Poll.in_task() then
         heard = 0
         local went_on, cancelled = Clock.sleep(0)
-        if not went_on then return false, cancelled.message end
+        if not went_on then return nil, cancelled end
         now = Clock.monotonic_ns()
       end
     elseif why.kind ~= "timeout" then
-      return false, why.message
+      return nil, why
     end
   end
-  return true, ""
+  return true
 end
 
 --- What a browse for `service` asks about, or nil and why `service` names no service type.
-local function service_of(service: string): Service?, string
+local function service_of(service: string): (Service) | (nil, Failure)
   local given, why = Dns.labels(service)
-  if given == nil then return nil, tostring(why) end
+  if given == nil then return nil, why end
   local labels: mut {string} = {}
   for i, label in ipairs(given) do
     if i < #given or label:lower() ~= "local" then labels[#labels + 1] = label end
@@ -946,62 +938,13 @@ local function service_of(service: string): Service?, string
   if kind == nil or application == nil or (count ~= 2 and count ~= 4) or
       application:sub(1, 1) ~= "_" or (kind:lower() ~= "_tcp" and kind:lower() ~= "_udp") or
       (count == 4 and (sub == nil or sub:lower() ~= "_sub")) then
-    return nil, ("mdns: '%s' is no service type: one is written as _http._tcp or, for a " ..
-      "sub-type, _printer._sub._http._tcp, with .local after it or not"):format(service)
+    return nil, Failure.new(("mdns: '%s' is no service type: one is written as _http._tcp or, for a " ..
+      "sub-type, _printer._sub._http._tcp, with .local after it or not"):format(service))
   end
   labels[#labels + 1] = "local"
   local name, trouble = Dns.name(labels)
-  if name == nil then return nil, tostring(trouble) end
-  return { written = service, name = name, suffix = { application:lower(), kind:lower(), "local" } }, ""
-end
-
--- Mdns.browse, its failure in words.
-local function browse_text(service: string | {string}, opts?: Mdns.Options): {Mdns.Instance}?, string
-  local written: {string}
-  if service is string then written = { service } else written = service end
-  if #written == 0 then return nil, "mdns: no service type was asked for" end
-  if #written > MAX_SERVICES then
-    return nil, ("mdns: the list of service types holds %d, more than the %d one search asks for"):format(
-      #written, MAX_SERVICES)
-  end
-  local services: mut {string: Service} = {}
-  local pointers: mut {string} = {}
-  for _, one in ipairs(written) do
-    local asked, unnamed = service_of(one)
-    if asked == nil then return nil, unnamed end
-    local key = asked.name:lower()
-    if services[key] == nil then
-      services[key] = asked
-      pointers[#pointers + 1] = asked.name
-    end
-  end
-  local options = opts or {}
-  local opened, why = open(options)
-  if opened == nil then return nil, why end
-  local hunt: Hunt = { ...opened, services = services, pointers = pointers }
-  local _socket <close> = hunt.socket
-  local settle_ns = options.settle_ns
-  local ran, trouble = run(hunt, function(): integer?
-    local whole = tell(hunt, false)
-    if whole >= hunt.limit then return 0 end
-    -- Said again after each later datagram, which moves no end: `run` keeps the soonest.
-    if settle_ns == nil or whole == 0 then return nil end
-    return settle_ns
-  end)
-  if not ran then
-    -- A search that fails returns no list, so `found` is the one way out for what a cancelled
-    -- search held.
-    if trouble == Poll.CANCELLED then tell(hunt, true) end
-    return nil, trouble
-  end
-  tell(hunt, true)
-  local instances: mut {Mdns.Instance} = {}
-  for _, key in ipairs(hunt.order) do
-    local entry = hunt.instances[key]
-    local instance = if entry ~= nil then instance_of(hunt, entry) else nil end
-    if instance ~= nil then instances[#instances + 1] = instance end
-  end
-  return instances, ""
+  if name == nil then return nil, trouble end
+  return { written = service, name = name, suffix = { application:lower(), kind:lower(), "local" } }
 end
 
 --- The instances of `service` on the local network that respond within `opts.timeout_ns`, in the
@@ -1033,27 +976,75 @@ end
 --- for a cancelled task, whose search has called `opts.found` with each instance it would have
 --- listed. The socket is closed however the search ends. Raises for an option out of range.
 function Mdns.browse(service: string | {string}, opts?: Mdns.Options): ({Mdns.Instance}) | (nil, Failure)
-  local value, why = browse_text(service, opts)
-  if value == nil then return nil, Failure.of_words(why) end
-  return value
+  local written: {string}
+  if service is string then written = { service } else written = service end
+  if #written == 0 then return nil, Failure.new("mdns: no service type was asked for") end
+  if #written > MAX_SERVICES then
+    return nil, Failure.new(("mdns: the list of service types holds %d, more than the %d one search asks for"):format(
+      #written, MAX_SERVICES))
+  end
+  local services: mut {string: Service} = {}
+  local pointers: mut {string} = {}
+  for _, one in ipairs(written) do
+    local asked, unnamed = service_of(one)
+    if asked == nil then return nil, unnamed end
+    local key = asked.name:lower()
+    if services[key] == nil then
+      services[key] = asked
+      pointers[#pointers + 1] = asked.name
+    end
+  end
+  local options = opts or {}
+  local opened, why = open(options)
+  if opened == nil then return nil, why end
+  local hunt: Hunt = { ...opened, services = services, pointers = pointers }
+  local _socket <close> = hunt.socket
+  local settle_ns = options.settle_ns
+  local ran, trouble = run(hunt, function(): integer?
+    local whole = tell(hunt, false)
+    if whole >= hunt.limit then return 0 end
+    -- Said again after each later datagram, which moves no end: `run` keeps the soonest.
+    if settle_ns == nil or whole == 0 then return nil end
+    return settle_ns
+  end)
+  if not ran then
+    -- A search that fails returns no list, so `found` is the one way out for what a cancelled
+    -- search held.
+    if trouble.message == Poll.CANCELLED then tell(hunt, true) end
+    return nil, trouble
+  end
+  tell(hunt, true)
+  local instances: mut {Mdns.Instance} = {}
+  for _, key in ipairs(hunt.order) do
+    local entry = hunt.instances[key]
+    local instance = if entry ~= nil then instance_of(hunt, entry) else nil end
+    if instance ~= nil then instances[#instances + 1] = instance end
+  end
+  return instances
 end
 
 --- The name of the host `name` as [`Dns.name`] writes it, or nil and why `name` is no host of the
 --- `local` domain.
-local function local_host(name: string): string?, string
+local function local_host(name: string): (string) | (nil, Failure)
   local labels, why = Dns.labels(name)
-  if labels == nil then return nil, tostring(why) end
+  if labels == nil then return nil, why end
   local last = labels[#labels]
   if #labels < 2 or last == nil or last:lower() ~= "local" then
-    return nil, ("mdns: '%s' is no host of the local domain, as printer.local is"):format(name)
+    return nil, Failure.new(("mdns: '%s' is no host of the local domain, as printer.local is"):format(name))
   end
-  local host, trouble = Dns.name(labels)
-  if host == nil then return nil, tostring(trouble) end
-  return host, ""
+  return Dns.name(labels)
 end
 
--- Mdns.resolve, its failure in words.
-local function resolve_text(name: string, opts?: Mdns.Options): {Net.Resolved}?, string
+--- The addresses of the host `name` of the `local` domain, as `printer.local`, that come within
+--- `opts.timeout_ns`: its IPv4 addresses, then its IPv6 ones, each in the order they came, and
+--- none where nothing responds. The search ends a tenth of a second after the first address,
+--- which is time for the host's other addresses to come. The question is asked three times at
+--- most: at once, after `opts.retry_ns` and after twice that again. `opts.found` is not read,
+--- and `opts.limit` only to hold it to its range.
+---
+--- Nil and a Failure for a `name` that is not one of the `local` domain, and where the search cannot
+--- be made, as [`Mdns.browse`] says. Raises for an option out of range.
+function Mdns.resolve(name: string, opts?: Mdns.Options): ({Net.Resolved}) | (nil, Failure)
   local asked, unnamed = local_host(name)
   if asked == nil then return nil, unnamed end
   local hunt, unopened = open(opts or {})
@@ -1079,22 +1070,7 @@ local function resolve_text(name: string, opts?: Mdns.Options): {Net.Resolved}?,
   for _, address in ipairs(ipv6) do
     addresses[#addresses + 1] = { address = address, family = "ipv6" }
   end
-  return addresses, ""
-end
-
---- The addresses of the host `name` of the `local` domain, as `printer.local`, that come within
---- `opts.timeout_ns`: its IPv4 addresses, then its IPv6 ones, each in the order they came, and
---- none where nothing responds. The search ends a tenth of a second after the first address,
---- which is time for the host's other addresses to come. The question is asked three times at
---- most: at once, after `opts.retry_ns` and after twice that again. `opts.found` is not read,
---- and `opts.limit` only to hold it to its range.
----
---- Nil and a Failure for a `name` that is not one of the `local` domain, and where the search cannot
---- be made, as [`Mdns.browse`] says. Raises for an option out of range.
-function Mdns.resolve(name: string, opts?: Mdns.Options): ({Net.Resolved}) | (nil, Failure)
-  local value, why = resolve_text(name, opts)
-  if value == nil then return nil, Failure.of_words(why) end
-  return value
+  return addresses
 end
 
 --- An instance as a responder holds it: its names in lower case, as a question's is compared,
@@ -1121,13 +1097,13 @@ end
 --- the address records of each host by its name in lower case, which this adds the instance's
 --- to: every instance of a host is published with all the host's addresses, since an address
 --- record says it is the only one of its name and type but for those sent with it.
-local function publication(given: Mdns.Published, hosts: mut {string: mut {Dns.Record}}): Publication?, string
+local function publication(given: Mdns.Published, hosts: mut {string: mut {Dns.Record}}): (Publication) | (nil, Failure)
   local service, unnamed = service_of(given.service)
   if service == nil then return nil, unnamed end
   local labels, unread = Dns.labels(service.name)
-  if labels == nil then return nil, tostring(unread) end
+  if labels == nil then return nil, unread end
   if #labels ~= #service.suffix then
-    return nil, ("mdns: '%s' is a sub-type, which a responder does not publish"):format(given.service)
+    return nil, Failure.new(("mdns: '%s' is a sub-type, which a responder does not publish"):format(given.service))
   end
   local whole: mut {string} = { given.name }
   for _, label in ipairs(labels) do
@@ -1135,16 +1111,16 @@ local function publication(given: Mdns.Published, hosts: mut {string: mut {Dns.R
   end
   local instance, misnamed = Dns.name(whole)
   if instance == nil then
-    return nil, ("mdns: the instance name '%s': %s"):format(given.name, misnamed)
+    return nil, Failure.within(misnamed, ("mdns: the instance name '%s'"):format(given.name))
   end
   local host, elsewhere = local_host(given.host)
   if host == nil then return nil, elsewhere end
   if math.type(given.port) ~= "integer" or given.port < 0 or given.port > 65535 then
-    return nil, ("mdns: the port of '%s' must be an integer from 0 to 65535"):format(given.name)
+    return nil, Failure.new(("mdns: the port of '%s' must be an integer from 0 to 65535"):format(given.name))
   end
   local strings = given.txt or {}
   if not txt_fits(strings) then
-    return nil, ("mdns: the TXT record of '%s' is past what a search keeps of one"):format(given.name)
+    return nil, Failure.new(("mdns: the TXT record of '%s' is past what a search keeps of one"):format(given.name))
   end
   local addresses: mut {Dns.Record} = hosts[host:lower()] or {}
   hosts[host:lower()] = addresses
@@ -1168,8 +1144,8 @@ local function publication(given: Mdns.Published, hosts: mut {string: mut {Dns.R
     return true
   end
   if not add(Dns.A, given.ipv4 or {}) or not add(Dns.AAAA, given.ipv6 or {}) then
-    return nil, ("mdns: '%s' has more addresses of a family than the %d a responder publishes"):format(
-      given.host, MAX_ADDRESSES)
+    return nil, Failure.new(("mdns: '%s' has more addresses of a family than the %d a responder publishes"):format(
+      given.host, MAX_ADDRESSES))
   end
   return {
     service = service.name:lower(),
@@ -1180,7 +1156,7 @@ local function publication(given: Mdns.Published, hosts: mut {string: mut {Dns.R
       srv = { priority = 0, weight = 0, port = given.port, target = host } },
     txt = { ...published_at(instance, Dns.TXT, OTHER_TTL), txt = strings },
     addresses = addresses,
-  }, ""
+  }
 end
 
 --- Why a responder cannot publish `held` as `name`, or "": its records are written once here,
@@ -1306,62 +1282,6 @@ local function respond(socket: Net.Datagram, port: integer, group: Net.Address, 
   end
 end
 
--- Mdns.responder, its failure in words.
-local function responder_text(instances: {Mdns.Published}, opts?: Mdns.ResponderOptions): Mdns.Responder?, string
-  local options = opts or {}
-  local port = options.port or PORT
-  if math.type(port) ~= "integer" or port < 0 or port > 65535 then
-    error("mdns: port must be an integer from 0 to 65535", 3)
-  end
-  local address = options.address or GROUP
-  if not is_group(address) then error("mdns: address must be an IPv4 multicast group", 3) end
-  if #instances == 0 then return nil, "mdns: a responder publishes one instance at least" end
-  if #instances > MAX_PUBLISHED then
-    return nil, ("mdns: the list of instances holds %d, more than the %d a responder publishes"):format(
-      #instances, MAX_PUBLISHED)
-  end
-  local published: mut {Publication} = {}
-  local names: mut {string: boolean} = {}
-  local hosts: mut {string: mut {Dns.Record}} = {}
-  for _, given in ipairs(instances) do
-    local held, why = publication(given, hosts)
-    if held == nil then return nil, why end
-    if names[held.instance] == true then
-      return nil, ("mdns: the instance '%s' of %s is given twice"):format(given.name, given.service)
-    end
-    names[held.instance] = true
-    published[#published + 1] = held
-  end
-  -- Once every instance is read: a host has the addresses of them all.
-  for at, held in ipairs(published) do
-    local given = instances[at]
-    local why = unanswerable(held, if given ~= nil then given.name else "" end)
-    if why ~= "" then return nil, why end
-  end
-  local socket, why = Net.datagram(Net.udp("0.0.0.0", port), { shared = true })
-  if socket == nil then return nil, tostring(why) end
-  local vias = options.via or default_vias()
-  local set, failed = socket:set_multicast({ hops = HOPS })
-  local ready = set == true
-  local trouble = if failed ~= nil then failed.message else "" end
-  if ready then ready, trouble = join(socket, address, vias) end
-  if not ready then
-    local _, _ = socket:close()
-    return nil, trouble
-  end
-  local bound = socket.address.port or port
-  local group = Net.udp(address, bound)
-  local made: MdnsResponder = {
-    address = socket.address,
-    socket = socket,
-    closed = false,
-    answering = function(): Failure
-      return respond(socket, bound, group, vias, published)
-    end,
-  }
-  return made, ""
-end
-
 --- A responder that publishes `instances`, 1 to 64 of them: its socket bound at `opts.port`,
 --- shared, and a member of the group on the interfaces `opts.via` names, ready for `serve` to
 --- respond to the questions about them ([`cosmic.mdns`] says which, and what a responder leaves
@@ -1378,9 +1298,58 @@ end
 --- program holds the port without sharing it; or a group that cannot be joined on any
 --- interface, which says the group first. Raises for an option out of range.
 function Mdns.responder(instances: {Mdns.Published}, opts?: Mdns.ResponderOptions): (Mdns.Responder) | (nil, Failure)
-  local value, why = responder_text(instances, opts)
-  if value == nil then return nil, Failure.new(why) end
-  return value
+  local options = opts or {}
+  local port = options.port or PORT
+  if math.type(port) ~= "integer" or port < 0 or port > 65535 then
+    error("mdns: port must be an integer from 0 to 65535", 2)
+  end
+  local address = options.address or GROUP
+  if not is_group(address) then error("mdns: address must be an IPv4 multicast group", 2) end
+  if #instances == 0 then
+    return nil, Failure.new("mdns: a responder publishes one instance at least")
+  end
+  if #instances > MAX_PUBLISHED then
+    return nil, Failure.new(("mdns: the list of instances holds %d, more than the %d a responder publishes"):format(
+      #instances, MAX_PUBLISHED))
+  end
+  local published: mut {Publication} = {}
+  local names: mut {string: boolean} = {}
+  local hosts: mut {string: mut {Dns.Record}} = {}
+  for _, given in ipairs(instances) do
+    local held, why = publication(given, hosts)
+    if held == nil then return nil, why end
+    if names[held.instance] == true then
+      return nil, Failure.new(("mdns: the instance '%s' of %s is given twice"):format(given.name, given.service))
+    end
+    names[held.instance] = true
+    published[#published + 1] = held
+  end
+  -- Once every instance is read: a host has the addresses of them all.
+  for at, held in ipairs(published) do
+    local given = instances[at]
+    local why = unanswerable(held, if given ~= nil then given.name else "" end)
+    if why ~= "" then return nil, Failure.new(why) end
+  end
+  local socket, why = Net.datagram(Net.udp("0.0.0.0", port), { shared = true })
+  if socket == nil then return nil, why end
+  local vias = options.via or default_vias()
+  local set, failed = socket:set_multicast({ hops = HOPS })
+  if set then set, failed = join(socket, address, vias) end
+  if not set then
+    local _, _ = socket:close()
+    return nil, failed
+  end
+  local bound = socket.address.port or port
+  local group = Net.udp(address, bound)
+  local made: MdnsResponder = {
+    address = socket.address,
+    socket = socket,
+    closed = false,
+    answering = function(): Failure
+      return respond(socket, bound, group, vias, published)
+    end,
+  }
+  return made
 end
 
 return Mdns

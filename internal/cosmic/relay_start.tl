@@ -328,7 +328,7 @@ function relay.resolved_upstream(up: Config.Upstream, servers?: string): {string
   end
   local found, trouble = Resolv.lookup(up.host, { timeout_ns = RESOLVE_NS, servers = servers })
   if found == nil then
-    return nil, "https_proxy's host " .. up.host .. " does not resolve: " .. trouble
+    return nil, "https_proxy's host " .. up.host .. " does not resolve: " .. tostring(trouble)
   end
   local addresses: mut {string} = {}
   for i, answer in ipairs(found) do
@@ -361,7 +361,7 @@ function relay.handover(connect: {string}, own: {string}): Config.Handover?, str
   local up, up_why = Config.upstream(env)
   if up == nil and up_why ~= "" then return nil, up_why end
   local servers, servers_why = Resolv.nameservers()
-  if servers == nil then return nil, "the relay's name servers: " .. servers_why end
+  if servers == nil then return nil, "the relay's name servers: " .. tostring(servers_why) end
   local entries: mut {string} = {}
   for i, server in ipairs(servers) do
     entries[i] = Resolv.server_entry(server)

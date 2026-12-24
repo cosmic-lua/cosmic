@@ -39,6 +39,20 @@ local function test_a_markerless_text_lists_every_finding_without_a_marker_to_ad
   assert(has(text_of(marked, 2), ", marked 0; follow the fix above rather than add a marker"), text_of(marked, 2))
 end
 
+--- Without markers, findings of one cause are told as one, with the other lines; with markers each is held on its line.
+local function test_findings_of_one_cause_are_told_once_without_markers()
+  local function caused(y: integer, cause: string): Ceilings.Finding
+    return { code = "view_written", y = y, x = 1, msg = "message " .. tostring(y), fix = "declare it `mut`", cause = cause }
+  end
+  local errors = { caused(2, "a"), caused(2, "a"), caused(3, "b"), caused(4, "a"), caused(5, "c"), caused(6, "a"), caused(7, "c") }
+  local judged = Ceilings.marked("checked", "a.tl", "", errors, { "view_written" }, "bodies", true)
+  assert(all_of(judged) == "a.tl:2:1: message 2 (view_written): declare it `mut`; the same change mends lines 4 and 6\n" ..
+      "a.tl:3:1: message 3 (view_written): declare it `mut`\n" ..
+      "a.tl:5:1: message 5 (view_written): declare it `mut`; the same change mends line 7", all_of(judged))
+  local held = Ceilings.marked("checked", "a.tl", "", errors, { "view_written" }, "bodies")
+  assert(select(2, all_of(held):gsub("%(view_written%)", "")) == 7, all_of(held))
+end
+
 -- The markers: a stage has its findings held at the lines they occur on. A marker in a fixture is written
 -- as `KEY .. " ..."` so that this file holds none.
 

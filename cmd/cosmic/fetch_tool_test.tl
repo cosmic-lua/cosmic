@@ -98,14 +98,14 @@ local function test_a_fetch_interrupted_mid_body_leaves_no_file(tmp: string)
     request = request .. Test.chunk(conn)
   end
   assert(request:find("GET /big HTTP/1.1\r\n", 1, true) == 1, request)
-  local part = string.rep("z", 4096)
+  local part = string.rep("z", 200000)
   assert(conn:write("HTTP/1.1 200 OK\r\nContent-Length: 1000000\r\n\r\n" .. part))
-  -- The part is on disk once some file in the directory holds it.
+  -- Some of the part is on disk once a file in the directory holds anything: the last of it is held back.
   local written = false
   for _ = 1, 2000 do
     for _, name in ipairs((assert(Fs.list(tmp)))) do
       local st, _ = Fs.stat(tmp .. "/" .. name)
-      if st ~= nil and st.size >= #part then written = true end
+      if st ~= nil and st.size > 0 then written = true end
     end
     if written then break end
     assert(sys.nanosleep(Clock.ms(10)))

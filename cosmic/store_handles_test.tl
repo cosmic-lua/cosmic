@@ -6,6 +6,7 @@ local Array = require("cosmic.array")
 
 local Sqlite = require("cosmic.sqlite")
 local Store = require("cosmic.store")
+local SqliteFixture = require("internal.build.sqlite_fixture")
 local Test = require("cosmic.test")
 
 --- `store`: [`Store.databases()`] hands handles to every module's rows.
@@ -84,13 +85,13 @@ local function test_a_store_database_handle_only_reads()
     refused(db, "INSERT INTO meta (key, value) VALUES ('planted', 'x')")
     refused(db, "PRAGMA query_only = 0")
     refused(db, "BEGIN")
-    local statement = assert(db.connection:prepare("SELECT count(*) FROM modules"))
-    assert(statement:step() == "row")
+    local statement = assert(SqliteFixture.prepare(db.connection, "SELECT count(*) FROM modules"))
+    assert(statement:step_result() == "row")
     statement:finalize()
     -- A PRAGMA that reads runs, and so does a read of the clock, which goes through the store's own VFS.
     for _, sql in ipairs({ "PRAGMA table_info(modules)", "SELECT 1 WHERE julianday('now') > 2460000" }) do
-      local reads = assert(db.connection:prepare(sql))
-      assert(reads:step() == "row", sql)
+      local reads = assert(SqliteFixture.prepare(db.connection, sql))
+      assert(reads:step_result() == "row", sql)
       reads:finalize()
     end
   end

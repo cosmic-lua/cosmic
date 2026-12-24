@@ -469,11 +469,6 @@ local function function_signature(chunk: Ast.Chunk, lines: {string}, stat: Ast.S
   return ""
 end
 
---- Whether `node` is a function: a declaration or a literal, whose returns are its own.
-local function function_nodes(node: Ast.Node): boolean
-  return (node.kind == "LocalFunction") or (node.kind == "Function") or (node.kind == "FunctionLit") or (node.kind == "Method")
-end
-
 --- The `return` statements in `body` that are `body`'s own: in its blocks, however deep, but not in a function
 --- declared inside it, whose returns are that function's.
 local function returns_of(body: Ast.Block): {Ast.Return}
@@ -482,7 +477,7 @@ local function returns_of(body: Ast.Block): {Ast.Return}
     if (node.kind == "Return") then
       out[#out + 1] = node
     end
-    return not function_nodes(node)
+    return not Node.is_function(node)
   end)
   return out
 end
@@ -605,7 +600,7 @@ local function handed_by(scoped: Scopes.Scoped, body: Ast.Block): {Handed}
         end
       end
     end
-    return not function_nodes(node)
+    return not Node.is_function(node)
   end)
   --- The table or function `e` is, or the body of the `local function` it names.
   local function resolved(e: Ast.Exp): Ast.Exp, Ast.Block?

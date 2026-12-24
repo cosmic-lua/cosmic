@@ -70,6 +70,9 @@ local record Node
   --- order of the nodes' ids).
   walk: function(root: Ast.Node, visit: function(Ast.Node))
 
+  --- Whether `node` is a function: a declaration or a literal, whose returns are its own.
+  is_function: function(node: Ast.Node): boolean
+
   --- The nodes directly under `node`, in source order.
   children: function(node: Ast.Node): {Ast.Node}
 
@@ -152,6 +155,10 @@ end
 
 function Node.scope(chunk: Ast.Chunk, name: string, declared?: {string: Scopes.Global}): Scopes.Scoped
   return Scopes.build(chunk, name, declared or {})
+end
+
+function Node.is_function(node: Ast.Node): boolean
+  return node.kind == "LocalFunction" or node.kind == "Function" or node.kind == "FunctionLit" or node.kind == "Method"
 end
 
 function Node.span(chunk: Ast.Chunk, node: Ast.Node): Ast.Span
