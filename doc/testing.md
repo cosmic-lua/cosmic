@@ -1004,8 +1004,10 @@ Its verdicts are its own. A checked run stands on the pass an earlier
 checked run earned under the same key, and never on an unchecked run's.
 That key holds the mode by name: a `checks` part, the format of the checks.
 The hooks live in [`internal.build.test_worker`], which the harness digest of
-every key holds. The key holds the checked bytecode of the closure. So an edit that changes what the checks do moves
-the keys of the tests that load it and no others. A checked run keeps its
+every key holds. The key holds the checked bytecode of the closure, so an
+edit that moves only a module's checked bytecode moves the checked keys of
+the tests that load it and no others. An edit to the format moves every
+checked key, and one to the hooks moves every key. A checked run keeps its
 verdicts in `verdicts/verdicts-checked.db` beside `verdicts.db` (or the
 file `COSMIC_VERDICT_CACHE` names), which keeps twice as many rows. A test
 keeps no verdict in a checked run unless its worker reported the

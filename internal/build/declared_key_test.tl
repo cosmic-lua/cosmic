@@ -409,7 +409,7 @@ local function full_spec(hostdir: string): declared_key.Spec
     requires = { proc = "mounted", ["program:jq"] = "sha256:jq" },
     environment = { DECLARED = "d", TMPDIR = "/tmp" },
     runs_tool = true, closure_store = "address", tree = "/checkout",
-    checks = "checks format\0harness digest", projection_file = "cosmic.checked.db", program_rest = true,
+    checks = "checks format", projection_file = "cosmic.checked.db", program_rest = true,
   }
 end
 
