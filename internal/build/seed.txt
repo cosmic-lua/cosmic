@@ -6,6 +6,7 @@ cosmic/sqlite.tl
 cosmic/string.tl
 internal/build/analysis_schema.tl
 internal/build/ceilings.tl
+internal/build/compile_fanout.tl
 internal/build/compile_grammar.tl
 internal/build/driver.tl
 internal/build/markers.tl
