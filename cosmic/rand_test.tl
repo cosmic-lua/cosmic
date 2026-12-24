@@ -2,6 +2,7 @@ local Failure = require("cosmic.failure")
 local Array = require("cosmic.array")
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
+local Bench = require("cosmic.bench")
 local Rand = require("cosmic.rand")
 local Test = require("cosmic.test")
 
@@ -683,5 +684,11 @@ local function test_long_bulks_equal_single_draws_bit_for_bit()
       return twin:gamma(shape, 0.75)
     end)), shape)
     assert(in_step(bulk, twin), shape)
+  end
+end
+
+local function bench_uuid(b: Bench.B)
+  for _ = 1, b.n do
+    local _ = Rand.uuid()!
   end
 end
