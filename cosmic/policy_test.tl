@@ -79,6 +79,12 @@ local function test_decode_refusals_name_the_field()
     { text = '{"grants": [{"connect": "example.com:00080"}]}', path = "$.grants[0].connect" },
     { text = '{"grants": [{"connect": "example.com:65536"}]}', path = "$.grants[0].connect" },
     { text = '{"grants": [{"connect": ":80"}]}', path = "$.grants[0].connect" },
+    { text = '{"grants": [{"credential": "T"}]}', path = "$.grants[0]" },
+    { text = '{"grants": [{"credential": "A=B", "host": "h.test"}]}', path = "$.grants[0].credential" },
+    { text = '{"grants": [{"credential": "T", "host": "*"}]}', path = "$.grants[0].host" },
+    { text = '{"grants": [{"credential": "T", "host": "*.h.test"}]}', path = "$.grants[0].host" },
+    { text = '{"grants": [{"credential": "T", "host": "h.test:443"}]}', path = "$.grants[0].host" },
+    { text = '{"grants": [{"credential": "T", "host": "192.0.2.1"}]}', path = "$.grants[0].host" },
     { text = '{"grants": [{"loopback": "10.0.0.1"}]}', path = "$.grants[0].loopback" },
     { text = '{"grants": [{"loopback": "127.0.0.256"}]}', path = "$.grants[0].loopback" },
     { text = '{"grants": [{"loopback": "127.0.0.01"}]}', path = "$.grants[0].loopback" },
@@ -154,7 +160,7 @@ local function test_encode_decode_encode_is_the_identity()
     {},
     { setup = { tmp = true } },
     { setup = { whole = true } },
-    { grants = { { path = "a b", letters = "rwxcu", from = "/h" }, { path = "/x\u{e9}", letters = "c" }, { calls = "nest" }, { calls = "fattr" }, { calls = "jit" }, { calls = "fork" }, { connect = "h:1" }, { connect = "*:*" }, { loopback = "127.9.9.9" }, { env = "A" }, { env = "B" },
+    { grants = { { path = "a b", letters = "rwxcu", from = "/h" }, { path = "/x\u{e9}", letters = "c" }, { calls = "nest" }, { calls = "fattr" }, { calls = "jit" }, { calls = "fork" }, { connect = "h:1" }, { connect = "*:*" }, { credential = "T", host = "h.test" }, { credential = "T", host = "g.test" }, { loopback = "127.9.9.9" }, { env = "A" }, { env = "B" },
       { at_most = "a b/.git", letters = "r" }, { at_most = "/x\u{e9}", letters = "rx" } },
       isolate = { "file", "proc" },
       setup = { set_env = { K = "v", E = "" }, tmp = true }, limits = { open_files = 3, file_bytes = 0, cpu_seconds = 1, processes = 2, tmp_bytes = 4096, memory_bytes = 5, cpu_percent = 6 } },
@@ -320,4 +326,14 @@ local function test_merge_joins_database_digests_with_their_paths(tmp: string)
   assert(not ok and bad:find("$.setup.database.sha256", 1, true) ~= nil, bad)
   local absent, absent_why = Sandbox.database(tmp .. "/absent.db")
   assert(absent == nil and tostring(absent_why):find("database", 1, true) ~= nil, tostring(absent_why))
+end
+
+--- A credential is given only where both policies give it, to the same
+--- host, and a union keeps each host once.
+local function test_a_credential_intersects_and_unites_by_name_and_host()
+  local a: Sandbox.Policy = { grants = { { credential = "T", host = "h.test" }, { credential = "U", host = "h.test" } } }
+  local b: Sandbox.Policy = { grants = { { credential = "T", host = "h.test" }, { credential = "U", host = "g.test" }, { connect = "h.test:443" } } }
+  local both = Sandbox.credentials(assert(Sandbox.intersect(a, b)))
+  assert(#both == 1 and both[1]!.credential == "T" and both[1]!.host == "h.test")
+  assert(#Sandbox.credentials(assert(Sandbox.union(a, b))) == 3)
 end
