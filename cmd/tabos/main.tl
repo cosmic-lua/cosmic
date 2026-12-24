@@ -5,7 +5,6 @@
 
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
-local DesktopServer = require("cmd.tabos.desktop")
 local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
 local Home = require("cmd.tabos.home")
@@ -507,6 +506,8 @@ local class Desk
 
   --- Answers `line`, a message of the agent `agent` to the desktop's server; no line ends that server.
   function desktop(self, agent: integer, line?: string): Ask
+    -- Opened when an agent asks: what it brings is not to hold up a start.
+    local DesktopServer = require("cmd.tabos.desktop")
     if line == nil then
       self.agents[agent] = nil
       return {}
