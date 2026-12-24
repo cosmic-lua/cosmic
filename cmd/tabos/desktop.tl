@@ -22,7 +22,7 @@ end
 local record Window
   --- its number, which the other tools take
   id: integer
-  --- "terminal", "site", "file", "drawing", "editor", "machines", "files", "guide" or "log"
+  --- "terminal", "site", "file", "drawing", "editor", "machines", "files", "guide", "log" or "chat"
   kind: string
   --- its title; a site's is hidden until the person lets you read the site
   title: string
@@ -36,6 +36,8 @@ local record Window
   front: boolean
   --- whether an agent opened it
   yours: boolean
+  --- the file that a drawing is kept in: a change to it shows in the window
+  file?: string
 end
 
 local record Desktop

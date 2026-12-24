@@ -581,7 +581,12 @@ const desk = {
 };
 /** The talk that is open. */
 const talk = () => windows.get('chat')?.chat;
-function working() { $('working').hidden = ![...agents.values()].some(agent => !agent.talk || agent.talk.chat.busy); $('working').firstElementChild.textContent = 'Agent at work'; }
+function working() {
+  const busy = [...agents.values()].filter(agent => !agent.talk || agent.talk.chat.busy);
+  // The talk in front shows that itself, with a Stop of its own.
+  $('working').hidden = !busy.length; $('working').classList.toggle('talks', busy.every(agent => agent.talk));
+  $('working').firstElementChild.textContent = 'Agent at work';
+}
 $('stop').onclick = () => { for (const agent of [...agents.values()]) if (agent.talk) agent.talk.chat.stop(); else agent.stop(); };
 
 // --- windows ----------------------------------------------------------------------------------
@@ -804,14 +809,17 @@ async function sampled(names = []) {
 }
 /** `text`, which is Markdown, as cosmic renders it: HTML that holds no script. */
 const rendered = async text => (await cosmic('markdown', {text})).html;
+/** The terminal makes room for `w`, at the right edge, where there is some. */
+function aside(w) {
+  const main = windows.get('terminal 1')?.node, left = w.node.offsetLeft - 16 - (main?.offsetWidth ?? 0);
+  if (main && !PHONE.matches && left >= 16 && main.offsetLeft > left) main.style.left = left + 'px';
+}
 /** The guide, guide.md: its shell blocks are buttons that type them in a terminal, and its other blocks are copied: `console`, to finish and run here, and `text`, for a computer. */
 async function guide() {
   const w = show('guide', 'Guide', 420, 640, true);
   if (w.body.firstChild) return;
   const page = el('div', null, {className: 'guide'}); w.body.append(page);
-  // The terminal makes room for it, where there is some.
-  const main = windows.get('terminal 1')?.node, left = w.node.offsetLeft - 16 - (main?.offsetWidth ?? 0);
-  if (main && left >= 16 && main.offsetLeft > left) main.style.left = left + 'px';
+  aside(w);
   const got = await fetch(beside('guide.md'));
   if (!got.ok) throw new Error(`the guide did not load (${got.status})`);
   page.append(...new DOMParser().parseFromString(await rendered(await got.text()), 'text/html').body.childNodes);
@@ -831,9 +839,9 @@ async function guide() {
 function chat() {
   const w = show('chat', 'Chat', 380, 560, true);
   if (w.chat) { w.chat.text.focus(); return; }
-  w.name = 'Chat';
+  w.name = 'Chat'; aside(w);
   const seen = {
-    window: w.id, did: (text, about) => w.chat.did(text, about),
+    w, node: w.node, window: w.id, did: (text, about) => w.chat.did(text, about),
     /** Takes the question `node` in, and says whether it is seen whole. */
     takes(node, forward) {
       if (!w.node.isConnected || !w.chat.busy) return false;
@@ -851,7 +859,7 @@ function chat() {
     elsewhere: () => [...agents.values()].some(agent => agent.terminal && agent.talks),
     render: async (text, agent) => page_of(await rendered(text), await names(), agent),
     start(words, out) {
-      const agent = tab.agent(null, seen), program = kernel.start(['agent', 'rpc', '--sandbox', 'off', ...words], {agent, out, env: {COLUMNS: '80'}});
+      const agent = tab.agent(null, seen), program = kernel.start(['agent', 'rpc', '--sandbox', 'off', ...words], {agent, out, env: {HOME: '/home/tab', TZ: Intl.DateTimeFormat().resolvedOptions().timeZone ?? 'UTC'}});
       agent.begin(program);
       return {agent, program};
     },
@@ -964,7 +972,7 @@ function browse(url, from, {agent, title, html} = {}) {
     if (mine !== turn) return;
     if (!going) past.pop();
     past.push({url: page.url, from: page.from ?? init.from});
-    now = page; where.value = page.url === DRAWN ? '' : page.url; w.title(w.kind() === 'drawing' ? w.name : page.url);
+    now = page; where.value = page.url === DRAWN ? '' : page.url; tools.hidden = w.kind() === 'drawing'; w.title(w.kind() === 'drawing' ? w.name : page.url);
     const site = !page.failed && URL.canParse(page.url) && /^https?:$/.test(new URL(page.url).protocol) ? new URL(page.url).origin : null;
     // No allow-same-origin: the page gets an origin that is no one's, not this one, which holds the keys.
     const fresh = el('iframe', null, {title: page.url, referrerPolicy: 'no-referrer'});

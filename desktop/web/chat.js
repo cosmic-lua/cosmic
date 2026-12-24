@@ -102,7 +102,7 @@ export class Chat {
   work() {
     this.busy = true; this.halt.hidden = false; this.live = null; this.stopped = false;
     const line = el('details', 'did'), says = el('summary', '', 'Thinking…');
-    line.append(says); this.turn = {line, says, did: [], windows: new Set()};
+    line.append(says); this.turn = {line, says, did: [], windows: new Set(), ran: 0};
     this.add(line); this.page.working();
   }
   /** What the agent did on the desktop, with the window `w` where it is about one. */
@@ -119,8 +119,11 @@ export class Chat {
     const {turn} = this;
     this.turn = null; this.page.working();
     if (!turn) return;
-    const {line, says, did, windows} = turn, ran = line.childElementCount - 1;
+    const {line, says, did, windows} = turn, ran = turn.ran;
     if (!did.length && !ran) line.remove(); else says.textContent = did.length ? did.slice(-3).join(' · ') + (did.length > 3 ? ` · ${did.length - 3} more` : '') : ran === 1 ? 'Ran a program' : `Ran ${ran} programs`;
+    // What was done stands above what the agent says of it.
+    const last = line.previousElementSibling;
+    if (line.isConnected && last?.classList.contains('theirs')) last.before(line);
     const open = [...windows].filter(w => w.node.isConnected).slice(-LINKS_MOST);
     if (open.length) {
       const row = el('p', 'links');
@@ -169,7 +172,7 @@ export class Chat {
       for (const {id, input} of blocks_of(content, 'tool_use')) {
         if (!turn) continue;
         const code = el('pre', '', typeof input?.code === 'string' ? input.code : JSON.stringify(input, null, 2));
-        turn.line.append(code); this.calls.set(id, code);
+        turn.line.append(code); turn.ran++; this.calls.set(id, code);
         if (!turn.did.length) turn.says.textContent = 'Working…';
       }
       return;

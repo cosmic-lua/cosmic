@@ -71,7 +71,7 @@ const CALLS = 'Its calls, after local d = require("mcp.desktop"): d.look(): {wid
   'd.draw({title, html, window?, x?, y?, width?, height?}): the window, which shows a page that you write, with its scripts and styles in it; d.arrange({windows = {{id, x?, y?, width?, height?, front?}}}); d.close({windows = {id}}); ' +
   'd.shell({line, seconds?}): {window, output, ended, status}, in a terminal of yours that the person sees; d.machines(): {machines = {{name, address, os, user, online}}}.';
 const RULES = 'What is different from Linux here: no program runs but cosmic and the commands of its shell, and the files of /home/tab are kept in this browser. ' +
-  'The person is asked, and may say no, before you read a site, their terminals or an editor, open a site, list the machines, reach any host, close their windows, or change a file or a git repository that no agent made. ' +
+  'The person is asked, and may say no, before you read a site, their terminals or an editor, open a site, list the machines, reach any host, close their windows, or change a file or a git repository that no agent made. The page asks them when you make the call, so make it, and do not ask in words first. ' +
   'A public site answers only where it lets pages of a browser read it. You cannot push with git, join or leave a tailnet, lock the tab or see a key: tell the person the command for it. ' +
   'They see what you do on the desktop, so say little about it. Read a window of theirs only where what they ask needs it.';
 const NAMES_MOST = 30, LINES_MOST = 30;
@@ -212,11 +212,20 @@ export class Agent {
     if (x !== undefined) style.left = whole(x, 0, Math.max(0, room.width - 80)) + 'px';
     if (y !== undefined) style.top = whole(y, 0, Math.max(0, room.height - 36)) + 'px';
   }
+  /** Puts the new window `w` at `place`; without one, beside the talk, which it would cover. */
+  set(w, place) {
+    const talk = this.talk?.node, {node} = w;
+    if (talk && !this.desk.stacked() && place.x === undefined && w !== this.talk.w && node.offsetLeft < talk.offsetLeft + talk.offsetWidth && talk.offsetLeft < node.offsetLeft + node.offsetWidth) {
+      const left = talk.offsetLeft - 16, from = talk.offsetLeft + talk.offsetWidth + 8, right = this.desk.size().width - from - 8, room = Math.max(left, right), width = Math.min(place.width ?? node.offsetWidth, room);
+      if (width >= 280) place = {...place, width, x: left >= right ? left - width + 8 : from};
+    }
+    this.put(w, place);
+  }
   /** Fails where a question to the person is in `w`, which stays as it is until they have answered. */
   free(w) { if (w.node.contains(this.asker.node)) throw new Error('the person is asked something in that window: wait for the answer'); }
   async open({what, ...place}) {
     this.room();
-    const {desk} = this, placed = w => { this.put(w, place); return this.row(w); };
+    const {desk} = this, placed = w => { this.set(w, place); return this.row(w); };
     if (/^(terminal|files|machines|guide|log)$/.test(what)) {
       const w = what === 'terminal' ? desk.shell(this) : desk.open(what);
       desk.did(this, `opened ${what}`, w);
@@ -248,7 +257,7 @@ export class Agent {
     if (w && !(w.agent && w.kind() === 'drawing')) throw new Error(`window ${window} is no drawing of yours`);
     const drawn = await this.desk.draw(w, title, html, this);
     this.desk.did(this, `drew “${title}”`, drawn);
-    this.put(drawn, place);
+    if (w) this.put(drawn, place); else this.set(drawn, place);
     return this.row(drawn);
   }
   arrange({windows}) {
