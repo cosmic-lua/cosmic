@@ -10,6 +10,7 @@ local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Sqlite = require("cosmic.sqlite")
 local artifact = require("internal.build.artifact")
+local wasm_program = require("internal.build.wasm_program")
 local fixture = require("test.portable")
 local probe = require("test.portable.probe")
 
@@ -177,6 +178,11 @@ local function verify_ranges(path: string, from: fixture.Artifact,
       assert(stored == core, path .. ": a raw entry is not the raw core")
       assert(fixture.entry(from, target.id, target.configuration, 2) == nil,
         path .. ": a raw core has a decoder stub")
+    elseif not artifact.launched(target.id) then
+      assert(fixture.entry(from, target.id, target.configuration, 2) == nil,
+        path .. ": a core no launcher starts has a decoder stub")
+      -- The writer of a program reads what zig's linker laid out here, where its own tests have a core made by hand.
+      assert(wasm_program.program(core, "SQLite format 3\0"))
     else
       local stub = assert(fixture.entry(from, target.id, target.configuration, 2),
         path .. ": a compressed core has no decoder stub")
