@@ -81,6 +81,18 @@ local function test_the_node_describes_the_fields()
   assert(strict.strict == true and assert(assert(strict.fields)["address"]).strict == true)
 end
 
+--- A tool of a strict record lists the words of its fields too.
+local function test_a_strict_node_keeps_the_doc_comments()
+  local record Said
+    --- how many
+    n: integer
+  end
+  local typed = Shape.record_of("Said")
+  for _, node in ipairs({ typed.node, typed:strict().node }) do
+    assert(assert(assert(node.fields)["n"]).about == "how many")
+  end
+end
+
 local function test_the_check_answers_the_record_and_drops_what_it_does_not_name()
   local text = GOOD
   local profile, err = PROFILE:decode_into(text, { null_value = Json.null })
