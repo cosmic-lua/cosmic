@@ -8,6 +8,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "fail.h"
 #include "hpack_wuffs.h"
 #include "lauxlib.h"
 
@@ -61,9 +62,7 @@ static int hpack_decode (lua_State *L) {
     luaL_pushresultsize(&out, (size_t)wuffs_hpack__coder__decoded(&coder));
     return 1;
   }
-  lua_pushnil(L);
-  lua_pushstring(L, wuffs_base__status__message(&status));
-  return 2;
+  return cosmic_refused(L, wuffs_base__status__message(&status));
 }
 
 static const luaL_Reg module[] = {
