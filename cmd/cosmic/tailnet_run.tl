@@ -74,6 +74,8 @@ local record shared
     close: function(Held)
     --- Whether another process runs the node.
     mut borrowed: boolean
+    --- Whether a node it went through had an exit node carry public hosts.
+    mut carried: boolean
     --- Why the last [`take`] found none.
     mut why: string
   end
@@ -444,8 +446,14 @@ local class Hold is shared.Held
       end
       local up, gone = shared.up(state, self.err)
       if up then
-        self.dial, self.borrowed = Proxy.through(shared.socket(state)), true
-        return true
+        local dial = Proxy.through(shared.socket(state))
+        local carries, silent = Proxy.carries_out(dial, Clock.seconds(3))
+        if carries ~= nil then
+          if carries then self.carried = true end
+          self.dial, self.borrowed = dial, true
+          return true
+        end
+        gone = silent
       end
       if gone.kind == "cancelled" or not Clock.sleep(Clock.ms(50)) then
         self.why = "cancelled"
@@ -528,7 +536,7 @@ end
 --- stands in for a test's node. Each of its calls runs in a task.
 function shared.hold(of: shared.Node, err: function(line: string),
                      make?: shared.Make): shared.Held
-  local hold: Hold = { of = of, err = err, make = make or standard_make, dial = nil, borrowed = false, node = nil,
+  local hold: Hold = { of = of, err = err, make = make or standard_make, dial = nil, borrowed = false, carried = false, node = nil,
     stop_sharing = nil, taking = nil, why = "" }
   return hold
 end
@@ -552,9 +560,11 @@ function shared.run(of: shared.Node, argv: {string}, err: function(line: string)
   Poll.within(function()
     local working = Poll.spawn(function()
       if hold:take() then
-        status = shared.launch(function(host: string, port: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)
+        status = shared.launch(Proxy.keep_carried(function(host: string, port: integer, timeout_ns: integer): (Net.Conn) | (nil, Failure)
           return hold:reach(host, port, timeout_ns)
-        end, argv, err, function(started: Child.Handle) child = started end)
+        end, function(): boolean return hold.carried end), argv, err, function(started: Child.Handle)
+          child = started
+        end)
       elseif guard:count() == 0 then
         shared.sayer(err)(hold.why)
       end

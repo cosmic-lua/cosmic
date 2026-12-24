@@ -225,7 +225,8 @@ local class Stub is Proxy.Node
 
   function lookup(self, name: string): string?
     local names: {string: string} = { wiki = "100.101.102.103", outside = "8.8.8.8", near = "192.168.1.1", v6 = "fd7a:115c:a1e0::1" }
-    return names[name]
+    local numeric = name:find(":", 1, true) ~= nil or name:find("^[%d.]+%.%d+$") ~= nil
+    return names[name] or (if numeric then name else nil end)
   end
 
   function dial(self, host: string, port: integer, _?: Netstack.DialOptions): (Net.Conn) | (nil, Failure)
@@ -263,12 +264,52 @@ local function test_a_dial_with_an_exit_node_takes_public_hosts()
     assert(not Proxy.is_outside(why!), host)
   end
   assert(table.concat(stub.dialed, " ") == "example.com:443 8.8.8.8:443", table.concat(stub.dialed, " "))
-  for _, host in ipairs({ "localhost", "near" }) do
+  for _, host in ipairs({ "localhost", "near", "app.localhost", "printer.local" }) do
     local _, why = dial(host, 443, WAIT)
     assert(Proxy.is_outside(why!), host)
   end
   local _, unnamed = dial("gone.example.ts.net", 443, WAIT)
   assert(not Proxy.is_outside(unnamed!) and #stub.dialed == 2, tostring(unnamed))
+  -- A resolver reads 8.8.8.8 in it.
+  local _, number = dial("134744072", 443, WAIT)
+  assert(not Proxy.is_outside(number!), tostring(number))
+end
+
+--- An address that carries a public one (`::ffff:8.8.8.8`) is reached no
+--- other way either, and one of this machine's network is.
+local function test_an_exit_node_leaves_only_local_addresses_outside()
+  local numeric: Stub = { dialed = {} }
+  local dial = Proxy.tailnet(numeric, { exit = true })
+  for _, address in ipairs({ "::ffff:8.8.8.8", "64:ff9b::808:808", "2002:808:808::1", "192.0.2.1", "100.100.100.200" }) do
+    local _, why = dial(address, 443, WAIT)
+    assert(not Proxy.is_outside(why!), address)
+  end
+  for _, address in ipairs({ "127.0.0.1", "10.1.2.3", "::1", "fe80::1", "fd00::1", "169.254.169.254" }) do
+    local _, why = dial(address, 443, WAIT)
+    assert(Proxy.is_outside(why!), address)
+  end
+  assert(Proxy.carries_out(dial, WAIT) == true and Proxy.carries_out(Proxy.tailnet(numeric), WAIT) == false)
+end
+
+--- Once an exit node has carried a program's public hosts, a node with
+--- none does not send them to the machine's own network.
+local function test_a_lost_exit_node_leaves_no_public_host_direct()
+  local stub: Stub = { dialed = {} }
+  local carried = false
+  local direct: mut {string} = {}
+  local dial = Proxy.or_direct(Proxy.keep_carried(Proxy.tailnet(stub), function(): boolean
+    return carried
+  end),
+    function(host: string, _: integer, _: integer): (Net.Conn) | (nil, Failure)
+      direct[#direct + 1] = host
+      return nil, Failure.new("direct")
+    end)
+  local _, _ = dial("example.com", 443, WAIT)
+  carried = true
+  local _, why = dial("example.com", 443, WAIT)
+  assert(why!.message:find("has ended", 1, true) ~= nil, tostring(why))
+  local _, _ = dial("localhost", 443, WAIT)
+  assert(table.concat(direct, " ") == "example.com localhost", table.concat(direct, " "))
 end
 
 local function test_a_pac_with_an_exit_node_keeps_private_addresses_direct()

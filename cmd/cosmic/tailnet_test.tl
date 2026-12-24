@@ -15,6 +15,7 @@ local type shared = require("cmd.cosmic.tailnet_run")
 local Help = require("cmd.cosmic.help.tailscale")
 local verb_spec = require("cmd.cosmic.verb_spec")
 local Test = require("cosmic.test")
+local Failure = require("cosmic.failure")
 
 Test.policy{ loopback = { "127.0.0.1" }, profiles = { "system" } }
 
@@ -438,11 +439,46 @@ local function test_the_browser_is_opened_and_its_failure_told()
   end))
   assert(#said == 0, table.concat(said, "; "))
   local text = assert(Fs.read(out, 1 << 20))
-  assert(text:find("--user-data-dir=" .. root .. "/browser\n--proxy-pac-url=http://127.0.0.1:1080/proxy.pac\n", 1, true) == 1, text)
+  assert(text:find("--proxy-pac-url=http://127.0.0.1:1080/proxy.pac\n--user-data-dir=" .. root .. "/browser\n", 1, true) == 1, text)
   assert(text:find("\nhttp://laptop/\n", 1, true) ~= nil and not text:find("tskey-secret", 1, true), text)
   assert((assert(Fs.stat(root .. "/browser")).mode & 0x1ff) == 448)
   tailnet.show(shell_plan(root, "exit 3", "127.0.0.1:1080"), "http://laptop/", err)
   assert(#said == 1 and said[1]!:find("exit 3", 1, true) ~= nil, table.concat(said, "; "))
+  assert(Fs.remove_tree(root))
+end
+
+--- With an exit node no browser is given a way around the proxy.
+local function test_a_browser_with_an_exit_node_goes_direct_nowhere()
+  local root = assert(Fs.absolute(assert(Fs.mkdtemp("cosmic-tailnet-exit-"))))
+  local said: mut {string} = {}
+  local out = root .. "/out"
+  tailnet.show({ ...shell_plan(root, "printf '%s\\n' \"$@\" > '" .. out .. "'", "127.0.0.1:1080"), exit_node = "home" },
+    "http://laptop/", function(line: string) said[#said + 1] = line end)
+  assert(#said == 0, table.concat(said, "; "))
+  local text = assert(Fs.read(out, 1 << 20))
+  assert(text:find("--proxy-server=http://127.0.0.1:1080\n", 1, true) == 1 and not text:find("pac", 1, true), text)
+  assert(text:find("disable_non_proxied_udp", 1, true) ~= nil, text)
+  local prefs = tailnet.firefox_settings("[::1]:1080", true)
+  assert(prefs:find('"network.proxy.ssl", "::1"', 1, true) ~= nil and not prefs:find("autoconfig", 1, true), prefs)
+  assert(prefs:find('"network.proxy.failover_direct", false', 1, true) ~= nil, prefs)
+  assert(Fs.remove_tree(root))
+end
+
+--- A proxy that serves the address already may have no exit node.
+local function test_browse_with_an_exit_node_opens_no_other_proxy()
+  local root = assert(Fs.absolute(assert(Fs.mkdtemp("cosmic-tailnet-other-"))))
+  local said: mut {string} = {}
+  Net.with_loopback(function(conn: Net.Conn)
+    Proxy.serve(conn, { dial = function(_: string, _: integer, _: integer): (Net.Conn) | (nil, Failure)
+      return nil, Failure.new("none")
+    end, pac = function(): string return Proxy.pac("127.0.0.1:1", "") end })
+  end, function(port: integer)
+    local plan = { ...shell_plan(root, "touch '" .. root .. "/opened'", "127.0.0.1:" .. tostring(port)),
+      listen = Net.tcp("127.0.0.1", port), exit_node = "home" }
+    assert(tailnet.standard.serve(plan, function(line: string) said[#said + 1] = line end) == bare.undone)
+  end)
+  assert(said[#said]!:find("may not go through the exit node home", 1, true) ~= nil, table.concat(said, "; "))
+  assert(Fs.stat(root .. "/opened") == nil)
   assert(Fs.remove_tree(root))
 end
 

@@ -183,9 +183,8 @@ local PREFIXES <const>: {Prefix} = (function(): {Prefix}
   return out
 end)()
 
---- Each refused prefix, where it lies in IPv4 or in 2000::/3 or not: what
---- [`refused`] names a class for, past the host's own addresses and the
---- IPv6 ones outside 2000::/3.
+--- Every refused prefix. [`refused`] also refuses the host's own
+--- addresses, and IPv6 outside 2000::/3, which these do not cover.
 function relay_address.prefixes(): {Ip.Prefix}
   local out: mut {Ip.Prefix} = {}
   for i, entry in ipairs(PREFIXES) do

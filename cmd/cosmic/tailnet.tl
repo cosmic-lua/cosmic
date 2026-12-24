@@ -189,12 +189,32 @@ local function is_firefox(argv: {string}): boolean
   return called(path):find("^firefox") ~= nil or called(linked(path)):find("^firefox") ~= nil
 end
 
---- The `user.js` of Firefox's profile: the PAC file at `pac`, a short name
---- (`hub`) opened rather than searched for, and no welcome page.
-function verb.firefox_settings(pac: string): string
+--- The hosts a browser reaches with no proxy where an exit node carries
+--- the rest, beside this machine: private addresses.
+local PRIVATE <const> = { "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16" }
+
+--- The `user.js` of Firefox's profile: the PAC file of the proxy at
+--- `shown`, a short name (`hub`) opened rather than searched for, and no
+--- welcome page. With an exit node (`out`) it is given the proxy itself,
+--- and nothing goes around that where it fails.
+function verb.firefox_settings(shown: string, out: boolean): string
+  local proxy = ('user_pref("network.proxy.type", 2);\nuser_pref("network.proxy.autoconfig_url", %q);'):format(
+    "http://" .. shown .. "/proxy.pac")
+  if out then
+    local host, port = shown:match("^%[?(.-)%]?:(%d+)$")
+    local lines: mut {string} = { 'user_pref("network.proxy.type", 1);' }
+    for _, kind in ipairs({ "http", "ssl" }) do
+      lines[#lines + 1] = ('user_pref("network.proxy.%s", %q);'):format(kind, host or "")
+      lines[#lines + 1] = ('user_pref("network.proxy.%s_port", %s);'):format(kind, port or "0")
+    end
+    lines[#lines + 1] = ('user_pref("network.proxy.no_proxies_on", %q);'):format("localhost, .localhost, .local, 127.0.0.0/8, " ..
+        table.concat(PRIVATE, ", "))
+    lines[#lines + 1] = 'user_pref("network.proxy.failover_direct", false);'
+    lines[#lines + 1] = 'user_pref("media.peerconnection.ice.proxy_only", true);'
+    proxy = table.concat(lines, "\n")
+  end
   return table.concat({
-    'user_pref("network.proxy.type", 2);',
-    ('user_pref("network.proxy.autoconfig_url", %q);'):format(pac),
+    proxy,
     'user_pref("browser.fixup.dns_first_for_single_words", true);',
     'user_pref("browser.shell.checkDefaultBrowser", false);',
     'user_pref("browser.aboutwelcome.enabled", false);',
@@ -237,11 +257,11 @@ function verb.show(plan: verb.Plan, url: string, err: function(line: string))
     return
   end
   local argv: mut {string} = { table.unpack(assert(plan.browser)) }
-  local pac = "http://" .. plan.shown .. "/proxy.pac"
+  local out = plan.exit_node ~= nil
   local flags: {string}
   if is_firefox(argv) then
     -- It takes a proxy from its profile alone.
-    local wrote, unwritten = Fs.write(whole .. "/user.js", verb.firefox_settings(pac))
+    local wrote, unwritten = Fs.write(whole .. "/user.js", verb.firefox_settings(plan.shown, out))
     if wrote == nil then
       err("cosmic: tailscale: the browser's profile: " .. tostring(unwritten))
       return
@@ -249,7 +269,16 @@ function verb.show(plan: verb.Plan, url: string, err: function(line: string))
     -- No `--new-instance`: a Firefox that has the profile open opens `url`.
     flags = { "--profile", whole, url }
   else
-    flags = { "--user-data-dir=" .. whole, "--proxy-pac-url=" .. pac, "--no-first-run", "--no-default-browser-check", url }
+    -- A PAC file that cannot be fetched sends all direct, and WebRTC goes
+    -- around a proxy: neither is for a browser given an exit node.
+    local ways = if out then "--proxy-server=http://" .. plan.shown else "--proxy-pac-url=http://" .. plan.shown .. "/proxy.pac" end
+    local given: mut {string} = { ways, "--user-data-dir=" .. whole, "--no-first-run", "--no-default-browser-check" }
+    if out then
+      given[#given + 1] = "--proxy-bypass-list=*.local;" .. table.concat(PRIVATE, ";")
+      given[#given + 1] = "--force-webrtc-ip-handling-policy=disable_non_proxied_udp"
+    end
+    given[#given + 1] = url
+    flags = given
   end
   for _, flag in ipairs(flags) do
     argv[#argv + 1] = flag
@@ -336,6 +365,11 @@ local function serve(plan: verb.Plan, err: function(line: string)): integer
   if listener == nil then
     node:close()
     if plan.browser ~= nil and verb.serves(plan) then
+      if out then
+        err("cosmic: tailscale: a proxy already serves at " .. plan.shown ..
+            ", which may not go through the exit node " .. plan.exit_node! .. ": stop it first, or give another --listen")
+        return bare.undone
+      end
       err("cosmic: tailscale: a proxy already serves at " .. plan.shown .. ": opening the browser to it (its password is the one it was started with)")
       verb.show(plan, "http://" .. plan.hostname:lower() .. "/", err)
       return bare.ok

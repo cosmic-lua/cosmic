@@ -70,8 +70,9 @@
 --- hosts are then reached through that node, which looks their names up
 --- and sees which they are; while it is away they are not reached. The
 --- PAC file then sends everything to the proxy but this machine and
---- private addresses. A `run` or `forward` that shares the node reaches
---- public hosts the same way.
+--- private addresses. A program under a `run` that shares the node reaches
+--- public hosts the same way, and none once that proxy has ended. A `run`
+--- that starts its own node has no exit node.
 ---
 --- `http://127.0.0.1:1080/proxy.pac` is a PAC file. Give it to a browser
 --- or to the system's automatic proxy setting: it sends full names under
@@ -135,7 +136,7 @@
 --- was started with.
 ---
 --- `browse` where a proxy already serves the address opens the browser to
---- that one, and exits.
+--- that one, and exits; with `--exit-node` it exits 5 instead.
 ---
 --- `cosmic tailscale run [options] [--] program [args...]`: runs a
 --- program with the tailnet in reach, and exits with its status:

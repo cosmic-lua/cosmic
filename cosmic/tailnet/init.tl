@@ -155,6 +155,10 @@ local type WebTailnet = require("cosmic.web.tailnet")
 local Wireguard = require("cosmic.tailnet.wireguard")
 local Tickers = require("internal.cosmic.ticker")
 
+--- The last labels of names that no public DNS server is to be asked:
+--- this machine's, its link's (RFC 6761, RFC 6762), Tor's (RFC 7686).
+local NOT_PUBLIC <const>: {string: boolean} = { localhost = true, ["local"] = true, onion = true }
+
 --- The control server of a node that names none: Tailscale's.
 local DEFAULT_CONTROL <const> = "https://controlplane.tailscale.com"
 --- The capability version from which a peer takes hybrid post-quantum
@@ -724,6 +728,14 @@ local class Node is WebTailnet.Node
   answers: NodeFilter.Filter
   --- Internal: the exit node chosen, as the program named it; "" for none.
   mut exit_name: string
+  --- Internal: its stable id, once a map had a peer of that name: the
+  --- choice stays with that machine, whoever has the name later.
+  mut exit_id: string
+  --- Internal: the node key of the exit node now carrying traffic; ""
+  --- for none.
+  mut exit_key: string
+  --- Internal: whether [`drop_peers`] has run since the last map.
+  mut peerless: boolean
   --- Internal: the WireGuard configuration of each peer set, by node key.
   configured: mut {string: string}
   --- Internal: the peers of the last map left out for a key expiry
@@ -1224,6 +1236,7 @@ local class Node is WebTailnet.Node
     end
     sock:set_peers({})
     self.peer_expiry = nil
+    self.peerless = true
   end
 
   --- Internal: drops the peers whose key expired since the last map.
@@ -1831,6 +1844,7 @@ local class Node is WebTailnet.Node
     end
     local client = self.client
     self.version = if client ~= nil then client.version else Control.CAPABILITY_VERSION end
+    self.peerless = false
     self:configure(map)
     self.ready:wake()
   end
@@ -1844,7 +1858,8 @@ local class Node is WebTailnet.Node
     local device, sock = self.device, self.sock
     if device == nil or sock == nil then return end
     local version = self.version
-    local out = if self.exit_name ~= "" then self:exit_node() else nil end
+    local out = if self.exit_name ~= "" then self:exit_peer() else nil end
+    local out_key = ""
     local wanted: mut {string: boolean} = {}
     local peers: mut {SockPeer} = {}
     local past: mut {string: boolean} = {}
@@ -1871,6 +1886,7 @@ local class Node is WebTailnet.Node
         local allowed: mut {string} = routable(p)
         if out ~= nil and p.key == out.key then
           table.move(Exit.PREFIXES, 1, #Exit.PREFIXES, #allowed + 1, allowed)
+          out_key = p.key
         end
         local signature = table.concat(allowed, ",") .. (if hybrid then " hybrid" else "" end)
         wanted[p.key] = true
@@ -1910,6 +1926,14 @@ local class Node is WebTailnet.Node
       device:restarted(public)
     end
     self.lapsed = past
+    local stack = self.stack
+    if self.exit_key ~= "" and self.exit_key ~= out_key and stack ~= nil then
+      -- Another exit node is no place for what was said through the last.
+      stack:reset_to(function(address: string): boolean
+        return self.by_address[address] == nil and not tailscale_address(address)
+      end, "tailnet: the exit node it went through carries it no more")
+    end
+    self.exit_key = out_key
     if soonest == nil then
       self.peer_expiry = nil
     else
@@ -2626,18 +2650,40 @@ local class Node is WebTailnet.Node
 
   --- Internal: the peer chosen to carry traffic to the internet; nil and
   --- a [`Failure`] where the last map has no such peer, or it may not.
-  function exit_node(self): (ControlMap.Node) | (nil, Failure)
+  function exit_peer(self): (ControlMap.Node) | (nil, Failure)
     local name = self.exit_name
-    local address = self:lookup(name)
-    local bytes = if address ~= nil then Packet.address(address) else nil end
-    local n = if bytes ~= nil then self.by_address[bytes] else nil end
     local map = self.map
+    local n: ControlMap.Node? = nil
+    if map ~= nil and self.exit_id ~= "" then
+      for _, p in ipairs(map.peers) do
+        if p.stable_id == self.exit_id then n = p end
+      end
+      if n == nil then
+        return nil, Failure.new("tailnet: the exit node " .. name .. " is gone from the tailnet")
+      end
+    else
+      local address = self:lookup(name)
+      local bytes = if address ~= nil then Packet.address(address) else nil end
+      n = if bytes ~= nil then self.by_address[bytes] else nil end
+    end
     if n == nil or map == nil or n.id == map.self.id then
       return nil, Failure.new("tailnet: no peer is named " .. name .. ", the exit node")
     end
+    self.exit_id = n.stable_id
     if not Exit.offers(n) then
       return nil, Failure.new("tailnet: " .. name .. " is no exit node: run `tailscale set --advertise-exit-node` " ..
           "on it, then allow it in the tailnet's admin console")
+    end
+    return n
+  end
+
+  --- Internal: [`exit_peer`], or nil and a [`Failure`] too where its node
+  --- key has expired, so that it carries nothing.
+  function exit_node(self): (ControlMap.Node) | (nil, Failure)
+    local n, why = self:exit_peer()
+    if n == nil then return nil, why end
+    if n.expired or self.lapsed[n.key] == true then
+      return nil, Failure.new("tailnet: the node key of the exit node " .. self.exit_name .. " has expired")
     end
     return n
   end
@@ -2649,23 +2695,27 @@ local class Node is WebTailnet.Node
   --- names and addresses. The exit node sees each host reached, so it is
   --- one the program's user chose. Before the node is up, and while the
   --- peer is away or not allowed to be one, the choice stands and such a
-  --- dial fails.
+  --- dial fails. The choice is of that machine, not of its name: renamed
+  --- it serves on, and another that takes the name does not serve. A
+  --- connection through the exit node is reset once another carries the
+  --- traffic, or none.
   ---
   --- True, or nil and a [`Failure`] where the last map has no such peer or
   --- control does not let it be one; what was chosen before then stands.
   function use_exit_node(self, name?: string): (true) | (nil, Failure)
-    local before = self.exit_name
-    self.exit_name = name or ""
+    local before, before_id = self.exit_name, self.exit_id
+    self.exit_name, self.exit_id = name or "", ""
     local map = self.map
     if map == nil then return true end
     if self.exit_name ~= "" then
       local found, why = self:exit_node()
       if found == nil then
-        self.exit_name = before
+        self.exit_name, self.exit_id = before, before_id
         return nil, why
       end
     end
-    self:configure(map)
+    -- Not while this node may have no peers: the next map puts them back.
+    if not self.peerless then self:configure(map) end
     return true
   end
 
@@ -2688,6 +2738,9 @@ local class Node is WebTailnet.Node
       if self.exit_name == "" or name:find(".", 1, true) == nil or name == suffix or
           name:sub(-#suffix - 1) == "." .. suffix then
         return nil, Failure.new("tailnet: no node of the tailnet is named " .. host)
+      end
+      if NOT_PUBLIC[name:match("[^.]+$") or ""] == true then
+        return nil, Failure.new("tailnet: " .. host .. " is no name of the internet's")
       end
       return self:dial_out(stack, name, port, opts)
     end
@@ -2736,9 +2789,14 @@ local class Node is WebTailnet.Node
     local out, why = self:exit_node()
     if out == nil then return nil, why end
     local deadline = Clock.monotonic_ns() + timeout_ns
-    local own = if self:own_address(4) ~= nil then 4 else 16 end
-    local host, api_port = Exit.peerapi(out, own)
-    if host == nil then
+    local host, api_port: string?, integer? = nil, nil
+    for _, length in ipairs({ 16, 4 }) do
+      if self:own_address(length) ~= nil then
+        local at, at_port = Exit.peerapi(out, length)
+        if at ~= nil then host, api_port = at, at_port end
+      end
+    end
+    if host == nil or api_port == nil then
       return nil, Failure.new("tailnet: the exit node " .. self.exit_name .. " looks up no names (it names no peerapi)")
     end
     local found: {string} = {}
@@ -2938,7 +2996,7 @@ function Tailnet.new(opts: Options): Node
     options = opts, store = store, hostname = opts.hostname or "cosmic", control_url = url, auth_key = auth_key,
     log = function(line: string) log(shown(line)) end, connect = opts.control or Control.connect, make_sock = opts.sock or new_magicsock,
     machine = nil, node_key = nil, disco = nil, enrolled = false, client = nil, map = nil, stack = nil,
-    device = nil, sock = nil, filter = filter, answers = NodeFilter.renew(filter, {}), exit_name = opts.exit_node or "", configured = {}, lapsed = {}, discos = {}, by_port = {}, funnel_addresses = setmetatable({}, { __mode = "k" }), peerapi = nil, peerapi_reads = 0, tsmp_asked = {}, by_address = {}, derp_map = nil, auth_url = "",
+    device = nil, sock = nil, filter = filter, answers = NodeFilter.renew(filter, {}), exit_name = opts.exit_node or "", exit_id = "", exit_key = "", peerless = false, configured = {}, lapsed = {}, discos = {}, by_port = {}, funnel_addresses = setmetatable({}, { __mode = "k" }), peerapi = nil, peerapi_reads = 0, tsmp_asked = {}, by_address = {}, derp_map = nil, auth_url = "",
     endpoints = {}, home_derp = 0, reported_home = 0, renew_from = nil, made_key = nil, plane_key = "", expiry_text = "", skew_ns = 0, wall_ahead_ns = Clock.now_ns() - Clock.monotonic_ns(),
     expiry_task = nil, expiry_armed = 0, peer_expiry = nil, peer_ticker = Tickers.new(), stack_error_at = nil, version = Control.CAPABILITY_VERSION, report_owed = false, report_notifier = nil, listeners = {}, services = {},
     tags = {}, mapped = false, expired_why = "",

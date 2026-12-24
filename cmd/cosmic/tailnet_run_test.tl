@@ -216,6 +216,37 @@ local function test_two_commands_share_a_node(tmp: string)
   end)
 end
 
+--- A command that shares a node with an exit node knows it, and once that
+--- node's process has ended still does, though its own node has none.
+local function test_a_shared_exit_node_is_remembered(tmp: string)
+  unix_socket.skip_if_refused(tmp)
+  local farm: Farm = { ready = true, broken = false, made = 0, closed = 0 }
+  Net.with_loopback(far_side, function(far: integer)
+    local quiet = function(_: string) end
+    local of: shared.Node = { hostname = "laptop", state = tmp .. "/state" }
+    local near = maker(farm, far)(of, quiet)
+    local listener = assert(shared.listen(of.state!))
+    local serving = Poll.spawn(function()
+      while true do
+        local conn, _ = listener:accept()
+        if conn == nil then return end
+        local _ = Poll.spawn(function()
+          local held <close> = conn
+          Proxy.serve(held, { dial = Proxy.tailnet(near, { exit = true }) })
+        end)
+      end
+    end)
+    local hold = shared.hold(of, quiet, maker(farm, far))
+    assert(hold:take(), hold.why)
+    assert(hold.borrowed and hold.carried)
+    assert(assert(hold:reach("example.com", 80, WAIT)):close())
+    assert(listener:close())
+    assert(serving:join(WAIT))
+    assert(greeting(hold) == "hello\n" and not hold.borrowed and hold.carried)
+    hold:close()
+  end)
+end
+
 local function test_a_node_that_cannot_join_is_told(tmp: string)
   unix_socket.skip_if_refused(tmp)
   local farm: Farm = { ready = true, broken = true, made = 0, closed = 0 }
@@ -242,6 +273,10 @@ local function test_a_dial_under_way_is_made_again(tmp: string)
       assert(probe:read(3) == "\5\1\0")
       assert(probe:write("\5\0"))
       assert(probe:close())
+      local asked = assert(holder:accept())
+      assert(asked:read(20) == "CONNECT 192.0.2.1:9 ")
+      assert(asked:write("HTTP/1.1 403 Forbidden\r\n\r\n"))
+      assert(asked:close())
       for _ = 1, 2 do
         local conn = assert(holder:accept())
         parked[#parked + 1] = conn

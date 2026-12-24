@@ -1339,6 +1339,20 @@ local class Stack
     return Connection.over(conn, nil, conn.limit)
   end
 
+  --- Resets every connection whose far address, in bytes, `lost` holds
+  --- for: it leads elsewhere now. `why` is what they fail with.
+  function reset_to(self, lost: function(address: string): boolean, why: string)
+    local cut: mut {tcp.Tcb} = {}
+    for _, tcb in pairs(self.tcbs) do
+      if lost(tcb.destination) then cut[#cut + 1] = tcb end
+    end
+    self.depth = self.depth + 1
+    for _, tcb in ipairs(cut) do
+      self:cut(tcb, why)
+    end
+    self:settle()
+  end
+
   --- Closes the stack: every connection is reset, every listener and
   --- socket closed, and waits on it end. Safe to call more than once.
   function close(self)

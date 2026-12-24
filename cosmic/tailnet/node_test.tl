@@ -60,7 +60,7 @@ local record Known
   id: integer
   mut key: string
   mut disco: string
-  hostname: string
+  mut hostname: string
   user: integer
   mut tags: {string}
   machine: string
@@ -1831,6 +1831,30 @@ local function test_an_exit_node_carries_the_internet()
     -- No private address routes to the exit node.
     assert(assert(laptop.device):route(Packet.address("10.0.0.1")!) == nil)
     assert(assert(laptop.device):route(Packet.address("fd00::1")!) == nil)
+
+    -- Renamed, it is the same machine; another that takes its name is not.
+    local home = known_as(world, "home")
+    home.hostname = "attic"
+    changed(world)
+    eventually(function(): boolean return laptop:lookup("attic") ~= nil end, "the new name")
+    assert(assert(laptop:exit_node()).hostname == "attic")
+    home.hostname = "home"
+
+    -- An expired key carries nothing, and what went through it is reset.
+    local open <close> = assert(laptop:dial(PUBLIC, 80, { timeout_ns = WAIT }))
+    assert(open:read() == "a public site")
+    home.expired = true
+    changed(world)
+    eventually(function(): boolean return #assert(laptop:status()).health == 1 end, "the expired key in the health")
+    local _, expired = laptop:dial(PUBLIC, 80, { timeout_ns = WAIT })
+    assert(expired!.message:find("has expired", 1, true) ~= nil, tostring(expired))
+    local _, cut = open:write("more")
+    assert(cut!.message:find("carries it no more", 1, true) ~= nil, tostring(cut))
+    home.expired = false
+    changed(world)
+    eventually(function(): boolean return #assert(laptop:status()).health == 0 end, "the key renewed")
+    local _, onion = laptop:dial("site.onion", 80, { timeout_ns = WAIT })
+    assert(onion!.message:find("no name of the internet", 1, true) ~= nil, tostring(onion))
 
     known_as(world, "home").exit_port = nil
     changed(world)
