@@ -74,7 +74,8 @@ local record Tar
   --- later call, `close` included, returns that failure: a half-written
   --- archive is never committed. A call after `close` fails too.
   interface Writer is Stream.ArchiveWriter
-    --- Adds a regular file at `path` with `data` as its body. A
+    --- Adds a regular file at `path` with `data` as its body. Refuses a
+    --- path ending in `/`, which tar reads as a directory. A
     --- [`Stream.Reader`] body needs `opts.size`, since a tar header
     --- states a size before its body, and is read to that many bytes,
     --- which it then requires; a string body must match `opts.size`
@@ -259,13 +260,17 @@ local NUMBER_LIMIT <const> = 128
 --- of more than [`NUMBER_LIMIT`] bytes is refused, and so, in a header that
 --- is `for_all` entries, is a `path` or `linkpath`, which would give every
 --- entry one name. A `path` or `linkpath` that holds a NUL byte is
---- refused too.
+--- refused too, and so is a header with a malformed record. A record with
+--- an empty value takes back what an earlier header says of its key.
 local function parse_pax(body: string, for_all: boolean): ({string:string}) | (nil, Failure)
   local out = text_raw.pax_fields(body)
+  if out == nil then return refuse("malformed pax record") end
   for _, key in ipairs({ "path", "linkpath" }) do
     local value = out[key]
     if value ~= nil then
-      if for_all then return refuse("a pax global header gives every entry one " .. key) end
+      if for_all and value ~= "" then
+        return refuse("a pax global header gives every entry one " .. key)
+      end
       local refusal = nul_refusal(value, "inside a pax " .. key)
       if refusal ~= "" then return nil, Failure.new(refusal) end
     end
@@ -292,25 +297,30 @@ local record Fields
   mut sparse: boolean
 end
 
-local function apply_pax(fields: {string:string}, f: Fields): (true) | (nil, Failure)
+--- Puts the records `fields` over what `f` says, but for those with a key that `later` holds too.
+local function apply_pax(fields: {string:string}, f: Fields, later?: {string:string}): (true) | (nil, Failure)
   for key, value in pairs(fields) do
-    if key == "path" then
+    if later ~= nil and later[key] ~= nil then
+      -- The later header's record of the key stands, an empty one too.
+    elseif value == "" and key ~= "GNU.sparse." then
+      -- What the header says stands. `GNU.sparse.` stands for every key that starts so, and has no value.
+    elseif key == "path" then
       f.name = value
     elseif key == "linkpath" then
       f.linkname = value
     elseif key == "size" then
-      local n = math.tointeger(tonumber(value))
-      if n == nil or n < 0 then return nil, Failure.new("tar: bad pax size '" .. value .. "'") end
+      local n = if value:find("^%d+$") then math.tointeger(tonumber(value)) else nil end
+      if n == nil then return nil, Failure.new("tar: bad pax size '" .. value .. "'") end
       f.size = n
     elseif key == "mtime" then
-      local seconds = tonumber(value)
+      local seconds = if value:find("^%-?[%d.]+$") then tonumber(value) else nil end
       if seconds ~= nil and seconds >= -(2 ^ 63) and seconds < 2 ^ 63 then
         f.mtime = math.floor(seconds)
       end
     elseif key == "uid" then
-      f.uid = math.tointeger(tonumber(value)) or f.uid
+      f.uid = if value:find("^%-?%d+$") then math.tointeger(tonumber(value)) else nil end or f.uid
     elseif key == "gid" then
-      f.gid = math.tointeger(tonumber(value)) or f.gid
+      f.gid = if value:find("^%-?%d+$") then math.tointeger(tonumber(value)) else nil end or f.gid
     elseif key:sub(1, 11) == "GNU.sparse." then
       f.sparse = true
     end
@@ -318,8 +328,11 @@ local function apply_pax(fields: {string:string}, f: Fields): (true) | (nil, Fai
   return true
 end
 
-local function kind_of(typeflag: string): Stream.EntryKind
-  if typeflag == "0" or typeflag == "\0" or typeflag == "7" then return "file" end
+local function kind_of(typeflag: string, name: string): Stream.EntryKind
+  if typeflag == "0" or typeflag == "\0" or typeflag == "7" then
+    -- Tars older than POSIX have no typeflag for a directory: its name ends in a slash.
+    return if name:sub(-1) == "/" then "dir" else "file" end
+  end
   if typeflag == "5" then return "dir" end
   if typeflag == "2" then return "symlink" end
   if typeflag == "1" then return "hardlink" end
@@ -467,8 +480,11 @@ local function parse_header(self: EntryReader, block: string, typeflag: string, 
   local name = long_name
   if name == nil then
     name = text_at(block, 1, 100)
-    -- A ustar prefix is only there when byte 346 is not NUL.
-    if block:byte(346) ~= 0 then name = text_at(block, 346, 155) .. "/" .. name end
+    -- A ustar prefix is only there when byte 346 is not NUL. A GNU header, whose magic is `ustar` and a space, holds times
+    -- and a sparse map there.
+    if block:byte(346) ~= 0 and block:sub(258, 263) == "ustar\0" then
+      name = text_at(block, 346, 155) .. "/" .. name
+    end
   end
   local linkname = long_link or (if block:byte(158) ~= 0 then text_at(block, 158, 100) else "" end)
   local mode_text, mode_last, uid_text, uid_last, gid_text, gid_last, size_text, size_last, mtime_text, mtime_last =
@@ -490,7 +506,7 @@ local function parse_header(self: EntryReader, block: string, typeflag: string, 
     local f: Fields = {
       name = name, linkname = linkname, size = size, mtime = mtime, uid = uid, gid = gid, sparse = sparse,
     }
-    local ok, trouble = apply_pax(pax_global, f)
+    local ok, trouble = apply_pax(pax_global, f, pax_local)
     if not ok then return nil, trouble end
     if pax_local ~= nil then
       local local_ok, local_trouble = apply_pax(pax_local, f)
@@ -499,14 +515,20 @@ local function parse_header(self: EntryReader, block: string, typeflag: string, 
     name, linkname, size, mtime, uid, gid, sparse = f.name, f.linkname, f.size, f.mtime, f.uid, f.gid, f.sparse
   end
   if size < 0 then return refuse("negative entry size") end
+  -- No body follows the header of a link, a device, a directory or a FIFO, whatever size it states. POSIX lets a hard
+  -- link in a pax archive carry the file's data (`pax -o linkdata`); that is not read here, nor by GNU tar, Go or Python.
+  if typeflag:find("^[1-6]") then size = 0 end
   -- Its padding added, a size this near the integer limit would overflow
   -- in `next`; a block below the limit is a bound no padding crosses.
   if size > math.maxinteger - BLOCK then
     return refuse("entry size " .. tostring(size) .. " is too large")
   end
+  local kind: Stream.EntryKind = if sparse then "other" else kind_of(typeflag, name) end
+  -- Readers disagree about whether such an entry is a file, and whether the bytes are its body or the next headers.
+  if kind == "dir" and size > 0 then return refuse("a directory with a body: " .. name) end
   local entry: ReadEntry = {
     path = name,
-    kind = if sparse then "other" else kind_of(typeflag) end,
+    kind = kind,
     mode = mode & 0xFFF,
     size = size,
     mtime = mtime,
@@ -524,6 +546,16 @@ end
 local function fail(self: EntryReader, why: Failure): nil, Failure
   self.failed = why
   return nil, why
+end
+
+--- What `next` returns at the end of the archive: false, or a refusal where a long-name or pax header came last and the
+--- header of the entry it is about is `missing`.
+local function at_end(self: EntryReader, missing: boolean): (false) | (nil, Failure)
+  if missing then
+    return fail(self, Failure.new("tar: the archive ends between an entry's headers"))
+  end
+  self.ended = true
+  return false
 end
 
 --- What [`Tar.reader`] returns. Its entries' bodies share its state:
@@ -572,15 +604,13 @@ local class EntryReader is Tar.Reader
       local block, trouble = read_block_or_eof(src)
       if block == nil then return fail(self, trouble) end
       if block == false then
-        self.ended = true
-        return false
+        return at_end(self, long_name ~= nil or long_link ~= nil or pax_local ~= nil)
       end
       local chksum = numeric_at(block, 149, 8)
       if chksum == 0 and is_zero_block(block) then
         local second, strouble = read_block_or_eof(src)
         if second == nil then return fail(self, strouble) end
-        self.ended = true
-        return false
+        return at_end(self, long_name ~= nil or long_link ~= nil or pax_local ~= nil)
       end
       if header_sum(block) ~= chksum then
         return fail(self, Failure.new("tar: bad header checksum"))
@@ -610,6 +640,13 @@ local class EntryReader is Tar.Reader
       else
         local entry, ftrouble = parse_header(self, block, typeflag, long_name, long_link, pax_local)
         if entry == nil then return fail(self, ftrouble) end
+        -- A GNU sparse header with more map than it holds says so in byte 483, and each block of map after it in byte 505.
+        local more = typeflag == "S" and block:byte(483) ~= 0
+        while more do
+          local map, mtrouble = Stream.read_exact(src, BLOCK)
+          if map == nil then return fail(self, mtrouble) end
+          more = map:byte(505) ~= 0
+        end
         local size = entry.size
         self.pending_skip = size + padding_of(size)
         self.current = entry
@@ -773,6 +810,9 @@ local class EntryWriter is Tar.Writer
     local given = opts.size
     if given ~= nil and given < 0 then
       error("tar: opts.size must be at least 0", 2)
+    end
+    if path:sub(-1) == "/" then
+      return nil, Failure.new("tar: a file's path ends in /: " .. path)
     end
     local size: integer
     if given ~= nil then

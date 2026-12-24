@@ -712,6 +712,7 @@ local file_check_files: {string: string} = {
   ["internal/build/aws_lc.zig"] = "the program's vendored libraries are built by internal/build/vendor_libs.zig",
   ["internal/build/launcher.tl"] = "the program is written by internal/build/launcher.tl",
   ["internal/build/artifact.tl"] = "the program is written by internal/build/artifact.tl",
+  ["internal/cosmic/artifact_layout.tl"] = "the program is written by internal/cosmic/artifact_layout.tl",
   ["internal/build/patch.tl"] = "the program's vendored libraries are patched by internal/build/patch.tl",
   ["ci/cosmic-driver.pin"] = "the C rules run clang through the cosmic it pins",
 }

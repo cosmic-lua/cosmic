@@ -121,6 +121,10 @@ local record Analyzer
   --- A chunk's doc entries, as [`Analyzer.analysis_of`] gives them but for the module entry's signature, and no more
   --- of its analysis; of a template's compiled source, the entries of that source.
   docs: function(chunk: Ast.Chunk, source: string): {DocEntry}
+
+  --- The text of the doc comment `doc` that the parser attached to a declaration, a line for each comment line, with
+  --- no leader, no `TODO:` and no line only the build reads; "" for none.
+  doc_text: function(doc: {Lexer.Comment}?): string
 end
 
 local type Entry = Analyzer.DocEntry
@@ -302,7 +306,6 @@ local function doc_bodies(run: {Lexer.Comment}): {string}
   return parts
 end
 
---- The text of the doc comment the parser attached to a declaration, one line per comment line, leaders stripped.
 local function doc_text(doc: {Lexer.Comment}?): string
   if doc == nil then
     return ""
@@ -1926,5 +1929,7 @@ function Analyzer.analyze(source: string, name: string): Analyzer.Analysis?, str
   end
   return analysis, ""
 end
+
+Analyzer.doc_text = doc_text
 
 return Analyzer

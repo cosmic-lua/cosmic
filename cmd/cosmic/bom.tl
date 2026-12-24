@@ -114,7 +114,7 @@ local function of_file(path: string, command: string, ask: Ask, started: integer
   if bytes == nil then
     return fail(tostring(read_trouble) .. Flags.meant(path, { "list", "licenses", "cyclonedx" }))
   end
-  local split, trouble = artifact.split(bytes)
+  local split, trouble = artifact.intact(bytes)
   if split == nil then return fail(path .. ": " .. trouble) end
   local dir, dir_trouble = Fs.mkdtemp("cosmic-bom-")
   if dir == nil then return fail(tostring(dir_trouble)) end

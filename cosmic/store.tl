@@ -438,7 +438,7 @@ end
 function Store.host_program(database: string): (string) | (nil, Failure)
   local core, trouble = store.trusted_core()
   if core == nil then return nil, Failure.new("no core to make a program of: " .. trouble) end
-  local program, layout_trouble = layout.host_program(core, database)
+  local program, layout_trouble = layout.host_program(core, database, Hash.sha256)
   if program == nil then return nil, Failure.new(layout_trouble) end
   return program
 end

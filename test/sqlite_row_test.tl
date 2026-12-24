@@ -75,6 +75,7 @@ local function test_null_raises_from_every_typed_accessor()
   }) do
     local seen = Test.raises(read)
     assert(seen:find("column 5 is NULL", 1, true), seen)
+    assert(seen:find("where it may be NULL, ask row:null(5) first", 1, true), seen)
   end
 end
 
