@@ -341,10 +341,9 @@ end
 --- Slots 8 through 10 of an assembly optionally name the checked raw core,
 --- the four-entry record file and the directory the checked tool is written
 --- to: `bin/zig build sanitized` writes it over the database the release
---- core's stage left, which does not turn on the core that staged it.
---- @param root the tree to build
---- @param argv the command line: slot 5 is the host target, slot 6 the
---- generated release target record file, and slot 7 the working directory
+--- core's stage left, which does not turn on the core that staged it. `argv` is the
+--- command line: slot 5 is the host target, slot 6 the generated release target
+--- record file, and slot 7 the working directory.
 --- @entry the module's value, which `bin/zig build boot` runs
 local function boot(root: string, argv: {string}): integer
   local started = Clock.monotonic_ns()

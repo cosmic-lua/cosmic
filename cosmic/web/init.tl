@@ -414,9 +414,7 @@ end
 --- generated modules: `router:match(method, path)` says what an app would
 --- do, and `router:reverse(name, params)` builds a URL. A route that cannot
 --- be registered raises, naming the pattern. See [`Web.get`] for patterns.
---- @param routes {Types.Route} The routes
---- @param opts RouterOptions | nil The trailing-slash policy
---- @return Types.Router The router
+--- `opts` is the trailing-slash policy.
 function Web.router(routes: {Types.Route}, opts?: Types.RouterOptions): Types.Router
   local policy: Types.TrailingSlash? = nil
   if opts ~= nil then policy = opts.trailing_slash end

@@ -187,10 +187,8 @@ local function attach(tmp: string)
   attached = true
 end
 
---- The program sealed at `path`: the closure of `fixture.main`.
---- @param tmp the test's directory
---- @param path where the sealed database is written
---- @return the names of the modules it holds
+--- The program sealed at `path`: the closure of `fixture.main`. `tmp`
+--- is the test's directory. Returns the names of the modules it holds.
 function child_policy_database_fixture.seal(tmp: string, path: string): {string}
   attach(tmp)
   local names = Store.closure({ "fixture.main" })
@@ -209,7 +207,7 @@ end
 
 --- The core to start bare: what [`Proc.relaunch`] starts, which a module
 --- that calls this requires (`relaunch`), so its absence is a defect.
---- @return the core's path
+--- Returns the core's path.
 function child_policy_database_fixture.core_path(): string
   local relaunch, trouble = Proc.relaunch()
   if relaunch == nil then error("no core to start bare: " .. tostring(trouble), 2) end
@@ -217,8 +215,6 @@ function child_policy_database_fixture.core_path(): string
 end
 
 --- The program's output as the lines `name<TAB>value` it prints.
---- @param output what the program printed
---- @return its fields by name
 function child_policy_database_fixture.fields(output: string): {string:string}
   local out: mut {string:string} = {}
   for line in output:gmatch("([^\n]*)\n") do

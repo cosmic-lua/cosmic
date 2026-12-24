@@ -34,6 +34,9 @@ local FILE_CHECKS: {FileCheck} = {
   { word = "sent descriptors", of = function(file: string, text: string): {string}
     return tree_readers.descriptor_senders(file, text)
   end },
+  { word = "doc tags", of = function(file: string, text: string): {string}
+    return tree_readers.doc_tags(file, text)
+  end },
   { word = "early returns", of = tree_tests.test_returns },
   { word = "programs", of = tree_tests.undeclared_programs },
 }
@@ -61,7 +64,7 @@ function tree_scans.run(root: string, memo?: Sqlite.Handle, declared?: string): 
     local prepared, _ = check_memo.prepare(memo, KIND)
     if prepared then
       kept = memo
-      salt = check_memo.salt(root, { "internal/build/tree_checks/scans.tl" }, "scan 1")
+      salt = check_memo.salt(root, { "internal/build/tree_checks/scans.tl" }, "scan 2")
     end
   end
   local out: mut {string} = {}

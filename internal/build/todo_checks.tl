@@ -69,9 +69,9 @@ local function files_of(tree: Checks.Tree): ({string}) | (nil, Failure)
   return walked
 end
 
---- The files `check` names that the tree does not have.
---- @param tree the tree; its files are kept there for the next check
---- @param check how an item says to tell it is fixed
+--- The files `check` names that the tree does not have. `tree` is the
+--- tree; its files are kept there for the next check. `check` is how an
+--- item says to tell it is fixed.
 function Checks.gone(tree: Checks.Tree, check: string): ({Checks.Gone}) | (nil, Failure)
   local out: mut {Checks.Gone} = {}
   for _, path in ipairs(named(check)) do

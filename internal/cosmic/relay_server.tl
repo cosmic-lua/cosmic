@@ -1157,8 +1157,6 @@ end
 --- `connect`, in a process of its own ([`internal.cosmic.relay_main`]) whose
 --- listeners the sandbox bound in the program's network. Raises where the spec is no spec: no
 --- listener, a timeout or limit under 1, an own address that is no address.
---- @param spec Relay.Spec What to serve
---- @return Relay.Serving The running relay
 function Relay.start(spec: Relay.Spec): Relay.Serving
   if spec.http == nil and spec.socks == nil and #(spec.mixed or {}) == 0 then
     error("relay: spec needs an http, a socks or a mixed listener", 2)

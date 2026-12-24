@@ -170,10 +170,8 @@ end
 ---
 ---     local merged = Merge.three("1\n2\n3\n", "1\ntwo\n3\n", "1\ndeux\n3\n")
 ---     -- "1\n<<<<<<< ours\ntwo\n=======\ndeux\n>>>>>>> theirs\n3\n", with one conflict
---- @param base string The text both sides began as
---- @param ours string The first side
---- @param theirs string The second side
---- @return Merge.Merged The text and the number of conflicts
+---
+--- Returns the text and the number of conflicts.
 function Merge.three(base: string, ours: string, theirs: string): Merge.Merged
   local lines = split(base)
   local mine, yours = changes(base, ours), changes(base, theirs)
@@ -240,9 +238,6 @@ end
 ---
 ---     local rows = Merge.rows("a\nb\n", "a\nB\nc\n")
 ---     -- same a/a, change b/B, add c
---- @param old string The first text
---- @param new string The second text
---- @return {Merge.Row} The rows, in order
 function Merge.rows(old: string, new: string): {Merge.Row}
   local rows: mut {Merge.Row} = {}
   local old_lines, new_lines = split(old), split(new)
@@ -301,10 +296,8 @@ end
 --- added), the new line.
 ---
 ---     print(Merge.sdiff("a\nb\n", "a\nB\n", { width = 20 }))
---- @param old string The first text
---- @param new string The second text
---- @param opts? Merge.SdiffOptions Width and suppression of common lines
---- @return string One line for each row, every one ending in `\n`
+---
+--- `opts`: width and suppression of common lines. Returns one line for each row, every one ending in `\n`.
 function Merge.sdiff(old: string, new: string, opts?: Merge.SdiffOptions): string
   local width = (opts and opts.width) or 130
   local half = math.max((width - 3) // 2, 1)
@@ -325,9 +318,6 @@ end
 ---
 ---     local at = Merge.compare("abc\n", "abd\n")
 ---     -- at.offset == 3, at.line == 1, at.column == 3
---- @param a string The first text
---- @param b string The second text
---- @return Merge.Difference? The first difference
 function Merge.compare(a: string, b: string): Merge.Difference?
   if a == b then return nil end
   local shorter = math.min(#a, #b)
@@ -353,9 +343,8 @@ end
 ---
 ---     local rows = Merge.comm({ "a", "b", "d" }, { "b", "c", "d" })
 ---     -- column 1 "a", 3 "b", 2 "c", 3 "d"
---- @param a {string} The first list, sorted
---- @param b {string} The second list, sorted
---- @return {Merge.Common} One row for each distinct step through the lists
+---
+--- Returns one row for each distinct step through the lists.
 function Merge.comm(a: {string}, b: {string}): {Merge.Common}
   local out: mut {Merge.Common} = {}
   local i, j = 1, 1

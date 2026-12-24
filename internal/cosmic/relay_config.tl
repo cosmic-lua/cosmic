@@ -156,9 +156,6 @@ end
 --- (numeric text) at any port, or "" for none: compared by the address's
 --- bytes, so every spelling of it is the one, and an IPv4-mapped IPv6
 --- address is the IPv4 address it carries.
---- @param connect {string} A policy's `connect` targets
---- @param host string A numeric address
---- @return string The target that names it, or ""
 function relay_config.naming(connect: {string}, host: string): string
   local wanted = Ip.address(host)
   if wanted == nil then return "" end
@@ -184,12 +181,8 @@ end
 --- 127.0.0.1 services, which a granted ::1 is not. A relay on the host's
 --- loopback (`port`, macOS's) is at that one port for both protocols, and
 --- with a `token` each variable carries it as the password of the user
---- "cosmic": a token is drawn in hex, which a URL holds as it is.
---- @param loopback {string} The policy's `loopback` addresses
---- @param port integer|nil The one port of a relay on the host's loopback, nil for Linux's two
---- @param token string|nil The relay's token, nil for none
---- @param connect {string}|nil The policy's `connect` targets, nil for none
---- @return {string:string} The variables, by name
+--- "cosmic": a token is drawn in hex, which a URL holds as it is. `port` is the one port of a
+--- relay on the host's loopback, nil for Linux's two.
 function relay_config.proxy_env(loopback: {string}, port?: integer, token?: string,
                                 connect?: {string}): {string:string}
   local userinfo = if token ~= nil then ("cosmic:" .. token .. "@") else "" end
@@ -219,9 +212,8 @@ function relay_config.proxy_env(loopback: {string}, port?: integer, token?: stri
 end
 
 --- The first of `names` that is a variable the relay sets for the program,
---- or "" for none.
---- @param names {string} Variable names, a policy's `env` and `set_env`
---- @return string The reserved name, or ""
+--- or "" for none. `names`: variable names, a policy's `env` and
+--- `set_env`.
 function relay_config.reserved(names: {string}): string
   for _, name in ipairs(names) do
     for _, taken in ipairs(RESERVED) do
@@ -244,10 +236,7 @@ end
 --- /proc/self/net/fib_trie (the IPv4 addresses its LOCAL /32 entries name) and
 --- /proc/self/net/if_inet6 (IPv6, one 32-digit hex address a line): sorted,
 --- each once, numeric text. A line either holds that is none of these is
---- passed over.
---- @param fib_trie string The text of /proc/self/net/fib_trie
---- @param if_inet6 string The text of /proc/self/net/if_inet6
---- @return {string} The addresses
+--- passed over. `if_inet6` is the text of /proc/self/net/if_inet6.
 function relay_config.parse_addresses(fib_trie: string, if_inet6: string): {string}
   local seen: mut {string:boolean} = {}
   local found: mut {string} = {}
@@ -283,8 +272,6 @@ end
 --- not run without knowing them, since it would then connect to the host's
 --- own addresses where it should refuse. An absent /proc/self/net/if_inet6
 --- is a host with no IPv6.
---- @return {string}|nil The addresses
---- @return string Why they cannot be read, "" otherwise
 function relay_config.host_addresses(): {string}?, string
   local listed, listed_why, errno = sys.getifaddrs()
   if listed ~= nil then
@@ -320,9 +307,9 @@ end
 --- HTTP to its upstream.
 ---
 ---     local upstream = assert(relay_config.upstream({ https_proxy = "http://proxy.example:3128" }))
---- @param env {string:string} The caller's environment
---- @return Upstream|nil The upstream, nil for none
---- @return string Why the variable cannot be used, "" otherwise
+---
+--- Returns the upstream, nil for none; the second value is why the variable cannot be used, ""
+--- otherwise.
 function relay_config.upstream(env: {string:string}): relay_config.Upstream?, string
   local value = env.https_proxy or env["HTTPS_PROXY"] -- checked: map_field
   if value == nil or value == "" then return nil, "" end
@@ -408,8 +395,6 @@ end
 --- when it holds none; an upstream's fields are named `upstream.host`
 --- and so on. The relay has no JSON of its own to read, so the modules
 --- that start it require none.
---- @param config Config What the relay is told
---- @return string The line, with no newline
 function relay_config.encode(config: relay_config.Config): string
   local out: mut {Url.Pair} = {}
   add_list(out, "grants", config.grants)
@@ -537,9 +522,6 @@ end
 --- A [`Config`] from the text [`encode`] wrote, or nil and what is wrong:
 --- a field it does not know, a field that is not a list given twice, a
 --- field it needs and is not given, or a value it does not take.
---- @param text string The config
---- @return Config|nil What it holds
---- @return string Why it is no config, "" otherwise
 function relay_config.decode(text: string): relay_config.Config?, string
   local query, why = Url.decode_query(text, { max_pairs = #text + 1, utf8 = false })
   if query == nil then return nil, tostring(why) end

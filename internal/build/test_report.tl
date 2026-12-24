@@ -305,7 +305,8 @@ end
 --- The not applicable tests (`<module> <test>: <why>`), counted in one line for each module and reason, sorted: a
 --- module requires what this platform never has, and its tests share that. An entry of another form is its own line.
 --- Where some require the checked core and the tool running is a checkout's own, a last line says how to run them.
---- @param tool the tool running, [`bin/cosmic`] of a build directory (which holds a `build.db`) where a checkout built it
+--- `tool` is the tool running, [`bin/cosmic`] of a build directory (which holds a `build.db`) where a checkout built
+--- it.
 function test_report.nas(nas: {string}, tool?: string): {string}
   local lines: mut {string} = {}
   local checked = false

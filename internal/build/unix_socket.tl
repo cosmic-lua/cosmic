@@ -78,8 +78,6 @@ end
 --- names the directories the worker's root binds, which its module's
 --- [`Test.policy`] put there: the profile "system", the program, a directory
 --- among its grants, a host cache or a private `noexec` scratch.
---- @param dir a directory the process may make a socket file in
---- @return the reason, or nil
 function unix_socket.refusal(dir: string): string?
   local tried = listens(dir)
   if not tried.refused then return nil end
@@ -105,8 +103,8 @@ end
 --- want of a `loopback` in the module's own policy: a host that refuses one skips a module that declares it before a worker
 --- starts. So the test fails, with the reason: a skip would leave it unrun on every host. Like every helper that skips for its test, it relies on
 --- [`Test.skip`] raising under a runner, so nothing after it runs there; run
---- outside a runner it returns and the test goes on, which is unsupported.
---- @param dir a directory the process may make a socket file in
+--- outside a runner it returns and the test goes on, which is unsupported. `dir` is a directory the process may make
+--- a socket file in.
 function unix_socket.skip_if_refused(dir: string)
   local why = unix_socket.refusal(dir)
   if why == nil then return end

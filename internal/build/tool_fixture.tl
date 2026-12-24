@@ -19,10 +19,7 @@ end
 
 --- Runs `cosmic <words>` in `dir`, feeding it `input` when given, and
 --- returns how it ended. A child a signal ended has no code: -1 is none a
---- test expects.
---- @param dir the directory it starts in
---- @param words its command line after the program
---- @param input what it reads on its standard input
+--- test expects. `words` is its command line after the program.
 function tool_fixture.cosmic(dir: string, words: {string}, input?: string): tool_fixture.Ran
   local started = Test.cosmic(words, {
     cwd = dir, stdout = "capture", stderr = "capture", input = input,
@@ -35,7 +32,6 @@ end
 --- The modules that the processes which wrote their profiles into `dir` (`COSMIC_PROFILE`) loaded from the store,
 --- as a set: each `[require:<module>]` span of their profiles (core/profile.h), read here by its pattern alone, so a
 --- test that asks what a process loads loads no reader of its own. A run that wrote none gives an empty set.
---- @param dir the profile directory the processes were given
 function tool_fixture.loaded(dir: string): {string: boolean}
   local out: mut {string: boolean} = {}
   local names, _ = Fs.list(dir)

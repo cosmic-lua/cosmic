@@ -1565,10 +1565,9 @@ end
 
 TodoItems.commands = commands
 
---- Runs `cosmic todos <command>`; `argv` starts at the command.
---- @param argv the command and its words
---- @param reader how to read the tree's TODOs; nil where there is no tree
---- @param root the tree's root; nil where there is no tree
+--- Runs `cosmic todos <command>`; `argv` starts at the command. `reader`
+--- is how to read the tree's TODOs; nil where there is no tree. `root` is
+--- the tree's root; nil where there is no tree.
 function TodoItems.run(argv: {string}, reader?: Reader, root?: string): integer
   tree["root"] = nil
   if root ~= nil then tree["root"] = root end

@@ -671,9 +671,8 @@ end
 
 --- `cosmic profile [options] <dir|file|->...`: prints the report of the profiles named, and returns the exit code:
 --- 0 ok, 2 a command line it refuses, 5 a file it cannot read, a file named itself that is not a profile, no profile
---- left, or a write that failed.
---- @param argv the command line, `profile` at slot 1
---- @param io where it reads and writes; the process's own when nil
+--- left, or a write that failed. `argv` is the command line, `profile` at slot 1. `io` is where it reads and writes;
+--- the process's own when nil.
 function verb.run(argv: {string}, io?: verb.Io): integer
   local line, trouble = Flags.parse(argv, 2, spec)
   if line == nil then
@@ -683,9 +682,8 @@ function verb.run(argv: {string}, io?: verb.Io): integer
 end
 
 --- Runs the line `parsed` that [`Flags.dispatch`] read, as [`verb.run`] does its own.
---- @param parsed the line's options and words
---- @param io the streams to use, the process's own by default
---- @return the exit code
+--- `parsed` is the line's options and words. `io` is the streams to use, the
+--- process's own by default. Returns the exit code.
 function verb.run_parsed(parsed: Flags.Parsed, io?: verb.Io): integer
   local to = io or standard
   local complain = bare.complainer("profile", to.err)

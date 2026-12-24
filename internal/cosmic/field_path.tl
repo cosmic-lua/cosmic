@@ -25,8 +25,6 @@ end
 --- as a `\u` escape every control character, U+0080 to U+009F, the line
 --- separators and the marks that turn the direction of text, as
 --- [`quoted.line`] has them. It is what [`Json.quote`] writes.
---- @param s string The text to quote
---- @return string The literal
 function FieldPath.quote(s: string): string
   local out = s:gsub('[%c"\\]', function(c: string): string
     return if c == '"' or c == "\\" then "\\" .. c else escaped(c) end
@@ -40,9 +38,6 @@ end
 
 --- The path `path` extended by the member `name`: `.name` for an
 --- identifier, else `["name"]` quoted as JSON quotes a string.
---- @param path string The path of the containing value
---- @param name string The member's key
---- @return string The member's path
 function FieldPath.field(path: string, name: string): string
   if name:find("^[%a_][%w_]*$") then return path .. "." .. name end
   return path .. "[" .. FieldPath.quote(name) .. "]"
@@ -50,9 +45,6 @@ end
 
 --- The path `path` extended by the list element at `index`, counted from
 --- 1 as Lua counts it and from 0 as the JSON document does.
---- @param path string The path of the containing list
---- @param index integer The element's Lua index
---- @return string The element's path
 function FieldPath.index(path: string, index: integer): string
   return path .. "[" .. tostring(index - 1) .. "]"
 end

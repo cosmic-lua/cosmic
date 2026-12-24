@@ -84,10 +84,6 @@ local RELAY_FILES <const>: {string} = { "/etc/hosts" }
 --- [`Seatbelt.Options.serves_relay`] names, since it connects and
 --- resolves itself, and no filter then holds where it connects, what it
 --- sends over UDP, or what it binds and listens at.
---- @param database string The relay's sealed database
---- @param digest string The database's SHA-256, in hex
---- @param seatbelt boolean|nil Whether Seatbelt holds it (macOS)
---- @return rules.Policy The policy
 function relay.policy(database: string, digest: string, seatbelt?: boolean): rules.Policy
   local grants: mut {rules.Grant} = {}
   for _, file in ipairs(RELAY_FILES) do
@@ -122,8 +118,6 @@ local LOOPBACK_BACKLOG <const> = 128
 --- loopback (no port of ::1 can be bound) the 127.0.0.1 socket is alone:
 --- no process can listen on ::1 there either, so the program's connects to
 --- it reach nothing. Nil and why where no port is free on both.
---- @return relay.Loopback|nil The sockets and their port
---- @return string Why there are none, "" otherwise
 function relay.loopback_listeners(): relay.Loopback?, string
   local last = ""
   for _ = 1, LOOPBACK_TRIES do
@@ -217,11 +211,9 @@ end
 --- The addresses of `up`'s host, resolved now and once, as the system's
 --- resolver gives them to this process, or `servers` (c-ares's server
 --- list, for tests) where given: what the start tells its relay. A numeric
---- host is its own address. Nil and why where it does not resolve.
---- @param up Config.Upstream The upstream
---- @param servers string|nil Name servers in place of the system's
---- @return {string}|nil The addresses, numeric text
---- @return string Why there are none, "" otherwise
+--- host is its own address. Nil and why where it does not resolve. Returns
+--- the addresses, numeric text, or nil and why there are none, ""
+--- otherwise.
 function relay.resolved_upstream(up: Config.Upstream, servers?: string): {string}?, string
   local bytes = Address.parse(up.host)
   if bytes ~= nil then
@@ -251,11 +243,8 @@ end
 --- proxy the caller's `https_proxy` names, with its addresses resolved
 --- once, here. It is handed no descriptor yet. Nil and why where the name
 --- servers cannot be listed, or the upstream cannot be used or does not
---- resolve.
---- @param connect {string} The policy's `connect` targets
---- @param own {string} The host's own addresses
---- @return Config.Handover|nil What the relay is told and handed
---- @return string Why the start cannot go on, "" otherwise
+--- resolve. Returns what the relay is told and handed, or nil and why the
+--- start cannot go on, "" otherwise.
 function relay.handover(connect: {string}, own: {string}): Config.Handover?, string
   local env: mut {string: string} = {}
   for _, name in ipairs({ "https_proxy", "HTTPS_PROXY", "no_proxy", "NO_PROXY" }) do

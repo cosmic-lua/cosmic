@@ -672,11 +672,10 @@ local record Codegen
 end
 
 --- Teal source for `template`.
---- @param template types.Template The tree, its slots' places set
 --- The source is in the new checker's grammar, which holds a project to what no
 --- ceiling excuses: `parts` is a `mut {string}`, and the module returns a local declared with its record type, not a table
---- literal that no declaration describes.
---- @return string Source that has as many lines as the template
+--- literal that no declaration describes. `template` is the tree, its slots' places set. Returns source that has as
+--- many lines as the template.
 function Codegen.generate(template: types.Template): string
   local g: Gen = { pieces = {}, patched = {}, line = template.line, started = false, mode = template.mode,
     imports = { order = {}, alias_of = {}, taken = {}, as_value = {} }, html = "", helpers = {}, staged = false,
@@ -759,9 +758,8 @@ end
 --- text. Its requires and helpers are locals of its body, and line N of the template is line N of the source, as in
 --- [`Codegen.generate`]. An `html` template's text is its markup, each slot escaped for its place; the function
 --- returns it as a string, which [`cosmic.template.html`]'s `fill` makes the `SafeHtml` (the return type cannot name
---- a local of the body).
---- @param template types.Template The tree of a template with no header and no `{{define}}`, its slots' places set
---- @return string A function literal, `function(d): string ... end`
+--- a local of the body). `template` is the tree of a template with no header and no `{{define}}`, its slots' places
+--- set.
 function Codegen.inline(template: types.Template): string
   local g: Gen = { pieces = {}, patched = {}, line = 1, started = false, mode = template.mode,
     imports = { order = {}, alias_of = {}, taken = {}, as_value = {} }, html = "", helpers = {}, staged = false,

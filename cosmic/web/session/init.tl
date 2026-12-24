@@ -533,8 +533,6 @@ end
 
 --- The request's session. Raises where [`Session.middleware`] is not
 --- installed above the handler.
---- @param req Types.Request The request
---- @return Session.Handle The session
 function Session.of(req: Types.Request): Session.Handle
   local handle = req:get(Session.KEY)
   if handle == nil then
@@ -560,9 +558,7 @@ end
 
 --- Builds the middleware that gives each request a lazy session: see this
 --- module's description. Raises for an option that cannot work, naming it,
---- before the app serves.
---- @param opts Session.Options The store and the cookie
---- @return Types.Middleware The middleware
+--- before the app serves. `opts` is the store and the cookie.
 function Session.middleware(opts: Session.Options): Types.Middleware
   local max_age_ns = opts.max_age_ns or Clock.seconds(14 * DAY)
   if max_age_ns < Clock.seconds(1) then

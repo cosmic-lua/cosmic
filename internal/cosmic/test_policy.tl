@@ -169,15 +169,11 @@ local NAMES <const> = table.concat(names, ", ")
 
 --- What the field `name` of a [`Policy`] takes, as [`KINDS`] spells it, or
 --- nil for a name that is no field.
---- @param name string The field's name
---- @return string|nil What it takes
 function test_policy.kind_of(name: string): string?
   return KINDS[name]
 end
 
 --- Why `name` is no field of a [`Policy`]: the fields it has, and for `promises`, gone, what to write instead.
---- @param name string The field's name
---- @return string Why, beginning "has no field"
 function test_policy.no_field(name: string): string
   if name == "promises" then
     return "has no field promises: a promise is a grant now, `grants = { { calls = \"nest\" } }`"
@@ -194,7 +190,6 @@ function test_policy.no_field(name: string): string
 end
 
 --- The names of the fields of a [`Policy`], sorted and joined by ", ".
---- @return string The names
 function test_policy.field_list(): string
   return NAMES
 end
@@ -205,7 +200,6 @@ end
 local MOST_TIMEOUT <const> = 3600
 
 --- Why a `timeout` is none: what the field takes, in a refusal.
---- @return string The refusal
 function test_policy.timeout_refused(): string
   return "timeout takes a whole number of seconds from 1 to " .. tostring(MOST_TIMEOUT)
 end
@@ -282,10 +276,6 @@ end
 --- `setup` is no field here. `cache_fault`, where given,
 --- says why a cache's name is none (the build knows the names; a worker
 --- does not), or "".
---- @param policy Policy The policy
---- @param cache_fault function|nil Why a cache's name is none, or ""
---- @return Declared|nil What it stands for
---- @return string Why it stands for nothing, naming the field
 function test_policy.declared(policy: test_policy.Policy,
                               cache_fault?: function(name: string): string): test_policy.Declared?, string
   local reads: mut {string} = {}

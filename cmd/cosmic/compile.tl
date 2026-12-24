@@ -151,9 +151,8 @@ function verb.run(argv: {string}, streams?: verb.Io): integer
 end
 
 --- Runs the line `line` that [`Flags.dispatch`] read, as [`verb.run`] does its own.
---- @param line the line's options and words
---- @param streams the streams to use, the process's own by default
---- @return the exit code
+--- `line` is the line's options and words. `streams` are the streams to use, the
+--- process's own by default. Returns the exit code.
 function verb.run_parsed(line: Flags.Parsed, streams?: verb.Io): integer
   local to = streams or { out = bare.out, err = bare.err }
   local complain = bare.complainer("compile", to.err)

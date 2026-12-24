@@ -72,9 +72,8 @@ end
 
 --- Responds to a request the router did not send to a route, by what it
 --- decided: 404, 405 with `Allow`, the automatic OPTIONS, a redirect to
---- the canonical spelling, or 400.
---- @param req Types.Request The request, whose `outcome` says how to respond
---- @return Types.Response The response
+--- the canonical spelling, or 400. `req` is the request, whose `outcome`
+--- says how to respond.
 function Errors.terminal(req: Types.Request): Types.Response
   local outcome = assert(req.outcome)
   local kind = outcome.kind
@@ -134,8 +133,6 @@ end
 --- client nothing (a page of the fault and its stack when the app is in
 --- debug), and the fault goes to the app's sink. In debug a response the
 --- server would refuse is a fault too, so its trace names the handler.
---- @param inner Types.Handler The handler to guard
---- @return Types.Handler The guarded handler
 function Errors.wrap(inner: Types.Handler): Types.Handler
   return function(req: Types.Request): Types.Response
     local ok, res = xpcall(inner, traced, req)
@@ -161,8 +158,6 @@ end
 --- status, as a response the middleware outside it sees, so an access log
 --- or a header it adds covers it. Any other raise passes on with its
 --- stack, for the exception layer or the server to respond 500, as before.
---- @param inner Types.Handler One middleware's handler
---- @return Types.Handler The guarded handler
 function Errors.guard(inner: Types.Handler): Types.Handler
   return function(req: Types.Request): Types.Response
     local ok, res = xpcall(inner, traced, req)

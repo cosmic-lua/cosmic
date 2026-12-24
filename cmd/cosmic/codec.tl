@@ -329,9 +329,7 @@ end
 --- most two bytes of an unfinished base64 group; `finish` returns the
 --- rest, with the padding [`Codec.base64`] writes. The text of all the
 --- chunks together is exactly the whole-string encoder's, whatever the
---- chunking.
---- @param name hex, base64 or base64url
---- @return verb.Coder The encoder
+--- chunking. `name`: hex, base64 or base64url.
 function verb.encoder(name: verb.Name): verb.Coder
   if name == "hex" then
     local c: HexEncoder = { done = false }
@@ -348,9 +346,8 @@ end
 --- refusing with the same reason, its offsets counted from the first
 --- character fed, whatever the chunking. `update` returns the bytes
 --- whole groups of text spell, holding back at most three characters;
---- `finish` returns the last bytes, or `nil` and the reason.
---- @param name hex, base64 or base64url
---- @return verb.Coder The decoder
+--- `finish` returns the last bytes, or `nil` and the reason. `name`:
+--- hex, base64 or base64url.
 function verb.decoder(name: verb.Name): verb.Coder
   if name == "hex" then
     return hex_decoder()
@@ -453,9 +450,8 @@ end
 
 --- An encoder for `name` that writes its text in lines of `wrap`
 --- columns when that is positive, and ends in a newline at `finish`
---- (so empty input writes just the newline).
---- @param name hex, base64 or base64url
---- @param wrap columns per line; 0 for one line
+--- (so empty input writes just the newline). `name`: hex, base64 or
+--- base64url. `wrap`: columns per line; 0 for one line.
 local function encoding(name: verb.Name, wrap: integer): verb.Coder
   local c: Encoding = { inner = verb.encoder(name), wrap = wrap, column = 0 }
   return c
@@ -567,8 +563,8 @@ end
 --- faults wait for `finish`, since only the end of the text tells a
 --- length or a padding from a fault: both calls return `nil` and a
 --- reason naming a byte offset, from 0, counted in the input as given.
---- @param name hex, base64 or base64url
---- @param lenient whether the other padding spelling is accepted
+--- `name`: hex, base64 or base64url. `lenient` is whether the other
+--- padding spelling is accepted.
 function verb.decoding(name: verb.Name, lenient: boolean): verb.Coder
   local c: Decoding = {
     inner = verb.decoder(name), name = name, wrong = assert(refused[name], "every name has its refused bytes"), lenient = lenient,
@@ -578,19 +574,16 @@ function verb.decoding(name: verb.Name, lenient: boolean): verb.Coder
 end
 
 --- The text `name` writes for `bytes`, wrapped to `wrap` columns when
---- that is positive, and always ending in a newline.
---- @param name hex, base64 or base64url
---- @param bytes what to encode
---- @param wrap columns per line; 0 for one line
+--- that is positive, and always ending in a newline. `name`: hex,
+--- base64 or base64url. `wrap`: columns per line; 0 for one line.
 function verb.encode(name: verb.Name, bytes: string, wrap: integer): string
   return (assert(Stream.run(encoding(name, wrap), bytes)))
 end
 
 --- The bytes `text` spells in encoding `name`, ignoring ASCII
 --- whitespace, or nil and why, the message naming a byte offset.
---- @param name hex, base64 or base64url
---- @param text the encoded text
---- @param lenient whether the other padding spelling is accepted
+--- `name`: hex, base64 or base64url. `lenient` is whether the other
+--- padding spelling is accepted.
 function verb.decode(name: verb.Name, text: string, lenient: boolean): string?, string
   local got, failure = Stream.run(verb.decoding(name, lenient), text)
   if got == nil then return nil, tostring(failure) end
@@ -698,8 +691,8 @@ end
 --- of the input, or with `-d` the bytes it spells, to standard output or
 --- the file `-o` names, and returns the exit
 --- code: 0 done, 2 a command line it refused, 5 an input or a write it could not use.
---- @param argv the command line, `codec` at slot 1
---- @param io where the text is read and written; the process's own when nil
+--- `argv` is the command line, `codec` at slot 1. `io` is where the text is read and
+--- written; the process's own when nil.
 function verb.run(argv: {string}, io?: verb.Io): integer
   local parsed, trouble = Flags.parse(argv, 2, spec)
   if parsed == nil then
@@ -709,9 +702,8 @@ function verb.run(argv: {string}, io?: verb.Io): integer
 end
 
 --- Runs the line `given` that [`Flags.dispatch`] read, as [`verb.run`] does its own.
---- @param given the line's options and words
---- @param io the streams to use, the process's own by default
---- @return the exit code
+--- `given` is the line's options and words. `io` is the streams to use, the
+--- process's own by default. Returns the exit code.
 function verb.run_parsed(given: Flags.Parsed, io?: verb.Io): integer
   local to = io or standard
   local complain = bare.complainer("codec", to.err)

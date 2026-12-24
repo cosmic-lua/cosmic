@@ -167,10 +167,7 @@ end
 --- a program generates. A path that is no valid relative path raises, as does a
 --- compression that fails. With `opts.gzip`, a file worth it is held gzipped
 --- too ([`Mime.gzip`]), and with `opts.zstd` zstd-compressed too
---- ([`Mime.zstd`]).
---- @param files {string:string} The files by path
---- @param opts MemoryOptions | nil `gzip` and `zstd` store those variants
---- @return Assets.Source The source
+--- ([`Mime.zstd`]). `gzip` and `zstd` in `opts` store those variants.
 function Assets.memory(files: {string:string}, opts?: Assets.MemoryOptions): Assets.Source
   local held: mut {string:Assets.Asset} = {}
   local names: mut {string} = {}
@@ -248,8 +245,6 @@ end
 --- hidden file is not told apart, and is served. This is no protection for a
 --- directory a user writes to (a race between the check and the read
 --- remains): never serve uploads with it.
---- @param root string The directory
---- @return Assets.Source The source
 function Assets.directory(root: string): Assets.Source
   if not root is string or root == "" then
     error("web: assets: directory: root is not a path", 2)
@@ -311,7 +306,6 @@ end
 --- and those under `static/` it holds none of at the same path. A file is
 --- read once and kept for the life of the process, so its memory is the
 --- total of those files. A program built with neither holds none.
---- @return Assets.Source The source
 function Assets.embedded(): Assets.Source
   local held: mut {string:Assets.Asset} = {}
   return {
@@ -364,8 +358,6 @@ end
 --- miss says why the last of them missed.
 --- [`Assets.default`] lays a program's own static files over the shared
 --- ones so.
---- @param sources {Assets.Source} The sources, the one that wins first
---- @return Assets.Source The source
 function Assets.layered(sources: {Assets.Source}): Assets.Source
   return {
     get = function(_self: Assets.Source, path: string): (Assets.Asset) | (nil, Failure)
@@ -404,10 +396,8 @@ end
 --- The files of `source` under `prefix` ("images/"), each named by the
 --- rest of its path: `get("a.png")` returns `source`'s "images/a.png",
 --- with that rest as its `path`.
---- @param source Assets.Source The source
 --- Raises for a `prefix` that is not "" and does not end in a slash.
---- @param prefix string What each path begins with, its slash included
---- @return Assets.Source The source
+--- `prefix` is what each path begins with, its slash included.
 function Assets.under(source: Assets.Source, prefix: string): Assets.Source
   if prefix ~= "" and prefix:sub(-1) ~= "/" then
     error(("assets: the prefix %q does not end in a slash"):format(prefix), 2)
@@ -434,9 +424,6 @@ function Assets.under(source: Assets.Source, prefix: string): Assets.Source
 end
 
 --- The files of `source` that `names` lists, and no other.
---- @param source Assets.Source The source
---- @param names {string} The paths it holds
---- @return Assets.Source The source
 function Assets.only(source: Assets.Source, names: {string}): Assets.Source
   local listed: mut {string:boolean} = {}
   for _, name in ipairs(names) do
@@ -464,7 +451,6 @@ end
 --- its source by the module it is. A file run that is no program's main
 --- (`cosmic app.tl`, as [`Dev.supervise`] starts by default) has none, though
 --- the project holds programs: which one it serves is not known.
---- @return string|nil The directory, or nil
 function Assets.own_static(): string?
   local main = source_run.main or Store.meta("main")
   if main == nil then return nil end
@@ -490,8 +476,6 @@ end
 --- directory, with one log line. Where `opts.root` is left out, the
 --- directory read from disk is `static/` with the program's own
 --- `cmd/<name>/static/` laid over it, as a built program carries them.
---- @param opts DefaultOptions | nil Dev mode, the directory and the log
---- @return Assets.Source The source
 function Assets.default(opts?: Assets.DefaultOptions): Assets.Source
   local given = opts and opts.root
   if opts ~= nil and opts.dev == true then return from_disk(given) end

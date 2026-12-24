@@ -752,8 +752,6 @@ end
 --- `limits`: its [`tmp_bytes`], or 256 MiB.
 ---
 ---     print(Sandbox.tmp_bytes({ tmp_bytes = 65536 })) -- 65536
---- @param limits Limits The policy's limits
---- @return integer The size in bytes
 function Sandbox.tmp_bytes(limits?: Sandbox.Limits): integer
   return rules.tmp_bytes(limits)
 end

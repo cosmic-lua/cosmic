@@ -70,6 +70,13 @@ local record standalone
     file: string
     code: string
   end
+  --- What [`standalone.refusal`] says of a file.
+  record Refusal
+    --- Why the checker refuses it, "" where it is clean.
+    why: string
+    --- Whether `cosmic fix` rewrites an error of it ([`lang.rewrite`]).
+    mendable: boolean
+  end
 end
 
 --- Where a clean compile of `source` by this binary is kept: nil when
@@ -283,6 +290,7 @@ function standalone.code(file: string, source: string, variables?: {string:strin
     if made.code == nil then
       if outcome ~= nil then
         outcome.refused = true
+        outcome.mendable = #(made.edits or {}) > 0
         for _, line in ipairs(made.told) do
           local problem = line.problem
           if problem ~= nil and problem.code == "require_unknown" then outcome.unfound = true end
@@ -460,17 +468,16 @@ local function requires_other(file: string, source: string): boolean
 end
 
 --- Why the checker refuses `source`, the file `file`, checked alone as a run checks it but for an unused name, which
---- this refuses as a tree's build does; "" where it is clean. The file is not run.
-function standalone.refusal(file: string, source: string): string
+--- this refuses as a tree's build does. The file is not run.
+function standalone.refusal(file: string, source: string): standalone.Refusal
   local outcome: importer.Outcome = { refused = false }
   local code, trouble = standalone.code(file, source, nil, nil, outcome, true)
-  if code ~= nil then return "" end
+  if code ~= nil then return { why = "", mendable = false } end
   local hint = if outcome.refused then project_hint(file, source) else "" end
-  return trouble .. (if hint ~= "" then "\n" .. hint else "" end)
+  return { why = trouble .. (if hint ~= "" then "\n" .. hint else "" end), mendable = outcome.mendable == true }
 end
 
 --- Sets the global `arg` as `lua file a b` does: `arg[0]` is `file` and `arg[1]...` are the words of `argv` from slot 3.
---- @return the table it set
 function standalone.set_arg(argv: {string}, file: string): {integer: string}
   -- `arg[0]` is the script, so the table is keyed by position and not a sequence.
   local arguments: mut {integer: string} = {}
