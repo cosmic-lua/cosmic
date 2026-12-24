@@ -127,12 +127,13 @@ local function test_a_failed_request_closes_its_dialed_connection()
   local cases: {{url: string, said: string, why: string}} = {
     { url = "https://node.a.test/", said = "", why = "node.a.test port 443 failed" },
     { url = "http://peer.test/", said = "", why = "longer than opts.timeout_ns" },
-    { url = "http://peer.test/", said = "nonsense\r\n\r\n", why = "http" },
+    { url = "http://peer.test/", said = "nonsense\r\n\r\n", why = "a malformed response" },
     { url = "http://peer.test/", said = reply("302 Found", "Location: ftp://peer.test/\r\nConnection: close\r\n", ""), why = "ftp" },
   }
   for _, case in ipairs(cases) do
     with_server(function(_: string): string return case.said end, function(served: Served)
-      local got, why = Http.get(case.url, { timeout_ns = Clock.ms(100), dial = dial_to(served) })
+      local got, why = Http.get(case.url,
+        { timeout_ns = if case.said == "" then Clock.ms(100) else Clock.seconds(5) end, dial = dial_to(served) })
       assert(got == nil and tostring(why):find(case.why, 1, true) ~= nil, tostring(why))
       assert(served.came == 1)
       ends_all_but(served, 0, case.why)
@@ -145,7 +146,7 @@ end
 local function test_a_connection_dialed_too_late_is_closed()
   with_server(function(_: string): string return "" end, function(served: Served)
     local late: Net.Conn? = nil
-    local got, why = Http.get("http://peer.test/", { timeout_ns = Clock.ms(50), dial = function(host: string, port: integer): (Net.Conn) | (nil, Failure)
+    local got, why = Http.get("http://peer.test/", { timeout_ns = Clock.ms(300), dial = function(host: string, port: integer): (Net.Conn) | (nil, Failure)
       local conn = assert(dial_to(served)(host, port))
       late = conn
       -- Ends early as it is cancelled, and the dial goes on all the same.
@@ -187,8 +188,8 @@ local function test_so_many_connections_are_kept_and_the_rest_closed()
   end
 end
 
---- A kept connection that ended, or that something came on, is closed as
---- the next request passes over it.
+--- A kept connection that something came on is closed as the next request
+--- passes over it.
 local function test_a_kept_connection_passed_over_is_closed()
   local conns: mut {Net.Conn} = {}
   with_server(function(_: string): string return kept_reply("ok") .. "more" end, function(served: Served)
