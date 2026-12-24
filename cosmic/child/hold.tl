@@ -13,6 +13,7 @@ local type Seatbelt = require("cosmic.sandbox.seatbelt")
 -- The sandbox and relay modules are required where a start holds a child to a policy or serves it a relay (or asks
 -- for a terminal on macOS), not here, so a program that starts children with no policy loads none of them.
 local sys = require("cosmic.sys")
+local type Tls = require("cosmic.tls")
 local type TsStatus = require("cosmic.tailscale.node")
 local type RelayConfig = require("internal.cosmic.relay_config")
 local type raw_process = require("internal.cosmic.process")
@@ -79,6 +80,9 @@ local record Held
   relay?: {string}
   --- The secrets the relay puts in; nil or empty for none.
   credentials?: {RelayConfig.Credential}
+  --- The certificate the relay ends the program's TLS to their hosts
+  --- with, and its key; given with them.
+  mut pair?: Tls.Pair
   --- The status of the start's tailnet node, which its targets were
   --- resolved by and its routes are planned by; nil where it has none.
   tailnet_status?: TsStatus.Status

@@ -1831,9 +1831,9 @@ can close it. a policy's `{ connect = "host:port" }` grants hold
 per-host rules instead, on both OSes. a child's start runs a network
 relay that connects only to the hosts they grant ([`Child.start`]). a
 `{ credential = "NAME", host = "host" }` grant has the relay make a
-program's plain requests to one host itself, over TLS, with a secret the
-program does not hold. the relay does not end the program's own TLS, so
-a program that sends only `https://`, as gh does, cannot use one. a caller who needs
+program's requests to one host itself, with a secret the program does not
+hold. for that host alone it ends the program's own TLS, with a certificate
+made for the start, and never for the host of a `connect` grant. a caller who needs
 more takes the Linux extension below, or a container.
 
 on Linux, a grant covers every file beneath its path, and Landlock

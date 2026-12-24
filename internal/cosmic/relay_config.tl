@@ -113,6 +113,10 @@ local record relay_config
     --- The PEM of the certificates that a credential's host is verified against, given with `credentials`: the
     --- starter's trust, as the relay carries no roots.
     mut trust?: string
+    --- The PEM certificate of the credentials' hosts by which the relay ends the program's TLS to them, and its key
+    --- ([`internal.cosmic.relay_certificate`]), given with `credentials`.
+    mut cert?: string
+    mut cert_key?: string
   end
 
   --- What the relay's starter, [`Child.start`], makes for it before the
@@ -366,7 +370,7 @@ end
 local FIELDS <const>: {string: boolean} = {
   grants = true, own_addresses = true, name_servers = true, log = false, listeners = false, token = false,
   routed = true, asks = false, route_fd = false,
-  credentials = true, trust = false, ["upstream.host"] = false, ["upstream.port"] = false, ["upstream.authorization"] = false,
+  credentials = true, trust = false, cert = false, cert_key = false, ["upstream.host"] = false, ["upstream.port"] = false, ["upstream.authorization"] = false,
   ["upstream.no_proxy"] = true, ["upstream.addresses"] = true,
 }
 
@@ -417,6 +421,9 @@ function relay_config.encode(config: relay_config.Config): string
     end
   end
   if trust ~= nil then add_one(out, "trust", trust) end
+  local cert, cert_key = config.cert, config.cert_key
+  if cert ~= nil then add_one(out, "cert", cert) end
+  if cert_key ~= nil then add_one(out, "cert_key", cert_key) end
   local up = config.upstream
   if up ~= nil then
     add_one(out, "upstream.host", up.host)
@@ -579,7 +586,10 @@ function relay_config.decode(text: string): relay_config.Config?, string
     if asks ~= nil then config.asks = true end
   end
   local held, trust = query.by_name["credentials"], one_of(query, "trust")
-  if (held == nil) ~= (trust == nil) then return nil, "credentials and trust are given together" end
+  local cert, cert_key = one_of(query, "cert"), one_of(query, "cert_key")
+  if (held == nil) ~= (trust == nil) or (held == nil) ~= (cert == nil) or (held == nil) ~= (cert_key == nil) then
+    return nil, "credentials, trust, cert and cert_key are given together"
+  end
   if held ~= nil then
     local credentials: mut {relay_config.Credential} = {}
     for i, entry in ipairs(held) do
@@ -592,7 +602,7 @@ function relay_config.decode(text: string): relay_config.Config?, string
       end
       credentials[i] = { name = name, host = host, placeholder = placeholder, value = value }
     end
-    config.credentials, config.trust = credentials, trust
+    config.credentials, config.trust, config.cert, config.cert_key = credentials, trust, cert, cert_key
   end
   return config, ""
 end

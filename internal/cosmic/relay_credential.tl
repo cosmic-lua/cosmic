@@ -1,9 +1,11 @@
 --- The sandbox relay's one HTTP exchange that carries a secret: a program's
---- plain request to a host of a policy's `credential` grant
+--- request to a host of a policy's `credential` grant
 --- ([`cosmic.sandbox`]), made again over TLS with the secret in the place of
 --- the placeholder the program holds. [`internal.cosmic.relay_server`]
---- calls it for port 80 of such a host, whichever way the program asked
---- (a plain request to a proxy, a CONNECT or SOCKS5).
+--- calls it for ports 80 and 443 of such a host, whichever way the program
+--- asked (a plain request to a proxy, a CONNECT or SOCKS5). At 443 it ends
+--- the program's TLS, with a certificate that the program's sandbox alone
+--- trusts ([`internal.cosmic.relay_certificate`]).
 ---
 --- What the program sends is untrusted, and it wants the secret. So:
 ---
@@ -43,6 +45,7 @@ local Http = require("cosmic.http")
 local type Net = require("cosmic.net")
 local Stream = require("cosmic.stream")
 local Time = require("cosmic.time")
+local Tls = require("cosmic.tls")
 local type Config = require("internal.cosmic.relay_config")
 local wire = require("cosmic.http.wire")
 
@@ -55,6 +58,10 @@ local record Credential
     held: mut {Config.Credential}
     --- The PEM of what the host's certificate is verified against.
     trust: string
+    --- The certificate the program's TLS is ended with, and its key.
+    pair: Tls.Pair
+    --- `pair`, loaded by the first exchange that needs it.
+    mut certs?: Tls.Certs
     --- Connects to the host's port 443. The same function for each request
     --- to one host, so that [`cosmic.http`] keeps its connections.
     dial: function(host: string, port: integer): (Net.Conn) | (nil, Failure)
@@ -151,15 +158,32 @@ local class Sent is Stream.Reader
   end
 end
 
---- `text` with each secret of `held` put as its placeholder. No secret holds
---- another: [`internal.cosmic.relay_start`] refuses such a start.
+--- `text` with each secret of `held` put as its placeholder, which is as
+--- long. Each byte of each occurrence is, also where two overlap (a secret
+--- that repeats itself, or two whose ends agree): the first of `held` that
+--- covers a byte says what is put for it, so that a part of `text` with all
+--- of the occurrences around a byte gives the same for it as the whole.
 local function hidden(text: string, held: {Config.Credential}): string
+  local put: mut {integer: string} = {}
+  local found = false
   for _, one in ipairs(held) do
-    if text:find(one.value, 1, true) ~= nil then
-      text = text:gsub(one.value:gsub("%W", "%%%0"), one.placeholder)
+    local past = 1
+    local from, to = text:find(one.value, 1, true)
+    while from ~= nil and to ~= nil do
+      found = true
+      for i = math.max(from, past), to do
+        if put[i] == nil then put[i] = one.placeholder:sub(i - from + 1, i - from + 1) end
+      end
+      past = to + 1
+      from, to = text:find(one.value, from + 1, true)
     end
   end
-  return text
+  if not found then return text end
+  local out: mut {string} = {}
+  for i = 1, #text do
+    out[i] = put[i] or text:sub(i, i)
+  end
+  return table.concat(out)
 end
 
 --- How many bytes at the end of `text` may be part of a secret, at most
@@ -184,8 +208,13 @@ local class Hidden is Stream.Reader
   most: integer
   --- Bytes that may be given.
   mut ready: string
-  --- Bytes that a secret may go on from.
+  --- The end of what came, as it came: bytes given, a secret put as its
+  --- placeholder, and then those held back. A form of a secret can end
+  --- where a longer one goes on, so each read looks at the bytes that came,
+  --- and not at what was put for them.
   mut tail: string
+  --- How many bytes of `tail` were given.
+  mut given: integer
   mut ended: boolean
 
   function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
@@ -195,11 +224,14 @@ local class Hidden is Stream.Reader
       if piece == nil then return nil, why end
       if piece == false then
         self.ended = true
-        self.ready, self.tail = self.tail, ""
+        self.ready = hidden(self.tail, self.held):sub(self.given + 1)
       else
-        local text = hidden(self.tail .. piece, self.held)
-        local kept = open_end(text, self.most)
-        self.ready, self.tail = text:sub(1, #text - kept), text:sub(#text - kept + 1)
+        local came = self.tail .. piece
+        local free = #came - open_end(came, self.most)
+        self.ready = hidden(came, self.held):sub(self.given + 1, free)
+        -- A secret that ends in what is held back starts at most `most` bytes before it.
+        local from = math.max(free - self.most, 0)
+        self.tail, self.given = came:sub(from + 1), free - from
       end
     end
     local given = self.ready:sub(1, max_bytes or -1)
@@ -220,7 +252,7 @@ function Credential.hiding(source: Stream.Reader, held: {Config.Credential}): St
   for _, one in ipairs(held) do
     most = math.max(most, #one.value - 1)
   end
-  local reader: Hidden = { source = source, held = held, most = most, ready = "", tail = "", ended = false, skip = nil }
+  local reader: Hidden = { source = source, held = held, most = most, ready = "", tail = "", given = 0, ended = false, skip = nil }
   return reader
 end
 
@@ -317,11 +349,35 @@ local function reachable(value: string, host: string): string
   end))
 end
 
+--- Ends the TLS of `client`, a program's connection to `to`: "" or why not.
+local function secured(client: Net.Conn, to: Credential.To): string
+  local certs = to.certs
+  if certs == nil then
+    -- The program's TLS crosses no network, so one of any age will do.
+    certs = Tls.certs(Tls.static({ to.pair }), { alpn = { "http/1.1" }, classical = true })
+    to.certs = certs
+  end
+  client:set_timeout(to.head_ns)
+  local done, why = client:serve_tls(certs)
+  return if done then "" else why end
+end
+
 --- Reads one request from `client`, `first` being what was read of it
 --- already, makes it at `to`, and sends the program the reply. The caller
---- closes `client`. What was done, for the relay's log: it holds no
---- secret, and no path.
-function Credential.exchange(client: Net.Conn, first: string, to: Credential.To): string
+--- closes `client`. With `secure`, the program speaks TLS, which is ended
+--- here. What was done, for the relay's log: it holds no secret, and no
+--- path.
+function Credential.exchange(client: Net.Conn, first: string, to: Credential.To, secure: boolean): string
+  if secure then
+    if first ~= "" then
+      return "refused: the program sent before it was told that it is connected"
+    end
+    local untold = secured(client, to)
+    if untold ~= "" then
+      return "refused: the program's TLS, which has to trust the certificates that SSL_CERT_FILE names in the sandbox: " ..
+        untold
+    end
+  end
   local sent: Sent = { conn = client, each = to.idle_ns, deadline = Clock.monotonic_ns() + to.head_ns, skip = nil }
   local input = wire.input(sent)
   input.buf = first
@@ -397,7 +453,9 @@ function Credential.exchange(client: Net.Conn, first: string, to: Credential.To)
         out[name] = cookies
         continue
       end
-      if name == "location" or name == "link" then value = reachable(value, to.host) end
+      if not secure and (name == "location" or name == "link") then
+        value = reachable(value, to.host)
+      end
       out[name] = hidden(value, secrets)
     end
   end

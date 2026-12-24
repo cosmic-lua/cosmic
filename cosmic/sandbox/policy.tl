@@ -113,14 +113,20 @@ local record rules
 
   --- A secret of the caller's environment that a program uses at one host and never holds, as a [`rules.Grant`]:
   --- `{ credential = "GH_TOKEN", host = "api.github.com" }`. The program's own variable of that name is a
-  --- placeholder, new for each start. The program sends plain HTTP to `http://api.github.com`, through the sandbox's
-  --- relay as its proxy variables say; the relay makes the request over TLS to that host's port 443, with the value
-  --- in the placeholder's place. It does so only in an `Authorization` or `X-Api-Key` header, whole or after a
-  --- scheme (`Bearer`), or as the user or the password of a `Basic` one (a password
-  --- beside a user of at most 16 bytes). No other host is sent the value: a redirect
-  --- goes back to the program, and the value in a reply is put as the placeholder again, in base64 too. A
-  --- compressed reply is refused, and the program gets no part of a body (a range), so no download resumes. The
-  --- host is trusted not to show a part of the value, or another form of it. The grant opens `http://` to the host alone: `https://` needs a [`rules.Connect`].
+  --- placeholder, new for each start. The program sends its requests to `https://api.github.com`, or `http://`, through
+  --- the sandbox's relay as its proxy variables say; the relay reads each request and makes it again, over TLS to that
+  --- host's port 443, with the value in the placeholder's place. It does so only in an `Authorization` or `X-Api-Key`
+  --- header, whole or after a scheme (`Bearer`), or as the user or the password of a `Basic` one (a password beside a
+  --- user of at most 16 bytes). No other host is sent the value: a redirect goes back to the program, and the value in
+  --- a reply is put as the placeholder again, in base64 too. A compressed reply is refused, and the program gets no
+  --- part of a body (a range), so no download resumes. The host is trusted not to show a part of the value, or another
+  --- form of it. The relay reads all of the program's requests to such a host, a [`rules.Connect`] to it or not.
+  ---
+  --- To read `https://`, the relay ends the program's own TLS, with a certificate made for this start and these hosts
+  --- alone. The program trusts it by a file that `SSL_CERT_FILE`, `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO`,
+  --- `NODE_EXTRA_CA_CERTS` and `REQUESTS_CA_BUNDLE` name, which also holds the roots this program carries and the
+  --- certificates that this process's own `SSL_CERT_FILE` names, and each other of these that `env` passes on. One of these that `set_env` sets stays as it is. A program that reads its
+  --- trust from elsewhere (one written in Go, on macOS) can send `http://` alone.
   record Credential
     --- The variable's name.
     credential: string
