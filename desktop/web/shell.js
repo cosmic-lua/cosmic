@@ -17,6 +17,7 @@ and in this tab alone:
 
 ls  cat FILE  rm FILE  mv FILE NEW  echo WORDS  clear
 open URL|FILE       show a site of the tailnet, or a file, in a window
+cosmic image FILE   show a picture here. Drop files on the desktop, or paste a picture, to keep them
 edit FILE           write a file in a window
 guide  files  machines  log  terminal    the windows
 |  >  >>  <  ;  &&  work as in other shells. Ctrl-C stops a program, Ctrl-D ends its input.
@@ -84,7 +85,7 @@ export class Shell {
         const last = i === stages.length - 1, parts = [];
         if (stage.from !== undefined) input = await this.read(stage.from);
         const quiet = !last || stage.to !== undefined;
-        const io = {input, out: data => { const bytes = typeof data === 'string' ? encoder.encode(data) : data; if (quiet) parts.push(bytes); else this.terminal.print(bytes); },
+        const io = {input, draws: !quiet, out: data => { const bytes = typeof data === 'string' ? encoder.encode(data) : data; if (quiet) parts.push(bytes); else this.terminal.print(bytes); },
           err: (data, kind = 'bad') => this.terminal.print(typeof data === 'string' ? encoder.encode(data) : data, kind)};
         try { status = stage.words.length ? await this.command(stage.words, io) ?? 0 : 0; } catch (error) { io.err(`${stage.words[0]}: ${error.message}\n`); status = 1; }
         if (this.stopped) return 130;

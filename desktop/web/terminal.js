@@ -1,10 +1,12 @@
 // A terminal window: what was printed, then the line being typed. Programs print to it and read the line.
-const PRINTED_MOST = 400_000, encoder = new TextEncoder();
+import {from64} from './kernel.js';
+import {raster} from './drop.js';
+const PRINTED_MOST = 400_000, PICTURE_MOST = 32 << 20, PIXELS_MOST = 1 << 26, encoder = new TextEncoder();
 const el = (name, className) => Object.assign(document.createElement(name), {className});
 
 export class Terminal {
   constructor(body, {close}) {
-    Object.assign(this, {close, past: [], at: 0, size: 0, tail: '', decoders: {}, queue: [], colors: [], program: null, asking: null});
+    Object.assign(this, {close, past: [], at: 0, size: 0, tail: '', decoders: {}, held: {}, drawing: null, queue: [], colors: [], program: null, asking: null});
     this.node = el('div', 'term'); this.out = el('span'); this.live = el('span', 'live'); this.prompt = el('span');
     this.input = Object.assign(el('input'), {ariaLabel: 'Command line', autocapitalize: 'off', autocomplete: 'off', spellcheck: false});
     this.input.setAttribute('autocorrect', 'off');
@@ -25,13 +27,50 @@ export class Terminal {
   /** Shows `bytes`, or text, in the color `kind` says. */
   print(data, kind = '') {
     const decoder = this.decoders[kind] ??= new TextDecoder();
-    const text = (typeof data === 'string' ? data : decoder.decode(data, {stream: true})).replace(/\x1b\[[0-9;?]*[A-Za-ln-z]/g, '').replace(/\r(?!\n)/g, '\n');
+    const all = (this.held[kind] ?? '') + (typeof data === 'string' ? data : decoder.decode(data, {stream: true}));
+    // A picture's escape may come in parts: what has begun waits for its end.
+    const begun = /\x1b(_[^\x1b]*\x1b?)?$/.exec(all)?.index ?? all.length;
+    this.held[kind] = all.length - begun > 65536 ? '' : all.slice(begun);
+    for (const [i, part] of all.slice(0, begun).split(/\x1b_([^\x1b]*)\x1b\\/).entries()) if (i % 2) this.picture(part, kind); else this.words(part, kind);
+    this.down();
+  }
+  words(part, kind) {
+    const text = part.replace(/\x1b\[[0-9;?]*[A-Za-ln-z]/g, '').replace(/\r(?!\n)/g, '\n');
     if (!text) return;
     // A line with no end is the prompt of what comes next.
     const cut = text.lastIndexOf('\n') + 1;
     if (cut) { this.put(this.tail + text.slice(0, cut), kind); this.tail = text.slice(cut); } else this.tail += text;
     this.prompt.textContent = this.tail.replace(/\x1b\[[\d;]*m/g, ''); this.prompt.className = kind;
-    this.down();
+  }
+  /** Takes one escape of the kitty graphics protocol: a PNG in base64, in parts, to be shown `c` columns wide or `r` rows
+   *  high. That is what `cosmic image` prints; nothing else of the protocol is known here. */
+  picture(part, kind) {
+    const [, list, data] = /^G([^;]*);?([\w+/]*={0,2})$/.exec(part) ?? [];
+    if (list === undefined) return;
+    const keys = Object.fromEntries(list.split(',').map(one => one.split('=')));
+    if (keys.a === 'T') this.drawing = keys.f === '100' && (keys.t ?? 'd') === 'd' ? {keys, data: [], size: 0} : null;
+    const {drawing} = this;
+    if (!drawing) return;
+    drawing.data.push(data); drawing.size += data.length;
+    if (drawing.size > PICTURE_MOST) { this.drawing = null; return; }
+    if (keys.m === '1') return;
+    this.drawing = null;
+    const text = drawing.data.join('');
+    let head;
+    try { head = from64(text.slice(0, 32)); } catch { return; }
+    if (raster(head) !== 'image/png' || head.length < 24) return;
+    const view = new DataView(head.buffer, head.byteOffset), width = view.getUint32(16), height = view.getUint32(20), {c, r} = drawing.keys;
+    if (width * height > PIXELS_MOST) return;
+    const image = Object.assign(el('img'), {width, height, alt: 'a picture', src: 'data:image/png;base64,' + text});
+    if (/^\d{1,4}$/.test(c)) image.style.width = c + 'ch'; else if (/^\d{1,4}$/.test(r)) { image.style.height = r * 1.4 + 'em'; image.style.width = 'auto'; }
+    if (this.tail) this.put(this.tail, kind);
+    this.tail = ''; this.prompt.textContent = '';
+    this.add(image, 100 + text.length / 100);
+  }
+  /** Adds `node` to what was printed, and drops the oldest where that is too much: `cost` is in characters. */
+  add(node, cost) {
+    node.cost = cost; this.out.append(node);
+    for (this.size += cost; this.size > PRINTED_MOST && this.out.childNodes.length > 1;) { this.size -= this.out.firstChild.cost ?? 0; this.out.firstChild.remove(); }
   }
   /** Puts `text` before the line being typed, in the colors its own escapes ask for. */
   put(text, kind) {
@@ -39,9 +78,8 @@ export class Terminal {
       if (i % 2) { this.colored(part); continue; }
       if (!part) continue;
       const node = el('span', [kind, ...this.colors].join(' ') + (/[█▀▄]{4}/.test(part) ? ' dense' : ''));
-      node.textContent = part; this.out.append(node);
+      node.textContent = part; this.add(node, part.length);
     }
-    for (this.size += text.length; this.size > PRINTED_MOST && this.out.childNodes.length > 1;) { this.size -= this.out.firstChild.textContent.length; this.out.firstChild.remove(); }
   }
   /** Prints what the tab has to say while a line is being typed. */
   say(text) { const tail = this.idle ? this.tail : ''; if (this.idle) this.tail = ''; this.print(text); if (tail) this.print(tail); }
@@ -63,6 +101,12 @@ export class Terminal {
     this.put(this.tail, ''); this.tail = ''; this.prompt.textContent = '';
     this.out.append(Object.assign(el('a'), {href: url, textContent: url, target: '_blank', rel: 'noopener noreferrer'}));
     this.down();
+  }
+  /** Puts the names of `files` in the line being typed, written as a shell reads them. */
+  name(files) {
+    const {input} = this, at = input.selectionStart ?? input.value.length, before = input.value.slice(0, at);
+    const text = (/\S$/.test(before) ? ' ' : '') + files.map(file => file.replace(/[^\w.\/@%+=:,\u0080-\uffff-]/g, '\\$&')).join(' ') + ' ';
+    input.setRangeText(text, at, input.selectionEnd ?? at, 'end'); input.focus();
   }
   down() { this.node.scrollTop = this.node.scrollHeight; }
   clear() { this.out.replaceChildren(); this.size = 0; this.tail = ''; this.prompt.textContent = ''; }
@@ -88,7 +132,7 @@ export class Terminal {
   }
   /** Runs `shell` for each line, with a prompt between them. */
   async start(shell) {
-    const ready = () => { this.colors = []; this.named?.(''); if (this.tail) this.print('\n'); this.print('$ '); this.idle = true; this.next(); };
+    const ready = () => { this.colors = []; this.held = {}; this.drawing = null; this.named?.(''); if (this.tail) this.print('\n'); this.print('$ '); this.idle = true; this.next(); };
     this.runs = shell;
     this.shell = async line => { try { await shell.run(line); } catch (error) { this.print(error.message + '\n', 'bad'); } ready(); };
     ready();
