@@ -192,7 +192,7 @@ end
 --- `script` names the file. To run the script again, put `script` after
 --- `argv` and before the child's own arguments, and start the child in
 --- `cwd`: a file run builds the working directory's tree when the file is
---- under it, else the file's own directory, so a child started elsewhere
+--- under it and it is not `/`, else the file's own directory, so a child started elsewhere
 --- builds another tree, where the project's modules may not be. Each such
 --- child checks the tree and runs the source as it is when the child
 --- starts.
