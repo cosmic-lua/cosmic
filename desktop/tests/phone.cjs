@@ -15,4 +15,25 @@ const SEEN={content:`(()=>{const real=visualViewport,to=new EventTarget();let ke
  await t.p.evaluate(()=>{document.querySelector('.term').scrollTop=0;keyboard(511,290)});await t.p.locator('.term').click({position:{x:200,y:60}});assert.equal(await t.p.evaluate(()=>document.querySelector('.term').scrollTop),0);
  await t.p.evaluate(()=>keyboard(0));await t.p.waitForTimeout(100);
  b=await t.p.locator('#desk').boundingBox();assert.equal(b.y,0);assert.equal(b.height,812);
+ // Windows: a stack, one of them open.
+ assert.equal(await t.p.locator('.first > header').isVisible(),false,'one window needs no bar');
+ await t.run('files');await t.run('edit sky.tl');await t.run('terminal');await t.p.waitForTimeout(600);await shot(3);
+ const tall=()=>t.p.evaluate(()=>[...document.querySelectorAll('.window')].sort((a,b)=>a.getBoundingClientRect().y-b.getBoundingClientRect().y).map(w=>[w.querySelector('h2').textContent,Math.round(w.getBoundingClientRect().height)]));
+ assert.deepEqual(await tall(),[['Terminal',44],['Files',44],['sky.tl',44],['Terminal 2',680]]);
+ await t.p.touchscreen.tap(60,44+22);await t.p.waitForTimeout(150);await shot(4);
+ assert.deepEqual(await tall(),[['Terminal',44],['Files',680],['sky.tl',44],['Terminal 2',44]]);
+ await t.p.locator('.window.front .close').tap();await t.p.locator('.window.first > header').tap();await t.p.waitForTimeout(150);
+ assert.deepEqual((await tall()).map(([name])=>name),['Terminal','sky.tl','Terminal 2']);assert.equal((await tall())[0][1],724);
+ assert.equal(await t.p.evaluate(()=>document.activeElement.tagName),'BODY','a bar opens no keyboard');
+ // The row of keys, and what iOS makes of quotes.
+ await t.p.locator('.first .term').tap();await t.p.evaluate(()=>keyboard(511,0));await t.p.waitForTimeout(150);
+ const line=t.p.locator('.first .live input'),key=name=>t.p.locator('#keys').getByRole('button',{name,exact:true}).tap();
+ await t.p.keyboard.type('ls sk');await key('tab');await t.p.waitForFunction(()=>document.querySelector('.first .live input').value==='ls sky.tl ',null,{timeout:3000}).catch(async()=>{await shot('tab');throw new Error('tab: '+JSON.stringify(await line.inputValue())+await t.p.evaluate(()=>document.activeElement.outerHTML+tab.front().idle))});
+ await key('|');await key('~');assert.equal(await line.inputValue(),'ls sky.tl |~');await shot(5);
+ await key('ctrl');await t.p.keyboard.type('u');assert.equal(await line.inputValue(),'');
+ await key('Line before');assert.equal(await line.inputValue(),'terminal');await line.fill('');
+ await t.p.evaluate(()=>{const at=document.activeElement;for(const one of ['echo ','\u201c','a','\u201d',' ','\u2014'])document.execCommand('insertText',false,one)});
+ assert.equal(await line.inputValue(),'echo "a" --');assert(await line.evaluate(node=>node===document.activeElement),'the field keeps the keyboard');
+ await t.p.keyboard.press('Enter');await t.p.waitForTimeout(300);
+ await t.p.evaluate(()=>keyboard(0));await t.p.reload();await t.idle();await t.p.waitForTimeout(500);await shot(6);
  console.log('phone ok');await t.ctx.close()})().catch(e=>{console.log(e);process.exit(1)});

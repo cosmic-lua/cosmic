@@ -12,7 +12,7 @@ export class Terminal {
   constructor(body, {close}) {
     Object.assign(this, {close, past: [], at: 0, size: 0, tail: '', decoders: {}, held: {}, drawing: null, queue: [], colors: [], program: null, asking: null});
     this.node = el('div', 'term'); this.out = el('span'); this.live = el('span', 'live'); this.prompt = el('span');
-    this.input = Object.assign(el('input'), {ariaLabel: 'Command line', autocapitalize: 'off', autocomplete: 'off', spellcheck: false});
+    this.input = Object.assign(el('input'), {ariaLabel: 'Command line', autocapitalize: 'off', autocomplete: 'off', spellcheck: false, placeholder: ' ', enterKeyHint: 'go'});
     this.input.setAttribute('autocorrect', 'off');
     this.live.append(this.prompt, this.input); this.node.append(this.out, this.live); body.append(this.node);
     this.out.setAttribute('role', 'log');
@@ -199,7 +199,7 @@ export class Terminal {
     const {from, words: all} = got, word = line.slice(from);
     let same = all[0];
     for (const one of all) while (!one.startsWith(same)) same = same.slice(0, -1);
-    if (same.length > word.length) this.input.value = line.slice(0, from) + same + (all.length === 1 && !same.endsWith('/') ? ' ' : '');
+    if (same.length > word.length) this.input.value = line.slice(0, from) + same + (all.length === 1 && !/[/ ]$/.test(same) ? ' ' : '');
     else if (all.length > 1) { this.put(`${this.tail}${line}\n${all.join('  ')}\n`, ''); this.down(); }
   }
 }
