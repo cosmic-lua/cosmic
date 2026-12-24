@@ -31,6 +31,8 @@ links the result to a runner path
 `.github/actions/cosmic-driver` action, which restores that cache and
 runs `.github/scripts/cosmic-driver.sh`, which stages ci/ and writes a second
 wrapper, `cosmic-ci`, that runs [`ci/driver.tl`] there: CI runs `cosmic-ci ...`.
+On a pull request and a train the gate, which runs after every other job, has the
+script stage only [`ci/gate.tl`], its two commands, and what that requires.
 `COSMIC_BOOTSTRAP` names another host in place of the pin's, as it does for
 bin/zig; it is refused alongside `COSMIC_BOOTSTRAP_VERIFY`, which asks for the
 pin's own.
@@ -39,7 +41,7 @@ The pinned release reads the new grammar by default, and
 the CI driver is put on the job's PATH by a two-line wrapper that runs the entry
 point (below), so the release reads `ci/`, the scripts `bin/cosmic-bootstrap` runs and the
 ones `internal/build/zig.tl` runs on that release's binary (`internal/build/patch.tl`,
-`internal/build/zig_fetch.tl`, `internal/build/retire.tl`, `internal/build/seeded_boot.tl`) in the new checker's grammar, held to every rule and to
+`internal/build/zig_fetch.tl`, `internal/build/retire.tl`, `internal/build/seeded_boot.tl`) in the checker's grammar, held to every rule and to
 no ceiling. `islands.txt` lists nothing: the pinned release reads a file it
 lists as Teal. The `check-islands` command (`cosmic-ci
 check-islands ROOT`, which `bin/cosmic check .` runs on a staged copy,
@@ -509,7 +511,11 @@ main's run starts, not once it ends. (Main's runs go one at a time, so one may
 first wait for the run before it.) Their names end in the commit, and main's
 suites, which would add some 3 tests and 80 compiles, then save none of their
 own. Where no train tested the commit, or `carry` fails, which fails no run,
-main's suites run what does not stand, and save it. A pull request or a
+main's suites run what does not stand, and save it. Where the train built the C
+core on a vendor part main has no zig outputs of, its `product` uploads zig's
+outputs too, and `carry-core` saves them under main's own hashes as `train-…`,
+which pull requests and trains restore until main's linux-x86_64 suite has built and
+saved its own, on nothing; main restores none of them. A pull request or a
 train stands on what main's last push saved, and a
 train's checked shares on what the last daily run saved. A row stands
 only for a test whose key is the same, so a cache decides how many tests
@@ -706,6 +712,7 @@ the first tried once, with the clearing and sleeping step between them.
 [`ci/failures.tl`]: failures.tl
 [`ci/find.tl`]: find.tl
 [`ci/fuzz.tl`]: fuzz.tl
+[`ci/gate.tl`]: gate.tl
 [`ci/github_reach.tl`]: github_reach.tl
 [`ci/hand_over.tl`]: hand_over.tl
 [`ci/host_id.tl`]: host_id.tl

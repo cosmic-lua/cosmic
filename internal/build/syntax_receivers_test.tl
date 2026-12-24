@@ -1,4 +1,4 @@
---- Tests of [`internal.build.syntax_receivers`]: a program is read by the new checker, and the uses of a record's fields found
+--- Tests of [`internal.build.syntax_receivers`]: a program is read by the checker, and the uses of a record's fields found
 --- through the type of the value are the ones each test names, use for use, in order.
 local Fixture = require("internal.build.syntax_typed_fixture")
 local Receivers = require("internal.build.syntax_receivers")

@@ -1,4 +1,4 @@
---- The build's compile with the new checker ([`internal.build.grammar_mode`]): a module of the staged tree is read, checked against
+--- The build's compile with the checker ([`internal.build.grammar_mode`]): a module of the staged tree is read, checked against
 --- its markers and written as Lua and bytecode by [`internal.build.driver`] and [`lang.codegen`]. [`Pipeline.generate`] gives what
 --- [`internal.build.importer`] asks of a compile. The rows of a parse are [`internal.build.parse_derive`]'s.
 ---
@@ -10,7 +10,7 @@
 --- cosmic's tree the files [`lang/prelude.d.tl`] and [`lang/stdlib.d.tl`], in a project the ones the tool carries
 --- ([`internal.build.checker_declarations`]).
 ---
---- A project written in a form only the fork read is refused with the new checker's words and fix
+--- A project written in a form only the fork read is refused with the checker's words and fix
 --- ([`internal.build.error_catalog`], [`internal.build.error_render`]).
 ---
 --- A MODULE IS REFUSED for an error with no marker on its line ([`internal.build.ceilings`]), for any warning, for a text that does
@@ -180,7 +180,7 @@ local record Pipeline
   lone: function(file: string, text: string, options: Options, tests?: boolean, declared_return?: boolean): string?, string
 
   --- The modules the source `text`, the file `file`, requires by a literal name, in the order they stand (a type-only require
-  --- among them): the syntax tree of the new checker's parse of the text. nil and the refusal, in the checker's words,
+  --- among them): the syntax tree of the checker's parse of the text. nil and the refusal, in the checker's words,
   --- where the text does not parse.
   requires: function(file: string, text: string): {string}?, string
 
@@ -194,6 +194,8 @@ local record Pipeline
     nearby?: {string: string}
     --- Where it is refused: the rewrites of its errors that put each right with the meaning kept ([`lang.rewrite`]).
     edits?: {Rewrite.Edit}
+    --- How many of the errors told past the syntax errors, of the text with those repaired, have a rewrite.
+    later?: integer
     --- Where it is refused for names not declared that are each a module of cosmic's ([`Pipeline.implied`]): `{ name,
     --- module }` of each, in the order they first stand.
     implicit?: {{string}}
@@ -273,7 +275,7 @@ local record Pipeline
   --- templates, the bindings of C).
   build: function(db: Sqlite.Handle, options: Options, refusal?: Refusal): Built?, string
 
-  --- The Lua and the bytecode of the module `m`, checked and written by the new checker: nil and why where the module is refused. A module is refused for a count over its ceiling
+  --- The Lua and the bytecode of the module `m`, checked and written by the checker: nil and why where the module is refused. A module is refused for a count over its ceiling
   --- ([`Driver.Build.held`]), a warning, a call no rule of the discipline judged with no `untyped` marker, and the
   --- generator's own refusals; and the compile holds besides:
   --- a module of the error-slot discipline to it ([`internal.build.syntax_contracts`]), a standard-library module to its stub
@@ -538,8 +540,7 @@ end
 --- The stub of the standard-library module `m` is no stub a project's checker could read in its place: why, "" where it is
 --- one that types the module as its source does. `result` is the module read from its source in `built`.
 local function stub_trouble(m: Module, built: Pipeline.Built, result: Driver.Outcome): string
-  -- The stub is made of what the checker read of the module, in the new grammar: the projection carries the fork's, for the
-  -- tools that still read it ([`internal.build.parse_derive`]), and a caller may give its own.
+  -- The stub is made of what the checker read of the module; a test may give its own ([`Pipeline.over`]).
   local given = m.stub
   local made: Stub.Made = Stub.made(result.chunk)
   if given ~= nil and next(built.given) ~= nil then
@@ -823,7 +824,7 @@ local function generated_of(m: Module, built: Pipeline.Built, facts?: boolean, j
   build:lower({ named })
   local result = build:result(named, true)
   if result == nil then
-    return nil, plainly(m, m.file .. ": the new checker's build has no module " .. m.path)
+    return nil, plainly(m, m.file .. ": the checker's build has no module " .. m.path)
   end
   local told: mut {Driver.Told} = {}
   local stale: mut {Ceilings.Spot} = {}
@@ -898,10 +899,10 @@ local function generated_of(m: Module, built: Pipeline.Built, facts?: boolean, j
     end
   end
   local references: mut {Receivers.Reference} = {}
-  -- What the fork holds a compile to besides the checker, over the type report of the module.
+  -- What a compile is held to besides the checker, over the type report of the module.
   local subject = Report.of(build.program, result)
   if subject == nil or not built.types then
-    return nil, plainly(m, m.file .. ": the new checker kept no type report of it, which the discipline and the record-field uses read")
+    return nil, plainly(m, m.file .. ": the checker kept no type report of it, which the discipline and the record-field uses read")
   end
   if m.kind == "module" and LibraryNames.has(m.path) then
     local trouble = stub_trouble(m, built, result)
@@ -1045,7 +1046,7 @@ end
 
 function Pipeline.examine(m: Module, built: Pipeline.Built, judged?: boolean, hints?: ErrorRender.Hints, text?: string): string
   if text ~= nil and built.build:replace(m.path, text) == nil then
-    return m.file .. ": the new checker's build has no module " .. m.path
+    return m.file .. ": the checker's build has no module " .. m.path
   end
   local made, refused = generated_of(m, built, false, judged, hints, false, true)
   note_standing(m, built)
@@ -1062,7 +1063,7 @@ function Pipeline.requires(file: string, text: string): {string}?, string
   end)
   local source = index.sources[1]
   if source == nil then
-    return nil, file .. ": the new checker read no source of it"
+    return nil, file .. ": the checker read no source of it"
   end
   local read = Driver.parse(source)
   local first = read.syntax[1]
@@ -1275,7 +1276,7 @@ local function alone_of(build: Driver.Build, module: string, file: string, optio
                         declared_return?: boolean): Pipeline.Alone
   local result = build:result(module, true)
   if result == nil then
-    return Pipeline.refused({ { file = file, text = file .. ": the new checker's build has no module " .. module } })
+    return Pipeline.refused({ { file = file, text = file .. ": the checker's build has no module " .. module } })
   end
   local told: mut {Driver.Told} = {}
   -- What a chunk of `cosmic -e` returns is its exit code, which nothing requires and so no declaration needs to
@@ -1341,7 +1342,7 @@ local function alone_of(build: Driver.Build, module: string, file: string, optio
         end
       end
       if #told == before then
-        local made = CompileGrammar.emit(build, near, false, true, false)
+        local made = CompileGrammar.emit(build, near, false, true)
         local lua = made.code
         if lua == nil then
           told[#told + 1] = { file = near_file, text = near_file .. ": the generator wrote no Lua: " .. made.trouble }
@@ -1365,7 +1366,7 @@ local function alone_of(build: Driver.Build, module: string, file: string, optio
     return Pipeline.refused(told, Pipeline.edits(result), if #implicit > 0 then implicit else nil end)
   end
   -- A file alone keeps an import it reads as a type only: nothing serves the module it names.
-  local emitted = CompileGrammar.emit(build, result, false, true, false)
+  local emitted = CompileGrammar.emit(build, result, false, true)
   if emitted.code == nil then
     return Pipeline.refused({ { file = file, text = file .. ": the generator wrote no Lua: " .. emitted.trouble } })
   end
@@ -1397,7 +1398,8 @@ local function past_syntax(made: Pipeline.Alone, file: string, text: string,
   for _, line in ipairs(more.told) do
     told[#told + 1] = line
   end
-  return Pipeline.refused(told, nil, more.implicit)
+  -- The edits are of the repaired text, which no caller holds: only their number says anything of this one.
+  return { code = nil, lines = Driver.texts(told), told = told, implicit = more.implicit, later = #(more.edits or {}) }
 end
 
 function Pipeline.checked_alone_each(items: {{string}}, options: Pipeline.Options, tests?: boolean,

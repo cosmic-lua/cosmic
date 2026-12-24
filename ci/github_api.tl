@@ -1,22 +1,15 @@
 --- A small client of GitHub's REST API over [`cosmic.http`], for the CI
 --- driver in place of the `gh` CLI.
 ---
---- A [`GithubApi.Client`] holds two functions the live one fills over
+--- A [`GithubApi.Client`] holds a function the live one fills over
 --- [`cosmic.http`], so a test can take the responses from a table
---- instead. `send` makes one request to the API and never follows a
---- redirect. `fetch` downloads one URL the API redirected to, and is
---- never given the token.
+--- instead. `send` makes one request to the API, whose origin alone
+--- (`GITHUB_API_URL`'s) it gives the token to, and never follows a redirect.
 ---
---- The token goes only to the API's own origin, `GITHUB_API_URL`'s, and
---- to the one origin GitHub takes release assets on ([`GithubApi.upload`]):
---- a download takes the API's redirect by hand and fetches its `Location`
---- without it, since that URL is a signed link to another host.
--- TODO: call cosmic.github's release calls (latest_release, release_by_tag, download_asset, create_release,
--- upload_asset, delete_asset, publish_release) in place of this client's own, once ci/cosmic-driver.pin names a
--- release that holds them.
+--- A release's assets go up and come down by [`cosmic.github`], which
+--- says where the token goes for those.
 local Clock = require("cosmic.clock")
-local Fs = require("cosmic.fs")
-local type Failure = require("cosmic.failure")
+local Github = require("cosmic.github")
 local Http = require("cosmic.http")
 local Json = require("cosmic.json")
 local Stream = require("cosmic.stream")
@@ -37,32 +30,21 @@ local record GithubApi
     body?: string
     --- How long the request may take, in nanoseconds; a minute where nil.
     timeout_ns?: integer
-    --- Whether `url` is on the client's upload origin, not the API's.
-    upload?: boolean
   end
   --- A response, whatever its status; `headers` are keyed by lowercased name.
-  record Reply
-    status: integer
-    headers: {string:string}
-    body: string
-  end
+  type Reply = Http.Reply
   --- Sends `request`; the response, or nil and why none came.
   type Send = function(Request): Reply?, string
-  --- Downloads `url`, a link the API gave, to `path`: true, or false and why.
-  type Fetch = function(url: string, path: string): boolean, string
   record Client
     mut send: Send
-    mut fetch: Fetch
-    --- The API's origin and path prefix, without a trailing "/".
-    mut base: string
-    --- The origin release assets are uploaded to, as `upload` compares it:
-    --- uploads.github.com for api.github.com, uploads.<x> for api.<x>
-    --- (a data-residency host), and the API's own for an Enterprise
-    --- Server's. Nil on a client made by hand that never uploads.
-    upload_origin?: string
-    --- What precedes `/repos/` in an upload's path: "" on the hosts
-    --- above, "/api/uploads" on an Enterprise Server.
-    upload_path?: string
+    --- The API's origin and path prefix, without a trailing "/": where the token goes, so it stays as made.
+    base: string
+    --- The token, for the calls of [`cosmic.github`]; "" for none.
+    token: string
+    --- What uploads an asset and what downloads one: [`Github.Options`]'s,
+    --- which a test sets.
+    mut request?: Github.Request
+    mut download?: Github.Download
     --- The monotonic clock, in nanoseconds, that a paginated call's
     --- deadline is measured on; [`Clock.monotonic_ns`] where nil. A test
     --- sets it to step time by hand.
@@ -70,15 +52,12 @@ local record GithubApi
   end
   --- What a test changes about [`GithubApi.live`]: `script` holds one
   --- list of canned replies ([`cosmic.http`]'s `script`) for each call
-  --- of `send` or `fetch`, in order (a call past its end gets none, and
+  --- of `send`, in order (a call past its end gets none, and
   --- fails without connecting), and `sent` is given what each
   --- `send` wrote to its connection.
   record Live
     script?: {{string}}
     sent?: function(text: string)
-    --- Downloads in place of [`Http.download`], to see what a
-    --- download is given.
-    download?: function(url: string, path: string, opts?: Http.Options): (true) | (false, Failure)
   end
 end
 
@@ -92,11 +71,6 @@ local api_version <const> = "2022-11-28"
 local user_agent <const> = "cosmic-ci"
 local request_ns <const> = Clock.seconds(60)
 local download_ns <const> = Clock.seconds(300)
---- The redirects a download follows after the API's own, all without
---- the token.
-local download_redirects <const> = 3
-local redirect_statuses: {integer:boolean} = { [301] = true, [302] = true, [303] = true,
-  [307] = true, [308] = true }
 
 local default_ports: {string:integer} = { https = 443, http = 80 }
 local upload_ns <const> = Clock.seconds(600)
@@ -112,42 +86,6 @@ local function origin_of(url: string): string?, string
   if port == nil then return nil, "the scheme " .. parts.scheme .. " has no default port" end
   local host = if parts.host:find(":", 1, true) then ("[" .. parts.host .. "]") else parts.host end
   return parts.scheme .. "://" .. host .. ":" .. tostring(port), ""
-end
-
---- Where release assets are uploaded to: the origin and the path that precedes `/repos/`.
-local record Uploads
-  origin: string
-  path: string
-end
-
---- Where `base`'s API takes release uploads: the origin and the path that
---- precedes `/repos/`. An `api.` host's sibling is `uploads.`; any other
---- host (Enterprise Server) serves them itself under /api/uploads.
-local function uploads_of(base: string): Uploads?, string
-  local parts, why = Url.parse(base)
-  if parts == nil then return nil, tostring(why) end
-  local host, prefix = parts.host, "/api/uploads"
-  if host:sub(1, 4) == "api." then host, prefix = "uploads." .. host:sub(5), "" end
-  local authority = if host:find(":", 1, true) then ("[" .. host .. "]") else host end
-  local port = parts.port
-  if port then authority = authority .. ":" .. tostring(port) end
-  local origin, trouble = origin_of(parts.scheme .. "://" .. authority)
-  if origin == nil then return nil, trouble end
-  return { origin = origin, path = prefix }, ""
-end
-
---- Whether `path` is a release's assets under `prefix`:
---- `<prefix>/repos/<owner>/<repo>/releases/<digits>/assets`, no segment
---- of it a dot or two, written plain or percent-escaped.
-local function is_assets_path(path: string, prefix: string): boolean
-  if path:sub(1, #prefix) ~= prefix then return false end
-  local owner, repo = path:sub(#prefix + 1):match("^/repos/([^/]+)/([^/]+)/releases/%d+/assets$")
-  if owner == nil or repo == nil then return false end
-  for _, segment in ipairs({ owner, repo }) do
-    local plain = segment:lower():gsub("%%2e", ".")
-    if plain == "." or plain == ".." then return false end
-  end
-  return true
 end
 
 --- GitHub's explanation in an error response's body: its `message`, or "".
@@ -176,9 +114,6 @@ function GithubApi.live(env: {string:string}, test?: GithubApi.Live): GithubApi.
   base = (base:gsub("/+$", ""))
   local api_origin, why = origin_of(base)
   if api_origin == nil then return nil, "GITHUB_API_URL: " .. why end
-  local uploads, uploads_trouble = uploads_of(base)
-  assert(uploads ~= nil, uploads_trouble)
-  local upload_origin, upload_path = uploads.origin, uploads.path
   local made: Handed = { calls = 0 }
   -- A call past the end of a test's script gets an empty one, which
   -- fails at once, never the network: a test's host need not resolve
@@ -194,16 +129,8 @@ function GithubApi.live(env: {string:string}, test?: GithubApi.Live): GithubApi.
   local function send(request: GithubApi.Request): GithubApi.Reply?, string
     -- The token is the one thing this function must not hand to any other host.
     local target, _ = origin_of(request.url)
-    if target ~= api_origin and not (request.upload == true and target == upload_origin) then
-      return nil, "refusing to send the token to " .. tostring(target or request.url)
-    end
     if target ~= api_origin then
-      -- Only a release's assets take the token on the upload origin.
-      local parts, _ = Url.parse(request.url)
-      if parts == nil or parts.userinfo ~= nil or parts.fragment ~= nil or
-          not is_assets_path(parts.path, upload_path) then
-        return nil, "refusing to send the token to " .. request.url
-      end
+      return nil, "refusing to send the token to " .. tostring(target or request.url)
     end
     local headers: mut {string:string} = {}
     for name, value in pairs(request.headers) do
@@ -233,30 +160,7 @@ function GithubApi.live(env: {string:string}, test?: GithubApi.Live): GithubApi.
     return { status = status, headers = reply_headers, body = body }, ""
   end
 
-  local function fetch(url: string, path: string): boolean, string
-    local opts: Http.DownloadOptions = { headers = { ["User-Agent"] = user_agent },
-      redirect_protocols = { "https" }, max_redirects = download_redirects,
-      timeout_ns = download_ns, script = script(), classical = true }
-    -- Each is read as `== true`: the pinned release's Http.download fails with false, the tree's with nil.
-    local downloaded = false
-    local failed: Failure? = nil
-    if test ~= nil and test.download ~= nil then
-      local done, trouble = test.download(url, path, opts)
-      downloaded, failed = done == true, trouble
-    else
-      local done, trouble = Http.download(url, path, opts)
-      downloaded, failed = done == true, trouble
-    end
-    if downloaded then return true, "" end
-    if failed == nil then return false, "the download failed and said no why" end
-    -- The URL is a signed link, so it stays out of the message.
-    local status = failed.code
-    if failed.kind == "library" and status ~= nil then return false, "HTTP " .. tostring(status) end
-    return false, tostring(failed)
-  end
-
-  return { send = send, fetch = fetch, base = base, upload_origin = upload_origin,
-    upload_path = upload_path }, ""
+  return { send = send, base = base, token = token }, ""
 end
 
 local function request_for(client: GithubApi.Client, method: string, path: string,
@@ -376,80 +280,37 @@ function GithubApi.object(client: GithubApi.Client, method: string, path: string
   return reply.body, ""
 end
 
---- Uploads `bytes` as the asset `name` of the release `upload_url`, the
---- `upload_url` field GitHub gives it, names: true, or false and why. The
---- token goes to this one origin besides the API's, so the URL must be
---- the client's upload origin's, with no credentials, query or fragment,
---- and the path of a release's assets; any other is refused with nothing
---- sent. The asset's type is `content_type`, application/octet-stream
---- where nil. A name the release holds already fails, as GitHub's 422.
-function GithubApi.upload(client: GithubApi.Client, upload_url: string, name: string,
-                          bytes: string, content_type?: string): boolean, string
-  local upload_origin, upload_path = client.upload_origin, client.upload_path
-  if upload_origin == nil or upload_path == nil then
-    return false, "upload: the client has no upload origin"
-  end
-  local url = (upload_url:gsub("{[^}]*}$", ""))
-  local parts, why = Url.parse(url)
-  if parts == nil then return false, "upload URL: " .. tostring(why) end
-  local path = parts.path
-  local url_origin, _ = origin_of(url)
-  if url_origin ~= upload_origin or parts.userinfo ~= nil or parts.query ~= nil or
-      parts.fragment ~= nil or not is_assets_path(path, upload_path) then
-    return false, "refusing to upload to " .. url .. ": not a release's assets on the upload origin"
-  end
-  if name == "" then return false, "upload: no asset name" end
-  local reply, trouble = client.send({ method = "POST", url = url .. "?name=" .. Url.escape(name),
-    headers = { ["Content-Type"] = content_type or "application/octet-stream" }, body = bytes,
-    timeout_ns = upload_ns, upload = true })
-  if reply == nil then return false, "POST " .. path .. " (" .. name .. "): " .. trouble end
-  if reply.status == 201 then return true, "" end
-  local said = GithubApi.refused("POST", path .. " (" .. name .. ")", reply)
-  if reply.status == 422 and reply.body:find("already_exists", 1, true) ~= nil then
-    said = said .. " (the release holds an asset of that name)"
-  end
-  return false, said
+--- The repository `name` (`owner/repo`) on the API of `client`.
+local function repository_of(client: GithubApi.Client, name: string): Github.Repository
+  local owner, repo = name:match("^([^/]+)/([^/]+)$")
+  assert(owner ~= nil and repo ~= nil, "not a repository: " .. name)
+  return { owner = owner, name = repo, url = "", host = "", api = client.base }
 end
 
---- Downloads what the API serves at `path` (a redirect to a file, as an
---- artifact's `.../zip`, or a release asset's, asked for with `accept`
---- "application/octet-stream") to the file `to`: true, or false and why.
---- The API must respond with a redirect to an https URL, which is fetched
---- without the token; where `accept` is given the response may instead be
---- the bytes, written whole.
-function GithubApi.download(client: GithubApi.Client, path: string, to: string,
-                            accept?: string): boolean, string
-  local request = request_for(client, "GET", path)
-  if accept then request.headers["Accept"] = accept end
-  local reply, why = client.send(request)
-  if reply == nil then return false, "GET " .. path .. ": " .. why end
-  if redirect_statuses[reply.status] ~= true then
-    if reply.status >= 200 and reply.status <= 299 then
-      -- Asked for as bytes, a file may come in the response itself, as it
-      -- may as a redirect: GitHub's documentation allows both.
-      if accept then
-        local written, trouble = Fs.write(to, reply.body)
-        if not written then return false, "GET " .. path .. ": " .. tostring(trouble) end
-        return true, ""
-      end
-      return false, "GET " .. path .. ": HTTP " .. tostring(reply.status) .. " with no redirect to a file"
-    end
-    return false, GithubApi.refused("GET", path, reply)
-  end
-  local location = reply.headers["location"]
-  local status = tostring(reply.status)
-  local parts: Url.Parts? = nil
-  if location ~= nil then
-    local parsed, _ = Url.parse(location)
-    parts = parsed
-  end
-  if location == nil or parts == nil or parts.scheme ~= "https" then
-    return false, "GET " .. path .. ": HTTP " .. status ..
-      " redirects somewhere other than an https URL"
-  end
-  local fetched, trouble = client.fetch(location, to)
-  if not fetched then return false, "GET " .. path .. ": " .. trouble end
+--- Uploads `bytes` as the asset `name` of the release `release` (its id) of
+--- `repository`: true, or false and why. The asset's type is
+--- `content_type`, application/octet-stream where nil. A name the release
+--- holds already fails, as GitHub's 422.
+function GithubApi.upload(client: GithubApi.Client, repository: string, release: integer, name: string,
+                          bytes: string, content_type?: string): boolean, string
+  local held: Github.Release = { id = release, tag = "", name = "", draft = true, prerelease = false, target = "",
+    url = "", upload_url = "", assets = {} }
+  local made, why = Github.upload_asset(client.token, repository_of(client, repository), held, name, bytes,
+    { timeout_ns = upload_ns, api = client.base, request = client.request }, content_type)
+  if made == nil then return false, tostring(why) end
   return true, ""
+end
+
+--- Downloads the asset `name` of a release of `repository`, whose id is
+--- `id`, to the file `to`: true, or false and why.
+function GithubApi.download(client: GithubApi.Client, repository: string, id: integer, name: string,
+                            to: string): boolean, string
+  local asset: Github.Asset = { id = id, name = name, api_url = "", download_url = "", size = 0, state = "uploaded",
+    content_type = "" }
+  local done, why = Github.download_asset(client.token, repository_of(client, repository), asset, to,
+    { timeout_ns = download_ns, api = client.base, download = client.download })
+  if done then return true, "" end
+  return false, tostring(why)
 end
 
 return GithubApi

@@ -13,7 +13,7 @@ local Test = require("cosmic.test")
 local example_checks = require("internal.build.example_checks")
 local fixture = require("internal.build.docs_fixture")
 
--- The new checker types an example against the declarations the tool carries, which only a worker that holds the tool's
+-- The checker types an example against the declarations the tool carries, which only a worker that holds the tool's
 -- database ("cosmic") has.
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }
 
@@ -371,8 +371,7 @@ local function test_a_guide_block_holds_no_marker(dir: string)
     'local function add() words[#words + 1] = "a" end -- checked: view_written',
     "add()", "print(#words)", "```"))
   local told = table.concat(found, "\n")
-  assert(told:find("(view_written)", 1, true) ~= nil and told:find("doc/guides/fixture.md:3: example: 1 error of view_written " ..
-      "on line 2 of the text shown; follow the fix above", 1, true) ~= nil, told)
+  assert(told:find("(view_written)", 1, true) ~= nil and told:find("1 error of", 1, true) == nil, told)
 end
 
 --- The example of a float key in an index, a finding of `checked` (the code is a finding of `declared` too), with `mark` after

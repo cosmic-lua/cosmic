@@ -36,6 +36,7 @@ lang/check/operands.tl
 lang/check/operators.tl
 lang/check/places.tl
 lang/check/refusals.tl
+lang/check/returned.tl
 lang/check/table_literals.tl
 lang/check/tests.tl
 lang/check/unfilled.tl

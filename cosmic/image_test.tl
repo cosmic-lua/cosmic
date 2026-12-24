@@ -5,6 +5,7 @@ local Hash = require("cosmic.hash")
 local Image = require("cosmic.image")
 local Test = require("cosmic.test")
 local image_fixture = require("internal.build.image_fixture")
+local raw_image = require("internal.cosmic.image")
 
 local BASELINE <const> = image_fixture.BASELINE
 local PROGRESSIVE <const> = image_fixture.PROGRESSIVE
@@ -182,46 +183,96 @@ end
 
 --- EXIF in the byte order `order`, whose first directory, 4 bytes past the header, holds another entry and then `tag` as
 --- `kind`, `count` and `value`.
-local function exif(order: "<" | ">", value: integer, tag?: integer, kind?: integer, count?: integer): string
+local function exif(order: string, value: integer, tag?: integer, kind?: integer, count?: integer): string
   local magic = if order == "<" then "II\42\0" else "MM\0\42" end
   return "Exif\0\0" .. magic .. string.pack(order .. "I4", 12) .. "\0\0\0\0" .. string.pack(order .. "I2", 2) ..
     string.pack(order .. "I2I2I4I4", 0x10f, 2, 4, 0) ..
     string.pack(order .. "I2I2I4I2I2", tag or 0x112, kind or 3, count or 1, value, 0) .. string.pack(order .. "I4", 0)
 end
 
-local function test_info_gives_the_orientation_a_jpegs_exif_names()
-  local orders: {"<" | ">"} = { "<", ">" }
-  for _, order in ipairs(orders) do
-    for value = 1, 8 do
-      local info = assert(Image.info(with_app1(exif(order, value))))
-      assert(info.orientation == value and info.width == 17 and info.height == 9, tostring(info.orientation))
+--- Where the pixel at column `x` and row `y` of 17 by 9 stored ones is
+--- shown, by each of EXIF's orientations.
+local PLACES <const>: {function(x: integer, y: integer): integer, integer} = {
+  function(x: integer, y: integer): integer, integer return x, y end,
+  function(x: integer, y: integer): integer, integer return 16 - x, y end,
+  function(x: integer, y: integer): integer, integer return 16 - x, 8 - y end,
+  function(x: integer, y: integer): integer, integer return x, 8 - y end,
+  function(x: integer, y: integer): integer, integer return y, x end,
+  function(x: integer, y: integer): integer, integer return 8 - y, x end,
+  function(x: integer, y: integer): integer, integer return 8 - y, 16 - x end,
+  function(x: integer, y: integer): integer, integer return y, 16 - x end,
+}
+
+local function test_a_jpeg_is_turned_as_its_exif_names()
+  local stored = decoded(BASELINE)
+  for _, order in ipairs({ "<", ">" }) do
+    for value, place in ipairs(PLACES) do
+      local bytes = with_app1(exif(order, value))
+      local shown = decoded(bytes)
+      local info = assert(Image.info(bytes))
+      local wide, high = if value < 5 then 17 else 9 end, if value < 5 then 9 else 17 end
+      assert(info.width == wide and info.height == high and shown.width == wide and shown.height == high, tostring(value))
+      for y = 0, 8 do
+        for x = 0, 16 do
+          local to_x, to_y = place(x, y)
+          local from, to = (y * 17 + x) * 4 + 1, (to_y * wide + to_x) * 4 + 1
+          assert(shown.rgba:sub(to, to + 3) == stored.rgba:sub(from, from + 3), ("%d: (%d, %d)"):format(value, x, y))
+        end
+      end
+      local frames <close> = assert(Image.frames(bytes))
+      assert(frames.width == wide and frames.height == high)
+      local frame = frames:next()
+      assert(frame ~= nil and frame ~= false and frame.image.width == wide and frame.image.rgba == shown.rgba)
     end
-    -- The pixels stay as stored.
-    local turned = decoded(with_app1(exif(order, 6)))
-    assert(turned.width == 17 and turned.rgba == decoded(BASELINE).rgba)
+  end
+end
+
+local function test_a_turn_goes_over_every_square()
+  -- 70 by 40, each pixel its own number, there and back.
+  local cells: mut {string} = {}
+  for n = 1, 70 * 40 do
+    cells[n] = string.pack("<I4", n)
+  end
+  local rgba = table.concat(cells)
+  local back: {integer} = { 1, 2, 3, 4, 5, 8, 7, 6 }
+  for value, other in ipairs(back) do
+    local turned = assert(raw_image.turn(rgba, 70, 40, value))
+    assert((turned == rgba) == (value == 1))
+    local wide, high = if value < 5 then 70 else 40 end, if value < 5 then 40 else 70 end
+    assert(raw_image.turn(turned, wide, high, other) == rgba, tostring(value))
+  end
+  assert(Test.raises(function() local _, _ = raw_image.turn(rgba, 70, 40, 9) end))
+  assert(Test.raises(function() local _, _ = raw_image.turn(rgba, 70, 41, 1) end))
+end
+
+local function test_exif_that_names_no_turn_leaves_a_jpeg_as_it_is()
+  local stored = decoded(BASELINE).rgba
+  local function assert_as_stored(data: string)
+    local bytes = with_app1(data)
+    assert(assert(Image.info(bytes)).width == 17 and decoded(bytes).rgba == stored, Codec.hex(data))
+  end
+  for _, order in ipairs({ "<", ">" }) do
     for _, other in ipairs({ exif(order, 0), exif(order, 9), exif(order, 6, 0x113), exif(order, 6, 0x112, 4),
         exif(order, 6, 0x112, 3, 2) }) do
-      assert(assert(Image.info(with_app1(other))).orientation == nil)
+      assert_as_stored(other)
     end
     -- Cut anywhere before the entry's end, it names none.
     local whole = exif(order, 6)
     for n = 0, #whole - 5 do
-      local named = assert(Image.info(with_app1(whole:sub(1, n)))).orientation
-      assert(named == nil, ("%d bytes: %s"):format(n, tostring(named)))
+      assert_as_stored(whole:sub(1, n))
     end
+  end
+  -- A directory past the end, and the largest offset.
+  for _, at in ipairs({ 200, 0xffffffff }) do
+    assert_as_stored("Exif\0\0II\42\0" .. string.pack("<I4", at))
   end
   -- An APP1 of XMP comes before or after it.
   local xmp = "http://ns.adobe.com/xap/1.0/\0<x/>"
   local turned = exif(">", 6)
   for _, pair in ipairs({ { xmp, turned }, { turned, xmp } }) do
     local first, second = with_app1(assert(pair[1])), with_app1(assert(pair[2]))
-    assert(assert(Image.info(first:sub(1, 6 + #assert(pair[1])) .. second:sub(3))).orientation == 6)
+    assert(assert(Image.info(first:sub(1, 6 + #assert(pair[1])) .. second:sub(3))).width == 9)
   end
-  -- A directory past the end, and the largest offset.
-  for _, at in ipairs({ 200, 0xffffffff }) do
-    assert(assert(Image.info(with_app1("Exif\0\0II\42\0" .. string.pack("<I4", at)))).orientation == nil)
-  end
-  assert(assert(Image.info(BASELINE)).orientation == nil)
 end
 
 local function refusal(bytes: string, opts?: Image.DecodeOptions): string
@@ -647,6 +698,99 @@ local function test_each_filter_is_picked_where_it_is_smallest()
   -- pixel the one to its left plus the one above less the one between.
   assert(filters(2, 2, "\40\40\40\255\80\80\80\255" .. "\20\20\20\255\50\50\50\255"):sub(2) == "3")
   assert(filters(3, 2, "\10\10\10\255\90\90\90\255\90\90\90\255" .. "\100\100\100\255\100\100\100\255\90\90\90\255"):sub(2) ~= "0")
+end
+
+--- A picture of one colour.
+local function plain(width: integer, height: integer, rgba: string): Image.Pixels
+  return { width = width, height = height, rgba = string.rep(rgba, width * height) }
+end
+
+local function test_a_resized_picture_keeps_its_colours()
+  for _, colour in ipairs({ "\0\0\0\255", "\255\255\255\255", "\7\128\200\255", "\200\3\99\5", "\0\0\0\0" }) do
+    for _, size in ipairs({ { 1, 1 }, { 5, 3 }, { 13, 7 }, { 40, 1 }, { 2, 90 }, { 64, 64 } }) do
+      local wide, high = assert(size[1]), assert(size[2])
+      local made = assert(Image.resize(plain(13, 7, colour), wide, high))
+      assert(made.width == wide and made.height == high and made.rgba == string.rep(colour, wide * high),
+        ("%s at %d x %d"):format(Codec.hex(colour), wide, high))
+    end
+  end
+  -- At its own size it is the same picture.
+  local photo = decoded(BASELINE)
+  assert(assert(Image.resize(photo, 17, 9)).rgba == photo.rgba)
+end
+
+--- One line of millions of pixels, either way: no sum loses the small part
+--- each has. A line read once for each row made of it takes 20 s, which is
+--- over a test's time.
+local function test_a_long_line_resizes_to_its_colour()
+  local long = 8000000
+  for _, size in ipairs({ { long, 1 }, { 1, long } }) do
+    local line = plain(assert(size[1]), assert(size[2]), "\255\20\30\255")
+    for _, side in ipairs({ 1, 200 }) do
+      local made = assert(Image.resize(line, side, side))
+      assert(made.rgba == string.rep("\255\20\30\255", side * side), ("%d x %d to %d"):format(line.width, line.height, side))
+    end
+  end
+  -- And it is the same picture on its side.
+  local wide: Image.Pixels = { width = 300, height = 2, rgba = decoded(BASELINE).rgba:sub(1, 600):rep(4) }
+  local parts: mut {string} = {}
+  for x = 0, 299 do
+    for y = 0, 1 do
+      local at = (y * 300 + x) * 4
+      parts[#parts + 1] = wide.rgba:sub(at + 1, at + 4)
+    end
+  end
+  local tall: Image.Pixels = { width = 2, height = 300, rgba = table.concat(parts) }
+  local across, down = assert(Image.resize(wide, 3, 5)), assert(Image.resize(tall, 5, 3))
+  for x = 0, 2 do
+    for y = 0, 4 do
+      local a, b = pixel(across, x, y), pixel(down, y, x)
+      for c = 1, 4 do
+        assert(math.abs(assert(a[c]) - assert(b[c])) <= 1, ("%d, %d"):format(x, y))
+      end
+    end
+  end
+end
+
+local function test_a_resized_picture_is_its_own_average()
+  -- Black and white in turn shrink to one grey.
+  local both = string.rep("\0\0\0\255\255\255\255\255", 32)
+  local row: Image.Pixels = { width = 64, height = 1, rgba = both }
+  local small = assert(Image.resize(row, 8, 1))
+  for x = 2, 5 do
+    local grey = assert(pixel(small, x, 0)[1])
+    assert(grey == 127 or grey == 128, tostring(grey))
+  end
+  -- A transparent pixel gives no colour, and one no one sees has none.
+  local edge: Image.Pixels = { width = 2, height = 1, rgba = "\255\0\0\255\0\255\0\0" }
+  local one = pixel(assert(Image.resize(edge, 1, 1)), 0, 0)
+  assert(one[1] == 255 and one[2] == 0 and one[3] == 0 and one[4] == 128, tostring(one[4]))
+  -- The four corners stay where they are.
+  local corners: Image.Pixels = { width = 2, height = 2, rgba = "\255\0\0\255\0\255\0\255\0\0\255\255\9\9\9\255" }
+  local large = assert(Image.resize(corners, 20, 30))
+  assert(large.rgba:sub(1, 4) == corners.rgba:sub(1, 4) and pixel(large, 19, 0)[2] == 255 and pixel(large, 0, 29)[3] == 255)
+end
+
+--- The picture was within half a step of the exact sum of the filter when
+--- its hash was taken.
+local function test_a_resize_is_the_same_on_every_platform()
+  local small = assert(Image.resize(decoded(WEBP_LOSSLESS_ALPHA), 11, 14))
+  assert(Codec.hex(Hash.sha256(small.rgba)) == "5ef96e4dccfdb7e6440efd63f0d3402a23bf75b826cc6dc7618f6c5f9bf3059a", Codec.hex(Hash.sha256(small.rgba)))
+end
+
+local function test_a_size_that_is_none_raises()
+  local dot = plain(1, 1, "\1\2\3\255")
+  for _, size in ipairs({ { 0, 1 }, { 1, 0 }, { -1, 1 }, { 1 << 31, 1 } }) do
+    assert(Test.raises(function()
+      local _, _ = Image.resize(dot, assert(size[1]), assert(size[2]))
+    end))
+  end
+  assert(Test.raises(function()
+    local _, _ = Image.resize({ width = 2, height = 1, rgba = "\1\2\3\255" }, 1, 1)
+  end))
+  -- More pixels than memory holds.
+  local huge, why = Image.resize(dot, 0x7fffffff, 0x7fffffff)
+  assert(huge == nil and tostring(why) == "image: out of memory", tostring(why))
 end
 
 local function test_pixels_that_are_not_an_image_raise()

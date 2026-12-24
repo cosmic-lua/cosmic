@@ -9,6 +9,7 @@
 #define COSMIC_SQLITE_H
 
 #include <stdbool.h>
+#include <sys/stat.h>
 
 #include "lua.h"
 #include "sqlite3.h"
@@ -60,6 +61,42 @@ int cosmic_sqlite_hold_to_queries_watched (sqlite3 *db,
  * SQLITE_INTERRUPT. SQLite asks between a statement's steps; a virtual
  * table asks here within a long one. */
 bool cosmic_sqlite_stopped (sqlite3 *db);
+
+/* SQLite's locks are POSIX record locks: a close of any descriptor of a file
+ * ends every one this process holds on it, and another process may then
+ * write under a transaction. So a file of the program's is closed through
+ * [`cosmic_close_file`]. The four below are in the vendored library
+ * (patch/sqlite/). */
+
+/* Whether a connection of this process holds a lock on the file `st`
+ * describes, a database or a WAL database's -shm file; with NULL, whether
+ * any database file is open at all, which costs no call to the system. */
+int cosmic_unix_holds (const struct stat *st);
+
+/* Takes `fd` where its file is held, and closes it once the locks have
+ * ended: 1; 0 where it takes nothing; -1 for one it has taken already. */
+int cosmic_unix_keep_fd (int fd, int again);
+
+/* A descriptor of the held file `st` describes that was kept with `again`,
+ * the caller's now, or -1. */
+int cosmic_unix_take_fd (const struct stat *st);
+
+/* Forgets the locks held: a copy of a process has none of them. */
+void cosmic_unix_disown (void);
+
+/* Closes `fd`, or leaves the close to SQLite until the locks this process
+ * holds on its file have ended. */
+int cosmic_close_file (int fd);
+
+/* Told of each call that may leave a second descriptor on an open file of
+ * the program's, here or in another process: they share its offset, so
+ * [`cosmic_close_file`] keeps no file opened before for another read. */
+void cosmic_files_shared (void);
+
+/* Told in a copy of a process (fork): a descriptor kept before then shares
+ * its offset with the process's own, so the copy is given none of them by
+ * [`cosmic_unix_take_fd`]. */
+void cosmic_unix_copied (void);
 
 /* Whether any of an SQL function's arguments is NULL, for which the
  * functions of this module and of vector.h return NULL. */

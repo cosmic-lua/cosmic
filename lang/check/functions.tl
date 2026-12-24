@@ -7,6 +7,7 @@ local Types = require("lang.types")
 local Context = require("lang.check.context")
 local Naming = require("lang.check.naming")
 local Names = require("lang.check.names")
+local Returned = require("lang.check.returned")
 local Tests = require("lang.check.tests")
 local Unfilled = require("lang.check.unfilled")
 local type Type = Types.Type
@@ -15,6 +16,7 @@ local type Alt = Types.Alt
 local type Ctx = Context.Ctx
 local below = Context.below
 local id_key = Context.id_key
+local lists_text = Returned.lists_text
 local quoted = Context.quoted
 local report = Naming.report
 local show = Context.show
@@ -80,10 +82,10 @@ function Functions.function_type(ctx: Ctx, fn: Ast.Fn, expected: Type?, name: st
   end
   local params: mut {Types.Param} = {}
   local rest: Type? = nil
-  local ex_rest = ex ~= nil and ex.rest or nil -- checked: and_ternary
+  local ex_rest = if ex ~= nil then ex.rest else nil end
   for _, p in ipairs(fn.params) do
     local given = p.type
-    local written = given ~= nil and ctx.lowered.types[given.id] or nil -- checked: and_ternary
+    local written = if given ~= nil then ctx.lowered.types[given.id] else nil end
     local j = #params + 1
     local t = ctx.invalid
     local omittable = p.optional
@@ -97,9 +99,9 @@ function Functions.function_type(ctx: Ctx, fn: Ast.Fn, expected: Type?, name: st
     else
       if ctx.lenient == 0 then
         local binding = p.name
-        report(ctx, "param_untyped", p, "the parameter " .. quoted(binding ~= nil and binding.name or "...") .. " of " .. -- checked: and_ternary
+        report(ctx, "param_untyped", p, "the parameter " .. quoted(if binding ~= nil then binding.name else "..." end) .. " of " ..
             name .. " has no type, and no function type is expected here to give it one",
-          "write the type: `" .. (binding ~= nil and binding.name or "...") .. ": T`; a function literal passed " .. -- checked: and_ternary
+          "write the type: `" .. (if binding ~= nil then binding.name else "..." end) .. ": T`; a function literal passed " ..
             "where a function type is expected takes its parameter types from it")
       end
     end
@@ -118,24 +120,6 @@ function Functions.function_type(ctx: Ctx, fn: Ast.Fn, expected: Type?, name: st
   end
   return ctx.store:fn({ params = params, rest = rest, rets = alts })
 end
-
---- The lists of values `alts` holds, as a program writes them.
-function Functions.lists_text(ctx: Ctx, alts: {Alt}): string
-  local lists: mut {string} = {}
-  for i, alt in ipairs(alts) do
-    local items: mut {string} = {}
-    for j, t in ipairs(alt.items) do
-      items[j] = show(ctx, t)
-    end
-    local tail = alt.tail
-    if tail ~= nil then
-      items[#items + 1] = show(ctx, tail) .. "..."
-    end
-    lists[i] = "(" .. table.concat(items, ", ") .. ")"
-  end
-  return table.concat(lists, " | ")
-end
-local lists_text = Functions.lists_text
 
 --- Whether a function that returns `alts` may return no value: one of its lists is empty.
 local function may_end(alts: {Alt}): boolean
@@ -234,8 +218,8 @@ local function read_at_creation(ctx: Ctx, fn_id: integer, whole: Ast.Node)
         local t = ctx.vars[v.id]
         report(ctx, "not_assigned", whole, "this function names " .. quoted(v.name) .. ", which no path has assigned yet, and " ..
             "making a function reads what it names",
-          t ~= nil and assign_fix(ctx, v.name, t, ctx.assigning[v.id] == true) or ("assign " .. quoted(v.name) .. " before this function is made"), -- checked: and_ternary
-          { t ~= nil and show(ctx, t) or "" }, -- checked: and_ternary
+          if t ~= nil then assign_fix(ctx, v.name, t, ctx.assigning[v.id] == true) else ("assign " .. quoted(v.name) .. " before this function is made") end,
+          { if t ~= nil then show(ctx, t) else "" end },
           Lexer.place(tokens, v.declared))
       end
       ctx.flow = Flow.assigned(ctx.flow, v.id)
@@ -246,7 +230,7 @@ end
 --- Walks the function body that [`Functions.function_body`] checks.
 local function walk_body(ctx: Ctx, params: {Ast.Param}, body: Ast.Block, ft: Type, names: {string}, whole: Ast.Node,
                          declared: boolean, fn_id: integer, owner: string)
-  local f: Fn? = (ft.tag == "fn") and ft or nil -- checked: and_ternary
+  local f: Fn? = if ft.tag == "fn" then ft else nil end
   local generic = f ~= nil and #f.tparams > 0
   if generic and f ~= nil then
     ctx.fn_names[f.id] = Types.kept_names(ctx.fn_names[f.id], names)
@@ -256,7 +240,7 @@ local function walk_body(ctx: Ctx, params: {Ast.Param}, body: Ast.Block, ft: Typ
   end
   local j = 0
   local narrows: Types.Narrows? = nil
-  local alts: {Alt} = f ~= nil and f.rets or unknown_lists(ctx) -- checked: and_ternary
+  local alts: {Alt} = if f ~= nil then f.rets else unknown_lists(ctx) end
   if #alts == 1 and alts[1].narrows ~= nil then
     narrows = alts[1].narrows
   end
@@ -268,7 +252,7 @@ local function walk_body(ctx: Ctx, params: {Ast.Param}, body: Ast.Block, ft: Typ
       j = j + 1
       local binding = p.name
       if binding ~= nil then
-        ctx.vars[binding.id] = f ~= nil and f.params[j] ~= nil and f.params[j].type or ctx.invalid -- checked: and_ternary
+        ctx.vars[binding.id] = if f ~= nil and f.params[j] ~= nil then f.params[j].type else ctx.invalid end
         local given: Types.Param? = nil
         if f ~= nil then
           given = f.params[j]
@@ -303,6 +287,7 @@ local function walk_body(ctx: Ctx, params: {Ast.Param}, body: Ast.Block, ft: Typ
   ctx.frames[#ctx.frames + 1] = {
     alts = alts, rest = rest, chunk = false, declared = declared, owner = owner, narrows = narrows, narrowed_id = narrowed_id,
     narrowed_name = narrowed_name, narrowed_type = narrowed_type, unsure = false,
+    returned = {}, miscounted = {},
   }
   local errors, body_errors = #ctx.errors, ctx.body_errors
   local saved = ctx.lenient
@@ -326,9 +311,10 @@ local function walk_body(ctx: Ctx, params: {Ast.Param}, body: Ast.Block, ft: Typ
   ctx.walk.block(ctx, body)
   ctx.closers = outer_closers
   ctx.unfixed_now = outer_unfixed
-  if ctx.flow.live then
+  local ends = ctx.flow.live
+  if ends then
     local last = body.stats[#body.stats]
-    local at: Ast.Node = last ~= nil and last or whole -- checked: and_ternary
+    local at: Ast.Node = if last ~= nil then last else whole end
     if f ~= nil and not may_end(alts) then
       if #alts == 0 then
         report(ctx, "missing_return", at, "this function is declared `never`, and control can reach its end",
@@ -348,7 +334,9 @@ local function walk_body(ctx: Ctx, params: {Ast.Param}, body: Ast.Block, ft: Typ
   ctx.flow, ctx.loops, ctx.ranges, ctx.lost_ranges = outer, outer_loops, outer_ranges, outer_lost
   ctx.lenient = saved
   ctx.within = outer_within
-  if ctx.frames[#ctx.frames]!.unsure ~= true then
+  local frame = ctx.frames[#ctx.frames]!
+  Returned.report(ctx, frame, ends)
+  if frame.unsure ~= true then
     ctx.body_errors = body_errors + #ctx.errors - errors
   end
   ctx.frames[#ctx.frames] = nil

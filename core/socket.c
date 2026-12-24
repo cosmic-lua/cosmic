@@ -58,6 +58,7 @@
 #include "memory.h"
 #include "portable.h"
 #include "retry.h"
+#include "sqlite.h"
 #include "store.h"
 #include "lauxlib.h"
 #include "process.h"
@@ -2043,6 +2044,7 @@ int cosmic_send_rights (int channel, const int *fds, size_t count, void *room) {
   struct cmsghdr *rights = CMSG_FIRSTHDR(&message);
   rights->cmsg_level = SOL_SOCKET;
   rights->cmsg_type = SCM_RIGHTS;
+  cosmic_files_shared();
   rights->cmsg_len = (socklen_t)CMSG_LEN(count * sizeof(int));
   memcpy(CMSG_DATA(rights), fds, count * sizeof(int));
 #if defined(MSG_NOSIGNAL)
@@ -2092,7 +2094,7 @@ struct received_rights {
 static void rights_release (void *resource) {
   struct received_rights *received = resource;
   for (size_t i = 0; i < received->count; i++) {
-    if (received->descriptors[i] >= 0) close(received->descriptors[i]);
+    if (received->descriptors[i] >= 0) cosmic_close_file(received->descriptors[i]);
   }
   cosmic_free(received);
 }
@@ -2172,7 +2174,7 @@ COSMIC_SYSCALL(recvfds, 2) {
       if (received->count < RIGHTS_RECEIVE_MAX) {
         received->descriptors[received->count++] = descriptor;
       } else {
-        close(descriptor);
+        cosmic_close_file(descriptor);
         malformed = true;
       }
     }

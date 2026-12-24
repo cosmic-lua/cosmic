@@ -256,7 +256,7 @@ local function gen_statement(g: Gen, scope: Scope) -- checked: not_assigned
   end
   if k <= 1 then
     local name = fresh(g, "v")
-    local init = Fuzz.pick(g.src, { "maybe()", "maybe()", "nil", scope.vars[1] }) -- checked: array_of_optional
+    local init = Fuzz.pick(g.src, { "maybe()", "maybe()", "nil", scope.vars[1] or "nil" })
     add(g, "local " .. name .. ": integer? = " .. init)
     scope.vars[#scope.vars + 1] = name
   elseif k == 2 then

@@ -9,6 +9,9 @@ local function test_an_origin_has_one_spelling()
   assert(Origin.normalize("http://example.com:0080") == "http://example.com")
   assert(Origin.normalize("http://localhost:3000") == "http://localhost:3000")
   assert(Origin.normalize("http://[::1]:8080") == "http://[::1]:8080")
+  -- Brackets around what is no IPv6 address stay: it is not the origin of the name in them.
+  assert(Origin.normalize("https://[cafe.de]") ~= "https://cafe.de")
+  assert(Origin.normalize("http://[127.0.0.1]") ~= "http://127.0.0.1")
   assert(Origin.normalize("http://127.0.0.1") == "http://127.0.0.1")
 end
 

@@ -732,7 +732,7 @@ local function test_one() end
 local function test_two() end
 local function test_three() end
 ]]))
-    assert(Fs.write(root .. "/suite/b_test.tl", [[
+    assert(Fs.write(root .. "/suite/c_test.tl", [[
 local function test_four() end
 local function test_five()
   error("the failing test ran")
@@ -758,6 +758,8 @@ end
     local db = assert(Sqlite.open(support.build_dir(root) .. "/build.db"))
     local rows = assert(db:rows("SELECT path, test FROM runs"))
     assert(db:close())
+    -- The two modules' names hash to a share each.
+    assert(#rows > 0, "share " .. tostring(index) .. " ran nothing")
     for _, row in ipairs(rows) do
       local id = row:text(1) .. " " .. row:text(2)
       seen[id] = (seen[id] or 0) + 1
@@ -772,7 +774,7 @@ end
   table.sort(ids)
   assert(table.concat(ids, ",") == table.concat({
     "suite.a_test test_one", "suite.a_test test_three", "suite.a_test test_two",
-    "suite.b_test test_five", "suite.b_test test_four" }, ","), table.concat(ids, ","))
+    "suite.c_test test_five", "suite.c_test test_four" }, ","), table.concat(ids, ","))
   for _, refused in ipairs({ "3/2", "0/2", "1", "1/0", "a/b" }) do
     local root = shard_project(tmp .. "/refused-" .. refused:gsub("/", "-"))
     local output = tmp .. "/refused-" .. refused:gsub("/", "-") .. ".out"
