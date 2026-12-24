@@ -3,6 +3,7 @@
 --- removed saying what took its place.
 
 local Bench = require("cosmic.bench")
+local Bigint = require("cosmic.bigint")
 local Fs = require("cosmic.fs")
 local Removed = require("cosmic.removed")
 local sys = require("cosmic.sys")
@@ -43,6 +44,15 @@ end
 
 local function test_print_with_nothing_writes_an_empty_line(tmp: string)
   assert(printed(tmp, function() print() end) == "\n")
+end
+
+--- `print` shows a table's fields, those of the values in it too, so a
+--- secret must hold nothing a field shows.
+local function test_print_shows_no_secret_a_table_holds(tmp: string)
+  local secret = Bigint.hide("hunter2")
+  local text = printed(tmp, function() print({ key = secret }, { secret }, secret) end)
+  assert(text:find("hunter2", 1, true) == nil, text)
+  assert(text:find("\tBigint.Secret (7 bytes)\n", 1, true) ~= nil, text)
 end
 
 --- The error a chunk of plain Lua raises, compiled past the checker by

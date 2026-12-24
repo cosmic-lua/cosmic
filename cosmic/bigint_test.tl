@@ -12,6 +12,7 @@
 local Bigint = require("cosmic.bigint")
 local Codec = require("cosmic.codec")
 local Hash = require("cosmic.hash")
+local Json = require("cosmic.json")
 local Test = require("cosmic.test")
 local Bench = require("cosmic.bench")
 
@@ -959,6 +960,17 @@ local function test_an_argument_that_is_not_a_string_raises()
   assert(probe(Bigint.pad, 2, 1, 5) == false, "pad takes a number for a string")
   assert(probe(Bigint.pad, 2, 1, true) == false, "pad takes a boolean for a string")
   assert(probe(Bigint.pad, 2, 2, "wide") == false, "pad takes a string for a width")
+end
+
+--- A secret held in a table, and one given to the encoder of any value:
+--- neither shows a byte of it.
+local function test_a_secret_in_a_table_shows_nothing()
+  local secret = Bigint.hide("hunter2")
+  assert(tostring(secret) == "Bigint.Secret (7 bytes)", tostring(secret))
+  local alone, why = Json.encode_any(secret)
+  assert(alone == nil and tostring(why):find("cannot encode a function", 1, true) ~= nil, tostring(why))
+  local held, held_why = Json.encode_any({ key = secret })
+  assert(held == nil and tostring(held_why):find("cannot encode a function", 1, true) ~= nil, tostring(held_why))
 end
 
 --- Benches. A 2048-bit modular exponentiation and a 2048-bit product.
