@@ -62,6 +62,7 @@ export class Verbs {
   async tailscale([verb, ...rest], io) {
     const {tab} = this;
     if (verb === 'up') {
+      if (!(await tab.hello()).control) await this.seal(io);
       const [got, left] = options(rest, {hostname: '', 'login-server': '', 'auth-key': '', 'control-key': '', 'exit-node': ''});
       if (left.length) throw new Error('up takes options alone: --hostname, --login-server, --auth-key, --exit-node');
       const me = await this.held(tab.up({name: got.hostname, control: got['login-server'], key: got['control-key'], auth: got['auth-key'], exit: got['exit-node'],
@@ -84,11 +85,24 @@ export class Verbs {
     }
   }
 
+  /** Offers a passkey before the first secret is kept, so that it is never written open. Whoever wants none is asked once. */
+  async seal(io) {
+    // Drawn at once, as the questions are: what goes by the shell would come after them.
+    const {tab} = this, say = text => this.terminal.print(text);
+    if (!io.terminal || !tab.unsealed()) return;
+    const said = await this.held(this.terminal.ask('What you keep here can be sealed, so that only your passkey opens it. A lost passkey means lost files.\n\nEnter makes one, n goes on without: ', true, 'n'));
+    // A line that came with the command, a pasted key say, is for the next question.
+    if (!/^\s*(n|no|y|yes)?\s*$/i.test(said)) { this.terminal.queue.unshift(said); return; }
+    if (/^\s*n/i.test(said)) { await tab.leave_open(); say('`cosmic lock` does it later.\n\n'); return; }
+    say('Your browser asks twice: to make a passkey, then to use it.\n');
+    try { await tab.lock(); say('Sealed. Your passkey opens this tab the next time you load the page.\n\n'); } catch (error) { say(`It is not sealed: ${error.message}\n\nGoing on without. Ctrl-C stops here.\n\n`); }
+  }
   /** Keeps the token that `git push` and `git pr` need, or forgets it. */
   async token(clear, io) {
     const {tab} = this;
     if (clear) { await tab.secret('github', ''); io.out('Forgotten.\n'); return; }
-    io.out('Make a token for the repositories you choose, with "Contents" and "Pull requests", read and write:\n\n  '); this.terminal.link('https://github.com/settings/personal-access-tokens/new'); io.out('\n\n');
+    await this.seal(io);
+    this.terminal.print('Make a token for the repositories you choose, with "Contents" and "Pull requests", read and write:\n\n  '); this.terminal.link('https://github.com/settings/personal-access-tokens/new'); this.terminal.print('\n\n');
     const token = (await this.held(this.terminal.ask('GitHub token (github_pat_…): ', true))).trim();
     if (!/^(github_pat_|gh[pous]_)\w{20,250}$/.test(token)) throw new Error('that is no GitHub token');
     await tab.secret('github', token);
@@ -105,6 +119,7 @@ export class Verbs {
     if (id === 'github' && !more.length) return this.token(got.clear, io);
     if (!model || more.length) throw new Error('cosmic key anthropic|openai|openrouter|github [--clear]; the key is asked for, so that no history holds it');
     if (got.clear) { await tab.secret(id, ''); io.out('Forgotten.\n'); return; }
+    await this.seal(io);
     const key = (await this.held(this.terminal.ask(`${model.name} key (${model.begins}): `, true))).trim();
     if (!model.key.test(key)) throw new Error(`that is no ${model.name} key; make one at ${model.keys}`);
     await tab.secret(id, key);

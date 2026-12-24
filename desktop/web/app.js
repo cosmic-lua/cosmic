@@ -70,8 +70,6 @@ const on = {
   async up() {
     joining = false; up = true; link = null;
     const s = await cosmic('status');
-    const suffix = wide((s.dns ?? '').replace(/\.$/, '').toLowerCase().split('.').slice(1).join('.'));
-    if (suffix !== kernel.suffix) { kernel.suffix = suffix; tab.secret('suffix', suffix).catch(() => {}); }
     who(`${(s.dns || s.name).replace(/\.$/, '')}  ${s.address}`, true);
     waiting?.done(s); waiting = null; refresh('machines');
     // They come back behind what is in use.
@@ -100,8 +98,6 @@ function giveUp() {
   given++;
   if (waiting && !joining) { waiting.fail(new Error('given up')); waiting = null; who(''); }
 }
-/** What a tailnet's own names end in. One label alone would be a whole part of the public's names, such as com. */
-const wide = suffix => suffix.includes('.') ? suffix : '';
 async function join(control, key, name, auth_key, mine = given) {
   if (!key && control === TAILSCALE) key = TAILSCALE_KEY;
   if (!key) {
@@ -149,13 +145,16 @@ const tab = {
   async logout() {
     giveUp();
     await cosmic('leave'); on.down({why: ''});
-    // The next tailnet may be another's: it hears nothing of the sites of this one, and has its own names.
-    later.length = 0; kernel.suffix = ''; await cosmic('secret', {name: 'suffix', value: ''});
+    // The next tailnet may be another's: it hears nothing of the sites of this one.
+    later.length = 0;
     for (const w of [...windows.values()]) if (w.key.startsWith('site ') && !w.past.every(({url}) => url.startsWith('tab:'))) w.node.querySelector('.close').click();
     await keepShape();
   },
   ping: host => cosmic('ping', {host}), serve: on => cosmic('serve', {on}),
   locked: () => !!keep.lock,
+  /** Whether to offer a passkey before a secret is kept: there is none, and nobody has said to go on without. */
+  unsealed: () => !keep.lock && !hints.seen.has('open'),
+  async leave_open() { hints.seen.add('open'); await told(); },
   lock: () => change(async () => {
     if (keep.lock) throw new Error('this tab is locked with a passkey already');
     if (!self.PublicKeyCredential) throw new Error('this browser has no passkeys for this page');
@@ -347,8 +346,6 @@ async function desktop(key) {
   // A fast start says nothing.
   const slow = setTimeout(() => who('loading'), 3000);
   try { await start(key); } finally { clearTimeout(slow); if ($('who').textContent === 'loading') who(''); }
-  // Known before the tailnet is: its names are never asked of the public.
-  kernel.suffix = (await cosmic('hello')).control ? wide((await tab.secret('suffix').catch(() => ({value: ''}))).value) : '';
   $('gate').hidden = true;
   const all = rest();
   all.catch(() => {});
@@ -384,31 +381,38 @@ async function invite() {
   say(`The link that opened this page wants to add this tab to the tailnet, a private network, that ${host} controls.`,
     ...(link.server && link.server !== TAILSCALE ? [] : ['That is Tailscale itself. The link does not say whose tailnet it is.']),
     'Its owner and its machines will see this tab as a machine named "cosmic", and the names you open there lead where its owner says. They do not see your files unless you serve them.',
-    'Join only if you know who gave you the link.');
+    'Join only if you know who gave you the link.', ...(tab.unsealed() ? ['A passkey seals what this tab keeps, the key of its machine first. A lost passkey means lost files.'] : []));
   const no = el('button', 'Do not join', {className: 'main', onclick: () => { w.node.querySelector('.close').click(); }});
   // Not at once: a click that was on its way when the page came to the front is no answer.
-  const yes = el('button', `Join ${host}`, {disabled: true}), tools = el('div', null, {className: 'answers'});
+  const bare = !tab.unsealed(), yes = el('button', bare ? `Join ${host}` : 'Join, sealed by a passkey', {disabled: true}), without = bare ? [] : [el('button', 'Join without one', {disabled: true})], tools = el('div', null, {className: 'answers'});
   const over = new AbortController(), {signal} = over;
   let timer;
-  const settle = () => { clearTimeout(timer); yes.disabled = true; if (!document.hidden && document.hasFocus()) timer = setTimeout(() => { yes.disabled = false; }, 1000); };
+  const settle = () => { clearTimeout(timer); const both = [yes, ...without], set = off => { for (const one of both) one.disabled = off; }; set(true); if (!document.hidden && document.hasFocus()) timer = setTimeout(set, 1000, false); };
   addEventListener('focus', settle, {signal}); addEventListener('blur', settle, {signal}); document.addEventListener('visibilitychange', settle, {signal});
   asking = true; settle();
-  yes.onclick = async () => {
+  const go = async seal => {
     const {key, server = TAILSCALE, control} = link; link = null;
     const clean = error => String(error.message).replaceAll(key, 'the key');
     over.abort(); clearTimeout(timer);
     let gone = false;
     const close = 'To close this window gives it up.';
-    say(`Joining ${host}… ${close}`);
+    let bared = '';
     w.gone = () => { gone = true; asking = false; tab.down().catch(() => {}); };
+    if (seal) {
+      say('Your browser asks twice: to make a passkey, then to use it.');
+      try { await tab.lock(); } catch (error) { bared = `This tab is not sealed: ${error.message}. \`cosmic lock\` tries it again.`; }
+    } else if (!bare) await tab.leave_open();
+    if (gone) return;
+    say(`Joining ${host}… ${close}`);
     try {
       const me = await tab.up({control: server, key: server === TAILSCALE ? undefined : control, auth: key, login: url => { say(`${host} wants more than the key: sign in and approve this tab. ${close}`); w.body.append(el('a', url, {href: url, target: '_blank', rel: 'noopener noreferrer', className: 'empty'})); }});
-      say(`This tab is ${me.dns.replace(/\.$/, '') || me.name}, ${me.address}.`, '`cosmic tailscale logout` takes it off again.'); if (windows.get('invitation') === w) open('machines');
+      say(`This tab is ${me.dns.replace(/\.$/, '') || me.name}, ${me.address}.`, '`cosmic tailscale logout` takes it off again.', ...(bared ? [bared] : [])); if (windows.get('invitation') === w) open('machines');
     } catch (error) { say(`The tab did not join: ${clean(error)}`); }
     if (!gone) { asking = false; w.gone = undefined; }
   };
   w.gone = () => { link = null; asking = false; over.abort(); clearTimeout(timer); };
-  tools.append(no, yes); w.body.append(tools); no.focus();
+  yes.onclick = () => go(!bare); for (const one of without) one.onclick = () => go(false);
+  tools.append(no, yes, ...without); w.body.append(tools); no.focus();
 }
 $('over').onclick = () => {
   if ($('over').dataset.sure) return erase().catch(error => { $('note').textContent = error.message; });
@@ -905,4 +909,4 @@ dropping({
 });
 
 // A test drives the page through this, on the loopback alone.
-if (LOCAL) self.tab = {exit_word: exitWord, cosmic, browse, open, kernel, front: () => shellWindow().terminal};
+if (LOCAL) self.tab = {leave_open: tab.leave_open, exit_word: exitWord, cosmic, browse, open, kernel, front: () => shellWindow().terminal};

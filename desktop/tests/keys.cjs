@@ -41,10 +41,9 @@ const PLAYED={
   const n=seen.length;
   for(const [host,name,value] of [['https://evil.example/','authorization','Bearer sk-kept-by-this-tab'],['https://api.openai.com/v1/files','authorization','Bearer sk-kept-by-this-tab'],['https://api.anthropic.com/v1/files','x-api-key','sk-ant-kept-by-this-tab'],['https://api.openai.com/v1/models','x-api-key','sk-ant-kept-by-this-tab'],['https://openrouter.ai/api/v1/keys','authorization','Bearer sk-or-v1-kept-by-this-tab']])
    assert.match(await t.p.evaluate(async([to,name,value])=>{
-    const {Kernel}=await import('./kernel.js'),url=new URL(to);
-    return new Promise(end=>Kernel.prototype.fetched.call({cosmic:async()=>({value:'the real key'})},{host:url.hostname,port:443},
-     {method:'GET',path:url.pathname,headers:[[name,value]]},null,got=>end(got.why??'sent'),new AbortController().signal));
-   },[host,name,value]),/goes to the models of .* alone/);
+    const url=new URL(to);
+    return new Promise(end=>tab.kernel.fetched({host:url.hostname,port:443},{method:'GET',path:url.pathname,headers:[[name,value]]},null,got=>end(got.why??'sent'),new AbortController().signal));
+  },[host,name,value]),/goes to the models of .* alone/);
   assert.equal(seen.length,n);
   await t.run('cosmic key anthropic --clear');has(await t.run('cosmic agent ask hi'),'by openai');
   console.log('all passed');

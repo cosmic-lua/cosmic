@@ -23,6 +23,7 @@ local Tls = require("cosmic.tls")
 local TailKey = require("cosmic.tailnet.key")
 local Tailnet = require("cosmic.tailnet")
 local Url = require("cosmic.url")
+local Ways = require("cmd.tabos.ways")
 
 local type Ask = {string: Json.Value}
 
@@ -120,6 +121,54 @@ local class Desk
     return node
   end
 
+  --- Tells the page that the node is up, and keeps what its tailnet's names end in, which a start with no network knows by.
+  function risen(self, node: Tailnet.Node)
+    local status = node:status()
+    local me = if status ~= nil then status.self else nil end
+    if me ~= nil then local _, _ = self.keys:write("secret.suffix", Ways.suffix(me.dns_name)) end
+    self:event("up", {})
+  end
+
+  --- Which way leads to `host`: `node`, the tailnet and what its exit node carries, or `browser`, a public site. What a
+  --- model's `agent` runs has the browser's way alone, exit node or not; so have the companies whose keys go there, and
+  --- `git` with a token for GitHub.
+  function way(self, host: string, agent: boolean, git: boolean): string
+    if Ways.company(host) then return "browser" end
+    if git and host == "api.github.com" and words((self.keys:read("secret.github"))) ~= "" then
+      return "browser"
+    end
+    local control = words((self.keys:read("tab.control")))
+    if Ways.own(host, if control ~= "" then words((self.keys:read("secret.suffix"))) else "" end) then
+      return "node"
+    end
+    if self:address(host) ~= "" then return "node" end
+    return if self:way_out() ~= "" and not agent then "node" else "browser" end
+  end
+
+  --- The address of `host` in the tailnet, "" for none. A numeric address is of the tailnet where a machine there has it.
+  function address(self, host: string): string
+    local node = self.node
+    if node == nil or not self.up then return "" end
+    local address = node:lookup(host) or ""
+    if address == host then
+      local who = node:whois(host)
+      if who == false then return "" end
+    end
+    return address
+  end
+
+  --- The variables that a program is started with: the words that stand for the keys kept here.
+  function env(self, git: boolean): Ask
+    local out: mut {string: Json.Value} = {}
+    for _, one in ipairs(Ways.COMPANIES) do
+      if words((self.keys:read("secret." .. one.id))) ~= "" then out[one.env] = one.stands end
+    end
+    if git and words((self.keys:read("secret.github"))) ~= "" then
+      out["GITHUB_TOKEN"] = Ways.GITHUB
+    end
+    return out
+  end
+
   --- Joins the tailnet as `ask` says, or as it was joined before.
   function join(self, ask: Ask): (Ask) | (nil, Failure)
     if self.node ~= nil then return nil, Failure.new("this tab has a node already") end
@@ -162,7 +211,7 @@ local class Desk
       if key is string then local _, _ = self.keys:write("tab.key", key) end
       local serve, _ = self.keys:read("tab.serve")
       if serve == "on" then local _, _ = self:serve(true) end
-      self:event("up", {})
+      self:risen(node)
     end)
     return {}
   end
@@ -203,7 +252,7 @@ local class Desk
         if node == nil then return end
         local status = node:status()
         if status ~= nil and status.backend_state == "Running" then
-          self:event("up", {})
+          self:risen(node)
           return
         end
       end
@@ -217,6 +266,8 @@ local class Desk
     self.node, self.up = nil, false
     if node ~= nil then node:close() end
     local ok, why = self.keys:forget()
+    -- The next tailnet has its own names.
+    if ok ~= nil then ok, why = self.keys:write("secret.suffix", "") end
     self.sites = Sites.open(self.keys, self.sites.ca)
     if ok == nil then return nil, why end
     return {}
@@ -447,8 +498,8 @@ local class Desk
       local down = self.keys:read("tab.down")
       -- The companies whose models this tab holds a key for.
       local models: mut {Json.Value} = {}
-      for _, company in ipairs({ "anthropic", "openai", "openrouter" }) do
-        if words((self.keys:read("secret." .. company))) ~= "" then models[#models + 1] = company end
+      for _, one in ipairs(Ways.COMPANIES) do
+        if words((self.keys:read("secret." .. one.id))) ~= "" then models[#models + 1] = one.id end
       end
       return { control = words(control), name = words(name), control_key = words(key), up = self.up, down = words(down) ~= "", exit = self:way_out(),
         models = Json.array(models) }
@@ -539,18 +590,33 @@ local class Desk
       end
       return { spans = Json.array(spans) }
     elseif what == "lookup" then
-      -- A numeric address is of the tailnet where a machine there has it.
-      local host, node = ask["host"], self.node
-      local out = self:way_out() ~= ""
-      if not (host is string) or node == nil or not self.up then
-        return { address = "", out = out }
+      local host = ask["host"]
+      return { address = if host is string then self:address(host) else "" end }
+    elseif what == "way" then
+      local host = ask["host"]
+      if not (host is string) then return nil, Failure.new("way takes a host") end
+      return { way = self:way(host, ask["agent"] == true, ask["git"] == true) }
+    elseif what == "env" then
+      return { env = self:env(ask["git"] == true) }
+    elseif what == "request" then
+      -- What the browser is to send for a program, a key put in where the program holds the word for it.
+      local origin, method, path = ask["origin"], ask["method"], ask["path"]
+      if not (origin is string) or not (method is string) or not (path is string) then
+        return nil, Failure.new("request takes an origin, a method and a path")
       end
-      local address = node:lookup(host) or ""
-      if address == host then
-        local who = node:whois(host)
-        if who == false then address = "" end
+      local headers: mut {{string}} = {}
+      for _, pair in ipairs(Json.array_of(ask["headers"]) or {}) do
+        local both = Json.array_of(pair) or {}
+        headers[#headers + 1] = { Json.string_of(both[1]) or "", Json.string_of(both[2]) or "" }
       end
-      return { address = address, out = out }
+      local got, why = Ways.send({ origin = origin, method = method, path = path, headers = headers, git = ask["git"] == true },
+        function(name: string): string return words((self.keys:read("secret." .. name))) end)
+      if got == nil then return nil, why end
+      local out: mut {Json.Value} = {}
+      for _, pair in ipairs(got.headers) do
+        out[#out + 1] = Json.array({ pair[1] or "", pair[2] or "" })
+      end
+      return { headers = Json.array(out), secret = got.secret }
     elseif what == "exit" then
       local name = ask["name"]
       if not (name is string) then return nil, Failure.new("exit takes a name") end

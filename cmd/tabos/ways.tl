@@ -1,0 +1,165 @@
+--- Which way a program's connection goes from the tab, and what the browser sends with a request: the keys that the tab
+--- holds are put in here, each for its own company alone. A program holds a word in place of a key.
+---
+--- A host and a path are given as the browser reads them, since the browser is what goes there.
+
+local Failure = require("cosmic.failure")
+local String = require("cosmic.string")
+
+--- A company whose models `cosmic agent` asks.
+local record Company
+  --- What the store calls its key.
+  id: string
+  --- What people call it.
+  name: string
+  --- The variable that a program finds the key in.
+  env: string
+  --- What a program holds in place of the key.
+  stands: string
+  origin: string
+  --- The paths that the key goes to.
+  paths: {string}
+  --- Whether it goes to what lies under them too.
+  under: boolean
+  --- What a browser must send beside the key.
+  headers: {string: string}
+end
+
+--- What a program asks of a site by the browser.
+local record Request
+  origin: string
+  method: string
+  path: string
+  --- Its headers, a name in small letters and a value each.
+  headers: {{string}}
+  --- Whether it is `git`, started by a terminal's shell for the person.
+  git: boolean
+end
+
+--- A request as the browser is to send it.
+local record Sent
+  headers: {{string}}
+  --- Whether a key is in it: it is led nowhere else then.
+  secret: boolean
+end
+
+local record Ways
+  type Company = Company
+  type Request = Request
+  type Sent = Sent
+  COMPANIES: {Company}
+  --- What `git` holds in place of the token for GitHub.
+  GITHUB: string
+end
+
+Ways.COMPANIES = {
+  { id = "anthropic", name = "Anthropic", env = "ANTHROPIC_API_KEY", stands = "sk-ant-kept-by-this-tab",
+    origin = "https://api.anthropic.com", paths = { "/v1/messages", "/v1/models" }, under = false,
+    headers = { ["anthropic-dangerous-direct-browser-access"] = "true" } },
+  { id = "openai", name = "OpenAI", env = "OPENAI_API_KEY", stands = "sk-kept-by-this-tab",
+    origin = "https://api.openai.com", paths = { "/v1/responses", "/v1/chat/completions", "/v1/models" }, under = false, headers = {} },
+  { id = "openrouter", name = "OpenRouter", env = "OPENROUTER_API_KEY", stands = "sk-or-v1-kept-by-this-tab",
+    origin = "https://openrouter.ai", paths = { "/api/v1/chat/completions", "/api/v1/responses", "/api/v1/messages", "/api/v1/models", "/api/v1/generation" },
+    under = true, headers = {} },
+}
+Ways.GITHUB = "github-token-kept-by-this-tab"
+local GITHUB_API <const> = "https://api.github.com"
+
+--- The last names that are never the public's.
+local PRIVATE <const> = { "ts.net", "local", "internal", "localhost" }
+
+--- Whether the public is never asked for `host`: a name or an address of a tailnet, whose names end in `suffix` ("" for
+--- none known), or of a private network.
+function Ways.own(host: string, suffix: string): boolean
+  if String.contains(host, ":") then
+    return host:find("^f[cd]%x%x:") ~= nil or host:find("^fe[89ab]%x:") ~= nil or host == "::" or host == "::1"
+  end
+  local first, second = host:match("^(%d+)%.(%d+)%.%d+%.%d+$")
+  local a, b = math.tointeger(tonumber(first or "")), math.tointeger(tonumber(second or ""))
+  if a ~= nil and b ~= nil then
+    return a == 0 or a == 10 or a == 127 or (a == 100 and b >= 64 and b < 128) or (a == 169 and b == 254) or
+      (a == 172 and b >= 16 and b < 32) or (a == 192 and b == 168)
+  end
+  if not String.contains(host, ".") then return true end
+  for _, last in ipairs(PRIVATE) do
+    if String.ends_with(host, "." .. last) then return true end
+  end
+  return suffix ~= "" and String.ends_with(host, "." .. suffix)
+end
+
+--- What the names of a tailnet end in, where `dns` is a machine's whole name there; "" where that is one label alone,
+--- which would be a whole part of the public's names, such as com.
+function Ways.suffix(dns: string): string
+  local rest = dns:lower():gsub("%.$", ""):match("^[^.]*%.(.*)$") or ""
+  return if String.contains(rest, ".") then rest else "" end
+end
+
+--- Whether `host` is a company's, whose key goes by the browser alone.
+function Ways.company(host: string): boolean
+  for _, one in ipairs(Ways.COMPANIES) do
+    if one.origin == "https://" .. host then return true end
+  end
+  return false
+end
+
+--- Whether a key of `one` goes to `path`.
+local function takes(one: Company, path: string): boolean
+  for _, open in ipairs(one.paths) do
+    if path == open or (one.under and String.starts_with(path, open .. "/")) then return true end
+  end
+  return false
+end
+
+--- Whether the token for GitHub goes with `method` to `path`: what `git` and `git pr` ask, and nothing else of the account.
+local function takes_token(method: string, path: string): boolean
+  local rest = path:match("^/repos/[%w_.-]+/[%w_.-]+(.*)$")
+  if rest == nil then return false end
+  if method == "GET" then
+    if rest == "" then return true end
+    local part = (rest .. "/"):match("^/(%l+)/")
+    return part == "git" or part == "commits" or part == "pulls"
+  elseif method == "POST" then
+    return rest == "/pulls" or rest == "/git/blobs" or rest == "/git/trees" or rest == "/git/commits" or rest == "/git/refs"
+  end
+  return method == "PATCH" and rest:find("^/git/refs/heads/.") ~= nil
+end
+
+--- `asked` as the browser is to send it, with the key that `key` gives for a name of the store in place of the word that
+--- stands for it. It fails where that word is sent anywhere but where the key goes.
+function Ways.send(asked: Request, key: function(name: string): string): (Sent) | (nil, Failure)
+  local headers: mut {{string}} = {}
+  local secret = false
+  local path = asked.path:lower()
+  local coded = String.contains(path, "%2f") or String.contains(path, "%5c")
+  for _, pair in ipairs(asked.headers) do
+    local name, value = pair[1] or "", pair[2] or ""
+    local put = value
+    for _, one in ipairs(Ways.COMPANIES) do
+      local bare = name == "x-api-key" and value == one.stands
+      if not bare and not (name == "authorization" and value == "Bearer " .. one.stands) then
+        continue
+      end
+      if asked.origin ~= one.origin or coded or not takes(one, asked.path) then
+        return nil, Failure.new("the " .. one.name .. " key goes to the models of " .. one.origin:gsub("^https://", "") .. " alone")
+      end
+      put = if bare then key(one.id) else "Bearer " .. key(one.id) end
+      secret = true
+      for more, said in pairs(one.headers) do
+        headers[#headers + 1] = { more, said }
+      end
+    end
+    if name == "authorization" and value == "Bearer " .. Ways.GITHUB then
+      if not asked.git or asked.origin ~= GITHUB_API or coded or String.contains(path, "%2e") or not takes_token(asked.method, asked.path) then
+        return nil, Failure.new("the GitHub token goes to the repositories of api.github.com alone, for `git`")
+      end
+      put = "Bearer " .. key("github")
+      secret = true
+    end
+    -- GitHub takes the version of its API that it answers with anyway, and not every browser may name it.
+    if asked.origin == GITHUB_API and name == "x-github-api-version" then continue end
+    headers[#headers + 1] = { name, put }
+  end
+  return { headers = headers, secret = secret }
+end
+
+return Ways
