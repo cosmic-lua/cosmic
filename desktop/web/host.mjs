@@ -28,7 +28,7 @@ const refuse = errno => { throw new Refusal(errno); };
 /** A stream of bytes between the program and the page. Its handler, `{write(bytes), close(), unsent?()}`, has what the
  *  program writes; whoever feeds it calls `opened`, `push`, `end` and `fail`. */
 class Stream {
-  constructor(host) { Object.assign(this, {host, kind: 'stream', chunks: [], unread: 0, open: false, ended: false, failed: 0}); }
+  constructor(host) { Object.assign(this, {host, kind: 'stream', chunks: [], unread: 0, marks: 0, open: false, ended: false, failed: 0}); }
   opened() { this.open = true; this.host.changed(); }
   push(bytes) {
     if (this.ended || bytes.length === 0) return;
@@ -38,18 +38,21 @@ class Stream {
     this.host.changed();
   }
   end() { this.ended = true; this.host.changed(); }
+  /** Ends what is read once, as Ctrl-D does at a terminal; what comes after it is there to read. */
+  mark() { this.chunks.push(new Uint8Array()); this.marks++; this.host.changed(); }
   fail(message) {
     if (this.ended) return;
     this.failed = this.open ? E.CONNRESET : E.CONNREFUSED;
     this.host.out(2, encoder.encode(`${this.url ?? 'stream'}: ${message}\n`));
     this.end();
   }
-  readable() { return this.unread > 0 || this.ended; }
+  readable() { return this.unread > 0 || this.marks > 0 || this.ended; }
   writable() { return this.ended || (this.open && (this.handler?.unsent?.() ?? 0) < UNSENT_MOST); }
   read(into) {
+    if (this.chunks[0]?.length === 0) { this.chunks.shift(); this.marks--; return 0; }
     if (this.unread === 0) return this.failed ? refuse(this.failed) : this.ended ? 0 : refuse(E.AGAIN);
     let at = 0;
-    while (at < into.length && this.chunks.length > 0) {
+    while (at < into.length && this.chunks[0]?.length > 0) {
       const first = this.chunks[0], part = first.subarray(0, into.length - at);
       into.set(part, at);
       at += part.length;

@@ -21,7 +21,7 @@ files  machines  log            more windows
 `;
 const HERE = '/home/tab';
 /** The commands that the shell leaves to this page. */
-const PAGE = ['cosmic', 'edit', 'files', 'guide', 'log', 'machines', 'mesg', 'open', 'repl', 'terminal'];
+const PAGE = ['cosmic', 'edit', 'files', 'guide', 'install', 'log', 'machines', 'mesg', 'open', 'repl', 'terminal'];
 
 export class Shell {
   /** `tab` is what the page does for it: windows, the tailnet, the lock. */
@@ -120,6 +120,8 @@ export class Shell {
   }
   async command(name, words, io, cwd) {
     const {tab} = this;
+    // What the shell wrote before this is in the store first.
+    await this.kernel.saving;
     switch (name) {
       case 'cosmic': return this.verbs.run(words, io);
       case 'repl': return this.verbs.run(['repl', ...words], io);
@@ -131,6 +133,7 @@ export class Shell {
       case 'edit': if (!words[0]) throw new Error('edit FILE'); return void await tab.edit(this.path(words[0], cwd));
       case 'machines': case 'files': case 'log': case 'guide': tab.window(name); return;
       case 'terminal': tab.window('another'); return;
+      case 'install': io.out(await tab.install() + '\n'); return;
       case 'mesg':
         if (words.length > 1 || !['y', 'n', undefined].includes(words[0])) throw new Error('mesg y|n');
         if (words[0]) await tab.messages(words[0] === 'y'); else io.out(`is ${await tab.messages() ? 'y' : 'n'}\n`);

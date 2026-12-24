@@ -73,6 +73,7 @@ const on = {
     waiting?.done(s); waiting = null; refresh('machines');
     // They come back behind what is in use.
     const top = [...windows.values()].find(({node}) => node.classList.contains('front'));
+    if (later.length) { tab.secret('trying', 'yes').catch(() => {}); setTimeout(() => tab.secret('trying', '').catch(() => {}), 6000); }
     for (const one of later.splice(0)) again(one).node.style.zIndex = 0;
     if (top) front(top);
   },
@@ -150,7 +151,7 @@ const tab = {
   },
   /** Whether messages may come to the terminals; `on` sets it. */
   async messages(on) { if (on !== undefined) { hints.seen[on ? 'delete' : 'add']('mute'); await told(); } return !hints.seen.has('mute'); },
-  edit: path => edit(path), window: name => open(name),
+  install: () => install(), edit: path => edit(path), window: name => open(name),
 };
 
 // The command line, which programs in the terminal run: one module for all of them.
@@ -335,11 +336,35 @@ async function desktop(key) {
   setInterval(() => keepShape().catch(error => note(error.message)), 2000);
   addEventListener('visibilitychange', () => { if (document.hidden) keepShape().catch(() => {}); });
   await resume();
+  // After the command line has loaded, so that nothing is loaded twice.
+  loading().then(kept).catch(error => note(error.message));
 }
 $('over').onclick = () => {
   if ($('over').dataset.sure) return erase().catch(error => { $('note').textContent = error.message; });
   $('over').dataset.sure = 'yes'; $('over').textContent = 'Erase the keys and files?';
 };
+
+// --- as an app --------------------------------------------------------------------------------
+/** The browser's offer to install the page, where it makes one. */
+let offer = null;
+addEventListener('beforeinstallprompt', event => { event.preventDefault(); offer = event; });
+addEventListener('appinstalled', () => { offer = null; });
+const alone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+async function install() {
+  if (alone()) return 'This is the app already.';
+  if (!offer) return 'Your browser does this from its own menu: "Install" in Chrome and Edge, "Add to Dock" or "Add to Home Screen" in Safari.';
+  const asked = offer; offer = null;
+  await asked.prompt();
+  return (await asked.userChoice).outcome === 'accepted' ? 'It has a window of its own now, with the same files, and starts with no network.' : 'It stays in this tab.';
+}
+/** Keeps this version for a start with no network: see sw.js. Only a published page has versions, in folders. */
+async function kept() {
+  if (!navigator.serviceWorker || !/\/[0-9a-f]{10}\/app\.js$/.test(import.meta.url)) return;
+  const registered = await navigator.serviceWorker.register(new URL('../sw.js', import.meta.url), {updateViaCache: 'none'});
+  // Asked for on each start, so that one that is to end does so then.
+  registered.update().catch(() => {});
+  (await navigator.serviceWorker.ready).active.postMessage({keep: /([0-9a-f]{10})\/app\.js$/.exec(import.meta.url)[1]});
+}
 
 // --- what a reload brings back -----------------------------------------------------------------
 /** The windows as they stand, from the back to the front, with what their terminals show. */
@@ -348,7 +373,8 @@ function shape() {
     const {left, top, width, height} = w.node.style, one = {key: w.key, at: [left, top, width, height], wide: w.node.classList.contains('wide')};
     if (w.terminal) Object.assign(one, w.terminal.kept(), {ran: !w.terminal.idle});
     if (w.past?.length) one.page = w.past.at(-1);
-    if (w.unsaved) one.draft = w.body.querySelector('textarea').value.slice(0, 1 << 20);
+    // A part of one would be saved over the whole.
+    if (w.unsaved) { const {value} = w.body.querySelector('textarea'); if (value.length <= 1 << 20) one.draft = value; }
     return one;
   });
   return JSON.stringify({name: NAME, all: [...later, ...all]});
@@ -359,9 +385,9 @@ const later = [];
 async function keepShape() {
   const now = shape();
   if (now === shaped || leaving || !worker) return;
-  shaped = now;
   // Beside the keys, which a lock encrypts as well.
   await tab.secret('desk', now);
+  shaped = now;
 }
 function placedAs(w, {at, wide}) {
   const desk = $('desk').getBoundingClientRect(), [left, top] = at.map(parseFloat);
@@ -373,16 +399,24 @@ function placedAs(w, {at, wide}) {
 function again(one) {
   if (one.page) return placedAs(browse(one.page.url, one.page.from), one);
   if (one.key.startsWith('terminal ')) return placedAs(shellWindow(true, one), one);
+  if (/^(picture|text) /.test(one.key)) { const path = one.key.replace(/^\w+ /, ''); view(path).then(() => { const w = windows.get(one.key), top = [...windows.values()].find(({node}) => node.classList.contains('front')); if (w) placedAs(w, one).node.style.zIndex = Math.max(0, height - 1); if (top && top !== w) front(top); }).catch(error => note(error.message)); return null; }
   if (one.key.startsWith('edit ')) { edit(one.key.slice(5), one.draft).catch(error => note(error.message)); }
   else if (['machines', 'files', 'log', 'guide'].includes(one.key)) open(one.key); else return null;
   return placedAs(windows.get(one.key), one);
 }
 /** Opens the windows as they were, or a terminal alone. */
 async function back() {
-  let was = {all: []};
-  try { was = JSON.parse((await tab.secret('desk')).value || '{"all": []}'); } catch (error) { note(error.message); }
-  const main = was.all.find(({key}) => key === 'terminal 1');
-  let top;
+  let was = {all: []}, top;
+  try {
+    was = JSON.parse((await tab.secret('desk')).value || '{"all": []}');
+    was.all = was.all.filter(one => typeof one.key === 'string' && one.at.length === 4);
+    // A page or a picture that stops the tab would do so at every start: where the last one did not end its first
+    // seconds, only terminals and what was not saved come back.
+    if ((await tab.secret('trying')).value) was.all = was.all.filter(one => one.text || one.draft);
+    await tab.secret('trying', 'yes');
+    setTimeout(() => tab.secret('trying', '').catch(() => {}), 6000);
+  } catch (error) { note(error.message); was = {all: []}; }
+  const main = was.all.find(({key, text, past}) => key === 'terminal 1' && Array.isArray(text) && Array.isArray(past));
   if (main) { top = again(main); if (SCENE.title && was.name !== NAME) windows.get('terminal 1').terminal.say('\n' + SCENE.motd, 'hello'); } else open('terminal');
   for (const one of was.all) if (one === main) top = windows.get('terminal 1'); else try { if (one.page && !one.page.url.startsWith('tab:')) later.push(one); else top = again(one) ?? top; } catch (error) { note(error.message); }
   top ??= windows.get('terminal 1');
@@ -480,20 +514,39 @@ function files() {
   };
   w.draw();
 }
-/** Shows the file `path` in a window: a picture as it is, and anything else, SVG too, as a page in a frame of its own. */
+/** Shows the file `path` in a window. A picture, SVG too, is an image, in which nothing runs; Markdown is what cosmic makes
+ *  of it; other text is text. A page of HTML, whose scripts run, goes in a frame of its own. */
 async function view(path) {
-  const bytes = await tab.read(path), type = raster(bytes);
-  if (!type) return browse('tab:/' + encodeURIComponent(path));
-  const image = el('img', null, {className: 'picture', alt: path, src: `data:${type};base64,${to64(bytes)}`});
-  const good = await image.decode().then(() => true, () => false);
-  const desk = $('desk'), most = Math.min(1, desk.clientWidth * .7 / image.naturalWidth, desk.clientHeight * .7 / image.naturalHeight);
-  const w = show('picture ' + path, good ? `${path}  ${image.naturalWidth} × ${image.naturalHeight}` : path, Math.max(280, image.naturalWidth * most + 2), Math.max(160, image.naturalHeight * most + 39));
-  w.body.replaceChildren(good ? image : el('p', 'This picture is damaged, or too large to show.', {className: 'empty'}));
+  const {body, type: kind} = await cosmic('read', {path}), bytes = from64(body), type = raster(bytes) ?? (/^image\/svg/.test(kind) ? 'image/svg+xml' : null);
+  if (type) {
+    const image = el('img', null, {className: 'picture', alt: path, src: `data:${type};base64,${body}`});
+    const good = await image.decode().then(() => true, () => false);
+    const desk = $('desk'), most = Math.min(1, desk.clientWidth * .55 / image.naturalWidth, desk.clientHeight * .6 / image.naturalHeight);
+    const w = show('picture ' + path, good ? `${path}  ${image.naturalWidth} × ${image.naturalHeight}` : path, Math.max(280, image.naturalWidth * most + 2), Math.max(160, image.naturalHeight * most + 39));
+    w.body.replaceChildren(good ? image : el('p', 'This picture is damaged, or too large to show.', {className: 'empty'}));
+    return;
+  }
+  const text = /^text|json|javascript|xml/.test(kind) || !bytes.subarray(0, 4096).includes(0);
+  if (/html/.test(kind) || !text) return browse('tab:/' + encodeURIComponent(path));
+  const w = show('text ' + path, path, 640, 520);
+  if (!/\.md$/i.test(path)) return w.body.replaceChildren(el('pre', decoder.decode(bytes), {className: 'text', tabIndex: 0}));
+  const page = el('div', null, {className: 'page'});
+  page.append(...new DOMParser().parseFromString(await rendered(decoder.decode(bytes)), 'text/html').body.childNodes);
+  page.onclick = event => {
+    const to = event.target.closest('a')?.getAttribute('href');
+    if (to == null) return;
+    event.preventDefault();
+    if (/^https?:/.test(to)) browseOut(to); else if (!/^(\w+:|#)/.test(to)) view(decodeURIComponent(to.replace(/#.*/, '')).replace(/^\.\//, '')).catch(error => w.title(error.message));
+  };
+  w.body.replaceChildren(page);
 }
+/** Opens a link of a file: a site of the tailnet in a window, and any other in a tab of the browser. */
+async function browseOut(to) { if (await known(new URL(to).hostname).catch(() => false)) browse(to, 'null'); else open_out(to); }
 async function edit(path, draft) {
   const w = show('edit ' + path, path, 480, 340);
   if (w.unsaved) return;
-  const got = await tab.read(path).catch(() => new Uint8Array()), {node, text, draw} = editor(draft ?? decoder.decode(got), text => tab.colors(text, path));
+  const got = (await tab.files()).some(file => file.path === path) ? await tab.read(path) : new Uint8Array();
+  const {node, text, draw} = editor(draft ?? decoder.decode(got), text => tab.colors(text, path));
   const save = el('button', 'Save'), tools = el('div', null, {className: 'tools'});
   save.onclick = async () => { const {value} = text; try { await tab.write(path, encoder.encode(value)); if (text.value === value) { save.textContent = 'Saved'; w.unsaved = false; w.sure = false; w.title(path); } } catch (error) { w.title(error.message); } };
   text.oninput = () => { save.textContent = 'Save'; w.unsaved = true; };
@@ -537,7 +590,7 @@ async function wall() {
   if (document.hidden || waiting || !all.length || !free(all[0]) || !hints.due()) return;
   const {openrouter} = await cosmic('hello'), files = await names();
   if (!free(all[0]) || !hints.due()) return;
-  const words = hints.message({router: openrouter, up, files, locked: !!keep.lock});
+  const words = hints.message({router: openrouter, up, files, locked: !!keep.lock, offered: !!offer});
   if (!words) return;
   for (const w of all) if (free(w)) w.terminal.say(words, 'hint');
   await told();
@@ -589,7 +642,7 @@ function log() {
  *  site whose page asks), `page` (it is to be shown). */
 async function read(url, {method, headers, body, from, page, at} = {}) {
   const to = new URL(url);
-  if (to.protocol === 'tab:') { const got = await cosmic('read', {path: decodeURIComponent(to.pathname.slice(1))}); return /\.md$/.test(to.pathname) ? {status: 200, type: 'text/markdown', bytes: encoder.encode(await rendered(decoder.decode(from64(got.body)))), url} : {status: 200, type: got.type, bytes: from64(got.body), url}; }
+  if (to.protocol === 'tab:') { const got = await cosmic('read', {path: decodeURIComponent(to.pathname.slice(1))}); return {status: 200, type: got.type, bytes: from64(got.body), url}; }
   if (!/^https?:$/.test(to.protocol)) throw new Error('Only http and https sites open here.');
   const got = await cosmic('fetch', {url: to.href, method: method === undefined ? undefined : String(method), headers, from, page, at, body: body == null ? undefined : to64(body)});
   // The node and the browser must read the address as the same site, or one could pass for another.
