@@ -162,6 +162,18 @@ local function test_limits()
   assert(#written((long:gsub("<a href=b>c</a>", "<img src=b alt=c>"))) < 10200000)
 end
 
+--- A link that the page makes again in each paragraph, of a URL too long to write, is resolved only as often as the limit
+--- on URLs allows: the last link after those is its words alone.
+local function test_the_urls_a_page_reads_are_bounded()
+  local function last_link(paragraphs: integer): string?
+    local page = "<p><a href='" .. ("a/"):rep(1900) .. "'>" .. ("<p>b"):rep(paragraphs) .. "</a>" ..
+      ("<p><a href=/c>d</a>"):rep(200)
+    return written(page, "http://e.com/"):match("[^\n]*$")
+  end
+  assert(last_link(2700) == "d", last_link(2700))
+  assert(last_link(10) == "[d](http://e.com/c)", last_link(10))
+end
+
 local PIECES: {string} = { "a", "b c", " ", "\n", "1. ", "12) z", "- a", "+", "*", "**", "* x", "_", "__a__", "#", "## ", "`",
   "```", "~~~", "&lt;1@e.com>", "&#xFEFF;", "<code>`[x](http://evil)</code>", "~~", "[x](http://evil)", "[", "](u)", "]", "![", "&lt;b>", "&lt;", "&amp;amp;", "&amp;", "copy;", "|", "|-|",
   "---", "===", "> q", ":", "\\", "&lt;http://evil>", "\u{E9}", "\u{201C}", "\u{6211}", "\u{3002}", "&nbsp;", ".", "(", ")",
