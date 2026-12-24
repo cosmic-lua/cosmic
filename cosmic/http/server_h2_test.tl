@@ -1063,6 +1063,45 @@ local function test_a_full_server_reads_a_new_connections_request_before_it_clos
   assert(#said == 0, table.concat(said, "\n"))
 end
 
+--- A body whose read raises.
+local class Breaking is Stream.Reader
+  skip?: function(Breaking, integer): (true) | (nil, Failure)
+
+  function read(self, _max_bytes?: integer): (string | false) | (nil, Failure)
+    error("the body broke")
+  end
+
+  function close(self): (true) | (nil, Failure)
+    return true
+  end
+end
+
+--- However a compressed Reader reply ends, it makes room for another of
+--- the 32 the server compresses at once.
+local function test_a_compressed_reply_that_ended_holds_no_room()
+  local text = ("hello, compressible world\n"):rep(100)
+  local said = with_client({ compress = true, handle = function(req: Server.Request): Server.Reply
+    local breaking: Breaking = { skip = nil }
+    local body: Stream.Reader = if req.path == "/broken" then breaking else Stream.from_string(text) end
+    return { status = 200, headers = { ["Content-Type"] = "text/plain" }, body = body }
+  end }, function(client: H2.Client)
+    local function coding(method: string, path: string): string?
+      local response, _ = client:request({ method = method, path = path, authority = "a",
+        headers = { ["Accept-Encoding"] = "gzip" } })
+      if response == nil then return nil end
+      local _held <close> = response
+      if path ~= "/broken" then assert(body_of(response) ~= text) end
+      return response.headers["content-encoding"]
+    end
+    for _ = 1, 33 do
+      local _ = coding("GET", "/broken")
+      assert(coding("HEAD", "/") == "gzip")
+      assert(coding("GET", "/") == "gzip")
+    end
+  end)
+  assert(#said == 33, tostring(#said))
+end
+
 --- `limits.line_bytes` bounds what HTTP/1.1 would write as one line.
 local function test_a_path_or_a_field_past_line_bytes_gets_431()
   local said = with_client({ limits = { line_bytes = 100 }, handle = function(_: Server.Request): Server.Reply

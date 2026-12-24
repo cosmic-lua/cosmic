@@ -2097,8 +2097,13 @@ local function test_a_bound_holds_the_reader_replies_compressed_at_once()
     while quiets[1]!.closed_ns == nil and Clock.monotonic_ns() < until_ns do
       assert(Clock.sleep(Clock.ms(5)))
     end
-    assert(Clock.sleep(Clock.ms(20)))
-    assert(streamed() == "gzip")
+    -- The reply ends a moment after its Reader is closed.
+    local coding = streamed()
+    while coding == "" and Clock.monotonic_ns() < until_ns do
+      assert(Clock.sleep(Clock.ms(5)))
+      coding = streamed()
+    end
+    assert(coding == "gzip")
     for _, each in ipairs(open) do
       local _, _ = each.conn:close()
     end
