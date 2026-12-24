@@ -26,12 +26,15 @@ pub const target = vendor_libs.Target{
     },
 };
 
-/// Every C file of this core: setjmp and longjmp by wasm exceptions, and
-/// wasi-libc's stand-ins for what WASI lacks, which `libraries` links.
+/// Every C file of this core, a vendored library's too: setjmp and longjmp
+/// by wasm exceptions, wasi-libc's stand-ins for what WASI lacks, which
+/// `libraries` links, and allocation by core/wasm/memory.c, which refuses a
+/// size that the allocator zig links would wrap.
 pub const flags = [_][]const u8{
     "-mllvm",                  "-wasm-enable-sjlj",
     "-D_WASI_EMULATED_SIGNAL", "-D_WASI_EMULATED_PROCESS_CLOCKS",
     "-D_WASI_EMULATED_MMAN",   "-D_WASI_EMULATED_GETPID",
+    "-Dmalloc=cosmic_wasm_malloc", "-Dcalloc=cosmic_wasm_calloc", "-Drealloc=cosmic_wasm_realloc",
 };
 
 pub const libraries = [_][]const u8{
