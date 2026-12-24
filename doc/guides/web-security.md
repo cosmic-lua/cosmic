@@ -228,10 +228,11 @@ however many addresses it has, but anyone can lock everyone out; it suits
 an app with a few known users. A key per client address,
 [`Attempts.client_key`], locks out the guesser alone. It counts an IPv6
 client by its /64, which one host commonly holds whole, so do not key by
-`req.client.host`. But behind a proxy every request comes from the proxy,
-so there is one key for all, unless the app sets `trusted_proxy` (the next
-section). A key per account name lets
-anyone lock that account out. The limiter keeps at most `max_keys` keys.
+`req.client.host`. All clients of one /64, such as a home network, then
+share one count. Behind a proxy every request comes from the proxy, so
+there is one key for all, unless the app sets `trusted_proxy` (the next
+section). A key per account name lets anyone lock that account out. The
+limiter keeps at most `max_keys` keys.
 A flood of new keys (made-up names, many addresses) pushes out old keys
 that are not refused; a refused key stays. When nearly every kept key is
 refused, the limiter is full and refuses every new key, a client that never

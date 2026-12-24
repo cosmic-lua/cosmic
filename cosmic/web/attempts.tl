@@ -26,7 +26,8 @@
 ---   guesser alone, but one with many addresses gets `limit` tries from
 ---   each. An IPv6 client counts by its /64, which one host commonly
 ---   holds whole, so `req.client.host` is no key: it gives such a host
----   `limit` tries from each of its addresses. Behind a proxy every request
+---   `limit` tries from each of its addresses. All clients of one /64 (a
+---   home or office network) then share one count. Behind a proxy every request
 ---   comes from the proxy's address, one key for everyone, unless the app's
 ---   `trusted_proxy` names the proxy, whose `X-Forwarded-For` then gives
 ---   the client.

@@ -15,7 +15,8 @@ end
 --- The key an app behind a trusted proxy gets for a client at `address`.
 local function keyed(address: string): string
   local app = Web.app{
-    trusted_proxy = { "loopback" },
+    -- The peer alone: a `::1` sent on is then the client.
+    trusted_proxy = { "127.0.0.1" },
     routes = { Web.get("/", function(req: Web.Request): Web.Response
       return Web.text(Attempts.client_key(req))
     end) },
@@ -29,7 +30,7 @@ local function test_an_ipv6_client_is_keyed_by_its_64()
   assert(keyed("2001:db8:1:3::1") == "2001:db8:1:3::/64")
   assert(keyed("192.0.2.7") == "192.0.2.7")
   assert(keyed("::ffff:192.0.2.7") == "192.0.2.7")
-  assert(keyed("::1") == "::1")
+  assert(keyed("::1") == "::1", "a loopback client is keyed as written")
 end
 
 local function test_a_key_is_refused_after_limit_failures_until_the_oldest_ages_out()
