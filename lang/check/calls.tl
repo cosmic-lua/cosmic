@@ -848,6 +848,13 @@ function Calls.source(at?: integer): string
   return "argument " .. tostring(at)
 end
 
+--- Whether the literal `e` has a type wherever it stands: one that gives a type parameter a better type than the `any` that
+--- a function passed beside it takes (`map({ 1, 2 }, tostring)`). An empty table has none.
+local function has_own_type(e: Ast.Exp): boolean
+  local at = peel(e)
+  return (at.kind == "Table" and #at.items > 0) or at.kind == "String" or at.kind == "Boolean" or Calls.typed_literal(e)
+end
+
 --- Whether a function literal gives every parameter a type, so that its type does not depend on the position it stands in.
 function Calls.typed_literal(e: Ast.Exp): boolean
   local at = peel(e)
@@ -1053,7 +1060,8 @@ function Calls.solve(ctx: Ctx, node: Ast.Node, callee: string, c: Fn, args: {Ast
         peel(written).kind == "Table" then
       Generics.settle_lists(solver)
     end
-    if prep.pending[i] == true and want ~= nil and Generics.unsolved(solver, want) then
+    if prep.pending[i] == true and want ~= nil and written ~= nil and (Generics.unsolved(solver, want) or
+        (Generics.open(solver, want) and has_own_type(written))) then
       local a = assert(args[i], "an argument is within the count")
       local e = peel(a)
       if (e.kind == "Table") or (e.kind == "String") or (e.kind == "Boolean") or (e.kind == "IfExp") or Calls.typed_literal(a) then
