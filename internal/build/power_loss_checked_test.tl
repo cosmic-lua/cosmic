@@ -13,6 +13,32 @@ local testing = require("internal.cosmic.testing")
 
 Test.policy{ requires = { "checked" } }
 
+--- An attached database is kept once its pragma is set, as [`Sqlite.Synchronous`] says, and may lose a commit before.
+local function test_an_attached_database_is_kept_once_asked(tmp: string)
+  for w, asked in ipairs({ false, true }) do
+    local live = ("%s/attached%d"):format(tmp, w)
+    assert(Fs.mkdirs(live))
+    local disk <close> = Disk.record(live)
+    local db <close> = assert(Sqlite.open(live .. "/main.db", { writable = true }))
+    assert(db:exec(("ATTACH '%s/other.db' AS other"):format(live)))
+    if asked then assert(db:exec("PRAGMA other.synchronous = EXTRA")) end
+    assert(db:exec("CREATE TABLE other.t (id INTEGER PRIMARY KEY) STRICT"))
+    local rng = Rand.new(7)
+    local undone = 0
+    for i = 1, 60 do
+      local left = ("%s/other%d.%d"):format(tmp, w, i)
+      disk:after_power_loss(left, disk:count(), {
+        int = function(_self: Fuzz.Source, min: integer, max: integer): integer
+          return rng:int(min, max)
+        end,
+      })
+      local after <close> = assert(Sqlite.open(left .. "/other.db", { writable = true, create = false }))
+      if after:rows("SELECT * FROM t") == nil then undone = undone + 1 end
+    end
+    assert((undone == 0) == asked, ("asked %s: undone %d times in 60"):format(tostring(asked), undone))
+  end
+end
+
 --- The bytes a run draws from: 0 keeps the most.
 local function gen(src: Fuzz.Source): string
   return Fuzz.bytes(src, 120)
@@ -26,10 +52,10 @@ local record Way
 end
 
 local WAYS <const>: {Way} = {
-  { name = "journal", open = { writable = true }, keeps = false },
-  { name = "journal extra", open = { writable = true, synchronous = "extra" }, keeps = true },
-  { name = "wal full", open = { writable = true, wal = true, synchronous = "full" }, keeps = true },
-  { name = "wal", open = { writable = true, wal = true }, keeps = false },
+  { name = "journal", open = { writable = true }, keeps = true },
+  { name = "journal full", open = { writable = true, synchronous = "full" }, keeps = false },
+  { name = "wal", open = { writable = true, wal = true }, keeps = true },
+  { name = "wal normal", open = { writable = true, wal = true, synchronous = "normal" }, keeps = false },
 }
 
 local FAULTS <const>: {string} = { "database_write", "database_sync", "database_truncate", "database_delete" }

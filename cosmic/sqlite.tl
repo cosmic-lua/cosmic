@@ -417,10 +417,15 @@ local BEGINS <const>: {Begin: string} = {
 }
 
 --- How hard SQLite works to keep a commit through a power loss: its
---- `PRAGMA synchronous`. "full" syncs the journal at every commit; in
---- write-ahead mode "normal" syncs only at a checkpoint, so a power loss
---- can undo the last commits but never corrupts the file; "off" never
---- syncs; "extra" also syncs the directory a deleted journal was in.
+--- `PRAGMA synchronous`. "extra", the default, keeps every commit. "full"
+--- keeps them in write-ahead mode; without it, a power loss can undo the
+--- last. In write-ahead mode "normal" syncs only at a checkpoint, so a
+--- commit costs a tenth, and a power loss can undo the last ones but never
+--- corrupts the file. "off" never syncs, and a power loss can corrupt it.
+--- A database that `ATTACH` adds is at "full", whatever its pragma says,
+--- until `PRAGMA name.synchronous = EXTRA` sets it.
+--- On macOS a sync ends at the drive, which may lose what is still in its
+--- own cache; `PRAGMA fullfsync = ON` empties that too.
 local enum Synchronous
   "off"
   "normal"
@@ -1836,7 +1841,7 @@ local record Sqlite
     --- [`Handle.wal`]. Giving it without `writable` raises.
     wal?: boolean
     --- Sets `PRAGMA synchronous` as it opens: see [`Sqlite.Synchronous`].
-    --- "normal" is the usual choice with `wal`.
+    --- "extra" when nil, which keeps every commit.
     synchronous?: Synchronous
     --- The tables the database holds: see [`Sqlite.schema`]. A new file
     --- opened `writable` gets them; any other open fails when the file
@@ -2002,7 +2007,8 @@ end
 --- wait, in nanoseconds ([`Handle.busy_timeout`]). `opts.wal` switches a
 --- writable database to write-ahead mode ([`Handle.wal`]), and
 --- `opts.synchronous` sets how hard a commit is kept through a power
---- loss: a file that readers share beside one writer opens as
+--- loss. Every commit is kept unless it says otherwise: a cache in
+--- write-ahead mode, which may lose its last commits, opens as
 ---
 ---     local db = assert(Sqlite.open(path, { writable = true, wal = true, synchronous = "normal" }))
 ---

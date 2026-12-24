@@ -40,9 +40,11 @@ writable = true, defensive = false })` turns defensive mode off, for code
 that writes the schema itself.
 
 A call waits up to a minute at another connection's lock, and a signal
-stops the wait. A file that readers share beside one writer opens in
-write-ahead mode: `Sqlite.open(path, { writable = true, wal = true,
-synchronous = "normal" })`. `wait` sets another wait, in nanoseconds.
+stops the wait: `busy_timeout_ns` sets another wait. A file that readers
+share beside one writer opens in write-ahead mode: `Sqlite.open(path, {
+writable = true, wal = true })`. A commit is kept through a loss of power;
+`synchronous = "normal"` makes it cheaper in write-ahead mode, for a cache
+that may lose its last commits.
 
 `db:rows(sql, values)` returns every row a query yields; `db:one(sql,
 values)` returns its first, `nil` alone where it yields none, or `nil`
