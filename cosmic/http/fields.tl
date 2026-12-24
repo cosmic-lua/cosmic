@@ -54,6 +54,14 @@ function Fields.join(name: string, values: {string}): string
   return table.concat(values, if name == "cookie" then "; " else ", " end)
 end
 
+--- Has `headers`, a response's, hold the lines of a repeated Set-Cookie
+--- with "\n" between: a cookie may hold a ", " of its own. `repeated` has
+--- the values of each name given more than once.
+function Fields.part_cookies(headers: mut {string:string}, repeated: {string:{string}})
+  local cookies = repeated["set-cookie"]
+  if cookies ~= nil then headers["set-cookie"] = table.concat(cookies, "\n") end
+end
+
 --- The size a Content-Length of one value names: nil where it is not
 --- digits alone or names more than 18 digits past its leading zeros.
 function Fields.length(text: string): integer?
