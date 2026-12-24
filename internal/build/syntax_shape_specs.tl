@@ -20,6 +20,7 @@
 --- field it alone declares ([`Declarations.presence_field`]), as the one whose field the value holds; and `T?` for a
 --- field that may be missing. Anything else (a function, another union of more than one type, a generic, an interface,
 --- a class, a record that holds itself) is refused where the call is, naming the field.
+local Analyzer = require("internal.build.syntax_analyzer")
 local Ast = require("lang.ast")
 local Declarations = require("lang.declarations")
 local Lexer = require("lang.lexer")
@@ -89,15 +90,10 @@ local record Gen
   docs: {Types.Decl: {string: string}}
 end
 
---- What the comments `doc` say, on one line and with no link's brackets, or nil for none.
+--- What the doc comment `doc` says, on one line and with no link's brackets, or nil for none.
 local function said(doc: {Lexer.Comment}?): string?
-  local words: mut {string} = {}
-  for _, comment in ipairs(doc or {}) do
-    local text = comment.text:match("^%-%-%-%s*(.-)%s*$")
-    if text ~= nil and text ~= "" then words[#words + 1] = text end
-  end
-  if #words == 0 then return nil end
-  return (table.concat(words, " "):gsub("%[(`[^`]*`)%]", "%1"))
+  local text = Analyzer.doc_text(doc):gsub("%s+", " "):gsub("^ ", ""):gsub(" $", ""):gsub("%[(`[^`]*`)%]", "%1")
+  return if text ~= "" then text else nil end
 end
 
 --- The doc comments of the fields of each record `outcome` declares. A record of another module has none here: a compile is

@@ -5,7 +5,6 @@ local Json = require("cosmic.json")
 local JsonSchema = require("cosmic.jsonschema")
 local Bench = require("cosmic.bench")
 local Shape = require("cosmic.shape")
-local Test = require("cosmic.test")
 
 local function decoded(text: string): Json.Value
   local v, why = Json.decode(text, { null_value = Json.null })
@@ -515,7 +514,7 @@ end
 local SAMPLE <const> = Shape.record_of("Sample")
 
 local function test_a_records_schema_is_its_declaration()
-  local text = assert(Json.encode(JsonSchema.of(SAMPLE)))
+  local text = assert(Json.encode(assert(JsonSchema.of(SAMPLE))))
   local place = '{"additionalProperties":false,"properties":{"floor":{"type":"integer"},"street":{"type":"string"}},' ..
     '"required":["street"],"type":"object"}'
   local want = '{"additionalProperties":false,"properties":{"all":{"type":"boolean"},' ..
@@ -530,9 +529,9 @@ local function test_a_records_schema_is_its_declaration()
   assert(text == want, text)
 end
 
---- What the schema takes, the record takes, and what a field's type refuses, both refuse.
+--- Both take a value that fits, and both refuse one that a field's type refuses.
 local function test_a_records_schema_and_its_check_agree()
-  local schema = assert(JsonSchema.compile(JsonSchema.of(SAMPLE)))
+  local schema = assert(JsonSchema.compile(assert(JsonSchema.of(SAMPLE))))
   local good = '{"words":"a","all":true,"level":"low","tags":[],"places":[{"street":"s"}],"weights":{"a":1},"who":{"id":2}}'
   local value = assert(Json.decode_object(good))
   assert(schema:check(value))
@@ -546,23 +545,24 @@ local function test_a_records_schema_and_its_check_agree()
 end
 
 local function test_limits_are_added_to_a_records_fields()
-  local text = assert(Json.encode(JsonSchema.of(SAMPLE, {
+  local text = assert(Json.encode(assert(JsonSchema.of(SAMPLE, {
     words = { minLength = 1 }, limit = { minimum = 1, maximum = 9 }, tags = { maxItems = 2, items = { pattern = "^a" } },
     places = { items = { properties = { floor = { minimum = 0 } } } }, more = { minLength = 3 },
     weights = { additionalProperties = { minimum = 0 } },
-  })))
+  }))))
   for _, want in ipairs({ '"words":{"description":"words to look for","minLength":1,"type":"string"}',
       '"limit":{"maximum":9,"minimum":1,"type":"integer"}', '"tags":{"items":{"pattern":"^a","type":"string"},"maxItems":2,',
       '"floor":{"minimum":0,"type":"integer"}', '"more":{"minLength":3}', '"additionalProperties":{"minimum":0,"type":"number"}' }) do
     assert(text:find(want, 1, true) ~= nil, want .. " is not in " .. text)
   end
   -- The record's own schema is as it was.
-  assert(assert(Json.encode(JsonSchema.of(SAMPLE))):find("minLength", 1, true) == nil)
+  assert(assert(Json.encode(assert(JsonSchema.of(SAMPLE)))):find("minLength", 1, true) == nil)
 end
 
-local function test_limits_that_do_not_fit_the_record_raise()
+local function test_limits_that_do_not_fit_the_record_are_refused()
   local function refused(limits: {string: Json.Value}, why: string)
-    Test.raises(function() JsonSchema.of(SAMPLE, limits) end, "the limits of Sample: " .. why)
+    local made, said = JsonSchema.of(SAMPLE, limits)
+    assert(made == nil and tostring(said):find("the limits of Sample: " .. why, 1, true) == 1, tostring(said))
   end
   refused({ wrods = { minLength = 1 } }, "wrods is no field of the record")
   refused({ words = 3 }, "words must be an object of keywords")
@@ -571,6 +571,9 @@ local function test_limits_that_do_not_fit_the_record_raise()
   refused({ level = { enum = Json.array({ "low" }) } }, "level.enum: the record decides it")
   refused({ limit = { minLength = 1 } }, "limit.minLength says nothing of a value of type integer")
   refused({ places = { items = { properties = { flor = { minimum = 1 } } } } }, "places.items.properties.flor is no field")
+  refused({ who = { minLength = 1 } }, "who.minLength says nothing of a value of type object")
+  refused({ tags = { items = 3 } }, "tags.items must be an object of keywords")
+  refused({ b = { minimum = 1 }, a = { minimum = 1 }, c = { minimum = 1 } }, "a is no field")
   refused({ more = { required = Json.array({ "x" }) } }, "more.required: the record decides it")
 end
 

@@ -188,6 +188,8 @@ local record McpServer
     description?: string
     --- What the tool says of its behaviour, as [`Mcp.Tool`]'s.
     annotations?: Mcp.ToolAnnotations
+    --- Pictures that stand for it.
+    icons?: {Mcp.Icon}
     --- The keywords of JSON Schema that a type cannot say, by argument, as [`JsonSchema.of`] takes them:
     --- `{ text = { minLength = 1 } }`.
     limits?: {string: Json.Value}
@@ -2454,6 +2456,27 @@ local class Slot
   end
 end
 
+--- The tool of `spec` whose arguments are `args`: `sent` makes the result of what its handler returns, and `output` is its
+--- `outputSchema`. Limits that do not fit raise at the caller of the function that calls this one.
+local function tool_of<A is Some, R is Some>(args: Shape.Typed<A>, spec: McpServer.TypedTool<A, R>,
+                                             sent: function(R): Mcp.ToolResult, output?: {string: Json.Value}): McpServer.ToolSpec
+  local input, misfit = JsonSchema.of(args, spec.limits)
+  if input == nil then error("mcp: tool " .. spec.name .. ": " .. tostring(misfit), 3) end
+  local run = spec.call
+  return {
+    tool = { name = spec.name, title = spec.title, description = spec.description, annotations = spec.annotations,
+      icons = spec.icons, inputSchema = input, outputSchema = output },
+    scopes = spec.scopes,
+    call = function(given: {string: Json.Value}, call: McpServer.Call): (Mcp.ToolResult) | (nil, Failure)
+      local held, why = args:into(given)
+      if held == nil then return nil, why end
+      local answered, failed = run(held, call)
+      if answered == nil then return nil, failed end
+      return sent(answered)
+    end,
+  }
+end
+
 --- A tool whose arguments are a record: its `inputSchema` is [`JsonSchema.of`] of `args`, so each field's type and doc
 --- comment is what the client's model reads, and the handler is given the record, whose fields the checker knows. It
 --- raises for `limits` that do not fit the record. A tool whose arguments are known only as the program runs is a
@@ -2472,48 +2495,26 @@ end
 ---       end,
 ---     })
 function McpServer.tool<A is Some>(args: Shape.Typed<A>, spec: McpServer.TypedTool<A, Mcp.ToolResult>): McpServer.ToolSpec
-  local run = spec.call
-  return {
-    tool = { name = spec.name, title = spec.title, description = spec.description, annotations = spec.annotations,
-      inputSchema = JsonSchema.of(args, spec.limits) },
-    scopes = spec.scopes,
-    call = function(given: {string: Json.Value}, call: McpServer.Call): (Mcp.ToolResult) | (nil, Failure)
-      local held, why = args:into(given)
-      if held == nil then return nil, why end
-      return run(held, call)
-    end,
-  }
+  -- Not a tail call, which would leave no frame for the level [`tool_of`] raises at.
+  local made = tool_of(args, spec, function(answered: Mcp.ToolResult): Mcp.ToolResult
+    return answered
+  end)
+  return made
 end
 
 --- [`McpServer.tool`] for a tool whose result is a record too: the handler returns it, the client is sent it as
 --- [`Mcp.structured`] makes a result, and the tool's `outputSchema` is [`JsonSchema.of`] of `gives`.
 function McpServer.structured_tool<A is Some, R is Some>(args: Shape.Typed<A>, gives: Shape.Typed<R>,
                                                          spec: McpServer.TypedTool<A, R>): McpServer.ToolSpec
-  local run = spec.call
-  local made = McpServer.tool(args, {
-    name = spec.name, title = spec.title, description = spec.description, annotations = spec.annotations,
-    limits = spec.limits, scopes = spec.scopes,
-    call = function(held: A, call: McpServer.Call): (Mcp.ToolResult) | (nil, Failure)
-      local answered, failed = run(held, call)
-      if answered == nil then return nil, failed end
-      -- The record's own check marks its lists, so that an empty one is sent as `[]`. What it refuses is the server's fault.
-      local sent, unfit = gives:into(answered)
-      if sent == nil then
-        error("mcp: tool " .. spec.name .. ": its result: " .. tostring(unfit), 0)
-      end
-      local object, why = Json.to_object(sent)
-      if object == nil then
-        error("mcp: tool " .. spec.name .. ": its result: " .. tostring(why), 0)
-      end
-      return Mcp.structured(object)
-    end,
-  })
-  local listed = made.tool
-  return {
-    tool = { name = listed.name, title = listed.title, description = listed.description, annotations = listed.annotations,
-      inputSchema = listed.inputSchema, outputSchema = JsonSchema.of(gives) },
-    scopes = made.scopes, call = made.call,
-  }
+  local made = tool_of(args, spec, function(answered: R): Mcp.ToolResult
+    -- The record's own check marks its lists, so that an empty one is sent as `[]`. What it refuses is the server's fault.
+    local fits, unfit = gives:into(answered)
+    if fits == nil then error("its result: " .. tostring(unfit), 0) end
+    local object, why = Json.to_object(fits)
+    if object == nil then error("its result: " .. tostring(why), 0) end
+    return Mcp.structured(object)
+  end, assert(JsonSchema.of(gives)))
+  return made
 end
 
 --- The most bytes of a failed call's stderr the client is sent; the rest is cut.

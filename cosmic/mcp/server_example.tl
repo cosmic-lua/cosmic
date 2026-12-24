@@ -29,7 +29,8 @@ local record Divided
 end
 
 --- A server of one tool over HTTP, which lets in a request that holds
---- its token. Its arguments and its result are records, which give its schemas. A call's arguments are held to theirs before the handler runs, and a
+--- its token. Its arguments and its result are records, which give its schemas.
+--- A call's arguments are held to theirs before the handler runs, and a
 --- failure the handler returns goes to the model as a result it can read.
 --- A program that serves the client that started it calls
 --- `server:serve_stdio()` in place of the handler.

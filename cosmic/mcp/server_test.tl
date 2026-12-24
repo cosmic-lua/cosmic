@@ -313,6 +313,28 @@ local function test_a_tool_of_a_record_is_given_the_record()
   end
 end
 
+local function test_limits_that_do_not_fit_raise_where_the_tool_is_made()
+  local function run(_: Page, _call: Server.Call): (Mcp.ToolResult) | (nil, Failure)
+    return Mcp.result({})
+  end
+  local function listed(_: Page, _call: Server.Call): (Listed) | (nil, Failure)
+    return { items = {} }
+  end
+  local limits: {string: Json.Value} = { sise = { minimum = 1 } }
+  for _, make in ipairs({
+      function()
+        Server.tool(Shape.record_of("Page"), { name = "page", limits = limits, call = run })
+      end,
+      function()
+        Server.structured_tool(Shape.record_of("Page"), Shape.record_of("Listed"),
+          { name = "page", limits = limits, call = listed })
+      end,
+  }) do
+    local ok, why = pcall(make)
+    assert(not ok and tostring(why):find("server_test:%d+: mcp: tool page: the limits of Page: sise is no field") ~= nil, tostring(why))
+  end
+end
+
 local function test_a_structured_tool_gives_its_record()
   local troubles: mut {string} = {}
   local server = Server.new{ info = { name = "x", version = "1" },
@@ -321,6 +343,7 @@ local function test_a_structured_tool_gives_its_record()
       name = "page",
       call = function(args: Page, _: Server.Call): (Listed) | (nil, Failure)
         if args.size == 9 then return nil, Failure.new("no page of 9") end
+        if args.size == 8 then return { items = { "\xff" } } end
         return { items = {}, next = args.cursor }
       end,
     }) } }
@@ -333,6 +356,11 @@ local function test_a_structured_tool_gives_its_record()
   local failed = object(decoded(server:answer(request(3, "tools/call", '"name":"page","arguments":{"size":9}')).body)["result"])
   assert(failed["isError"] == true)
   assert(#troubles == 0, table.concat(troubles, "\n"))
+  -- A result that JSON cannot hold is the server's fault, and the client is not told how.
+  local broken = object(decoded(server:answer(request(4, "tools/call", '"name":"page","arguments":{"size":8}')).body)["error"])
+  assert(broken["code"] == Mcp.INTERNAL_ERROR)
+  assert(#troubles == 1 and troubles[1]:find("tool page: ", 1, true) ~= nil,
+    table.concat(troubles, "\n"))
 end
 
 local function test_a_schema_it_cannot_check_raises()

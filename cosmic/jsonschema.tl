@@ -1364,8 +1364,16 @@ local function limited(schema: {string: Json.Value}, limits: {string: Json.Value
   for key, value in pairs(schema) do
     out[key] = value
   end
-  local kind = Json.string_of(schema["type"])
-  for key, limit in pairs(limits) do
+  -- A union's value is one of its records.
+  local kind = if schema["oneOf"] ~= nil then "object" else Json.string_of(schema["type"]) end
+  local keys: mut {string} = {}
+  for key in pairs(limits) do
+    keys[#keys + 1] = key
+  end
+  -- In byte order, so that of two faults the same one is told each time.
+  table.sort(keys)
+  for _, key in ipairs(keys) do
+    local limit = limits[key]!
     local path = if at == "" then key else at .. "." .. key end
     local held, more = Json.object_of(schema[key]), Json.object_of(limit)
     local takes = if named then nil else LIMITS[key] end
@@ -1373,8 +1381,10 @@ local function limited(schema: {string: Json.Value}, limits: {string: Json.Value
       local inner, why = limited(held, more, not named and key == "properties", path)
       if inner == nil then return nil, why end
       out[key] = inner
+    elseif held ~= nil then
+      return nil, path .. " must be an object of keywords"
     elseif named then
-      return nil, if schema[key] == nil then path .. " is no field of the record" else path .. " must be an object of keywords" end
+      return nil, path .. " is no field of the record"
     elseif schema[key] ~= nil or DECIDED[key] == true then
       return nil, path .. ": the record decides it: change its declaration"
     elseif takes ~= nil and kind ~= nil and takes[kind] ~= true then
@@ -1388,25 +1398,33 @@ end
 
 --- The JSON Schema of a record, from its declaration: each field's type, the field's doc comment as its `description`
 --- ([`Shape.Node`]'s `about` says which have one), the fields that may not be missing in `required`, and no other key
---- taken. What `record:into` ([`Shape.Typed`]) takes and the schema refuses is a key the record does not name, and a
---- `null` for a field that may be missing.
+--- taken. The schema is the stricter of it and the record's own check ([`Shape.Typed`]'s `into`): it refuses a key the record
+--- does not name, a [`Json.null`] for a field that may be missing, and a table not marked as an array for a list. Only a
+--- [`Json.null`] inside a list or a map of `any` passes the schema and not the check, and an integer too large for one. So
+--- check a value by both, the schema first.
 ---
 --- `limits` adds the keywords a type cannot say, by field; inside a field's `items`, `properties` and
---- `additionalProperties` too. It raises for a name that is no field, a keyword the record decides (`type`), and one
---- that says nothing of the field's type (`minLength` of an integer).
+--- `additionalProperties` too. Nil and a failure for a name that is no field, a keyword the record decides (`type`), and one
+--- that asserts something of another type than the field's (`minLength` of an integer). It does not read what a keyword is
+--- given: [`JsonSchema.compile`] does.
 ---
 ---     local record Search
 ---       --- words to look for
 ---       words: string
 ---       limit?: integer
 ---     end
----     local schema = JsonSchema.of(Shape.record_of("Search"), { words = { minLength = 1 }, limit = { maximum = 100 } })
-function JsonSchema.of<T is Some>(record_type: Shape.Typed<T>, limits?: {string: Json.Value}): {string: Json.Value}
+---     local schema = assert(JsonSchema.of(Shape.record_of("Search"), {
+---       words = { minLength = 1 }, limit = { maximum = 100 },
+---     }))
+function JsonSchema.of<T is Some>(record_type: Shape.Typed<T>, limits?: {string: Json.Value}):
+    ({string: Json.Value}) | (nil, Failure)
   local schema = schema_of(record_type.node)
   if limits == nil then return schema end
   local fields = Json.object_of(schema["properties"]) or {}
   local held, why = limited(fields, limits, true, "")
-  if held == nil then error("jsonschema: the limits of " .. record_type.name .. ": " .. why, 2) end
+  if held == nil then
+    return nil, Failure.new("the limits of " .. record_type.name .. ": " .. why)
+  end
   schema["properties"] = held
   return schema
 end

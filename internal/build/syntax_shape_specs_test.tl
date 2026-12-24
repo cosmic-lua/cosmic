@@ -142,15 +142,18 @@ local function test_a_fields_doc_comment_is_on_its_node()
     "  --- the words, as [`String.trim`] leaves them:",
     '  --- 100% of "them"; optional = false',
     "  s?: string",
-    "  -- not a doc comment",
     "  t: string",
+    "  -- a line of dashes, as the docs read one",
+    "  u: string",
     "  --- each one",
+    "  --- TODO: a note to the maintainers",
     "  list: {Inner}",
     "end",
   }, "\n"))
   has(source, why, '["s"] = { about = "the words, as `String.trim` leaves them: 100% of \\"them\\"; optional = false", ' ..
       'kind = "string", optional = true }')
   has(source, why, '["t"] = { kind = "string", optional = false }')
+  has(source, why, '["u"] = { about = "a line of dashes, as the docs read one", kind = "string", optional = false }')
   has(source, why, '["list"] = { about = "each one", kind = "list", optional = false, of = { kind = "record", ' ..
       'optional = false, fields = { ["n"] = { about = "how many", kind = "integer", optional = false } } } }')
   assert(Node.parse(source!, "main.tl") ~= nil)
