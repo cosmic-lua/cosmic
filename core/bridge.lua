@@ -21,17 +21,21 @@
 -- (internal/build/cache_formats.tl lists the tables the file holds):
 --
 --   * `compiler`: stage two's Lua for the seed's files, keyed by the digests of the seed's Lua, of the files' sources,
---     of the seed list and of this file.
---   * `modules`: the Lua of every module loaded until [`internal.build.boot`]'s function returns, keyed by the compiler's key
---     and the digest of every `.tl` and `.h` under the root (`manifest`). A row is kept only if the tree is, after the
---     run, the tree the key names.
+--     of the seed list, of the core that runs it and of this file.
+--   * `reads`: the names of the files the compiler read, or looked for, to make the modules, keyed by the compiler's key.
+--   * `modules`: the Lua of every module loaded until [`internal.build.boot`]'s function returns, keyed by the compiler's key,
+--     by the name of each file of a `reads` row that names every file the modules were made from, with its digest, or
+--     that it is not there (a file that comes to stand ahead of the one read, `a.d.tl` beside `a.tl`, moves the key too),
+--     and by the headers of core/, which `declare`'s texts are made from. A row is kept only if the tree is, after the
+--     run, what it was when the key was made (`manifest`).
 --
 -- A row also holds the digest of the declarations it was made with, which `declare` has to reproduce before a module is
 -- taken from it. A row's Lua runs, so the file is trusted only as [`Fs.cache_dir`] and [`shared_compiles.open`] trust
 -- theirs: owned by this user and writable by no one else, as is its directory, and the file never a link. A row whose
 -- digest fails is a miss and is deleted. Every other failure to read or write the file is a miss too, and says nothing.
 --
--- One row holds every module, so an edit to one `.tl` compiles them all again: about 9 s of a boot that takes 30 s.
+-- One row holds every module, so an edit to one file of `reads` compiles them all again: about 12 s of a boot that takes
+-- 45 s. An edit to any other file, a test or a module of the library that no build loads, compiles none.
 local root = ...
 local sys = require('cosmic.sys')
 
@@ -490,7 +494,8 @@ local function complain(file, result)
 end
 
 -- The key of the compiler's row and the base of the modules' rows: the digests of the seed's Lua and of the sources of
--- each file of `list` (`seed` and `sources`, by path), each with its path and in the order of the list, and of this file. The seed's Lua is what
+-- each file of `list` (`seed` and `sources`, by path), each with its path and in the order of the list, of the core that
+-- runs, whose Lua, lexer and text functions the compiler runs on, and of this file. The seed's Lua is what
 -- stage one runs, so the key names the compiler that made the row, not the release it came from. Nil when one cannot
 -- be read or when the cache is off. This file is read a second time here, after core/boot.c loaded it: an edit in the
 -- milliseconds between them would key the rows to a text that is not the one running, which is not worth handing the text on.
@@ -499,12 +504,14 @@ local function make_compiler_key(list, seed, sources, variables)
     return nil
   end
   local bridge = file_digest(root .. '/' .. self_file)
-  if not bridge then return nil end
+  local executable = sys.executable()
+  local core = executable and file_digest(executable)
+  if not bridge or not core then return nil end
   local parts = {}
   for index, relative in ipairs(list) do
     parts[index] = sha256(relative .. '\0' .. seed[relative]) .. sha256(sources[relative])
   end
-  return hex(sha256(format .. '\ncompiler\n' .. table.concat(parts) .. bridge))
+  return hex(sha256(format .. '\ncompiler\n' .. table.concat(parts) .. core .. bridge))
 end
 
 -- Set by `bootstrap` for `searcher_for`, which keys its modules by it.
@@ -724,6 +731,35 @@ local function bootstrap(seed_dir, entry, variables)
   return program
 end
 
+-- The names of a `reads` row in its payload and back, nil for one `pack_names` never wrote.
+local function pack_names(names)
+  local parts = {}
+  for index, name in ipairs(names) do parts[index] = string.pack('<s4', name) end
+  return table.concat(parts)
+end
+
+local function unpack_names(payload)
+  local ok, names = pcall(function()
+    local out, at = {}, 1
+    while at <= #payload do out[#out + 1], at = string.unpack('<s4', payload, at) end
+    return out
+  end)
+  return ok and names or nil
+end
+
+-- The key of the modules made from no file but those of `names`, whose digests, or that they are not there, `digests` says.
+-- The headers of core/ are in it so that two trees that `declare` other texts keep a row each.
+local function modules_key(names, digests)
+  local parts, headers = {}, {}
+  for index, name in ipairs(names) do parts[index] = string.pack('<s4s4', name, digests[name] or '') end
+  for name in pairs(digests) do
+    if name:find('^core/[^/]+%.h$') then headers[#headers + 1] = name end
+  end
+  table.sort(headers)
+  for _, name in ipairs(headers) do parts[#parts + 1] = string.pack('<s4s4', name, digests[name]) end
+  return hex(sha256(format .. '\nmodules\n' .. compiler_key .. table.concat(parts)))
+end
+
 -- `stage_two`, the entry that `bootstrap` returned, makes the searcher for `require`: every module loaded is taken
 -- from the `modules` row where one stands (see the top of this file), without reading or compiling it. Otherwise it is
 -- compiled, and what is loaded until [`internal.build.boot`]'s function returns -- the whole of its closure, which it requires at
@@ -733,8 +769,10 @@ end
 -- of the process's own.
 local function searcher_for(stage_two, variables)
   local looked = false
-  local key = nil          -- of the row, when the cache is on for this tree
+  local reads_key = nil    -- of the `reads` row, when the cache is on for this tree
   local tree = nil         -- the manifest's digest of the tree the key names
+  local digests = nil      -- the digest of each file of that tree
+  local reads = {}         -- the names the `reads` row holds
   local from = nil         -- the records of the row hit, by name
   local from_declared = ''
   local rewrite = false    -- the row hit disagreed with `declare`
@@ -746,12 +784,14 @@ local function searcher_for(stage_two, variables)
   local function look_up()
     looked = true
     if not compiler_key then return end
-    local digest = manifest(root)
-    if not digest then return end
-    tree = digest
-    key = hex(sha256(format .. '\nmodules\n' .. compiler_key .. digest))
+    tree, digests = manifest(root)
+    if not tree then return end
+    reads_key = hex(sha256(format .. '\nreads\n' .. compiler_key))
     local file = cache_file(variables, false)
-    local row = file and look(file, 'modules', key)
+    local names = file and look(file, 'reads', reads_key)
+    reads = names and unpack_names(names.payload)
+    if not reads then reads = {}; return end
+    local row = look(file, 'modules', modules_key(reads, digests))
     local records = row and unpack_records(row.payload)
     if records then
       from, from_declared = records, row.declared
@@ -777,9 +817,25 @@ local function searcher_for(stage_two, variables)
     if sealed then return end
     sealed = true
     trace(string.format('internal.build.boot ran: %d modules compiled in %.2f s', compiled, compile_ns / 1e9))
-    if key and (not from or rewrite or compiled > 0) and manifest(root) == tree then
+    if reads_key and (not from or rewrite or compiled > 0) and manifest(root) == tree then
       local file = cache_file(variables, true)
       if file then
+        -- The names of the row too, whether or not its modules were taken: a module of `made` may be one of them.
+        local all, held = {}, {}
+        for _, names in ipairs({ reads, program and program.reads() or {} }) do
+          for _, name in ipairs(names) do
+            if not held[name] then held[name] = true; all[#all + 1] = name end
+          end
+        end
+        table.sort(all)
+        for _, name in ipairs(all) do
+          -- A file found by a name the walk does not give it, now or once it is made (`a//b.tl`), would be keyed as one
+          -- that is not there.
+          if name:find('//', 1, true) or not digests[name] and sys.stat(root .. '/' .. name) then
+            made = nil
+            return
+          end
+        end
         if from then
           local loaded = {}
           for _, record in ipairs(made) do loaded[record.name] = true end
@@ -792,7 +848,9 @@ local function searcher_for(stage_two, variables)
             made[#made + 1] = { name = name, file = from[name].file, code = from[name].code }
           end
         end
-        keep(file, 'modules', key, declared_digest(), pack_records(made))
+        if keep(file, 'reads', reads_key, '', pack_names(all)) then
+          keep(file, 'modules', modules_key(all, digests), declared_digest(), pack_records(made))
+        end
       end
     end
     made = nil
