@@ -1002,9 +1002,9 @@ compiles the whole tree with checks.
 
 Its verdicts are its own. A checked run stands on the pass an earlier
 checked run earned under the same key, and never on an unchecked run's.
-That key holds the mode by name: a `checks` part, with the harness digest
-of [`internal.build.test_worker`], where the hooks live. The key holds the checked
-bytecode of the closure. So an edit that changes what the checks do moves
+That key holds the mode by name: a `checks` part, the format of the checks.
+The hooks live in [`internal.build.test_worker`], which the harness digest of
+every key holds. The key holds the checked bytecode of the closure. So an edit that changes what the checks do moves
 the keys of the tests that load it and no others. A checked run keeps its
 verdicts in `verdicts/verdicts-checked.db` beside `verdicts.db` (or the
 file `COSMIC_VERDICT_CACHE` names), which keeps twice as many rows. A test
