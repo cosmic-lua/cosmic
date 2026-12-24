@@ -1083,4 +1083,15 @@ function Writes.view_rewrite(ctx: Ctx, object: Ast.Node): Codes.Rewrite?
   return { before = "mut ", after = "", place = { y = place.y, x = place.x, offset = place.offset, length = 0 } }
 end
 
+--- What puts right each write to the view `object` that is to be declared `made` ([`Codes.Error`]'s `cause`): the binding
+--- the object starts from, how it is written from there, and `made`. Nil for an object that starts from no name.
+function Writes.view_cause(ctx: Ctx, object: Ast.Node, made: string): string?
+  local root = peel(object)
+  while root.kind == "Field" or root.kind == "Index" do
+    root = peel(root.object)
+  end
+  if root.kind ~= "Name" or root.binding == nil then return nil end
+  return tostring(root.binding) .. ":" .. text_of(ctx, object) .. ":" .. made
+end
+
 return Writes

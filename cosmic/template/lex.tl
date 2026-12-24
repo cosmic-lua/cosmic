@@ -37,17 +37,15 @@ local function blank(b: integer?): boolean
   return b == 32 or b == 9 or b == 10 or b == 13 or b == 12
 end
 
---- Moves `cur` to `upto`, counting the newlines it passes.
+--- Moves `cur` to `upto`, counting the newlines it passes. It looks no further: a template on one line would else be
+--- searched to its end at each word.
 local function advance(src: string, cur: Cursor, upto: integer)
-  local at = cur.pos
-  while true do
-    local nl = src:find("\n", at, true)
-    if nl == nil or nl >= upto then
-      break
-    end
+  local passed = src:sub(cur.pos, upto - 1)
+  local at = passed:find("\n", 1, true)
+  while at ~= nil do
     cur.line = cur.line + 1
-    cur.start = nl + 1
-    at = nl + 1
+    cur.start = cur.pos + at
+    at = passed:find("\n", at + 1, true)
   end
   cur.pos = upto
 end

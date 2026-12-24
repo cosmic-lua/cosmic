@@ -192,6 +192,32 @@ local function test_bad_lookup_options_raise_at_the_caller()
   end
 end
 
+--- A complete lookup that no server answers for one family in time says which, and that it timed out.
+local function test_a_complete_lookup_that_times_out_is_of_kind_timeout()
+  with_server({ after_ns = 0, rcode = 0, address = "127.0.0.1" }, SILENT, function(resolve: Net.ResolveOptions)
+    local found, why = Net.resolve("dial.example.test", { ...resolve, complete = true, timeout_ns = Clock.ms(200) })
+    assert(found == nil and why.kind == "timeout" and why.errno == 0, tostring(why))
+  end)
+end
+
+--- A lookup of a server that refuses keeps the errno.
+local function test_a_refused_lookup_keeps_its_errno()
+  local socket = assert(Net.datagram(Net.udp("127.0.0.1", 0)))
+  local servers: {Net.Endpoint} = { { host = "127.0.0.1", port = assert(socket.address.port) } }
+  assert(socket:close())
+  local found, why = Net.resolve("dial.example.test", { servers = servers, timeout_ns = Clock.seconds(20) })
+  assert(found == nil and why.kind == "system" and why.errno == sys.ECONNREFUSED, tostring(why))
+  local records, unread = Net.lookup("dial.example.test", 33, { servers = servers, timeout_ns = Clock.seconds(20) })
+  assert(records == nil and unread.errno == sys.ECONNREFUSED, tostring(unread))
+  -- A dial says no errno: it would read as the host's own refusal.
+  for _, complete in ipairs({ false, true }) do
+    local conn, lost = Net.dial("dial.example.test", 80, { resolve = { servers = servers, complete = complete },
+      timeout_ns = Clock.seconds(20) })
+    assert(conn == nil and lost.kind == "other" and lost.errno == 0, tostring(lost))
+    assert(lost.message:find("Connection refused", 1, true) ~= nil, tostring(lost))
+  end
+end
+
 --- A complete lookup is waited for whole, and one family's failure is the
 --- dial's.
 local function test_a_complete_lookup_is_waited_for()

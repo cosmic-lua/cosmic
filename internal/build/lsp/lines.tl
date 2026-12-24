@@ -5,6 +5,7 @@
 --- (`general.positionEncodings`). The checker counts lines apart, as its
 --- lexer does ([`lines.checker_starts`]).
 
+local Lexer = require("lang.lexer")
 local protocol = require("internal.build.lsp.protocol")
 
 local record lines
@@ -90,6 +91,16 @@ function lines.checker_starts(text: string): {integer}
     out[#out + 1] = at + 1
     pos = at + 1
   end
+end
+
+--- The last token of `tokens` that starts at or before byte `at` of the text, or 0.
+function lines.token_before(tokens: Lexer.Tokens, at: integer): integer
+  local low, high = 0, Lexer.count(tokens)
+  while low < high do
+    local middle = (low + high + 1) // 2
+    if Lexer.offset(tokens, middle) <= at then low = middle else high = middle - 1 end
+  end
+  return low
 end
 
 return lines

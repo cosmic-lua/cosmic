@@ -158,28 +158,7 @@ end
 
 function Generics.unused(f: Fn): {integer}
   local used: mut {integer: boolean} = {}
-  local written: mut {Type} = {}
-  for _, p in ipairs(f.params) do
-    written[#written + 1] = p.type
-  end
-  local rest = f.rest
-  if rest ~= nil then
-    written[#written + 1] = rest
-  end
-  for _, alt in ipairs(f.rets) do
-    for _, item in ipairs(alt.items) do
-      written[#written + 1] = item
-    end
-    local tail = alt.tail
-    if tail ~= nil then
-      written[#written + 1] = tail
-    end
-    local narrows = alt.narrows
-    if narrows ~= nil then
-      written[#written + 1] = narrows.to
-    end
-  end
-  for _, t in ipairs(written) do
+  for _, t in ipairs(Types.signature(f)) do
     walk(t, 0, function(index: integer)
       used[index] = true
     end)

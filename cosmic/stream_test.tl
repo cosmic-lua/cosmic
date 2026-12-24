@@ -247,7 +247,8 @@ local function test_create_leaves_no_temp_file_when_write_fails(tmp: string)
     return nil, "injected failure", 0
   end
   local w = assert(Stream.create(path))
-  local ok, why = w:write("data")
+  -- Large enough to be written at once, not held back.
+  local ok, why = w:write(("data"):rep(25000))
   sys.write = real_write -- checked: field_fixed
   assert(not ok and tostring(why) == path .. ": injected failure", why)
   local closed, trouble = w:close()
@@ -1552,4 +1553,21 @@ end
 local function test_a_prepended_reader_takes_any_max_bytes_within_its_prefix()
   local reader = Stream.prepend("abc", Stream.from_string("de"))
   assert(reader:read(1)! == "a" and reader:read(math.maxinteger)! == "bc" and reader:read(math.maxinteger)! == "de")
+end
+
+local function bench_read_all_1_mib_string(b: Bench.B)
+  local text = ("x"):rep(1 << 20)
+  b.reset()
+  for _ = 1, b.n do
+    local _ = Stream.read_all(Stream.from_string(text))!
+  end
+end
+
+local function bench_read_all_small_file(b: Bench.B)
+  local path = b.dir .. "/small"
+  Fs.write(path, ("some words\n"):rep(1000))!
+  b.reset()
+  for _ = 1, b.n do
+    local _ = Stream.read_all(Stream.open(path)!)!
+  end
 end

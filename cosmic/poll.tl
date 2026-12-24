@@ -1681,6 +1681,8 @@ local function poll_once(loop: Loop, timeout: integer)
   if loop.waited == 0 and timeout < 0 then
     error("poll: every task waits on another: none can go on", 0)
   end
+  -- Nothing to ask the system: no task waits on a descriptor, and one is ready to go on, so there is no time to pass.
+  if loop.waited == 0 and #loop.ready > 0 then return end
   -- A signal a Signal.guard catches only cuts this poll short, and the
   -- loop waits on: what one means -- end every wait, or stop taking
   -- work and drain it, as Net.serve does -- is the run's to say, by a
@@ -1855,12 +1857,19 @@ Waits.give_way = function()
   local _, _ = park(task, { task = task, seq = 0, expiry_ok = true }, 0)
 end
 
+--- Whether the task the run resumed last is cancelled.
+local function resumed_is_cancelled(): boolean
+  local loop = ongoing.loop
+  local resumed = if loop ~= nil then loop.resumed else nil end
+  return resumed ~= nil and resumed.cancelled
+end
+
+Waits.is_cancelled = resumed_is_cancelled
+
 Waits.cancelled = function(): boolean
   -- Asked by each channel and socket call, so what a task that is not cancelled pays comes first: a task that may wait
   -- here is the one the run resumed last.
-  local loop = ongoing.loop
-  local resumed = if loop ~= nil then loop.resumed else nil end
-  if resumed == nil or not resumed.cancelled then return false end
+  if not resumed_is_cancelled() then return false end
   local task = own_task()
   if task == nil or not task.cancelled or task.shields > 0 then return false end
   if task.killed or not coroutine.isyieldable() then return false end

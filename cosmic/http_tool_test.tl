@@ -155,19 +155,19 @@ end
 
 --- A download that waits on a server that sent part of the body and
 --- stalls fails "interrupted" when a guard catches a signal, and leaves
---- nothing at its path or beside it. The marker goes down once the part
---- is in the download's staged file, so the signal comes mid-body.
+--- nothing at its path or beside it. The marker goes down once some of
+--- the part is in the download's staged file, so the signal comes mid-body.
 local function test_a_caught_signal_ends_a_download_that_waits(tmp: string)
   local said = interrupted(tmp, [[
   local target = marker .. ".target"
   local ok, why = Http.download(url, target, { timeout_ns = Clock.seconds(60) })
   local _, _ = Fs.stdout:write(tostring(ok) .. " " .. tostring(why))
 ]], function(conn: Net.Conn, _head: string)
-  assert(conn:write("HTTP/1.1 200 OK\r\nContent-Length: 100000\r\n\r\npart"))
+  assert(conn:write("HTTP/1.1 200 OK\r\nContent-Length: 1000000\r\n\r\n" .. ("part"):rep(50000)))
   for _ = 1, 2000 do
     for _, name in ipairs((assert(Fs.list(tmp)))) do
       local st, _ = Fs.stat(tmp .. "/" .. name)
-      if name:find(".target", 1, true) ~= nil and st ~= nil and st.size >= 4 then
+      if name:find(".target", 1, true) ~= nil and st ~= nil and st.size > 0 then
         assert(Fs.write(tmp .. "/marker", ""))
         return
       end

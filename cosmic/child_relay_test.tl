@@ -816,8 +816,8 @@ end
 local function with_name_server(server: Resolv.Endpoint, body: function())
   local swap = assert(load("local module, member = ... local real = module.nameservers " ..
       "module.nameservers = member return real", "=swap"))
-  local real = swap(Resolv, function(_?: string): {Resolv.Endpoint}?, string
-    return { server }, ""
+  local real = swap(Resolv, function(_?: string): ({Resolv.Endpoint}) | (nil, Failure)
+    return { server }
   end)
   local ok, trouble = pcall(body)
   local _ = swap(Resolv, real)

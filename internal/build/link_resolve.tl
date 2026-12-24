@@ -353,28 +353,27 @@ local function located(resolver: link_resolve.Resolver, from: string, target: st
   return nil, why or "no declaration, symbol or file by that name"
 end
 
---- `path`, from the root, as a link from the file at `from` spells it:
---- relative to `from`'s directory.
-local function relative_from(resolver: link_resolve.Resolver, from: string, path: string): string
-  local root = resolver.context.root
-  local here: mut {string} = {}
-  for part in Fs.dirname(from):sub(#root + 2):gmatch("[^/]+") do
-    here[#here + 1] = part
+--- The path from the directory `from` to `to`, both from the root.
+function link_resolve.relative_path(from: string, to: string): string
+  local from_parts: mut {string} = {}
+  for part in from:gmatch("[^/]+") do
+    from_parts[#from_parts + 1] = part
   end
-  local there: mut {string} = {}
-  for part in path:gmatch("[^/]+") do
-    there[#there + 1] = part
+  local to_parts: mut {string} = {}
+  for part in to:gmatch("[^/]+") do
+    to_parts[#to_parts + 1] = part
   end
-  local shared = 0
-  while shared < #here and shared < #there - 1 and here[shared + 1] == there[shared + 1] do
-    shared = shared + 1
+  local common = 0
+  while common < #from_parts and common < #to_parts - 1 and
+      from_parts[common + 1] == to_parts[common + 1] do
+    common = common + 1
   end
   local out: mut {string} = {}
-  for _ = shared + 1, #here do
+  for _ = common + 1, #from_parts do
     out[#out + 1] = ".."
   end
-  for at, part in ipairs(there) do
-    if at > shared then out[#out + 1] = part end
+  for index, part in ipairs(to_parts) do
+    if index > common then out[#out + 1] = part end
   end
   return table.concat(out, "/")
 end
@@ -397,7 +396,8 @@ local function elsewhere(resolver: link_resolve.Resolver, from: string, target: 
   hear(resolver, "n", basename)
   local named = listed(basename)
   if #named ~= 1 then return "" end
-  return "; " .. named[1] .. " has that name: link it as " .. relative_from(resolver, from, named[1])
+  return "; " .. named[1] .. " has that name: link it as " ..
+    link_resolve.relative_path(Fs.dirname(from):sub(#resolver.context.root + 2), named[1]!)
 end
 
 --- `path` as the project's root sees it.

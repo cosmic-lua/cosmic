@@ -391,11 +391,11 @@ doc_exempt["cmd.cosmic.help.todos (module) todo"] = "`cosmic todos` lists the tr
 
 --- The rules a public doc is held to: a name, the Lua pattern that
 --- finds a candidate, whether the candidate breaks the rule (given the
---- text around it and the tree's module names), and what to do instead.
+--- text around it and the tree's module names; without `breaks`, each does), and what to do instead.
 local record DocRule
   name: string
   pattern: string
-  breaks: function(before: string, hit: string, after: string, modules: {string: boolean}): boolean
+  breaks?: function(before: string, hit: string, after: string, modules: {string: boolean}): boolean
   fix: string
 end
 
@@ -411,35 +411,17 @@ local function names_a_module(hit: string, modules: {string: boolean}): boolean
 end
 
 local doc_rules: {DocRule} = {
-  { name = "todo", pattern = "TODO:", fix = "move the TODO to a `--` comment where the better fix would go",
-    breaks = function(_b: string, _h: string, _a: string, _m: {string: boolean}): boolean
-      return true
-    end },
-  { name = "path", pattern = "%f[%w_]internal/build/", fix = "say what a caller needs, not where the build keeps it",
-    breaks = function(_b: string, _h: string, _a: string, _m: {string: boolean}): boolean
-      return true
-    end },
+  { name = "todo", pattern = "TODO:", fix = "move the TODO to a `--` comment where the better fix would go" },
+  { name = "path", pattern = "%f[%w_]internal/build/", fix = "say what a caller needs, not where the build keeps it" },
   { name = "path", pattern = "%f[%w_]internal%.build%.[%w_]+[%w_.]*", fix = "say what a caller needs, not which build module does it",
     breaks = function(before: string, hit: string, _a: string, modules: {string: boolean}): boolean
       return before ~= "/" and before ~= "." and names_a_module(hit, modules)
     end },
-  { name = "path", pattern = "%f[%w_]core/", fix = "say what a caller needs, not which C file does it",
-    breaks = function(_b: string, _h: string, _a: string, _m: {string: boolean}): boolean
-      return true
-    end },
+  { name = "path", pattern = "%f[%w_]core/", fix = "say what a caller needs, not which C file does it" },
   { name = "path", pattern = "internal%.cosmic%f[^%w_]",
-    fix = "say what a caller needs, not which internal module does it",
-    breaks = function(_b: string, _h: string, _a: string, _m: {string: boolean}): boolean
-      return true
-    end },
-  { name = "path", pattern = "internal/cosmic/", fix = "say what a caller needs, not which internal module does it",
-    breaks = function(_b: string, _h: string, _a: string, _m: {string: boolean}): boolean
-      return true
-    end },
-  { name = "path", pattern = "%f[%w_]vendor/", fix = "say what a caller needs, not which vendored tree does it",
-    breaks = function(_b: string, _h: string, _a: string, _m: {string: boolean}): boolean
-      return true
-    end },
+    fix = "say what a caller needs, not which internal module does it" },
+  { name = "path", pattern = "internal/cosmic/", fix = "say what a caller needs, not which internal module does it" },
+  { name = "path", pattern = "%f[%w_]vendor/", fix = "say what a caller needs, not which vendored tree does it" },
   -- A C file's name: a word of three letters or more and `.c` or `.h`,
   -- not a system header in angle brackets nor the tail of a dotted name.
   { name = "path", pattern = "%f[%w_][%l_][%l_][%l_]+%.[ch]%f[^%w_]",
@@ -504,7 +486,8 @@ function tree_docs.public_docs(db: Build, excused?: {string: string}, files?: {s
         while stop < #text and not text:sub(stop + 1, stop + 1):match("%s") do stop = stop + 1 end
         local word = text:sub(start, stop)
         local before, after = text:sub(from - 1, from - 1), text:sub(to + 1, to + 1)
-        if rule.breaks(before, hit, after, modules) then
+        local breaks = rule.breaks
+        if breaks == nil or breaks(before, hit, after, modules) then
           local key = row:text(1) .. " " .. (if row:text(2) ~= "" then row:text(2) else "(module)" end) .. " " .. rule.name
           found[key] = true
           if excused[key] == nil and seen[word] ~= true then
