@@ -81,12 +81,6 @@ local NS <const> = 1000000000
 
 local HEX10 <const> = ("[0-9a-f]"):rep(10)
 
---- The sources [`StaticFiles.file`] reads through, by directory, so a file
---- unchanged since it was last served is not read and hashed again.
-local MAX_FILE_SOURCES <const> = 64
-local file_sources: mut {string: Assets.Source} = {}
-local file_source_count = 0
-
 --- A fingerprinted name taken apart.
 local record Parts
   --- The path with the digits left out: "css/app.css".
@@ -362,7 +356,8 @@ end
 --- hidden file, or one past
 --- 16 MiB, a 404 through the app's error page ([`Response.abort`]). The
 --- file is read whole, and read and hashed again only once its size or
---- time changes. `opts` is its Cache-Control and more headers.
+--- time changes, or once files served since took its place in memory
+--- ([`Assets.directory`]). `opts` is its Cache-Control and more headers.
 function StaticFiles.file(req: Types.Request, path: string, opts?: StaticFiles.FileOptions): Types.Response
   local o: StaticFiles.FileOptions = opts or {}
   if req.method ~= "GET" and req.method ~= "HEAD" then
@@ -374,16 +369,7 @@ function StaticFiles.file(req: Types.Request, path: string, opts?: StaticFiles.F
   elseif dir == "" then
     dir = "/"
   end
-  local source = file_sources[dir]
-  if source == nil then
-    -- Bounded: a program that serves from many directories reads afresh.
-    if file_source_count >= MAX_FILE_SOURCES then
-      file_sources, file_source_count = {}, 0
-    end
-    source = Assets.directory(dir)
-    file_sources[dir], file_source_count = source, file_source_count + 1
-  end
-  local asset, _ = source:get(name)
+  local asset, _ = Assets.directory(dir):get(name)
   if asset == nil then return Response.abort(404) end
   return answer(req, asset, o.cache_control or "no-cache", false, false, o.headers)
 end

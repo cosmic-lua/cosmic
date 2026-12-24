@@ -4,9 +4,9 @@
 #include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
-#include <stdlib.h>
 #include <string.h>
 
+#include "decimal.h"
 #include "fail.h"
 #include "guard.h"
 #include "memory.h"
@@ -46,11 +46,37 @@ static void release (struct vector *v) {
   v->owned = NULL;
 }
 
+static const char *past_digits (const char *p) {
+  while (*p >= '0' && *p <= '9') p++;
+  return p;
+}
+
+/* The length of the decimal number at `p`, 0 for none. It is more lenient
+ * than JSON: it also takes a leading `+` or `0`, `.5` and `1.`. */
+static size_t number_length (const char *p) {
+  const char *start = p;
+  if (*p == '+' || *p == '-') p++;
+  const char *whole = p;
+  p = past_digits(p);
+  size_t digits = (size_t)(p - whole);
+  if (*p == '.') {
+    const char *part = p + 1;
+    p = past_digits(part);
+    digits += (size_t)(p - part);
+  }
+  if (digits == 0) return 0;
+  if (*p == 'e' || *p == 'E') {
+    const char *power = p + 1;
+    if (*power == '+' || *power == '-') power++;
+    const char *end = past_digits(power);
+    if (end != power) p = end;
+  }
+  return (size_t)(p - start);
+}
+
 /* Reads `[1, 2.5, -3e-2]`: a bracketed, comma-separated list of numbers.
- * Each number is read by strtod, which reads no locale, since cosmic
- * never sets one, and so is more lenient than JSON: it also takes a
- * leading `+`, `.5`, `1.` and hexadecimal floats. A number must be finite
- * as a float, and there must be at least one. */
+ * Space is what JSON takes as such: a space, a tab, a line feed, a carriage
+ * return. A number must be finite as a float, and there must be at least one. */
 static const char *parse_text (const char *text, struct vector *v) {
   const char *p = text;
   while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') p++;
@@ -66,9 +92,9 @@ static const char *parse_text (const char *text, struct vector *v) {
       sqlite3_free(out);
       return "a vector has at least 1 dimension";
     }
-    char *end = NULL;
-    double x = strtod(p, &end);
-    if (end == p || !isfinite(x) || !isfinite((float)x)) {
+    size_t length = number_length(p);
+    double x = length == 0 ? 0 : cosmic_decimal_read(p, length);
+    if (length == 0 || !isfinite(x) || !isfinite((float)x)) {
       sqlite3_free(out);
       return "a vector's text holds finite numbers";
     }
@@ -86,7 +112,7 @@ static const char *parse_text (const char *text, struct vector *v) {
       out = grown;
     }
     out[n++] = (float)x;
-    p = end;
+    p += length;
     while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') p++;
     if (*p == ',') {
       p++;

@@ -1606,7 +1606,7 @@ function Time.format_rfc3339(ns: integer, zone?: Time.Zone, opts?: Time.FormatOp
   local digits = if opts ~= nil then opts.digits else nil end
   local bad = if digits ~= nil then outside("digits", digits, 0, 9) else nil end
   if bad ~= nil then error("time: " .. bad, 2) end
-  local zone_name = opts ~= nil and opts.zone_name or false -- checked: and_ternary
+  local zone_name = opts ~= nil and opts.zone_name == true
   local s, n = ns // NS, ns % NS
   local shift, tail = 0, "Z"
   if zone ~= nil then

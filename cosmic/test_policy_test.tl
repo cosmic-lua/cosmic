@@ -327,11 +327,11 @@ end
 --- A module declares its policy once, at the top level.
 local function test_a_module_declares_its_policy_once()
   local twice, again = declared('Test.policy { }\nTest.policy { }')
-  assert(twice == nil and again:find("fixture_test.tl:3:1: test.policy: a module declares its " .. -- checked: or_mix
-      "policy once; line 2 did already", 1, true), again)
+  assert(twice == nil and again:find("fixture_test.tl:3:1: test.policy: a module declares its " ..
+      "policy once; line 2 did already", 1, true) ~= nil, again)
   local inside, within = declared('local function f() Test.policy { } end')
-  assert(inside == nil and within:find("call it as a statement at the module's " .. -- checked: or_mix
-      "top level", 1, true), within)
+  assert(inside == nil and within:find("call it as a statement at the module's " ..
+      "top level", 1, true) ~= nil, within)
 end
 
 --- The fields [`Test.Policy`] repeats are the fields of cosmic.sandbox.policy's

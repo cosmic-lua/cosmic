@@ -34,7 +34,7 @@ local function held_artifact_fd(): integer?
   local relaunch, _ = Proc.relaunch()
   if relaunch == nil then return nil end
   local slot = math.tointeger(tonumber(relaunch.env["COSMIC_PORTABLE_ARTIFACT_FD"]))
-  return slot ~= nil and relaunch.fds[slot] or nil -- checked: and_ternary
+  return if slot ~= nil then relaunch.fds[slot] else nil end
 end
 
 --- `script` run by the host's shell, with `...` its arguments.

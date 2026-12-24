@@ -419,7 +419,7 @@ local function rewrite(
       local narrows = alt.narrows
       rets[i] = {
         items = items,
-        tail = tail ~= nil and rewrite(store, tail, inside, on_var, memo) or nil, -- checked: and_ternary
+        tail = if tail ~= nil then rewrite(store, tail, inside, on_var, memo) else nil end,
         narrows = if narrows ~= nil then {
           param = narrows.param, to = rewrite(store, narrows.to, inside, on_var, memo), asserts = narrows.asserts,
         } else nil end,
@@ -427,7 +427,7 @@ local function rewrite(
     end
     out = store:fn({
       tparams = tparams, params = params,
-      rest = rest ~= nil and rewrite(store, rest, inside, on_var, memo) or nil, -- checked: and_ternary
+      rest = if rest ~= nil then rewrite(store, rest, inside, on_var, memo) else nil end,
       rets = rets,
     })
   else
@@ -603,11 +603,11 @@ local function specialize(store: Store, f: Fn, args: {Type}): Fn
     local narrows = alt.narrows
     rets[i] = {
       items = items,
-      tail = tail ~= nil and part(tail) or nil, -- checked: and_ternary
+      tail = if tail ~= nil then part(tail) else nil end,
       narrows = if narrows ~= nil then { param = narrows.param, to = part(narrows.to), asserts = narrows.asserts } else nil end,
     }
   end
-  local made = store:fn({ tparams = {}, params = params, rest = rest ~= nil and part(rest) or nil, rets = rets }) -- checked: and_ternary
+  local made = store:fn({ tparams = {}, params = params, rest = if rest ~= nil then part(rest) else nil end, rets = rets })
   if not ((made.tag == "fn")) then
     error("relation: a function type is a function type")
   end
@@ -782,7 +782,7 @@ local function from_alias(j: Relation.Judge, a: Type, b: Type, why: boolean): Re
   end
   local ua, ub = Types.unfold(a), Types.unfold(b)
   if ua == a and ub == b then
-    error("relation: " .. Types.display(a_alias and a or b) .. " is not defined", 0) -- checked: and_ternary
+    error("relation: " .. Types.display(if a_alias then a else b end) .. " is not defined", 0)
   end
   if a_alias and (b.tag == "union") and member_set(j, b)[a.id] == true then
     return nil
@@ -792,7 +792,7 @@ local function from_alias(j: Relation.Judge, a: Type, b: Type, why: boolean): Re
     return r
   end
   return {
-    code = r.code, path = r.path, sub = r.sub == ua and a or r.sub, super = r.super == ub and b or r.super, -- checked: and_ternary*2
+    code = r.code, path = r.path, sub = if r.sub == ua then a else r.sub end, super = if r.super == ub then b else r.super end,
     index = r.index, alternatives = r.alternatives, lists = r.lists, field = r.field, has_name = r.has_name,
   }
 end
@@ -1532,7 +1532,7 @@ local function from_generic(j: Relation.Judge, a: Fn, b: Fn, why: boolean): Rela
   local solver = Generics.new(j.store, a, hooks_of(j))
   for i, p in ipairs(a.params) do
     local wanted = b.params[i]
-    local given = wanted ~= nil and wanted.type or b.rest -- checked: and_ternary
+    local given = if wanted ~= nil then wanted.type else b.rest end
     if given ~= nil then
       Generics.match(solver, p.type, given, "into", i)
     end
@@ -2030,7 +2030,7 @@ function Relation.trace(r: Relation.Refusal): string
     local index = step.index
     parts[#parts + 1] = if index ~= nil then step.kind .. " " .. tostring(index) else step.kind end
   end
-  local where = #parts > 0 and table.concat(parts, " > ") or "here" -- checked: and_ternary
+  local where = if #parts > 0 then table.concat(parts, " > ") else "here" end
   return r.code .. " at " .. where .. ": " .. Types.display(r.sub) .. " is not below " .. Types.display(r.super)
 end
 

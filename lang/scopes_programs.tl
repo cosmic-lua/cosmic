@@ -75,7 +75,7 @@ local function use(g: Gen): string
         return name
       end
     end
-    return n > 0 and g.seen[g.draw(1, n)] or "print" -- checked: and_ternary
+    return if n > 0 then g.seen[g.draw(1, n)] or "print" else "print" end
   end
   return name
 end
