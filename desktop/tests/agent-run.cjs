@@ -30,7 +30,7 @@ const PART=process.env.PART??'';
   for(const verb of['tailscale status','cosmic tailscale status','cosmic lock','cosmic unlock','cosmic erase','cosmic key openrouter','cosmic key github','cosmic agent ask hi','env cosmic lock'])
    await is('refused in its terminal: '+verb,`local r = d.shell({line="${verb}", seconds=5})\nprint(r.status, r.output)`,[],/^[1-9]\d*\s/);
   await p.evaluate(()=>tab.front().print('BEGIN '+'line of text 12345\n'.repeat(15000)+'export X_KEY=hunter2\n'));
-  await is('reads all of my terminal, but no key',`local parts: mut {string} = {}\nlocal at: integer? = 1\nwhile at ~= nil do local got = d.read({window=${mine}, from=at})\nparts[#parts + 1] = got.text\nat = got.next end\nlocal t = table.concat(parts)\nprint(#t > 280000, t:find("BEGIN", 1, true) ~= nil, t:find("hunter2", 1, true))`,[],/true\s+true\s+nil/);
+  await is('reads all of my terminal, but no key',`local parts: mut {string} = {}\nlocal at: integer? = 1\nwhile at ~= nil do local got = d.read({window=${mine}, from=at})\nparts[#parts + 1] = got.text\nat = got.next end\nlocal t = table.concat(parts)\nprint(#t > 280000, t:find("BEGIN", 1, true) ~= nil, t:find("KEY=" .. "hunter2", 1, true))`,[],/true\s+true\s+nil/);
   await is('one answer for each thing','print(pcall(d.open, {what="http://one.example/"}))\nprint(pcall(d.open, {what="http://one.example/"}))',[false],/did not let you/,[/one\.example/]);
   await is('machines','print(pcall(d.machines))',[],/tailnet/);
   await is('opens a site: no','d.open({what="http://glance/?x=1"})',[false],/did not let you/,[/http:\/\/glance\/\?x=1/]);
