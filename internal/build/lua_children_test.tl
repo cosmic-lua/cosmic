@@ -112,7 +112,7 @@ local Test = require("cosmic.test")
 local started = Test.cosmic({ "-e", "local Zip = require('cosmic.zip') print(Zip)" },
   { timeout_ns = Child.FOREVER, env = {}, stdout = "capture", stderr = "capture" })
 local result = assert(Child.run(started.argv, started.options))
-local _, _ = Fs.put(Fs.stdout, tostring(result.ok) .. " " .. (result.stderr or ""))
+local _, _ = Fs.stdout:write(tostring(result.ok) .. " " .. (result.stderr or ""))
 ]]
   local ok, out, err = run({ "-e", chunk })
   assert(ok, out .. err)
@@ -143,6 +143,6 @@ local function test_a_fake_runs(tmp: string)
   local ok, out, err = run({ "-e", 'local Child = require("cosmic.child") local Fs = require("cosmic.fs") ' ..
       'local program = ... if program == nil then return 2 end ' ..
       'local r = assert(Child.run({ program, "print", "ran" }, { timeout_ns = Child.FOREVER, stdout = "capture", stderr = "capture" })) ' ..
-      'local _, _ = Fs.put(Fs.stdout, (r.stdout or "") .. (r.stderr or "")) local status = 1 if r.ok then status = 0 end return status', probe })
+      'local _, _ = Fs.stdout:write((r.stdout or "") .. (r.stderr or "")) local status = 1 if r.ok then status = 0 end return status', probe })
   assert(ok and out == "ran\n", out .. err)
 end

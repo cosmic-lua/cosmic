@@ -17,17 +17,17 @@ Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx
 --- names every test there, unless others are given.
 local function run(root: string, output: string, env: {string:string}, fails?: boolean,
                    words?: {string}): string
-  local fd = assert(Fs.open_write(output)):release()
+  local out = assert(Fs.open_write(output))
   local args: mut {string} = { "test" }
   for _, word in ipairs(words or { "suite" }) do
     args[#args + 1] = word
   end
   local started = Test.cosmic(args, {
-    cwd = root, env = env, stdout = fd, stderr = fd,
+    cwd = root, env = env, stdout = out.fd, stderr = out.fd,
     process_group = true, timeout_ns = Clock.seconds(60),
   })
   local result, trouble = Child.run(started.argv, started.options)
-  assert(Fs.close(fd))
+  assert(out:close())
   local text = assert(Fs.read(output))
   assert(result ~= nil and (result.ok == fails) ~= true, tostring(trouble) .. text)
   return text

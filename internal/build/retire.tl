@@ -19,6 +19,7 @@
 
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
+local Log = require("cosmic.log")
 local sys = require("cosmic.sys")
 
 local record retire
@@ -216,8 +217,8 @@ end
 function retire.main(argv: {string}): integer
   local dir, dirs, files = argv[1], argv[2], argv[3]
   if dir == nil or dirs == nil or files == nil then
-    local _, _ = Fs.put(Fs.stderr,
-      "usage: internal/build/retire.tl <directory> <directories' pattern> <files' pattern> [kept name...]\n")
+    Log.new("usage"):complain(
+      "internal/build/retire.tl <directory> <directories' pattern> <files' pattern> [kept name...]")
     return 2
   end
   local keep: mut {string} = {}

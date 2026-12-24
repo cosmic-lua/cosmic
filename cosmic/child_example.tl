@@ -143,9 +143,9 @@ function Example.start()
   local argv, env, fds = Proc.relaunch_command({ "-e", [[
 local Fs = require("cosmic.fs")
 while true do
-  local s = assert(Fs.take(0, 65536))
-  if s == "" then break end
-  assert(Fs.put(1, s:upper()))
+  local s = Fs.stdin:read(65536)!
+  if s == false then break end
+  assert(Fs.stdout:write(s:upper()))
 end]] }, nil, nil, false)
   if argv == nil then error(tostring(env)) end
   local h <close> = assert(Child.start(argv,
@@ -153,7 +153,7 @@ end]] }, nil, nil, false)
   local stdin = assert(h.stdin_stream)
   assert(stdin:write("streamed\n"))
   assert(stdin:close())
-  assert(Stream.copy(assert(h.stdout_stream), Stream.to_fd(Fs.stdout)))
+  assert(Stream.copy(assert(h.stdout_stream), Stream.to_fd(Fs.stdout.fd)))
   assert(assert(h:wait()).ok)
 end
 
@@ -164,8 +164,8 @@ function Example.tee()
   -- cosmic again, past its launcher, writing two lines.
   local argv, env, fds = Proc.relaunch_command({ "-e", [[
 local Fs = require("cosmic.fs")
-assert(Fs.put(1, "compiling\n"))
-assert(Fs.put(1, "linking\n"))]] }, nil, nil, false)
+assert(Fs.stdout:write("compiling\n"))
+assert(Fs.stdout:write("linking\n"))]] }, nil, nil, false)
   if argv == nil then error(tostring(env)) end
   local h <close> = assert(Child.start(argv, { timeout_ns = Child.FOREVER, env = env, fds = fds, stdout = "stream" }))
   local lines = Stream.lines(assert(h.stdout_stream))
@@ -184,13 +184,13 @@ end
 function Example.drain()
   local argv, env, fds = Proc.relaunch_command({ "-e", [[
 local Fs = require("cosmic.fs")
-assert(Fs.put(1, "output\n"))
-assert(Fs.put(2, "diagnostic\n"))]] }, nil, nil, false)
+assert(Fs.stdout:write("output\n"))
+assert(Fs.stderr:write("diagnostic\n"))]] }, nil, nil, false)
   if argv == nil then error(tostring(env)) end
   local h <close> = assert(Child.start(argv,
     { timeout_ns = Child.FOREVER, env = env, fds = fds, stdout = "stream", stderr = "stream" }))
   local options: Child.DrainOptions = {
-    stdout = Stream.to_fd(Fs.stdout), stderr = Stream.to_fd(Fs.stderr),
+    stdout = Stream.to_fd(Fs.stdout.fd), stderr = Stream.to_fd(Fs.stderr.fd),
     timeout_ns = Clock.seconds(5), max_bytes = 8,
   }
   while true do
