@@ -15,7 +15,7 @@ local work = require("internal.build.work")
 
 local type Module = importer.Module
 
--- The new checker types a project against the declarations the tool carries, which only a worker that holds the tool's
+-- The checker types a project against the declarations the tool carries, which only a worker that holds the tool's
 -- database ("cosmic") has.
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }
 
@@ -110,7 +110,7 @@ local function compile_fixture(root: string): importer.Result?, string
   if result == nil then
     return nil, compile_trouble
   end
-  -- The new checker goes on past a module it refuses and says so in the result.
+  -- The checker goes on past a module it refuses and says so in the result.
   if #result.refused > 0 then
     return nil, table.concat(result.refused, "\n")
   end
@@ -211,7 +211,7 @@ local function test_a_guide_named_with_a_dot_is_refused()
   assert(Fs.remove_tree(root))
 end
 
---- The test the generator writes for an example with output (its capture of `print` among it) is code the new checker takes
+--- The test the generator writes for an example with output (its capture of `print` among it) is code the checker takes
 --- with no ceiling to hold it. (The run of what it writes is the test above, in the suite's.)
 local function test_an_output_matching_example_builds_with_the_new_checker_and_passes()
   local root, write_trouble = write_fixture("match-new", matching_doc)

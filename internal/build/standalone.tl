@@ -74,8 +74,11 @@ local record standalone
   record Refusal
     --- Why the checker refuses it, "" where it is clean.
     why: string
-    --- Whether `cosmic fix` rewrites an error of it ([`lang.rewrite`]).
-    mendable: boolean
+    --- How many errors `why` tells, and how many of them `cosmic fix` rewrites ([`lang.rewrite`]).
+    errors: integer
+    mended: integer
+    --- How many of the errors are of the syntax, 0 in a file that parses: `mended` counts none of these.
+    syntax: integer
   end
 end
 
@@ -237,6 +240,9 @@ local function checked(file: string, source: string, own: boolean, strict: boole
   options.lax = not strict
   -- A chunk of `-e` is a throwaway no tree keeps: a `c and x or y` or a mix of operators in it is let pass too.
   options.throwaway = own and not strict
+  -- What a tree's build holds the file to besides the checker, `cosmic check` holds it to as well, so a file that passes
+  -- alone passes in its tree.
+  options.contracts = strict
   -- A file's entry point is held to a declaration, as `cosmic fix` holds it in a tree; a chunk's exit code is not.
   local entry = not own
   if held.seen[key] == nil then
@@ -267,8 +273,8 @@ end
 --- checker ([`internal.build.pipeline`]) holds the file to no ceiling and takes `cosmic.*` from this binary. With `own`, as `cosmic -e` asks, the file
 --- may also require the tool's own modules, which the checker types from their sources ([`internal.build.standard_text`]'s `own`):
 --- the binary's database holds those as it holds the standard library's, so its Lua is kept as a file's is, under a
---- key of its own kind ([`cached_path`]). A run lets a name the file never uses pass; `strict`, as `cosmic check` asks, refuses
---- it, as a tree build does.
+--- key of its own kind ([`cached_path`]). A run lets a name the file never uses pass, and a failure returned as no reader expects one
+--- ([`internal.build.syntax_contracts`]); `strict`, as `cosmic check` asks, refuses both, as a tree build does.
 function standalone.code(file: string, source: string, variables?: {string:string}, own?: boolean,
                          outcome?: importer.Outcome, strict?: boolean): string?, string
   local cached = cached_path(source, variables, own, strict)
@@ -290,11 +296,16 @@ function standalone.code(file: string, source: string, variables?: {string:strin
     if made.code == nil then
       if outcome ~= nil then
         outcome.refused = true
-        outcome.mendable = #(made.edits or {}) > 0
+        local errors, syntax = 0, 0
         for _, line in ipairs(made.told) do
           local problem = line.problem
-          if problem ~= nil and problem.code == "require_unknown" then outcome.unfound = true end
+          if problem ~= nil then
+            errors = errors + 1
+            if problem.stage == "syntax" then syntax = syntax + 1 end
+            if problem.code == "require_unknown" then outcome.unfound = true end
+          end
         end
+        outcome.errors, outcome.syntax, outcome.mended = errors, syntax, #(made.edits or {}) + (made.later or 0)
       end
       return nil, table.concat(made.lines, "\n")
     end
@@ -467,14 +478,15 @@ local function requires_other(file: string, source: string): boolean
   return false
 end
 
---- Why the checker refuses `source`, the file `file`, checked alone as a run checks it but for an unused name, which
---- this refuses as a tree's build does. The file is not run.
+--- Why the checker refuses `source`, the file `file`, checked alone as a run checks it but for what `strict` refuses
+--- ([`standalone.code`]), as a tree's build does. The file is not run.
 function standalone.refusal(file: string, source: string): standalone.Refusal
   local outcome: importer.Outcome = { refused = false }
   local code, trouble = standalone.code(file, source, nil, nil, outcome, true)
-  if code ~= nil then return { why = "", mendable = false } end
+  if code ~= nil then return { why = "", errors = 0, mended = 0, syntax = 0 } end
   local hint = if outcome.refused then project_hint(file, source) else "" end
-  return { why = trouble .. (if hint ~= "" then "\n" .. hint else "" end), mendable = outcome.mendable == true }
+  return { why = trouble .. (if hint ~= "" then "\n" .. hint else "" end), errors = outcome.errors or 0,
+    mended = outcome.mended or 0, syntax = outcome.syntax or 0 }
 end
 
 --- Sets the global `arg` as `lua file a b` does: `arg[0]` is `file` and `arg[1]...` are the words of `argv` from slot 3.

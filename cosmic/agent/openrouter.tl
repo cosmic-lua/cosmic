@@ -68,7 +68,7 @@ local record OpenRouter
   --- The API's root, from OPENROUTER_BASE_URL in the environment `env` reads, else the default.
   base_url: function(env: function(string): string?): string
   --- What signs requests, from the environment `env` reads: nil and why where it has no key.
-  sign: function(env: function(string): string?): Auth.Sign?, string
+  sign: function(env: function(string): string?): (Auth.Sign) | (nil, Failure)
   --- How many tokens a request may read before the model sums up the conversation, where the model's context is not
   --- known: under the 128k many models have.
   COMPACT_AT: integer
@@ -137,20 +137,19 @@ function OpenRouter.base_url(env: function(string): string?): string
 end
 
 --- What signs every request with `headers`.
-local function fixed(headers?: {string: string}): Auth.Sign
-  return function(): {string: string}?, string
-    if headers == nil then return nil, "no credential" end
-    return headers, ""
+local function fixed(headers: {string: string}): Auth.Sign
+  return function(): ({string: string}) | (nil, Failure)
+    return headers
   end
 end
 
 --- What signs requests, from the environment `env` reads: nil and why where it has no key.
-function OpenRouter.sign(env: function(string): string?): Auth.Sign?, string
+function OpenRouter.sign(env: function(string): string?): (Auth.Sign) | (nil, Failure)
   local key = env("OPENROUTER_API_KEY")
   if key == nil or key == "" then
-    return nil, "no credential: set OPENROUTER_API_KEY (cosmic docs cosmic.agent.openrouter)"
+    return nil, Failure.new("no credential: set OPENROUTER_API_KEY (cosmic docs cosmic.agent.openrouter)")
   end
-  return fixed({ authorization = "Bearer " .. key }), ""
+  return fixed({ authorization = "Bearer " .. key })
 end
 
 --- The text of a message's content, which is a string or blocks.
@@ -465,7 +464,7 @@ local function said(e?: Json.Value): string
   return text
 end
 
-local function message(read: Stream.Read, delta?: function(piece: Stream.Piece)): {string: Json.Value}?, string
+local function message(read: Stream.Read, delta?: function(piece: Stream.Piece)): ({string: Json.Value}) | (nil, Failure)
   local id, model: string?, string? = nil, nil
   local words: mut {string} = {}
   local calls: mut {integer: Call} = {}
@@ -487,15 +486,17 @@ local function message(read: Stream.Read, delta?: function(piece: Stream.Piece))
     return 0
   end
 
-  local function act(data: string): boolean, string
+  local function act(data: string): (true) | (nil, Failure)
     if data:match("^%s*%[DONE%]%s*$") then
       done = true
-      return true, ""
+      return true
     end
     local chunk, bad = Json.decode_object(data, { null_value = Json.null })
-    if chunk == nil then return false, "a streamed chunk is not JSON: " .. tostring(bad) end
+    if chunk == nil then return nil, Failure.within(bad, "a streamed chunk is not JSON") end
     started = true
-    if chunk["error"] ~= nil then return false, "the stream failed: " .. said(chunk["error"]) end
+    if chunk["error"] ~= nil then
+      return nil, Failure.new("the stream failed: " .. said(chunk["error"]))
+    end
     local got_id, got_model = chunk["id"], chunk["model"]
     if got_id is string then id = got_id end
     if got_model is string then model = got_model end
@@ -585,17 +586,19 @@ local function message(read: Stream.Read, delta?: function(piece: Stream.Piece))
       local cost = u["cost"]
       if cost is number then usage["cost"] = cost end
     end
-    return true, ""
+    return true
   end
 
   local ok, why = Sse.read(read, function(data: string): (boolean) | (nil, Failure)
     local fine, act_why = act(data)
-    if not fine then return nil, Failure.new(act_why) end
+    if not fine then return nil, act_why end
     return not done
   end, { partial = true, max_bytes = 64 * 1024 * 1024 })
-  if ok == nil then return nil, why.message end
-  if not started then return nil, "the stream ended before its message began" end
-  if not done and finish == nil then return nil, "the stream ended before its message did" end
+  if ok == nil then return nil, why end
+  if not started then return nil, Failure.new("the stream ended before its message began") end
+  if not done and finish == nil then
+    return nil, Failure.new("the stream ended before its message did")
+  end
   local content: mut {Json.Value} = {}
   -- The calls whose arguments came broken, by id: why. Each goes to the model as one not run, so it can send it again.
   local bad: mut {string: Json.Value} = {}
@@ -604,8 +607,8 @@ local function message(read: Stream.Read, delta?: function(piece: Stream.Piece))
     local why_failed = "the stream failed: the model stopped with an error" ..
       (if reason ~= nil and reason ~= "error" then " (" .. reason .. ")" else "" end)
     -- With no word of what it used, it is a plain failure: a usage of nothing would be kept as a count of 0.
-    if next(usage) == nil then return nil, why_failed end
-    return { failed = why_failed, usage = usage }, ""
+    if next(usage) == nil then return nil, Failure.new(why_failed) end
+    return { failed = why_failed, usage = usage }
   end
   local text = table.concat(words)
   if text ~= "" then content[#content + 1] = { type = "text", text = text } end
@@ -614,7 +617,7 @@ local function message(read: Stream.Read, delta?: function(piece: Stream.Piece))
     local raw = table.concat(call.args)
     local input: Json.Value = NO_INPUT
     local call_id = if call.id ~= "" then call.id else "call_" .. tostring(at) end
-    if call.name == "" then return nil, "a tool call came with no name" end
+    if call.name == "" then return nil, Failure.new("a tool call came with no name") end
     if not raw:match("^%s*$") then
       local decoded, input_bad = Json.decode_object(raw, { null_value = Json.null })
       if decoded == nil then
@@ -642,7 +645,7 @@ local function message(read: Stream.Read, delta?: function(piece: Stream.Piece))
   local made, used = id, model
   if made is string then out["id"] = made end
   if used is string then out["model"] = used end
-  return out, ""
+  return out
 end
 
 local function explain(status: integer, text: string): string

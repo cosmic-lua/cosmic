@@ -10,9 +10,19 @@
 --- - It builds the tree, and fails where the build refuses it, with the
 ---   compiler's reasons.
 --- - Where the build refuses a file it is named, it writes the checker's
----   rewrites of the errors that have one fix with the meaning kept: a
----   number or boolean in `..` becomes `tostring(x)`, and a `boolean?`
----   condition `x == true`. It tells each one, and builds again.
+---   rewrites of the errors that have one fix, tells each one, and builds
+---   again. By the code of the error, among others:
+---     - `concat_type`: a number or boolean `x` in `..` becomes `tostring(x)`.
+---     - `condition_type`: a `boolean?` condition `x` becomes `x == true`.
+---     - `view_written`: the table written to is declared `mut`.
+---     - `list_loop`: `for x in list do` becomes
+---       `for _, x in ipairs(list) do`.
+---     - `and_ternary`: `c and x or y` becomes `if c then x else y end`.
+---     - `mixed_operators`: parentheses show what binds first.
+---     - `or_mix`: `a or x` in a condition becomes `a or x ~= nil`.
+---     - `map_field`: `m.name` of a map becomes `m["name"]`.
+---     - `nil_not_allowed`: `x` becomes `x!`, which raises where `x` is
+---       nil. Read these: write a test for nil where nil can come.
 --- - Where a file does not parse, and each of its syntax errors has one
 ---   fix that only respells the text, it writes them:
 ---   `!=` becomes `~=`, and `T | nil` becomes `T?`. It tells each one.

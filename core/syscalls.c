@@ -265,6 +265,40 @@ static int start_memory (lua_State *L) {
   return 1;
 }
 
+#if defined(__APPLE__)
+#define PROGRAM_PATH_SIZE PROC_PIDPATHINFO_MAXSIZE
+#else
+#define PROGRAM_PATH_SIZE PATH_MAX
+#endif
+
+/* Writes the path of the program `pid` runs, as the kernel holds it, to
+ * `path`, of PROGRAM_PATH_SIZE bytes: 0, or the errno. */
+static int program_path (pid_t pid, char *path) {
+#if defined(__APPLE__)
+  errno = 0;
+  int length = proc_pidpath(pid, path, PROGRAM_PATH_SIZE);
+  if (length <= 0) return errno != 0 ? errno : ESRCH;
+  path[length < PROGRAM_PATH_SIZE ? length : PROGRAM_PATH_SIZE - 1] = '\0';
+#else
+  char link[64];
+  snprintf(link, sizeof link, "/proc/%d/exe", (int)pid);
+  ssize_t length = readlink(link, path, PROGRAM_PATH_SIZE - 1);
+  if (length < 0) return errno;
+  path[length] = '\0';
+#endif
+  return 0;
+}
+
+COSMIC_SYSCALL(process_path, 1) {
+  lua_Integer pid = luaL_checkinteger(L, 1);
+  if (pid <= 0 || pid > INT_MAX) return luaL_argerror(L, 1, "a pid is a positive integer");
+  char path[PROGRAM_PATH_SIZE];
+  int failure = program_path((pid_t)pid, path);
+  if (failure != 0) return cosmic_fail(L, failure);
+  lua_pushstring(L, path);
+  return 1;
+}
+
 /* What this process learns of the process `pid` by asking the system
  * after it, as a held program would to find another's file and see that
  * it is there: the path of its program (macOS's proc_pidpath, Linux's
@@ -276,18 +310,10 @@ static int process_seen (lua_State *L) {
   lua_Integer asked = luaL_checkinteger(L, 1);
   if (asked <= 0 || asked > INT_MAX) return luaL_argerror(L, 1, "a pid is a positive integer");
   pid_t pid = (pid_t)asked;
-#if defined(__APPLE__)
-  char path[PROC_PIDPATHINFO_MAXSIZE];
-#else
-  char path[PATH_MAX];
-#endif
+  char path[PROGRAM_PATH_SIZE];
   bool listed = false;
-  int failure = 0;
+  int failure = program_path(pid, path);
 #if defined(__APPLE__)
-  errno = 0;
-  int length = proc_pidpath(pid, path, (uint32_t)sizeof path);
-  if (length <= 0) failure = errno != 0 ? errno : ESRCH;
-  else path[length < (int)sizeof path ? length : (int)sizeof path - 1] = '\0';
   int room = proc_listallpids(NULL, 0);
   if (room > 0) {
     size_t size = ((size_t)room + 64) * sizeof(pid_t);
@@ -299,11 +325,6 @@ static int process_seen (lua_State *L) {
     }
   }
 #else
-  char link[64];
-  snprintf(link, sizeof link, "/proc/%d/exe", (int)pid);
-  ssize_t length = readlink(link, path, sizeof path - 1);
-  if (length < 0) failure = errno;
-  else path[length] = '\0';
   char dir[64];
   snprintf(dir, sizeof dir, "/proc/%d", (int)pid);
   struct stat held;

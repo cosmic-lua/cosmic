@@ -1,4 +1,4 @@
---- What the program a session of `cosmic lsp` holds under the new checker ([`internal.build.lsp.held`]) does between checks: an edit shows
+--- What the program a session of `cosmic lsp` holds under the checker ([`internal.build.lsp.held`]) does between checks: an edit shows
 --- an error and its fix clears it, the program is the session's and not each check's, a module served otherwise than it was
 --- is put in it, a module the stage did not list is found once it does, and a long session of edits holds no more than a
 --- short one.

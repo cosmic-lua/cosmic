@@ -150,9 +150,9 @@ local function test_a_why_quotes_what_the_server_says()
   safe(why)
   local refusing = Acme.client({
     directory = BASE .. "/directory", key = Key.generate("p256"),
-    request = function(_m: string, _u: string, _o: Http.RequestOptions): Http.Reply?, string
+    request = function(_m: string, _u: string, _o: Http.RequestOptions): (Http.Reply) | (nil, Failure)
       local text = assert(Json.encode({ type = forged, detail = forged }))
-      return { status = 400, headers = {}, body = text }, ""
+      return { status = 400, headers = {}, body = text }
     end,
   })
   local url, refused = refusing:account()
@@ -244,8 +244,8 @@ end
 local function test_a_transport_failure_names_the_step()
   local client = Acme.client({
     directory = BASE .. "/directory", key = Key.generate("p256"),
-    request = function(_m: string, _u: string, _o: Http.RequestOptions): Http.Reply?, string
-      return nil, "connection refused"
+    request = function(_m: string, _u: string, _o: Http.RequestOptions): (Http.Reply) | (nil, Failure)
+      return nil, Failure.new("connection refused")
     end,
   })
   local url, why = client:account()
@@ -502,12 +502,12 @@ local function test_a_429_on_the_directory_and_new_nonce_is_waited_out_too()
   -- The unsigned requests' URLs, each limited once with this wait.
   local limited: mut {string: string} = { ["GET /directory"] = "3", ["HEAD /nonce"] = "5" }
   local paused: mut {integer} = {}
-  local function request(method: string, url: string, o: Http.RequestOptions): Http.Reply?, string
+  local function request(method: string, url: string, o: Http.RequestOptions): (Http.Reply) | (nil, Failure)
     local line = method .. " " .. url:sub(#BASE + 1)
     local wait = limited[line]
     if wait ~= nil then
       limited[line] = nil
-      return { status = 429, headers = { ["retry-after"] = wait }, body = "" }, ""
+      return { status = 429, headers = { ["retry-after"] = wait }, body = "" }
     end
     return server.request(method, url, o)
   end
@@ -524,10 +524,10 @@ local function test_a_429_on_the_directory_and_new_nonce_is_waited_out_too()
   local long: mut {string: string} = { ["GET /directory"] = "3600" }
   local refused, why = Acme.client({
     directory = BASE .. "/directory", key = Key.generate("p256"), pause = no_pause,
-    request = function(method: string, url: string, o: Http.RequestOptions): Http.Reply?, string
+    request = function(method: string, url: string, o: Http.RequestOptions): (Http.Reply) | (nil, Failure)
       local wait = long[method .. " " .. url:sub(#BASE + 1)]
       if wait ~= nil then
-        return { status = 429, headers = { ["retry-after"] = wait }, body = "" }, ""
+        return { status = 429, headers = { ["retry-after"] = wait }, body = "" }
       end
       return server.request(method, url, o)
     end,
@@ -541,12 +541,12 @@ local function test_a_429_on_the_directory_and_new_nonce_is_waited_out_too()
   local nonce_limited: mut {string: string} = { ["HEAD /nonce"] = "40" }
   local _, total = Acme.client({
     directory = BASE .. "/directory", key = Key.generate("p256"), pause = no_pause,
-    request = function(method: string, url: string, o: Http.RequestOptions): Http.Reply?, string
+    request = function(method: string, url: string, o: Http.RequestOptions): (Http.Reply) | (nil, Failure)
       local line = method .. " " .. url:sub(#BASE + 1)
       local wait = nonce_limited[line]
       if wait ~= nil then
         nonce_limited[line] = nil
-        return { status = 429, headers = { ["retry-after"] = wait }, body = "" }, ""
+        return { status = 429, headers = { ["retry-after"] = wait }, body = "" }
       end
       return nonce_server.request(method, url, o)
     end,
@@ -562,12 +562,13 @@ local function test_a_429_on_the_directory_and_new_nonce_is_waited_out_too()
         held = true
         return true
       end,
-      request = function(method: string, at: string, o: Http.RequestOptions): Http.Reply?, string
+      request = function(method: string, at: string, o: Http.RequestOptions): (Http.Reply) | (nil, Failure)
         local body, trouble = handed.request(method, at, o)
         if body ~= nil and method == "HEAD" then
-          return { status = 429, headers = body.headers, body = "" }, ""
+          return { status = 429, headers = body.headers, body = "" }
         end
-        return body, trouble
+        if body == nil then return nil, trouble end
+        return body
       end,
     }):account({ terms_agreed = true })
   end)
@@ -699,14 +700,14 @@ local function test_every_url_is_https_and_no_redirect_is_followed()
     local followed = false
     local client = Acme.client({
       directory = BASE .. "/directory", key = Key.generate("p256"), pause = no_pause,
-      request = function(method: string, url: string, o: Http.RequestOptions): Http.Reply?, string
+      request = function(method: string, url: string, o: Http.RequestOptions): (Http.Reply) | (nil, Failure)
         assert(url:sub(1, 8) == "https://", "sent to " .. url)
         if o.follow ~= false then followed = true end
         local body = assert(server.request(method, url, o))
         -- "/directory nonce" makes newNonce's URL alone http.
         local at = assert(resource:match("^%S+"))
         local only = resource:match(" (%S+)$") or ""
-        if url ~= BASE .. at then return body, "" end
+        if url ~= BASE .. at then return body end
         local plain = if only == "" then "https://" else BASE .. "/" .. only end
         local function down(text: string): string
           return (text:gsub(plain:gsub("%p", "%%%0"), (plain:gsub("^https", "http"))))
@@ -715,7 +716,7 @@ local function test_every_url_is_https_and_no_redirect_is_followed()
         for k, v in pairs(body.headers) do
           headers[k] = down(v)
         end
-        return { status = body.status, headers = headers, body = down(body.body) }, ""
+        return { status = body.status, headers = headers, body = down(body.body) }
       end,
     })
     local chain, why = client:issue({ "example.com" }, {

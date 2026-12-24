@@ -367,7 +367,10 @@ end
 --- the first host's paths; "programs" runs the host's programs: `rx`
 --- on /usr, /bin, /sbin and the library directories, which hold the loader
 --- a program it runs starts by (on macOS /usr, /bin and /sbin), so a shell
---- under it can run the tools it names; "proc" is the kernel's process
+--- under it can run the tools it names. A shell runs most of them in a
+--- process of its own, and no profile gives that: grant `{ calls =
+--- "fork" }` beside "programs" (`cosmic sandbox --programs` does), else it
+--- says that it cannot fork; "proc" is the kernel's process
 --- information: `r` on /proc, where the host has one (Linux), and nothing
 --- on macOS, where sysctl reports it with no file to grant, so a policy that
 --- names it reads the same on both. That is every process's entries

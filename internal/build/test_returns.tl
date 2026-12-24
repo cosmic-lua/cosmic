@@ -2,7 +2,7 @@
 --- subject on this host declares `requires` or calls `Test.skip(reason)` (doc/testing.md, "skipping"), because a bare
 --- `return` passes having checked nothing and keeps a verdict that stands on a host it never ran on.
 ---
---- Read off the tree of the new checker ([`lang.ast`]), only the statements that stand directly in the body of a
+--- Read off the tree of the checker ([`lang.ast`]), only the statements that stand directly in the body of a
 --- top-level `local function test_*`: `if <condition> then return end` (one arm, no `else`, nothing but a bare `return`
 --- in it) and a bare `return`, except one that follows a call of [`Test.skip`] (the idiom for the platform that is not
 --- the test's). A `return` deeper in the test, in a branch that also asserts, in a loop, a callback or a helper, is no

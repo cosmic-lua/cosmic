@@ -96,25 +96,26 @@ end
 
 --- Numbers whose spelling Lua's `tonumber` and the core's reader agree on.
 local VALID_TOKENS <const>: {string} = {
-  "0", "1", "-1", "+2", ".5", "1.", "1e3", "1E-3", "1e+2", "0x1p3", "0x.8", "0X1.8P-1", "0x10",
+  "0", "1", "-1", "+2", ".5", "1.", "1e3", "1E-3", "1e+2",
   "007", "3.4028235e38", "3.4028236e38", "1e-50", "-0.0", "1e-45", "1.4e-45", "5e-324",
   "123456789.123456789", "0.1", "-2.5e-3", "1e38", "340282346638528859811704183484516925440",
 }
 
---- Spellings neither reads as a number a float holds.
+--- Spellings the core's reader refuses: no number, one no float holds, or one that only `tonumber` reads.
 local INVALID_TOKENS <const>: {string} = {
   "1e39", "1e400", "-1e39", "nan", "NaN", "inf", "-inf", "Infinity", "", "e5", "1e", "0x", "--1",
   "1.2.3", "1_0", "0b1", "1 2", "\xd9\xa3", "-", "+", ".", "0x1p", "1e+", "3.5e38",
+  "0x1p3", "0x.8", "0X1.8P-1", "0x10", "\v1", "\f1",
 }
 
 local SPACES <const>: {string} = { "", "", "", " ", "\t", "\n", "\r", "  ", " \n " }
 local SEPARATORS <const>: {string} = { ",", ",", ",", ", ", " ,", ",\n", ",,", "", ";", "\f,", ",\v" }
 
---- What `tonumber` reads of a token, as a float, or nil when it is not a
---- finite one.
+--- What `tonumber` reads of a token of decimal digits, as a float, or nil
+--- when it is not a finite one.
 local function token_value(token: string): number?
   local x = tonumber(token)
-  if x == nil then return nil end
+  if x == nil or token:find("[xX\v\f]") ~= nil then return nil end
   -- Lua reads "-0" as the integer 0, which has no sign.
   if x == 0 and math.type(x) == "integer" and token:sub(1, 1) == "-" then x = -0.0 end
   local rounded = f32(x)
@@ -185,7 +186,7 @@ local function clean_reference(text: string): string?
   local start = 1
   while true do
     local comma = body:find(",", start, true)
-    local token = body:sub(start, (comma or (#body + 1)) - 1):match("^%s*(.-)%s*$")
+    local token = body:sub(start, (comma or (#body + 1)) - 1):match("^[ \t\r\n]*(.-)[ \t\r\n]*$")
     local x = token_value(assert(token))
     if x == nil then return nil end
     numbers[#numbers + 1] = x
@@ -241,7 +242,6 @@ local function check_text(input: string): boolean, string
     return true, ""
   end
   Fuzz.label("read")
-  if text:find("[xX]") then Fuzz.label("hex") end
   if text:find("[eE]") then Fuzz.label("exponent") end
   if json ~= blob.bytes then
     return false, "from_json and vector() read " .. text .. " differently"
@@ -275,7 +275,7 @@ local function fuzz_vector_reads_text_exactly_or_refuses(): Fuzz.Target
     name = "vector text",
     gen = gen_text_input,
     check = check_text,
-    requires = { "read", "refused", "clean read", "clean refused", "hex", "exponent", "nul" },
+    requires = { "read", "refused", "clean read", "clean refused", "exponent", "nul" },
     shares = { read = 0.1, refused = 0.1, ["clean read"] = 0.05, ["clean refused"] = 0.1 },
   })
 end
