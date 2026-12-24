@@ -789,6 +789,7 @@ function Derp.connect(target: string | DerpMap.Node, secret: Key.Secret,
   if web_socket ~= nil then
     conn, why = web_socket(("%s://%s%s"):format(if t.secure then "wss" else "ws" end,
       Exchange.authority(t.host, t.port, t.secure), t.path), { "derp" })
+    if conn ~= nil then conn:set_timeout(CONNECT_NS) end
   else
     local dialed_conn, refused = dialed(t, o.tls, o.resolve)
     conn, why = dialed_conn, refused

@@ -465,6 +465,7 @@ local function upgrade(host: string, attempt: Attempt, control: Key.Public, opts
     local conn, why = web_socket(("%s://%s/ts2021?X-Tailscale-Handshake=%s"):format(if secure then "wss" else "ws" end,
       Exchange.authority(host, attempt.port, secure), Url.escape(Codec.base64(init.message))), { "tailscale-control-protocol" })
     if conn == nil then return nil, Failure.within(why, "tailnet.control: the WebSocket") end
+    conn:set_timeout(opts.timeout_ns or Clock.seconds(30))
     local secured, why2 = Noise.finish(init, conn, conn)
     if secured == nil then
       local _, _ = conn:close()

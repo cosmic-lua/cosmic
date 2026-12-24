@@ -325,6 +325,21 @@ local function test_control_over_a_web_socket()
   end)
 end
 
+--- A WebSocket whose server never answers ends at the timeout, as a
+--- dialed connection does.
+local function test_a_silent_web_socket_times_out()
+  local control, machine = TailKey.generate(), TailKey.generate()
+  Poll.run(function()
+    local listener <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0), { timeout_ns = LIMIT }))
+    local client, why = Control.connect({ url = "http://control.example:81", machine = machine, control_key = control.public,
+      timeout_ns = Clock.ms(50),
+      web_socket = function(_url: string, _protocols: {string}): (Stream.Duplex) | (nil, Failure)
+        return Net.connect(listener.address)
+      end })
+    assert(client == nil and why.message:find("timed out", 1, true) ~= nil, tostring(why))
+  end)
+end
+
 local function test_refusals()
   local control, machine, node, disco = TailKey.generate(), TailKey.generate(), TailKey.generate(), TailKey.generate()
   local handle = function(p: Peer, r: Request)
