@@ -193,6 +193,14 @@ function relay.credentials(merged: rules.Policy): {Config.Credential}?, string
       placeholder = Codec.hex(bytes):sub(1, #value)
       placeholders[name] = placeholder
     end
+    for _, one in ipairs(out) do
+      -- In a reply that comes in pieces, the shorter one would be hidden and the rest of the longer one shown.
+      if one.host == grant.host and one.value ~= value and
+          (one.value:find(value, 1, true) ~= nil or value:find(one.value, 1, true) ~= nil) then
+        return nil, about .. ": one of the values of " .. name .. " and " .. one.name .. " holds the other, so " ..
+          grant.host .. " may have only one of them"
+      end
+    end
     out[#out + 1] = { name = name, host = grant.host, placeholder = placeholder, value = value }
   end
   return out, ""

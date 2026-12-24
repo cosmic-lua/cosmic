@@ -25,7 +25,7 @@
 ---   cut at each right guess of its start. The server is asked for no compressed body, which would hide it.
 ---   No part of a body is asked for, which could cut it in two. A server
 ---   that encodes what it sends back (base64, JSON escapes) still gives it
----   away.
+---   away. The time a search takes is not hidden.
 ---
 ---     local line = Credential.exchange(client, first, {
 ---       host = "api.github.com", held = held, trust = pem, dial = dial,
@@ -96,22 +96,8 @@ local class Sent is Stream.Reader
   end
 end
 
---- `held` and `more`, the longest secret first: one that another begins with
---- is put before it, or the rest of the longer would go on.
-local function longest_first(held: {Config.Credential}, more: {Config.Credential}): {Config.Credential}
-  local out: mut {Config.Credential} = {}
-  for _, list in ipairs({ held, more }) do
-    for _, one in ipairs(list) do
-      out[#out + 1] = one
-    end
-  end
-  table.sort(out, function(a: Config.Credential, b: Config.Credential): boolean
-    return #a.value > #b.value
-  end)
-  return out
-end
-
---- `text` with each secret of `held`, the longest first, put as its placeholder.
+--- `text` with each secret of `held` put as its placeholder. No secret holds
+--- another: [`internal.cosmic.relay_start`] refuses such a start.
 local function hidden(text: string, held: {Config.Credential}): string
   for _, one in ipairs(held) do
     if text:find(one.value, 1, true) ~= nil then
@@ -186,12 +172,10 @@ end
 local function filled(value: string, held: {Config.Credential}): Filled?
   local scheme, given = value:match("^([^ ]+ +)([^ ]+)$")
   if scheme == nil or given == nil then scheme, given = "", value end
-  if scheme:lower():find("^basic ") == nil then
-    for _, one in ipairs(held) do
-      if given == one.placeholder then return { value = scheme .. one.value, names = one.name } end
-    end
-    return nil
+  for _, one in ipairs(held) do
+    if given == one.placeholder then return { value = scheme .. one.value, names = one.name } end
   end
+  if scheme:lower():find("^basic ") == nil then return nil end
   local decoded, _ = Codec.unbase64(given)
   local user, password = (decoded or ""):match("^([^:]*):(.*)$")
   if user == nil or password == nil then return nil end
@@ -265,7 +249,11 @@ function Credential.exchange(client: Net.Conn, first: string, to: Credential.To)
   local input = wire.input(sent)
   input.buf = first
   local method, version = "GET", "HTTP/1.1"
-  local secrets = longest_first(to.held, {})
+  -- What to hide of the reply: the secrets, and the encoded forms they are sent in.
+  local secrets: mut {Config.Credential} = {}
+  for _, one in ipairs(to.held) do
+    secrets[#secrets + 1] = one
+  end
   local function refused(status: integer, why: string): string
     client:set_timeout(to.head_ns)
     local told = hidden(why, secrets)
@@ -288,7 +276,13 @@ function Credential.exchange(client: Net.Conn, first: string, to: Credential.To)
     return refused(400, "a HEAD request has no body")
   end
   local headers, names, encoded = headers_to_send(head.headers, to.held)
-  secrets = longest_first(to.held, encoded)
+  local most = 0
+  for _, form in ipairs(encoded) do
+    secrets[#secrets + 1] = form
+  end
+  for _, one in ipairs(secrets) do
+    most = math.max(most, #one.value - 1)
+  end
   local body: (string | Stream.Reader)? = nil
   local body_length: integer? = nil
   if head.length ~= 0 then
@@ -326,7 +320,7 @@ function Credential.exchange(client: Net.Conn, first: string, to: Credential.To)
   end
   -- To a HEAD, wire.send gives the head this body would have, and no body.
   local bodiless = reply.status == 204 or reply.status == 304
-  local shown_body: Hidden = { source = reply, held = secrets, most = #secrets[1]!.value - 1, ready = "", tail = "", ended = false, skip = nil }
+  local shown_body: Hidden = { source = reply, held = secrets, most = most, ready = "", tail = "", ended = false, skip = nil }
   local shown: wire.Reply = {
     status = reply.status, headers = out, close = true, method = method, version = version,
     date = Time.format_http(Clock.now_ns()),

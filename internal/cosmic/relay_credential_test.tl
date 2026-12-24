@@ -150,6 +150,7 @@ local GET <const> = "GET http://api.a.test/path?q=1"
 local function test_the_server_gets_the_secret_in_each_place_a_credential_goes(tmp: string)
   rigged(tmp, {}, function(rig: Rig)
     for given, want in pairs({
+        ["Authorization: Basic " .. HELD] = "Basic " .. SECRET,
         [BEARER] = "Bearer " .. SECRET,
         ["Authorization: token " .. HELD] = "token " .. SECRET,
         ["Authorization: " .. HELD] = SECRET,
@@ -332,10 +333,9 @@ local function test_a_line_is_not_held_back(tmp: string)
   end)
 end
 
---- A user and a password may each be a secret of its own; and a secret that
---- begins with another is put whole.
+--- A user and a password may each be a secret of its own, and each is hidden.
 local function test_two_secrets_of_one_host(tmp: string)
-  local longer, held = SECRET .. "-longer", "fedcba9876543210fedcba9876543210fedcba9"
+  local longer, held = "Longer-" .. SECRET:reverse(), "fedcba9876543210fedcba9876543210fedcba9"
   rigged(tmp, { more = { { name = "LONGER", host = "api.a.test", placeholder = held, value = longer } },
     answer = function(): Server.Reply return { status = 200, body = "it is " .. longer .. "." } end }, function(rig: Rig)
       local reply = sent(rig.http, asking(GET, { "Authorization: Basic " .. Codec.base64(HELD .. ":" .. held) }))
