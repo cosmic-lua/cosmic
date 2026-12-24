@@ -145,7 +145,7 @@ static unsigned char *one_core (enum cosmic_artifact_format format,
   uint64_t offset = format == COSMIC_ARTIFACT_HOST ? 0 : COSMIC_PORTABLE_SHELL_LENGTH;
   uint64_t manifest = offset + COSMIC_PORTABLE_CORE_ALIGNMENT;
   uint64_t database = manifest + COSMIC_PORTABLE_MANIFEST_LENGTH;
-  uint64_t trailer = database + 16;
+  uint64_t trailer = database + 16 + COSMIC_PORTABLE_SHA256_LENGTH;
   *length = (size_t)(trailer + COSMIC_PORTABLE_TRAILER_LENGTH);
   unsigned char *data = calloc(1, *length);
   if (data == NULL) return NULL;
@@ -304,7 +304,7 @@ static unsigned char *with_kept (size_t *length) {
   uint64_t kept = COSMIC_PORTABLE_CORE_ALIGNMENT;
   uint64_t manifest = 2 * COSMIC_PORTABLE_CORE_ALIGNMENT;
   uint64_t database = manifest + COSMIC_PORTABLE_MANIFEST_LENGTH;
-  uint64_t trailer = database + 16;
+  uint64_t trailer = database + 16 + COSMIC_PORTABLE_SHA256_LENGTH;
   *length = (size_t)(trailer + COSMIC_PORTABLE_TRAILER_LENGTH);
   unsigned char *data = calloc(1, *length);
   if (data == NULL) return NULL;
@@ -573,15 +573,17 @@ static int self_test (const char *path) {
   ok &= mutation("shell shebang", data, length, 2, &bad_magic, 1);
   ok &= mutation("trailer magic", data, length, trailer, &bad_magic, 1);
   SAYS32("trailer version 1", trailer + 8, 1,
-         "artifact format version 1; this release reads version 2");
-  SAYS32("trailer version 3", trailer + 8, 3,
-         "artifact format version is unsupported; this release reads version 2");
+         "artifact format version 1; this release reads version 3");
+  SAYS32("trailer version 2", trailer + 8, 2,
+         "artifact format version 2; this release reads version 3");
+  SAYS32("trailer version 4", trailer + 8, 4,
+         "artifact format version is unsupported; this release reads version 3");
   MUTATE32("trailer encoded length", trailer + 12, 0x30000000u);
   MUTATE64("manifest offset overflow", trailer + 16, UINT64_MAX);
   MUTATE64("database length overflow", trailer + 40, UINT64_MAX);
   ok &= mutation("manifest magic", data, length, manifest, &bad_magic, 1);
   SAYS32("manifest version 1", manifest + 8, 1,
-         "artifact format version 1; this release reads version 2");
+         "artifact format version 1; this release reads version 3");
   MUTATE32("manifest version", manifest + 8, 0x01000000u);
   MUTATE32("manifest encoded length", manifest + 12, 0x00100000u);
   MUTATE64("prefix length", manifest + 16, decoded.prefix_length - 1);
@@ -664,6 +666,8 @@ static int self_test (const char *path) {
   }
   ok &= mutation("database header", data, length, decoded.database_offset,
                  &bad_magic, 1);
+  MUTATE64("a database that takes the digest in", trailer + 40,
+           decoded.database_length + COSMIC_PORTABLE_SHA256_LENGTH);
   ok &= expect_rejected("truncation", data, length - 1);
 
   unsigned char *dishonest = copy_of(data, length);
@@ -671,7 +675,8 @@ static int self_test (const char *path) {
   if (dishonest != NULL && gap != 0 && dishonest_offset + 16 < gap_end) {
     memcpy(dishonest + dishonest_offset, "SQLite format 3\0", 16);
     put64(dishonest + trailer + 32, dishonest_offset);
-    put64(dishonest + trailer + 40, trailer - dishonest_offset);
+    put64(dishonest + trailer + 40,
+          trailer - COSMIC_PORTABLE_SHA256_LENGTH - dishonest_offset);
     ok &= expect_rejected("valid SQLite header at dishonest offset",
                           dishonest, length);
   } else {

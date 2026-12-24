@@ -513,6 +513,9 @@ local record Ctx
   --- The result columns of the row each local holds, by id: one given `db:one(sql)`, a `for` variable
   --- over a list [`Ctx.row_lists`] holds, or the parameter of the function given `db:map`.
   row_columns: mut {integer: {Sql.Column}}
+  --- The columns that the module tests for NULL (`row:null(3)`, `row:kind(3)`), whatever the row: a helper may test it under
+  --- another name. 0 stands for a column that is no literal. Made at the first read of a column that may be NULL.
+  mut null_tests: {integer: boolean}?
   --- The integer literal as written (`0`) that starts each local declared without a type, by binding: an `integer` the
   --- program may mean as a `number`.
   starts: mut {integer: string}

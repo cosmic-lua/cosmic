@@ -2280,6 +2280,30 @@ function Calls.result_columns(ctx: Ctx, e: Ast.Node): {Sql.Column}?, boolean
   return columns, columns ~= nil and at.name == "rows"
 end
 
+--- The methods of a row that tell a NULL from any other cell.
+local TELLS_NULL <const>: {string: boolean} = { null = true, kind = true, as_text = true, value = true }
+
+--- Whether the module tests somewhere if the column `n` of a row is NULL ([`Ctx.null_tests`]).
+local function tests_null(ctx: Ctx, n: integer): boolean
+  local tests = ctx.null_tests
+  if tests == nil then
+    local found: mut {integer: boolean} = {}
+    Ast.walk(ctx.input.chunk.body, function(node: Ast.Node): boolean
+      if node.kind == "MethodCall" and TELLS_NULL[node.name] == true then
+        local first = node.args[1]
+        if first ~= nil then
+          local index = peel(first)
+          found[if index.kind == "Integer" then index.value else 0 end] = true
+        end
+      end
+      return true
+    end)
+    tests = found
+    ctx.null_tests = found
+  end
+  return tests[n] == true or tests[0] == true
+end
+
 --- Reads a call of `method` on a row whose result columns are known ([`Ctx.row_columns`], or an element of a list
 --- [`Ctx.row_lists`] holds) with a literal column: a column past the last, and a read that raises on every cell of the
 --- column's declared type (`row:text(i)` of an `INTEGER` column).
@@ -2318,7 +2342,16 @@ function Calls.row_read(ctx: Ctx, method: string, args: {Ast.Exp}, recv_node: As
     return
   end
   local kind, origin, declared = column.kind, column.origin, column.declared
-  if kind == nil or origin == nil or declared == nil or not Reads.refuses(column, method) then
+  if kind == nil or origin == nil or declared == nil then
+    return
+  end
+  if not Reads.refuses(column, method) then
+    if column.nullable and not tests_null(ctx, n) then
+      local row, place = text_of(ctx, receiver), "(" .. tostring(n) .. ")"
+      report(ctx, "sql_column", index, "column " .. tostring(n) .. " is " .. origin .. ", which may be NULL, and `" .. method ..
+          "` raises on a NULL", "write `if " .. row .. ":null" .. place .. " then nil else " .. row .. ":" .. method .. place ..
+          " end`, with a value of the column's type for `nil` where one is wanted, or declare the column `NOT NULL` where it always has a value", { origin })
+    end
     return
   end
   local better: string = kind
