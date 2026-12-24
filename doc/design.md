@@ -204,7 +204,18 @@ return -1 while the program waits, and the host reads what it waits for from
 the record `cosmic_wasm_waiting` ([`core/wasm/entry.c`]). [`cosmic.poll`] can so
 wait in the main function and in its own tasks; in another coroutine, or
 under a call of C, it raises. A host with none of this calls `_start`, where
-a wait blocks.
+a wait blocks. [`core/wasm/host.mjs`] is the host for a web worker and for Node. A
+program opens a stream by the path `/dev/url/` and a URL (a WebSocket is
+built in), and `PrivateFiles` keeps files in the browser's private storage.
+
+`PrivateFiles` holds a pool of files that are open from the start, because
+the browser opens one only asynchronously and SQLite cannot wait. A log makes
+a change of several names one step, so a closed tab or a loss of power leaves
+the old state or the new. With a key, each block is sealed with
+XChaCha20-Poly1305 and bound to its pool, file and place. What this does not
+hide or notice: how many files there are and how long, an older copy of a
+file or of a part put back, and a file cut short. Other code of the same origin is trusted.
+[`core/wasm/host_check.mjs`] stops it at random points and checks what is left.
 
 zig's bundled musl is the libc on Linux, and its libSystem stubs are
 the link target on macOS. the zig pin is therefore the libc pin. a
@@ -2261,6 +2272,8 @@ with the status `proposed`.
 [`core/shortest.c`]: ../core/shortest.c
 [`core/tags.wuffs`]: ../core/tags.wuffs
 [`core/wasm/entry.c`]: ../core/wasm/entry.c
+[`core/wasm/host.mjs`]: ../core/wasm/host.mjs
+[`core/wasm/host_check.mjs`]: ../core/wasm/host_check.mjs
 [`core/wasm/system.c`]: ../core/wasm/system.c
 [`core/xml.c`]: ../core/xml.c
 [`core/xml.wuffs`]: ../core/xml.wuffs

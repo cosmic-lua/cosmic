@@ -160,3 +160,36 @@ end
 local function bench_startup_requires_http(b: Bench.B)
   starting(b, 'local _ = require("cosmic.http")')
 end
+
+--- [`Proc.color`] is of a terminal, and not where the environment asks for none.
+local function test_color_is_for_a_terminal_that_wants_it()
+  local probe, _ = sys.openpty()
+  if probe == nil then
+    Test.skip("this worker has no pty devices to open")
+    return
+  end
+  assert(sys.close(probe.slave))
+  assert(sys.close(probe.master))
+  local chunk = 'print(require("cosmic.proc").color(1))'
+  local function on_a_terminal(env: {string: string}): string
+    local program = Test.cosmic({ "-e", chunk }, { env = env, timeout_ns = Child.FOREVER })
+    local started = assert(Child.start_on_pty(program.argv, program.options, { streams = { 1 } }))
+    local said = ""
+    while true do
+      -- Linux ends a terminal whose program is gone with EIO.
+      local part, _ = sys.read(started.master, 4096)
+      if part == nil or part == "" then break end
+      said = said .. part
+    end
+    assert(sys.close(started.master))
+    assert(started.child:wait())
+    return said
+  end
+  assert(on_a_terminal({ TERM = "xterm" }) == "true\r\n")
+  assert(on_a_terminal({ TERM = "xterm", NO_COLOR = "" }) == "true\r\n")
+  assert(on_a_terminal({ TERM = "xterm", NO_COLOR = "1" }) == "false\r\n")
+  assert(on_a_terminal({ TERM = "dumb" }) == "false\r\n")
+  local piped = Test.cosmic({ "-e", chunk }, { env = { TERM = "xterm" }, stdout = "capture", timeout_ns = Child.FOREVER })
+  local ran = assert(Child.run(piped.argv, piped.options))
+  assert(ran.stdout == "false\n", ran.stdout)
+end
