@@ -1116,8 +1116,8 @@ pri func scanner.names(src: roslice base.u8, from: base.u64, word: roslice base.
     return this.space(c: args.src[at])
 }
 
-// next finds the token at the start of src, which is read as mode says: NOTHING where src is empty. A TEXT may be empty:
-// `</>` is one.
+// next finds the token at the start of src, which is read as mode says: NOTHING where src is empty, or ends in an
+// instruction. A TEXT may be empty, for `</>` and for a CDATA section of nothing.
 // tag is the lowercased name of the element whose text RCDATA, RAWTEXT and SCRIPT read.
 pub func scanner.next!(src: roslice base.u8, mode: base.u32, tag: roslice base.u8) base.u32 {
     var at    : base.u64

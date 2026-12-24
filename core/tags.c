@@ -116,7 +116,7 @@ static int tags_next (lua_State *L) {
     push_text(L, &scanner, token, WUFFS_TAGS__NAME, 0);
     lua_pushnil(L);
     lua_pushnil(L);
-    push_text(L, &scanner, token, WUFFS_TAGS__VALUE, WUFFS_TAGS__NO_NUL);
+    push_text(L, &scanner, token, WUFFS_TAGS__VALUE, 0);
     return 6;
     default: break;
   }

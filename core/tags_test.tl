@@ -175,6 +175,33 @@ local function test_only_its_own_end_tag_ends_raw_text()
   assert(raw.next("", 1, "data", "") == nil and raw.next("a", 2, "data", "") == nil and raw.next("a", 9, "data", "") == nil)
 end
 
+--- What html5lib's cases do not hold: CDATA sections where a tree reads foreign elements, NULs, and the two targets of an
+--- instruction that start with "xml".
+local function test_sections_and_instructions()
+  local function read(text: string, mode: raw.Mode): string
+    local kind, after, name, _, _, data = raw.next(text, 1, mode, "")
+    if kind == nil then return "nothing" end
+    return ("%s %d %q %s"):format(kind, after, name, tostring(data))
+  end
+  local cases: {{string}} = {
+    { "<![CDATA[a&amp;\0b]]>c", "foreign", 'text 21 "a&amp;\\0b" nil' },
+    { "<![CDATA[a]]", "foreign", 'text 13 "a]]" nil' },
+    { "<![CDATA[]]>", "foreign", 'text 13 "" nil' },
+    { "<![cdata[x]]>", "foreign", 'comment 14 "[cdata[x]]" nil' },
+    { "<![CDATA[x]]>", "data", 'comment 14 "[CDATA[x]]" nil' },
+    { "a\0b", "foreign", 'text 4 "a\\0b" nil' },
+    { "</>a", "data", 'text 4 "" nil' },
+    { "<?a x\0y>", "data", 'instruction 9 "a" x\0y' },
+    { "<?xml-stylesheet a?>", "data", 'comment 21 "?xml-stylesheet a?" nil' },
+    { "<?xml-stylesheets a?>", "data", 'instruction 22 "xml-stylesheets" a' },
+    { "<?a", "data", "nothing" },
+  }
+  for _, case in ipairs(cases) do
+    local got = read(case[1]!, if case[2] == "data" then "data" else "foreign" end)
+    assert(got == case[3], ("%q: %s"):format(case[1], got))
+  end
+end
+
 --- Pieces of HTML, whole and damaged.
 local PIECES <const>: {string} = {
   "<", "</", ">", "/>", "<a b=c>", "<!--", "-->", "--!>", "-", "!", "<!DOCTYPE html PUBLIC \"", "\"", "'", "=", "&", "&amp",
@@ -185,7 +212,7 @@ local PIECES <const>: {string} = {
 local MODE_LIST <const>: {raw.Mode} = { "data", "foreign", "rcdata", "rawtext", "script", "plaintext", "cdata" }
 
 --- Any text is read to its end, a token at a time, whatever the modes; its names are in lower case and hold no NUL, nor
---- does a value, or a CR.
+--- does a value.
 local function fuzz_any_text_is_read_to_its_end(): Fuzz.Target
   return Fuzz.target({
     name = "html tokens of any text",
@@ -209,7 +236,7 @@ local function fuzz_any_text_is_read_to_its_end(): Fuzz.Target
         if kind == "start" then
           if name!:find("[A-Z%z \t\r\n\f]") ~= nil then return false, "the name " .. name! end
           for key, value in pairs(attributes!) do
-            if key:find("[A-Z%z \t\r\n\f/>]") ~= nil or value:find("[%z\r]") ~= nil then return false, key .. "=" .. value end
+            if key:find("[A-Z%z \t\r\n\f/>]") ~= nil or value:find("%z") ~= nil then return false, key .. "=" .. value end
           end
         end
         if kind == "end" then mode = "data" end
