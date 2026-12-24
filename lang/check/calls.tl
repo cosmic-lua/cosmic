@@ -879,13 +879,16 @@ local function match_written(ctx: Ctx, solver: Generics.Solver, want: Type, writ
   end
 end
 
---- Whether the function literal `e` returns a value anywhere.
+--- Whether the function literal `e` returns a value anywhere, functions inside it aside.
 local function answers(e: Ast.Exp): boolean
-  return Ast.any(e, function(n: Ast.Node): boolean return n.kind == "Return" and #n.values > 0 end)
+  return Ast.any(e, function(n: Ast.Node): boolean return n.kind == "Return" and #n.values > 0 end,
+    function(n: Ast.Node): boolean
+      return n == e or (n.kind ~= "FunctionLit" and n.kind ~= "Function")
+    end)
 end
 
---- The position of the argument that is a function literal which returns a value and writes no return list, where what it returns would give the
---- type parameter `index` of `c`; nil where there is none.
+--- The position of the argument that is a function literal which returns a value and writes no return list, where what it
+--- returns would give the type parameter `index` of `c`; nil where there is none.
 local function silent_function(ctx: Ctx, c: Fn, args: {Ast.Exp}, off: integer, index: integer): integer?
   for i, a in ipairs(args) do
     local e = peel(a)

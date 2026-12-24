@@ -270,6 +270,10 @@ local function test_a_function_literal_gives_the_result_it_writes_where_it_leave
     "cannot_infer")
   Programs.says(HEAD .. map .. "print(#map({ 1 }, function(x) return x end))\n", "cannot_infer", nil,
     "write what the function passed as argument 2 returns (`function(...): T`)")
+  -- One that returns nothing has no type to write.
+  Programs.says(HEAD .. map .. "print(#map({ 1 }, function(x) local g = function(): integer return x end print(g()) end))\n",
+    "cannot_infer missing_return", nil,
+    "type the result, so the call is expected to have the type")
   -- The first function that writes a result gives the type, as one whose parameters are typed does.
   refused("local function either<T, U>(x: T, f: function(T): U, g: function(T): U): U return f(x) end\n" ..
       "print(either(1, function(x): integer return x end, function(x): string return tostring(x) end))\n", "not_assignable")
