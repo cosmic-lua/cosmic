@@ -552,6 +552,9 @@ local record Ast
   --- `e` without the parentheses around it: the expression inside them, or `e` itself.
   peel: function(e: Node): Node
 
+  --- The expression that `e` is written to the right of, its first operand, or nil where it has none.
+  left_of: function(e: Exp): Exp?
+
   --- Calls `visit` with `node` and each node under it, in pre-order and source order, and looks under a node only
   --- where `visit` returns true. It keeps its own stack, so a chain of any length is walked.
   walk: function(node: Node, visit: function(Node): boolean)
@@ -1069,6 +1072,19 @@ function Ast.children(node: Ast.Node, visit: function(Ast.Node))
 end
 
 local children = Ast.children
+
+function Ast.left_of(e: Ast.Exp): Ast.Exp?
+  if e.kind == "Binary" then
+    return e.left
+  elseif e.kind == "Call" then
+    return e.callee
+  elseif e.kind == "Field" or e.kind == "Index" or e.kind == "MethodCall" then
+    return e.object
+  elseif e.kind == "IsTest" or e.kind == "Cast" then
+    return e.value
+  end
+  return nil
+end
 
 function Ast.peel(e: Ast.Node): Ast.Node
   local at = e

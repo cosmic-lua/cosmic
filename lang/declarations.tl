@@ -1588,15 +1588,20 @@ local function unused_parameters(ctx: Ctx, typeparams: {Ast.TypeParam}, made: Ty
   end
 end
 
+--- The type parameters `params` of a function, each with its bounds.
+local function lower_bounds(ctx: Ctx, params: {Ast.TypeParam}): {Types.TParam}
+  local out: mut {Types.TParam} = {}
+  for i, p in ipairs(params) do
+    out[i] = { bounds = lower_bound(ctx, p) }
+  end
+  return out
+end
+
 --- A function type written `function<T>(a: A, ...: R): X`.
 local function lower_function(ctx: Ctx, t: Ast.TypeFunction): Type
   local before = #ctx.errors
   push_frame(ctx, false, t.typeparams)
-  local tparams: mut {Types.TParam} = {}
-  for _, p in ipairs(t.typeparams) do
-    local bounds = lower_bound(ctx, p)
-    tparams[#tparams + 1] = { bounds = bounds }
-  end
+  local tparams = lower_bounds(ctx, t.typeparams)
   local params: mut {Types.Param} = {}
   local names: mut {string} = {}
   local rest: Type?
@@ -2222,11 +2227,7 @@ local function lower_method(ctx: Ctx, build: Build, m: Ast.Method)
   local store = ctx.store
   -- A generic method's type parameters are a binder of its own, inside the class's.
   push_frame(ctx, false, m.typeparams)
-  local tparams: mut {Types.TParam} = {}
-  for _, p in ipairs(m.typeparams) do
-    local bounds = lower_bound(ctx, p)
-    tparams[#tparams + 1] = { bounds = bounds }
-  end
+  local tparams = lower_bounds(ctx, m.typeparams)
   local params: mut {Types.Param} = {}
   local names: mut {string} = {}
   local rest: Type?
@@ -2362,10 +2363,7 @@ local function lower_static(ctx: Ctx, f: Ast.Function): Type
   local saved = ctx.frames
   ctx.frames = {}
   push_frame(ctx, false, f.typeparams)
-  local tparams: mut {Types.TParam} = {}
-  for i, p in ipairs(f.typeparams) do
-    tparams[i] = { bounds = lower_bound(ctx, p) }
-  end
+  local tparams = lower_bounds(ctx, f.typeparams)
   lower_fn(ctx, f.fn, tparams, f.typeparams)
   ctx.frames = saved
   ctx.static_done[f.id] = true
@@ -3684,10 +3682,7 @@ local function enter(ctx: Ctx, node: Ast.Node): {Ast.Node}?, boolean
     local params = node.typeparams
     push_frame(ctx, false, params)
     if ctx.static_done[node.id] ~= true then
-      local tparams: mut {Types.TParam} = {}
-      for i, p in ipairs(params) do
-        tparams[i] = { bounds = lower_bound(ctx, p) }
-      end
+      local tparams = lower_bounds(ctx, params)
       lower_fn(ctx, node.fn, tparams, params)
     end
     return { node.fn.body }, true
