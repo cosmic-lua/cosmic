@@ -12,8 +12,8 @@ local Fake = require("cosmic.fake")
 local record seatbelt_fixture
 end
 
---- Ends the test where Seatbelt does not hold `held`.
---- @param held what Seatbelt holds in the test's subject, a child where nil
+--- Ends the test where Seatbelt does not hold `held`. `held` is what
+--- Seatbelt holds in the test's subject, a child where nil.
 function seatbelt_fixture.macos_only(held?: string)
   if assert(sys.uname()).sysname ~= "Darwin" then
     Test.skip("Seatbelt holds " .. (held or "a child") .. " on macOS alone")
@@ -34,9 +34,8 @@ end
 --- this program has checked `chunk`, which the test runs by `-e` on macOS: a
 --- type error in it fails the test on every host. The test declares what
 --- starting this program needs, and calls this before anything only macOS
---- can do.
---- @param chunk the Teal the test gives `-e`, whole
---- @param held what Seatbelt holds in the test's subject, a child where nil
+--- can do. `chunk` is the Teal the test gives `-e`, whole. `held` is what
+--- Seatbelt holds in the test's subject, a child where nil.
 function seatbelt_fixture.macos_only_chunk(chunk: string, held?: string)
   if assert(sys.uname()).sysname ~= "Darwin" then
     -- `-e` checks all of what it is given, then runs it: this returns first.
@@ -46,9 +45,8 @@ function seatbelt_fixture.macos_only_chunk(chunk: string, held?: string)
 end
 
 --- [`seatbelt_fixture.macos_only_chunk`] of a program the test runs by
---- `--standalone` on macOS.
---- @param path the program's file
---- @param held what Seatbelt holds in the test's subject, a child where nil
+--- `--standalone` on macOS. `path` is the program's file. `held` is what
+--- Seatbelt holds in the test's subject, a child where nil.
 function seatbelt_fixture.macos_only_script(path: string, held?: string)
   if assert(sys.uname()).sysname ~= "Darwin" then accepted({ "check", "--standalone", path }) end
   seatbelt_fixture.macos_only(held)
@@ -70,9 +68,9 @@ end
 
 --- What Seatbelt denied lately, as the system's log names it, which says
 --- what a profile lacks. The read is bounded to 4 s, well under the 10 s of the tests that call it, so
---- a check that fails on a busy runner still reports its own message.
---- @param window how far back `log show` reads, as its `--last` takes it; "1m" where nil
---- @return "\nlog: " and the last 60 lines of the log
+--- a check that fails on a busy runner still reports its own message. `window` is how far back `log
+--- show` reads, as its `--last` takes it; "1m" where nil. Returns "\nlog: " and the last 60 lines of
+--- the log.
 function seatbelt_fixture.denials(window?: string): string
   local result, _ = Child.run({ "/usr/bin/log", "show", "--last", window or "1m", "--style", "compact",
     "--predicate", "eventMessage CONTAINS \"Sandbox: \"" },

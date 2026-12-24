@@ -910,8 +910,8 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
 end
 
 --- `cosmic tailscale <status|whois|cert|ping|file|proxy|...> ...`: returns the exit code, as [`run_read`] says.
---- @param argv the command line, `tailscale` at slot 1
---- @param io where output goes and which daemon is asked; the process's own when nil
+--- `argv` is the command line, `tailscale` at slot 1. `io` is where output goes and which daemon is asked; the
+--- process's own when nil.
 function verb.run(argv: {string}, io?: verb.Io): integer
   local to = io or standard
   return verb_spec.run("tailscale", Verb, argv, function(read: verb_spec.Read): integer

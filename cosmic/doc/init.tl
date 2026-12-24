@@ -132,8 +132,8 @@ end
 --- no documentation for that module, and from `decls` -- [`cosmic.sys`]
 --- is only a declaration -- where it does: a database that copied a
 --- declaration without its documentation must not hide the one that
---- documents it.
---- @param public which databases, by index, are public sources
+--- documents it. `public` is which databases, by index, are public
+--- sources.
 function Doc.view(databases: {Sqlite.Handle}, public?: {boolean}): (Doc.View) | (nil, Failure)
   local value, why = view_text(databases, public)
   if value == nil then return nil, Failure.new(why) end

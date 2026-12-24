@@ -894,8 +894,7 @@ local function execute(argv: {string}, program: string): integer
   return 0
 end
 
---- @param argv the phases to run
---- @param program this script's own path
+--- `argv` is the phases to run. `program` is this script's own path.
 function Local.run(argv: {string}, program: string): integer
   local ended: Ended = { status = 0 }
   do

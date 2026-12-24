@@ -45,9 +45,9 @@ end
 ---
 ---     local tag = Markup.html('<span class="st {{.state}}">{{.name}}</span>', { state = "ok", name = "a < b" })
 ---     Html.raw(tag) -- '<span class="st ok">a &lt; b</span>'
---- @param src Markup.Source The template, a string literal
---- @param data? any The value the template reads; none where the template has no slot
---- @return Html.SafeHtml The markup
+---
+--- `src` is the template, a string literal. `data` is the value the template reads; none where the template has
+--- no slot.
 function Markup.html(src: Markup.Source, data?: any): Html.SafeHtml
   local _ = data
   if not src is string then return src end
@@ -58,9 +58,6 @@ end
 --- What a lowered call is given in place of its template: `render` given `data`, its text trusted as markup. `render`
 --- is what [`cosmic.template`] made of an `html` template, every slot escaped for its place; given any other
 --- function, this vouches for its text as [`Html.trust`] does.
---- @param render function The template, lowered
---- @param data T The value the template reads
---- @return Html.SafeHtml The markup
 function Markup.fill<T>(render: function(d: T): string, data: T): Html.SafeHtml
   return Html.trust(render(data))
 end

@@ -54,8 +54,6 @@ end
 --- `.webmanifest`), JavaScript, SVG and XML carry `charset=utf-8`; a
 --- name with no known extension is "application/octet-stream". Content
 --- is never sniffed.
---- @param path string A file name or path
---- @return string The Content-Type
 function Mime.of(path: string): string
   local ext = extension(path)
   return (if ext ~= nil then TYPES[ext] else nil end) or "application/octet-stream"
@@ -89,9 +87,8 @@ end
 --- is opened as a page: SVG, XML (an XSLT stylesheet or an inline XHTML
 --- namespace runs script) and XHTML. A server sends such a file under a
 --- `Content-Security-Policy: sandbox`. Case and the whitespace around the
---- type are ignored, as a browser ignores them.
---- @param content_type string A Content-Type, with or without parameters
---- @return boolean Whether the type needs the sandbox
+--- type are ignored, as a browser ignores them. `content_type` is a
+--- Content-Type, with or without parameters.
 function Mime.scripted(content_type: string): boolean
   -- Each pattern is anchored, so a run of blanks is read once.
   local kind = (assert(content_type:match("^[^;]*")):match("^.*%S") or ""):gsub("^%s+", ""):lower()
@@ -136,8 +133,6 @@ end
 --- `data` alone, so a reproducible build stays so. False where gzip is
 --- not worth it, and nil with the encoder's [`Failure`] where it failed,
 --- which a caller that keeps the result must not keep.
---- @param path string A file name or path
---- @param data string The file's bytes
 function Mime.gzip(path: string, data: string): (string | false) | (nil, Failure)
   if not compressible(path, data) then return false end
   local packed, trouble = Compress.encode("gzip", data, { level = 9 })
@@ -152,8 +147,6 @@ end
 --- those of `data` alone and a reproducible build stays so. False where
 --- zstd is not worth it, and nil with the encoder's [`Failure`] where it
 --- failed.
---- @param path string A file name or path
---- @param data string The file's bytes
 function Mime.zstd(path: string, data: string): (string | false) | (nil, Failure)
   if not compressible(path, data) then return false end
   local encoder, trouble = Compress.encoder("zstd", { level = ZSTD_LEVEL })

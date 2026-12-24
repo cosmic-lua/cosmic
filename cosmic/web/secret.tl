@@ -46,9 +46,6 @@ end
 --- guess offline; it is a floor, not a proof of entropy, so words run
 --- together that happen to spell 32 bytes pass. The reason names the
 --- length found and how to make a key, never the key.
---- @param key string The key
---- @return boolean Whether it passes
---- @return Failure Why not
 function Secret.check(key: string): (true) | (nil, Failure)
   if #key < MIN_BYTES then
     return nil, Failure.new(("secret: a key is %s; it must be at least %s (%s)"):
@@ -82,10 +79,6 @@ end
 --- variable it was read from) is put in the reason. A `text` of nothing
 --- or of spaces is refused as not set or empty, so `env["KEYS"] or ""` may
 --- be passed as it is.
---- @param text string The list
---- @param name string | nil Where it came from, for the reason
---- @return {string} | nil The keys
---- @return Failure Why none
 function Secret.parse_keys(text: string, name?: string): ({string}) | (nil, Failure)
   local where = name or "the key list"
   if String.trim(text) == "" then
@@ -109,9 +102,6 @@ end
 
 --- The keys in environment variable `name`: see [`Secret.parse_keys`].
 --- Nil and a Failure too when the variable is not set.
---- @param name string The variable's name
---- @return {string} | nil The keys
---- @return Failure Why none
 function Secret.keys_from_env(name: string): ({string}) | (nil, Failure)
   return Secret.parse_keys(Env.get(name) or "", name)
 end
@@ -119,7 +109,6 @@ end
 --- A fresh random key as text, 64 hex characters of 32 bytes from the
 --- system's entropy source, to put in an environment variable. Raises
 --- where the system gives no entropy.
---- @return string The key
 function Secret.generate(): string
   local bytes, why = Rand.entropy(32)
   if bytes == nil then error("secret: no entropy: " .. tostring(why), 2) end

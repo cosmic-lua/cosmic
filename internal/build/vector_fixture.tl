@@ -7,10 +7,8 @@ local Sqlite = require("cosmic.sqlite")
 local record vector_fixture
 end
 
---- `dims` numbers drawn from `next_number`.
---- @param next_number the source of numbers
---- @param dims how many to draw
---- @return the vector, unpacked
+--- `dims` numbers drawn from `next_number`. Returns the vector,
+--- unpacked.
 function vector_fixture.random_vector(next_number: function(): number, dims: integer): mut {number}
   local out: mut {number} = {}
   for _ = 1, dims do
@@ -19,11 +17,8 @@ function vector_fixture.random_vector(next_number: function(): number, dims: int
   return out
 end
 
---- What a query refuses with; fails the test where it runs.
---- @param db the database
---- @param sql the statement
---- @param values the statement's parameters
---- @return the refusal
+--- What a query refuses with; fails the test where it runs. `values` is
+--- the statement's parameters.
 function vector_fixture.refusal(db: Sqlite.Handle, sql: string, values?: {Sqlite.Value}): string
   local rows, trouble = db:rows(sql, values)
   assert(rows == nil, sql)

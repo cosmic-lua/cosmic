@@ -374,8 +374,8 @@ local function complain(message: string)
   Log.new("round"):complain(message)
 end
 
---- @param argv the words after the script's path
---- @param program this script's own path
+--- `argv` is the words after the script's path. `program` is this
+--- script's own path.
 local function run(argv: {string}, program: string): integer
   local options, trouble = Round.parse(argv)
   if options == nil then

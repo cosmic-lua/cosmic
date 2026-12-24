@@ -203,12 +203,10 @@ end
 --- Sets `ctx` on every interpolation of `template`, its body's and each
 --- `{{define}}`'s, or refuses the first slot that has no escaping. Each
 --- starts where a template starts and must end where it began, since what
---- it writes is put in other places as markup.
---- @param template types.Template The tree, changed in place
---- @param name string The template's name, for messages
---- @param attributes dialect.Table What the template's dialects say of its attributes
---- @return boolean True when every slot has a place
---- @return Failure The reason, as `name:line:col: ...`, on a refusal
+--- it writes is put in other places as markup. `template` is the tree, changed in
+--- place. `name` is the template's name, for messages. `attributes` is what the
+--- template's dialects say of its attributes. Returns true when every slot has a
+--- place, or nil and the reason, as `name:line:col: ...`, on a refusal.
 function Context.annotate(template: types.Template, name: string, attributes: dialect.Table): (true) | (nil, Failure)
   if template.mode == "text" then
     return true

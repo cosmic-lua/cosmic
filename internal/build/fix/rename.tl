@@ -93,7 +93,7 @@ function Rename.binds(source: string, module: string): boolean
 end
 
 --- The splices of the code on line `y` of `tokens`: each `.old` or `:old` there, by the rule of the module's header.
---- @return string | nil Why the line was left, when it was
+--- Returns why the line was left, when it was.
 local function code_splices(tokens: Lexer.Tokens, y: integer, old: string, new: string, owners: {string: boolean},
                             out: mut {Splice}): string?
   local found: mut {integer} = {}

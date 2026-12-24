@@ -20,15 +20,14 @@ local record doctest
   end
 end
 
---- @param source string the doc's own markdown text
---- @param file string the doc's path, named inside a generated
----   example's own failure message; never prefixed onto this
----   function's own error below, which [`internal.build.derivation`] already
----   prefixes with `file` the same way it does for every other input
---- @return string | nil generated Teal source, or nil on a grammar
----   error -- an unterminated fence, an unknown tag, or
----   a block ordering the grammar in doc/writing.md does not allow
---- @return string why, naming the source line the trouble sits at
+--- `source` is the doc's own markdown text. `file` is the doc's path, named
+--- inside a generated example's own failure message; never prefixed onto
+--- this function's own error below, which [`internal.build.derivation`]
+--- already prefixes with `file` the same way it does for every other input.
+--- Returns generated Teal source, or nil on a grammar error -- an
+--- unterminated fence, an unknown tag, or a block ordering the grammar in
+--- doc/writing.md does not allow; the second value is why, naming the source
+--- line the trouble sits at.
 function doctest.extract(source: string, file: string): string?, string
   local blocks, block_trouble = markdown.parse_blocks(source)
   if blocks == nil then
@@ -39,9 +38,8 @@ end
 
 --- The examples of a doc, each as its reader copies it (skips left
 --- out): what `extract` makes into functions, before the wrapping.
---- @param source string the doc's own markdown text
---- @return {generate.Entry} | nil nil on a grammar error, as `extract`
---- @return string why
+--- `source` is the doc's own markdown text. Returns nil on a grammar
+--- error, as `extract`.
 function doctest.entries(source: string): {generate.Entry}?, string
   local blocks, block_trouble = markdown.parse_blocks(source)
   if blocks == nil then
@@ -51,9 +49,7 @@ function doctest.entries(source: string): {generate.Entry}?, string
 end
 
 --- The files of each example of a doc that has any: the projects its `file=` blocks make.
---- @param source string the doc's own markdown text
---- @return {{generate.FileWrite}} | nil nil on a grammar error, as `extract`
---- @return string why
+--- `source` is the doc's own markdown text. Returns nil on a grammar error, as `extract`.
 function doctest.projects(source: string): {{generate.FileWrite}}?, string
   local blocks, block_trouble = markdown.parse_blocks(source)
   if blocks == nil then
@@ -140,17 +136,13 @@ end
 --- Where an error at line `at` of the source `extract` made stands in the doc: the doc's own line where the
 --- line is one of an example's statements, the line the example opens at where it is some other line of its
 --- function (a `sh` command, the output check), the policy's line where it is the policy's, nil where it is one of the
---- helpers every doc's source starts with.
---- @param source the generated source
---- @param at 1-based line of that source
---- @return integer | nil the doc line
+--- helpers every doc's source starts with. `at`: 1-based line of that source.
 function doctest.relocate(source: string, at: integer): integer?
   return located(source, at).line
 end
 
 --- The doc's line of each line of the source `extract` made that has one, by the source's line: what
 --- [`doctest.relocate`] says of every line at once.
---- @param source the generated source
 function doctest.doc_lines(source: string): {integer: integer}
   local out: mut {integer: integer} = {}
   for at, found in ipairs(located_lines(source)) do
@@ -162,11 +154,8 @@ end
 --- Where the parser's error at a place of the source `extract` made stands in the doc: its own line and column where it is in
 --- an example's statements, which stand in their function behind two spaces. What the build writes around the examples
 --- parses, so an error met there is of the statements before it (a block with no `end`), or is in the doc's policy: it is
---- told at the start of the last line of either.
---- @param source the generated source
---- @param at 1-based line of that source
---- @param column 1-based column of that line
---- @return doctest.Place | nil the place in the doc, nil where neither is at or before it
+--- told at the start of the last line of either. `at`: 1-based line of that source. `column`: 1-based column of that
+--- line. Returns doctest.Place | nil the place in the doc, nil where neither is at or before it.
 function doctest.syntax_place(source: string, at: integer, column: integer): doctest.Place?
   local found = located(source, at)
   local line = found.last
@@ -175,11 +164,8 @@ function doctest.syntax_place(source: string, at: integer, column: integer): doc
 end
 
 --- Where a finding of the checker at a place of the source `extract` made stands in the doc: [`doctest.relocate`]'s line, with
---- the column where the line is one of an example's statements, and the start of the line where it is not.
---- @param source the generated source
---- @param at 1-based line of that source
---- @param column 1-based column of that line
---- @return doctest.Place | nil the place in the doc
+--- the column where the line is one of an example's statements, and the start of the line where it is not. `at`:
+--- 1-based line of that source. `column`: 1-based column of that line.
 function doctest.place(source: string, at: integer, column: integer): doctest.Place?
   local found = located(source, at)
   local line = found.line
@@ -190,8 +176,6 @@ end
 --- `words` of the parser about the source `extract` made, with each line that they name (` on line 7`, ` before line 9`) said as the
 --- doc's own, or as a generated line where the doc has no such line. What stands between backquotes is the
 --- reader's code, and is left as it is.
---- @param source the generated source
---- @param words the parser's message or fix
 function doctest.syntax_words(source: string, words: string): string
   local said = ("`" .. words .. "`"):gsub("`([^`]*)`", function(plain: string): string
     return "`" .. plain:gsub("( line )(%d+)", function(before: string, digits: string): string?
@@ -215,10 +199,7 @@ end
 --- `text` (a failure, a traceback) with each position in the chunk `chunk`, a source `extract` made (`source`),
 --- said at the doc `file`'s own line where [`doctest.relocate`] finds one: a run-time error names the generated
 --- module's line (`doc.guides.x:72:`), which is no line of the doc. A position in the helpers is left as it is.
---- @param source the generated source
---- @param chunk the name its chunk runs under, the module's path
---- @param file the doc's path
---- @param text what to rewrite
+--- `chunk` is the name its chunk runs under, the module's path.
 function doctest.in_doc(source: string, chunk: string, file: string, text: string): string
   local quoted = chunk:gsub("%p", "%%%0")
   local placed = ("\n" .. text):gsub("([%s<(\"'])" .. quoted .. ":(%d+)([:>])",

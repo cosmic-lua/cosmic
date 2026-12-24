@@ -207,9 +207,8 @@ local function answers_for_link(view: View, index: integer, from_module: string,
 end
 
 --- One lookup over `databases`, in order, with a module found in an
---- earlier database hiding it in every later one.
---- @param look what to read from each database
---- @param linked_module the module an item links to, "" for an item that is no link
+--- earlier database hiding it in every later one. `linked_module` is the module an
+--- item links to, "" for an item that is no link.
 function Usage.across<T>(view: View,
                          look: function(Sqlite.Handle, boolean): {T}?, string,
                          module_of: function(T): string,

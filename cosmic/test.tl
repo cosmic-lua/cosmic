@@ -487,10 +487,7 @@ end
 ---
 --- Internal to the harness: it exists so that cosmic/test_policy_test.tl
 --- can compare the runtime translation with the analyzer's; a test module
---- declares with [`Test.policy`].
---- @param given any What `policy` was handed, or the build read of it
---- @return Needs|nil The `needs` it stands for
---- @return Failure Why there is none, naming the field
+--- declares with [`Test.policy`]. `given` is what `policy` was handed, or the build read of it.
 function Test.needs_of(given: any): (Test.Needs) | (nil, Failure)
   local found, trouble = declared_by(given)
   if found == nil then return nil, Failure.new(trouble) end
@@ -584,8 +581,8 @@ end
 ---     local function test_names_the_parents_zig()
 ---       local path = Test.parent("bin/zig") -- "/tree-up/bin/zig" sandboxed
 ---     end
---- @param relative the file, as the grant spells it after "/parent/"
---- @return the path the worker reads it at
+---
+--- `relative` is the file, as the grant spells it after "/parent/".
 function Test.parent(relative: string): string
   if not (relative is string) then error("test: parent takes a string", 2) end
   if declared.parents[relative] ~= true then
@@ -607,7 +604,6 @@ end
 ---
 ---     local Test = require("cosmic.test")
 ---     local LIMIT <const> = if Test.mode().types_checked then 100 else 50 end
---- @return the run's mode
 function Test.mode(): Test.Mode
   local installed = TestPolicy.runner
   return { types_checked = installed ~= nil and installed.types_checked == true }
@@ -655,8 +651,6 @@ end
 --- `landlock`: a name `requires` takes), names it: the run of a CI leg that promises
 --- `need` fails the test instead of skipping it, as it fails a module that
 --- `requires` it, so a leg that loses what it promised does not stay green.
---- @param reason what the host cannot give
---- @param need the requirement name, a `requires` name, that the skip stands for
 function Test.skip(reason: string, need?: string)
   if reason == "" then error("test: skip's reason is empty", 2) end
   if need == "" then error("test: skip's need is empty", 2) end
@@ -680,8 +674,8 @@ end
 --- function of what its key holds. Reserved for the fuzz runner, which
 --- `cosmic check .` holds it to; a test that cannot check what it is
 --- about skips or declares `requires`. Raises for an empty
---- reason; outside a runner it does nothing.
---- @param reason what the run drew or read that left nothing to check
+--- reason; outside a runner it does nothing. `reason` is what the run drew
+--- or read that left nothing to check.
 function Test.passed_unchecked(reason: string)
   if reason == "" then error("test: passed_unchecked's reason is empty", 2) end
   local installed = TestPolicy.runner
@@ -699,8 +693,8 @@ end
 ---
 ---     local why = Test.raises(function() local _, _ = Http.open(url, { timeout_ns = -5 }) end, "timeout_ns")
 ---     assert(why:find("must be between 0 and", 1, true))
---- @param fn the call that must raise
---- @param says text the message must hold; none checks only that it raised
+---
+--- `says`: text the message must hold; none checks only that it raised.
 function Test.raises(fn: function(), says?: string): string
   local ok, err = pcall(fn)
   local wanted = (says and (" naming " .. string.format("%q", says))) or ""
@@ -715,7 +709,8 @@ end
 --- or a failure is not what it checks.
 ---
 ---     assert(Test.chunk(accepted, 10) == "hello")
---- @param max_bytes the most bytes to read, as [`Stream.Reader`]'s `read` takes it
+---
+--- `max_bytes` is the most bytes to read, as [`Stream.Reader`]'s `read` takes it.
 function Test.chunk(reader: Stream.Reader, max_bytes?: integer): string
   local chunk, why = reader:read(max_bytes)
   if chunk == nil then error(tostring(why), 2) end
@@ -759,7 +754,8 @@ end
 ---     env["COSMIC_TEST_SANDBOX"] = "0"
 ---     local started = Test.cosmic({ "test" }, { cwd = root, env = env, timeout_ns = Clock.seconds(60) })
 ---     local ran = assert(Child.run(started.argv, started.options))
---- @return a fresh table the caller may change
+---
+--- Returns a fresh table the caller may change.
 function Test.environment(): mut {string:string}
   local out: mut {string:string} = {}
   local own = test_directory()
@@ -790,7 +786,6 @@ end
 ---
 ---     local relaunch = Test.relaunch()
 ---     if relaunch.artifact == nil then Test.skip("this program is no portable artifact") return end
---- @return how to start this very program again
 function Test.relaunch(): Proc.Relaunch
   local found, trouble = Proc.relaunch()
   if found ~= nil then return found end
@@ -828,9 +823,8 @@ local handshake: {string} = {
 ---
 ---     local started = Test.cosmic({ "-e", "print(1)" }, { stdout = "capture", timeout_ns = Clock.seconds(30) })
 ---     local ran = assert(Child.run(started.argv, started.options))
---- @param args the words after the program's name
---- @param opts the options to start it with; none bounds it by the runner alone
---- @return the command line and options to hand [`Child.run`] or [`Child.start`]
+---
+--- `opts` are the options to start it with; none bounds it by the runner alone.
 function Test.cosmic(args: {string}, opts?: Child.Options): Test.Start
   -- -1 is Child.FOREVER, which a worker loading this cannot read: cosmic.child
   -- is not in its store before the test runs. A test's runner bounds it.

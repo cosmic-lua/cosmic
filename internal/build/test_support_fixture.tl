@@ -29,18 +29,13 @@ end
 test_support_fixture.OVER_A_PIPE = 4 << 20
 
 --- The element of `list` at `index`, which the case knows is there.
---- @param list the list
---- @param index where the element is
---- @return the element
 function test_support_fixture.nth<T>(list: {T}, index: integer): T
   local found = list[index]
   assert(found ~= nil, "the list has an element at " .. tostring(index))
   return found
 end
 
---- Whether `list` holds `value`.
---- @param list the strings to look through
---- @param value the string to look for
+--- Whether `list` holds `value`. `list` is the strings to look through.
 function test_support_fixture.holds(list: {string}, value: string): boolean
   for _, each in ipairs(list) do
     if each == value then return true end
@@ -52,8 +47,6 @@ end
 --- `scratch` lays one out -- `real`, and `tmp` a link to it -- and
 --- returns it. A plan takes that layout as given: where it runs its
 --- worker as a user of its own, it hands it and `real` to that user.
---- @param tmp the directory to make it in
---- @return the scratch directory
 function test_support_fixture.scratch_in(tmp: string): string
   local scratch = tmp .. "/scratch"
   assert(Fs.mkdirs(scratch .. "/real"))
@@ -63,8 +56,6 @@ end
 
 --- The build directory for a project rooted at `root`, made if it is not
 --- there ([`internal.build.paths.prepare`]).
---- @param root the project's root
---- @return the build directory
 function test_support_fixture.build_dir(root: string): string
   assert(Fs.mkdirs(root))
   return (assert(build_paths.prepare(root)))
@@ -86,9 +77,8 @@ function test_support_fixture.descriptors(): string
   return table.concat(out, "\n")
 end
 
---- Writes a project of one program, `cmd/hello`, whose main requires `greet` and prints its `hello()`, `hello, <whom>`.
---- @param root the project's root
---- @param whom who the greeting greets
+--- Writes a project of one program, `cmd/hello`, whose main requires `greet` and prints its `hello()`, `hello,
+--- <whom>`. `whom`: who the greeting greets.
 function test_support_fixture.write_project(root: string, whom: string)
   assert(Fs.mkdirs(root .. "/cmd/hello"))
   assert(Fs.write(root .. "/cmd/hello/main.tl", table.concat({
@@ -112,9 +102,6 @@ end
 
 --- The two ends of a named pipe in `dir`, neither waiting: the reading
 --- end open first, as a pipe with no reader refuses a nonblocking writer.
---- @param dir where to make it
---- @param name its name there
---- @return the descriptors of its ends
 function test_support_fixture.fifo(dir: string, name: string): test_support_fixture.Ends
   local path = dir .. "/" .. name
   assert(sys.mkfifo(path, 384))
@@ -124,7 +111,6 @@ function test_support_fixture.fifo(dir: string, name: string): test_support_fixt
 end
 
 --- A temporary root whose o/cosmic.db holds one small table, `t`, of rows that need quoting.
---- @return the root
 function test_support_fixture.sql_project(): string
   local root = assert(Fs.mkdtemp("cosmic-sql-test-"))
   assert(test_support_fixture.build_dir(root))

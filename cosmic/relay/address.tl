@@ -107,8 +107,6 @@ local PHRASES <const>: {string: string} = {
 --- The bytes of the numeric address `address`, most significant first: 4
 --- for an IPv4 one, 16 for an IPv6 one. Nil for anything else, which
 --- never raises.
---- @param address string The text to read
---- @return {integer}|nil The bytes
 function relay_address.parse(address: string): {integer}?
   return Ip.address(address)
 end
@@ -209,8 +207,8 @@ end
 ---
 ---     print(relay_address.never_a_proxy("169.254.169.254")) -- true
 ---     print(relay_address.never_a_proxy("127.0.0.1")) -- false
---- @param address string The address, as resolved
---- @return boolean Whether it is of either class
+---
+--- Returns whether it is of either class.
 function relay_address.never_a_proxy(address: string): boolean
   local bytes = relay_address.parse(address)
   if bytes == nil then return false end
@@ -242,11 +240,8 @@ end
 --- Whether a `connect` target in `grants` literally names `address` for
 --- `port`, by the grammar this module's header gives: the relay asks it of
 --- a request that carries an IP address, which no grant of a name or of "*"
---- opens. Text that is no numeric address is not granted.
---- @param address string The numeric address text
---- @param port integer The port asked for
---- @param grants {string} The policy's `connect` targets (`host:port`)
---- @return boolean Whether a grant names exactly this address and port
+--- opens. Text that is no numeric address is not granted. `grants` is the
+--- policy's `connect` targets (`host:port`).
 function relay_address.granted(address: string, port: integer, grants: {string}): boolean
   local bytes = relay_address.parse(address)
   return bytes ~= nil and granted(bytes, port, grants)
@@ -258,8 +253,6 @@ end
 --- own address is refused however a resolved address spells it. Raises for
 --- an entry that is no numeric address: a list of the host's own addresses
 --- is the caller's, never untrusted: the relay's starter lists them.
---- @param own {string} The addresses, as text
---- @return {{integer}} Each one's bytes
 function relay_address.own_addresses(own: {string}): {{integer}}
   local out: mut {{integer}} = {}
   for _, text in ipairs(own) do
@@ -278,9 +271,8 @@ local SHOWN <const> = 64
 --- alone, no grant asked. Text that is no address is "no numeric address".
 ---
 ---     print(relay_address.refused("10.0.0.1", {})) -- a private address
---- @param address string The numeric address text
---- @param own {{integer}} The host's own addresses, from [`own_addresses`]
---- @return string The class in words, or ""
+---
+--- `own` is the host's own addresses, from [`own_addresses`].
 function relay_address.refused(address: string, own: {{integer}}): string
   local bytes = relay_address.parse(address)
   if bytes == nil then return "no numeric address" end
@@ -297,13 +289,8 @@ end
 --- "169.254.169.254 is a metadata address: grant it literally with
 --- --connect 169.254.169.254:80". Text that is no numeric address is
 --- refused too, shown cut to 64 bytes with its control and non-ASCII bytes
---- as "?".
---- @param address string The numeric address text, as resolved
---- @param port integer The port the program asked for
---- @param grants {string} The policy's `connect` targets (`host:port`)
---- @param own {{integer}} The host's own addresses, from [`own_addresses`]
---- @return true | nil True when the connection is allowed
---- @return Failure The reason it is refused
+--- as "?". `grants` is the policy's `connect` targets (`host:port`). `own`
+--- is the host's own addresses, from [`own_addresses`].
 function relay_address.check(address: string, port: integer, grants: {string},
                              own: {{integer}}): (true) | (nil, Failure)
   local bytes = relay_address.parse(address)
@@ -325,13 +312,9 @@ end
 --- received: the candidates it races, and never an
 --- address outside them. Nil and every address's reason when none is
 --- allowed, so the refusal says why each was; an empty list is refused
---- with its own reason.
---- @param answers {Answer} Every address resolved for a name, in the order received
---- @param port integer The port the program asked for
---- @param grants {string} The policy's `connect` targets (`host:port`)
---- @param own {{integer}} The host's own addresses, from [`own_addresses`]
---- @return {Answer} | nil The allowed addresses, at least one
---- @return Failure Why none is allowed
+--- with its own reason. `answers` is every address resolved for a name, in the
+--- order received. `grants` is the policy's `connect` targets (`host:port`). `own`
+--- is the host's own addresses, from [`own_addresses`].
 function relay_address.permitted(answers: {relay_address.Answer}, port: integer,
                                  grants: {string}, own: {{integer}}): ({relay_address.Answer}) | (nil, Failure)
   if #answers == 0 then return nil, Failure.new("the name has no addresses") end
