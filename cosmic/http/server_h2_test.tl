@@ -116,6 +116,58 @@ local function test_a_body_past_the_limit_gets_413()
   assert(#said == 0, table.concat(said, "\n"))
 end
 
+--- A body that is `text` in one piece, once `ready` is true.
+local class Late is Stream.Reader
+  mut text: string
+  ready: function(): boolean
+  skip?: function(Late, integer): (true) | (nil, Failure)
+
+  function read(self, _?: integer): (string | false) | (nil, Failure)
+    while not self.ready() do
+      assert(Clock.sleep(Clock.ms(1)))
+    end
+    local text = self.text
+    self.text = ""
+    if text == "" then return false end
+    return text
+  end
+
+  function close(self): (true) | (nil, Failure) return true end
+end
+
+--- `refuse` answers a Content-Length past the limit, and a handler its own failed read, as over HTTP/1.
+local function test_a_refused_body_gets_the_handlers_words()
+  local running = false
+  --- A body with no Content-Length, `text` coming once the handler runs: before, it would be refused as one with.
+  local function late(text: string): Stream.Reader
+    running = false
+    local waiting: Late = { text = text, ready = function(): boolean return running end, skip = nil }
+    return waiting
+  end
+  local said = with_client({ limits = { body_bytes = 10 }, handle = function(req: Server.Request): Server.Reply
+    running = true
+    local _, why = Stream.read_all(req.body)
+    assert(why ~= nil)
+    return { status = if req.path == "/own" then why.code or 0 else 200 end, body = "handler" }
+  end, refuse = function(req: Server.Request): Server.Reply
+    if req.path == "/raise" then error("no words") end
+    local _, why = req.body:read()
+    assert(why == req.body_refused and why ~= nil and why.code == 413)
+    return { status = 413, body = "refuse" }
+  end }, function(client: H2.Client)
+    local function post(path: string, body: string | Stream.Reader): string
+      local response <close> = assert(client:request({ method = "POST", path = path, authority = "a", body = body }))
+      return ("%d %s"):format(response.status, body_of(response))
+    end
+    local long = ("x"):rep(100)
+    assert(post("/", long) == "413 refuse")
+    assert(post("/own", late(long)) == "413 handler")
+    assert(post("/other", late(long)):find("^413 413 Content Too Large: ") ~= nil)
+    assert(post("/raise", long):find("^500 ") ~= nil)
+  end)
+  assert(#said == 1 and said[1]:find("no words", 1, true) ~= nil, table.concat(said, "\n"))
+end
+
 --- A request with no body has nothing to limit, and `body_limit` is not asked for one.
 local function test_body_limit_is_asked_of_a_request_with_a_body_alone()
   local said = with_client({ body_limit = function(_: Server.Request): integer?
