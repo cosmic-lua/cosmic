@@ -1,0 +1,12 @@
+file: sqlite3.c
+note: highlight() and snippet() copy the text made so far for each piece they add. Each copy is counted here, and FTS5's xInst, which both call for each match, asks the progress handler (the next record).
+--- find
+  if( *pRc==SQLITE_OK && z ){
+    if( n<0 ) n = (int)strlen(z);
+    p->zOut = sqlite3_mprintf("%z%.*s", p->zOut, n, z);
+--- replace
+  if( *pRc==SQLITE_OK && z ){
+    if( n<0 ) n = (int)strlen(z);
+    cosmicAuxLook.nWork += (i64)sqlite3_msize(p->zOut)/64;
+    p->zOut = sqlite3_mprintf("%z%.*s", p->zOut, n, z);
+--- end

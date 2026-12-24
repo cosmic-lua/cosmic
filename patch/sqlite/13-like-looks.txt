@@ -1,0 +1,10 @@
+file: sqlite3.c
+note: patternCompare() calls itself at each place that could go on from a wildcard, and each call reads up to the whole pattern. It counts each call, and a stop is the answer that ends the calls around it too.
+--- find
+  const u8 *zEscaped = 0;          /* One past the last escaped input char */
+
+--- replace
+  const u8 *zEscaped = 0;          /* One past the last escaped input char */
+
+  if( cosmicLook(&cosmicLikeLook, 1024) ) return SQLITE_NOWILDCARDMATCH;
+--- end

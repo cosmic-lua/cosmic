@@ -1,0 +1,16 @@
+file: sqlite3.c
+note: xInst gives an auxiliary function one match. snippet() reads every match for each match, so the reads are counted, with the copies of the record before this one, and a stop fails the function with SQLITE_INTERRUPT. The count is of one thread, as the library is.
+--- find
+      rc = SQLITE_RANGE;
+    }else{
+      *piPhrase = pCsr->aInst[iIdx*3];
+--- replace
+      rc = SQLITE_RANGE;
+    }else if( cosmicAuxLook.db = ((Fts5Table*)pCsr->base.pVtab)->pConfig->db,
+              cosmicAuxLook.bStop = 0, cosmicLook(&cosmicAuxLook, 0) ){
+      rc = SQLITE_INTERRUPT;
+      *piPhrase = *piOff = 0;
+      *piCol = -1;
+    }else{
+      *piPhrase = pCsr->aInst[iIdx*3];
+--- end

@@ -1,0 +1,40 @@
+file: sqlite3.c
+note: SQLite asks its progress handler between the steps of a statement, and one call of an SQL function is one step. LIKE, GLOB, instr(), replace(), trim(), unhex(), json_patch() and FTS5's highlight() and snippet() take up to the product of the lengths of two arguments, which for texts of a megabyte is minutes, so a time limit (cosmic's Handle.time_limit) did not hold them. cosmicLook() counts such a function's work and asks the handler now and then; the function then fails with SQLITE_INTERRUPT, as the statement does between steps. This record adds it, and each of the next is one function's use. cosmic_sqlite_progress() is for the extension functions in patch/sqlite-ext. Upstream has no such look as of 3.55.0.
+--- find
+/*
+** Implementation of the instr() function.
+--- replace
+/*
+** True if the progress handler of db, or sqlite3_interrupt(), says that the
+** statement running on db should stop.
+*/
+int cosmic_sqlite_progress(sqlite3 *db){
+  return AtomicLoad(&db->u1.isInterrupted)
+      || (db->xProgress!=0 && db->xProgress(db->pProgressArg)!=0);
+}
+
+/*
+** The work one call of an SQL function has done since it last asked the
+** progress handler, in units of up to 64 bytes compared.
+*/
+typedef struct CosmicLook CosmicLook;
+struct CosmicLook {
+  sqlite3 *db;        /* The connection, or 0 to ask nothing */
+  i64 nWork;          /* Units since the last look */
+  int bStop;          /* True once the handler has said to stop */
+};
+static int cosmicLook(CosmicLook *p, i64 nByte){
+  p->nWork += 1 + nByte/64;
+  if( p->nWork>=16384 && p->db!=0 && !p->bStop ){
+    p->nWork = 0;
+    p->bStop = cosmic_sqlite_progress(p->db);
+  }
+  return p->bStop;
+}
+
+/* The look of FTS5's auxiliary functions. */
+static CosmicLook cosmicAuxLook = { 0, 0, 0 };
+
+/*
+** Implementation of the instr() function.
+--- end

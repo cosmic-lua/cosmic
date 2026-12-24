@@ -1,0 +1,19 @@
+file: ext/misc/decimal.c
+note: decimalMul() asks after each 64K digit products and fails as for no memory, with the error of the function set.
+--- find
+  for(i=pA->nDigit-1; i>=0; i--){
+    signed char f = pA->a[i];
+--- replace
+  sqlite3_int64 nWork = 0;
+  for(i=pA->nDigit-1; i>=0; i--){
+    nWork += pB->nDigit;
+    if( nWork>=65536 && decimalAsked ){
+      nWork = 0;
+      if( cosmic_sqlite_progress(sqlite3_context_db_handle(decimalAsked)) ){
+        sqlite3_result_error_code(decimalAsked, SQLITE_INTERRUPT);
+        pA->oom = 1;
+        goto mul_end;
+      }
+    }
+    signed char f = pA->a[i];
+--- end

@@ -1,0 +1,18 @@
+file: sqlite3.c
+note: The LIKE and GLOB functions start the look of the compare and fail where it was stopped.
+--- find
+    sqlite3_result_int(context,
+                      patternCompare(zB, zA, pInfo, escape)==SQLITE_MATCH);
+--- replace
+    int bMatch;
+    cosmicLikeLook.db = db;
+    cosmicLikeLook.bStop = 0;
+    bMatch = patternCompare(zB, zA, pInfo, escape)==SQLITE_MATCH;
+    if( cosmicLikeLook.bStop ){
+      sqlite3_result_error_code(context, SQLITE_INTERRUPT);
+    }else{
+      sqlite3_result_int(context, bMatch);
+    }
+    cosmicLikeLook.db = 0;
+    cosmicLikeLook.bStop = 0;
+--- end

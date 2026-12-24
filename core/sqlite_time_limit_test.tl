@@ -70,3 +70,43 @@ local function test_a_time_limit_refuses_a_negative_duration()
   assert(not ok and tostring(err):find("nonnegative", 1, true) ~= nil, tostring(err))
   assert(db:close())
 end
+
+--- One call of a function over two long texts is one step of SQLite's, so each asks for itself.
+local function test_a_long_function_call_is_stopped_at_its_time_limit()
+  local db = assert(Sqlite.memory())
+  local many = "replace(hex(zeroblob(500000)), '0', 'a')"
+  local half = "replace(hex(zeroblob(250000)), '0', 'a')"
+  local keys = "(SELECT json_group_object('k' || value, 1) FROM generate_series(1, 40000))"
+  local other = "(SELECT json_group_object('n' || value, 1) FROM generate_series(1, 40000))"
+  assert(db:exec("CREATE VIRTUAL TABLE f USING fts5(x); INSERT INTO f SELECT replace(hex(zeroblob(40000)), '0', 'a ')"))
+  for _, call in ipairs({
+    ("instr(%s, %s || 'b')"):format(many, half),
+    ("replace(%s, %s || 'b', '')"):format(many, half),
+    ("%s LIKE '%%' || substr(%s, 1, 40000) || 'b%%'"):format(many, many),
+    ("%s GLOB '*' || substr(%s, 1, 40000) || '[b]*'"):format(many, many),
+    ("ltrim(%s, replace(hex(zeroblob(250000)), '0', 'b') || 'a')"):format(many),
+    ("rtrim(%s, replace(hex(zeroblob(250000)), '0', 'b') || 'a')"):format(many),
+    ("json_patch(%s, %s)"):format(keys, other),
+    ("%s REGEXP '(a?){200}a{200}b'"):format(many),
+    ("decimal_mul(replace(%s, 'a', '7'), replace(%s, 'a', '7'))"):format(half, half),
+    "decimal_pow2(20000)",
+    "unhex(replace(hex(zeroblob(50000)), '0', 'z'), replace(hex(zeroblob(50000)), '0', 'y') || 'z')",
+    "(SELECT snippet(f, 0, '[', ']', '..', 10) FROM f WHERE f MATCH 'a')",
+    "(SELECT highlight(f, 0, '[', ']') FROM f WHERE f MATCH 'a')",
+  }) do
+    db:time_limit(Clock.ms(300))
+    local started = Clock.monotonic_ns()
+    local rows, why = db:rows("SELECT length(" .. call .. ")")
+    local took = Clock.monotonic_ns() - started
+    assert(rows == nil and why.kind == "timeout" and why.code == Sqlite.INTERRUPT, call .. ": " .. tostring(why))
+    assert(took < Clock.seconds(3), ("%s: %d ms"):format(call, took // 1000000))
+  end
+  db:time_limit(nil)
+  local text = assert(assert(db:rows([[
+    SELECT concat_ws(' ', instr('aaab', 'ab'), replace('aaab', 'ab', 'c'), 'aaab' LIKE '%a_', 'aaab' GLOB '*a[b]',
+      trim('abcba', 'ab'), json_patch('{"a":1,"b":2}', '{"a":null,"c":3}'), 'aaab' REGEXP 'a+b$',
+      decimal_mul('1.5', '3'), decimal_pow2(10),
+      unistr('a\0062\\c'), unhex('6-1', '-') IS NULL, unhex('61-62', '-'))]]))[1]):text(1)
+  assert(text == '3 aac 1 1 c {"b":2,"c":3} 1 4.5 +1.024e+03 ab\\c 1 ab', text)
+  assert(db:close())
+end
