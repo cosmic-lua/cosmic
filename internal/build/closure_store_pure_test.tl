@@ -363,6 +363,55 @@ local function test_the_modules_a_test_names_for_its_snippets_are_its_top_level_
   assert(named == "cosmic.zip cosmic.tar", named)
 end
 
+--- What a basis holds, a line for each row of each of its fields, sorted.
+local function rows_of(basis: closure_store.Basis): {string}
+  local rows: mut {string} = { "shared " .. basis.shared, "image " .. basis.image,
+    "pairable " .. table.concat(basis.pairable, " ") }
+  local maps: {string:{string:string}} = { modules = basis.modules, kinds = basis.kinds, decls = basis.decls,
+    pure = basis.pure, stripped = basis.stripped, bytecode = basis.bytecode, pure_decls = basis.pure_decls,
+    texts = basis.texts, sources = basis.sources }
+  local lists: {string:{string:{string}}} = { decl_requires = basis.decl_requires, type_requires = basis.type_requires,
+    text_edges = basis.text_edges, edges = basis.edges }
+  for field, map in pairs(maps) do
+    assert(next(map) ~= nil, field .. " holds no row to compare")
+    for path, value in pairs(map) do
+      rows[#rows + 1] = field .. " " .. path .. " " .. value
+    end
+  end
+  for field, map in pairs(lists) do
+    assert(next(map) ~= nil, field .. " holds no row to compare")
+    for path, required in pairs(map) do
+      rows[#rows + 1] = field .. " " .. path .. " " .. table.concat(required, " ")
+    end
+  end
+  table.sort(rows)
+  return rows
+end
+
+--- A basis read back from beside its projection is the one that was made, in every field: each goes into an address.
+local function test_a_kept_basis_is_read_back_whole(tmp: string)
+  local root = tmp .. "/a"
+  assert(Fs.mkdirs(root))
+  assert(Fs.write(root .. "/base.d.tl", "--- @kind binding\nlocal record base\n  name: string\nend\nreturn base\n"))
+  assert(Fs.write(root .. "/extra.d.tl", "--- @kind binding\nlocal type base = require 'base'\n" ..
+      "local record extra\n  held: base\nend\nreturn extra\n"))
+  greet(root, "", 'return "hello"')
+  local whole = tmp .. "/whole.db"
+  project(root, whole, 'local type _zip = require("cosmic.zip")')
+  -- A project's modules have no stub: the library's do.
+  local db = assert(Sqlite.open(whole, { writable = true }))
+  assert(db:exec("INSERT INTO stubs (path, source) VALUES ('greet', deflate('local type leaf = require(\"leaf\")'))"))
+  assert(db:close())
+  local fresh = rows_of((assert(closure_store.basis(whole, true))))
+  local kept = assert(Fs.read(whole .. ".basis"))
+  local again = rows_of((assert(closure_store.basis(whole, true))))
+  assert(Fs.read(whole .. ".basis") == kept, "the basis was made again, not read back")
+  assert(#fresh == #again, "a basis read back holds " .. tostring(#again) .. " rows, not " .. tostring(#fresh))
+  for i, row in ipairs(fresh) do
+    assert(row == again[i], "read back as: " .. tostring(again[i]) .. "\nwas: " .. row)
+  end
+end
+
 --- The project of a test, `walk_test`, that requires [`internal.build.pipeline`] and [`internal.build.paths`], and the projection of it at
 --- `out`. [`internal.build.pipeline`] requires `internal.build.helper` and declares it reads the walk of the checker's readers
 --- ([`internal.build.reads.pipeline`]), so those and the declaration are the walk; [`internal.build.paths`] is an import outside it. `edits`
