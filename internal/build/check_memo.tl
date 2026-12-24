@@ -30,7 +30,8 @@
 --- tool and not from the lists the salts are written from (the core as
 --- [`check_memo.core_name`] names it). So a row stands
 --- only in a checkout whose checking code is the same, whatever a salt leaves
---- out. A kind that `kinds` does not mark is not shared. A run
+--- out. A kind marked `key` is held under its key alone, which names its own code
+--- ([`check_memo.own_salt`]). A kind marked `none` is not shared. A run
 --- shares once it is told the code ([`check_memo.share`], which
 --- [`internal.build.tree_checks`]'s `share_checks` calls for a run of `cosmic fix` over
 --- the whole of cosmic's tree); until then it shares nothing.
@@ -117,6 +118,11 @@ local record check_memo
   salt: function(root: string, files: {string}, version: string): string
   --- [`check_memo.salt`] over the tool `reads` reads ([`check_memo.Reads`]), whose core `core` names; it keeps no digest.
   salt_of: function(root: string, files: {string}, version: string, core: string, reads: Reads): string
+  --- A salt of the bytecode of `modules` alone, as `reads` (by default the running tool) holds each, and of `version`: not
+  --- of what they load, nor of the core. It is for a result that another program made and proved, under a key that spells
+  --- out all that program was given: what `modules` load only fills in that key, so a fault in it that changes the
+  --- key's text changes the key. A tool that cannot name one of them gives a salt no other is.
+  own_salt: function(modules: {string}, version: string, reads?: Reads): string
   --- The SHA-256 of the sources of `modules` and of every module they require, however far, as the projection `db`
   --- holds them (its `imports` and each module's `source_hash`), and of `version`: the code that makes a result, by
   --- its import closure rather than by a list of files, which falls short of what the code loads. A module the
@@ -166,13 +172,22 @@ local kept_bytes <const> = 64 * 1024 * 1024
 --- How long a statement waits on another run's write of the shared file: each is one short transaction.
 local shared_wait_ns <const> = Clock.seconds(2)
 
---- Every kind of check with a memo, and whether checkouts share its rows. A row of any other kind is one of a check
+--- What a kind's rows are shared under: the code that checks and the key, the key alone, or nothing (not shared).
+local enum Held
+  "code"
+  "key"
+  "none"
+end
+
+--- Every kind of check with a memo, and how checkouts share its rows. A row of any other kind is one of a check
 --- that is gone.
-local kinds: {string: boolean} = {
-  ["c"] = true, ["example"] = true, ["laid"] = true, ["laid-c"] = true, ["links"] = true, ["markers"] = true, ["scan"] = true,
-  ["tree-run"] = true,
+local kinds: {string: Held} = {
+  -- Clang's own verdict, whose key names all it stands on (internal.build.c).
+  ["analysis"] = "key",
+  ["c"] = "code", ["example"] = "code", ["laid"] = "code", ["laid-c"] = "code", ["links"] = "code", ["markers"] = "code",
+  ["scan"] = "code", ["tree-run"] = "code",
   -- Its rows hold all of a file's comment text, too much to share (internal.build.fix.read_memo).
-  ["read"] = false,
+  ["read"] = "none",
 }
 
 --- The names of `kinds`, a JSON array for a statement's `json_each`.
@@ -185,6 +200,16 @@ local function listed_kinds(): string
 end
 
 local shared: Shared? = nil
+
+--- The code the shared rows of `kind` are held under in `open`: none for a kind held under its key alone.
+local function code_for(open: Shared, kind: string): string
+  return if kinds[kind] == "key" then "" else open.code end
+end
+
+--- Whether checkouts share the rows of `kind`.
+local function is_shared(kind: string): boolean
+  return kinds[kind] == "code" or kinds[kind] == "key"
+end
 
 --- The keys of each kind this run's [`check_memo.get`] found in a checkout's memo, which [`check_memo.finish`] keeps:
 --- marked used there at once, in one statement, and not by a write of each row as it is read, which was most of what a
@@ -346,7 +371,7 @@ end
 --- there.
 local function owe(kind: string, key: string, value: string)
   local open = shared
-  if open == nil or kinds[kind] ~= true then return end
+  if open == nil or not is_shared(kind) then return end
   local rows: mut {string: string} = open.owed[kind] or {}
   open.owed[kind] = rows
   rows[key] = value
@@ -365,7 +390,7 @@ local function settle(open: Shared, kind: string, now_ns: integer): boolean, Fai
   for _, key in ipairs(keys) do
     local ok, why = db:run("INSERT OR REPLACE INTO " .. shared_table .. " (code, kind, key, value, used_ns) " ..
         "VALUES (?1, ?2, ?3, ?4, ?5)",
-      { { text = open.code }, { text = kind }, { text = key }, { text = rows[key] or "" }, { integer = now_ns } })
+      { { text = code_for(open, kind) }, { text = kind }, { text = key }, { text = rows[key] or "" }, { integer = now_ns } })
     if not ok then return false, why end
   end
   if open.bounded then return true, nil end
@@ -443,9 +468,9 @@ function check_memo.get(db: Sqlite.Handle, kind: string, key: string): string?
   local row = if rows ~= nil then rows[1] else nil end
   if row == nil then
     local open = shared
-    if open == nil or kinds[kind] ~= true then return nil end
+    if open == nil or not is_shared(kind) then return nil end
     local found, why = open.db:rows("SELECT value FROM " .. shared_table ..
-        " WHERE code = ?1 AND kind = ?2 AND key = ?3", { { text = open.code }, { text = kind }, { text = key } })
+        " WHERE code = ?1 AND kind = ?2 AND key = ?3", { { text = code_for(open, kind) }, { text = kind }, { text = key } })
     if found == nil then
       falter(open, why)
       return nil
@@ -668,6 +693,21 @@ end
 
 function check_memo.salt_of(root: string, files: {string}, version: string, core: string, reads: check_memo.Reads): string
   return salted(root, files, version, reads, core)
+end
+
+function check_memo.own_salt(modules: {string}, version: string, reads?: check_memo.Reads): string
+  local tool = reads or TOOL
+  local parts: mut {string} = { version }
+  for _, name in ipairs(modules) do
+    local code, _ = tool.bytecode(name)
+    if code ~= nil then
+      parts[#parts + 1] = name .. " " .. Hash.hex_sha256(code)
+    else
+      unnamed = unnamed + 1
+      parts[#parts + 1] = "unnamed " .. tostring(Clock.now_ns()) .. " " .. tostring(unnamed)
+    end
+  end
+  return Hash.hex_sha256(table.concat(parts, "\0"))
 end
 
 function check_memo.closure_salt(db: Sqlite.Handle, modules: {string}, version: string): string?, string

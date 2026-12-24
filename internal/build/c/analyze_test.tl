@@ -105,6 +105,8 @@ local function test_what_main_checked_is_not_checked_again(tmp: string)
   for _, path in ipairs({ "bin/zig.pin", "ci/cosmic-driver.pin" }) do
     source:hold(tmp, path, assert(Fs.read(root .. "/" .. path)))
   end
+  -- The module of the C checks is the `init.tl` of its directory, which the fixture names by the module alone.
+  source:hold(tmp, "internal/build/c/init.tl", "-- the C checks\n")
   -- What only the analyzer finds, and what every dump finds under the core's warnings.
   source:hold(tmp, "analyzed.c", dereferenced)
   source:hold(tmp, "dumped.c", "int unread(void);\nint unread(void) {\n  int value = 1;\n  return 0;\n}\n")
@@ -134,8 +136,8 @@ local function test_what_main_checked_is_not_checked_again(tmp: string)
   assert(one["analyzed.c"] ~= true, "a changed file was not analyzed")
   assert(one["dumped.c"] ~= true, "what every file refers to was not read again")
   assert(Fs.write(tmp .. "/analyzed.c", dereferenced))
-  -- The rules, the compiler, what every file is held to beside its own reads, and a file that is gone.
-  for _, path in ipairs({ "internal/build/c/rules.tl", "bin/zig.pin", gen_syscalls.targets[1]!.target.header, "vendor/gone.inc" }) do
+  --- Whether a run with a memo of its own, in a tree where `path` is not what it was at the base, passes each file.
+  local function passes_without(path: string): {string: boolean}
     local text = source.files[path]
     if text == nil then
       source.files[path] = ""
@@ -143,7 +145,34 @@ local function test_what_main_checked_is_not_checked_again(tmp: string)
       assert(Fs.write(tmp .. "/" .. path, text .. "\n"))
     end
     local moved = passes(assert(Sqlite.open(":memory:", { writable = true })), true)
-    assert(moved["analyzed.c"] ~= true and moved["dumped.c"] ~= true, "a change to " .. path .. " did not check the files")
-    if text ~= nil then assert(Fs.write(tmp .. "/" .. path, text)) end
+    if text ~= nil then
+      assert(Fs.write(tmp .. "/" .. path, text))
+    else
+      source.files[path] = nil
+    end
+    return moved
   end
+  -- What makes the analyzer's command line and reads its report, what names all it reads, what chooses the files, the
+  -- compiler, and a file that is gone.
+  for _, path in ipairs({ "internal/build/c/init.tl", "internal/build/c/inputs.tl", "internal/build/fix/init.tl",
+      "bin/zig.pin", "vendor/gone.inc" }) do
+    local moved = passes_without(path)
+    assert(moved["analyzed.c"] ~= true and moved["dumped.c"] ~= true, "a change to " .. path .. " did not check the files")
+  end
+  -- The rules, what they load, and what they hold every file to judge the dumps alone.
+  for _, path in ipairs({ "internal/build/c/rules.tl", "cosmic/string.tl", gen_syscalls.targets[1]!.target.header }) do
+    local moved = passes_without(path)
+    assert(moved["analyzed.c"] == true, "a change to " .. path .. " had a file analyzed again")
+    assert(moved["dumped.c"] ~= true, "a change to " .. path .. " did not check the dumps")
+  end
+end
+
+--- A run passes on clang's report that it found nothing: not on one with a finding, one cut short, or none.
+local function test_only_a_whole_report_of_nothing_passes()
+  local empty = '<plist version="1.0">\n<dict>\n <key>diagnostics</key>\n <array>\n </array>\n <key>files</key>\n' ..
+    ' <array>\n </array>\n</dict>\n</plist>\n'
+  assert(c.reports_nothing(empty))
+  assert(not c.reports_nothing(empty:sub(1, -4)))
+  assert(not c.reports_nothing((empty:gsub("<array>", "<array>\n  <dict></dict>", 1))))
+  assert(not c.reports_nothing(""))
 end
