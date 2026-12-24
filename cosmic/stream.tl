@@ -236,8 +236,8 @@ local record Stream
     pending: function(Transform): boolean
   end
 
-  --- What an archive entry is. A zip entry is only ever a "file", a
-  --- "dir" or a "symlink".
+  --- What an archive entry is. A zip entry is a "file", a "dir", a
+  --- "symlink", or "other" for a symlink that is encrypted.
   enum EntryKind
     "file"
     "dir"

@@ -30,9 +30,10 @@ local sums = require("internal.cosmic.compress")
 
 local record Zip
   --- A zip's entry: a [`Stream.ArchiveEntry`] that also says how its body
-  --- is stored. Its `kind` is only ever "file", "dir" or "symlink" (an
-  --- entry whose external attributes say S_IFLNK, whose body is the
-  --- target, also given as `linkpath`); its `mode` comes from the
+  --- is stored. Its `kind` is "file", "dir", "symlink" (an entry whose
+  --- external attributes say S_IFLNK, whose body is the target, also
+  --- given as `linkpath`), or "other" for a symlink whose body is
+  --- encrypted; its `mode` comes from the
   --- external attributes of an entry made by a Unix zip tool; and its
   --- `mtime` is read from the DOS date and time as UTC, to two seconds.
   interface Entry is Stream.ArchiveEntry
@@ -58,6 +59,9 @@ local record Zip
     --- Zip's number for the method: 0 for stored, 8 for deflated, 93
     --- for Zstandard, any other number for a method `method` leaves nil.
     method_number: integer
+    --- Whether the body is encrypted. Such an entry is listed; its `open`
+    --- fails. A symlink's target is its body, so an encrypted one is `other`.
+    encrypted: boolean
     --- The CRC-32 the archive records for the uncompressed body.
     crc32: integer
     --- Where the entry's local file header starts in the file.
@@ -295,11 +299,10 @@ end
 -- reading
 ------------------------------------------------------------------
 
---- The end-of-central-directory record's offset: the earliest
---- signature in the file's last 64 KiB whose comment length runs
---- exactly to the end of the file -- so a comment that itself holds
---- a forged record is not mistaken for the real one -- or, failing
---- that, the last signature found.
+--- The end-of-central-directory record's offset: the last signature in the
+--- file's last 64 KiB. Readers disagree about which record stands where its
+--- comment runs past the end of the file, and where an earlier record's
+--- comment covers it and runs exactly to that end, so both are refused.
 local function find_eocd(bytes: Fs.Positional): (integer) | (nil, Failure)
   local size = bytes.size
   local window = if size < 65557 then size else 65557 end
@@ -307,18 +310,24 @@ local function find_eocd(bytes: Fs.Positional): (integer) | (nil, Failure)
   local chunk, trouble = bytes.read_at(start, window)
   if chunk == nil then return nil, trouble end
   local last: integer?
-  local exact: integer?
+  local covered = false
+  local stop = 0
   local from = 1
   while true do
     local i = chunk:find(EOCD_SIG, from, true)
     if i == nil or i > #chunk - 21 then break end
-    last = i
-    if exact == nil and i + 21 + string.unpack("<I2", chunk, i + 20) == #chunk then exact = i end
+    covered = covered or stop == #chunk
+    last, stop = i, i + 21 + string.unpack("<I2", chunk, i + 20)
     from = i + 1
   end
-  local found = exact or last
-  if found == nil then return refuse("end of central directory record not found") end
-  return start + found - 1
+  if last == nil then return refuse("end of central directory record not found") end
+  if covered then
+    return refuse("the archive's comment holds another end of central directory record")
+  end
+  if stop > #chunk then
+    return refuse("the end of central directory record's comment is cut short")
+  end
+  return start + last - 1
 end
 
 --- `usize`, `csize` and `local_offset` from a central directory
@@ -469,6 +478,7 @@ local HELD_LIMIT <const> = 1 << 16
 --- so one of these serves a whole reader. A small body comes in the
 --- same read as the header.
 local function open_entry(bytes: Fs.Positional, e: Zip.Entry): (Stream.Reader) | (nil, Failure)
+  if e.encrypted then return refuse("the entry is encrypted") end
   local csize = e.compressed_size
   local guess = 30
   if csize <= HELD_LIMIT then guess = 30 + #e.path + EXTRA_SLACK + csize end
@@ -586,7 +596,7 @@ end
 --- What [`next_record`] returns for an entry it was asked only to check.
 local CHECKED: CheckedEntry = {
   path = "", kind = "file", linkpath = "", mode = 0, size = 0, mtime = 0, compressed_size = 0,
-  method = "store", method_number = 0, crc32 = 0, offset = 0,
+  method = "store", method_number = 0, encrypted = false, crc32 = 0, offset = 0,
 }
 
 --- The central directory's next entry, false at its end, or nil and a
@@ -600,7 +610,7 @@ local function next_record(c: Cursor, bare?: boolean):
   if not ok then return nil, trouble end
   local buf, at = c.buf, c.at
   if buf:sub(at, at + 3) ~= CDFH_SIG then return refuse("malformed central directory") end
-  local made_by, _version, _flags, method, mtime_dos, mdate_dos, crc, csize, usize,
+  local made_by, _version, flags, method, mtime_dos, mdate_dos, crc, csize, usize,
     name_len, extra_len, comment_len, _disk, _internal, ext_attrs, local_offset =
     string.unpack(CDFH_FIELDS, buf, at + 4)
   local whole = 46 + name_len + extra_len + comment_len
@@ -622,7 +632,7 @@ local function next_record(c: Cursor, bare?: boolean):
   if (name_len > 0 and buf:byte(name_end) == 47) or unix_type == S_IFDIR then -- '/'
     kind = "dir"
   elseif unix_type == S_IFLNK then
-    kind = "symlink"
+    kind = if (flags & 1) == 0 then "symlink" else "other" end
   end
   -- [`open_reader`]'s first pass checks this too, so an entry with a zip64
   -- value no Lua integer holds (2^63 or more reads negative) is refused
@@ -676,6 +686,7 @@ local function next_record(c: Cursor, bare?: boolean):
     compressed_size = csize,
     method = METHOD_NAMES[method],
     method_number = method,
+    encrypted = (flags & 1) ~= 0,
     crc32 = crc,
     mode = mode,
     mtime = dos_to_unix(mdate_dos, mtime_dos),
@@ -818,6 +829,11 @@ local function open_reader(bytes: Fs.Positional, closer: function(): (true) | (n
   if cd_offset < 0 or cd_size < 0 or cd_offset > cd_limit or cd_size > cd_limit - cd_offset then
     return refuse("central directory (offset " .. tostring(cd_offset) .. ", " ..
         String.counted(cd_size, "byte") .. ") lies outside the file")
+  end
+  -- Some readers look for the directory at its stated offset, others at its size ahead of the end record.
+  if cd_offset + cd_size ~= cd_limit then
+    return refuse("central directory (offset " .. tostring(cd_offset) .. ", " ..
+        String.counted(cd_size, "byte") .. ") does not end at its end record, at " .. tostring(cd_limit))
   end
   if total < 0 or total > cd_size // 46 then
     return refuse(String.counted(total, "entry", "entries") .. " cannot fit a " .. tostring(cd_size) ..
