@@ -11,6 +11,8 @@ const SEEN={content:`(()=>{const real=visualViewport,to=new EventTarget();let ke
  // The keyboard as iOS 26 tells of it: 511 px are seen, moved down by 301, and its bar covers the last 58 of them.
  await t.p.evaluate(()=>keyboard(511,301));await t.p.waitForTimeout(200);await shot(2);
  let b=await t.p.locator('#desk').boundingBox();assert.deepEqual([b.y,b.height],[301,451]);b=await box('.live');assert(b.y>=301&&b.y+b.height<=301+511-58,'the prompt is seen: '+JSON.stringify(b));
+ // Who has scrolled back stays there when the page moves or is touched.
+ await t.p.evaluate(()=>{document.querySelector('.term').scrollTop=0;keyboard(511,290)});await t.p.locator('.term').click({position:{x:200,y:60}});assert.equal(await t.p.evaluate(()=>document.querySelector('.term').scrollTop),0);
  await t.p.evaluate(()=>keyboard(0));await t.p.waitForTimeout(100);
  b=await t.p.locator('#desk').boundingBox();assert.equal(b.y,0);assert.equal(b.height,812);
  console.log('phone ok');await t.ctx.close()})().catch(e=>{console.log(e);process.exit(1)});

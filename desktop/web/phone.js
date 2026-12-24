@@ -16,19 +16,22 @@ export function phone(desk) {
   if (!seen) return;
   // iOS makes the page larger when a field with small letters is typed in. This stops that, and not the fingers' own zoom.
   if (IOS) document.querySelector('meta[name=viewport]').content += ', maximum-scale=1';
+  let last = '100%';
   const fit = () => {
     if (seen.scale > 1.01) return;
-    const open = PHONE.matches && document.documentElement.clientHeight - seen.height > KEYBOARD_LEAST;
+    const open = PHONE.matches && document.documentElement.clientHeight - seen.height > KEYBOARD_LEAST, now = open ? seen.height - BAR + 'px' : '100%';
     document.body.classList.toggle('typing', open);
-    // iOS may leave an offset behind when the keyboard goes, so none counts then.
     desk.style.setProperty('--seen-top', open ? seen.offsetTop + 'px' : '0px');
-    desk.style.setProperty('--seen', open ? seen.height - BAR + 'px' : '100%');
-    if (open && seen.offsetTop > 0) scrollTo(0, 0);
-    const terminal = document.activeElement?.closest('.term');
+    desk.style.setProperty('--seen', now);
+    // iOS moves the page to show the field, and may leave it moved when the keyboard goes.
+    if (seen.offsetTop > 0 || scrollY > 0) scrollTo(0, 0);
+    // Not at other times: who has scrolled back reads there.
+    const terminal = open && now !== last && document.activeElement?.closest('.term');
     if (terminal) terminal.scrollTop = terminal.scrollHeight;
+    last = now;
   };
   for (const what of ['resize', 'scroll']) seen.addEventListener(what, fit);
   PHONE.addEventListener('change', fit);
-  addEventListener('focusin', fit);
+  addEventListener('resize', fit);
   fit();
 }
