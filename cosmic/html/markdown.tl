@@ -27,7 +27,8 @@
 --- - A link around several blocks goes on the first, and one in a `<pre>` is left out. So is emphasis where Markdown
 ---   could not read it back.
 ---
---- Each line of a list or a quote repeats what opens it, so a page made for it can be some 50 times as long in Markdown.
+--- Each line of a list or a quote repeats what opens it, so a page made for it can be some 100 times as long in Markdown.
+--- The URLs, which a long `<base>` repeats, are at most 10 MB.
 ---
 --- The dialect is CommonMark with the tables and `~~` of GFM, which [`cosmic.markdown`] reads too.
 --- @public
@@ -163,7 +164,8 @@ local function class_of(bytes: string): Class
   for _, letter in ipairs(LETTERS) do
     if bytes:find(letter) ~= nil then return "letter" end
   end
-  return if first < 128 then "mark" else "other" end
+  -- A control character is neither a space nor punctuation.
+  return if bytes:find("^%p") ~= nil then "mark" else "other" end
 end
 
 local function first_class(text: string): Class
@@ -971,9 +973,12 @@ function HtmlMarkdown.write(node: HtmlTree.Element | HtmlTree.Document, opts?: H
   local base = if opts ~= nil then opts.base else nil end
   for _, own in ipairs(HtmlTree.elements(node, "base")) do
     -- The first with a URL is the one that counts.
-    if own.attributes["href"] ~= nil then
+    if own.namespace == "html" and own.attributes["href"] ~= nil then
       local href = target(own.attributes["href"], base)
-      if href ~= nil and (base ~= nil or href:find("^%a[%w+.-]*:") ~= nil) then base = href end
+      if href ~= nil and (base ~= nil or href:find("^%a[%w+.-]*:") ~= nil) then
+        -- Without the `\` for a reader of Markdown.
+        base = href:gsub("\\&", "&")
+      end
       break
     end
   end

@@ -27,7 +27,7 @@ local function test_blocks()
     { "<blockquote>a<p>b<blockquote>c</blockquote></blockquote>d", "> a\n>\n> b\n>\n> > c\n\nd" },
     { "<dl><dt>t<dd>d</dl>", "t\n\nd" },
     { "<title>t</title><script>s</script><p hidden>h</p><!-- c -->v", "v" },
-    { "a&nbsp;&nbsp;b\u{2003}c", "a b c" },
+    { "a&nbsp;&nbsp;b\u{2003}c&#x2028;d\u{85}e", "a b c d e" },
     { "<pre>a\n  b ```\n</pre>", "````\na\n  b ```\n````" },
     { "<pre><code class='x language-lua'>x = 1</code></pre>", "```lua\nx = 1\n```" },
     { "<pre>  \n</pre>", "" },
@@ -47,6 +47,7 @@ local function test_emphasis_is_left_out_where_it_would_not_be_read_back()
     { "<b>a<i>.b</i></b>", "**a.b**" },
     -- Readers differ on whether an Arabic comma is punctuation; none takes a letter for it.
     { "<b>x\u{60C}</b>y <b>\u{6211}</b>\u{4F60}", "x\u{60C}y **\u{6211}**\u{4F60}" },
+    { "<b>x.</b>&#1;y <b>x.</b>, y", "x.\1y **x.**, y" },
     { "<b><i>a</i>x <i><s>.b</s></i></b>", "***a*x .b**" },
   })
 end
@@ -99,6 +100,8 @@ local function test_a_base_makes_relative_links_whole()
   assert(written("<base href=javascript:x><a href=b>x</a>", "https://e.com/") == "[x](https://e.com/b)")
   -- The first with a URL counts, and a base of another kind makes no links.
   assert(written("<base target=t><base href=http://f.org/><base href=http://g.org/><a href=b>x</a>") == "[x](http://f.org/b)")
+  assert(written("<base href='http://e.com/a&amp;copy;/'><a href=b>x</a>") == "[x](http://e.com/a\\&copy;/b)")
+  assert(written("<svg><base href=http://f.org/></svg><a href=b>x</a>") == "[x](b)")
   assert(written("<base href=/r/><a href=b>x</a>") == "[x](b)")
   assert(written("<a href=b>x</a>", "file:///home/x") == "x")
 end
