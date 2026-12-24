@@ -45,6 +45,13 @@ that this host cannot hold fails the start.
   is not checked. the relay may ask the caller about a target that no grant
   names (`ask_connect`): a yes opens that host and port as a grant of the
   name does, and the same address checks hold.
+- **credentials**: a `credential` grant names a variable of the caller
+  and one host. the program gets a placeholder. the relay sends the
+  program's plain request over TLS to that host alone, and puts the
+  secret in the placeholder's place in an `Authorization` or `X-Api-Key`
+  header ([`internal/cosmic/relay_credential.tl`]). it follows no
+  redirect, and puts the placeholder back where a reply holds the
+  secret.
 - **environment and descriptors**: it gets the variables and descriptors
   the start gives it, and no others. what a descriptor names is reached
   whatever the grants say.
@@ -70,6 +77,11 @@ parts of a policy that a running process can take on. `cosmic run` and
   by skipping those bytes as TLS records. so it does not see an upgrade
   such as STARTTLS, and it cuts a plaintext connection whose bytes hold a
   whole hello at such a place.
+- **a credential's host is trusted with it.** a program may do at that
+  host all that the secret allows, such as make a new token there. a
+  host that sends the secret back in another form (base64 or JSON
+  escapes, or a part of it) gives it to the program. other programs of
+  the caller's user may read it from the caller's own environment.
 - **an upstream proxy resolves names itself.** where the caller sets
   `https_proxy`, the relay connects to that proxy, and cannot check the
   address a name leads to. a grant of `*` may then reach the hosts of
@@ -272,5 +284,6 @@ stand. a change to the sandbox asks for a macOS run before it lands
 [`HeldRun.run`]: ../cosmic/sandbox/held_run.tl
 [`Http.minimal_roots`]: ../cosmic/http/init.tl
 [`internal/build/declared_key.tl`]: ../internal/build/declared_key.tl
+[`internal/cosmic/relay_credential.tl`]: ../internal/cosmic/relay_credential.tl
 [`internal/cosmic/relay_server.tl`]: ../internal/cosmic/relay_server.tl
 [`Sandbox.restrict`]: ../cosmic/sandbox/init.tl

@@ -14,6 +14,7 @@ local type Seatbelt = require("cosmic.sandbox.seatbelt")
 -- for a terminal on macOS), not here, so a program that starts children with no policy loads none of them.
 local sys = require("cosmic.sys")
 local type TsStatus = require("cosmic.tailscale.node")
+local type RelayConfig = require("internal.cosmic.relay_config")
 local type raw_process = require("internal.cosmic.process")
 local holders = require("internal.cosmic.holders")
 local raw = require("internal.cosmic.process")
@@ -73,6 +74,8 @@ local record Held
   --- The policy's `connect` targets, which the network relay serves; nil
   --- for a policy with none, which starts no relay.
   relay?: {string}
+  --- The secrets the relay puts in; nil or empty for none.
+  credentials?: {RelayConfig.Credential}
   --- The status of the start's tailnet node, which its targets were
   --- resolved by and its routes are planned by; nil where it has none.
   tailnet_status?: TsStatus.Status
@@ -87,6 +90,7 @@ local record Hold
   type Held = Held
   holds_by_seatbelt: function(): boolean
   RELAY_MAIN: string
+  RELAY_CREDENTIAL_MAIN: string
 end
 
 --- The most grants spawn takes (`GRANT_MAX` in core/sandbox.h, which is
@@ -1099,10 +1103,13 @@ end
 function Hold.reserved_by_relay(merged: Rules.Policy): string
   local Sandbox = require("cosmic.sandbox")
   local setup = merged.setup or {}
-  if #Sandbox.connects(merged) == 0 then return "" end
+  if not Sandbox.relayed(merged) then return "" end
   local variables: mut {string} = {}
   for _, name in ipairs(Sandbox.env(merged)) do
     variables[#variables + 1] = name
+  end
+  for _, grant in ipairs(Sandbox.credentials(merged)) do
+    variables[#variables + 1] = grant.credential
   end
   for name, _ in pairs(setup.set_env or {}) do
     variables[#variables + 1] = name
@@ -1110,9 +1117,8 @@ function Hold.reserved_by_relay(merged: Rules.Policy): string
   table.sort(variables)
   local reserved = require("internal.cosmic.relay_config").reserved(variables)
   if reserved == "" then return "" end
-  return "sandbox: " .. reserved .. " is set by the relay that serves connect \"" ..
-    Sandbox.connects(merged)[1] .. "\" (the proxy variables point the program at it), so the policy " .. -- checked: nil_not_allowed
-    "may not name it in env or set_env"
+  return "sandbox: " .. reserved .. " is set by the relay that serves the policy's connect and credential " ..
+    "grants (the proxy variables point the program at it), so the policy may not name it in env, set_env or credential"
 end
 
 local function holds_by_seatbelt(): boolean return require("cosmic.sandbox").on_macos() end
@@ -1273,5 +1279,9 @@ end
 --- (it and what it requires start children through this one).
 local RELAY_MAIN <const> = "internal.cosmic.relay_main"
 Hold.RELAY_MAIN = RELAY_MAIN
+
+--- The same for a policy with a `credential` grant.
+local RELAY_CREDENTIAL_MAIN <const> = "internal.cosmic.relay_credential_main"
+Hold.RELAY_CREDENTIAL_MAIN = RELAY_CREDENTIAL_MAIN
 
 return Hold

@@ -118,6 +118,7 @@ local Hold = require("cosmic.child.hold")
 local type Held = Hold.Held
 local type MappedUser = Hold.MappedUser
 local RELAY_MAIN = Hold.RELAY_MAIN
+local RELAY_CREDENTIAL_MAIN = Hold.RELAY_CREDENTIAL_MAIN
 --- The most grants spawn takes, as hold.tl counts them (`GRANT_MAX` in
 --- core/sandbox.h, which is `UNVEIL_MAX`).
 local MAX_GRANTS <const> = raw.UNVEIL_MAX
@@ -482,6 +483,11 @@ local record Options
   ---   `tailscale`, whose daemon cannot be asked, whose node is not
   ---   running, or one of whose targets names no peer fails, naming the
   ---   target.
+  --- - `credential` ([`Sandbox.Credential`]) gives the child what
+  ---   `connect` gives it, below, and a placeholder in the variable's
+  ---   place: the relay, not the child, holds the value. The start fails
+  ---   where the variable is not set, is shorter than 16 bytes or holds a
+  ---   space, or where `env` or `set_env` names it too;
   --- - `connect` gives the child a network namespace of its own, with
   ---   its loopback up and inet sockets, whose only way out is the network
   ---   relay this start runs: a process of this
@@ -2941,6 +2947,19 @@ local function given_env(merged: Rules.Policy): mut {string:string}
   return env
 end
 
+--- The secrets of `merged`'s `credential` grants, each variable's
+--- placeholder put in `env`, the program's; none where it has no such
+--- grant. Nil and why where one cannot be had.
+local function credentials_of(merged: Rules.Policy, env: mut {string:string}): {RelayConfig.Credential}?, string
+  if #require("cosmic.sandbox").credentials(merged) == 0 then return {}, "" end
+  local held, why = require("internal.cosmic.relay_start").credentials(merged)
+  if held == nil then return nil, why end
+  for _, one in ipairs(held) do
+    env[one.name] = one.placeholder
+  end
+  return held, ""
+end
+
 --- The argv that runs `argv` as a relaunch of its core, which adds the
 --- relaunch's environment to `env`. A file it runs is run as
 --- `--standalone`, writing no build directory, which its user may have none
@@ -3361,7 +3380,7 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
   local resolved, unresolved = tailnet_merged(joined, opts)
   if resolved == nil then return nil, unresolved end
   local merged = resolved.merged
-  local relayed = #require("cosmic.sandbox").connects(merged) > 0 or opts.ask_connect ~= nil
+  local relayed = require("cosmic.sandbox").relayed(merged) or opts.ask_connect ~= nil
   if not relayed and opts.routes ~= nil and next(opts.routes) ~= nil then
     return unfit(UNRELAYED_ROUTES)
   end
@@ -3531,6 +3550,8 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
   local reruns = core_grant ~= nil and reruns_core(merged, core_grant, base)
   local grants, layer, unix = grants_of(merged, base, file, core_grant, reruns, relaunch, root)
   local env = given_env(merged)
+  local credentials, untold = credentials_of(merged, env)
+  if credentials == nil then return unfit(untold) end
   if relayed then
     for name, value in pairs(require("internal.cosmic.relay_config").proxy_env(require("cosmic.sandbox").loopback(merged), nil, nil, require("cosmic.sandbox").connects(merged))) do
       env[name] = value
@@ -3607,7 +3628,7 @@ local function held_to(argv: {string}, opts: Options, policy: Rules.Policy, onli
     layer = if boots then layer else nil end,
     sandbox = sandbox, cwd = if file then base else nil end, user = user, drop = drop, nests = nest,
     argv = run_argv, fds = if relaunch ~= nil then relaunch.fds else nil end,
-    relay = if relayed then require("cosmic.sandbox").connects(merged) else nil end, tailnet_status = resolved.status }
+    relay = if relayed then require("cosmic.sandbox").connects(merged) else nil end, credentials = credentials, tailnet_status = resolved.status }
 end
 
 --- A policy's start on macOS: the profile [`Seatbelt.compile`] makes of
@@ -3632,7 +3653,7 @@ local function held_by_seatbelt(argv: {string}, opts: Options, policy: Rules.Pol
   local merged = resolved.merged
   -- The profile holds the addresses the tailnet targets resolved to.
   policy = require("cosmic.sandbox.tailnet").applied(policy, merged)
-  local relayed = #require("cosmic.sandbox").connects(merged) > 0 or opts.ask_connect ~= nil
+  local relayed = require("cosmic.sandbox").relayed(merged) or opts.ask_connect ~= nil
   if not relayed and opts.routes ~= nil and next(opts.routes) ~= nil then
     return unfit(UNRELAYED_ROUTES)
   end
@@ -3754,6 +3775,8 @@ local function held_by_seatbelt(argv: {string}, opts: Options, policy: Rules.Pol
   local missing = ungranted(files, require("cosmic.sandbox").paths(merged), opts.cwd)
   if missing ~= "" then return unplanned(missing) end
   local env = given_env(merged)
+  local secrets, untold = credentials_of(merged, env)
+  if secrets == nil then return unfit(untold) end
   if sdkroot ~= nil then env["SDKROOT"] = sdkroot end
   -- The profile lets a program stat its directory but not read it, which getcwd(3) needs where nothing grants it:
   -- a shell (bash as /bin/sh) started there prints "shell-init: error retrieving current directory". A shell takes
@@ -3781,7 +3804,7 @@ local function held_by_seatbelt(argv: {string}, opts: Options, policy: Rules.Pol
   return { path = path, env = env, tmp = "", wants_tmp = setup_of(merged).tmp, tmp_parameter = profile.tmp, -- checked: nil_not_allowed*2
     keeps_tmpdir = tmpdir_kept(merged, false),
     sandbox = sandbox, nests = false, seatbelt = true, argv = run_argv,
-    fds = if relaunch ~= nil then relaunch.fds else nil end, relay = if relayed then require("cosmic.sandbox").connects(merged) else nil end, tailnet_status = resolved.status,
+    fds = if relaunch ~= nil then relaunch.fds else nil end, relay = if relayed then require("cosmic.sandbox").connects(merged) else nil end, credentials = secrets, tailnet_status = resolved.status,
     seatbelt_policy = policy, seatbelt_options = options }
 end
 
@@ -3848,16 +3871,16 @@ local record RelayProgram
   digest: string
 end
 
---- Seals [`RELAY_MAIN`] and what it requires into a directory of its own,
+--- Seals `main` ([`RELAY_MAIN`], or [`RELAY_CREDENTIAL_MAIN`]) and what it requires into a directory of its own,
 --- which the user a root caller's program runs as can search and read
 --- (the 0700 one [`Fs.mkdtemp`] makes is shut to it, and its parents are
 --- TMPDIR's, which the start says if they are too). The start removes it once
 --- the relay has opened the database, before the program exists. Nil and why where this
 --- program does not carry the module or the database cannot be written.
-local function seal_relay(): RelayProgram?, string
-  local found, names = pcall(Store.closure, { RELAY_MAIN })
+local function seal_relay(main: string): RelayProgram?, string
+  local found, names = pcall(Store.closure, { main })
   if not found or not names is {string} then -- checked: is_on_record
-    return nil, "this program does not carry " .. RELAY_MAIN .. ", the relay's program (" ..
+    return nil, "this program does not carry " .. main .. ", the relay's program (" ..
       (tostring(names):gsub("^.-:%d+: ", "")) .. "): a policy with connect needs a program that has it"
   end
   local made, dir_trouble = Fs.mkdtemp("cosmic-relay-")
@@ -3870,13 +3893,14 @@ local function seal_relay(): RelayProgram?, string
   local searchable, search_trouble = sys.chmod(dir, 0x1ed)
   if not searchable then return fail(dir .. ": " .. search_trouble) end
   local path = dir .. "/relay.db"
-  -- Without the CA roots, which its closure calls for: a relay passes bytes on and checks no peer.
+  -- Without the CA roots, which its closure calls for: a relay passes bytes on and checks no peer, or is
+  -- told whom to trust ([`RelayConfig.Config`]'s `trust`).
   local sealed, digest, seal_trouble = pcall(function(): string?, string
-    local sealed_digest, why = Store.seal(names, path, { main = RELAY_MAIN, data = false })
+    local sealed_digest, why = Store.seal(names, path, { main = main, data = false })
     if sealed_digest == nil then return nil, tostring(why) end
     return sealed_digest, ""
   end)
-  if not sealed then return fail(RELAY_MAIN .. ": " .. (tostring(digest):gsub("^.-:%d+: ", ""))) end
+  if not sealed then return fail(main .. ": " .. (tostring(digest):gsub("^.-:%d+: ", ""))) end
   if not digest is string then return fail(path .. ": " .. tostring(seal_trouble)) end
   local shared, share_trouble = sys.chmod(path, 0x1a4)
   if not shared then return fail(path .. ": " .. share_trouble) end
@@ -3940,7 +3964,8 @@ end
 --- under Seatbelt (`seatbelt`), the listeners on the host's loopback and a
 --- token too. Nil and why, with nothing left running, where it
 --- cannot have them.
-local function prepare_relay(connect: {string}, opts: Options, status: TsStatus.Status?, seatbelt: boolean): RelayPrep?, string
+local function prepare_relay(connect: {string}, opts: Options, status: TsStatus.Status?, seatbelt: boolean,
+                             credentials: {RelayConfig.Credential}): RelayPrep?, string
   local Relay = require("internal.cosmic.relay_config")
   local RelayStarter = require("internal.cosmic.relay_start")
   -- A descriptor given as the relay's log is the relay's standard error, on
@@ -3959,6 +3984,12 @@ local function prepare_relay(connect: {string}, opts: Options, status: TsStatus.
   end
   -- The host's own addresses are read once, here: an address the host gains
   -- while the program runs is not refused by this relay.
+  local trust: string? = nil
+  if #credentials > 0 then
+    local pem, trust_trouble = RelayStarter.trust()
+    if pem == nil then return nil, trust_trouble end
+    trust = pem
+  end
   local addresses, address_trouble = Relay.host_addresses()
   if addresses == nil then return nil, address_trouble end
   local token: string?
@@ -3967,7 +3998,7 @@ local function prepare_relay(connect: {string}, opts: Options, status: TsStatus.
     if drawn == nil then return nil, token_trouble end
     token = drawn
   end
-  local program, seal_trouble = seal_relay()
+  local program, seal_trouble = seal_relay(if #credentials > 0 then RELAY_CREDENTIAL_MAIN else RELAY_MAIN end)
   if program == nil then return nil, seal_trouble end
   local handover, handover_trouble = RelayStarter.handover(connect, addresses)
   if handover == nil then
@@ -3988,6 +4019,7 @@ local function prepare_relay(connect: {string}, opts: Options, status: TsStatus.
   local config = handover.config
   config.log = if log == "null" then "null" else "stderr" end
   config.token = token
+  if trust ~= nil then config.credentials, config.trust = credentials, trust end
   -- `program.digest` is the hex SHA-256 [`Store.seal`] hashed the file to,
   -- which is what `$.database.sha256` holds; [`Rules.union`] checks it anyway.
   local policy = RelayStarter.policy(program.path, program.digest, seatbelt)
@@ -4172,7 +4204,7 @@ local function start_relay(held: Held, opts: Options,
     -- The relay starts first on the listening sockets the preparation
     -- bound, opens its database, which is then removed, and serves before
     -- the program exists, whose profile and environment name its port.
-    local made, relay_trouble = prepare_relay(held_relay, opts, held.tailnet_status, true)
+    local made, relay_trouble = prepare_relay(held_relay, opts, held.tailnet_status, true, held.credentials or {})
     if made == nil then
       return nil, relay_trouble
     end
@@ -4224,7 +4256,7 @@ local function start_relay(held: Held, opts: Options,
     -- exists: the database is then removed, so no program can swap it
     -- while the relay opens it. The relay waits for the program's
     -- listeners on its end of this channel.
-    local made, relay_trouble = prepare_relay(held_relay, opts, held.tailnet_status, false)
+    local made, relay_trouble = prepare_relay(held_relay, opts, held.tailnet_status, false, held.credentials or {})
     if made == nil then
       return nil, relay_trouble
     end
@@ -4719,13 +4751,17 @@ function Child.layers(argv: {string}, opts: Options): (Rules.Layers) | (nil, Fai
     if not unveiled then namespaces[#namespaces + 1] = "user" end
     namespaces[#namespaces + 1] = "net"
   end
+  local credentials: mut {string} = {}
+  for _, one in ipairs(held.credentials or {}) do
+    credentials[#credentials + 1] = one.name .. "@" .. one.host
+  end
   local rlimits: mut {string:integer} = {}
   for name, value in pairs(sandbox.rlimits or {}) do
     rlimits[name] = value
   end
   return {
     landlock = landlock, boot = boot, calls = calls, exec_refused = not runs,
-    sockets = sockets, namespaces = namespaces, root = sandbox.unveil ~= nil, relay = held.relay or {},
+    sockets = sockets, namespaces = namespaces, root = sandbox.unveil ~= nil, relay = held.relay or {}, credentials = credentials,
     loopback = SandboxRules.loopback(merged), rlimits = rlimits,
   }
 end

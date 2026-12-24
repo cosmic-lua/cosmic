@@ -36,6 +36,9 @@ local Address = require("cosmic.relay.address")
 local Ip = require("internal.cosmic.ip")
 local Resolv = require("internal.cosmic.relay_resolv")
 local type rules = require("cosmic.sandbox")
+local rules_of = require("cosmic.sandbox")
+local Codec = require("cosmic.codec")
+local Trust = require("internal.cosmic.trust")
 local String = require("cosmic.string")
 local sys = require("cosmic.sys")
 
@@ -149,6 +152,63 @@ function relay.loopback_listeners(): relay.Loopback?, string
   end
   return nil, "no port of 127.0.0.1 the kernel chose was free on ::1 too, in " ..
     String.counted(LOOPBACK_TRIES, "try", "tries") .. ": " .. last
+end
+
+--- The bounds of a secret's length: a shorter one could be found in a reply by chance.
+local SECRET_LEAST <const>, SECRET_MOST <const> = 16, 8192
+
+--- The secrets of `merged`'s `credential` grants, read from this process's
+--- environment, each variable's with one new placeholder of the same
+--- length. Nil and why where a variable is not set, holds what no header
+--- carries, or is given to the program by another field too.
+--- @param merged rules.Policy The merged policy
+--- @return {Config.Credential}|nil One for each grant, in its order
+--- @return string Why the start cannot go on, "" otherwise
+function relay.credentials(merged: rules.Policy): {Config.Credential}?, string
+  local out: mut {Config.Credential} = {}
+  local placeholders: mut {string: string} = {}
+  for _, grant in ipairs(rules_of.credentials(merged)) do
+    local name = grant.credential
+    local about = "credential " .. name
+    local passed = (merged.setup or {}).set_env or {}
+    local known = passed[name] ~= nil
+    for _, other in ipairs(rules_of.env(merged)) do
+      if other == name then known = true end
+    end
+    if known then
+      return nil, about .. ": env or set_env gives the program " .. name .. " too, where it is to have a placeholder"
+    end
+    local value = sys.getenv(name)
+    if value == nil or value == "" then
+      return nil, about .. ": " .. name .. " is not set in this process's environment"
+    end
+    if #value < SECRET_LEAST or #value > SECRET_MOST or value:find("[^!-~]") ~= nil then
+      return nil, about .. ": the value of " .. name .. " is not " .. tostring(SECRET_LEAST) .. " to " ..
+        tostring(SECRET_MOST) .. " bytes of visible ASCII with no space or newline, as a header carries it"
+    end
+    local placeholder = placeholders[name]
+    if placeholder == nil then
+      local bytes, why = sys.entropy((#value + 1) // 2)
+      if bytes == nil then return nil, about .. ": " .. why end
+      placeholder = Codec.hex(bytes):sub(1, #value)
+      placeholders[name] = placeholder
+    end
+    out[#out + 1] = { name = name, host = grant.host, placeholder = placeholder, value = value }
+  end
+  return out, ""
+end
+
+--- The PEM of the certificates this process trusts: the roots
+--- [`cosmic.http`] takes with no `roots` named, and those `$SSL_CERT_FILE`
+--- names. Nil and why where they cannot be read.
+--- @return string|nil The PEM
+--- @return string Why there is none, "" otherwise
+function relay.trust(): string?, string
+  local roots, why = Trust.default_roots("credential")
+  if roots == nil then return nil, why end
+  local chosen, untold = Trust.chosen(roots, nil, "credential", 1)
+  if chosen == nil then return nil, untold end
+  return Trust.pem(chosen, "credential")
 end
 
 --- The addresses of `up`'s host, resolved now and once, as the system's

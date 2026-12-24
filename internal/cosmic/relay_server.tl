@@ -137,6 +137,8 @@ local Poll = require("cosmic.poll")
 local Front = require("internal.cosmic.proxy_front")
 local Tunnel = require("internal.cosmic.tunnel")
 local Config = require("internal.cosmic.relay_config")
+local type Credential = require("internal.cosmic.relay_credential")
+local Failure = require("cosmic.failure")
 local type RelayRoute = require("internal.cosmic.relay_route")
 local Wire = require("internal.cosmic.relay_wire")
 local Address = require("cosmic.relay.address")
@@ -225,6 +227,14 @@ local record Relay
     route?: Route
     --- What is asked about a target no grant matches; nil to refuse it.
     ask?: Ask
+    --- The secrets of the policy's `credential` grants: a request to port
+    --- 80 of the host of one is `exchange`'s, at its port 443. Nil for none.
+    credentials?: {Config.Credential}
+    --- The PEM such a host is verified against; needed with `credentials`.
+    trust?: string
+    --- [`internal.cosmic.relay_credential`]'s, needed with `credentials`: given, so that a relay with none does
+    --- not carry an HTTP client.
+    exchange?: function(client: Net.Conn, first: string, to: Credential.To): string
     --- The resolver's options ([`Net.ResolveOptions`]): `servers` and
     --- `hosts_file`, which are the trusted caller's own; nil for the
     --- system's. Its `timeout_ns` is [`Timeouts.resolve`]'s.
@@ -385,6 +395,8 @@ end
 local record Running
   spec: Relay.Spec
   names: {NameGrant}
+  --- Where a request to port 80 of each host of a credential grant goes, by the host.
+  mut credentials: {string: Credential.To}
   --- The routed targets that match names.
   routed_names: {NameGrant}
   own: {{integer}}
@@ -837,6 +849,86 @@ local function approved(run: Running, req: Request): string?, string
   return " (approved once)", ""
 end
 
+--- What [`reach`] made: a connection, or why there is none.
+local record Reach
+  conn?: Net.Conn
+  --- What an upstream proxy sent after its answer.
+  first: string
+  --- How it was reached, for the log.
+  how: string
+  refused?: Front.Refusal
+end
+
+--- Connects to `host` at `port`, granted already, as steps 3 and 4 say: at
+--- its own addresses, or through the upstream `through`. `hold` is given
+--- the connection as soon as there is one, so that `stop` closes it.
+local function reach(run: Running, host: string, kind: Wire.Kind, port: integer, through: Relay.Upstream?,
+                     hold: function(conn: Net.Conn)): Reach
+  local function no(why: Front.Refusal): Reach
+    return { first = "", how = "", refused = why }
+  end
+  local shown = target(host, port)
+  if through == nil then
+    local found = address_of(run, host, kind, port)
+    local refused = found.refused
+    if refused ~= nil then return no(refused) end
+    local conn, trouble = run.spec.connect(host, found.addresses, port, run.timeouts.connect)
+    if conn == nil then return no(connect_failure(shown, trouble, "")) end
+    hold(conn)
+    return { conn = conn, first = "", how = "via " .. reached(conn, found.addresses, port) }
+  end
+  local up = through
+  local found = address_of(run, up.host, "name", up.port, true)
+  local refused = found.refused
+  if refused ~= nil then return no(refused) end
+  local deadline = Clock.monotonic_ns() + run.timeouts.connect
+  local conn, trouble = run.spec.connect(up.host, found.addresses, up.port, run.timeouts.connect)
+  if conn == nil then
+    return no(connect_failure(target(up.host, up.port), trouble, "the upstream proxy "))
+  end
+  hold(conn)
+  local authorization = up.authorization
+  local ask = ("CONNECT %s HTTP/1.1\r\nHost: %s\r\n%s\r\n"):format(shown, shown,
+    if authorization ~= nil then ("Proxy-Authorization: " .. authorization .. "\r\n") else "" end)
+  local rest, bad = upstream_connect(conn, ask, deadline, run.timeouts.connect)
+  if rest == nil then
+    local _, _ = conn:close()
+    return no(refusal(bad, 502, "failure"))
+  end
+  return { conn = conn, first = rest,
+    how = ("through the upstream proxy %s, which resolves %s"):format(reached(conn, found.addresses, up.port), host) }
+end
+
+--- What the relay holds for each host of a credential grant, by the host.
+local function credential_hosts(run: Running): {string: Credential.To}
+  local out: mut {string: Credential.To} = {}
+  for _, one in ipairs(run.spec.credentials or {}) do
+    local to = out[one.host]
+    if to ~= nil then
+      to.held[#to.held + 1] = one
+    else
+      out[one.host] = { host = one.host, held = { one }, trust = assert(run.spec.trust),
+        head_ns = run.timeouts.head, idle_ns = run.timeouts.idle,
+        dial = function(host: string, port: integer): (Net.Conn) | (nil, Failure)
+          local through = run.spec.upstream
+          if through ~= nil and bypasses(through.no_proxy, host, port) then through = nil end
+          if through ~= nil and loopback_name(host) then
+            return nil, Failure.new(host .. " would name the upstream proxy's own host")
+          end
+          local got = reach(run, host, "name", port, through, function(_: Net.Conn) end)
+          local conn = got.conn
+          if conn == nil then return nil, Failure.new(assert(got.refused).reason) end
+          if got.first ~= "" then
+            local _, _ = conn:close()
+            return nil, Failure.new("the upstream proxy sent bytes before the TLS handshake")
+          end
+          return conn
+        end }
+    end
+  end
+  return out
+end
+
 --- Serves one accepted connection. `over` is why it is refused outright, or
 --- "" when it is counted already; nil where it is counted once it has
 --- authenticated.
@@ -900,6 +992,18 @@ local function serve_connection(run: Running, protocol: string, client: Net.Conn
     reject(refusal(admission_over, 503, "failure"))
     return
   end
+  -- A credential's host at http's port: the relay makes the request itself, over TLS, whatever `grants` say of it.
+  local to = if req.kind == "name" and req.port == 80 then run.credentials[req.host] else nil end
+  local exchange = run.spec.exchange
+  if to ~= nil and exchange ~= nil then
+    if not plain and not Front.accept(client, spoken, run.timeouts.head) then return end
+    local line = "ended with the program"
+    -- `stop`, and the program's going, end it.
+    local _ = waited(run, function() line = exchange(client, req.leftover, to) end, nil, client)
+    run.log(("#%d %s %s: %s"):format(id, req.protocol, shown, line))
+    Front.close_refused(client)
+    return
+  end
   -- Step 2: the grants, before anything is resolved.
   local through = run.spec.upstream
   if through ~= nil and (bypasses(through.no_proxy, req.host, req.port)) then through = nil end
@@ -940,46 +1044,16 @@ local function serve_connection(run: Running, protocol: string, client: Net.Conn
     end
     run.live[id] = { client, conn }
     far, how = conn, "routed by the sandbox's starter"
-  elseif through == nil then
-    local found = address_of(run, req.host, req.kind, req.port)
-    local refused = found.refused
-    if refused ~= nil then
-      reject(refused)
-      return
-    end
-    local conn, trouble = run.spec.connect(req.host, found.addresses, req.port, run.timeouts.connect)
-    if conn == nil then
-      reject(connect_failure(shown, trouble, ""))
-      return
-    end
-    run.live[id] = { client, conn }
-    far, how = conn, "via " .. reached(conn, found.addresses, req.port)
   else
-    local up = through
-    local found = address_of(run, up.host, "name", up.port, true)
-    local refused = found.refused
-    if refused ~= nil then
-      reject(refused)
-      return
-    end
-    local deadline = Clock.monotonic_ns() + run.timeouts.connect
-    local conn, trouble = run.spec.connect(up.host, found.addresses, up.port, run.timeouts.connect)
+    local got = reach(run, req.host, req.kind, req.port, through, function(conn: Net.Conn)
+      run.live[id] = { client, conn }
+    end)
+    local conn = got.conn
     if conn == nil then
-      reject(connect_failure(target(up.host, up.port), trouble, "the upstream proxy "))
+      reject(assert(got.refused))
       return
     end
-    run.live[id] = { client, conn }
-    local authorization = up.authorization
-    local ask = ("CONNECT %s HTTP/1.1\r\nHost: %s\r\n%s\r\n"):format(shown, shown,
-      if authorization ~= nil then ("Proxy-Authorization: " .. authorization .. "\r\n") else "" end)
-    local rest, bad = upstream_connect(conn, ask, deadline, run.timeouts.connect)
-    if rest == nil then
-      local _, _ = conn:close()
-      reject(refusal(bad, 502, "failure"))
-      return
-    end
-    far, first = conn, rest
-    how = ("through the upstream proxy %s, which resolves %s"):format(reached(conn, found.addresses, up.port), req.host)
+    far, first, how = conn, got.first, got.how
   end
   -- Step 5. A connection made after `stop` is closed, not served.
   if run.stopping then
@@ -1116,12 +1190,15 @@ function Relay.start(spec: Relay.Spec): Relay.Serving
   end
   local logger = Log.new("relay")
   local names, notes = name_grants(spec.grants)
+  if spec.credentials ~= nil and (spec.trust == nil or spec.exchange == nil) then
+    error("relay: spec.credentials needs spec.trust and spec.exchange", 2)
+  end
   local routed = spec.routed or {}
   if #routed > 0 and spec.route == nil then error("relay: spec.routed needs spec.route", 2) end
   local routed_names, _ = name_grants(routed)
   local spec_token = spec.token
   local run: Running = {
-    spec = spec, names = names, routed_names = routed_names, own = Address.own_addresses(spec.own_addresses or {}), timeouts = timeouts,
+    spec = spec, names = names, credentials = {}, routed_names = routed_names, own = Address.own_addresses(spec.own_addresses or {}), timeouts = timeouts,
     limits = limits, tls_ports = tls, terms = {
       digest = if spec_token ~= nil then Hash.sha256(spec_token) else nil end, secret = "the sandbox's token",
       realm = "cosmic sandbox", server = "the relay",
@@ -1142,6 +1219,7 @@ function Relay.start(spec: Relay.Spec): Relay.Serving
     end,
     stopping = false, pending = 0, open = 0, accepted = 0, refused = 0, next_id = 0, live = {}, tasks = {}, acceptors = {}, waits = {}, approved = {},
   }
+  run.credentials = credential_hosts(run)
   for _, note in ipairs(notes) do
     run.log(note)
   end

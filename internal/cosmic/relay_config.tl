@@ -52,6 +52,18 @@ local record relay_config
     addresses?: {string}
   end
 
+  --- A secret the relay puts in for the program ([`cosmic.sandbox`]'s `credential` grant).
+  record Credential
+    --- The variable's name, for the program's environment and for messages.
+    name: string
+    --- The one host that gets the value.
+    host: string
+    --- What the program holds in its place, as long as the value.
+    placeholder: string
+    --- The secret.
+    value: string
+  end
+
   --- What the relay process is told, as one line of query text on its
   --- standard input ([`relay_config.encode`]).
   record Config
@@ -96,6 +108,11 @@ local record relay_config
     --- The descriptor of the relay's end of that channel, from 3; given
     --- with `routed` or `asks` and only with one of them.
     mut route_fd?: integer
+    --- The secrets the relay puts in ([`internal.cosmic.relay_credential`]); nil for none.
+    mut credentials?: {Credential}
+    --- The PEM of the certificates that a credential's host is verified against, given with `credentials`: the
+    --- starter's trust, as the relay carries no roots.
+    mut trust?: string
   end
 
   --- What the relay's starter, [`Child.start`], makes for it before the
@@ -362,7 +379,7 @@ end
 local FIELDS <const>: {string: boolean} = {
   grants = true, own_addresses = true, name_servers = true, log = false, listeners = false, token = false,
   routed = true, asks = false, route_fd = false,
-  ["upstream.host"] = false, ["upstream.port"] = false, ["upstream.authorization"] = false,
+  credentials = true, trust = false, ["upstream.host"] = false, ["upstream.port"] = false, ["upstream.authorization"] = false,
   ["upstream.no_proxy"] = true, ["upstream.addresses"] = true,
 }
 
@@ -407,6 +424,14 @@ function relay_config.encode(config: relay_config.Config): string
   if routed ~= nil then add_list(out, "routed", routed) end
   if config.asks == true then add_one(out, "asks", "1") end
   if route_fd ~= nil then add_one(out, "route_fd", tostring(route_fd)) end
+  local credentials, trust = config.credentials, config.trust
+  if credentials ~= nil then
+    for _, held in ipairs(credentials) do
+      -- No field holds a space: a name of the environment may, so it is escaped.
+      add_one(out, "credentials", table.concat({ Url.escape(held.name), held.host, held.placeholder, held.value }, " "))
+    end
+  end
+  if trust ~= nil then add_one(out, "trust", trust) end
   local up = config.upstream
   if up ~= nil then
     add_one(out, "upstream.host", up.host)
@@ -570,6 +595,22 @@ function relay_config.decode(text: string): relay_config.Config?, string
     if route_fd == nil then return nil, "route_fd is not a descriptor from 3 to 64" end
     config.routed, config.route_fd = routed, route_fd
     if asks ~= nil then config.asks = true end
+  end
+  local held, trust = query.by_name["credentials"], one_of(query, "trust")
+  if (held == nil) ~= (trust == nil) then return nil, "credentials and trust are given together" end
+  if held ~= nil then
+    local credentials: mut {relay_config.Credential} = {}
+    for i, entry in ipairs(held) do
+      local escaped, host, placeholder, value = entry:match("^([^ ]+) ([^ ]+) ([^ ]+) ([^ ]+)$")
+      local name = if escaped ~= nil then Url.unescape(escaped) else nil end
+      -- The text itself is a secret: say which one, and none of it.
+      if name == nil or host == nil or placeholder == nil or value == nil or #placeholder ~= #value or
+          Grant.name(host) ~= host then
+        return nil, "credentials[" .. tostring(i) .. "] is not a name, a host, a placeholder and a value as long"
+      end
+      credentials[i] = { name = name, host = host, placeholder = placeholder, value = value }
+    end
+    config.credentials, config.trust = credentials, trust
   end
   return config, ""
 end

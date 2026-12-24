@@ -87,6 +87,10 @@ local record Sandbox
   --- `{ connect = "github.com:443" }`.
   type Connect = rules.Connect
 
+  --- A grant of a secret the program uses at one host and never holds ([`rules.Credential`]):
+  --- `{ credential = "GITHUB_TOKEN", host = "api.github.com" }`.
+  type Credential = rules.Credential
+
   --- A grant of a profile's grants ([`rules.Profile`]): `{ profile = "system" }`.
   type Profile = rules.Profile
 
@@ -245,6 +249,22 @@ end
 ---     print(table.concat(Sandbox.connects(p), ",")) -- github.com:443
 function Sandbox.connects(p: Sandbox.Policy): {string}
   return rules.connects(p)
+end
+
+--- The credential grants of `p`, in its order.
+---
+---     local p: Sandbox.Policy = { grants = { { credential = "GITHUB_TOKEN", host = "api.github.com" } } }
+---     print(Sandbox.credentials(p)[1]!.host) -- api.github.com
+function Sandbox.credentials(p: Sandbox.Policy): {Sandbox.Credential}
+  return rules.credentials(p)
+end
+
+--- Whether a program of `p` reaches the network through a relay of its start: `p` holds a `connect` or a
+--- `credential` grant.
+---
+---     print(Sandbox.relayed({ grants = { { connect = "github.com:443" } } })) -- true
+function Sandbox.relayed(p: Sandbox.Policy): boolean
+  return rules.relayed(p)
 end
 
 --- The profiles the grants of `p` name, in its order; none in a merged
@@ -408,7 +428,7 @@ end
 --- this is the meet of layers, the policy a child started under it, or a
 --- process restricted by each in turn ([`Sandbox.restrict`]), really has.
 --- Each is merged first. A path is reached with the letters every layer
---- gives it; the `calls`, `env` and `loopback` grants are the members every layer
+--- gives it; the `calls`, `credential`, `env` and `loopback` grants are the members every layer
 --- names; a `connect` target is what each layer's targets reach; `isolate`
 --- is the union, since more isolation is less right; `tmp` holds only
 --- where each layer has it, and `whole` where any does; a limit is the
@@ -1114,6 +1134,11 @@ local function not_in_process(merged: Sandbox.Policy): string
   end
   if #connect > 0 then
     return "connect \"" .. connect[1] .. "\" needs a relay in a network namespace of " ..
+      "its own: start a child with Child.start and a policy instead"
+  end
+  local credential = rules.credentials(merged)[1]
+  if credential ~= nil then
+    return "credential \"" .. credential.credential .. "\" needs a relay in a network namespace of " ..
       "its own: start a child with Child.start and a policy instead"
   end
   local first_loopback = loopback[1]

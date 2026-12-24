@@ -111,6 +111,21 @@ local record rules
     connect: string
   end
 
+  --- A secret of the caller's environment that a program uses at one host and never holds, as a [`rules.Grant`]:
+  --- `{ credential = "GITHUB_TOKEN", host = "api.github.com" }`. The program's own variable of that name is a
+  --- placeholder, new for each start. The program sends plain HTTP to `http://api.github.com`, through the sandbox's
+  --- relay as its proxy variables say; the relay makes the request over TLS to that host's port 443, with the value
+  --- in the placeholder's place. It does so only in an `Authorization` or `X-Api-Key` header, whole or after a
+  --- scheme (`Bearer`), or as the user or the password of a `Basic` one. No other host is sent the value: a redirect
+  --- goes back to the program, and the value in a reply is put as the placeholder again (but not in a reply the
+  --- server compressed or encoded). The grant opens `http://` to the host alone: `https://` needs a [`rules.Connect`].
+  record Credential
+    --- The variable's name.
+    credential: string
+    --- The one host that gets its value: a DNS name in lower case, with no port.
+    host: string
+  end
+
   --- A named set of grants a program is given, as a [`rules.Grant`]: `{ profile = "system" }`.
   record Profile
     --- Its name: "system" (what a dynamically linked program needs to start), "programs" (the host's programs,
@@ -132,11 +147,12 @@ local record rules
 
   --- One thing a program may do: reach a path (`{ path = "data", letters = "r" }`, [`rules.Path`]), make system
   --- calls beyond its basics (`{ calls = "fork" }`, [`rules.Calls`]), reach a host (`{ connect = "github.com:443" }`,
-  --- [`rules.Connect`]), have a profile's grants (`{ profile = "system" }`, [`rules.Profile`]), read a variable of the
+  --- [`rules.Connect`]), use a secret at a host without holding it
+  --- (`{ credential = "GITHUB_TOKEN", host = "api.github.com" }`, [`rules.Credential`]), have a profile's grants (`{ profile = "system" }`, [`rules.Profile`]), read a variable of the
   --- caller's (`{ env = "HOME" }`, [`rules.Env`]) or use an address of its own network
   --- (`{ loopback = "127.0.0.2" }`, [`rules.Loopback`]), or cut what the others give beneath a path
   --- (`{ at_most = ".git", letters = "r" }`, [`rules.Cap`]). Each is told by the field it alone has.
-  type Grant = Path | Calls | Connect | Profile | Env | Loopback | Cap
+  type Grant = Path | Calls | Connect | Credential | Profile | Env | Loopback | Cap
 
   --- Resource limits on every process the program starts. Nil is the
   --- start's default: 1024 open files, no core dump, and under `isolate`
@@ -326,6 +342,8 @@ local record rules
     root: boolean
     --- The hosts the relay reaches for the child: its connect grants.
     relay: {string}
+    --- The secrets the relay puts in for the child, each "NAME@host": its credential grants.
+    credentials: {string}
     --- The addresses of 127/8 the policy declares for the child's own
     --- network (its loopback grants); the relay's own listeners there are not among
     --- them.
@@ -529,6 +547,18 @@ local function invalid_grant(grant: rules.Grant, i: integer, exact: boolean, fou
           "brackets or \"*\" for any name, the port from 1 to 65535 or \"*\" for any)")
     end
     found.connects[#found.connects + 1] = target
+    return ""
+  end
+  if grant is rules.Credential then
+    if not env_name_ok(grant.credential) then
+      return refused_at({ "grants", i, "credential" }, "a variable's name is not empty and holds no '=' or NUL")
+    end
+    local name, wrong = Grant.name(grant.host)
+    if name ~= grant.host then
+      return refused_at({ "grants", i, "host" }, "\"" .. tostring(grant.host) .. "\" is not a host a credential goes to: " ..
+          (if name == nil then tostring(wrong) else "it is written \"" .. name .. "\"" end) ..
+          " (one DNS name in lower case, with no port: api.github.com)")
+    end
     return ""
   end
   if grant is rules.Calls then
@@ -929,6 +959,18 @@ function rules.connects(p: rules.Policy): {string}
   end)
 end
 
+--- The credential grants of `p`, in its order.
+function rules.credentials(p: rules.Policy): {rules.Credential}
+  return picked(p, function(grant: rules.Grant): rules.Credential?
+    return if grant is rules.Credential then grant else nil end
+  end)
+end
+
+--- Whether a program of `p` needs the network relay: a connect or a credential grant.
+function rules.relayed(p: rules.Policy): boolean
+  return #rules.connects(p) > 0 or #rules.credentials(p) > 0
+end
+
 --- The system calls the grants of `p` give beyond a program's basics, in its order.
 function rules.calls(p: rules.Policy): {rules.Promise}
   return picked(p, function(grant: rules.Grant): rules.Promise?
@@ -1048,6 +1090,8 @@ local record MergedGrants
   capped: mut {string:string}
   mut promises: {rules.Promise}
   mut connect: {string}
+  --- Each credential grant, by its name and host.
+  credentials: mut {string: rules.Credential}
   mut loopback: {string}
   mut env: {string}
 end
@@ -1058,6 +1102,8 @@ local function merge_grants(into: MergedGrants, grants: {rules.Grant})
   for _, grant in ipairs(grants) do
     if grant is rules.Connect then
       into.connect = sorted_set(into.connect, { grant.connect })
+    elseif grant is rules.Credential then
+      into.credentials[grant.credential .. "@" .. grant.host] = grant
     elseif grant is rules.Calls then
       into.promises = sorted_set(into.promises, { grant.calls })
     elseif grant is rules.Profile then
@@ -1130,6 +1176,14 @@ local function merged_grants(m: MergedGrants): ({rules.Grant}) | (nil, Failure)
   for _, target in ipairs(m.connect) do
     grants[#grants + 1] = { connect = target }
   end
+  local kept: mut {string} = {}
+  for key in pairs(m.credentials) do
+    kept[#kept + 1] = key
+  end
+  table.sort(kept)
+  for _, key in ipairs(kept) do
+    grants[#grants + 1] = m.credentials[key]!
+  end
   for _, name in ipairs(m.env) do
     grants[#grants + 1] = { env = name }
   end
@@ -1157,8 +1211,8 @@ function rules.merge(...: rules.Policy): (rules.Policy) | (nil, Failure)
     end
     flat[#flat + 1] = p
   end
-  local joining: MergedGrants = { joined = {}, order = {}, capped = {}, promises = {}, connect = {}, loopback = {},
-    env = {} }
+  local joining: MergedGrants = { joined = {}, order = {}, capped = {}, promises = {}, connect = {}, credentials = {},
+    loopback = {}, env = {} }
   local setup: MergedSetup = { set_env = {}, digests = {}, tmp = false, whole = false }
   local limits: rules.Limits = {}
   local isolate: {rules.Isolate} = {}
@@ -1319,6 +1373,11 @@ local function intersect_two(a: rules.Policy, b: rules.Policy): (rules.Policy) |
     for _, tb in ipairs(rules.connects(b)) do
       local met = meet_targets(ta, tb)
       if met ~= nil then grants[#grants + 1] = { connect = met } end
+    end
+  end
+  for _, ca in ipairs(rules.credentials(a)) do
+    for _, cb in ipairs(rules.credentials(b)) do
+      if ca.credential == cb.credential and ca.host == cb.host then grants[#grants + 1] = ca end
     end
   end
   for _, name in ipairs(common(rules.env(a), rules.env(b))) do

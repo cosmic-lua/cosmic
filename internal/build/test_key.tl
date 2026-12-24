@@ -2050,8 +2050,8 @@ end
 local library_asked <const>: {string} = { "cosmic.errors", "cosmic.removed" }
 
 --- The module [`cosmic.child`] runs as a program of its own, by its name alone, for a child that is held to its
---- connections.
-local library_relay <const> = "internal.cosmic.relay_main"
+--- connections: the relay of a policy with a `credential` grant, which requires the relay of any other.
+local library_relay <const> = "internal.cosmic.relay_credential_main"
 
 --- The modules of the program that the sealed database of `m`'s worker holds beside its closure's and what every worker
 --- loads, sorted: each that the tree lacks and the closure requires, directly or not, with what the library reaches by
