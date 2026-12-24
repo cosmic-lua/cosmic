@@ -167,7 +167,7 @@ local function carry(ws: WebSocket.Socket, at: string): string?
   -- what is past its size.
   local back = Poll.spawn(function()
     UdpPair.read(socket, function(): boolean return open end, function(datagram: string, key: string)
-      if key == at and Relay.is_message(datagram) then
+      if key == at and #datagram <= DATAGRAM_MOST and Relay.is_message(datagram) then
         local _, _ = ws:send(Relay.framed(datagram), "binary")
       end
     end)
@@ -249,14 +249,15 @@ function Relay.new(opts: Relay.Options): function(req: Server.Request): Server.R
       log("refused a client of " .. endpoint .. ": give --origin " .. origin:sub(1, 200) .. " to let that site's pages connect")
       return refusal(403, "this relay does not serve pages of that site")
     end
-    if clients >= opts.clients then
-      log("refused a client of " .. endpoint .. ": " .. tostring(clients) .. " are served, the most at once")
-      return refusal(503, "this relay serves all the clients it takes")
-    end
     local at, lost = located(endpoint)
     if at == nil then
       log("refused a client of " .. endpoint .. ": " .. lost)
       return refusal(502, "the endpoint has no address")
+    end
+    -- Last: the lookup may wait while others come.
+    if clients >= opts.clients then
+      log("refused a client of " .. endpoint .. ": " .. tostring(clients) .. " are served, the most at once")
+      return refusal(503, "this relay serves all the clients it takes")
     end
     local reply = WebSocket.accept(req, function(ws: WebSocket.Socket)
       clients = clients + 1
