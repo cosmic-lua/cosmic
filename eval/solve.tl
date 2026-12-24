@@ -306,12 +306,12 @@ local function exists(path: string): boolean
   return there ~= nil and there.exists
 end
 
---- The path of the claude program, links resolved, and what the sandbox
---- gives for it.
-function Solve.installed(): (string, Solve.Program) | (nil, string)
-  local claude, ctrouble = Proc.find("claude")
-  if claude == nil then return nil, "claude: " .. tostring(ctrouble) end
-  local resolved, rtrouble = Fs.absolute(claude)
+--- The path of the program `name` ("claude"), links resolved, and what the
+--- sandbox gives for it.
+function Solve.installed(name: string): (string, Solve.Program) | (nil, string)
+  local named, ntrouble = Proc.find(name)
+  if named == nil then return nil, name .. ": " .. tostring(ntrouble) end
+  local resolved, rtrouble = Fs.absolute(named)
   if resolved == nil then return nil, tostring(rtrouble) end
   -- TODO: open through Fs.open_read, and write to Fs.stderr, once
   -- ci/cosmic-driver.pin names a release whose Fs.File has write:
@@ -321,10 +321,10 @@ function Solve.installed(): (string, Solve.Program) | (nil, string)
   local head, htrouble = sys.read(fd, 256)
   local _, _ = sys.close(fd)
   if head == nil then return nil, htrouble end
-  local program, gtrouble = Solve.program(resolved, head, function(name: string): string?
-    local found: string = name
-    if name:sub(1, 1) ~= "/" then
-      local on_path, _ = Proc.find(name)
+  local program, gtrouble = Solve.program(resolved, head, function(interpreter: string): string?
+    local found: string = interpreter
+    if interpreter:sub(1, 1) ~= "/" then
+      local on_path, _ = Proc.find(interpreter)
       if on_path == nil then return nil end
       found = on_path
     end
@@ -357,7 +357,7 @@ function Solve.main(argv: {string}): integer
     complain(tostring(ptrouble))
     return 2
   end
-  local resolved, program = Solve.installed()
+  local resolved, program = Solve.installed("claude")
   if resolved == nil then
     complain(program)
     return 2

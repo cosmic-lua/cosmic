@@ -17,8 +17,8 @@
   # must cover one workspace alone, as none is named here.
   # The cosmic workspace's spend limit is the cap, with this job's timeout.
   # With `old` and `new` it compares two commits by eval/tree instead, up to
-  # `usd` for all its jobs together; `runner` claude has Claude Code work in
-  # `new`, which may then be the commit that `old` is.
+  # `usd` for all its jobs together; `runner` claude has Claude Code, and pi
+  # has Pi, work in `new`, which may then be the commit that `old` is.
   #
   # The programs a model runs are held by the agent's own sandbox, which
   # shows neither the token's file nor this job's environment; one guide
@@ -50,7 +50,7 @@
           default: "",
         },
         runner: {
-          description: "Who works in the `new` arm: agent (cosmic agent) or claude (Claude Code). `old` is always cosmic agent",
+          description: "Who works in the `new` arm: agent (cosmic agent), claude (Claude Code) or pi (Pi). `old` is always cosmic agent",
           required: false,
           default: "agent",
         },
