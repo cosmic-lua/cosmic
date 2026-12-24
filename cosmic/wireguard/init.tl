@@ -39,6 +39,11 @@
 --- [`Tunnel.dial`] says so where the peer has not answered a handshake, and
 --- [`Tunnel.status`] tells when each last did.
 ---
+--- A program with no UDP, such as a web page, or one on a network that
+--- drops it, goes through a relay ([`Options.relay`]) that carries the same
+--- datagrams over a WebSocket: `cosmic wireguard relay` is one. It reads
+--- nothing of what it carries.
+---
 --- The handshake is X25519's, which a quantum computer would break. A
 --- `PresharedKey` keeps what is recorded today safe from one.
 --- @public
@@ -57,6 +62,7 @@ local Net = require("cosmic.net")
 local Netstack = require("cosmic.netstack")
 local Packet = require("cosmic.netstack.packet")
 local Poll = require("cosmic.poll")
+local RelayLinks = require("cosmic.wireguard.relay_links")
 local StackDns = require("internal.cosmic.stack_dns")
 local UdpPair = require("internal.cosmic.udp_pair")
 
@@ -72,6 +78,11 @@ local record Options
   --- How long a TCP connection is quiet before a keepalive probe
   --- ([`Netstack.Options.keepalive_ns`]): 60 s where nil, 0 for none.
   keepalive_ns?: integer
+  --- The relay that takes the tunnel's datagrams in place of the machine's
+  --- UDP. It carries to each peer's `Endpoint`, which its owner must have
+  --- named by the same text, and looks a name up itself. `ListenPort` and
+  --- `host` say nothing then, and a peer with no `Endpoint` is never reached.
+  relay?: RelayLinks.Through
   --- Where the tunnel tells an error of its own stack, a defect that a
   --- packet may have reached; nil for standard error.
   log?: function(line: string)
@@ -105,6 +116,10 @@ local class Tunnel
   device: Device.Device
   --- Internal: the sockets its datagrams go through, once up.
   mut udp: {UdpPair.Udp}
+  --- Internal: its ways through a relay, in place of `udp`.
+  links?: RelayLinks.Links
+  --- Internal: whether datagrams can go.
+  mut ready: boolean
   --- Internal: the tasks it runs.
   tasks: mut {Poll.Task}
   --- Internal: whether [`up`] ran.
@@ -120,12 +135,23 @@ local class Tunnel
     if source ~= nil and self.device:route(source) == public then self.stack:input(packet) end
   end
 
+  --- Internal: sends `datagram` to `endpoint`.
+  function transmit(self, endpoint: string, datagram: string)
+    local links = self.links
+    if links ~= nil then
+      local _ = links:send(endpoint, datagram)
+    else
+      local _ = UdpPair.send(self.udp, endpoint, datagram)
+    end
+  end
+
   --- Brings the tunnel up in the caller's run of [`Poll.run`]: looks up
   --- each `Endpoint` that is a name, by the machine's own resolver, waiting
   --- at most `timeout_ns` in all, and takes datagrams at `ListenPort`. It
   --- does not wait for a peer: the first packet to one, or its
-  --- `PersistentKeepalive`, begins the handshake. Nil and a [`Failure`]
-  --- where a name has no address, the port is taken, or the tunnel was
+  --- `PersistentKeepalive`, begins the handshake. Through a relay, it
+  --- opens a WebSocket for each `Endpoint` instead. Nil and a [`Failure`]
+  --- where a name has no address, the port is taken, the relay refuses, or the tunnel was
   --- closed, and the tunnel is closed then; raises out of a task, or
   --- where it ran before.
   function up(self, timeout_ns?: integer): (true) | (nil, Failure)
@@ -141,8 +167,15 @@ local class Tunnel
     return true
   end
 
-  --- Internal: what [`up`] does, until `deadline`. A failure may leave part of it done.
-  function rise(self, deadline?: integer): (true) | (nil, Failure)
+  --- Internal: opens what carries the datagrams, until `deadline`: where each peer is, by its key.
+  function reach(self, deadline?: integer): ({string: string}) | (nil, Failure)
+    local links = self.links
+    if links ~= nil then return self:through(links, deadline) end
+    return self:bind(deadline)
+  end
+
+  --- Internal: looks up the peers' endpoints and binds the UDP sockets: where each peer is, by its key.
+  function bind(self, deadline?: integer): ({string: string}) | (nil, Failure)
     local config = self.config
     local endpoints: mut {string: string} = {}
     for _, peer in ipairs(config.peers) do
@@ -179,12 +212,51 @@ local class Tunnel
         end)
       end)
     end
+    return endpoints
+  end
+
+  --- Internal: opens the way to each peer's endpoint through the relay: where each peer is, by its key.
+  function through(self, links: RelayLinks.Links, deadline?: integer): ({string: string}) | (nil, Failure)
+    local endpoints: mut {string: string} = {}
+    local listed: mut {string} = {}
+    for _, peer in ipairs(self.config.peers) do
+      local endpoint = peer.endpoint
+      if endpoint ~= nil then
+        endpoints[peer.public] = endpoint
+        listed[#listed + 1] = endpoint
+      end
+    end
+    if #listed == 0 then
+      return nil, Failure.new("wireguard: no peer has an Endpoint, which a relay needs to reach it")
+    end
+    local ok, why = links:open(listed, deadline)
+    if ok == nil then
+      links:close()
+      return nil, Failure.within(why, "wireguard")
+    end
+    if self.closed then
+      links:close()
+      return nil, Failure.closed("wireguard: the tunnel is closed")
+    end
+    for _, line in pairs(links.lines) do
+      self:spawn(function() links:keep(line) end)
+    end
+    return endpoints
+  end
+
+  --- Internal: what [`up`] does, until `deadline`. A failure may leave part of it done.
+  function rise(self, deadline?: integer): (true) | (nil, Failure)
+    local config = self.config
+    local endpoints, why = self:reach(deadline)
+    if endpoints == nil then return nil, why end
+    if self.closed then return nil, Failure.closed("wireguard: the tunnel is closed") end
+    self.ready = true
     self:spawn(function() self.device:run() end)
     self:spawn(function() self.stack:run() end)
     for _, peer in ipairs(config.peers) do
-      local ok, why = self.device:set_peer(peer.public,
+      local ok, bad = self.device:set_peer(peer.public,
         { endpoint = endpoints[peer.public], keepalive_seconds = peer.keepalive_seconds })
-      if ok == nil then return nil, why end
+      if ok == nil then return nil, bad end
     end
     return true
   end
@@ -198,7 +270,7 @@ local class Tunnel
   --- Internal: why nothing can go through the tunnel now; nil where it can.
   function down(self): Failure?
     if self.closed then return Failure.closed("wireguard: the tunnel is closed") end
-    if #self.udp == 0 then return Failure.new("wireguard: the tunnel is not up") end
+    if not self.ready then return Failure.new("wireguard: the tunnel is not up") end
     return nil
   end
 
@@ -218,8 +290,12 @@ local class Tunnel
   function explained(self, why: Failure, address: string): Failure
     local public = self.device:route(Packet.address(address)!)
     local peer = if public ~= nil then self.device:peer(public) else nil end
-    if why.kind ~= "timeout" or peer == nil or peer.last_handshake_ns ~= nil then return why end
+    if why.kind ~= "timeout" or peer == nil then return why end
     local endpoint = peer.endpoint
+    local links = self.links
+    local lost = if links ~= nil and endpoint ~= nil then links:trouble(endpoint) else nil end
+    if lost ~= nil then return Failure.within(why, "wireguard: " .. tostring(lost)) end
+    if peer.last_handshake_ns ~= nil then return why end
     if endpoint == nil then
       return Failure.within(why, "wireguard: the peer of " .. address .. " has no Endpoint, and has not connected")
     end
@@ -307,7 +383,8 @@ local class Tunnel
     return self.stack:datagram(port)
   end
 
-  --- The UDP port the tunnel takes datagrams at; nil before it is up.
+  --- The UDP port the tunnel takes datagrams at; nil before it is up, and
+  --- through a relay.
   function port(self): integer?
     local first = self.udp[1]
     return if first ~= nil then first.port else nil end
@@ -352,6 +429,8 @@ local record Wireguard
   type Peer = WireguardConfig.Peer
   type Options = Options
   type PeerStatus = PeerStatus
+  --- Which relay a tunnel goes through ([`Options.relay`]).
+  type Relay = RelayLinks.Through
   type Tunnel = Tunnel
 end
 
@@ -380,12 +459,18 @@ function Wireguard.new(config: Wireguard.Config, opts?: Options): (Tunnel) | (ni
     secret = config.secret, mtu = mtu,
     send = function(datagram: string, _public?: string, endpoint?: string)
       local tunnel = made
-      if tunnel ~= nil and endpoint ~= nil then
-        local _ = UdpPair.send(tunnel.udp, endpoint, datagram)
-      end
+      if tunnel ~= nil and endpoint ~= nil then tunnel:transmit(endpoint, datagram) end
     end,
     deliver = function(packet: string, public: string) made!:inbound(packet, public) end,
   })
+  local links: RelayLinks.Links? = nil
+  if opts.relay ~= nil then
+    local ways, astray = RelayLinks.new(opts.relay, function(datagram: string, endpoint: string)
+      device:receive(datagram, endpoint)
+    end)
+    if ways == nil then return nil, astray end
+    links = ways
+  end
   for _, peer in ipairs(config.peers) do
     if peer.endpoint ~= nil and WireguardConfig.endpoint(peer.endpoint) == nil then
       return nil, Failure.new("wireguard: a peer's endpoint is no host:port")
@@ -397,7 +482,7 @@ function Wireguard.new(config: Wireguard.Config, opts?: Options): (Tunnel) | (ni
     addresses = config.addresses, mtu = mtu, keepalive_ns = opts.keepalive_ns,
     output_parts = function(head: string, rest: string, first: integer, last: integer)
       -- Before the tunnel is up, a handshake would go nowhere, and the next waits its turn.
-      if #made!.udp > 0 then local _ = device:send(head, rest, first, last) end
+      if made!.ready then local _ = device:send(head, rest, first, last) end
     end,
     on_error = function(message: string)
       log("the network stack dropped a packet or a connection on an error: " .. message)
@@ -405,8 +490,8 @@ function Wireguard.new(config: Wireguard.Config, opts?: Options): (Tunnel) | (ni
   })
   if stack == nil then return nil, bad end
   local tunnel: Tunnel = {
-    config = config, host = opts.host, stack = stack, device = device, udp = {}, tasks = {}, started = false,
-    closed = false,
+    config = config, host = opts.host, stack = stack, device = device, udp = {}, links = links, ready = false,
+    tasks = {}, started = false, closed = false,
   }
   made = tunnel
   return tunnel
