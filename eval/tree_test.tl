@@ -292,21 +292,23 @@ local function test_an_arm_of_claude_code_works_in_its_sandbox_and_is_graded_ali
   assert(report:find("claude=claude-haiku-5-5 (Claude Code)", 1, true) ~= nil and report:find("claude: 0 of 1 passed; $0.2500", 1, true) ~= nil, report)
 end
 
-local function test_an_arm_of_pi_is_held_and_graded_alike_and_reads_the_files_beside_its_program(dir: string)
+local function test_an_arm_of_pi_is_held_and_graded_alike(dir: string)
   lay(dir, { "x" }, { "tree-cert-mode" })
   local f = fake(0.1, function(_: string, put_back: boolean): boolean return put_back end)
   local held: mut {string} = {}
   local world: Tree.World = { ...f.world, installed = function(runner: string): (string, Solve.Program) | (nil, string)
     assert(runner == "pi")
-    return "/usr/bin/pi", { reads = { "/usr/bin/pi" }, path = {} }
+    return "/usr/bin/pi", { reads = { "/usr/bin" }, path = {} }
   end, run = function(argv: {string}, cwd: string, env: {string: string}, seconds: integer, policy?: Sandbox.Policy): Agent.Output
     if argv[1] ~= "/usr/bin/pi" then return f.world.run(argv, cwd, env, seconds) end
     for _, grant in ipairs(Sandbox.paths((assert(policy, "it has no sandbox")))) do
       held[#held + 1] = grant.path .. "=" .. grant.letters
     end
     assert(assert(Fs.status(env["HOME"]! .. "/.pi/agent/extensions/budget.js")).exists)
-    return { code = 0, stdout = '{"type":"message_end","message":{"role":"assistant","content":[],"usage":{"totalTokens":9,"output":9,' ..
-        '"cost":{"total":0.25}}}}\n', stderr = "", seconds = 5 }
+    assert(Fs.mkdirs(env["HOME"]! .. "/.pi/sessions"))
+    assert(Fs.write(env["HOME"]! .. "/.pi/sessions/1.jsonl", '{"type":"message","message":{"role":"assistant","content":[],"usage":{"totalTokens":9,"output":9,' ..
+        '"cost":{"total":0.25}}}}\n'))
+    return { code = 0, stdout = "done", stderr = "", seconds = 5 }
   end }
   assert(Tree.main({ "--arm", "cosmic=x", "--arm", "p=x", "--runner", "p=pi", "--model", "claude-haiku-5-5", "--out", dir,
     "--tasks", "tree-cert-mode", "--reps", "1", "--round-usd", "9" }, world) == 0, table.concat(f.said, "\n"))

@@ -443,27 +443,24 @@ function Tree.solve(world: Tree.World, options: Tree.Options, job: Tree.Job, slo
   if runner ~= "agent" then
     local path, program = world.installed(runner)
     assert(path ~= nil, program)
-    local held = program
     if runner == "pi" then
-      -- Its release reads the files beside it.
-      held = { reads = { Fs.dirname(path) }, path = {} }
       env = Pi.environment(env)
       assert(Pi.settle(home, env, options.run_usd))
-      command = Pi.command(path, job.arm.model, job.arm.effort, prompt)
+      command = Pi.command(path, home, job.arm.model, job.arm.effort, prompt)
     else
       env = Claude.environment(env, job.arm.model, options.openrouter)
       command = Claude.command(path, job.arm.model, job.arm.effort, options.run_usd, prompt)
     end
-    policy = assert(Claude.policy(slot, held, env, function(at: string): boolean
+    policy = assert(Claude.policy(slot, program, env, function(at: string): boolean
       local there, _ = Fs.status(at)
       return there ~= nil and there.exists
     end))
   end
   local asked = world.run(command, slot .. "/work", env, options.timeout, policy)
+  local sessions = if runner == "pi" then Pi.sessions(home) else home .. "/.local/share/cosmic/agent/sessions.db" end
   assert(Fs.write(kept .. "/words.txt", "exit: " .. tostring(asked.code) .. "\n" ..
-      (if runner == "pi" then Pi.words(asked.stdout) else asked.stdout end) .. "\n--- stderr\n" .. asked.stderr))
-  local sessions = home .. "/.local/share/cosmic/agent/sessions.db"
-  local spent = if runner == "claude" then Claude.spent(asked.stdout, options.run_usd) elseif runner == "pi" then Pi.spent(asked.stdout)
+      (if runner == "pi" then Pi.session(home) .. "\n--- stdout\n" else "" end) .. asked.stdout .. "\n--- stderr\n" .. asked.stderr))
+  local spent = if runner == "claude" then Claude.spent(asked.stdout, options.run_usd) elseif runner == "pi" then Pi.spent(Pi.session(home))
     else world.spent(sessions) end
   if spent ~= nil and asked.code == 124 then
     -- The API may bill the request that was cut off, and no usage came of it.
@@ -495,8 +492,13 @@ function Tree.real(): Tree.World
   local function say(line: string)
     local _, _ = Fs.stderr:write("eval/tree: " .. line .. "\n")
   end
-  return { env = Env.all(), say = say, installed = Solve.installed, run = function(argv: {string}, cwd: string, env: {string: string}, seconds: integer,
-                                                                                   policy?: Sandbox.Policy): Agent.Output
+  return { env = Env.all(), say = say, installed = function(runner: string): (string, Solve.Program) | (nil, string)
+    local path, program = Solve.installed(runner)
+    if path == nil then return nil, program end
+    if runner == "pi" then return Pi.installed(path, program) end
+    return path, program
+  end, run = function(argv: {string}, cwd: string, env: {string: string}, seconds: integer,
+                      policy?: Sandbox.Policy): Agent.Output
     local first = argv[1]!
     local found, _ = Proc.find(first)
     local program = if first:sub(1, 1) == "/" then first elseif first:find("/", 1, true) ~= nil then cwd .. "/" .. first else found or first end

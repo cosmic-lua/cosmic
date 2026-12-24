@@ -1,4 +1,4 @@
---- Pi (https://pi.dev) as the agent of a run in a checkout of cosmic: `pi --mode json` in it, with the checkout's AGENTS.md
+--- Pi (https://pi.dev) as the agent of a run in a checkout of cosmic: `pi --print` in it, with the checkout's AGENTS.md
 --- and its four usual tools (read, bash, edit, write).
 ---
 --- It starts from an empty home, so it has no settings, extensions, skills or instructions of a user. Two files are put
@@ -10,26 +10,41 @@ local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local Printed = require("eval.printed")
 local Runs = require("eval.runs")
+local Solve = require("eval.solve")
 
 local record Pi
 end
 
---- Ends the run once its replies cost `$USD`: Pi stops before its next request.
+--- Ends the run once all that its session paid for costs `$USD`: Pi stops before its next request.
 local BUDGET <const> = [[
 export default function (pi) {
-  let spent = 0;
-  pi.on("message_end", (event, ctx) => {
-    if (event.message.role !== "assistant") return;
-    spent += event.message.usage.cost.total;
+  pi.on("turn_end", (_event, ctx) => {
+    let spent = 0;
+    for (const entry of ctx.sessionManager.getEntries()) {
+      spent += (entry.message ?? entry).usage?.cost?.total ?? 0;
+    }
     if (spent >= $USD) ctx.abort();
   });
 }
 ]]
 
---- The command that asks it for `prompt`. Its model is the one `cosmic agent` takes for the same name.
-function Pi.command(program: string, model: string, effort: string?, prompt: string): {string}
+--- The directory of the run's session in `home`, with its slash.
+function Pi.sessions(home: string): string
+  return home .. "/.pi/sessions/"
+end
+
+--- The host's Pi, as [`Solve.installed`] found it: its release is one program that reads the files beside it.
+function Pi.installed(path: string, program: Solve.Program): (string, Solve.Program) | (nil, string)
+  if #program.path > 0 then
+    return nil, "pi: " .. path .. " is a script: install the program of Pi's GitHub release"
+  end
+  return path, { reads = { Fs.dirname(path) }, path = {} }
+end
+
+--- The command that asks it for `prompt` from a run whose HOME is `home`. Its model is the one `cosmic agent` takes for the same name.
+function Pi.command(program: string, home: string, model: string, effort: string?, prompt: string): {string}
   local named: {string: string} = { opus = Agent.MODELS.opus, sonnet = Agent.MODELS.sonnet, haiku = Agent.MODELS.haiku }
-  local argv: mut {string} = { program, "--mode", "json", "--no-session", "--provider", "anthropic", "--model", named[model] or model }
+  local argv: mut {string} = { program, "--print", "--session-dir", Pi.sessions(home), "--provider", "anthropic", "--model", named[model] or model }
   if effort ~= nil then
     argv[#argv + 1] = "--thinking"
     argv[#argv + 1] = effort
@@ -96,21 +111,20 @@ local function shown(content?: Json.Value): string
   return table.concat(parts, "\n")
 end
 
---- The events of `transcript` that say something once: a reply also comes in pieces, and all messages again at the end.
-function Pi.words(transcript: string): string
-  local kept: mut {string} = {}
-  for line in transcript:gmatch("[^\n]+") do
-    local kind = line:match('^{"type":"([%w_]+)"')
-    if kind ~= "message_update" and kind ~= "message_start" and kind ~= "tool_execution_update" and
-        kind ~= "tool_execution_end" and kind ~= "turn_end" and kind ~= "agent_end" then
-      kept[#kept + 1] = line
-    end
+--- What Pi wrote down of the run in `home`: a line of JSON for each message, and each other request that was paid for, such
+--- as one that keeps the prompt cache warm. Its `--mode json` says more, with each piece of a command's output repeated in
+--- the next: hundreds of megabytes for a build.
+function Pi.session(home: string): string
+  local names, _ = Fs.list(Pi.sessions(home))
+  local texts: mut {string} = {}
+  for _, name in ipairs(names or {}) do
+    texts[#texts + 1] = assert(Fs.read(Pi.sessions(home) .. name))
   end
-  return table.concat(kept, "\n")
+  return table.concat(texts, "\n")
 end
 
---- What the run whose events `transcript` holds spent, by Pi's own prices; nil where no request was answered.
-function Pi.spent(transcript: string): Runs.Spent?
+--- What the run whose `session` this is spent, by Pi's own prices; nil where no request was answered.
+function Pi.spent(session: string): Runs.Spent?
   local asked: mut {string: {string}} = {}
   local printed: mut {string: integer} = {}
   local n, tools, commands, refused, start, first_read, compactions = 0, 0, 0, 0, 0, 0, 0
@@ -123,17 +137,14 @@ function Pi.spent(transcript: string): Runs.Spent?
     write = write + whole(usage["cacheWrite"])
     cost = cost + real_number(object(usage["cost"])["total"])
   end
-  for line in Pi.words(transcript):gmatch("[^\n]+") do
+  for line in session:gmatch("[^\n]+") do
     local decoded, _ = Json.decode(line, { max_depth = 1000, lone_surrogates = true, null_value = Json.null })
     local event = object(decoded)
     local message = object(event["message"])
-    if event["type"] == "compaction_end" then
-      local usage = object(object(event["result"])["usage"])
-      if next(usage) ~= nil then
-        compactions = compactions + 1
-        add(usage)
-      end
-    elseif event["type"] == "message_end" and message["role"] == "assistant" then
+    if event["type"] == "compaction" then compactions = compactions + 1 end
+    -- What was paid for beside the conversation.
+    add(object(event["usage"]))
+    if event["type"] == "message" and message["role"] == "assistant" then
       local usage = object(message["usage"])
       -- A request that was refused or not sent has a message too, of no tokens.
       if whole(usage["totalTokens"]) == 0 then continue end
@@ -153,7 +164,7 @@ function Pi.spent(transcript: string): Runs.Spent?
         if name == "bash" then commands = commands + 1 end
         asked[word(call["id"])] = { name, word(object(call["arguments"])["command"]) }
       end
-    elseif event["type"] == "message_end" and message["role"] == "toolResult" then
+    elseif event["type"] == "message" and message["role"] == "toolResult" then
       local call = asked[word(message["toolCallId"])]
       if call == nil then continue end
       if message["isError"] == true then refused = refused + 1 end

@@ -604,11 +604,12 @@ in a run, and the grade runs them. In a Claude Code cloud session, `git` is a wr
 paid round elsewhere.
 
 A round spends money, so it needs `--round-usd`: no run starts unless `--run-usd` more still fits, and `--run-usd` ends
-each run. Both agents look at it between requests, so a run can pass it by its last request. It goes on where it stopped, as [`eval/agent`] does, and its report is the same.
+each run. Each agent looks at it between requests, so a run can pass it by its last request. It goes on where it stopped, as [`eval/agent`] does, and its report is the same.
 
 `--runner pi` has the host's Pi do them ([`eval/pi.tl`]), in the same sandbox, with the checkout's AGENTS.md, its four
 usual tools, and nothing that a user adds. It is the program of Pi's GitHub release, with the files beside it. Pi has
-no limit of dollars, so an extension of the run's own ends one at `--run-usd`. It asks the Claude API alone.
+no limit of dollars, so an extension of the run's own ends one at `--run-usd`. Its
+"refused" counts each command that did not exit with 0. It asks the Claude API alone.
 
 `--runner claude` has the host's Claude Code do the tasks in place of the arm's `cosmic agent` ([`eval/claude.tl`]), as
 `--runner new=claude` for one arm. It has what the checkout gives it (AGENTS.md, `.claude/`), its usual tools and its

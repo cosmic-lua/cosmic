@@ -257,7 +257,8 @@ tree-gather)
     mkdir -p "$results/unfinished/${slot%%/*}"
     cp "$db" "$results/unfinished/${slot%%/*}/"
   done
-  for transcripts in "$EVAL_DIR"/tree/slots/*/home/.cache/cosmic/agent/home/.claude/projects; do
+  for transcripts in "$EVAL_DIR"/tree/slots/*/home/.cache/cosmic/agent/home/.claude/projects \
+    "$EVAL_DIR"/tree/slots/*/home/.cache/cosmic/agent/home/.pi/sessions; do
     [ -d "$transcripts" ] || continue
     slot=${transcripts#"$EVAL_DIR/tree/slots/"}
     mkdir -p "$results/unfinished/${slot%%/*}"
