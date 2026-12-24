@@ -618,7 +618,8 @@ local analyzed_clean <const> = "analyzed 1"
 --- The modules that decide what a kept pass of the analyzer means: this one, which writes clang's command line and reads
 --- its report ([`analysis`]), and [`internal.build.c.inputs`], which writes down all that clang reads. A pass is clang's own
 --- word on that text, so an edit to a module they load leaves it standing: such an edit can only change what the
---- key says ([`check_memo.own_salt`]).
+--- key says ([`check_memo.own_salt`]). The exception is a fault in what starts clang that has it read another file than
+--- its words name (a wrong working directory): where one was there and is mended, raise the salt's version.
 local analysis_code <const>: {string} = { "internal.build.c", "internal.build.c.inputs" }
 
 --- The files that must be as they were where main's checks ran for its passes of the analyzer to stand here
@@ -751,9 +752,11 @@ end
 --- Settles in `results` the compiles of `jobs` left to run (those with a key in `keys`) that passed where main's checks ran
 --- ([`internal.build.landed`]), as [`c.check`] says, keeping each in `store`; `reads` is what each compile could read.
 --- `every` holds the keys of the dumps of the whole tree; nil where the run is not over it, or a dump has no key, and
---- then no dump is settled.
+--- then no dump is settled. `passed_keys` holds the key each run of the analyzer is kept under when it is taken from main:
+--- one of this check's whole code and its core, as a dump's, since it is no verdict clang gave here, and a run that
+--- checks as CI does must not find it.
 local function settle_landed(store: Sqlite.Handle, landed: function(): landed_base.Base?, jobs: {c.Job}, files: {string},
-                             keys: mut {integer: string}, reads: {integer: {string}},
+                             keys: mut {integer: string}, passed_keys: {integer: string}, reads: {integer: {string}},
                              results: mut {integer: c.Outcome}, every: string?)
   local dumps_due = false
   for j in pairs(keys) do
@@ -788,9 +791,9 @@ local function settle_landed(store: Sqlite.Handle, landed: function(): landed_ba
     if job.analyze ~= true then
       if not same then same_tree = false end
     elseif same then
-      local key = keys[j]
-      if key ~= nil then
-        check_memo.put(store, "analysis", key, analyzed_clean)
+      local key = passed_keys[j]
+      if keys[j] ~= nil and key ~= nil then
+        check_memo.put(store, "c", key, analyzed_clean)
         settle(j)
       end
     end
@@ -892,6 +895,7 @@ function c.check(root: string, files: {string}, cwd?: string, limit?: integer, s
   -- The key each compile's outcome is kept under, for those whose inputs can be known and that the memo lacks; those it
   -- holds are settled here.
   local keys: mut {integer: string} = {}
+  local passed_keys: mut {integer: string} = {}
   -- The files each compile that has a key could read, and the key of every dump but one that has none (`unkeyed`).
   local read_by: mut {integer: {string}} = {}
   local dump_keys: mut {string} = {}
@@ -932,8 +936,11 @@ function c.check(root: string, files: {string}, cwd?: string, limit?: integer, s
         local findings, unit: mut {rules.Finding}?, rules.Unit?
         if job.analyze == true then
           local key = check_memo.key(analysis_salt, "c", place .. "\0" .. read)
+          local passed_key = check_memo.key(salt, "c", context .. "\0" .. read)
+          passed_keys[j] = passed_key
           -- Only a run the analyzer passed is kept.
-          if check_memo.get(store, "analysis", key) == analyzed_clean then
+          if check_memo.get(store, "analysis", key) == analyzed_clean or
+              check_memo.get(store, "c", passed_key) == analyzed_clean then
             results[j] = { file = file, findings = {} }
           else
             keys[j] = key
@@ -956,7 +963,7 @@ function c.check(root: string, files: {string}, cwd?: string, limit?: integer, s
     end
   end
   if store ~= nil and landed ~= nil and cwd == root and next(keys) ~= nil then
-    settle_landed(store, landed, jobs, files, keys, read_by, results,
+    settle_landed(store, landed, jobs, files, keys, passed_keys, read_by, results,
       if unkeyed or not whole(cwd, files) then nil else table.concat(dump_keys, "\0") end)
   end
   local function compile(policy?: Sandbox.Policy)

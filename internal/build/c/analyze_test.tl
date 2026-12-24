@@ -61,6 +61,23 @@ local function analyzed(tmp: string, store: Sqlite.Handle): {string}
   return out
 end
 
+--- How many rows of `kind` the memo `store` holds.
+local function rows_kept(store: Sqlite.Handle, kind: string): integer
+  local rows = assert(store:rows("SELECT count(*) FROM check_memo WHERE kind = ?1", { { text = kind } }))
+  return assert(rows[1]):integer(1)
+end
+
+--- What judges the dumps alone (here the most bytes read of one) has each made again, and leaves the analyzer's pass.
+local function test_a_pass_outlives_what_only_the_dumps_are_judged_by(tmp: string)
+  local store = assert(Sqlite.open(":memory:", { writable = true }))
+  assert(Fs.write(tmp .. "/case.c", guarded))
+  assert(#analyzed(tmp, store) == 0)
+  local dumps = rows_kept(store, "c")
+  assert(rows_kept(store, "analysis") == 1, "the pass was not kept")
+  assert(assert(c.check(root, { "case.c" }, tmp, 1 << 24, store, { ["case.c"] = true })[1]).findings ~= nil)
+  assert(rows_kept(store, "c") == dumps * 2 and rows_kept(store, "analysis") == 1, "the file was analyzed again")
+end
+
 local function test_the_analyzer_fails_a_null_dereference_and_passes_its_fix(tmp: string)
   local store = assert(Sqlite.open(":memory:", { writable = true }))
   assert(Fs.write(tmp .. "/case.c", dereferenced))
@@ -126,6 +143,8 @@ local function test_what_main_checked_is_not_checked_again(tmp: string)
   assert(none["analyzed.c"] ~= true and none["dumped.c"] ~= true, "the files hold nothing to find")
   local all = passes(store, true)
   assert(all["analyzed.c"] == true and all["dumped.c"] == true, "a file main checked was checked again")
+  -- What main passed is not kept as clang's own word, which a run of any code and core would take.
+  assert(rows_kept(store, "analysis") == 0, "a pass taken from main was kept as one clang gave here")
   -- The next run finds it in the memo, and asks no base.
   local before = source.asked
   all = passes(store, true)
