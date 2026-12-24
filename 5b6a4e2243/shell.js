@@ -1,0 +1,165 @@
+// The page's side of a terminal's shell. The shell is `cosmic sh`, a program as any other: this starts it, tells it of
+// Ctrl-C, and runs the programs it asks for (`exec:`), some of which are windows of this page.
+import {Verbs} from './verbs.js';
+
+const encoder = new TextEncoder(), decoder = new TextDecoder();
+
+const HELP = `ls  cat  cp  mv  rm  grep  sed      files, as on Linux   (help all)
+open  edit                      a window for a file, or for a site
+cosmic image                    a picture, right here          (drop one, or paste it)
+terminal                        another one of these
+guide                           a way through, one line at a time
+
+cosmic help                     all that cosmic does
+git clone URL                   someone's code, to change       (cosmic key github)
+cosmic repl                     try Teal, a line at a time
+cosmic docs "what you want"     find how
+open chat                       someone who writes programs   (cosmic key openrouter)
+cosmic tailscale up             your other machines
+cosmic wireguard up FILE        a network of WireGuard's       (--relay=wss://…)
+cosmic lock                     a lock that only your passkey opens
+
+files  machines  log            more windows
+`;
+/** HELP for a terminal of `columns`: where a line is too long for it, what a command does goes below the command. */
+const help = columns => HELP.split('\n').every(line => line.length <= columns) ? HELP
+  : HELP.replace(/^(\S.*?) {3,}(\S.*?)(?: {2,}\((.*)\))?$/gm, (_, command, does, more) => `${command}\n  ${does}${more ? `\n  (${more})` : ''}`);
+const HERE = '/home/tab';
+/** The commands that the shell leaves to this page. */
+const PAGE = ['cosmic', 'edit', 'files', 'guide', 'install', 'log', 'machines', 'mesg', 'open', 'repl', 'terminal'];
+
+/** What `open` takes that is no file: a file of that name is opened by its path, ./files. */
+const WINDOWS = new Set(['agent', 'chat', 'files', 'guide', 'log', 'machines', 'terminal']);
+
+export class Shell {
+  /** `tab` is what the page does for it: windows, the tailnet, the lock; `agent` is the agent whose terminal it is, or null. */
+  constructor(terminal, kernel, tab, agent = null) { Object.assign(this, {terminal, kernel, tab, agent, verbs: new Verbs(terminal, kernel, tab, agent, () => !!this.program?.mixed), runs: new Map(), asked: 0, answers: new Map(), prompted: true, over: false}); }
+
+  /** Starts the shell, and another where it ends, until `stop`. `ended` is called between two. */
+  async start(ended) {
+    while (!this.over) {
+      const began = Date.now(), {terminal} = this, columns = Math.max(20, Math.floor(terminal.node.clientWidth / terminal.wide()) - 2);
+      this.runs.clear(); this.break = this.words = null; this.prompted = false;
+      const program = this.program = this.kernel.start(['sh', '-i'], {
+        out: (bytes, fd) => terminal.print(bytes, ''), serve: (...stream) => this.serve(...stream), agent: this.agent, inside: !!this.agent,
+        env: {COSMIC_SHELL_PAGE: (this.agent ? PAGE.filter(name => !/^(install|mesg|terminal)$/.test(name)) : PAGE).join(' '), COSMIC_SHELL_HELP: help(columns), COLUMNS: String(columns), LINES: String(terminal.cells().rows), TERM: 'xterm-256color', HOSTNAME: 'cosmic', USER: 'you', HOME: HERE,
+          TZ: Intl.DateTimeFormat().resolvedOptions().timeZone ?? 'UTC'},
+      });
+      terminal.attach(program);
+      const late = setTimeout(() => terminal.print('Loading cosmic, once…\n', 'soft'), 1000);
+      Promise.race([this.kernel.command.ready(), program.done]).catch(() => {}).then(() => clearTimeout(late));
+      const status = await program.done;
+      for (const run of this.runs.values()) run.stop();
+      for (const answer of this.answers.values()) answer(null);
+      this.answers.clear(); terminal.idle = false; terminal.attach(null);
+      if (this.over) return;
+      ended(status);
+      // One that cannot start is not started for ever.
+      if (status === 134 && Date.now() - began < 5000) { terminal.print('\nThe shell does not start. Load the page again.\n', 'bad'); return; }
+    }
+  }
+  stop() { this.over = true; this.program?.kill(); }
+  /** Takes note of a line that goes to the prompt: whether it may run what an agent wrote. Only a plain one is over with
+   *  its end: after a part of a block, a function, a script read into this shell, or what runs beside, the shell stays so. */
+  line(text) {
+    const {program} = this;
+    if (!program || this.agent || program.stays) return;
+    program.mixed = this.kernel.names(text);
+    program.stays = program.mixed && (/[;&|(){}\\]/.test(text) || /(^|\s)(\.|source|eval|exec|alias|trap|if|then|else|do|for|while|until|case)(\s|$)/.test(text));
+  }
+  /** Ctrl-C. A shell that does not answer it is ended by the next. */
+  interrupt() {
+    const now = Date.now();
+    if (this.prompted) { this.prompted = false; this.broke = now; }
+    if (this.break && now - this.broke < 2000) this.break(encoder.encode('\x03')); else if (this.program) { this.terminal.print('The shell began again.\n', 'soft'); this.program?.kill(); }
+  }
+  /** How the word at the end of `line` may go on: `{from, words}`, or null. */
+  complete(line) {
+    if (!this.words) return null;
+    const id = ++this.asked;
+    this.words(encoder.encode(JSON.stringify({id, line}) + '\n'));
+    return new Promise(done => { this.answers.set(id, done); });
+  }
+
+  /** Answers a stream that the shell opens: whether it is one of these. */
+  serve(kind, rest, to, on) {
+    if (kind === 'interrupt') { this.break = bytes => to({bytes}); to({opened: true}); on(() => {}, () => {}); return true; }
+    // All that was printed before this has been drawn once it is answered.
+    if (kind === 'drawn') { on(() => { setTimeout(() => to({bytes: encoder.encode('\n')})); }, () => {}); to({opened: true}); return true; }
+    if (kind === 'complete') {
+      let text = '';
+      this.words = bytes => to({bytes}); to({opened: true});
+      on(bytes => {
+        text += decoder.decode(bytes);
+        for (let cut; (cut = text.indexOf('\n')) >= 0; text = text.slice(cut + 1)) { const answer = JSON.parse(text.slice(0, cut)); this.answers.get(answer.id)?.(answer); this.answers.delete(answer.id); }
+      }, () => {});
+      return true;
+    }
+    if (kind === 'exec') {
+      const cut = rest.indexOf(':'), run = {early: [], ended: false, out: null, err: null, held: {out: [], err: []}, over: false, stop: () => { run.over = true; this.verbs.stop?.(); }};
+      this.runs.set(rest.slice(0, cut), run);
+      on(() => {}, () => { if (!run.over) run.stop(); this.runs.delete(rest.slice(0, cut)); });
+      to({opened: true});
+      this.exec(JSON.parse(rest.slice(cut + 1)), run).then(status => {
+        run.over = true;
+        for (const name of ['out', 'err']) this.said(run, name, {end: true});
+        to({bytes: encoder.encode(String(status))}); to({end: true});
+      });
+      return true;
+    }
+    if (!['in', 'out', 'err'].includes(kind) || !this.runs.has(rest)) return false;
+    const run = this.runs.get(rest);
+    to({opened: true});
+    if (kind === 'in') {
+      const give = bytes => run.program ? run.program.input(bytes) : run.early.push(bytes);
+      on(give, () => give(new Uint8Array()));
+    } else { run[kind] = to; for (const message of run.held[kind].splice(0)) to(message); on(() => {}, () => { run[kind] = () => {}; }); }
+    return true;
+  }
+  said(run, name, message) { if (run[name]) run[name](message); else run.held[name].push(message); }
+
+  /** Runs what the shell asks for: its status. */
+  async exec({argv: [name, ...words], cwd, env, tty}, run) {
+    delete env.COSMIC_SHELL_PAGE; delete env.COSMIC_SHELL_HELP;
+    const say = name => data => { const bytes = typeof data === 'string' ? encoder.encode(data) : data; if (bytes.length) this.said(run, name, {bytes}); };
+    const io = {out: say('out'), err: say('err'), draws: tty[1] ? this.terminal.cells() : undefined, terminal: tty[0], cwd, env, begun: program => {
+      run.program = program; run.stop = () => { run.over = true; program.kill(); };
+      for (const bytes of run.early.splice(0)) program.input(bytes);
+    }};
+    try { return await this.command(name, words, io, cwd) ?? 0; } catch (error) { io.err(`${name}: ${error.message}\n`); return 1; }
+  }
+  /** The name in this tab of the file `name`, as the shell in `cwd` sees it. */
+  path(name, cwd) {
+    const parts = [];
+    for (const part of (name.startsWith('/') ? name : `${cwd}/${name}`).split('/')) if (part === '..') parts.pop(); else if (part && part !== '.') parts.push(part);
+    const whole = '/' + parts.join('/');
+    if (!whole.startsWith(HERE + '/')) throw new Error(`${name} is not among the files of this tab, which are in ${HERE}`);
+    return whole.slice(HERE.length + 1);
+  }
+  async command(name, words, io, cwd) {
+    const {tab} = this;
+    // What the shell wrote before this is in the store first.
+    await this.kernel.saving;
+    switch (name) {
+      case 'cosmic': return this.verbs.run(words, io);
+      case 'repl': return this.verbs.run(['repl', ...words], io);
+      case 'open': {
+        if (!words[0]) throw new Error('open URL|FILE, or open chat|files|guide|log|machines|terminal');
+        if (WINDOWS.has(words[0])) return void tab.window({agent: 'chat', terminal: 'another'}[words[0]] ?? words[0]);
+        const files = await tab.files(), path = /^https?:/.test(words[0]) ? null : this.near(words[0], cwd), file = path !== null && files.some(file => file.path === path);
+        if (!file && !this.agent) await this.kernel.wary(this.program, `open ${words[0].slice(0, 500)}`);
+        return void await tab.open(file ? path : words[0]);
+      }
+      case 'edit': if (!words[0]) throw new Error('edit FILE'); return void await tab.edit(this.path(words[0], cwd));
+      case 'machines': case 'files': case 'log': case 'guide': tab.window(name); return;
+      case 'terminal': tab.window('another'); return;
+      case 'install': io.out(await tab.install() + '\n'); return;
+      case 'mesg':
+        if (words.length > 1 || !['y', 'n', undefined].includes(words[0])) throw new Error('mesg y|n');
+        if (words[0]) await tab.messages(words[0] === 'y'); else io.out(`is ${await tab.messages() ? 'y' : 'n'}\n`);
+        return;
+    }
+    throw new Error('no such command; `help` lists them');
+  }
+  near(name, cwd) { try { return this.path(name, cwd); } catch { return null; } }
+}

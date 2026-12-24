@@ -1,0 +1,59 @@
+// The look of the desktop: the file desktop.css of the person's, laid over style.css. It changes as the file does.
+// While the page asks something, or the lock stands before the desktop, the style is off: what is asked is seen as it is.
+export const LOOK = 'desktop.css';
+/** At this address no style is taken: a way back from one that hides too much. */
+const PLAIN = new URLSearchParams(location.search).has('plain');
+const sheet = new CSSStyleSheet();
+const asked = new Set();
+let off = PLAIN;
+document.adoptedStyleSheets = [sheet];
+
+const bare = () => { sheet.disabled = off || asked.size > 0; };
+/** Has the style off while `who` asks. */
+export const covered = (who, is) => { asked[is ? 'add' : 'delete'](who); bare(); };
+/** The style that the desktop has of itself. */
+export const base = () => [...document.styleSheets].flatMap(({cssRules}) => [...cssRules].filter(rule => !(rule instanceof CSSFontFaceRule)).map(rule => rule.cssText)).join('\n');
+
+/** How far apart two colors are to the eye, 1 to 21, or none where one of them is seen through. */
+function contrast(...colors) {
+  const pen = new OffscreenCanvas(1, 1).getContext('2d', {willReadFrequently: true}), lights = [];
+  for (const color of colors) {
+    pen.clearRect(0, 0, 1, 1); pen.fillStyle = color; pen.fillRect(0, 0, 1, 1);
+    const [r, g, b, a] = pen.getImageData(0, 0, 1, 1).data;
+    if (a < 255) return;
+    const [x, y, z] = [r, g, b].map(v => (v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+    lights.push(0.2126 * x + 0.7152 * y + 0.0722 * z);
+  }
+  return (Math.max(...lights) + 0.05) / (Math.min(...lights) + 0.05);
+}
+/** Whether a finger finds `node` at one of nine places in it. */
+function met(node) {
+  const {left, top, width, height} = node.getBoundingClientRect();
+  return [.1, .5, .9].some(x => [.1, .5, .9].some(y => node.contains(document.elementFromPoint(left + width * x, top + height * y))));
+}
+function seen(node) {
+  const {left, top, right, bottom, width, height} = node.getBoundingClientRect();
+  return node.checkVisibility({opacityProperty: true, visibilityProperty: true}) && width > 60 && height > 20 && right > 30 && bottom > 10 && left < innerWidth - 30 && top < innerHeight - 10;
+}
+
+/** Lays the style `css` over the desktop. `nodes` are windows that must stay seen: a style that hides one is not taken.
+ *  Returns whether it is taken, and what is wrong with it. */
+export function dress(css, nodes) {
+  const problems = [];
+  sheet.disabled = true;
+  const were = nodes.filter(seen), found = nodes.filter(met);
+  sheet.replaceSync(css); off = PLAIN; sheet.disabled = PLAIN;
+  if (css.replace(/\/\*[^]*?\*\//g, '').trim() && !sheet.cssRules.length) problems.push('no rule of it is CSS');
+  if (/@import/.test(css)) problems.push('@import is left out: all of the style stands in this one file');
+  if (/url\(\s*["']?(?!data:)/.test(css)) problems.push('url() loads nothing here but data: pictures');
+  if (were.some(node => !seen(node)) || found.some(node => !met(node))) { off = true; problems.push('not taken, as it hides the main windows'); }
+  else for (const node of were) {
+    const {color} = getComputedStyle(node.lastElementChild), {backgroundColor} = getComputedStyle(node), far = contrast(color, backgroundColor);
+    if (far < 4.5) { problems.push(`text is hard to read: ${color} on ${backgroundColor} is ${far.toFixed(1)}:1, and 4.5:1 is the least`); break; }
+  }
+  bare();
+  const sky = getComputedStyle(document.body).backgroundColor;
+  if (contrast(sky, '#000')) document.querySelector('meta[name=theme-color]').content = sky;
+  document.getElementById('sky').dispatchEvent(new Event('look'));
+  return {taken: !off || PLAIN, problems};
+}

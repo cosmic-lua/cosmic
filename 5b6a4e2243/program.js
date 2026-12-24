@@ -1,0 +1,98 @@
+// Runs one cosmic program of the terminal, as a process of its own: an instance with its own memory and a copy of the
+// tab's files. It ends when this worker does. The page opens its streams and keeps what it changes.
+import {Host, PartedBytes} from './host.mjs';
+
+const streams = new Map(), kept = new Map(), encoder = new TextEncoder();
+const send = message => self.postMessage(message);
+let next = 0, host, database;
+
+function remote(url, stream) {
+  // What the shell starts reads the files as the shell left them.
+  if (/exec:/.test(url)) changes();
+  const id = ++next;
+  streams.set(id, stream);
+  send({open: id, url});
+  return {
+    // Whoever is told that a file is written finds it.
+    write(bytes) { if (/\b(page|unix):/.test(url)) changes(); send({write: id, bytes: bytes.slice()}); },
+    close() { streams.delete(id); send({close: id}); },
+  };
+}
+
+/** Where a file of the tab is for a program: in its working directory, or, for a name that begins `.root/`, in the home
+ *  directory, which holds what programs keep for themselves. */
+const HERE = '/home/tab/', HOME = '/root/', KEPT = '.root/';
+const inside = path => path.startsWith(KEPT) ? HOME + path.slice(KEPT.length) : HERE + path;
+const outside = path => path.startsWith(HERE) ? path.slice(HERE.length) : path.startsWith(HOME) && !path.startsWith(HOME + '.cache/') ? KEPT + path.slice(HOME.length) : null;
+
+const PROMPT = encoder.encode('\x1b]133;A'), prompts = bytes => { for (let at = bytes.indexOf(27); at >= 0; at = bytes.indexOf(27, at + 1)) if (PROMPT.every((byte, i) => bytes[at + i] === byte)) return true; return false; };
+const NONE = new Uint8Array(), contents = node => node.bytes.bytes.subarray(0, node.bytes.size);
+const same = (a, b) => a.length === b.length && a.every((byte, i) => byte === b[i]);
+
+/** Takes a file that another program wrote, or removed, but leaves one that this program has open or has changed. */
+function take(name, bytes) {
+  const path = inside(name).replace(/\/$/, ''), node = host.nodes.get(path), was = kept.get(name);
+  if (name.endsWith('/')) { if (bytes) { host.parents(path + '/'); kept.set(name, NONE); } else kept.delete(name); return; }
+  if (node && (node.kind !== 'file' || node.users > 0 || !was || !same(contents(node), was))) return;
+  if (!bytes) { if (node) host.nodes.delete(path); kept.delete(name); return; }
+  const {store} = host.store(path), fresh = store.create();
+  fresh.write(bytes, 0);
+  host.parents(path); host.nodes.set(path, host.node('file', fresh, store)); kept.set(name, bytes);
+}
+
+/** Tells the page what the program changed since the last time. */
+function changes() {
+  const put = [], gone = [], seen = new Set();
+  const parents = new Set();
+  for (const path of host.nodes.keys()) parents.add(path.slice(0, path.lastIndexOf('/')));
+  for (const [path, node] of host.nodes) {
+    // A directory is kept while it is empty, as a name that ends in a slash.
+    const empty = node.kind === 'dir' && path.startsWith(HERE) && !parents.has(path);
+    const name = empty ? outside(path) + '/' : node.kind === 'file' && node.bytes ? outside(path) : null;
+    if (!name) continue;
+    seen.add(name);
+    const bytes = empty ? NONE : contents(node), was = kept.get(name);
+    if (was && same(was, bytes)) continue;
+    const now = bytes.slice();
+    kept.set(name, now);
+    put.push([name, now]);
+  }
+  for (const name of kept.keys()) if (!seen.has(name)) { kept.delete(name); gone.push(name); }
+  if (put.length || gone.length) send({put, gone});
+}
+
+self.onmessage = async ({data}) => {
+  if (data.mark) return host.stdin.mark();
+  if (data.input) return data.input.length ? host.stdin.push(data.input) : host.stdin.end();
+  if (data.blob) return database.take(data.part, data.blob);
+  if (data.changes) { for (const [name, bytes] of data.changes) take(name, bytes); return; }
+  if (data.stream) {
+    const stream = streams.get(data.stream);
+    if (data.opened) stream?.opened();
+    if (data.bytes) stream?.push(data.bytes);
+    if (data.why) stream?.fail(data.why); else if (data.end) stream?.end();
+    return;
+  }
+  const {module, database: {index, parts}, args: [name, ...words], env, files, given = {}} = data, schemes = {};
+  for (const name of ['tcp', 'tls', 'unix', 'run', 'out', 'page', 'exec', 'in', 'err', 'interrupt', 'complete', 'drawn']) schemes[name] = remote;
+  database = new PartedBytes(index, parts, text => send({out: encoder.encode(text), fd: 2}));
+  const at = {'/cosmic.db': database, ...given};
+  for (const [name, bytes] of files) { kept.set(name, bytes); if (!name.endsWith('/')) at[inside(name)] = bytes.slice(); }
+  host = new Host({args: [name, '--database', '/cosmic.db', ...words], env, files: at, schemes, out: (fd, bytes) => {
+    // A shell that asks for the next line is done with the files of the last.
+    if (prompts(bytes)) changes();
+    send({out: bytes.slice(), fd});
+  }});
+  host.parents(HERE); host.parents(HOME);
+  for (const [name] of files) if (name.endsWith('/')) host.parents(inside(name));
+  host.stdin.opened();
+  const timer = setInterval(changes, 1000);
+  let status;
+  try { status = await host.run(module); } catch (error) {
+    send({out: encoder.encode(`${error?.message ?? error}\n`), fd: 2});
+    status = 134;
+  }
+  clearInterval(timer);
+  changes();
+  send({exit: status});
+};

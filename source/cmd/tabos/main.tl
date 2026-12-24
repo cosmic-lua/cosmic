@@ -1,0 +1,863 @@
+--- A small operating system in a browser tab: a Tailscale node of its own, files and keys in
+--- SQLite, connections for the programs of its terminal, and a site on the tailnet. The page draws the windows and asks for the rest
+--- over one stream, a JSON object a line: `{id, do, ...}` one way, `{id, ok, ...}` or
+--- `{event, ...}` the other.
+
+local Clock = require("cosmic.clock")
+local Codec = require("cosmic.codec")
+local Env = require("cosmic.env")
+local Failure = require("cosmic.failure")
+local Home = require("cmd.tabos.home")
+local HttpClient = require("cosmic.http")
+local Json = require("cosmic.json")
+local type McpServer = require("cosmic.mcp.server")
+local type Net = require("cosmic.net")
+local Pipes = require("cmd.tabos.pipe")
+local Poll = require("cosmic.poll")
+local Sites = require("cmd.tabos.sites")
+local Highlight = require("cosmic.highlight")
+local Html = require("cosmic.html")
+local Markdown = require("cosmic.markdown")
+local Stream = require("cosmic.stream")
+local type Key = require("cosmic.key")
+local Tls = require("cosmic.tls")
+local Tunnels = require("cmd.tabos.tunnel")
+local TailKey = require("cosmic.tailnet.key")
+local Tailnet = require("cosmic.tailnet")
+local Url = require("cosmic.url")
+local Ways = require("cmd.tabos.ways")
+
+local type Ask = {string: Json.Value}
+
+local WAIT <const> = Clock.seconds(20)
+local MOST <const> = 24 * 1024 * 1024
+
+local TYPES <const>: {string: string} = {
+  tl = "text/plain; charset=utf-8", lua = "text/plain; charset=utf-8", csv = "text/csv",
+  html = "text/html; charset=utf-8", txt = "text/plain; charset=utf-8", md = "text/plain; charset=utf-8",
+  css = "text/css", js = "text/javascript", json = "application/json", svg = "image/svg+xml",
+  png = "image/png", jpg = "image/jpeg", gif = "image/gif", webp = "image/webp", pdf = "application/pdf",
+}
+
+--- `text` with "?" for each byte past ASCII, where it is not UTF-8.
+local function plain(text: string): string
+  if utf8.len(text) ~= nil then return text end
+  return (text:gsub("[\x80-\xff]", "?"))
+end
+
+--- Whether `path` is of the programs' own home, which the tab's site never offers.
+local function hidden(path: string): boolean
+  return path:find("^%.") ~= nil or path:find("/.", 1, true) ~= nil
+end
+
+--- A string the store holds, "" for none.
+local function words(held: (string | false)?): string
+  return if held is string then held else "" end
+end
+
+--- What a window asks a site for, as `ask` says it.
+local function asked(ask: Ask): (Sites.Ask) | (nil, Failure)
+  local url, method, body, from, at = ask["url"], ask["method"], ask["body"], ask["from"], ask["at"]
+  if not (url is string) then return nil, Failure.new("fetch takes a url") end
+  local headers: mut {string: string} = {}
+  for name, value in pairs(Json.object_of(ask["headers"]) or {}) do
+    if value is string then headers[name] = value end
+  end
+  return { url = url, method = if method is string then method:upper() else "GET" end, headers = headers,
+    body = if body is string then Codec.unbase64(body) else nil end, from = if from is string then from else "" end, page = ask["page"] == true, at = if at is string then at else nil end }
+end
+
+--- A question of the desktop's server that the page has not answered yet, or its answer.
+local record Asked
+  mut value?: Ask
+  mut why?: string
+end
+
+--- What the program is made of while it runs.
+local class Desk
+  page: Pipes.Pipe
+  browser: boolean
+  keys: Home.Keys
+  files: Home.Files
+  mut sites: Sites.Sites
+  --- The answers that are read as they come, by number.
+  streams: mut {integer: HttpClient.Response}
+  --- Held while a line goes to the page.
+  turn: Poll.Lock
+  --- The WireGuard tunnel, where the tab has one.
+  tunnel: Tunnels.Tunnel
+  mut node?: Tailnet.Node
+  mut up: boolean
+  mut site?: Net.Acceptor
+  --- The connections the terminal's programs dialed, by number.
+  conns: mut {integer: Net.Conn}
+  mut dialed: integer
+  --- The desktop's server of each agent that runs, by the page's number for it.
+  agents: mut {integer: McpServer.Instance}
+  --- The questions the page holds, by number.
+  asked: mut {integer: Asked}
+  mut questions: integer
+  answers: Poll.Waiters
+
+  function send(self, value: Ask)
+    local text = Json.encode(value)
+    if text == nil then
+      -- A site's or a machine's own bytes, which need not be UTF-8: never a reason to stop.
+      local clean: mut {string: Json.Value} = {}
+      for name, v in pairs(value) do
+        clean[name] = if v is string then plain(v) else v end
+      end
+      text = Json.encode(clean)
+    end
+    if text == nil then
+      local id = value["id"]
+      if id == nil then return end
+      text = assert(Json.encode({ id = if id is number then id else 0 end, error = "the answer has bytes that are not text" }))
+    end
+    if self.turn:acquire() then
+      local _, _ = self.page:write(text .. "\n")
+      self.turn:release()
+    end
+  end
+
+  function event(self, name: string, more: mut {string: Json.Value})
+    more["event"] = name
+    self:send(more)
+  end
+
+  --- The node, once it is up.
+  function online(self): (Tailnet.Node) | (nil, Failure)
+    local node = self.node
+    if node == nil or not self.up then
+      local out = self:way_out()
+      if out == "" then return nil, Failure.new("this tab is not on a tailnet yet") end
+      return nil, Failure.new("this tab is not on its tailnet yet, whose exit node " .. out ..
+          " carries every site: `cosmic tailscale up --exit-node=` ends that")
+    end
+    return node
+  end
+
+  --- What carries a connection now: the tailnet, the tunnel, or both.
+  function ways(self): (Tunnels.Ways) | (nil, Failure)
+    local node, why = self:online()
+    if node == nil and not self.tunnel:wanted() then return nil, why end
+    local on = words((self.keys:read("tab.control"))) ~= "" and words((self.keys:read("tab.down"))) == ""
+    return Tunnels.ways(self.tunnel, { node = node, tailnet = if node ~= nil then node:suffix() else words((self.keys:read("secret.suffix"))) end,
+      away = if node == nil and on then why else nil end, exits = self:way_out() ~= "" })
+  end
+
+  --- Tells the page that the node is up, and keeps what its tailnet's names end in, which a start with no network knows by.
+  function risen(self, node: Tailnet.Node)
+    local status = node:status()
+    local me = if status ~= nil then status.self else nil end
+    if me ~= nil then local _, _ = self.keys:write("secret.suffix", Ways.suffix(me.dns_name)) end
+    self:event("up", {})
+  end
+
+  --- Which way leads to `host`: `node`, the tailnet, the WireGuard tunnel and what an exit node carries, or `browser`, a public site. What a
+  --- model's `agent` runs has the browser's way alone, exit node or not; so have the companies whose keys go there, and
+  --- `git` with a token for GitHub. It fails where the store cannot be read, as the host may be a private one.
+  function way(self, host: string, agent: boolean, git: boolean): (string) | (nil, Failure)
+    if Ways.company(host) then return "browser" end
+    if git and host == "api.github.com" and words((self.keys:read("secret.github"))) ~= "" then
+      return "browser"
+    end
+    local held: mut {string: string} = {}
+    for _, name in ipairs({ "tab.control", "secret.suffix", "tab.down", "tab.exit", "wireguard.on", "wireguard.config" }) do
+      local got, why = self.keys:read(name)
+      if got == nil then return nil, why end
+      held[name] = words(got)
+    end
+    if Ways.own(host, if held["tab.control"] ~= "" then held["secret.suffix"] or "" else "" end) then
+      return "node"
+    end
+    -- The tunnel's own hosts, up or not, are no one else's: the public is not asked.
+    if self.tunnel:claims(host) or self:address(host) ~= "" then return "node" end
+    -- The names that an agent asks for do not go into the tunnel, whose DNS would hear and answer them.
+    if agent then return "browser" end
+    if held["tab.down"] == "" and held["tab.exit"] ~= "" then return "node" end
+    return if self.tunnel:carries_all() or self.tunnel:lookup(host) ~= "" then "node" else "browser" end
+  end
+
+  --- The address of `host` in the tailnet, "" for none.
+  function address(self, host: string): string
+    local ways, _ = self:ways()
+    return if ways ~= nil then ways:lookup(host) or "" else "" end
+  end
+
+  --- Does the words of a command of the terminal that is the tab's own work, typed in the folder `cwd`.
+  function command(self, ask: Ask): (Ask) | (nil, Failure)
+    -- Opened when one is asked for, as the desktop's server is.
+    local Commands = require("cmd.tabos.commands")
+    local TunnelCommand = require("cmd.tabos.tunnel_command")
+    local typed: mut {string} = {}
+    for _, word in ipairs(Json.array_of(ask["words"]) or {}) do
+      typed[#typed + 1] = Json.string_of(word) or ""
+    end
+    local again, said = ask["again"] == true, Json.string_of(ask["typed"]) or ""
+    if typed[1] == "wireguard" then
+      local cwd = Json.string_of(ask["cwd"]) or ""
+      local got, why = TunnelCommand.run(self.tunnel, { words = table.move(typed, 2, #typed, 1, {}), origin = Json.string_of(ask["origin"]) or "",
+        token = if again then said else nil end,
+        file = function(name: string): (string) | (nil, Failure)
+          local body, _ = self.files:read(TunnelCommand.path(name, cwd))
+          if body == nil then return nil, Failure.new("no such file: " .. name) end
+          return body
+        end })
+      if got == nil then return nil, why end
+      if got.other then self.sites:clear() end
+      return { text = got.text, seal = got.question ~= nil, question = got.question or "", other = got.other }
+    end
+    local got, why = Commands.run({ read = function(name: string): string
+      return words((self.keys:read(name)))
+    end,
+      write = function(name: string, value: string): (true) | (nil, Failure)
+        return self.keys:write(name, value)
+      end,
+      status = function(): (Ask) | (nil, Failure) return self:status() end,
+      ping = function(host: string): (number) | (nil, Failure) return self:ping(host) end,
+      serve = function(on: boolean): (true) | (nil, Failure) return self:serve_for(on) end,
+      tunneled = function(): boolean return self.tunnel:carries_all() end }, { words = typed, again = again, typed = said, locked = ask["locked"] == true })
+    if got == nil then return nil, why end
+    local out: mut {string: Json.Value} = { text = got.text, seal = got.seal == true, before = got.before or "", link = got.link or "",
+      question = got.question or "", begins = got.begins or "", ends = got.ends or "" }
+    if got.join ~= nil then
+      local join: mut {string: Json.Value} = {}
+      for name, value in pairs(got.join) do
+        join[name] = value
+      end
+      out["join"] = join
+    end
+    return out
+  end
+
+  --- Begins or ends the tab's own site, and has the page show it.
+  function serve_for(self, on: boolean): (true) | (nil, Failure)
+    local ok, why = self:serve(on)
+    if ok == nil then return nil, why end
+    self:event("up", {})
+    return true
+  end
+
+  --- The rows of the window of machines.
+  function machines(self): Ask
+    local Commands = require("cmd.tabos.commands")
+    local me, _ = self:status()
+    if me ~= nil then
+      local rows: mut {Json.Value} = {}
+      for _, one in ipairs(Commands.rows(me)) do
+        rows[#rows + 1] = one
+      end
+      return { on = true, rows = Json.array(rows), exit = "" }
+    end
+    return { on = false, rows = Json.array({}), exit = self:way_out() }
+  end
+
+  --- The variables that a program is started with: the words that stand for the keys kept here.
+  function env(self, git: boolean): Ask
+    local out: mut {string: Json.Value} = {}
+    for _, one in ipairs(Ways.COMPANIES) do
+      if words((self.keys:read("secret." .. one.id))) ~= "" then out[one.env] = one.stands end
+    end
+    if git and words((self.keys:read("secret.github"))) ~= "" then
+      out["GITHUB_TOKEN"] = Ways.GITHUB
+    end
+    return out
+  end
+
+  --- Joins the tailnet as `ask` says, or as it was joined before.
+  function join(self, ask: Ask): (Ask) | (nil, Failure)
+    if self.node ~= nil then return nil, Failure.new("this tab has a node already") end
+    local control, key, name = ask["control"], ask["control_key"], ask["name"]
+    if not (control is string) or not (name is string) then
+      return nil, Failure.new("join takes a control and a name")
+    end
+    local public: Key.Public? = nil
+    if key is string then
+      local read, why = TailKey.parse_public("machine", key)
+      if read == nil then return nil, why end
+      public = read
+    end
+    local auth = ask["auth_key"]
+    -- By its address, which stays with the machine: another may take its name.
+    local exit = words((self.keys:read("tab.exit_at")))
+    local node = Tailnet.new{ hostname = name, state = self.keys, control_url = control, control_key = public,
+      auth_key = if auth is string then auth else "" end, derp_http = control:find("^http://") ~= nil,
+      exit_node = if exit ~= "" then exit else nil end,
+      web_socket = if self.browser then Pipes.web_socket else nil end,
+      on_login_url = function(url: string)
+        self:event("login", { url = url })
+        if self.up then self:signed_in_again() end
+      end,
+      log = function(line: string) self:event("log", { text = line }) end }
+    self.node = node
+    local _, _ = self.keys:write("tab.down", "")
+    Poll.spawn(function()
+      local ok, why = node:up(Clock.seconds(1800))
+      if self.node ~= node then return end
+      if ok == nil then
+        node:close()
+        self.node = nil
+        self:event("down", { why = why.message })
+        return
+      end
+      self.up = true
+      local _, _ = self.keys:write("tab.control", control)
+      local _, _ = self.keys:write("tab.name", name)
+      if key is string then local _, _ = self.keys:write("tab.key", key) end
+      local serve, _ = self.keys:read("tab.serve")
+      if serve == "on" then local _, _ = self:serve(true) end
+      self:risen(node)
+    end)
+    return {}
+  end
+
+  --- Has the machine `name` carry what goes to the internet, now and at the next join; "" for none.
+  --- To have none takes no tailnet, which may not come back.
+  function exit(self, name: string): (Ask) | (nil, Failure)
+    local node, why = self:online()
+    local address = ""
+    if node ~= nil then
+      local ok, why2 = node:use_exit_node(if name ~= "" then name else nil end)
+      if ok == nil then return nil, why2 end
+      address = if name ~= "" then node:lookup(name) or name else "" end
+    elseif name ~= "" then
+      return nil, why
+    elseif self.node ~= nil then
+      local _, _ = self.node!:use_exit_node(nil)
+    end
+    for key, value in pairs({ ["tab.exit"] = name, ["tab.exit_at"] = address }) do
+      local kept, why3 = self.keys:write(key, value)
+      if kept == nil then return nil, why3 end
+    end
+    return {}
+  end
+
+  --- The machine that carries what the tailnet does not have, "" for none: also while it is away, or this tab is not on
+  --- its tailnet yet, so that nothing goes another way meanwhile.
+  function way_out(self): string
+    if words((self.keys:read("tab.down"))) ~= "" then return "" end
+    return words((self.keys:read("tab.exit")))
+  end
+
+  --- Tells the page once a node whose key had expired is approved again.
+  function signed_in_again(self)
+    Poll.spawn(function()
+      while Clock.sleep(Clock.seconds(2)) do
+        local node = self.node
+        if node == nil then return end
+        local status = node:status()
+        if status ~= nil and status.backend_state == "Running" then
+          self:risen(node)
+          return
+        end
+      end
+    end)
+  end
+
+  --- Closes the node, and forgets its keys.
+  function leave(self): (Ask) | (nil, Failure)
+    local _, _ = self:serve(false)
+    local node = self.node
+    self.node, self.up = nil, false
+    if node ~= nil then node:close() end
+    self.sites:clear()
+    local ok, why = self.keys:forget()
+    -- The next tailnet has its own names.
+    if ok ~= nil then ok, why = self.keys:write("secret.suffix", "") end
+    self.sites = Sites.open(self.keys, self.sites.ca)
+    if ok == nil then return nil, why end
+    return {}
+  end
+
+  function status(self): (Ask) | (nil, Failure)
+    local node, why = self:online()
+    if node == nil then return nil, why end
+    local status, why2 = node:status()
+    if status == nil then return nil, why2 end
+    local peers: mut {Json.Value} = {}
+    for _, p in ipairs(status.peers) do
+      local user = status.users[p.user_id]
+      peers[#peers + 1] = { name = p.host_name, dns = p.dns_name, os = p.os, online = p.online, address = p.addresses[1] or "",
+        exit = if p.exit_node then "used" elseif p.exit_node_option then "offered" else "" end,
+        user = if user ~= nil then user.login_name else "" end, rx = p.rx_bytes or 0, tx = p.tx_bytes or 0 }
+    end
+    -- A Tailscale Service has a name in the tailnet's DNS and no machine of its own.
+    local services: mut {Json.Value} = {}
+    local map = node:netmap()
+    local dns = if map ~= nil then map.dns else nil end
+    local seen: mut {string: boolean} = {}
+    local records = if dns ~= nil then Json.array_of(dns["ExtraRecords"]) else nil end
+    for _, one in ipairs(records or {}) do
+      local name = Json.string_of((Json.object_of(one) or {})["Name"])
+      if name == nil then continue end
+      name = name:lower():gsub("%.$", "")
+      if not (seen[name] == true) then
+        seen[name] = true
+        services[#services + 1] = { name = name:match("^[^.]+") or name, dns = name, address = node:lookup(name) or "" }
+      end
+    end
+    local me = status.self
+    local exit, exit_why = words((self.keys:read("tab.exit"))), ""
+    if exit ~= "" then
+      local found, lost = node:exit_node()
+      if found == nil then
+        exit_why = lost.message
+      elseif found.online == false then
+        exit_why = "it is offline"
+      end
+    end
+    return { exit = exit, exit_why = exit_why, name = if me ~= nil then me.host_name else "" end, dns = if me ~= nil then me.dns_name else "" end,
+      address = status.addresses[1] or "", tailnet = status.tailnet, peers = Json.array(peers), services = Json.array(services), serving = self.site ~= nil }
+  end
+
+  --- Reads a site's answer as it comes, in events.
+  function stream(self, ask: Ask): (Ask) | (nil, Failure)
+    local ways, why = self:ways()
+    if ways == nil then return nil, why end
+    local wanted, bad = asked(ask)
+    if wanted == nil then return nil, bad end
+    local res, failed = self.sites:open(ways, wanted, HttpClient.FOREVER)
+    if res == nil then return nil, failed end
+    self.dialed = self.dialed + 1
+    local number = self.dialed
+    self.streams[number] = res
+    Poll.spawn(function()
+      while self.streams[number] == res do
+        local piece, _ = res:read()
+        if piece == nil or piece == false then break end
+        self:event("piece", { stream = number, body = Codec.base64(piece) })
+      end
+      self.streams[number] = nil
+      local _, _ = res:close()
+      self:event("piece", { stream = number })
+    end)
+    return { status = res.status, type = res.headers["content-type"] or "", stream = number }
+  end
+
+  --- Answers one connection to the tab's own site: a file, or the list of them.
+  function answer(self, conn: Net.Conn)
+    conn:set_timeout(WAIT)
+    local head = ""
+    while head:find("\r\n\r\n", 1, true) == nil and #head < 16384 do
+      local more = conn:read()
+      if more == nil or more == false then return end
+      head = head .. more
+    end
+    local path = head:match("^GET /([^ ?]*)[^ ]* HTTP/1") or ""
+    local status, kind, body = "200 OK", "text/html; charset=utf-8", ""
+    if head:match("^GET ") == nil then
+      status, kind, body = "405 Method Not Allowed", "text/plain", "only GET\n"
+    elseif path == "" then
+      local rows: mut {string} = {}
+      for _, f in ipairs(assert(self.files:list())) do
+        if hidden(f.path) then continue end
+        local name = f.path:gsub("[&<>\"]", { ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;" })
+        rows[#rows + 1] = ('<li><a href="/%s">%s</a> %d bytes'):format(Url.escape(f.path), name, f.size)
+      end
+      body = "<!doctype html><meta name=viewport content='width=device-width'><title>a browser tab</title><h1>Files in a browser tab</h1><ul>" .. table.concat(rows) .. "</ul>"
+    else
+      local name, _ = Url.unescape(path)
+      local data, type_or_why = self.files:read(if name ~= nil and not hidden(name) then plain(name) else "" end)
+      if data ~= nil then
+        body, kind = data, type_or_why
+      else
+        status, kind, body = "404 Not Found", "text/plain", "no such file\n"
+      end
+    end
+    local _, _ = conn:write(("HTTP/1.1 %s\r\nContent-Type: %s\r\nContent-Length: %d\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n"):format(status, kind, #body) .. body)
+    local peer = conn:peer()
+    self:event("log", { text = ("%s asked for /%s"):format(if peer ~= nil then peer.host or "?" else "?" end, path) })
+  end
+
+  --- Begins or ends the tab's own site at port 80.
+  function serve(self, on: boolean): (true) | (nil, Failure)
+    local site = self.site
+    if not on then
+      self.site = nil
+      if site ~= nil then local _, _ = site:close() end
+      local _, _ = self.keys:write("tab.serve", "off")
+      return true
+    end
+    if site ~= nil then return true end
+    local node, why = self:online()
+    if node == nil then return nil, why end
+    local listener, why2 = node:listen(80)
+    if listener == nil then return nil, why2 end
+    self.site = listener
+    local _, _ = self.keys:write("tab.serve", "on")
+    Poll.spawn(function()
+      while self.site == listener do
+        local conn = listener:accept()
+        if conn == nil then break end
+        Poll.spawn(function()
+          -- What a peer sends never ends the program.
+          local ok, broke = pcall(self.answer, self, conn)
+          if not ok then self:event("log", { text = tostring(broke) }) end
+          local _, _ = conn:close()
+        end)
+      end
+    end)
+    return true
+  end
+
+  --- Times a machine's answer through the tunnel, in milliseconds.
+  function ping(self, host: string): (number) | (nil, Failure)
+    local node, why = self:online()
+    if node == nil then return nil, why end
+    local pong, why2 = node:ping(host, "TSMP", Clock.seconds(5))
+    if pong == nil then return nil, why2 end
+    return pong.latency_ns / 1e6
+  end
+
+  --- Dials a machine of the tailnet for a program: the connection's number. What it sends arrives in events.
+  --- With `tls` the node speaks TLS to the machine, and the program does not.
+  function dial(self, host: string, port: integer, tls: boolean): (Ask) | (nil, Failure)
+    local ways, why = self:ways()
+    if ways == nil then return nil, why end
+    local suffix = ways:suffix()
+    if tls and ways:lookup(host) ~= nil and suffix ~= "" and host:find("[.:]") == nil then
+      host = host .. "." .. suffix
+    end
+    local conn, why2 = ways:dial(host, port, { timeout_ns = WAIT })
+    if conn == nil then return nil, why2 end
+    if tls then
+      local client, why3 = Tls.client({ classical = true, ca = if self.sites.ca ~= "" then self.sites.ca else nil end })
+      if client == nil then return nil, why3 end
+      local secured, why4 = conn:start_tls(client, host)
+      if secured == nil then
+        local _, _ = conn:close()
+        return nil, why4
+      end
+    end
+    self.dialed = self.dialed + 1
+    local number = self.dialed
+    self.conns[number] = conn
+    Poll.spawn(function()
+      while self.conns[number] == conn do
+        local data, why3 = conn:read()
+        if data == nil then
+          self:event("conn", { conn = number, why = why3.message })
+          break
+        end
+        if data == false then
+          self:event("conn", { conn = number })
+          break
+        end
+        self:event("conn", { conn = number, body = Codec.base64(data) })
+      end
+    end)
+    return { conn = number }
+  end
+
+  --- Writes `body` to a program's connection, or closes it where there is none.
+  function send_on(self, number: integer, body?: string): (Ask) | (nil, Failure)
+    local conn = self.conns[number]
+    if conn == nil then return {} end
+    if body == nil then
+      self.conns[number] = nil
+      local _, _ = conn:close()
+      return {}
+    end
+    local ok, why = conn:write(body)
+    if ok == nil then return nil, why end
+    return {}
+  end
+
+  --- Has the page do `what` for the agent `agent`: its answer. The page asks the person where it must, answers each
+  --- question, and gives up those of an agent that ended.
+  function ask_page(self, agent: integer, what: string, with: Ask): (Ask) | (nil, Failure)
+    self.questions = self.questions + 1
+    local number = self.questions
+    local question: Asked = {}
+    self.asked[number] = question
+    self:event("desk", { ask = number, agent = agent, what = what, with = with })
+    while question.value == nil and question.why == nil do
+      local ok, why = self.answers:wait()
+      if ok == nil then
+        self.asked[number] = nil
+        return nil, why
+      end
+    end
+    self.asked[number] = nil
+    local value = question.value
+    if value == nil then return nil, Failure.new(question.why or "no answer") end
+    return value
+  end
+
+  --- Answers `line`, a message of the agent `agent` to the desktop's server; no line ends that server.
+  function desktop(self, agent: integer, line?: string): Ask
+    -- Opened when an agent asks: what it brings is not to hold up a start.
+    local DesktopServer = require("cmd.tabos.desktop")
+    if line == nil then
+      self.agents[agent] = nil
+      return {}
+    end
+    local server = self.agents[agent]
+    if server == nil then
+      server = DesktopServer.new(function(what: string, with: Ask): (Ask) | (nil, Failure)
+        return self:ask_page(agent, what, with)
+      end)
+      self.agents[agent] = server
+    end
+    return { line = DesktopServer.answer(server, line) }
+  end
+
+  --- Closes the node and goes on without one; the next join is the same machine again.
+  --- `again` where that join follows at once: the tab still counts as on its tailnet, and what an exit node carries
+  --- goes no other way meanwhile.
+  function down(self, again: boolean): (Ask) | (nil, Failure)
+    local node = self.node
+    if node == nil then return nil, Failure.new("this tab is not on a tailnet") end
+    local site = self.site
+    self.site, self.node, self.up = nil, nil, false
+    if site ~= nil then local _, _ = site:close() end
+    node:close()
+    if not again then
+      local ok, why = self.keys:write("tab.down", "yes")
+      if ok == nil then return nil, why end
+    end
+    self:event("down", { why = "" })
+    return {}
+  end
+
+  function keep(self, path: string, body: string): (true) | (nil, Failure)
+    local ok, why = self.files:write(path, body, TYPES[path:match("%.(%w+)$") or ""] or "application/octet-stream")
+    if ok == nil then return nil, why end
+    self:event("files", {})
+    return true
+  end
+
+  --- Does what `ask` asks.
+  function act(self, ask: Ask): (Ask) | (nil, Failure)
+    local what = ask["do"]
+    if what == "hello" then
+      local control, name, key = self.keys:read("tab.control"), self.keys:read("tab.name"), self.keys:read("tab.key")
+      local down = self.keys:read("tab.down")
+      -- The companies whose models this tab holds a key for.
+      local models: mut {Json.Value} = {}
+      for _, one in ipairs(Ways.COMPANIES) do
+        if words((self.keys:read("secret." .. one.id))) ~= "" then models[#models + 1] = one.id end
+      end
+      return { control = words(control), name = words(name), control_key = words(key), up = self.up, down = words(down) ~= "", exit = self:way_out(),
+        models = Json.array(models), tunnel = { wanted = self.tunnel:wanted(), up = self.tunnel.tunnel ~= nil, all = self.tunnel:carries_all() } }
+    elseif what == "down" then
+      return self:down(ask["again"] == true)
+    elseif what == "dial" then
+      local host, port = ask["host"], ask["port"]
+      if not (host is string) or not (port is integer) then
+        return nil, Failure.new("dial takes a host and a port")
+      end
+      return self:dial(host, port, ask["tls"] == true)
+    elseif what == "send" then
+      local number, body = ask["conn"], ask["body"]
+      if not (number is integer) then return nil, Failure.new("send takes a connection") end
+      return self:send_on(number, if body is string then Codec.unbase64(body) else nil end)
+    elseif what == "desktop" then
+      local agent, line = ask["agent"], ask["line"]
+      if not (agent is integer) then return nil, Failure.new("desktop takes an agent") end
+      return self:desktop(agent, if line is string then line else nil end)
+    elseif what == "answer" then
+      local number, value, why = ask["ask"], Json.object_of(ask["value"]), ask["why"]
+      local question = if number is integer then self.asked[number] else nil end
+      if question ~= nil then
+        question.value = value
+        if value == nil then question.why = if why is string then why else "no answer" end end
+        self.answers:wake()
+      end
+      return {}
+    elseif what == "secret" then
+      -- Of the page's own code alone: no program of the terminal can ask.
+      local name, value = ask["name"], ask["value"]
+      if not (name is string) then return nil, Failure.new("secret takes a name") end
+      if value is string then
+        local ok, why = self.keys:write("secret." .. name, value)
+        if ok == nil then return nil, why end
+        return {}
+      end
+      return { value = words((self.keys:read("secret." .. name))) }
+    elseif what == "remove" then
+      local path = ask["path"]
+      if not (path is string) then return nil, Failure.new("remove takes a path") end
+      local ok, why = self.files:remove(path)
+      if ok == nil then return nil, why end
+      self:event("files", {})
+      return {}
+    elseif what == "join" then
+      return self:join(ask)
+    elseif what == "leave" then
+      return self:leave()
+    elseif what == "status" then
+      return self:status()
+    elseif what == "fetch" then
+      local ways, why = self:ways()
+      if ways == nil then return nil, why end
+      local wanted, bad = asked(ask)
+      if wanted == nil then return nil, bad end
+      local reply, body, final, cookies, site, led = self.sites:fetch(ways, wanted)
+      if reply == nil then return nil, body end
+      local headers: mut {string: Json.Value} = {}
+      for name, value in pairs(reply.headers) do
+        if name ~= "set-cookie" then headers[name] = value end
+      end
+      return { status = reply.status, type = reply.headers["content-type"] or "", url = final, body = Codec.base64(body),
+        headers = headers, cookies = cookies, site = site, from = led }
+    elseif what == "stream" then
+      return self:stream(ask)
+    elseif what == "unstream" then
+      local number = ask["stream"]
+      local res = if number is integer then self.streams[number] else nil end
+      if number is integer and res ~= nil then
+        self.streams[number] = nil
+        local _, _ = res:close()
+      end
+      return {}
+    elseif what == "cookie" then
+      -- One that a site's own script wrote.
+      local url, line = ask["url"], ask["line"]
+      if not (url is string) or not (line is string) then
+        return nil, Failure.new("cookie takes a url and a line")
+      end
+      local parts, bad = Url.parse(url)
+      if parts == nil then return nil, bad end
+      self.sites:take(parts, (line:gsub("[\r\n]", "")), true)
+      return {}
+    elseif what == "markdown" then
+      local text = ask["text"]
+      if not (text is string) then return nil, Failure.new("markdown takes a text") end
+      return { html = Html.raw(Markdown.html(text)) }
+    elseif what == "highlight" then
+      local text, name = ask["text"], ask["name"]
+      if not (text is string) or not (name is string) then
+        return nil, Failure.new("highlight takes a text and a name")
+      end
+      local language = Highlight.language(name)
+      if language == nil then return {} end
+      local spans: mut {Json.Value} = {}
+      for _, span in ipairs(Highlight.spans(text, language)) do
+        spans[#spans + 1] = span.offset
+        spans[#spans + 1] = span.length
+        spans[#spans + 1] = span.kind
+      end
+      return { spans = Json.array(spans) }
+    elseif what == "lookup" then
+      local host = ask["host"]
+      if not (host is string) then return nil, Failure.new("lookup takes a host") end
+      -- `own` for one that the public is never asked for: it may have no https.
+      return { address = self:address(host), own = Ways.own(host, words((self.keys:read("secret.suffix")))) or self.tunnel:claims(host) or
+          (not self.tunnel:carries_all() and self.tunnel:lookup(host) ~= "") }
+    elseif what == "command" then
+      return self:command(ask)
+    elseif what == "wireguard cancel" then
+      self.tunnel:cancel()
+      return {}
+    elseif what == "way" then
+      local host = ask["host"]
+      if not (host is string) then return nil, Failure.new("way takes a host") end
+      local way, why = self:way(host, ask["agent"] == true, ask["git"] == true)
+      if way == nil then return nil, why end
+      return { way = way }
+    elseif what == "env" then
+      return { env = self:env(ask["git"] == true) }
+    elseif what == "request" then
+      -- What the browser is to send for a program, a key put in where the program holds the word for it.
+      local origin, method, path = ask["origin"], ask["method"], ask["path"]
+      if not (origin is string) or not (method is string) or not (path is string) then
+        return nil, Failure.new("request takes an origin, a method and a path")
+      end
+      local headers: mut {{string}} = {}
+      for _, pair in ipairs(Json.array_of(ask["headers"]) or {}) do
+        local both = Json.array_of(pair) or {}
+        headers[#headers + 1] = { Json.string_of(both[1]) or "", Json.string_of(both[2]) or "" }
+      end
+      local got, why = Ways.send({ origin = origin, method = method, path = path, headers = headers, git = ask["git"] == true },
+        function(name: string): string return words((self.keys:read("secret." .. name))) end)
+      if got == nil then return nil, why end
+      local out: mut {Json.Value} = {}
+      for _, pair in ipairs(got.headers) do
+        out[#out + 1] = Json.array({ pair[1] or "", pair[2] or "" })
+      end
+      return { headers = Json.array(out), secret = got.secret }
+    elseif what == "exit" then
+      local name = ask["name"]
+      if not (name is string) then return nil, Failure.new("exit takes a name") end
+      return self:exit(name)
+    elseif what == "machines" then
+      return self:machines()
+    elseif what == "files" then
+      local list, why = self.files:list()
+      if list == nil then return nil, why end
+      local out: mut {Json.Value} = {}
+      for _, f in ipairs(list) do
+        out[#out + 1] = { path = f.path, type = f.type, size = f.size, at = f.at }
+      end
+      return { files = Json.array(out) }
+    elseif what == "read" then
+      local path = ask["path"]
+      if not (path is string) then return nil, Failure.new("read takes a path") end
+      local body, kind = self.files:read(path)
+      if body == nil then return nil, kind end
+      return { body = Codec.base64(body), type = kind }
+    elseif what == "write" then
+      local path, body = ask["path"], ask["body"]
+      if not (path is string) or not (body is string) then
+        return nil, Failure.new("write takes a path and a body")
+      end
+      local bytes, why = Codec.unbase64(body)
+      if bytes == nil then return nil, why end
+      local ok, why2 = self:keep(path, bytes)
+      if ok == nil then return nil, why2 end
+      return {}
+    end
+    return nil, Failure.new("no such request")
+  end
+end
+
+return function(_argv: {string}): integer
+  local keys, files = Home.open(Env.get("TAB_DATA") or "/data")
+  local page, browser = Pipes.page()
+  if keys == nil then
+    local _, _ = page:write(assert(Json.encode({ event = "broken", why = files.message })) .. "\n")
+    return 1
+  end
+  Poll.run(function()
+    local tell: (function(name: string, more: mut {string: Json.Value}))? = nil
+    local tunnel = Tunnels.open(keys, function(line: string)
+      local say = tell
+      if say ~= nil then say("log", { text = line }) end
+    end, function()
+      local say = tell
+      if say ~= nil then say("tunnel", {}) end
+    end, if browser then function(url: string, protocols: {string}): (Stream.Duplex) | (nil, Failure)
+      return Pipes.taken_web_socket(url, protocols, Clock.seconds(15))
+    end else nil end)
+    local desk: Desk = { tunnel = tunnel, page = page, browser = browser, keys = keys, files = files, sites = Sites.open(keys, Env.get("TAB_CA") or ""), streams = {}, turn = Poll.lock("tabos: outside its run"), up = false, node = nil, site = nil, conns = {}, dialed = 0,
+      agents = {}, asked = {}, questions = 0, answers = Poll.waiters("tabos: outside its run") }
+    tell = function(name: string, more: mut {string: Json.Value}) desk:event(name, more) end
+    desk:event("ready", {})
+    if tunnel:wanted() then
+      Poll.spawn(function() tunnel:resume() end)
+    end
+    local lines = Stream.lines(page, 2 * MOST)
+    for line in lines:each() do
+      Poll.spawn(function()
+        local ask, bad = Json.decode_object(line)
+        if ask == nil then return desk:event("log", { text = bad.message }) end
+        local given = ask["id"]
+        local id: Json.Value = if given ~= nil then given else 0 end
+        local ok, done, why = pcall(desk.act, desk, ask)
+        if not ok then
+          desk:send({ id = id, error = tostring(done) })
+        elseif done == nil then
+          desk:send({ id = id, error = why!.message })
+        else
+          desk:send({ id = id, ok = true, value = done })
+        end
+      end)
+    end
+    local node = desk.node
+    if node ~= nil then node:close() end
+    tunnel:stop()
+  end)
+  return 0
+end
