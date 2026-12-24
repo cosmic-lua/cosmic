@@ -64,15 +64,19 @@ local record Server
     --- [`Stream.read_all`] reads it whole, for the common case; it
     --- holds at most `limits.body_bytes`, or what
     --- [`Server.ServeSpec.body_limit`] gives its route. A read past that fails, and
-    --- the server sends 413 in place of the handler's reply (so a
-    --- handler may simply `assert` the read); a chunked body
-    --- malformed fails the same way, and gets 400. The failure's `code`
-    --- is that status ([`Failure.coded`]); a read that waited too long
-    --- fails with kind "timeout". A body the handler
+    --- the server sends 413 in place of the handler's reply; a chunked
+    --- body malformed fails the same way, and gets 400. The failure's
+    --- `code` is that status ([`Failure.coded`]). A read that waited too
+    --- long fails with kind "timeout", and gets 408. So a handler may
+    --- simply `assert` the read; a reply of its own that has the same
+    --- status is sent as it is. A body the handler
     --- leaves unread is read and dropped after its reply, the
     --- connection closed instead where it fails. Closing it does
     --- nothing more than end the handler's reads.
     mut body: Stream.Reader
+    --- Why the server takes no body for this request: set for
+    --- [`Server.ServeSpec.refuse`] alone, a Failure of `code` 413.
+    mut body_refused?: Failure
     --- The Content-Length: the body's size, 0 for a request with no
     --- body, nil for a chunked one.
     length?: integer
@@ -227,7 +231,8 @@ local record Server
     head_bytes?: integer
     --- The most bytes of one line of a head (8 KiB), its CRLF
     --- included, past which 431; and of a chunked body's size line or
-    --- trailer, past which 413.
+    --- trailer, past which 413. Over HTTP/2 a field given more than
+    --- once is one line, its values joined.
     line_bytes?: integer
     --- The most header lines of a head (100), past which 431.
     max_headers?: integer
@@ -364,6 +369,13 @@ local record Server
     --- must not wait: a head with a large Content-Length is held by
     --- nothing else until it returns.
     body_limit?: function(req: Request): integer?
+    --- Answers a request whose Content-Length is past its limit (or,
+    --- over HTTP/2, whose body already came that far), in place of `handle` and of the server's own 413 in plain text: so
+    --- an app gives it the form of its other errors. `req.body_refused`
+    --- says why, and a read of its body fails with that. The reply is
+    --- sent whatever its status, and the connection then closes (an
+    --- HTTP/2 stream alone ends).
+    refuse?: function(req: Request): Reply
     --- As [`Net.ServeSpec.on_start`]: called once in a task of the
     --- server's run, before any listener opens; it may wait on
     --- [`cosmic.poll`], and a [`Failure`] it returns stops
@@ -427,7 +439,7 @@ local LINGER_LAST_NS <const> = Clock.ms(10)
 local SPEC_FIELDS <const>: {string:boolean} = {
   listeners = true, listening = true, listen = true, handle = true, limits = true, tls = true, clear = true, compress = true, timeout_ns = true, grace_ns = true,
   idle_ns = true, head_ns = true, body_ns = true, on_ready = true, on_listen = true, on_start = true, on_end = true, on_stop = true,
-  on_error = true, body_limit = true,
+  on_error = true, body_limit = true, refuse = true,
 }
 
 local LIMIT_FIELDS <const>: {string:boolean} = {
@@ -793,6 +805,10 @@ local ows <const> = Fields.ows
 --- What a reply with no Reader body holds in place of the drop of one.
 local NOTHING_TO_DROP <const> = Defer.new(function() end)
 
+--- How much of a list a client sends is read element by element. A browser's own lists
+--- are a tenth of it, and reading one costs time for each byte.
+local LIST_BYTES <const> = 1024
+
 --- The codings the server writes, best first.
 local CODINGS <const>: {string} = { "zstd", "gzip" }
 
@@ -815,10 +831,15 @@ local CODINGS <const>: {string} = { "zstd", "gzip" }
 --- client naming `identity` with a weight above every coding's is
 --- given "identity"; one that leaves it unnamed is given a
 --- coding it accepts before it. An empty header accepts identity alone.
---- `offered` is the codings the caller can write.
+--- `offered` is the codings the caller can write. Of a header past
+--- 1024 bytes only the elements that end within them are read.
 function Server.encoding(header: string?, offered?: {string}): string?
   local choices = offered or CODINGS
   if header == nil then return "identity" end
+  if #header > LIST_BYTES then
+    -- An element cut short would lose its weight: it goes whole.
+    header = header:sub(1, LIST_BYTES + 1):match("^(.*),") or ""
+  end
   local named: mut {string: integer} = {}
   local star: integer? = nil
   local from = 1
@@ -970,17 +991,19 @@ local function compressed(min_bytes: integer, accepts: string?, reply: Server.Re
   return { status = status, headers = out_headers, body = smaller, close = reply.close, until_gone = reply.until_gone }
 end
 
---- The body [`Server.ServeSpec.body_limit`] sees: no read is its yet.
+--- The body [`Server.ServeSpec.body_limit`] and [`Server.ServeSpec.refuse`] see: no read is theirs.
 local class Unread is Stream.Reader
+  --- Why a read fails.
+  why: Failure
   --- Not offered: nothing is read.
   skip?: function(Unread, integer): (true) | (nil, Failure)
 
-  --- Fails: the body is read only after the limit is chosen.
+  --- Fails.
   function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
     if max_bytes ~= nil and max_bytes < 1 then
       error("http: read's max_bytes must be positive", 2)
     end
-    return nil, Failure.new("http: body_limit reads no body: it is chosen before the body is read")
+    return nil, self.why
   end
 
   --- Does nothing.
@@ -989,11 +1012,17 @@ local class Unread is Stream.Reader
   end
 end
 
+--- The body of a request whose limit is not chosen yet.
+local function unlimited(): Unread
+  return { skip = nil, why = Failure.new("http: body_limit reads no body: it is chosen before the body is read") }
+end
+
 --- The most bytes of the body of `request` (its body not yet given it):
 --- what [`Server.ServeSpec.body_limit`] gives, or the server's own where
 --- it gives nil; or nil and why it gave no limit, which is reported.
 local function chosen_limit(s: Serving, request: Server.Request): (integer) | (nil, string)
-  local choose = assert(s.spec.body_limit)
+  local choose = s.spec.body_limit
+  if choose == nil then return s.limits.body_bytes end
   local ok, chosen = xpcall(choose, traced, request)
   local trouble = ""
   if not ok then
@@ -1006,26 +1035,6 @@ local function chosen_limit(s: Serving, request: Server.Request): (integer) | (n
     return nil, trouble
   end
   return if chosen is integer then chosen else s.limits.body_bytes end
-end
-
---- Holds `head`'s body to the limit [`Server.ServeSpec.body_limit`]
---- gives `request`, its body not yet given it: true where the request
---- may go on; false where the server answered it (413, or 500 for a
---- limit it could not take) and the connection closes.
-local function limited(s: Serving, conn: Net.Conn, head: wire.Head, request: Server.Request): boolean
-  local bytes = chosen_limit(s, request)
-  if bytes == nil then
-    answer(s, conn, head, 500, "")
-    linger(conn)
-    return false
-  end
-  local refused = head.parser:limit_body(bytes)
-  if refused ~= nil then
-    answer(s, conn, head, refused.code, refused.reason)
-    linger(conn)
-    return false
-  end
-  return true
 end
 
 --- Sends `reply`, a 101 that [`Server.check`] passed, and hands the
@@ -1172,6 +1181,68 @@ local function body_refusal(state: wire.BodyState, failure: Failure): wire.Refus
   return { status = if state == "over" then 413 else 400 end, why = (tostring(failure):gsub("^http: ", "")) }
 end
 
+--- Sends `reply`, which the handler or [`Server.ServeSpec.refuse`] made for a request whose body is refused, saying that
+--- the connection closes: false where it cannot be sent, which is reported.
+local function closing_reply(s: Serving, link: Link, head: wire.Head, where: string, reply: Server.Reply?): boolean
+  local done = settled(s, where, reply, head.method, head.headers["accept-encoding"])
+  if done == nil then return false end
+  local out = done.out
+  -- Closed where the send is killed or raises, as well as where it ends: a second close does nothing.
+  local _dropping <close> = Defer.new(function() drop_body(done.reply) end)
+  if done.reply.upgrade ~= nil or done.reply.until_gone == true then
+    report(s, "http: " .. where .. ": a request whose body is refused gets no upgrade, and no reply that lasts until the client goes")
+    return false
+  end
+  out.close, out.version = true, head.version
+  link.conn:set_timeout(s.timeout_ns)
+  local sending, sent = xpcall(send_reply, traced, link, out)
+  if not sending then
+    report(s, "http: " .. where .. ": the reply's body: " .. tostring(sent))
+  elseif sent.body_failure ~= "" then
+    report(s, "http: " .. where .. ": the reply's body: " .. sent.body_failure)
+  end
+  return true
+end
+
+--- Holds `head`'s body to the limit [`Server.ServeSpec.body_limit`]
+--- gives `request`, its body not yet given it: true where the request
+--- may go on; false where it is answered (by [`Server.ServeSpec.refuse`]
+--- or a 413, or with 500 for a limit it could not take) and the
+--- connection closes.
+local function limited(s: Serving, link: Link, head: wire.Head, request: Server.Request): boolean
+  local conn = link.conn
+  local bytes = chosen_limit(s, request)
+  if bytes == nil then
+    answer(s, conn, head, 500, "")
+    linger(conn)
+    return false
+  end
+  local refused = head.parser:limit_body(bytes)
+  if refused == nil then return true end
+  local refuse = s.spec.refuse
+  if refuse == nil then
+    answer(s, conn, head, refused.code, refused.reason)
+  else
+    local where = head.method .. " " .. head.target
+    local why = Failure.coded("http: " .. refused.reason, refused.code)
+    request.body_refused = why
+    local unread: Unread = { skip = nil, why = why }
+    request.body = unread
+    local ok, reply = xpcall(refuse, traced, request)
+    if not ok then report(s, "http: " .. where .. ": " .. tostring(reply)) end
+    if not (ok and closing_reply(s, link, head, where, reply)) then
+      answer(s, conn, head, 500, "")
+    end
+  end
+  linger(conn)
+  return false
+end
+
+--- Whether `reply`, what a handler returned, is itself the refusal of `status`.
+local function refuses(reply: Server.Reply?, status: integer): boolean
+  return type(reply) == "table" and reply.status == status
+end
+
 --- Serves the request `head` read from the connection's input: calls the
 --- handler and writes its reply, or the server's own. True where the
 --- connection stays open for the next request.
@@ -1201,35 +1272,45 @@ local function exchange(s: Serving, link: Link, head: wire.Head): boolean
     end
   end
   local body = wire.body(input, head, begun)
-  local limits_body = s.spec.body_limit ~= nil and body.state == "open"
+  local limits_body = s.head_limits ~= s.limits and body.state == "open"
   local first_body: Stream.Reader = body
   if limits_body then
-    local unread: Unread = { skip = nil }
-    first_body = unread
+    first_body = unlimited()
   end
   local request: Server.Request = {
     method = head.method, target = head.target, path = head.path, query = head.query,
-    version = head.version, headers = head.headers, body = first_body, length = head.length, peer = link.peer,
+    version = head.version, headers = head.headers, body = first_body, body_refused = nil, length = head.length, peer = link.peer,
     listener = conn.listener, whois = conn.whois, peer_user = unix_user(conn, link.peer), tls = conn:tls(), gone = link.gone, wait_gone = link.wait_gone,
   }
   if limits_body then
-    if not limited(s, conn, head, request) then return false end
+    if not limited(s, link, head, request) then return false end
     request.body = body
   end
   local ok, reply = xpcall(s.spec.handle, traced, request)
-  -- A body that failed sets the reply, whatever the handler made of
-  -- it: its raise, or its reply, followed from the failed read.
+  local where = head.method .. " " .. head.target
+  -- A body that failed sets the status, whatever the handler made of
+  -- it: its raise, or its reply, followed from the failed read. A reply
+  -- of that status is the handler's own words for it.
   local failure = body.failure
   if failure ~= nil then
-    if ok then drop_body(reply) end
     local refusal = body_refusal(body.state, failure)
-    if refusal ~= nil then
-      answer(s, conn, head, refusal.status, refusal.why)
-      linger(conn)
+    if refusal == nil then
+      if ok then drop_body(reply) end
+      return false
     end
+    replied = true
+    local said = false
+    if ok then
+      if refuses(reply, refusal.status) then
+        said = closing_reply(s, link, head, where, reply)
+      else
+        drop_body(reply)
+      end
+    end
+    if not said then answer(s, conn, head, refusal.status, refusal.why) end
+    linger(conn)
     return false
   end
-  local where = head.method .. " " .. head.target
   if not ok then
     report(s, "http: " .. where .. ": " .. tostring(reply))
     answer(s, conn, head, 500, "")
@@ -1359,6 +1440,26 @@ local function h2_refused(body: h2_server.Body): h2_server.Reply?
   return h2.own(refusal.status, refusal.why)
 end
 
+--- `reply`, what a handler returned for the HTTP/2 request `head`, as its stream sends it; nil where it cannot be sent,
+--- which is reported.
+local function h2_settled(s: Serving, head: h2_server.Head, reply: Server.Reply?): h2_server.Reply?
+  local where = head.method .. " " .. head.target
+  local done = settled(s, where, reply, head.method, head.headers["accept-encoding"])
+  if done == nil then return nil end
+  local given = done.reply
+  if given.upgrade ~= nil then
+    -- HTTP/2 has no Upgrade (RFC 9113 section 8.6), and the server
+    -- offers no extended CONNECT (RFC 8441) for a WebSocket.
+    report(s, "http: " .. where .. ": an HTTP/2 request cannot be upgraded")
+    return nil
+  end
+  local handed = done.handed
+  local watched: Stream.Reader? = nil
+  if given.until_gone == true and handed ~= nil and not handed is string then watched = handed end
+  return { status = given.status, headers = given.headers, body = given.body, length = given.length,
+    watched = watched }
+end
+
 --- The reply to the HTTP/2 request `call` on `conn`: the handler's, or
 --- the server's own as an HTTP/1 request's would be; nil where the
 --- stream is gone and nothing is sent.
@@ -1366,10 +1467,9 @@ local function h2_reply(s: Serving, conn: Net.Conn, peer: Net.Address?, call: h2
   local h2 = require("cosmic.http.h2_server")
   local head = call.head
   local where = head.method .. " " .. head.target
-  local unread: Unread = { skip = nil }
   local request: Server.Request = {
     method = head.method, target = head.target, path = head.path, query = head.query, version = "HTTP/2",
-    headers = head.headers, body = unread, length = head.length, peer = peer, listener = conn.listener,
+    headers = head.headers, body = unlimited(), body_refused = nil, length = head.length, peer = peer, listener = conn.listener,
     whois = conn.whois, peer_user = unix_user(conn, peer), tls = conn:tls(), gone = call.gone,
     wait_gone = call.wait_gone,
   }
@@ -1380,31 +1480,32 @@ local function h2_reply(s: Serving, conn: Net.Conn, peer: Net.Address?, call: h2
     if chosen == nil then return h2.own(500, "") end
     bytes = chosen
   end
-  if not body:limit(bytes) then return h2_refused(body) end
-  request.body = body
-  local ok, reply = xpcall(s.spec.handle, traced, request)
-  if body.failure ~= nil then
+  local handle = s.spec.handle
+  local taken = body:limit(bytes)
+  if taken then
+    request.body = body
+  else
+    local refuse, why = s.spec.refuse, body.failure
+    if refuse == nil or why == nil then return h2_refused(body) end
+    handle = refuse
+    request.body_refused = why
+    local unread: Unread = { skip = nil, why = why }
+    request.body = unread
+  end
+  local ok, reply = xpcall(handle, traced, request)
+  if taken and body.failure ~= nil then
+    local refusal = h2_refused(body)
+    if refusal ~= nil and ok and refuses(reply, refusal.status) then
+      return h2_settled(s, head, reply) or refusal
+    end
     if ok then drop_body(reply) end
-    return h2_refused(body)
+    return refusal
   end
   if not ok then
     report(s, "http: " .. where .. ": " .. tostring(reply))
     return h2.own(500, "")
   end
-  local done = settled(s, where, reply, head.method, head.headers["accept-encoding"])
-  if done == nil then return h2.own(500, "") end
-  local given = done.reply
-  if given.upgrade ~= nil then
-    -- HTTP/2 has no Upgrade (RFC 9113 section 8.6), and the server
-    -- offers no extended CONNECT (RFC 8441) for a WebSocket.
-    report(s, "http: " .. where .. ": an HTTP/2 request cannot be upgraded")
-    return h2.own(500, "")
-  end
-  local handed = done.handed
-  local watched: Stream.Reader? = nil
-  if given.until_gone == true and handed ~= nil and not handed is string then watched = handed end
-  return { status = given.status, headers = given.headers, body = given.body, length = given.length,
-    watched = watched }
+  return h2_settled(s, head, reply) or h2.own(500, "")
 end
 
 --- Serves HTTP/2 on `conn`, `first` the bytes of it read already.
@@ -1558,7 +1659,7 @@ local function serve_with(spec: Server.ServeSpec, ends: Ends): (true) | (nil, Fa
     spec = spec,
     ends = ends,
     limits = held,
-    head_limits = if spec.body_limit == nil then held else {
+    head_limits = if spec.body_limit == nil and spec.refuse == nil then held else {
       head_bytes = held.head_bytes, body_bytes = math.maxinteger, line_bytes = held.line_bytes,
       max_headers = held.max_headers,
     } end,
@@ -1712,7 +1813,7 @@ end
 --- `head_ns` (408), or a body slower than `body_ns` or one of its reads
 --- slower than `timeout_ns` (408); a body past `limits.body_bytes`, or its route's [`body_limit`] (413, at once where the Content-Length
 --- says so, before a client waiting with `Expect: 100-continue` sends
---- it); any other expectation (417). A client sending that expectation
+--- it, and in the words of [`Server.ServeSpec.refuse`] where one is given); any other expectation (417). A client sending that expectation
 --- is sent `100 Continue` when the handler first reads the body.
 ---
 --- A 500 goes out for a handler that raises, or returns what [`Reply`]
@@ -1884,14 +1985,14 @@ end
 ---
 --- Range concerns only GET, and a server ignores it for every other
 --- method; a handler that honors If-Range passes nil where its
---- validator does not match. A `size` below 0
---- raises.
+--- validator does not match. A header past 1024 bytes is "whole". A
+--- `size` below 0 raises.
 function Server.range(header: string?, size: integer): Server.Range
   if size < 0 then
     error("http: Server.range's size must be from 0", 2)
   end
   local unranged: Server.Range = { kind = "whole" }
-  if header == nil then return unranged end
+  if header == nil or #header > LIST_BYTES then return unranged end
   local value = Fields.trim(header, 1, #header)
   local equals = value:find("=", 1, true)
   if equals == nil or value:sub(1, equals - 1):lower() ~= "bytes" or ows(value:byte(equals + 1)) then
@@ -1960,7 +2061,9 @@ end
 ---
 --- `*` names a representation that exists, so a handler asks only of
 --- one it has. A list element that is no entity tag names nothing, and
---- the rest are still read. An `etag` that is no entity tag raises.
+--- the rest are still read. Past a list's first 1024 bytes `etag` is
+--- only searched for, so it is found in what is no list, or across two
+--- tags, too. An `etag` that is no entity tag raises.
 function Server.none_match(header: string?, etag: string): boolean
   local own = entity_tag(etag, 1)
   if own == nil or own.last ~= #etag then
@@ -1970,14 +2073,14 @@ function Server.none_match(header: string?, etag: string): boolean
   local value = Fields.trim(header, 1, #header)
   if value == "*" then return true end
   local at = 1
-  while at <= #value do
+  while at <= math.min(#value, LIST_BYTES) do
     local b = value:byte(at)
     if b == 44 or ows(b) then
       at = at + 1
     else
       local found = entity_tag(value, at)
       local after = if found ~= nil then found.last + 1 else at end
-      while ows(value:byte(after)) do after = after + 1 end
+      after = value:find("[^ \t]", after) or (#value + 1)
       if found ~= nil and (after > #value or value:byte(after) == 44) then
         if found.opaque == own.opaque then return true end
       else
@@ -1987,7 +2090,9 @@ function Server.none_match(header: string?, etag: string): boolean
       at = after
     end
   end
-  return false
+  -- What is left is not read tag by tag, but never missed: a write
+  -- the request forbids must not go through.
+  return value:find(own.opaque, at, true) ~= nil
 end
 
 return Server

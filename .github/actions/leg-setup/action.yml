@@ -38,6 +38,7 @@
     "zig-hit": {description: "Whether the pinned zig was restored whole", value: "${{ steps.zig-restore.outputs.cache-hit }}"},
     "zig-key": {description: "The pinned zig's cache key", value: "${{ steps.zig-restore.outputs.cache-primary-key }}"},
     "build-matched-key": {description: "The key of the zig build outputs restored, empty for none", value: "${{ steps.zig-cache-restore.outputs.cache-matched-key }}"},
+    "other-matched-key": {description: "The key restored where main had none of this vendor part, empty for none", value: "${{ steps.zig-other-restore.outputs.cache-matched-key }}"},
     "build-key": {description: "The key a save of this run's zig build outputs takes", value: "${{ steps.zig-cache-restore.outputs.cache-primary-key }}"},
     "core-key": {description: "The key of this core's outputs over the entry restored, where it is of another core; empty otherwise", value: "${{ steps.zig-core-restore.outputs.cache-primary-key }}"},
     "core-hit": {description: "Whether this core's outputs over the entry restored were restored", value: "${{ steps.zig-core-restore.outputs.cache-hit }}"},
@@ -117,16 +118,19 @@
           "lookup-only": "${{ github.event.schedule == '41 3 * * 0' }}",
         },
       },
-      # Off main, the leg's newest entry of any vendor part; a second
+      # Off main, what the train that built this vendor part first left
+      # (ci.yml's `carry-core`), of this core part first, else the leg's
+      # newest entry of any vendor part; a second
       # step, since a ref's own entries are searched before main's.
       {
-        name: "restore zig build outputs of another vendor part",
+        name: "restore zig build outputs a train left, or of another vendor part",
+        id: "zig-other-restore",
         if: "github.ref != 'refs/heads/main' && steps.zig-cache-restore.outputs.cache-matched-key == ''",
         uses: "actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9", # v6.1.0
         with: {
           path: "${{ runner.temp }}/zig-build",
           key: "${{ steps.zig-cache-restore.outputs.cache-primary-key }}",
-          "restore-keys": "zig-build-${{ inputs.leg }}-\n",
+          "restore-keys": "train-${{ steps.names.outputs.vendor }}${{ steps.names.outputs.core }}-\ntrain-${{ steps.names.outputs.vendor }}\nzig-build-${{ inputs.leg }}-\n",
         },
       },
       # What a saving run whose build passed (main's push of a Linux leg,

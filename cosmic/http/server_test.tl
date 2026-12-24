@@ -138,6 +138,7 @@ local record Tuning
   compress?: boolean | Server.Compression
   on_stop?: function(server: Net.Server)
   body_limit?: function(req: Server.Request): integer?
+  refuse?: function(req: Server.Request): Server.Reply
   on_start?: function(): (true) | (nil, Failure)
 end
 
@@ -157,7 +158,7 @@ local function troubles_of(handle: function(Server.Request): Server.Reply,
     body_ns = chosen.body_ns,
     compress = chosen.compress,
     on_stop = chosen.on_stop,
-    body_limit = chosen.body_limit,
+    body_limit = chosen.body_limit, refuse = chosen.refuse,
     on_start = chosen.on_start,
   }, client))
 end
@@ -488,6 +489,67 @@ local function test_body_limit_is_each_routes_own()
   end })
   assert(#peeked == 1, tostring(#peeked))
   assert(assert(peeked[1]):find("^nil http: body_limit reads no body") ~= nil, peeked[1])
+end
+
+--- [`refuse`] answers a Content-Length past the limit, whatever status it gives and with or without a [`body_limit`]; the
+--- handler does not run, and the connection closes. One that raises gets 500.
+local function test_refuse_answers_a_content_length_past_the_limit()
+  local handled = 0
+  local watched: Watched = { read_from = false, closed = false, skip = nil }
+  local troubles = troubles_of(function(_: Server.Request): Server.Reply
+    handled = handled + 1
+    return { status = 200 }
+  end, function(address: Net.Address)
+    local function post(path: string, length: integer): Got
+      local p <close> = peer(address)
+      send(p, "POST " .. path .. " HTTP/1.1\r\nHost: x\r\nExpect: 100-continue\r\nContent-Length: " .. tostring(length) .. "\r\n\r\n")
+      return reply(p)
+    end
+    local said = post("/words", 11)
+    assert(said.status == 413 and said.body == "nil http: the body is longer than 10 bytes", said.body)
+    assert(said.headers["x-from"] == "app" and said.headers["connection"] == "close")
+    assert(post("/elsewhere", 11).status == 308)
+    local streamed = post("/reader", 11)
+    assert(streamed.status == 413 and watched.read_from and watched.closed)
+    assert(post("/raise", 11).status == 500)
+    assert(post("/none", 11).status == 500)
+    assert(post("/words", 10).status == 200)
+  end, { limits = { body_bytes = 10 }, refuse = function(req: Server.Request): Server.Reply
+    if req.path == "/raise" then error("no words") end
+    if req.path == "/elsewhere" then return { status = 308, headers = { ["Location"] = "/" } } end
+    if req.path == "/none" then return { status = 20 } end
+    if req.path == "/reader" then
+      return { status = 413, body = watched }
+    end
+    local got, why = req.body:read()
+    assert(why == req.body_refused and why ~= nil and why.code == 413)
+    return { status = 413, headers = { ["X-From"] = "app" }, body = tostring(got) .. " " .. tostring(why) }
+  end })
+  assert(handled == 1, tostring(handled))
+  assert(#troubles == 2 and trouble_at(troubles, 1):find("POST /raise: .*no words") ~= nil, table.concat(troubles, "\n"))
+end
+
+--- A handler whose read of the body failed words the refusal itself with a reply of the same status; one of another
+--- status is replaced by the server's own.
+local function test_a_handlers_own_reply_to_a_refused_body_is_sent()
+  serving(function(req: Server.Request): Server.Reply
+    local _, why = Stream.read_all(req.body)
+    assert(why ~= nil)
+    return { status = if req.path == "/own" then why.code or 0 else 200 end, body = "handler" }
+  end, function(address: Net.Address)
+    for path, want in pairs({ ["/own"] = "^handler$", ["/other"] = "^413 Content Too Large: " }) do
+      local p <close> = peer(address)
+      send(p, "POST " .. path .. " HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n8\r\n12345678\r\n8\r\n")
+      send(p, "12345678\r\n0\r\n\r\n")
+      local got = reply(p)
+      assert(got.status == 413 and got.body:find(want) ~= nil, path .. ": " .. got.body)
+      assert(got.headers["connection"] == "close")
+    end
+    local bad <close> = peer(address)
+    send(bad, "POST /own HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\n")
+    local got = reply(bad)
+    assert(got.status == 400 and got.body == "handler", got.body)
+  end, { limits = { body_bytes = 10 } })
 end
 
 --- A [`body_limit`] that raises, or gives what is no limit, gets 500 and

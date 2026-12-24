@@ -91,8 +91,11 @@ return {
       ["internal.build.late_a"] = "return {}",
       ["internal.build.late_b"] = "return {}",
     }
-    return { module = function(name)
+    local reads = { "lang/stdlib.d.tl" }
+    return { reads = function() return reads end, module = function(name)
       count = count + 1
+      reads[#reads + 1] = name:gsub("%.", "/") .. ".d.tl"
+      reads[#reads + 1] = name:gsub("%.", "/") .. ".tl"
       if name == "internal.build.helper" then mid_run() end
       if name == "internal.build.refused" then return nil, "internal/build/refused.tl: refused by the generator" end
       if modules[name] then return { file = name:gsub("%.", "/") .. ".tl", code = modules[name] } end
@@ -248,6 +251,15 @@ local function test_a_second_boot_takes_stage_two_and_the_modules_from_the_cache
   assert(table.concat(third.trace, "\n"):find("stage two: compiled by stage one", 1, true))
 end
 
+--- How many rows the cache file holds, of the kind `where` names (all where none).
+local function rows(cache: string, where?: string): integer
+  local db = assert(Sqlite.open(cache))
+  local found = assert(db:rows("SELECT count(*) FROM bridge_v2 " .. (where or "")))
+  assert(db:close())
+  local first = assert(found[1])
+  return first:integer(1)
+end
+
 --- The cache key, one input at a time. Each case boots into a cache file of its own until the second boot takes both rows
 --- from it, changes exactly one input, and boots again: a part of the key left out would let the old rows stand for the new
 --- input, which is the stale compiler this keeps from running.
@@ -343,9 +355,80 @@ local function test_the_order_of_the_seed_list_makes_stage_two_again(tmp: string
   assert(seen(booted):find("stage two: compiled by stage one", 1, true), seen(booted))
 end
 
---- Nothing the seed is made of changed: stage two stands, and the modules, which the whole tree names, are made again.
-local function test_an_edit_elsewhere_in_the_tree_keeps_stage_two_and_makes_the_modules_again(tmp: string)
-  for _, file in ipairs({ "lang/unrelated.tl", "lang/stdlib.d.tl", "core/other.h" }) do
+--- The core that runs the compiler is none of its Lua, and decides what it writes all the same: its Lua, its lexer and its
+--- text functions are C. A byte after the image is another core.
+local function test_another_core_makes_stage_two_again(tmp: string)
+  local tree = warmed(tmp)
+  local core = tmp .. "/cosmic-core"
+  local bytes = assert(Fs.read(core))
+  assert(Fs.remove(core))
+  assert(Fs.write(core, bytes .. "\0", 0x1ed))
+  local booted = boot(tmp, tree, tmp .. "/cache.db")
+  assert(booted.code == 7, "exit " .. tostring(booted.code) .. ": " .. booted.stderr)
+  assert(seen(booted):find("stage two: compiled by stage one", 1, true), seen(booted))
+end
+
+--- An edit of a file no module was made from keeps both rows: a source, a header and a test beside a module.
+local function test_an_edit_of_a_file_no_module_was_made_from_compiles_nothing(tmp: string)
+  local tree = warmed(tmp)
+  assert(Fs.mkdirs(tree .. "/vendor"))
+  for _, file in ipairs({ "lang/unrelated.tl", "vendor/other.h", "internal/build/helper_test.tl" }) do
+    assert(Fs.write(tree .. "/" .. file, "-- edited\n"))
+    local booted = boot(tmp, tree, tmp .. "/cache.db")
+    assert(booted.code == 7, file .. ": exit " .. tostring(booted.code) .. ": " .. booted.stderr)
+    assert(seen(booted):find("internal.build.boot ran: 0 modules compiled", 1, true), file .. ": " .. seen(booted))
+  end
+end
+
+--- Two trees whose headers declare otherwise keep a row each, so a boot of either after the other compiles nothing.
+local function test_trees_that_declare_otherwise_keep_a_row_each(tmp: string)
+  local tree = warmed(tmp, "one")
+  local cache = tmp .. "/cache.db"
+  local header = assert(Fs.read(tree .. "/core/syscalls.h"))
+  for round = 1, 2 do
+    for _, declaration in ipairs({ "two", "one" }) do
+      assert(Fs.write(tree .. "/core/syscalls.h", if declaration == "one" then header else "/* two */\n" end))
+      local booted = boot(tmp, tree, cache, declaration)
+      if round == 2 then
+        assert(seen(booted):find("internal.build.boot ran: 0 modules compiled", 1, true), declaration .. ": " .. seen(booted))
+      end
+    end
+  end
+end
+
+--- A module read by a name the walk of the tree does not give its file (`a//b.tl`) is in no row.
+local function test_a_file_read_by_another_name_than_the_walks_keeps_no_row(tmp: string)
+  local tree = tree_of(tmp, ENTRY)
+  assert(Fs.write(tree .. "/internal/build/other.tl", "-- read\n"))
+  local cache = tmp .. "/cache.db"
+  local booted = boot(tmp, tree, cache, nil, nil, nil, "/other")
+  assert(rows(cache, "WHERE kind = 'modules'") == 0, seen(booted) .. booted.stderr)
+end
+
+--- The names in the `reads` row are never fewer than what the modules were made from: a boot whose declarations differ
+--- takes the modules it loads before the first declaration from the row and compiles the rest, and one that loads
+--- another module adds it. After either, an edit of any file read compiles again, and undoing it does not.
+local function test_the_names_read_hold_through_a_row_written_again(tmp: string)
+  local tree = warmed(tmp, "one")
+  local cache = tmp .. "/cache.db"
+  boot(tmp, tree, cache, "two", nil, nil, "late_a")
+  boot(tmp, tree, cache, "two", nil, nil, "late_b")
+  for _, name in ipairs({ "gen_syscalls", "boot", "helper", "late_a", "late_b" }) do
+    local file = tree .. "/internal/build/" .. name .. ".tl"
+    assert(Fs.write(file, "-- edited\n"))
+    local edited = boot(tmp, tree, cache, "two")
+    assert(edited.code == 7 and seen(edited):find("internal.build.boot ran: [1-9]%d* modules compiled") ~= nil,
+      name .. ": " .. seen(edited))
+    assert(Fs.remove(file))
+    local undone = boot(tmp, tree, cache, "two")
+    assert(seen(undone):find("internal.build.boot ran: 0 modules compiled", 1, true), name .. ": " .. seen(undone))
+  end
+end
+
+--- Nothing the seed is made of changed: stage two stands, and the modules are made again for a file they were made from
+--- that is edited, and for one that comes to stand where they found none.
+local function test_an_edit_of_a_file_read_keeps_stage_two_and_makes_the_modules_again(tmp: string)
+  for _, file in ipairs({ "lang/stdlib.d.tl", "internal/build/helper.d.tl" }) do
     local tree = warmed(tmp)
     assert(Fs.write(tree .. "/" .. file, "-- edited\n"))
     local booted = boot(tmp, tree, tmp .. "/cache.db")
@@ -370,15 +453,6 @@ local function test_other_declarations_than_the_modules_were_made_with_make_them
   assert(seen(same):find("internal.build.boot loaded: 0 modules compiled", 1, true), seen(same))
 end
 
---- How many rows the cache file holds, of the kind `where` names (all where none).
-local function rows(cache: string, where?: string): integer
-  local db = assert(Sqlite.open(cache))
-  local found = assert(db:rows("SELECT count(*) FROM bridge_v2 " .. (where or "")))
-  assert(db:close())
-  local first = assert(found[1])
-  return first:integer(1)
-end
-
 --- Rows become code that runs, so a file or directory that anyone else could write is neither read nor written, and a link
 --- is not taken for the file.
 local function test_a_cache_others_could_write_is_refused(tmp: string)
@@ -390,7 +464,7 @@ local function test_a_cache_others_could_write_is_refused(tmp: string)
     assert(Fs.mkdirs(dir .. "/cache"))
     assert(Fs.chmod(dir .. "/cache", 0x1c0))
     boot(dir, tree, cache)
-    assert(rows(cache) == 2, name .. ": the control kept nothing")
+    assert(rows(cache) == 3, name .. ": the control kept nothing")
     spoil(cache)
     local again = boot(dir, tree, cache)
     assert(again.code == 7, name .. ": exit " .. tostring(again.code) .. ": " .. again.stderr)
@@ -411,11 +485,12 @@ local function test_the_cache_keeps_a_bounded_number_of_rows(tmp: string)
   local tree = tree_of(tmp, ENTRY)
   local cache = tmp .. "/cache.db"
   for round = 1, 20 do
-    assert(Fs.write(tree .. "/core/syscalls.h", "/* stand-in " .. tostring(round) .. " */\n"))
+    assert(Fs.write(tree .. "/lang/stdlib.d.tl", "-- stand-in " .. tostring(round) .. "\n"))
     boot(tmp, tree, cache)
   end
   assert(rows(cache, "WHERE kind = 'modules'") == 16, "module rows: " .. tostring(rows(cache, "WHERE kind = 'modules'")))
   assert(rows(cache, "WHERE kind = 'compiler'") == 1)
+  assert(rows(cache, "WHERE kind = 'reads'") == 1)
 end
 
 --- The bridge makes its table in plain Lua; it has to be the one [`internal.build.cache_formats`] names, which the file's
@@ -473,7 +548,7 @@ local function test_a_row_whose_digest_fails_is_a_miss(tmp: string)
   assert(seen(boot(tmp, tree, cache)):find("stage two: taken from the cache", 1, true), "the tampered row was not replaced")
   sql(cache, "UPDATE bridge_v2 SET payload = x'00ff' WHERE kind = 'modules'")
   assert(compiled(boot(tmp, tree, cache)) == all, "a row that does not inflate was used")
-  assert(rows(cache) == 2)
+  assert(rows(cache) == 3)
 end
 
 --- A file of the tree changed after the key is made and before the row is kept is not kept under that key: the row would
@@ -539,7 +614,7 @@ local function test_the_cache_can_be_turned_off(tmp: string)
   local tree = tree_of(tmp, ENTRY)
   local warm = tmp .. "/warm.db"
   boot(tmp, tree, warm)
-  assert(rows(warm) == 2, "the control kept nothing")
+  assert(rows(warm) == 3, "the control kept nothing")
   local relative = "bridge-test-cache-" .. tostring(Clock.monotonic_ns()) .. ".db"
   for _, name in ipairs({ "0", relative }) do
     for _ = 1, 2 do
@@ -553,5 +628,5 @@ local function test_the_cache_can_be_turned_off(tmp: string)
   -- Off, a cache that holds the rows is not read either.
   local off = boot(tmp, tree, "0")
   assert(seen(off):find("stage two: compiled by stage one", 1, true) ~= nil and compiled(off) >= 1)
-  assert(rows(warm) == 2, "the warm file changed with the cache off")
+  assert(rows(warm) == 3, "the warm file changed with the cache off")
 end

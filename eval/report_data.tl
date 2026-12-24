@@ -110,6 +110,8 @@ local record Data
     resends: number?
     --- The mean of snippets that sorted, when any did.
     sorts: number?
+    --- The mean of times the conversation was summed up, when any was.
+    compactions: number?
     --- The first line of the error of a run that ended before a request was answered, when one did.
     broken: string?
   end

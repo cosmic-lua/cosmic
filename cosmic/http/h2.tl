@@ -488,9 +488,12 @@ end
 local CONNECTION_FIELDS <const> = h2_rules.CONNECTION_FIELDS
 
 --- The fields of a response's header list from `from` on, as
---- [`h2_rules.field_map`] reads them.
+--- [`h2_rules.field_map`] reads them, but each Set-Cookie on a line.
 local function field_map(fields: {Hpack.Field}, from: integer): ({string: string}) | (nil, string)
-  return h2_rules.field_map(fields, from, "a response", "a pseudo-header follows a field, or is not :status")
+  local map, repeated = h2_rules.field_map(fields, from, "a response", "a pseudo-header follows a field, or is not :status")
+  if map == nil then return nil, repeated end
+  Fields.part_cookies(map, repeated)
+  return map
 end
 
 --- The server's side of `x` is over: its body is all there.
@@ -783,7 +786,8 @@ local class ResponseReader is Stream.Reader
   --- The status code.
   status: integer
   --- The header fields, by lowercase name. A field given more than once
-  --- has its values joined with ", " ("; " for cookie).
+  --- has its values joined with ", " ("; " for cookie, "\n" for
+  --- set-cookie).
   headers: {string: string}
   --- The stream's identifier on the connection.
   stream: integer

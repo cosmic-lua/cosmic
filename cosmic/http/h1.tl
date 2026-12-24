@@ -441,8 +441,7 @@ end
 local function headers_of(response: wire.Parsed): {string:string}, string?
   -- The parser is done with them.
   local headers, repeated = response.headers, response.repeated
-  local cookies = repeated["set-cookie"]
-  if cookies ~= nil then headers["set-cookie"] = table.concat(cookies, "\n") end
+  Fields.part_cookies(headers, repeated)
   for _, value in ipairs(repeated["location"] or {}) do
     if value ~= "" then return headers, value end
   end
