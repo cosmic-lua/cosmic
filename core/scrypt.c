@@ -201,7 +201,7 @@ static int scrypt_start (lua_State *L) {
   run->count = (size_t)1 << log2_n;
   run->lanes = (size_t)p;
   size_t each = run->block * SALSA_BYTES;
-  run->size = each * (run->lanes + 2 + run->count);
+  run->size = cosmic_size((uint64_t)each * (run->lanes + 2 + run->count));
   void *map = mmap(NULL, run->size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
   if (map == MAP_FAILED) {
     return cosmic_failure(L, lua_pushfstring(L, "password: no memory for the hash: %s",

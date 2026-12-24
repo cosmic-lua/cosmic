@@ -84,15 +84,16 @@ SeededBoot.c_inputs = { "core", "build.zig", "internal/build/aws_lc.zig", "inter
 
 --- The patched trees build.zig installs under the build directory's
 --- `vendor/` (its `vendored` step), which the tree's own checks read.
-SeededBoot.vendored = { "lua", "sqlite", "wuffs", "cares", "simdutf",
+SeededBoot.vendored = { "lua", "sqlite", "wuffs", "simdutf",
   "sqlite-ext", "zstd", "sha1dc", "mimalloc", "aws-lc" }
 
---- The release targets as build.zig's `targetRecord` writes them, which
+--- The release targets and wasm as build.zig's `targetRecord` writes them, which
 --- the bridge reads ([`internal/build/boot.tl`]). internal/build/seeded_boot_test.tl holds
---- this to internal/build/vendor_libs.zig's `targets`.
+--- this to internal/build/vendor_libs.zig's `targets` and internal/build/wasm.zig's `target`.
 SeededBoot.records = "1\t1\trelease\tx86_64-linux-musl\tLinux\tx86_64\n" ..
   "2\t1\trelease\taarch64-linux-musl\tLinux\taarch64\n" ..
-  "3\t1\trelease\taarch64-macos\tDarwin\tarm64\n"
+  "3\t1\trelease\taarch64-macos\tDarwin\tarm64\n" ..
+  "32\t1\trelease\twasm32-wasi\twasi\twasm32\n"
 
 local repository <const> = "cosmic-lua/cosmic"
 

@@ -62,6 +62,8 @@ local record verb
     kept?: boolean
     password?: string
     control_url?: string
+    --- The exit node the proxy carries public hosts through; nil for none.
+    exit_node?: string
     --- For `browse`: the browser's command line up to its own flags
     --- (`open -na "Google Chrome" --args` on macOS); nil for `proxy`.
     browser?: {string}
@@ -187,12 +189,33 @@ local function is_firefox(argv: {string}): boolean
   return called(path):find("^firefox") ~= nil or called(linked(path)):find("^firefox") ~= nil
 end
 
---- The `user.js` of Firefox's profile: the PAC file at `pac`, a short name
---- (`hub`) opened rather than searched for, and no welcome page.
-function verb.firefox_settings(pac: string): string
+--- The hosts a browser reaches with no proxy where an exit node carries
+--- the rest, beside this machine: private addresses.
+local PRIVATE <const> = { "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16" }
+
+--- The `user.js` of Firefox's profile: the PAC file of the proxy at
+--- `shown`, a short name (`hub`) opened rather than searched for, and no
+--- welcome page. With an exit node (`out`) it is given the proxy itself,
+--- and nothing goes around that where it fails.
+function verb.firefox_settings(shown: string, out: boolean): string
+  local proxy = ('user_pref("network.proxy.type", 2);\nuser_pref("network.proxy.autoconfig_url", %q);'):format(
+    "http://" .. shown .. "/proxy.pac")
+  if out then
+    local host, port = shown:match("^%[?(.-)%]?:(%d+)$")
+    local lines: mut {string} = { 'user_pref("network.proxy.type", 1);' }
+    for _, kind in ipairs({ "http", "ssl" }) do
+      lines[#lines + 1] = ('user_pref("network.proxy.%s", %q);'):format(kind, host or "")
+      lines[#lines + 1] = ('user_pref("network.proxy.%s_port", %s);'):format(kind, port or "0")
+    end
+    lines[#lines + 1] = ('user_pref("network.proxy.no_proxies_on", %q);'):format("localhost, .localhost, .local, 127.0.0.0/8, " ..
+        table.concat(PRIVATE, ", "))
+    lines[#lines + 1] = 'user_pref("network.proxy.failover_direct", false);'
+    lines[#lines + 1] = 'user_pref("network.proxy.allow_bypass", false);'
+    lines[#lines + 1] = 'user_pref("media.peerconnection.ice.proxy_only", true);'
+    proxy = table.concat(lines, "\n")
+  end
   return table.concat({
-    'user_pref("network.proxy.type", 2);',
-    ('user_pref("network.proxy.autoconfig_url", %q);'):format(pac),
+    proxy,
     'user_pref("browser.fixup.dns_first_for_single_words", true);',
     'user_pref("browser.shell.checkDefaultBrowser", false);',
     'user_pref("browser.aboutwelcome.enabled", false);',
@@ -226,7 +249,8 @@ end
 --- where it could not start or failed. In a task that is cancelled, it
 --- ends the program and returns.
 function verb.show(plan: verb.Plan, url: string, err: function(line: string))
-  local profile = assert(plan.profile)
+  -- A browser still open keeps the ways out it was started with.
+  local profile = assert(plan.profile) .. (if plan.exit_node ~= nil then "-exit" else "" end)
   local made, made_why = Fs.mkdirs(profile, 448)
   -- An app `open` starts runs in `/`, not here, so its profile's path is whole.
   local whole, whole_why = Fs.absolute(profile)
@@ -235,11 +259,11 @@ function verb.show(plan: verb.Plan, url: string, err: function(line: string))
     return
   end
   local argv: mut {string} = { table.unpack(assert(plan.browser)) }
-  local pac = "http://" .. plan.shown .. "/proxy.pac"
+  local out = plan.exit_node ~= nil
   local flags: {string}
   if is_firefox(argv) then
     -- It takes a proxy from its profile alone.
-    local wrote, unwritten = Fs.write(whole .. "/user.js", verb.firefox_settings(pac))
+    local wrote, unwritten = Fs.write(whole .. "/user.js", verb.firefox_settings(plan.shown, out))
     if wrote == nil then
       err("cosmic: tailscale: the browser's profile: " .. tostring(unwritten))
       return
@@ -247,7 +271,16 @@ function verb.show(plan: verb.Plan, url: string, err: function(line: string))
     -- No `--new-instance`: a Firefox that has the profile open opens `url`.
     flags = { "--profile", whole, url }
   else
-    flags = { "--user-data-dir=" .. whole, "--proxy-pac-url=" .. pac, "--no-first-run", "--no-default-browser-check", url }
+    -- A PAC file that cannot be fetched sends all direct, and WebRTC goes
+    -- around a proxy: neither is for a browser given an exit node.
+    local ways = if out then "--proxy-server=http://" .. plan.shown else "--proxy-pac-url=http://" .. plan.shown .. "/proxy.pac" end
+    local given: mut {string} = { ways, "--user-data-dir=" .. whole, "--no-first-run", "--no-default-browser-check" }
+    if out then
+      given[#given + 1] = "--proxy-bypass-list=*.local;" .. table.concat(PRIVATE, ";")
+      given[#given + 1] = "--force-webrtc-ip-handling-policy=disable_non_proxied_udp"
+    end
+    given[#given + 1] = url
+    flags = given
   end
   for _, flag in ipairs(flags) do
     argv[#argv + 1] = flag
@@ -313,12 +346,14 @@ local function serve(plan: verb.Plan, err: function(line: string)): integer
   local say = shared.sayer(err)
   local node = shared.node({
     hostname = plan.hostname, state = plan.state, ephemeral = plan.ephemeral, control_url = plan.control_url,
+    exit_node = plan.exit_node,
   }, err)
+  local out = plan.exit_node ~= nil
   local password = plan.password
   local pac = function(): string
-    return Proxy.pac(plan.shown, Proxy.suffix(node))
+    return if out then Proxy.pac_all(plan.shown) else Proxy.pac(plan.shown, Proxy.suffix(node)) end
   end
-  local dial = Proxy.tailnet(node, function(): string return Proxy.suffix(node) end)
+  local dial = Proxy.tailnet(node, { suffix = function(): string return Proxy.suffix(node) end, exit = out })
   local stats: Proxy.Stats = { open = 0, served = 0, refused = 0, up = 0, down = 0 }
   -- A peer's name is its owner's to choose, and `curl` may show it to a terminal.
   local function shown(page: string): string
@@ -332,6 +367,11 @@ local function serve(plan: verb.Plan, err: function(line: string)): integer
   if listener == nil then
     node:close()
     if plan.browser ~= nil and verb.serves(plan) then
+      if out then
+        err("cosmic: tailscale: a proxy already serves at " .. plan.shown ..
+            ", which may not go through the exit node " .. plan.exit_node! .. ": stop it first, or give another --listen")
+        return bare.undone
+      end
       err("cosmic: tailscale: a proxy already serves at " .. plan.shown .. ": opening the browser to it (its password is the one it was started with)")
       verb.show(plan, "http://" .. plan.hostname:lower() .. "/", err)
       return bare.ok
@@ -364,6 +404,11 @@ local function serve(plan: verb.Plan, err: function(line: string)): integer
       local open_line = if password == nil then "; any program on this machine may use it" else "" end
       err(("cosmic: tailscale: %s is on the tailnet as %s; proxy (HTTP CONNECT, SOCKS5) at %s%s%s"):format(
         plan.hostname, table.concat(node:addresses(), " "), plan.shown, pac_line, open_line))
+      if plan.exit_node ~= nil then
+        local found, unfound = node:exit_node()
+        err("cosmic: tailscale: " .. (if found ~= nil then "public hosts go through the exit node " .. plan.exit_node .. ", which sees each one"
+          else "public hosts are out of reach until this is mended: " .. bare.escape(unfound.message, { strict_utf8 = true }) end))
+      end
       if plan.kept == true then shared.remember(plan.hostname) end
       if plan.browser ~= nil then
         local url = "http://" .. Proxy.own_name(node, plan.hostname) .. "/"
@@ -610,6 +655,10 @@ local function plan_of(io: verb.Io, sub: string, parsed: Flags.Parsed): verb.Pla
     profile = profile_of(io, found, state!, hostname)
   end
   local password: string? = nil
+  local exit_node = parsed.values["--exit-node"]
+  if exit_node == "" then
+    return nil, { why = "--exit-node takes a node's name or address", code = bare.refused }
+  end
   local file = parsed.values["--password-file"]
   if file == "" then
     return nil, { why = "--password-file: an empty file name", code = bare.refused }
@@ -640,7 +689,7 @@ local function plan_of(io: verb.Io, sub: string, parsed: Flags.Parsed): verb.Pla
   return {
     listen = Net.tcp(host, port), shown = Ip.endpoint_text(bytes, port), hostname = hostname,
     state = state, ephemeral = ephemeral, password = password, control_url = parsed.values["--control-url"],
-    kept = node.kept, browser = browser, profile = profile,
+    kept = node.kept, browser = browser, profile = profile, exit_node = exit_node,
   }, { why = "", code = bare.ok }
 end
 

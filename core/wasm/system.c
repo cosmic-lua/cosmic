@@ -1,12 +1,14 @@
 /* What stands in the wasm core for the files it leaves out: core/syscalls.c,
- * core/spawn.c, core/socket.c, core/tls.c, core/profile.c and the sandbox. WASI has no processes, users, terminals or signals, and its
- * first preview no sockets. A call that is absent is in its table all the
- * same, and raises by its own name. */
+ * core/spawn.c, core/socket.c, core/profile.c and the sandbox. WASI has no
+ * processes, users, terminals or signals, and its first preview no sockets.
+ * A call that is absent is in its table all the same, and raises by its own
+ * name. */
 
 #include "compat.h"
 
 #include <fcntl.h>
 #include <poll.h>
+#include <stdarg.h>
 #include <stdatomic.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -26,7 +28,7 @@
 #include "socket.h"
 #include "sqlite3.h"
 #include "testing.h"
-#include "tls.h"
+#include "wait.h"
 
 _Atomic pid_t cosmic_own_pid;
 
@@ -65,6 +67,20 @@ int cosmic_open_syscalls (lua_State *L) {
   return 1;
 }
 
+/* poll(2) watches a run's descriptors, and no signal ends a wait. */
+int cosmic_sys_epoll_create (lua_State *L) { return cosmic_fail(L, ENOSYS); }
+int cosmic_sys_epoll_closed (lua_State *L) { lua_newtable(L); return 1; }
+int cosmic_sys_epoll_end (lua_State *L) { lua_pushboolean(L, 0); return 1; }
+int cosmic_sys_child_signal_caught (lua_State *L) { lua_pushboolean(L, 0); return 1; }
+
+/* A guard over signals that never come: it opens, sees none and closes. A
+ * wait on it names a descriptor that is never ready, which no file has. */
+static int guards;
+int cosmic_sys_child_signal_fd (lua_State *L) { lua_pushinteger(L, guards > 0 ? COSMIC_NEVER_READY : -1); return 1; }
+int cosmic_sys_guard_child_signals (lua_State *L) { guards++; lua_pushinteger(L, 0); return 1; }
+int cosmic_sys_unguard_child_signals (lua_State *L) { guards -= guards > 0; lua_pushinteger(L, 0); return 1; }
+int cosmic_sys_child_signal_read (lua_State *L) { lua_pushinteger(L, 0); return 1; }
+
 /* No file is the running program: it has no path to start it by again. */
 int cosmic_sys_executable (lua_State *L) { return cosmic_fail(L, ENOSYS); }
 int cosmic_sys_core_path (lua_State *L) { return cosmic_fail(L, ENOSYS); }
@@ -91,7 +107,6 @@ static int open_absent (lua_State *L) {
   return 1;
 }
 
-int cosmic_open_tls (lua_State *L) { return open_absent(L); }
 int cosmic_open_socket (lua_State *L) { return open_absent(L); }
 
 /* The stand-ins below do what each does where a process has no such thing:
@@ -121,6 +136,22 @@ pid_t waitpid (pid_t pid, int *status, int options) {
   (void)options;
   errno = ECHILD;
   return -1;
+}
+
+/* SQLite's fcntl. No other process has the files this one was given, and
+ * SQLite keeps the locks of its own connections apart itself, so every
+ * lock on a file is granted. The numbers are the ones SQLite makes up where
+ * WASI's headers have none. */
+enum { SQLITE_GETLK = 12, SQLITE_SETLK = 13, SQLITE_SETLKW = 14 };
+int cosmic_wasm_fcntl (int fd, int operation, ...);
+int cosmic_wasm_fcntl (int fd, int operation, ...) {
+  va_list rest;
+  va_start(rest, operation);
+  int result = 0;
+  if (operation == SQLITE_GETLK) va_arg(rest, struct flock *)->l_type = F_UNLCK;
+  else if (operation != SQLITE_SETLK && operation != SQLITE_SETLKW) result = fcntl(fd, operation, va_arg(rest, int));
+  va_end(rest);
+  return result;
 }
 
 int flock (int fd, int operation) {

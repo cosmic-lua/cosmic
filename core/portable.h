@@ -31,8 +31,9 @@
  * COSMIC_PORTABLE_CODEC_RAW stores the bytes as they are (stored length and
  * digest equal length and digest) and COSMIC_PORTABLE_CODEC_ZSTD stores one
  * zstd frame, which the stub decodes.  The identity of an entry is its
- * target, configuration and kind, and is unique.  A compressed core needs a
- * stub entry.
+ * target, configuration and kind, and is unique.  A compressed core of a
+ * target the release mask names needs a stub entry.  The core for wasm has
+ * none, since no launcher starts it: a program for wasm is written from it.
  *
  * Entries occupy the start of the manifest block and the rest is zero.  The
  * fixed manifest block lets program(prefix, database) locate it without
@@ -76,8 +77,8 @@
  *
  * build.zig is the authority on targets.  It compiles the release target
  * mask and release configuration id into portable.c; they are not repeated
- * here.  A prefix may carry entries beyond the required release ones (a
- * sanitized core, say).
+ * here.  A prefix may carry entries beyond the required release ones (the
+ * core for wasm, or a sanitized core).
  */
 
 #ifndef COSMIC_PORTABLE_H

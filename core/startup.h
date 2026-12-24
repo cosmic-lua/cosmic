@@ -135,6 +135,14 @@ void cosmic_startup_test_phase (const struct cosmic_startup *startup,
  * holds, with the command line `argv`: the exit status, and an uncaught
  * error is told on stderr. */
 int cosmic_run_main (lua_State *L, int argc, char **argv);
+/* The same in parts, for a host that calls the main function in a
+ * coroutine and resumes it (core/wasm/entry.c): names the main module and
+ * its command line, which stays the caller's until the end, or says why it
+ * cannot; calls it, the function a coroutine starts with; and the exit
+ * status it came to. */
+bool cosmic_prepare_main (lua_State *L, int argc, char **argv);
+int cosmic_call_main (lua_State *L);
+int cosmic_main_status (void);
 int cosmic_runtime_entry (const struct cosmic_startup *startup, int argc,
                           char **argv);
 

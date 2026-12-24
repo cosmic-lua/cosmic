@@ -127,11 +127,11 @@ unsigned char *cosmic_resized (const unsigned char *rgba, size_t w, size_t h, si
   /* The work is about w * new_h, and h * new_w on its side. Only where the
    * first is over both pictures' pixels too, as for one long row made
    * square, is it worth to turn them. */
-  size_t work = w * new_h / 2;
-  if (work > h * new_w && work > w * h && work > new_w * new_h) return resized_aside(rgba, w, h, new_w, new_h);
+  uint64_t work = (uint64_t)w * new_h / 2;
+  if (work > (uint64_t)h * new_w && work > w * h && work > new_w * new_h) return resized_aside(rgba, w, h, new_w, new_h);
 
   size_t most = most_weights(w, new_w);
-  if (new_w > SIZE_MAX / sizeof(float) / most) return NULL;
+  if (new_w > SIZE_MAX / sizeof(float) / most || w > SIZE_MAX / sizeof(four)) return NULL;
   /* The largest first, so that a size that does not fit costs no work. */
   unsigned char *resized = cosmic_malloc(new_w * new_h * 4 + 1);
   four *row = cosmic_malloc(w * sizeof *row);

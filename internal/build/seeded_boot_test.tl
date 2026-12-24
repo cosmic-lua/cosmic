@@ -4,24 +4,38 @@
 
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
+local artifact = require("internal.build.artifact")
 local SeededBoot = require("internal.build.seeded_boot")
 local TrainSuites = require("ci.train_suites")
 local exit_status = require("internal.build.exit_status")
 
-Test.policy{ grants = { { path = "build.zig", letters = "r" }, { path = "internal/build/vendor_libs.zig", letters = "r" } } }
+Test.policy{ grants = { { path = "build.zig", letters = "r" }, { path = "internal/build/vendor_libs.zig", letters = "r" },
+  { path = "internal/build/wasm.zig", letters = "r" }, { path = "ci/fixtures/product_test.tl", letters = "r" } } }
 
 --- The records are the build's: one line a target of vendor_libs.zig's `targets`, as
---- `targetRecord` formats it for the release configuration, in its order.
+--- `targetRecord` formats it for the release configuration, in its order, then wasm.zig's, the one no launcher starts.
 local function test_the_records_are_build_zigs_targets()
-  local source = assert(Fs.read("internal/build/vendor_libs.zig"))
+  local source = assert(Fs.read("internal/build/vendor_libs.zig")) .. assert(Fs.read("internal/build/wasm.zig"))
   local lines: mut {string} = {}
   for id, name, os, arch in source:gmatch(
-      '%.id = (%d+), %.name = "([^"]+)", %.uname_os = "([^"]+)", %.uname_arch = "([^"]+)"') do
+      '%.id = (%d+),%s+%.name = "([^"]+)",%s+%.uname_os = "([^"]+)",%s+%.uname_arch = "([^"]+)"') do
+    assert(artifact.launched(assert(math.tointeger(tonumber(id)))) == (os ~= "wasi"), name)
     lines[#lines + 1] = id .. "\t1\trelease\t" .. name .. "\t" .. os .. "\t" .. arch .. "\n"
   end
-  assert(#lines >= 3, "vendor_libs.zig's targets were not read: " .. tostring(#lines))
+  assert(#lines == 4, "vendor_libs.zig's targets were not read: " .. tostring(#lines))
   assert(source:find("release_configuration", 1, true) ~= nil)
   assert(table.concat(lines) == SeededBoot.records, table.concat(lines))
+end
+
+--- The fixture that checks a whole product hashes the core of each record, so it declares each: a sandboxed one would
+--- fail on another.
+local function test_the_product_fixture_declares_every_core()
+  local source = assert(Fs.read("ci/fixtures/product_test.tl"))
+  for line in SeededBoot.records:gmatch("[^\n]+") do
+    local target = assert(line:match("\trelease\t([^\t]+)\t"))
+    assert(source:find('"o/fixtures/product/cores/' .. target .. '/cosmic-core"', 1, true) ~= nil,
+      "ci/fixtures/product_test.tl does not declare the core of " .. target)
+  end
 end
 
 --- A refused stage's status is the one internal/build/zig.tl's `seeded_status` ends a boot on (zig_test.tl), and

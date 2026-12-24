@@ -37,6 +37,13 @@ function Example.resize()
   print(info.format, info.width, info.height) -- png	20	15
 end
 
+--- A picture for a terminal that draws them, 4 columns wide.
+function Example.text()
+  local square = { width = 32, height = 32, rgba = string.rep("\0\128\255\255", 32 * 32) }
+  local text = assert(Image.text(square, { columns = 4 }))
+  print(text:sub(2, 22)) -- _Ga=T,f=100,q=2,c=4,m
+end
+
 --- Every frame of an animated GIF, each the whole picture, one at a time.
 function Example.frames()
   -- One pixel, black for 100 ms and then white for 200.

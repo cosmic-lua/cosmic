@@ -283,9 +283,8 @@ end
 --- carry names a license its PIN's expression names too: a file under
 --- another license than the tree's is one whose notice the tree's own
 --- license file does not hold. A file whose text is under a license its
---- tag does not name, or that has no tag -- c-ares' ISC files tagged
---- MIT, Apple's dnsinfo.h -- is beyond this, and named in its PIN by
---- reading it.
+--- tag does not name, or that has no tag, is beyond this, and named in its
+--- PIN by reading it.
 local function test_every_license_a_vendored_file_is_tagged_with_is_named()
   local root = assert(Fs.absolute("."))
   for _, name in ipairs((assert(Fs.list(root .. "/vendor")))) do

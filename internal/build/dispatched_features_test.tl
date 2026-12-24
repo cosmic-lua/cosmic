@@ -24,15 +24,15 @@ local String = require("cosmic.string")
 
 --- Every tree build.zig compiles C from: the core's own, the vendored
 --- libraries' and the patches it applies to them, and build.zig and
---- internal/build/vendor_libs.zig, which name them and pass the compiler's definitions.
+--- internal/build/vendor_libs.zig and wasm.zig, which name them and pass the compiler's definitions.
 Test.policy{
   grants = {
     { path = "build.zig", letters = "r" },
     { path = "internal/build/vendor_libs.zig", letters = "r" },
+    { path = "internal/build/wasm.zig", letters = "r" },
     { path = "core/", letters = "r" },
     { path = "patch/", letters = "r" },
     { path = "vendor/aws-lc/", letters = "r" },
-    { path = "vendor/cares/", letters = "r" },
     { path = "vendor/lua/", letters = "r" },
     { path = "vendor/mimalloc/", letters = "r" },
     { path = "vendor/sha1dc/", letters = "r" },
@@ -45,7 +45,7 @@ Test.policy{
 }
 
 --- The vendored libraries vendor_libs.zig compiles C from, each walked whole.
-local LIBRARIES <const> = { "aws-lc", "cares", "lua", "mimalloc",
+local LIBRARIES <const> = { "aws-lc", "lua", "mimalloc",
   "sha1dc", "simdutf", "sqlite", "sqlite-ext", "wuffs", "zstd" }
 
 --- The vendored trees build.zig patches that hold no C: the Teal
@@ -162,6 +162,7 @@ local function sites(): {string:{string}}
   end
   scan("build.zig")
   scan("internal/build/vendor_libs.zig")
+  scan("internal/build/wasm.zig")
   return found
 end
 
