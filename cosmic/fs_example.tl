@@ -8,9 +8,9 @@ local Proc = require("cosmic.proc")
 local Example = {} -- checked: literal_needs_type
 
 --- Standard input is a descriptor like any other: [`Fs.take`] reads it,
---- and [`Proc.is_tty`] says whether a person is typing into it.
+--- and [`Proc.tty`] says whether a person is typing into it.
 function Example.stdin()
-  if Proc.is_tty(Fs.stdin) then
+  if Proc.tty(Fs.stdin) then
     print("standard input is a terminal")
   else
     print("standard input is a pipe, a file or nothing")

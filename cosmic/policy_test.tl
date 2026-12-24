@@ -290,7 +290,7 @@ local function test_a_checked_database_keeps_its_digest_through_copies_and_merge
   assert(assert(assert(checked.setup).database).sha256 == digest)
   local copy: Sandbox.Policy = {}
   for key, value in pairs(checked as {string:any}) do -- checked: cast_refused
-    (copy as {string:any})[key] = value -- checked: cast_refused
+    (copy as mut {string:any})[key] = value -- checked: cast_refused
   end
   local again = PolicyMerge.merged(copy, { setup = { tmp = true } })
   assert(assert(assert(again.setup).database).path == path and assert(assert(again.setup).database).sha256 == digest)

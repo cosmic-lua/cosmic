@@ -42,7 +42,7 @@ function Example.decode()
   assert(response.response and response.id == 0x1234 and response.rcode == 0)
   for _, answer in ipairs(response.answers) do
     if answer.type == Dns.A or answer.type == Dns.AAAA then
-      print(answer.name, answer.ttl, answer.address)
+      print(answer.name, answer.ttl_seconds, answer.address)
     end
   end
   assert(assert(response.answers[1]).address == "192.0.2.1")
@@ -64,7 +64,7 @@ function Example.reply()
   local asked = assert(Dns.encode(Dns.query("example.com", Dns.ANY, 7)))
   local query = assert(Dns.decode(asked))
   local function at(name: string, rtype: integer): Dns.Record
-    return { name = name, type = rtype, class = Dns.IN, cache_flush = false, ttl = 3600 }
+    return { name = name, type = rtype, class = Dns.IN, cache_flush = false, ttl_seconds = 3600 }
   end
   local response: Dns.Message = {
     ...Dns.reply(query),
@@ -123,7 +123,7 @@ end
 
 --- A record of a type this module has no field for is its `rdata`, read and written as it is. Type 99 is one.
 function Example.rdata()
-  local spf: Dns.Record = { name = "example.com", type = 99, class = Dns.IN, cache_flush = false, ttl = 60,
+  local spf: Dns.Record = { name = "example.com", type = 99, class = Dns.IN, cache_flush = false, ttl_seconds = 60,
     rdata = "\x0bv=spf1 -all" }
   local response: Dns.Message = { ...Dns.reply(Dns.query("example.com", 99, 1)), answers = { spf } }
   local bytes = assert(Dns.encode(response))

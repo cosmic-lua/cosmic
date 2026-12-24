@@ -107,10 +107,11 @@ local RECORDS <const> = [[CREATE TABLE IF NOT EXISTS todos (id INTEGER PRIMARY K
                                          core TEXT NOT NULL,
                                          data BLOB NOT NULL,
                                          PRIMARY KEY (source_hash, core)) WITHOUT ROWID]] .. ";\n" ..
-  [[CREATE TABLE IF NOT EXISTS code_hashes (source_hash TEXT NOT NULL,
-                                            by TEXT NOT NULL,
-                                            code_hash TEXT NOT NULL,
-                                            PRIMARY KEY (source_hash, by)) WITHOUT ROWID]] .. ";\n" ..
+  [[CREATE TABLE IF NOT EXISTS lexed_code (source_hash TEXT NOT NULL,
+                                           by TEXT NOT NULL,
+                                           code_hash TEXT NOT NULL,
+                                           requires TEXT NOT NULL,
+                                           PRIMARY KEY (source_hash, by)) WITHOUT ROWID]] .. ";\n" ..
   [[CREATE TABLE IF NOT EXISTS kept_bytecode (key TEXT PRIMARY KEY NOT NULL,
                                               data BLOB NOT NULL) WITHOUT ROWID]] .. ";\n" ..
   [[CREATE TABLE IF NOT EXISTS compressed (path TEXT NOT NULL,
@@ -385,8 +386,8 @@ local RECORDS <const> = [[CREATE TABLE IF NOT EXISTS todos (id INTEGER PRIMARY K
 --- `deflated` is the compressed text of a source, by the source's SHA-256
 --- and the core that compressed it, which [`internal.build.writer`] puts in a
 --- projection beside it instead of compressing every source on each write.
---- `code_hashes` is the hash of a module's code text ([`internal.build.code_text`]), by the source's SHA-256 (a seed
---- file's as `seed <hash>`) and the lexer key ([`internal.build.identity`]'s `lexed_by`) of the tool whose lexer read it,
+--- `lexed_code` is the hash of a module's code text and the modules it requires, a line each ([`internal.build.code_text`]), by the source's SHA-256 (a seed
+--- file's as `seed <hash>`) and the lexer key ([`internal.build.code_hash`]'s `lexed_by`) of the tool whose lexer read it,
 --- which [`internal.build.identity`] hashes into the tool's identities instead of lexing each module on each build; it holds
 --- the rows of the running tool's lexer key alone.
 --- `kept_bytecode` is a compile's bytecode alone, as `string.dump` wrote it,
@@ -510,8 +511,8 @@ local RECORDS <const> = [[CREATE TABLE IF NOT EXISTS todos (id INTEGER PRIMARY K
 --- The statements of `derived`, `inputs` and the tables a parse fills
 --- are [`internal.build.analysis_schema`]'s, which this places between the
 --- stage's and the records': what a parse's rows are shaped by is kept
---- apart from the rest of this module, which the compiler's identity
---- does not hold ([`internal.build.identity.compiler_identity`]).
+--- apart from the rest of this module, which the identity of the code that
+--- compiles does not hold ([`internal.build.code_identity`]).
 local schema Database = STAGE .. ";\n" .. analysis_schema.Analysis.ddl .. ";\n" .. RECORDS
 
 local record work_schema

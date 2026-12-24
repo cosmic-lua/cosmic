@@ -518,7 +518,7 @@ local function rate_limit_wait(body: Http.Reply): integer?
   local Time = require("cosmic.time")
   local at, _ = Time.parse_http(value)
   if at == nil then return nil end
-  return math.max(at - Clock.now_ns(), 0)
+  return math.max(math.max(at, 0) - Clock.now_ns(), 0)
 end
 
 --- What the 429s of one call have waited, in nanoseconds.
@@ -753,7 +753,7 @@ function Acme.client(opts: Acme.ClientOptions): Acme.Client
     local asked = rate_limit_wait(body)
     local wait = if asked ~= nil then math.max(asked, RATE_WAIT_LEAST) else nil end
     if wait == nil or wait > rate_limit_most - spent.ns then
-      local said = if asked ~= nil then (" (it asks for %d s)"):format((asked + Clock.seconds(1) - 1) // Clock.seconds(1)) else "" end
+      local said = if asked ~= nil then (" (it asks for %d s)"):format(-(-asked // Clock.seconds(1))) else "" end
       return nil, Failure.new(tostring(problem(body, doing)) .. said)
     end
     local paused, interrupted = pause_for(wait)

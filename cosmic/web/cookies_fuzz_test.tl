@@ -65,7 +65,7 @@ local function fuzz_what_format_writes_is_read_back_by_both_parsers(): Fuzz.Targ
       local value = assert(fields[2], "the generator packs a value")
       local bits = math.tointeger(tonumber(fields[3])) or 0
       local line, _ = Cookies.format(name, value, {
-        secure = (bits & 1) ~= 0, http_only = (bits & 2) ~= 0, max_age = if (bits & 4) ~= 0 then 30 else nil end,
+        secure = (bits & 1) ~= 0, http_only = (bits & 2) ~= 0, max_age_seconds = if (bits & 4) ~= 0 then 30 else nil end,
         same_site = if (bits & 1) ~= 0 then "None" else "Lax" end, path = "/",
       })
       if line == nil then

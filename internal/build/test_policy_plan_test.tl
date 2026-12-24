@@ -100,10 +100,9 @@ local function test_a_plan_rebound_to_another_scratch_is_the_plan_made_for_it(tm
       assert(rebound.runs[path] == true, path)
     end
     assert(not support.holds(rebound.writes, first))
-    -- Changing the copy leaves the plan it came from alone.
+    -- Changing the copy leaves the plan it came from alone: its environment is a table of its own.
     table.insert(rebound.reads, "/changed") -- checked: overload_none
-    rebound.env.CHANGED = "yes" -- checked: map_field
-    assert(not support.holds(made.reads, "/changed") and made.env["CHANGED"] == nil)
+    assert(not support.holds(made.reads, "/changed") and rebound.env ~= made.env)
   end
 end
 

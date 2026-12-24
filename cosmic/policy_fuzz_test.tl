@@ -42,10 +42,10 @@ end
 
 local function gen_policy(src: Fuzz.Source): {string:any}
   local fields: mut {string:any} = {}
-  fields.profiles = list(src, PROFILES, 3) -- checked: map_field
-  fields.isolate = list(src, ISOLATES, 3) -- checked: map_field
-  fields.loopback = list(src, ADDRESSES, 3) -- checked: map_field
-  fields.env = list(src, NAMES, 4) -- checked: map_field
+  put(fields, "profiles", list(src, PROFILES, 3))
+  put(fields, "isolate", list(src, ISOLATES, 3))
+  put(fields, "loopback", list(src, ADDRESSES, 3))
+  put(fields, "env", list(src, NAMES, 4))
   if src:int(0, 2) == 0 then
     local grants: mut {{string:string}} = {}
     while Fuzz.more(src, #grants, 6) do
@@ -55,11 +55,12 @@ local function gen_policy(src: Fuzz.Source): {string:any}
       elseif kind == 1 then
         grants[#grants + 1] = { connect = Fuzz.pick(src, TARGETS) }
       else
-        grants[#grants + 1] = { path = Fuzz.pick(src, PATHS), letters = Fuzz.pick(src, LETTERS),
-          from = src:int(0, 3) == 0 and Fuzz.pick(src, PATHS) or nil } -- checked: and_ternary
+        local grant: mut {string:string} = { path = Fuzz.pick(src, PATHS), letters = Fuzz.pick(src, LETTERS) }
+        if src:int(0, 3) == 0 then grant["from"] = Fuzz.pick(src, PATHS) end
+        grants[#grants + 1] = grant
       end
     end
-    if #grants > 0 then fields.grants = grants end -- checked: map_field
+    if #grants > 0 then put(fields, "grants", grants) end
   end
   -- What the start sets up, under `setup`.
   local setup: mut {string:any} = {}
@@ -74,12 +75,12 @@ local function gen_policy(src: Fuzz.Source): {string:any}
   if src:int(0, 2) == 0 then put(setup, "tmp", src:int(0, 4) ~= 0) end
   if next(setup) ~= nil then put(fields, "setup", setup) end
   if src:int(0, 2) == 0 then
-    fields.limits = { open_files = Fuzz.pick(src, NUMBERS), file_bytes = Fuzz.pick(src, NUMBERS), -- checked: map_field
+    put(fields, "limits", { open_files = Fuzz.pick(src, NUMBERS), file_bytes = Fuzz.pick(src, NUMBERS),
       tmp_bytes = if src:int(0, 1) == 0 then Fuzz.pick(src, NUMBERS) else nil end,
       cpu_seconds = src:int(0, 1) == 0 and Fuzz.pick(src, NUMBERS) or nil, -- checked: and_ternary
-      processes = src:int(0, 1) == 0 and Fuzz.pick(src, NUMBERS) or nil } -- checked: and_ternary
+      processes = src:int(0, 1) == 0 and Fuzz.pick(src, NUMBERS) or nil }) -- checked: and_ternary
   end
-  if src:int(0, 6) == 0 then fields.extra = 1 end -- checked: map_field
+  if src:int(0, 6) == 0 then put(fields, "extra", 1) end
   return fields
 end
 

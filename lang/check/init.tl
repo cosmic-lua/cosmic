@@ -710,7 +710,7 @@ local function apply(ctx: Ctx, n: Ast.Exp, t: Type, expected: Type?, wants_lists
   elseif (n.kind == "Cast") then
     report(ctx, "cast_refused", n, "`as` is not in the language: " .. subject(ctx, n) .. " changes a type by no check",
       "validate the value with a [`cosmic.shape`] validator, test it with `is` or a guard, or delete the cast")
-    return ctx.invalid, nil
+    return Context.kept(ctx, n, ctx.lowered.types[n.type.id] or ctx.invalid), nil
   end
   return ctx.invalid, nil
 end
@@ -753,6 +753,13 @@ local function evaluate(ctx: Ctx, e: Ast.Exp, expected: Type?, wants_lists: bool
     ctx.spine[#ctx.spine + 1] = node
     node = nxt
   end
+  -- The `and` of a ternary that a marker holds is given what the whole is wanted as: its middle is an answer of it.
+  local outer = ctx.spine[base + 1]
+  local ternary: Ast.Exp? = nil
+  if expected ~= nil and outer ~= nil and outer.kind == "Binary" and outer.op == "or" and Context.on_held_line(ctx, outer) then
+    local left = peel(outer.left)
+    if left.kind == "Binary" and left.op == "and" then ternary = outer.left end
+  end
   local t: Type = ctx.invalid
   local at = ctx.spine[#ctx.spine]
   local held = if ctx.unfilled_n > 0 and at ~= nil and #ctx.spine > base and (at.kind == "Index" or at.kind == "Field") and
@@ -766,7 +773,7 @@ local function evaluate(ctx: Ctx, e: Ast.Exp, expected: Type?, wants_lists: bool
   if held ~= nil then
     t = held
   else
-    t = leaf(ctx, node, #ctx.spine == base and expected or nil) -- checked: and_ternary
+    t = leaf(ctx, node, if #ctx.spine == base or node == ternary then expected else nil end)
   end
   local types = ctx.types
   local typed = ctx.typed
@@ -777,7 +784,7 @@ local function evaluate(ctx: Ctx, e: Ast.Exp, expected: Type?, wants_lists: bool
   for i = #ctx.spine, base + 1, -1 do
     local n = ctx.spine[i]
     ctx.spine[#ctx.spine] = nil
-    t, alts = apply(ctx, n, t, i == base + 1 and expected or nil, wants_lists and i == base + 1) -- checked: and_ternary, nil_not_allowed
+    t, alts = apply(ctx, n, t, if i == base + 1 or n == ternary then expected else nil end, wants_lists and i == base + 1) -- checked: nil_not_allowed
     if typed then
       types[base_of(n).id] = t -- checked: nil_not_allowed
     end
@@ -1487,7 +1494,17 @@ local function place_of_target(ctx: Ctx, s: Ast.Assign, target: Ast.Exp, at: int
     end
     local read = member_read(ctx, target, base, target.name)
     ctx.cands, ctx.cand_node = nil, nil
-    if read.tag ~= "invalid" then
+    if (base.tag == "map") then
+      -- `m.name = v`, told as a field of a map ([`Fields.member_read`]): it would be the value of the key.
+      local value = if below(ctx, store:atom("string"), base.key) then Context.kept(ctx, target, base.value) else ctx.invalid end
+      if value.tag == "invalid" then return nil, false end
+      if not base.mut then
+        report(ctx, "view_written", target, subject(ctx, target.object) .. " is a view " .. tq(ctx, base) .. ", so " ..
+            subject(ctx, target) .. " cannot be assigned", Naming.declare_mut(ctx, target.object, "mut " .. show(ctx, base)),
+          { show(ctx, base) }, nil, Writes.view_rewrite(ctx, target.object))
+      end
+      return value, true
+    elseif read.tag ~= "invalid" then
       if (base.tag == "union") then
         union_field_fixed(ctx, target, base)
       else
@@ -1855,11 +1872,12 @@ local function assign_statement(ctx: Ctx, s: Ast.Assign)
       ctx.flow = Flow.assign(ctx.flow, id, if told then Lexer.place(tokens, at) else nil end)
       local v = ctx.scoped.vars[id]
       local declared = ctx.vars[id]
-      local t = vals ~= nil and value_at(ctx, vals, i) or nil -- checked: and_ternary
-      local given = (t ~= nil and declared ~= nil and v ~= nil and PLACE_KINDS[v.kind] and not v.closure_assigned and -- checked: or_mix
-        value_narrowing(ctx, t, declared)) or nil
-      if given ~= nil and declared ~= nil then
-        ctx.flow = Flow.narrow(ctx.flow, id_key(ctx, id), given, declared)
+      local t = if vals ~= nil then value_at(ctx, vals, i) else nil end
+      if t ~= nil and declared ~= nil and v ~= nil and PLACE_KINDS[v.kind] == true and not v.closure_assigned then
+        local given = value_narrowing(ctx, t, declared)
+        if given ~= nil then
+          ctx.flow = Flow.narrow(ctx.flow, id_key(ctx, id), given, declared)
+        end
       end
     end
   end
@@ -3012,7 +3030,7 @@ function Check.check(program: Declarations.Program, input: Declarations.Input, l
       return false
     end, function(_node: Ast.Node, _spelled: string, _found: LoadOrder.Found) end),
     literals = {}, spreads = {}, tags = {}, lists = {}, receivers = {}, declared = {}, union_fields = {}, spine = {},
-    ternaries = {}, right_types = {}, spare = {}, plain_calls = {}, invalid = store.invalid, nil_type = store:atom("nil"), flow = Flow.start(), unfixed_now = {}, string_subs = {}, annotated = {}, assigning = {}, quiet = 0, muted = 0, proving = 0, closers = 0, callee_module = "", member_module = "", given_by = {}, wanted_by = "", moves = {},
+    ternaries = {}, refused_logic = {}, right_types = {}, spare = {}, plain_calls = {}, invalid = store.invalid, nil_type = store:atom("nil"), flow = Flow.start(), unfixed_now = {}, string_subs = {}, annotated = {}, assigning = {}, quiet = 0, muted = 0, proving = 0, closers = 0, callee_module = "", member_module = "", given_by = {}, wanted_by = "", moves = {},
     loops = {}, ranges = {}, lost_ranges = {}, map_reads = {}, positive = {}, ranged = {}, keys = {}, edges = {}, guards = {}, ties = {}, top = tops, module_table = module_table(input, lowered), initialized = {}, given = {}, handed = false, reads = {}, unfixed = {}, narrowed = {}, inert = {}, runs = {}, inferred = {}, boundaries = {}, types = {}, callees = {}, consts = {}, unread_schemas = {}, unfilled = {}, unfilled_literals = {}, united_literals = {}, unfilled_n = 0, body_fills = {}, asking = false, field_maps = {}, discards = {}, call_columns = {}, row_lists = {}, row_columns = {}, starts = {}, library = {}, typed = typed ~= false, warnings = {},
     unite = function(a: Type, b: Type): Type
       return store:union({ a, b })
@@ -3092,8 +3110,8 @@ function Check.check(program: Declarations.Program, input: Declarations.Input, l
   for _, top in ipairs(input.chunk.body.stats) do
     if (top.kind == "Function") and #top.path == 2 then
       local binding = assert(top.path[1]).binding
-      local entry = binding ~= nil and lowered.entries[binding] or nil -- checked: and_ternary
-      local decl = (entry ~= nil and entry.decl) or nil
+      local entry = if binding ~= nil then lowered.entries[binding] else nil end
+      local decl = if entry ~= nil then entry.decl else nil end
       if decl ~= nil then
         local names = ctx.pending[decl] or {}
         if names[assert(top.path[2]).text] ~= true then

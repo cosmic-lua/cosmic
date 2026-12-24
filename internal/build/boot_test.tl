@@ -143,13 +143,30 @@ local function test_assemble_refuses_a_host_the_records_do_not_name(tmp: string)
   assert(tool_of(build_directory) == "previous tool")
 end
 
---- A half boot is built for the release cores alone: a checked core's
---- slots would make the tool by a path nothing runs in two steps.
-local function test_a_half_boot_takes_no_checked_core(tmp: string)
+--- An assembly given a checked core writes that core's tool, over the
+--- database the release core's stage left, to the directory it is given,
+--- and leaves the release tool alone.
+local function test_assemble_writes_the_checked_tool_over_the_stages_database(tmp: string)
   local build_directory, records_path = directory(tmp)
-  for _, mode in ipairs({ "--stage", "--assemble" }) do
-    assert(run(mode, records_path, build_directory, { tmp .. "/checked-core" }) == 1)
-  end
+  local checked_records = records .. "1\t2\tsanitized\tsanitized-x86\tLinux\tx86_64\n"
+  assert(Fs.write(tmp .. "/checked.tsv", checked_records))
+  assert(Fs.write(tmp .. "/checked-core", "ELF-checked"))
+  local out = tmp .. "/checked"
+  local core, core_records = tmp .. "/checked-core", tmp .. "/checked.tsv"
+  local slots: {string} = { core, core_records, out }
+  assert(run("--stage", records_path, build_directory, slots) == 1, "a stage took a checked core")
+  assert(run("--assemble", records_path, build_directory, { core, core_records }) == 1, "no output directory")
+  assert(run("--assemble", records_path, build_directory, slots) == 0)
+  assert(tool_of(build_directory) == "previous tool")
+  local tool = tool_of(out)
+  assert(tool:find(carried, 1, true) ~= nil and tool:find("ELF-checked", 1, true) ~= nil, "not the checked tool")
+end
+
+--- A command line of neither half runs nothing.
+local function test_a_boot_names_its_half(tmp: string)
+  local build_directory, records_path = directory(tmp)
+  local argv: {string} = { "--boot", "/nonexistent-tree", "/nonexistent-tl", "x86", records_path, build_directory }
+  assert(boot("/nonexistent-tree", argv) == 1)
   assert(tool_of(build_directory) == "previous tool")
 end
 
@@ -222,7 +239,7 @@ end
   return child
 end
 
---- Where the tree's checker refuses the tree, a stage and a whole boot exit with the status that says so and leave the
+--- Where the tree's checker refuses the tree, a stage exits with the status that says so and leaves the
 --- mark bin/zig reads it by ([`build_paths.Layout.refused`]). A boot that succeeds, one that fails for any other cause
 --- and one whose files moved under it leave none, and remove the mark of an earlier one. Left out here: a refusal of
 --- files the tool carries none of, which the boot goes on past ([`refusals.boot_goes_on`]).
@@ -238,37 +255,31 @@ local function test_a_refused_tree_and_no_other_leaves_the_mark(tmp: string)
   local taken = small_tree(tmp .. "/taken", { ["internal/build/thing.tl"] = good })
   local build_directory, records_path = directory(tmp)
   local layout = build_paths.under(build_directory)
-  for _, mode in ipairs({ "--stage", "" }) do
-    local function booted(root: string): integer, string, boolean
-      -- One left by the boot before.
-      assert(Fs.write(layout.refused, ""))
-      local argv: mut {string} = { "--boot", root, "/nonexistent-seed" }
-      if mode ~= "" then argv[#argv + 1] = mode end
-      for _, word in ipairs({ "x86", records_path, build_directory }) do
-        argv[#argv + 1] = word
-      end
-      local code, said = capturing(build_directory, function(): integer return boot(root, argv) end)
-      return code, mode .. " " .. tostring(code) .. ": " .. said, assert(Fs.status(layout.refused)).exists
-    end
-    for _, root in ipairs({ refused, doubled }) do
-      local code, said, marked = booted(root)
-      assert(code == exit_status.uncompiled and marked, said)
-      assert(said:find("thing.tl", 1, true) ~= nil, said)
-    end
-    local code, said, marked = booted(unread)
-    assert(code == 1 and not marked, said)
-    local editor = rewriter(moving .. "/internal/build/thing.tl", bad, tmp .. "/next")
-    -- Again where this host gave the editor no turn between the stage's read and its end.
-    local deadline = Clock.monotonic_ns() + Clock.seconds(20)
-    repeat
-      code, said, marked = booted(moving)
-    until said:find("changed during the run", 1, true) ~= nil or Clock.monotonic_ns() > deadline
-    assert(editor:close())
-    assert(code == 1 and not marked, said)
-    assert(said:find("thing.tl", 1, true) ~= nil, said)
-    code, said, marked = booted(taken)
-    assert(code == 0 and not marked, said)
+  local function booted(root: string): integer, string, boolean
+    -- One left by the boot before.
+    assert(Fs.write(layout.refused, ""))
+    local argv: {string} = { "--boot", root, "/nonexistent-seed", "--stage", "x86", records_path, build_directory }
+    local code, said = capturing(build_directory, function(): integer return boot(root, argv) end)
+    return code, tostring(code) .. ": " .. said, assert(Fs.status(layout.refused)).exists
   end
+  for _, root in ipairs({ refused, doubled }) do
+    local code, said, marked = booted(root)
+    assert(code == exit_status.uncompiled and marked, said)
+    assert(said:find("thing.tl", 1, true) ~= nil, said)
+  end
+  local code, said, marked = booted(unread)
+  assert(code == 1 and not marked, said)
+  local editor = rewriter(moving .. "/internal/build/thing.tl", bad, tmp .. "/next")
+  -- Again where this host gave the editor no turn between the stage's read and its end.
+  local deadline = Clock.monotonic_ns() + Clock.seconds(20)
+  repeat
+    code, said, marked = booted(moving)
+  until said:find("changed during the run", 1, true) ~= nil or Clock.monotonic_ns() > deadline
+  assert(editor:close())
+  assert(code == 1 and not marked, said)
+  assert(said:find("thing.tl", 1, true) ~= nil, said)
+  code, said, marked = booted(taken)
+  assert(code == 0 and not marked, said)
 end
 
 --- The assembly ships only the database its stage stamped, and says the

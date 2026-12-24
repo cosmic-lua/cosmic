@@ -61,6 +61,7 @@ local function test_a_dynamic_program_is_given_the_loader_it_names(tmp: string)
   assert(#given_for("past", elf(3, "/bin/sh", 64, 1 << 40)) == 1)
   assert(#given_for("negative", elf(3, "/bin/sh", 64, -8)) == 1)
   assert(#given_for("headers", elf(3, "/bin/sh", -1, 120)) == 1)
+  assert(#given_for("headers-past", elf(3, "/bin/sh", math.maxinteger, 120)) == 1)
   assert(#given_for("short", "\127ELF") == 1)
 end
 

@@ -236,7 +236,7 @@ local function nullable(value: string?): Sqlite.Param
 end
 
 local function optional(row: Sqlite.Row, at: integer): string?
-  if row:is_null(at) then return nil end
+  if row:null(at) then return nil end
   return row:text(at)
 end
 

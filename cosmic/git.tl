@@ -138,6 +138,16 @@ local record Git
     filtered: {string}
   end
 
+  record OpenOptions
+    --- Read none of GIT_DIR, GIT_WORK_TREE and GIT_INDEX_FILE.
+    plain?: boolean
+  end
+
+  record RemoveOptions
+    --- Remove the worktree even with changed or untracked files in it.
+    force?: boolean
+  end
+
   record AddOptions
     --- How long the call may take: once it passes, `add` fails with kind
     --- "timeout". It is looked at before each path and each attributes
@@ -326,7 +336,7 @@ local record Git
     merge_base: function(Repo, a: string, b: string): (string | false) | (nil, Failure)
     --- Whether the repository is a shallow clone, as
     --- `git rev-parse --is-shallow-repository`.
-    is_shallow: function(Repo): boolean
+    shallow: function(Repo): boolean
     --- Every file under the tree of the commit `rev` names, by path from the
     --- top: a [`TreeEntry`] whose `name` is the whole path (`a/b.txt`) and whose
     --- `mode` is that of a blob (`100644`, `100755`), a link (`120000`) or a
@@ -510,9 +520,9 @@ local record Git
     worktree_add: function(Repo, path: string, rev: string): (Repo) | (nil, Failure)
     --- Removes the linked worktree at `path` and its files, as `git
     --- worktree remove` does. Refused: a path no worktree of the
-    --- repository is at, a locked worktree, and, unless `force`, one with
+    --- repository is at, a locked worktree, and, unless `opts.force`, one with
     --- changes to tracked files or untracked files.
-    worktree_remove: function(Repo, path: string, force?: boolean): (true) | (nil, Failure)
+    worktree_remove: function(Repo, path: string, opts?: Git.RemoveOptions): (true) | (nil, Failure)
     --- Takes out the files of each linked worktree whose directory is
     --- gone, as `git worktree prune` does; a locked one stays. The names
     --- of those taken out.
@@ -1469,8 +1479,9 @@ end
 ------------------------------------------------------------------
 
 --- Git's offset varint (OFS_DELTA, index v4 prefixes): big-endian
---- base 128, each continuation adding one. The value and the position
---- after it.
+--- base 128, each continuation adding one. The value, held to 2^48 before
+--- each shift so that one of many bytes stays past any file's size, and
+--- the position after it.
 local function offset_varint(s: string, at: integer): integer, integer
   local c = s:byte(at) or 0
   local value = c & 0x7F
@@ -1478,7 +1489,7 @@ local function offset_varint(s: string, at: integer): integer, integer
   while (c & 0x80) ~= 0 do
     c = s:byte(at) or 0
     at = at + 1
-    value = ((value + 1) << 7) | (c & 0x7F)
+    value = ((math.min(value, 1 << 48) + 1) << 7) | (c & 0x7F)
   end
   return value, at
 end
@@ -3106,7 +3117,7 @@ local class Repository is Git.Repo
   mut names?: {PackIndex.Names}
   mut peeks: integer
   --- Commits whose parents a shallow clone left out.
-  mut shallow?: {string:boolean}
+  mut shallow_cache?: {string:boolean}
   --- Resolved pack objects by "<pack path>@<offset>", for delta bases.
   mut cache: mut {string:Resolved}
   --- The bytes of data `cache` holds.
@@ -3542,7 +3553,7 @@ local class Repository is Git.Repo
   end
 
   function shallow_set(self): {string:boolean}
-    local set = self.shallow
+    local set = self.shallow_cache
     if set ~= nil then return set end
     local made: mut {string:boolean} = {}
     local text, _ = Fs.read(self.commondir .. "/shallow")
@@ -3551,7 +3562,7 @@ local class Repository is Git.Repo
         made[line] = true
       end
     end
-    self.shallow = made
+    self.shallow_cache = made
     return made
   end
 
@@ -3701,7 +3712,7 @@ local class Repository is Git.Repo
     return best.oid
   end
 
-  function is_shallow(self): boolean
+  function shallow(self): boolean
     local text, _ = Fs.read(self.commondir .. "/shallow")
     return text ~= nil
   end
@@ -5795,7 +5806,7 @@ local class Repository is Git.Repo
   --- Makes what [`stage_shallow`] left in `lock` the store's `shallow`
   --- file, and drops the lock.
   function commit_shallow(self, lock: string): (true) | (nil, Failure)
-    self.shallow = nil
+    self.shallow_cache = nil
     local st, _, errno = sys.lstat(lock)
     if st == nil then
       drop_lock(lock)
@@ -5984,7 +5995,7 @@ local class Repository is Git.Repo
       end
     end
     if #wants == 0 then
-      self.shallow = nil
+      self.shallow_cache = nil
       local whole, wtrouble = self:reaches_whole(wanted_tips(order, found), {}, self:shallow_set())
       if whole then return { objects = 0 } end
       if again ~= true then return self:bring(asking, opts, true) end
@@ -6023,7 +6034,7 @@ local class Repository is Git.Repo
     end
     local caps = "ofs-delta agent=git/cosmic"
     -- Read again, as another process may have cut or deepened the history.
-    self.shallow = nil
+    self.shallow_cache = nil
     local shallow = self:shallow_set()
     local cuts: mut {string} = {}
     for oid in pairs(shallow) do
@@ -6121,7 +6132,7 @@ local class Repository is Git.Repo
     -- fetch brings and for those whose history the store holds in part
     -- alone: a commit the store holds with its whole history keeps it,
     -- which another process may have cut there since.
-    self.shallow = nil
+    self.shallow_cache = nil
     local cut_since = self:shallow_set()
     local held_there: mut {string} = {}
     for _, oid in ipairs(ad.shallow) do
@@ -6151,7 +6162,7 @@ local class Repository is Git.Repo
     if body.size - at + 1 < 32 then return refuse(url .. " sent no pack") end
     local staged_cuts: string? = nil
     local _ <close> = Defer.new(function()
-      self.shallow = nil
+      self.shallow_cache = nil
       local lock = staged_cuts
       if lock ~= nil then drop_lock(lock) end
     end)
@@ -6241,7 +6252,7 @@ local class Repository is Git.Repo
     end
     local function land(): (true) | (nil, Failure)
       if #added == 0 and #removed == 0 then
-        self.shallow = nil
+        self.shallow_cache = nil
         local gone = lost_cut(self:shallow_set(), kept)
         if gone ~= nil then return nil, gone end
         return true
@@ -6251,7 +6262,7 @@ local class Repository is Git.Repo
       staged_cuts = lock
       return true
     end
-    self.shallow = cut_now
+    self.shallow_cache = cut_now
     local indexed, itrouble = self:keep_pack_bytes(body, at, opts.limits, { settle = settle, land = land, lacks = function()
       partial = true
     end })
@@ -7745,7 +7756,7 @@ local class Repository is Git.Repo
     end
     local shared, share_trouble = share_path(self.config, admin .. "/HEAD")
     if not shared then return undo(nil, share_trouble) end
-    local wt, otrouble = Late.open(top, true)
+    local wt, otrouble = Late.open(top, { plain = true })
     if wt == nil then return undo(nil, otrouble) end
     local lock, ktrouble = take_lock(wt.config, wt:index_path(), "")
     if lock == nil then return undo(nil, ktrouble!) end
@@ -7765,7 +7776,7 @@ local class Repository is Git.Repo
     return wt
   end
 
-  function worktree_remove(self, path: string, force?: boolean): (true) | (nil, Failure)
+  function worktree_remove(self, path: string, opts?: Git.RemoveOptions): (true) | (nil, Failure)
     local top, atrouble = absolute_new(path)
     if top == nil then return nil, atrouble end
     local listed, wtrouble = self:worktrees()
@@ -7804,13 +7815,13 @@ local class Repository is Git.Repo
     if names_real == nil or names_real ~= own_real then
       return refuse(top .. "/.git names " .. tostring(names) .. ", not the worktree's files " .. found.gitdir)
     end
-    if force ~= true then
-      local wt, otrouble = Late.open(top, true)
+    if opts == nil or opts.force ~= true then
+      local wt, otrouble = Late.open(top, { plain = true })
       if wt == nil then return nil, otrouble end
       local st, strouble = wt:status()
       if st == nil then return nil, strouble end
       if #st.staged > 0 or #st.unstaged > 0 or #st.unmerged > 0 or #st.untracked > 0 or #st.filtered > 0 then
-        return refuse(top .. " has changes or untracked files; pass force to remove them too")
+        return refuse(top .. " has changes or untracked files; pass { force = true } to remove them too")
       end
     end
     local removed, rtrouble = Fs.remove_tree(top)
@@ -7896,12 +7907,13 @@ local function system_config_files(): {string}
 end
 
 --- What [`Git.open`] does, its repository as this module makes it.
-function Late.open(path?: string, plain?: boolean): (Repository) | (nil, Failure)
+function Late.open(path?: string, opts?: Git.OpenOptions): (Repository) | (nil, Failure)
+  local plain = opts ~= nil and opts.plain == true
   local start, atrouble = Fs.absolute(path or ".")
   if start == nil then return nil, atrouble end
   local top = start:gsub("/+$", "")
   local gitdir: string
-  local given_dir = if plain == true then nil else Env.get("GIT_DIR") end
+  local given_dir = if plain then nil else Env.get("GIT_DIR") end
   if given_dir ~= nil and given_dir ~= "" then
     local named, ntrouble = Fs.absolute(given_dir)
     if named == nil then return nil, ntrouble end
@@ -7921,7 +7933,7 @@ function Late.open(path?: string, plain?: boolean): (Repository) | (nil, Failure
       top = top:match("^(.*)/[^/]*$") or ""
     end
   end
-  local given_tree = if plain == true then "" else Env.get("GIT_WORK_TREE") or "" end
+  local given_tree = if plain then "" else Env.get("GIT_WORK_TREE") or "" end
   local env_tree = given_tree ~= ""
   if env_tree then
     local named, ntrouble = Fs.absolute(given_tree)
@@ -7930,7 +7942,7 @@ function Late.open(path?: string, plain?: boolean): (Repository) | (nil, Failure
   end
   if top == "" then top = "/" end
   local index_file = gitdir .. "/index"
-  local given_index = if plain == true then nil else Env.get("GIT_INDEX_FILE") end
+  local given_index = if plain then nil else Env.get("GIT_INDEX_FILE") end
   if given_index ~= nil and given_index ~= "" then
     local named, ntrouble = Fs.absolute(given_index)
     if named == nil then return nil, ntrouble end
@@ -8027,7 +8039,7 @@ function Late.open(path?: string, plain?: boolean): (Repository) | (nil, Failure
   end
   local repo: Repository = {
     gitdir = gitdir, commondir = commondir, worktree = top, index_file = index_file, config = config, local_config = repo_config,
-    object_dirs = object_dirs, packs = nil, names = nil, peeks = 0, shallow = nil, cache = {}, cached = 0, pack_trouble = nil,
+    object_dirs = object_dirs, packs = nil, names = nil, peeks = 0, shallow_cache = nil, cache = {}, cached = 0, pack_trouble = nil,
   }
   return repo
 end
@@ -8044,10 +8056,10 @@ end
 --- repository's own directory, and the worktree is then `path` (git:
 --- the current directory) unless GIT_WORK_TREE names it; GIT_WORK_TREE
 --- alone moves the worktree of the repository found by looking up from
---- `path`; GIT_INDEX_FILE names the index file. With `plain` true none of
+--- `path`; GIT_INDEX_FILE names the index file. With `opts.plain` true none of
 --- the three is read: the repository is the one found by looking up from `path`.
-function Git.open(path?: string, plain?: boolean): (Git.Repo) | (nil, Failure)
-  return Late.open(path, plain)
+function Git.open(path?: string, opts?: Git.OpenOptions): (Git.Repo) | (nil, Failure)
+  return Late.open(path, opts)
 end
 
 --- What the config `files` name on the file system that git obeys, with

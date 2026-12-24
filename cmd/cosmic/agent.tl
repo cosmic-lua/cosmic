@@ -219,7 +219,7 @@ local function take_line(): string?
 end
 
 local function read_line(prompt: string): string?
-  if Proc.is_tty(Fs.stdin) then local _, _ = Fs.put(Fs.stdout, prompt) end
+  if Proc.tty(Fs.stdin) then local _, _ = Fs.put(Fs.stdout, prompt) end
   while true do
     local line = take_line()
     if line ~= nil then return line end
@@ -298,7 +298,7 @@ local standard: verb.Io = {
   read_all = read_all,
   typed = typed,
   hold = hold,
-  tty = function(): boolean return Proc.is_tty(Fs.stdin) end,
+  tty = function(): boolean return Proc.tty(Fs.stdin) end,
   env = Env.get,
 }
 
@@ -465,9 +465,8 @@ local function grant_of(r: Run, text: string, here: string): Sandbox.Path
   return { path = if named:sub(1, 1) == "/" then named else here .. "/" .. named end, letters = given.letters }
 end
 
---- The policy the options of `got` ask for in `here`: nil and "" for
---- --sandbox off, or nil and why.
-local function policy_of(r: Run, got: Flags.Parsed, here: string): Sandbox.Policy?, string
+--- What the options of `got` ask of the tools' policy in `here`, or nil and why.
+local function config_of(r: Run, got: Flags.Parsed, here: string): Policy.Config?, string
   local grants: mut {Sandbox.Path} = {}
   for _, given_grant in ipairs(got.all["--grant"] or {}) do
     local given = grant_of(r, given_grant, here)
@@ -488,11 +487,45 @@ local function policy_of(r: Run, got: Flags.Parsed, here: string): Sandbox.Polic
     return nil, "--network, --connect and --grant hold a sandbox, which --sandbox off has none of"
   end
   local executable, _ = Proc.executable()
-  return Policy.of(here, { mode = got.values["--sandbox"] or "write", home = sandbox_home(r), seed = cosmic_cache(r),
+  return { mode = got.values["--sandbox"] or "write", home = sandbox_home(r), seed = cosmic_cache(r),
     path = r.io.env("PATH"), user_home = r.io.env("HOME"), kept_out = kept_out(r, got.values["--mcp"]),
     network = got.set["--network"] == true, connect = connect, grants = grants,
     asks = asks(r, got), uncapped = got.all["--uncap"],
-    cert_file = r.io.env("SSL_CERT_FILE"), executable = executable, mark = r.mark })
+    cert_file = r.io.env("SSL_CERT_FILE"), executable = executable, mark = r.mark }, ""
+end
+
+--- The policy the options of `got` ask for in `here`: nil and "" for
+--- --sandbox off, or nil and why.
+local function policy_of(r: Run, got: Flags.Parsed, here: string): Sandbox.Policy?, string
+  local config, why = config_of(r, got, here)
+  if config == nil then return nil, why end
+  return Policy.of(here, config)
+end
+
+--- Why a file that `got` or the environment names, for the agent itself to read, is not read, or "": a command may
+--- have left the link that leads to it. The certificates are not among them ([`session_policy`]).
+local function planted_file(r: Run, got: Flags.Parsed, here: string): string
+  local named: {{string}} = { { "--run-text", got.values["--run-text"] or "" },
+    if got.values["--mcp"] ~= nil then { "--mcp", got.values["--mcp"] or "" } else { "the MCP config", mcp_config(r) } end,
+    { "GITHUB_APP_KEY_FILE", r.io.env("GITHUB_APP_KEY_FILE") or "" },
+    -- Read where no key is given ([`Auth.from`]).
+    { "ANTHROPIC_IDENTITY_TOKEN_FILE", if (r.io.env("ANTHROPIC_API_KEY") or "") == "" and
+        (r.io.env("ANTHROPIC_AUTH_TOKEN") or "") == "" then r.io.env("ANTHROPIC_IDENTITY_TOKEN_FILE") or "" else "" end } }
+  local config, _ = config_of(r, got, here)
+  -- A config that is refused is told of where the policy is made.
+  if config == nil then return "" end
+  for _, entry in ipairs(named) do
+    local what, file = entry[1] or "", entry[2] or ""
+    if file ~= "" then
+      local real, why = Policy.reach(here, config, file)
+      -- One that is not there is told of where it is read.
+      if real == nil and why.errno == 0 then
+        return what .. " " .. file .. ": " .. why.message .. "; name its real path" ..
+          (if what == "the MCP config" then " with --mcp" else "" end)
+      end
+    end
+  end
+  return ""
 end
 
 -- What each unit of --budget's time is, in seconds.
@@ -1540,10 +1573,10 @@ end
 
 --- The session's own policy ([`Policy.session`]) for `got` in `here`,
 --- whose tools `tools` holds, with the MCP servers `servers`, which reads
---- the images and clips `media`, each by its real path. It runs
+--- the images and clips `media`, each by its real path; `config` made `tools`. It runs
 --- unheld with a server whose config runs it unsandboxed; it is refused
 --- where a part of the policy cannot be had.
-local function session_policy(r: Run, got: Flags.Parsed, here: string, tools: Sandbox.Policy,
+local function session_policy(r: Run, got: Flags.Parsed, here: string, tools: Sandbox.Policy, config: Policy.Config,
                               servers: {AgentMcp.Server}, media: {string}): Holding
   local connect: mut {string} = {}
   local api = target_of(r.io.env("ANTHROPIC_BASE_URL") or "https://api.anthropic.com")
@@ -1585,7 +1618,8 @@ local function session_policy(r: Run, got: Flags.Parsed, here: string, tools: Sa
     if not made then return { why = dir .. ": " .. tostring(made_why), unheld = false } end
     keeps[#keeps + 1] = dir
   end
-  -- Each file by its real path, which the root binds; the identity
+  -- Each file by its real path, which the root binds, and none reached
+  -- through a link that a command may have left; the identity
   -- token's by its directory, where a token renamed over the old one (a
   -- projected one is a link into a directory swapped whole) is still read
   -- anew at each exchange.
@@ -1598,11 +1632,8 @@ local function session_policy(r: Run, got: Flags.Parsed, here: string, tools: Sa
   local reads: mut {string} = {}
   for _, file in ipairs(named) do
     if file ~= "" then
-      local real, _ = Fs.absolute(if file:sub(1, 1) == "/" then file else here .. "/" .. file end)
-      if real ~= nil then
-        local status, _ = Fs.status(real)
-        if status ~= nil and status.exists then reads[#reads + 1] = real end
-      end
+      local real, _ = Policy.reach(here, config, file)
+      if real ~= nil then reads[#reads + 1] = real end
     end
   end
   -- One under a path the tools are granted is read by that grant: a grant of its own would hold it read-only to them.
@@ -1628,7 +1659,7 @@ local function session_policy(r: Run, got: Flags.Parsed, here: string, tools: Sa
     if RELAY_SETS[name] ~= true and kept[name] ~= true then env[#env + 1] = name end
   end
   table.sort(env)
-  local held_to, why = Policy.session(tools, { keeps = keeps, reads = reads, connect = connect, env = env,
+  local held_to, why = Policy.session(tools, { work = here, keeps = keeps, reads = reads, connect = connect, env = env,
     set_env = { [Auth.KEYS_VARIABLE] = tostring(Auth.KEYS_FD) }, servers = held_servers })
   return { policy = held_to, why = why, unheld = false }
 end
@@ -1647,8 +1678,11 @@ local function held(r: Run, got: Flags.Parsed, argv: {string}): integer?
   if r.io.env("COSMIC_AGENT_HELD") == "1" or Sandbox.on_macos() then return nil end
   local here = cwd(r)
   local name = argv[2] or "agent"
-  local tools, tools_why = policy_of(r, got, here)
-  if tools == nil then
+  local config, config_why = config_of(r, got, here)
+  local tools: Sandbox.Policy? = nil
+  local tools_why = config_why
+  if config ~= nil then tools, tools_why = Policy.of(here, config) end
+  if tools == nil or config == nil then
     if tools_why == "" then return nil end
     r.complain(name .. ": " .. tools_why)
     return bare.refused
@@ -1659,7 +1693,7 @@ local function held(r: Run, got: Flags.Parsed, argv: {string}): integer?
     return bare.undone
   end
   local words, media = with_real_names(r, argv, here, tools)
-  local holding = session_policy(r, got, here, tools, servers, media)
+  local holding = session_policy(r, got, here, tools, config, servers, media)
   local held_to = holding.policy
   if held_to == nil then
     if holding.unheld then
@@ -1994,6 +2028,14 @@ local function run_read(read: verb_spec.Read, io?: verb.Io): integer
   end
   local r: Run = { io = to, complain = complain, environment = environment, chats = sub == "chat" }
   if sub == "serve" then return serve(r, parsed, argv) end
+  -- Before anything is read, whether or not a sandbox holds this run: an earlier one's commands may have left a link.
+  -- A session held already was judged as it started, and may not see there whose a link is.
+  local judged = (SESSIONS[sub] == true or sub == "prompt") and to.env("COSMIC_AGENT_HELD") ~= "1"
+  local planted = if judged then planted_file(r, parsed, cwd(r)) else "" end
+  if planted ~= "" then
+    complain(sub .. ": " .. planted)
+    return bare.refused
+  end
   local git, git_why = hold_git(r, sub, parsed)
   if git == nil and git_why ~= "" then
     complain(sub .. ": holding .git for the sandbox: " .. git_why)

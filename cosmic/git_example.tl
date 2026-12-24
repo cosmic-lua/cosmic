@@ -21,7 +21,7 @@ local function init(root: string): Git.Repo
   assert(Fs.mkdirs(root .. "/.git/refs/heads"))
   assert(Fs.write(root .. "/.git/HEAD", "ref: refs/heads/main\n"))
   assert(Fs.write(root .. "/.git/config", "[core]\n\trepositoryformatversion = 0\n\tbare = false\n"))
-  return assert(Git.open(root, true))
+  return assert(Git.open(root, { plain = true }))
 end
 
 --- Commits `text` as the file `path`.

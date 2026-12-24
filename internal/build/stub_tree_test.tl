@@ -54,8 +54,8 @@ local function own_tree(tmp: string, source?: string, underived?: boolean, heade
     return handle, "stub-tree-test"
   end
   assert(importer.derive(handle))
-  local identities = assert(identity.record_identities(handle.db))
-  return handle, identities.compiler
+  assert(identity.record_identities(handle.db))
+  return handle, "stub-tree-test"
 end
 
 --- [`stub.made`] for the duration of `run`, with the stub of

@@ -66,9 +66,7 @@ cache_formats.compiles = {
                                                   size INTEGER NOT NULL,
                                                   used_ns INTEGER NOT NULL)]],
   "CREATE INDEX IF NOT EXISTS " .. compiled .. "_by_use ON " .. compiled .. " (used_ns)",
-  -- `requires` apart from `rows`, and not deflated: [`internal.build.importer`]'s
-  -- fixed point reads it of every source, where it takes `rows` only
-  -- of the analyzer it settles on.
+  -- `requires` is the names the parse found, a line each, apart from `rows` and not deflated.
   "CREATE TABLE IF NOT EXISTS " .. parsed .. [[ (analyzer TEXT NOT NULL,
                                                 source_hash TEXT NOT NULL,
                                                 mapped INTEGER NOT NULL,

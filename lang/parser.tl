@@ -517,14 +517,14 @@ local function source_text(first: integer, last: integer, limit: integer): strin
   local size = 0
   local offsets = S.tokens.offset
   for i = first, last do
-    local text = S.texts[i]
-    parts[#parts + 1] = text -- checked: nil_not_allowed
-    size = size + #text -- checked: nil_not_allowed
+    local text = S.texts[i]!
+    parts[#parts + 1] = text
+    size = size + #text
     if limit > 0 and size > limit and i < last then
       parts[#parts + 1] = "\226\128\166"
       break
     end
-    if i < last and offsets[i + 1] > offsets[i] + #text then -- checked: nil_not_allowed*2
+    if i < last and offsets[i + 1]! > offsets[i]! + #text then
       parts[#parts + 1] = " "
       size = size + 1
     end
@@ -2122,7 +2122,8 @@ local function parse_integer_enum(first: integer, at: integer, scope: Ast.Scope?
       if S.kind == "integer" then
         local read = math.tointeger(S.tokens.number[S.pos])
         if read ~= nil then
-          number = if negative then -read else read end
+          -- The least integer is its own negative: `-0x8000000000000000`.
+          number = if negative and read ~= math.mininteger then -read else read end
         end
         advance()
       end

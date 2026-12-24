@@ -164,7 +164,7 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
   end
   local drawn: Drawn = { pool = "", used = 0 }
   local function fetch(count: integer): string
-    local bytes, why = draw_entropy(count) -- untyped: call
+    local bytes, why = draw_entropy(count)
     if bytes == nil then
       drawn.broken = tostring(why)
       error("entropy", 0)

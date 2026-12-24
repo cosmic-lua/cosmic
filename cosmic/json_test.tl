@@ -371,7 +371,7 @@ local function test_null_policy()
   assert(decoded("null", { null_value = Json.null }) == Json.null, "a null document")
   assert(encoded(nil) == "null" and encoded(Json.null) == "null", "nil and the stand-in")
   assert(tostring(Json.null) == "null", "the stand-in prints as null")
-  assert(not pcall(function(): any return (Json.null as {string: any}).x end), -- checked: alternatives_as_value, cast_refused
+  assert(not pcall(function(): any return (Json.null as {string: any})["x"] end), -- checked: alternatives_as_value, cast_refused
     "indexing the stand-in raises")
 end
 
@@ -855,7 +855,7 @@ end
 
 -- The next values `lines` reads, raising where it reads none.
 local function batch(lines: Json.LineReader, most: integer): {Json.Value}
-  local values, why = lines:read(most)
+  local values, why = lines:next(most)
   if values == nil or values == false then error("no values: " .. tostring(why)) end
   return values
 end
@@ -869,26 +869,26 @@ local function test_line_reader_reads_some_lines_at_a_time()
   assert(#first == 2 and first[1] == 1, "two values")
   local rest = batch(lines, 10)
   assert(#rest == 2 and rest[1] == 3 and rest[2] == 4, "the rest")
-  local ended, _ = lines:read(10)
-  local still, _ = lines:read(1)
+  local ended, _ = lines:next(10)
+  local still, _ = lines:next(1)
   assert(ended == false and still == false, "then false")
   local bad = assert(Json.line_reader('1\n2\n\n{"a": tru}\n5'))
   assert(#batch(bad, 2) == 2)
-  local _, why = bad:read(2)
+  local _, why = bad:next(2)
   assert(tostring(why) == "json: invalid JSON at line 4, column 7: invalid literal, expected 'true'", why)
-  local _, again = bad:read(2)
+  local _, again = bad:next(2)
   assert(again == why, "the same failure again")
   -- `only` is checked when the reader is made; a duplicate key under it
   -- names its line.
   local _, refused = Json.line_reader("1", { only = { { 0 } } })
   assert(refused ~= nil, "a step of 0 is refused")
   local twice = assert(Json.line_reader('{"a": 1}\n{"b": 1}\n{"a": 1, "a": 2}', { only = { { "a" } } }))
-  local _, dup = twice:read(5)
+  local _, dup = twice:next(5)
   assert(tostring(dup):match("^json: duplicate key at line 3, "), dup)
   local kept = assert(Json.line_reader('{"a": 1, "a": 2}', { only = { { "a" } }, duplicate_keys = true }))
   local values = batch(kept, 5)
   assert(assert(Json.to_object(values[1]))["a"] == 2, "the last stands")
-  Test.raises(function() local _, _ = kept:read(0) end, "read at least one value")
+  Test.raises(function() local _, _ = kept:next(0) end, "read at least one value")
 end
 
 --- A line of only \v, \f or \r is blank; a line of U+00A0 is not.
@@ -1076,7 +1076,7 @@ local function test_members_lists_what_a_walk_visits()
   local holed = Json.members((assert(Json.decode_array("[1, null, null, 4, null]"))))
   assert(holed.layout == "array" and holed.extent == 4, "a decoded array's extent")
   assert(#holed.keys == 0, "a marked array's keys are listed only when asked")
-  local holed_keys = Json.members(assert(Json.decode_array("[1, null, null, 4, null]")), true).keys
+  local holed_keys = Json.members(assert(Json.decode_array("[1, null, null, 4, null]")), { gaps = true }).keys
   assert(#holed_keys == 2 and holed_keys[1] == 1 and holed_keys[2] == 4, "a marked array's keys, past a gap")
   local dense = Json.members((assert(Json.decode_array("[1, 2]"))))
   assert(#dense.keys == 0 and dense.extent == 2, "a marked array with no gap lists no keys")
@@ -1092,13 +1092,13 @@ local function test_members_lists_what_a_walk_visits()
     assert(m.layout == "mixed" and #m.keys == 0 and m.extent == 0, tostring(stray))
   end
   assert(#Json.members((assert(Json.decode_array("[1, null, 3]")))).keys == 0, "no gap keys unless asked")
-  assert(#Json.members(assert(Json.decode_array("[1, null, 3]")), true).keys == 2)
+  assert(#Json.members(assert(Json.decode_array("[1, null, 3]")), { gaps = true }).keys == 2)
   -- `rawlen` of this table is 3, and its keys are as many, but 5 lies past it.
   local bordered: mut {any: any} = { 1, 2, 3 } -- declared: key_type
   bordered[2] = nil
   bordered[5] = 5
   assert(Json.layout(bordered) == "hole", "a border is not the extent")
-  local far = Json.members(Json.array({ [1 << 40] = 7 } as {any}) as {any: any}, true) -- declared: key_type -- checked: cast_refused*2
+  local far = Json.members(Json.array({ [1 << 40] = 7 } as {any}) as {any: any}, { gaps = true }) -- declared: key_type -- checked: cast_refused*2
   assert(far.layout == "array" and far.extent == (1 << 40) and #far.keys == 1)
 end
 

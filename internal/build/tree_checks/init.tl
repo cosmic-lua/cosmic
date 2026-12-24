@@ -11,7 +11,7 @@
 --- declaration's requires declared, every public failure a [`cosmic.failure`], every requirement a test module
 --- declares promised by a CI leg, every verb's spec listed and
 --- readable, no public doc citing the build or carrying a TODO, no
---- test returning early (a skip is [`Test.skip`]), every file under ci/testdata
+--- test returning early (a skip is [`Test.skip`]), no flag taken by its place, no duration without its unit, every file under ci/testdata
 --- type-checking standalone, and every marker holding no more than its line has. Each asks the tree's projection,
 --- `cosmic.db`, which holds every module's docs, uses, imports,
 --- examples and source.
@@ -53,7 +53,9 @@ local tree_checked = require("internal.build.tree_checks.checked")
 local tree_ci = require("internal.build.tree_checks.ci")
 local tree_declares = require("internal.build.tree_checks.declares")
 local tree_docs = require("internal.build.tree_checks.docs")
+local tree_durations = require("internal.build.tree_checks.durations")
 local tree_failures = require("internal.build.tree_checks.failures")
+local tree_flags = require("internal.build.tree_checks.flags")
 local tree_readers = require("internal.build.tree_checks.readers")
 local tree_scans = require("internal.build.tree_checks.scans")
 local build_schema = require("internal.build.schema")
@@ -161,6 +163,12 @@ local checks: {Check} = {
   end },
   { name = "worded failures", run = function(on: Build, _s: Build, _g: Given): {string}
     return tree_failures.worded(on)
+  end },
+  { name = "positional flags", run = function(on: Build, _s: Build, _g: Given): {string}
+    return tree_flags.flags(on)
+  end },
+  { name = "duration names", run = function(on: Build, _s: Build, _g: Given): {string}
+    return tree_durations.durations(on)
   end },
   { name = "restricted", run = function(on: Build, _s: Build, _g: Given): {string}
     return tree_declares.restricted(on)

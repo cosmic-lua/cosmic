@@ -345,7 +345,7 @@ function Proc.find(name: string, path?: string): (string) | (nil, Failure)
 end
 
 --- Whether a stream is a terminal: `isatty`, or the shell's `test -t`.
-function Proc.is_tty(fd: integer): boolean
+function Proc.tty(fd: integer): boolean
   return sys.isatty(fd)
 end
 

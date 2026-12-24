@@ -794,14 +794,14 @@ end
 --- stood in for by COSMIC_TEST_COMPILER_SALT, under which the tree is
 --- compiled again -- moves no key but that of a test whose closure
 --- reads the compiler's identity (internal/build/key_parts.tl's
---- `meta_readers`, which the fixture's [`core.allocation_test`]
+--- `meta_readers`, which the fixture's [`internal.build.fresh_tool`]
 --- stands in for by its name): the module's key the key holds is the
 --- compiler's graph key, the store's bytes hold what the compiler made,
 --- and the compiler itself only where it is read.
 local function test_a_compiler_that_makes_the_same_bytecode_runs_only_its_readers(tmp: string)
   local root = tmp .. "/root"
   assert(Fs.mkdirs(root .. "/suite"))
-  assert(Fs.mkdirs(root .. "/core"))
+  assert(Fs.mkdirs(root .. "/internal/build"))
   assert(Fs.write(root .. "/suite/lib.tl", "local record Lib\n  value: integer\nend\nlocal lib: Lib = { value = 1 }\nreturn lib\n"))
   assert(Fs.write(root .. "/suite/plain_test.tl", [[
 local lib = require("suite.lib")
@@ -810,11 +810,13 @@ local function test_plain()
   assert(lib.value == 1)
 end
 ]]))
-  assert(Fs.write(root .. "/core/allocation_test.tl", [[
-local lib = require("suite.lib")
+  assert(Fs.write(root .. "/internal/build/fresh_tool.tl",
+    "local record Lib\n  value: integer\nend\nlocal lib: Lib = { value = 1 }\nreturn lib\n"))
+  assert(Fs.write(root .. "/suite/reads_test.tl", [[
+local tool = require("internal.build.fresh_tool")
 
 local function test_reads()
-  assert(lib.value == 1)
+  assert(tool.value == 1)
 end
 ]]))
   local env = environment(tmp .. "/cache/verdicts.db")
@@ -830,7 +832,7 @@ end
       "WHERE run_at_ns = (SELECT max(run_at_ns) FROM runs) ORDER BY path)"))
   assert(db:close())
   local row = Array.at(rows, 1)
-  assert(row:text(1) == "core.allocation_test", "ran under another compiler: " .. row:text(1))
+  assert(row:text(1) == "suite.reads_test", "ran under another compiler: " .. row:text(1))
 end
 
 --- A worker is given the digest of the core's inputs and the compiler's seed

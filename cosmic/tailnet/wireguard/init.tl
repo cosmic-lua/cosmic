@@ -152,7 +152,7 @@ local record PeerConfig
   --- Seconds between keepalives sent while nothing else is, to hold a
   --- NAT's mapping open; 0 (the default) for none. Turning it on sends a
   --- keepalive at once, which starts a handshake.
-  keepalive?: integer
+  keepalive_seconds?: integer
   --- A 32-byte preshared key mixed into the handshake; zeros (none) by
   --- default. Both sides must hold the same one.
   psk?: string
@@ -289,7 +289,7 @@ local record Peer
   --- Where its datagrams go.
   mut endpoint?: string
   --- Seconds between persistent keepalives, 0 for none.
-  mut keepalive: integer
+  mut keepalive_seconds: integer
   --- The handshake under way.
   mut state: State
   --- The state of the handshake under way, if any.
@@ -675,8 +675,8 @@ local class Device
   --- Internal: before an authenticated packet is sent, or after one is
   --- received.
   function traversal(self, peer: Peer)
-    if peer.keepalive > 0 then
-      self:arm(peer, "persistent_keepalive", self.clock() + peer.keepalive * SECOND)
+    if peer.keepalive_seconds > 0 then
+      self:arm(peer, "persistent_keepalive", self.clock() + peer.keepalive_seconds * SECOND)
     end
   end
 
@@ -933,7 +933,7 @@ local class Device
       self:send_initiation(peer, false)
     elseif timer == "zero_key_material" then
       self:zero(peer)
-    elseif peer.keepalive > 0 then
+    elseif peer.keepalive_seconds > 0 then
       -- The next is due even where sending this one raises.
       self:traversal(peer)
       self:send_keepalive(peer)
@@ -1217,16 +1217,16 @@ local class Device
     if psk ~= nil and #psk ~= 32 then
       return nil, Failure.new("wireguard: a preshared key is 32 bytes")
     end
-    local keepalive = config.keepalive
+    local keepalive = config.keepalive_seconds
     if keepalive ~= nil and (keepalive < 0 or keepalive > 65535) then
-      return nil, Failure.new("wireguard: keepalive is from 0 to 65535 seconds")
+      return nil, Failure.new("wireguard: keepalive_seconds is from 0 to 65535")
     end
     local peer = self.peers[public]
     if peer == nil then
       peer = {
         public = public, static_static = Noise.static_static(self.secret, public), psk = ZERO_KEY, hybrid = false,
         mac1_key = Noise.mac1_key(public), cookie_key = Noise.cookie_key(public), prefixes = {},
-        keepalive = 0, state = "zeroed", last_timestamp = ZERO_TIMESTAMP, staged = {}, timers = {}, wake = nil, attempts = 0,
+        keepalive_seconds = 0, state = "zeroed", last_timestamp = ZERO_TIMESTAMP, staged = {}, timers = {}, wake = nil, attempts = 0,
         need_another_keepalive = false, sent_last_minute_handshake = false, received = 0, sent = 0,
       }
       self.peers[public] = peer
@@ -1246,11 +1246,11 @@ local class Device
     if psk ~= nil then peer.psk = psk end
     if config.hybrid ~= nil then peer.hybrid = config.hybrid! end
     if keepalive ~= nil then
-      local on = peer.keepalive == 0 and keepalive > 0
+      local on = peer.keepalive_seconds == 0 and keepalive > 0
       -- Its timer first, so that a raise in sending the one below leaves
       -- the next due.
       if on then self:arm(peer, "persistent_keepalive", self.clock() + keepalive * SECOND) end
-      peer.keepalive = keepalive
+      peer.keepalive_seconds = keepalive
       if on then
         self:enter()
         local ok, err = xpcall(self.send_keepalive, traced, self, peer)

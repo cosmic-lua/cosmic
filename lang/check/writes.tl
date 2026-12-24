@@ -629,8 +629,8 @@ function Writes.counted_key(ctx: Ctx, object: Ast.Exp, at: Ast.Exp): boolean
   end
   for _, loop in ipairs(ctx.loops) do
     local span = loop.span
-    -- `from + offset` wraps to a negative where the sum is past the largest integer, which refuses the read.
-    if span ~= nil and name.binding == span.var and span.from + offset >= 1 and offset <= span.slack and
+    -- `from > -offset` is `from + offset >= 1`, for a sum that may not fit.
+    if span ~= nil and name.binding == span.var and span.from > -offset and offset <= span.slack and
         Writes.same_place(span.object, object) then
       return true
     end

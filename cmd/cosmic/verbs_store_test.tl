@@ -17,6 +17,7 @@ local verbs_fixture = require("cmd.cosmic.verbs_fixture")
 local String = require("cosmic.string")
 local support = require("internal.build.test_support_fixture")
 local tool_fixture = require("internal.build.tool_fixture")
+local Untyped = require("internal.build.untyped_fixture")
 
 --- The tool itself, whose core a program `build` writes runs on, the CA
 --- bundle `pack` reads, and what bin/zig reads to find or fetch zig.
@@ -491,23 +492,23 @@ local function test_sql_never_stages_the_tree(tmp: string)
   -- Every listing `sql` makes, through [`cosmic.sys`]'s shared table,
   -- which `Fs` lists through: it runs in-process.
   local listed: mut {string} = {}
-  local calls = sys as {string:any} -- checked: cast_refused
-  local readdir = calls.readdir as function(...: any): any... -- checked: cast_refused
-  calls.readdir = function(...: any): any...
+  local calls = sys as mut {string:any} -- checked: cast_refused
+  local readdir = calls["readdir"] as function(...: any): any... -- checked: cast_refused
+  Untyped.put(calls, "readdir", function(...: any): any...
     local given: any = ...
     if given is string then
       local here, _ = sys.getcwd()
       table.insert(listed, if given:sub(1, 1) == "/" then given else (here or "") .. "/" .. given end)
     end
     return readdir(...)
-  end
+  end)
   assert(Fs.write(tmp .. "/one.csv", "n\n1\n"))
   local ok, asked = pcall(function(): string
     local said = verbs_fixture.expect(tmp, "sql", { "sql", "SELECT 1", "one.csv" }, 0).stdout
     local _ = verbs_fixture.expect(tmp, "sql", { "sql", "--no-such-flag" }, 2)
     return said
   end)
-  calls.readdir = readdir
+  Untyped.put(calls, "readdir", readdir)
   assert(ok, tostring(asked))
   assert((asked as string):find("^1\n1\n"), asked as string) -- checked: cast_refused*2
   -- A path may be named resolved: /var/... is /private/var/... on macOS.

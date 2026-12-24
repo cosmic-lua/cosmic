@@ -2323,8 +2323,8 @@ local function check_modes(run: Run)
       return nil
     elseif (at.kind == "Name") then
       local scope = scope_binding(at.text)
-      local held = scope ~= nil and holding[Node.base(scope).id] or nil -- checked: and_ternary
-      return (held ~= nil and held[at.text]) or nil
+      local held = if scope ~= nil then holding[Node.base(scope).id] else nil end
+      return if held ~= nil then held[at.text] else nil end
     elseif (at.kind == "Field") then
       local decl = Report.decl_of(subject.types[Node.base(at.object).id])
       local own: {string: Declared}? = nil

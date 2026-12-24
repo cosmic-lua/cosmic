@@ -1586,7 +1586,7 @@ end
 
 --- What of this process's environment says how it was started and
 --- nothing a test is given: the marker a tool that rebuilt itself sets
---- for the process it re-enters, with the path of the tool it entered
+--- for the process it re-enters, with the number of that process
 --- ([`internal.build.reboot`]), which a run started after a rebuild holds and one
 --- started fresh does not, and the
 --- directory the invoking shell was in before its last `cd`, and the
@@ -1597,7 +1597,9 @@ end
 --- the shell's depth (`SHLVL`): a run from a script, rather than a
 --- terminal, would run such a test again.
 local launch_only: {string:boolean} = {
-  COSMIC_REBOOTED = true, COSMIC_REBOOTED_TOOL = true, OLDPWD = true, SHLVL = true, _ = true,
+  COSMIC_REBOOTED = true, COSMIC_REBOOTED_PROCESS = true, OLDPWD = true, SHLVL = true, _ = true,
+  -- Set by a tool from before COSMIC_REBOOTED_PROCESS.
+  COSMIC_REBOOTED_TOOL = true,
 }
 
 --- The environment a worker starts with: this process's, less
@@ -2247,16 +2249,14 @@ function test_key.sealed_meta(with_compiler: boolean, with_image: boolean,
     meta[#meta + 1] = { closure_store.withheld_row, closure_store.withheld_text }
   end
   if with_compiler then
-    for _, key in ipairs({ "compiler", "compiled_by" }) do
-      local value = read(key)
-      if value ~= nil then meta[#meta + 1] = { key, value } end
-    end
+    local value = read("compiled_by")
+    if value ~= nil then meta[#meta + 1] = { "compiled_by", value } end
   end
   return meta, ""
 end
 
 --- The stamps of the code a worker reads that a sealed database carries, by key, with the walk of [`internal.build.code_walk`]
---- each is worked out over: the code that reads and checks ([`internal.build.code_identity`]) and the analyzer
+--- each is worked out over: the code that compiles ([`internal.build.code_identity`]) and the analyzer
 --- ([`internal.build.importer`]'s `analyzer_identity`).
 local walked_stamps <const>: {{key: string, walk: string}} = { { key = "stamp_coded", walk = CodeWalk.pipeline },
   { key = "stamp_analyzer", walk = CodeWalk.analyzer } }
@@ -2786,8 +2786,8 @@ local function verify_sample(rec: Recording): boolean
       local other = stores_directory(rec.root) .. "/" .. (if rec.store_bases[address] == true then -- checked: nil_not_allowed
         base_name(address) else address .. ".db" end) -- checked: nil_not_allowed*2
       local there, _ = sys.stat(other)
-      mismatched(rec, address, path, digest, kept, (there ~= nil and other) or -- checked: nil_not_allowed*2
-          "the store this run keyed its tests by", true)
+      mismatched(rec, address, path, digest, kept, -- checked: nil_not_allowed*2
+        if there ~= nil then other else "the store this run keyed its tests by" end, true)
     end
   end
   local _, _ = Fs.remove(path)
@@ -3164,9 +3164,9 @@ function test_key.gather(rec: Recording, from: Gather): string?
   end
   -- The compiler a checked run's modules were compiled by
   -- ([`importer.compile`]'s `checks`).
-  local compiled_with = GrammarMode.tool(from.tool)
+  local compiled_with = from.tool
   if from.checks then
-    compiled_with = importer.checked_tool(compiled_with, true)
+    compiled_with = importer.checked_tool(compiled_with)
   end
   rec.compiler = compiled_with .. " " .. from.compiled_by
   local split = declared_key.host_split(digests_of(rec))
@@ -3206,7 +3206,7 @@ end
 --- binary of its own (internal/build/sandboxed_verdicts_test.tl): the tree is
 --- compiled under it, and the run keys by it.
 function test_key.compiler_identity(own_tree: boolean): Compiler
-  local tool = Store.meta("compiler") or ""
+  local tool = require("internal.build.code_identity").coded()
   local compiled_by = Store.meta("compiled_by") or ""
   local compiler_salt = Env.read("COSMIC_TEST_COMPILER_SALT")
   if not own_tree and compiler_salt ~= nil and compiler_salt ~= "" then
@@ -3849,7 +3849,11 @@ local function police(s: Starting): Prepared?
   for name, value in pairs(s.env) do
     given[name] = value
   end
-  given[confine.held_variable] = s.hold ~= "none" and s.job.m.path or nil -- checked: and_ternary
+  if s.hold ~= "none" then
+    given[confine.held_variable] = s.job.m.path
+  else
+    given[confine.held_variable] = nil
+  end
   s.env = given
   -- The grants hold the worker from its first instruction, but the core it
   -- is started from must be run to start it, so a worker whose module does

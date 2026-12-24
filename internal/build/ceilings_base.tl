@@ -115,7 +115,7 @@ local class Live is CeilingsBase.Source
     if not self.opened then
       self.opened = true
       -- `plain`: no GIT_DIR or GIT_WORK_TREE of a hook may name another repository.
-      local repo, _ = Git.open(self.root, true)
+      local repo, _ = Git.open(self.root, { plain = true })
       self.repo = repo
     end
     return self.repo
@@ -151,7 +151,7 @@ local class Live is CeilingsBase.Source
     -- One commit deep only where the history is cut already: a full clone stays whole, and the fetch sends HEAD as a have.
     -- The bounds are far above a one-commit pack of this tree and far below what a hostile origin could tie up.
     local _, trouble = repo:fetch(url, { base }, {
-      depth = if repo:is_shallow() then 1 else nil end,
+      depth = if repo:shallow() then 1 else nil end,
       tags = "none",
       timeout_ns = fetch_timeout_ns,
       classical = true,
@@ -168,7 +168,7 @@ local class Live is CeilingsBase.Source
 
   function shallow(self): boolean
     local repo = self:open()
-    return repo ~= nil and repo:is_shallow()
+    return repo ~= nil and repo:shallow()
   end
 
   function ancestor(self, base: string): boolean

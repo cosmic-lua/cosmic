@@ -1,4 +1,4 @@
--- XML at the Lua boundary, as the core (core/xml.c, over expat) provides
+-- XML at the Lua boundary, as the core (core/xml.c) provides
 -- it. cosmic/xml.tl documents the contract. A fallible function returns
 -- `value, ""` on success and `nil, error` on failure.
 --- @kind binding
