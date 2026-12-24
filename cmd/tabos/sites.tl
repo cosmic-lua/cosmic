@@ -28,6 +28,8 @@ local record Ask
   from: string
   --- Whether it asks for a page to show, and not for a part of the one that asks. A part comes from its own site alone.
   page: boolean
+  --- The page that asks for a part, whose cookies the answer brings.
+  at: string?
 end
 
 local record Cookie
@@ -49,6 +51,21 @@ local OWN <const>: {string: boolean} = {
   ["set-cookie"] = true, ["te"] = true, ["trailer"] = true, ["transfer-encoding"] = true, ["upgrade"] = true, ["via"] = true,
 }
 
+--- Whether a browser reads `host` as the node does: a name of plain letters, or an address in its usual form. A browser
+--- takes `1681915909` and `0x64.5` for addresses, which the node would look up as names of machines.
+local function plain(host: string): boolean
+  if host:find("^%[[%x:.]+%]$") ~= nil or host:find("^[%x:]*:[%x:.]*$") ~= nil then return true end
+  if host:find("^[%w._-]+$") == nil then return false end
+  local last = host:match("([^.]*)%.?$") or ""
+  if last:find("^%d+$") == nil and last:lower():find("^0x%x*$") == nil then return true end
+  local a, b, c, d = host:match("^(%d+)%.(%d+)%.(%d+)%.(%d+)$")
+  for _, part in ipairs({ a or "x", b or "x", c or "x", d or "x" }) do
+    local n = math.tointeger(tonumber(part))
+    if n == nil or n > 255 or tostring(n) ~= part then return false end
+  end
+  return true
+end
+
 --- The origin of `parts` as a browser writes it, with no port where it is the scheme's own.
 local function origin_of(parts: Url.Parts): string
   local usual = if parts.scheme == "https" then 443 else 80 end
@@ -61,6 +78,9 @@ local function whole(node: Tailnet.Node, url: string): (Url.Parts, string) | (ni
   if parts == nil then return nil, bad end
   if parts.scheme ~= "http" and parts.scheme ~= "https" then
     return nil, Failure.new("only http and https sites open here: " .. url)
+  end
+  if not plain(parts.host) then
+    return nil, Failure.new("not a name of a machine: " .. parts.host)
   end
   local suffix = node:suffix()
   if parts.scheme == "https" and suffix ~= "" and parts.host:find("[.:]") == nil and node:lookup(parts.host) ~= nil then
@@ -121,7 +141,7 @@ local class Sites
   function take(self, parts: Url.Parts, lines: string, script: boolean)
     local host, now, lasting = parts.host:lower(), Clock.now_ns(), false
     for line in lines:gmatch("[^\n]+") do
-      if #line > COOKIE_MOST then continue end
+      if #line > COOKIE_MOST or utf8.len(line) == nil then continue end
       local set, _ = Cookies.parse_set_cookie(line)
       if set == nil or (script and set.http_only) or (set.secure and parts.scheme ~= "https") then
         continue
@@ -130,8 +150,8 @@ local class Sites
       if (set.name:find("^__Host%-") or set.name:find("^__Secure%-")) and not set.secure then
         continue
       end
-      local age = set.max_age_seconds
-      local ends = if age ~= nil then now + (math.min(age, 34560000) * 1000000000) else set.expires_ns or 0 end
+      local age, until_ns = set.max_age_seconds, set.expires_ns
+      local ends = if age ~= nil then now + (math.max(-1, math.min(age, 34560000)) * 1000000000) elseif until_ns ~= nil then math.max(1, until_ns) else 0 end
       local kept: mut {Cookie} = {}
       local path = set.path or "/"
       local refused = false
@@ -155,7 +175,7 @@ local class Sites
   --- The cookies for a request to `parts`, "" for none; `outside` where another site's page led there.
   function cookies(self, parts: Url.Parts, outside: boolean, script: boolean): string
     local found: mut {string} = {}
-    local now, path = Clock.now_ns(), parts.path
+    local now, path = Clock.now_ns(), if parts.path == "" then "/" else parts.path end
     for _, c in ipairs(self.jar[parts.host:lower()] or {}) do
       local under = path == c.path or (path:sub(1, #c.path) == c.path and (c.path:sub(-1) == "/" or path:sub(#c.path + 1, #c.path + 1) == "/"))
       if under and (c.ends == 0 or c.ends > now) and (parts.scheme == "https" or not c.secure) and not (outside and c.strict) and
@@ -166,9 +186,13 @@ local class Sites
     return table.concat(found, "; ")
   end
 
-  --- Opens `ask`, following its redirects: the response, whose body is still to read, and where it was found.
-  function open(self, node: Tailnet.Node, ask: Ask, wait: integer): (Http.Response, string, Url.Parts) | (nil, Failure)
+  --- Opens `ask`, following its redirects: the response, whose body is still to read, where it was found, and what
+  --- site led there last.
+  function open(self, node: Tailnet.Node, ask: Ask, wait: integer): (Http.Response, string, Url.Parts, string) | (nil, Failure)
     local url, method, body, from = ask.url, ask.method, ask.body, ask.from
+    if method == "TRACE" or method == "TRACK" or method == "CONNECT" then
+      return nil, Failure.new("no page may send " .. method)
+    end
     for _ = 0, REDIRECTS do
       local parts, full = whole(node, url)
       if parts == nil then return nil, full end
@@ -202,7 +226,7 @@ local class Sites
       local set = res.headers["set-cookie"]
       if set ~= nil then self:take(parts, set, false) end
       local to = res.headers["location"]
-      if to == nil or res.status < 300 or res.status > 399 then return res, url, parts end
+      if to == nil or res.status < 300 or res.status > 399 then return res, url, parts, from end
       local _, _ = res:close()
       if res.status == 303 or (method == "POST" and (res.status == 301 or res.status == 302)) then
         if method ~= "HEAD" then method, body = "GET", nil end
@@ -216,8 +240,8 @@ local class Sites
   end
 
   --- All of what `ask` asks for.
-  function fetch(self, node: Tailnet.Node, ask: Ask): (Http.Response, string, string, string) | (nil, Failure)
-    local res, url, parts = self:open(node, ask, WAIT)
+  function fetch(self, node: Tailnet.Node, ask: Ask): (Http.Response, string, string, string, string, string) | (nil, Failure)
+    local res, url, parts, from = self:open(node, ask, WAIT)
     if res == nil then return nil, url end
     local pieces: mut {string} = {}
     local size = 0
@@ -236,7 +260,10 @@ local class Sites
       pieces[#pieces + 1] = piece
     end
     local _, _ = res:close()
-    return res, table.concat(pieces), url, self:cookies(parts!, false, true)
+    -- A page's scripts see the cookies of the page, not those of the part that it asked for.
+    local shown = if ask.at ~= nil then Url.parse(ask.at) else nil end
+    if shown == nil or origin_of(shown) ~= origin_of(parts!) then shown = parts! end
+    return res, table.concat(pieces), url, self:cookies(shown, false, true), origin_of(parts!), from!
   end
 end
 

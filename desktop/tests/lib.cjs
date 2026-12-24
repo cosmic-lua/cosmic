@@ -4,7 +4,7 @@ exports.key=()=>JSON.parse(execSync('curl -s "http://127.0.0.1:8080/key?v=151"')
 exports.open=async(prof,opt={})=>{
  const ctx=await chromium.launchPersistentContext(prof,{viewport:{width:1200,height:760},deviceScaleFactor:1,ignoreHTTPSErrors:true,...opt});
  const p=ctx.pages()[0]??await ctx.newPage(); p.on('console',m=>console.log('console',m.text().slice(0,300))); p.on('pageerror',e=>console.log('pageerror',e.message));
- await p.goto(process.env.URL??'http://localhost:8090/');
+ p.on('dialog',d=>d.accept());await p.goto(process.env.URL??'http://localhost:8090/');
  const text=()=>p.evaluate(()=>[...document.querySelectorAll('.term')].at(-1)?.innerText??'');
  const idle=(ms=60000)=>p.waitForFunction(()=>document.querySelector('.term')&&tab.front().idle,null,{timeout:ms});
  const type=async l=>{await p.locator('.live input').last().fill(l);await p.keyboard.press('Enter');};
