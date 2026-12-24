@@ -113,13 +113,16 @@ local function test_none_match_reads_each_tag_of_a_list()
   assert(not Server.none_match('"a", "b"', '"v1"'))
 end
 
---- A list is read to its first 1024 bytes: a tag that starts within
---- them is read whole, and one that starts past them is not read.
+--- A list is read tag by tag to its first 1024 bytes, and a tag that
+--- starts past them is still found.
 local function test_a_long_list_is_read_to_its_bound()
   local long = '"' .. ("x"):rep(2000) .. '"'
   assert(Server.none_match(long, long))
   assert(Server.none_match((","):rep(1023) .. '"v1"', '"v1"'))
-  assert(not Server.none_match((","):rep(1024) .. '"v1"', '"v1"'))
+  assert(not Server.none_match((","):rep(1023) .. '"v1" x', '"v1"'))
+  assert(Server.none_match((","):rep(1024) .. '"v1"', '"v1"'))
+  assert(Server.none_match(('"v2", '):rep(1000) .. 'W/"v1"', '"v1"'))
+  assert(not Server.none_match(('"v2", '):rep(1000) .. '"v3"', '"v1"'))
   assert(Server.range("bytes=0-1" .. (","):rep(1015), 10).kind == "span")
   assert(Server.range("bytes=0-1" .. (","):rep(1016), 10).kind == "whole")
 end

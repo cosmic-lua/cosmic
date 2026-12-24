@@ -1978,8 +1978,9 @@ end
 ---
 --- `*` names a representation that exists, so a handler asks only of
 --- one it has. A list element that is no entity tag names nothing, and
---- the rest are still read, but none that starts past the header's
---- first 1024 bytes. An `etag` that is no entity tag raises.
+--- the rest are still read. Past a list's first 1024 bytes `etag` is
+--- only searched for, so it is found in what is no list too. An `etag`
+--- that is no entity tag raises.
 function Server.none_match(header: string?, etag: string): boolean
   local own = entity_tag(etag, 1)
   if own == nil or own.last ~= #etag then
@@ -2006,7 +2007,9 @@ function Server.none_match(header: string?, etag: string): boolean
       at = after
     end
   end
-  return false
+  -- What is left is not read tag by tag, but never missed: a write
+  -- the request forbids must not go through.
+  return value:find(own.opaque, at, true) ~= nil
 end
 
 return Server

@@ -532,7 +532,8 @@ local function request_head(o: h2_server.Options, fields: {Hpack.Field}, ends: b
     end
   end
   -- A line of HTTP/1.1 holds `: ` and a CRLF beside a field. A name
-  -- given more than once is held to it as one line, its values joined.
+  -- given more than once is held to it as one line, its values joined,
+  -- which is stricter than HTTP/1.1 here.
   for name, value in pairs(map) do
     if #name + #value + 4 > o.line_bytes then
       return nil, "a field is longer than " .. String.counted(o.line_bytes, "byte"), 431
