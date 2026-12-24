@@ -1378,6 +1378,8 @@ local function sniffed(path: string): string
   if head:sub(1, 2) == "PK" then return "zip" end
   if head:sub(1, 2) == "\31\139" then return "gzip" end
   if head:sub(1, 4) == "\40\181\47\253" then return "zstd" end
+  if head:sub(1, 6) == "\2537zXZ\0" then return "xz" end
+  if head:sub(1, 3) == "BZh" then return "bzip2" end
   if head:sub(258, 262) == "ustar" then return "tar" end
   return "unknown"
 end
@@ -1385,9 +1387,10 @@ end
 local function test_create_writes_the_format_its_name_asks_for_and_open_reads_it_back(tmp: string)
   local named: {string:string} = {
     ["a.tar"] = "tar", ["a.tar.gz"] = "gzip", ["A.TGZ"] = "gzip", ["a.zip"] = "zip", ["A.Zip"] = "zip",
-    ["a.tar.zst"] = "zstd", ["A.TZST"] = "zstd",
+    ["a.tar.zst"] = "zstd", ["A.TZST"] = "zstd", ["a.tar.xz"] = "xz", ["A.TXZ"] = "xz",
+    ["a.tar.bz2"] = "bzip2", ["a.tbz2"] = "bzip2", ["a.tbz"] = "bzip2",
   }
-  local formats: {string:string} = { gzip = "tar.gz", zstd = "tar.zst" }
+  local formats: {string:string} = { gzip = "tar.gz", zstd = "tar.zst", xz = "tar.xz", bzip2 = "tar.bz2" }
   for name, format in pairs(named) do
     local path = tmp .. "/" .. name
     assert(assert(Archive.format_of(path)) == (formats[format] or format), name)
@@ -1448,13 +1451,8 @@ local function test_create_refuses_a_name_it_cannot_write_and_creates_nothing(tm
   local dir = tmp .. "/out"
   assert(Fs.mkdirs(dir))
   local cases: {string:string} = {
-    ["a.data"] = "end it in .tar.gz, .tgz, .tar.zst, .tzst, .tar or .zip",
-    ["a"] = "end it in .tar.gz, .tgz, .tar.zst, .tzst, .tar or .zip",
-    ["a.tar.xz"] = "cosmic reads xz and bzip2 and does not write them; end the name in .tar.zst or .tar.gz",
-    ["A.TXZ"] = "does not write them",
-    ["a.tar.bz2"] = "does not write them",
-    ["a.tbz2"] = "does not write them",
-    ["a.tbz"] = "does not write them",
+    ["a.data"] = "end it in .tar.gz, .tgz, .tar.zst, .tzst, .tar.xz, .txz, .tar.bz2, .tbz2, .tar or .zip",
+    ["a"] = "end it in .tar.gz, .tgz, .tar.zst, .tzst, .tar.xz, .txz, .tar.bz2, .tbz2, .tar or .zip",
   }
   for name, says in pairs(cases) do
     local format, format_why = Archive.format_of(name)

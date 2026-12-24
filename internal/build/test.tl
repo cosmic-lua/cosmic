@@ -436,7 +436,7 @@ end
 --- share it: [`test_key.lookup`]): as this run's own, with the lines that
 --- run hit, so a later run of this checkout stands on it without the
 --- shared cache. Its row is kept as the shared verdicts hold it
---- ([`internal.build.test_hits`]'s `decode_kept`), the lines of a module numbered in another text
+--- ([`internal.build.test_hits`]'s `decode_hits`), the lines of a module numbered in another text
 --- among them, so a later run standing on it drops them and says so again.
 local function share(rec: Recording, m: Module, name: string, id: string,
                      found: test_key.Lookup)
@@ -444,7 +444,7 @@ local function share(rec: Recording, m: Module, name: string, id: string,
   rec.tally.cached = rec.tally.cached + 1
   rec.tally.shared = rec.tally.shared + 1
   local taking = rec.taking
-  rec.by_test[id] = { TestHits.decode_kept(elsewhere.kept, rec.shared_folded, taking.hits, taking.identities, rec.stale,
+  rec.by_test[id] = { TestHits.decode_hits(elsewhere.kept, rec.shared_folded, taking.hits, taking.identities, rec.stale,
     taking.unowned, function(path: string): {integer}?, string
       return instruction_lines_of(rec, path)
     end, codes_of(rec)) }
@@ -829,8 +829,7 @@ local function finish(rec: Recording, job: Job, result: Child.Result?,
     end
     if loading == nil then
       local taken = TestHits.take(rec.taking, reported.load_hits, lines_of, codes_of(rec))
-      loading = { from = reported.load_hits, row = table.concat(taken.rows), packed = table.concat(taken.packed),
-        whole = taken.whole }
+      loading = { from = reported.load_hits, row = table.concat(taken.rows), whole = taken.whole }
       -- A report with no hits of a load has a table of its own, which no other report shares.
       if next(reported.load_hits) ~= nil then
         if #rec.loads_taken >= loads_kept then table.remove(rec.loads_taken, 1) end
@@ -839,14 +838,10 @@ local function finish(rec: Recording, job: Job, result: Child.Result?,
     end
     local tested = TestHits.take(rec.taking, reported.test_hits, lines_of, codes_of(rec))
     local rows: mut {string} = { loading.row }
-    local packed: mut {string} = { loading.packed }
     for _, row in ipairs(tested.rows) do
       rows[#rows + 1] = row
     end
-    for _, line in ipairs(tested.packed) do
-      packed[#packed + 1] = line
-    end
-    rec.by_test[id], rec.packed_by_test[id] = rows, packed
+    rec.by_test[id] = rows
     -- A row that lacks lines the test reached would credit too few to every run that stands on it, saying
     -- nothing: no verdict of it is kept, so the next run runs it again (and says why, as this one does).
     if not (loading.whole and tested.whole) then
@@ -2507,7 +2502,7 @@ local function make_recording(ctx: Run)
     failed = {}, skips = {}, unchecked = {}, deliberate = {}, stopped = {}, cases_checked = 0, cases_skipped = {}, held = ctx.held == true, promises = ctx.promises or {}, leg = ctx.leg or "", nas = {}, unmet = {}, answered = {},
     taking = { hits = hits, unowned = unowned, identities = TestHits.identities(assert(ctx.result).modules), folded = {},
       unplaced = {} },
-    by_test = by_test, packed_by_test = {}, stale = {}, timed = false, own_tree = ctx.own_tree == true, c_texts = ctx.c_texts,
+    by_test = by_test, stale = {}, timed = false, own_tree = ctx.own_tree == true, c_texts = ctx.c_texts,
     tally = tally, not_run = 0,
     owed = { kept = {}, used = {}, failed = {}, stores = {} },
     consult_shared = ctx.consult == true,

@@ -2514,6 +2514,8 @@ local function test_the_writer_modules_are_closed_under_require()
     ["internal.build.work"] = "stages rows and owns transactions and history",
     ["internal.build.link_files"] = "stages prose links, whose rows the projection holds",
     ["internal.build.c_tokens"] = "reads C comments for those staged links",
+    ["internal.build.todo_record"] = "finds the TODOs of the patch records, whose rows no projection holds",
+    ["internal.build.patch"] = "reads those patch records",
     ["internal.build.importer"] = "coordinates semantic operations and cache transport, and renders diagnostics",
     ["internal.build.reads.analyzer"] = "a declaration of what text a module reads, which a test's store follows; no code",
     ["internal.build.reads.links"] = "a declaration of what text a module reads, which a test's store follows; no code",
@@ -2574,7 +2576,9 @@ local function test_the_analyzer_modules_are_closed_under_require()
   end
   for _, name in ipairs({ "lang.check", "lang.check.context", "lang.check.naming", "lang.flow", "lang.codegen", "lang.truthy", "lang.warnings", "lang.literals",
       "lang.load_order", "lang.boundaries", "lang.boundary_checks", "lang.fact_wraps", "internal.build.driver", "internal.build.pipeline",
-      "internal.build.tree_program", "internal.build.error_render", "internal.build.ceilings", "internal.build.plans" }) do
+      "internal.build.tree_program", "internal.build.error_render", "internal.build.ceilings", "internal.build.plans",
+      -- What the build and a program do with files, the clock and the environment.
+      "cosmic.fs", "cosmic.env", "cosmic.clock", "cosmic.log", "cosmic.hash", "internal.build.patch" }) do
     assert(listed[name] ~= true, name .. ", which no parse runs, is in importer.analyzer_modules, so an edit to it " ..
         "would parse the tree again: " .. table.concat(modules, ", "))
   end

@@ -130,6 +130,21 @@ local function test_the_release_checks_all_of_ci(tmp: string)
   assert(refused:find("unrequired.tl:1:", 1, true) ~= nil, refused)
 end
 
+--- The release compiles the standard library's files of the seed, and no other: one it cannot read is named, and one
+--- with a type error alone is not refused, as a boot does not refuse it.
+local function test_the_release_compiles_the_library_a_boot_starts_from(tmp: string)
+  local root = checkout(tmp, {
+    ["internal/build/seed.txt"] = "cosmic/one.tl\ninternal/cosmic/two.tl\nlang/three.tl\n",
+    ["cosmic/one.tl"] = "local one: integer = \"a\"\nreturn one\n", ["internal/cosmic/two.tl"] = "return 2\n",
+    ["lang/three.tl"] = "local three =\n",
+  })
+  local clean = Islands.library(root, Env.all())
+  assert(clean == nil, tostring(clean))
+  assert(Fs.write(root .. "/internal/cosmic/two.tl", "local two =\n"))
+  local refused = assert(Islands.library(root, Env.all()))
+  assert(refused:find("internal/cosmic/two.tl:", 1, true) ~= nil, refused)
+end
+
 --- A script that type-checks.
 local function clean(): string
   return 'print("usage")\nreturn function(_: {string}): integer\n  return 0\nend\n'
