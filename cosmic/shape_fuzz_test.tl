@@ -9,6 +9,7 @@ local Array = require("cosmic.array")
 local Fuzz = require("cosmic.fuzz")
 local Json = require("cosmic.json")
 local Shape = require("cosmic.shape")
+local Untyped = require("internal.build.untyped_fixture")
 
 --- Reads a recipe a byte at a time; past its end every byte is 0.
 local record Recipe
@@ -103,7 +104,7 @@ local function gen_value(r: Recipe, spec: Shape.Node, depth: integer, strict: bo
     if pick == #STRAYS then return nil end -- checked: any_use
     local t: mut {any: any} = {} -- declared: key_type
     for _ = 1, byte(r, 3) do
-      local k: any = byte(r, 2) == 0 and key(r) or byte(r, 4) -- checked: and_ternary
+      local k: string | integer = if byte(r, 2) == 0 then key(r) else byte(r, 4) end
       t[k] = gen_value(r, ANYNODE, depth - 1, false)
     end
     if byte(r, 4) == 0 and next(t) == nil then Json.array(t as {any}) end -- checked: cast_refused
@@ -113,9 +114,9 @@ local function gen_value(r: Recipe, spec: Shape.Node, depth: integer, strict: bo
   if kind == "string" or kind == "any" then
     return key(r) -- checked: any_use
   elseif kind == "number" then
-    return byte(r, 2) == 0 and byte(r, 100) or (byte(r, 100) / 8) -- checked: and_ternary
+    return Untyped.value(if byte(r, 2) == 0 then byte(r, 100) else byte(r, 100) / 8 end)
   elseif kind == "integer" then
-    return byte(r, 2) == 0 and byte(r, 100) or (byte(r, 100) * 1.0) -- checked: and_ternary
+    return Untyped.value(if byte(r, 2) == 0 then byte(r, 100) else byte(r, 100) * 1.0 end)
   elseif kind == "boolean" then
     return byte(r, 2) == 0 -- checked: any_use
   elseif kind == "one_of" then

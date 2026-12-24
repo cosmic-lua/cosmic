@@ -622,7 +622,7 @@ local function make_zone(name: string, rules: Rules): Time.Zone
     end,
   }
   -- Teal's metatable record has no `__metatable`; Lua reads it all the same.
-  rawset(hidden as {string:any}, "__metatable", false) -- checked: cast_refused
+  rawset(hidden as mut {string:boolean}, "__metatable", false) -- checked: cast_refused
   setmetatable(zone, hidden) -- checked: setmetatable_call -- untyped: call
   rules_of[zone] = rules
   return zone

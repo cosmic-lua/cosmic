@@ -18,6 +18,7 @@ local Test = require("cosmic.test")
 local type positions = require("internal.build.positions")
 local Clock = require("cosmic.clock")
 local support = require("internal.build.test_support_fixture")
+local Untyped = require("internal.build.untyped_fixture")
 
 --- What the host's identity reads ([`declared_key.host_identity`]), on
 --- whichever system this is, what the host says of itself, and a file a
@@ -425,10 +426,13 @@ local function test_every_field_of_a_spec_moves_it(tmp: string)
   assert(support.build_dir(root))
   assert(Fs.write(support.build_dir(root) .. "/cosmic.checked.db", "checked one"))
   assert(Fs.write(support.build_dir(root) .. "/cosmic.checked.dbx", "checked another"))
+  local function loose(s: declared_key.Spec): mut {string:any}
+    return s as mut {string:any} -- checked: cast_refused
+  end
   local function append(field: string): Change<declared_key.Spec>
     return { change = function(s: declared_key.Spec)
-      local t = s as {string:any} -- checked: cast_refused
-      t[field] = (t[field] as string) .. "x" -- checked: cast_refused
+      local t = loose(s)
+      Untyped.put(t, field, (t[field] as string) .. "x") -- checked: cast_refused
     end }
   end
   local spec_changes: {string:Change<declared_key.Spec>} = {
@@ -458,7 +462,9 @@ local function test_every_field_of_a_spec_moves_it(tmp: string)
     -- Either it or the module's `tool` keys the tool.
     runs_tool = { from = function(s: declared_key.Spec) s.effective.tool = false end,
       change = function(s: declared_key.Spec) s.runs_tool = false end }, -- checked: field_fixed
-    environment = { change = function(s: declared_key.Spec) s.environment.DECLARED = "e" end }, -- checked: map_field
+    environment = { change = function(s: declared_key.Spec)
+      Untyped.put(loose(s), "environment", { ["DECLARED"] = "e", ["TMPDIR"] = "/tmp" })
+    end },
     -- Keyed only for a checked run, which sets it; an ordinary run's key holds no such part.
     checks = append("checks"),
     -- Keyed only where the module declares `store`, as the file under o/cosmic.db that its worker is given
@@ -565,7 +571,7 @@ local function test_every_field_of_the_host_sources_moves_the_host(tmp: string)
   end
   local function set(field: string, value: any): Change<declared_key.HostSources>
     return { change = function(s: declared_key.HostSources)
-      (s as {string:any})[field] = value -- checked: cast_refused
+      (s as mut {string:any})[field] = value -- checked: cast_refused
     end }
   end
   local changes: {string:Change<declared_key.HostSources>} = {

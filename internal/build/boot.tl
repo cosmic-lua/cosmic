@@ -99,13 +99,13 @@ local function read_stamp(text: string, records: string): Stamp?, string
       return nil, "the stage's stamp lacks " .. field
     end
   end
-  if values.records ~= Hash.hex_sha256(records) then -- checked: map_field
+  if values["records"] ~= Hash.hex_sha256(records) then
     return nil, "the stage's stamp is for other target records"
   end
-  return { carried = values.carried, staged = { -- checked: map_field
-    files = math.tointeger(values.files) or 0, -- checked: map_field
-    parsed = math.tointeger(values.parsed) or 0, -- checked: map_field
-    parses_shared = math.tointeger(values.parses_shared) or 0, -- checked: map_field
+  return { carried = values["carried"]!, staged = {
+    files = math.tointeger(values["files"]) or 0,
+    parsed = math.tointeger(values["parsed"]) or 0,
+    parses_shared = math.tointeger(values["parses_shared"]) or 0,
     compiled = math.tointeger(values.compiled) or 0, -- checked: map_field
     modules_shared = math.tointeger(values.modules_shared) or 0, -- checked: map_field
     elapsed_ms = math.tointeger(values.elapsed_ms) or 0, -- checked: map_field

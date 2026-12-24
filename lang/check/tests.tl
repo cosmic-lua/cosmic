@@ -173,9 +173,9 @@ function Tests.tag_values(ctx: Ctx, m: Type, name: string): {string}?
   if field ~= nil and field.mut == true then
     return nil
   end
-  local t = field ~= nil and field.type or nil -- checked: and_ternary
-  local body = (t ~= nil and (t.tag == "named") and t.decl.kind == "enum" and t.decl.body) or nil
-  return (body ~= nil and body.values) or nil
+  local t = if field ~= nil then field.type else nil end
+  local body = if t ~= nil and t.tag == "named" and t.decl.kind == "enum" then t.decl.body else nil end
+  return if body ~= nil then body.values else nil end
 end
 
 --- The strings a value of type `t` may be when `t` says no more of a string than the values of its enums, else nil.

@@ -4,6 +4,7 @@ local Fs = require("cosmic.fs")
 local Patch = require("internal.build.patch")
 local sys = require("cosmic.sys")
 local type Failure = require("cosmic.failure")
+local Untyped = require("internal.build.untyped_fixture")
 
 --- A checkout at `root` with one vendored tree, `lib`, holding `files`,
 --- and the patch records `records` for it (none when nil).
@@ -330,20 +331,20 @@ local function darwin_flush_case(tmp: string, empty: boolean, fail: boolean)
   end
   local real_uname, real_flush = sys.uname, sys.full_fsync
   local real_sync, real_rename = Fs.fsync, Fs.rename
-  local raw, fs = sys as {string:any}, Fs as {string:any} -- checked: cast_refused*2
+  local raw, fs = sys as mut {string:any}, Fs as mut {string:any} -- checked: cast_refused*2
   local syncs = 0
   local flushes = 0
   local owner = -1
   local renamed = false
-  raw.uname = function(): sys.Uname
+  Untyped.put(raw, "uname", function(): sys.Uname
     return { ...assert(real_uname()), sysname = "Darwin" }
-  end
-  fs.fsync = function(fd: integer): (true) | (nil, Failure)
+  end)
+  Untyped.put(fs, "fsync", function(fd: integer): (true) | (nil, Failure)
     assert(flushes == 0 or renamed == true, "payload fsync followed the device flush")
     syncs = syncs + 1
     return real_sync(fd)
-  end
-  raw.full_fsync = function(fd: integer): (true) | (false, string, integer)
+  end)
+  Untyped.put(raw, "full_fsync", function(fd: integer): (true) | (false, string, integer)
     flushes, owner = flushes + 1, fd
     assert(syncs > 0 and renamed ~= true, "full flush preceded payload sync or followed rename")
     local st = assert(sys.fstat(fd))
@@ -360,12 +361,12 @@ local function darwin_flush_case(tmp: string, empty: boolean, fail: boolean)
     assert(found, "full flush did not use the held scratch owner")
     if fail then return false, "injected full flush failure", sys.EBADF end
     return true
-  end
-  fs.rename = function(from: string, to: string): (true) | (nil, Failure)
+  end)
+  Untyped.put(fs, "rename", function(from: string, to: string): (true) | (nil, Failure)
     assert(flushes == 1 and not fail, "payload published without a successful full flush")
     renamed = true
     return real_rename(from, to)
-  end
+  end)
   local ok, problem = pcall(function(): boolean
     local path, trouble = Patch.prepare(root, "lib", cache)
     assert(flushes == 1, "device flush missing or repeated")
@@ -383,8 +384,10 @@ local function darwin_flush_case(tmp: string, empty: boolean, fail: boolean)
     end
     return true
   end)
-  raw.uname, raw.full_fsync = real_uname, real_flush
-  fs.fsync, fs.rename = real_sync, real_rename
+  Untyped.put(raw, "uname", real_uname)
+  Untyped.put(raw, "full_fsync", real_flush)
+  Untyped.put(fs, "fsync", real_sync)
+  Untyped.put(fs, "rename", real_rename)
   assert(ok, problem)
 end
 
@@ -418,12 +421,12 @@ end
 local function test_direct_tree_does_not_request_a_device_flush(tmp: string)
   checkout(tmp .. "/source", { ["src/a.h"] = "direct\n" })
   local real = sys.full_fsync
-  local raw = sys as {string:any} -- checked: cast_refused
-  raw.full_fsync = function(): boolean
+  local raw = sys as mut {string:any} -- checked: cast_refused
+  Untyped.put(raw, "full_fsync", function(): boolean
     error("direct tree requested a device flush")
-  end
+  end)
   local ok, result, trouble = pcall(Patch.tree, tmp .. "/source", "lib", tmp .. "/direct")
-  raw.full_fsync = real
+  Untyped.put(raw, "full_fsync", real)
   assert(ok and result, trouble or tostring(result))
 end
 

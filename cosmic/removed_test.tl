@@ -63,7 +63,7 @@ end
 
 local function test_a_field_with_no_replacement_names_where_to_look()
   assert(Removed.message("debug", "nonesuch") ==
-      "debug.nonesuch is not available: " .. Removed.names.debug) -- checked: map_field
+      "debug.nonesuch is not available: " .. Removed.names["debug"]!)
   assert(Removed.message("print") == "print is not available")
 end
 

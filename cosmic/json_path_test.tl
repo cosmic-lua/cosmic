@@ -8,6 +8,7 @@ local Array = require("cosmic.array")
 local type Failure = require("cosmic.failure")
 local Json = require("cosmic.json")
 local Test = require("cosmic.test")
+local Untyped = require("internal.build.untyped_fixture")
 
 --- The value of a value-and-reason pair, which is there: `assert` takes no optional that may hold `false`, which it would
 --- raise for as for nil.
@@ -490,8 +491,8 @@ local function test_a_chain_of_descendant_segments_is_bounded()
 end
 
 local function test_select_refuses_what_is_not_json()
-  local loop: {string: any} = {}
-  loop.self = loop -- checked: map_field
+  local loop: mut {string: any} = {}
+  Untyped.put(loop, "self", loop)
   local _, cycle = Json.select(loop, (assert(Json.query("$..x"))), { max_depth = 5 })
   assert(tostring(cycle) == 'json: a value nests deeper than 5 levels at pointer "/self/self/self/self/self" ' ..
       "(does it contain itself?)", cycle)
@@ -539,8 +540,8 @@ local function test_a_long_place_is_named_by_its_innermost_part()
   local _, got = Json.get({ [long] = 1 }, { long, "x" })
   assert(tostring(got) == 'json: the value at pointer ending "/' .. string.rep("k", 40) .. '..." is number, not an array or object',
     got)
-  local loop: {string: any} = {}
-  loop.self = loop -- checked: map_field
+  local loop: mut {string: any} = {}
+  Untyped.put(loop, "self", loop)
   local _, cycle = Json.select(loop, (assert(Json.query("$..x"))), { max_depth = 100 })
   assert(tostring(cycle):match('^json: a value nests deeper than 100 levels at pointer ending "/self/') ~= nil and #tostring(cycle) < 300, cycle)
   local _, del = Json.encode_any({ ["a\127"] = print })

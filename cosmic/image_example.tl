@@ -28,4 +28,20 @@ function Example.limit()
   print(err) -- image: 2 x 1 is over the limit of 1 pixels
 end
 
+--- A thumbnail: every second pixel of every second row, as a new PNG.
+function Example.encode()
+  local width, height = 4, 4
+  local large = { width = width, height = height, rgba = string.rep("\255\128\0\255", width * height) }
+  local pixels: mut {string} = {}
+  for y = 0, height - 1, 2 do
+    for x = 0, width - 1, 2 do
+      local at = (y * width + x) * 4 + 1
+      pixels[#pixels + 1] = large.rgba:sub(at, at + 3)
+    end
+  end
+  local bytes = assert(Image.encode({ width = width // 2, height = height // 2, rgba = table.concat(pixels) }))
+  local info = assert(Image.info(bytes))
+  print(info.format, info.width, info.height) -- png	2	2
+end
+
 return Example

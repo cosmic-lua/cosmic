@@ -248,10 +248,10 @@ local function test_a_server_names_what_it_bound_and_serves_every_listener(tmp: 
       server:stop()
     end,
   })
-  assert(bound[1].kind == "tcp" and bound[1].host == "127.0.0.1", bound[1].host)
-  local first_port = assert(bound[1].port)
+  assert(bound[1]!.kind == "tcp" and bound[1]!.host == "127.0.0.1", bound[1]!.host)
+  local first_port = assert(bound[1]!.port)
   assert(first_port > 0 and first_port <= 65535, tostring(first_port))
-  assert(bound[2].kind == "unix" and bound[2].path == tmp .. "/s.sock", bound[2].path)
+  assert(bound[2]!.kind == "unix" and bound[2]!.path == tmp .. "/s.sock", bound[2]!.path)
   assert(table.concat(answers, ",") == "TCP,UNIX", table.concat(answers, ","))
 end
 
@@ -278,11 +278,11 @@ local function test_a_server_names_what_it_bound_and_serves_two_tcp_listeners()
     end,
   })
   for i = 1, 2 do
-    assert(bound[i].kind == "tcp" and bound[i].host == "127.0.0.1", bound[i].host)
-    local listening = assert(bound[i].port)
+    assert(bound[i]!.kind == "tcp" and bound[i]!.host == "127.0.0.1", bound[i]!.host)
+    local listening = assert(bound[i]!.port)
     assert(listening > 0 and listening <= 65535, tostring(listening))
   end
-  assert(bound[1].port ~= bound[2].port)
+  assert(bound[1]!.port ~= bound[2]!.port)
   assert(table.concat(answers, ",") == "TCP,TCP", table.concat(answers, ","))
 end
 

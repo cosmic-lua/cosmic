@@ -445,7 +445,7 @@ function Pipeline.over(entries: {{string}}, kinds: {string: string}, options: Pi
   local standard = options.standard or Pipeline.carried()
   return {
     build = TreeProgram.build(index, options.globals, options.types, nil, standard,
-      StandardMeant.wrap(TreeProgram.meant(index, options.project ~= true))), index = index,
+      StandardMeant.wrap(TreeProgram.meant(index, options.project ~= true)), options.project), index = index,
     globals = options.globals, standard = standard, types = options.types, given = stubs or {}, stubs = nil, stubbed = nil, stored = {},
     project = options.project, standing = {},
   }
@@ -548,7 +548,7 @@ local function stub_trouble(m: Module, built: Pipeline.Built, result: Driver.Out
       "a local function, or `local m: M = ...`) (internal/build/syntax_stub.tl)"
   end
   local stubbed = built.stubbed or TreeProgram.build(built.index, built.globals, false, stubs_of(built), built.standard,
-    TreeProgram.meant(built.index, built.project ~= true))
+    TreeProgram.meant(built.index, built.project ~= true), built.project)
   built.stubbed = stubbed
   stubbed:lower({ m.path })
   local why = stub_verdict(made, built.build, result, stubbed)

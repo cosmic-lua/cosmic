@@ -83,9 +83,11 @@ end
   assert(Fs.symlink(artifact, tmp .. "/beside/cosmic"))
   local started = Test.cosmic({ "-e", script })
   local root, scratch = tmp .. "/beside/ci", scratch_in(tmp)
-  local env = started.options.env or {}
-  env.ROOT, env.SCRATCH, env.PATH = root, scratch, "/usr/bin:/bin" -- checked: map_field*3
-  env.ARTIFACT = artifact -- checked: map_field
+  local env: mut {string: string} = {}
+  for name, value in pairs(started.options.env or {}) do
+    env[name] = value
+  end
+  env["ROOT"], env["SCRATCH"], env["PATH"], env["ARTIFACT"] = root, scratch, "/usr/bin:/bin", artifact
   local options = { ...started.options, env = env, stdout = "capture", stderr = "capture",
     timeout_ns = Clock.seconds(60), cwd = tmp .. "/beside/ci", fds = nil }
   -- The launcher names the artifact by where it was started from: $PWD/$0.

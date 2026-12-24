@@ -1429,6 +1429,9 @@ local function asserted_boolean(ctx: Ctx, node: Ast.Node, args: {Ast.Exp}, t: Ty
   -- As in a condition, the right operand of `and` and `or` is the one whose value is asserted.
   local at = peel(first)
   while (at.kind == "Binary") and (at.op == "and" or at.op == "or") do
+    if ctx.refused_logic[at.id] == true then
+      return
+    end
     local right = ctx.right_types[at.id]
     if right == nil then
       break

@@ -561,7 +561,7 @@ end
 
 local function test_a_name_that_was_bound_is_unbound_when_the_globals_change()
   local parsed = Parser.parse(Lexer.lex("print(x)", "t.tl"), "t.tl", "tl")
-  local with: {string: Scopes.Global} = { print = GLOBALS.print, x = { space = "value", const = false } } -- checked: map_field
+  local with: {string: Scopes.Global} = { print = GLOBALS["print"]!, x = { space = "value", const = false } }
   assert(#Scopes.build(parsed.chunk, "t.tl", with).errors == 0)
   assert(#Scopes.build(parsed.chunk, "t.tl", {}).errors == 2)
 end

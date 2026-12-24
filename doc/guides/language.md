@@ -552,6 +552,26 @@ print(math.floor(total))
 3
 ```
 
+An integer has 64 bits. `+`, `-`, `*`, `//` and `math.abs` raise an error when the result needs more, where Lua gives a
+wrong number in silence. A `for` loop may run to `math.maxinteger`. A hash or another algorithm that is defined to keep
+the low 64 bits says so, with [`Number.wrapping_add`], [`Number.wrapping_sub`] or [`Number.wrapping_mul`] of [`cosmic.number`].
+Compare before you compute where an input picks the number: `offset > size - length` instead of
+`offset + length > size`.
+
+```teal
+local Number = require("cosmic.number")
+
+local most = math.maxinteger
+local ok, why = pcall(function(): integer return most + 1 end)
+print(ok, tostring(why):match("attempt.*integer holds"))
+print(Number.wrapping_add(most, 1) == math.mininteger)
+```
+
+```output
+false	attempt to compute 9223372036854775807 + 1, which no integer holds
+true
+```
+
 ## operators that mix need parentheses
 
 Lua has an order for all its operators, and few readers know the whole of it. C has another: `flags & 2 == 2` tests
@@ -1216,6 +1236,7 @@ true	/no/such/file: No such file or directory
 [`cosmic.defer`]: ../../cosmic/defer.tl
 [`cosmic.failure`]: ../../cosmic/failure.tl
 [`cosmic.net`]: ../../cosmic/net.tl
+[`cosmic.number`]: ../../cosmic/number.tl
 [`cosmic.sqlite`]: ../../cosmic/sqlite.tl
 [`Fs.open_read`]: ../../cosmic/fs.tl
 [`Fs.read`]: ../../cosmic/fs.tl
@@ -1223,6 +1244,9 @@ true	/no/such/file: No such file or directory
 [`Http.open`]: ../../cosmic/http/init.tl
 [`Json.encode`]: ../../cosmic/json.tl
 [`Json.Value`]: ../../cosmic/json.tl
+[`Number.wrapping_add`]: ../../cosmic/number.tl
+[`Number.wrapping_mul`]: ../../cosmic/number.tl
+[`Number.wrapping_sub`]: ../../cosmic/number.tl
 [`Signal.guard`]: ../../cosmic/signal.tl
 [`Sqlite.Handle`]: ../../cosmic/sqlite.tl
 [`Sqlite.memory`]: ../../cosmic/sqlite.tl

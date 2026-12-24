@@ -1322,7 +1322,7 @@ function declared_key.preimage(digests: declared_key.Digests,
   for _, read in ipairs(effective.reads) do
     reads[#reads + 1] = read
   end
-  if effective.tool or spec.runs_tool then -- checked: or_mix
+  if effective.tool or spec.runs_tool == true then
     -- o/bin, as its sandbox gives it, each program in it by what it
     -- runs as rather than its bytes (`program`): a rebuild that moved
     -- only what the whole tree's edits move leaves it.
@@ -1491,10 +1491,10 @@ local function features(listed?: {string}, machine?: string): {string}
     local names, _ = sys.uname()
     machine = if names ~= nil then names.machine else nil end
   end
-  local kept = machine ~= nil and dispatched[machine] or nil -- checked: and_ternary
+  local kept = if machine ~= nil then dispatched[machine] else nil end
   local sorted: mut {string} = {}
   for flag in pairs(seen) do
-    if kept == nil or kept[flag] then sorted[#sorted + 1] = flag end
+    if kept == nil or kept[flag] == true then sorted[#sorted + 1] = flag end
   end
   table.sort(sorted)
   return sorted
