@@ -74,10 +74,11 @@ const on = {
     who(`${(s.dns || s.name).replace(/\.$/, '')}  ${s.address}`, true);
     waiting?.done(s); waiting = null; refresh('machines');
     // They come back behind what is in use.
-    const top = [...windows.values()].find(({node}) => node.classList.contains('front'));
+    const top = [...windows.values()].find(({node}) => node.classList.contains('front')), at = document.activeElement;
     if (later.length) trying().catch(() => {});
     for (const one of later.splice(0)) again(one).node.style.zIndex = 0;
     if (top) front(top);
+    if (PHONE.matches && top?.node.contains(at)) at.focus({preventScroll: true});
   },
   down({why}) {
     joining = up = false; link = null; who(''); refresh('machines');
@@ -469,7 +470,7 @@ function placedAs(w, {at, wide}) {
 function again(one) {
   if (one.page) return placedAs(browse(one.page.url, one.page.from), one);
   if (one.key.startsWith('terminal ')) return placedAs(shellWindow(true, one), one);
-  if (/^(picture|text) /.test(one.key)) { const path = one.key.replace(/^\w+ /, ''); view(path).then(() => { const w = windows.get(one.key), top = [...windows.values()].find(({node}) => node.classList.contains('front')); if (w) placedAs(w, one).node.style.zIndex = Math.max(0, height - 1); if (top && top !== w) front(top); }).catch(error => note(error.message)); return null; }
+  if (/^(picture|text) /.test(one.key)) { const path = one.key.replace(/^\w+ /, ''); view(path).then(() => { const w = windows.get(one.key), top = [...windows.values()].filter(other => other !== w).sort((a, b) => b.node.style.zIndex - a.node.style.zIndex)[0]; if (w) placedAs(w, one).node.style.zIndex = Math.max(0, height - 1); if (top) front(top); }).catch(error => note(error.message)); return null; }
   if (one.key.startsWith('edit ')) { edit(one.key.slice(5), one.draft).catch(error => note(error.message)); }
   else if (['machines', 'files', 'log', 'guide'].includes(one.key)) open(one.key); else return null;
   return placedAs(windows.get(one.key), one);

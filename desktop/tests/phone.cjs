@@ -7,7 +7,8 @@ const SEEN={content:`(()=>{const real=visualViewport,to=new EventTarget();let ke
  const t=await L.open(d,{viewport:{width:402,height:812},deviceScaleFactor:2,hasTouch:true,isMobile:true,userAgent:UA});
  await t.ctx.addInitScript(SEEN);await t.p.reload();await t.idle();
  const shot=n=>t.p.screenshot({path:`/tmp/w/phone-${n}.png`}),box=s=>t.p.locator(s).last().boundingBox();
- await shot(1);await t.run('help');
+ await shot(1);const help=await t.run('help');
+ assert(help.split('\n').every(line=>line.length<=43),'help fits');
  // The keyboard as iOS 26 tells of it: 511 px are seen, moved down by 301, and its bar covers the last 58 of them.
  await t.p.evaluate(()=>keyboard(511,301));await t.p.waitForTimeout(200);await shot(2);
  let b=await t.p.locator('#desk').boundingBox();assert.deepEqual([b.y,b.height],[301,451]);b=await box('.live');assert(b.y>=301&&b.y+b.height<=301+511-58,'the prompt is seen: '+JSON.stringify(b));
@@ -30,10 +31,15 @@ const SEEN={content:`(()=>{const real=visualViewport,to=new EventTarget();let ke
  const line=t.p.locator('.first .live input'),key=name=>t.p.locator('#keys').getByRole('button',{name,exact:true}).tap();
  await t.p.keyboard.type('ls sk');await key('tab');await t.p.waitForFunction(()=>document.querySelector('.first .live input').value==='ls sky.tl ',null,{timeout:3000}).catch(async()=>{await shot('tab');throw new Error('tab: '+JSON.stringify(await line.inputValue())+await t.p.evaluate(()=>document.activeElement.outerHTML+tab.front().idle))});
  await key('|');await key('~');assert.equal(await line.inputValue(),'ls sky.tl |~');await shot(5);
+ await key('ctrl');await key('/');await t.p.keyboard.press('Backspace');await t.p.keyboard.type('u');assert.equal(await line.inputValue(),'ls sky.tl |~u','another key ends ctrl');
  await key('ctrl');await t.p.keyboard.type('u');assert.equal(await line.inputValue(),'');
  await key('Line before');assert.equal(await line.inputValue(),'terminal');await line.fill('');
  await t.p.evaluate(()=>{const at=document.activeElement;for(const one of ['echo ','\u201c','a','\u201d',' ','\u2014'])document.execCommand('insertText',false,one)});
  assert.equal(await line.inputValue(),'echo "a" --');assert(await line.evaluate(node=>node===document.activeElement),'the field keeps the keyboard');
  await t.p.keyboard.press('Enter');await t.p.waitForTimeout(300);
+ // The keyboard goes along to another terminal, and goes away with a window that has no line to type.
+ await t.p.evaluate(()=>[...document.querySelectorAll('.window > header')].at(-1).click());
+ assert.deepEqual(await t.p.evaluate(()=>[document.activeElement.tagName,document.activeElement.closest('.window').querySelector('h2').textContent]),['INPUT','Terminal 2']);
+ await t.type('edit oops.tl');await t.p.waitForFunction(()=>document.querySelector('.front h2').textContent==='oops.tl',null,{timeout:3000});assert.equal(await t.p.evaluate(()=>document.activeElement.tagName),'BODY');
  await t.p.evaluate(()=>keyboard(0));await t.p.reload();await t.idle();await t.p.waitForTimeout(500);await shot(6);
  console.log('phone ok');await t.ctx.close()})().catch(e=>{console.log(e);process.exit(1)});

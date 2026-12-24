@@ -28,8 +28,10 @@ function keys(desk) {
       const input = field();
       if (!input) return;
       if (key === 'Control') return press(control.getAttribute('aria-pressed') !== 'true');
+      press(false);
       if (key) return void play(key, false);
-      input.setRangeText(text, input.selectionStart, input.selectionEnd, 'end'); input.scrollLeft = input.scrollWidth;
+      input.setRangeText(text, input.selectionStart, input.selectionEnd, 'end');
+      if (input.selectionEnd === input.value.length) input.scrollLeft = input.scrollWidth;
     }});
     if (name) button.ariaLabel = name;
     if (key === 'Control') control = button;
@@ -39,6 +41,8 @@ function keys(desk) {
   // The field keeps the keyboard.
   row.addEventListener('mousedown', event => event.preventDefault());
   desk.append(row);
+  // Enter gives no `beforeinput`, and a Ctrl left from the line before would end the shell with the next `d`.
+  desk.addEventListener('keydown', event => { if (event.isTrusted && event.key === 'Enter') press(false); }, true);
   desk.addEventListener('beforeinput', event => {
     if (control.getAttribute('aria-pressed') !== 'true' || event.target !== field()) return;
     press(false);
@@ -46,10 +50,10 @@ function keys(desk) {
   });
 }
 
-/** Undoes what iOS makes of quotes and hyphens while they are typed: a shell and a program need them plain. */
+/** Undoes what iOS makes of quotes and hyphens while they are typed: a shell and a program need them plain, prose does not. */
 function plain(event) {
   const {target} = event;
-  if (event.isComposing || event.inputType === 'insertFromPaste' || !FANCY.test(event.data ?? '')) return;
+  if (event.isComposing || event.inputType === 'insertFromPaste' || !FANCY.test(event.data ?? '') || (target.tagName === 'TEXTAREA' && /\.(md|txt)$/.test(target.closest('.window').querySelector('h2').textContent))) return;
   const at = target.selectionStart, from = Math.max(0, at - event.data.length), typed = target.value.slice(from, at);
   target.setRangeText([...typed].map(one => PLAIN[one] ?? one).join(''), from, at, 'end');
 }
