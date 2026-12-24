@@ -1430,12 +1430,13 @@ generator writes what the release's does. it fails, naming the files,
 unless `lang/SEED_DIFFERS` lists them (one path a line) as declared to
 differ: a generator change ahead of the pin. a file listed that does
 not differ fails too, unless `COSMIC_BOOTSTRAP` names the seed instead
-of the pin. the sources that are not the standard library's are in the compiler's
-identity, and so in every compile's key. they are also in the tool's
-boot hash, so an edit to one boots the tool. an edit to a file of the
-standard library that the seed lists ([`cosmic/string.tl`]) only rebuilds
-it: the running tool compiles the file, and the new tool writes itself
-once more.
+of the pin. the sources that are not the standard library's (but the entry,
+[`internal/build/seed.tl`]) are in the compiler's identity, and so in
+every compile's key. they are also in the tool's image hash, so an
+edit to one boots the tool. a file of the standard library that the
+seed lists is not, so an edit to its code only rebuilds the tool: the
+running tool compiles the file, and the new tool writes itself once
+more.
 
 the grammar is Teal's, made smaller and explicit.
 
@@ -2231,7 +2232,6 @@ with the status `proposed`.
 [`cosmic/relay/address.tl`]: ../cosmic/relay/address.tl
 [`cosmic/sandbox/init.tl`]: ../cosmic/sandbox/init.tl
 [`cosmic/sandbox/policy.tl`]: ../cosmic/sandbox/policy.tl
-[`cosmic/string.tl`]: ../cosmic/string.tl
 [`Csv.decode`]: ../cosmic/csv.tl
 [`CsvFile.read`]: ../cosmic/csv/file.tl
 [`doc/c.md`]: c.md
@@ -2251,6 +2251,7 @@ with the status `proposed`.
 [`internal/build/embed.tl`]: ../internal/build/embed.tl
 [`internal/build/markers.tl`]: ../internal/build/markers.tl
 [`internal/build/positions.tl`]: ../internal/build/positions.tl
+[`internal/build/seed.tl`]: ../internal/build/seed.tl
 [`internal/build/vendor_libs.zig`]: ../internal/build/vendor_libs.zig
 [`Json.TextLayout`]: ../cosmic/json.tl
 [`lang.boundary_checks`]: ../lang/boundary_checks.tl
