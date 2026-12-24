@@ -419,6 +419,13 @@ local function test_the_sandbox_on_the_command_line()
   local seen = cli({ "policy", "--network", "--grant", outside .. ":rw" }, KEYED, {})
   assert(seen.code == 0 and seen.out:find("network: *:*", 1, true) ~= nil, seen.out .. seen.err)
   assert(seen.out:find("rw    " .. assert(Fs.absolute(outside)), 1, true) ~= nil, seen.out)
+  -- What PATH names and the tools are not given is told of, by `policy` and as a session starts.
+  assert(Fs.symlink(assert(Fs.absolute(scratch())), outside .. "/tools"))
+  local linked: {string: string} = { ANTHROPIC_API_KEY = "k", PATH = "/usr/bin:" .. outside .. "/tools" }
+  local listed = cli({ "policy", "--grant", outside .. ":rw" }, linked, {})
+  assert(listed.code == 0 and listed.out:find("PATH's " .. outside .. "/tools is left out: ", 1, true) ~= nil, listed.out)
+  local started = cli({ "ask", "--sandbox", "read", "--grant", outside .. ":rw", "--model", "none", "x" }, linked, {})
+  assert(started.err:find("PATH's " .. outside .. "/tools is left out: ", 1, true) ~= nil, started.err)
   assert(Fs.mkdirs(outside .. "/a:b"))
   local colon = cli({ "policy", "--grant", outside .. "/a:b:rw" }, KEYED, {})
   assert(colon.out:find("rw    " .. assert(Fs.absolute(outside .. "/a:b")), 1, true) ~= nil, colon.out .. colon.err)
