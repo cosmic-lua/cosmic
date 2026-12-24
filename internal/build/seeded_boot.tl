@@ -79,7 +79,7 @@ end
 --- own sources (but its Teal, which `listed` leaves out), the build script
 --- and the zig it names, the vendored trees, and the patch records and
 --- what applies them.
-SeededBoot.c_inputs = { "core", "build.zig", "internal/build/aws_lc.zig", "internal/build/vendor_libs.zig", "build.zig.zon", "bin/zig.pin", "internal/build/patch.tl", "patch",
+SeededBoot.c_inputs = { "core", "build.zig", "internal/build/aws_lc.zig", "internal/build/vendor_libs.zig", "internal/build/wasm.zig", "build.zig.zon", "bin/zig.pin", "internal/build/patch.tl", "patch",
   "vendor" }
 
 --- The patched trees build.zig installs under the build directory's

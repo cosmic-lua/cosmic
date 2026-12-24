@@ -186,6 +186,13 @@ the boot bridge. [`internal/build/vendor_libs.zig`]
 holds the vendored libraries' source lists, flags and targets, apart,
 since a prebuilt bundle's key hashes it and not `build.zig`.
 
+`bin/zig build wasm` builds a fourth core, for WebAssembly: wasm32-wasi with
+wasm exceptions, `core/wasm32-wasi/cosmic-core.wasm` in the build directory.
+No portable program carries it. It leaves out the C that needs a
+process, a socket, a terminal or the kernel's sandbox, and
+[`core/wasm/system.c`] raises for a call of it. [`internal/build/wasm.zig`]
+says what it leaves out and which flags it needs.
+
 zig's bundled musl is the libc on Linux, and its libSystem stubs are
 the link target on macOS. the zig pin is therefore the libc pin. a
 file names the zig version and the sha256 of each host's tarball.
@@ -2245,6 +2252,7 @@ with the status `proposed`.
 [`core/protobuf.wuffs`]: ../core/protobuf.wuffs
 [`core/shortest.c`]: ../core/shortest.c
 [`core/tags.wuffs`]: ../core/tags.wuffs
+[`core/wasm/system.c`]: ../core/wasm/system.c
 [`core/xml.c`]: ../core/xml.c
 [`core/xml.wuffs`]: ../core/xml.wuffs
 [`cosmic.cbor`]: ../cosmic/cbor.tl
@@ -2310,6 +2318,7 @@ with the status `proposed`.
 [`internal/build/positions.tl`]: ../internal/build/positions.tl
 [`internal/build/seed.tl`]: ../internal/build/seed.tl
 [`internal/build/vendor_libs.zig`]: ../internal/build/vendor_libs.zig
+[`internal/build/wasm.zig`]: ../internal/build/wasm.zig
 [`Json.TextLayout`]: ../cosmic/json.tl
 [`lang.boundary_checks`]: ../lang/boundary_checks.tl
 [`lang.lexer`]: ../lang/lexer.tl

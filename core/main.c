@@ -374,8 +374,7 @@ static int enter_main (lua_State *L) {
   return 0;
 }
 
-/* Runs the main module the build recorded. */
-static int run_main (lua_State *L, int argc, char **argv) {
+int cosmic_run_main (lua_State *L, int argc, char **argv) {
   char main_name[256];
   if (!cosmic_store_meta(L, "main", main_name, sizeof main_name) ||
       main_name[0] == '\0') {
@@ -434,7 +433,7 @@ int cosmic_runtime_entry (const struct cosmic_startup *startup, int argc,
       return 125;
     }
   }
-#else
+#elif defined(__APPLE__)
   /* macOS applies one profile to a process, so a policy's start leaves a
    * cosmic child's to its core: the trampoline executes the core with no
    * profile, and here, before any module loads, the core holds itself to
@@ -531,7 +530,7 @@ int cosmic_runtime_entry (const struct cosmic_startup *startup, int argc,
   }
 
   cosmic_startup_test_phase(startup, COSMIC_STARTUP_TEST_MAIN_ENTERING);
-  int status = run_main(L, argc, argv);
+  int status = cosmic_run_main(L, argc, argv);
   cosmic_startup_test_phase(startup, COSMIC_STARTUP_TEST_MAIN_RETURNED);
   cosmic_surface_finish(L);
   cosmic_startup_test_phase(startup, COSMIC_STARTUP_TEST_LUA_CLOSED);

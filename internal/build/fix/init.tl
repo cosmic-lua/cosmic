@@ -702,6 +702,7 @@ local file_check_files: {string: string} = {
   ["build.zig"] = "the program is built by build.zig",
   ["build.zig.zon"] = "the program is built by build.zig",
   ["internal/build/vendor_libs.zig"] = "the program's vendored libraries are built by internal/build/vendor_libs.zig",
+  ["internal/build/wasm.zig"] = "the program's core for wasm is built by internal/build/wasm.zig",
   ["internal/build/aws_lc.zig"] = "the program's vendored libraries are built by internal/build/vendor_libs.zig",
   ["internal/build/launcher.tl"] = "the program is written by internal/build/launcher.tl",
   ["internal/build/artifact.tl"] = "the program is written by internal/build/artifact.tl",

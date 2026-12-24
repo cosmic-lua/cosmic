@@ -11,6 +11,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "lua.h"
 #include "portable.h"
 
 /*
@@ -130,6 +131,10 @@ bool cosmic_startup_test_pause (const struct cosmic_startup *startup,
 const char *const *cosmic_startup_test_environment (void);
 void cosmic_startup_test_phase (const struct cosmic_startup *startup,
                                 enum cosmic_startup_test_phase phase);
+/* Runs the main module the build recorded in the database `L`'s store
+ * holds, with the command line `argv`: the exit status, and an uncaught
+ * error is told on stderr. */
+int cosmic_run_main (lua_State *L, int argc, char **argv);
 int cosmic_runtime_entry (const struct cosmic_startup *startup, int argc,
                           char **argv);
 

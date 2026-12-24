@@ -1,0 +1,17 @@
+file: sqlite3.c
+note: As patch 27: a build with SQLITE_OMIT_WAL has no unixShmNode to look at. Upstream has no such function.
+--- find
+    if( p->pShmNode && p->pShmNode->hShm>=0
+     && osFstat(p->pShmNode->hShm, &sShm)==0
+     && sShm.st_dev==pStat->st_dev && sShm.st_ino==pStat->st_ino ){
+      break;
+    }
+--- replace
+#ifndef SQLITE_OMIT_WAL
+    if( p->pShmNode && p->pShmNode->hShm>=0
+     && osFstat(p->pShmNode->hShm, &sShm)==0
+     && sShm.st_dev==pStat->st_dev && sShm.st_ino==pStat->st_ino ){
+      break;
+    }
+#endif
+--- end
