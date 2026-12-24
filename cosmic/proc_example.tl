@@ -3,6 +3,7 @@
 --- test -- see doc/design.md's `examples` table.
 
 local Fs = require("cosmic.fs")
+local Highlight = require("cosmic.highlight")
 local Proc = require("cosmic.proc")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
@@ -21,6 +22,13 @@ function Example.tty()
   else
     print("plain, for a pipe or a file")
   end
+end
+
+--- Colour is for a terminal whose person has not asked for none with
+--- `NO_COLOR`.
+function Example.color()
+  local text = '{"port": 8080}'
+  print(if Proc.color(Fs.stdout.fd) then Highlight.terminal(text, "json") else text end)
 end
 
 --- A command dispatcher chooses shell status 126 or 127 from the

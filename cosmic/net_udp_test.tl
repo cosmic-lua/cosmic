@@ -144,6 +144,24 @@ local function test_a_port_in_use_is_refused()
   assert(second == nil and tostring(why):find("^127%.0%.0%.1:%d+: Address in use") ~= nil, why)
 end
 
+--- A port that a socket of each family has: with `ipv6_only`, "::" leaves IPv4 to the other.
+local function test_an_ipv6_only_socket_leaves_the_port_to_an_ipv4_one()
+  local four <close> = assert(Net.datagram(Net.udp("0.0.0.0", 0), { timeout_ns = Clock.seconds(5) }))
+  local port = four.address.port!
+  local six, why = Net.datagram(Net.udp("::", port), { ipv6_only = true, timeout_ns = 0 })
+  if six == nil then
+    -- A host with no IPv6 refuses any port of it.
+    local any = Net.datagram(Net.udp("::", 0))
+    if any == nil then Test.skip("this host binds no IPv6 socket: " .. tostring(why)) end
+    error(tostring(why))
+  end
+  local out <close> = assert(Net.datagram(Net.udp("127.0.0.1", 0)))
+  assert(out:send("hi", Net.udp("127.0.0.1", port)))
+  assert(assert(four:receive()).data == "hi")
+  assert(six:receive() == nil)
+  assert(six:close())
+end
+
 local function test_what_is_no_datagram_raises()
   local socket <close> = bound()
   Test.raises(function() local _, _ = Net.datagram(Net.tcp("127.0.0.1", 0)) end, "net: address must be a udp address")

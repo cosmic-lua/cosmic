@@ -446,6 +446,12 @@ local record Net
     --- port alone, not to a group, goes to one of the sockets, whichever
     --- the system picks.
     shared?: boolean
+    --- That a socket of an IPv6 address takes no IPv4 datagram. Where the
+    --- system says nothing else, one at "::" takes IPv4 ones too, from a
+    --- mapped address (`::ffff:192.0.2.1`), and so holds its port for both
+    --- families: a program with a socket for each, at one port, sets this
+    --- for the IPv6 one. Nothing for an IPv4 address.
+    ipv6_only?: boolean
   end
 
   --- How a [`Datagram`] sends to a multicast group, given to its
@@ -1234,7 +1240,8 @@ function Net.datagram(address: Net.Address, opts?: Net.DatagramOptions): (Net.Da
   if trouble ~= "" then error("net: address must be " .. trouble, 2) end
   local timeout_ns = if opts ~= nil then opts.timeout_ns else nil end
   Poll.checked_ns(timeout_ns, "net", "timeout_ns", 2)
-  local socket, why, errno = raw.datagram(address, opts ~= nil and opts.shared == true)
+  local socket, why, errno = raw.datagram(address, opts ~= nil and opts.shared == true,
+    opts ~= nil and opts.ipv6_only == true)
   if socket == nil then
     return nil, Failure.within(refusal(errno, said(why, errno, address)), named(address))
   end
