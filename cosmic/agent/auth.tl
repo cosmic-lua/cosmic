@@ -51,7 +51,7 @@ local record Auth
   --- The clock, in nanoseconds. A test stands in for it.
   mut now_ns: function(): integer
   --- The variables that hold a secret of the agent's: the API's
-  --- credentials, OpenRouter's key and GitHub's token.
+  --- credentials, OpenAI's key, OpenRouter's and GitHub's token.
   SECRETS: {string}
 
   --- What [`Auth.hand`] hands a child: its environment without the secrets, and the descriptor that holds them.
@@ -72,8 +72,8 @@ end
 Auth.KEYS_VARIABLE = "COSMIC_AGENT_KEYS_FD"
 Auth.KEYS_FD = 200
 
-Auth.SECRETS = { "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_IDENTITY_TOKEN", "OPENROUTER_API_KEY",
-  "GITHUB_TOKEN" }
+Auth.SECRETS = { "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_IDENTITY_TOKEN", "OPENAI_API_KEY",
+  "OPENROUTER_API_KEY", "GITHUB_TOKEN" }
 
 Auth.now_ns = Clock.now_ns
 
@@ -126,6 +126,22 @@ local function fixed(headers: {string: string}): Auth.Sign
   end
 end
 
+--- What signs requests with the key in `variable`, sent as a bearer token; nil and why where `env` reads none. `docs` is
+--- the module that says more.
+function Auth.bearer(env: function(string): string?, variable: string, docs: string): (Auth.Sign) | (nil, Failure)
+  local key = env(variable)
+  if key == nil or key == "" then
+    return nil, Failure.new("no credential: set " .. variable .. " (cosmic docs " .. docs .. ")")
+  end
+  return fixed({ authorization = "Bearer " .. key })
+end
+
+--- An API's root: what `env` reads for `variable`, less any slash at its end, else `root`.
+function Auth.root(env: function(string): string?, variable: string, root: string): string
+  local set = env(variable)
+  return if set ~= nil and set ~= "" then (set:gsub("/+$", "")) else root end
+end
+
 --- What signs requests, from the environment `env` reads: nil and why
 --- where it holds no credential. `send` makes federation's exchange.
 function Auth.from(env: function(string): string?, base: string, send?: Auth.Send): (Auth.Sign) | (nil, Failure)
@@ -170,17 +186,17 @@ end
 --- Hands each of [`Auth.SECRETS`] that is set to a child that calls [`Auth.take`], by a descriptor and not by its
 --- environment, so that no secret is ever in the memory the child starts with: the child's own [`Auth.hide_secrets`]
 --- moves one only once its code runs. Nil and why where they do not fit a pipe, which takes them whole before
---- the child is there to read them.
+--- the child is there to read them. `read`, where given, reads the secrets in the environment's place.
 ---
 ---     local handed = assert(Auth.hand())
 ---     local child = Child.start(argv, { env = handed.env, fds = handed.fds, timeout_ns = Child.FOREVER })
 ---     handed.release()
-function Auth.hand(): (Auth.Handed) | (nil, Failure)
+function Auth.hand(read?: function(string): string?): (Auth.Handed) | (nil, Failure)
   local env = Env.all()
   -- `NAME=value` and a NUL each, as an environment is written: a value is any bytes but a NUL.
   local parts: mut {string} = {}
   for _, name in ipairs(Auth.SECRETS) do
-    local value = env[name]
+    local value = if read ~= nil then read(name) else env[name] end
     if value ~= nil then parts[#parts + 1] = name .. "=" .. value .. "\0" end
     env[name] = nil
   end

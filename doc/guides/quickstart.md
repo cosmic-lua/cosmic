@@ -264,6 +264,24 @@ if config == nil then
 end
 ```
 
+## change a repository
+
+`cosmic git` takes a repository from a clone to a pull request, with no
+git installed. Its commands are git's:
+
+```text
+cosmic git clone https://github.com/owner/name
+cd name
+cosmic git switch -c fix-typo
+cosmic git diff
+cosmic git commit -a -m "Fix a typo"
+cosmic git pr
+```
+
+`pr` pushes the branch and opens the pull request. GitHub takes both
+only with a token, in `GITHUB_TOKEN`: `cosmic help git` says which. A
+program does the same with [`Git.clone`] and [`Github.create_pull`].
+
 ## more quick tools
 
 Each of these verbs does one job at the shell. `cosmic help <verb>` has
@@ -319,6 +337,8 @@ its options.
 [`Fs.mkdtemp`]: ../../cosmic/fs.tl
 [`Fs.read`]: ../../cosmic/fs.tl
 [`Fs.write`]: ../../cosmic/fs.tl
+[`Git.clone`]: ../../cosmic/git.tl
+[`Github.create_pull`]: ../../cosmic/github.tl
 [`Hash.hex_file`]: ../../cosmic/hash.tl
 [`Image.text`]: ../../cosmic/image.tl
 [`Json.decode`]: ../../cosmic/json.tl

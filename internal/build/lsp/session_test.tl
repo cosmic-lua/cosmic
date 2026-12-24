@@ -786,6 +786,19 @@ local function test_formatting_replaces_the_buffer_with_its_layout()
   assert(shown_with(ran, "not formatted") == 0)
 end
 
+--- The buffer is what is read, though it does not parse.
+local function test_semantic_tokens_say_what_each_part_is()
+  local root = session_fixture.project()
+  local function asks(id: integer, name: string): string
+    return session_fixture.at(id, "textDocument/semanticTokens/full", root, name, 0, 0)
+  end
+  local ran = served(root, { initialize(root), open(root, "main.tl", "return (nil"), asks(2, "main.tl"), asks(3, "absent.tl") })
+  assert(answer(ran, 1):find('"semanticTokensProvider":{', 1, true) ~= nil)
+  local body = answer(ran, 2)
+  assert(body:find('"data":[0,0,6,3,0,0,8,3,1,0]', 1, true) ~= nil, body)
+  assert(answer(ran, 3):find('"data":[]', 1, true) ~= nil)
+end
+
 local function test_formatting_a_laid_out_buffer_gives_no_edit()
   local root = session_fixture.project()
   local ran = served(root, { initialize(root), open(root, "main.tl", "local n = 1\nreturn n\n"),
