@@ -132,17 +132,10 @@ local class Dir is Store.State
     copy[name] = value
     local text = assert(Json.encode(copy))
     -- The file holds secret keys: its owner's alone, from the moment it is made.
-    -- Synced before the rename, as Go's atomicfile is: a crash never
-    -- leaves a cut file in place of the machine key.
-    local file, why3 = Fs.create(self.path .. "/" .. STATE_FILE, FILE_MODE)
-    if file == nil then return nil, Failure.within(why3, "tailnet: the state") end
-    local ok, why4 = file:write(text)
-    if ok ~= nil then ok, why4 = file:sync() end
-    if ok ~= nil then ok, why4 = file:close() end
-    if ok == nil then
-      local _, _ = file:abort()
-      return nil, Failure.within(why4!, "tailnet: the state")
-    end
+    -- Saved, not only written: a loss of power never leaves a cut file in place of the
+    -- machine key, nor an older one once this returns.
+    local saved, why3 = Fs.save(self.path .. "/" .. STATE_FILE, text, FILE_MODE)
+    if saved == nil then return nil, Failure.within(why3, "tailnet: the state") end
     values[name] = value
     return true
   end
