@@ -705,8 +705,8 @@ local function page(view: View, found: Lookup,
 end
 
 --- The modules of `index` a line each, aligned, with the first sentence
---- of each, cut to `limit` bytes when there is one.
-local function index_lines(index: {Summary}, limit?: integer): mut {string}
+--- of each, cut to [`NOTE_LIMIT`] bytes: a caller that shows 30,000 bytes of a command's output shows the whole list.
+local function index_lines(index: {Summary}): mut {string}
   local width = 0
   for _, summary in ipairs(index) do
     width = math.max(width, #summary.module)
@@ -714,7 +714,7 @@ local function index_lines(index: {Summary}, limit?: integer): mut {string}
   local lines: mut {string} = {}
   for _, summary in ipairs(index) do
     local line = summary.module
-    local about = if limit ~= nil then clipped(summary.text, limit) else summary.text end
+    local about = clipped(summary.text, NOTE_LIMIT)
     if summary.closed ~= "" then
       about = "(" .. summary.closed .. ")" .. (if about ~= "" then " " .. about else "" end)
     end
@@ -832,7 +832,7 @@ local function answer_text(view: View, words: {string}): Answer?, string
       hint = "`cosmic docs <module>` shows one (cosmic.fs, or fs), with what it " ..
         "offers; `cosmic docs Fs.read` a symbol; `cosmic docs <words>` searches."
     end
-    local lines = index_lines(index, if query ~= "" then NOTE_LIMIT else nil end)
+    local lines = index_lines(index)
     lines[#lines + 1] = ""
     lines[#lines + 1] = hint
     return { lines = lines, found = true, said = String.counted(#index, "module") }, ""
