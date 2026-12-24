@@ -109,8 +109,11 @@ class MemoryBytes {
 const memoryFiles = {create: () => new MemoryBytes(), move() {}, remove() {}, list: () => []};
 
 // A file of the pool: two places for its header, written in turn so that one
-// of them is whole at every moment, then its bytes.
-const HEADER = 4096, BYTES = 2 * HEADER, SPARE = 16;
+// of them is whole at every moment, then its bytes. Where the pool has a key,
+// each header and each block of the bytes is sealed: a nonce, what it holds,
+// and a tag.
+const HEADER = 4096, BYTES = 2 * HEADER, SPARE = 16, BLOCK = 4096, NONCE = 24, TAG = 16, SEAL = NONCE + TAG;
+const FOR = {header: 0, block: 1, pool: 2};
 
 function digest(bytes) {
   let sum = 0x811c9dc5;
@@ -118,77 +121,228 @@ function digest(bytes) {
   return sum;
 }
 
+/** XChaCha20-Poly1305 under one key, by an instance of `module` that runs no program (core/wasm/seal.c). */
+class Cipher {
+  static async open(key, module) {
+    if (!(key instanceof Uint8Array) || key.length !== 32) throw new Error('a key is a Uint8Array of 32 bytes');
+    if (!(module instanceof WebAssembly.Module)) throw new Error('a key takes `module` too, a compiled cosmic program, for its cipher');
+    const cipher = new Cipher(), host = new Host();
+    const {exports} = await WebAssembly.instantiate(module, {wasi_snapshot_preview1: host.calls()});
+    host.memory = exports.memory;
+    Object.assign(cipher, {exports, box: exports.cosmic_wasm_sealed.value});
+    cipher.part(0, 32).set(key);
+    return cipher;
+  }
+  /** A part of the box, asked for each time: an instance whose memory grows gives up the old. */
+  part(at, length) { return new Uint8Array(this.exports.memory.buffer, this.box + at, length); }
+  get nonce() { return this.part(32, NONCE); }
+  get bound() { return this.part(56, 25); }
+  get data() { return this.part(81, BLOCK + TAG); }
+  /** What a seal is bound to, so that no other opens in its place: its use, the file's id and the block's number. */
+  bind(use, id, number) {
+    const bound = this.bound;
+    bound[0] = use;
+    bound.set(id, 1);
+    new DataView(bound.buffer, bound.byteOffset).setBigUint64(17, BigInt(number), true);
+  }
+  seal(use, id, number, bytes) {
+    this.bind(use, id, number);
+    crypto.getRandomValues(this.nonce);
+    this.data.set(bytes);
+    if (!this.exports.cosmic_wasm_seal(bytes.length)) refuse(E.IO);
+    const sealed = new Uint8Array(bytes.length + SEAL);
+    sealed.set(this.nonce);
+    sealed.set(this.data.subarray(0, bytes.length + TAG), NONCE);
+    return sealed;
+  }
+  /** What `sealed` holds, or null where it was not sealed so. */
+  unseal(use, id, number, sealed) {
+    if (sealed.length < SEAL) return null;
+    this.bind(use, id, number);
+    this.nonce.set(sealed.subarray(0, NONCE));
+    this.data.set(sealed.subarray(NONCE));
+    return this.exports.cosmic_wasm_open(sealed.length - NONCE) ? this.data.slice(0, sealed.length - SEAL) : null;
+  }
+}
+const NO_ID = new Uint8Array(16);
+
 class PooledBytes {
-  constructor(handle) { this.handle = handle; this.turn = 0; this.size = Math.max(0, handle.getSize() - BYTES); }
+  constructor(handle, cipher) { Object.assign(this, {handle, cipher, turn: 0, size: Math.max(0, handle.getSize() - BYTES)}); }
   header(place) {
-    const block = new Uint8Array(HEADER);
+    let block = new Uint8Array(HEADER);
     if (this.handle.read(block, {at: place * HEADER}) < HEADER) return null;
+    if (this.cipher) block = this.cipher.unseal(FOR.header, NO_ID, place, block);
+    if (!block) return null;
     const view = new DataView(block.buffer), length = view.getUint32(4, true);
-    if (length === 0 || length > HEADER - 8 || digest(block.subarray(4)) !== view.getUint32(0, true)) return null;
+    if (length === 0 || length > block.length - 8 || digest(block.subarray(4)) !== view.getUint32(0, true)) return null;
     return JSON.parse(decoder.decode(block.subarray(8, 8 + length)));
   }
   /** Names the file, whose name is what the header says; no name is a spare. */
   name(entry, turn) {
-    const block = new Uint8Array(HEADER), text = encoder.encode(JSON.stringify({...entry, turn}));
-    if (text.length > HEADER - 8) refuse(E.INVAL);
+    let block = new Uint8Array(HEADER - (this.cipher ? SEAL : 0));
+    const text = encoder.encode(JSON.stringify({...entry, turn}));
+    if (text.length > block.length - 8) refuse(E.INVAL);
     block.set(text, 8);
     const view = new DataView(block.buffer);
     view.setUint32(4, text.length, true);
     view.setUint32(0, digest(block.subarray(4)), true);
     this.place = 1 - (this.place ?? 1);
-    if (this.handle.write(block, {at: this.place * HEADER}) !== HEADER) refuse(E.NOSPC);
+    if (this.cipher) block = this.cipher.seal(FOR.header, NO_ID, this.place, block);
+    this.put(block, this.place * HEADER);
     this.handle.flush();
     this.turn = turn;
   }
+  put(bytes, at) {
+    let wrote = 0;
+    try { wrote = this.handle.write(bytes, {at}); } catch { /* as one that wrote nothing */ }
+    if (wrote !== bytes.length) refuse(E.NOSPC);
+  }
+  cut(size) { try { this.handle.truncate(size); } catch { refuse(E.NOSPC); } }
+  /** What the header holds of the bytes. */
+  about() { return {}; }
+  begin() {}
   read(into, at) { return at >= this.size ? 0 : this.handle.read(into, {at: at + BYTES}); }
   write(from, at) {
-    let wrote;
-    try { wrote = this.handle.write(from, {at: at + BYTES}); } catch { refuse(E.NOSPC); }
-    this.size = Math.max(this.size, at + wrote);
-    return wrote;
+    this.put(from, at + BYTES);
+    this.size = Math.max(this.size, at + from.length);
+    return from.length;
   }
   resize(size) {
-    try { this.handle.truncate(size + BYTES); } catch { refuse(E.NOSPC); }
+    this.cut(size + BYTES);
     this.size = size;
   }
   flush() { this.handle.flush(); }
+}
+
+/** The same, each block of its bytes sealed. The last block is as long as what it holds. */
+class SealedBytes extends PooledBytes {
+  constructor(handle, cipher) {
+    super(handle, cipher);
+    const whole = Math.floor(this.size / (BLOCK + SEAL)), rest = this.size % (BLOCK + SEAL);
+    this.size = whole * BLOCK + Math.max(0, rest - SEAL);
+  }
+  about() { return {id: Array.from(this.id)}; }
+  begin(entry) {
+    this.id = Uint8Array.from(entry?.id ?? crypto.getRandomValues(new Uint8Array(16)));
+    this.last = null;
+  }
+  place_of(number) { return BYTES + number * (BLOCK + SEAL); }
+  load(number) {
+    if (this.last?.number === number) return this.last.bytes;
+    const length = Math.min(BLOCK, this.size - number * BLOCK);
+    if (length <= 0) return new Uint8Array();
+    const sealed = new Uint8Array(length + SEAL);
+    const got = this.handle.read(sealed, {at: this.place_of(number)});
+    const bytes = got === sealed.length ? this.cipher.unseal(FOR.block, this.id, number, sealed) : null;
+    if (!bytes) refuse(E.IO);
+    this.last = {number, bytes};
+    return bytes;
+  }
+  store(number, bytes) {
+    this.last = null;
+    this.put(this.cipher.seal(FOR.block, this.id, number, bytes), this.place_of(number));
+    this.last = {number, bytes};
+    this.size = Math.max(this.size, number * BLOCK + bytes.length);
+  }
+  read(into, at) {
+    let done = 0;
+    while (done < into.length && at + done < this.size) {
+      const number = Math.floor((at + done) / BLOCK), from = (at + done) % BLOCK;
+      const part = this.load(number).subarray(from, from + into.length - done);
+      into.set(part, done);
+      done += part.length;
+    }
+    return done;
+  }
+  write(from, at) {
+    if (at > this.size) this.resize(at);
+    let done = 0;
+    while (done < from.length) {
+      const number = Math.floor((at + done) / BLOCK), to = (at + done) % BLOCK;
+      const part = from.subarray(done, done + BLOCK - to), held = Math.min(BLOCK, this.size - number * BLOCK);
+      const bytes = new Uint8Array(Math.max(held, to + part.length));
+      // A block written whole is not read: one that a loss of power cut short is so made good.
+      if (to > 0 || part.length < held) bytes.set(this.load(number));
+      bytes.set(part, to);
+      this.store(number, bytes);
+      done += part.length;
+    }
+    return done;
+  }
+  resize(size) {
+    const number = Math.floor(size / BLOCK), rest = size % BLOCK;
+    if (size < this.size) {
+      const kept = rest > 0 ? this.load(number).slice(0, rest) : null;
+      this.last = null;
+      this.cut(this.place_of(number));
+      this.size = number * BLOCK;
+      if (kept) this.store(number, kept);
+    }
+    // A hole is written as zeros, sealed: one left would open as no block does.
+    while (this.size < size) {
+      const last = Math.floor(this.size / BLOCK), bytes = new Uint8Array(Math.min(BLOCK, size - last * BLOCK));
+      if (this.size % BLOCK > 0) bytes.set(this.load(last));
+      this.store(last, bytes);
+    }
+  }
 }
 
 /** Files that outlive the page, in the browser's private storage of its origin. The browser opens a file there only
  *  while the thread is free, and a program opens one at any time, so this keeps a pool of open files and names them in
  *  their first bytes. One worker at a time has a pool: a second is refused. */
 export class PrivateFiles {
-  /** Opens the pool `name`, or makes it. */
-  static async open(name) {
+  /** Opens the pool `name`, or makes it. One made with `key`, 32 bytes, is sealed: names and bytes are read and changed
+   *  with that key alone, and a changed byte is an I/O error. That hides neither how many files there are nor how long
+   *  each is, and an older copy of a file or a block, put back in its own place, is not told from the new. `module` is
+   *  a compiled cosmic program, whose cipher a pool with a key uses. */
+  static async open(name, {key, module} = {}) {
     const files = new PrivateFiles();
-    files.spare = [];
-    files.named = new Map();
-    files.turn = 0;
+    Object.assign(files, {spare: [], named: new Map(), turn: 0, cipher: key === undefined ? null : await Cipher.open(key, module)});
     const root = await navigator.storage.getDirectory();
     files.directory = await root.getDirectoryHandle(name, {create: true});
     const found = [];
-    for await (const [key, handle] of files.directory.entries()) if (handle.kind === 'file') found.push([key, handle]);
-    files.count = Math.max(0, ...found.map(([key]) => Number(key) + 1));
+    for await (const [at, handle] of files.directory.entries()) if (/^\d+$/.test(at)) found.push([Number(at), handle]);
+    files.count = Math.max(0, ...found.map(([at]) => at + 1));
     try {
-      for (const [, handle] of found) files.take(new PooledBytes(await handle.createSyncAccessHandle()));
+      files.about = await (await files.directory.getFileHandle('pool', {create: true})).createSyncAccessHandle();
+      files.check(name, found.length > 0);
+      for (const [, handle] of found) files.take(files.pooled(await handle.createSyncAccessHandle()));
+      await files.refill();
     } catch (error) {
       files.close();
       if (error.name !== 'NoModificationAllowedError') throw error;
       throw new Error(`the files "${name}" are open in another tab or worker: close it, then load this page again`);
     }
-    await files.refill();
     return files;
   }
+  /** Holds the pool to the key it was made with, or to none: its file `pool` is one sealed word, or empty. */
+  check(name, used) {
+    const sealed = new Uint8Array(this.about.getSize());
+    this.about.read(sealed, {at: 0});
+    if (sealed.length === 0 && !used && this.cipher) {
+      this.about.write(this.cipher.seal(FOR.pool, NO_ID, 0, encoder.encode('cosmic')), {at: 0});
+      this.about.flush();
+      return;
+    }
+    if (sealed.length > 0 && !this.cipher) throw new Error(`the files "${name}" are sealed: open them with their key`);
+    if (sealed.length === 0 && this.cipher) throw new Error(`the files "${name}" were made with no key: open them with none`);
+    if (this.cipher && !this.cipher.unseal(FOR.pool, NO_ID, 0, sealed)) throw new Error(`the files "${name}" were sealed with another key`);
+  }
+  pooled(handle) { return this.cipher ? new SealedBytes(handle, this.cipher) : new PooledBytes(handle, null); }
   take(bytes) {
     const headers = [bytes.header(0), bytes.header(1)];
     bytes.place = (headers[1]?.turn ?? -1) > (headers[0]?.turn ?? -1) ? 1 : 0;
     const entry = headers[bytes.place];
-    if (entry) { bytes.turn = entry.turn; this.turn = Math.max(this.turn, entry.turn); }
+    if (entry) {
+      bytes.turn = entry.turn;
+      this.turn = Math.max(this.turn, entry.turn);
+    }
     if (!entry?.path) {
       if (bytes.size > 0) bytes.resize(0);
       return this.spare.push(bytes);
     }
     bytes.kind = entry.kind;
+    bytes.begin(entry);
     // A rename onto a file ends with two of the name when it is cut off: the later one holds.
     const other = this.named.get(entry.path);
     if (other && other.turn > bytes.turn) return this.release(bytes);
@@ -203,19 +357,20 @@ export class PrivateFiles {
   async refill() {
     while (this.spare.length < SPARE) {
       const handle = await this.directory.getFileHandle(String(this.count++), {create: true});
-      this.spare.push(new PooledBytes(await handle.createSyncAccessHandle()));
+      this.spare.push(this.pooled(await handle.createSyncAccessHandle()));
     }
   }
   get low() { return this.spare.length < SPARE / 2; }
   create(path, kind) {
     const bytes = this.spare.pop() ?? refuse(E.NOSPC);
     bytes.kind = kind;
-    bytes.name({path, kind}, ++this.turn);
+    bytes.begin();
+    bytes.name({path, kind, ...bytes.about()}, ++this.turn);
     this.named.set(path, bytes);
     return bytes;
   }
   move(bytes, from, to) {
-    bytes.name({path: to, kind: bytes.kind}, ++this.turn);
+    bytes.name({path: to, kind: bytes.kind, ...bytes.about()}, ++this.turn);
     this.named.delete(from);
     this.named.set(to, bytes);
   }
@@ -225,7 +380,10 @@ export class PrivateFiles {
     bytes.name({}, ++this.turn);
   }
   list() { return [...this.named].map(([path, bytes]) => ({path, kind: bytes.kind, bytes})); }
-  close() { for (const bytes of [...this.spare, ...this.named.values()]) bytes.handle.close(); }
+  close() {
+    this.about?.close();
+    for (const bytes of [...this.spare, ...this.named.values()]) bytes.handle.close();
+  }
 }
 
 export class Host {

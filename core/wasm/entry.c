@@ -181,7 +181,7 @@ int __main_void (void);
 
 /* A host whose thread must be given back calls these two in place of
  * `_start`: each returns the exit status of a program that has ended, or -1
- * for one that waits as [`cosmic_wasm_waiting`] says. The host then resumes
+ * for one that waits as the record `cosmic_wasm_waiting` says. The host then resumes
  * it once a descriptor is ready or the time has passed; sooner does no harm. */
 int cosmic_wasm_start (void);
 int cosmic_wasm_start (void) {
