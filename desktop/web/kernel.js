@@ -63,8 +63,9 @@ export class Kernel {
   save(put, gone, say, from) {
     this.saving = this.saving.then(async () => {
       let whole = true;
-      for (const [path, bytes] of put) await this.write(path, bytes, from).catch(error => { whole = false; from.lost = true; say(`${path} was not kept: ${error.message}\n`); });
+      for (const [path, bytes] of put) await this.write(path, bytes, from).then(() => from.lost.delete(path), error => { whole = false; from.lost.add(path); say(`${path} was not kept: ${error.message}\n`); });
       // A file moved to a name that is refused stays where it was.
+      for (const path of gone) from.lost.delete(path);
       if (whole) for (const path of gone) await this.remove(path, from).catch(() => {});
     });
   }
@@ -77,7 +78,7 @@ export class Kernel {
     const worker = new Worker(new URL('program.js', import.meta.url), {type: 'module'}), waiting = [], children = new Map(), closers = new Map();
     let finish, live = false, over = false;
     const missed = [], git = typed && !agent && words[0] === 'git';
-    const program = {git,
+    const program = {git, token: false, lost: new Set(),
       words, shell: !!serve, agent: agent || words.slice(0, 4).includes('agent'), tell: changes => { if (live) worker.postMessage({changes}); else missed.push(...changes); },
       done: new Promise(done => { finish = done; }),
       input: bytes => program.give({input: bytes}), give: message => { if (live) worker.postMessage(message); else waiting.push(message); },
@@ -102,7 +103,7 @@ export class Kernel {
       if (data.out) return out(data.out, data.fd);
       if (data.put) return this.save(data.put, data.gone, say, program);
       // A program whose file was refused did not do what it says it did.
-      if ('exit' in data) return void this.saving.then(() => program.kill(data.exit || (program.lost ? 5 : 0)));
+      if ('exit' in data) return void this.saving.then(() => program.kill(data.exit || (program.lost.size ? 5 : 0)));
       if (data.write) return writers.get(data.write)?.(data.bytes);
       if (data.close) { closers.get(data.close)?.(); closers.delete(data.close); writers.delete(data.close); return; }
       const id = data.open, to = message => { if (!over) worker.postMessage({stream: id, ...message}); };
@@ -128,6 +129,7 @@ export class Kernel {
     };
     Promise.all([this.home(), this.cosmic('hello'), git ? this.cosmic('secret', {name: 'github'}) : {}, this.command.ready()]).then(async ([files, {openrouter}, {value: token}]) => {
       if (over) return;
+      program.token = !!token;
       const env = {HOME: '/root', PWD: '/home/tab', TMPDIR: '/tmp', PATH: '/bin', LANG: 'C.UTF-8', COSMIC_BUILD_CACHE: '0', ...(openrouter ? {OPENROUTER_API_KEY: KEPT_KEY, COSMIC_AGENT_PROVIDER: 'openrouter'} : {}), ...(token ? {GITHUB_TOKEN: KEPT_TOKEN} : {}), ...own, ...(draws ? {TERM_PROGRAM: 'cosmic', COLUMNS: String(draws.columns), LINES: String(draws.rows)} : {})};
       await this.command.start(worker, {args: ['cosmic', ...words], env, files});
       if (over) return this.command.stop(worker);
@@ -153,14 +155,14 @@ export class Kernel {
     const {address, out} = await this.cosmic('lookup', {host});
     return address || (out && !agent) ? 'node' : 'browser';
   }
-  /** Opens a program's connection. `git` reaches GitHub's API by the browser, exit node or not: only so the page puts the token in.
+  /** Opens a program's connection. With a token kept, `git` reaches GitHub's API by the browser, exit node or not: only so the page puts it in.
    *  What a model's agent runs has the public web alone: a machine of the tailnet would
    *  take it for the person. */
   async connect(kind, rest, program, to, on) {
     const early = [];
     let write = bytes => early.push(bytes), close = () => { close = null; };
     on(bytes => write(bytes), () => close?.());
-    const cut = rest.lastIndexOf(':'), host = plain(rest.slice(0, cut)), port = Number(rest.slice(cut + 1)), way = program.git && host === 'api.github.com' ? 'browser' : await this.route(host, program.agent);
+    const cut = rest.lastIndexOf(':'), host = plain(rest.slice(0, cut)), port = Number(rest.slice(cut + 1)), way = program.token && host === 'api.github.com' ? 'browser' : await this.route(host, program.agent);
     if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('not a port: ' + rest);
     if (close === null) return;
     if (program.agent && (kind === 'tcp' || way === 'node')) throw new Error('the agent does not reach the tailnet from this tab');
