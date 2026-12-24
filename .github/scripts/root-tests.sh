@@ -58,6 +58,7 @@ timeout 900 "$tool" test cosmic/child_policy_cosmic_test.tl cosmic/child_policy_
   cosmic/child_policy_nest_test.tl:test_nest_hands_no_device_open_one_way \
   cosmic/tailscale_owner_test.tl cosmic/child_layers_test.tl cosmic/sandbox_caps_closed_test.tl \
   cosmic/child_policy_nest_sysfs_test.tl \
+  cosmic/child/hold_test.tl:test_a_root_caller_s_tmp_is_removed_and_not_what_is_at_its_name \
   cmd/cosmic/sandbox_seal_tool_test.tl cmd/cosmic/sandbox_nest_tool_test.tl \
   cmd/cosmic/sandbox_test.tl:test_explain_prints_the_layers_and_starts_nothing \
   ci/bootstrap_test.tl:test_a_stamp_another_user_owns_is_not_taken \

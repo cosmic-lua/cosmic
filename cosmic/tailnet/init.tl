@@ -46,9 +46,10 @@
 --- tailnet, which WireGuard vouches for, never a header.
 ---
 --- What the node keeps between runs is in `state` ([`cosmic.tailnet.store`]):
---- the machine key, made once, and the node key, kept once control has
---- registered it, so a node that starts again is the same node and needs
---- no auth key. The disco key is drawn afresh each run, as Go draws it.
+--- the machine key, made once, and the node key, so a node that starts
+--- again is the same node and needs no auth key. A new node key is kept
+--- twice: before control hears of it, for a node that stops there, and
+--- once control has registered it. The disco key is drawn afresh each run, as Go draws it.
 --- An ephemeral node registers anew each time it starts.
 ---
 --- Each map sets the WireGuard peers (a peer's AllowedIPs are its own
@@ -184,6 +185,9 @@ local REACHABLE_WAIT_NS <const> = Clock.seconds(5)
 local MACHINE <const> = "machine"
 local NODE <const> = "node"
 local CONTROL_URL <const> = "control_url"
+--- The node key last made, after its control server and a space: kept before control hears of it, so that a node that
+--- stops between its registration and the write of [`NODE`] is the same node when it starts again.
+local MADE <const> = "made_node"
 
 --- One peer as the socket is told of it ([`Sock.set_peers`]):
 --- [`cosmic.tailnet.magicsock.Peer`].
@@ -643,6 +647,8 @@ local class Node is WebTailnet.Node
   --- Internal: the public node key control expired, while the key that
   --- replaces it is not yet registered; each register names it.
   mut renew_from?: Key.Public
+  --- Internal: a key made for control to register by a run that stopped before it knew it registered.
+  mut made_key?: Key.Secret
   --- Internal: the public node key the device and the socket run under.
   mut plane_key: string
   --- Internal: the key expiry a task is armed for, as the map gave it;
@@ -847,11 +853,40 @@ local class Node is WebTailnet.Node
       if parsed == nil then return nil, Failure.within(why5, "tailnet: the stored node key") end
       self.node_key = parsed
       self.enrolled = true
-    else
-      self.node_key = TailKey.generate()
-      self.enrolled = false
+    end
+    local made, why6 = self.store:read(MADE)
+    if made == nil then return nil, why6 end
+    local server, made_text: string?, string? = nil, nil
+    if made ~= false then server, made_text = made:match("^(%S+) (%S+)$") end
+    if made_text ~= nil and server == self.control_url and self.options.ephemeral ~= true then
+      local parsed, why7 = TailKey.parse_private(made_text)
+      if parsed == nil then return nil, Failure.within(why7, "tailnet: the stored node key") end
+      -- The node may have stopped as it registered this key, perhaps in place of an expired one: control may know it.
+      local registered = self.node_key
+      if registered == nil or registered.public.bytes ~= parsed.public.bytes then
+        self.made_key = parsed
+      end
+    end
+    if self.node_key == nil then
+      local ok, why8 = self:make_key()
+      if ok == nil then return nil, why8 end
     end
     self.disco = TailKey.generate()
+    return true
+  end
+
+  --- Internal: gives the node a new key for control to register, kept first: the one it stopped with, where there is
+  --- one.
+  function make_key(self): (true) | (nil, Failure)
+    local waiting = self.made_key
+    local made = waiting or TailKey.generate()
+    self.made_key = nil
+    if waiting == nil and self.options.ephemeral ~= true then
+      local ok, why = self.store:write(MADE, self.control_url .. " " .. TailKey.private_text(made))
+      if ok == nil then return nil, why end
+    end
+    self.node_key = made
+    self.enrolled = false
     return true
   end
 
@@ -880,6 +915,8 @@ local class Node is WebTailnet.Node
     local told = ""
     local followup: string? = nil
     local renewed = false
+    -- Whether the key in use is the one a run that stopped had made.
+    local leftover = false
     local wait = RETRY_FIRST_NS
     -- When the register under way must end, and whether the next goes on
     -- with it, a rate-limited answer's wait being over.
@@ -925,14 +962,17 @@ local class Node is WebTailnet.Node
         local url = reg.auth_url
         if url ~= "" and not visitable(url, self.control_url) then
           return ended(Failure.new(BAD_LOGIN_URL .. shown(url)))
-        elseif reg.node_key_expired and told == "" and not renewed then
+        elseif told == "" and not renewed and (reg.node_key_expired or (url ~= "" and self.made_key ~= nil)) then
           -- As Go does, a key control expired is replaced by a new one, which
           -- names the first expired key until control registers one; a
-          -- running node's device and socket take it then.
-          renewed = true
-          if self.renew_from == nil then self.renew_from = self.node_key!.public end
-          self.node_key = TailKey.generate()
-          self.enrolled = false
+          -- running node's device and socket take it then. Control that asks
+          -- for a login may know the key made for that by a run that stopped.
+          -- That key may have expired since, and then a new one replaces it.
+          if self.renew_from == nil or leftover then self.renew_from = self.node_key!.public end
+          leftover = self.made_key ~= nil
+          renewed = not leftover
+          local made, unkept = self:make_key()
+          if made == nil then return ended(unkept) end
           self:drop_peers()
         elseif url == "" then
           if reg.node_key_expired then
@@ -2659,7 +2699,7 @@ function Tailnet.new(opts: Options): Node
     log = function(line: string) log(shown(line)) end, connect = opts.control or Control.connect, make_sock = opts.sock or new_magicsock,
     machine = nil, node_key = nil, disco = nil, enrolled = false, client = nil, map = nil, stack = nil,
     device = nil, sock = nil, filter = NodeFilter.new({}), configured = {}, lapsed = {}, discos = {}, by_port = {}, funnel_addresses = setmetatable({}, { __mode = "k" }), peerapi = nil, peerapi_reads = 0, tsmp_asked = {}, by_address = {}, derp_map = nil, auth_url = "",
-    endpoints = {}, home_derp = 0, reported_home = 0, renew_from = nil, plane_key = "", expiry_text = "", skew_ns = 0, wall_ahead_ns = Clock.now_ns() - Clock.monotonic_ns(),
+    endpoints = {}, home_derp = 0, reported_home = 0, renew_from = nil, made_key = nil, plane_key = "", expiry_text = "", skew_ns = 0, wall_ahead_ns = Clock.now_ns() - Clock.monotonic_ns(),
     expiry_task = nil, expiry_armed = 0, peer_expiry = nil, peer_ticker = Tickers.new(), stack_error_at = nil, version = Control.CAPABILITY_VERSION, report_owed = false, report_notifier = nil, listeners = {}, services = {},
     tagged = false,
     owned = setmetatable({}, { __mode = "k" }), tasks = {},

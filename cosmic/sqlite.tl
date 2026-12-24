@@ -23,7 +23,8 @@
 ---
 --- An integer, a float, a string (as text) and a boolean (as 1 or 0) bind
 --- as themselves; `Sqlite.blob(b)` binds bytes as a blob and [`Sqlite.NULL`]
---- binds NULL ([`Sqlite.Param`]). A [`Sqlite.Row`] is not a list:
+--- binds NULL ([`Sqlite.Param`]), as `{ note or Sqlite.NULL }` does for a
+--- `note: string?` that is nil. A [`Sqlite.Row`] is not a list:
 --- `row:text(2)`, `row:integer(2)`, `row:number(2)` and `row:blob(2)` return
 --- column 2 when it holds that type, and raise when it does not;
 --- [`Handle.map`] turns each row into a record of such reads.
@@ -481,7 +482,7 @@ local function finish(query: Query)
     local reset = statement:reset_result()
     if reset is raw_sqlite.ExecResult then query.failed = failed(reset) end
   elseif kept ~= nil then
-    local _, _ = statement:reset()
+    local _ = statement:reset_result()
   end
   if kept == nil then statement:release() end
 end
@@ -589,26 +590,12 @@ end
 local function prepared(handle: raw_sqlite.Handle, sql: string,
                         given?: {raw_sqlite.Param}, unbound?: boolean,
                         cached?: boolean): (raw_sqlite.Statement) | (nil, Failure)
-  -- The core's `prepare_result` raises for SQL it refuses before SQLite
-  -- reads it (a NUL, no statement, more than one), where `prepare`
-  -- returns nil and why; any other raise (a closed handle) `prepare`
-  -- raises again.
   -- `cached`, the statement is one the handle kept from a `release` of
   -- the same SQL where it kept one, which skips SQLite's prepare.
   local prepare = handle.prepare_result
   if cached == true then prepare = handle.prepare_cached_result end
-  local called, opened = pcall(prepare, handle, sql)
-  if not called then
-    local statement, why = handle:prepare(sql)
-    if statement ~= nil then
-      statement:finalize()
-      error(opened, 0)
-    end
-    return nil, Failure.coded("sqlite: " .. why, MISUSE)
-  end
-  -- Reading the schema can meet a lock too: wait as `stepped` does. SQL
-  -- the first call took raises again only for a handle closed since.
-  local outcome: raw_sqlite.Statement | raw_sqlite.PrepareResult = opened
+  -- Reading the schema can meet a lock too: wait as `stepped` does.
+  local outcome = prepare(handle, sql)
   if outcome is raw_sqlite.PrepareResult and outcome.parked == true then
     local pause = pause_for(handle:wait_ns())
     while outcome is raw_sqlite.PrepareResult and outcome.parked == true do
@@ -649,7 +636,7 @@ end
 local function bound_to(statement: raw_sqlite.Statement, values?: {raw_sqlite.Param}): Failure?
   local at, why, code = statement:bind_all(values or NO_VALUES)
   if at == nil then return nil end
-  local _, _ = statement:reset()
+  local _ = statement:reset_result()
   local said = bind_refusal(at, why)
   if code is integer then return Failure.coded(said, code) end
   error(said, 3)
@@ -670,12 +657,8 @@ end
 --- cleared: why the run failed where it stopped before its end and, in
 --- autocommit, committed at this rewind.
 local function rewound(statement: raw_sqlite.Statement, row: boolean): Failure?
-  if not row then
-    local _, _ = statement:reset()
-    return nil
-  end
   local reset = statement:reset_result()
-  if reset is raw_sqlite.ExecResult then return failed(reset) end
+  if row and reset is raw_sqlite.ExecResult then return failed(reset) end
   return nil
 end
 
@@ -708,7 +691,7 @@ local class Statement
     if trouble ~= nil then return nil, trouble end
     local state = stepped(statement)
     if state is raw_sqlite.ExecResult then
-      local _, _ = statement:reset()
+      local _ = statement:reset_result()
       return nil, failed(state)
     end
     local ended = rewound(statement, state == "row")
@@ -725,7 +708,7 @@ local class Statement
     local trouble = bound_to(statement, values)
     if trouble ~= nil then return nil, trouble end
     local out, failure = all_rows(statement)
-    local _, _ = statement:reset()
+    local _ = statement:reset_result()
     if out == nil then return nil, failure end
     return out
   end
@@ -810,9 +793,6 @@ local class Handle
   --- changed the database when a later one fails. For SQL holding a NUL
   --- it returns nil and why ([`Sqlite.MISUSE`]).
   function exec(self, sql: string): (true) | (nil, Failure)
-    if sql:find("\0", 1, true) ~= nil then
-      return nil, Failure.coded("sqlite: the SQL holds a NUL", MISUSE)
-    end
     local outcome = self.connection:exec_result(sql)
     if outcome.code ~= OK then return nil, failed(outcome) end
     return true
@@ -2086,18 +2066,7 @@ function Sqlite.open(path: string, opts?: Sqlite.OpenOptions): (Sqlite.Handle) |
     end
   end
   local defensive = not (opts ~= nil and opts.defensive == false)
-  -- `open_result` raises for a path it refuses before SQLite reads it (a
-  -- NUL), where `open` returns nil and why; any other raise `open`
-  -- raises again.
-  local called, opened = pcall(sqlite.open_result, path, writable, immutable, create, defensive)
-  if not called then
-    local handle, why = sqlite.open(path, writable, immutable, create, defensive)
-    if handle ~= nil then
-      local _, _ = handle:close()
-      error(opened, 0)
-    end
-    return nil, Failure.coded("sqlite: " .. why, MISUSE, nil, nil, path)
-  end
+  local opened = sqlite.open_result(path, writable, immutable, create, defensive)
   if opened.code ~= OK then
     return nil, open_refusal(opened, path, writable == true, create ~= false)
   end

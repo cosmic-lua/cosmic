@@ -32,6 +32,34 @@ function sqlite_fixture.connection(path: string, opts?: Sqlite.OpenOptions): (sq
   return handle.connection
 end
 
+--- The raw calls as a test reads them, a value or the reason why not: whether `sql` ran.
+function sqlite_fixture.exec(db: sqlite.Handle, sql: string): boolean, string
+  local outcome = db:exec_result(sql)
+  if outcome.code ~= 0 then return false, outcome.reason end
+  return true, ""
+end
+
+--- The statement `sql` prepares.
+function sqlite_fixture.prepare(db: sqlite.Handle, sql: string): sqlite.Statement?, string
+  local outcome = db:prepare_result(sql)
+  if outcome is sqlite.PrepareResult then return nil, outcome.reason end
+  return outcome, ""
+end
+
+--- "row" or "done".
+function sqlite_fixture.step(statement: sqlite.Statement): string?, string
+  local outcome = statement:step_result()
+  if outcome is sqlite.ExecResult then return nil, outcome.reason end
+  return outcome, ""
+end
+
+--- Whether the run `statement` is rewound from had not failed.
+function sqlite_fixture.reset(statement: sqlite.Statement): boolean, string
+  local outcome = statement:reset_result()
+  if outcome is sqlite.ExecResult then return false, outcome.reason end
+  return true, ""
+end
+
 --- The next row of `q`, which must have one.
 function sqlite_fixture.next_row(q: Sqlite.Query): Sqlite.Row
   local row, why = q:next()
