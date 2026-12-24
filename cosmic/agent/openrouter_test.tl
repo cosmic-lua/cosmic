@@ -39,7 +39,7 @@ end
 local function test_the_key_and_the_base_url_come_from_the_environment()
   local none = function(_: string): string? return nil end
   local sign, why = OpenRouter.sign(none)
-  assert(sign == nil and has(why, "OPENROUTER_API_KEY"), why)
+  assert(sign == nil and has(tostring(why), "OPENROUTER_API_KEY"), why)
   local signed = assert(OpenRouter.sign(function(name: string): string?
     if name == "OPENROUTER_API_KEY" then return "k" end
     return nil
@@ -163,7 +163,7 @@ end
 
 local function test_a_stream_that_fails_says_so()
   local failed, why = OpenRouter.provider.message(reading(chunk('{"error":{"code":429,"message":"slow down"}}')))
-  assert(failed == nil and why == "the stream failed: 429: slow down", why)
+  assert(failed == nil and tostring(why) == "the stream failed: 429: slow down", why)
   local bad = chunk('{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c","function":{"name":"run","arguments":"{"}}]},' ..
       '"finish_reason":"tool_calls"}]}') .. "data: [DONE]\n\n"
   -- Broken arguments end no request: the call keeps an empty input, and bad_calls says why, for the model.
@@ -172,7 +172,7 @@ local function test_a_stream_that_fails_says_so()
   assert(has(told_text, '"input":{}') and has(told_text, '"bad_calls":{"c":"its arguments are not a JSON object'),
     told_text)
   local cut, cut_why = OpenRouter.provider.message(reading(chunk('{"choices":[{"delta":{"content":"x"}}]}')))
-  assert(cut == nil and cut_why == "the stream ended before its message did", cut_why)
+  assert(cut == nil and tostring(cut_why) == "the stream ended before its message did", cut_why)
 end
 
 local function test_a_refusal_tells_what_to_do()
@@ -331,11 +331,11 @@ local function test_a_model_that_stops_with_an_error_says_the_providers_reason()
   local wire = chunk('{"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{"}}]},"finish_reason":"error",' ..
       '"native_finish_reason":"MALFORMED_FUNCTION_CALL"}]}')
   local m, why = OpenRouter.provider.message(reading(wire .. "data: [DONE]\n\n"))
-  assert(m == nil and has(why, "stopped with an error (MALFORMED_FUNCTION_CALL)"), why)
+  assert(m == nil and has(tostring(why), "stopped with an error (MALFORMED_FUNCTION_CALL)"), why)
   -- What it used, where it says so, comes with why, so that it is counted.
   local told = assert(OpenRouter.provider.message(reading(wire ..
       chunk('{"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":90,"cost":0.01}}') .. "data: [DONE]\n\n")))
-  assert(told["failed"] == why and told["content"] == nil)
+  assert(told["failed"] == tostring(why) and told["content"] == nil)
   assert(has(assert(Json.encode(told["usage"]!)), '"cost":0.01') and has(assert(Json.encode(told["usage"]!)), '"output_tokens":90'))
 end
 
@@ -389,7 +389,7 @@ local function session_on(replies: {string}, context?: integer, tools?: {Tools.T
     return { status = 200, headers = {}, body = Stream.from_string(reply) }
   end
   local s = Agent.new({ provider = OpenRouter.provider, model = "x/y", effort = "high", base_url = "https://or.test",
-    sign = function(): {string: string}?, string return { authorization = "Bearer k" }, "" end, system = "sys",
+    sign = function(): ({string: string}) | (nil, Failure) return { authorization = "Bearer k" } end, system = "sys",
     cwd = "/", send = send, tools = tools or {},
     messages = messages })
   s.on = function(e: Agent.Event)
@@ -425,12 +425,12 @@ local function test_a_model_that_fails_having_said_nothing_is_asked_once_more()
       '"choices":[{"delta":{"content":""},"finish_reason":"error"}]}')
   local t, t_sent = session_on({ broke, empty, streamed_text("an answer", 10) })
   local twice, twice_why = t:prompt("a question")
-  assert(not twice and #t_sent == 2 and has(twice_why, "stopped with an error"), twice_why)
+  assert(not twice and #t_sent == 2 and has(tostring(twice_why), "stopped with an error"), twice_why)
 
   -- A reply that said something was shown: it is not asked for again.
   local u, u_sent = session_on({ failed_stream("wo"), streamed_text("an answer", 10) })
   local whole, whole_why = u:prompt("a question")
-  assert(not whole and #u_sent == 1 and has(whole_why, "stopped with an error"), whole_why)
+  assert(not whole and #u_sent == 1 and has(tostring(whole_why), "stopped with an error"), whole_why)
 
   -- Nor is one that began a call.
   local half = chunk('{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"say","arguments":"{"}}]},' ..
@@ -452,7 +452,7 @@ local function test_a_model_that_fails_having_said_nothing_is_asked_once_more()
     local v, v_sent = session_on({ dear, streamed_text("an answer", 10) })
     v.budget = budget
     local ok, why = v:prompt("a question")
-    assert(not ok and #v_sent == 1 and has(why, "stopped with an error"), why)
+    assert(not ok and #v_sent == 1 and has(tostring(why), "stopped with an error"), why)
   end
 
   -- The user's stop as it failed ends the turn, unasked.
@@ -583,7 +583,7 @@ local function test_a_summary_with_no_usage_after_it_is_not_asked_for_twice()
   local bare = chunk('{"choices":[{"delta":{"content":"hm"},"finish_reason":"stop"}]}') .. "data: [DONE]\n\n"
   local s, sent = session_on({ streamed_text("first answer", 38400), streamed_text("the summary", 900), bare,
     streamed_text("third answer", 500) }, 64000)
-  assert(s:prompt("first question") and s:prompt("second question") and s:prompt("third question"))
+  assert(s:prompt("first question") == true and s:prompt("second question") == true and s:prompt("third question") == true)
   assert(#sent == 4, tostring(#sent))
 end
 
@@ -605,7 +605,7 @@ local function test_a_failed_summary_that_spends_the_budget_ends_the_turn()
   assert(s:prompt("first question"))
   s.budget = { cost = 0.005 }
   local ok, why = s:prompt("second question")
-  assert(not ok and has(why, Agent.BUDGET_SPENT) and s.spent, why)
+  assert(not ok and has(tostring(why), Agent.BUDGET_SPENT) and s.spent, why)
   -- The whole conversation is not sent once more.
   assert(#sent == 2, tostring(#sent))
 end
@@ -757,13 +757,13 @@ local function test_a_model_that_takes_less_than_is_said_is_summed_up_once_it_re
   -- A refusal for another reason is no reason to sum up.
   local bad, bad_sent = session_on({ streamed_text("first answer", 30000), '400 {"error":{"message":"bad effort"}}' },
     64000)
-  assert(bad:prompt("first question") and not bad:prompt("second question"))
+  assert(bad:prompt("first question") == true and not bad:prompt("second question"))
   assert(#bad_sent == 2 and not bad.refused)
   -- Nor is one of another limit, which a summary would not help.
   local most, most_sent = session_on({ streamed_text("first answer", 30000),
     '400 {"error":{"message":"max_tokens is too large: 32000. This model supports at most 16384 completion tokens"}}' },
     128000)
-  assert(most:prompt("first question") and not most:prompt("second question") and #most_sent == 2)
+  assert(most:prompt("first question") == true and not most:prompt("second question") and #most_sent == 2)
 end
 
 local function test_a_refusal_as_too_long_lowers_the_next_max_tokens()
@@ -776,7 +776,7 @@ local function test_a_refusal_as_too_long_lowers_the_next_max_tokens()
     assert(Json.integer_of(sent[i]!["max_tokens"])! < Json.integer_of(sent[i - 1]!["max_tokens"])!)
   end
   -- That was a guess, for the turn alone: the next finds out anew.
-  assert(s:prompt("again") and #sent == 4 and sent[3]!["max_tokens"] == 32000 and not s.refused)
+  assert(s:prompt("again") == true and #sent == 4 and sent[3]!["max_tokens"] == 32000 and not s.refused)
   -- One that the refusal names is taken at its word.
   for _, said in ipairs({ "This endpoint's maximum context length is 16,000 tokens. However, you requested 32010 tokens",
       "prompt is too long: 32010 tokens > 16000 maximum",
@@ -787,10 +787,10 @@ local function test_a_refusal_as_too_long_lowers_the_next_max_tokens()
     local named, named_sent = session_on({ "400 " .. assert(Json.encode({ error = { message = said } })),
       streamed_text("done", 10), streamed_text("done", 10) })
     local named_ok, named_why = named:prompt("hello")
-    assert(named_ok, said .. ": " .. named_why)
+    assert(named_ok, said .. ": " .. tostring(named_why))
     assert(named.context == 16000 and #named_sent == 2 and named_sent[2]!["max_tokens"] == 4000, said)
     -- It holds in the next turn too.
-    assert(named:prompt("again") and #named_sent == 3 and named_sent[3]!["max_tokens"] == 4000, said)
+    assert(named:prompt("again") == true and #named_sent == 3 and named_sent[3]!["max_tokens"] == 4000, said)
   end
 end
 
@@ -808,11 +808,11 @@ local function test_a_refusal_for_the_credit_left_asks_for_a_shorter_reply()
     assert(#sent == 3 and sent[1]!["max_tokens"] == 32000 and sent[2]!["max_tokens"] == most and
         sent[3]!["max_tokens"] == most, afford)
     -- Credit may have been added since: the next turn asks for a whole reply.
-    assert(s:prompt("again") and sent[4]!["max_tokens"] == 32000)
+    assert(s:prompt("again") == true and sent[4]!["max_tokens"] == 32000)
   end
   -- Less credit left: shorter once more.
   local s, sent = session_on({ no_credit(""), no_credit(", but can only afford 2500."), streamed_text("done", 10) })
-  assert(s:prompt("hello") and sent[3]!["max_tokens"] == 2500)
+  assert(s:prompt("hello") == true and sent[3]!["max_tokens"] == 2500)
   -- It goes down as the turn spends, however many steps that takes.
   local steps: mut {string} = {}
   for left = 7000, 3000, -1000 do
@@ -823,12 +823,12 @@ local function test_a_refusal_for_the_credit_left_asks_for_a_shorter_reply()
   local long, long_sent = session_on(steps, nil, { agent_fixture.SAY })
   local ended, end_why = long:prompt("hello")
   assert(not ended and #long_sent == 11 and long_sent[11]!["max_tokens"] == 3000, end_why)
-  assert(end_why == "the reply ran past max_tokens, which a refusal for the credit left lowered to 3000", end_why)
+  assert(tostring(end_why) == "the reply ran past max_tokens, which a refusal for the credit left lowered to 3000", end_why)
   -- Too little for any reply, or the same refusal again: the turn ends and says so.
   for _, replies in ipairs({ { no_credit(", but can only afford 1500.") }, { no_credit(""), no_credit("") } }) do
     local poor, poor_sent = session_on(replies)
     local ok, why = poor:prompt("hello")
-    assert(not ok and #poor_sent == #replies and has(why, "too little credit"), why)
+    assert(not ok and #poor_sent == #replies and has(tostring(why), "too little credit"), why)
   end
 end
 
@@ -889,7 +889,7 @@ local function test_a_summary_that_no_request_could_follow_is_kept_for_the_next_
     turns = turns + 1
     local s, sent = session_on({}, 64000, { agent_fixture.SAY }, messages, provider)
     s.budget = { cost = 0.005 }
-    ok = s:prompt("go on")
+    ok = s:prompt("go on") == true
     -- One summary a turn, and no request that would not fit.
     assert(#sent == 1 or ok, tostring(#sent))
     messages = s.messages
@@ -910,8 +910,8 @@ local function test_a_summary_is_kept_over_a_request_that_fails()
   -- A turn that ended after a summary is taken up again as any other is.
   local ended, ended_sent = session_on({ streamed_text("first answer", 38400), streamed_text("the summary", 900),
     "503 {}", streamed_text("second answer", 500) }, 64000)
-  assert(ended:prompt("first question") and not ended:prompt("second question"))
-  assert(ended:unfinished() and ended:resume())
+  assert(ended:prompt("first question") == true and not ended:prompt("second question"))
+  assert(ended:unfinished() and ended:resume() == true)
   assert(#ended_sent == 4 and messages_sent(ended_sent, 4) == messages_sent(ended_sent, 3))
 end
 
@@ -921,7 +921,7 @@ local function test_a_request_that_fails_after_a_summary_spent_the_budget_ends_t
   assert(s:prompt("first question"))
   s.budget = { cost = 0.005 }
   local ok, why = s:prompt("second question")
-  assert(not ok and has(why, Agent.BUDGET_SPENT) and has(why, "400") and s.spent, why)
+  assert(not ok and has(tostring(why), Agent.BUDGET_SPENT) and has(tostring(why), "400") and s.spent, why)
   -- It is not resumed, which would pay for the summary again.
   assert(#sent == 3 and not s:unfinished())
   -- One that fails where the summary left some of the budget is resumed as any other is.
@@ -930,7 +930,7 @@ local function test_a_request_that_fails_after_a_summary_spent_the_budget_ends_t
   assert(left:prompt("first question"))
   left.budget = { turns = 1 }
   local left_ok, left_why = left:prompt("second question")
-  assert(not left_ok and has(left_why, "400") and not has(left_why, Agent.BUDGET_SPENT), left_why)
+  assert(not left_ok and has(tostring(left_why), "400") and not has(tostring(left_why), Agent.BUDGET_SPENT), left_why)
   assert(#left_sent == 3 and not left.spent and left:unfinished())
 end
 
@@ -985,18 +985,18 @@ local function test_a_context_the_api_did_not_answer_is_asked_for_again_next_tur
     return { status = 200, headers = {}, body = Stream.from_string(streamed_text("ok", 10)) }
   end
   local s = Agent.new({ provider = OpenRouter.provider, model = "x/y", base_url = "https://or.test", system = "sys",
-    sign = function(): {string: string}?, string return { authorization = "Bearer k" }, "" end, cwd = "/", send = send,
+    sign = function(): ({string: string}) | (nil, Failure) return { authorization = "Bearer k" } end, cwd = "/", send = send,
     tools = {} })
-  assert(s:prompt("one") and asked == 1 and s.context == nil)
+  assert(s:prompt("one") == true and asked == 1 and s.context == nil)
   down = false
-  assert(s:prompt("two") and asked == 2 and s.context == 64000)
-  assert(s:prompt("three") and asked == 2)
+  assert(s:prompt("two") == true and asked == 2 and s.context == 64000)
+  assert(s:prompt("three") == true and asked == 2)
   -- Another model is asked of anew; a turn stopped meanwhile sends nothing.
   s.model = "z/w"
   s.stopping = function(): boolean return stopping end
   stopping = true
   local ok, why = s:prompt("four")
-  assert(not ok and has(why, "stopped") and asked == 3 and sent == 3, why)
+  assert(not ok and has(tostring(why), "stopped") and asked == 3 and sent == 3, why)
 end
 
 local function test_a_kept_session_goes_on_with_the_count_it_had()
@@ -1061,7 +1061,9 @@ local function test_a_conversation_is_summed_up_before_its_model_costs_more()
   local function requests(steps: {integer}, replies: {string}): {string}
     local bodies: mut {string} = {}
     local s = Agent.new({ provider = OpenRouter.provider, model = "x/y", effort = "low", base_url = "https://or.test",
-      sign = function(): {string: string}?, string return { authorization = "Bearer k" }, "" end, system = "sys",
+      sign = function(): ({string: string}) | (nil, Failure)
+        return { authorization = "Bearer k" }
+      end, system = "sys",
       cwd = "/", tools = {}, send = function(url: string, opts: Http.OpenOptions): (Agent.Reply) | (nil, Failure)
         if url:sub(-10) == "/endpoints" then
           return { status = 200, headers = {}, body = Stream.from_string(priced(steps)) }

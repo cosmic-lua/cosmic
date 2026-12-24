@@ -1,4 +1,4 @@
---- The program the new checker is measured over, and the one the build's own pipeline ([`internal.build.pipeline`]) checks a module
+--- The program the checker is measured over, and the one the build's own pipeline ([`internal.build.pipeline`]) checks a module
 --- against: which files are modules, how the standard library's declarations reach the checker, which bindings of C are typed.
 ---
 --- The globals are the declarations of the Lua standard library ([`lang/stdlib.d.tl`]) and the prelude ([`lang/prelude.d.tl`]),
@@ -148,7 +148,7 @@ function TreeProgram.splice(build: Driver.Build, module: string, file: string,
                             recovered?: boolean): ({RecordCalls.Splice}) | (nil, Driver.Told)
   local read = build:parsed(module)
   if read == nil then
-    return nil, { file = file, text = file .. ": the new checker's build has no module " .. module }
+    return nil, { file = file, text = file .. ": the checker's build has no module " .. module }
   end
   if not RecordSplices.mentions(read.text) then
     return {}
@@ -173,7 +173,7 @@ function TreeProgram.splice(build: Driver.Build, module: string, file: string,
     steps[#steps + 1] = step
   end
   if build:replace(module, resolved, nil, steps) == nil then
-    return nil, { file = file, text = file .. ": the new checker's build lost the module " .. module }
+    return nil, { file = file, text = file .. ": the checker's build lost the module " .. module }
   end
   return found.splices
 end

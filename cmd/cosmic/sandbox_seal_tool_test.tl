@@ -211,7 +211,7 @@ end
   end
 end
 
---- A script in the new grammar (`mut`) is compiled by the new checker, and the modules it requires are read from its syntax
+--- A script in the new grammar (`mut`) is compiled by the checker, and the modules it requires are read from its syntax
 --- tree: the closure is sealed from them.
 local NEW_SCRIPT <const> = [[
 local Json = require("cosmic.json")

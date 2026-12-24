@@ -98,7 +98,7 @@ end
 --- What a build refuses of `text` before it checks it, and the plan it compiles it by: a `global`, an analysis it refuses (a
 --- [`Test.policy`] it does not take), a policy outside a test, a test that returns a value or an example that returns none.
 --- With `own_tree`, the plan of a standard-library module carries its stub, which cosmic's own build holds it to. A `generated`
---- text is a template's Teal, whose warnings a build discounts as it does a generated module's. A text the new checker does
+--- text is a template's Teal, whose warnings a build discounts as it does a generated module's. A text the checker does
 --- not parse has no plan, and is refused with the parser's error, which stops the build there. A `reading` of the same text
 --- is taken as its parse.
 function syntax_read.plan_of(name: string, text: string, path: string, kind: string, own_tree: boolean,
@@ -230,11 +230,11 @@ local function add_stale(refusals: mut {Refusal}, file: string, text: string, st
   end
 end
 
---- What the new checker refuses of the module `compiled` in the program of `pipeline` that a session holds ([`internal.build.lsp.held`]),
+--- What the checker refuses of the module `compiled` in the program of `pipeline` that a session holds ([`internal.build.lsp.held`]),
 --- whose text is the document's, the calls a build completes completed ([`TreeProgram.splice`]): every error and warning the checker finds and what else the pipeline
 --- refuses ([`Pipeline.review`]: in a module of the discipline its contracts and the calls it judged no rule of, in a
 --- standard-library module its stub, the generator's own refusals), each worded as a build words it. The checker's errors are
---- refusals here: the new checker words them itself ([`internal.build.error_render`]). A declaration file is checked and
+--- refusals here: the checker words them itself ([`internal.build.error_render`]). A declaration file is checked and
 --- written nothing. The second value is the markers that hold more than their lines have.
 local function generated_of(compiled: build_module.Plan, pipeline: Pipeline.Built,
                             hints?: function(): {Sqlite.Handle}, {boolean}): mut {Refusal}, {Ceilings.Spot}
