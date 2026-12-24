@@ -97,9 +97,10 @@ end
 --- control byte (CR, LF and NUL among them), or a field only HTTP/1.1
 --- has. `message` names what the list is, "a response" or "a request",
 --- and `pseudo` why a pseudo-header among them is wrong. A name given
---- more than once has its values joined as [`Fields.join`] joins them.
+--- more than once has its values joined as [`Fields.join`] joins them, and
+--- they are given apart too, by name.
 function h2_rules.field_map(fields: {Hpack.Field}, from: integer, message: string, pseudo: string):
-    (mut {string: string}) | (nil, string)
+    (mut {string: string}, {string: {string}}) | (nil, string)
   local out: mut {string: string} = {}
   -- A repeated name's values are joined once all are read: joined as
   -- each came, a name repeated through a list would cost its square.
@@ -131,7 +132,7 @@ function h2_rules.field_map(fields: {Hpack.Field}, from: integer, message: strin
   for name, list in pairs(repeated) do
     out[name] = Fields.join(name, list)
   end
-  return out
+  return out, repeated
 end
 
 return h2_rules

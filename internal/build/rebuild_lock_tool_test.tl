@@ -646,6 +646,14 @@ local function test_a_check_that_was_deferred_is_made_once_the_lock_is_free(tmp:
   assert(reboot.unchecked(root), "a stale tool that boots nothing left the tree checked")
   assert(reboot.outdated(root, current) == nil and not reboot.unchecked(root), "a fresh tool left the tree unchecked")
   assert(reboot.outdated(root, current) == nil, "a fresh tool is outdated")
+  -- A newer schema than the listener's says it is stale too; a tool that is not the checkout's leaves that file alone.
+  local newer = assert(Sqlite.open(layout.working, { writable = true }))
+  assert(newer:run("UPDATE meta SET value = '99999' WHERE key = 'schema'"))
+  assert(newer:close())
+  local foreign: reboot.Seen = { tool = tmp .. "/elsewhere/cosmic", environment = {}, meta = stale.meta }
+  local before = assert(Fs.stat(layout.working)).ino
+  assert(reboot.outdated(root, foreign) == nil and assert(Fs.stat(layout.working)).ino == before, "another tool made the file again")
+  assert(reboot.outdated(root, stale) == digest, "a tool older than the schema is not outdated")
   assert(Fs.write(root .. "/internal/build/moved.tl", "return {}\n"))
   local moved = reboot.outdated(root, stale)
   assert(moved ~= nil and moved ~= digest, "the files moved and their digest did not")

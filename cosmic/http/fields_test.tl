@@ -137,6 +137,13 @@ local function test_sendable_takes_a_token_and_a_value_without_control_bytes()
   end
 end
 
+local function test_escaped_leaves_what_a_url_may_hold_and_escapes_the_rest()
+  local plain = "/a/%41;b=1,2?q=~*'()!$&+@:[]#f"
+  assert(Fields.escaped(plain) == plain)
+  assert(Fields.escaped("/a b\1\xe9?\"<>\\^`{|}") == "/a%20b%01%E9?%22%3C%3E%5C%5E%60%7B%7C%7D")
+  assert(Fields.escaped("%%4%zz%4a%") == "%25%254%25zz%4a%25")
+end
+
 local function test_join_lists_values_but_cookie_pairs()
   assert(Fields.join("accept", { "a", "b" }) == "a, b")
   assert(Fields.join("cookie", { "a=1", "b=2" }) == "a=1; b=2")

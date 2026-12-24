@@ -700,6 +700,189 @@ local function test_each_filter_is_picked_where_it_is_smallest()
   assert(filters(3, 2, "\10\10\10\255\90\90\90\255\90\90\90\255" .. "\100\100\100\255\100\100\100\255\90\90\90\255"):sub(2) ~= "0")
 end
 
+--- A picture of one colour.
+local function plain(width: integer, height: integer, rgba: string): Image.Pixels
+  return { width = width, height = height, rgba = string.rep(rgba, width * height) }
+end
+
+local function test_a_resized_picture_keeps_its_colours()
+  for _, colour in ipairs({ "\0\0\0\255", "\255\255\255\255", "\7\128\200\255", "\200\3\99\5", "\0\0\0\0" }) do
+    for _, size in ipairs({ { 1, 1 }, { 5, 3 }, { 13, 7 }, { 40, 1 }, { 2, 90 }, { 64, 64 } }) do
+      local wide, high = assert(size[1]), assert(size[2])
+      local made = assert(Image.resize(plain(13, 7, colour), wide, high))
+      assert(made.width == wide and made.height == high and made.rgba == string.rep(colour, wide * high),
+        ("%s at %d x %d"):format(Codec.hex(colour), wide, high))
+    end
+  end
+  -- At its own size it is the same picture.
+  local photo = decoded(BASELINE)
+  assert(assert(Image.resize(photo, 17, 9)).rgba == photo.rgba)
+end
+
+--- One line of millions of pixels, either way: no sum loses the small part
+--- each has. A line read once for each row made of it takes 20 s, which is
+--- over a test's time.
+local function test_a_long_line_resizes_to_its_colour()
+  local long = 8000000
+  for _, size in ipairs({ { long, 1 }, { 1, long } }) do
+    local line = plain(assert(size[1]), assert(size[2]), "\255\20\30\255")
+    for _, side in ipairs({ 1, 200 }) do
+      local made = assert(Image.resize(line, side, side))
+      assert(made.rgba == string.rep("\255\20\30\255", side * side), ("%d x %d to %d"):format(line.width, line.height, side))
+    end
+  end
+  -- And it is the same picture on its side.
+  local wide: Image.Pixels = { width = 300, height = 2, rgba = decoded(BASELINE).rgba:sub(1, 600):rep(4) }
+  local parts: mut {string} = {}
+  for x = 0, 299 do
+    for y = 0, 1 do
+      local at = (y * 300 + x) * 4
+      parts[#parts + 1] = wide.rgba:sub(at + 1, at + 4)
+    end
+  end
+  local tall: Image.Pixels = { width = 2, height = 300, rgba = table.concat(parts) }
+  local across, down = assert(Image.resize(wide, 3, 5)), assert(Image.resize(tall, 5, 3))
+  for x = 0, 2 do
+    for y = 0, 4 do
+      local a, b = pixel(across, x, y), pixel(down, y, x)
+      for c = 1, 4 do
+        assert(math.abs(assert(a[c]) - assert(b[c])) <= 1, ("%d, %d"):format(x, y))
+      end
+    end
+  end
+end
+
+local function test_a_resized_picture_is_its_own_average()
+  -- Black and white in turn shrink to one grey.
+  local both = string.rep("\0\0\0\255\255\255\255\255", 32)
+  local row: Image.Pixels = { width = 64, height = 1, rgba = both }
+  local small = assert(Image.resize(row, 8, 1))
+  for x = 2, 5 do
+    local grey = assert(pixel(small, x, 0)[1])
+    assert(grey == 127 or grey == 128, tostring(grey))
+  end
+  -- A transparent pixel gives no colour, and one no one sees has none.
+  local edge: Image.Pixels = { width = 2, height = 1, rgba = "\255\0\0\255\0\255\0\0" }
+  local one = pixel(assert(Image.resize(edge, 1, 1)), 0, 0)
+  assert(one[1] == 255 and one[2] == 0 and one[3] == 0 and one[4] == 128, tostring(one[4]))
+  -- The four corners stay where they are.
+  local corners: Image.Pixels = { width = 2, height = 2, rgba = "\255\0\0\255\0\255\0\255\0\0\255\255\9\9\9\255" }
+  local large = assert(Image.resize(corners, 20, 30))
+  assert(large.rgba:sub(1, 4) == corners.rgba:sub(1, 4) and pixel(large, 19, 0)[2] == 255 and pixel(large, 0, 29)[3] == 255)
+end
+
+--- The picture was within half a step of the exact sum of the filter when
+--- its hash was taken.
+local function test_a_resize_is_the_same_on_every_platform()
+  local small = assert(Image.resize(decoded(WEBP_LOSSLESS_ALPHA), 11, 14))
+  assert(Codec.hex(Hash.sha256(small.rgba)) == "5ef96e4dccfdb7e6440efd63f0d3402a23bf75b826cc6dc7618f6c5f9bf3059a", Codec.hex(Hash.sha256(small.rgba)))
+end
+
+--- The most a channel of `got` is off from `want`'s, and the mean.
+local function off_by(got: Image.Pixels, want: Image.Pixels): (integer, number)
+  assert(got.width == want.width and got.height == want.height)
+  local most, sum = 0, 0
+  for at = 1, #want.rgba do
+    local off = math.abs(assert(got.rgba:byte(at)) - assert(want.rgba:byte(at)))
+    most, sum = math.max(most, off), sum + off
+  end
+  return most, sum / #want.rgba
+end
+
+local function jpeg(image: Image.Pixels, quality?: integer): string
+  local bytes = assert(Image.encode(image, { format = "jpeg", quality = quality }))
+  local info = assert(Image.info(bytes))
+  assert(info.format == "jpeg" and info.width == image.width and info.height == image.height)
+  return bytes
+end
+
+local function test_a_jpeg_is_near_what_was_written()
+  -- Of every size around a square's, with a different last row and column.
+  for _, size in ipairs({ { 1, 1 }, { 7, 9 }, { 8, 8 }, { 15, 17 }, { 16, 16 }, { 33, 5 }, { 2, 40 } }) do
+    local width, height = assert(size[1]), assert(size[2])
+    local parts: mut {string} = {}
+    for y = 0, height - 1 do
+      for x = 0, width - 1 do
+        parts[#parts + 1] = string.char(40 + x * 5, 250 - y * 5, 90 + x + y, 255)
+      end
+    end
+    local image: Image.Pixels = { width = width, height = height, rgba = table.concat(parts) }
+    local best = off_by(decoded(jpeg(image, 100)), image)
+    assert(best <= 3, ("%d x %d, quality 100: off by %d"):format(width, height, best))
+    local most, mean = off_by(decoded(jpeg(image)), image)
+    assert(most <= 24 and mean < 4, ("%d x %d: off by %d, %f"):format(width, height, most, mean))
+  end
+end
+
+local function test_a_jpeg_of_noise_holds_every_code()
+  -- Noise of full strength needs the largest numbers there are.
+  local seed = 5
+  local parts: mut {string} = {}
+  for _ = 1, 64 * 64 do
+    local three = {}
+    for c = 1, 3 do
+      seed = (seed * 1103515245 + 12345) & 0x7fffffff
+      three[c] = ((seed >> 20) & 1) * 255
+    end
+    parts[#parts + 1] = string.char(assert(three[1]), assert(three[2]), assert(three[3]), 255)
+  end
+  local noise: Image.Pixels = { width = 64, height = 64, rgba = table.concat(parts) }
+  local lengths: mut {integer} = {}
+  for i, quality in ipairs({ 1, 10, 50, 89, 90, 100 }) do
+    local bytes = jpeg(noise, quality)
+    lengths[i] = #bytes
+    assert(i == 1 or #bytes > assert(lengths[i - 1]), tostring(quality))
+    local most = off_by(decoded(bytes), noise)
+    assert(quality < 100 or most <= 6, tostring(most))
+  end
+  -- 85 is what it does with nothing asked.
+  assert(jpeg(noise) == jpeg(noise, 85) and jpeg(noise) ~= jpeg(noise, 84))
+end
+
+local function test_a_jpeg_is_the_same_on_every_platform()
+  local bytes = jpeg(decoded(BASELINE), 75) .. jpeg(decoded(BASELINE), 95)
+  assert(Codec.hex(Hash.sha256(bytes)) == "2e8bd3d89d018ea4c4cadb00965d8a79e170dbea6112b22ce9d901f75fc1fd4d", Codec.hex(Hash.sha256(bytes)))
+end
+
+local function test_a_jpeg_is_over_white_and_has_no_alpha()
+  local half = pixel(decoded(jpeg(plain(9, 9, "\0\0\0\128"), 100)), 4, 4)
+  assert(math.abs(assert(half[1]) - 127) <= 1 and half[4] == 255, tostring(half[1]))
+  local clear = decoded(jpeg(plain(3, 3, "\9\0\77\0"), 100))
+  assert(clear.rgba == string.rep("\255", 36))
+end
+
+local function test_a_jpeg_refuses_what_it_can_not_be()
+  local long = plain(65536, 1, "\1\2\3\255")
+  local bytes, why = Image.encode(long, { format = "jpeg" })
+  assert(bytes == nil and tostring(why) == "image: a JPEG's side is at most 65535 pixels, and this is 65536 x 1",
+    tostring(why))
+  assert(decoded(jpeg(plain(65535, 1, "\1\2\3\255"))).width == 65535)
+  local dot = plain(1, 1, "\1\2\3\255")
+  for _, quality in ipairs({ 0, 101, -1 }) do
+    assert(Test.raises(function()
+      local _, _ = Image.encode(dot, { format = "jpeg", quality = quality })
+    end,
+      "image: quality must be 1 to 100"))
+  end
+  assert(Test.raises(function() local _, _ = Image.encode(dot, { format = "jpeg", level = 6 }) end, "level is for a PNG"))
+  assert(Test.raises(function() local _, _ = Image.encode(dot, { quality = 85 }) end, "quality is for a JPEG"))
+end
+
+local function test_a_size_that_is_none_raises()
+  local dot = plain(1, 1, "\1\2\3\255")
+  for _, size in ipairs({ { 0, 1 }, { 1, 0 }, { -1, 1 }, { 1 << 31, 1 } }) do
+    assert(Test.raises(function()
+      local _, _ = Image.resize(dot, assert(size[1]), assert(size[2]))
+    end))
+  end
+  assert(Test.raises(function()
+    local _, _ = Image.resize({ width = 2, height = 1, rgba = "\1\2\3\255" }, 1, 1)
+  end))
+  -- More pixels than memory holds.
+  local huge, why = Image.resize(dot, 0x7fffffff, 0x7fffffff)
+  assert(huge == nil and tostring(why) == "image: out of memory", tostring(why))
+end
+
 local function test_pixels_that_are_not_an_image_raise()
   assert(Test.raises(function() local _, _ = Image.encode({ width = 0, height = 1, rgba = "" }) end))
   assert(Test.raises(function() local _, _ = Image.encode({ width = 1, height = -1, rgba = "" }) end))
@@ -748,5 +931,14 @@ local function bench_encode_png_1_megapixel(b: Bench.B)
   b.reset()
   for _ = 1, b.n do
     local _ = Image.encode(image)!
+  end
+end
+
+local function bench_encode_jpeg_1_megapixel(b: Bench.B)
+  local image = decoded(megapixel())
+  b.bytes = #image.rgba
+  b.reset()
+  for _ = 1, b.n do
+    local _ = Image.encode(image, { format = "jpeg" })!
   end
 end

@@ -16,6 +16,7 @@ local ValueLists = require("lang.check.values")
 local TableLiterals = require("lang.check.table_literals")
 local Tests = require("lang.check.tests")
 local Functions = require("lang.check.functions")
+local Returned = require("lang.check.returned")
 local Places = require("lang.check.places")
 local GenericCalls = require("lang.check.generic_calls")
 local Operands = require("lang.check.operands")
@@ -50,7 +51,7 @@ local function_body = Functions.function_body
 local function_type = Functions.function_type
 local holds_boolean = Refusals.holds_boolean
 local members_index = Lookup.members_index
-local names_invalid = Refusals.names_invalid
+local names_invalid = Context.names_invalid
 local overload_line = GenericCalls.overload_line
 local put_in = Lookup.put_in
 local refused = Refusals.refused
@@ -382,8 +383,9 @@ local function arity_error(ctx: Ctx, node: Ast.Node, callee: string, f: Fn, off:
       end
     end
     if missing ~= nil and later_omittable and missing.type.tag == "union" and missing.type.nilable then
-      declare = "declare parameter " .. tostring(n + 1) .. " `name?: " .. show(ctx, ctx.store:non_nil(missing.type)) ..
-        "`: `name: " .. show(ctx, missing.type) .. "` takes nil but must be passed"
+      declare = "write the `?` of parameter " .. tostring(n + 1) .. " after its name (`?: " ..
+        show(ctx, ctx.store:non_nil(missing.type)) .. "`), not after its type (`: " .. show(ctx, missing.type) ..
+        "`), which takes nil but must be passed"
     end
     report(ctx, "arity", node, callee .. " takes " .. (if required < np then tostring(required) .. " to " .. plural(np, "argument") else
       plural(required, "argument") end) .. ", but " .. tostring(n) .. " " .. (if n == 1 then "is" else "are" end) .. " given",
@@ -764,6 +766,7 @@ local function apply_function(ctx: Ctx, node: Ast.Node, callee: string, f: Fn, a
       end
     end
   end
+  if Returned.unlisted(ctx, node, f) then return unknown_lists(ctx) end
   return opened or f.rets
 end
 
@@ -845,6 +848,13 @@ function Calls.source(at?: integer): string
   return "argument " .. tostring(at)
 end
 
+--- Whether the literal `e` has a type wherever it stands: one that gives a type parameter a better type than the `any` that
+--- a function passed beside it takes (`map({ 1, 2 }, tostring)`). An empty table has none.
+local function has_own_type(e: Ast.Exp): boolean
+  local at = peel(e)
+  return (at.kind == "Table" and #at.items > 0) or at.kind == "String" or at.kind == "Boolean" or Calls.typed_literal(e)
+end
+
 --- Whether a function literal gives every parameter a type, so that its type does not depend on the position it stands in.
 function Calls.typed_literal(e: Ast.Exp): boolean
   local at = peel(e)
@@ -859,9 +869,53 @@ function Calls.typed_literal(e: Ast.Exp): boolean
   return true
 end
 
+--- Matches the types the function literal `written` writes against the function `want` takes: a parameter it leaves untyped
+--- says nothing, and its body is checked once the call is solved. So `map({ 1, 2 }, function(x): integer return x + 1 end)`
+--- gives the type parameter that `map` returns.
+local function match_written(ctx: Ctx, solver: Generics.Solver, want: Type, written: Ast.FunctionLit, at: integer)
+  local wanted = ctx.store:non_nil(want)
+  if wanted.tag ~= "fn" or #wanted.tparams > 0 then return end
+  for i, p in ipairs(written.fn.params) do
+    local typed, takes = p.type, wanted.params[i]
+    local t = if typed ~= nil then ctx.lowered.types[typed.id] else nil end
+    if t ~= nil and takes ~= nil and not p.variadic then
+      Generics.match(solver, takes.type, t, "from", at)
+    end
+  end
+  local rets = written.fn.rets
+  if rets ~= nil then
+    local answers = ctx.store:fn({ params = {}, rets = wanted.rets })
+    Generics.match(solver, answers, ctx.store:fn({ params = {}, rets = Functions.alts_of_rets(ctx, rets) }), "into", at)
+  end
+end
+
+--- Whether the function literal `e` returns a value anywhere, functions inside it aside.
+local function answers(e: Ast.Exp): boolean
+  return Ast.any(e, function(n: Ast.Node): boolean return n.kind == "Return" and #n.values > 0 end,
+    function(n: Ast.Node): boolean
+      return n == e or (n.kind ~= "FunctionLit" and n.kind ~= "Function")
+    end)
+end
+
+--- The position of the argument that is a function literal which returns a value and writes no return list, where what it
+--- returns would give the type parameter `index` of `c`; nil where there is none.
+local function silent_function(ctx: Ctx, c: Fn, args: {Ast.Exp}, off: integer, index: integer): integer?
+  for i, a in ipairs(args) do
+    local e = peel(a)
+    local want = parameter_at(c, off, i)
+    local wanted = if want ~= nil then ctx.store:non_nil(want) else nil end
+    if e.kind == "FunctionLit" and e.fn.rets == nil and answers(e) and wanted ~= nil and wanted.tag == "fn" and #wanted.tparams == 0 and
+        Generics.names(ctx.store:fn({ params = {}, rets = wanted.rets }))[index] == true then
+      return i
+    end
+  end
+  return nil
+end
+
 --- The function type `c`, which is generic, as a call with these arguments instantiates it: each type parameter solved
 --- from the receiver and the arguments, then from what the call is `expected` to return, then from a literal whose position
---- names a parameter nothing else solved (typed on its own), and each checked against its bound ([`lang.generics`]). Where it cannot
+--- names a parameter nothing else solved (typed on its own; of a function that leaves a parameter untyped, the types it
+--- writes), and each checked against its bound ([`lang.generics`]). Where it cannot
 --- be, a `loud` call reports it (`infer_conflict`, `cannot_infer`, `bound_unmet`) and goes on with `invalid` for the
 --- parameter, so the arguments are checked and one mistake is one error; a call that is not loud (a candidate among
 --- overloads) returns nil and why.
@@ -907,7 +961,7 @@ function Calls.solve(ctx: Ctx, node: Ast.Node, callee: string, c: Fn, args: {Ast
         local sub = Generics.new(store, given_fn, Calls.hooks(ctx))
         for k, p in ipairs(given_fn.params) do
           local passed = seen.params[k]
-          if passed ~= nil and not Calls.mentions_invalid(passed.type) then
+          if passed ~= nil and not names_invalid(passed.type) then
             Generics.match(sub, p.type, passed.type, "into", k)
           end
         end
@@ -1006,7 +1060,8 @@ function Calls.solve(ctx: Ctx, node: Ast.Node, callee: string, c: Fn, args: {Ast
         peel(written).kind == "Table" then
       Generics.settle_lists(solver)
     end
-    if prep.pending[i] == true and want ~= nil and Generics.unsolved(solver, want) then
+    if prep.pending[i] == true and want ~= nil and written ~= nil and (Generics.unsolved(solver, want) or
+        (Generics.open(solver, want) and has_own_type(written))) then
       local a = assert(args[i], "an argument is within the count")
       local e = peel(a)
       if (e.kind == "Table") or (e.kind == "String") or (e.kind == "Boolean") or (e.kind == "IfExp") or Calls.typed_literal(a) then
@@ -1019,9 +1074,15 @@ function Calls.solve(ctx: Ctx, node: Ast.Node, callee: string, c: Fn, args: {Ast
         prep.pending[i] = nil
         prep.known[i] = t
         Generics.match(solver, want, t, "into", i)
-      elseif failure == "" then
-        failure = "argument " .. tostring(i) .. " is a literal whose type depends on a type parameter nothing else gives"
+      elseif e.kind == "FunctionLit" then
+        match_written(ctx, solver, want, e, i)
       end
+    end
+  end
+  for i = 1, #args do
+    local want = parameter_at(c, off, i)
+    if failure == "" and prep.pending[i] == true and want ~= nil and Generics.unsolved(solver, want) then
+      failure = "argument " .. tostring(i) .. " is a literal whose type depends on a type parameter nothing else gives"
     end
   end
   -- A guess, so it does not choose among overloads: the candidate after it may fit without one. The functions written as
@@ -1086,9 +1147,11 @@ function Calls.solve(ctx: Ctx, node: Ast.Node, callee: string, c: Fn, args: {Ast
       "call is not expected to answer it"
     problems[#problems + 1] = msg
     if loud then
+      local silent = silent_function(ctx, c, args, off, i)
       report(ctx, "cannot_infer", node, msg,
-        "type the result, so the call is expected to have the type (`local v: T = " .. callee .. "(...)`), or pass an " ..
-          "argument that has it", { Types.display(c, ctx.binders, ctx.fn_names) })
+        if silent ~= nil then "write what the function passed as argument " .. tostring(silent) .. " returns (`function(...): T`)"
+          else "type the result, so the call is expected to have the type (`local v: T = " .. callee .. "(...)`), or pass an " ..
+            "argument that has it" end, { Types.display(c, ctx.binders, ctx.fn_names) })
     end
   end
   for i, tp in ipairs(c.tparams) do
@@ -1208,14 +1271,6 @@ function Calls.holes(ctx: Ctx, node: Ast.Node, callee: string, c: Fn, solved: In
       "a type parameter in each (`{T} | {U}`) says no more of an argument than that it is one of them",
     "give the parameter one shape, or one type parameter for the whole union (`x: T`)",
     { Types.display(c, ctx.binders, ctx.fn_names) })
-end
-
-function Calls.mentions_invalid(t: Type): boolean
-  if t.tag == "invalid" then return true end
-  for _, part in ipairs(Types.parts(t)) do
-    if Calls.mentions_invalid(part) then return true end
-  end
-  return false
 end
 
 --- The first value the function `c` returns, which is the value of a call of it: that of its one list, or of the one list

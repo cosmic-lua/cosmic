@@ -124,6 +124,7 @@ const core_sources = [_][]const u8{
     "html.c",
     "image.c",
     "image_change.c",
+    "image_jpeg.c",
     "json.c",
     "lexer.c",
     "xml.c",

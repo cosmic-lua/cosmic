@@ -8,7 +8,7 @@ local Sse = require("cosmic.http.sse")
 --- Event streams as a server sends them, to mutate: every line end, an event cut off by the end, one the end's CR
 --- completes, a byte order mark, a NUL, and blank lines with no event between.
 local STREAMS <const>: {string} = {
-  "event: message\r\ndata: {\"a\":1}\r\n\r\n: working\n\ndata: one\ndata: two\n\nid: 3\rdata: x\r\r" ..
+  "event: message\r\nretry: 20\r\ndata: {\"a\":1}\r\n\r\n: working\n\ndata: one\ndata: two\n\nid: 3\rdata: x\r\r" ..
     "data: tail",
   "data: a\r\ndata: b\r\r\ndata: end\r\r",
   "\239\187\191data: bom\n\ndata: n\0ul\n\n\n\n\ndata:x\ndata\n\n",
@@ -16,8 +16,8 @@ local STREAMS <const>: {string} = {
 
 --- The events [`Sse.read`] hands on for `text` read in pieces of the sizes `cuts` cycles through, and then its
 --- end; a piece of size 0 is an empty chunk. Nil and the failure where the read failed.
-local function split(text: string, cuts: {integer}, max_bytes?: integer): ({string}) | (nil, Failure)
-  local out: mut {string} = {}
+local function split(text: string, cuts: {integer}, max_bytes?: integer): ({Sse.Received}) | (nil, Failure)
+  local out: mut {Sse.Received} = {}
   local at, i = 1, 1
   -- Set once the read is handed the end: an event after that is one the end completes.
   local over = false
@@ -34,9 +34,9 @@ local function split(text: string, cuts: {integer}, max_bytes?: integer): ({stri
     -- Only empty chunks: give the rest in one piece.
     if i > #cuts * 2 and at == 1 then cuts = { #text } end
     return chunk
-  end, function(data: string): (boolean) | (nil, Failure)
+  end, function(event: Sse.Received): (boolean) | (nil, Failure)
     if over then Fuzz.label("the end completes an event") end
-    out[#out + 1] = data
+    out[#out + 1] = event
     return true
   end, { max_bytes = max_bytes })
   if ok == nil then return nil, why end
@@ -45,10 +45,10 @@ end
 
 --- What [`Sse.events`] and [`Sse.read`] read of streams whose events are known.
 local function test_events_are_read_as_the_format_has_them()
-  local function same(a: {string}, b: {string}): boolean
+  local function same(a: {Sse.Received}, b: {string}): boolean
     if #a ~= #b then return false end
     for i, each in ipairs(a) do
-      if b[i] ~= each then return false end
+      if b[i] ~= each.data then return false end
     end
     return true
   end
@@ -94,7 +94,7 @@ local function test_a_read_holds_no_more_than_its_limit()
   local whole = "data: " .. string.rep("a", MAX - 7) .. "\n"
   assert(#whole == MAX)
   local got = assert(split(whole .. "\n", { 65536 }))
-  assert(#got == 1 and #assert(got[1]) == MAX - 7)
+  assert(#got == 1 and #got[1]!.data == MAX - 7)
   local over, why = split(whole .. "a", { MAX, 1 })
   assert(over == nil and tostring(why):find("longer than max_bytes", 1, true) ~= nil, "one byte more is refused")
   -- Held to the limit, a CR at the end, and then the end: not refused, and nothing whole to give.
@@ -129,7 +129,9 @@ local function fuzz_a_stream_splits_alike_however_it_is_cut(): Fuzz.Target
         return false, "cut, the stream gave " .. tostring(#pieces) .. " events; whole, " .. tostring(#whole)
       end
       for i, each in ipairs(whole) do
-        if pieces[i] ~= each then
+        local piece = pieces[i]!
+        if piece.data ~= each.data or piece.event ~= each.event or piece.id ~= each.id or
+            piece.retry_ms ~= each.retry_ms then
           return false, "event " .. tostring(i) .. " differs when the stream is cut"
         end
       end

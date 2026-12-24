@@ -43,6 +43,13 @@ local record image
   -- is shown: from 5 on, `height` pixels wide. nil and a Failure where memory
   -- runs out. Raises on another orientation, and as `filter`.
   turn: function(rgba: string, width: integer, height: integer, orientation: integer): (string) | (nil, Failure)
+  -- `rgba` made `new_width` by `new_height` pixels. nil and a Failure where
+  -- memory runs out. Raises on a side that is not positive, and as `filter`.
+  resize: function(rgba: string, width: integer, height: integer, new_width: integer, new_height: integer): (string) | (nil, Failure)
+  -- `rgba` as a JPEG of `quality` 1 to 100, over white where it is not
+  -- opaque. nil and a Failure where memory runs out. Raises on another
+  -- quality, on a side over 65535, and as `filter`.
+  jpeg: function(rgba: string, width: integer, height: integer, quality: integer): (string) | (nil, Failure)
   -- The rows of a PNG's data as they go to deflate, from `rgba`, four bytes
   -- a pixel: each row its filter's number and its filtered bytes. true
   -- where every pixel is opaque, whose rows hold no alpha. nil and a Failure

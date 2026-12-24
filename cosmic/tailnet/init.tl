@@ -574,8 +574,7 @@ local class Listener is Net.Acceptor
     Poll.checked_ns(wait_ns, "tailnet", "wait_ns", 2)
     local limit = wait_ns
     if limit == nil and self.options ~= nil then limit = self.options.timeout_ns end
-    local deadline: integer? = nil
-    if limit ~= nil then deadline = Clock.monotonic_ns() + limit end
+    local deadline = Clock.deadline(limit)
     while true do
       if not self.open then return nil, Failure.closed("tailnet: the listener is closed") end
       local inner = self.inner
@@ -912,7 +911,7 @@ local class Node is WebTailnet.Node
           -- while the person took their time.
           local limit = if followup ~= nil then bounded(self.options.followup_ns or FOLLOWUP_WAIT_NS)
             elseif told ~= "" then bounded(LOGIN_WAIT_NS) else Clock.left(deadline) end
-          until_ns = if limit ~= nil then Clock.monotonic_ns() + limit else nil end
+          until_ns = Clock.deadline(limit)
         end
         resumed = false
         reg, why = conn:register({
@@ -1808,8 +1807,7 @@ local class Node is WebTailnet.Node
     if self.closed then return nil, Failure.new("tailnet: the node is closed") end
     if self.started then return nil, Failure.new("tailnet: the node is already up") end
     self.started = true
-    local deadline: integer? = nil
-    if timeout_ns ~= nil then deadline = Clock.monotonic_ns() + timeout_ns end
+    local deadline = Clock.deadline(timeout_ns)
     local loaded, why = self:load()
     if loaded == nil then
       self.started = false

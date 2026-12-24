@@ -1,7 +1,8 @@
 --- Raster images: [`Image.info`] reads the format and the size out of a
 --- PNG's, JPEG's, GIF's or WebP's header, [`Image.decode`] gives its
---- pixels, [`Image.frames`] those of each frame of an animation, and
---- [`Image.encode`] writes pixels as a PNG.
+--- pixels, [`Image.frames`] those of each frame of an animation,
+--- [`Image.resize`] makes them larger or smaller, and [`Image.encode`] writes
+--- them as a PNG or a JPEG.
 ---
 ---     local bytes = assert(Fs.read("photo.jpg"))
 ---     local info = assert(Image.info(bytes))
@@ -282,9 +283,20 @@ local record Image
 
   --- How [`Image.encode`] writes.
   record EncodeOptions
-    --- How hard to compress, 1 to 9, default 6, as [`Compress.encode`]
-    --- does for zlib. Any other raises.
+    --- What to write. `"png"`, the default, loses nothing: for a
+    --- screenshot, a drawing, or a picture that will be changed again.
+    --- `"jpeg"` keeps what the eye sees, in about a tenth of the bytes:
+    --- for a photo.
+    format?: "png" | "jpeg"
+    --- How hard to compress a PNG, 1 to 9, default 6, as
+    --- [`Compress.encode`] does for zlib. Any other raises, and so does one
+    --- for a JPEG.
     level?: integer
+    --- How true a JPEG is to the pixels, 1 to 100, default 85, on the scale
+    --- that most programs share. From 90 on it keeps each pixel's colour,
+    --- where one below keeps a colour for every four: text and thin lines
+    --- need that. Any other raises, and so does one for a PNG.
+    quality?: integer
   end
 end
 
@@ -543,28 +555,75 @@ function Image.frames(bytes: string, opts?: Image.DecodeOptions): (Image.Frames)
   return frames
 end
 
+local SIDE <const> = "image: a side must be from 1 to 2147483647 pixels"
+
+--- Raises, at the caller of the public function, on pixels that are no image.
+local function check_pixels(pixels: Image.Pixels)
+  local width, height = pixels.width, pixels.height
+  if width < 1 or width > MAX_SIDE or height < 1 or height > MAX_SIDE then error(SIDE, 3) end
+  if #pixels.rgba % 4 ~= 0 or #pixels.rgba // 4 ~= width * height then
+    error(("image: %d x %d pixels take 4 bytes each, and rgba has %d"):format(width, height, #pixels.rgba), 3)
+  end
+end
+
+--- `pixels` as a picture of `width` by `height`, larger or smaller, by a
+--- bicubic filter in which every pixel has its part, so that text and thin
+--- lines do not break up as they shrink. The two sides need not keep their
+--- proportion. A pixel counts by its alpha, so a transparent one leaves no
+--- rim of its colour. Nil and a Failure where memory runs out. While it
+--- works it may take as much as the two pictures again, and about 50 bytes
+--- for each pixel of a row, the old and the new, or of a column where the
+--- rows are far longer. Raises where a side is less than 1 or more than
+--- 2147483647, or `pixels.rgba` is not of its size.
+---
+---     -- At most 1024 pixels a side, and no larger than it is.
+---     local photo = assert(Image.decode(bytes))
+---     local scale = math.min(1.0, 1024 / math.max(photo.width, photo.height))
+---     local small = assert(Image.resize(photo, math.max(1, math.floor(photo.width * scale)),
+---       math.max(1, math.floor(photo.height * scale))))
+function Image.resize(pixels: Image.Pixels, width: integer, height: integer): (Image.Pixels) | (nil, Failure)
+  check_pixels(pixels)
+  if width < 1 or width > MAX_SIDE or height < 1 or height > MAX_SIDE then error(SIDE, 2) end
+  local rgba, why = raw.resize(pixels.rgba, pixels.width, pixels.height, width, height)
+  if rgba == nil then return nil, why end
+  return { width = width, height = height, rgba = rgba }
+end
+
+--- The most pixels a JPEG's side may have.
+local JPEG_SIDE <const> = 65535
+
 --- One of a PNG's chunks.
 local function chunk(kind: string, data: string): string
   return string.pack(">I4", #data) .. kind .. data .. string.pack(">I4", raw_compress.crc32(kind .. data))
 end
 
 --- `pixels` as a PNG, with nothing lost: 8 bits a channel, and no alpha
---- where every pixel is opaque. Nil and a Failure where memory runs out,
---- and for more than 2 GiB of compressed data. Raises where `pixels.rgba` is
+--- where every pixel is opaque. Or, where `opts.format` says so, as a JPEG
+--- (baseline, 8 bits), which has no alpha: a pixel that is not opaque is
+--- drawn over white. Nil and a Failure where memory runs out, for more than
+--- 2 GiB of a PNG's compressed data, and for a JPEG with a side over 65535
+--- pixels, the most it can have. Raises where `pixels.rgba` is
 --- not `width * height * 4` bytes, or a side is less than 1 or more than
 --- 2147483647.
 ---
 ---     local red = { width = 2, height = 1, rgba = string.rep("\255\0\0\255", 2) }
 ---     local bytes = assert(Image.encode(red))
+---     local photo = assert(Image.encode(red, { format = "jpeg", quality = 80 }))
 function Image.encode(pixels: Image.Pixels, opts?: Image.EncodeOptions): (string) | (nil, Failure)
+  check_pixels(pixels)
   local width, height = pixels.width, pixels.height
-  if width < 1 or width > MAX_SIDE or height < 1 or height > MAX_SIDE then
-    error("image: a side must be from 1 to 2147483647 pixels", 2)
-  end
-  if #pixels.rgba % 4 ~= 0 or #pixels.rgba // 4 ~= width * height then
-    error(("image: %d x %d pixels take 4 bytes each, and rgba has %d"):format(width, height, #pixels.rgba), 2)
-  end
   local level = if opts ~= nil then opts.level else nil end
+  local quality = if opts ~= nil then opts.quality else nil end
+  if opts ~= nil and opts.format == "jpeg" then
+    if level ~= nil then error("image: level is for a PNG; a JPEG takes quality", 2) end
+    quality = quality or 85
+    if quality < 1 or quality > 100 then error("image: quality must be 1 to 100", 2) end
+    if width > JPEG_SIDE or height > JPEG_SIDE then
+      return refuse(("a JPEG's side is at most %d pixels, and this is %d x %d"):format(JPEG_SIDE, width, height))
+    end
+    return raw.jpeg(pixels.rgba, width, height, quality)
+  end
+  if quality ~= nil then error("image: quality is for a JPEG; a PNG takes level", 2) end
   if level ~= nil and (level < 1 or level > 9) then error("image: level must be 1 to 9", 2) end
   local rows, opaque = raw.filter(pixels.rgba, width, height)
   if rows == nil then return nil, opaque end

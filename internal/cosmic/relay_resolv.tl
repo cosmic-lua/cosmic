@@ -256,7 +256,7 @@ end
 --- Runs `lookup` until it is done, up to `timeout_ns` from now: true, or
 --- nil and why it ended first.
 local function run(lookup: raw_socket.Lookup, timeout_ns?: integer): true?, string
-  local deadline = if timeout_ns ~= nil then Clock.monotonic_ns() + timeout_ns else nil end
+  local deadline = Clock.deadline(timeout_ns)
   local in_task = Poll.in_task()
   local ready_fds, ready_events: {integer}?, {integer}?
   while true do
@@ -326,7 +326,7 @@ end
 function resolv.ask(name: string, request: resolv.Request): resolv.Asking
   local timeout_ns = request.timeout_ns
   local asking: resolv.Asking = {
-    name = name, servers = request.servers, hosts = request.hosts, deadline = if timeout_ns ~= nil then Clock.monotonic_ns() + timeout_ns else nil end,
+    name = name, servers = request.servers, hosts = request.hosts, deadline = Clock.deadline(timeout_ns),
     lookup = nil, found = {}, four = false, six = false, trouble = "", fds = {}, events = {}, wait_ns = 0,
   }
   asking:start(true)

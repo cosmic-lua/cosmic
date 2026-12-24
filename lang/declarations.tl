@@ -390,6 +390,9 @@ local record Declarations
 
   --- The names of the type parameters of `list`.
   parameter_names: function(list: {Ast.TypeParam}): {string}
+  --- Whether the lists `a` and `b` are told apart at a position: it is `true` in one and `false` in the other, or `nil` in
+  --- one and a value that is never nil, as `present` says, in the other.
+  told_apart: function(a: Types.Alt, b: Types.Alt, present: function(Type): boolean): boolean
 
   --- The fields `decl` has from the interfaces it lists and leaves out ([`Declarations.inherited`]).
   inherited: function(store: Store, judge: Relation.Judge, decl: Types.Decl): {Types.Field}
@@ -1445,9 +1448,7 @@ local function names_positions(names: {string}): {string: integer}
   return out
 end
 
---- Whether the lists `a` and `b` are told apart at a position: it is `true` in one and `false` in the other, or `nil` in
---- one and a value that is never nil in the other.
-local function told_apart(a: Types.Alt, b: Types.Alt, present: function(Type): boolean): boolean
+function Declarations.told_apart(a: Types.Alt, b: Types.Alt, present: function(Type): boolean): boolean
   for i, left in ipairs(a.items) do
     local right = b.items[i]
     if right == nil then
@@ -1534,7 +1535,7 @@ local function lower_rets(ctx: Ctx, rets: Ast.Rets, positions: {string: integer}
   end
   for i, first in ipairs(alts) do
     for j, second in ipairs(alts) do
-      if j > i and not told_apart(first, second, present) then
+      if j > i and not Declarations.told_apart(first, second, present) then
         local one, other = spell_alt(ctx, first), spell_alt(ctx, second)
         local open = unbounded_at_head(first, second, bounded)
         report_at(ctx, "lists_overlap", rets, "the return lists " .. quoted(one) .. " and " .. quoted(other) ..

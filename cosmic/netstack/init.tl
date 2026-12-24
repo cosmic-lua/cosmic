@@ -262,7 +262,7 @@ local class Conn is Connection.Carrier
   function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
     local tcb = self.tcb
     local limit = self.limit
-    local deadline: integer? = if limit ~= nil then Clock.monotonic_ns() + limit else nil end
+    local deadline = Clock.deadline(limit)
     while true do
       if task_cancelled() then return nil, Failure.cancelled(Poll.CANCELLED) end
       if self.closed then return nil, Failure.new("netstack: the connection is closed") end
@@ -285,9 +285,8 @@ local class Conn is Connection.Carrier
   --- queued.
   function write(self, data: string): (true) | (nil, Failure)
     local tcb = self.tcb
-    local deadline: integer? = nil
     local limit = self.limit
-    if limit ~= nil then deadline = Clock.monotonic_ns() + limit end
+    local deadline = Clock.deadline(limit)
     local at = 1
     while true do
       if self.closed then return nil, Failure.new("netstack: the connection is closed") end
@@ -451,7 +450,7 @@ local class Listener is Net.Acceptor
     Poll.checked_ns(wait_ns, "netstack", "timeout_ns", 2)
     local wait = wait_ns or self.limit
     give_way()
-    local deadline: integer? = if wait ~= nil then Clock.monotonic_ns() + wait else nil end
+    local deadline = Clock.deadline(wait)
     while true do
       if task_cancelled() then return nil, Failure.cancelled(Poll.CANCELLED) end
       if not self.open then return nil, Failure.closed("netstack: the listener is closed") end
@@ -1324,9 +1323,8 @@ local class Stack
     local conn, why = self:opened(host, port, opts)
     if conn == nil then return nil, why end
     local tcb = conn.tcb
-    local deadline: integer? = nil
     local limit = conn.limit
-    if limit ~= nil then deadline = Clock.monotonic_ns() + limit end
+    local deadline = Clock.deadline(limit)
     while tcb.state == "SYN-SENT" or tcb.state == "SYN-RECEIVED" do
       local ok, waiting = tcb.waiters:wait(Clock.left(deadline))
       if ok == nil then

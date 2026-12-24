@@ -352,6 +352,35 @@ local function test_send_refuses_text_that_is_not_utf8()
   assert(#troubles == 0, table.concat(troubles, "\n"))
 end
 
+local function test_connect_escapes_the_path_and_query()
+  local handle = function(req: Server.Request): Server.Reply
+    return WebSocket.accept(req, function(ws: WebSocket.Socket)
+      assert(ws:send(req.target))
+    end)
+  end
+  local troubles = assert(Server.serving({ handle = handle }, function(address: Net.Address)
+    local ws = assert(WebSocket.connect(url(address, "/caf\xc3\xa9/%41?q=\xff{100%}")))
+    assert(assert(ws:receive()).data == "/caf%C3%A9/%41?q=%FF%7B100%25%7D")
+    assert(ws:close())
+  end))
+  assert(#troubles == 0, table.concat(troubles, "\n"))
+end
+
+local function test_options_no_handshake_sends_raise_before_the_dial()
+  Poll.run(function()
+    local listener <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
+    local where = url(listener.address, "/")
+    local wrong: {WebSocket.DialOptions} = { { protocols = { "a b" } }, { origin = "a\nb" }, { headers = { Host = "x" } } }
+    for _, opts in ipairs(wrong) do
+      local ran, raised = pcall(function() local _, _ = WebSocket.connect(where, opts) end)
+      assert(not ran and tostring(raised):find("websocket_test:%d+: websocket: ") ~= nil, tostring(raised))
+    end
+    listener:set_timeout(0)
+    local conn, why = listener:accept()
+    assert(conn == nil and why.kind == "timeout")
+  end)
+end
+
 local function test_connect_refuses_other_schemes()
   local ws, why = WebSocket.connect("http://127.0.0.1/")
   assert(ws == nil and tostring(why):find("ws://", 1, true) ~= nil)

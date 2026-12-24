@@ -672,7 +672,7 @@ function Worker.run(set: Worker.Set, code: string, opts: Worker.Options): (Worke
   local trouble = ""
   local timed_out, halted = false, false
   local stopped = opts.stopped
-  local deadline = if seconds ~= nil and seconds > 0 then Clock.monotonic_ns() + Clock.seconds(seconds) else nil end
+  local deadline = Clock.deadline(if seconds ~= nil and seconds > 0 then Clock.seconds(seconds) else nil end)
   --- How long connections of the worker waited for an answer meanwhile, those of what an earlier snippet left running
   --- too: the snippet's deadline is that much later.
   local asked_ns = 0

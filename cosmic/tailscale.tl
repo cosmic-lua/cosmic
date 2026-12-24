@@ -964,7 +964,7 @@ end
 --- whole reply, within `timeout_ns` (0 for no limit) in all.
 local function sent(endpoint: Endpoint, timeout_ns: integer, method: string, path: string, body?: string,
                     extra?: {string: string}): (Http.Reply) | (nil, Failure)
-  local deadline = if timeout_ns == 0 then nil else Clock.monotonic_ns() + timeout_ns end
+  local deadline = Clock.deadline(if timeout_ns == 0 then nil else timeout_ns end)
   local answered, why = exchange(endpoint, { method = method, path = path, headers = extra, body = body,
     most = REPLY_BYTES, limit = function(_: boolean): integer? return Clock.left(deadline) end })
   if answered == nil then return nil, why end

@@ -8,6 +8,7 @@ local Child = require("cosmic.child")
 local Fs = require("cosmic.fs")
 local Sandbox = require("cosmic.sandbox")
 local Test = require("cosmic.test")
+local StartFiles = require("internal.cosmic.start_files")
 local sys = require("cosmic.sys")
 local confine = require("internal.build.confine")
 local searchable = require("internal.build.searchable")
@@ -191,8 +192,10 @@ local function test_a_program_without_the_relays_module_cannot_start_a_policy_wi
   assert(why:find("^child: start: sandbox: relay: this program does not carry internal.cosmic.relay_main"), why)
   assert(why:find("needs a program that has it", 1, true), why)
   assert(#sandbox_directories() == 0, "a start that failed left a directory behind")
-  for _, name in ipairs((assert(Fs.list(sys.getenv("TMPDIR") or "/tmp")))) do
-    assert(not name:find("^cosmic%-relay%-"), "the relay's database was left: " .. name)
+  for _, dir in ipairs({ sys.getenv("TMPDIR") or "/tmp", StartFiles.directory() or "/tmp" }) do
+    for _, name in ipairs((assert(Fs.list(dir)))) do
+      assert(not name:find("^cosmic%-relay%-"), "the relay's database was left: " .. dir .. "/" .. name)
+    end
   end
 end
 

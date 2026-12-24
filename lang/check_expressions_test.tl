@@ -12,6 +12,7 @@ local function has(text: string, part: string): boolean
 end
 
 local codes_of = Programs.codes_of
+local accepted = Programs.accepted
 
 --- Checks that `source` has exactly the errors `codes` (space separated), and that the first says `msg`.
 local function refused(source: string, codes: string, msg?: string, fix?: string)
@@ -318,6 +319,58 @@ local function test_format_called_as_a_method_takes_the_arguments_its_format_ask
   assert(codes_of('local a = ("x%s"):format("y")\nprint(a)\n') == "")
   assert(codes_of('local s: string = "x%s"\nlocal a = s:format("y")\nprint(a)\n') == "")
   assert(codes_of('local a = string.format("x%s", "y")\nprint(a)\n') == "")
+end
+
+-- a condition asked twice -----------------------------------------------------------------------------------------
+
+local function test_a_condition_that_one_before_it_decided_is_refused()
+  local head = "local record P\n  x: integer\n  mut y: integer\nend\n" ..
+    "local function f(a: integer, b: boolean, c: boolean, s: string, p: P, xs: {integer}, next_one: function(): integer): boolean\n"
+  local function body(text: string): string
+    local tail = "end\nprint(f(1, true, false, \"a\", { x = 1, y = 2 }, { 1 }, function(): integer return 1 end))\n"
+    return head .. "  local _ = { a, #s, p.x, #xs, next_one() }\n  " .. text .. "\n  return b or c\n" .. tail
+  end
+  for _, text in ipairs({
+      "if a == 1 then print(1) elseif a == 2 then print(2) elseif a == 1 then print(3) end",
+      "if a == 1 or s == \"a\" then print(1) elseif s == \"a\" then print(2) end",
+      "if b then print(1) elseif c and (b) then print(2) end",
+      "if p.x == 1 then print(1) elseif p.x == 1 then print(2) end",
+      "if b and b then print(1) end", "if b and c and b then print(1) end", "if b and (c and b) then print(1) end",
+      "if s == \"a\" or s == \"a\" then print(1) end", "while c or b or c do print(1) end",
+      "local v = b or c or b\n  print(v)", "local v = if b then 1 elseif b then 2 else 3 end\n  print(v)",
+      "if b then print(1) elseif c or c then print(2) end" }) do
+    refused(body(text), "condition_repeated")
+  end
+  for _, text in ipairs({
+      "if a == 1 then print(1) elseif a == 2 then print(2) end", "if a == 1 then print(1) end\n  if a == 1 then print(2) end",
+      -- one operand of an `and` that failed may still hold
+      "if b and c then print(1) elseif b then print(2) elseif c then print(3) end",
+      "if (b and c) or (b and a == 1) then print(1) end", "if (b and c) or c then print(1) end",
+      "if (b or c) and c then print(1) end", "if b == c or c == b then print(1) end",
+      -- what runs a function may change what is asked, and may answer otherwise itself
+      "if next_one() == 1 or next_one() == 1 then print(1) end",
+      "if p.y == 1 then print(1) elseif next_one() == 2 then print(2) elseif p.y == 1 then print(3) end",
+      "if p.y == 1 or next_one() == 2 or p.y == 1 then print(1) end",
+      -- each `if` asks for itself
+      "if b then if b then print(1) end end" }) do
+    accepted(body(text))
+  end
+  -- The value that an `and` ends with is given, not asked.
+  accepted("local function f(s: string?, n: integer?): string? return s and n and s end\nprint(f(\"a\", 1))\n")
+  accepted("local function f(s: string?, n: integer?): string return (s and n and s) or \"none\" end\nprint(f(\"a\", 1))\n")
+end
+
+local function test_a_branch_after_those_that_take_every_value_is_refused()
+  local head = "local function f(v: \"a\" | \"b\"): integer\n"
+  refused(head .. "  if v == \"a\" then return 1 elseif v == \"b\" then return 2 elseif v == \"c\" then return 3 end\nend\nprint(f(\"a\"))\n",
+    "condition_repeated", "the branches before this one take every value there is")
+  refused(head .. "  return if v == \"a\" then 1 elseif v == \"b\" then 2 elseif #v > 1 then 3 else 4 end\nend\nprint(f(\"a\"))\n",
+    "condition_repeated", "the branches before this one take every value there is")
+  -- The last member is still there to test, and an `else` may stand for what the types say cannot come.
+  accepted(head .. "  if v == \"a\" then return 1 elseif v == \"b\" then return 2 else error(\"no value\") end\nend\nprint(f(\"a\"))\n")
+  -- A second test that has an error of its own is one mistake.
+  refused("local function g(xs: {integer}): integer\n  if xs[1] == nil then return 1 elseif xs[1] == nil then return 2 end\n  return 3\nend\n" ..
+      "print(g({ 1 }))\n", "compare_disjoint")
 end
 
 -- a function that takes fewer trailing parameters -----------------------------------------------------------------

@@ -197,7 +197,7 @@ These limits bound the size of the whole body and of a file; the smallest wins:
 - **The server's limit**, read before the handler runs: the route's own
   `body_limit` (a [`Web.RouteOptions`] field), or [`Web.serve`]'s
   `limits.body_bytes`, 1 MiB by default, for a route without one. Past it,
-  the server responds with 413 before the handler runs, so a route whose
+  the client gets a 413 before the handler runs, so a route whose
   `max_bytes` allows more cannot receive it. Give an upload route a
   `body_limit` as high as its `max_bytes`; the rest of the app keeps the
   smaller limit ([the deployment guide](web-deploy.md) shows where

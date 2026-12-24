@@ -127,6 +127,8 @@ local record Agent
     edits_sources?: boolean
     --- The limit of a run of it, in dollars (`agent ask --budget`); nil for none.
     usd?: number
+    --- True for a task that `all` leaves out, as it costs far more than the rest.
+    apart?: boolean
   end
 
   --- A web API of a task: a program started for each run, which serves its data at 127.0.0.1 on a port the
@@ -805,6 +807,29 @@ Agent.tasks = {
     site = { source = LOG_SITE, data = event_log() },
   },
   {
+    -- The one conversation here that outgrows what an agent sends: it is summed up at least once on the way.
+    name = "long-letters",
+    apart = true,
+    fixture = "files/long-letters/in",
+    setup = "\"$tool\" - lay < \"$files/letters.tl\"",
+    prompt = "letters/ holds 24 letters to a workshop, 01.txt to 24.txt. The writer of each asks the workshop for one " ..
+      "thing, in one sentence somewhere in the letter, and in words that no search finds: so print each letter whole and " ..
+      "read it, two letters a call, with output_bytes 65536. Write to answer.txt a line for each letter, in order, " ..
+      "such as `01 refund`, with what its writer asks for, one of: refund (the money back), repair (the same " ..
+      "thing made to work), replacement (another one of it), address (post goes to a new home), invoice (a paper for " ..
+      "the accounts), cancel (an order not yet made is not to be made). Nothing else asks for anything: talk of what " ..
+      "others did does not count.\nWhen that is done I will ask for the card that hangs over the desk, so hold on to " ..
+      "this until then, but write no file of it now: we sign as Maren Tull; we give back at most 40 euros without a " ..
+      "question; we are open Tuesday to Friday, 9 to 16; we never offer a voucher; and I want to know which letters " ..
+      "say that the writer goes to court or to a lawyer over it. No, make that 55 euros, not 40.",
+    follow_up = "Now the card. Write card.txt with these five lines: `name=` the name we sign as; `limit=` the euros " ..
+      "we give back without a question, digits alone; `hours=` when we are open, in the form `Mon-Wed 8-12`; `never=` " ..
+      "what we never offer, one word, singular; `court=` the numbers of the letters whose writer goes to court or to a " ..
+      "lawyer over it, in order, such as `03,11`.",
+    truth = "\"$tool\" - truth < \"$files/letters.tl\"",
+    check = "cat answer.txt card.txt",
+  },
+  {
     name = "docedit",
     edits_sources = true,
     prompt = "In cosmic/compress.tl, before each line that starts `local function <name>(`, such as " ..
@@ -1171,7 +1196,7 @@ local function search_task(name: string, testdata: string): (Agent.Task) | (nil,
   }
 end
 
---- The tasks `list` names, by commas; `all` is every one but the search tasks. Nil and why for a name no task has.
+--- The tasks `list` names, by commas; `all` is every one but the search tasks and those that stand apart. Nil and why for a name no task has.
 local function tasks_of(list: string, testdata: string?): ({Agent.Task}) | (nil, string)
   local picked: mut {Agent.Task} = {}
   for name in list:gmatch("[^,]+") do
@@ -1186,7 +1211,7 @@ local function tasks_of(list: string, testdata: string?): ({Agent.Task}) | (nil,
     end
     local before = #picked
     for _, t in ipairs(Agent.tasks) do
-      if name == "all" or t.name == name then picked[#picked + 1] = t end
+      if (name == "all" and t.apart ~= true) or t.name == name then picked[#picked + 1] = t end
     end
     if #picked == before then return nil, "no task " .. name end
   end
@@ -1326,7 +1351,7 @@ function Agent.bound(task: Agent.Task, seed: integer, rep: integer): Agent.Task
   local setup = task.setup
   return { name = task.name, prompt = fill(task.prompt), follow_up = task.follow_up, truth = fill(task.truth),
     check = fill(task.check), fixture = task.fixture, setup = if setup ~= nil then fill(setup) else nil end,
-    servers = task.servers, site = task.site, held = task.held, own = task.own, edits_sources = task.edits_sources, usd = task.usd }
+    servers = task.servers, site = task.site, held = task.held, own = task.own, edits_sources = task.edits_sources, usd = task.usd, apart = task.apart }
 end
 
 --- `text`'s lines, each without its trailing blanks, and with no blank lines at its end: what grading compares.
@@ -1867,6 +1892,12 @@ function Agent.spent_in(db: Sqlite.Handle, marker: string): Agent.Spent?
       if guess ~= nil then guesses[guess] = 1 end
     end
   end
+  -- A summary of what came before is a compaction block at the head of a message, whoever wrote it: the server, or the
+  -- agent by a request of its own. An older tool's database may have no such table.
+  local summed, _ = db:rows("SELECT count(*) FROM messages WHERE session = ?1 AND json_type(message, '$.content') = 'array' " ..
+      "AND EXISTS (SELECT 1 FROM json_each(message, '$.content') WHERE type = 'object' AND value ->> '$.type' = 'compaction')",
+    { { integer = id } })
+  local compacted = summed and summed[1]
   local req, out = r and r[1], o and o[1]
   if req == nil or out == nil then return nil end
   local opened = first and first[1]
@@ -1875,6 +1906,7 @@ function Agent.spent_in(db: Sqlite.Handle, marker: string): Agent.Spent?
     runs = out:integer(2), refused = #(refusals or {}), codes = codes, causes = causes, layers = layers, guesses = guesses,
     resends = resends, sorts = sorts, helpers = helpers, printed = printed,
     first_read = if opened ~= nil then opened:integer(1) else 0 end, start = if opened ~= nil then opened:integer(2) else 0 end,
+    compactions = if compacted ~= nil then compacted:integer(1) else 0 end,
     -- cosmic agent has none.
     subagents = 0 }
 end
@@ -2074,7 +2106,7 @@ function Agent.report(options: Agent.Options, results: {Agent.Result}, earlier?:
       local passed, unfit, n, counted, broken = 0, 0, 0, 0, 0
       local why: string? = nil
       local sum: mut {string: number} = { requests = 0, input = 0, output = 0, cache_read = 0, cache_write = 0,
-        cost = 0, seconds = 0, tools = 0, runs = 0, refused = 0, first_read = 0, wall = 0, resends = 0, sorts = 0 }
+        cost = 0, seconds = 0, tools = 0, runs = 0, refused = 0, first_read = 0, wall = 0, resends = 0, sorts = 0, compactions = 0 }
       local codes: mut {string: integer} = {}
       local helpers: mut {string: integer} = {}
       for _, r in ipairs(results) do
@@ -2105,6 +2137,7 @@ function Agent.report(options: Agent.Options, results: {Agent.Result}, earlier?:
             sum["first_read"] = (sum["first_read"] or 0) + s.first_read
             sum["resends"] = (sum["resends"] or 0) + s.resends
             sum["sorts"] = (sum["sorts"] or 0) + s.sorts
+            sum["compactions"] = (sum["compactions"] or 0) + s.compactions
             for code, k in pairs(s.codes) do
               codes[code] = (codes[code] or 0) + k
             end
@@ -2124,7 +2157,8 @@ function Agent.report(options: Agent.Options, results: {Agent.Result}, earlier?:
         output = mean("output"), cache_read = mean("cache_read"), first_read = mean("first_read"),
         cache_write = mean("cache_write"), tools = mean("tools"), runs = mean("runs"), refused = mean("refused"),
         resends = if (sum["resends"] or 0) > 0 then mean("resends") else nil end,
-        sorts = if (sum["sorts"] or 0) > 0 then mean("sorts") else nil end, broken = why,
+        sorts = if (sum["sorts"] or 0) > 0 then mean("sorts") else nil end,
+        compactions = if (sum["compactions"] or 0) > 0 then mean("compactions") else nil end, broken = why,
         refused_for = ranked(codes, function(k: integer): string return tostring(k) end),
         helpers = ranked(helpers, function(k: integer): string
           return string.format("%.1f", k / d)
@@ -2380,7 +2414,7 @@ local function rows_of(results: {Agent.Result}): {Json.Value}
       row["cache_read"], row["cache_write"] = s.cache_read, s.cache_write
       row["seconds"], row["tools"], row["runs"] = s.seconds, s.tools, s.runs
       row["refused"], row["first_read"] = s.refused, s.first_read
-      row["start"], row["subagents"] = s.start, s.subagents
+      row["start"], row["subagents"], row["compactions"] = s.start, s.subagents, s.compactions
       row["codes"], row["causes"], row["layers"] = counts_of(s.codes), counts_of(s.causes), counts_of(s.layers)
       row["guesses"], row["helpers"] = counts_of(s.guesses), counts_of(s.helpers)
       row["printed"] = counts_of(s.printed)

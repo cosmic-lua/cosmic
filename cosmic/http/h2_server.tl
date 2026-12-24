@@ -425,10 +425,11 @@ local function request_head(o: h2_server.Options, fields: {Hpack.Field}, ends: b
       return nil, "field " .. field.name .. "'s value starts or ends with a space", 0
     end
   end
-  -- A line of HTTP/1.1 holds `: ` and a CRLF beside a field.
-  for j = i, #fields do
-    local field = fields[j]!
-    if #field.name + #field.value + 4 > o.line_bytes then
+  -- A line of HTTP/1.1 holds `: ` and a CRLF beside a field. A name
+  -- given more than once is held to it as one line, its values joined,
+  -- which is stricter than HTTP/1.1 here.
+  for name, value in pairs(map) do
+    if #name + #value + 4 > o.line_bytes then
       return nil, "a field is longer than " .. String.counted(o.line_bytes, "byte"), 431
     end
   end
@@ -468,8 +469,7 @@ local function request_head(o: h2_server.Options, fields: {Hpack.Field}, ends: b
     end
     continued = true
   end
-  local cookie = headers["cookie"] or ""
-  if #"Host: \r\n" + #host > o.line_bytes or #"Cookie: \r\n" + #cookie > o.line_bytes then
+  if #"Host: \r\n" + #host > o.line_bytes then
     return nil, "a field is longer than " .. String.counted(o.line_bytes, "byte"), 431
   end
   if not wire.host(host) then return nil, "the host is no host and port", 400 end
@@ -768,7 +768,7 @@ local function run_stream(c: Link, x: Exchange, head?: h2_server.Head, status?: 
       head = head, body = assert(x.body),
       gone = function(): boolean return x.reset or c.core.failed ~= nil end,
       wait_gone = function(timeout_ns?: integer): boolean
-        local deadline = if timeout_ns ~= nil then Clock.monotonic_ns() + timeout_ns else nil end
+        local deadline = Clock.deadline(timeout_ns)
         while not (x.reset or c.core.failed ~= nil) do
           local wait: integer? = nil
           if deadline ~= nil then

@@ -624,12 +624,9 @@ function Dispatch.main(argv: {string}): integer
   local sys = require("cosmic.sys")
   local verb = if word == nil or word == "-h" or word == "--help" then "help" else word end
   local chosen = spec_of(verb)
-  -- TODO: give `json` and `sql` the line Flags.dispatch read (their spec's `parsed`, as the other verbs take it) and
-  -- delete each one's own parse of it: until then a line is parsed twice, to the same result. json reads its raw line
-  -- for where `--` fell. `sql`, which says more of its usage than one line (a line a subcommand), needs its
-  -- subcommands in cmd/cosmic/help/sql.tl first, as `time` has them. A line that names a program (`mcp`,
-  -- `tailscale run`) is read again too, whole: the words before the program are all that is read here.
-  -- `sandbox`, `bom` and `todos` keep reading their own lines whatever is done.
+  -- A verb runs the line Flags.dispatch read (its spec's `parsed`). `sandbox`, `bom` and `todos` read their own, and a
+  -- line that names a program (`mcp`, `tailscale run`) is read again, whole: the words before the program are all that
+  -- is read here.
   -- `-e`, `--standalone` and `--version` stay outside Flags.dispatch on purpose: they load neither cosmic.flags
   -- nor cmd.cosmic.cli (internal/build/dispatch_tool_test.tl holds `-e` to it), being what runs when the tree cannot build.
 
@@ -749,10 +746,10 @@ function Dispatch.main(argv: {string}): integer
     -- mistyped option alike, naming the one meant and its usage; the verb then runs the line it read (its spec's `parsed`), or reads the line it was given.
     local code: integer
     local vetted = command ~= nil and typed_by_name and chosen.own_line ~= true
-    local refusal = ""
+    local refusal, help = "", ""
     local read: verb_spec.Read? = nil
     if command ~= nil and vetted then
-      refusal, read = require("cmd.cosmic.verb_spec").read(verb, command, own)
+      refusal, read, help = require("cmd.cosmic.verb_spec").read(verb, command, own)
     end
     -- Whether a refusal (exit 2) may be a stale tool's, of an option the tree added: such a tool rebuilds, and runs
     -- the line again, here.
@@ -767,6 +764,11 @@ function Dispatch.main(argv: {string}): integer
       if stale ~= nil then return stale end
       log:complain(refusal)
       return logger.verdict(verb, 2)
+    end
+    if help ~= "" then
+      -- `help` after a group of subcommands (`cache trim help`): Flags.dispatch answered it, so there is no line to run.
+      local bare = require("internal.build.bare")
+      return bare.written(bare.complainer(verb, bare.err), bare.out(help .. "\n"))
     end
     if parsed ~= nil and read ~= nil and own == argv then
       -- The verb runs the line Flags.dispatch read, not a parse of its own. One a program's words were cut from is a

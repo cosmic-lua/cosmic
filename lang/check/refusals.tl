@@ -16,6 +16,7 @@ local below = Context.below
 local is_bool = Context.is_bool
 local listed = Context.listed
 local members_of = Context.members_of
+local names_invalid = Context.names_invalid
 local nilable = Context.nilable
 local peel = Ast.peel
 local quoted = Context.quoted
@@ -256,20 +257,6 @@ function Refusals.nil_fix(ctx: Ctx, node: Ast.Node, t: Type): string
     "take it with `" .. s .. "!`"
 end
 local nil_fix = Refusals.nil_fix
-
---- Whether the type `t` names `invalid` anywhere.
-function Refusals.names_invalid(t: Type): boolean
-  if t.tag == "invalid" then
-    return true
-  end
-  for _, part in ipairs(Types.parts(t)) do
-    if Refusals.names_invalid(part) then
-      return true
-    end
-  end
-  return false
-end
-local names_invalid = Refusals.names_invalid
 
 --- For `e` that names a local made by a `local` statement with a type that has no nil (a cursor made of a value, which
 --- runs out to nil later: `local p = 1`): the fix that declares it optional where it is made, so it may be nil. Nil for

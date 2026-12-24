@@ -44,6 +44,7 @@ local Fs = require("cosmic.fs")
 local Certificate = require("internal.cosmic.relay_certificate")
 local type Tls = require("cosmic.tls")
 local Trust = require("internal.cosmic.trust")
+local StartFiles = require("internal.cosmic.start_files")
 local String = require("cosmic.string")
 local sys = require("cosmic.sys")
 
@@ -297,22 +298,20 @@ function relay.secured(policy: rules.Policy): relay.Secured?, string
   end
   local made, unmade = Certificate.make(hosts)
   if made == nil then return nil, unmade.message end
-  local dir, no_dir = Fs.mkdtemp("cosmic-trust-")
+  local dir, no_dir = StartFiles.mkdtemp("cosmic-trust-")
   if dir == nil then return nil, "credential: " .. tostring(no_dir) end
   local function refused(trouble: string): nil, string
     local _, _ = Fs.remove_tree(dir)
     return nil, "credential: " .. trouble
   end
-  local real, unreal = sys.realpath(dir)
-  if real == nil then return refused(dir .. ": " .. unreal) end
-  local file = real .. "/certificates.pem"
+  local file = dir .. "/certificates.pem"
   local written, unwritten = Fs.write(file, table.concat(parts) .. made.authority)
   if written == nil then return refused(tostring(unwritten)) end
-  for path, mode in pairs({ [file] = 0x1a4, [real] = 0x1ed }) do
+  for path, mode in pairs({ [file] = 0x1a4, [dir] = 0x1ed }) do
     local shared, unshared = sys.chmod(path, mode)
     if not shared then return refused(path .. ": " .. unshared) end
   end
-  local secured: Secured = { dir = real, file = file, pair = made.pair, kept = false }
+  local secured: Secured = { dir = dir, file = file, pair = made.pair, kept = false }
   return secured, ""
 end
 
