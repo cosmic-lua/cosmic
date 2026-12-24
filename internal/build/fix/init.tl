@@ -1554,6 +1554,17 @@ local function rename_first(ctx: Fix): integer?
   return nil
 end
 
+--- Hands the rest of a `--rename` line over to a tool built from the renamed tree, as the next line after an edit by hand
+--- does, with `paths` for it to check: this tool's own documentation and code hold the old name. Nil where the tool is no
+--- part of what was renamed, as in a project.
+--- @return integer | nil The exit code to stop with, else nil
+local function go_on_rebuilt(ctx: Fix, paths: {string}): integer?
+  if not assert(ctx.standing).own or #(ctx.renamed or {}) == 0 then return nil end
+  -- This run may have been entered by a rebuild itself, and the tree has moved since.
+  reboot.release_entry()
+  return reboot.stale_exit(require("internal.build.fix.rename").rest(ctx.argv, paths))
+end
+
 --- Starts the check of `ci/` on the pinned release beside a run over the whole tree.
 local function start_projects(ctx: Fix)
   if not assert(ctx.picked).whole then return end
@@ -2956,9 +2967,13 @@ local function fix_verb(asked: fix.Asked, checking: boolean): integer
         end
       end
       ctx.paths = paths
+      code = go_on_rebuilt(ctx, paths)
+      if code ~= nil then return code end
       code = choose_files(ctx)
       if code ~= nil then return code end
     else
+      code = go_on_rebuilt(ctx, {})
+      if code ~= nil then return code end
       -- A run the rename did not narrow covers what it would have without one.
       start_projects(ctx)
     end

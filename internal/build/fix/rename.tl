@@ -17,6 +17,9 @@
 --- link to it. Where
 --- such a type has the new name, or has the old one from another interface as well, the rename is refused before it writes.
 ---
+--- A file that runs on the pinned release ([`Rename.pinned`]) keeps the old name, the one that release has, and each of
+--- its lines that needs an edit is told. A member such a file declares is renamed there as anywhere.
+---
 --- A Teal code block of a Markdown file is not changed: each line of one with `.old` or `:old` is told, in the files that
 --- name the module or a type that has the member.
 local Ast = require("lang.ast")
@@ -52,6 +55,41 @@ local record Rename
 end
 
 local type Splice = Rename.Splice
+
+--- What is told of a line of a file [`Rename.pinned`] names.
+local PINNED <const> = "it runs on the pinned release"
+
+--- Which files of the tree at `root` run on the release ci/cosmic-driver.pin names, whose standard library has only a
+--- member's old name: `ci/` and what ci/bootstrap-files.txt lists. None in a tree without that list.
+function Rename.pinned(root: string): function(file: string): boolean
+  local text, _ = Fs.read(root .. "/ci/bootstrap-files.txt")
+  local listed: mut {string: boolean} = {}
+  for line in String.lines(text or "") do
+    listed[String.trim((line:gsub("#.*", "")))] = true
+  end
+  return function(file: string): boolean
+    return text ~= nil and (listed[file] == true or String.starts_with(file, "ci/"))
+  end
+end
+
+--- The line `argv` without its `--rename`, and with `paths` after it: what a rebuilt tool goes on with.
+function Rename.rest(argv: {string}, paths: {string}): {string}
+  local out: mut {string} = {}
+  local skip = false
+  for _, word in ipairs(argv) do
+    if skip then
+      skip = false
+    elseif word == "--rename" then
+      skip = true
+    elseif not String.starts_with(word, "--rename=") then
+      out[#out + 1] = word
+    end
+  end
+  for _, path in ipairs(paths) do
+    out[#out + 1] = path
+  end
+  return out
+end
 
 local KEYWORDS: mut {string: boolean} = {}
 for word in ("and break do else elseif end false for function goto if in local nil not or repeat return then true " ..
@@ -274,6 +312,8 @@ local record Edited
   places: integer
   --- The lines it renames a place on, as `file:line`.
   lines: {string: boolean}
+  --- The lines with a place it leaves, of files that run on the pinned release.
+  left: {Left}
   --- The names of the types the rename covers, as the checker's messages write them.
   types: {string: boolean}
 end
@@ -460,9 +500,10 @@ end
 --- in each type that lists it ([`covered`]).
 ---
 --- The files are checked over `built`, the build the run staged, with the texts as they now stand, and a file that is changed is
---- checked again: of `p:old():old()` the checker refuses the first call alone until it is renamed.
+--- checked again: of `p:old():old()` the checker refuses the first call alone until it is renamed. A file `keeps` names
+--- is not changed: its places are in what it returns.
 local function refused_edits(built: Pipeline.Built, root: string, declared: string, record: string, old: string,
-                             new: string): Edited
+                             new: string, keeps: function(file: string): boolean): Edited
   local build = built.build
   local word = "%f[%w_]" .. old .. "%f[^%w_]"
   local due: mut {string} = {}
@@ -486,10 +527,18 @@ local function refused_edits(built: Pipeline.Built, root: string, declared: stri
   local field = "`" .. old .. "`"
   local edited: mut {string: string} = {}
   local lines: mut {string: boolean} = {}
+  local kept: mut {Left} = {}
   local count = 0
-  --- Makes `splices` in the file of `module`.
-  local function edit(module: string, splices: {Splice})
+  --- Makes `splices` in the file of `module`, and says whether it did: not in one that `keeps` the old name.
+  local function edit(module: string, splices: {Splice}): boolean
     local text, file = texts[module]!, files[module]!
+    if keeps(file) then
+      for _, splice in ipairs(splices) do
+        local _, above = text:sub(1, splice.offset - 1):gsub("\n", "")
+        kept[#kept + 1] = { file = file, line = above + 1, why = PINNED }
+      end
+      return false
+    end
     for _, splice in ipairs(splices) do
       -- The line of the name, as `uses` gives it: an expression may start on one before.
       local _, above = text:sub(1, splice.offset - 1):gsub("\n", "")
@@ -498,6 +547,7 @@ local function refused_edits(built: Pipeline.Built, root: string, declared: stri
     count = count + #splices
     texts[module] = spliced(text, splices)
     edited[file] = texts[module]!
+    return true
   end
   build:lower(due)
   local types = covered(build, module_of(built, declared), record)
@@ -509,10 +559,7 @@ local function refused_edits(built: Pipeline.Built, root: string, declared: stri
     for _, at in ipairs(declared_at(result, types.decls, old)) do
       splices[#splices + 1] = { offset = at, length = #old, text = new }
     end
-    if #splices > 0 then
-      edit(module, splices)
-      redeclared[#redeclared + 1] = module
-    end
+    if #splices > 0 and edit(module, splices) then redeclared[#redeclared + 1] = module end
   end
   for _, module in ipairs(redeclared) do
     local _ = build:replace(module, texts[module]!)
@@ -563,17 +610,14 @@ local function refused_edits(built: Pipeline.Built, root: string, declared: stri
           splices[#splices + 1] = splice
         end
       end
-      if #splices > 0 then
-        edit(module, splices)
-        again[#again + 1] = module
-      end
+      if #splices > 0 and edit(module, splices) then again[#again + 1] = module end
     end
     for _, module in ipairs(again) do
       local _ = build:replace(module, texts[module]!)
     end
     due = again
   end
-  return { texts = edited, places = count, lines = lines, types = types.names }
+  return { texts = edited, places = count, lines = lines, left = kept, types = types.names }
 end
 
 --- Each line of a Teal code block of a Markdown file below `root` that names `.old` or `:old`, as `file:line`, in the files
@@ -751,6 +795,12 @@ function Rename.run(root: string, own: boolean, old: string, new: string): (Rena
     return p
   end
   places(entry.file).declared = entry.line
+  local pinned = Rename.pinned(root)
+  -- A member a pinned file declares is no part of the release: each file that uses it has it from the tree.
+  local declared_pinned = pinned(entry.file)
+  local function keeps(file: string): boolean
+    return not declared_pinned and pinned(file)
+  end
   for _, use in ipairs(found) do
     if use.module == entry.module and use.symbol == entry.symbol then
       local p = places(use.from_file)
@@ -787,6 +837,14 @@ function Rename.run(root: string, own: boolean, old: string, new: string): (Rena
   local count = 0
   for _, file in ipairs(order) do
     local p = files[file]!
+    if keeps(file) then
+      for _, set in ipairs({ p.code, p.links }) do
+        for y in pairs(set) do
+          left[#left + 1] = { file = file, line = y, why = PINNED }
+        end
+      end
+      continue
+    end
     local path = root .. "/" .. file
     local source, read_trouble = Fs.read(path)
     if source == nil then return nil, tostring(read_trouble) end
@@ -854,7 +912,7 @@ function Rename.run(root: string, own: boolean, old: string, new: string): (Rena
     if built_tree == nil then
       voice.say("--rename: no keys, writes nor calls of a method looked for: " .. tree_trouble)
     else
-      local more = refused_edits(built_tree, root, entry.file, record_name, last, new)
+      local more = refused_edits(built_tree, root, entry.file, record_name, last, new, keeps)
       for name in pairs(more.types) do
         type_names[#type_names + 1] = name
       end
@@ -866,6 +924,9 @@ function Rename.run(root: string, own: boolean, old: string, new: string): (Rena
         if more.lines[one.file .. ":" .. tostring(one.line)] ~= true then
           still[#still + 1] = one
         end
+      end
+      for _, one in ipairs(more.left) do
+        still[#still + 1] = one
       end
       left = still
       local more_files: mut {string} = {}
@@ -902,14 +963,29 @@ function Rename.run(root: string, own: boolean, old: string, new: string): (Rena
       end
     end
   end
+  table.sort(left, function(a: Left, b: Left): boolean
+    if a.file ~= b.file then return a.file < b.file end
+    return a.line < b.line
+  end)
   local told: mut {string} = {}
+  local on_release = false
   for _, one in ipairs(left) do
-    told[#told + 1] = one.file .. ":" .. tostring(one.line) .. ": " .. one.why
-    voice.say("--rename left " .. told[#told]!)
+    local line = one.file .. ":" .. tostring(one.line) .. ": " .. one.why
+    -- A line with a link and a use, or two places, is one line to edit.
+    if told[#told] ~= line then
+      told[#told + 1] = line
+      voice.say("--rename left " .. line)
+    end
+    if one.why == PINNED then on_release = true end
+  end
+  if on_release then
+    voice.say("--rename: the release ci/cosmic-driver.pin names has " .. last .. " and not " .. new ..
+        ", and the tree has " .. new .. " alone: there, put a local function in its place, with a TODO that waits on " ..
+        "ci/cosmic-driver.pin")
   end
   voice.say("--rename " .. entry.module .. " " .. entry.symbol .. " to " .. new .. ": " ..
       String.counted(count, "place") .. " in " .. String.counted(#written, "file") ..
-      (if #left > 0 then ", " .. String.counted(#left, "line") .. " left"
+      (if #told > 0 then ", " .. String.counted(#told, "line") .. " left"
         else "; the build below names any place left" end) .. ", " .. clock.took(started))
   return { module = entry.module, written = written, left = told, places = count }
 end
