@@ -256,7 +256,9 @@ local function test_the_other_values_are_the_decoders_too()
   assert(refused({ "--loopback", "10.0.0.1", "prog" }).err:find("$.grants[0].loopback", 1, true))
   assert(refused({ "--set-env", "NOVALUE", "prog" }).err:find("NAME=VALUE", 1, true))
   assert(refused({ "--set-env", "A=1", "--set-env", "A=2", "prog" }).err:find("two values", 1, true))
-  assert(refused({ "--env", "A=B", "prog" }).err:find("$.grants[0].env", 1, true))
+  local valued = refused({ "--env", "A=secret", "prog" }).err
+  assert(valued:find("to give A a value, write --set-env NAME=VALUE", 1, true) ~= nil, valued)
+  assert(valued:find("secret", 1, true) == nil, valued)
 end
 
 local function test_a_connect_is_the_starts_to_serve_and_its_failure_is_the_starts(tmp: string)
