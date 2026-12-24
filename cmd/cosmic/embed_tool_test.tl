@@ -230,7 +230,7 @@ local function test_a_program_carries_the_library_it_requires(tmp: string)
   write_project(tmp)
   assert(Fs.mkdirs(tmp .. "/cmd/runs"))
   assert(Fs.write(tmp .. "/cmd/runs/main.tl", 'local _child = require("cosmic.child")\n' ..
-    'local _found, _mdns = pcall(require, "cosmic.mdns")\nreturn function(): integer return 0 end\n'))
+      'local _found, _mdns = pcall(require, "cosmic.mdns")\nreturn function(): integer return 0 end\n'))
   assert(embed.tree(tmp, true))
   local path = tmp .. "/carried.db"
   for _, main in ipairs({ "cmd.hello.main", "cmd.runs.main" }) do
@@ -282,14 +282,18 @@ local function test_each_library_module_named_by_a_string_is_known()
   local found: mut {string} = {}
   local started = 0
   for _, row in ipairs(assert(own:rows("SELECT path, chunk(bytecode) FROM modules WHERE kind = 'module' AND " ..
-      LibraryNames.where("path") .. " ORDER BY path"))) do
+        LibraryNames.where("path") .. " ORDER BY path"))) do
     local by = row:text(1)
     -- A string of a chunk is its length, its bytes and a zero, so a name inside a longer text is not one.
     for length, name in row:blob(2):gmatch("(.)([%l%d_]+%.[%l%d_.]+)\0") do
       local edge = by .. " " .. name
       if length:byte() == #name + 1 and library[name] == true and LibraryNames.has(name) and
-        name ~= by and requires[edge] == nil then
-        if known[edge] == nil then found[#found + 1] = edge elseif known[edge] == "started" then started = started + 1 end
+          name ~= by and requires[edge] == nil then
+        if known[edge] == nil then
+          found[#found + 1] = edge
+        elseif known[edge] == "started" then
+          started = started + 1
+        end
       end
     end
   end

@@ -378,7 +378,7 @@ file serves its documentation alone; a
 module under `internal/`, or one a directory other than its own keeps to
 itself, stays out of it. Of the standard library it carries the modules those
 require, directly or not; a program with a module of yours that requires
-`cosmic.store`, which reads modules by name, carries all of them. It carries the guides under `doc/guides/`, and a
+[`cosmic.store`], which reads modules by name, carries all of them. It carries the guides under `doc/guides/`, and a
 guide under `cmd/<name>/doc/guides/` in place of the one of the same name.
 Run from its source (`cosmic cmd/tally/main.tl docs`), the program
 takes its documentation from the project's last build, for what it would carry built and
@@ -718,6 +718,7 @@ wanted: `tostring` is a `function(integer): string`.
 [`cosmic.html`]: ../../cosmic/html.tl
 [`cosmic.log`]: ../../cosmic/log.tl
 [`cosmic.sandbox`]: ../../cosmic/sandbox/init.tl
+[`cosmic.store`]: ../../cosmic/store.tl
 [`cosmic.template`]: ../../cosmic/template/init.tl
 [`Flags.Command`]: ../../cosmic/flags.tl
 [`Flags.dispatch`]: ../../cosmic/flags.tl
