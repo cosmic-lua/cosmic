@@ -563,25 +563,42 @@ COSMIC_SYSCALL(open_temporary, 2) {
   int mode = cosmic_optint(L, 2, 0644);
   static unsigned long serial;
   char temporary[PATH_MAX];
+  /* The bytes of `path` the name begins with: all of it, so that what
+   * clears a directory knows whose file it is, or the directory alone
+   * where the file system finds that name too long. */
+  size_t whole = strlen(path);
+  if (whole >= sizeof temporary) return cosmic_fail(L, ENAMETOOLONG);
+  int kept = (int)whole;
+  const char *slash = strrchr(path, '/');
+  int directory = slash == NULL ? 0 : (int)(slash - path) + 1;
   lua_createtable(L, 0, 2);
   push_field(L, "fd", -1);
 
   for (unsigned int attempt = 0; attempt < 100; attempt++) {
     unsigned long number = ++serial;
-    int length = snprintf(temporary, sizeof temporary, "%s.writing.%ld.%lu",
-                          path, (long)getpid(), number);
+    int length = snprintf(temporary, sizeof temporary, "%.*s.writing.%ld.%lu",
+                          kept, path, (long)getpid(), number);
+    int fd = -1;
     if (length < 0 || (size_t)length >= sizeof temporary) {
-      return cosmic_fail(L, ENAMETOOLONG);
+      errno = ENAMETOOLONG;
+    } else {
+      lua_pushstring(L, temporary);
+      lua_setfield(L, -2, "path");
+      COSMIC_RETRY(fd, open(temporary, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, (mode_t)mode));
     }
-    lua_pushstring(L, temporary);
-    lua_setfield(L, -2, "path");
-    int fd;
-    COSMIC_RETRY(fd, open(temporary, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, (mode_t)mode));
     if (fd >= 0) {
       push_field(L, "fd", (lua_Integer)fd);
       return 1;
     }
-    if (errno != EEXIST) {
+    if (errno == ENAMETOOLONG && kept != directory) {
+      /* A name that is too long by itself fails here, before a byte is
+       * written, and not at the rename. */
+      struct stat there;
+      if (lstat(path, &there) != 0 && errno == ENAMETOOLONG) {
+        return cosmic_fail(L, errno);
+      }
+      kept = directory;
+    } else if (errno != EEXIST) {
       return cosmic_fail(L, errno);
     }
   }
