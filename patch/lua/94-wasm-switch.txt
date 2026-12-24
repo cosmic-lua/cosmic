@@ -1,0 +1,9 @@
+file: src/lvm.c
+note: wasm has no jump to a computed address: clang makes a table of numbers and a `switch` of the jump table. The plain `switch` leaves out the table, and Lua code takes about 0.95 of the time in Chromium.
+--- find
+#if defined(__GNUC__)
+#define LUA_USE_JUMPTABLE	1
+--- replace
+#if defined(__GNUC__) && !defined(__wasm__)
+#define LUA_USE_JUMPTABLE	1
+--- end

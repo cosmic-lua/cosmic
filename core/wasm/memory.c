@@ -2,7 +2,8 @@
  * build names by the names here (internal/build/wasm.zig). The allocator
  * that zig links for WASI adds its header to a size unchecked: one near the
  * end of a size_t wraps, and the block is a few bytes long. Like musl and
- * mimalloc, these refuse every size above PTRDIFF_MAX. */
+ * mimalloc, these refuse every size above PTRDIFF_MAX, and the last few below
+ * it, which its header takes past it. */
 
 #include <errno.h>
 #include <stdbool.h>
@@ -23,7 +24,7 @@ void *cosmic_wasm_calloc (size_t count, size_t size);
 void *cosmic_wasm_realloc (void *block, size_t size);
 
 static bool refused (size_t size) {
-  if (size <= PTRDIFF_MAX) return false;
+  if (size <= PTRDIFF_MAX - 64) return false;
   errno = ENOMEM;
   return true;
 }

@@ -374,13 +374,13 @@ untrusted pattern cannot make it backtrack for ever. musl's
 TRE-derived engine was the plan. it was not taken: it matches POSIX
 leftmost-longest, its backreferences backtrack, and it has no named
 groups. the core's engine reads RE2's syntax and matches leftmost-first,
-as Perl does, without backreferences or lookaround. DNS is c-ares, one resolver compiled the same on
-every target in place of each libc's `getaddrinfo`. the core's own
-poll loop drives it (core/ares_config.h). it reads `/etc/resolv.conf`
-and `/etc/hosts`. on macOS it also reads the system's DNS
-configuration, through Apple's dnsinfo, which reaches a Mach service.
-a lookup that names its own servers reads none of that but the hosts
-file (patch/cares/): the sandbox's network relay asks the servers its
+as Perl does, without backreferences or lookaround. DNS is a stub
+resolver in Teal ([`internal.cosmic.resolver`]), the same on every target, in place of
+each libc's `getaddrinfo`. it waits through [`cosmic.poll`], and reads
+`/etc/resolv.conf`, `/etc/nsswitch.conf` and `/etc/hosts`. on macOS configd writes that
+`resolv.conf` for the default resolver, so a server a VPN gives for one
+domain alone is not asked. a lookup that names its own servers reads
+none of that but the hosts file: the sandbox's network relay asks the servers its
 starter read once, so neither its policy nor its Seatbelt profile
 grants the rest ([`internal.cosmic.relay_start`]).
 
@@ -391,8 +391,7 @@ build. C only when two things hold. a benchmark on a real scenario
 says the Teal is too slow, and a fuzzed, vendorable C implementation
 exists.
 
-- DNS starts in C on the second half of that rule. c-ares is fuzzed
-  upstream (OSS-Fuzz). HTTP is Teal, over [`cosmic.net`].
+- DNS and HTTP are Teal, over [`cosmic.net`].
 - JSON is read by the core's own reader, written in Wuffs
   ([`core/jsontape.wuffs`]), on the first half: every program that talks
   to a service parses it. it reads RFC 8259, unless a caller names JSON5
@@ -697,7 +696,8 @@ input to the build, never to the runtime. one database holds:
   with its SHA-256 and its SHA-384 as base64 (the value of an
   `integrity` attribute), hashed at boot. A boot reads them from the
   tree, and a Teal-only rebuild carries the running binary's rows
-  over. `cosmic build` copies them into every executable it writes.
+  over. `cosmic build` copies them into each executable whose modules
+  require [`cosmic.web.htmx`].
   [`Store.web_asset`] reads one.
 - **the compiler**: no row of its own. the modules of `lang/` are
   modules of the tree like the rest. the `compiler` meta row is the
@@ -1808,7 +1808,7 @@ its EVP_AEAD API. [`cosmic.cipher`] is over the raw
 secrets over the same table.
 
 the TLS client under [`cosmic.http`] (TLS 1.3, and 1.2 with
-`classical`) is [`cosmic.net`]'s, with c-ares for DNS. its client
+`classical`) is [`cosmic.net`]'s. its client
 and server use libssl directly ([`core/tls.c`]), with session tickets
 and the session cache off, so no session resumes. this is chosen, not
 left over. measured with a P-256 certificate and X25519MLKEM768, a
@@ -2320,6 +2320,7 @@ with the status `proposed`.
 [`cosmic.test`]: ../cosmic/test.tl
 [`cosmic.tls`]: ../cosmic/tls.tl
 [`cosmic.url`]: ../cosmic/url.tl
+[`cosmic.web.htmx`]: ../cosmic/web/htmx.tl
 [`cosmic.web.sse`]: ../cosmic/web/sse.tl
 [`cosmic.web.static`]: ../cosmic/web/static.tl
 [`cosmic.zip`]: ../cosmic/zip.tl
@@ -2342,6 +2343,7 @@ with the status `proposed`.
 [`internal.cosmic.compiled`]: ../internal/cosmic/compiled.d.tl
 [`internal.cosmic.globals`]: ../internal/cosmic/globals.d.tl
 [`internal.cosmic.relay_start`]: ../internal/cosmic/relay_start.tl
+[`internal.cosmic.resolver`]: ../internal/cosmic/resolver.tl
 [`internal/build/aws_lc.zig`]: ../internal/build/aws_lc.zig
 [`internal/build/embed.tl`]: ../internal/build/embed.tl
 [`internal/build/markers.tl`]: ../internal/build/markers.tl
