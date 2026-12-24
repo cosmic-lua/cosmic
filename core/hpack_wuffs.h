@@ -1,5 +1,5 @@
 /* The C of core/hpack.wuffs, which core/hpack.c includes: do not edit it;
- * `bin/wuffs-parsers` writes it again.
+ * [`bin/wuffs-parsers`] writes it again.
  * wuffs-c 0.4.0-alpha.13
  * sha256 4cd8522cdfdaeec011e7df1d70d3ac19c778dca765faa92d6ec3a53a5ed8674a */
 

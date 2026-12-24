@@ -64,7 +64,7 @@ end
 function WuffsParsers.opening(name: string, source: string, version: string): string
   return table.concat({
     "/* The C of " .. WuffsParsers.source_path(name) .. ", which core/" .. name .. ".c includes: do not edit it;",
-    " * `bin/wuffs-parsers` writes it again.",
+    " * [`bin/wuffs-parsers`] writes it again.",
     " * wuffs-c " .. version,
     " * sha256 " .. Hash.hex_sha256(source) .. " */",
     "",

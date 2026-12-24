@@ -1,5 +1,5 @@
 /* The C of core/delta.wuffs, which core/delta.c includes: do not edit it;
- * `bin/wuffs-parsers` writes it again.
+ * [`bin/wuffs-parsers`] writes it again.
  * wuffs-c 0.4.0-alpha.13
  * sha256 074c94ac92c3fa48ef1059df30a9816e8b337b17212a6dd9e0242cbf794d4c1b */
 
