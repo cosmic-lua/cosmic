@@ -1,0 +1,13 @@
+web	info	2	3.5
+a:80
+b:443
+1	x
+2	empty
+3	z
+Config: $.level: want one of "debug", "error", "info", got "loud"
+1	c
+/level: want one of "debug", "error", "info", got "loud"
+/limits/cpu: want number, got string
+/listeners/0/port: missing
+/name: want string, got integer
+1

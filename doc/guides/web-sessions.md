@@ -192,7 +192,7 @@ return function(): integer
     log:complain(why)
     return 2
   end
-  local ok, trouble = Web.serve(Greet.app{ store = sessions }, { listeners = { Net.tcp("127.0.0.1", 8080) } })
+  local ok, trouble = Web.serve(Greet.app{ store = sessions }, { server = { listeners = { Net.tcp("127.0.0.1", 8080) } } })
   if not ok then
     log:complain(tostring(trouble))
     return 1

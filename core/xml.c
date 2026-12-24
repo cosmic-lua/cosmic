@@ -850,9 +850,7 @@ static int run (lua_State *L, bool last) {
   if (status != LUA_OK || last || p->closing) release(p);
   if (status == LUA_OK) return cosmic_succeeded(L);
   if (!p->refused) lua_error(L);
-  lua_pushnil(L);
-  lua_insert(L, -2);
-  return 2;
+  return cosmic_refused_from_top(L);
 }
 
 /* `feed(parser, chunk)`: the events `chunk` completes. */

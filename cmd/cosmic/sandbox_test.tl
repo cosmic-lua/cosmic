@@ -532,6 +532,7 @@ local samples <const>: {string:{string}} = {
   set_env = { "--set-env", "X=1" }, tmp = { "--tmp" }, whole = { "--whole" },
   open_files = { "--open-files", "5" }, file_bytes = { "--file-bytes", "5" },
   cpu_seconds = { "--cpu-seconds", "5" }, processes = { "--processes", "5" },
+  tmp_bytes = { "--tmp-bytes", "5" },
   user = { "--user", "5" }, group = { "--user", "5:6" },
 }
 
