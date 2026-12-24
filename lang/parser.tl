@@ -22,8 +22,7 @@
 --- Where the grammar is loose the parser settles it as below. It
 --- stops at 200 levels of nesting, the size of Lua's own limit (Lua counts its
 --- C levels and this parser its blocks, expressions and types), and reports nothing more of
---- that construct. A `|` that begins a line in a `match` arm begins the next arm
---- and continues no expression or type.
+--- that construct.
 ---
 --- A tree is as deep as a chain of `a + a + ...` is long, so the recursive
 --- walkers of [`lang.parser_cover`] and [`lang.ast_dump`] can overflow the
@@ -138,15 +137,8 @@ local record State
   mut muted: boolean
   --- How many blocks, expressions and types the production being parsed is inside.
   mut nesting: integer
-  --- How many `match` arms of the function being parsed it is inside, the
-  --- token the innermost began at, and the brackets open between that token
-  --- and `scan_at`, which only moves forward.
-  mut arms: integer
   --- How many table constructors of the function being parsed it is inside.
   mut tables: integer
-  mut arm_from: integer
-  mut scan_at: integer
-  mut scan_depth: integer
   --- How many blocks the current one is inside, from 1 in the chunk.
   mut depth: integer
   --- The loops the production being parsed is inside, outermost first, and
@@ -172,26 +164,17 @@ local NO_TOKENS <const>: Lexer.Tokens = Lexer.lex("", "").tokens
 local S: State = {
   tokens = NO_TOKENS, kinds = NO_TOKENS.kind, texts = NO_TOKENS.text, ys = NO_TOKENS.y,
   yends = NO_TOKENS.yend, last = 1, pos = 1, text = "", kind = "$EOF$", errors = {}, name = "",
-  decl = false, half = 0, reported = {}, beside = nil, beside_work = 0, lent_if = 0, lent_end = 0, muted = false, nesting = 0, arms = 0, tables = 0, arm_from = 1, scan_at = 1, scan_depth = 0, depth = 0, loops = {}, loop_base = 0, requires = {}, -- checked: nil_not_allowed
+  decl = false, half = 0, reported = {}, beside = nil, beside_work = 0, lent_if = 0, lent_end = 0, muted = false, nesting = 0, tables = 0, depth = 0, loops = {}, loop_base = 0, requires = {}, -- checked: nil_not_allowed
   require_nodes = {}, require_names = {}, consts = {}, unequal = {}, class = "",
 }
-
-local ADDED <const>: mut {string: boolean} = {}
-for _, word in ipairs(Lexer.added) do
-  ADDED[word] = true
-end
 
 local DECL_WORD <const>: mut {string: boolean} = {}
 for _, word in ipairs(Lexer.declaration_words) do
   DECL_WORD[word] = true
 end
 
---- The reserved words that no name is, which a use as one is refused with a
---- rename: the ones the grammar adds, and `goto` and `global`.
-local RESERVED_NAME <const>: mut {string: boolean} = { ["goto"] = true, ["global"] = true }
-for word in pairs(ADDED) do
-  RESERVED_NAME[word] = true
-end
+--- The words Lua 5.5 reserves that earlier versions read as names, which a use as one is refused with a rename.
+local RESERVED_NAME <const>: {string: boolean} = { ["goto"] = true, ["global"] = true }
 
 --- The words Lua reserves, which Lua reads as no name: a field named by one is written `t["end"]` in the Lua made.
 local LUA_WORD <const>: mut {string: boolean} = {}
@@ -219,7 +202,7 @@ local CLOSES <const>: {string: boolean} = { ["end"] = true, ["else"] = true, ["e
 local SYNC <const>: {string: boolean} = {
   ["end"] = true, ["else"] = true, ["elseif"] = true, ["until"] = true, [""] = true,
   ["local"] = true, ["global"] = true, ["function"] = true, ["if"] = true, ["while"] = true, ["for"] = true,
-  ["repeat"] = true, ["do"] = true, ["return"] = true, ["break"] = true, ["continue"] = true, ["match"] = true,
+  ["repeat"] = true, ["do"] = true, ["return"] = true, ["break"] = true, ["continue"] = true,
 }
 
 --- The deepest nesting of blocks, expressions and types the parser follows,
@@ -227,11 +210,6 @@ local SYNC <const>: {string: boolean} = {
 --- two differ by a few): deeper input is an error, not a stack overflow. A loop over an array is two of Lua's levels
 --- ([`lang.codegen`]), so about a hundred of them nested are Lua's own error, at the load.
 local MAX_NESTING <const> = 200
-
-local RENAME <const>: {string: string} = {
-  match = "matched", continue = "continued", mut = "mutable", is = "is_a", asserts = "asserted",
-  userdata = "data", as = "alias",
-}
 
 local function advance()
   local s = S
@@ -330,28 +308,6 @@ local function rewritten(first: integer, last: integer, text: string): Parser.Re
   local room = ends.offset + ends.length - from.offset - #text
   if from.y ~= ends.y or room < 0 then return nil end
   return { offset = from.offset, text = text .. (" "):rep(room) }
-end
-
---- Whether the current token is a `|` that begins the next `match` arm: it
---- begins a line, and no bracket opened in the arm is still open. Any other `|`
---- is a bitwise or or a union.
-local function arm_bar(): boolean
-  if S.text ~= "|" or S.arms == 0 then
-    return false
-  end
-  local pos = S.pos
-  local depth = S.scan_depth
-  for i = S.scan_at, pos - 1 do
-    local t = S.texts[i]
-    if t == "(" or t == "[" or t == "{" then
-      depth = depth + 1
-    elseif t == ")" or t == "]" or t == "}" then
-      depth = depth - 1
-    end
-  end
-  S.scan_at = pos
-  S.scan_depth = depth
-  return depth <= 0 and begins_line(pos)
 end
 
 --- The last token of the production just parsed, which is the current one
@@ -591,7 +547,7 @@ local function binding(what: string): Ast.Binding
   end
   local word = S.text
   if S.kind == "keyword" and RESERVED_NAME[word] == true then
-    local suggestion = RENAME[word] or (word .. "_")
+    local suggestion = word .. "_"
     report("reserved_word", first, "`" .. word .. "` is a reserved word and cannot name " .. what,
       "rename " .. what .. ", for example `" .. suggestion .. "`; `" .. word .. "` stays legal as a field name: `t." .. word .. "`, `s:" .. word .. "(x)`")
     advance()
@@ -758,11 +714,11 @@ local function finish_optional(first: integer, base: Ast.Type): Ast.Type
 end
 
 local function finish_union(first: integer, head: Ast.Type): Ast.Type -- checked: not_assigned
-  if S.text ~= "|" or arm_bar() then
+  if S.text ~= "|" then
     return head
   end
   local members: mut {Ast.Type} = { head }
-  while S.text == "|" and not arm_bar() do
+  while S.text == "|" do
     advance()
     local f = S.pos
     members[#members + 1] = finish_optional(f, parse_base())
@@ -812,15 +768,26 @@ local function parse_annotation(): Ast.Type
   return t
 end
 
+--- The tokens after a name that begins a statement (an assignment, an index or a call) or a field of a declaration.
+local AFTER_NAME <const>: {string: boolean} = {
+  ["="] = true, [","] = true, ["."] = true, [":"] = true, ["["] = true, ["("] = true, ["?"] = true,
+}
+
+--- Whether the token `n` places after the current one is the operator `word` (`is` or `as`). At the head of a line that goes
+--- on as a statement or a field begins (`is = 1`, `as(x)`, `is: T`), it is a name.
+local function is_operator(word: string, n: integer): boolean
+  return peek_text(n) == word and not (begins_line(S.pos + n) and AFTER_NAME[peek_text(n + 1)] == true)
+end
+
 local function parse_rtype(): Ast.RType
   local first = S.pos
-  if S.kind == "identifier" and peek_text(1) == "is" then
+  if S.kind == "identifier" and is_operator("is", 1) then
     local param = S.text
     advance()
     advance()
     local t = parse_type()
     return { kind = "Narrows", id = 0, first = first, last = end_of(), param = param, type = t, asserts = false }
-  elseif S.text == "asserts" and peek_kind(1) == "identifier" and peek_text(2) == "is" then
+  elseif S.text == "asserts" and peek_kind(1) == "identifier" and is_operator("is", 2) then
     advance()
     local param = S.text
     advance()
@@ -1027,7 +994,7 @@ end
 parse_base_inner = function(first: integer, t: string, k: Lexer.Kind): Ast.Type
   if t == "{" then
     return parse_collection()
-  elseif k == "identifier" then
+  elseif k == "identifier" and (t ~= "mut" or peek_text(1) == ":" or peek_text(1) == "?") then
     local path = parse_path()
     local args: {Ast.Type} = {}
     local last = S.pos - 1
@@ -1112,9 +1079,9 @@ parse_rets = function(): Ast.Rets
     end
     close(")", open, "return list")
     local head = items[1]
-    if S.text == "|" and peek_text(1) == "(" and not arm_bar() then
+    if S.text == "|" and peek_text(1) == "(" then
       lists[1], variadics[1] = items, variadic
-      while S.text == "|" and not arm_bar() do
+      while S.text == "|" do
         advance()
         local o = S.pos
         local more: {Ast.RType} = {}
@@ -1128,7 +1095,7 @@ parse_rets = function(): Ast.Rets
         lists[#lists + 1] = more
         variadics[#variadics + 1] = more_variadic
       end
-    elseif #items == 1 and not variadic and (S.text == "?" or (S.text == "|" and not arm_bar())) and not ((head.kind == "Narrows")) then -- checked: nil_not_allowed
+    elseif #items == 1 and not variadic and (S.text == "?" or S.text == "|") and not ((head.kind == "Narrows")) then -- checked: nil_not_allowed
       lists[1], variadics[1] = { continue_type(open, head) }, false
     else
       lists[1], variadics[1] = items, variadic
@@ -1252,6 +1219,11 @@ end
 local function begins_spread(): boolean
   local k = peek_kind(1)
   local t = peek_text(1)
+  local after = peek_text(2)
+  if t == "is" or t == "as" then
+    -- `...is T` tests the vararg, and `...is }` spreads the variable `is`.
+    return after == "}" or after == "," or after == "." or after == "[" or (after == "(" and peek_text(3) == ")")
+  end
   return k == "identifier" or k == "string" or k == "integer" or k == "number" or t == "(" or t == "{" or t == "nil" or
     t == "true" or t == "false" or t == "function" or t == "if" or t == "not" or t == "#"
 end
@@ -1346,7 +1318,7 @@ local function parse_if_expression(): Ast.Exp
     -- A token on a later line cannot continue the `else` value, so the `end` belongs right after it: blame that token.
     local last = S.pos - 1
     local ends = S.yends[last] or S.ys[last]
-    local what = if S.kind == "keyword" and BEGINS_STATEMENT[S.text] == true then
+    local what = if BEGINS_STATEMENT[S.text] == true then
       "; " .. shown(S.pos) .. " begins a statement, which cannot continue an expression"
       else "" end
     local text = S.texts[last] or ""
@@ -1415,7 +1387,7 @@ local function parse_primary(): Ast.Exp -- checked: not_assigned
     advance()
   elseif k == "keyword" and RESERVED_NAME[t] == true then
     report("reserved_word", first, "`" .. t .. "` is a reserved word and cannot name a variable or a function",
-      "rename what is called `" .. t .. "`, for example `" .. (RENAME[t] or (t .. "_")) ..
+      "rename what is called `" .. t .. "`, for example `" .. t .. "_" ..
         "`; `" .. t .. "` stays legal as a field name: `t." .. t .. "`, `s:" .. t .. "(x)`")
     advance()
     return { kind = "Name", id = 0, first = first, last = first, text = t }
@@ -1561,7 +1533,12 @@ local function parse_suffixes(first: integer, e: Ast.Exp, prefix: boolean): Ast.
       e = { kind = "MethodCall", id = 0, first = first, last = S.pos - 1, object = e, name = name, args = args }
     elseif t == "(" then
       if begins_line(S.pos) then
-        break
+        if not prefix or S.tables > 0 then
+          break
+        end
+        local callee = quoted_text(first, S.pos - 1)
+        report("call_on_new_line", S.pos, "a `(` that begins a line calls the value before it in Lua, `" .. callee .. "`, though it looks like a statement",
+          "for the call, write the `(` on the line where `" .. callee .. "` ends; for a statement of its own, end the one before it with `;`")
       end
       local args = parse_args()
       local call: Ast.Call = { kind = "Call", id = 0, first = first, last = S.pos - 1, callee = e, args = args }
@@ -1598,7 +1575,7 @@ end
 
 --- A name, a parenthesized expression, or one of those with its suffixes:
 --- `.name`, `[key]`, `:name(args)` and calls. A `(` that begins a line
---- begins a statement, not a call. Any other expression takes no suffix, as in
+--- is refused, and read as the call it is to Lua. Any other expression takes no suffix, as in
 --- Lua; one that is followed by one is refused, and the suffix parsed on.
 parse_prefix = function(): Ast.Exp
   local first = S.pos
@@ -1609,7 +1586,7 @@ end
 --- `e`, a prefix expression that began at `first`, with a trailing `is T`, or
 --- any number of `as T`: the tree writes `e as any as T` as often as `e as T`.
 local function finish_postfix(first: integer, e: Ast.Exp): Ast.Exp
-  if S.text == "is" then
+  if is_operator("is", 0) then
     advance()
     local tfirst = S.pos
     local ty = parse_base()
@@ -1619,7 +1596,7 @@ local function finish_postfix(first: integer, e: Ast.Exp): Ast.Exp
     end
     settle()
     local test: Ast.IsTest = { kind = "IsTest", id = 0, first = first, last = S.pos - 1, value = e, type = ty }
-    if S.text == "is" then
+    if is_operator("is", 0) then
       report("chained_is", S.pos, "`is` does not chain: `a is B is C` tests a boolean")
       advance()
       parse_base()
@@ -1628,7 +1605,7 @@ local function finish_postfix(first: integer, e: Ast.Exp): Ast.Exp
     end
     return test
   end
-  while S.text == "as" do
+  while is_operator("as", 0) do
     advance()
     local ty = parse_annotation()
     e = { kind = "Cast", id = 0, first = first, last = S.pos - 1, value = e, type = ty }
@@ -1658,7 +1635,7 @@ local function subexpression(limit: integer, seed: Ast.Exp?): Ast.Exp
   local unary = if seed ~= nil then nil else UNARY[S.text] end
   if seed ~= nil then
     left = seed
-    if S.text == "is" or S.text == "as" then
+    if is_operator("is", 0) or is_operator("as", 0) then
       left = finish_postfix(first, left)
     end
   elseif unary ~= nil then
@@ -1667,7 +1644,7 @@ local function subexpression(limit: integer, seed: Ast.Exp?): Ast.Exp
     left = { kind = "Unary", id = 0, first = first, last = S.pos - 1, op = unary, operand = operand }
   else
     left = parse_prefix()
-    if S.text == "is" or S.text == "as" then
+    if is_operator("is", 0) or is_operator("as", 0) then
       left = finish_postfix(first, left)
     end
   end
@@ -1675,7 +1652,7 @@ local function subexpression(limit: integer, seed: Ast.Exp?): Ast.Exp
     -- `!=` is read as the `~=` its error says to write, so that it is one error and not a second at the `=`.
     local unequal = at_unequal()
     local entry = BINARY[if unequal then "~=" else S.text end]
-    if entry == nil or entry.left <= limit or arm_bar() then
+    if entry == nil or entry.left <= limit then
       S.nesting = depth
       return left
     end
@@ -1778,8 +1755,8 @@ end
 --- `open` is the token of the keyword that opened it.
 parse_fn = function(open: integer, desc: string): Ast.Fn
   local first = S.pos
-  local arms, tables = S.arms, S.tables
-  S.arms, S.tables = 0, 0
+  local tables = S.tables
+  S.tables = 0
   local params: {Ast.Param} = {}
   local rets: Ast.Rets = nil -- checked: nil_not_allowed
   if expect("(", "to begin the parameters", "write the parameters in parentheses: `function(x: T)`") then
@@ -1792,7 +1769,7 @@ parse_fn = function(open: integer, desc: string): Ast.Fn
     end
   end
   local body = parse_body(open, desc)
-  S.arms, S.tables = arms, tables
+  S.tables = tables
   return { kind = "Fn", id = 0, first = first, last = S.pos - 1, params = params, rets = rets, body = body }
 end
 
@@ -1870,8 +1847,8 @@ local function parse_field(first: integer, seen: {string: boolean}): Ast.Member
 end
 
 local function parse_method(first: integer, seen: mut {string: boolean}): Ast.Member
-  local arms, tables = S.arms, S.tables
-  S.arms, S.tables = 0, 0
+  local tables = S.tables
+  S.tables = 0
   advance()
   local pathed = false
   if S.kind == "identifier" and (peek_text(1) == ":" or peek_text(1) == ".") then
@@ -1882,14 +1859,7 @@ local function parse_method(first: integer, seen: mut {string: boolean}): Ast.Me
     advance()
     advance()
   end
-  local name: Ast.Binding
-  if S.kind == "keyword" and ADDED[S.text] == true then
-    -- A word only this grammar reserves is a name to Lua, so a method may have it, as a field may: `r:match(x)` calls it.
-    name = { kind = "Binding", id = 0, first = S.pos, last = S.pos, name = S.text }
-    advance()
-  else
-    name = binding("a method")
-  end
+  local name = binding("a method")
   if name.name ~= "" then
     local declares_type = seen[name.name] == true and seen["\0method " .. name.name] ~= true
     if seen[name.name] ~= nil then
@@ -1935,7 +1905,7 @@ local function parse_method(first: integer, seen: mut {string: boolean}): Ast.Me
     end
   end
   local body = parse_body(first, "method `" .. name.name .. "`")
-  S.arms, S.tables = arms, tables
+  S.tables = tables
   return { kind = "Method", id = 0, first = first, last = S.pos - 1, name = name, typeparams = typeparams, params = params, rets = rets, body = body, doc = doc_of(first) }
 end
 
@@ -1956,7 +1926,7 @@ end
 
 local STATEMENT_START <const>: {string: boolean} = {
   ["local"] = true, ["global"] = true, ["if"] = true, ["while"] = true, ["for"] = true, ["repeat"] = true,
-  ["do"] = true, ["return"] = true, ["break"] = true, ["continue"] = true, ["match"] = true, ["until"] = true,
+  ["do"] = true, ["return"] = true, ["break"] = true, ["continue"] = true, ["until"] = true,
   ["else"] = true, ["elseif"] = true,
 }
 
@@ -1966,7 +1936,7 @@ local STATEMENT_START <const>: {string: boolean} = {
 --- name that is no deeper than the declaration.
 local function begins_statement(open: integer): boolean
   local t = S.text
-  if S.kind ~= "keyword" or not begins_line(S.pos) or names_a_field() then
+  if not begins_line(S.pos) or names_a_field() then
     return false
   elseif t == "function" then
     if peek_kind(1) ~= "identifier" or (peek_text(2) ~= "." and peek_text(2) ~= ":") then
@@ -2048,7 +2018,7 @@ end
 local function parse_supers(owner: string): {Ast.TypeName}, Ast.Type?
   local supers: mut {Ast.TypeName} = {}
   local array: Ast.Type? = nil
-  if S.text ~= "is" then
+  if not is_operator("is", 0) then
     return supers, array
   end
   advance()
@@ -2195,6 +2165,9 @@ parse_typedecl = function(first: integer, scope: Ast.Scope?): Decl
   local word = S.text
   local at = S.pos
   advance()
+  if S.text == "mut" then
+    report("reserved_word", S.pos, "`mut` begins a type (`mut {T}`) and cannot name one", "name the type otherwise")
+  end
   local name = binding("a type")
   name.doc = doc_of(first)
   if word == "record" or word == "interface" or word == "class" or word == "enum" then
@@ -2573,11 +2546,6 @@ local function binds(fn: Ast.Fn): {string: boolean}
       for _, b in ipairs(node.vars) do
         names[b.name] = true
       end
-    elseif (node.kind == "PatType") then
-      local name = node.name
-      if name ~= nil then
-        names[name.name] = true
-      end
     end
     return node.kind ~= "Fn"
   end)
@@ -2705,108 +2673,12 @@ local function parse_for(): Ast.Stat
   return { kind = "ForIn", id = 0, first = first, last = S.pos - 1, vars = vars, iterators = iterators, body = body }
 end
 
---- The token of the `)` that closes the list of values the current `(` opens, `(true, v)`, or 0 where it opens none. The
---- comma tells it from a type in parentheses, `(A | B)`.
-local function value_list(): integer
-  if S.text ~= "(" then
-    return 0
-  end
-  local n = 1
-  local listed = peek_text(1) == ")"
-  while peek_text(n) ~= ")" do
-    local t, k = peek_text(n), peek_kind(n)
-    if not (t == "," or t == "true" or t == "false" or t == "nil" or k == "identifier") then
-      return 0
-    end
-    listed = listed or t == ","
-    n = n + 1
-  end
-  return if listed then S.pos + n else 0 end
-end
-
---- The fix of an arm that is a list of values, whose `(` is the current token, of a `match` of `call`: the locals to
---- bind and the test, by what the list begins with. Nil where it begins with a name, for the fix of the catalog.
-local function value_list_fix(call: string): string?
-  local head = peek_text(1)
-  if head == "true" or head == "false" then
-    return "bind the values and test the first: `local ok, v = " .. call .. "`, then `if ok then ... else ... end`"
-  elseif head == "nil" then
-    return "bind the values and test the first: `local v, why = " .. call .. "`, then `if v == nil then ... else ... end`"
-  end
-  return nil
-end
-
-local function parse_match(): Ast.Stat
-  local first = S.pos
-  advance()
-  local scrutinee = parse_expression()
-  local scrutinee_last = S.pos - 1
-  expect("do", "after the value of a `match`", "write `match v do | Circle c then ... end`")
-  local arms: mut {Ast.MatchArm} = {}
-  -- Whether the arm before is `| _`: no arm after it can run.
-  local caught = false
-  -- Whether an arm so far is a list of values, which is reported once for a `match`.
-  local listed = false
-  if S.text ~= "|" then
-    report("expected_token", S.pos, "expected the first arm `|` of the `match`, found " .. shown(S.pos),
-      "write each arm as `| T name then ...`, `T` a type the value may have and `name` the value of that type")
-  end
-  while S.text == "|" do
-    advance()
-    local afirst = S.pos
-    if caught then
-      report("unreachable_arm", afirst, "this `match` arm can never run: the arm before it matches every value")
-      caught = false
-    end
-    local pat: Ast.PatType? = nil
-    local list_end = value_list()
-    if list_end > 0 then
-      if not listed then
-        report("match_value_list", afirst, "an arm of a `match` tests a type, and `" .. quoted_text(afirst, list_end) ..
-            "` is a list of values", value_list_fix(quoted_text(first + 1, scrutinee_last)))
-        listed = true
-      end
-      while S.pos <= list_end do
-        advance()
-      end
-    elseif S.text == "_" and peek_text(1) == "then" then
-      advance()
-      caught = true
-    else
-      local tested = parse_annotation()
-      local name: Ast.Binding? = nil
-      if S.kind == "identifier" then
-        name = binding("the value of the type")
-      end
-      pat = { kind = "PatType", id = 0, first = afirst, last = S.pos - 1, type = tested, name = name }
-    end
-    expect("then", "after the type of a `match` arm",
-      "write `| T name then ...`; an expression that goes on to the next line keeps its operator at the end of " ..
-        "the line before, since a `|` that begins a line starts an arm")
-    local arm_from, scan_at, scan_depth = S.arm_from, S.scan_at, S.scan_depth
-    S.arms = S.arms + 1
-    S.arm_from, S.scan_at, S.scan_depth = S.pos, S.pos, 0
-    local body = parse_block(0)
-    S.arms = S.arms - 1
-    S.arm_from, S.scan_at, S.scan_depth = arm_from, scan_at, scan_depth
-    arms[#arms + 1] = { kind = "MatchArm", id = 0, first = afirst, last = body.last, pat = pat, body = body }
-  end
-  local last_arm = arms[#arms]
-  if last_arm ~= nil then
-    close_block(last_arm.body, "end", first, "`match`")
-    last_arm.last = last_arm.body.last
-  else
-    close("end", first, "`match`")
-  end
-  return { kind = "Match", id = 0, first = first, last = S.pos - 1, scrutinee = scrutinee, arms = arms }
-end
-
 local function parse_return(): Ast.Stat
   local first = S.pos
   advance()
   local values: {Ast.Exp} = {}
   -- `return;` returns nothing, as in Lua: the `;` ends the statement.
-  if TERMINATOR[S.text] ~= true and S.text ~= "|" and S.kind ~= ";" then
+  if TERMINATOR[S.text] ~= true and S.kind ~= ";" then
     values = parse_explist()
   end
   return { kind = "Return", id = 0, first = first, last = S.pos - 1, values = values }
@@ -2856,7 +2728,7 @@ end
 
 --- Whether an operator goes on from the expression just read.
 local function goes_on(): boolean
-  return BINARY[S.text] ~= nil or at_unequal() or S.text == "is" or S.text == "as"
+  return BINARY[S.text] ~= nil or at_unequal() or is_operator("is", 0) or is_operator("as", 0)
 end
 
 --- The `return` that the last expression of the chunk is, if `e`, read from the token `first`, goes on to the end of
@@ -2959,7 +2831,7 @@ end
 local STATEMENT <const>: {string: function(): Ast.Stat} = {
   ["local"] = parse_local, ["global"] = parse_local, ["function"] = parse_function_statement,
   ["while"] = parse_while, ["repeat"] = parse_repeat, ["if"] = parse_if, ["for"] = parse_for,
-  ["match"] = parse_match, ["return"] = parse_return, ["do"] = parse_do, ["break"] = parse_break,
+  ["return"] = parse_return, ["do"] = parse_do, ["break"] = parse_break,
   ["continue"] = parse_continue, ["goto"] = parse_goto,
 }
 
@@ -3003,54 +2875,67 @@ end
 local LITERAL_KIND <const>: {string: boolean} = { string = true, integer = true, number = true }
 local LITERAL_TEXT <const>: {string: boolean} = { ["nil"] = true, ["true"] = true, ["false"] = true, ["{"] = true, ["..."] = true }
 
---- Whether the `match` or `continue` at the current token is used as a name: it is
---- assigned to, indexed, or called where no `do` follows on its line.
+--- Whether the `continue` at the current token is used as a name: it is assigned to, indexed or called.
 local function named_as_a_variable(): boolean
-  local t = S.text
-  if t ~= "match" and t ~= "continue" then
-    return false
-  end
   local nxt = peek_text(1)
-  if nxt == "=" or nxt == "," or nxt == "." or nxt == ":" or nxt == "[" then
-    return true
-  elseif nxt ~= "(" or S.ys[S.pos + 1] ~= S.ys[S.pos] then
+  return S.text == "continue" and (nxt == "=" or nxt == "," or nxt == "." or nxt == ":" or nxt == "[" or
+    (nxt == "(" and S.ys[S.pos + 1] == S.ys[S.pos]))
+end
+
+--- Whether the current token begins `match v do | ...`, a statement of an older grammar: a `|` begins no statement, so no
+--- program that uses `match` as a name has a `do` with one after it there.
+local function at_match(): boolean
+  if S.text ~= "match" then
     return false
-  elseif t == "continue" then
-    return true
   end
-  local i = S.pos + 1
-  local line = S.ys[i]
-  while i < S.last and S.ys[i] == line do
-    if S.texts[i] == "do" then
-      return false
+  local i, open = S.pos + 1, 0
+  while S.kinds[i] ~= nil and S.kinds[i] ~= "$EOF$" and (open > 0 or same_line(i)) do
+    local t = S.texts[i]
+    if t == "(" or t == "{" or t == "[" then
+      open = open + 1
+    elseif t == ")" or t == "}" or t == "]" then
+      open = open - 1
+    elseif t == "do" and open == 0 then
+      return S.texts[i + 1] == "|"
     end
     i = i + 1
   end
-  return true
+  return false
+end
+
+--- Refuses the `match` at the current token, and skips it: to the `end` that begins a line at its column, or to the end of
+--- the source where none does.
+local function refuse_match(): Ast.Stat
+  local first = S.pos
+  report("match_statement", first, "`match` is not in the grammar")
+  local column = Lexer.x(S.tokens, first)
+  while S.kind ~= "$EOF$" and not (S.text == "end" and begins_line(S.pos) and Lexer.x(S.tokens, S.pos) == column) do
+    advance()
+  end
+  advance()
+  return error_node(first)
 end
 
 local function unexpected_fix(text: string): string
   if text == "end" or text == "else" or text == "elseif" or text == "until" then
     return "delete the `" .. text .. "`, or add what it ends: an `if`, `while`, `for`, `repeat`, `function` or `do`"
-  elseif text == "|" and S.arms > 0 then
-    return "begin each arm of a `match` on a line of its own"
-  elseif text == "|" then
-    return "an arm `|` belongs in a `match ... do` ... `end`; delete it otherwise"
   end
-  return "a statement is a call, an assignment, a `local` or one of `if`, `while`, `for`, `repeat`, `do`, `match`, `return`, `break`, `continue`; delete this or begin the statement with one"
+  return "a statement is a call, an assignment, a `local` or one of `if`, `while`, `for`, `repeat`, `do`, `return`, `break`, `continue`; delete this or begin the statement with one"
 end
 
 parse_statement = function(): Ast.Stat
   local handler = STATEMENT[S.text]
   local stat: Ast.Stat
   local first = S.pos
-  if handler ~= nil and S.kind == "keyword" and not named_as_a_variable() then
+  if at_match() then
+    return refuse_match()
+  elseif handler ~= nil and not named_as_a_variable() then
     stat = handler()
   elseif S.kind == "identifier" and DECL_WORD[S.text] == true and peek_kind(1) == "identifier" then
     report("bare_declaration", first, "`" .. S.text .. " " .. peek_text(1) .. "` declares a type that nothing scopes",
       "write `local " .. S.text .. " " .. peek_text(1) .. "`; a module shares a type by returning it for others to `require`")
     stat = parse_typedecl(first, nil)
-  elseif S.kind == "identifier" or S.text == "(" or (S.kind == "keyword" and RESERVED_NAME[S.text] == true) then
+  elseif S.kind == "identifier" or S.text == "(" then
     stat = parse_expression_statement()
   elseif at_unequal() then
     return skip_junk(first, false)
@@ -3074,8 +2959,7 @@ parse_statement = function(): Ast.Stat
 end
 
 --- The statements of a block up to a token that ends it. `mode` is 0 for a
---- block that `end`, `else`, `elseif` or `until` ends, or in a `match` arm the
---- `|` that begins the next arm, and 2 for the chunk, which only the end of
+--- block that `end`, `else`, `elseif` or `until` ends, and 2 for the chunk, which only the end of
 --- the file ends.
 parse_block = function(mode: integer): Ast.Block
   local first = S.pos
@@ -3115,7 +2999,7 @@ parse_block = function(mode: integer): Ast.Block
     local t = S.text
     if mode == 2 then
       if S.kind == "$EOF$" then break end
-    elseif TERMINATOR[t] == true or arm_bar() then
+    elseif TERMINATOR[t] == true then
       break
     end
     local before = S.pos
@@ -3137,6 +3021,92 @@ parse_block = function(mode: integer): Ast.Block
   return { kind = "Block", id = 0, first = first, last = S.pos, stats = stats, close = S.pos }
 end
 
+--- How many more times the bytes of `text` open a square bracket than close one.
+local function open_brackets(text: string): integer
+  local _, opened = text:gsub("%[", "")
+  local _, closed = text:gsub("%]", "")
+  return opened - closed
+end
+
+--- The `=` signs of the long bracket that the `]` token `i` begins to close (`]]` or `]=]`), or nil where it begins none.
+local function closes_long(tokens: Lexer.Tokens, i: integer): string?
+  local signs = 0
+  for j = i + 1, Lexer.count(tokens) - 1 do
+    local token = Lexer.text(tokens, j)
+    -- A space or a comment between them ends it.
+    if Lexer.offset(tokens, j) ~= Lexer.offset(tokens, i) + 1 + signs then return nil end
+    if token == "]" then return ("="):rep(signs) end
+    if token:find("^=+$") == nil then return nil end
+    signs = signs + #token
+  end
+  return nil
+end
+
+--- The error of a long string that ended at a closing bracket within the text it was to hold, where `errors`, those of
+--- the text `tokens` are of, in source order, come after one: what follows the string is then read as code, and each
+--- error in it says nothing of the cause. Such a string holds an opening bracket that it does not close, and a closing
+--- bracket like its own, which closes nothing after the string, stands after it, past the first of those errors. Nil where
+--- there is none.
+local function ended_early(tokens: Lexer.Tokens, name: string, errors: {Parser.Error}): Parser.Error?
+  local latest = errors[#errors]
+  if latest == nil then return nil end
+  -- The strings that may have ended early and have met no bracket that was to end them, by their `=` signs, and the `[`
+  -- tokens that are open. Each string and each `[` is put in and taken out once, so the time grows with the text alone.
+  local waiting: mut {string: mut {integer}} = {}
+  local open: mut {integer} = {}
+  local first, stray = 0, 0
+  -- Where the last error up to the token is, and the number of the next.
+  local told, next_error = 0, 1
+  for i, kind in ipairs(tokens.kind) do
+    local token = tokens.text[i] or ""
+    if kind == "string" and Lexer.offset(tokens, i) <= latest.offset and Lexer.long(tokens, i) and open_brackets(token) >= 2 then
+      local equals = token:match("^%[(=*)%[") or ""
+      local list = waiting[equals] or {}
+      list[#list + 1] = i
+      waiting[equals] = list
+    elseif token == "[" then
+      open[#open + 1] = i
+    elseif token == "]" then
+      -- It closes nothing after a string that stands after the `[` it closes.
+      local opened = table.remove(open) or 0
+      local equals = closes_long(tokens, i)
+      local list = if equals ~= nil then waiting[equals] else nil end
+      while next_error <= #errors and errors[next_error]!.offset <= Lexer.offset(tokens, i) do
+        told = errors[next_error]!.offset
+        next_error = next_error + 1
+      end
+      while list ~= nil and (list[#list] or 0) > opened do
+        local at = table.remove(list) or 0
+        if told > Lexer.offset(tokens, at) and (first == 0 or at < first) then
+          first, stray = at, i
+        end
+      end
+    end
+  end
+  if first == 0 then return nil end
+  local equals = Lexer.text(tokens, first):match("^%[(=*)%[") or ""
+  local place, last = Lexer.place(tokens, first), tostring(Lexer.y(tokens, stray))
+  -- The shortest bracket that the text does not hold.
+  local held: mut {string} = { table.concat(tokens.text, "", first, stray) }
+  for i = first + 1, stray do
+    for _, comment in ipairs(tokens.comments[i] or {}) do
+      held[#held + 1] = comment.text
+    end
+  end
+  local text = table.concat(held, "\n")
+  local more = equals .. "="
+  while text:find("]" .. more .. "]", 1, true) ~= nil do
+    more = more .. "="
+  end
+  return {
+    filename = name, code = "long_string_ended",
+    msg = "the string that begins here ends at the `]" .. equals .. "]` on line " .. tostring(Lexer.yend(tokens, first)) ..
+      ", within the text it was to hold, and the rest of that text, to line " .. last .. ", is read as code",
+    fix = "write `[" .. more .. "[` here and `]" .. more .. "]` on line " .. last,
+    y = place.y, x = place.x, offset = place.offset, length = #equals + 2, other = Lexer.place(tokens, stray),
+  }
+end
+
 function Parser.parse(lexed: Lexer.Lexed, name: string, dialect: Ast.Dialect): Parser.Parsed
   local tokens = lexed.tokens
   S.tokens = tokens
@@ -3155,11 +3125,7 @@ function Parser.parse(lexed: Lexer.Lexed, name: string, dialect: Ast.Dialect): P
   S.lent_if, S.lent_end = 0, 0
   S.muted = false
   S.nesting = 0
-  S.arms = 0
   S.tables = 0
-  S.arm_from = 1
-  S.scan_at = 1
-  S.scan_depth = 0
   S.depth = 0
   S.loops = {}
   S.loop_base = 0
@@ -3219,6 +3185,20 @@ function Parser.parse(lexed: Lexer.Lexed, name: string, dialect: Ast.Dialect): P
     end
     return tostring(a.code) < tostring(b.code)
   end)
+  local early = ended_early(tokens, name, errors)
+  if early ~= nil then
+    local before: mut {Parser.Error} = {}
+    for _, e in ipairs(errors) do
+      if e.offset < early.offset then before[#before + 1] = e end
+    end
+    -- The statement that holds the string, cut short with it, is told at its first token.
+    local last = before[#before]
+    if last ~= nil and (last.code == "bad_target" or last.code == "not_a_statement") then
+      before[#before] = nil
+    end
+    before[#before + 1] = early
+    errors = before
+  end
   S.tokens, S.kinds, S.texts, S.ys, S.yends, S.last = NO_TOKENS, NO_TOKENS.kind, NO_TOKENS.text, NO_TOKENS.y, NO_TOKENS.yend, 1
   S.errors = {}
   S.loops = {}

@@ -1,0 +1,7 @@
+file: src/lobject.c
+note: Where an integer's text is written (patch/lua/75-integer-text-write.txt).
+--- find
+    len = lua_integer2str(buff, LUA_N2SBUFFSZ, ivalue(obj));
+--- replace
+    len = tostringbuffInteger(ivalue(obj), buff);
+--- end

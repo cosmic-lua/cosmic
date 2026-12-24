@@ -1,0 +1,8 @@
+file: src/lobject.c
+note: Includes core/shortest.h, whose digits `tostring` writes a float with (patch/lua/79-float-text-shortest.txt); internal/build/vendor_libs.zig puts a copy of it on Lua's include path.
+--- find
+#include "lvm.h"
+--- replace
+#include "lvm.h"
+#include "shortest.h"
+--- end

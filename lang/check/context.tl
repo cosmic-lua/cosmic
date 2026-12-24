@@ -217,10 +217,12 @@ local record Edges
   no: Flow.State
 end
 
---- The locals a `local` statement bound to the values of one call that returns one of several lists (`local ok, r =
---- pcall(f)`, or `local v, why = f()` of a call that returns `(T) | (nil, E)`): a test of one that some of the lists fail
+--- The locals a `local` statement or an assignment gave the values of one call that returns one of several lists (`local ok,
+--- r = pcall(f)`, or `v, why = f()` of a call that returns `(T) | (nil, E)`): a test of one that some of the lists fail
 --- leaves the others what the lists that pass it give them.
 local record Tie
+  --- What tells it from every other tie, in the keys of its facts ([`Narrowing.tie_key`]).
+  mark: string
   --- The ids of the locals, in order.
   ids: {integer}
   --- The lists the call may return.
@@ -232,11 +234,10 @@ local record BodyFills
   --- The locals around the function that the body, or a function in it, names.
   names: {integer}
   --- What the body was walked with: the function's own type, which its call may give it, the facts (nil before the first
-  --- walk), and the types and ties of `names`.
+  --- walk), and the types of `names`.
   mut fn: Type
   mut flow: Flow.State?
   mut types: {integer: Type}
-  mut ties: {integer: Tie}
   --- The locals of `names` that had no type yet then, each with the type the body gave it: invalid where it refused it, false
   --- where it gave none.
   mut fills: {integer: Type | false}
@@ -260,6 +261,8 @@ local record Frame
   declared: boolean
   --- The function as the program calls it ([`Boundary`]'s `owner`); "" for the chunk.
   owner: string
+  --- Whether a `return` returned a value where no return list is written: the function's type is then not what was meant.
+  mut unsure: boolean
 end
 
 --- What one `check` holds.
@@ -286,6 +289,8 @@ local record Ctx
   tokens: Lexer.Tokens
   filename: string
   errors: mut {Codes.Error}
+  --- How many of `errors` are in the bodies of functions, where they say nothing of the type of the function.
+  mut body_errors: integer
   vars: mut {integer: Type}
   frames: mut {Frame}
   --- The names of the type parameters of the binders in scope, outermost first, for display, and their bounds.
@@ -326,8 +331,6 @@ local record Ctx
   literals: mut {integer: Decl}
   --- The fields each table literal with a spread copies, by the id of its node.
   spreads: mut {integer: {string}}
-  --- The generic `for` statements that loop over the values of an array, by the id of the statement.
-  lists: mut {integer: boolean}
   --- The record each method call of one of its functions takes, by the id of the call ([`Check.Checked`]'s `receivers`).
   receivers: mut {integer: Decl}
   --- The tests of a record by its tag, by the id of the tested type's node ([`Check.Checked`]'s `tags`).
@@ -425,9 +428,8 @@ local record Ctx
   edges: mut {integer: Edges}
   --- The calls that narrow an argument, by the id of the node.
   guards: mut {integer: Guarded}
-  --- The tie of each local a `local` statement ties to the others ([`Tie`]), by its id. A pass of a loop that makes the
-  --- tie the last one made keeps that table, so the same table is the same tie.
-  ties: mut {integer: Tie}
+  --- The ties each local has been in ([`Tie`]), by its id. The one it is in at a place is the one whose fact stands there.
+  ties: mut {integer: mut {Tie}}
   --- By the id of a function: the locals it reads from outside (named where it is made), and those an assignment may
   --- change after it is made ([`Scopes.Capture.after`]), which no fact of the code around it holds inside it.
   reads: mut {integer: {Scopes.Var}}

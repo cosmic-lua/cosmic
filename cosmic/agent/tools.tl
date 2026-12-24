@@ -30,6 +30,7 @@ local Git = require("cosmic.git")
 local AgentGithub = require("cosmic.agent.github")
 local type AgentEdit = require("cosmic.edit")
 local Json = require("cosmic.json")
+local Policy = require("cosmic.agent.policy")
 local Poll = require("cosmic.poll")
 local RunText = require("cosmic.agent.run_text")
 local Sandbox = require("cosmic.sandbox")
@@ -405,6 +406,18 @@ local function read_alone(context: Tools.Context, name: string): Failure?
   return Failure.new(name .. ": the sandbox lets this session read the working directory alone")
 end
 
+--- The repository around the working directory, for a call the agent's own process serves: refused where it is not that
+--- directory's own ([`Policy.foreign`]).
+local function own_repository(context: Tools.Context, name: string): (Git.Repo) | (nil, Failure)
+  local repo, why = Git.open(context.cwd, { plain = true })
+  if repo == nil then return nil, why end
+  local foreign = Policy.foreign(repo)
+  if foreign ~= nil then
+    return nil, Failure.new(name .. ": the agent does not use this repository: " .. foreign)
+  end
+  return repo
+end
+
 --- What `git.add` or `git.commit` did, for a snippet of `context`, in the agent's own process: the snippet's policy
 --- holds the repository to read alone (cosmic.agent.policy), so that no hook or filter is written there, and the
 --- agent writes for it what cosmic.git writes, running no git program. Refused where the policy does not let the
@@ -414,7 +427,7 @@ local function served_git(context: Tools.Context, name: string, given: {string: 
     (Json.Value) | (nil, Failure)
   local read_only = read_alone(context, name)
   if read_only ~= nil then return nil, read_only end
-  local repo, open_why = Git.open(context.cwd)
+  local repo, open_why = own_repository(context, name)
   if repo == nil then return nil, open_why end
   if name == "git.add" then
     local listed, _ = Json.to_array(given["paths"])
@@ -447,7 +460,7 @@ local function served_github(context: Tools.Context, name: string, given: {strin
   end
   local read_only = read_alone(context, name)
   if read_only ~= nil then return nil, read_only end
-  local repo, open_why = Git.open(context.cwd)
+  local repo, open_why = own_repository(context, name)
   if repo == nil then return nil, open_why end
   local branch = given["branch"]
   if not (branch is string) then return nil, Failure.new(name .. ": the call names no branch") end

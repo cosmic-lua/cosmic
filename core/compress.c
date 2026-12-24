@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "bzip2.h"
 #include "check.h"
 #include "deflate.h"
 #include "fail.h"
@@ -14,6 +15,7 @@
 #include "unzstd.h"
 #include "words.h"
 #include "wuffs.h"
+#include "xz.h"
 
 /* For the *_advanced constructors, which take the allocator below. */
 #define ZSTD_STATIC_LINKING_ONLY
@@ -40,9 +42,12 @@
 #define MAX_ZSTD_LEVEL 19
 #define DEFAULT_ZSTD_LEVEL 3
 
-/* The deflate encoder's levels: those the `gzip` command takes. */
-#define MAX_DEFLATE_LEVEL 9
+/* The levels of the core's own encoders: those the `gzip`, `xz` and `bzip2`
+ * commands take, and what each does when not told. */
+#define MAX_LEVEL 9
 #define DEFAULT_DEFLATE_LEVEL 6
+#define DEFAULT_XZ_LEVEL 6
+#define DEFAULT_BZ2_LEVEL 9
 
 /* The most output one library call is offered at a time, and the size of
  * the scratch buffer a stream owns for it. The library writes there and
@@ -57,7 +62,9 @@ typedef enum {
   OP_BZ2,
   OP_XZ,
   OP_ZSTD,        /* the zstd decoder */
-  OP_ZSTD_ENCODE, /* the zstd encoder */
+  OP_ZSTD_ENCODE, /* the encoders */
+  OP_BZ2_ENCODE,
+  OP_XZ_ENCODE,
 } stream_op;
 
 typedef enum {
@@ -174,10 +181,13 @@ struct stream {
 
   /* Encoder state. */
   cosmic_deflater *deflater;
+  cosmic_bzip2 *bzip2;
+  cosmic_xz *xz;
   ZSTD_CCtx *zc;
   int wrote_header;
   uint32_t enc_sum; /* zlib: the input's Adler-32; gzip: its CRC-32 */
   uint32_t enc_isize;
+  uint64_t size_left; /* xz: how much more input it was told to expect */
 };
 
 /* Where decoded output goes, and how much more of it may go there. */
@@ -269,6 +279,10 @@ static cosmic_deflater *take_deflater (void) {
 static void release (struct stream *s) {
   give_spare(&spare_deflater, s->deflater);
   s->deflater = NULL;
+  cosmic_free(s->bzip2);
+  s->bzip2 = NULL;
+  cosmic_free(s->xz);
+  s->xz = NULL;
   if (s->dec != NULL) {
     cosmic_free(s->dec->work);
     if (s->op == OP_INFLATE) {
@@ -900,12 +914,17 @@ static int inflater (lua_State *L) {
   return 1;
 }
 
+/* The level at `arg`, or `other` where none is given. */
+static int check_level (lua_State *L, int arg, int other) {
+  lua_Integer level = luaL_optinteger(L, arg, other);
+  luaL_argcheck(L, level >= 1 && level <= MAX_LEVEL, arg, "level must be 1 to 9");
+  return (int)level;
+}
+
 static int deflater (lua_State *L) {
   stream_format fmt =
       (stream_format)luaL_checkoption(L, 1, NULL, format_names);
-  lua_Integer level = luaL_optinteger(L, 2, DEFAULT_DEFLATE_LEVEL);
-  luaL_argcheck(L, level >= 1 && level <= MAX_DEFLATE_LEVEL, 2,
-                "level must be 1 to 9");
+  int level = check_level(L, 2, DEFAULT_DEFLATE_LEVEL);
   lua_Integer bits = luaL_optinteger(L, 3, 15);
   luaL_argcheck(L, bits >= 9 && bits <= 15, 3, "window_bits must be 9 to 15");
   struct stream *s = new_stream(L, OP_DEFLATE);
@@ -914,8 +933,34 @@ static int deflater (lua_State *L) {
   if (s->deflater == NULL) {
     return cosmic_failure(L, "compress: out of memory");
   }
-  cosmic_deflate_start(s->deflater, (int)level, (int)bits);
+  cosmic_deflate_start(s->deflater, level, (int)bits);
   s->enc_sum = fmt == FMT_ZLIB ? 1 : 0;
+  return 1;
+}
+
+static int bz2_encoder (lua_State *L) {
+  int level = check_level(L, 1, DEFAULT_BZ2_LEVEL);
+  struct stream *s = new_stream(L, OP_BZ2_ENCODE);
+  s->bzip2 = cosmic_malloc(cosmic_bzip2_size(level));
+  if (s->bzip2 == NULL) return cosmic_failure(L, "compress: out of memory");
+  cosmic_bzip2_start(s->bzip2, level);
+  return 1;
+}
+
+static int xz_encoder (lua_State *L) {
+  int level = check_level(L, 1, DEFAULT_XZ_LEVEL);
+  uint64_t most = COSMIC_XZ_ANY;
+  if (!lua_isnoneornil(L, 2)) {
+    lua_Integer size = luaL_checkinteger(L, 2);
+    luaL_argcheck(L, size >= 0, 2, "size must not be negative");
+    most = (uint64_t)size;
+  }
+  struct stream *s = new_stream(L, OP_XZ_ENCODE);
+  s->size_left = most;
+  /* Its pages stay untouched until the input reaches them. */
+  s->xz = cosmic_calloc(1, cosmic_xz_size(level, most));
+  if (s->xz == NULL) return cosmic_failure(L, "compress: out of memory");
+  cosmic_xz_start(s->xz, level, most);
   return 1;
 }
 
@@ -1008,7 +1053,7 @@ static int zstd_encoder (lua_State *L) {
 
 /* ---- encoder ---- */
 
-/* Appends a piece of a deflate stream to a luaL_Buffer. */
+/* Appends a piece of an encoder's stream to a luaL_Buffer. */
 static bool add_piece (void *out, const void *data, size_t len) {
   luaL_addlstring(out, data, len);
   return true;
@@ -1055,6 +1100,21 @@ static const char *zstd_chunk (struct stream *s, const unsigned char *data,
   }
 }
 
+/* Compresses the `len` bytes at `data` with the core's own xz or bzip2
+ * encoder, and with `finish` ends the stream, appending to `out` what is
+ * ready. Returns NULL, or why it failed. */
+static const char *own_chunk (struct stream *s, const void *data, size_t len,
+                              bool finish, luaL_Buffer *out) {
+  if (s->op == OP_BZ2_ENCODE) {
+    cosmic_bzip2_write(s->bzip2, data, len, finish, add_piece, out);
+    return NULL;
+  }
+  if (len > s->size_left) return "the input is longer than its size";
+  if (s->size_left != COSMIC_XZ_ANY) s->size_left -= len;
+  cosmic_xz_write(s->xz, data, len, finish, add_piece, out);
+  return NULL;
+}
+
 static void push_u32le (luaL_Buffer *out, uint32_t v) {
   unsigned char b[4] = {(unsigned char)(v), (unsigned char)(v >> 8),
     (unsigned char)(v >> 16), (unsigned char)(v >> 24)};
@@ -1082,6 +1142,14 @@ static int stream_update (lua_State *L) {
   }
   if (s->op == OP_ZSTD_ENCODE) {
     const char *why = zstd_chunk(s, data, len, ZSTD_e_continue, &out);
+    if (why != NULL) return fail(L, s, &out, why);
+    luaL_pushresult(&out);
+    s->finished = 0;
+    return 1;
+  }
+
+  if (s->op == OP_XZ_ENCODE || s->op == OP_BZ2_ENCODE) {
+    const char *why = own_chunk(s, data, len, false, &out);
     if (why != NULL) return fail(L, s, &out, why);
     luaL_pushresult(&out);
     s->finished = 0;
@@ -1152,6 +1220,13 @@ static int stream_finish (lua_State *L) {
     const char *why =
         zstd_chunk(s, (const unsigned char *)"", 0, ZSTD_e_end, &out);
     if (why != NULL) return fail(L, s, &out, why);
+    release(s);
+    luaL_pushresult(&out);
+    return 1;
+  }
+
+  if (s->op == OP_XZ_ENCODE || s->op == OP_BZ2_ENCODE) {
+    (void)own_chunk(s, "", 0, true, &out); /* no input, so none too long */
     release(s);
     luaL_pushresult(&out);
     return 1;
@@ -1247,6 +1322,7 @@ static const luaL_Reg stream_methods[] = {
 static const luaL_Reg module[] = {
   {"inflater", inflater},     {"deflater", deflater},
   {"xz_decoder", xz_decoder}, {"bz2_decoder", bz2_decoder},
+  {"xz_encoder", xz_encoder}, {"bz2_encoder", bz2_encoder},
   {"zstd_decoder", zstd_decoder}, {"zstd_encoder", zstd_encoder},
   {"crc32", compress_crc32},  {NULL, NULL},
 };

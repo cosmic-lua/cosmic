@@ -216,7 +216,7 @@ local CASES <const>: {Case} = {
   },
   {
     code = "return_unexpected", source = "local function f()\n  return 1\nend\n",
-    msg = "this function returns nothing, and this returns 1 value", fix = "declare the return list: `function f(): T`",
+    msg = "this function returns nothing, and this returns 1 value", fix = "declare the return list after the parameters: `): integer`, as in `function(): integer return ... end`",
   },
   {
     code = "return_unexpected", source = "local function f(): never\n  return\nend\n",
@@ -625,14 +625,19 @@ local CASES <const>: {Case} = {
     msg = "`c` is variable 3 of a `for`", fix = "name no more variables than the iterator answers",
   },
   {
-    code = "iterator_variables", at = { line = 2, column = 8 },
+    code = "list_loop", at = { line = 2, column = 13 },
     source = "local xs: {string} = {}\nfor i, s in xs do\n  print(i, s)\nend\n",
-    msg = "`s` is variable 2 of a `for` over a list", fix = "write `for s in list do`, or `for i, s in ipairs(list) do`",
+    msg = "`xs` is `{string}`, and a `for` calls what follows `in`", fix = "write `for i, s in ipairs(xs) do`",
+  },
+  {
+    code = "list_loop", at = { line = 2, column = 10 },
+    source = "local xs: {string} = {}\nfor s in xs do\n  print(s:upper())\nend\n",
+    msg = "`xs` is `{string}`, and a `for` calls what follows `in`", fix = "write `for _, s in ipairs(xs) do`, as `cosmic fix` does",
   },
   {
     code = "not_callable", at = { line = 2, column = 10 },
     source = "local m: {string: integer} = {}\nfor k in m do\n  print(k)\nend\n",
-    msg = "`m` is `{string: integer}`, which is no iterator function", fix = "iterate a list with `for x in list do`",
+    msg = "`m` is `{string: integer}`, which is no iterator function", fix = "iterate a list with `ipairs(...)`",
   },
   {
     code = "pattern_malformed", at = { line = 1, column = 24 }, source = "local x = (\"abc\"):find(\"a)\")\nprint(x)\n",
@@ -707,16 +712,6 @@ local CASES <const>: {Case} = {
     code = "assign_repeated", source = "local x = 1\nx, x = 2, 3\n", at = { line = 2, column = 4 },
     msg = "`x` is assigned twice by one statement, and Lua leaves the order of the two open",
     fix = "assign `x` once, or in two statements in the order you mean",
-  },
-  {
-    code = "match_missing", at = { line = 3, column = 1 },
-    source = "local f: function(): integer | string = function() return 1 end\nlocal n = 0\nmatch f() do\n  | integer v then n = v\nend\n",
-    msg = "this `match` takes no arm for `string`, which `f()` may be", fix = "add the arm `| string v then ...`",
-  },
-  {
-    code = "match_redundant",
-    source = "local f: function(): integer | string = function() return 1 end\nmatch f() do\n  | integer v then print(v)\n  | integer w then print(w)\n  | string s then print(s)\nend\n",
-    msg = "this arm never runs: the arms before it take every `integer`", fix = "delete the arm, or test a type the arms before it leave",
   },
   {
     code = "unchecked_binding", source = "local sys = require(\"cosmic.sys\")\n", at = { line = 1, column = 13 },
@@ -818,6 +813,51 @@ local function test_a_number_as_a_condition_is_told_to_be_removed_or_declared_op
 end
 
 --- The `mut` that makes the elements of a field writable stands before its type, not before its name.
+--- The fix of a value returned with no return list, of an argument that may be nil and of `or` with another type is what to
+--- write, and a program that writes it is taken.
+local function test_a_fix_shows_the_whole_of_what_to_write()
+  local get = "local function get(s: string): (string) | (nil, integer)\n  if s == \"\" then return nil, 1 end\n  return s\nend\n"
+  local calls: {{string}} = {
+    { "return 1, \"x\"", "(integer, string)" }, { "return get(\"a\")", "(string) | (nil, integer)" }, { "return get(\"a\")!", "string" },
+  }
+  for _, case in ipairs(calls) do
+    local body, list = case[1]!, case[2]!
+    local fix = first_error(get .. "print(pcall(function() " .. body .. " end))\n", "return_unexpected").fix
+    assert(has(fix, "as in `function(): " .. list .. " return ... end`"), fix)
+    local taken = Programs.codes(Programs.run(get .. "print(pcall(function(): " .. list .. " " .. body .. " end))\n"))
+    assert(taken == "", taken .. " of " .. list)
+  end
+  local lists = "local lists: mut {string: mut {integer}} = {}\n"
+  local field = first_error(lists .. "table.insert(lists[\"a\"], 1)\n", "overload_none").fix
+  assert(has(field, "argument 1, `lists[\"a\"]`, may be nil") and has(field, "`local v = lists[\"a\"]`, then `if v ~= nil then`"), field)
+  assert(Programs.codes(Programs.run(lists .. "local v = lists[\"a\"]\nif v ~= nil then\n  table.insert(v, 1)\nend\n")) == "")
+  local named = first_error(lists .. "local v = lists[\"a\"]\ntable.insert(v, 1)\n", "overload_none").fix
+  assert(has(named, "test it first (`if v ~= nil then`)"), named)
+  -- A test of a local that a function assigns narrows nothing.
+  local held = first_error("local xs: mut {integer}? = nil\nlocal function s() xs = {} end\ns()\ntable.insert(xs, 1)\n", "overload_none").fix
+  assert(has(held, "`local v = xs`"), held)
+  -- An argument of another type is refused for that, nil or not.
+  local other = first_error("local function f(s: string?)\n  table.insert(s, 1)\nend\nprint(f)\n", "overload_none").fix
+  assert(not has(other, "may be nil"), other)
+  local mixed = "local record Null end\nlocal NULL: Null = {}\nlocal function f(s: string?): string | Null\n  return "
+  local either = first_error(mixed .. "s or NULL\nend\nprint(f)\n", "or_mix").fix
+  assert(has(either, "`if s ~= nil then s else NULL end`"), either)
+  assert(Programs.codes(Programs.run(mixed .. "if s ~= nil then s else NULL end\nend\nprint(f)\n")) == "")
+  -- What no test narrows is bound first, and a value with no type from its place gets one.
+  local count = "local function count(): integer?\n  return nil\nend\n"
+  local bound = first_error(count .. "local n: integer | string = count() or \"none\"\nprint(n)\n", "or_mix").fix
+  assert(has(bound, "(`local v = count()`) and write the test: `if v ~= nil then v else \"none\" end`"), bound)
+  assert(Programs.codes(Programs.run(count .. "local v = count()\nlocal n: integer | string = if v ~= nil then v else \"none\" end\nprint(n)\n")) == "")
+  local printed = first_error(count .. "local n = count()\nprint(n or \"none\")\n", "or_mix").fix
+  local typed = printed:match("write the test: `(.*)`$") or ""
+  assert(has(typed, "local w: ") and Programs.codes(Programs.run(count .. "local n = count()\n" .. typed .. "\nprint(w)\n")) == "", printed)
+  -- A module and a call that never returns have no return list to write.
+  for _, body in ipairs({ "return string", "return {string}", "return error(\"x\")" }) do
+    local plain = first_error("print(pcall(function() " .. body .. " end))\n", "return_unexpected").fix
+    assert(has(plain, "`function f(): T`"), plain)
+  end
+end
+
 local function test_a_view_held_by_a_field_is_told_the_whole_declaration_of_the_field()
   local function fix(fields: string, body: string, code: Codes.Code): string
     return first_error("local record Room\n  " .. fields .. "\nend\nlocal function f(r: Room)\n  " .. body .. "\nend\n", code).fix
@@ -2043,9 +2083,8 @@ local function test_an_append_in_a_statement_that_calls_stands_only_for_a_table_
   -- a loop over the local as a list reads it as `ipairs` does, and lets it out no more
   local looped = "local out: mut {string} = {}\nlocal ys: mut {string} = {}\n"
   assert(holes(calls .. looped .. "for _, s in ipairs(out) do\n  ys[#ys + 1] = s\nend\nout[#out + 1] = text(1)\n") == "")
-  assert(holes(calls .. looped .. "for s in out do\n  ys[#ys + 1] = s\nend\nout[#out + 1] = text(1)\n") == "")
-  assert(holes(calls .. escapes .. "for s in out do\n  keep[1] = out\nend\nout[#out + 1] = text(1)\n") == "array_hole")
-  assert(holes(calls .. looped .. "for s in (out) do\n  ys[#ys + 1] = s\nend\nout[#out + 1] = text(1)\n") == "array_hole")
+  assert(holes(calls .. escapes .. "for _, s in ipairs(out) do\n  keep[1] = out\nend\nout[#out + 1] = text(1)\n") == "array_hole")
+  assert(holes(calls .. looped .. "for _, s in ipairs((out)) do\n  ys[#ys + 1] = s\nend\nout[#out + 1] = text(1)\n") == "array_hole")
   -- one let out after the write, and outside any loop that holds it, is not yet out when the write runs
   assert(holes(calls .. escapes .. "out[#out + 1] = text(1)\nkeep[1] = out\n") == "")
   -- a read of the table by the code of the statement reaches it in the call that may shorten it
@@ -3235,8 +3274,8 @@ local function test_a_generic_for_holds_what_it_passes_its_iterator_to_the_param
   local function loop(over: string): string
     return "for x in " .. over .. " do\n  print(x)\nend\n"
   end
-  for source in { count .. loop("count, 3, 0"),
-      loop("coroutine.wrap(function() coroutine.yield(1) end)"), loop("(\"a b\"):gmatch(\"%a\")") } do
+  for _, source in ipairs({ count .. loop("count, 3, 0"),
+      loop("coroutine.wrap(function() coroutine.yield(1) end)"), loop("(\"a b\"):gmatch(\"%a\")") }) do
     assert(codes_of(source) == "", codes_of(source) .. " in\n" .. source)
   end
   for source, msg in pairs({

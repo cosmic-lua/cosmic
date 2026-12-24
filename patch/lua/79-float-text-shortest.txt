@@ -1,0 +1,24 @@
+file: src/lobject.c
+note: A float that 15 digits say exactly is written from its shortest digits, not by snprintf and a read back: those are the digits "%.15g" writes, less its zeros at the end. What "%.15g" writes with an exponent, and a float that needs more digits (which "%.17g" writes, not always the shortest), an infinity and NaN still go to snprintf, so every float's text is as it was.
+--- find
+static int tostringbuffFloat (lua_Number n, char *buff) {
+  /* first conversion */
+--- replace
+static int tostringbuffFloat (lua_Number n, char *buff) {
+  if (n - n == 0) {  /* finite? */
+    char digits[COSMIC_SHORTEST_DIGITS];
+    int point, used = 0, i;
+    int count = cosmic_shortest_digits(n, digits, &point);
+    if (count <= 15 && point > -4 && point <= 15) {
+      if (signbit(n)) buff[used++] = '-';
+      if (point <= 0) buff[used++] = '0';
+      for (i = 0; i < point; i++) buff[used++] = (i < count) ? digits[i] : '0';
+      buff[used++] = lua_getlocaledecpoint();
+      for (i = point; i < 0; i++) buff[used++] = '0';
+      if (point >= count) buff[used++] = '0';
+      for (i = (point > 0) ? point : 0; i < count; i++) buff[used++] = digits[i];
+      return used;
+    }
+  }
+  /* first conversion */
+--- end

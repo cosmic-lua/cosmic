@@ -126,8 +126,7 @@ n=2 many
   [`cosmic.child`].
 - There is no `goto`: write `continue`. There are no globals, no long
   comments and no call of a bare string (`f "x"`).
-- `match`, `is`, `as`, `mut`, `continue`, `global`, `asserts` and
-  `userdata` are not names of variables.
+- `global` is not the name of a variable, as in Lua 5.5.
 
 [`cosmic.child`]: ../../cosmic/child/init.tl
 [`cosmic.fs`]: ../../cosmic/fs.tl

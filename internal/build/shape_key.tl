@@ -17,7 +17,7 @@
 --- digest; a lexical error by its code, message and fix, so that a long comment, which the grammar refuses and the check
 --- of the lexer counts, is held for what it is.
 local Ast = require("lang.ast")
-local Hash = require("cosmic.hash")
+local Digests = require("internal.cosmic.digests")
 local Lexer = require("lang.lexer")
 local Parser = require("lang.parser")
 
@@ -99,7 +99,7 @@ local function digest_of(tokens: Lexer.Tokens, skipped: {integer: boolean}, requ
   for _, e in ipairs(errors) do
     parts[#parts + 1] = "error " .. e.code .. "\0" .. e.msg .. "\0" .. e.fix
   end
-  return Hash.hex_sha256(table.concat(parts, "\n"))
+  return Digests.hex_sha256(table.concat(parts, "\n"))
 end
 
 function ShapeKey.digest(text: string, name: string): string
@@ -504,7 +504,7 @@ function ShapeKey.reads(chunk: Ast.Chunk): string
         end
       end
     end
-    return table.concat({ "p", called, Hash.hex_sha256(table.concat(texts, "\n")), listed(inside, " "),
+    return table.concat({ "p", called, Digests.hex_sha256(table.concat(texts, "\n")), listed(inside, " "),
       listed(outside, "\t") }, "\t")
   end
   local unnamed: mut {Part} = {}

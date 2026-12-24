@@ -239,7 +239,7 @@ end
 local UNDECLARED_RETURN_FIX <const> = "declare the return list: `function f(): T`"
 Operands.UNDECLARED_RETURN_FIX = UNDECLARED_RETURN_FIX
 
-local UNDECLARED_CALL_FIX <const> = UNDECLARED_RETURN_FIX .. "; where a function that answers nothing is wanted, write the call as " ..
+local UNDECLARED_CALL_FIX <const> = "; where a function that answers nothing is wanted, write the call as " ..
   "a statement, with no `return`"
 Operands.UNDECLARED_CALL_FIX = UNDECLARED_CALL_FIX
 

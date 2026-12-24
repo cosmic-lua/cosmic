@@ -123,7 +123,9 @@
 --- capped as .git is, so git status and diff work as in a plain
 --- checkout. Each is granted only as git links them: the gitdir is
 --- <common>/worktrees/<name>, and its gitdir file names this .git back;
---- anything else grants nothing.
+--- anything else grants nothing, and Host.git's add, commit and push
+--- refuse a repository that does not name this directory back
+--- ([`Policy.foreign`]).
 ---
 --- What git runs or reads beyond a .git is read alone too, where the
 --- working directory holds it: the directory `core.hooksPath` names
@@ -1204,6 +1206,80 @@ local function whole_from(root: string, path: string): string
   return if path:sub(1, 1) == "/" then path else root .. "/" .. path end
 end
 
+--- What in the git directory `dir` may lead a write elsewhere, or nil: a link git would write through (a name in it but
+--- `hooks`, one in its `objects`, any beneath its `refs` and `logs`), or a directory of those that cannot be listed.
+local function leads_out(dir: string): string?
+  local stack: mut {string} = { "" }
+  while #stack > 0 do
+    local at = assert(table.remove(stack))
+    local entries, why, errno = sys.readdir(dir .. at)
+    if entries == nil and errno ~= sys.ENOENT then
+      return dir .. at .. " cannot be listed (" .. tostring(why) .. "): make it readable"
+    end
+    for name, kind in pairs(entries or {}) do
+      local path = at .. "/" .. name
+      if kind == "link" and path ~= "/hooks" then
+        return dir .. path .. " is a symbolic link, which may lead to another repository: put what it leads to in its place"
+      end
+      if kind == "dir" and (path == "/objects" or path == "/refs" or path == "/logs" or at:find("^/refs") ~= nil or
+          at:find("^/logs") ~= nil) then
+        stack[#stack + 1] = path
+      end
+    end
+  end
+  return nil
+end
+
+--- Why the agent's own process does not write `repo`, and how a person mends it; nil where it does. It writes one git
+--- set up for its worktree: the worktree's `.git` directory, or one outside the worktree that names it back, a linked
+--- worktree's by its gitdir file ([`worktree_dirs`]), any other's (a submodule's) by core.worktree. Nor may it hold
+--- what leads a write elsewhere ([`leads_out`]). It judges the directories `repo` uses, not what `.git` reads as here.
+function Policy.foreign(repo: Git.Repo): string?
+  local root, dotgit = repo.worktree, repo.worktree .. "/.git"
+  local st, _ = sys.lstat(dotgit)
+  if st ~= nil and st.kind == "link" then
+    return dotgit .. " is a symbolic link: replace it with a .git file that holds \"gitdir: \" and the path it leads to"
+  end
+  local here, _ = sys.realpath(root)
+  local gitdir, _ = sys.realpath(repo.gitdir)
+  local common, _ = sys.realpath(repo.commondir)
+  -- [`Git.open`] gives both by their real names: another now means that one was changed since.
+  if here == nil or gitdir == nil or common == nil or gitdir ~= repo.gitdir or common ~= repo.commondir then
+    return repo.gitdir .. " was moved or replaced: try again"
+  end
+  local plain = gitdir == here .. "/.git"
+  if plain and common ~= gitdir then
+    return dotgit .. "/commondir names another repository's directory, as git writes it in a linked worktree alone: " ..
+      "remove it, or make the worktree with git worktree add"
+  end
+  if not plain then
+    if Fs.within(gitdir, here) then
+      return dotgit .. " names " .. gitdir .. ", which the commands run here may change: move it out of " .. root
+    end
+    if common ~= gitdir then
+      local named = worktree_dirs(root)
+      if named[1] ~= gitdir or named[2] ~= common then
+        return dotgit .. " names " .. gitdir .. ", a linked worktree's directory whose gitdir file does not name " ..
+          root .. ": run git worktree repair in " .. root
+      end
+    else
+      -- [`Git.open`] has held the value git reads to the worktree; either file is the repository's own.
+      local config, _ = Git.config_paths({ gitdir .. "/config", gitdir .. "/config.worktree" })
+      local trees: {string} = if config ~= nil then config.worktrees else {} end
+      local named = false
+      for _, tree in ipairs(trees) do
+        local back, _ = sys.realpath(whole_from(gitdir, tree))
+        if back == here then named = true end
+      end
+      if not named then
+        return dotgit .. " names " .. gitdir .. ", whose core.worktree does not name " .. root ..
+          ": where it is this directory's repository, run git config core.worktree " .. root .. " there"
+      end
+    end
+  end
+  return leads_out(gitdir) or leads_out(common)
+end
+
 --- What a link that leads to a path to grant is held to
 --- ([`PlantedLink.walk`]): the working directory `root` and the kept home,
 --- which an earlier run may have written whatever this one's mode is, and
@@ -1780,24 +1856,29 @@ function Policy.session(tools: Sandbox.Policy, session: Policy.Session): Sandbox
     for _, target in ipairs(Sandbox.connects(policy)) do
       grants[#grants + 1] = { connect = target }
     end
+    -- The relay of the server's own sandbox makes a credential's requests, through the session's; the agent, which
+    -- starts it, holds the value.
+    for _, held_back in ipairs(Sandbox.credentials(policy)) do
+      grants[#grants + 1] = { connect = held_back.host .. ":443" }
+    end
     for _, profile in ipairs(Sandbox.profiles(policy)) do
       grants[#grants + 1] = { profile = profile }
     end
   end
   -- The working directory's own repository, which a cap holds the tools
   -- to read, the agent itself still writes: it serves Host.git's add and
-  -- commit there. Of another one, below it, the agent has what the grants
-  -- above say, and reads it where none reaches (its .git may name a
-  -- directory anywhere), since the tools' policy, made again in here,
-  -- holds it by its name. A cap of rx (the agent's program, a hooks
+  -- commit there, unless it is another directory's ([`Policy.foreign`]).
+  -- Of one below it, the agent has what the grants above say, and reads
+  -- it where none reaches (its .git may name a directory anywhere), since
+  -- the tools' policy, made again in here, holds it by its name. A cap of rx (the agent's program, a hooks
   -- directory) holds the agent and its servers too: it has no cause to
   -- write those, and from inside its own root it may not see the config
   -- that names one.
   local dotgit = reached(session.work) .. "/.git"
-  local own: mut {string: boolean} = { [dotgit] = true, [reached(dotgit)] = true }
-  for _, dir in ipairs(linked_of(dotgit).dirs) do
-    local real, _ = sys.realpath(dir)
-    if real ~= nil then own[real] = true end
+  local own: mut {string: boolean} = {}
+  local repo, _ = Git.open(session.work, { plain = true })
+  if repo ~= nil and repo.worktree .. "/.git" == dotgit and Policy.foreign(repo) == nil then
+    own[dotgit], own[reached(repo.gitdir)], own[reached(repo.commondir)] = true, true, true
   end
   local given: mut {string} = {}
   for _, g in ipairs(grants) do

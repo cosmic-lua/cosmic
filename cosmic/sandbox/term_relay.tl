@@ -161,6 +161,9 @@ local record Terminal
   watches?: {Watch}
   --- What the caller asks on the terminal, where `input` is one (nil for nothing): see [`Questions`].
   questions?: Questions
+  --- The guard of a caller that has more to do once the run has ended (nil for none): a signal it caught before this
+  --- run's own opened fails the run, of kind "cancelled", and one that comes later is passed on, and seen by both.
+  caller?: Signal.Guard
 end
 
 local record TermRelay
@@ -361,6 +364,11 @@ function TermRelay.run(argv: {string}, opts: Child.Options, terminal?: Terminal)
   local opened, guard_why = Signal.guard()
   if opened == nil then return nil, Failure.new("terminal: " .. tostring(guard_why)) end
   local guard <close> = opened
+  -- One the caller's guard caught before this one opened is seen by it alone.
+  local caller = if terminal ~= nil then terminal.caller else nil end
+  if caller ~= nil and caller:cancelled() ~= 0 then
+    return nil, Failure.cancelled("terminal: cancelled by a signal")
+  end
   local started, start_why = Child.start_on_pty(argv, opts, pty)
   if started == nil then
     if start_why.kind == "cancelled" then return nil, Failure.cancelled() end

@@ -1,9 +1,7 @@
 cosmic/clock.tl
-cosmic/codec.tl
 cosmic/env.tl
 cosmic/failure.tl
 cosmic/fs.tl
-cosmic/hash.tl
 cosmic/sqlite.tl
 cosmic/string.tl
 internal/build/analysis_schema.tl
@@ -16,6 +14,7 @@ internal/build/seed.tl
 internal/build/source_parse.tl
 internal/build/test_names.tl
 internal/build/withheld.tl
+internal/cosmic/digests.tl
 internal/cosmic/library_names.tl
 internal/cosmic/waits.tl
 lang/ast.tl

@@ -106,6 +106,23 @@
 --- process's `https_proxy` is set, the relay connects through it, and says
 --- so once, when it starts.
 ---
+--- `--credential NAME@HOST` lets the program use a secret that it never
+--- holds. NAME is a variable of this process's environment. The program's
+--- own NAME is a placeholder. Give the program `http://HOST` as its base
+--- URL. The relay sends each such request over TLS to HOST, and puts the
+--- secret in the placeholder's place, in an `Authorization` or
+--- `X-Api-Key` header. No other host gets the secret. Name a host that does
+--- not show the credentials it is sent: the relay hides a whole secret in a
+--- reply, not a part of one. `--connect` is not
+--- needed, and `https://HOST` stays closed without it. The program must
+--- use the proxy variables for `http://` URLs, as curl, git, npm, pip and
+--- node do. pip needs `--trusted-host HOST` too. gh always uses
+--- `https://`, so it cannot use this. A link in a reply's body stays
+--- `https://`: `--connect HOST:443` opens it, without the secret.
+---
+---     cosmic sandbox --system --credential GH_TOKEN@api.github.com -- \
+---       sh -c 'curl -H "Authorization: Bearer $GH_TOKEN" http://api.github.com/user'
+---
 --- `--connect` also takes nodes of a tailnet: `tag:db:5432`,
 --- `user:will@example.com:*`. Tailscale on this machine says which nodes
 --- those are, and the machine's network carries the connections. With
@@ -229,6 +246,7 @@ local command: Flags.Command = {
     ["--promise"] = { value = "name", about = "a system call it may make: fork, jit, fattr, nest or setid" },
     ["--network"] = { about = "reach any host, through the relay, as --connect '*:*' does" },
     ["--connect"] = { value = "host:port", about = "a host it may reach, through a relay (Linux only)" },
+    ["--credential"] = { value = "name@host", about = "use this variable's secret at one host, over http://, unseen" },
     ["--tailnet-node"] = { value = "dir", about = "reach the --connect targets of a tailnet as a node of it, its keys here" },
     ["--loopback"] = { value = "addr", about = "an address of 127/8 it uses in its own network" },
     ["--env"] = { value = "name", about = "pass this variable through from the environment" },

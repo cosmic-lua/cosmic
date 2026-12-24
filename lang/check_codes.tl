@@ -80,10 +80,6 @@ local record Codes
     "failure_ignored"
     -- a call of the library that does nothing but answer a value, as a statement that drops it
     "value_unused"
-    -- a type the value of a `match` may have that no arm takes
-    "match_missing"
-    -- a `match` arm no value reaches
-    "match_redundant"
     -- more or fewer values than names or targets
     "value_count"
     -- `...` in a function that has no rest parameter
@@ -166,6 +162,8 @@ local record Codes
     "iterator_extra"
     -- a generic `for` that names more variables than its iterator returns values
     "iterator_variables"
+    -- `for x in list do`, with no `ipairs`
+    "list_loop"
     -- a literal pattern, replacement, format or key table of the string library that Lua raises on
     "pattern_malformed"
     "format_malformed"
@@ -486,18 +484,6 @@ Codes.catalog = {
       "is made to raise (`local _ = s:rep(n)`)",
   },
   {
-    code = "match_missing", rule = "a `match` takes every value",
-    why = "the arms of a `match` cover the types the value may have exactly, so exhaustiveness is checked in one place " ..
-      "and a case left out is found where the `match` is written and not when the program meets it",
-    fix = "add the arm that takes the type: `| T v then ...`, or `| _ then ...` for every value the arms leave",
-  },
-  {
-    code = "match_redundant", rule = "a `match` takes every value",
-    why = "an arm runs only for a type no arm before it takes, so an arm that takes nothing, or only what an earlier arm " ..
-      "takes, can never run",
-    fix = "delete the arm, or test a type the arms before it leave",
-  },
-  {
     code = "value_count", rule = "a name has a value",
     why = "a name given fewer values than it needs would be nil at run time, and a value no name takes is dropped",
     fix = "give <count> values, or remove the names or values left over",
@@ -737,6 +723,11 @@ Codes.catalog = {
     code = "iterator_variables", rule = "calls take the arguments the function declares",
     why = "a generic `for` binds the values its iterator answers, so a variable past them is always nil",
     fix = "name no more variables than the iterator answers values",
+  },
+  {
+    code = "list_loop", rule = "calls take the arguments the function declares",
+    why = "a generic `for` calls the value after `in` for each step, and a list cannot be called: Lua raises there",
+    fix = "write `for _, x in ipairs(<list>) do`, as `cosmic fix` does",
   },
   {
     code = "pattern_malformed", rule = "literals of the string library are read",

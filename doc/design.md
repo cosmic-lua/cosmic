@@ -241,9 +241,10 @@ every test. the others run only the tests whose sandboxed verdict does
 not stand from an earlier run ([`ci/orchestration.tl`]'s
 `stands`).
 
-zig ships no address sanitizer runtime for any target. whether an
-address-sanitized job runs on a real clang, outside the pinned
-toolchain, is open
+`bin/zig build sanitized -Daddress-sanitizer=<runtime>` builds the checked
+core with AddressSanitizer too, on x86_64 Linux. zig ships no runtime for
+it, so the core links clang's, and glibc with it. the weekly fuzz run
+uses that core, and no release takes a byte from it
 ([0005](decisions/0005-memory-safety-lane.md)). intended: a `cosmic-debug` asset,
 the sanitized build, is published beside the release. it waits for a
 way to distribute one fat, cross-platform debug build. being unstripped, it
@@ -269,11 +270,11 @@ native, per target:
 - sha1dc for SHA-1 with collision detection, as git names objects.
 - Wuffs to read deflate, zlib, xz, bzip2, PNG and JPEG and to hash
   CRC-32. its C is generated from a language whose compiler proves that
-  no index leaves its bounds. it has no encoders, so nothing writes xz
-  or bzip2.
-- the core's own deflate compressor ([`core/deflate.c`]), which writes
-  zlib, gzip, zip and PNG.
-- zstd both ways, and yyjson for JSON.
+  no index leaves its bounds. it has no encoders.
+- the core's own compressors: deflate ([`core/deflate.c`]), which writes
+  zlib, gzip, zip and PNG, xz ([`core/xz.c`]) and bzip2
+  ([`core/bzip2.c`]).
+- zstd both ways, and yyjson to print a float.
 - mimalloc as the Linux cores' malloc: zig's libc malloc keeps every
   page it has used, and mimalloc returns freed pages to the kernel.
 - the core's own regex engine ([`cosmic.regex`]).
@@ -366,12 +367,14 @@ exists.
 
 - DNS starts in C on the second half of that rule. c-ares is fuzzed
   upstream (OSS-Fuzz). HTTP is Teal, over [`cosmic.net`].
-- JSON starts in C on the same half. every program that talks to a
-  service parses it. yyjson is fuzzed upstream (OSS-Fuzz) and keeps
-  64-bit integers exact. it reads RFC 8259, unless a caller names
-  JSON5 for the one read. yyjson reads. the core's own C walks the
-  document into Lua values and writes JSON back, with yyjson printing
-  each float's shortest form.
+- JSON is read by the core's own reader, written in Wuffs
+  ([`core/jsontape.wuffs`]), on the first half: every program that talks
+  to a service parses it. it reads RFC 8259, unless a caller names JSON5
+  for the one read, and keeps 64-bit integers exact. it writes tokens on
+  a tape of 16 KB, as often as a text fills it, and the core's C makes
+  the Lua values, so that no document stands beside them however large
+  the text is. it takes about the time yyjson took (0.86 to 1.13 of it,
+  over 13 documents). yyjson still prints each float's shortest form.
 - The Protocol Buffers wire format moved to C on both halves. take an
   845-byte message of a hundred fields. a decoder written by hand on the
   Teal reader took 180 µs, and takes 35 µs on the core's. the same
@@ -391,6 +394,15 @@ exists.
   types: the reader passes over a document type that names a file, and
   refuses one that holds declarations. so no text can expand, and no
   limit on expansion is needed.
+- the tokens of HTML (its tags, text and comments) are found by the
+  core's own Wuffs ([`core/tags.wuffs`]), on both halves: a page comes
+  from anywhere, and it is read a byte at a time by rules with some 80
+  states and 2,125 named characters. every text has tokens, so nothing
+  is refused. the tree they make is Teal's to build
+  ([`cosmic.html.tree`]), by the HTML standard's own steps, and Teal
+  says how the text after a tag is read. its limit is on work, not on
+  size or depth: those steps can take time that grows with the square
+  of the text, and a real page takes under one step a byte.
 - JSON's fractured layout ([`Json.TextLayout`]) is the core's own C
   on the first half alone, a pass over every byte of a large text.
   written in Teal, the layout took 3.1 s on a 10 MB document, and a
@@ -1435,9 +1447,13 @@ generator writes what the release's does. it fails, naming the files,
 unless `lang/SEED_DIFFERS` lists them (one path a line) as declared to
 differ: a generator change ahead of the pin. a file listed that does
 not differ fails too, unless `COSMIC_BOOTSTRAP` names the seed instead
-of the pin. the sources are in the compiler's identity, and so in
-every compile's key. they are also in the tool's boot hash, so an edit
-to one boots the tool.
+of the pin. the sources that are not the standard library's (but the entry,
+[`internal/build/seed.tl`]) are in the compiler's identity, and so in
+every compile's key. they are also in the tool's image hash, so an
+edit to one boots the tool. a file of the standard library that the
+seed lists is not, so an edit to its code only rebuilds the tool: the
+running tool compiles the file, and the new tool writes itself once
+more.
 
 the grammar is Teal's, made smaller and explicit.
 
@@ -1479,7 +1495,6 @@ optional, `any`, a type variable with no bound, or a union with one,
 may be nil. a bounded type variable never is, `T is Some` among them.
 a test of any local of `local v, why = f()` for its truth or against
 `nil`, `true` or `false` narrows the others.
-`match` takes a value apart by its type and no call by its lists.
 
 such a call is no statement, and is given to no single name that
 nothing reads (`local _ = f()`, `failure_ignored`). its values are
@@ -1812,7 +1827,11 @@ Landlock's port rule has no address. so "only the proxy's port"
 reaches any host on that port, and no Landlock ABI or seccomp filter
 can close it. a policy's `{ connect = "host:port" }` grants hold
 per-host rules instead, on both OSes. a child's start runs a network
-relay that connects only to the hosts they grant ([`Child.start`]). a caller who needs
+relay that connects only to the hosts they grant ([`Child.start`]). a
+`{ credential = "NAME", host = "host" }` grant has the relay make a
+program's plain requests to one host itself, over TLS, with a secret the
+program does not hold. the relay does not end the program's own TLS, so
+a program that sends only `https://`, as gh does, cannot use one. a caller who needs
 more takes the Linux extension below, or a container.
 
 on Linux, a grant covers every file beneath its path, and Landlock
@@ -2121,7 +2140,9 @@ with the status `proposed`.
 [`ci/place_tree.tl`]: ../ci/place_tree.tl
 [`core/bigint.c`]: ../core/bigint.c
 [`core/bridge.lua`]: ../core/bridge.lua
+[`core/bzip2.c`]: ../core/bzip2.c
 [`core/deflate.c`]: ../core/deflate.c
+[`core/xz.c`]: ../core/xz.c
 [`core/trust.c`]: ../core/trust.c
 [`core/unzstd.c`]: ../core/unzstd.c
 [`core/process.h`]: ../core/process.h
@@ -2193,8 +2214,10 @@ with the status `proposed`.
 [`core/delta.wuffs`]: ../core/delta.wuffs
 [`core/fields.wuffs`]: ../core/fields.wuffs
 [`core/hpack.wuffs`]: ../core/hpack.wuffs
+[`core/jsontape.wuffs`]: ../core/jsontape.wuffs
 [`core/lexer.c`]: ../core/lexer.c
 [`core/protobuf.wuffs`]: ../core/protobuf.wuffs
+[`core/tags.wuffs`]: ../core/tags.wuffs
 [`core/xml.c`]: ../core/xml.c
 [`core/xml.wuffs`]: ../core/xml.wuffs
 [`cosmic.cbor`]: ../cosmic/cbor.tl
@@ -2207,6 +2230,7 @@ with the status `proposed`.
 [`cosmic.errno`]: ../cosmic/errno.tl
 [`cosmic.failure`]: ../cosmic/failure.tl
 [`cosmic.flags`]: ../cosmic/flags.tl
+[`cosmic.html.tree`]: ../cosmic/html/tree.tl
 [`cosmic.html`]: ../cosmic/html.tl
 [`cosmic.http.h1`]: ../cosmic/http/h1.tl
 [`cosmic.http.server`]: ../cosmic/http/server.tl
@@ -2254,6 +2278,7 @@ with the status `proposed`.
 [`internal/build/embed.tl`]: ../internal/build/embed.tl
 [`internal/build/markers.tl`]: ../internal/build/markers.tl
 [`internal/build/positions.tl`]: ../internal/build/positions.tl
+[`internal/build/seed.tl`]: ../internal/build/seed.tl
 [`internal/build/vendor_libs.zig`]: ../internal/build/vendor_libs.zig
 [`Json.TextLayout`]: ../cosmic/json.tl
 [`lang.boundary_checks`]: ../lang/boundary_checks.tl

@@ -26,7 +26,9 @@ these are not defended against:
   `isolate` is set and the kernel is Linux 5.17 or later, and memory:
   `limits.memory_bytes` and `limits.cpu_percent` hold the processes of a
   sandbox together where cosmic may make a cgroup for it. the relay that
-  serves `connect` is outside both.
+  serves `connect` is outside both, and so are the reserved huge pages of
+  a file that a grant reaches in a hugetlbfs mount, or of a descriptor the
+  sandbox is handed (the filter refuses the others).
 
 ## the sandbox
 
@@ -47,6 +49,14 @@ that this host cannot hold fails the start.
   is not checked. the relay may ask the caller about a target that no grant
   names (`ask_connect`): a yes opens that host and port as a grant of the
   name does, and the same address checks hold.
+- **credentials**: a `credential` grant names a variable of the caller
+  and one host. the program gets a placeholder. the relay sends the
+  program's plain request over TLS to that host alone, and puts the
+  secret in the placeholder's place in an `Authorization` or `X-Api-Key`
+  header ([`internal/cosmic/relay_credential.tl`]). it follows no
+  redirect, and puts the placeholder back where a reply holds the
+  secret. how a reply is cut in pieces tells the program nothing of the
+  secret.
 - **environment and descriptors**: it gets the variables and descriptors
   the start gives it, and no others. what a descriptor names is reached
   whatever the grants say.
@@ -72,6 +82,13 @@ parts of a policy that a running process can take on. `cosmic run` and
   by skipping those bytes as TLS records. so it does not see an upgrade
   such as STARTTLS, and it cuts a plaintext connection whose bytes hold a
   whole hello at such a place.
+- **a credential's host is trusted with it.** a program may do at that
+  host all that the secret allows, such as make a new token there. a
+  host that itself shows a part of the secret, or another form of it than
+  its text or base64 (JSON escapes, hex), gives it to the program. so
+  grant one to a host that shows no credential it is sent, as a debug
+  page or a log does. other programs of
+  the caller's user may read it from the caller's own environment.
 - **an upstream proxy resolves names itself.** where the caller sets
   `https_proxy`, the relay connects to that proxy, and cannot check the
   address a name leads to. a grant of `*` may then reach the hosts of
@@ -209,8 +226,8 @@ a fault in any of these breaks a promise above.
   [`doc/crypto.md`] says the core computes itself.
 - **the core's C, and the libraries in it**: Lua, SQLite and the
   parsers. they have the program's full rights. the build checks them
-  for undefined behavior, but no address sanitizer runs
-  ([0005](decisions/0005-memory-safety-lane.md)).
+  for undefined behavior. AddressSanitizer checks them only for the inputs
+  of the weekly fuzz run ([0005](decisions/0005-memory-safety-lane.md)).
 - **the declarations of the C functions** (`internal/cosmic/*.d.tl`).
   the checker takes their types as true. a test holds their names to
   what the core registers, not their signatures
@@ -249,12 +266,13 @@ cosmic test --list internal/build/declared_key_test.tl internal/build/shared_ver
 - **parsers**: more than 250 fuzz properties ([`cosmic.fuzz`]), most of
   them of code that reads untrusted bytes.
   [`.github/workflows/fuzz.yml`] runs them weekly, on a core built with
-  undefined-behavior checks.
+  undefined-behavior checks. it also runs those that reach the core's C
+  on a core built with AddressSanitizer.
 
 the tests that apply a Seatbelt profile run only on macOS, which no
 train tests. CI's daily run holds main to them, on the verdicts that
 stand. a change to the sandbox asks for a macOS run before it lands
-([`doc/contributing.md`]).
+([`doc/landing.md`]).
 
 [`.github/workflows/fuzz.yml`]: ../.github/workflows/fuzz.yml
 [`bin/zig.pin`]: ../bin/zig.pin
@@ -268,11 +286,12 @@ stand. a change to the sandbox asks for a macOS run before it lands
 [`cosmic.sandbox`]: ../cosmic/sandbox/init.tl
 [`cosmic.tailnet`]: ../cosmic/tailnet/init.tl
 [`cosmic/sandbox/policy.tl`]: ../cosmic/sandbox/policy.tl
-[`doc/contributing.md`]: contributing.md
 [`doc/crypto.md`]: crypto.md
 [`doc/design.md`]: design.md
+[`doc/landing.md`]: landing.md
 [`HeldRun.run`]: ../cosmic/sandbox/held_run.tl
 [`Http.minimal_roots`]: ../cosmic/http/init.tl
 [`internal/build/declared_key.tl`]: ../internal/build/declared_key.tl
+[`internal/cosmic/relay_credential.tl`]: ../internal/cosmic/relay_credential.tl
 [`internal/cosmic/relay_server.tl`]: ../internal/cosmic/relay_server.tl
 [`Sandbox.restrict`]: ../cosmic/sandbox/init.tl

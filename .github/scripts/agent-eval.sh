@@ -19,7 +19,7 @@
 # runs, the guide's transcripts and main's other runs in the job's log.
 #
 # The `tree-` steps run eval/tree with `cosmic agent` on two commits of main, EVAL_OLD and EVAL_NEW: EVAL_TASKS,
-# EVAL_REPS, at most EVAL_USD. Its runs last longer than an access token, so eval/signer.tl signs their requests in.
+# EVAL_REPS, at most EVAL_USD. EVAL_RUNNER claude has Claude Code work in the second arm. Its runs last longer than an access token, so eval/signer.tl signs their requests in.
 # `tree-gather` prints runs.db in the log too, as base64 of gzip, so that the parts of a round can be put together.
 set -eu
 # A runner's steps run with umask 0, which bin/cosmic refuses for its build directory.
@@ -47,6 +47,21 @@ refuse() {
 
 # The most one run may spend, in dollars.
 RUN_USD=0.25
+
+# Claude Code, as npm serves it: its version, and the digest of its package for this platform.
+CLAUDE_VERSION=2.1.357
+CLAUDE_SHA256=d6171f94a00222373b9d7ee93b5c052f1d89776c0b549e55e286626a1c430c56
+
+# Puts Claude Code in /usr/local/bin, on the PATH of a round. No script of the package runs.
+install_claude() {
+  package=claude-code-linux-x64
+  curl -fsSL --retry 3 -o "$EVAL_DIR/claude.tgz" \
+    "https://registry.npmjs.org/@anthropic-ai/$package/-/$package-$CLAUDE_VERSION.tgz"
+  echo "$CLAUDE_SHA256  $EVAL_DIR/claude.tgz" | sha256sum -c -
+  sudo tar -xzf "$EVAL_DIR/claude.tgz" -C /usr/local/bin --no-same-owner --strip-components=1 package/claude
+  rm "$EVAL_DIR/claude.tgz"
+  /usr/local/bin/claude --version
+}
 
 tree() {
   eval/tree --arm "old=$EVAL_OLD" --arm "new=$EVAL_NEW" --out "$EVAL_DIR/tree" --tasks "$EVAL_TASKS" "$@"
@@ -143,16 +158,28 @@ tree-prepare)
   for commit in "$EVAL_OLD" "$EVAL_NEW"; do
     # A model is asked in what these commits hold, so they are main's.
     git merge-base --is-ancestor "$commit" HEAD || refuse "not a commit of main: $commit"
-    # Before #6287 an agent counted a long prompt at a fifth of its price, and passed its limit.
-    git merge-base --is-ancestor d4ae3077 "$commit" || refuse "older than #6287, which holds a run to its limit: $commit"
+    # The last of the tasks to land, which an older tree does not hold. Before #6287, older still, an agent counted a long
+    # prompt at a fifth of its price, and passed its limit.
+    git merge-base --is-ancestor 7a1280ae "$commit" || refuse "older than #6391, which a task undoes: $commit"
   done
+  case $EVAL_RUNNER in
+  agent) ;;
+  claude)
+    mkdir -p "$EVAL_DIR"
+    install_claude
+    ;;
+  *) refuse "runner is agent or claude" ;;
+  esac
   # 1 is a task that is unfit, which no arm runs, and a crash's too: the round prepares what is missing.
   tree --prepare || [ $? -eq 1 ]
   ;;
 tree-round)
   export PATH=/usr/local/bin:/usr/bin:/bin
   status=0
-  tree --model haiku --reps "$EVAL_REPS" --run-usd "$RUN_USD" --round-usd "$EVAL_USD" --timeout 1200 || status=$?
+  # Each agent's own default for Haiku, said so that the round notes it.
+  effort=low
+  [ "$EVAL_RUNNER" = agent ] || effort=medium
+  tree --runner "new=$EVAL_RUNNER" --effort old=low --effort "new=$effort" --model haiku --reps "$EVAL_REPS" --run-usd "$RUN_USD" --round-usd "$EVAL_USD" --timeout 1200 || status=$?
   # 1 is a crash's too, which leaves no report.
   if [ "$status" -gt 1 ] || ! [ -s "$EVAL_DIR/tree/report.md" ]; then
     echo "agent-eval.sh: the round is not whole (exit $status)" >&2
@@ -173,6 +200,12 @@ tree-gather)
     slot=${db#"$EVAL_DIR/tree/slots/"}
     mkdir -p "$results/unfinished/${slot%%/*}"
     cp "$db" "$results/unfinished/${slot%%/*}/"
+  done
+  for transcripts in "$EVAL_DIR"/tree/slots/*/home/.cache/cosmic/agent/home/.claude/projects; do
+    [ -d "$transcripts" ] || continue
+    slot=${transcripts#"$EVAL_DIR/tree/slots/"}
+    mkdir -p "$results/unfinished/${slot%%/*}"
+    cp -R "$transcripts" "$results/unfinished/${slot%%/*}/"
   done
   drop_tokens "$results"
   stop=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')

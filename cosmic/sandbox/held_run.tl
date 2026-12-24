@@ -30,7 +30,7 @@
 ---
 --- SIGHUP, SIGINT and SIGTERM sent to this process are passed on to the program, which decides what they mean (a session
 --- stops a tool, and goes on); a second one ends it. Under a guard of the caller's the first ends the program, and is
---- left to that guard. The run ends with the program, and returns its [`Child.Result`].
+--- left to that guard, unless the caller asks that it is passed on. The run ends with the program, and returns its [`Child.Result`].
 ---
 ---     local HeldRun = require("cosmic.sandbox.held_run")
 ---     local policy: Sandbox.Policy = { isolate = { "file" }, grants = { { profile = "system" }, { calls = "nest" } } }
@@ -50,6 +50,13 @@ local sys = require("cosmic.sys")
 local process = require("internal.cosmic.process")
 
 local record HeldRun
+  --- How a run takes the signals that a guard of its caller's catches ([`HeldRun.run`]).
+  record Signals
+    --- The guard; with none, the run opens one of its own.
+    caller?: Signal.Guard
+    --- Whether a signal that comes as the program runs is passed on to it, rather than ending it, with no terminal too.
+    passes?: boolean
+  end
 end
 
 --- The longest a run with no terminal goes without a look for its program's end and a signal to pass on. It looks more
@@ -294,10 +301,10 @@ local function copied_until(began: integer, timeout_ns: integer, late: boolean):
 end
 
 --- Ends `plumbing` once the program has ended: its input is copied no further, and each output is copied to its
---- pipe's end, or until `limit`, whoever still holds the pipe. Where this task is cancelled, or `caller` catches a
---- signal, the copies end there, and the Failure says so. What a pipe holds at such an end is still copied, as far as
+--- pipe's end, or until `limit`, whoever still holds the pipe. Where this task is cancelled, or `signalled` says that
+--- a signal came, the copies end there, and the Failure says so. What a pipe holds at such an end is still copied, as far as
 --- it goes in one turn.
-local function unplumb(plumbing: Plumbing, limit?: integer, caller?: Signal.Guard): Failure?
+local function unplumb(plumbing: Plumbing, limit?: integer, signalled?: function(): boolean): Failure?
   release(plumbing)
   for _, copy in ipairs(plumbing.copies) do
     if copy.inward then close_copy(copy) end
@@ -316,8 +323,8 @@ local function unplumb(plumbing: Plumbing, limit?: integer, caller?: Signal.Guar
     local left = if limit ~= nil then Clock.ceil(limit - Clock.monotonic_ns(), Clock.ms(1)) else nil end
     local over = left ~= nil and left <= 0
     local cut: Failure? = nil
-    if caller ~= nil then
-      if caller:cancelled() ~= 0 then cut = Failure.cancelled("held run: cancelled by a signal") end
+    if signalled ~= nil then
+      if signalled() then cut = Failure.cancelled("held run: cancelled by a signal") end
       left = math.min(left or POLL_MS, POLL_MS)
     end
     if not over and cut == nil then
@@ -432,11 +439,13 @@ end
 --- `questions` are put to the person at the terminal meanwhile ([`TermRelay.Questions`]), where standard input is
 --- one: `start`'s `ask_connect` may wait for an answer.
 ---
---- With `caller`, a guard of the caller's, a signal it has caught, before the start included, ends the child, or the
---- copying of its output once it has ended, gives a Failure of kind "cancelled", and stays the guard's to tell. It is
---- for a run with no terminal, whose relay passes each signal on.
+--- With a `caller` of `by` ([`HeldRun.Signals`]), a guard of the caller's, a signal it has caught, before the start
+--- included, ends the child, or the copying of its output once it has ended, gives a Failure of kind "cancelled", and
+--- stays the guard's to tell. On a terminal, or with `passes`, that is so only of a signal from before the start or
+--- after the program's end: one that comes as it runs is passed on, as with no guard, and `caller` has seen it too.
 function HeldRun.run(argv: {string}, start: Child.Options, questions?: TermRelay.Questions,
-                     caller?: Signal.Guard): (Child.Result) | (nil, Failure)
+                     by?: HeldRun.Signals): (Child.Result) | (nil, Failure)
+  local caller = if by ~= nil then by.caller else nil end
   if start.stdin ~= nil or start.stdout ~= nil or start.stderr ~= nil or start.input ~= nil then
     return nil, Failure.new("held run: start: the program's standard streams are this process's, so its options name none")
   end
@@ -447,7 +456,7 @@ function HeldRun.run(argv: {string}, start: Child.Options, questions?: TermRelay
   -- The relay's decision lines, where they would go to a terminal the relay may not hold.
   local notes: mut {integer}? = nil
   if terminal and start.relay_log == "inherit" and policy ~= nil and
-      (#Sandbox.connects(policy) > 0 or start.ask_connect ~= nil) and sys.isatty(2) then
+      (Sandbox.relayed(policy) or start.ask_connect ~= nil) and sys.isatty(2) then
     local made, why = notes_pipe()
     if made == nil then return nil, Failure.new("held run: start: the relay's log: " .. why) end
     notes = made
@@ -478,9 +487,13 @@ function HeldRun.run(argv: {string}, start: Child.Options, questions?: TermRelay
         ready = function(_: integer) step(copy) end }
     end
     local result, trouble = TermRelay.run(argv, options, { input = 0, output = 1, error = 2, watches = watches,
-      questions = questions,
+      questions = questions, caller = caller,
       notes = if notes ~= nil then notes[1] else nil end })
-    local cut = unplumb(plumbing, copied_until(began, start.timeout_ns, result == nil or result.timed_out == true))
+    -- One passed on has ended the run, or will end this process: what is written is copied a little longer, no more.
+    local passed = caller ~= nil and caller:cancelled() ~= 0
+    local over = result == nil or result.timed_out == true or passed
+    local cut = unplumb(plumbing, copied_until(began, start.timeout_ns, over),
+      if caller ~= nil and not passed then function(): boolean return caller:cancelled() ~= 0 end else nil end)
     if result == nil then
       if trouble.kind == "cancelled" then return nil, trouble end
       return nil, Failure.new("held run: start: " .. tostring(trouble))
@@ -490,13 +503,22 @@ function HeldRun.run(argv: {string}, start: Child.Options, questions?: TermRelay
   end
   -- A process with no descriptor left for a guard runs without one.
   local guard: Signal.Guard? = nil
-  if caller == nil then
+  if caller == nil or (by ~= nil and by.passes == true) then
     local opened, _ = Signal.guard()
     guard = opened
   end
   local _guard_held <close> = Defer.new(function()
     if guard ~= nil then local _, _ = guard:close() end
   end)
+  -- One the caller's guard caught before this one opened is seen by it alone.
+  if caller ~= nil and caller:cancelled() ~= 0 then
+    return nil, Failure.cancelled("held run: cancelled by a signal")
+  end
+  --- Whether `caller` caught a signal that this run's own guard, where it has one, did not pass on.
+  local function signalled(): boolean
+    if caller == nil then return false end
+    return caller:count() > (if guard ~= nil then guard:count() else 0 end)
+  end
   local started, trouble = Child.start(argv, options)
   if started == nil then return nil, Failure.within(trouble, "held run: start") end
   local handle <close> = started
@@ -517,7 +539,7 @@ function HeldRun.run(argv: {string}, start: Child.Options, questions?: TermRelay
       result = state.result
       break
     end
-    if caller ~= nil and caller:cancelled() ~= 0 then
+    if signalled() then
       why = Failure.cancelled("held run: cancelled by a signal")
       local _, _ = handle:close()
       break
@@ -555,7 +577,7 @@ function HeldRun.run(argv: {string}, start: Child.Options, questions?: TermRelay
   end
   if guard ~= nil then local _, _ = guard:release() end
   local late = result == nil or result.timed_out == true
-  local cut = unplumb(plumbing, copied_until(began, start.timeout_ns, late), if late then nil else caller end)
+  local cut = unplumb(plumbing, copied_until(began, start.timeout_ns, late), if late or caller == nil then nil else signalled end)
   if why ~= nil and why.kind == "cancelled" then return nil, why end
   if cut ~= nil then return nil, cut end
   if result == nil then

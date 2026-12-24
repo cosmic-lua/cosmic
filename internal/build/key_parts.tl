@@ -132,7 +132,7 @@ local compiler_readers <const>: {string} = {
 ---
 --- - `compiler`: held by the tool's own value in the key (`compiler`).
 --- - `image_hash`: the digest of the core's inputs and the compiler's
----   seed files ([`internal.build.identity`]), which an edit to a seed file moves.
+---   seed files ([`internal.build.identity`]), which an edit to a seed file moves, but to one of the standard library.
 ---   A closure store carries it, and a sealed database copies it, only
 ---   for a closure that holds a reader ([`internal.build.closure_store`]'s
 ---   `address`). The store's value comes from the projection and the

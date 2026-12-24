@@ -227,18 +227,13 @@ function Unfilled.asked_of_body(ctx: Ctx, fn_id: integer, ft: Type, body: Ast.Bl
   end
   local asked = ctx.body_fills[fn_id]
   if asked == nil then
-    asked = { names = names_of(ctx, body), fn = ft, flow = nil, types = {}, ties = {}, fills = {} }
+    asked = { names = names_of(ctx, body), fn = ft, flow = nil, types = {}, fills = {} }
     ctx.body_fills[fn_id] = asked
   end
   local types: mut {integer: Type} = {}
-  local ties: mut {integer: Context.Tie} = {}
   local open: mut {integer} = {}
   for _, id in ipairs(asked.names) do
     types[id] = ctx.vars[id] or ctx.invalid
-    local tie = ctx.ties[id]
-    if tie ~= nil then
-      ties[id] = tie
-    end
     if ctx.unfilled[id] ~= nil then
       open[#open + 1] = id
     end
@@ -249,7 +244,7 @@ function Unfilled.asked_of_body(ctx: Ctx, fn_id: integer, ft: Type, body: Ast.Bl
   local flow = asked.flow
   local known = asked.fn == ft and flow ~= nil and Flow.same(flow, ctx.flow)
   for _, id in ipairs(asked.names) do
-    known = known and asked.types[id] == types[id] and asked.ties[id] == ties[id] and (ctx.unfilled[id] ~= nil) == (asked.fills[id] ~= nil)
+    known = known and asked.types[id] == types[id] and (ctx.unfilled[id] ~= nil) == (asked.fills[id] ~= nil)
   end
   if known then
     for _, id in ipairs(open) do
@@ -271,7 +266,7 @@ function Unfilled.asked_of_body(ctx: Ctx, fn_id: integer, ft: Type, body: Ast.Bl
     local t = ctx.vars[id]
     fills[id] = if ctx.unfilled[id] == nil and t ~= nil then t else false end
   end
-  asked.fn, asked.flow, asked.types, asked.ties, asked.fills = ft, before, types, ties, fills
+  asked.fn, asked.flow, asked.types, asked.fills = ft, before, types, fills
 end
 
 --- Holds the unfilled local `id` at the type `t` while the values of its first store are checked; [`Unfilled.release`]

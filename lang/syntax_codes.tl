@@ -37,6 +37,8 @@ local record SyntaxCodes
     "label_or_goto" "long_comment" "unterminated_long_comment"
     "digit_separator" "hex_float" "malformed_number" "unterminated_string"
     "unterminated_long_string" "bad_escape" "stray_byte" "invalid_utf8"
+    -- a long string ended by a closing bracket within the text it was to hold
+    "long_string_ended"
     -- a `;` between the items of a table, which `,` separates
     "semicolon"
     -- a reserved word where a name stands
@@ -73,21 +75,21 @@ local record SyntaxCodes
     -- a tuple type, a bare `function` type,
     -- `metamethod`, several supertypes, a type parameter on a function
     -- literal, an attribute that is not `const` or `close`
-    "mut_needs_collection" "string_call" "variadic_type" "optional_type" "tuple_type" "readonly_field"
+    "mut_needs_collection" "string_call" "call_on_new_line" "variadic_type" "optional_type" "tuple_type" "readonly_field"
     "bare_function_type" "metamethod" "several_supers"
     "generic_function_literal" "bad_attribute"
     -- `f<T>(x)`, a call with a type argument; a record type in braces whose key is no name, or names a field twice
     "type_argument" "inline_record"
-    -- an `if` expression with no `else`; a `match` arm that is a list of values
-    "if_needs_else" "match_value_list"
+    -- an `if` expression with no `else`
+    "if_needs_else"
     -- a method whose first parameter is not `self`, and a method named as if outside its class
     "method_needs_self" "method_path"
     -- a second `<close>` local in one declaration
     "close_repeated"
     -- a comma with nothing after it in a list of parameters
     "trailing_comma"
-    -- a `match` arm after one that every value matches
-    "unreachable_arm"
+    -- `match v do | T x then ... end`, a statement that was in the grammar
+    "match_statement"
     -- `obj:goto()`, a method call by a word Lua 5.5 reserves
     "reserved_method"
     -- a suffix on what is not a name or a parenthesis
@@ -225,6 +227,12 @@ SyntaxCodes.lexer = {
 }
 
 SyntaxCodes.parser = {
+  {
+    code = "long_string_ended", rule = GRAMMAR,
+    why = "a long string ends at the first closing bracket of its level, so a text that holds one (a file's text with a " ..
+      "`[[ ... ]]` in it) is cut short there, and the rest of it is read as code",
+    fix = "write the outer string with a bracket that its text does not hold: `[=[ ... ]=]`",
+  },
   {
     code = "semicolon", rule = LEFT_OUT,
     why = "the items of a table are separated by `,`, so a `;` there is a second spelling of what is already written; " ..
@@ -379,6 +387,11 @@ SyntaxCodes.parser = {
     fix = "put the string in parentheses: `<callee>(<string>)`",
   },
   {
+    code = "call_on_new_line", rule = LEFT_OUT,
+    why = "Lua reads a `(` that begins a line after a name, a call or a `)` as a call of it, where the line looks like a statement of its own",
+    fix = "for the call, write the `(` on the line where `<value>` ends; for a statement of its own, end the one before it with `;`",
+  },
+  {
     code = "variadic_type", rule = LEFT_OUT,
     why = "a rest parameter is written `...: T`, one spelling, so `T...` is not a second",
     fix = "write the rest parameter `...: <type>`",
@@ -443,13 +456,6 @@ SyntaxCodes.parser = {
     fix = "write `else <value>` before `end`; to run statements on a condition, write an `if` statement",
   },
   {
-    code = "match_value_list", rule = GRAMMAR,
-    why = "a `match` takes a value apart by its type; the lists of values a call may answer are told apart by a test of " ..
-      "the first, which narrows the others",
-    fix = "bind the values and test the first: `local ok, v = pcall(f)`, then `if ok then ... else ... end`, or `local v, why = f()`, " ..
-      "then `if v == nil then ... end`",
-  },
-  {
     code = "method_needs_self", rule = GRAMMAR,
     why = "a method of a class takes its receiver as `self`, without a type, so a caller reads it as `obj:name()`",
     fix = "write `function <name>(self, ...)`",
@@ -470,9 +476,10 @@ SyntaxCodes.parser = {
     fix = "delete the `,` before the closer",
   },
   {
-    code = "unreachable_arm", rule = GRAMMAR,
-    why = "an arm after one that matches every value never runs",
-    fix = "delete the arm, or move the arm that matches every value (`| _ then`) to the end",
+    code = "match_statement", rule = LEFT_OUT,
+    why = "an `if` says the same: `v is T` narrows `v` in its branch, and a function whose every branch returns is refused " ..
+      "where a type or an enum member has none",
+    fix = "write `if v is T then ... elseif v is U then ... end`, or test the tag (`v.kind == \"a\"`)",
   },
   {
     code = "reserved_method", rule = GRAMMAR,

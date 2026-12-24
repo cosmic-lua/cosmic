@@ -42,15 +42,19 @@ TreeTasks.all = {
       "levels inside `from` copies its own copy again and again, until a path is too long, and leaves the deep tree " ..
       "behind. It must copy `from` once: the copy holds `from` as it was, without the copy itself. A copy that an " ..
       "earlier call left inside `from` is an ordinary directory, and is copied." },
-  { name = "tree-long-length", landed = "c86e717f", about = "A response with `Content-Length: 99999999999999999999` " ..
-      "hangs its reader: each `read` of the body takes no byte, and the caller's loop never ends. The body must be read " ..
-      "as far as it goes, and the read after that must fail as it does for any body that is cut short. " ..
-      "`read(math.maxinteger)` on a reader of `Stream.prepend` has the same fault: it must give what is left of the " ..
-      "prefix, and the next one what comes after." },
-  { name = "tree-kept-connection", landed = "3740b24b", about = "A connection that a request's own `dial` function " ..
-      "opened is kept for later requests of the same `Poll.run` alone. Once that run has ended, nothing can use the " ..
-      "connection, and it stays open all the same. Close it when its run ends. Within the run it is still kept, and the " ..
-      "connections that cosmic dialed itself, which later runs may use, stay open." },
+  { name = "tree-ignore-stars", landed = "7a1280ae", about = "cosmic.git reads odd patterns of a `.gitignore` or " ..
+      "`.gitattributes` line otherwise than git. A run of three stars or more that slashes or the pattern's ends bound " ..
+      "must span directories as `**` does: `d/***/x` takes `d/x` and `d/a/b/x`. A pattern that is anchored (it has a `/` " ..
+      "before its end) is compared byte for byte up to its first special character (`*`, `?`, `[` or a backslash), and " ..
+      "only the rest is a glob, whose stars are then at its start: `a**/y` takes `ay` and `ab/c/y`, and not `b/y`, while " ..
+      "`/s**` takes `sa` and what is in it. Where git ignores case, so does the first part. A pattern with no `/` stays " ..
+      "a glob of the last name. A backslash that ends a pattern matches nothing." },
+  { name = "tree-diff-names", landed = "f48895a3", about = "`diff` of a cosmic.git repository writes a file's name as it " ..
+      "is, so a name with a newline forges a line of the diff. Write names as git does, on the `diff --git`, `---`, " ..
+      "`+++` and `Binary files` lines. A name that holds a control byte, a double quote, a backslash or, unless the " ..
+      "repository's `core.quotePath` is false, a byte past ASCII is in double quotes with its `a/` or `b/`, and those " ..
+      "bytes are escaped as in C: `\\a \\b \\t \\n \\v \\f \\r`, `\\\"` and `\\\\`, and three octal digits for any " ..
+      "other. On the `---` and `+++` lines alone, a tab follows a name that holds a space. `/dev/null` stays as it is." },
   { name = "tree-bounded-array", landed = "0bc668df", about = "In a generic function whose type parameter has a bound " ..
       "that is never nil (`T is Some`, `K is Key`), the checker takes an element of a `{T}` as one that may be nil where " ..
       "it knows better for a `{integer}`: `xs[i]` in `for i = 1, #xs do`, `xs[2]` after `if #xs >= 2 then`, also where " ..

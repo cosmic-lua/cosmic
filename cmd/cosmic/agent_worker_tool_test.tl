@@ -1203,6 +1203,55 @@ local function test_a_snippet_checks_a_file_it_wrote_without_running_it()
   worker_close(w)
 end
 
+--- Host.check lays out a Teal file that passes, as `cosmic check .` wants it, and leaves one it refuses as it was
+--- written, a file it cannot write too; and it holds a file to the contracts that a check of its tree does.
+local function test_a_snippet_check_lays_a_file_out_and_holds_it_to_its_trees_contracts()
+  local w = set_of_worker()
+  local dir = Fs.mkdtemp("agent-worker-")!
+  local top = dir .. "/top.tl"
+  local loose = "local xs = {1, 2}\nfor _, x in ipairs(xs) do print(x) end\n"
+  local laid = "local xs = { 1, 2 }\nfor _, x in ipairs(xs) do\n  print(x)\nend\n"
+  Fs.write(top, loose)!
+  local good = run(w, "Host.check(\"top.tl\")\nreturn { passed = true }\n", nil, dir)
+  assert(good["ok"] == true, shown(good))
+  assert(Fs.read(top)! == laid, Fs.read(top)!)
+  Fs.write(top, loose .. "local s: string = 1\nprint(s)\n")!
+  local bad = run(w, "Host.check(\"top.tl\")\n", nil, dir)
+  assert(bad["ok"] ~= true, shown(bad))
+  assert(Fs.read(top)! == loose .. "local s: string = 1\nprint(s)\n", Fs.read(top)!)
+  Fs.remove(top)!
+  Fs.write(dir .. "/target.tl", loose)!
+  Fs.symlink("target.tl", top)!
+  local linked = run(w, "Host.check(\"top.tl\")\nreturn { passed = true }\n", nil, dir)
+  assert(linked["ok"] == true, shown(linked))
+  assert(Fs.read(dir .. "/target.tl")! == loose, Fs.read(dir .. "/target.tl")!)
+  Fs.write(dir .. "/half.tl", "local function half(n: integer): integer?, string?\n  if n % 2 ~= 0 then return nil, \"odd\" end\n" ..
+      "  return n // 2, nil\nend\n\nprint(half(4))\n")!
+  local held = run(w, "Host.check(\"half.tl\")\n", nil, dir)
+  assert(held["ok"] ~= true and tostring(held["error"]):find("(reason_not_string)", 1, true) ~= nil, shown(held))
+  worker_close(w)
+end
+
+--- A snippet that mends a module and requires it is refused for the module as it was: the refusal says so, and what to do.
+local function test_a_snippet_that_mends_a_module_and_requires_it_is_told_to_mend_it_first()
+  local w = set_of_worker()
+  local dir = Fs.mkdtemp("agent-worker-")!
+  local bad = "local record Lib\n  n: integer\nend\n\nLib.n = \"one\"\n\nreturn Lib\n"
+  Fs.write(dir .. "/lib.tl", bad)!
+  local mend = "Host.edit(\"lib.tl\", { { old = \"\\\"one\\\"\", new = \"1\" } })\n"
+  local use = "local Lib = require(\"lib\")\nreturn { n = Lib.n }\n"
+  local both = shown(run(w, mend .. use, nil, dir))
+  assert(both:find("lib.tl is checked as it was before this snippet", 1, true) ~= nil and
+      Fs.read(dir .. "/lib.tl")! == bad, both)
+  local alone = shown(run(w, use, nil, dir))
+  assert(alone:find("(not_assignable)", 1, true) ~= nil and alone:find("before this snippet", 1, true) == nil, alone)
+  local mended = run(w, mend .. "return { done = true }\n", nil, dir)
+  assert(mended["ok"] == true, shown(mended))
+  local used = run(w, use, nil, dir)
+  assert(used["ok"] == true, shown(used))
+  worker_close(w)
+end
+
 --- A --modules tree the worker cannot read says so in a refusal, with its reason, rather than only that it holds no
 --- module of the name; the --grant that reopens it is named for a tree outside the working directory only, which the
 --- sandbox always grants.

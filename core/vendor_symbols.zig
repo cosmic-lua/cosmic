@@ -468,6 +468,7 @@ pub const used = [_][]const u8{
     "bn_mod_sub_consttime",
     "bn_mul_consttime",
     "bn_uadd_consttime",
+    "cosmic_shortest_digits",
     "cosmic_simdutf_base64",
     "cosmic_simdutf_is_utf8",
     "cosmic_simdutf_unbase64",
@@ -614,7 +615,6 @@ pub const used = [_][]const u8{
     "wuffs_private_impl__pixel_format__bits_per_channel",
     "wuffs_xz__decoder__initialize",
     "wuffs_zlib__decoder__initialize",
-    "yyjson_read_opts",
     "yyjson_write_number",
 };
 

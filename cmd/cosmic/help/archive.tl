@@ -22,7 +22,8 @@
 --- - `extract` reads the format from the file's first bytes, not its
 ---   name: zip, tar, or tar under gzip, xz, bzip2 or zstd.
 --- - `create` picks the format from the extension of out: `.zip`;
----   `.tar.gz` or `.tgz`; `.tar.zst` or `.tzst`; or `.tar`.
+---   `.tar.gz` or `.tgz`; `.tar.zst` or `.tzst`; `.tar.xz` or `.txz`;
+---   `.tar.bz2`, `.tbz2` or `.tbz`; or `.tar`.
 ---
 --- Extracting safely ([`Archive.extract`]):
 ---
@@ -81,7 +82,7 @@ local command: Flags.Command = {
     create = {
       about = "pack paths into an archive of the kind its name says",
       usage = "[--force] [--reproducible] <out.tar.gz|out.tgz|out.tar.zst|out.tzst|" ..
-        "out.tar|out.zip> <path>...",
+        "out.tar.xz|out.txz|out.tar.bz2|out.tbz2|out.tar|out.zip> <path>...",
       spec = {
         ["--force"] = { about = "replace an existing file" },
         ["--reproducible"] = { about = "fix every modification time, so the same tree packs alike" },

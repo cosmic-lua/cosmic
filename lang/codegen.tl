@@ -30,11 +30,8 @@
 --- A `continue` is `goto continue`, and the loop around it ends with `::continue::` on the line of its `end`
 --- (or of its `until`), so that no line of the program moves.
 ---
---- A loop over an array (`for x in xs do`, or over a call of the global `ipairs`) is a numeric `for` that ends at the
+--- A loop over a call of the global `ipairs` is a numeric `for` that ends at the
 --- first nil, in a `do` block that holds the array: it calls no iterator for an element.
----
---- A `match` is plain Lua: its value is held in a local of a `do` block, and
---- each arm is an `if` on the type of that value that binds the arm's name.
 ---
 --- * A `class` is its method table, which is also the metatable of its values: `local C = {}; C.__index = C`
 ---   on the line of the `class`, then each method as `function C.name(self, ...)` on its line. A method named
@@ -109,8 +106,8 @@ local record Codegen
     mut truthy?: function(e: Ast.Exp): boolean
     --- The name of the class each table literal makes a value of, by the literal: the names of [`Check.Checked`]'s `literals`.
     mut classes?: {integer: string}
-    --- The type each type node stands for ([`Declarations.Lowered`]'s `types`), which says what `v is T` and an arm of a
-    --- `match` test. A test for an enum is one of membership, `(v == "a" or v == "b")`, not for the kind (`type(v) ==
+    --- The type each type node stands for ([`Declarations.Lowered`]'s `types`), which says what `v is T`
+    --- tests. A test for an enum is one of membership, `(v == "a" or v == "b")`, not for the kind (`type(v) ==
     --- "string"`): a string is no member of an enum for being a string, and a program that is told otherwise is wrong.
     mut types?: {integer: Types.Type}
     --- The arguments after its value of a call of `__fact` that wraps an expression, by the expression: `__fact(v,
@@ -134,9 +131,6 @@ local record Codegen
     mut spreads?: {integer: {string}}
     --- How `v is R` tests a record by its tag, by the tested type's node ([`Check.Checked`]'s `tags`).
     mut tags?: {integer: {string}}
-    --- Each `for x in list do` that loops over the values of an array ([`Check.Checked`]'s `lists`), which is written as the
-    --- numeric `for` that a loop over `ipairs(list)` is.
-    mut lists?: {integer: boolean}
     --- The check of the values an [`Ast.Return`] gives ([`lang.boundary_checks`]): the values up to the last one checked are
     --- bound to locals in a `do` block on the lines they are on, the statement checks them, and the `return` gives the locals
     --- and the values after them.
@@ -200,8 +194,6 @@ local record State
   mut loops: mut {boolean}
   --- The ids of the variables that a `local schema` written so far declares.
   mut schemas: mut {integer: boolean}
-  --- How many `match` statements have been written, to name their temporaries apart.
-  mut matches: integer
   --- Whether an expression can be neither false nor nil.
   mut truthy: function(e: Ast.Exp): boolean
   --- The `return` that ends the body of a loop that a `continue` jumps to the end of: no label may follow a
@@ -225,15 +217,12 @@ local record State
   mut tags: {integer: {string}}
   --- The names of the fields the spread of a table literal copies, by the id of the literal.
   mut spreads: {integer: {string}}
-  --- The generic `for` statements that loop over the values of an array, by the id of the statement.
-  mut lists: {integer: boolean}
   --- The Lua that reaches the table of the record a method call calls a function of, by the id of the call.
   mut receivers: {integer: string}
   --- What the names of the variables the generator adds around the program's own code begin with, such that none is a name
-  --- of the chunk ([`Scopes.unused_name`]): `__cosmic_`, `__m` for the value of a `match`, and `__v` for the parameter that
+  --- of the chunk ([`Scopes.unused_name`]): `__cosmic_`, and `__v` for the parameter that
   --- holds the value of an `is`.
   mut hidden: string
-  mut held_match: string
   mut held_value: string
 end
 
@@ -241,10 +230,10 @@ local NO_TOKENS <const>: Lexer.Tokens = Lexer.lex("", "").tokens
 
 local G: State = {
   tokens = NO_TOKENS, scoped = { vars = {}, list = {}, resolved = {}, globals = {}, global_writes = {}, errors = {} },
-  indent = 0, saved = {}, errors = {}, loops = {}, schemas = {}, matches = 0,
+  indent = 0, saved = {}, errors = {}, loops = {}, schemas = {},
   truthy = Truthy.never_false, guarded = nil, classes = {}, types = {}, wraps = {}, tags = {}, served = false,
-  checks = {}, returns = {}, fields = {}, spreads = {}, lists = {}, receivers = {},
-  hidden = "", held_match = "", held_value = "",
+  checks = {}, returns = {}, fields = {}, spreads = {}, receivers = {},
+  hidden = "", held_value = "",
 }
 
 local base_of <const> = Ast.base
@@ -1690,14 +1679,12 @@ end
 --- `math.maxinteger`, which an array never reaches: the bound of a loop that ends at the first nil.
 local LAST_INDEX <const> = "9223372036854775807"
 
---- The array the generic `for` `s` loops over in order, or nil where it loops over something else: the value of a
---- `for x in list do` the checker marked, or the one argument of a call of the global `ipairs` that binds one or two names.
+--- The array the generic `for` `s` loops over in order, or nil where it loops over something else: the one
+--- argument of a call of the global `ipairs` that binds one or two names.
 local function looped_list(s: Ast.ForIn): Ast.Exp?
   local only = s.iterators[1]
   if #s.iterators ~= 1 or only == nil then
     return nil
-  elseif G.lists[s.id] == true then
-    return only
   end
   -- A call the caller wraps in a check stays the call.
   if only.kind ~= "Call" or #only.args ~= 1 or #s.vars > 2 or G.wraps[only.id] ~= nil then
@@ -1725,11 +1712,7 @@ local function list_loop(s: Ast.ForIn, items: Ast.Exp): Output
   add_child(out, exp(items), " ")
   -- The grammar of a `for` has a name.
   local head = assert(s.vars[1], "a for statement without a name")
-  -- A list loop binds the value alone; `ipairs` gives the index first, and the value to a second name.
   local index, value = head.name, s.vars[2]
-  if G.lists[s.id] == true then
-    index, value = G.hidden .. "i", head
-  end
   put(out, " for " .. index .. " = 1, " .. LAST_INDEX .. " do")
   local read = held_list .. "[" .. index .. "]"
   if value ~= nil then
@@ -1770,66 +1753,6 @@ local function for_in_statement(s: Ast.ForIn): Output
   add_child(out, body, " ")
   indent_out(y, body_y)
   add_child(out, close_text("end", line_of(s.last), labelled), " ", G.indent)
-  return out
-end
-
---- The test of the local `name` for the type written at `t`, on the line `y`: a test for each member of a union, joined by `or`.
-local function held_test(t: Ast.Type, name: string, y: integer): Output
-  local out = new(y)
-  for i, shape in ipairs(shapes_of(t)) do
-    if i > 1 then
-      put(out, " or ")
-    end
-    add_child(out, type_test(t, shape, text(y, name), y, nil, name), "", G.indent)
-  end
-  return out
-end
-
---- A `match`: the value is held in a local, and each arm is a test of it for the arm's type, in order, which
---- binds the arm's name to it. `| _` is the `else`.
-local function match_statement(s: Ast.Match): Output
-  G.matches = G.matches + 1
-  local y = line_of(s.first)
-  local out = new(y)
-  local held = G.held_match .. tostring(G.matches)
-  put(out, "do local " .. held .. " =")
-  add_child(out, exp(s.scrutinee), " ")
-  local pieces: mut {Output} = {}
-  for k, arm in ipairs(s.arms) do
-    local ay = line_of(arm.first)
-    local body_y = line_of(arm.body.first)
-    indent_in(ay, body_y)
-    local piece = new(ay)
-    local pat = arm.pat
-    local every = pat == nil
-    if pat ~= nil then
-      -- `| any v` takes every value left, as `| _` does.
-      local t = G.types[pat.type.id]
-      every = t ~= nil and t.tag == "any"
-    end
-    if pat ~= nil and not every then
-      put(piece, if k == 1 then "if" else "elseif" end)
-      add_child(piece, held_test(pat.type, held, ay), " ")
-      put(piece, " then")
-      local name = pat.name
-      if name ~= nil then
-        put(piece, " local " .. name.name .. " = " .. held)
-      end
-    else
-      put(piece, if k == 1 then "if true then" else "else" end)
-      local name = if pat ~= nil then pat.name else nil end
-      if name ~= nil then
-        put(piece, " local " .. name.name .. " = " .. held)
-      end
-    end
-    add_child(piece, block(arm.body), " ")
-    indent_out(ay, body_y)
-    pieces[k] = piece
-  end
-  for _, piece in ipairs(pieces) do
-    add_child(out, piece, " ", if piece.y ~= y then G.indent else nil end)
-  end
-  add_child(out, text(line_of(s.last), if #pieces > 0 then "end end" else "end" end), " ", G.indent)
   return out
 end
 
@@ -1993,8 +1916,6 @@ stat = function(s: Ast.Stat): Output
     return for_num_statement(s)
   elseif (s.kind == "ForIn") then
     return for_in_statement(s)
-  elseif (s.kind == "Match") then
-    return match_statement(s)
   elseif (s.kind == "Record") then
     return record_statement(s)
   elseif (s.kind == "Import") then
@@ -2015,7 +1936,7 @@ function Codegen.inputs_of(checked: Check.Checked, lowered: Declarations.Lowered
   for id, decl in pairs(checked.literals) do
     classes[id] = decl.name
   end
-  return { classes = classes, types = lowered.types, spreads = checked.spreads, tags = checked.tags, lists = checked.lists }
+  return { classes = classes, types = lowered.types, spreads = checked.spreads, tags = checked.tags }
 end
 
 --- Makes `inputs` what the generation reads, each field not given its default.
@@ -2024,16 +1945,16 @@ local function take(inputs: Codegen.Inputs)
   G.classes, G.types, G.tags = inputs.classes or {}, inputs.types or {}, inputs.tags or {}
   G.wraps, G.checks = inputs.wraps or {}, inputs.checks or {}
   G.returns, G.fields = inputs.returns or {}, inputs.fields or {}
-  G.spreads, G.lists, G.receivers = inputs.spreads or {}, inputs.lists or {}, inputs.receivers or {}
+  G.spreads, G.receivers = inputs.spreads or {}, inputs.receivers or {}
 end
 
 function Codegen.generate(chunk: Ast.Chunk, scoped: Scopes.Scoped, inputs?: Codegen.Inputs): Codegen.Generated
   take(inputs or {})
   G.tokens, G.scoped = chunk.tokens, scoped
   G.hidden = Scopes.unused_name(scoped, "__cosmic_")
-  G.held_match, G.held_value = Scopes.unused_name(scoped, "__m"), Scopes.unused_name(scoped, "__v")
+  G.held_value = Scopes.unused_name(scoped, "__v")
   G.guarded = nil
-  G.indent, G.saved, G.errors, G.loops, G.schemas, G.matches = 0, {}, {}, {}, {}, 0
+  G.indent, G.saved, G.errors, G.loops, G.schemas = 0, {}, {}, {}, {}
   local out = block(chunk.body)
   local whole = new(1)
   add_child(whole, out)

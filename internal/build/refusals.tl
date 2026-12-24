@@ -8,6 +8,7 @@
 --- left out, which says that it was checked.
 
 local AnalysisSchema = require("internal.build.analysis_schema")
+local Findings = require("internal.build.findings")
 local identity = require("internal.build.identity")
 
 local record refusals
@@ -21,6 +22,14 @@ local record refusals
     checked: integer
     --- How many files `roots` refuse.
     own: integer
+  end
+
+  --- A text of refusals in its parts ([`refusals.parted`]).
+  record Parted
+    --- The refusals of the files refused for what they hold.
+    roots: string
+    --- The line of the dependents, and the count; "" where it has none.
+    closing: string
   end
 end
 
@@ -99,6 +108,9 @@ function refusals.cascade(lines: {string}, roots: {string:{integer}}, chosen?: {
   return { roots = out, dependents = dependents, checked = checked, own = own }
 end
 
+--- What begins the line of the dependents ([`refusals.collapsed`]).
+local collapsed_start <const> = "not compiled, since each requires a refused module"
+
 --- The line that names the files `cascade` left out only for requiring a refused module, or nil where there are none.
 function refusals.collapsed(cascade: refusals.Cascade): string?
   local dependents = cascade.dependents
@@ -119,7 +131,7 @@ function refusals.collapsed(cascade: refusals.Cascade): string?
       " checked all the same, with no finding of " .. (if checked == 1 then "its" else "their" end) ..
       " own, and the findings of the rest show once the files above build"
   end
-  return "not compiled, since each requires a refused module, directly or through another: " .. table.concat(named, ", ") ..
+  return collapsed_start .. ", directly or through another: " .. table.concat(named, ", ") ..
     (if more > 0 then ", and " .. tostring(more) .. " more" else "" end) .. findings
 end
 
@@ -135,17 +147,32 @@ function refusals.counted(cascade: refusals.Cascade): string?
 end
 
 --- The refusals `lines` of a compile, with the positions `roots` ([`refusals.cascade`]), as one text: the roots, the
---- line of the dependents and the count, a line apart.
-function refusals.text(lines: {string}, roots: {string:{integer}}): string
+--- line of the dependents and the count, a line apart. Given `path`, the roots are as [`Findings.text`] prints them, all of
+--- them in that file where they are too long: for a text a run prints as it is, not one it reads the refusals of.
+function refusals.text(lines: {string}, roots: {string:{integer}}, path?: string): string
   local cascade = refusals.cascade(lines, roots)
   local out: mut {string} = {}
-  for _, line in ipairs(cascade.roots) do
-    out[#out + 1] = line
+  if #cascade.roots > 0 then
+    local told = table.concat(cascade.roots, "\n")
+    out[1] = if path == nil then told else Findings.text(told, path) end
   end
   local collapsed, counted = refusals.collapsed(cascade), refusals.counted(cascade)
   if collapsed ~= nil then out[#out + 1] = collapsed end
   if counted ~= nil then out[#out + 1] = counted end
   return table.concat(out, "\n")
+end
+
+--- The parts of `text`, which [`refusals.text`] wrote.
+function refusals.parted(text: string): refusals.Parted
+  local at = text:find("\n" .. collapsed_start, 1, true)
+  if at == nil then return { roots = text, closing = "" } end
+  return { roots = text:sub(1, at - 1), closing = text:sub(at + 1) }
+end
+
+--- `text`, which [`refusals.text`] wrote whole, as it writes it where it is given `path`.
+function refusals.bounded(text: string, path: string): string
+  local parts = refusals.parted(text)
+  return Findings.text(parts.roots, path) .. (if parts.closing == "" then "" else "\n" .. parts.closing end)
 end
 
 --- Whether `file` is a test or test support, which a tool carries none of and no module it carries may require

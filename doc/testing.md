@@ -212,7 +212,9 @@ stands on another checkout's pass.
   breaches of the error-slot rules too, those in the top-level statements
   the checker typed whole. A file refused only for a `global` is told what
   the checker says of it with `local` in its place. A pool is refused with
-  `--check-types`, which checks the facts alone (below).
+  `--check-types`, which checks the facts alone (below). Past 8,000 bytes,
+  refusals are counted, and all of them are in the file the run names
+  ([`internal/build/findings.tl`]).
 - `COSMIC_VERDICT_CACHE` names another cache file. `0` means none. It turns
   off the cache that checkouts share and nothing more. A verdict this
   checkout reached, kept in `build.db`, still stands. So the variable does
@@ -769,8 +771,8 @@ Every other core finds it not applicable. The checked leg promises it.
 (`bin/zig build sanitized`) and runs the file's tests on it, after the
 rest of the run passed. It does so for files named on the command line,
 not for a directory or a whole run, and not with `--quiet`, a deadline or
-`COSMIC_AUTO_BOOT=0`. The line that such a run ends its n/a tests with
-gives the command to run them by hand.
+`COSMIC_AUTO_BOOT=0`. `cosmic test --checked FILE` builds the checked core
+and runs every test it selects on it, whatever they require.
 
 ### CI legs
 
@@ -906,9 +908,7 @@ beside the failures.
 
 A test whose verdict stands brings the lines it hit when it ran. Those are
 the `hits_by_test` rows of that run, or the ones another checkout
-shared. Shared rows are kept as the shared verdicts hold them: under a
-first line `lines as distances`, each module's lines after its first as
-the distance from the one before.
+shared.
 
 A row names, beside each module's lines, the text they are numbered in (a
 prefix of the module's source hash). A comment, a blank line or a moved
@@ -1140,8 +1140,8 @@ the full contract.
 - `FUZZ_SEED` and `FUZZ_ITERS` (64 by default) choose the inputs.
 - `FUZZ_SECONDS` bounds the seconds a property spends drawing (none by
   default): past them, with 64 inputs drawn, it stops, says how many it
-  drew and is held to those. The weekly `fuzz.yml` sets 120, for the
-  properties whose every input costs a tenth of a second or more.
+  drew and is held to those. The weekly `fuzz.yml` sets 120, and 60 in its
+  second job, for the properties whose every input costs a tenth of a second or more.
   Prefer it to a `max_iters` guessed from a measurement. Where it is set,
   a test's deadline is ten times it (10 s at least) unless `--timeout` or
   `COSMIC_TEST_TIMEOUT` names one, and a deadline named no longer than
@@ -1173,6 +1173,19 @@ the full contract.
 - CI runs that gate a merge set `FUZZ_ITERS=0` and draw nothing. The
   weekly `fuzz.yml` runs `cosmic test --fuzz-deep` on the checked core
   with a seed of its own. A failure is a red run whose summary lists it.
+- A second job of `fuzz.yml` runs the properties that reach the core's C
+  on a checked core that also has AddressSanitizer. It stops at a read or a
+  write past a block, or of a freed one. Draw some inputs longer than
+  100 bytes: the wide loops of the core's C read 32 or 64 at a time, some
+  only after the first 16, and a short input does not enter them. To have that
+  core on Ubuntu 24.04 (x86_64), run
+  `sudo sh .github/scripts/address-sanitizer.sh`, then
+  `bin/zig build sanitized -Daddress-sanitizer=/usr/lib/llvm-18/lib/clang/18/lib/linux/libclang_rt.asan-x86_64.a`,
+  then the build directory's `sanitized/bin/cosmic test --fuzz-deep` with
+  the tests to fuzz and `COSMIC_TEST_SANDBOX=0`, since a sandboxed worker
+  has no glibc to load. A test that compares the standard error of a program
+  that starts a child fails on it: the runtime writes a warning there.
+  The next `bin/zig build sanitized` puts the plain checked core back.
 - Once a failure is fixed, keep its input in
   `testdata/fuzz/<property>/` as the report says. `run` checks that
   corpus before it draws.
@@ -1506,15 +1519,16 @@ cosmic sql --build "SELECT path, count(*) AS lines, sum(hit > 0) AS hit
 
 `hits_by_test` holds the lines each test reached. Each module's lines
 are beside the text they are numbered in. A run of adjacent lines is
-written as its first line, a `+`, and the count of lines after it: `5+3`
-is lines 5 to 8. A module a pure store imported
-is the exception. For it the row holds the numbers of the instructions it
-ran, each past 2^24 ([`internal.build.lua_tail`]'s `ordinal_base`). They are beside
+written as its first line, a `+`, and the count of lines after it. The
+first line of each run, and each line alone, is written as its distance
+from the last line before it: `5+3,2` is lines 5 to 8 and line 10. A
+module a pure store imported is the exception. For it the row holds the
+numbers of the instructions it ran, written the same way. Each is past
+2^24 once the distances are added up ([`internal.build.lua_tail`]'s
+`ordinal_base`). They are beside
 a prefix of the digest of its bytecode stripped. A module that also ran
 from its text has a second line of its source lines, named as other
-modules are. A row taken from another checkout's verdict begins with the
-line `lines as distances`. Each of its numbers after a module's first is
-the distance from the one before. The run's own `test: coverage`
+modules are. The run's own `test: coverage`
 line is informational and never a failure.
 
 A sandboxed test given the pure store ([the pure store](#the-pure-store))
@@ -1739,6 +1753,7 @@ Other rules:
 [`internal/build/dispatch_sites.tl`]: ../internal/build/dispatch_sites.tl
 [`internal/build/dispatched_features_test.tl`]: ../internal/build/dispatched_features_test.tl
 [`internal/build/fact_hook_tool_test.tl`]: ../internal/build/fact_hook_tool_test.tl
+[`internal/build/findings.tl`]: ../internal/build/findings.tl
 [`internal/build/fix/format_speed_test.tl`]: ../internal/build/fix/format_speed_test.tl
 [`internal/build/harness_epoch_test.tl`]: ../internal/build/harness_epoch_test.tl
 [`internal/build/rebuild_lock_tool_test.tl`]: ../internal/build/rebuild_lock_tool_test.tl

@@ -1,4 +1,4 @@
-/* The C of core/xml.wuffs, which core/xml.c includes: do not edit it;
+/* The C of core/xml.wuffs: do not edit it;
  * [`bin/wuffs-parsers`] writes it again.
  * wuffs-c 0.4.0-alpha.13
  * sha256 104f3686c7385820414b9d0a23f398f8ec92cb9327c0774f1f40251b6b56acb1 */

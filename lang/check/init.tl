@@ -18,16 +18,13 @@
 --- of overloads; table literals against the expected type (records included); assignments, writes to fields (fixed
 --- unless `mut`) and indexes (views are never written, and an array grows by an append); returns against the declared
 --- list; conditions (booleans or optionals) and the honest `or` and `and`; numeric keys, views and `mut` collections,
---- records and maps; `match` over the types a value may have.
+--- records and maps.
 ---
 --- **Generic calls.** A call of a generic function, an overload among them, instantiates it: each type parameter is
 --- solved from the receiver and the arguments, then from the type the call is expected to return ([`lang.generics`]),
 --- and met against its bound, and the instance is applied as any function is. `pcall`, `xpcall`, `ipairs`, `assert` and
 --- `table.insert` are declarations of this ([`lang/stdlib.d.tl`]); a generic
 --- function is a value of the function types its parameters can be taken from ([`lang.relation`]).
----
---- **`match`.** Each arm tests the value for a type, as `is` does, and takes what the arms before it leave of it: a type no
---- arm takes is `match_missing`, and an arm that takes nothing `match_redundant`.
 ---
 --- **Calls.** A method called through a union of declarations is typed when every member declares it alike once the
 --- receiver is the union, and reported (`not_callable`) otherwise. The last argument of a call may add values (a call
@@ -48,11 +45,11 @@
 --- a record, class or interface from one; it is narrowed by `x ~= nil`, `x == nil` and the truthiness of an optional,
 --- `v is T`, `type(v) == "..."`, a tag compared with a literal (`v.kind == "a"`), a call of a function declared `v is T`,
 --- `not`, `and` and `or` of these, `assert(c)` and a call of a function declared `asserts v is T`, and by a branch
---- that ends its block (`return`, `break`, `continue`, a call of a function declared `never`). `if` and `match` meet
---- the ends of their arms; the locals of `local ok, r = f()` where `f` returns one of several lists (`pcall`, `xpcall`,
+--- that ends its block (`return`, `break`, `continue`, a call of a function declared `never`). An `if` meets
+--- the ends of its arms; the locals of `local ok, r = f()` where `f` returns one of several lists (`pcall`, `xpcall`,
 --- a function declared `(T) | (nil, E)`) are tied, and a test of one (`ok`, `not ok`, `ok == true`, `ok == nil`) narrows the
---- others to the lists it leaves until a local of the statement is assigned ([`Context.Tie`]); a loop is walked to a fixed point, its head
---- being where the entry and the back edge meet.
+--- others to the lists it leaves until one of them is assigned alone ([`Context.Tie`]); a loop is walked to a fixed point, its
+--- head being where the entry and the back edge meet.
 --- An assignment drops the fact of the local and of the paths from it, then narrows the local to the view of the value's
 --- type where that is below the declared type (an initializer likewise). A function
 --- starts from the facts of the code around it except those of a local assigned after the function is made
@@ -100,7 +97,6 @@ local type Span = Context.Span
 local base_of = Context.base_of
 local below = Context.below
 local id_key = Context.id_key
-local members_of = Context.members_of
 local nilable = Context.nilable
 local path_key = Context.path_key
 local peel = Ast.peel
@@ -134,6 +130,7 @@ local type Pending = Writes.Pending
 local type Prepared = Calls.Prepared
 local UNDECLARED_CALL_FIX = Operands.UNDECLARED_CALL_FIX
 local UNDECLARED_RETURN_FIX = Operands.UNDECLARED_RETURN_FIX
+local lists_text = Functions.lists_text
 local type Values = ValueLists.Values
 local assign_fix = Functions.assign_fix
 local boolean_literal = ValueLists.boolean_literal
@@ -200,9 +197,6 @@ local record Check
     --- The names of the fields a table literal with a spread copies from its source, in the order the record declares
     --- them, by the id of the literal's node: what the code generator writes before the fields given after the spread.
     spreads: {integer: {string}}
-    --- The generic `for` statements that loop over the values of an array (`for x in list do`), by the id of the
-    --- statement: what the code generator writes as a loop over the indexes of the list.
-    lists: {integer: boolean}
     --- The record whose function each method call calls, by the id of the call (`v:m(...)` of `function R.m(self: R, ...)`, a
     --- record that is no generic one): what the code generator writes as the call `R.m(v, ...)`, since a record's value holds
     --- only its fields.
@@ -448,7 +442,7 @@ local function dispatch_call(ctx: Ctx, node: Ast.Node, callee_node: Ast.Node, ca
   ctx.callee_module = module
   -- What a type parameter wants of an argument is what the program gives it elsewhere.
   if cands == nil and ft.tag == "fn" and #ft.tparams == 0 then
-    for given in args do
+    for _, given in ipairs(args) do
       Naming.wants(ctx, module, given)
     end
   end
@@ -726,12 +720,13 @@ end
 --- reported again where the store is checked, so it is dropped, unless the key itself filled or refused an unfilled
 --- local, which is not asked again.
 local function quiet_key(ctx: Ctx, key: Ast.Exp): Type
-  local mark, held = #ctx.errors, ctx.unfilled_n
+  local mark, held, body_errors = #ctx.errors, ctx.unfilled_n, ctx.body_errors
   local k = ctx.walk.expr(ctx, key, nil)
   if ctx.unfilled_n == held then
     while #ctx.errors > mark do
       table.remove(ctx.errors)
     end
+    ctx.body_errors = body_errors
   end
   return k
 end
@@ -1233,16 +1228,13 @@ local function same_lists(a: {Alt}, b: {Alt}): boolean
   return true
 end
 
---- Ties the locals of `s` when they take all the values of one call that returns one of several lists (`local ok, r =
---- pcall(f)`): a test of one local leaves the others what the lists it does not rule out give them, until any of the locals is
---- assigned ([`Narrowing.tie_edges`]). The tie is a fact of each local, so it ends wherever a fact of a local ends. A
---- local that a function assigns is no place, and ties nothing.
-local function tie_locals(ctx: Ctx, s: Ast.Local, vals: Values, errors: integer)
-  local alts = vals.lists
-  if alts == nil or #alts < 2 or #s.values ~= 1 or #s.bindings < 2 or #ctx.errors ~= errors then
-    return
-  end
-  local call = peel(s.values[1])
+--- Ties the locals `ids`, which take all the values `vals` of one call `value` that returns one of several lists (`local ok,
+--- r = pcall(f)`): a test of one local leaves the others what the lists it does not rule out give them, until one of the
+--- locals is assigned alone ([`Narrowing.tie_edges`]). The tie is a fact of each local, so it ends wherever a fact of a local
+--- ends. Two calls that give the same locals the same lists make the same tie, which so stands after both branches of an
+--- `if`. A local that a function assigns is no place, and ties nothing.
+local function tie_locals(ctx: Ctx, ids: {integer}, value: Ast.Exp, alts: {Alt})
+  local call = peel(value)
   -- An argument whose type was refused (`invalid`) made overload resolution take the overload that fits what is left
   -- of it, or solved a type parameter from it, whose lists say nothing of the function: tying them would cascade that
   -- error into the tests of the results. A call of one plain function has its own lists whatever it is given.
@@ -1256,22 +1248,67 @@ local function tie_locals(ctx: Ctx, s: Ast.Local, vals: Values, errors: integer)
       end
     end
   end
-  for _, b in ipairs(s.bindings) do
-    local v = ctx.scoped.vars[b.id]
+  for _, id in ipairs(ids) do
+    local v = ctx.scoped.vars[id]
     if v == nil or v.closure_assigned or PLACE_KINDS[v.kind] ~= true then
       return
     end
   end
-  local ids: mut {integer} = {}
-  for i, b in ipairs(s.bindings) do
-    ids[i] = b.id
+  local first = assert(ids[1], "a tie has locals")
+  local tie: Tie? = nil
+  for _, made in ipairs(ctx.ties[first] or {}) do
+    if table.concat(made.ids, " ") == table.concat(ids, " ") and same_lists(made.lists, alts) then
+      tie = made
+    end
   end
-  local last = ctx.ties[ids[1]!]
-  local tie: Tie = if last ~= nil and same_lists(last.lists, alts) then last else { ids = ids, lists = alts } end
+  if tie == nil then
+    tie = { mark = tostring(first) .. "_" .. tostring(#(ctx.ties[first] or {})), ids = ids, lists = alts }
+    for _, id in ipairs(ids) do
+      local made = ctx.ties[id] or {}
+      made[#made + 1] = tie
+      ctx.ties[id] = made
+    end
+  end
   for _, id in ipairs(ids) do
-    ctx.ties[id] = tie
-    ctx.flow = Flow.narrow(ctx.flow, tie_key(ctx, id), ctx.store.boolean, ctx.store.integer)
+    ctx.flow = Flow.narrow(ctx.flow, tie_key(ctx, tie, id), ctx.store.boolean, ctx.store.integer)
   end
+end
+
+--- How many errors are reported that may say a type is not what the program meant: those in the body of a function leave its
+--- type as it is written.
+local function untrusted(ctx: Ctx): integer
+  return #ctx.errors - ctx.body_errors
+end
+
+--- Ties the locals the assignment `s` gives the values `vals` of one call ([`tie_locals`]). Each keeps the type it is
+--- declared with, so a list gives it no `mut` that its type does not have.
+local function tie_assigned(ctx: Ctx, s: Ast.Assign, vals: Values)
+  local alts, value = vals.lists, s.values[1]
+  if alts == nil or #alts < 2 or value == nil or #s.values ~= 1 or #s.targets < 2 then
+    return
+  end
+  local ids: mut {integer} = {}
+  local given: mut {integer: boolean} = {}
+  for _, target in ipairs(s.targets) do
+    local id = if target.kind == "Name" then target.binding else nil end
+    if id == nil or given[id] == true then
+      return
+    end
+    given[id] = true
+    ids[#ids + 1] = id
+  end
+  local lists: mut {Alt} = {}
+  for _, alt in ipairs(alts) do
+    local items: mut {Type} = {}
+    for i, item in ipairs(alt.items) do
+      local id = ids[i]
+      local declared = if id ~= nil then ctx.vars[id] else nil end
+      local seen = view(ctx.store, item)
+      items[i] = if declared ~= nil and below(ctx, seen, declared) then seen else item end
+    end
+    lists[#lists + 1] = { items = items, tail = if alt.tail ~= nil then view(ctx.store, alt.tail) else nil end }
+  end
+  tie_locals(ctx, ids, value, lists)
 end
 
 --- Whether the value of `e` is one the checker has seen the kind of: a literal, which no code can make lie.
@@ -1378,7 +1415,7 @@ local function local_statement(ctx: Ctx, s: Ast.Local, after: Ast.Stat?)
       return
     end
   end
-  local reported = #ctx.errors
+  local reported = untrusted(ctx)
   local vals = values_of(ctx, s.values, wants, nil)
   local counted = check_counts(ctx, s, n, vals, s.values, "name")
   check_dropped(ctx, s, n, vals.lists, s.values)
@@ -1451,8 +1488,14 @@ local function local_statement(ctx: Ctx, s: Ast.Local, after: Ast.Stat?)
       Tests.closes(ctx)
     end
   end
-  if counted and next(wants) == nil then
-    tie_locals(ctx, s, vals, reported)
+  local alts, only = vals.lists, s.values[1]
+  if counted and next(wants) == nil and alts ~= nil and #alts > 1 and only ~= nil and #s.values == 1 and #s.bindings > 1 and
+      untrusted(ctx) == reported then
+    local ids: mut {integer} = {}
+    for i, b in ipairs(s.bindings) do
+      ids[i] = b.id
+    end
+    tie_locals(ctx, ids, only, alts)
   end
   local_boundaries(ctx, s, wants)
 end
@@ -1931,6 +1974,7 @@ local function assign_statement(ctx: Ctx, s: Ast.Assign)
       end
     end
   end
+  local reported = untrusted(ctx)
   local vals = check_assignment(ctx, s)
   check_dropped(ctx, s, #s.targets, if vals ~= nil then vals.lists else nil end, s.values)
   given_by(ctx, s)
@@ -1963,6 +2007,9 @@ local function assign_statement(ctx: Ctx, s: Ast.Assign)
       end
     end
   end
+  if vals ~= nil and untrusted(ctx) == reported then
+    tie_assigned(ctx, s, vals)
+  end
 end
 
 --- Whether `list` fits the return list `alt`: the same number of values, or more with a tail, each below its item.
@@ -1994,6 +2041,32 @@ local function list_fits(ctx: Ctx, types: {Type}, tail: Type?, alt: Alt): boolea
     end
   end
   return true
+end
+
+--- Reports that `s` returns a value from a function that returns nothing, with the return list that takes its values
+--- `vals`, `lists` where they are one of several lists.
+local function report_returned(ctx: Ctx, s: Ast.Return, vals: Values, lists: {Alt})
+  local frame = ctx.frames[#ctx.frames]!
+  local fix = "remove the value"
+  if not frame.declared then
+    frame.unsure = true
+    local known = true
+    for _, list in ipairs(lists) do
+      for _, item in ipairs(list.items) do
+        known = known and item.tag ~= "invalid" and item.tag ~= "never"
+      end
+    end
+    local text = if #lists == 1 and #lists[1]!.items == 1 and lists[1]!.tail == nil then show(ctx, lists[1]!.items[1]!) else
+      lists_text(ctx, lists) end
+    -- A module or a declaration used as a value has no type to write.
+    fix = if known and text:find("(declaration)", 1, true) == nil then "declare the return list after the parameters: `): " .. text .. "`, as in `function(): " .. text ..
+        " return ... end`" else UNDECLARED_RETURN_FIX end
+    if returns_call(s) then
+      fix = fix .. UNDECLARED_CALL_FIX
+    end
+  end
+  local count = if #lists > 1 then "one of " .. tostring(#lists) .. " lists of values" else plural(#vals.types, "value") end
+  report(ctx, "return_unexpected", s, "this function returns nothing, and this returns " .. count, fix)
 end
 
 --- Lists the values of the `return` `s` a checked run checks ([`Check.Boundary`]), each against `wants`, what its position
@@ -2103,6 +2176,18 @@ local function check_return(ctx: Ctx, s: Ast.Return)
   local last = s.values[n]
   local several = vals.lists
   if several ~= nil then
+    if not frame.declared and #alts == 1 and #alts[1]!.items == 0 and alts[1]!.tail == nil then
+      local lists: mut {Alt} = {}
+      for _, got in ipairs(several) do
+        local items: mut {Type} = { table.unpack(vals.types) }
+        for _, item in ipairs(got.items) do
+          items[#items + 1] = item
+        end
+        lists[#lists + 1] = { items = items, tail = got.tail }
+      end
+      report_returned(ctx, s, vals, lists)
+      return
+    end
     for _, got in ipairs(several) do
       -- The values before the last one stand ahead of each of its lists.
       local items: mut {Type} = {}
@@ -2127,8 +2212,7 @@ local function check_return(ctx: Ctx, s: Ast.Return)
     local alt = alts[1]
     if #alt.items == 0 and alt.tail == nil then
       if #vals.types > 0 or vals.tail ~= nil then
-        report(ctx, "return_unexpected", s, "this function returns nothing, and this returns " .. plural(#vals.types, "value"),
-          if frame.declared then "remove the value" elseif returns_call(s) then UNDECLARED_CALL_FIX else UNDECLARED_RETURN_FIX end)
+        report_returned(ctx, s, vals, { { items = vals.types, tail = vals.tail } })
       end
       return
     end
@@ -2471,6 +2555,46 @@ local function passed_back(ctx: Ctx, at: Ast.Node, iterator: Fn, given: {Type}, 
   end
 end
 
+--- Reports the loop `s` over the array `list` itself, which is no iterator function: Lua would call it. With one name
+--- `cosmic fix` writes the loop over `ipairs`, with an index that hides no name the body reads. `several` says that
+--- the expression answers more values than the list, which parentheses cut.
+local function for_list(ctx: Ctx, s: Ast.ForIn, list: Ast.Exp, t: Type, several: boolean)
+  local value = s.vars[1]
+  if value == nil then
+    return
+  end
+  local read: mut {string: boolean} = {}
+  Ast.walk(s.body, function(node: Ast.Node): boolean
+    if node.kind == "Name" then
+      read[node.text] = true
+    end
+    return true
+  end)
+  local index = "_"
+  while read[index] == true do
+    index = index .. "i"
+  end
+  local names = if #s.vars == 1 then index .. ", " .. value.name else value.name .. ", " .. (s.vars[2] or value).name end
+  local rewrite: Codes.Rewrite? = nil
+  local kept = #s.vars > 1
+  for i = value.first + 1, base_of(list).last do
+    kept = kept or ctx.tokens.comments[i] ~= nil
+  end
+  local function given(text: string): string
+    return "ipairs(" .. (if several then "(" .. text .. ")" else text end) .. ")"
+  end
+  if not kept then
+    local from = Lexer.offset(ctx.tokens, value.first)
+    rewrite = { before = "", after = "", text = names .. " in " .. given(Context.full_text(ctx, list)), place = {
+      y = Lexer.y(ctx.tokens, value.first), x = Lexer.x(ctx.tokens, value.first), offset = from,
+      length = Lexer.stop(ctx.tokens, base_of(list).last) - from,
+    } }
+  end
+  report(ctx, "list_loop", list, subject(ctx, list) .. " is " .. tq(ctx, t) .. ", and a `for` calls what follows `in`, " ..
+      "which is no function here", "write `for " .. names .. " in " .. given(text_of(ctx, list)) .. " do`" ..
+      (if rewrite ~= nil then ", as `cosmic fix` does" else "" end), { show(ctx, t) }, nil, rewrite)
+end
+
 local function for_generic(ctx: Ctx, s: Ast.ForIn)
   local store = ctx.store
   Calls.for_rows(ctx, s)
@@ -2544,17 +2668,10 @@ local function for_generic(ctx: Ctx, s: Ast.ForIn)
     end
   end
   if iterator ~= nil and iterator.tag == "array" and #s.iterators == 1 then
-    -- `for x in list do`: the values of an array, in order, as `for _, x in ipairs(list) do` does.
-    ctx.lists[s.id] = true
-    local surplus, value = s.vars[2], s.vars[1]
-    if surplus ~= nil and value ~= nil then
-      report(ctx, "iterator_variables", surplus, quoted(surplus.name) .. " is variable 2 of a `for` over a list, and a list " ..
-          "answers one value at a time (each value, in order), so it is always nil",
-        "write `for " .. surplus.name .. " in list do`, or `for " .. value.name .. ", " .. surplus.name ..
-          " in ipairs(list) do` where the index is needed")
-    end
+    for_list(ctx, s, s.iterators[1], iterator, vals.types[2] ~= nil or vals.tail ~= nil)
+    -- One name is taken as the value, and two as the index and the value.
     for i = 1, #s.vars do
-      types[i] = if i == 1 then iterator.element else ctx.invalid end
+      types[#types + 1] = if i == #s.vars then iterator.element elseif i == 1 then store.integer else ctx.invalid end
     end
   elseif iterator == nil or iterator.tag == "invalid" then
     for i = 1, #s.vars do
@@ -2627,7 +2744,7 @@ local function for_generic(ctx: Ctx, s: Ast.ForIn)
   else
     report(ctx, "not_callable", s.iterators[1], subject(ctx, s.iterators[1]) .. " is " .. tq(ctx, iterator) .. -- checked: index_may_be_nil*2
         ", which is no iterator function",
-      "iterate a list with `for x in list do`, a map with `pairs(...)`, or pass an iterator function", { show(ctx, iterator) })
+      "iterate a list with `ipairs(...)`, a map with `pairs(...)`, or pass an iterator function", { show(ctx, iterator) })
     for i = 1, #s.vars do
       types[i] = ctx.invalid
     end
@@ -2917,76 +3034,6 @@ local function jump_statement(ctx: Ctx, leaves: boolean)
   ctx.flow = Flow.dead(ctx.flow)
 end
 
---- A `match`: each arm tests the value for a type, as `is` does, and takes what the arms before it leave of the
---- value of that type. An arm that takes nothing is `match_redundant`; the types no arm takes are `match_missing`,
---- unless an arm `| _` takes them. In an arm the name, and the value where it is a place, have the type the arm takes.
-local function match_statement(ctx: Ctx, s: Ast.Match)
-  local value = expr(ctx, s.scrutinee, nil)
-  local p = place_of(ctx, ctx.flow, s.scrutinee)
-  local start = ctx.flow
-  local rest = value
-  local ends: mut {Flow.State} = {}
-  local caught = false
-  for _, arm in ipairs(s.arms) do
-    local pat = arm.pat
-    local kept = rest
-    local leaves = ctx.store.never
-    if pat ~= nil then
-      local tested = ctx.lowered.types[pat.type.id] or ctx.invalid
-      if tested.tag == "invalid" or value.tag == "invalid" then
-        kept, leaves = ctx.invalid, rest
-      elseif rest.tag == "never" or not Operators.testable(ctx, rest, tested) then
-        local had = Operators.testable(ctx, value, tested)
-        kept, leaves = ctx.store.never, rest
-        report(ctx, "match_redundant", pat, if had then "this arm never runs: the arms before it take every " ..
-            tq(ctx, tested) .. " " .. subject(ctx, s.scrutinee) .. " may be" else "this arm never runs: " ..
-            subject(ctx, s.scrutinee) .. " is " .. tq(ctx, value) .. ", and no value of it is " .. tq(ctx, tested) end,
-          "delete the arm, or test a type the arms before it leave" .. (if rest.tag == "never" then "" else " (" ..
-              tq(ctx, rest) .. ")" end), { show(ctx, tested) })
-      else
-        Operators.tested(ctx, pat, pat.type, s.scrutinee, rest, tested, true)
-        kept, leaves = Tests.keep_is(ctx, rest, tested), Tests.drop_is(ctx, rest, tested)
-        if tested.tag == "any" then
-          -- `| any v` takes every value the arms before it leave, as `| _` does.
-          kept, leaves = rest, ctx.store.never
-        end
-      end
-      local name = pat.name
-      if name ~= nil then
-        ctx.vars[name.id] = kept
-        declare_local(ctx, name.id, false)
-      end
-    else
-      -- `| _`: every value the arms before it leave.
-      caught = true
-      if rest.tag == "never" then
-        report(ctx, "match_redundant", arm, "this arm never runs: the arms before it take every value " ..
-            subject(ctx, s.scrutinee) .. " may be", "delete the arm", {})
-      end
-    end
-    ctx.flow = start
-    if p ~= nil and kept.tag ~= "invalid" then
-      ctx.flow = Narrowing.narrowed_flow(start, p, kept)
-    end
-    ctx.walk.block(ctx, arm.body)
-    ends[#ends + 1] = ctx.flow
-    rest = leaves
-  end
-  if not caught and rest.tag ~= "never" and rest.tag ~= "invalid" and value.tag ~= "invalid" then
-    local arms: mut {string} = {}
-    for _, m in ipairs(members_of(ctx.store, rest)) do
-      arms[#arms + 1] = Narrowing.type_arm(ctx, m)
-    end
-    report(ctx, "match_missing", s, "this `match` takes no arm for " .. tq(ctx, rest) .. ", which " ..
-        subject(ctx, s.scrutinee) .. " may be", "add " .. (if #arms == 1 then "the arm " else "the arms " end) ..
-        table.concat(arms, ", ") .. ", or `| _ then ...` for every value the arms leave", { show(ctx, rest) })
-    ends[#ends + 1] = if p ~= nil then Narrowing.narrowed_flow(start, p, rest) else start end
-  end
-  if #ends > 0 then
-    ctx.flow = merge_all(ctx, ends)
-  end
-end
-
 local function stat(ctx: Ctx, s: Ast.Stat)
   if (s.kind == "Local") then
     local_statement(ctx, s, ctx.after)
@@ -3035,8 +3082,6 @@ local function stat(ctx: Ctx, s: Ast.Stat)
     for_numeric(ctx, s)
   elseif (s.kind == "ForIn") then
     for_generic(ctx, s)
-  elseif (s.kind == "Match") then
-    match_statement(ctx, s)
   elseif (s.kind == "Record") or (s.kind == "Interface") or (s.kind == "Class") then
     local decl = ctx.lowered.decls[s.id]
     if decl ~= nil then
@@ -3120,12 +3165,12 @@ function Check.check(program: Declarations.Program, input: Declarations.Input, l
     walk = { expr = expr, lists_of = lists_of, leaf = leaf, evaluate = evaluate, edges = edges, block = block, stats = stats,
       stat = stat },
     program = program, store = store, judge = program.judge, input = input, lowered = lowered, scoped = input.scoped,
-    tokens = input.chunk.tokens, filename = input.filename, errors = {}, vars = {}, frames = {}, binders = {},
+    tokens = input.chunk.tokens, filename = input.filename, errors = {}, body_errors = 0, vars = {}, frames = {}, binders = {},
     bounds = {}, fn_names = Naming.declared(program, input.module), lenient = 0, no_drop = false, members = {}, value_members = {}, pending = {}, within = 0, probes = {}, condition_logic = {},
     load = LoadOrder.new(0, function(_decl: Decl, _name: string): boolean
       return false
     end, function(_node: Ast.Node, _spelled: string, _found: LoadOrder.Found) end),
-    literals = {}, spreads = {}, tags = {}, lists = {}, receivers = {}, declared = {}, union_fields = {}, spine = {},
+    literals = {}, spreads = {}, tags = {}, receivers = {}, declared = {}, union_fields = {}, spine = {},
     ternaries = {}, refused_logic = {}, right_types = {}, spare = {}, plain_calls = {}, invalid = store.invalid, nil_type = store:atom("nil"), flow = Flow.start(), unfixed_now = {}, string_subs = {}, annotated = {}, assigning = {}, quiet = 0, muted = 0, proving = 0, closers = 0, callee_module = "", member_module = "", given_by = {}, wanted_by = "", moves = {},
     loops = {}, ranges = {}, lost_ranges = {}, map_reads = {}, positive = {}, ranged = {}, keys = {}, edges = {}, guards = {}, ties = {}, top = tops, module_table = module_table(input, lowered), initialized = {}, given = {}, handed = false, reads = {}, unfixed = {}, narrowed = {}, inert = {}, runs = {}, inferred = {}, boundaries = {}, types = {}, callees = {}, consts = {}, unread_schemas = {}, unfilled = {}, unfilled_literals = {}, united_literals = {}, unfilled_n = 0, body_fills = {}, asking = false, field_maps = {}, discards = {}, written_functions = {}, call_columns = {}, row_lists = {}, row_columns = {}, starts = {}, library = {}, typed = typed ~= false, warnings = {},
     unite = function(a: Type, b: Type): Type
@@ -3238,7 +3283,7 @@ function Check.check(program: Declarations.Program, input: Declarations.Input, l
     end
   end
   ctx.frames[1] = {
-    alts = {}, rest = store.string, chunk = true, declared = false, owner = "", narrows = nil, narrowed_id = 0, narrowed_name = "",
+    alts = {}, rest = store.string, chunk = true, declared = false, owner = "", narrows = nil, narrowed_id = 0, narrowed_name = "", unsure = false,
     narrowed_type = nil,
   }
   block(ctx, input.chunk.body)
@@ -3296,7 +3341,7 @@ function Check.check(program: Declarations.Program, input: Declarations.Input, l
     return a.param < b.param
   end)
   return {
-    errors = errors, vars = ctx.vars, literals = ctx.literals, spreads = ctx.spreads, tags = ctx.tags, lists = ctx.lists, receivers = ctx.receivers, narrowed = narrowed, boundaries = boundaries,
+    errors = errors, vars = ctx.vars, literals = ctx.literals, spreads = ctx.spreads, tags = ctx.tags, receivers = ctx.receivers, narrowed = narrowed, boundaries = boundaries,
     types = ctx.types, callees = ctx.callees, warnings = warnings,
   }
 end

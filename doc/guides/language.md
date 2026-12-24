@@ -67,8 +67,11 @@ Every word Lua reserves names a field: after `.`, as a key of a table literal, a
 function of a record (`function M.end()`). Data from JSON or a protocol often has a field named `end`, `function` or `not`.
 The Lua that the compiler makes writes such a field as a string index (`t["end"]`). A method call of a Lua keyword
 (`t:end()`) cannot be written that way, so the parser refuses it (`reserved_method`), and a method of a class
-cannot have one as its name. A word that only cosmic reserves (`match`, `continue`, `mut`, `is`, `as`, `asserts`,
-`userdata`) is a name to Lua, so it may name a method: `function match(self, p: string)` is called as `r:match(p)`. A keyword after `.` or `:` is a field only on the line of the dot: on the next line it
+cannot have one as its name. The words cosmic adds to those of Lua (`continue`, `mut`, `is`, `as`, `asserts`,
+`userdata`) are read as keywords only where one stands, so each names a variable, a parameter, a function or a field as in Lua. No
+type is named `mut`. A line that begins `is` or `as` and goes on with `=`, `,`, `.`, `:`, `[` or `(` begins a statement,
+and is no operator of the expression on the line before.
+A keyword after `.` or `:` is a field only on the line of the dot: on the next line it
 begins a statement.
 
 ```teal
@@ -227,11 +230,9 @@ print(weight("high"))
 10
 ```
 
-`match v do ... end` takes a value apart by its type. Each arm `| T name then` tests the value as `v is T` does and binds
-`name` to it, of the type the arm takes: what the arms before it leave of `T`. The arms must take every type the value
-may have (`match_missing`), and an arm that takes nothing the arms before it left never runs (`match_redundant`).
-`| _ then` takes all the rest. So a `match` over a tagged union, an enum or a union of plain types ends the function
-when each arm returns, and a member added to the union later is refused at each `match` that does not take it.
+A union is taken apart the same way, by a test of its tag or of its type (`v is T`): each branch sees what the tests
+before it leave. An `else` takes all the rest. With no `else`, a member added to the union later is refused at each such
+`if` that ends its function (`missing_return`).
 
 ```teal
 local record Circle
@@ -245,21 +246,19 @@ local record Square
 end
 
 local function area(s: Circle | Square): number
-  match s do
-  | Circle c then
-    return 3 * c.r * c.r
-  | Square q then
-    return q.side * q.side
+  if s.kind == "circle" then
+    return 3 * s.r * s.r
+  elseif s.kind == "square" then
+    return s.side * s.side
   end
 end
 
 local function describe(v: string | integer | boolean): string
-  match v do
-  | string text then
-    return "text " .. text
-  | integer n then
-    return "number " .. tostring(n + 1)
-  | _ then
+  if v is string then
+    return "text " .. v
+  elseif v is integer then
+    return "number " .. tostring(v + 1)
+  else
     return "other"
   end
 end
@@ -270,10 +269,6 @@ print(area({ kind = "circle", r = 1 }), describe(41), describe(true))
 ```output
 3	number 42	other
 ```
-
-In an arm, a `|` that begins a line begins the next arm, so an expression that goes on to the next line keeps its
-operator at the end of the line before. An arm tests a type, so a call that returns one of several lists, as `pcall`
-does, is not matched: bind its values and test the first (`local ok, v = pcall(f)`).
 
 ## an array with named fields
 
@@ -512,16 +507,15 @@ into a wrong value.
 
 ## looping over a list
 
-`for x in list do` gives `x` each value of a list, in order. `list` is an array `{T}`, and `x` is a `T`, never nil. It
-is the loop `for _, x in ipairs(list) do`, written short: the loop reads the array part only, from index 1, and stops at
-the first nil. A list with a hole is cut at the hole, as `ipairs` cuts it. The loop takes one name. For the index,
-write `for i, x in ipairs(list) do`; for a map, `for k, v in pairs(m) do`. A second name over a list is refused
-(`iterator_variables`), and so is a map, a record or an optional list (`not_callable`): a map has no order to loop in,
-and an optional list may be nil.
+`for i, x in ipairs(list) do` gives `x` each value of a list `{T}`, in order, and `i` its index. `x` is a `T`, never nil.
+Name the index `_` where the body does not read it. The loop reads the array part only, from index 1, and stops at the
+first nil: a list with a hole is cut at the hole. For a map, write `for k, v in pairs(m) do`. A loop over the list
+itself, `for x in list do`, is refused (`list_loop`), as Lua raises there; `cosmic fix` writes the `ipairs`. A map, a
+record or an optional list after `in` is refused too (`not_callable`).
 
 ```teal
 local names: {string} = { "ada", "grace", "edsger" }
-for name in names do
+for _, name in ipairs(names) do
   print(name:upper())
 end
 ```
@@ -600,6 +594,12 @@ end
 ```output
 15
 ```
+
+## a line that begins with a parenthesis
+
+Lua reads a `(` that begins a line as a call of the value before it: `local y = f` and then `(g or h)(1)` is one statement,
+`local y = f(g or h)(1)`. The parser refuses it (`call_on_new_line`). End the statement before it with `;`, which
+`cosmic fix` keeps there and deletes elsewhere.
 
 ## discarding a result on purpose
 
@@ -1142,8 +1142,9 @@ value. The test narrows the others. Where the value is nil, the failure
 is an `E`. Where the value is not nil, the failure is nil. `if v`,
 `v == nil`, `v == true` or `v == false` on any of the locals rules out
 the lists that could not give it, and such a test of another local after
-it rules out more. An assignment to any of the
-locals ends this narrowing.
+it rules out more. An assignment to one of the
+locals ends this narrowing. An assignment of another such call to all of
+them, in the same order (`n, why = first(more)`), begins it again.
 
 - `if n then` tells the lists apart only where the value is never
   `false`. Where it may be `false` (a `boolean`), test `n ~= nil`.

@@ -269,7 +269,8 @@ local function fuzz_compile_is_total_and_keeps_the_lines_on_any_bytes(): Fuzz.Ta
       if out:find("\r", 1, true) ~= nil or out:find("local _module: _Module = {render = render} return _module\n", 1, true) == nil then
         return false, "the module is not shaped as one: " .. out
       end
-      if (out:find(" parts[#parts + 1] = ", 1, true) ~= nil) ~= (out:find("local parts: mut {string} = {} ", 1, true) ~= nil) then
+      -- The statement that adds a part may open its line.
+      if (out:find("parts[#parts + 1] = ", 1, true) ~= nil) ~= (out:find("local parts: mut {string} = {} ", 1, true) ~= nil) then
         return false, "a list of parts is declared where none is added to, or the other way about"
       end
       if input:find("{{mode text}}", 1, true) then Fuzz.label("text mode") end

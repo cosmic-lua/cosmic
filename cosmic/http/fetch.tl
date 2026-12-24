@@ -1131,7 +1131,7 @@ function Fetch.open(url: string, method: string, sent: Fetch.Sent, opts: Fetch.O
       got, failed = over_h2(hop, opts)
     end
     if got == nil then
-      return nil, failed or Failure.new("http: the request ended with no response")
+      return nil, failed
     end
     local status, location = got.status, got.location
     if location == "" then location = nil end

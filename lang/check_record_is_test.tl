@@ -107,8 +107,6 @@ local function test_is_of_a_union_that_takes_another_value_for_a_member_is_refus
   end
   local why = "a `{integer}` among its members is told as any `table`, and `v` may be a `K`"
   refused(test("A", "{integer} | K | string"), "is_on_record", why, "test `K` first (`if v is K then ... elseif v is ")
-  refused(head .. "local function f(v: {integer} | K | string): integer\n  match v do\n  | A _ then return 1\n" ..
-      "  | K k then return k.n\n  end\nend\n", "is_on_record", "`v` may be a `K`", "write an arm for `K` before this one")
   refused(test("A", "any"), "is_on_record", "`v` may be any value")
   refused(test("F", "K | (function(string)) | string", "local type F = (function(integer)) | string\n"), "is_on_record",
     "is told as any `function`")

@@ -229,7 +229,7 @@ local function test_a_wait_outside_a_task_holds_the_thread(tmp: string)
     local ok, why = Poll.wait(reader, sys.POLLIN, Clock.ms(8))
     assert(not ok and why.kind == "timeout", why)
     ok, why = Poll.readable(reader, Clock.ms(8))
-    assert(not ok and (why ~= nil and why.kind == "timeout"), why)
+    assert(not ok and why.kind == "timeout", why)
     assert(Clock.monotonic_ns() - began >= Clock.ms(15), "a wait returned early")
     ok, why = Poll.writable(writer, Clock.ms(8))
     assert(ok and why == nil, why)
@@ -1413,11 +1413,11 @@ local function test_one_wait_answers_alike_in_a_task_and_out_of_one(tmp: string)
     assert(ok and why == nil, why)
     began = Clock.monotonic_ns()
     ok, why = Poll.wait(quiet, sys.POLLIN, Clock.ms(8))
-    assert(not ok and (why ~= nil and why.kind == "timeout"), why)
+    assert(not ok and why.kind == "timeout", why)
     local took = Clock.monotonic_ns() - began
     assert(took >= Clock.ms(7) and took < Clock.seconds(5), tostring(took))
     ok, why = Poll.readable(quiet, 0)
-    assert(not ok and (why ~= nil and why.kind == "timeout"), why)
+    assert(not ok and why.kind == "timeout", why)
     ok, why = Poll.writable(quiet_writer, 0)
     assert(ok and why == nil, why)
   end
@@ -1645,6 +1645,58 @@ local function test_a_queue_pattern_loses_no_item()
     assert(consumer:join(Clock.seconds(30)))
   end)
   assert(table.concat(got as {string}, ",") == "1,2,3") -- checked: cast_refused
+end
+
+--- Waits leave a notifier from the middle, by a timeout, a cancel or a kill, and new ones come: the ones
+--- left are woken longest first, though one has waited since before all the others.
+local function test_a_notifier_keeps_its_order_as_waits_leave_and_come()
+  Poll.run(function()
+    local order: mut {integer} = {}
+    local notifier = Poll.notifier()
+    local function waiter(id: integer): Poll.Task
+      return Poll.spawn(function()
+        assert(notifier:wait(Clock.seconds(30)))
+        order[#order + 1] = id
+      end)
+    end
+    local kept: mut {Poll.Task} = { waiter(1) }
+    for round = 1, 30 do
+      local leaving: mut {Poll.Task} = {}
+      for i = 1, 20 do
+        if i == 7 and round % 10 == 0 then
+          local stays = waiter(#kept + 1)
+          kept[#kept + 1] = stays
+        else
+          local timeout = if i % 3 == 0 then Clock.ms(1) else Clock.seconds(30) end
+          leaving[#leaving + 1] = Poll.spawn(function()
+            local woken, _ = notifier:wait(timeout)
+            assert(woken == nil, "a wait that was to leave was woken")
+          end)
+        end
+      end
+      assert(Clock.sleep(Clock.ms(2)))
+      for i, task in ipairs(leaving) do
+        if i % 2 == 0 then task:cancel() end
+      end
+      assert(Clock.sleep(0))
+      for _, task in ipairs(leaving) do
+        task:kill()
+      end
+      assert(notifier:waiting() == #kept, tostring(notifier:waiting()))
+    end
+    -- One the notifier has moved since it came leaves too.
+    assert(table.remove(kept, 3)):kill()
+    assert(notifier:waiting() == #kept, tostring(notifier:waiting()))
+    notifier:notify_one()
+    assert(assert(kept[1]):join())
+    assert(#order == 1 and notifier:waiting() == #kept - 1)
+    notifier:notify_all()
+    for _, task in ipairs(kept) do
+      assert(task:join())
+    end
+    assert(table.concat(order, ",") == "1,2,4", table.concat(order, ","))
+    assert(notifier:waiting() == 0)
+  end)
 end
 
 local function test_notify_is_callable_from_a_close_handler()
@@ -2739,6 +2791,23 @@ local function bench_a_byte_passed_between_two_tasks(b: Bench.B)
   end)
   for _, fd in ipairs({ there.reader, there.writer, back.reader, back.writer }) do
     local _, _ = sys.close(fd)
+  end
+end
+
+--- 1,000 tasks that wait on one notifier are killed, first to last.
+local function bench_kill_1000_waits_on_one_notifier(b: Bench.B)
+  for _ = 1, b.n do
+    Poll.run(function()
+      local notifier = Poll.notifier()
+      local tasks: mut {Poll.Task} = {}
+      for i = 1, 1000 do
+        tasks[i] = Poll.spawn(function() local _, _ = notifier:wait() end)
+      end
+      assert(Clock.sleep(0))
+      for _, task in ipairs(tasks) do
+        task:kill()
+      end
+    end)
   end
 end
 
