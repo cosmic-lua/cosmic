@@ -681,9 +681,9 @@ async function wall() {
   const free = w => w.terminal?.idle && !w.terminal.input.value && !w.terminal.queue.length;
   const all = [...windows.values()].filter(w => w.terminal).sort((a, b) => b.node.style.zIndex - a.node.style.zIndex);
   if (document.hidden || waiting || !all.length || !free(all[0]) || !hints.due()) return;
-  const {openrouter} = await cosmic('hello'), files = await names();
+  const {models} = await cosmic('hello'), files = await names();
   if (!free(all[0]) || !hints.due()) return;
-  const words = hints.message({router: openrouter, up, files, locked: !!keep.lock, offered: !!offer, barred: barred()});
+  const words = hints.message({router: models.length > 0, up, files, locked: !!keep.lock, offered: !!offer, barred: barred()});
   if (!words) return;
   for (const w of all) if (free(w)) w.terminal.say(words, 'hint');
   await told();

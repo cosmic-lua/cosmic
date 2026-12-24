@@ -143,7 +143,7 @@ cosmic tailscale up
 A machine of your tailnet that offers itself as an exit node, `home` say, takes this tab to any site, also those that a
 browser keeps from other pages: `cosmic tailscale up --exit-node home`
 
-Set a key, then ask a model with cosmic as its tool: `cosmic agent ask`:
+Set a key of OpenRouter, or `anthropic` or `openai` in its place, then ask a model with cosmic as its tool: `cosmic agent ask`:
 
 ```sh
 cosmic key openrouter
