@@ -792,14 +792,15 @@ function todos.index(root: string, query: string, seen?: reboot.Seen): (todos.In
     return nil, 5
   end
   -- Made again where it is of another schema and no run holds it, as a
-  -- build makes it; where the check above went on without holding the
+  -- build makes it, unless a newer tool made it and this is not the
+  -- tree's own; where the check above went on without holding the
   -- tool to the tree, this tool's code may be older than the tree's, so
   -- it stages nothing and reads what is there, where this tool's code
   -- staged it ([`work.other_code`]).
   local handle: work.Handle? = nil
   local other: string? = nil
   if not reboot.unchecked(root) then
-    local opening, open_trouble = work.try_open_remaking(root)
+    local opening, open_trouble = work.try_open_remaking(root, reboot.runs_own(root, seen))
     if opening == nil then
       log:complain("todos: " .. open_trouble)
       return nil, 5

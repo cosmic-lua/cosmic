@@ -67,7 +67,7 @@ local function conversation(): {Json.Value}
   -- A message with two calls comes as two events of one id.
   local c, d = called("m1", "claude-sonnet-5-6", "t2", "Read", { file_path = "/w/AGENTS.md" }, { { type = "text", text = "abcd" } }, false)
   local e, f = called("m2", "claude-haiku-5-5", "t3", "Grep", { pattern = "x" }, "ab", false)
-  return { { type = "system", subtype = "init", model = "claude-sonnet-5-6" }, a, b, c, d, e, f }
+  return { { type = "system", subtype = "init", model = "claude-sonnet-5-6" }, a, b, { type = "system", subtype = "compact_boundary" }, c, d, e, f }
 end
 
 local function test_a_transcript_says_what_the_run_and_its_subagents_spent()
@@ -85,7 +85,7 @@ local function test_a_transcript_says_what_the_run_and_its_subagents_spent()
   assert(spent.cost == 0.5 and math.abs(spent.subagents - 0.3) < 1e-9, tostring(spent.subagents))
   assert(spent.requests == 2 and spent.tools == 3 and spent.runs == 1 and spent.refused == 1 and spent.seconds == 2.5)
   assert(spent.input == 21 and spent.output == 202 and spent.cache_read == 2003 and spent.cache_write == 104)
-  assert(spent.start == 15005 and spent.first_read == 3000)
+  assert(spent.start == 15005 and spent.first_read == 3000 and spent.compactions == 1)
   assert(spent.printed["cosmic test"] == 40 and spent.printed["files"] == 6)
 end
 

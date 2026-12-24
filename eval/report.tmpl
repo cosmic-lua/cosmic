@@ -58,6 +58,7 @@ A tool's difference from the controls is a finding only where it is outside thei
 {{end}}{{with .refused_for}}  - refused for: {{.}}
 {{end}}{{with .helpers}}  - snippets naming each Host helper: {{.}}
 {{end}}{{with .resends}}  - snippets sent again to the letter: {{. | eval.report_data.fixed1}} a run
+{{end}}{{with .compactions}}  - the conversation summed up: {{. | eval.report_data.fixed1}} times a run
 {{end}}{{with .sorts}}  - snippets that sort: {{. | eval.report_data.fixed1}} a run
 {{end}}{{end}}{{end}}
 {{- with .causes}}

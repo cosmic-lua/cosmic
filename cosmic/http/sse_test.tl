@@ -19,7 +19,8 @@ local function read_events(chunks: {string}, fail?: string, stop_after?: integer
     local piece = table.remove(left, 1)
     if piece == nil then return false end
     return piece
-  end, function(data: string): (boolean) | (nil, Failure)
+  end, function(event: Sse.Received): (boolean) | (nil, Failure)
+    local data = event.data
     seen[#seen + 1] = data
     if data == fail then return nil, Failure.new("failed at " .. data) end
     return stop_after == nil or #seen < stop_after
@@ -51,7 +52,52 @@ local function test_format_refuses_a_field_that_would_start_another()
 end
 
 local function test_events_reads_back_what_format_writes()
-  assert(Sse.events(Sse.format({ event = "message", data = "a\r\nb" }))[1] == "a\nb")
+  assert(Sse.events(Sse.format({ event = "message", data = "a\r\nb" }))[1]!.data == "a\nb")
+  local sent: Sse.Event = { id = "7", event = "tick", retry_ms = 1500, data = " lead" }
+  local got = Sse.events(Sse.format(sent))[1]!
+  assert(got.id == sent.id and got.event == sent.event and got.retry_ms == sent.retry_ms and got.data == sent.data)
+end
+
+--- Each event as `event/data/id/retry_ms`, read whole and cut at every size.
+local function test_an_event_has_its_name_and_the_last_id_and_delay()
+  local record Case
+    text: string
+    want: string
+  end
+  local cases: {Case} = {
+    { text = "data: a\n\n", want = "message/a/nil/nil" },
+    { text = "event: tick\ndata: a\n\ndata: b\n\n", want = "tick/a/nil/nil message/b/nil/nil" },
+    -- A name does not outlive its event, dropped or not; an id and a delay do.
+    { text = "event: x\nid: 1\nretry: 20\n\ndata: a\n\n", want = "message/a/1/20" },
+    { text = "id: 1\ndata: a\n\ndata: b\n\nid: 2\ndata: c\n\n", want = "message/a/1/nil message/b/1/nil message/c/2/nil" },
+    { text = "id: 1\ndata: a\n\nid\ndata: b\n\n", want = "message/a/1/nil message/b//nil" },
+    { text = "data: a\nid:1\nid: 2\nevent: x\nevent:\n\n", want = "message/a/2/nil" },
+    { text = "id: a\0b\nretry: 1x\nretry:\nretry: -1\nretry: 9999999999999\ndata: a\n\n", want = "message/a/nil/nil" },
+    { text = "ids: 1\nID: 1\n id: 1\n: id: 1\neventx: x\nidx\nid 5\nid7\nretry5\nevent-id: x\nevent_type: x\nevent2: x\ndata: a\n\n", want = "message/a/nil/nil" },
+    { text = "id:  1:2 \r\ndata: a\r\n\r\nid: 3\ndata: cut", want = "message/a/ 1:2 /nil" },
+  }
+  for _, case in ipairs(cases) do
+    local function shown(events: {Sse.Received}): string
+      local out: mut {string} = {}
+      for i, each in ipairs(events) do
+        out[i] = table.concat({ each.event, each.data, tostring(each.id), tostring(each.retry_ms) }, "/")
+      end
+      return table.concat(out, " ")
+    end
+    assert(shown(Sse.events(case.text)) == case.want, case.text .. shown(Sse.events(case.text)))
+    for size = 1, #case.text do
+      local at, seen: integer, mut {Sse.Received} = 1, {}
+      assert(Sse.read(function(): (string | false) | (nil, Failure)
+        if at > #case.text then return false end
+        at = at + size
+        return case.text:sub(at - size, at - 1)
+      end, function(event: Sse.Received): (boolean) | (nil, Failure)
+        seen[#seen + 1] = event
+        return true
+      end))
+      assert(shown(seen) == case.want, case.text .. shown(seen))
+    end
+  end
 end
 
 local function test_read_cuts_events_at_blank_lines_whatever_the_chunks()
@@ -81,7 +127,7 @@ end
 local function test_read_fails_with_the_stream_and_past_its_limit()
   local reset = Failure.new("reset")
   local ok, why = Sse.read(function(): (string | false) | (nil, Failure) return nil, reset end,
-    function(_: string): (boolean) | (nil, Failure) return true end)
+    function(_: Sse.Received): (boolean) | (nil, Failure) return true end)
   assert(ok == nil and why == reset)
   local _, long, long_why = read_events({ "data: " .. string.rep("a", 64), "\n\n" }, nil, nil, { max_bytes = 32 })
   assert(long == nil and long_why!.message == "sse: an event is longer than max_bytes, 32", tostring(long_why))
@@ -90,7 +136,7 @@ local function test_read_fails_with_the_stream_and_past_its_limit()
   assert(past == nil and past_why!.message == long_why!.message and table.concat(ahead) == "one", table.concat(ahead))
   Test.raises(function()
     local _, _ = Sse.read(function(): (string | false) | (nil, Failure) return false end,
-      function(_: string): (boolean) | (nil, Failure) return true end, { max_bytes = 0 })
+      function(_: Sse.Received): (boolean) | (nil, Failure) return true end, { max_bytes = 0 })
   end, "max_bytes must be positive")
 end
 
@@ -107,7 +153,7 @@ local function read_deltas(n: integer, events: integer)
     if left == 0 then return false end
     left = left - 1
     return chunk
-  end, function(_: string): (boolean) | (nil, Failure)
+  end, function(_: Sse.Received): (boolean) | (nil, Failure)
     seen = seen + 1
     return true
   end))

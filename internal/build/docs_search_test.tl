@@ -43,7 +43,7 @@ local function test_the_tool_records_the_public_library()
   -- say `--- @public` in it, or name it here on purpose.
   local kept = "cosmic.agent.prompt_data cosmic.agent.prompt_text cosmic.agent.run_text cosmic.agent.run_text_data " ..
     "cosmic.agent.where_text cosmic.child.cgroup cosmic.child.hold cosmic.doc.declared cosmic.doc.examples cosmic.doc.members cosmic.doc.pages " ..
-    "cosmic.doc.resolve cosmic.doc.search cosmic.doc.types cosmic.doc.usage cosmic.http.fetch " ..
+    "cosmic.doc.resolve cosmic.doc.search cosmic.doc.types cosmic.doc.usage cosmic.html.shown cosmic.http.fetch " ..
     "cosmic.http.h1 cosmic.http.h2_connection cosmic.http.h2_rules cosmic.http.h2_server " ..
     "cosmic.http.meter cosmic.http.proxy cosmic.http.script cosmic.http.upload cosmic.http.wire " ..
     "cosmic.mcp.wire cosmic.netstack.rack cosmic.netstack.rate cosmic.netstack.tcp cosmic.relay.address " ..

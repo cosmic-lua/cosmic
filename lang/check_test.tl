@@ -876,6 +876,91 @@ local function test_a_fix_shows_the_whole_of_what_to_write()
   end
 end
 
+--- The values that a function returns with no return list are told once, with the one list that takes them all: a
+--- program that writes it, and tests what it is told to, is taken. A call of the function is no error of its own.
+local function test_a_function_with_no_return_list_is_told_one_list_that_takes_every_return()
+  local head, tail = "local function f(xs: {string}, n: integer)", "\nend\nlocal v, why = f({}, 1)\nprint(v, why)\n"
+  local cases: {{string}} = {
+    { "\n  if n == 1 then return \"a\" end\n  return nil, \"none\"", "(string) | (nil, string)", "" },
+    { "\n  if n == 1 then return true end\n  return false, \"none\"", "(true) | (false, string)", "" },
+    { "\n  if n == 1 then return n, \"\" end\n  return nil, \"none\"", "(integer?, string)", "" },
+    { "\n  if n == 1 then return xs[n] end\n  if n == 2 then return \"a\" end\n  return nil, \"none\"", "(string) | (nil, string)",
+      "test the first value of the `return` on line 2, which may be nil" },
+  }
+  for _, case in ipairs(cases) do
+    local body, list, note = case[1]!, case[2]!, case[3]!
+    local made = Programs.run(head .. body .. tail)
+    assert(Programs.codes(made) == "return_unexpected", Programs.codes(made) .. " of " .. body)
+    local e = made.errors[1]!
+    assert(has(e.fix, "`): " .. list .. "`") and has(e.fix, note), e.fix)
+    local tested = body:gsub("return xs%[n%]", "local x = xs[n] if x ~= nil then return x end")
+    local taken = Programs.codes(Programs.run(head .. ": " .. list .. tested .. tail))
+    assert(taken == "", taken .. " of " .. list)
+  end
+  local recursive = Programs.run("local function f(n: integer)\n  if n == 0 then return 1 end\n  return n * f(n - 1)\nend\nprint(f(3))\n")
+  assert(Programs.codes(recursive) == "return_unexpected" and has(recursive.errors[1]!.fix, "`): integer`"), Programs.codes(recursive))
+  -- A call ahead of the first `return`, or of a function below, is no error of its own; one of another function is.
+  assert(Programs.codes(Programs.run("local function f(n: integer)\n  if n > 0 then\n    local x = f(n - 1)\n    return x\n  end\n" ..
+      "  return 1\nend\nlocal v: integer = f(3)\nprint(v + f(1))\n")) == "return_unexpected")
+  local other = Programs.codes(Programs.run("local function good(n: integer)\n  print(n)\nend\nlocal function bad(n: integer)\n  return n\nend\n" ..
+      "local x: string = good(1)\nprint(x, bad(1))\n"))
+  assert(other == "return_unexpected value_count" or other == "value_count return_unexpected", other)
+  -- The words for a list of one value given nothing offer no list that the `return` would not fit either.
+  local empty = first_error("local function f(n: integer): string\n  if n == 1 then return end\n  return \"a\"\nend\nprint(f(1))\n", "return_arity").fix
+  assert(empty == "return 1 value, or change the declared return list", empty)
+  local bare = first_error("local function f(n: integer)\n  if n == 1 then return end\n  if n == 2 then return n end\nend\nf(1)\n",
+    "return_unexpected")
+  assert(has(bare.fix, "`): integer?`") and has(bare.fix, "give the `return` on line 2 a value too") and
+      has(bare.fix, "end the function with a `return` too"), bare.fix)
+  -- A `return nil` beside a reason, a type no program writes and a second value that is no reason.
+  local short = first_error("local function f(n: integer)\n  if n == 1 then return nil end\n  if n == 2 then return nil, \"x\" end\n" ..
+      "  return n\nend\nf(1)\n", "return_unexpected").fix
+  assert(has(short, "`): (integer) | (nil, string)`") and has(short, "make the `return` on line 2 give the values of the list that begins with `nil`"), short)
+  local point = "local record P\n  x: integer\nend\nlocal function f(p: P?)\n  if p ~= nil then return p end\n  return { x = 0 }\nend\nf(nil)\n"
+  assert(has(first_error(point, "return_unexpected").fix, "`): P`"), first_error(point, "return_unexpected").fix)
+  -- `T?, string` only where each value has the reason "", as the build wants; a function type in parentheses; a type of
+  -- another module with its module, and none of a function's own body.
+  local held = first_error("local function f(n: integer, s: string)\n  if n == 1 then return n, s end\n  return nil, \"x\"\nend\nf(1, \"\")\n",
+    "return_unexpected").fix
+  assert(has(held, "`): (integer, string) | (nil, string)`"), held)
+  local maybe = first_error("local function f(n: integer?, s: string)\n  return n, s\nend\nf(1, \"\")\n", "return_unexpected").fix
+  assert(has(maybe, "`): (integer, string)`") and has(maybe, "test the first value of the `return` on line 2"), maybe)
+  local made = first_error("local function g(n: integer): integer\n  return n\nend\nlocal function f()\n  return g, 1\nend\nf()\n", "return_unexpected").fix
+  assert(has(made, "`): ((function(integer): integer), integer)`"), made)
+  local inner = first_error("local function f()\n  local record R\n    x: integer\n  end\n  local r: R = { x = 1 }\n  return r\nend\nf()\n", "return_unexpected").fix
+  assert(has(inner, "`function f(): T`"), inner)
+  local code = first_error("local function f(n: integer)\n  if n == 1 then return n, 1 end\n  return nil, 0\nend\nf(1)\n", "return_unexpected").fix
+  assert(has(code, "`): (integer, integer) | (nil, integer)`"), code)
+  local none = first_error("local function f(n: integer)\n  if n == 1 then return n, n end\n  return n\nend\nf(1)\n", "return_unexpected")
+  assert(has(none.fix, "no one list takes the values that they give now") and has(none.msg, "as does the `return` on line 3"), none.msg)
+end
+
+--- A `return` of too few values is told the list that the function's own `return`s give, where one takes them all.
+local function test_a_return_of_too_few_values_is_told_the_list_its_function_gives()
+  local body = "\n  if n == 1 then return n end\n  return nil, \"none\"\nend\nlocal v, why = f(1)\nprint(v, why)\n"
+  local fix = first_error("local function f(n: integer): integer?, string" .. body, "return_arity").fix
+  assert(fix == "return 2 values, or declare the list that its `return`s give, `(integer) | (nil, string)`", fix)
+  assert(Programs.codes(Programs.run("local function f(n: integer): (integer) | (nil, string)" .. body)) == "")
+  -- A nil after the values of a list is one value too many.
+  local more = first_error("local function f(n: integer): (integer) | (nil, string)\n  if n == 1 then return n, nil end\n" ..
+      "  return nil, \"none\"\nend\nprint(f)\n", "return_arity").fix
+  assert(has(more, "write `return n`, with no nil after it") and has(more, "`(integer) | (nil, string)`"), more)
+end
+
+--- A type that admits nil is spelled as the grammar takes it, and a part of a type that was refused is not named.
+local function test_a_type_in_a_fix_is_one_a_program_can_write()
+  local never = first_error("local function f(g: function(integer): integer?)\n  if g ~= nil then print(g(1)) end\nend\nprint(f)\n",
+    "compare_disjoint").fix
+  assert(has(never, "`(function(integer): integer?)?`"), never)
+  local grid = Programs.run("local record Grid\n  cells: {{integer?}}\nend\nlocal function f(g: Grid)\n  g.cells[1] = {}\nend\nprint(f)\n")
+  local views = 0
+  for _, e in ipairs(grid.errors) do
+    assert(not has(e.msg .. e.fix, "invalid"), e.msg .. e.fix)
+    if e.code == "view_written" and has(e.msg, "`{...}`") then views = views + 1 end
+  end
+  assert(views == 1, Programs.codes(grid))
+end
+
 --- A field of another type is not advised: following that would be refused again.
 local function test_a_record_that_holds_another_type_is_not_told_to_pass_its_field()
   local fix = first_error("local record Spec<T>\n  n: T\nend\nlocal record Typed<T>\n  spec: Spec<T>\nend\n" ..
@@ -1409,7 +1494,7 @@ end
 local function test_a_missing_optional_parameter_fix_says_to_write_it_omittable()
   local head = "local function f(a: integer, b: string?): integer\n  return a\nend\n"
   local fix = error_of(head .. "local v = f(1)\n", "arity").fix
-  assert(has(fix, "declare parameter 2 `name?: string`: `name: string?` takes nil but must be passed"), fix)
+  assert(has(fix, "write the `?` of parameter 2 after its name (`?: string`), not after its type (`: string?`), which takes nil"), fix)
   -- A required parameter after it keeps the general fix: leaving out the one before it is no choice.
   local before = error_of("local function h(a: integer, b: string?, c: integer): integer\n  return a + c\nend\n" ..
       "local v = h(1)\n", "arity").fix
@@ -1417,7 +1502,7 @@ local function test_a_missing_optional_parameter_fix_says_to_write_it_omittable(
   -- A method counts from after its receiver.
   local method = error_of("local class M\n  function f(self, a: integer, b: string?): integer\n    return a\n  end\nend\n" ..
       "local function g(m: M): integer\n  return m:f(1)\nend\n", "arity").fix
-  assert(has(method, "declare parameter 2 `name?: string`"), method)
+  assert(has(method, "write the `?` of parameter 2 after its name (`?: string`)"), method)
   -- A parameter that takes no nil keeps the general fix.
   local plain = error_of("local function g(a: integer, b: string): integer\n  return a\nend\nlocal v = g(1)\n", "arity").fix
   assert(has(plain, "declare the parameter `name?: T`"), plain)

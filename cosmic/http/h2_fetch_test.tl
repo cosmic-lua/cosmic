@@ -55,6 +55,20 @@ local function test_a_get_in_the_clear_goes_as_http2_with_prior_knowledge()
   assert(seen == "HTTP/2 GET /a?b=1 cosmic 1", seen)
 end
 
+local function test_each_set_cookie_is_a_line_as_over_http1()
+  local said = serving(function(_: Server.Request): Server.Reply
+    return { status = 200, headers = { ["Set-Cookie"] = { "a=1; Expires=Wed, 21 Oct 2026 07:28:00 GMT", "b=2" } } }
+  end, function(base: string)
+    local versions: {Http.Version} = { "1.1", "2" }
+    for _, version in ipairs(versions) do
+      local got = assert(Http.get(base .. "/", { timeout_ns = TIMEOUT, version = version }))
+      local cookies = got.headers["set-cookie"]
+      assert(cookies == "a=1; Expires=Wed, 21 Oct 2026 07:28:00 GMT\nb=2", cookies)
+    end
+  end)
+  assert(#said == 0, table.concat(said, "\n"))
+end
+
 local function test_a_post_over_tls_that_chose_h2_streams_its_response()
   local said = serving(function(req: Server.Request): Server.Reply
     return { status = 201, body = req.version .. " " .. tostring(req.headers["content-type"]) .. " " .. assert(Stream.read_all(req.body)) }
