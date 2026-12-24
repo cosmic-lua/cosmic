@@ -13,6 +13,7 @@
 local type Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Env = require("cosmic.env")
+local Ip = require("internal.cosmic.ip")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Url = require("cosmic.url")
@@ -48,7 +49,7 @@ local class Asker
   --- Whether a program may connect to `host` at `port`, as [`Child.Options.ask_connect`] asks: waits for the answer
   --- where the target was not answered yet. A wait that is cancelled takes its question back.
   function decide(self, host: string, port: integer): Child.Approval?
-    local target = (if host:find(":", 1, true) ~= nil then "[" .. host .. "]" else host end) .. ":" .. tostring(port)
+    local target = Ip.authority(host, port)
     if self.answers[target] == nil then
       local found: Question? = nil
       for _, question in ipairs(self.queue) do
@@ -131,7 +132,7 @@ function Ask.through(host: string, port: integer): Child.Approval?
   if conn == nil then return nil end
   local held <close> = conn
   held:set_timeout(ANSWER_NS)
-  local target = (if host:find(":", 1, true) ~= nil then "[" .. host .. "]" else host end) .. ":" .. tostring(port)
+  local target = Ip.authority(host, port)
   local sent, _ = held:write(("CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\n"):format(target, target))
   if sent == nil then return nil end
   local head = ""

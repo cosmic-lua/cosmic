@@ -7,6 +7,7 @@ local Relation = require("lang.relation")
 local Types = require("lang.types")
 local Context = require("lang.check.context")
 local Naming = require("lang.check.naming")
+local Lookup = require("lang.check.members")
 local type Type = Types.Type
 local type Decl = Types.Decl
 local type Code = Codes.Code
@@ -291,6 +292,23 @@ function Refusals.optional_local(ctx: Ctx, e: Ast.Node): string?
     "? = ...`), so it may be nil"
 end
 
+--- The one field of the record `got` whose value is what `want` asks for, and its type: `JOB.spec` is a [`Shape.Spec`]
+--- where `JOB` is a [`Shape.Typed`]. Nil where there is none, or several.
+local function held_field(ctx: Ctx, got: Type, want: Type): Types.Field?, Type
+  local body = if got.tag == "named" and want.tag == "named" and not got.value then got.decl.body else nil end
+  if body == nil or not (got.tag == "named" and want.tag == "named") then return nil, want end
+  local found: Types.Field? = nil
+  local held: Type = want
+  for _, field in ipairs(body.fields) do
+    local t = field.type
+    if t.tag == "named" and t.decl == want.decl and not t.value and field.name:find("^[%a_][%w_]*$") ~= nil then
+      if found ~= nil then return nil, want end
+      found, held = field, Lookup.put_in(ctx, got, t)
+    end
+  end
+  return if found ~= nil and below(ctx, held, want) then found else nil end, held
+end
+
 --- Reports that the value of `node`, of type `got`, is not below `want`, and `r` says why. `where` is a phrase that
 --- says what wants it, with a space before it, or "". `named` is how to write `want` where the program spells it
 --- otherwise than the type is (a parameter of a generic function that a failed inference made `invalid`).
@@ -500,6 +518,13 @@ function Refusals.refused(ctx: Ctx, node: Ast.Node, got: Type, want: Type, r: Re
     end
     local change = if library then "" else ", or change the declaration to " .. quoted(g) end
     local fix = "pass a value of type " .. quoted(w) .. change
+    if code == "nominal" and (e.kind == "Name" or e.kind == "Field") then
+      local inner, held = held_field(ctx, got, want)
+      if inner ~= nil then
+        fix = "pass `" .. text_of(ctx, e) .. "." .. inner.name .. "`, of type " ..
+          quoted(Types.display(held, ctx.binders, ctx.fn_names)) .. change
+      end
+    end
     local inferred = if (r.sub.tag == "named") and not r.sub.value then Types.inferred_record(r.sub.decl) else false end
     if inferred and code == "nominal" then
       -- A record inferred for a literal is below a record of the same fields, and no class: a class's values are made
@@ -714,7 +739,7 @@ end
 function Refusals.unchecked(ctx: Ctx, code: Code, node: Ast.Node, what: string)
   local row = Codes.row(code)
   report(ctx, code, node, what .. ", which the checker types in a later piece: its result is `invalid`, and reported " ..
-      "here so that no `invalid` is silent", row ~= nil and row.fix or "none yet") -- checked: and_ternary
+      "here so that no `invalid` is silent", if row ~= nil then row.fix else "none yet" end)
 end
 
 return Refusals

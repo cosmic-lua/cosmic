@@ -557,7 +557,7 @@ local function into(handle: work.Handle, argv: {string}, settle: boolean): strin
     local moved = code_moved(handle)
     return not_built(handle, compile_trouble), moved
   end
-  -- The new checker goes on past a module it refuses, to tell every refusal; a tool is not written from a tree it refused,
+  -- The checker goes on past a module it refuses, to tell every refusal; a tool is not written from a tree it refused,
   -- unless it refused only files the tool carries none of ([`refusals.uncarried_only`]): tests, a root script, another app.
   local breaches = result.refused
   if refusals.uncarried_only(breaches, result.refusal_roots) then

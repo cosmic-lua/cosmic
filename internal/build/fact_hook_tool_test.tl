@@ -1,5 +1,5 @@
---- `cosmic test --check-types` end to end for the facts of the new checker: a project's source is read, checked and written
---- by the new checker, each read of a place a test narrowed is wrapped in a call of `__fact`
+--- `cosmic test --check-types` end to end for the facts of the checker: a project's source is read, checked and written
+--- by the checker, each read of a place a test narrowed is wrapped in a call of `__fact`
 --- ([`lang.fact_wraps`]), and the tool's worker runs the tests with the hook that checks them. A narrowing that is false at
 --- run time is reported at its read in the summary and in the working database's `type_violations`, as kind "fact"; a
 --- correct program reports nothing. The narrowing is made false by a chunk of Lua text the program `load`s and passes a
@@ -89,7 +89,7 @@ local function project(tmp: string): string
 end
 
 --- Runs `cosmic test` with `words` in `root`, unsandboxed (a sandbox nested in this test's own may be refused where the
---- host nests only two deep), compiling with the new checker, and returns what it said.
+--- host nests only two deep), compiling with the checker, and returns what it said.
 local function invoke(root: string, tmp: string, words: {string}): Child.Result, string
   local ran = nested_test_fixture.run_in(root, tmp, words)
   return ran.result, ran.text
@@ -160,7 +160,7 @@ local function module_of(adapted: string): string
 end
 
 --- Writes into `root` the programs of the soundness property for narrowing (`testdata/fuzz/checker-sound`, which the
---- flow's fuzz property in [`lang.check_flow_fuzz_test`] draws from too) that the new checker takes, as the text the
+--- flow's fuzz property in [`lang.check_flow_fuzz_test`] draws from too) that the checker takes, as the text the
 --- tool reads, each a module `draw<N>`; at most `most`. The lines of the test that loads them (their `require`s and the calls
 --- of `run`), and how many.
 local function write_drawn(root: string, most: integer): string, string, integer
@@ -183,7 +183,7 @@ local function write_drawn(root: string, most: integer): string, string, integer
   return requires, calls, count
 end
 
---- The programs the checker took, compiled by the tool with the facts of the new checker wrapped, run where the tool's
+--- The programs the checker took, compiled by the tool with the facts of the checker wrapped, run where the tool's
 --- worker holds the hook: none breaks a fact, which the property of the flow holds on the Lua [`lang.check_programs`]
 --- writes and this holds on the Lua the build writes.
 local function test_the_programs_the_flows_property_draws_break_no_fact_when_the_tool_compiles_them(tmp: string)

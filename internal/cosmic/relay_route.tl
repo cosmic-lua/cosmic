@@ -51,6 +51,7 @@
 local Clock = require("cosmic.clock")
 local Grant = require("cosmic.relay.grant")
 local Failure = require("cosmic.failure")
+local Ip = require("internal.cosmic.ip")
 local Poll = require("cosmic.poll")
 local type Stream = require("cosmic.stream")
 local String = require("cosmic.string")
@@ -342,7 +343,7 @@ local function decision(conn: Ends, decide: Route.Decide?, asking: mut {Poll.Tas
   if decide == nil then return "no route: nothing is asked here" end
   -- The relay's word is not taken for what a person may read: one host and
   -- port, as a grant of them is written.
-  local target = (if host:find(":", 1, true) then "[" .. host .. "]" else host end) .. ":" .. tostring(port)
+  local target = Ip.authority(host, port)
   local parsed, _ = Grant.parse(target)
   if parsed == nil or parsed.kind == "any" or parsed.text ~= target then
     return "no route: the target is no host and port"

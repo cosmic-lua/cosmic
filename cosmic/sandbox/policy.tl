@@ -137,7 +137,8 @@ local record rules
   --- A named set of grants a program is given, as a [`rules.Grant`]: `{ profile = "system" }`.
   record Profile
     --- Its name: "system" (what a dynamically linked program needs to start), "programs" (the host's programs,
-    --- run) or "proc" (the host's /proc, read). [`Sandbox.union`] puts its grants in its place.
+    --- run; a shell needs `{ calls = "fork" }` beside it to start them) or "proc" (the host's
+    --- /proc, read). [`Sandbox.union`] puts its grants in its place.
     profile: string
   end
 
@@ -865,6 +866,9 @@ local DARWIN_SYSTEM_PATHS <const>: {{string}} = {
   { "/private/var/db/dyld", "r" },
   -- /bin/sh reads its own selection from here.
   { "/private/var/select", "r" },
+  -- The system's TLS library ends curl and git over https where it may not read its
+  -- configuration, and they trust the certificates of the other. Both are public.
+  { "/etc/ssl/openssl.cnf", "r" }, { "/etc/ssl/cert.pem", "r" },
   -- No /dev/tty: as on Linux, a child opens no terminal by name, and the
   -- start gives it a session with none besides. One started with a pty
   -- is granted its slave and /dev/tty by the terminal option of the Seatbelt backend.

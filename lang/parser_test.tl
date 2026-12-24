@@ -1,4 +1,4 @@
---- The parser of the new checker's grammar ([`lang.parser`]): the tree each
+--- The parser of the checker's grammar ([`lang.parser`]): the tree each
 --- construct makes, written as the text [`lang.ast_dump`] gives it, and the
 --- places where the draft's lookahead rules decide. The refusals and the
 --- recovery are in [`lang.parser_error_test`]. Every source here is also held

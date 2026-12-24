@@ -195,8 +195,8 @@ figures of a test run that passes.
 
 [`cosmic agent`](agent.md#mcp-servers) calls the servers that
 `~/.config/cosmic/mcp.json` lists, or the file that its `--mcp` option
-names. A server is a program by its absolute path, outside the directory
-the agent works in, or a `url`:
+names. A server is a program by its absolute path, outside every directory
+that the agent's tools may write, or a `url`:
 
 ```text
 {"servers": {
@@ -205,9 +205,10 @@ the agent works in, or a `url`:
 }}
 ```
 
-The program runs in a sandbox that reaches only itself, the system's
-files and what a `policy` beside its `command` grants. A `url` server is
-asked with no credential: the file takes no token and no OAuth sign-in.
+The program starts in `/`, and runs in a sandbox that reaches only
+itself, the system's files and what a `policy` beside its `command`
+grants. A `url` server is asked with no credential: the file takes no
+token and no OAuth sign-in.
 `cosmic docs cosmic.agent.mcp` has the whole form, and
 `cosmic agent prompt` shows the servers as the model reads them.
 

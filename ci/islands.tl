@@ -1,5 +1,5 @@
 --- `check-islands`, which type-checks the files `bin/cosmic-bootstrap` runs standalone on the release
---- ci/cosmic-driver.pin names, in the new checker's grammar, on that release, the one
+--- ci/cosmic-driver.pin names, in the checker's grammar, on that release, the one
 --- running this driver:
 ---
 ---     cosmic-ci check-islands [ROOT]

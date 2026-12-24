@@ -1,4 +1,4 @@
---- What to write instead of a standard global cosmic withholds, as the `fix` of the new checker's error for it.
+--- What to write instead of a standard global cosmic withholds, as the `fix` of the checker's error for it.
 ---
 --- [`cosmic.removed`] lists the standard globals and `package` fields cosmic withholds. The checker's error for each is the
 --- ordinary one (a name that nothing declares, a field the record lacks), whose fix is generic and would send the program to

@@ -200,7 +200,7 @@ function Tests.enum_strings(ctx: Ctx, t: Type): {string}?
     end
   end
   table.sort(out)
-  return #out > 0 and out or nil -- checked: and_ternary
+  return if #out > 0 then out else nil end
 end
 
 --- The members of `t` that are tables, or nil where `t` may be a table of any kind (`any`, a type variable).
