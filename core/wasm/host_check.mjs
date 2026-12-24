@@ -252,7 +252,7 @@ async function programs() {
     host.mount('/data', files);
     const status = await host.run(compiled);
     files.close();
-    assert.equal(Buffer.concat(said).toString(), `turns 1000000\ntask 2\ntask 1\necho hello\nvisits ${visit}\n`);
+    assert.equal(Buffer.concat(said).toString(), `turns 1000000 600000\ntask 2\ntask 1\necho hello\nvisits ${visit}\n`);
     assert.equal(status, 7);
   }
 }
