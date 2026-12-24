@@ -206,6 +206,10 @@ local MAX_PAGES <const> = 1000
 --- it hold what its pages add up to without end.
 local MAX_ITEMS <const> = 10000
 
+--- The most bytes the pages of one list add up to, twice the longest message: the pages held at once would
+--- otherwise be as large as [`MAX_PAGES`] of those.
+local MAX_LIST_BYTES <const> = 2 * Mcp.MAX_MESSAGE_BYTES
+
 local META_VERSION <const> = "io.modelcontextprotocol/protocolVersion"
 local META_CAPABILITIES <const> = "io.modelcontextprotocol/clientCapabilities"
 local META_CLIENT <const> = "io.modelcontextprotocol/clientInfo"
@@ -377,11 +381,16 @@ end
 local function follow(self: State, method: string, each: function(result: any): Step): (true) | (nil, Failure)
   local cursor: string? = nil
   local seen: mut {string: boolean} = {}
+  local bytes = 0
   for _ = 1, MAX_PAGES do
     local fields: mut {string: Json.Value} = {}
     if cursor ~= nil then fields["cursor"] = cursor end
     local response, why = ask(self, method, fields)
     if response == nil then return nil, why end
+    bytes = bytes + response.bytes
+    if bytes > MAX_LIST_BYTES then
+      return nil, Failure.new("mcp: " .. method .. " answered more than " .. String.counted(MAX_LIST_BYTES, "byte"))
+    end
     local step = each(response.result)
     local failure, following = step.failure, step.next
     if failure ~= nil then return nil, failure end
