@@ -93,14 +93,15 @@ int cosmic_send_rights (int channel, const int *fds, size_t count, void *room);
  */
 
 /*
- * --- Binds a UDP socket, nonblocking and closed on exec, to a numeric address. Port 0 takes one the kernel chooses. The returned Socket owns the descriptor before any further allocation. A `shared` one may be bound where other sockets are, each of them `shared` too (SO_REUSEADDR, and on Darwin SO_REUSEPORT, which it needs for two sockets at one address): every one that joined a group gets each datagram sent to it, and a datagram sent to the port alone goes to one of them, whichever the system picks.
+ * --- Binds a UDP socket, nonblocking and closed on exec, to a numeric address. Port 0 takes one the kernel chooses. The returned Socket owns the descriptor before any further allocation. A `shared` one may be bound where other sockets are, each of them `shared` too (SO_REUSEADDR, and on Darwin SO_REUSEPORT, which it needs for two sockets at one address): every one that joined a group gets each datagram sent to it, and a datagram sent to the port alone goes to one of them, whichever the system picks. An `ipv6_only` one takes no IPv4 datagram (IPV6_V6ONLY), so an IPv4 socket may have the same port.
  * ---@param address Address a "udp" address, with numeric IPv4 or IPv6 host
  * ---@param shared? boolean whether other sockets may bind the same address and port
+ * ---@param ipv6_only? boolean whether a socket of an IPv6 address leaves IPv4 out
  * ---@return Socket|nil socket the bound socket, or nil on failure
  * ---@return string error what went wrong, when socket is nil
  * ---@return integer errno the error number, when socket is nil
  */
-COSMIC_SYSCALL(datagram, 2);
+COSMIC_SYSCALL(datagram, 3);
 
 /*
  * --- Sends one complete UDP datagram, possibly empty, to a numeric address. No partial datagram is sent. Nothing is looked up.

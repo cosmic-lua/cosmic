@@ -900,6 +900,63 @@ local function test_pixels_that_are_not_an_image_raise()
   end))
 end
 
+--- The PNG that `text` draws, and the keys of its first escape.
+local function drawn(text: string): string, string
+  local first: string? = nil
+  local parts: mut {string} = {}
+  local ended = 0
+  local rest = text:gsub("\27_G([^;]*);([^\27]*)\27\\", function(keys: string, data: string): string
+    first = first or keys
+    assert(#data <= 4096, "a long escape")
+    if keys:find("m=0", 1, true) ~= nil then
+      ended = ended + 1
+    else
+      assert(ended == 0 and #data % 4 == 0)
+    end
+    parts[#parts + 1] = data
+    return ""
+  end)
+  assert(rest == "\n" and ended == 1, "what is not an escape, or no end")
+  return assert(Codec.unbase64(table.concat(parts))), assert(first)
+end
+
+local function test_text_draws_the_pixels_in_escapes_of_4096()
+  local rgba: mut {string} = {}
+  local seed = 7
+  for i = 1, 100 * 80 do
+    seed = (seed * 1103515245 + 12345) & 0x7fffffff
+    rgba[i] = string.char((seed >> 23) & 255, (seed >> 15) & 255, (seed >> 7) & 255, 255)
+  end
+  local noise = { width = 100, height = 80, rgba = table.concat(rgba) }
+  local shown, keys = drawn(assert(Image.text(noise)))
+  assert(#shown > 4096 and assert(Image.decode(shown)).rgba == noise.rgba)
+  assert(keys == "a=T,f=100,q=2,c=13,m=1", keys)
+end
+
+local function test_text_keeps_a_picture_in_its_cells()
+  local function of(width: integer, height: integer, opts?: Image.TextOptions): string
+    local shown, keys = drawn(assert(Image.text({ width = width, height = height,
+      rgba = string.rep("\1\2\3\255", width * height) }, opts)))
+    local info = assert(Image.info(shown))
+    return ("%s %dx%d"):format(assert(keys:match("q=2,(.-),m=")), info.width, info.height)
+  end
+  -- A cell is 8 by 16, and at most 16 by 32 pixels are sent for one.
+  assert(of(1, 1) == "c=1 1x1", of(1, 1))
+  assert(of(640, 384) == "c=80 640x384", of(640, 384))
+  assert(of(2560, 160) == "c=80 1280x80", of(2560, 160))
+  assert(of(400, 1600, { columns = 80, rows = 10 }) == "c=5 80x320", of(400, 1600, { columns = 80, rows = 10 }))
+  -- A whole column would be 192 rows of it.
+  assert(of(1, 384) == "r=24 1x384", of(1, 384))
+  assert(of(1, 200) == "r=13 1x200", of(1, 200))
+  assert(of(100, 384) == "r=24 100x384", of(100, 384))
+  assert(of(2, 9000, { rows = 2 }) == "r=2 1x64", of(2, 9000, { rows = 2 }))
+  local wrong: {Image.TextOptions} = { { columns = 0 }, { rows = 0 } }
+  for _, opts in ipairs(wrong) do
+    local ok, why = pcall(of, 1, 1, opts)
+    assert(not ok and tostring(why):find("columns and rows must be at least 1", 1, true) ~= nil, tostring(why))
+  end
+end
+
 --- Benches. A picture of 1024 by 1024 whose rows are all alike but for
 --- noise, as a PNG.
 local function megapixel(): string

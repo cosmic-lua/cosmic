@@ -32,6 +32,7 @@
 #include "profile.h"
 #include "rand.h"
 #include "syscalls.h"
+#include "wait.h"
 
 const char *cosmic_path (lua_State *L, int index) {
   size_t length;
@@ -163,11 +164,18 @@ COSMIC_SYSCALL(clock_gettime, 1) {
   return 1;
 }
 
+static int slept (lua_State *L, int status, lua_KContext context) {
+  (void)status;
+  (void)context;
+  return cosmic_ok(L);
+}
+
 COSMIC_SYSCALL(nanosleep, 1) {
   lua_Integer nanoseconds = luaL_checkinteger(L, 1);
   if (nanoseconds < 0) {
     return luaL_argerror(L, 1, "the duration is negative");
   }
+  if (cosmic_wait_parks(L, NULL, 0, nanoseconds)) return lua_yieldk(L, 0, 0, slept);
   struct timespec want = {
     .tv_sec = (time_t)(nanoseconds / 1000000000),
     .tv_nsec = (long)(nanoseconds % 1000000000),
