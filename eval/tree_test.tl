@@ -10,7 +10,7 @@ local Test = require("cosmic.test")
 local Tree = require("eval.tree")
 local TreeTasks = require("eval.tree_tasks")
 
-Test.policy{ grants = { { path = "eval/testdata/", letters = "r" }, { path = "/bin/echo", letters = "r" }, { path = "/bin/sh", letters = "r" } } }
+Test.policy{ grants = { { path = "eval/testdata/", letters = "r" }, { path = ".github/workflows/agent-eval.yml", letters = "r" }, { path = "/bin/echo", letters = "r" }, { path = "/bin/sh", letters = "r" } } }
 
 local function options(list: {string}): Tree.Options
   local parsed, why = Tree.parse(list)
@@ -41,6 +41,10 @@ local function test_a_round_is_refused_without_a_budget_or_with_a_bad_value()
   refused({ "--arm", "a=x", "--arm", "a=y", "--out", "/o", "--prepare" }, "two arms named a")
   refused({ "--arm", "a=x", "--model", "b=haiku", "--out", "/o", "--prepare" }, "--model b: name an --arm")
   refused({ "--arm", "a=x", "--tasks", "none", "--out", "/o", "--prepare" }, "no task none")
+  refused({ "--arm", "a=x", "--part", "0/2", "--out", "/o", "--prepare" }, "--part takes K/N")
+  refused({ "--arm", "a=x", "--part", "3/2", "--out", "/o", "--prepare" }, "--part takes K/N")
+  refused({ "--arm", "a=x", "--part", "2", "--out", "/o", "--prepare" }, "--part takes K/N")
+  refused({ "--arm", "a=x", "--part", "3/4", "--reps", "2", "--out", "/o", "--prepare" }, "holds none of 2 reps")
   refused({ "--arm", "a=x", "--provider", "other", "--out", "/o", "--prepare" }, "anthropic or openrouter")
 end
 
@@ -69,6 +73,14 @@ local function test_a_grade_or_a_build_gets_no_credential()
   assert(signed["ANTHROPIC_API_KEY"] == "k" and signed["OPENROUTER_API_KEY"] == nil and signed["SERVICE_TOKEN"] == nil)
 end
 
+--- The compiles of the host's fixed tree serve what is built before the runs, and no run and no grade.
+local function test_the_hosts_compiles_reach_no_run()
+  assert(Tree.preparing({ HOME = "/root" }, "/h")["COSMIC_BUILD_CACHE"] == "/root/.cache/cosmic/build/cache.db")
+  local host: {string: string} = { HOME = "/root", COSMIC_BUILD_CACHE = "/c/cache.db" }
+  assert(Tree.preparing(host, "/h")["COSMIC_BUILD_CACHE"] == "/c/cache.db" and Tree.preparing(host, "/h")["HOME"] == "/h")
+  assert(Tree.environment(host, "/h", "ANTHROPIC")["COSMIC_BUILD_CACHE"] == nil)
+end
+
 local function test_the_agent_is_held_to_the_runs_budget()
   local o = options({ "--arm", "a=HEAD", "--effort", "low", "--provider", "openrouter", "--run-usd", "0.25", "--round-usd",
     "1", "--out", "/o" })
@@ -85,6 +97,36 @@ local function test_every_arm_of_a_task_runs_before_the_next_task()
     order[#order + 1] = job.arm.name .. job.task.name:sub(6, 6) .. tostring(job.rep)
   end
   assert(table.concat(order, " ") == "ac1 bc1 bi1 ai1 bc2 ac2 ai2 bi2", table.concat(order, " "))
+end
+
+--- Adds to `names` the runs of 7 reps that `tasks` and `--part` make for two arms, each by its arm, task and rep.
+local function add_runs(names: mut {string}, tasks: string, part: string)
+  local o = options({ "--arm", "a=x", "--arm", "b=y", "--reps", "7", "--out", "/o", "--prepare", "--tasks", tasks, "--part", part })
+  for _, job in ipairs(Tree.jobs(o, function(_: Tree.Job): boolean return false end)) do
+    names[#names + 1] = job.arm.name .. " " .. job.task.name .. " " .. tostring(job.rep)
+  end
+end
+
+--- The jobs of agent-eval.yml together make each run of a round once, and no job holds two tasks of one slot.
+local function test_the_workflows_jobs_make_a_whole_round()
+  local text = assert(Fs.read(".github/workflows/agent-eval.yml"))
+  local made: mut {string} = {}
+  for tasks, part in text:gmatch('{tasks: "([^"]+)", part: "([^"]+)"}') do
+    add_runs(made, tasks, part)
+    local slots: mut {integer: string} = {}
+    for i, task in ipairs(TreeTasks.all) do
+      if ("," .. tasks .. ","):find("," .. task.name .. ",", 1, true) ~= nil then
+        assert(slots[i % 2] == nil, task.name .. " shares a slot with " .. tostring(slots[i % 2]))
+        slots[i % 2] = task.name
+      end
+    end
+  end
+  local whole: mut {string} = {}
+  add_runs(whole, "all", "1/1")
+  assert(#whole == 2 * 7 * #TreeTasks.all)
+  table.sort(made)
+  table.sort(whole)
+  assert(table.concat(made, "\n") == table.concat(whole, "\n"))
 end
 
 --- A world where a grade passes as `passes` says, and each run spends `cost`.

@@ -17,7 +17,7 @@
   # must cover one workspace alone, as none is named here.
   # The cosmic workspace's spend limit is the cap, with this job's timeout.
   # With `old` and `new` it compares two commits by eval/tree instead, up to
-  # `usd` for each of its 4 jobs; `runner` claude has Claude Code work in
+  # `usd` for all its jobs together; `runner` claude has Claude Code work in
   # `new`, which may then be the commit that `old` is.
   #
   # The programs a model runs are held by the agent's own sandbox, which
@@ -55,9 +55,9 @@
           default: "agent",
         },
         usd: {
-          description: "The most each of eval/tree's 4 jobs may spend, in dollars",
+          description: "The most a round of eval/tree may spend, in dollars. Its 8 jobs have an equal share each, of 0.25 or more",
           required: false,
-          default: "0.5",
+          default: "4",
         },
       },
     },
@@ -65,7 +65,8 @@
 
   permissions: {contents: "read"},
 
-  concurrency: {group: "agent-eval", "cancel-in-progress": false},
+  # A round of eval/tree takes an hour or more, and holds back no round of eval/agent.
+  concurrency: {group: "agent-eval${{ (inputs.old != '' || inputs.new != '') && '-tree' || '' }}", "cancel-in-progress": false},
 
   jobs: {
     eval: {
@@ -134,7 +135,7 @@
     },
 
     # Two commits of cosmic, or two agents, by what an agent pays to solve small tasks (eval/tree). Two tasks a job, one
-    # in each of its slots, so a job's cap holds back no more than its own two.
+    # in each of its slots. The last two rebuild cosmic in each run and grade, 6 to 14 minutes, so five jobs share their reps.
     tree: {
       if: "github.repository == 'cosmic-lua/cosmic' && github.ref == 'refs/heads/main' && github.ref_protected && (inputs.old != '' || inputs.new != '')",
       "runs-on": "ubuntu-24.04",
@@ -143,11 +144,15 @@
       strategy: {
         "fail-fast": false,
         matrix: {
-          tasks: [
-            "tree-cert-mode,tree-service-hosts",
-            "tree-invisible-names,tree-copy-into-itself",
-            "tree-ignore-stars,tree-diff-names",
-            "tree-bounded-array,tree-compound-assign",
+          include: [
+            {tasks: "tree-cert-mode,tree-service-hosts", part: "1/1"},
+            {tasks: "tree-invisible-names,tree-copy-into-itself", part: "1/1"},
+            {tasks: "tree-ignore-stars,tree-diff-names", part: "1/1"},
+            {tasks: "tree-bounded-array,tree-compound-assign", part: "1/5"},
+            {tasks: "tree-bounded-array,tree-compound-assign", part: "2/5"},
+            {tasks: "tree-bounded-array,tree-compound-assign", part: "3/5"},
+            {tasks: "tree-bounded-array,tree-compound-assign", part: "4/5"},
+            {tasks: "tree-bounded-array,tree-compound-assign", part: "5/5"},
           ],
         },
       },
@@ -156,6 +161,8 @@
         EVAL_OLD: "${{ inputs.old }}",
         EVAL_NEW: "${{ inputs.new }}",
         EVAL_TASKS: "${{ matrix.tasks }}",
+        EVAL_PART: "${{ matrix.part }}",
+        EVAL_JOBS: "${{ strategy.job-total }}",
         EVAL_REPS: "${{ inputs.reps }}",
         EVAL_USD: "${{ inputs.usd }}",
         EVAL_RUNNER: "${{ inputs.runner }}",
@@ -170,6 +177,17 @@
         },
 
         {uses: "./.github/actions/cosmic-driver"},
+
+        # Main's newest compiles, which ci.yml saves: a tree near main compiles little (tree-prepare).
+        {
+          name: "restore compiles and parses",
+          uses: "actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9", # v6.1.0
+          with: {
+            path: "${{ runner.temp }}/build-cache",
+            key: "compiles-linux-x86_64-",
+            "restore-keys": "compiles-linux-x86_64-\n",
+          },
+        },
 
         {
           name: "lay the tasks and prove their graders",
