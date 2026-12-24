@@ -162,6 +162,8 @@ local record Codes
     "iterator_extra"
     -- a generic `for` that names more variables than its iterator returns values
     "iterator_variables"
+    -- `for x in list do`, with no `ipairs`
+    "list_loop"
     -- a literal pattern, replacement, format or key table of the string library that Lua raises on
     "pattern_malformed"
     "format_malformed"
@@ -721,6 +723,11 @@ Codes.catalog = {
     code = "iterator_variables", rule = "calls take the arguments the function declares",
     why = "a generic `for` binds the values its iterator answers, so a variable past them is always nil",
     fix = "name no more variables than the iterator answers values",
+  },
+  {
+    code = "list_loop", rule = "calls take the arguments the function declares",
+    why = "a generic `for` calls the value after `in` for each step, and a list cannot be called: Lua raises there",
+    fix = "write `for _, x in ipairs(<list>) do`, as `cosmic fix` does",
   },
   {
     code = "pattern_malformed", rule = "literals of the string library are read",
