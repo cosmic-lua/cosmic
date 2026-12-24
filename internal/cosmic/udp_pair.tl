@@ -107,7 +107,8 @@ function UdpPair.bind(port: integer, host?: string): ({Udp}) | (nil, Failure)
   local udp: mut {Udp} = {}
   local last: Failure? = nil
   local function bind(at_host: string, at: integer, family: string): boolean
-    local socket, why = Net.datagram(Net.udp(at_host, at), { timeout_ns = 0 })
+    -- Beside an IPv4 socket, one that took IPv4 too could not have its port.
+    local socket, why = Net.datagram(Net.udp(at_host, at), { timeout_ns = 0, ipv6_only = #udp > 0 })
     if socket == nil then
       last = why
       return false
