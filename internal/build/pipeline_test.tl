@@ -360,9 +360,8 @@ end
 local function test_a_lone_file_is_refused_for_an_error_a_warning_and_a_syntax_error_in_the_checkers_words()
   local code, why = Pipeline.lone("bad.tl", "local n: string = 1\nreturn n\n", options())
   assert(code == nil and why:find("^bad.tl:1:") ~= nil and why:find("(not_assignable)", 1, true) ~= nil, tostring(why))
-  -- a file alone has no marker to add: its refusal never speaks of one
-  assert(why:find("bad.tl: 1 error of not_assignable in its bodies on line 1; follow the fix above", 1, true) ~= nil, why)
-  assert(why:find("pin", 1, true) == nil, why)
+  -- a file alone has no marker to add: its refusal never speaks of one, and counts no errors
+  assert(why:find("marker", 1, true) == nil and why:find("1 error of", 1, true) == nil, why)
   -- a warning refuses as an error does
   local warned, warning = Pipeline.lone("warn.tl", "local unused = 1\nreturn 2\n", options())
   assert(warned == nil and warning:find("^warn.tl:1:7: ") ~= nil and warning:find("(unused_variable)", 1, true) ~= nil, tostring(warning))
@@ -389,15 +388,13 @@ local function test_a_project_is_told_its_errors_without_a_marker_to_add()
   local made, why = Pipeline.generate(module_of("m", "m.tl", "module", source, {}),
     Pipeline.over({ { "m.tl", source } }, { ["m.tl"] = "module" }, project))
   assert(made == nil)
-  assert(why:find("(not_assignable)", 1, true) ~= nil and
-      why:find("1 error of not_assignable in its bodies on line 1; follow the fix above", 1, true) ~= nil, tostring(why))
-  assert(why:find("marker", 1, true) == nil, tostring(why))
+  assert(why:find("(not_assignable)", 1, true) ~= nil and why:find("marker", 1, true) == nil and
+      why:find("1 error of", 1, true) == nil, tostring(why))
   -- a project holds no marker: the text that marks the finding does not hold it
   local held_source = "local n: string = 1 -- checked: not_assignable\nreturn n\n"
   local still, still_why = Pipeline.generate(module_of("m", "m.tl", "module", held_source, {}),
     Pipeline.over({ { "m.tl", held_source } }, { ["m.tl"] = "module" }, project))
-  assert(still == nil and still_why:find("1 error of not_assignable in its bodies on line 1; follow the fix above", 1, true) ~= nil,
-    tostring(still_why))
+  assert(still == nil and still_why:find("(not_assignable)", 1, true) ~= nil, tostring(still_why))
   local _, own_why = generated(source)
   assert(own_why:find("1 error of not_assignable in its bodies on line 1, marked 0; follow the fix above rather than " ..
       "add a marker", 1, true) ~= nil, tostring(own_why))
@@ -633,7 +630,7 @@ local function test_a_module_the_checker_refuses_is_told_its_breaches_in_the_sam
   }, "\n")
   local made, why = Pipeline.generate(module_of("m", "m.tl", "module", source, {}),
     Pipeline.over({ { "m.tl", source } }, { ["m.tl"] = "module" }, project))
-  assert(made == nil and why:find("in its bodies on line 7", 1, true) ~= nil and
+  assert(made == nil and why:find("m.tl:7:", 1, true) ~= nil and
       why:find("m.tl:3:1: M.of: an exported function answers one result", 1, true) ~= nil, tostring(why))
 end
 

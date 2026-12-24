@@ -160,10 +160,6 @@ local record fix
     landed?: function(): Landed?
   end
 
-  --- What the summary of a check says where `cosmic fix` rewrites one or more of the errors it found ([`lang.rewrite`]).
-  --- It gives no number: a rewrite may bare the next error, and the checker tells one error of an expression at a time.
-  MENDS: string
-
   --- What [`fix.read_teal`] found.
   record TealRead
     --- Why each file that could not be read, parsed or laid out was not.
@@ -1479,8 +1475,8 @@ local record Fix
   mut changed?: {string}
   --- The changed files whose only change was a link written.
   mut link_only?: {string:boolean}
-  --- Of a run that writes nothing: whether `cosmic fix` would rewrite an error of the files named.
-  mut mendable?: boolean
+  --- Of a run that writes nothing: how many rewrites of errors `cosmic fix` would make in the files named, each told.
+  mut mendable?: integer
   --- The files checked alone that the checker refuses, as the run named them ([`check_alone`]).
   mut apart_refused?: {string: boolean}
   mut failures?: {string}
@@ -1803,8 +1799,6 @@ function fix.layout_diff(file: string, source: string, would: string): string
   return table.concat(shown, "\n")
 end
 
-fix.MENDS = "`cosmic fix <paths>` mends at least one error for you"
-
 --- What a check says of the layout of `file`, which is not laid out and has errors too, in place of [`fix.layout_diff`].
 function fix.unlaid_and_refused(file: string): string
   return "not laid out  " .. file .. "; `cosmic fix` lays it out"
@@ -2073,7 +2067,7 @@ local function lay_out_teal(ctx: Fix)
   for _, line in ipairs(read.rewrote) do
     voice.say((if ctx.checking == true then "would rewrite " else "rewrote " end) .. line)
   end
-  if ctx.checking == true and #read.rewrote > 0 then ctx.mendable = true end
+  if ctx.checking == true then ctx.mendable = (ctx.mendable or 0) + #read.rewrote end
   local failures = copied(assert(ctx.failures))
   for _, line in ipairs(read.failures) do
     failures[#failures + 1] = line
@@ -2104,7 +2098,7 @@ local function rewrite_alone(ctx: Fix, file: string, source: string, made: Pipel
   end, FixRewrites.ROUNDS)
   local checking = ctx.checking == true
   if checking then
-    ctx.mendable = true
+    ctx.mendable = (ctx.mendable or 0) + #fixed.made
   else
     local why = Put.over(file, source, Format.format(fixed.text, file).text or fixed.text)
     if why ~= "" then return made, why end
@@ -2136,6 +2130,7 @@ local function check_alone(ctx: Fix)
   end
   local apart: mut {string: boolean} = {}
   local options, options_trouble = Pipeline.alone()
+  if options ~= nil then options.contracts = true end
   for _, file in ipairs(named) do
     -- A file that did not read or parse has failed already, in the same words.
     local failed = 0
@@ -2248,7 +2243,7 @@ local function make_rewrites(ctx: Fix)
   for _, line in ipairs(made.told) do
     voice.say((if checking then "would rewrite " else "rewrote " end) .. line)
   end
-  if checking and #made.told > 0 then ctx.mendable = true end
+  if checking then ctx.mendable = (ctx.mendable or 0) + #made.told end
   for _, line in ipairs(made.notes) do
     voice.say(line)
   end
@@ -2861,7 +2856,11 @@ local function report(ctx: Fix): integer
     if #failures > 0 then
       said[#said + 1] = tostring(#failures) .. " of " .. plural.count(counted, "file") .. " refused"
     end
-    if ctx.mendable == true then said[#said + 1] = fix.MENDS end
+    local mendable = ctx.mendable or 0
+    if mendable > 0 then
+      said[#said + 1] = "`cosmic fix <paths>` makes the " .. (if mendable == 1 then "rewrite" else plural.count(mendable, "rewrite") end) ..
+        " told above"
+    end
     if #unlaid > 0 then
       said[#said + 1] = plural.count(#unlaid, "Teal file") .. (if #unlaid == 1 then " is" else " are" end) ..
         " not laid out (`cosmic fix <paths>` lays them out)"

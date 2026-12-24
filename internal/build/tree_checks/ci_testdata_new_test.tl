@@ -52,7 +52,7 @@ local function test_a_finding_is_told_though_its_line_carries_a_marker(dir: stri
   assert(Fs.write(root .. "/ci/testdata/bad.tl", "local x: integer = \"s\"\nreturn x\n"))
   local bare = table.concat(tree_ci.ci_testdata(root), "\n")
   assert(bare:find("ci/testdata/bad.tl:1:", 1, true) ~= nil and
-      bare:find("1 error of not_assignable in its bodies on line 1; follow the fix above", 1, true) ~= nil, bare)
+      bare:find("(not_assignable)", 1, true) ~= nil, bare)
   -- a marker on the line holds nothing
   assert(Fs.write(root .. "/ci/testdata/bad.tl", "local x: integer = \"s\" -- checked: not_assignable\nreturn x\n"))
   local marked = table.concat(tree_ci.ci_testdata(root), "\n")
