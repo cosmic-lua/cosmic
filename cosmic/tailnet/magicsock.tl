@@ -75,6 +75,7 @@ local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Rand = require("cosmic.rand")
 local Stun = require("cosmic.tailnet.stun")
+local UdpPair = require("internal.cosmic.udp_pair")
 
 --- The constants of Go's magicsock (magicsock.go and tsconst).
 local SESSION_ACTIVE_NS <const> = Clock.seconds(45)
@@ -409,93 +410,6 @@ local record Report
   latency: mut {integer: integer}
 end
 
---- The UDP socket of a family, and its port.
-local record Udp
-  --- The socket.
-  socket: Net.Datagram
-  --- "ipv4" or "ipv6".
-  family: string
-  --- The port it is bound at.
-  port: integer
-end
-
---- How many entries each memo below holds before it is emptied. A
---- datagram from a new source adds one to `key_memo`, so a flood of
---- sources costs a bounded table and parsing again, for every socket of
---- the process, never a wrong key.
-local MEMO_MOST <const> = 4096
-
---- Each datagram in names its source by host and port, and each one out
---- its target by key: the memos keep each parse and text, so a datagram
---- of a known path makes neither. `key_memo` holds [`key_of`]'s answers,
---- false for a host that is no address.
-local key_memo: mut {string: mut {integer: string | false}} = {}
-local key_memo_count = 0
-
---- What [`split`] reads of a key: its host, canonical, and port.
-local record Split
-  host: string
-  port: integer
-  --- Whether `host` is IPv6.
-  v6: boolean
-  --- Where a datagram to it goes from a socket of its own family.
-  address: Net.Address
-  --- Where one goes from an IPv6 socket, for an IPv4 host: mapped.
-  mut mapped?: Net.Address
-end
---- [`split_of`]'s answers, false for text that is no endpoint.
-local splits: mut {string: Split | false} = {}
-local splits_count = 0
-
---- The canonical `ip:port` of a host and port: IPv4 (an IPv4-mapped
---- address too) dotted, IPv6 in RFC 5952 form in brackets.
-local function key_of(host: string, port: integer): string?
-  local ports = key_memo[host]
-  if ports ~= nil then
-    local known = ports[port]
-    if known is string then return known end
-    if known == false then return nil end
-  end
-  if key_memo_count >= MEMO_MOST then
-    key_memo, key_memo_count = {}, 0
-  end
-  local bytes = Ip.address(host)
-  local key: string | false = if bytes == nil then false else Ip.endpoint_text(bytes, port) end
-  local into: mut {integer: string | false} = key_memo[host] or {}
-  key_memo[host] = into
-  into[port] = key
-  key_memo_count = key_memo_count + 1
-  return if key is string then key else nil end
-end
-
---- What [`split`] reads of `text`; nil where it is no endpoint.
-local function split_of(text: string): Split?
-  local known = splits[text]
-  if known == nil then
-    if splits_count >= MEMO_MOST then
-      splits, splits_count = {}, 0
-    end
-    local bytes, port = Ip.endpoint(text)
-    if bytes == nil then
-      known = false
-    else
-      local host = Ip.text(bytes)
-      known = { host = host, port = port!, v6 = host:find(":", 1, true) ~= nil, address = Net.udp(host, port!) }
-    end
-    splits[text] = known
-    splits_count = splits_count + 1
-  end
-  return if known == false then nil else known end
-end
-
---- The host and port of `text`, `ip:port` or `[ip]:port`, canonical;
---- nil where it is neither.
-local function split(text: string): (string, integer) | (nil)
-  local known = split_of(text)
-  if known == nil then return nil end
-  return known.host, known.port
-end
-
 --- The bytes of numeric `host`, IPv4-mapped unmapped.
 local function bytes_of(host: string): {integer}
   return Ip.unmapped(Ip.address(host) or {})
@@ -561,7 +475,7 @@ local function better(a: string, a_ns: integer, b?: string, b_ns?: integer): boo
     a_points = 100 - (a_ns * 100) // b_latency
   end
   local function points(key: string): integer
-    local host = split(key)
+    local host = UdpPair.split(key)
     if host == nil then return 0 end
     local p = 0
     if Ip.loopback(host) then
@@ -646,35 +560,6 @@ local function addresses_up(list?: {Net.Interface}): {string: boolean}
   return out
 end
 
---- Binds the UDP sockets of `opts` (see [`Magicsock.new`]) at `port`:
---- them, or none and the last failure.
-local function bind_udp(opts: Options, port: integer): mut {Udp}, Failure?
-  local udp: mut {Udp} = {}
-  local last: Failure? = nil
-  local function bind(host: string, at: integer, family: string): boolean
-    local socket, why = Net.datagram(Net.udp(host, at), { timeout_ns = 0 })
-    if socket == nil then
-      last = why
-      return false
-    end
-    local made: Udp = { socket = socket, family = family, port = socket.address.port! }
-    udp[#udp + 1] = made
-    return true
-  end
-  local host = opts.host
-  if host ~= nil then
-    local _ = bind(host, port, if host:find(":", 1, true) then "ipv6" else "ipv4" end)
-  else
-    local v4 = bind("0.0.0.0", port, "ipv4")
-    -- One IPv4 socket at another port beats none: an IPv6 one takes
-    -- IPv4 only where the system leaves it dual-stack.
-    if not v4 and port ~= 0 then v4 = bind("0.0.0.0", 0, "ipv4") end
-    local at = if v4 then udp[1]!.port else port end
-    if not bind("::", at, "ipv6") and at ~= 0 then local _ = bind("::", 0, "ipv6") end
-  end
-  return udp, last
-end
-
 --- A socket, from [`Magicsock.new`]. A class, so a `<close>` local holds
 --- one.
 
@@ -691,7 +576,7 @@ local class Socket
   --- Internal: the jitter source.
   draw: Rand.Source
   --- Internal: the UDP sockets.
-  mut udp: mut {Udp}
+  mut udp: {UdpPair.Udp}
   --- Internal: what lists the machine's interfaces.
   interfaces: function(): ({Net.Interface}) | (nil, Failure)
   --- Internal: the interfaces' addresses at the last check ([`link_of`]).
@@ -767,26 +652,7 @@ local class Socket
 
   --- Internal: sends `data` to the UDP `key`: whether a socket took it.
   function send_udp(self, key: string, data: string): boolean
-    local target = split_of(key)
-    if target == nil then return false end
-    local v6 = target.v6
-    for _, u in ipairs(self.udp) do
-      local to: Net.Address? = nil
-      if u.family == (if v6 then "ipv6" else "ipv4" end) then
-        to = target.address
-      elseif u.family == "ipv6" and not v6 and #self.udp == 1 then
-        to = target.mapped
-        if to == nil then
-          to = Net.udp("::ffff:" .. target.host, target.port)
-          target.mapped = to
-        end
-      end
-      if to ~= nil then
-        local ok, _ = u.socket:send(data, to)
-        return ok == true
-      end
-    end
-    return false
+    return UdpPair.send(self.udp, key, data)
   end
 
   --- Internal: wakes [`Socket.run`].
@@ -1006,7 +872,7 @@ local class Socket
       if path.last_got_ping ~= nil and path.latency ~= nil then path.last_got_ping = now end
       return "taken"
     end
-    local host, port = split(key)
+    local host, port = UdpPair.split(key)
     if host == nil then return "full" end
     if peer.count >= MAX_PATHS and not self:evict(peer) then return "full" end
     self:add_path(peer, { key = key, host = host, port = port, listed = false, last_got_ping = now, last_got_tx = tx })
@@ -1095,9 +961,9 @@ local class Socket
     local taken = 0
     for _, text in ipairs(m.endpoints or {}) do
       if taken >= MAX_ENDPOINTS then break end
-      local host, port = split(text)
+      local host, port = UdpPair.split(text)
       if host ~= nil and pingable(host, loopback) then
-        local key = key_of(host, port)!
+        local key = UdpPair.key(host, port)!
         if peer.called[key] ~= true then taken = taken + 1 end
         peer.called[key] = true
         local path = peer.paths[key]
@@ -1171,10 +1037,8 @@ local class Socket
     end
   end
 
-  --- Internal: a datagram that came over UDP from `host` and `port`.
-  function on_udp(self, data: string, host: string, port: integer)
-    local key = key_of(host, port)
-    if key == nil then return end
+  --- Internal: a datagram that came over UDP from `key`.
+  function on_udp(self, data: string, key: string)
     if Stun.is_binding(data) then
       self:on_stun(data, key)
       return
@@ -1252,8 +1116,8 @@ local class Socket
     local latency = now - probe.at
     local had = round.latency[probe.region]
     if had == nil or latency < had then round.latency[probe.region] = latency end
-    local key = key_of(answer.host, answer.port)
-    local to_host = split(probe.to)
+    local key = UdpPair.key(answer.host, answer.port)
+    local to_host = UdpPair.split(probe.to)
     if key ~= nil and not unroutable(answer.host, to_host ~= nil and Ip.loopback(to_host)) then
       for _, f in ipairs(round.found) do
         if f == key then return end
@@ -1297,7 +1161,7 @@ local class Socket
             end
             for _, host in ipairs(targets) do
               local tx = assert(Rand.entropy(Stun.TX_ID_BYTES))
-              local key = key_of(host, port)
+              local key = UdpPair.key(host, port)
               if key ~= nil then
                 round.pending[tx] = { region = id, at = now, to = key }
                 if not self:send_udp(key, Stun.request(tx)) then round.pending[tx] = nil end
@@ -1455,7 +1319,9 @@ local class Socket
     for _, u in ipairs(self.udp) do
       ports[u.family] = u.port
       local host = u.socket.address.host
-      if host ~= nil and host ~= "0.0.0.0" and host ~= "::" then bound = key_of(host, u.port) end
+      if host ~= nil and host ~= "0.0.0.0" and host ~= "::" then
+        bound = UdpPair.key(host, u.port)
+      end
     end
     if bound ~= nil then return { bound } end
     local out: mut {string} = {}
@@ -1466,7 +1332,7 @@ local class Socket
         for _, a in ipairs(iface.addresses) do
           local port = ports[a.family]
           if port ~= nil and not (a.family == "ipv6" and link_local(a.address)) then
-            local key = key_of(a.address, port)
+            local key = UdpPair.key(a.address, port)
             if key ~= nil then
               if iface.loopback or Ip.loopback(a.address) then
                 loop[#loop + 1] = key
@@ -1662,28 +1528,6 @@ local class Socket
     end
   end
 
-  --- Internal: reads `u` until the socket closes or rebinds.
-  function read(self, u: Udp)
-    -- One packet table, filled by each receive: only its strings and
-    -- port leave this loop.
-    local into: Net.Packet? = nil
-    while not self.closed do
-      local packet, why = u.socket:receive(Poll.MOST_NS, into)
-      if packet == nil then
-        if why.kind == "cancelled" or self.closed or not self:holds(u) then return end
-        if why.kind ~= "timeout" then
-          local slept, _ = Clock.sleep(Clock.ms(100))
-          if not slept then return end
-        end
-      else
-        into = packet
-        local address = packet.address
-        local host, port = address.host, address.port
-        if host ~= nil and port ~= nil then self:on_udp(packet.data, host, port) end
-      end
-    end
-  end
-
   --- Sends the WireGuard `datagram` to the peer whose 32-byte node key is
   --- `public`; or, with `public` nil, to `endpoint`, a string `receive`
   --- was given: `peer:<hex>` to that peer, `udp:<ip:port>` to that
@@ -1814,9 +1658,9 @@ local class Socket
         path.listed = false
       end
       for i = 1, math.min(#p.endpoints, MAX_ENDPOINTS) do
-        local host, port = split(p.endpoints[i]!)
+        local host, port = UdpPair.split(p.endpoints[i]!)
         if host ~= nil and pingable(host, loopback) then
-          local key = key_of(host, port)!
+          local key = UdpPair.key(host, port)!
           local path = state.paths[key]
           if path ~= nil then
             path.listed = true
@@ -2000,7 +1844,7 @@ local class Socket
   end
 
   --- Internal: whether `u` is one of the socket's UDP sockets still.
-  function holds(self, u: Udp): boolean
+  function holds(self, u: UdpPair.Udp): boolean
     for _, held in ipairs(self.udp) do
       if held == u then return true end
     end
@@ -2010,7 +1854,10 @@ local class Socket
   --- Internal: starts a task reading each UDP socket.
   function start_readers(self)
     for _, u in ipairs(self.udp) do
-      local task = Poll.spawn(function() self:read(u) end)
+      local task = Poll.spawn(function()
+        UdpPair.read(u, function(): boolean return not self.closed and self:holds(u) end,
+          function(data: string, key: string) self:on_udp(data, key) end)
+      end)
       self.tasks[#self.tasks + 1] = task
     end
   end
@@ -2111,17 +1958,17 @@ local class Socket
     self.tasks = {}
     if self.opts.web_socket ~= nil then return nil end
     local port = self.port
-    local udp, why = bind_udp(self.opts, port)
-    if #udp == 0 and port ~= 0 then udp, why = bind_udp(self.opts, 0) end
-    self.udp = udp
-    if #udp > 0 then self.port = udp[1]!.port end
+    local udp, why = UdpPair.bind(port, self.opts.host)
+    if udp == nil and port ~= 0 then udp, why = UdpPair.bind(0, self.opts.host) end
+    self.udp = udp or {}
+    if udp ~= nil then self.port = udp[1]!.port end
     -- A reader cancelled here may be the caller's own task, which ends
     -- at its next wait: it reads a socket no longer held.
     for _, t in ipairs(old_tasks) do
       t:cancel()
     end
     if self.running then self:start_readers() end
-    if #udp == 0 then return Failure.within(why!, "magicsock: no UDP socket binds") end
+    if udp == nil then return Failure.within(why!, "magicsock: no UDP socket binds") end
     return nil
   end
 
@@ -2259,8 +2106,6 @@ local record Magicsock
   type Round = Round
   --- Internal: the latencies of a finished round.
   type Report = Report
-  --- Internal: a UDP socket a socket reads.
-  type Udp = Udp
 end
 
 --- Binds the socket's UDP sockets: one on every IPv4 address at
@@ -2273,11 +2118,11 @@ function Magicsock.new(opts: Options): (Socket) | (nil, Failure)
     error("magicsock: node and disco must be X25519 keys", 2)
   end
   local relayed = opts.web_socket ~= nil
-  local udp: mut {Udp} = {}
-  local last: Failure? = nil
-  if not relayed then udp, last = bind_udp(opts, opts.port or 0) end
-  if #udp == 0 and not relayed then
-    return nil, Failure.within(last!, "magicsock: no UDP socket binds")
+  local udp: {UdpPair.Udp} = {}
+  if not relayed then
+    local bound, last = UdpPair.bind(opts.port or 0, opts.host)
+    if bound == nil then return nil, Failure.within(last, "magicsock: no UDP socket binds") end
+    udp = bound
   end
   local interfaces = opts.interfaces or (if relayed then function(): {Net.Interface} return {} end else Net.interfaces end)
   local listed, _ = interfaces()

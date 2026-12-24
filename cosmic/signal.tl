@@ -29,16 +29,6 @@ local open_guards: mut {Innermost.Held} = {}
 --- delivers it, where that guard opened after it and so never saw it.
 local owed: integer = 0
 
---- Waits until `fd`, the pipe of a guard or of the watches, wakes, for `timeout_ns` at most. Where there are no
---- signals (a program in a web page) there is no pipe, and the time passes.
-local function comes(fd: integer, timeout_ns?: integer): (true) | (nil, Failure)
-  if fd >= 0 then return Poll.readable(fd, timeout_ns) end
-  local ok, why = Clock.sleep(timeout_ns or Clock.seconds(3600))
-  if ok == nil then return nil, why end
-  if timeout_ns == nil then return true end
-  return nil, Failure.timeout("signal")
-end
-
 --- Takes `stamp`, a stamp the core returned, as what `g` has read: a
 --- stamp that moved since the last is a signal caught, for both what
 --- `cancelled` and what `take` return.
@@ -77,7 +67,7 @@ local function restore_guard(self: Guard): string, boolean, integer
   -- Every task waiting on the pipe looks again: one waiting on this
   -- guard finds it closed and returns, and one waiting on a guard
   -- still open finds its stamp unmoved and waits again.
-  if fd >= 0 then Poll.closing(fd) end
+  Poll.closing(fd)
   if stamp == nil then
     self._trouble = trouble
     return trouble, last, owing
@@ -180,7 +170,7 @@ local class Guard is Innermost.Held
       if signal ~= 0 then return signal end
       if self.state.closed then return nil, Failure.new("signal: the guard is closed") end
       local left = Clock.left(deadline)
-      local woken, why = comes(raw.child_signal_fd(), left)
+      local woken, why = Poll.readable(raw.child_signal_fd(), left)
       if not woken then return nil, why end
       -- The last close wakes this wait having closed the pipe.
       if not self.state.closed then Innermost.drain_wake(raw.child_signal_fd()) end
@@ -240,7 +230,7 @@ local class Watch
       local came = self:take()
       if came > 0 then return came end
       local left = Clock.left(deadline)
-      local woken, why = comes(raw.watch_signal_fd(), left)
+      local woken, why = Poll.readable(raw.watch_signal_fd(), left)
       if not woken then return nil, why end
     end
   end
@@ -255,7 +245,7 @@ local class Watch
     local count, trouble = raw.unwatch_signal(self.signal)
     -- A task waiting on the pipe looks again, and finds its watch closed
     -- or its count unmoved.
-    if fd >= 0 then Poll.closing(fd) end
+    Poll.closing(fd)
     if count == nil then return nil, Failure.new("signal: " .. trouble) end
     return true
   end
