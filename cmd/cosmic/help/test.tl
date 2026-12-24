@@ -47,7 +47,7 @@
 --- run. `--min PCT` and `--min-file PCT` hold a whole run to a floor, for
 --- the tree and for each file. A run below the floor fails (status 1) and
 --- names what fell short. Each run writes its line coverage to the
---- `coverage` table of build.db, which `cosmic sql --build` reads.
+--- `coverage` view of build.db, which `cosmic sql --build` reads.
 ---
 --- A test function is given a fresh directory, `<scratch>/tmp`. TMPDIR is
 --- its scratch directory, `<scratch>`, so [`Fs.mkdtemp`] makes a sibling of
