@@ -26,6 +26,7 @@ Test.policy{
   grants = { { path = "o/bin", letters = "rx" }, { path = "/dev/urandom", letters = "r" }, { calls = "nest" } },
   env = { "COSMIC_TEST_SANDBOX" },
   requires = { "nest" },
+  timeout = 120,
 }
 
 --- Runs `cosmic test --all` on `root` with `env`, returning what it

@@ -15,6 +15,7 @@ local declared = cache_formats.declared
 Test.policy{
   profiles = { "cosmic" },
   grants = { { path = "o/bin", letters = "rx" } },
+  timeout = 120,
 }
 
 local function snapshot(path: string, query: string): string

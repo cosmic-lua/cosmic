@@ -21,6 +21,7 @@ Test.policy{
   profiles = { "cosmic", "proc" },
   grants = { { path = "o/bin", letters = "rx" }, { calls = "nest" } },
   env = { "COSMIC_TEST_SANDBOX" },
+  timeout = 120,
 }
 
 local fixture = require("internal.build.test_isolation_fixture")
