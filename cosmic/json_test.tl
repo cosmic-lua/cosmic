@@ -855,7 +855,7 @@ end
 
 -- The next values `lines` reads, raising where it reads none.
 local function batch(lines: Json.LineReader, most: integer): {Json.Value}
-  local values, why = lines:read(most)
+  local values, why = lines:next(most)
   if values == nil or values == false then error("no values: " .. tostring(why)) end
   return values
 end
@@ -869,26 +869,26 @@ local function test_line_reader_reads_some_lines_at_a_time()
   assert(#first == 2 and first[1] == 1, "two values")
   local rest = batch(lines, 10)
   assert(#rest == 2 and rest[1] == 3 and rest[2] == 4, "the rest")
-  local ended, _ = lines:read(10)
-  local still, _ = lines:read(1)
+  local ended, _ = lines:next(10)
+  local still, _ = lines:next(1)
   assert(ended == false and still == false, "then false")
   local bad = assert(Json.line_reader('1\n2\n\n{"a": tru}\n5'))
   assert(#batch(bad, 2) == 2)
-  local _, why = bad:read(2)
+  local _, why = bad:next(2)
   assert(tostring(why) == "json: invalid JSON at line 4, column 7: invalid literal, expected 'true'", why)
-  local _, again = bad:read(2)
+  local _, again = bad:next(2)
   assert(again == why, "the same failure again")
   -- `only` is checked when the reader is made; a duplicate key under it
   -- names its line.
   local _, refused = Json.line_reader("1", { only = { { 0 } } })
   assert(refused ~= nil, "a step of 0 is refused")
   local twice = assert(Json.line_reader('{"a": 1}\n{"b": 1}\n{"a": 1, "a": 2}', { only = { { "a" } } }))
-  local _, dup = twice:read(5)
+  local _, dup = twice:next(5)
   assert(tostring(dup):match("^json: duplicate key at line 3, "), dup)
   local kept = assert(Json.line_reader('{"a": 1, "a": 2}', { only = { { "a" } }, duplicate_keys = true }))
   local values = batch(kept, 5)
   assert(assert(Json.to_object(values[1]))["a"] == 2, "the last stands")
-  Test.raises(function() local _, _ = kept:read(0) end, "read at least one value")
+  Test.raises(function() local _, _ = kept:next(0) end, "read at least one value")
 end
 
 --- A line of only \v, \f or \r is blank; a line of U+00A0 is not.

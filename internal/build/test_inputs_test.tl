@@ -356,10 +356,9 @@ local function test_a_lua_closure_holds_what_the_checker_loads()
 end
 
 --- What `lua` adds to a closure is no reader of the compiler's identity
---- (`compiler_sought`): cmd.cosmic.dispatch reaches it only through
---- internal.build.run_stamp ([`run_stamp.own_tool`]), so an edit to the compiler
+--- (`compiler_sought`), so an edit to the compiler
 --- runs a module that declares `lua` no more; a reader of its own
---- closure, internal.build.run_stamp, still keys it, whether it declares `lua` or not.
+--- closure, internal.build.reboot, still keys it, whether it declares `lua` or not.
 local function test_what_lua_adds_reads_no_compiler()
   local closure = { "lib.thing_test" }
   for _, name in ipairs(test_inputs.lua_loads) do
@@ -370,7 +369,7 @@ local function test_what_lua_adds_reads_no_compiler()
   end
   assert(not key_parts.reads_compiler(test_inputs.compiler_sought(closure, true)))
   assert(not key_parts.reads_compiler(test_inputs.compiler_sought(closure, false)))
-  closure[#closure + 1] = "internal.build.run_stamp"
+  closure[#closure + 1] = "internal.build.reboot"
   assert(key_parts.reads_compiler(test_inputs.compiler_sought(closure, true)))
   assert(key_parts.reads_compiler(test_inputs.compiler_sought(closure, false)))
 end

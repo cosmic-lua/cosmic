@@ -13,8 +13,8 @@ local record fresh_tool
   --- `executable`), the environment that says whether it boots
   --- ([`reboot.auto_boot`]) and whether a reboot entered it (`COSMIC_REBOOTED`),
   --- and what its database's `meta` says, by key, in place of the running
-  --- binary's (`boot_hash`, `image_hash`, and `written_by`, `writer`,
-  --- `compiled_by` and `compiler`, which say whether it is [`fresh_tool.unsettled`]).
+  --- binary's (`boot_hash`, `image_hash`, and `written_by`, `writer`
+  --- and `compiled_by`, which say whether it is [`fresh_tool.unsettled`]).
   record Seen
     tool: string
     environment: {string:string}
@@ -54,24 +54,21 @@ function fresh_tool.stamped(seen?: fresh_tool.Seen): boolean
 end
 
 --- Whether the running binary's database was compiled or written by
---- code other than the compiler and writer it carries
---- ([`identity.Identities`]), or carries no stamps of its rows (`stamped`).
+--- code other than the code that compiles ([`internal.build.code_identity`]) and the writer
+--- ([`identity.Identities`]) it carries, or carries no stamps of its rows (`stamped`).
 --- A rebuild uses the stale tool's compiler, writer and stamping code, so
 --- the rebuilt tool compiles and writes its database once
 --- more itself; then it matches what a boot writes. A database that
---- records neither identity is unsettled too. What it was compiled by
---- is the tool string the new checker keys its compiles by, over the code of the checker the binary carries
---- ([`code_identity.coded_as_written`]), worked out last, as the dearest.
+--- records neither identity is unsettled too. The code that compiles is
+--- named ([`code_identity.coded_as_written`]) last, as the dearest.
 function fresh_tool.unsettled(seen?: fresh_tool.Seen): boolean
   local written_by = meta_of("written_by", seen)
   local compiled_by = meta_of("compiled_by", seen)
-  local carried = meta_of("compiler", seen)
   if written_by == nil or written_by ~= meta_of("writer", seen) or meta_of(fresh_tool.lean_key, seen) ~= nil or
-      compiled_by == nil or carried == nil or not fresh_tool.stamped(seen) then
+      compiled_by == nil or not fresh_tool.stamped(seen) then
     return true
   end
-  local GrammarMode = require("internal.build.grammar_mode")
-  return compiled_by ~= require("internal.build.code_identity").coded_as_written(GrammarMode.tool(carried))
+  return compiled_by ~= require("internal.build.code_identity").coded_as_written()
 end
 
 --- The checkout the running tool holds itself to from a tree that is not

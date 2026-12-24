@@ -93,13 +93,13 @@ local record Proxy
     --- A request (and its credential) to be read whole, from the
     --- connection's start, and a SOCKS5 request once its credential has
     --- passed (10 seconds).
-    head?: integer
+    head_ns?: integer
     --- A connection to the target to be made (15 seconds): a peer
     --- reached first through DERP takes a handshake or two.
-    connect?: integer
+    connect_ns?: integer
     --- No byte in either direction of a tunnel (1 hour): a browser
     --- holds a connection to a page open while it is shown.
-    idle?: integer
+    idle_ns?: integer
   end
 
   --- What [`Proxy.serve`] takes.
@@ -643,7 +643,7 @@ local function chosen(opts: Proxy.Options): Run
   local t = opts.timeouts or {}
   local stats: Proxy.Stats = opts.stats or { open = 0, served = 0, refused = 0, up = 0, down = 0 }
   local log = opts.log
-  local head = t.head or HEAD_NS
+  local head = t.head_ns or HEAD_NS
   return {
     dial = opts.dial, pac = opts.pac, status = opts.status, home = opts.home, own = opts.own, stats = stats,
     -- Every line the proxy logs is of a refusal or a failure.
@@ -655,7 +655,7 @@ local function chosen(opts: Proxy.Options): Run
       digest = if password ~= nil then Hash.sha256(password) else nil end, secret = "the proxy's password",
       realm = REALM, server = "the proxy", first_ns = head, head_ns = head, cap = CHUNK,
     },
-    connect = t.connect or CONNECT_NS, idle = t.idle or IDLE_NS,
+    connect = t.connect_ns or CONNECT_NS, idle = t.idle_ns or IDLE_NS,
   }
 end
 

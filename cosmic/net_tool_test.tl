@@ -128,7 +128,7 @@ return function(argv: {string}): integer
   assert(Net.serve{
     listeners = { Net.tcp("127.0.0.1", 0) },
     serve = function(conn: Net.Conn)
-      local line, line_why = Stream.lines(conn):read()
+      local line, line_why = Stream.lines(conn):next()
       if line == nil or line == false then error(tostring(line_why)) end
       seen["started"] = true
       assert(Clock.sleep(Clock.ms(100)))
@@ -140,7 +140,7 @@ return function(argv: {string}): integer
       while seen["started"] ~= true do assert(Clock.sleep(Clock.ms(1))) end
       server:stop()
       assert(sys.kill(sys.getpid(), sys.SIGTERM))
-      local answer, answer_why = Stream.lines(conn):read()
+      local answer, answer_why = Stream.lines(conn):next()
       if answer == nil or answer == false then error(tostring(answer_why)) end
       assert(Fs.write((argv[1] or "") .. "/report", answer))
       local _, _ = conn:close()

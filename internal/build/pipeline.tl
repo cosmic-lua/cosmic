@@ -17,9 +17,9 @@
 --- not parse and for a construct the generator does not write. The
 --- other refusals are listed in internal.build.pipeline.residue.
 ---
---- A MODULE IS KEYED by its text, markers and all, and the whole compile by the code that reads ([`code_identity.coded`]), so that
+--- A MODULE IS KEYED by its text, markers and all, and the whole compile by the code that compiles ([`code_identity.coded`]), so that
 --- an edit to a module or to the checker judges a module another run compiled again. The standard library the module was
---- checked against is in the compiler's identity ([`internal.build.identity`]).
+--- checked against is in that identity too, by the runtime basis.
 local AnalysisSchema = require("internal.build.analysis_schema")
 local Ceilings = require("internal.build.ceilings")
 local Computes = require("internal.build.computes")

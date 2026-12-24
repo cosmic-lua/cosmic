@@ -174,9 +174,10 @@ local record Oidc
     --- session: under the signed cookie store, all of the session must
     --- fit in its cookie, and a login whose claims do not is a 500.
     keep_claims?: {string}
-    --- How long a login counts, in seconds; nil for as long as the
-    --- session. It bounds no login with a passkey: [`Web.passkeys`] has its own.
-    max_age?: integer
+    --- How long a login counts, in nanoseconds, at least a second; nil for
+    --- as long as the session. It counts in whole seconds: a fraction is
+    --- dropped. It bounds no login with a passkey: [`Web.passkeys`] has its own.
+    max_age_ns?: integer
     --- More parameters of the authorization request (`prompt`,
     --- `login_hint`, `hd`, ...). Those the flow sets itself are refused.
     params?: {string: string}
@@ -383,10 +384,11 @@ function Oidc.middleware(opts: Oidc.Options): Types.Middleware
   if provider_logout ~= nil and not secure_url(provider_logout, true) then
     error("web: oidc: provider_logout must be an https URL", 2)
   end
-  local max_age = opts.max_age
-  if max_age ~= nil and (math.type(max_age) ~= "integer" or max_age < 1) then
-    error("web: oidc: max_age is a number of seconds, at least 1", 2)
+  local max_age_ns = opts.max_age_ns
+  if max_age_ns ~= nil and (math.type(max_age_ns) ~= "integer" or max_age_ns < Clock.seconds(1)) then
+    error("web: oidc: max_age_ns is a number of nanoseconds, at least a second", 2)
   end
+  local max_age = if max_age_ns ~= nil then max_age_ns // Clock.seconds(1) else nil end
   for name in pairs(opts.params or {}) do
     if OWN_PARAMS[name] == true then
       error(("web: oidc: params must not set %s, which the flow sets"):format(name), 2)

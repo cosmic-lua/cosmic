@@ -87,7 +87,7 @@ local commands: {string:Command} = {
   ["check-islands"] = { about = "type-check the files ci/bootstrap-files.txt lists, on the running driver, in the new grammar, each alone",
     usage = "[ROOT]", handler = Islands.command },
   platform = { about = "run one phase of this worker's platform job",
-    usage = "PHASE", handler = Orchestration.platform },
+    usage = "PHASE [checked]", handler = Orchestration.platform },
   provenance = { about = "check that every worker tested the same bytes",
     usage = "", handler = Orchestration.provenance },
   ["prerelease-stage"] = { about = "check every worker's product and stage the prerelease",

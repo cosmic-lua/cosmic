@@ -256,7 +256,7 @@ local function test_build_zig_installs_where_the_layout_names()
     "build.zig installs no core at " .. core)
   local sanitized = layout.sanitized:sub(2)
   assert(text:find('.sub_path = "' .. sanitized .. '"', 1, true) ~= nil,
-    "build.zig boots the checked core outside " .. sanitized)
+    "build.zig puts the checked tool outside " .. sanitized)
 end
 
 --- A boot (bin/zig's lock and prefix), the verbs (the working database a

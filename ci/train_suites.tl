@@ -34,8 +34,11 @@ local record TrainSuites
   end
 end
 
---- How many shares the two suites are cut in.
+--- How many shares the two suites are cut in, of which a train runs one.
 local SHARES <const> = 4
+--- How many the checked suite is cut in where all run at once. Of four, one
+--- was the last job to end in 10 of 12 trains; by those trains' times, past six the native suites would be.
+local WIDE_SHARES <const> = 6
 
 --- The line of a train's commit that names its share, without its newline.
 function TrainSuites.line(share: TrainSuites.Share): string
@@ -90,15 +93,15 @@ local function core_changed(git: ChangedPaths.Git, base: string): string?, strin
   return "", ""
 end
 
---- One job of ci.yml's `checked` matrix, as JSON: the share `share`, dealt by
+--- One job of ci.yml's `checked` matrix, as JSON: the share `share` of `count`, dealt by
 --- test name, or, for 0, the whole suite. A share that runs `beside` the
 --- others is named otherwise than one alone: ci/train.tl tells by its name
 --- that only a wide train runs it.
-local function job(phase: string, share: integer, beside: boolean): string
+local function job(phase: string, share: integer, count: integer, beside: boolean): string
   local worker = "linux-x86_64-checked" .. (if phase == "narrowing" then "-narrowing" else "" end)
   local name, shard = worker, ""
   if share > 0 then
-    shard = tostring(share) .. "/" .. tostring(SHARES)
+    shard = tostring(share) .. "/" .. tostring(count)
     name = worker .. "-" .. (if beside then tostring(share) else shard:gsub("/", "of") end)
   end
   return ('{"name": "%s", "phase": "%s", "worker": "%s", "shard": "%s"}'):format(name, phase, worker, shard)
@@ -111,11 +114,12 @@ function TrainSuites.matrix(share: integer, whole: boolean): string
   local jobs: mut {string} = {}
   for _, phase in ipairs({ "checked", "narrowing" }) do
     if share == 0 or (whole and phase == "checked") then
-      for each = 1, SHARES do
-        jobs[#jobs + 1] = job(phase, each, true)
+      local count = if phase == "checked" then WIDE_SHARES else SHARES end
+      for each = 1, count do
+        jobs[#jobs + 1] = job(phase, each, count, true)
       end
     else
-      jobs[#jobs + 1] = job(phase, share, false)
+      jobs[#jobs + 1] = job(phase, share, SHARES, false)
     end
   end
   return "[" .. table.concat(jobs, ", ") .. "]"
@@ -124,7 +128,7 @@ end
 --- The `checked` job's matrix of the scheduled run and a manual run of main:
 --- each suite one job, whose run checks the C functions, which a share cannot.
 function TrainSuites.unshared(): string
-  return "[" .. job("checked", 0, false) .. ", " .. job("narrowing", 0, false) .. "]"
+  return "[" .. job("checked", 0, 0, false) .. ", " .. job("narrowing", 0, 0, false) .. "]"
 end
 
 --- The step, in `env`, with `git` and `step`'s outputs and lines: 0, or 1

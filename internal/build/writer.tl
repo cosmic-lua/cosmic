@@ -488,7 +488,7 @@ local carry_uses <const> =
 --- in a project what determines the standard library's docs they may
 --- name ([`link_index.running`]).
 local function signature_sql(metadata?: string): string
-  metadata = metadata or "('boot_hash', 'image_hash', 'compiler', 'runtime_basis')"
+  metadata = metadata or "('boot_hash', 'image_hash', 'runtime_basis')"
   return "SELECT lower(hex(sha256(" ..
     "coalesce((SELECT group_concat(p.path || ' ' || p.key || ' ' || i.file, " ..
     "char(10) ORDER BY p.path) FROM plan p JOIN inputs i ON i.path = p.path " ..
@@ -534,7 +534,7 @@ end
 --- only in the rows that name the core ([`reusable`]).
 local function code_signed(handle: work.Handle, result: importer.Result, pending: link_index.Pending,
                            code: string): string?, string
-  local row, trouble = handle.db:one(signature_sql("('compiler', 'runtime_basis')"),
+  local row, trouble = handle.db:one(signature_sql("('runtime_basis')"),
     { text(result.main or ""), text("portable-v1"), text(code), text(pending.digest) })
   if row == nil then
     if trouble ~= nil then return nil, tostring(trouble) end
@@ -737,7 +737,7 @@ end
 --- The keys of `meta` a projection names its core by, which [`reuse`] rewrites: those `project` carries from the working
 --- database, and those it records of this write.
 local carried_meta <const> =
-  "('boot_hash', 'image_hash', 'built_from', 'compiler', 'runtime_basis', 'writer', 'stamper', 'linker')"
+  "('boot_hash', 'image_hash', 'built_from', 'runtime_basis', 'writer', 'stamper', 'linker')"
 local written_meta <const> = "('projected', 'written_by', 'compiled_by', 'projected_code')"
 
 --- The digest of the files [`internal.build.roots`] and [`internal.build.onecrl`] parse in the
@@ -805,7 +805,7 @@ local carry_vendored <const> = {
 
 --- The `meta` rows a projection and the working database must hold alike for
 --- a base's rows to be the rows this write would make.
-local base_meta <const> = "('image_hash', 'compiler', 'runtime_basis', 'writer')"
+local base_meta <const> = "('image_hash', 'runtime_basis', 'writer')"
 
 --- Whether the projection attached as `prev` may stand in for the rows a
 --- write would fill: it was signed by the writer and the compiler this
@@ -831,7 +831,7 @@ local function usable_base(db: Sqlite.Handle, by: string, tool: string): boolean
   local rows, _ = db:rows(
     "SELECT " .. schema_rows("out", "prev") .. " + " .. schema_rows("prev", "out") .. " = 0 AND " ..
       meta_rows("prev", "main") .. " + " .. meta_rows("main", "prev") .. " = 0 AND " ..
-      "(SELECT count(*) FROM main.meta WHERE key IN ('compiler', 'runtime_basis', 'writer')) = 3 AND " ..
+      "(SELECT count(*) FROM main.meta WHERE key IN ('runtime_basis', 'writer')) = 2 AND " ..
       named("written_by", "?1") .. " AND " .. named("compiled_by", "?2") .. " AND " ..
       -- A lean write's rows ([`writer.write_result`]'s `lean`) leave out what a whole write would take from them.
       "NOT EXISTS (SELECT 1 FROM prev.meta WHERE key = '" .. writer.lean_key .. "') AND " ..
@@ -1125,7 +1125,7 @@ local function project(handle: work.Handle,
   -- moves when one does. It also carries its standard
   -- library's stubs (`insert_stubs`): a stub is a function of its
   -- module's source, which the module's key holds, and of internal.build.syntax_stub,
-  -- which the compiler's identity in `meta` holds. The places of those
+  -- which the code that compiled the module holds ([`internal.build.code_walk`]'s `compile_roots`). The places of those
   -- sources (`insert_places`, `insert_members`) are a function of the source and of
   -- internal.build.syntax_places and internal.build.syntax_members, the code of the tool, which `boot_hash` holds.
   -- A project's tables stay empty.

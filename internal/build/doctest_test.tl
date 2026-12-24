@@ -10,7 +10,6 @@
 local Fs = require("cosmic.fs")
 local Sys = require("cosmic.sys")
 local Test = require("cosmic.test")
-local GrammarMode = require("internal.build.grammar_mode")
 local importer = require("internal.build.importer")
 local work = require("internal.build.work")
 
@@ -103,7 +102,7 @@ local function compile_fixture(root: string): importer.Result?, string
     return nil, stage_trouble
   end
   local result, compile_trouble = importer.compile(handle,
-    GrammarMode.tool("doctest-test"),
+    "doctest-test",
     false,
     nil,
     false)

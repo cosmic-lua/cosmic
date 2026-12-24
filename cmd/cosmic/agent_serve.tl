@@ -570,7 +570,7 @@ function Serve.main(command: {string}, port: integer, say: function(line: string
   local waited = false
   Poll.within(function()
     local reading = Poll.spawn(function()
-      local line, read_why = lines:read()
+      local line, read_why = lines:next()
       if line is string then read_line = line elseif line == nil then first_why = read_why end
     end)
     local done, _ = reading:join(start)

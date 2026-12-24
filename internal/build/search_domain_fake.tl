@@ -23,7 +23,7 @@ local function main(argv: {string}): integer
       local known = question.name:find("%.corp%.example%.test$") ~= nil
       local answers: mut {Dns.Record} = {}
       if known and question.type == Dns.A then
-        answers[1] = { name = question.name, type = Dns.A, class = Dns.IN, cache_flush = false, ttl = 60,
+        answers[1] = { name = question.name, type = Dns.A, class = Dns.IN, cache_flush = false, ttl_seconds = 60,
           address = "127.0.0.1" }
       end
       local reply: Dns.Message = { ...Dns.reply(query), authoritative = true, recursion_available = true,

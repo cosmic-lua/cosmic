@@ -2,7 +2,7 @@
 --- (`fill`): the identities every start of the tool would otherwise work
 --- out again from its own rows, which [`internal.build.stamp`] reads instead.
 ---
---- - `stamp_coded`: the code that reads and checks
+--- - `stamp_coded`: the code that compiles
 ---   ([`code_identity.code_of`]), which a compile is keyed by and a start
 ---   compares the database's compiler with.
 --- - `stamp_analyzer`: the analyzer's identity
@@ -128,15 +128,13 @@ local function worked(db: Sqlite.Handle): mut {string:string}
     source = function(name: string): string?, string return source_of(db, reading, name), "" end,
     requires = function(name: string): ({string}) | (nil, Failure) return requires_of(db, name) end,
   }
-  local coded, _ = code_identity.code_of(read)
-  if coded ~= nil then out["stamp_coded"] = coded end
   local basis_rows, _ = db:rows("SELECT value FROM meta WHERE key = 'runtime_basis'")
   local basis_row = if basis_rows ~= nil then basis_rows[1] else nil end
+  local basis = if basis_row ~= nil then basis_row:as_text(1) or "" else "" end
+  local coded, _ = code_identity.code_of(read, basis)
+  if coded ~= nil then out["stamp_coded"] = coded end
   -- Given the code, it raises for nothing: a source held without its text is marked in `reading`.
-  local analyzer = importer.analyzer_identity({
-    basis = if basis_row ~= nil then basis_row:as_text(1) or "" else "" end,
-    read = read,
-  })
+  local analyzer = importer.analyzer_identity({ basis = basis, read = read })
   -- A binary that carries no source of an analyzer module names its
   -- analyzer by its whole boot hash, which is no function of these rows.
   if analyzer:sub(1, 7) ~= "binary " then out["stamp_analyzer"] = analyzer end

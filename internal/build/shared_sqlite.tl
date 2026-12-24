@@ -168,7 +168,7 @@ function shared_sqlite.mend(path: string, why: string): string
   local function advice(code: integer?): string
     return if code == Sqlite.CORRUPT or code == Sqlite.NOTADB then left else "" end
   end
-  local probe, probe_why = Sqlite.open(path, { wait = 2000 * MS })
+  local probe, probe_why = Sqlite.open(path, { busy_timeout_ns = 2000 * MS })
   if probe == nil then return advice(probe_why.code) end
   local readable, read_why = probe:rows("SELECT count(*) FROM sqlite_schema")
   local mine, broken = false, false
@@ -184,7 +184,7 @@ function shared_sqlite.mend(path: string, why: string): string
   local said = ""
   local locked, _ = sys.flock(fd, "exclusive", 0)
   if locked then
-    local db, _ = Sqlite.open(path, { writable = true, create = false, wait = 2000 * MS })
+    local db, _ = Sqlite.open(path, { writable = true, create = false, busy_timeout_ns = 2000 * MS })
     if db ~= nil then
       if ours(db) and damaged(db) then
         local erased, erase_why = db:erase()

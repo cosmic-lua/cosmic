@@ -241,8 +241,8 @@ local function test_compile_finishes_shared_cache_when_derivation_fails()
   assert(work.close(handle))
 end
 
-local function test_self_compile_consumes_cache_after_identity_selection()
-  for _, phase in ipairs({ "success", "record", "select" }) do
+local function test_self_compile_consumes_cache_after_recording_identities()
+  for _, phase in ipairs({ "success", "record" }) do
     local root = assert(write_fixture("cache-identity", {
       -- A root of the analyzer: a tree that holds none of it shares no parse.
       ["internal/build/parse_derive.tl"] = valued(1),
@@ -254,34 +254,20 @@ local function test_self_compile_consumes_cache_after_identity_selection()
     assert(work.stage(handle, { own = true }))
     if phase == "record" then
       assert(handle.db:exec("CREATE TRIGGER refuse_identity BEFORE INSERT ON meta " ..
-          "WHEN NEW.key = 'compiler' BEGIN SELECT RAISE(ABORT, 'identity refused'); END"))
+          "WHEN NEW.key = 'writer' BEGIN SELECT RAISE(ABORT, 'identity refused'); END"))
     end
     local shared, trace = traced_cache()
-    local selected = { value = false }
-    local result, trouble = importer.compile_tree(handle,
-      function(recorded: identity.Identities): string?,
-      string
-        selected.value = true
-        assert(trace.finished == 0 and trace.offered == 3,
-          "identity selected before derivation completed")
-        local rows = assert(handle.db:rows(
-          "SELECT value FROM meta WHERE key = 'compiler'"))
-        assert(support.nth(rows, 1):text(1) == recorded.compiler, "selection ran before recording identities")
-        if phase == "select" then return nil, "selection refused" end
-        return "chosen-compiler", ""
-      end, false, shared)
+    local result, trouble = importer.compile_tree(handle, false, shared)
     assert(trace.finished == 1, "self-build did not finish its cache exactly once")
-    assert(selected.value == (phase ~= "record"))
     if phase == "success" then
       assert(result ~= nil, trouble)
-      -- The tool the selection returned, as the compile in the new mode keys it ([`code_identity.coded_of`]).
-      local chosen = "chosen-compiler"
-      local moded = GrammarMode.tool(chosen)
-      local c1, c2 = code_identity.coded(chosen), assert(code_identity.coded_of(chosen, handle.db))
-      local c3, c4 = code_identity.coded(moded), assert(code_identity.coded_of(moded, handle.db))
+      local recorded = assert(result.identities, "a self-build said no identities")
+      local rows = assert(handle.db:rows("SELECT value FROM meta WHERE key = 'writer'"))
+      assert(support.nth(rows, 1):text(1) == recorded.writer, "the identities said are not those recorded")
+      -- The code that ran, on the tree's basis: the tree's in a boot, the binary's elsewhere.
+      local tree = assert(code_identity.coded_of(handle.db, recorded.runtime_basis))
+      assert(result.tool == tree or result.tool == code_identity.coded(recorded.runtime_basis), result.tool)
       assert(result.parses.parsed == 3, tostring(result.parses.parsed))
-      assert(result.tool == c1 or result.tool == c2 or result.tool == c3 or result.tool == c4,
-        result.tool .. " not in " .. c1 .. " " .. c2 .. " " .. c3 .. " " .. c4)
       assert(trace.offered == 3 and #trace.flushed == 3)
     else
       assert(result == nil and trouble:find("refused", 1, true) ~= nil, trouble)
@@ -1095,16 +1081,22 @@ local function test_image_hash_covers_the_artifact_layout()
   assert(image_hash_of(root) ~= moved, "an edit to internal/build/launcher.tl did not move the core's hash")
 end
 
---- The compiler identity is what turns source into bytecode: the Teal
+--- The identity a boot of the tree `handle` stages compiles by ([`code_identity.coded_of`]), of a tree that may hold no
+--- pipeline.
+local function compile_identity(handle: work.Handle): string
+  return (assert(code_identity.code_of(CodeHash.staged(handle.db), (assert(identity.runtime_basis(handle.db))))))
+end
+
+--- The compile identity is what turns source into bytecode: the Teal
 --- compiler's and Lua's pins and patches, and the build's own modules a
---- compile or a parse runs ([`identity.compiler_modules`]). The standard
+--- compile or a parse runs ([`internal.build.code_walk`]'s `compile_roots`). The standard
 --- library the importer runs on is not in it, so an edit there does not
 --- recompile the world. Nor is [`cosmic.removed`], though a refusal
 --- quotes it: the names it strips from the checker, which
 --- decide what a compile accepts, it spells itself, and no compile keeps
 --- a refusal. A stdlib-simplifying change adds to the catalog on almost
 --- every edit, and must not compile every module again for it.
-local function test_compiler_identity_follows_the_compiler_not_the_stdlib()
+local function test_compile_identity_follows_the_compiler_not_the_stdlib()
   local root = assert(Fs.mkdtemp("cosmic-importer-test-identity-"))
   for _, dir in ipairs({ "internal/build", "core", "cosmic", "cmd/cosmic",
       "patch/lua", "vendor/lua", "bin" }) do
@@ -1125,19 +1117,20 @@ local function test_compiler_identity_follows_the_compiler_not_the_stdlib()
     assert(work.stage(handle, { own = true }))
     assert(importer.derive(handle))
     local found = assert(identity.record_identities(handle.db))
+    local compiled = compile_identity(handle)
     work.close(handle)
-    return { found.compiler, found.runtime_basis }
+    return { compiled, found.runtime_basis }
   end
   local original = identities()
   assert(identities()[1] == original[1], "a second open of the same tree moved the identity")
   assert(Fs.write(root .. "/cosmic/fs.tl", "local record Fs\nend\nreturn Fs\n-- edited\n"))
   local after_stdlib = identities()
-  assert(after_stdlib[1] == original[1], "a stdlib edit moved the compiler identity")
+  assert(after_stdlib[1] == original[1], "a stdlib edit moved the compile identity")
   assert(after_stdlib[2] == original[2], "a stdlib edit moved the runtime basis")
   assert(Fs.write(root .. "/cosmic/removed.tl",
     "local record Removed\nend\nreturn Removed\n-- edited\n"))
   local after_removed = identities()
-  assert(after_removed[1] == original[1], "an edit to cosmic.removed moved the compiler identity")
+  assert(after_removed[1] == original[1], "an edit to cosmic.removed moved the compile identity")
   assert(after_removed[2] == original[2], "an edit to cosmic.removed moved the runtime basis")
   assert(Fs.write(root .. "/internal/build/withheld.tl",
     "local Fs = require(\"cosmic.fs\")\nlocal Removed = require(\"cosmic.removed\")\n" ..
@@ -1145,13 +1138,13 @@ local function test_compiler_identity_follows_the_compiler_not_the_stdlib()
       "withheld.globals = { \"io\" }\nreturn withheld\n"))
   local after_withheld = identities()
   assert(after_withheld[1] ~= original[1],
-    "an edit to the names the checker strips did not move the compiler identity")
+    "an edit to the names the checker strips did not move the compile identity")
 end
 
 --- The declarations the new checker types a program against, [`lang/stdlib.d.tl`] and [`lang/prelude.d.tl`], are carried as
 --- text, so an edit to one moves what every compile is a function of and the tool's boot hash, but not the core's image: no
 --- boot compiles them. They are the new grammar's, so the fork, which compiles every declaration file, never reads them.
-local function test_compiler_identity_follows_the_new_checkers_declarations()
+local function test_compile_identity_follows_the_new_checkers_declarations()
   local root = assert(Fs.mkdtemp("cosmic-importer-test-identity-new-declarations-"))
   for _, dir in ipairs({ "internal/build", "core", "cosmic", "cmd/cosmic", "lang", "patch/lua", "vendor/lua", "bin" }) do
     assert(Fs.mkdirs(root .. "/" .. dir))
@@ -1170,8 +1163,9 @@ local function test_compiler_identity_follows_the_new_checkers_declarations()
     local found = assert(identity.record_identities(handle.db))
     local fingerprint = assert(identity.record_fingerprint(handle.db, handle.root))
     local rows = assert(handle.db:rows("SELECT count(*) FROM files WHERE path GLOB 'lang/*'"))
+    local compiled = compile_identity(handle)
     work.close(handle)
-    return { found.compiler, found.runtime_basis, fingerprint.image, fingerprint.boot }, assert(rows[1]):integer(1) == 0
+    return { compiled, found.runtime_basis, fingerprint.image, fingerprint.boot }, assert(rows[1]):integer(1) == 0
   end
   local original, none_is_input = hashes()
   assert(none_is_input, "a declaration file of the new checker is an input of the build")
@@ -1179,7 +1173,7 @@ local function test_compiler_identity_follows_the_new_checkers_declarations()
     local before = hashes()
     assert(Fs.write(root .. "/" .. file, "do\n   global record Other\n   end\nend\n"))
     local after = hashes()
-    assert(after[1] ~= before[1], "an edit to " .. file .. " did not move the compiler identity")
+    assert(after[1] ~= before[1], "an edit to " .. file .. " did not move the compile identity")
     assert(after[2] ~= before[2], "an edit to " .. file .. " did not move the runtime basis")
     assert(after[4] ~= before[4], "an edit to " .. file .. " did not move the boot hash")
     assert(after[3] == before[3], "an edit to " .. file .. " moved the image hash, which no boot is needed for")
@@ -1367,13 +1361,13 @@ local function test_uses_of_a_record_field_follow_the_value_s_type()
   work.close(handle)
 end
 
---- The compiler identity closes over what its roots require
---- ([`identity.compiler_modules`]), so it is the same whether the working
+--- The compile identity closes over what its roots require
+--- ([`internal.build.code_walk`]'s `compile_roots`), so it is the same whether the working
 --- database is fresh or has parsed the tree before -- a boot on an empty
 --- `o/` must key its modules exactly as a warm one does, or the two
 --- ship different databases. A helper only internal.build.importer requires is
 --- not in it: the importer is outside the semantic closure.
-local function test_compiler_identity_is_the_same_on_a_fresh_database()
+local function test_compile_identity_is_the_same_on_a_fresh_database()
   local root = assert(Fs.mkdtemp("cosmic-importer-test-fresh-identity-"))
   for _, dir in ipairs({ "internal/build", "core", "cosmic", "cmd/cosmic",
       "patch/lua", "vendor/lua", "bin" }) do
@@ -1391,46 +1385,49 @@ local function test_compiler_identity_is_the_same_on_a_fresh_database()
     "local withheld = require(\"internal.build.withheld\")\nlocal other = require(\"internal.build.other\")\n" ..
       "local record importer\nend\nimporter.withheld = withheld\nimporter.other = other\n" ..
       "return importer\n"))
-  local function compiler_identity(): string
+  assert(Fs.write(root .. "/internal/build/writer.tl",
+    "local helper = require(\"internal.build.helper\")\nlocal record writer\nend\nwriter.helper = helper\nreturn writer\n"))
+  -- The compile identity and the writer's, which is recorded and keeps its modules' code hashes.
+  local function identity_now(): string
     local handle = assert(work.open(root))
     assert(work.stage(handle, { own = true }))
     assert(importer.derive(handle))
-    local found = assert(identity.record_identities(handle.db))
+    local found = compile_identity(handle) .. " " .. assert(identity.record_identities(handle.db)).writer
     work.close(handle)
-    return found.compiler
+    return found
   end
-  local fresh = compiler_identity()
-  local warm = compiler_identity()
-  assert(warm == fresh, "a second open of the same tree moved the compiler identity")
+  local fresh = identity_now()
+  local warm = identity_now()
+  assert(warm == fresh, "a second open of the same tree moved the compile identity")
   -- With a lexer named, the code hashes are kept: the next takes each from `lexed_code`, and with them gone, lexes
   -- each again, alike.
   local lexed_by = CodeHash.lexed_by
   CodeHash.lexed_by = function(): string? return "a test's lexer" end
-  assert(compiler_identity() == fresh, "keeping the code hashes moved the compiler identity")
-  assert(compiler_identity() == fresh, "the code hashes kept moved the compiler identity")
+  assert(identity_now() == fresh, "keeping the code hashes moved the compile identity")
+  assert(identity_now() == fresh, "the code hashes kept moved the compile identity")
   local cache = assert(work.open(root))
   local kept = assert(cache.db:rows("SELECT count(*) FROM lexed_code"))
   assert(Array.at(kept, 1):integer(1) ~= 0, "the identity kept no module's code hash")
   -- A kept hash is taken in place of the lexer's: one set wrong moves the identity, which a lex of each again mends.
   assert(cache.db:exec("UPDATE lexed_code SET code_hash = 'wrong'"))
   work.close(cache)
-  assert(compiler_identity() ~= fresh, "the code hashes kept were not taken")
+  assert(identity_now() ~= fresh, "the code hashes kept were not taken")
   cache = assert(work.open(root))
   assert(cache.db:exec("DELETE FROM lexed_code"))
   work.close(cache)
-  assert(compiler_identity() == fresh, "lexing again moved the compiler identity")
+  assert(identity_now() == fresh, "lexing again moved the compile identity")
   -- The edits below run with the cache, so a hash it keeps for a source is never taken for another's.
   assert(Fs.write(root .. "/internal/build/other.tl",
     "local record other\nend\nlocal _ = \"edited\"\nreturn other\n"))
-  assert(compiler_identity() == fresh,
-    "an edit to a module only internal.build.importer requires moved the compiler identity")
+  assert(identity_now() == fresh,
+    "an edit to a module only internal.build.importer requires moved the compile identity")
   assert(Fs.write(root .. "/internal/build/helper.tl",
     "-- A comment, and another layout.\nlocal   record helper\n  end\n\nreturn helper -- edited\n"))
-  assert(compiler_identity() == fresh,
+  assert(identity_now() == fresh,
     "an edit to a comment and the layout of a module the compiler requires moved its identity")
   assert(Fs.write(root .. "/internal/build/helper.tl",
     "local record helper\nend\nlocal _ = \"edited\"\nreturn helper\n"))
-  assert(compiler_identity() ~= fresh,
+  assert(identity_now() ~= fresh,
     "an edit to the code of a module the compiler requires did not move its identity")
   CodeHash.lexed_by = lexed_by
 end
@@ -2252,7 +2249,7 @@ local function tree_file_of(name: string): string?
   return nil
 end
 
---- A tree laid out as cosmic's own is, as far as the compiler's identity
+--- A tree laid out as cosmic's own is, as far as the compile identity
 --- reaches: internal.build.importer requiring each root and the modules it runs
 --- for the rest of the build, which reach internal/build/zig.tl as the real
 --- ones do, beside the pins and patches.
@@ -2289,16 +2286,16 @@ local function identity_fixture(case: string): string
   return root
 end
 
---- The compiler's identity and the analyzer's, as a boot names them
+--- The compile identity and the analyzer's, as a boot names them
 --- over the tree at `root` once it has parsed it.
 local function identities_of(root: string): {string}
   local handle = assert(work.open(root))
   assert(work.stage(handle, { own = true }))
   assert(importer.derive(handle))
-  local found = assert(identity.record_identities(handle.db))
+  local compiled = compile_identity(handle)
   local analyzer = importer.analyzer_identity((assert(importer.tree_code(handle))))
   work.close(handle)
-  return { found.compiler, analyzer }
+  return { compiled, analyzer }
 end
 
 --- Edits the code of the file `path` under `root`, or appends a comment to a file that is not a module.
@@ -2317,8 +2314,8 @@ end
 --- reports, the host's caches and internal/build/zig.tl, which the caches reach, the
 --- catalog of removed names, which only a refusal quotes, though
 --- internal.build.withheld requires it -- compiles and parses nothing again: it moves
---- neither the compiler's identity nor the analyzer's.
-local function test_compiler_identity_leaves_out_what_shapes_no_compile()
+--- neither the compile identity nor the analyzer's.
+local function test_compile_identity_leaves_out_what_shapes_no_compile()
   local root = identity_fixture("identity-leaves-out")
   local original = identities_of(root)
   assert(identities_of(root)[1] == original[1], "a second open moved the identity")
@@ -2327,7 +2324,7 @@ local function test_compiler_identity_leaves_out_what_shapes_no_compile()
       "cosmic/fs.tl", "cosmic/removed.tl" }) do
     edit(root, path)
     local after = identities_of(root)
-    assert(after[1] == original[1], "an edit to " .. path .. " moved the compiler identity")
+    assert(after[1] == original[1], "an edit to " .. path .. " moved the compile identity")
     assert(after[2] == original[2], "an edit to " .. path .. " moved the analyzer identity")
   end
 end
@@ -2335,11 +2332,11 @@ end
 --- An edit to a module a compile or a parse runs to decide what it
 --- stores, to a module one requires, to the names the checker is
 --- stripped of, or to a pin or a patch of Teal or Lua, moves the
---- compiler's identity: every compile is made again. The analyzer's
+--- compile identity: every compile is made again. The analyzer's
 --- identity ([`importer.analyzer_identity`]) moves only for the analyzer's
 --- modules and the pins, so an edit to a module only a compile runs moves
 --- none of it.
-local function test_compiler_identity_follows_what_shapes_a_compile()
+local function test_compile_identity_follows_what_shapes_a_compile()
   local root = identity_fixture("identity-follows")
   local seen: mut {string:string} = {}
   local original = identities_of(root)
@@ -2355,7 +2352,7 @@ local function test_compiler_identity_follows_what_shapes_a_compile()
     edit(root, path)
     local after = identities_of(root)
     assert(seen[support.nth(after, 1)] == nil, "an edit to " .. path ..
-        " did not move the compiler identity from that of " .. tostring(seen[support.nth(after, 1)]))
+        " did not move the compile identity from that of " .. tostring(seen[support.nth(after, 1)]))
     if parsed[path] == true then
       assert(after[2] ~= before[2], "an edit to " .. path .. " did not move the analyzer identity")
     else
@@ -2365,8 +2362,8 @@ local function test_compiler_identity_follows_what_shapes_a_compile()
   end
 end
 
---- The compiler's identity holds what a compile or a parse runs to
---- decide what it stores ([`internal.build.identity`]'s `compiler_identity`). That
+--- The compile identity holds what a compile or a parse runs to
+--- decide what it stores ([`internal.build.code_identity`]). That
 --- holds only while the set is closed: every module of the tree's that
 --- one of them requires is in it too, or is the standard library the
 --- compile runs on.
@@ -2374,71 +2371,50 @@ end
 --- internal.build.importer is outside the set, but every module it calls is in
 --- the set or named below with the reason it is not; a new require of it
 --- fails here until it is one or the other. Every module of the
---- analyzer's but the standard library's is the compiler's too, or one
---- of the checker's readers, which every compile's key holds as well, so
---- a compile is made again wherever a parse is.
+--- analyzer's but the standard library's is in it too, so a compile is
+--- made again wherever a parse is.
 ---
 --- A `cosmic.*` require is let through whole: it is the standard
---- library the compile runs on, which the identity leaves out. This
+--- library the compile runs on, which the identity leaves out but for the template compiler. This
 --- cannot tell that from data that decides what a compile accepts, so
 --- none may be: [`internal.build.withheld`] spells the globals it strips rather than
 --- reading [`cosmic.removed`]'s, and requires the catalog by no name a
 --- parse records, for a refusal's words alone.
 ---
 --- The walk here reads the running binary's `imports`
---- ([`Store.requires`]), where [`identity.compiler_identity`] reads the working
---- database's `requires`; internal/build/code_hash_test.tl holds the two to the same edges.
-local function test_the_compiler_modules_are_closed_under_require()
-  local modules = assert(identity.compiler_modules(Store.requires))
+--- ([`Store.requires`]), where [`code_identity.coded_of`] reads the working
+--- database's sources; internal/build/code_hash_test.tl holds the two to the same edges.
+local function test_the_compile_walk_is_closed_under_require()
+  local modules = assert(CodeWalk.reach(CodeWalk.pipeline, Store.requires))
   local covered: mut {string:boolean} = {}
   for _, name in ipairs(modules) do
     covered[name] = true
   end
-  -- The parse's own modules ([`internal.build.parse_derive`] and what it reaches) are the checker's readers' too, which every
-  -- compile's key holds ([`code_identity.coded`]).
-  local readers: mut {string:boolean} = {}
-  for _, name in ipairs((assert(CodeWalk.reach(CodeWalk.pipeline, Store.requires)))) do
-    readers[name] = true
-  end
   for _, name in ipairs((assert(importer.analyzer_modules()))) do
-    assert(covered[name] == true or readers[name] == true or name:match("^cosmic%.") ~= nil or
-        name:match("^internal%.cosmic%.") ~= nil,
-      name .. " is the analyzer's but in neither the compiler's identity nor the code that reads")
+    assert(covered[name] == true or name:match("^cosmic%.") ~= nil or name:match("^internal%.cosmic%.") ~= nil,
+      name .. " is the analyzer's but not in the compile identity")
   end
   for _, name in ipairs({ "internal.build.plans", "internal.build.derivation", "internal.build.module", "internal.build.withheld", "internal.build.tree",
       "internal.build.analysis_schema", "internal.build.cache_names" }) do
-    assert(covered[name] == true, name .. " is not in the compiler's identity: " ..
+    assert(covered[name] == true, name .. " is not in the compile identity: " ..
         table.concat(modules, ", "))
   end
   --- A template's generated module is stored by derivation, so the
   --- compiler of templates is part of the identity: a change to it
   --- regenerates every template.
   for _, name in ipairs({ "cosmic.template", "cosmic.template.codegen", "cosmic.template.parse" }) do
-    assert(covered[name] == true, name .. " is not in the compiler's identity: " ..
+    assert(covered[name] == true, name .. " is not in the compile identity: " ..
         table.concat(modules, ", "))
   end
-  assert(covered["cosmic.removed"] ~= true, "cosmic.removed is in the compiler's identity: " ..
+  assert(covered["cosmic.removed"] ~= true, "cosmic.removed is in the compile identity: " ..
       table.concat(modules, ", "))
-  --- What internal.build.importer requires that the compiler's identity leaves
+  --- What internal.build.importer requires that the compile identity leaves
   --- out, and why no compile or parse stores anything it decides.
   local left_out: {string:string} = {
     ["internal.build.identity"] = "fingerprints the tool and defines its identities",
     ["internal.build.work"] = "stages the tree and keeps the records; " ..
       "the schema a parse's rows are shaped by is internal.build.analysis_schema's",
-    ["internal.build.library_record"] = "reads what the binary records of the library for the check of positions, which fails a " ..
-      "whole build before any key is looked up, and stores nothing",
-    ["internal.build.pipeline"] = "the compile with the new checker, keyed by the code that reads it " ..
-      "(`code_identity.coded`) and not by the compiler's identity, which a default run keeps",
-    ["internal.build.code_walk"] = "names which modules the identities of the code that reads hash and hashes them by code text, " ..
-      "and which a test's store keeps",
-    ["internal.build.code_hash"] = "hashes the modules of each walk of the code that reads by code text, and stores nothing",
-    ["internal.build.code_identity"] = "hashes the code that reads into every compile's key (`code_identity.coded`), and is a root " ..
-      "of what it hashes (`CodeWalk.roots_of`), not of the compiler's identity",
-    ["internal.build.error_catalog"] = "writes the catalog of the checker's codes, held in every compile's key by the code that reads " ..
-      "(`code_identity.coded`), of which it is a root",
     ["internal.build.logger"] = "says a refusal ahead of the report of a long compile; what is said, not what is stored",
-    ["internal.build.parse_derive"] = "the parse, keyed by the analyzer's identity, of which it is a root (`CodeWalk.analyzer_roots`), " ..
-      "and held in every compile's key by the code that reads (`code_identity.coded`), not by the compiler's identity",
     ["internal.build.reads.analyzer"] = "a declaration of what text this module reads, which a test's store follows; no code",
   }
   assert(covered["internal.build.importer"] ~= true, "cache coordination and diagnostics entered compiler identity")
@@ -2450,7 +2426,7 @@ local function test_the_compiler_modules_are_closed_under_require()
   end
   for _, name in ipairs(checked) do
     local file = tree_file_of(name)
-    assert(file ~= nil, name .. " is in the compiler's identity but is no module of the tree's")
+    assert(file ~= nil, name .. " is in the compile identity but is no module of the tree's")
     local source = assert(Fs.read(file))
     for _, required in ipairs(requires_of(source, file)) do
       local ours = (required:match("^internal%.build%.") ~= nil or required:match("^cosmic%.") ~= nil) and
@@ -2464,12 +2440,12 @@ local function test_the_compiler_modules_are_closed_under_require()
       end
     end
   end
-  assert(#missing == 0, "neither in the compiler's identity (internal.build.identity's " ..
-      "compiler_roots) nor left out of it with a reason: " .. table.concat(missing, ", "))
+  assert(#missing == 0, "neither in the compile identity (internal.build.code_walk's " ..
+      "compile_roots) nor left out of it with a reason: " .. table.concat(missing, ", "))
   for name in pairs(left_out) do
-    assert(covered[name] ~= true, name .. " is named as left out of the compiler's identity, " ..
+    assert(covered[name] ~= true, name .. " is named as left out of the compile identity, " ..
         "but is in it")
-    assert(used[name] == true, name .. " is left out of the compiler's identity, " ..
+    assert(used[name] == true, name .. " is left out of the compile identity, " ..
         "but internal.build.importer no longer requires it")
   end
 end
@@ -2513,69 +2489,31 @@ local function test_the_writer_modules_are_closed_under_require()
     assert(covered[name] ~= true, name .. " is left out of the writer's identity, but is in it")
   end
   local compiler: mut {string:boolean} = {}
-  for _, name in ipairs((assert(identity.compiler_modules(Store.requires)))) do
+  for _, name in ipairs((assert(CodeWalk.reach(CodeWalk.pipeline, Store.requires)))) do
     compiler[name] = true
   end
   --- What internal.build.writer's closure reaches that neither identity holds,
   --- and why no projection's bytes turn on it.
-  local neither: mut {string:string} = {
+  local neither: {string:string} = {
     ["internal.build.work"] = "stages rows and owns transactions and history",
     ["internal.build.link_files"] = "stages prose links, whose rows the projection holds",
     ["internal.build.c_tokens"] = "reads C comments for those staged links",
     ["internal.build.importer"] = "coordinates semantic operations and cache transport, and renders diagnostics",
-    ["internal.build.library_record"] = "reads what the binary records of the library for the importer's check of positions, " ..
-      "which refuses a build and fills no row",
-    ["internal.build.code_identity"] = "names the code that reads, which only the compile's key holds",
-    ["internal.build.error_catalog"] = "writes the catalog of the checker's codes, held by the compile's key through the code that reads",
     ["internal.build.reads.analyzer"] = "a declaration of what text a module reads, which a test's store follows; no code",
     ["internal.build.reads.links"] = "a declaration of what text a module reads, which a test's store follows; no code",
-    ["internal.build.reads.pipeline"] = "a declaration of what text a module reads, which a test's store follows; no code",
-    ["internal.build.todo_scan"] = "fills the TODO tables, which no projection carries",
-    ["internal.build.patch"] = "parses a patch record only for the TODO rows internal.build.todo_scan " ..
-      "fills, which no projection carries",
   }
-  --- What [`internal.build.writer`] reaches, without going on from the modules named in `stop`.
-  local function reach(stop: {string:boolean}): {string:boolean}
-    local seen: mut {string:boolean} = {}
-    local pending: mut {string} = { "internal.build.writer" }
-    while #pending > 0 do
-      local name = assert(table.remove(pending), "the pending list has a module")
-      if seen[name] == nil then
-        seen[name] = true
-        if stop[name] == nil then
-          for _, required in ipairs((assert(Store.requires(name)))) do
-            pending[#pending + 1] = required
-          end
-        end
-      end
-    end
-    return seen
-  end
-  local reached = reach({})
-  -- The new grammar's compile (internal.build.pipeline and what it reads) runs only where the build is asked for
-  -- it, and its output is keyed apart from the compiler's by [`code_identity.coded`] over those sources; no projection of the
-  -- default compile turns on them.
-  -- The parse ([`internal.build.parse_derive`]) is among what it reads, and internal.build.importer requires it too: a parse is keyed by the
-  -- analyzer's identity, and a projection holds a parse's rows and not its code.
-  local through_pipeline = reach({ ["internal.build.pipeline"] = true, ["internal.build.parse_derive"] = true })
-  neither["internal.build.pipeline"] = "compiles in the new grammar only when asked, its output keyed by code_identity.coded over its own closure"
-  neither["internal.build.parse_derive"] = "parses the tree, its rows keyed by the analyzer's identity over its own closure"
-  local only_pipeline: mut {string:boolean} = {}
-  for name in pairs(reached) do
-    if through_pipeline[name] == nil then
-      only_pipeline[name] = true
-    end
-  end
+  -- What the checker and the parse reach is left out: the build's own modules of it are in the compile identity, and
+  -- the standard library's are what the checker runs on, not what fills a row.
+  local reached = assert(CodeWalk.walk({ "internal.build.writer" }, Store.requires, function(name: string, _next: string): boolean
+    return name == "internal.build.pipeline" or name == "internal.build.parse_derive"
+  end))
   local unclassified: mut {string} = {}
   local used: mut {string:boolean} = {}
-  for name in pairs(reached) do
+  for _, name in ipairs(reached) do
     if neither[name] ~= nil then
       used[name] = true
       assert(covered[name] ~= true and compiler[name] ~= true,
         name .. " is named as in neither identity, but is in one")
-    elseif only_pipeline[name] == true or name:sub(1, 5) == "lang." then
-      -- The new checker's own modules: the code a compile is keyed by is [`code_identity.coded`] over them.
-      used[name] = true
     elseif covered[name] ~= true and compiler[name] ~= true then
       unclassified[#unclassified + 1] = name
     end
@@ -2911,13 +2849,12 @@ local function test_the_module_shape_does_not_reach_the_plans_or_the_readers()
   end
 end
 
---- The compile keys of a checked run ([`importer.checked_tool`], [`GrammarMode.tool`]) and its verdict keys
+--- The compile keys of a checked run ([`importer.checked_tool`]) and its verdict keys
 --- ([`internal.build.declared_key`]'s `checks`) name what the compile writes by one format, [`GrammarMode.checks_format`]:
---- the importer is outside the compiler's identity of the modules it may require, so it spells the same text, and
+--- the importer is outside the compile identity of the modules it may require, so it spells the same text, and
 --- this holds the two together.
 local function test_the_importer_spells_the_checks_format_of_the_grammar_mode()
-  assert(importer.checked_tool("tool", true) == Hash.hex_sha256("tool\0" .. GrammarMode.checks_format))
-  assert(GrammarMode.tool("tool", true) == Hash.hex_sha256("tool\0grammar-new\0" .. GrammarMode.checks_format))
+  assert(importer.checked_tool("tool") == Hash.hex_sha256("tool\0" .. GrammarMode.checks_format))
 end
 
 --- A module whose Lua a checked compile writes checks into: `hello` takes nil out of `name` with an `assert` (a

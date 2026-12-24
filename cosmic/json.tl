@@ -308,7 +308,7 @@ local record Json
     --- one is not JSON, and the same again on every later read. A
     --- `null` line leaves a hole unless `null_value` is given, so give
     --- it to count the values with `#`.
-    read: function(LineReader, most: integer): ({Json.Value} | false) | (nil, Failure)
+    next: function(LineReader, most: integer): ({Json.Value} | false) | (nil, Failure)
   end
 
   --- The type of [`Json.null`], the one value of it.
@@ -739,8 +739,8 @@ local class LinesOfText is Json.LineReader
   -- Why a read failed, which every later one returns too.
   mut failed?: Failure
 
-  function read(self, most: integer): ({Json.Value} | false) | (nil, Failure)
-    if most < 1 then error(("json: read(%d): read at least one value"):format(most), 2) end
+  function next(self, most: integer): ({Json.Value} | false) | (nil, Failure)
+    if most < 1 then error(("json: next(%d): read at least one value"):format(most), 2) end
     local failed = self.failed
     if failed ~= nil then return nil, failed end
     local at = self.at
@@ -764,8 +764,8 @@ end
 --- [`Failure`] when `opts` is refused.
 ---
 ---     local lines = assert(Json.line_reader('{"n": 1}\n{"n": 2}\n'))
----     local values = lines:read(100)!
----     assert(values ~= false and #values == 2 and lines:read(100) == false)
+---     local values = lines:next(100)!
+---     assert(values ~= false and #values == 2 and lines:next(100) == false)
 function Json.line_reader(text: string, opts?: Json.DecodeOptions): (Json.LineReader) | (nil, Failure)
   local line_opts: Json.DecodeOptions = opts or {}
   local chosen, why = lines_selection(line_opts)

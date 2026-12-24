@@ -443,14 +443,14 @@ end
 test_child.register("echo", function(args: {string}): integer
   local lines = Stream.lines(Stream.from_fd(Fs.stdin), 2 * Serve.MAX_COMMAND)
   assert(Fs.put(Fs.stdout, '{"type":"session","id":1}\n'))
-  local line = lines:read()
+  local line = lines:next()
   if not line is string then return 41 end
   local files = Json.array_of(assert(Json.decode_object(line))["attachments"]) or {}
   local file = files[1]
   if not file is string or #file ~= tonumber(args[1]) then return 41 end
   assert(Fs.put(Fs.stdout, '{"type":"message","message":{"role":"user","content":[{"type":"image","source":{"data":"' ..
       file .. '"}}]}}\n'))
-  return if lines:read() is string then 40 else 41 end
+  return if lines:next() is string then 40 else 41 end
 end)
 
 --- A prompt of megabytes goes through the server to the session, and its message back, with the session still there for

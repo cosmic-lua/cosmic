@@ -741,7 +741,7 @@ end
 ---
 ---     assert(Test.line(Stream.lines(accepted)) == "hello")
 function Test.line(lines: Stream.Lines): string
-  local line, why = lines:read()
+  local line, why = lines:next()
   if line == nil then error(tostring(why), 2) end
   if line == false then error("the lines ended", 2) end
   return line

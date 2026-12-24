@@ -219,11 +219,7 @@ function verb.run(argv: {string}, at?: string, seen?: reboot.Seen): integer
       return Code.rows(sources_of(root, indexed.all))
     end, root)
   end
-  -- TODO: list TODOs when only the core is stale, since nothing here
-  -- runs it: after a C edit internal.build.reboot's guard boots before any verb
-  -- goes on (or refuses, under COSMIC_AUTO_BOOT=0). A read-only verb
-  -- could go on once the Teal side is fresh, which internal.build.reboot's
-  -- state_of would have to tell apart from both.
+  -- A tool whose core alone is stale boots here too, though nothing of it runs: one rule for every verb.
   local code = reboot.stale_exit(argv, true, root, seen)
   if code ~= nil then
     return code

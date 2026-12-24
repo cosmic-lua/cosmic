@@ -41,7 +41,6 @@ local Store = require("cosmic.store")
 local sys = require("cosmic.sys")
 local identity = require("internal.build.identity")
 local artifact = require("internal.build.artifact")
-local GrammarMode = require("internal.build.grammar_mode")
 local importer = require("internal.build.importer")
 local refusals = require("internal.build.refusals")
 local plural = require("internal.build.plural")
@@ -78,13 +77,11 @@ end
 --- may come before it in the same run.
 local marker = "COSMIC_REBOOTED"
 
---- Set beside `marker`: the path of the tool the reboot entered. A process
---- that runs another tool (a cosmic of another checkout, which a command
---- of this one starts) inherits both, and `marker` holds only where the
---- running tool is this one: a reboot here says nothing of whether that
---- tool may rebuild. A `marker` without it, which a tool from before it
---- set, holds for any tool.
-local marker_tool = "COSMIC_REBOOTED_TOOL"
+--- Set beside `marker`: the process the reboot entered the tool in, which keeps its number across the exec. A process
+--- it starts inherits both, and `marker` holds only in the one it names: a reboot there says nothing of whether the tool
+--- a child runs may rebuild, which the tree may have outdated again since (a merge between two commands of one script).
+--- A `marker` without it, which a tool from before it set, holds in any process.
+local marker_process = "COSMIC_REBOOTED_PROCESS"
 
 --- What [`reboot.start_check`] names its candidate by, the path it runs: a lean candidate ([`reboot.lean_exit`]) runs
 --- the check's snippet as it is, since building itself again there would wait on the lock the rebuild holds.
@@ -105,10 +102,9 @@ local unsettled = fresh_tool.unsettled
 local function only_unstamped(seen?: reboot.Seen): boolean
   local written_by = meta_of("written_by", seen)
   local compiled_by = meta_of("compiled_by", seen)
-  local carried = meta_of("compiler", seen)
   return written_by ~= nil and written_by == meta_of("writer", seen) and meta_of(writer.lean_key, seen) == nil and
-    compiled_by ~= nil and carried ~= nil and not stamped(seen) and
-    compiled_by == require("internal.build.code_identity").coded(GrammarMode.tool(carried))
+    compiled_by ~= nil and not stamped(seen) and
+    compiled_by == require("internal.build.code_identity").coded()
 end
 
 --- The command that renews a tool that carries every core, or, with
@@ -302,49 +298,25 @@ local function running_in(): mut {string:string}
     run_in[name] = value
   end
   if released then
-    run_in[marker], run_in[marker_tool] = nil, nil
+    run_in[marker], run_in[marker_process] = nil, nil
   end
   return run_in
 end
 
---- Whether `a` and `b` may name one file: they do by their real paths, and
---- may where either does not resolve (a tool replaced under the process
---- that runs it), so that a `marker` lapses only for a tool known to be
---- another.
-local function same_tool(a: string, b: string): boolean
-  if a == b then return true end
-  local real_a, _ = sys.realpath(a)
-  local real_b, _ = sys.realpath(b)
-  return real_a == nil or real_b == nil or real_a == real_b
-end
-
---- `stage`, the `marker` a process holds, where it holds for `running`,
---- the path of the tool reading it: nil where `tool`, the `marker_tool`
---- beside it, names another tool. Where `running` or `tool` is unknown
---- (nil), it holds.
-local function holding(stage?: string, tool?: string, running?: string): string?
-  if stage == nil then return nil end
-  if tool ~= nil and running ~= nil and not same_tool(tool, running) then return nil end
-  return stage
-end
-
---- The `marker` that `environment` holds for `running` ([`holding`]).
-local function stage_of(environment: {string:string}, running?: string): string?
-  return holding(environment[marker], environment[marker_tool], running)
+--- The `marker` that `environment` holds in this process: nil where the `marker_process` beside it names another.
+local function stage_of(environment: {string:string}): string?
+  local process = environment[marker_process]
+  if process ~= nil and process ~= tostring(sys.getpid()) then return nil end
+  return environment[marker]
 end
 
 --- The `marker` this process runs under, as `seen` ([`reboot.Seen`]) has it
 --- where given: nil where no reboot entered it, or where the reboot entered
---- another tool than the running one.
+--- the process that started this one.
 local function entered_by(seen?: reboot.Seen): string?
-  if seen ~= nil then
-    return stage_of(seen.environment, seen.tool)
-  end
+  if seen ~= nil then return stage_of(seen.environment) end
   if released then return nil end
-  local stage = sys.getenv(marker)
-  if stage == nil then return nil end
-  local running, _ = Proc.executable()
-  return holding(stage, sys.getenv(marker_tool), running)
+  return stage_of(sys.environ())
 end
 
 --- Whether a reboot entered this process: it runs the tool a rebuild or
@@ -386,7 +358,7 @@ end
 --- stale tool rebuilt from this tree does, though it may still be stale
 --- by its own code, its fingerprint having been taken by the older
 --- definition the stale tool ran. What it computes of the tree (the
---- fingerprint, the compiler's and the writer's identities) is then what
+--- fingerprint, the identities of the writer and of the code that compiles) is then what
 --- the tree's own code computes, and what a tool it writes carries.
 --- False when any module is missing or differs, when there is none, or the tree cannot be
 --- read. Raises why where the binary holds a module without its source
@@ -401,25 +373,17 @@ function reboot.carries_tree_code(handle: work.Handle): boolean
   return moved.compared > 0 and #moved.names == 0
 end
 
---- Whether the compiler of the tree, whose identity is `wanted`
---- ([`identity.compiler_identity`]), is not the one the running tool
---- carries (`tool`). An identity that could not be taken (nil) is no
---- evidence of a move, on either side: a tool the guard rebuilds is one
---- this tree built and always records its compiler's, so a nil there is
---- a damaged database, whose failure is reported as the tree's own
---- rather than handled with a boot that would mend nothing.
-function reboot.compiler_moved(tool: string?, wanted: string?): boolean
-  return tool ~= nil and wanted ~= nil and tool ~= wanted
-end
-
---- Whether the code that reads and checks the tree ([`code_identity.coded`]: the checker, the readers and the rules they
---- hold a tree to, internal.build.positions among them) is not the one the running tool carries: the tree's, as staged and parsed
---- in `handle`, against the binary's. A stale tool refuses with its own, older rules, so a refusal by it may be one the
---- tree's code no longer makes: a boot, which compiles with the tree's, says. False where the tree's cannot be named yet.
-local function reads_moved(handle: work.Handle): boolean
+--- Whether the code that compiles ([`code_identity.coded`]: the checker, the readers and the rules they hold a tree to,
+--- internal.build.positions among them) is not the one the running tool carries: the tree's, as staged in `handle`, against the
+--- binary's. A stale tool refuses with its own, older code, so a refusal by it may be one the tree's code no longer
+--- makes: a boot, which compiles with the tree's, says. False where the tree's cannot be named: that is no evidence of
+--- a move, and its failure is reported as the tree's own.
+local function code_moved(handle: work.Handle): boolean
+  local basis, _ = identity.runtime_basis(handle.db)
+  if basis == nil then return false end
   local code_identity = require("internal.build.code_identity")
-  local tree_code, _ = code_identity.coded_of("", handle.db)
-  return tree_code ~= nil and tree_code ~= code_identity.coded("")
+  local tree_code, _ = code_identity.coded_of(handle.db, basis)
+  return tree_code ~= nil and tree_code ~= code_identity.coded()
 end
 
 --- The web assets a rebuilt tool carries: those of `db`, the running
@@ -442,15 +406,6 @@ function reboot.web_assets(db: Sqlite.Handle, root: string): {work.WebAsset}?, s
   return web, ""
 end
 
---- What a compile of the tree teaches [`into`] of the tree: whether the tool
---- carries the tree's code, and the compiler identity the tree recorded.
-local record Learned
-  mut code: boolean
-  mut compiler: string?
-  --- The tree's writer identity ([`identity.Identities`]'s `writer`), once the compile recorded it.
-  mut writer: string?
-end
-
 --- Runs the tool written at `candidate` on a snippet that prints `cosmic ok`
 --- before it takes the place of the running one: `--version` returns before
 --- the start a verb takes, a snippet does not. A tool whose code compiled
@@ -463,9 +418,6 @@ function reboot.start_check(candidate: string): string?
   local environment = Env.all()
   environment["COSMIC_PORTABLE_STARTUP_TEST_READY"] = nil
   environment["COSMIC_PORTABLE_STARTUP_TEST_GO"] = nil
-  -- Nor the marks of this reboot, which name this tool, not the candidate.
-  environment[marker] = nil
-  environment[marker_tool] = nil
   environment[start_checking] = candidate
   local result, failure = Child.run({ candidate, "-e", "print(\"cosmic ok\")" },
     { env = environment, timeout_ns = Clock.seconds(60), stdout = "capture", stderr = "capture" })
@@ -513,7 +465,7 @@ end
 --- Rebuilds the tool from the tree and replaces this process with it,
 --- running `argv` again. Returns only when it cannot, saying why, and
 --- whether the failure was a compile that failed while the tree's
---- compiler, or the code that reads and checks ([`reads_moved`]), differs from this tool's, which
+--- code that compiles ([`code_moved`]) differs from this tool's, which
 --- only a boot can mend ([`reboot.rebuild_failed`]). A `settle` is never
 --- that: a boot it would start is refused by the `marker` it runs under,
 --- and the rebuild it follows made the compiler this tool's. It takes `handle`, open and staged, and closes
@@ -561,56 +513,23 @@ local function into(handle: work.Handle, argv: {string}, settle: boolean): strin
     return closing(handle, web_put_trouble), false
   end
 
-  -- Compiled by this tool's compiler and keyed by its identity, which is
-  -- the tree's only when the compiler has not moved: a row this compiler
-  -- made is never taken for the tree's compiler's. The tool that replaces
-  -- this one carries the tree's identities, and compiles again itself
-  -- whatever this compiler compiled (`unsettled`).
-  -- A tool settling that carries the tree's code ([`carries_tree_code`])
-  -- keys by the compiler identity its own [`identity.compiler_identity`]
-  -- computes, which is what the tool it writes carries. The identity it
-  -- carries was taken by the tool that wrote it, by that tool's code;
-  -- where the two define the identity apart, keying by the carried one
-  -- would leave the tool written here as unsettled as this one. A tool
-  -- carries the tree's code when its recorded fingerprint is the tree's
-  -- by its own code, and also when a stale tool rebuilt it across a
-  -- change to the fingerprint's definition: it is stale by its own code,
-  -- and settles on the "teal" path.
-  local learned: Learned = { code = false, compiler = nil, writer = nil }
+  -- Compiled by this tool's code and keyed by its identity on the tree's runtime basis ([`code_identity.coded`]), which
+  -- is the tree's own only where the code that compiles has not moved: a row this code made is never taken for the
+  -- tree's. The tool that replaces this one carries the tree's code, and compiles again itself what other code
+  -- compiled (`unsettled`).
   -- Unjudged: this tool's internal.build.syntax_contracts, rules and exemptions alike,
   -- may be older than the tree's, so a module it refuses is built
   -- anyway, and the tool built here judges it again, by the tree's own,
   -- when it re-enters the command.
-  -- The tool carries Lua the new checker wrote, in this process ([`importer.compile_tree`]), and says so in the tool
-  -- string it records.
-  local result, compile_trouble = importer.compile_tree(handle,
-    function(recorded: identity.Identities): string, string
-      learned.compiler = recorded.compiler
-      learned.writer = recorded.writer
-      local tool = Store.meta("compiler") or ""
-      if settle then
-        local boot_hash, _ = identity.recorded_boot_hash(handle.db)
-        learned.code = (boot_hash ~= nil and boot_hash == Store.meta("boot_hash")) or
-          reboot.carries_tree_code(handle)
-        if learned.code then tool = recorded.compiler end
-      end
-      return GrammarMode.tool(tool), ""
-    end, true, shared_compiles.for_build(), importer.telling())
+  local result, compile_trouble = importer.compile_tree(handle, true, shared_compiles.for_build(), importer.telling())
   if result == nil then
     -- The compiler of a tool settling is the tree's: it cannot have moved,
     -- though files may have moved under the run.
     if settle then
       return not_built(handle, compile_trouble), false
     end
-    -- The compile may have stopped before it recorded the tree's
-    -- identities: take the compiler's from what is staged and parsed.
-    -- That walk of `requires` may be partial; a truncated one differs
-    -- from the tool's, so it errs toward a boot, never toward a miss.
-    if learned.compiler == nil then
-      local found, _ = identity.compiler_identity(handle.db)
-      learned.compiler = found
-    end
-    local moved = reboot.compiler_moved(Store.meta("compiler"), learned.compiler) or reads_moved(handle)
+    -- Before [`not_built`], which closes the handle.
+    local moved = code_moved(handle)
     return not_built(handle, compile_trouble), moved
   end
   -- The new checker goes on past a module it refuses, to tell every refusal; a tool is not written from a tree it refused,
@@ -619,8 +538,7 @@ local function into(handle: work.Handle, argv: {string}, settle: boolean): strin
   if refusals.uncarried_only(breaches, result.refusal_roots) then
     log:complain(refusals.text(breaches, result.refusal_roots or {}) .. "\n" .. refusals.written_without_uncarried())
   elseif #breaches > 0 then
-    local moved = not settle and
-      (reboot.compiler_moved(Store.meta("compiler"), learned.compiler) or reads_moved(handle))
+    local moved = not settle and code_moved(handle)
     -- A finding refused on a line that lost a marker of HEAD's names the marker. Required here, so that a build that
     -- refuses nothing never loads cosmic.git.
     local told = refusals.text(breaches, result.refusal_roots or {})
@@ -629,14 +547,23 @@ local function into(handle: work.Handle, argv: {string}, settle: boolean): strin
     return not_built(handle, told, "the tree did not build, so no tool is written from it"), moved
   end
   local layout = build_paths.resolve(handle.root)
+  -- A tool settling carries the tree's code when its recorded fingerprint is the tree's by its own code, and also when
+  -- a stale tool rebuilt it across a change to the fingerprint's definition: it is stale by its own code, and settles
+  -- on the "teal" path ([`reboot.carries_tree_code`]).
+  local own_code = false
+  if settle then
+    local boot_hash, _ = identity.recorded_boot_hash(handle.db)
+    own_code = (boot_hash ~= nil and boot_hash == Store.meta("boot_hash")) or reboot.carries_tree_code(handle)
+  end
   -- A stale tool whose writer is not the tree's writes a tool that builds itself again at once with the tree's
   -- writer (`unsettled`), so it writes only what that tool runs on (`lean`), and no stamps: the settle writes both
   -- whole. The lean projection is written beside the projection, which a reader of it still finds whole, and goes
   -- once the tool is carried from it.
-  local lean = not settle and not learned.code and learned.writer ~= nil and Store.meta("writer") ~= learned.writer
+  local recorded = result.identities
+  local lean = not settle and recorded ~= nil and Store.meta("writer") ~= recorded.writer
   local database_path = if lean then layout.projection .. ".lean" else layout.projection end
   local written, write_trouble =
-    writer.write_result(handle, database_path, result, learned.code, nil, nil, lean)
+    writer.write_result(handle, database_path, result, own_code, nil, nil, lean)
   if not written then
     return closing(handle, write_trouble), false
   end
@@ -650,7 +577,7 @@ local function into(handle: work.Handle, argv: {string}, settle: boolean): strin
   -- A settling tool that carries the tree's code stamps by that, not by the name of its stamping code, which the stale
   -- tool that wrote it may have taken by an older definition.
   local stamping: (function(db: Sqlite.Handle): boolean, string)? = nil
-  if learned.code then
+  if own_code then
     stamping = require("internal.build.stamps").fill_own
   elseif not lean then
     stamping = require("internal.build.stamps").fill
@@ -682,7 +609,7 @@ local function into(handle: work.Handle, argv: {string}, settle: boolean): strin
     plural.count(result.compiled, "module"), result.cached))
   local environment = running_in()
   environment[marker] = if settle then "2" else "1" end
-  environment[marker_tool] = out
+  environment[marker_process] = tostring(sys.getpid())
   return enter(out, argv, environment), false
 end
 
@@ -741,7 +668,7 @@ local function restamp(handle: work.Handle, argv: {string}): string
     (Clock.monotonic_ns() - started) / Clock.seconds(1)))
   local environment = running_in()
   environment[marker] = "2"
-  environment[marker_tool] = out
+  environment[marker_process] = tostring(sys.getpid())
   return enter(out, argv, environment)
 end
 
@@ -1067,7 +994,7 @@ local function boot(root: string, argv: {string}, host_only: boolean, why: strin
   end
   local tool = build_paths.resolve(root).tool
   run_in[marker] = entered
-  run_in[marker_tool] = tool
+  run_in[marker_process] = tostring(sys.getpid())
   return enter(tool, argv, run_in), false
 end
 
@@ -1083,8 +1010,7 @@ end
 --- checker refused the tree, which it has said itself.
 local function boot_stale(root: string, argv: {string}, environment?: mut {string:string}): string, boolean
   local run_in = environment or running_in()
-  local running, _ = Proc.executable()
-  if stage_of(run_in, running) ~= nil then
+  if stage_of(run_in) ~= nil then
     return "the tool is still stale after a reboot", false
   end
   return boot(root, argv, host_only_tool(), "the core is stale", run_in, "1")
@@ -1098,11 +1024,10 @@ function reboot.boot_into(root: string, argv: {string},
 end
 
 --- What a Teal rebuild does once it has failed with `trouble`; `moved`
---- is whether the failure was a compile that failed while the tree's
---- compiler differs from the tool's ([`reboot.compiler_moved`]), or while
---- the code that reads and checks does (the rules it holds a tree to,
---- internal.build.positions among them, which the compiler's identity leaves to
---- [`code_identity.coded`]): the second result of `into`. Returns the
+--- is whether the failure was a compile that failed while the tree's code
+--- that compiles differs from the tool's ([`code_identity.coded`]: the
+--- checker and the rules it holds a tree to, internal.build.positions among
+--- them): the second result of `into`. Returns the
 --- exit code, having said why.
 ---
 --- A failure while the compiler has not moved is the tree's own error,
@@ -1451,14 +1376,7 @@ function reboot.every_core_into(argv: {string}, seen?: reboot.Seen,
   if seen ~= nil then started_as = seen.tool end
   -- The boot would write the tool of the shared build directory ([`sanitized_refusal`]).
   if sanitized(home, started_as) then return nil end
-  local entered: string?
-  if environment ~= nil then
-    local running, _ = Proc.executable()
-    if seen ~= nil then running = seen.tool end
-    entered = stage_of(environment, running)
-  else
-    entered = entered_by()
-  end
+  local entered = if environment ~= nil then stage_of(environment) else entered_by() end
   if not reboot.auto_boot(environment) or entered == every_core then
     return nil
   end
@@ -1651,13 +1569,8 @@ function reboot.stale_exit(argv: {string}, reads?: boolean, root?: string,
     end
   end
   if not fresh then
-    -- TODO: a reader stages here with its own code before it knows
-    -- whether the tool is stale, so a stale reader writes stage rows,
-    -- the TODO index among them, while another run's `cosmic test`
-    -- holds the rebuild lock, before `serialize` finds it held. It waits
-    -- on the tree's fingerprint taken without a stage (from the files'
-    -- stats against the rows), so a reader that finds the tool stale and
-    -- the lock held goes on before it writes.
+    -- What tells a stale tool is the staged rows, so a stale reader writes them even where another run holds the rebuild
+    -- lock, which `serialize` finds only after it.
     local staged, stage_trouble = work.stage(handle, standing)
     if staged == nil then
       log:complain(closing(handle, stage_trouble))

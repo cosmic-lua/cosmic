@@ -2,20 +2,26 @@
 --- the walk's code as the program does, so the stamp is what a worker on it would work out.
 
 local Sqlite = require("cosmic.sqlite")
+local CodeWalk = require("internal.build.code_walk")
 local Stamp = require("internal.build.stamp")
 local schema = require("internal.build.schema")
 local test_key = require("internal.build.test_key")
 
---- A database of the tool's schema holding the walk of the checker's readers, [`internal.build.pipeline`] and the module it
---- requires, each with a source; `edit` runs on it before its stamps are bound, when given.
+--- A database of the tool's schema holding the walk of the code that compiles, its roots and a module
+--- [`internal.build.pipeline`] requires, each with a source; `edit` runs on it before its stamps are bound, when given.
 local function database(edit?: string): Sqlite.Handle
   local db = assert(Sqlite.memory())
   for _, statement in ipairs(schema.create("")) do
     assert(db:exec(statement))
   end
-  assert(db:exec("INSERT INTO modules (path, file, kind, source_hash, key, bytecode, tests, source) VALUES " ..
-      "('internal.build.pipeline', 'internal/build/pipeline.tl', 'module', x'01', x'', x'', '', x'0a'), " ..
-      "('internal.build.reader', 'internal/build/reader.tl', 'module', x'02', x'', x'', '', x'0b')"))
+  local modules: mut {string} = { "internal.build.reader" }
+  for _, root in ipairs(CodeWalk.roots_of(CodeWalk.pipeline)) do
+    modules[#modules + 1] = root
+  end
+  for _, name in ipairs(modules) do
+    assert(db:run("INSERT INTO modules (path, file, kind, source_hash, key, bytecode, tests, source) VALUES " ..
+        "(?1, ?1 || '.tl', 'module', x'01', x'', x'', '', x'0a')", { { text = name } }))
+  end
   assert(db:exec("INSERT INTO imports (path, requires) VALUES ('internal.build.pipeline', 'internal.build.reader')"))
   assert(db:exec("INSERT INTO meta (key, value) VALUES ('compiled_by', 'a compiler'), ('runtime_basis', 'a basis')"))
   if edit ~= nil then assert(db:exec(edit)) end
