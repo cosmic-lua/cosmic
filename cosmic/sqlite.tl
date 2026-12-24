@@ -23,7 +23,8 @@
 ---
 --- An integer, a float, a string (as text) and a boolean (as 1 or 0) bind
 --- as themselves; `Sqlite.blob(b)` binds bytes as a blob and [`Sqlite.NULL`]
---- binds NULL ([`Sqlite.Param`]). A [`Sqlite.Row`] is not a list:
+--- binds NULL ([`Sqlite.Param`]), as `{ note or Sqlite.NULL }` does for a
+--- `note: string?` that is nil. A [`Sqlite.Row`] is not a list:
 --- `row:text(2)`, `row:integer(2)`, `row:number(2)` and `row:blob(2)` return
 --- column 2 when it holds that type, and raise when it does not;
 --- [`Handle.map`] turns each row into a record of such reads.

@@ -527,7 +527,8 @@ Codes.catalog = {
   {
     code = "or_mix", rule = "honest `or` and `and`",
     why = "`or` replaces false as well as nil, and `and` answers its left operand when that is false or nil, so " ..
-      "the operands are both booleans or the left is a `T?` for a `T` that is not a boolean nor a type parameter",
+      "the operands are both booleans or the left is a `T?` for a `T` that is not a boolean nor a type parameter. " ..
+      "The default is another `T`, or of another type where a declared type takes both: `Sqlite.NULL` in a list of bound values",
     fix = "write the test: `if <a> == nil then <b> else <a> end`, or make both operands booleans",
   },
   {

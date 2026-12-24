@@ -273,7 +273,7 @@ local function kept_left(ctx: Ctx, node: Ast.Exp, left: Type, t: Type): Type
   return if told and left.tag ~= "invalid" then t else Context.kept(ctx, node, t) end
 end
 
---- `a or b`: both booleans, or a `T?` replaced by a default of its own type.
+--- `a or b`: both booleans, or a `T?` replaced by a default of its own type, or of another that `expected` takes beside it.
 function Operators.disjunction(ctx: Ctx, node: Ast.Binary, left: Type, expected: Type?): Type
   local store = ctx.store
   local left_kind = if left.tag == "invalid" then "bad" else condition_kind(ctx, node.left, left, node) end
@@ -332,6 +332,11 @@ function Operators.disjunction(ctx: Ctx, node: Ast.Binary, left: Type, expected:
   end
   local both = join(ctx, { kept, right })
   if both == nil then
+    -- No common type, but the position may take each: the left is never false, so the `or` replaces nil alone.
+    if expected ~= nil and expected.tag ~= "any" and not Types.may_be_false(kept) and
+        Context.accepts(ctx, kept, expected) and Context.accepts(ctx, right, expected) then
+      return store:union({ kept, right })
+    end
     -- The test narrows a place alone, and the value of an `if` whose arms differ needs a type from where it stands.
     local text, bind = text_of(ctx, node.left), ""
     if Places.place_of(ctx, ctx.flow, node.left) == nil then

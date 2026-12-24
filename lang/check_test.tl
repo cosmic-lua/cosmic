@@ -907,13 +907,9 @@ local function test_a_fix_shows_the_whole_of_what_to_write()
   -- An argument of another type is refused for that, nil or not.
   local other = first_error("local function f(s: string?)\n  table.insert(s, 1)\nend\nprint(f)\n", "overload_none").fix
   assert(not has(other, "may be nil"), other)
-  local mixed = "local record Null end\nlocal NULL: Null = {}\nlocal function f(s: string?): string | Null\n  return "
-  local either = first_error(mixed .. "s or NULL\nend\nprint(f)\n", "or_mix").fix
-  assert(has(either, "`if s ~= nil then s else NULL end`"), either)
-  assert(Programs.codes(Programs.run(mixed .. "if s ~= nil then s else NULL end\nend\nprint(f)\n")) == "")
   -- What no test narrows is bound first, and a value with no type from its place gets one.
   local count = "local function count(): integer?\n  return nil\nend\n"
-  local bound = first_error(count .. "local n: integer | string = count() or \"none\"\nprint(n)\n", "or_mix").fix
+  local bound = first_error(count .. "local n: integer | boolean = count() or \"none\"\nprint(n)\n", "or_mix").fix
   assert(has(bound, "(`local v = count()`) and write the test: `if v ~= nil then v else \"none\" end`"), bound)
   assert(Programs.codes(Programs.run(count .. "local v = count()\nlocal n: integer | string = if v ~= nil then v else \"none\" end\nprint(n)\n")) == "")
   local printed = first_error(count .. "local n = count()\nprint(n or \"none\")\n", "or_mix").fix
@@ -3994,6 +3990,43 @@ local function test_a_union_of_enums_and_strings_is_text_to_every_string_operato
   local maybe = "local enum A\n  \"a\"\nend\nlocal enum B\n  \"b\"\nend\nlocal function f(x: (A | B)?, n: A | integer)\n"
   assert(codes_of(maybe .. "  print(#x)\nend\n") == "nil_not_allowed", codes_of(maybe .. "  print(#x)\nend\n"))
   assert(codes_of(maybe .. "  print(n < \"a\")\nend\n") == "operand_type", codes_of(maybe .. "  print(n < \"a\")\nend\n"))
+end
+
+--- A default of another type stands where the place it is written in takes both; the left is never false there.
+local function test_a_default_of_another_type_stands_where_both_are_wanted()
+  local head = "local record Null end\nlocal NULL: Null = {}\nlocal type Value = string | integer | Null\n" ..
+    "local function take(v: Value, ...: Value) print(v, ...) end\nlocal function list(vs: {Value}) print(#vs) end\n" ..
+    "local function find(): integer?\n  return nil\nend\n"
+  for _, body in ipairs({
+      "local v: Value = s or NULL\n  print(v)", "take(s or NULL)", "take(1, 2, s or NULL)", "list({ s or NULL, 2 })",
+      "local v: Value\n  v = s or NULL\n  print(v)", "local m: {string: Value} = { a = s or NULL }\n  print(m)",
+      "local r: {v: Value} = { v = (s or NULL) }\n  print(r)", "take(find() or \"none\")",
+      "local v: string | integer | nil = s or find()\n  print(v)",
+      "local g = function(): Value\n    return s or NULL\n  end\n  print(g)",
+  }) do
+    local taken = Programs.codes(Programs.run(head .. "local function f(s: string?)\n  " .. body .. "\nend\nprint(f)\n"))
+    assert(taken == "", taken .. " of " .. body)
+  end
+  -- With no type wanted, with one that takes one side alone, or where the left may be false, it is refused.
+  local refused: {{code: Codes.Code, body: string}} = {
+    { code = "or_mix", body = "local v = s or NULL\n  print(v)" }, { code = "or_mix", body = "print(s or NULL)" },
+    { code = "or_mix", body = "local v: string | integer = s or NULL\n  print(v)" },
+    { code = "or_mix", body = "local v: integer | Null = s or NULL\n  print(v)" },
+    { code = "or_mix", body = "local v: string | integer = s or find()\n  print(v)" },
+    { code = "or_mix", body = "local v: any = s or NULL\n  print(v)" },
+    { code = "or_mix", body = "take(s or find() or NULL)" },
+    { code = "or_mix", body = "if s or find() then print(1) end" },
+    { code = "or_mix", body = "local v: boolean | Null = b or NULL\n  print(v)" },
+    { code = "condition_type", body = "local v: boolean | Null = o or NULL\n  print(v)" },
+    { code = "condition_type", body = "local v: string | boolean | Null = w or NULL\n  print(v)" },
+  }
+  for _, case in ipairs(refused) do
+    local _ = first_error(head .. "local function f(s: string?, b: boolean, o: boolean?, w: (string | boolean)?)\n  " ..
+        case.body .. "\nend\nprint(f)\n", case.code)
+  end
+  -- The value is what the place is then narrowed to: no nil, where the default has none.
+  assert(Programs.codes(Programs.run(head .. "local function f(s: string?): string | Null\n  local v: Value? = s or NULL\n" ..
+      "  return v\nend\nprint(f)\n")) == "")
 end
 
 --- A marker lets a refused expression stand, so the program goes on with its value: it has the type it answers, and a
