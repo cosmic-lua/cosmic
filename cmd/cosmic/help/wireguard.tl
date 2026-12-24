@@ -83,7 +83,8 @@
 local Flags = require("cosmic.flags")
 
 local command: Flags.Command = {
-  about = "a proxy into a WireGuard tunnel, and a relay for clients with no UDP",
+  about = "a proxy into a WireGuard tunnel, or a relay",
+  usage = "<proxy|relay> ...",
   examples = {
     { line = "proxy home.conf", about = "serve a proxy into the tunnel at 127.0.0.1:1080, with no WireGuard installed" },
     { line = "relay --token-file relay.token 192.0.2.1:51820", about = "carry WireGuard over a WebSocket at 127.0.0.1:1081 to that endpoint" },

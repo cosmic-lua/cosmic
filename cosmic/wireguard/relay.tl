@@ -24,22 +24,29 @@ local Url = require("cosmic.url")
 local WebSocket = require("cosmic.http.websocket")
 local WireguardConfig = require("cosmic.wireguard.config")
 
+--- The most bytes of a datagram, more than a network's largest packet (9,000 bytes) holds. What is not whole yet is
+--- copied with each message that comes, so this bounds that too.
+local DATAGRAM_MOST <const> = 16 * 1024
+
 --- What reads the datagrams back from the bytes that [`Relay.framed`] made, however they are cut.
 local class Frames
   --- Internal: the bytes of a datagram whose rest has not come.
   mut rest: string
 
-  --- Takes the next bytes, and gives `each` every datagram that is whole.
-  function feed(self, bytes: string, each: function(datagram: string))
+  --- Takes the next bytes, and gives `each` every datagram that is whole. False, and nothing more to be fed, where a
+  --- length is past [`Relay.DATAGRAM_MOST`].
+  function feed(self, bytes: string, each: function(datagram: string)): boolean
     local held = self.rest .. bytes
     local at = 1
     while #held - at + 1 >= 2 do
       local size = string.unpack(">I2", held, at)
+      if size > DATAGRAM_MOST then return false end
       if #held - at - 1 < size then break end
       each(held:sub(at + 2, at + 1 + size))
       at = at + 2 + size
     end
     self.rest = held:sub(at)
+    return true
   end
 end
 
@@ -47,6 +54,8 @@ local record Relay
   type Frames = Frames
   --- The subprotocol of the relay's WebSocket.
   PROTOCOL: string
+  --- The most bytes of a datagram.
+  DATAGRAM_MOST: integer
   --- The fewest characters of a token.
   TOKEN_LEAST: integer
 
@@ -56,7 +65,9 @@ local record Relay
     endpoints: {string}
     --- What a client gives to be served ([`Relay.is_token`]).
     token: string
-    --- The origins whose pages may connect ([`WebSocket.AcceptOptions.origins`]).
+    --- The most clients served at once.
+    clients: integer
+    --- The origins whose pages may connect, as a browser sends them (`https://app.example.com`).
     origins?: {string}
     --- Takes a line on a client that was refused or cut off, and one as a client comes and goes. No
     --- line holds a token; one may quote what a client who gave the token sent.
@@ -65,6 +76,7 @@ local record Relay
 end
 
 Relay.PROTOCOL = "wireguard-relay.cosmic"
+Relay.DATAGRAM_MOST = DATAGRAM_MOST
 Relay.TOKEN_LEAST = 32
 
 --- What stands before the token in the subprotocol that carries it.
@@ -141,13 +153,8 @@ local function located(endpoint: string): string?, string
   return UdpPair.key(found[1]!.address, math.tointeger(tonumber(port!))!), ""
 end
 
---- Carries datagrams between `ws` and `endpoint` until the client goes: why it was cut off, or nil where it left.
-local function carry(ws: WebSocket.Socket, endpoint: string): string?
-  local at, lost = located(endpoint)
-  if at == nil then
-    local _, _ = ws:close(1011, "the endpoint has no address")
-    return lost
-  end
+--- Carries datagrams between `ws` and `at`, a numeric `ip:port`, until the client goes: why it was cut off, or nil where it left.
+local function carry(ws: WebSocket.Socket, at: string): string?
   local host = UdpPair.split(at)
   local udp, unbound = UdpPair.bind(0, if host!:find(":", 1, true) ~= nil then "::" else "0.0.0.0" end)
   if udp == nil then
@@ -180,10 +187,11 @@ local function carry(ws: WebSocket.Socket, endpoint: string): string?
     if message.kind == "close" then return nil end
     local strange = message.kind ~= "binary"
     if not strange then
-      frames:feed(message.data, function(datagram: string)
+      local read = frames:feed(message.data, function(datagram: string)
         strange = strange or not Relay.is_message(datagram)
         if not strange then local _ = UdpPair.send(udp, at, datagram) end
       end)
+      strange = strange or not read
     end
     if strange then
       local _, _ = ws:close(1008, "not a WireGuard message")
@@ -193,7 +201,8 @@ local function carry(ws: WebSocket.Socket, endpoint: string): string?
 end
 
 --- What answers each request of the relay's server: a WebSocket for a client that gives the token and asks for an
---- endpoint of the list, 401 without the token, and 403 for another endpoint or a page of an origin not listed.
+--- endpoint of the list, 401 without the token, 403 for another endpoint or a page of an origin not listed, 502 for
+--- an endpoint whose name has no address, and 503 past `clients`.
 --- Raises for a token that [`Relay.is_token`] refuses, or an endpoint that is none.
 function Relay.new(opts: Relay.Options): function(req: Server.Request): Server.Reply
   if not Relay.is_token(opts.token) then
@@ -208,6 +217,11 @@ function Relay.new(opts: Relay.Options): function(req: Server.Request): Server.R
   end
   local token, log = opts.token, opts.log
   local quiet_until = 0
+  local clients = 0
+  local origins: mut {string: boolean} = {}
+  for _, origin in ipairs(opts.origins or {}) do
+    origins[origin:lower()] = true
+  end
   return function(req: Server.Request): Server.Reply
     local given = token_of(req)
     if given == nil or not Hash.equal(token, given) then
@@ -229,18 +243,30 @@ function Relay.new(opts: Relay.Options): function(req: Server.Request): Server.R
       log("refused a client that asked for " .. asked:sub(1, 100) .. ", which is not on the command line")
       return refusal(403, "this relay does not serve that endpoint")
     end
+    -- [`WebSocket.accept`] would let a page of the relay's own host in unlisted.
+    local origin = req.headers["origin"]
+    if origin ~= nil and origins[origin:lower()] ~= true then
+      log("refused a client of " .. endpoint .. ": give --origin " .. origin:sub(1, 200) .. " to let that site's pages connect")
+      return refusal(403, "this relay does not serve pages of that site")
+    end
+    if clients >= opts.clients then
+      log("refused a client of " .. endpoint .. ": " .. tostring(clients) .. " are served, the most at once")
+      return refusal(503, "this relay serves all the clients it takes")
+    end
+    local at, lost = located(endpoint)
+    if at == nil then
+      log("refused a client of " .. endpoint .. ": " .. lost)
+      return refusal(502, "the endpoint has no address")
+    end
     local reply = WebSocket.accept(req, function(ws: WebSocket.Socket)
+      clients = clients + 1
+      local _ <close> = Defer.new(function() clients = clients - 1 end)
       log("a client of " .. endpoint .. " came")
-      local why = carry(ws, endpoint)
+      local why = carry(ws, at)
       log("a client of " .. endpoint .. " " .. (if why ~= nil then "was cut off: " .. why else "went" end))
     end, { protocols = { Relay.PROTOCOL }, origins = opts.origins, timeout_ns = SOCKET_NS, max_message_bytes = MESSAGE_MOST })
     if reply.status ~= 101 then
-      local origin = req.headers["origin"]
-      log("refused a client of " .. endpoint .. (if reply.status == 403 and origin ~= nil then
-        ": give --origin " .. origin:sub(1, 200) .. " to let that site's pages connect"
-        else
-        ": it asked for no WebSocket"
-        end))
+      log("refused a client of " .. endpoint .. ": it asked for no WebSocket")
     end
     return reply
   end

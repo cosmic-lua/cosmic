@@ -25,18 +25,19 @@ local function peer(): Net.Datagram, string
 end
 
 --- Runs `fn` with what connects to a relay for `endpoints` whose pages may come from `origins`: a token (nil for
---- none), a query and an origin give a socket, or nil and why. Returns the relay's lines.
+--- none), a query and an origin ("own" for the relay's) give a socket, or nil and why. Returns the relay's lines.
 local function relayed(endpoints: {string}, origins: {string},
                        fn: function(connect: function(token: string?, query: string, origin?: string): (WebSocket.Socket?, string))): {string}
   local said: mut {string} = {}
-  local handle = Relay.new({ endpoints = endpoints, token = TOKEN, origins = origins,
+  local handle = Relay.new({ endpoints = endpoints, token = TOKEN, origins = origins, clients = 2,
     log = function(line: string) said[#said + 1] = line end })
   local troubles = assert(Server.serving({ handle = handle }, function(at: Net.Address)
     fn(function(token: string?, query: string, origin?: string): WebSocket.Socket?, string
       local protocols: mut {string} = { Relay.PROTOCOL }
       if token ~= nil then protocols[#protocols + 1] = "token." .. token end
       local ws, why = WebSocket.connect("ws://127.0.0.1:" .. tostring(at.port!) .. "/" .. query,
-        { protocols = protocols, origin = origin, timeout_ns = WAIT_NS })
+        { protocols = protocols, origin = if origin == "own" then "http://127.0.0.1:" .. tostring(at.port!) else origin end,
+          timeout_ns = WAIT_NS })
       if ws == nil then return nil, tostring(why) end
       return ws, ""
     end)
@@ -67,6 +68,7 @@ local function test_only_a_client_with_the_token_is_served_and_only_to_a_named_e
     { token = TOKEN, query = "?endpoint=" .. unnamed, status = "403" },
     { token = TOKEN, query = "?endpoint=" .. unnamed .. "&endpoint=" .. endpoint, status = "403" },
     { token = TOKEN, query = named, origin = "https://evil.example", status = "403" },
+    { token = TOKEN, query = named, origin = "own", status = "403" },
   }
   local said = relayed({ endpoint }, { "https://app.example.com" }, function(connect)
     for i, case in ipairs(cases) do
@@ -75,6 +77,10 @@ local function test_only_a_client_with_the_token_is_served_and_only_to_a_named_e
     end
     local page = assert(connect(TOKEN, named, "https://app.example.com"))
     assert(page.protocol == Relay.PROTOCOL)
+    local second = assert(connect(TOKEN, named))
+    local third, full = connect(TOKEN, named)
+    assert(third == nil and full:find("503", 1, true) ~= nil, full)
+    assert(second:close())
     assert(page:close())
   end)
   local lines = table.concat(said, "\n")
@@ -83,6 +89,7 @@ local function test_only_a_client_with_the_token_is_served_and_only_to_a_named_e
   local _, strangers = lines:gsub("no token", "")
   assert(strangers == 1 and lines:find("is wrong", 1, true) == nil, lines)
   assert(lines:find("--origin https://evil.example", 1, true) ~= nil, lines)
+  assert(lines:find("2 are served, the most at once", 1, true) ~= nil, lines)
   assert(#assert(socket).address.host! > 0 and #assert(other).address.host! > 0)
 end
 
@@ -125,6 +132,9 @@ local function test_a_client_that_sends_anything_else_is_cut_off()
       local more = socket:receive(0)
       assert(more == nil)
     end
+    local long = assert(connect(TOKEN, "?endpoint=" .. endpoint))
+    assert(long:send(string.pack(">I2", Relay.DATAGRAM_MOST + 1), "binary"))
+    assert(assert(long:receive(WAIT_NS)).code == 1008)
     local ws = assert(connect(TOKEN, "?endpoint=" .. endpoint))
     assert(ws:send("text"))
     assert(assert(ws:receive(WAIT_NS)).code == 1008)
@@ -134,8 +144,10 @@ end
 
 local function test_a_short_token_or_a_bad_endpoint_raises()
   local function log(_: string) end
-  Test.raises(function() local _ = Relay.new({ endpoints = {}, token = "short", log = log }) end, "fewer than 32")
   Test.raises(function()
-    local _ = Relay.new({ endpoints = { "nas" }, token = TOKEN, log = log })
+    local _ = Relay.new({ endpoints = {}, token = "short", clients = 1, log = log })
+  end, "fewer than 32")
+  Test.raises(function()
+    local _ = Relay.new({ endpoints = { "nas" }, token = TOKEN, clients = 1, log = log })
   end, "nas is no host:port")
 end
