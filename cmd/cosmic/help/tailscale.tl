@@ -64,7 +64,15 @@
 ---
 --- A target is a MagicDNS name (`wiki.example.ts.net`, or `wiki`), a
 --- Tailscale Service's name, or an address of the tailnet. The proxy
---- reaches nothing else, so it carries no internet traffic.
+--- reaches nothing else, so it carries no internet traffic, unless
+--- `--exit-node` names a node of the tailnet that may carry it (one that
+--- ran `tailscale set --advertise-exit-node` and was approved). Public
+--- hosts are then reached through that node, which looks their names up
+--- and sees which they are; while it is away they are not reached. The
+--- PAC file then sends everything to the proxy but this machine and
+--- private addresses. A program under a `run` that shares the node reaches
+--- public hosts the same way, and none once that proxy has ended. A `run`
+--- that starts its own node has no exit node.
 ---
 --- `http://127.0.0.1:1080/proxy.pac` is a PAC file. Give it to a browser
 --- or to the system's automatic proxy setting: it sends full names under
@@ -128,7 +136,7 @@
 --- was started with.
 ---
 --- `browse` where a proxy already serves the address opens the browser to
---- that one, and exits.
+--- that one, and exits; with `--exit-node` it exits 5 instead.
 ---
 --- `cosmic tailscale run [options] [--] program [args...]`: runs a
 --- program with the tailnet in reach, and exits with its status:
@@ -206,6 +214,7 @@ local command: Flags.Command = {
     { line = "file send report.pdf laptop", about = "send a file with Taildrop" },
     { line = "proxy", about = "serve a proxy into the tailnet at 127.0.0.1:1080, with no Tailscale installed" },
     { line = "proxy --hostname work-laptop", about = "the node's name on the tailnet" },
+    { line = "proxy --exit-node home", about = "reach the internet through the tailnet's node `home` too" },
     { line = "browse", about = "serve the proxy and open a browser of its own into the tailnet" },
     { line = "run git clone https://code.example.ts.net/will/app", about = "run a program with the tailnet in reach" },
     { line = "connect hub 22", about = "a pipe to one port, for ssh's ProxyCommand" },
@@ -285,6 +294,7 @@ local command: Flags.Command = {
           about = "a file holding the password (default one made at <state>/proxy-password)" },
         ["--browser"] = { value = "app",
           about = "a Chromium browser or Firefox: a macOS app's name, a program's, or a path" },
+        ["--exit-node"] = { value = "name", about = "a node of the tailnet to reach public hosts through (default none)" },
         ["--control-url"] = { value = "url", about = "the control server (default Tailscale's)" },
       },
     },
@@ -342,6 +352,7 @@ local command: Flags.Command = {
         ["--ephemeral"] = { about = "keep no state: the tailnet forgets the node once it stops" },
         ["--password-file"] = { value = "file",
           about = "a file holding the password every client gives; needed off the loopback" },
+        ["--exit-node"] = { value = "name", about = "a node of the tailnet to reach public hosts through (default none)" },
         ["--control-url"] = { value = "url", about = "the control server (default Tailscale's)" },
       },
     },

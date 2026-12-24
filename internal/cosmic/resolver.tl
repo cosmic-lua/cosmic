@@ -394,6 +394,12 @@ function Resolver.records(name: string, record_type: integer, request: Request):
   return message
 end
 
+--- The addresses of type `record_type` ([`Dns.A`] or [`Dns.AAAA`]) that `message` gives `name`, or the name its
+--- aliases lead to.
+function Resolver.addresses_of(message: Dns.Message, name: string, record_type: integer): {string}
+  return addresses_of(message, name, record_type)
+end
+
 --- The name servers that resolv.conf, or `resolv_conf` in its place, names, or 127.0.0.1 where it names none. Nil and
 --- why where it cannot be read.
 function Resolver.nameservers(resolv_conf?: string): ({ResolverConfig.Endpoint}) | (nil, Failure)
