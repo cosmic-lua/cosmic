@@ -53,7 +53,7 @@ test_child.register("serve", function(argv: {string}): integer
     -- As the starter does: the upstream's host resolved once.
     local up = assert(Config.upstream({ https_proxy = "http://proxy.test:" .. tostring(assert(proxy.address.port)),
       no_proxy = "direct.test" }))
-    local resolved = assert(SandboxRelay.resolved_upstream(up, "127.0.0.1:" .. tostring(dns_port)))
+    local resolved = assert(SandboxRelay.resolved_upstream(up, { { host = "127.0.0.1", port = dns_port } }))
     local pinned: Config.Upstream = { host = up.host, port = up.port, authorization = up.authorization,
       no_proxy = up.no_proxy, addresses = resolved }
     table.insert(lines, "upstream " .. table.concat(resolved, ","))

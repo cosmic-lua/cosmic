@@ -59,6 +59,7 @@ local Json = require("cosmic.json")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Protobuf = require("cosmic.protobuf")
+local Resolver = require("internal.cosmic.resolver")
 -- The raw signing operations on bytes, which the fixtures build keys of.
 local Sign = require("internal.cosmic.sign")
 local Sqlite = require("cosmic.sqlite")
@@ -279,9 +280,7 @@ end
 
 --- A lookup from a hosts file, which opens no socket, under every
 --- refusal: each raises or returns, no descriptor is left open, and the
---- next lookup returns the same. c-ares allocates on the counted heap in
---- this core (core/testing_checked.c), so its allocations are refused too,
---- and a channel left shows as its blocks.
+--- next lookup returns the same.
 local function test_resolve_leaves_no_descriptor_whenever_an_allocation_fails(tmp: string)
   local hosts = tmp .. "/hosts"
   assert(Fs.write(hosts, "192.0.2.1 a.example.test\n2001:db8::1 a.example.test\n"))
@@ -296,128 +295,54 @@ local function test_resolve_leaves_no_descriptor_whenever_an_allocation_fails(tm
   assert(AllocationFixture.next_descriptor(tmp) == before, "a refused allocation left descriptor " .. tostring(before) .. " open")
 end
 
---- A lookup keeps a c-ares channel: under every refusal, started,
---- stepped and ended, it leaves no descriptor open and its Lookup's
---- `step` and `result` return or raise.
-local function test_lookup_leaves_no_descriptor_whenever_an_allocation_fails(tmp: string)
-  local hosts = tmp .. "/hosts"
-  assert(Fs.write(hosts, "192.0.2.1 a.example.test\n"))
+--- A lookup that asks a name server, over UDP and then, the response cut short, over TCP: under every refusal it
+--- leaves no descriptor open and no block.
+local function test_a_lookup_leaves_nothing_whenever_an_allocation_fails(tmp: string)
+  local listener <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0), { timeout_ns = Clock.seconds(5) }))
+  local port = assert(listener.address.port)
+  local server <close> = assert(Net.datagram(Net.udp("127.0.0.1", port)))
   local before = AllocationFixture.next_descriptor(tmp)
   local bytes, blocks = testing.c_heap()
   local ended = AllocationFixture.under_every_failure(function()
-    local answered <close> = assert(socket.lookup("a.example.test", 5000, nil, hosts))
-    assert(answered:step(nil, nil))
-    assert(#assert(answered:result()) == 1)
+    local lookup <close> = Resolver.start("a.example.test", { servers = { { host = "127.0.0.1", port = port } },
+      hosts = "/dev/null", timeout_ns = Clock.seconds(5) })
+    for _ = 1, 2 do
+      local asked = assert(server:receive(Clock.seconds(5)))
+      local query = assert(Dns.decode(asked.data))
+      assert(server:send(assert(Dns.encode({ ...Dns.reply(query), truncated = query.questions[1]!.type == Dns.A })),
+        asked.address))
+    end
+    local answered = false
+    while not lookup:done() do
+      local had = assert(Poll.wait_any(lookup.fds, lookup.events, Clock.seconds(5)))
+      lookup:step(lookup.fds, had)
+      -- The query over TCP is sent once only bytes to read are waited for.
+      if not answered and #lookup.fds == 1 and lookup.events[1] == sys.POLLIN then
+        local waiting = listener:accept(0)
+        if waiting ~= nil then
+          local conn <close> = waiting
+          local data = conn:read()
+          local query = assert(Dns.decode((if type(data) == "string" then data else "" end):sub(3)))
+          local record: Dns.Record = { name = "a.example.test", type = Dns.A, class = Dns.IN, cache_flush = false,
+            ttl_seconds = 60, address = "192.0.2.1" }
+          assert(conn:write(string.pack(">s2", assert(Dns.encode({ ...Dns.reply(query), answers = { record } })))))
+          answered = true
+        end
+      end
+    end
+    assert(answered and lookup:take()[1]!.address == "192.0.2.1")
+  end, function()
+    -- What a refused run left unread is not the next run's.
+    while server:receive(0) ~= nil do end
+    while true do
+      local conn = listener:accept(0)
+      if conn == nil then break end
+      assert(conn:close())
+    end
   end)
-  assert(ended > 0, "starting a lookup allocates")
+  assert(ended > 0, "a lookup allocates")
   AllocationFixture.assert_c_heap(bytes, blocks, "a lookup under refusal")
   assert(AllocationFixture.next_descriptor(tmp) == before, "a refused allocation left descriptor " .. tostring(before) .. " open")
-end
-
---- A lookup of records, answered over loopback: the question c-ares makes
---- and writes, the search, the response it reads and the copy kept for
---- `answer`. A refusal of any allocation of these, c-ares's own among
---- them, leaves no descriptor and no block.
-local function test_a_record_lookup_leaves_nothing_whenever_an_allocation_fails(tmp: string)
-  local server <close> = assert(Net.datagram(Net.udp("127.0.0.1", 0)))
-  local servers = "127.0.0.1:" .. tostring(server.address.port)
-  local text: Dns.Record = { name = "a.example.test", type = Dns.TXT, class = Dns.IN, cache_flush = false, ttl_seconds = 60,
-    txt = { "found" } }
-  local before = AllocationFixture.next_descriptor(tmp)
-  local bytes, blocks = testing.c_heap()
-  local ended = AllocationFixture.under_every_failure(function()
-    local lookup <close> = assert(socket.lookup("a.example.test", 5000, servers, nil, false, Dns.TXT))
-    assert(not lookup:step(nil, nil))
-    local asked = assert(server:receive(0))
-    local query = assert(Dns.decode(asked.data))
-    assert(server:send(assert(Dns.encode({ ...Dns.reply(query), answers = { text } })), asked.address))
-    assert(lookup:wait(5000))
-    local response = assert(lookup:answer())
-    local found = assert(Dns.decode(response))
-    assert(assert(found.answers[1]).name == "a.example.test")
-  end, function()
-    -- A query a refused run left unread is not the next run's.
-    local stale = server:receive(0)
-    while stale ~= nil do stale = server:receive(0) end
-  end)
-  assert(ended > 0, "a lookup of records allocates")
-  AllocationFixture.assert_c_heap(bytes, blocks, "a record lookup under refusal")
-  assert(AllocationFixture.next_descriptor(tmp) == before, "a refused allocation left descriptor " .. tostring(before) .. " open")
-end
-
---- With one allocation refused and the rest granted, a lookup of records
---- still ends, answered or failed: no query is left with no timer to end
---- it. The server answers each query with the response code `rcode`: 0
---- ends the query, and 2, a server's failure, has c-ares send it again.
---- Some run is sent it `sends` times or more before its refusal, which may
---- have it sent again whatever the code: not each run, as a slow one may
---- spend a try on c-ares's timer.
-local function ends_whichever_allocation_fails(rcode: integer, sends: integer)
-  local server <close> = assert(Net.datagram(Net.udp("127.0.0.1", 0)))
-  local servers = "127.0.0.1:" .. tostring(server.address.port)
-  local bytes, blocks = testing.c_heap()
-  local lookup: raw_socket.Lookup? = nil
-  local ended = false
-  local function begin()
-    lookup = socket.lookup("a.example.test", 200, servers, nil, false, Dns.TXT)
-    ended = lookup == nil
-  end
-  local function advance()
-    local running = lookup
-    if running == nil then return end
-    local _, _ = running:wait(200)
-    ended = running:step(nil, nil)
-  end
-  local walked, most = 0, 0
-  for after = 0, 10000 do
-    local received = 0
-    -- What is granted before the refusal, less what c-ares's part of the run has used of it. The server's own
-    -- allocations, between the parts, are not of the walk.
-    local left = after
-    local spent = false
-    local function part(work: function()): boolean
-      if not spent then testing.fail_allocations(left, true) end
-      local ok, _ = pcall(work)
-      local refused, used = testing.allow_allocations()
-      if refused > 0 then spent = true elseif not spent then left = left - used end
-      return ok
-    end
-    lookup, ended = nil, false
-    ended = not part(begin) or ended
-    local deadline = Clock.monotonic_ns() + Clock.seconds(5)
-    while not ended do
-      local asked = server:receive(0)
-      if asked ~= nil then
-        if not spent then received = received + 1 end
-        local query = assert(Dns.decode(asked.data))
-        assert(server:send(assert(Dns.encode({ ...Dns.reply(query), rcode = rcode })), asked.address))
-      end
-      local _ = part(advance)
-      assert(ended or Clock.monotonic_ns() < deadline, ("the lookup does not end with allocation %d refused"):format(after))
-    end
-    local finished = lookup
-    if finished ~= nil then finished:close() end
-    lookup = nil
-    -- A lookup that did not begin is the collector's to release, and not in a later run's refusal.
-    collectgarbage("collect")
-    -- A query the run ended without reading is not the next run's.
-    local stale = server:receive(0)
-    while stale ~= nil do stale = server:receive(0) end
-    most = math.max(most, received)
-    if not spent then break end
-    walked = walked + 1
-  end
-  assert(walked > 0, "a lookup of records allocates")
-  assert(most >= sends, ("the query was sent %d times"):format(most))
-  AllocationFixture.assert_c_heap(bytes, blocks, "a record lookup with one refusal")
-end
-
-local function test_a_record_lookup_answered_ends_whichever_allocation_fails()
-  ends_whichever_allocation_fails(0, 1)
-end
-
-local function test_a_record_lookup_sent_again_ends_whichever_allocation_fails()
-  ends_whichever_allocation_fails(2, 2)
 end
 
 --- A unix listener owns its socket file too: a refusal anywhere leaves
