@@ -105,6 +105,8 @@ local internal_paths: {string} = { "internal/cosmic/", "internal/build/", "core/
 
 --- Whether `line` names an internal path outside a code sample.
 local function internal_in(line: string): string?
+  -- Each path has one of the two, and few lines have either.
+  if line:find("/", 1, true) == nil and line:find("internal.", 1, true) == nil then return nil end
   local padded = " " .. line
   for _, pattern in ipairs(internal_paths) do
     local from = padded:find(boundary .. pattern)

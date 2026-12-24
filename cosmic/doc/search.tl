@@ -256,15 +256,19 @@ end
 
 --- The fields of every record and interface in `module`, and the values
 --- of every enum, in declaration order: what a page lists under each.
+--- With `parent`, those of the declaration of that source symbol, and of what is declared under it, alone. None says how
+--- many examples it has: `examples` is 0.
 --- A field of a `local` record, or one named `_...`, is left out of a
 --- public source, as it is from every other view of it.
 function Search.members_of(db: Sqlite.Handle, public: boolean,
-                           module: string): ({Entry}) | (nil, Failure)
+                           module: string, parent?: string): ({Entry}) | (nil, Failure)
+  local args: mut {Sqlite.Value} = { text(module) }
+  if parent ~= nil then args[#args + 1] = text(parent .. ".*") end
   local rows, trouble = db:rows(
-    "SELECT " .. columns .. " FROM docs d WHERE d.module = ?1 AND " ..
+    "SELECT " .. Examples.member_columns .. " FROM docs d WHERE d.module = ?1 AND " ..
+      (if parent ~= nil then "d.source_symbol GLOB ?2 AND " else "" end) ..
       "d.kind IN ('field', 'value') AND " .. symbols.shown_in(db, "d", public) ..
-      " ORDER BY d.id",
-    { text(module) })
+      " ORDER BY d.id", args)
   if rows == nil then
     return nil, trouble
   end

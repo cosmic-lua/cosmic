@@ -1,3 +1,4 @@
+local Bench = require("cosmic.bench")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local Sqlite = require("cosmic.sqlite")
@@ -423,6 +424,52 @@ local function test_a_module_listing_lists_data_fields_under_their_record(dir: s
   assert(text:find("\n  record calls\n    limit: integer -- The most it takes.\n" ..
       "    name: string\n    callbacks: {function(): boolean}\n", 1, true), text)
   assert(not text:find("More words", 1, true), text)
+end
+
+--- A type's page lists its own fields: not those of a type whose name begins with its name, nor those of a type
+--- declared inside it.
+local function test_a_types_page_lists_its_own_fields_alone(dir: string)
+  local db = built(dir, { ["cosmic/calls.tl"] = source(
+    "--- A table of calls.",
+    "",
+    "local record calls",
+    "  record Op",
+    "    --- The name of it. More words.",
+    "    name: string",
+    "    record Part",
+    "      depth: integer",
+    "    end",
+    "  end",
+    "  record Open",
+    "    path: string",
+    "  end",
+    "end",
+    "",
+    "return calls") })
+  local found = assert(Doc.lookup(view({ db }), "calls.Op"))
+  local text = table.concat(assert(Doc.render(view({ db }), support.nth(found, 1))), "\n")
+  assert(text:find("\n  fields:\n    name: string -- The name of it.", 1, true), text)
+  assert(not text:find("depth: integer", 1, true) and not text:find("path: string", 1, true), text)
+end
+
+--- The page of one type of a module that declares many, as `cosmic docs Module.Type` renders it.
+local function bench_the_page_of_one_type_of_forty(b: Bench.B)
+  local rows: mut {{string}} = { { "cosmic.calls", "", "module", "", "Calls.", "cosmic/calls.tl", "1" } }
+  for at = 1, 40 do
+    local name = "calls.T" .. tostring(at)
+    rows[#rows + 1] = { "cosmic.calls", name, "record", "record " .. name, "A type.", "cosmic/calls.tl", tostring(at * 20) }
+    for field = 1, 10 do
+      local member = "f" .. tostring(field)
+      rows[#rows + 1] = { "cosmic.calls", name .. "." .. member, "field", member .. ": string", "What it holds.",
+        "cosmic/calls.tl", tostring(at * 20 + field) }
+    end
+  end
+  local seen = view({ database(rows, {}) })
+  local entry = support.nth(assert(Doc.lookup(seen, "calls.T20")), 1)
+  b.reset()
+  for _ = 1, b.n do
+    assert(#assert(Doc.render(seen, entry)) > 10)
+  end
 end
 
 --- A module's listing puts its functions before its types, so an output cut to its start keeps the calls.
