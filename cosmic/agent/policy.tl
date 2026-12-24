@@ -43,8 +43,11 @@
 --- /nix/store. What a program needs beside its bin in your home
 --- (~/.rustup for rustup's cargo) takes a --grant. A command's PATH is
 --- yours with each directory by its real name, since a link to one
---- (/opt/maven) is not there. Programs may map memory to run (the jit
---- promise), as node, java and other JIT compilers do.
+--- (/opt/maven) is not there. An entry reached through a link that leads
+--- out of the working directory, the home or a --grant is left out, as a
+--- command may have made the link: `cosmic agent` says so when it starts.
+--- Name its real path in PATH to have it. Programs may map memory to run
+--- (the jit promise), as node, java and other JIT compilers do.
 ---
 --- Snippets run under the policy: on Linux in a root of its own, where
 --- what was not granted is not there, in its own pid namespace, with at
@@ -1338,6 +1341,51 @@ function Policy.reach(cwd: string, config: Policy.Config, path: string): (string
   if walked.refused ~= "" then return nil, Failure.new(walked.refused, path) end
   if walked.real == nil then return nil, Failure.system(sys.ENOENT, path) end
   return walked.real
+end
+
+--- What [`Policy.of`] leaves out of the policy `config` asks for in `cwd`
+--- though the person's environment names it, since a command may have
+--- planted a link that leads there: a line for each entry of PATH, and for
+--- SSL_CERT_FILE, saying why and what to do. A directory that is there all
+--- the same, by a grant or by another entry, is not told of.
+function Policy.left_out(cwd: string, config: Policy.Config): {string}
+  local out: mut {string} = {}
+  local root, _ = Fs.absolute(cwd)
+  if root == nil or config.mode == "off" then return out end
+  local roots = planting_roots(root, config)
+  local function look(name: string, path: string): string
+    local why = PlantedLink.walk(path, roots).refused
+    return if why ~= "" then name .. " " .. path .. " is left out: " .. why .. "; name its real path there" else "" end
+  end
+  -- A directory that a grant with x holds, or that another entry names well, is there all the same.
+  local there: mut {string} = { root }
+  if config.home ~= nil then there[#there + 1] = reached(config.home) end
+  for _, g in ipairs(config.grants) do
+    if g.letters:find("x", 1, true) ~= nil then
+      there[#there + 1] = reached(whole_from(root, g.path))
+    end
+  end
+  local entries: mut {string} = {}
+  for entry in (config.path or ""):gmatch("[^:]+") do
+    if entry:sub(1, 1) == "/" then
+      entries[#entries + 1] = entry
+      if look("PATH's", entry) == "" then there[#there + 1] = reached(entry) end
+    end
+  end
+  for _, entry in ipairs(entries) do
+    local line, real = look("PATH's", entry), reached(entry)
+    if line ~= "" and not in_any(real, there) then
+      out[#out + 1] = line
+      -- Told of once.
+      there[#there + 1] = real
+    end
+  end
+  local cert_file = config.cert_file or ""
+  if cert_file ~= "" then
+    local line = look("SSL_CERT_FILE", whole_from(root, cert_file))
+    if line ~= "" then out[#out + 1] = line end
+  end
+  return out
 end
 
 --- The policy `config` asks for in `cwd`: nil and "" for mode off, or
