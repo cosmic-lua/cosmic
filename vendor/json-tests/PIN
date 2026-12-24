@@ -1,0 +1,9 @@
+version 1ef36fa01286573e846ac449e8683f8833c5b26a
+url https://github.com/nst/JSONTestSuite/archive/1ef36fa01286573e846ac449e8683f8833c5b26a.tar.gz
+sha256 32ab2fb37cc26679dbd9164dbb7053bcef10134643d53cb0cef45de7680dcdcc
+strip JSONTestSuite-1ef36fa01286573e846ac449e8683f8833c5b26a/
+keep LICENSE
+keep test_parsing/*.json
+kind test
+license MIT
+notice LICENSE
