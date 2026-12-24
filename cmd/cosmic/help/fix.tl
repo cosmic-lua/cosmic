@@ -36,12 +36,13 @@
 --- types' own members. It refuses a new name that such a type has, and
 --- an old one that it has from another interface too. The run then lays
 --- out and builds the tree as ever, so a place it missed in code fails
---- the build at its line. It changes no file that runs on
---- the pinned release (`ci/` and what ci/bootstrap-files.txt lists)
---- unless one declares the member, since that release has only the old
---- name: it names each place there and exits 1. It changes no code block of a Markdown file:
---- it names each line of a Teal one that has `.Old` or `:Old`, in the
---- files that name the module or a type that has the member. Search
+--- the build at its line. In cosmic's own tree it changes no file that
+--- runs on the pinned release (`ci/` and what ci/bootstrap-files.txt
+--- lists) unless one declares the member, since that release has only
+--- the old name: it names each place there and exits 1. It changes no
+--- code block of a Markdown file: it names each line of a Teal one that
+--- has `.Old` or `:Old`, in the files that name the module or a type
+--- that has the member. Search
 --- those for its other forms, such as a key of a table literal.
 ---
 --- Links and their definitions are all that it writes to a Markdown or

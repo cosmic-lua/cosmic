@@ -882,12 +882,13 @@ local function test_self_rebuild_fix_verb(tmp: string)
     "fix: second invocation reported staleness though the tool is fresh")
 
   -- A stale tool that renames a member of a module it carries is rebuilt twice in the one command: before the rename,
-  -- and after it, to check the files renamed with a tool that knows the new name.
+  -- and after it, to go on with a tool that knows the new name. It names one path: the files it wrote link to tests, which
+  -- this tree has none of.
   local clock_file = tree .. "/internal/build/clock.tl"
   Fixture.write(clock_file, (Fixture.read(clock_file):gsub("\nreturn clock\n$", "\nlocal _ = 1\n%0")))
   local renamed = Fixture.call_with_environment("fix-rename",
-    { program, "fix", "--rename", "internal.build.clock.clock.elapsed_ms=ms_since" }, tree, diagnostics, values,
-    2 * rebuild_timeout_ns)
+    { program, "fix", "--rename", "internal.build.clock.clock.elapsed_ms=ms_since", "internal/build/clock.tl" }, tree,
+    diagnostics, values, rebuild_timeout_ns)
   local rename_said = Fixture.read(renamed.err)
   assert(renamed.result.code == 0, "fix --rename: exit status was " .. tostring(renamed.result.code) .. "; it said:\n" ..
       rename_said)

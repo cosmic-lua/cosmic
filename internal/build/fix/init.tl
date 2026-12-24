@@ -1562,7 +1562,12 @@ local function go_on_rebuilt(ctx: Fix, paths: {string}): integer?
   if not assert(ctx.standing).own or #(ctx.renamed or {}) == 0 then return nil end
   -- This run may have been entered by a rebuild itself, and the tree has moved since.
   reboot.release_entry()
-  local line = require("internal.build.fix.rename").rest(ctx.argv, paths)
+  -- From the root, which is the working directory: the line is also told to a person.
+  local from_root: mut {string} = {}
+  for _, path in ipairs(paths) do
+    from_root[#from_root + 1] = path:sub(#assert(ctx.root) + 2)
+  end
+  local line = require("internal.build.fix.rename").rest(ctx.argv, from_root)
   local code = reboot.stale_exit(line)
   if code ~= nil then
     voice.complain("--rename: the files are renamed, but not laid out or checked: once the tool builds, run cosmic " ..
