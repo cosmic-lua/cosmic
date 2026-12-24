@@ -288,8 +288,9 @@ local record Pipeline
   --- checked and judged as it is there, and it is neither retired nor written as bytecode (nor are its record-field uses read), so the caller may put
   --- another text in its place ([`Driver.Build.replace`]) and ask again. The calls of [`Shape.record_of`] are resolved by the caller. The
   --- types the checker kept of the module are let go once read. It returns the lines that refuse the module, each with
-  --- what it tells: none where [`Pipeline.generate`] would write it.
-  review: function(m: Module, built: Built, hints?: ErrorRender.Hints): {Driver.Told}
+  --- what it tells: none where [`Pipeline.generate`] would write it. The markers of such a module that hold more than their
+  --- lines have go in `stale`: none of a refused one, where a finding may be missing for the error alone.
+  review: function(m: Module, built: Built, hints?: ErrorRender.Hints, stale?: mut {Ceilings.Spot}): {Driver.Told}
 
   --- What [`Pipeline.generate`] would refuse the module `m` for, "" where it would write it: `m` is checked and judged as
   --- a compile does and nothing of it is written, for a module that cannot be built because it requires a refused one
@@ -1026,10 +1027,16 @@ function Pipeline.forget(built: Pipeline.Built)
   TreeProgram.collect_grown()
 end
 
-function Pipeline.review(m: Module, built: Pipeline.Built, hints?: ErrorRender.Hints): {Driver.Told}
+function Pipeline.review(m: Module, built: Pipeline.Built, hints?: ErrorRender.Hints,
+                         stale?: mut {Ceilings.Spot}): {Driver.Told}
   -- The collector is generational for the life of a session, as it is for a compile: see [`Pipeline.generate`].
   collectgarbage("generational")
-  local _, refused = generated_of(m, built, false, true, hints, true)
+  local made, refused = generated_of(m, built, false, true, hints, true)
+  if made ~= nil and stale ~= nil then
+    for _, spot in ipairs(made.stale) do
+      stale[#stale + 1] = spot
+    end
+  end
   return refused.told
 end
 
