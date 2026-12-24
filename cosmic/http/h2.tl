@@ -325,10 +325,11 @@ local CONNECTION_WINDOW <const> = 16 * 1024 * 1024
 local DEFAULT_LIST_BYTES <const> = 256 * 1024
 --- Below this many bytes, a DATA frame's piece is held in `small`.
 local SMALL_CHUNK <const> = 4096
---- The least and the most one write sends of a queue that holds some of
---- a body: less while the server takes it slowly, since what a write
---- sends counts for [`Request.low_speed_bytes`] once all of it went, and
---- more once it does not, since small writes make a fast upload slower.
+--- The most one write sends of a queue that holds some of a body moves
+--- between these: less while the server takes it slowly, since what a
+--- write sends counts for [`Request.low_speed_bytes`] once all of it
+--- went, and more once it does not, since small writes make a fast upload
+--- slower. A write takes whole strings of the queue, so it may send less.
 local PIECE <const> = START_FRAME_SIZE + HEAD_BYTES
 local MOST_PIECE <const> = 4 * PIECE
 --- A write that takes this long is a slow one.
@@ -662,7 +663,8 @@ local function run_writer(c: Connection)
         end
         local began = Clock.monotonic_ns()
         ok, why = c.writer:write(piece)
-        if #loaded > 0 and #piece >= PIECE then
+        -- Whole strings fill at least half of a piece, unless the queue ends or a longer string follows.
+        if #loaded > 0 and #piece >= PIECE // 2 then
           most = if Clock.monotonic_ns() - began < SLOW_WRITE_NS then MOST_PIECE else PIECE end
         end
         sent = sent + #piece
@@ -796,7 +798,7 @@ local function send_body(c: Connection, x: H2.Exchange, source: Stream.Reader?, 
       c.core.flow.send_window = c.core.flow.send_window - n
       x.flow.send_window = x.flow.send_window - n
       local last = at > #pending and drained
-      h2_connection.send_body(c.core, x.id, pending, from, at - 1, last)
+      h2_connection.send_data_frame(c.core, x.id, pending, from, at - 1, last)
       c.core.owed = c.core.owed + 1
       x.meter:queue(n)
       c.loaded[#c.loaded + 1] = { exchange = x, last = last, from = c.core.queued - n, bytes = n, counted = 0 }

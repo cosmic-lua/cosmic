@@ -229,7 +229,7 @@ end
 local enqueue <const> = h2_connection.enqueue
 
 --- Queues bytes `from` through `to` of `text` as a DATA frame of stream `id`; `ends` where it ends the stream.
-function h2_connection.send_body<X is h2_connection.Exchange>(c: h2_connection.Core<X>, id: integer, text: string, from: integer, to: integer, ends: boolean)
+function h2_connection.send_data_frame<X is h2_connection.Exchange>(c: h2_connection.Core<X>, id: integer, text: string, from: integer, to: integer, ends: boolean)
   enqueue(c, string.pack(">I3BBI4", to - from + 1, DATA, if ends then END_STREAM else 0 end, id))
   if to >= from then
     enqueue(c, if from == 1 and to == #text then text else text:sub(from, to) end)

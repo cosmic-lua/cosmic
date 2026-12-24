@@ -638,7 +638,7 @@ local function send_data(c: Link, x: Exchange, text: string, last: boolean): boo
       short_afresh(c)
     end
     local ending = last and at > #text
-    h2_connection.send_body(c.core, x.id, text, from, at - 1, ending)
+    h2_connection.send_data_frame(c.core, x.id, text, from, at - 1, ending)
   until at > #text
   return true
 end

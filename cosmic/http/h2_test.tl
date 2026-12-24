@@ -1076,6 +1076,51 @@ local function test_a_slow_upload_that_moves_is_no_stall()
   slow_upload(64 * 1024, 25000, 10000, Clock.seconds(1))
 end
 
+--- A Writer to `conn` that keeps the size of its largest write.
+local class Sized is Stream.Writer
+  conn: Net.Conn
+  mut largest: integer
+
+  function write(self, data: string): (true) | (nil, Failure)
+    self.largest = math.max(self.largest, #data)
+    return self.conn:write(data)
+  end
+
+  function close(self): (true) | (nil, Failure)
+    return self.conn:close()
+  end
+
+  function abort(self): (true) | (nil, Failure)
+    return self.conn:abort()
+  end
+end
+
+--- A fast upload goes in large writes, whatever the chunks its Reader gives.
+local function test_a_fast_upload_goes_in_large_writes()
+  local body = ("u"):rep(1 << 20)
+  for _, chunk in ipairs({ 1000, 4096, 10000, 16000, 16384, 65536 }) do
+    local sized: Sized? = nil
+    exchange(function(conn: Net.Conn)
+      local p = handshake(conn, { { 0x4, #body } })
+      send(p, H2.WINDOW_UPDATE, 0, 0, string.pack(">I4", #body))
+      local _, f = read_request(p)
+      assert(read_body(p, f.stream) == body)
+      respond(p, f.stream, { { ":status", "200" } }, true)
+      next_of(p, H2.GOAWAY)
+    end, function(client: H2.Client)
+      assert(client:ping(LIMIT))
+      local response <close> = assert(client:request({ method = "PUT", path = "/", authority = "a", body = Stream.from_string(body, chunk) }))
+      assert(response.status == 200)
+    end, nil, nil, function(conn: Net.Conn): Stream.Writer
+      local made: Sized = { conn = conn, largest = 0 }
+      sized = made
+      return made
+    end)
+    local largest = assert(sized).largest
+    assert(largest > 32 * 1024 and largest < 66 * 1024, ("chunks of %d: the largest write is %d"):format(chunk, largest))
+  end
+end
+
 --- A Reader that gives a byte every 50 ms, without end.
 local class Drip is Stream.Reader
   function read(self, _max_bytes?: integer): (string | false) | (nil, Failure)
