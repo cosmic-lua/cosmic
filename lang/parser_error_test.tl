@@ -1,4 +1,4 @@
---- The refusals of the new checker's parser ([`lang.parser`]): each code with
+--- The refusals of the checker's parser ([`lang.parser`]): each code with
 --- a source that raises it, the place of the token at fault and the fix, and
 --- how the parser goes on past an error, so that one run reports several.
 --- The trees the constructs make are in [`lang.parser_test`]. Every source

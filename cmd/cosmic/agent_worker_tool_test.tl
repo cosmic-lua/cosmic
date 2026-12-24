@@ -127,7 +127,7 @@ local function test_a_refused_snippet_runs_with_the_checkers_rewrites_and_says_s
   local left = run(w, "local n = 1\nprint(\"n=\" .. n)\nlocal s: string = n\n")
   local lines = assert(Json.to_array(left["refused"]))
   local made = assert(Json.to_array(left["fixed"]))
-  assert(#made == 1 and #lines == 2 and tostring(lines[1]):find("not_assignable", 1, true) ~= nil, shown(left))
+  assert(#made == 1 and #lines == 1 and tostring(lines[1]):find("not_assignable", 1, true) ~= nil, shown(left))
   worker_close(w)
 end
 

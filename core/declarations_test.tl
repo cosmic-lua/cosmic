@@ -376,6 +376,9 @@ local makers: {string: function(raw: {string: any}): Made} = {
       SafeTrigger = call(raw["trust_trigger"], "click") },
       release = nothing }
   end,
+  image = function(raw: {string: any}): Made
+    return { instances = { Frames = assert(call(raw["canvas"], 1, 1)) }, release = nothing }
+  end,
   json = function(raw: {string: any}): Made
     return { instances = { Null = raw["null"], Number = call(raw["number"], "1") }, release = nothing }
   end,
@@ -597,8 +600,8 @@ local function test_every_declaration_is_what_the_core_registers()
   for _, name in ipairs(names) do
     local raw = raw_module(name)
     local maker = makers[name]
-    local made: Made = maker ~= nil and maker(members(raw)) or -- checked: and_ternary
-      { instances = {}, release = nothing }
+    local made: Made = if maker ~= nil then maker(members(raw)) else
+      { instances = {}, release = nothing } end
     local source = declaration_of(name)
     for _, problem in ipairs(disagreements(name, source, raw, made.instances)) do
       problems[#problems + 1] = problem

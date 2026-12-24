@@ -399,7 +399,7 @@ local function test_an_encrypted_entry_is_listed_and_not_opened()
   assert(body == nil and tostring(why) == "zip: the entry is encrypted", tostring(why))
 end
 
-local function test_an_encrypted_symlink_is_other_and_hides_no_entry()
+local function test_a_symlink_that_cannot_be_read_is_other_and_hides_no_entry()
   local c = Stream.collect()
   local w = Zip.writer(c)
   assert(w:add_symlink("link", "target"))
@@ -407,8 +407,11 @@ local function test_an_encrypted_symlink_is_other_and_hides_no_entry()
   assert(w:close())
   local raw = c:result()
   local at = assert(raw:find("PK\1\2", 1, true))
-  local entries = assert(assert(Zip.open_string(patch(raw, at + 8, le16(1)))):entries())
-  assert(entries[1]!.kind == "other" and entries[1]!.linkpath == "" and entries[2]!.kind == "file")
+  -- Encrypted, and then of method 14, LZMA.
+  for _, changed in ipairs({ patch(raw, at + 8, le16(1)), patch(raw, at + 10, le16(14)) }) do
+    local entries = assert(assert(Zip.open_string(changed)):entries())
+    assert(entries[1]!.kind == "other" and entries[1]!.linkpath == "" and entries[2]!.kind == "file")
+  end
 end
 
 local function test_bytes_between_the_directory_and_its_end_record_are_refused()

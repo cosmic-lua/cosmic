@@ -55,7 +55,7 @@ function Lookup.members_index(ctx: Ctx, decl: Decl, value: boolean): Members?
     end
     return of_schema
   end
-  local index: Members = { by_name = {}, array = not value and body.array or nil, selfish = {}, receiving = {}, -- checked: and_ternary
+  local index: Members = { by_name = {}, array = if not value then body.array else nil end, selfish = {}, receiving = {},
     array_mut = not value and body.array_mut == true }
   local absent = ctx.program.absent[decl] or {}
   for _, f in ipairs(body.fields) do

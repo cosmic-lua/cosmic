@@ -54,6 +54,7 @@ local Http = require("cosmic.http")
 -- The raw trust store, whose loading the roots walk refuses.
 local raw_x509 = require("internal.cosmic.x509")
 local Image = require("cosmic.image")
+local image_fixture = require("internal.build.image_fixture")
 local Json = require("cosmic.json")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
@@ -703,7 +704,9 @@ local function test_one_byte_updates_do_not_allocate_a_slice_each()
       end
       return count + 1
     end
-    for i = 1, warm do assert(stream:update(assert(pieces[i]))) end
+    for i = 1, warm do
+      assert(stream:update(assert(pieces[i])))
+    end
     testing.fail_allocations(granted)
     local done, reached = pcall(run, warm + 1)
     local refused = testing.allow_allocations()
@@ -730,6 +733,57 @@ local function test_an_image_leaves_nothing_whenever_an_allocation_fails()
   end)
   assert(ended > 0, "an image allocates")
   assert_c_heap(bytes, blocks, "an image under refusal")
+end
+
+--- The frames of an animation hold a canvas, and a second one where a frame
+--- is taken off again, until they are closed or refused.
+local function test_frames_leave_nothing_whenever_an_allocation_fails()
+  local gif = image_fixture.gif_header(1, 1) .. image_fixture.gif_frame(0, 0, 1, 1, "\1", nil, false, 3) ..
+    image_fixture.gif_frame(0, 0, 1, 1, "\2")
+  local webp = image_fixture.webp(image_fixture.vp8x(2, 17, 9) .. image_fixture.anmf(0, 0, 17, 9, image_fixture.WEBP_LOSSLESS:sub(13)))
+  collectgarbage("collect")
+  local bytes, blocks = testing.c_heap()
+  local ended = AllocationFixture.under_every_failure(function()
+    for _, image in ipairs({ gif, webp }) do
+      local frames <close> = assert(Image.frames(image))
+      for _ = 1, 2 do
+        local frame, why = frames:next()
+        if frame == nil then error(why) end
+      end
+    end
+  end)
+  assert(ended > 0, "frames allocate")
+  assert_c_heap(bytes, blocks, "frames under refusal")
+end
+
+--- A loop that drops each image holds a few at a time, though Lua counts no
+--- byte of them: 4 MiB an image, and 64 MiB before a collection.
+local function test_a_loop_over_images_holds_few_of_them()
+  collectgarbage("collect")
+  local start = testing.c_heap()
+  local most = 0
+  local gif: mut {string} = { image_fixture.gif_header(1024, 1024) }
+  for _ = 1, 50 do
+    gif[#gif + 1] = image_fixture.gif_frame(0, 0, 1, 1, "\1")
+  end
+  local bytes = table.concat(gif)
+  local frames <close> = assert(Image.frames(bytes .. ";"))
+  while true do
+    local frame, why = frames:next()
+    if frame == nil then error(why) end
+    if frame == false then break end
+    most = math.max(most, testing.c_heap() - start)
+  end
+  assert(most < (100 << 20), ("%d bytes over frames"):format(most))
+  collectgarbage("collect")
+  -- After the last frame the canvas is gone, with the frames still open.
+  assert(testing.c_heap() - start < (1 << 20), "the canvas outlives the last frame")
+  most = 0
+  for _ = 1, 50 do
+    assert(Image.decode(table.concat(gif, "", 1, 2)))
+    most = math.max(most, testing.c_heap() - start)
+  end
+  assert(most < (100 << 20), ("%d bytes over images"):format(most))
 end
 
 --- `deflate` and `inflate` in a query, and the store's source lookup
@@ -853,7 +907,9 @@ local corpus_storages: {Vector.Storage} = { "f32", "f16", "int8" }
 --- storage.
 local function test_a_corpus_leaves_nothing_whenever_an_allocation_fails()
   local blobs: mut {string} = {}
-  for i = 1, 70 do table.insert(blobs, corpus_vector(i)) end
+  for i = 1, 70 do
+    table.insert(blobs, corpus_vector(i))
+  end
   local query = corpus_vector(3)
   local allowed: {integer} = { 1, 5, 9, 40, 66 }
   local too_big = Vector.pack({ 70000, 1, 1, 1 })
@@ -862,7 +918,9 @@ local function test_a_corpus_leaves_nothing_whenever_an_allocation_fails()
     local bytes, blocks = testing.c_heap()
     local ended = AllocationFixture.under_every_failure(function()
       local corpus = Vector.corpus(4, { storage = storage })
-      for i, blob in ipairs(blobs) do corpus:add(i, blob) end
+      for i, blob in ipairs(blobs) do
+        corpus:add(i, blob)
+      end
       assert(corpus:count() == 70)
       if storage == "f16" then
         -- Refused for its size or for memory: either way not added.
@@ -889,7 +947,9 @@ local function test_a_corpus_is_intact_after_a_refused_allocation()
   for _, storage in ipairs(corpus_storages) do
     local corpus = Vector.corpus(4, { storage = storage })
     -- Exactly the first capacity, so the next add must grow every buffer.
-    for i = 1, 64 do corpus:add(i, corpus_vector(i)) end
+    for i = 1, 64 do
+      corpus:add(i, corpus_vector(i))
+    end
     local blob = corpus_vector(1000)
     local query = corpus_vector(3)
     local want = assert(corpus:search(query, 64, { metric = "l2" }))
@@ -903,12 +963,16 @@ local function test_a_corpus_is_intact_after_a_refused_allocation()
       local all = assert(corpus:search(query, 100, { metric = "l2" }))
       assert(#all.ids == n)
       local sum = 0
-      for _, id in ipairs(all.ids) do sum = sum + id end
+      for _, id in ipairs(all.ids) do
+        sum = sum + id
+      end
       local extra = 0
       if n == 65 then extra = 1000 end
       assert(sum == 2080 + extra, "the ids changed")
       if n == 64 then
-        for i = 1, 64 do assert(all.ids[i] == want.ids[i], "the answer changed") end
+        for i = 1, 64 do
+          assert(all.ids[i] == want.ids[i], "the answer changed")
+        end
       end
       -- The first pass reads the bit vectors, which a refused growth
       -- must leave as they were.
@@ -983,7 +1047,9 @@ local function test_a_corpus_is_intact_after_a_refused_block()
     for _, into in ipairs(corpus_storages) do
       local corpus = Vector.corpus(4, { storage = into })
       -- Exactly the first capacity, so the block must grow every buffer.
-      for i = 1, 64 do corpus:add(i, corpus_vector(i)) end
+      for i = 1, 64 do
+        corpus:add(i, corpus_vector(i))
+      end
       local block = assert(made[from])
       local ended = AllocationFixture.under_every_failure(function()
         if corpus:count() == 64 then local _, _ = pcall(corpus.add_block, corpus, block) end
@@ -993,7 +1059,9 @@ local function test_a_corpus_is_intact_after_a_refused_block()
         local all = assert(corpus:search(query, 200, { metric = "l2" }))
         assert(#all.ids == n)
         local sum = 0
-        for _, id in ipairs(all.ids) do sum = sum + id end
+        for _, id in ipairs(all.ids) do
+          sum = sum + id
+        end
         assert(sum == 2080 + (if n == 104 then 4820 else 0 end), "the ids changed")
         assert(#assert(corpus:search(query, 3, { candidates = 10 })).ids == 3)
       end)
@@ -1007,7 +1075,9 @@ end
 --- Ranking the centroids a corpus made allocates only Lua's scratch.
 local function test_nearest_n_leaves_nothing_whenever_an_allocation_fails()
   local centroids: mut {string} = {}
-  for i = 1, 5 do table.insert(centroids, corpus_vector(i)) end
+  for i = 1, 5 do
+    table.insert(centroids, corpus_vector(i))
+  end
   local query = corpus_vector(2)
   collectgarbage("collect")
   local bytes, blocks = testing.c_heap()
@@ -1602,7 +1672,7 @@ local function test_load_roots_drops_no_root_whenever_an_allocation_fails()
       -- table of roots: a load that fails leaves nothing, where a whole
       -- store holds a block at least for each root.
       assert(left - before >= carried, "a load refused at allocation " .. tostring(after) .. " left " ..
-        tostring(left - before) .. " blocks on the C heap")
+          tostring(left - before) .. " blocks on the C heap")
       load_store()
       assert(wrong == nil, wrong)
       break

@@ -193,7 +193,7 @@ local function fuzz_a_request_the_client_writes_is_read_back_by_the_relay(): Fuz
         return Fuzz.pack({ table.concat(host, "."), tostring(src:int(0, 65536)) })
       elseif kind == 1 then
         for i = 1, 8 do
-          host[i] = ("%x"):format(src:int(0, 3) == 0 and src:int(0, 65535) or 0) -- checked: and_ternary
+          host[i] = ("%x"):format(if src:int(0, 3) == 0 then src:int(0, 65535) else 0 end)
         end
         return Fuzz.pack({ table.concat(host, ":"), tostring(src:int(0, 65536)) })
       end

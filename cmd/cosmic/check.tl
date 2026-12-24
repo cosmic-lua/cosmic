@@ -60,7 +60,10 @@ local function check_alone(files: {string}, layout: boolean): integer
     return text
   end
   local refused, unlaid = 0, 0
-  local unread, mendable = false, false
+  local unread = false
+  local errors, mended = 0, 0
+  local mending: mut {string} = {}
+  local counted: mut {string: boolean} = {}
   for _, file in ipairs(files) do
     local source, trouble = Fs.read(file)
     local why = ""
@@ -70,7 +73,17 @@ local function check_alone(files: {string}, layout: boolean): integer
     else
       local refusal = standalone.refusal(file, source)
       why = refusal.why
-      if refusal.mendable or (why ~= "" and fix.mends_syntax(file, source)) then mendable = true end
+      -- A file named twice is refused twice, and its errors are counted once.
+      errors = errors + (if counted[file] == true then 0 else refusal.errors end)
+      local mends = refusal.mended
+      if refusal.syntax > 0 and fix.mends_syntax(file, source) then
+        mends = mends + refusal.syntax
+      end
+      if mends > 0 and counted[file] ~= true then
+        mending[#mending + 1] = if file:find("[^%w_./-]") == nil then file else "'" .. file:gsub("'", "'\\''") .. "'" end
+        mended = mended + mends
+      end
+      counted[file] = true
     end
     if why ~= "" then
       refused = refused + 1
@@ -93,7 +106,11 @@ local function check_alone(files: {string}, layout: boolean): integer
   if refused > 0 then
     said[#said + 1] = tostring(refused) .. " of " .. plural.count(#files, "file") .. " refused"
   end
-  if mendable then said[#said + 1] = fix.MENDS end
+  if mended > 0 then
+    said[#said + 1] = "`cosmic fix " .. table.concat(mending, " ") .. "` mends " ..
+      (if mended < errors then tostring(mended) .. " of these " .. plural.count(errors, "error")
+        elseif errors == 1 then "this error" else "these " .. tostring(errors) .. " errors" end)
+  end
   if unlaid > 0 then
     said[#said + 1] = plural.count(unlaid, "Teal file") .. (if unlaid == 1 then " is" else " are" end) ..
       " not laid out (`cosmic fix <paths>` lays them out)"

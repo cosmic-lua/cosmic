@@ -893,7 +893,7 @@ function refresh.binary(binary: string, out: string, chosen: {refresh.Dataset},
   if bytes == nil then
     return nil, tostring(trouble)
   end
-  local split, split_trouble = artifact.split(bytes)
+  local split, split_trouble = artifact.intact(bytes)
   if split == nil then
     return nil, binary .. ": " .. split_trouble
   end

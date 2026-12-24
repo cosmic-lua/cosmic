@@ -1,7 +1,7 @@
 --- `cosmic <file.tl> [args...]`: builds the file's tree into the tree's
 --- build directory, then runs the file. The tree is the working directory when
 --- the file is under it, so a file of a project reaches the rest of the
---- project. Otherwise the tree is the file's own directory. `cosmic run
+--- project. Otherwise, and in `/`, the tree is the file's own directory. `cosmic run
 --- <file.tl> [args...]` is the same, and `cosmic run --standalone
 --- [--check] <file.tl> [args...]` is `cosmic --standalone`. `cosmic -`
 --- and `cosmic run -` run the Teal standard input holds, as `cosmic -e`

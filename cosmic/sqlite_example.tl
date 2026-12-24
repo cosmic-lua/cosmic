@@ -201,11 +201,15 @@ function Example.captured_results()
   assert(none == nil and invalid.code ~= Sqlite.OK, "malformed JSON is refused")
   assert(invalid.code ~= Sqlite.CORRUPT and invalid.code ~= Sqlite.NOTADB)
   assert(invalid.code ~= Sqlite.BUSY and invalid.code ~= Sqlite.LOCKED)
-  -- A duplicate is told from any other failure by its extended code.
-  assert(db:exec("CREATE TABLE tags (name TEXT NOT NULL UNIQUE); INSERT INTO tags VALUES ('new')"))
-  local ran, why = db:run("INSERT INTO tags VALUES (?1)", { "new" })
-  if ran == nil and why.extended_code == Sqlite.CONSTRAINT_UNIQUE then print("there already") end
-  assert(ran == nil and why.code == Sqlite.CONSTRAINT, "the second row of a name is refused")
+  -- A duplicate is told from any other failure by its extended code: one for the primary key, one for any other key.
+  assert(db:exec("CREATE TABLE tags (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE); INSERT INTO tags VALUES (1, 'new')"))
+  for id = 1, 2 do
+    local ran, why = db:run("INSERT INTO tags VALUES (?1, 'new')", { id })
+    assert(ran == nil and why.code == Sqlite.CONSTRAINT, "the second row of an id or a name is refused")
+    if why.extended_code == Sqlite.CONSTRAINT_PRIMARYKEY or why.extended_code == Sqlite.CONSTRAINT_UNIQUE then
+      print("there already")
+    end
+  end
   assert(db:close())
 end
 

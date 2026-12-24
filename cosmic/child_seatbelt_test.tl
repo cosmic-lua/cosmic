@@ -128,6 +128,19 @@ local function test_the_system_profile_is_the_same_raw_merged_and_through_json()
   end
 end
 
+--- macOS's curl starts its TLS under the "system" profile: it goes on to
+--- the connection, which no grant allows (its exit 7), where one that may
+--- not read the library's configuration ends with 1 before that. The
+--- certificates it and git trust are read too.
+local function test_the_systems_curl_starts_its_tls()
+  SeatbeltFixture.macos_only()
+  local system: Sandbox.Policy = { grants = { { profile = "system" } } }
+  local result = run({ "/usr/bin/curl", "-sS", "https://127.0.0.1:1/" }, system)
+  expect(result.code == 7, result)
+  local trusted = run({ "/usr/bin/head", "-c", "1", "/etc/ssl/cert.pem" }, system)
+  expect(trusted.code == 0, trusted)
+end
+
 local function test_a_granted_file_is_read(tmp: string)
   SeatbeltFixture.macos_only()
   local granted = files(tmp)
