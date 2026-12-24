@@ -2386,23 +2386,30 @@ local function passed_back(ctx: Ctx, at: Ast.Node, iterator: Fn, given: {Type}, 
 end
 
 --- Reports the loop `s` over the array `list` itself, which is no iterator function: Lua would call it. With one name
---- `cosmic fix` writes the loop over `ipairs`, unless the body reads a `_` that the index would hide. `several` says that
+--- `cosmic fix` writes the loop over `ipairs`, with an index that hides no name the body reads. `several` says that
 --- the expression answers more values than the list, which parentheses cut.
 local function for_list(ctx: Ctx, s: Ast.ForIn, list: Ast.Exp, t: Type, several: boolean)
   local value = s.vars[1]
   if value == nil then
     return
   end
-  local names = if #s.vars == 1 then "_, " .. value.name else value.name .. ", " .. (s.vars[2] or value).name end
+  local read: mut {string: boolean} = {}
+  Ast.walk(s.body, function(node: Ast.Node): boolean
+    if node.kind == "Name" then
+      read[node.text] = true
+    end
+    return true
+  end)
+  local index = "_"
+  while read[index] == true do
+    index = index .. "i"
+  end
+  local names = if #s.vars == 1 then index .. ", " .. value.name else value.name .. ", " .. (s.vars[2] or value).name end
   local rewrite: Codes.Rewrite? = nil
   local kept = #s.vars > 1
   for i = value.first + 1, base_of(list).last do
     kept = kept or ctx.tokens.comments[i] ~= nil
   end
-  Ast.walk(s.body, function(node: Ast.Node): boolean
-    kept = kept or (node.kind == "Name" and node.text == "_")
-    return not kept
-  end)
   local function given(text: string): string
     return "ipairs(" .. (if several then "(" .. text .. ")" else text end) .. ")"
   end
