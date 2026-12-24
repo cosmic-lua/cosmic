@@ -19,7 +19,7 @@ async function keep(page, used) {
   for (const name of await caches.keys()) if (name.startsWith(KEEP) && name !== KEEP + version && name !== KEEP + used) await caches.delete(name);
 }
 async function whole(cache, version, page) {
-  const list = await fetch(`/${version}/files.json`);
+  const list = await fetch(`/${version}/files.json`, {cache: 'no-cache'});
   if (!list.ok) throw new Error('no list of the files of ' + version);
   for (const [name, size] of Object.entries(await list.json())) {
     const url = `/${version}/${name}`;

@@ -111,7 +111,10 @@ local class Desk
   function online(self): (Tailnet.Node) | (nil, Failure)
     local node = self.node
     if node == nil or not self.up then
-      return nil, Failure.new("this tab is not on a tailnet yet")
+      local out = self:way_out()
+      if out == "" then return nil, Failure.new("this tab is not on a tailnet yet") end
+      return nil, Failure.new("this tab is not on its tailnet yet, whose exit node " .. out ..
+          " carries every site: `cosmic tailscale up --exit-node=` ends that")
     end
     return node
   end
@@ -130,8 +133,11 @@ local class Desk
       public = read
     end
     local auth = ask["auth_key"]
+    -- By its address, which stays with the machine: another may take its name.
+    local exit = words((self.keys:read("tab.exit_at")))
     local node = Tailnet.new{ hostname = name, state = self.keys, control_url = control, control_key = public,
       auth_key = if auth is string then auth else "" end, derp_http = control:find("^http://") ~= nil,
+      exit_node = if exit ~= "" then exit else nil end,
       web_socket = if self.browser then Pipes.web_socket else nil end,
       on_login_url = function(url: string)
         self:event("login", { url = url })
@@ -139,6 +145,7 @@ local class Desk
       end,
       log = function(line: string) self:event("log", { text = line }) end }
     self.node = node
+    local _, _ = self.keys:write("tab.down", "")
     Poll.spawn(function()
       local ok, why = node:up(Clock.seconds(1800))
       if self.node ~= node then return end
@@ -150,7 +157,6 @@ local class Desk
       end
       self.up = true
       local _, _ = self.keys:write("tab.control", control)
-      local _, _ = self.keys:write("tab.down", "")
       local _, _ = self.keys:write("tab.name", name)
       if key is string then local _, _ = self.keys:write("tab.key", key) end
       local serve, _ = self.keys:read("tab.serve")
@@ -158,6 +164,34 @@ local class Desk
       self:event("up", {})
     end)
     return {}
+  end
+
+  --- Has the machine `name` carry what goes to the internet, now and at the next join; "" for none.
+  --- To have none takes no tailnet, which may not come back.
+  function exit(self, name: string): (Ask) | (nil, Failure)
+    local node, why = self:online()
+    local address = ""
+    if node ~= nil then
+      local ok, why2 = node:use_exit_node(if name ~= "" then name else nil end)
+      if ok == nil then return nil, why2 end
+      address = if name ~= "" then node:lookup(name) or name else "" end
+    elseif name ~= "" then
+      return nil, why
+    elseif self.node ~= nil then
+      local _, _ = self.node!:use_exit_node(nil)
+    end
+    for key, value in pairs({ ["tab.exit"] = name, ["tab.exit_at"] = address }) do
+      local kept, why3 = self.keys:write(key, value)
+      if kept == nil then return nil, why3 end
+    end
+    return {}
+  end
+
+  --- The machine that carries what the tailnet does not have, "" for none: also while it is away, or this tab is not on
+  --- its tailnet yet, so that nothing goes another way meanwhile.
+  function way_out(self): string
+    if words((self.keys:read("tab.down"))) ~= "" then return "" end
+    return words((self.keys:read("tab.exit")))
   end
 
   --- Tells the page once a node whose key had expired is approved again.
@@ -196,6 +230,7 @@ local class Desk
     for _, p in ipairs(status.peers) do
       local user = status.users[p.user_id]
       peers[#peers + 1] = { name = p.host_name, dns = p.dns_name, os = p.os, online = p.online, address = p.addresses[1] or "",
+        exit = if p.exit_node then "used" elseif p.exit_node_option then "offered" else "" end,
         user = if user ~= nil then user.login_name else "" end, rx = p.rx_bytes or 0, tx = p.tx_bytes or 0 }
     end
     -- A Tailscale Service has a name in the tailnet's DNS and no machine of its own.
@@ -214,7 +249,16 @@ local class Desk
       end
     end
     local me = status.self
-    return { name = if me ~= nil then me.host_name else "" end, dns = if me ~= nil then me.dns_name else "" end,
+    local exit, exit_why = words((self.keys:read("tab.exit"))), ""
+    if exit ~= "" then
+      local found, lost = node:exit_node()
+      if found == nil then
+        exit_why = lost.message
+      elseif found.online == false then
+        exit_why = "it is offline"
+      end
+    end
+    return { exit = exit, exit_why = exit_why, name = if me ~= nil then me.host_name else "" end, dns = if me ~= nil then me.dns_name else "" end,
       address = status.addresses[1] or "", tailnet = status.tailnet, peers = Json.array(peers), services = Json.array(services), serving = self.site ~= nil }
   end
 
@@ -370,15 +414,19 @@ local class Desk
   end
 
   --- Closes the node and goes on without one; the next join is the same machine again.
-  function down(self): (Ask) | (nil, Failure)
+  --- `again` where that join follows at once: the tab still counts as on its tailnet, and what an exit node carries
+  --- goes no other way meanwhile.
+  function down(self, again: boolean): (Ask) | (nil, Failure)
     local node = self.node
     if node == nil then return nil, Failure.new("this tab is not on a tailnet") end
     local site = self.site
     self.site, self.node, self.up = nil, nil, false
     if site ~= nil then local _, _ = site:close() end
     node:close()
-    local ok, why = self.keys:write("tab.down", "yes")
-    if ok == nil then return nil, why end
+    if not again then
+      local ok, why = self.keys:write("tab.down", "yes")
+      if ok == nil then return nil, why end
+    end
     self:event("down", { why = "" })
     return {}
   end
@@ -401,10 +449,10 @@ local class Desk
       for _, company in ipairs({ "anthropic", "openai", "openrouter" }) do
         if words((self.keys:read("secret." .. company))) ~= "" then models[#models + 1] = company end
       end
-      return { control = words(control), name = words(name), control_key = words(key), up = self.up, down = words(down) ~= "",
+      return { control = words(control), name = words(name), control_key = words(key), up = self.up, down = words(down) ~= "", exit = self:way_out(),
         models = Json.array(models) }
     elseif what == "down" then
-      return self:down()
+      return self:down(ask["again"] == true)
     elseif what == "dial" then
       local host, port = ask["host"], ask["port"]
       if not (host is string) or not (port is integer) then
@@ -478,13 +526,20 @@ local class Desk
     elseif what == "lookup" then
       -- A numeric address is of the tailnet where a machine there has it.
       local host, node = ask["host"], self.node
-      if not (host is string) or node == nil or not self.up then return { address = "" } end
+      local out = self:way_out() ~= ""
+      if not (host is string) or node == nil or not self.up then
+        return { address = "", out = out }
+      end
       local address = node:lookup(host) or ""
       if address == host then
         local who = node:whois(host)
         if who == false then address = "" end
       end
-      return { address = address }
+      return { address = address, out = out }
+    elseif what == "exit" then
+      local name = ask["name"]
+      if not (name is string) then return nil, Failure.new("exit takes a name") end
+      return self:exit(name)
     elseif what == "ping" then
       local host = ask["host"]
       if not (host is string) then return nil, Failure.new("ping takes a host") end
