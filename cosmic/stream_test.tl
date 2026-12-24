@@ -125,11 +125,11 @@ end
 local function test_from_fd_does_not_close_the_descriptor(tmp: string)
   local path = tmp .. "/data"
   assert(Fs.write(path, "xyz"))
-  local fd = assert(Fs.open_read(path)):release()
-  local r = Stream.from_fd(fd)
+  local opened = assert(Fs.open_read(path))
+  local r = Stream.from_fd(opened.fd)
   assert(drain(r) == "xyz")
   -- the descriptor is still open: reading again from the start works
-  assert(Fs.close(fd))
+  assert(opened:close())
 end
 
 local function test_limit_stops_early_and_leaves_the_rest_unread()
@@ -193,19 +193,19 @@ end
 
 local function test_to_fd_writes_without_closing(tmp: string)
   local path = tmp .. "/out"
-  local fd = assert(Fs.open_write(path)):release()
-  local w = Stream.to_fd(fd)
+  local file = assert(Fs.open_write(path))
+  local w = Stream.to_fd(file.fd)
   assert(w:write("hello "))
   assert(w:write("world"))
   assert(w:close())
-  assert(Fs.close(fd))
+  assert(file:close())
   assert(assert(Fs.read(path)) == "hello world")
 end
 
 --- A write after a close says the writer is closed, whichever writer it is,
 --- and a read of a closed reader says the reader is.
 local function test_a_closed_writer_and_a_closed_reader_say_which_they_are(tmp: string)
-  local fd = assert(Fs.open_write(tmp .. "/closed")):release()
+  local opened = assert(Fs.open_write(tmp .. "/closed"))
   local collected = Stream.collect()
   local codec: Fake = {
     pending = function(_self: Fake): boolean return false end,
@@ -216,13 +216,13 @@ local function test_a_closed_writer_and_a_closed_reader_say_which_they_are(tmp: 
   }
   local transformed = Stream.transform_writer(Stream.collect(), codec)
   local hashing = assert(Stream.hashing("sha256"))
-  local writers: {Stream.Writer} = { collected, Stream.to_fd(fd), hashing, transformed }
+  local writers: {Stream.Writer} = { collected, Stream.to_fd(opened.fd), hashing, transformed }
   for i, w in ipairs(writers) do
     assert(w:close())
     local ok, why = w:write("x")
     assert(not ok and tostring(why):find("stream: the writer is closed", 1, true) == 1, tostring(i) .. ": " .. tostring(why))
   end
-  assert(Fs.close(fd))
+  assert(opened:close())
   local reader = Stream.from_string("abc")
   assert(reader:close())
   local data, why = reader:read()
@@ -442,7 +442,7 @@ end
 local function test_every_reader_raises_on_a_max_bytes_below_one(tmp: string)
   local path = tmp .. "/data"
   assert(Fs.write(path, "xyz"))
-  local fd = assert(Fs.open_read(path)):release()
+  local file = assert(Fs.open_read(path))
   local codec: Fake = {
     pending = function(_self: Fake): boolean return false end,
     update = function(_self: Fake, chunk: string, _max_bytes?: integer): (string) | (nil, Failure)
@@ -457,7 +457,7 @@ local function test_every_reader_raises_on_a_max_bytes_below_one(tmp: string)
     prepend = Stream.prepend("ab", Stream.from_string("c")),
     limit = Stream.limit(Stream.from_string("abc"), 2),
     transform = Stream.transform(Stream.from_string("abc"), codec),
-    from_fd = Stream.from_fd(fd),
+    from_fd = Stream.from_fd(file.fd),
     rest = lines:rest(),
   }
   for name, reader in pairs(readers) do
@@ -468,7 +468,7 @@ local function test_every_reader_raises_on_a_max_bytes_below_one(tmp: string)
     end
     assert(Test.chunk(reader, 1) ~= "", name)
   end
-  assert(Fs.close(fd))
+  assert(file:close())
 end
 
 local function test_prepend_of_nothing_is_the_reader_and_close_closes_it()
@@ -539,14 +539,14 @@ local function test_writers_refuse_writes_after_close(tmp: string)
     local ok, _ = c:write("late")
     assert(not ok)
   end
-  local fd = assert(Fs.open_write(tmp .. "/g")):release()
-  local f = Stream.to_fd(fd)
+  local out = assert(Fs.open_write(tmp .. "/g"))
+  local f = Stream.to_fd(out.fd)
   assert(f:close())
   do
     local ok, _ = f:write("late")
     assert(not ok)
   end
-  assert(Fs.close(fd))
+  assert(out:close())
 end
 
 local function test_copy_moves_everything_and_can_be_capped()

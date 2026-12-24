@@ -317,18 +317,18 @@ local function test_two_builds_writing_at_once_keep_both(tmp: string)
   checkout(tmp .. "/one", own("one"))
   checkout(tmp .. "/two", own("two"))
   local handles: mut {Child.Handle} = {}
-  local outputs: mut {integer} = {}
+  local outputs: mut {Fs.File} = {}
   for index, name in ipairs({ "one", "two" }) do
-    local fd = assert(Fs.open_write(tmp .. "/" .. name .. ".out")):release()
-    outputs[index] = fd
+    local out = assert(Fs.open_write(tmp .. "/" .. name .. ".out"))
+    outputs[index] = out
     local started = Test.cosmic({ "test" }, { timeout_ns = Child.FOREVER,
-      cwd = tmp .. "/" .. name, env = env, stdout = fd, stderr = fd, process_group = true,
+      cwd = tmp .. "/" .. name, env = env, stdout = out.fd, stderr = out.fd, process_group = true,
     })
     handles[index] = assert(Child.start(started.argv, started.options))
   end
   for index, handle in ipairs(handles) do
     local result, trouble = handle:wait(Clock.seconds(60))
-    assert(Fs.close(support.nth(outputs, index)))
+    assert(support.nth(outputs, index):close())
     local text = assert(Fs.read(tmp .. "/" .. (if index == 1 then "one" else "two" end) .. ".out"))
     assert(result ~= nil and result.ok, tostring(trouble) .. text)
     assert(text:find("(3 compiled, 0 cached;", 1, true), text)

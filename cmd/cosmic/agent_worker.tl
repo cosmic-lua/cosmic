@@ -214,8 +214,8 @@ local function line_of(channel: Channel): string?
       channel.pending = channel.pending:sub(nl + 1)
       return line
     end
-    local chunk, _ = Fs.take(channel.input, 65536)
-    if chunk == nil or chunk == "" then return nil end
+    local chunk, _ = Fs.from_fd(channel.input):read(65536)
+    if chunk == nil or chunk == false then return nil end
     channel.pending = channel.pending .. chunk
   end
 end
@@ -248,8 +248,8 @@ local function reply_of(channel: Channel, call: integer): ({string: Json.Value})
             if arrived ~= nil then arrived:notify_all() end
             return nil, tostring(why)
           end
-          local chunk, _ = Fs.take(channel.input, 65536)
-          if chunk == nil or chunk == "" then break end
+          local chunk, _ = Fs.from_fd(channel.input):read(65536)
+          if chunk == nil or chunk == false then break end
           channel.pending = channel.pending .. chunk
         end
       end
@@ -285,7 +285,7 @@ local function transport_of(channel: Channel): Host.Transport
       return nil, Failure.new("host: " .. name .. ": the call is " .. String.counted(#text, "byte") ..
           ", more than the " .. String.counted(MAX_CALL, "byte") .. " a call may be")
     end
-    local sent, _ = Fs.put(channel.out, text .. "\n")
+    local sent, _ = Fs.from_fd(channel.out):write(text .. "\n")
     if not sent then
       return nil, Failure.new("host: " .. name .. ": the agent cannot be reached")
     end
@@ -808,13 +808,13 @@ end
 local function capture_on(output: integer, null: integer): Capture
   return {
     run = function(_self: Capture, id: integer, f: function(): Answer): Answer
-      local _, _ = Fs.put(output, Worker.mark("start", id))
+      local _, _ = Fs.from_fd(output):write(Worker.mark("start", id))
       local _, _ = sys.dup2(output, 1)
       local _, _ = sys.dup2(output, 2)
       local answer = f()
       local _, _ = sys.dup2(null, 1)
       local _, _ = sys.dup2(null, 2)
-      local _, _ = Fs.put(output, Worker.mark("end", id))
+      local _, _ = Fs.from_fd(output):write(Worker.mark("end", id))
       return answer
     end,
   }
@@ -823,7 +823,7 @@ end
 function worker.main(given?: {string}): integer
   local options, why = Pipeline.alone()
   if options == nil then
-    local _, _ = Fs.put(Fs.stderr, "cosmic: agent worker: " .. why .. "\n")
+    local _, _ = Fs.stderr:write("cosmic: agent worker: " .. why .. "\n")
     return 5
   end
   -- The requests come in on a copy of standard input, the response lines go out on a copy of standard output, and a
@@ -834,7 +834,7 @@ function worker.main(given?: {string}): integer
   local output, output_why = sys.dup(2)
   local null, null_why = sys.open("/dev/null", sys.O_RDWR)
   if input == nil or out == nil or output == nil or null == nil then
-    local _, _ = Fs.put(Fs.stderr, "cosmic: agent worker: " .. (input_why or "") .. (out_why or "") ..
+    local _, _ = Fs.stderr:write("cosmic: agent worker: " .. (input_why or "") .. (out_why or "") ..
         (output_why or "") .. (null_why or "") .. "\n")
     return 5
   end
@@ -883,7 +883,7 @@ function worker.main(given?: {string}): integer
         text = assert(Json.encode(failed(if id == nil then Json.null else id end, tostring(encode_why))))
       end
       -- A response line that cannot go out ends the worker, so the agent reads the end, not a wait.
-      local sent, _ = Fs.put(out, text .. "\n")
+      local sent, _ = Fs.from_fd(out):write(text .. "\n")
       if not sent then break end
     end
   end

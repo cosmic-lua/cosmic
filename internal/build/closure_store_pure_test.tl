@@ -343,7 +343,7 @@ local function test_the_modules_a_test_names_for_its_snippets_are_its_top_level_
     'local type _ours = require("greet")',
     '-- local type _hidden = require("cosmic.http")',
     "local function test_x()",
-    "  local used = Fs.stdout",
+    "  local used = Fs.stdout.fd",
     "  local snippet = [[",
     'local type _s = require("cosmic.stream")',
     "]]",

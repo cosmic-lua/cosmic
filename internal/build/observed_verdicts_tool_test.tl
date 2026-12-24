@@ -32,11 +32,11 @@ local class Project
   --- fails where `fails` says so.
   function run(self, name: string, fails?: boolean, file?: string): string
     local output = self.root .. "/../" .. name .. ".out"
-    local fd = assert(Fs.open_write(output)):release()
+    local opened = assert(Fs.open_write(output))
     local start = Test.cosmic({ "test", "--jobs", "1", file or "reads_test.tl" },
-      { timeout_ns = Child.FOREVER, cwd = self.root, env = self.env, stdout = fd, stderr = fd })
+      { timeout_ns = Child.FOREVER, cwd = self.root, env = self.env, stdout = opened.fd, stderr = opened.fd })
     local result = assert(Child.run(start.argv, start.options))
-    assert(Fs.close(fd))
+    assert(opened:close())
     local text = assert(Fs.read(output))
     assert(result.ok == (fails ~= true), text)
     return text
@@ -293,11 +293,11 @@ local function test_a_cancelled_run_forgets_what_a_failure_read(tmp: string)
     "    assert(Fs.write(\"" .. hang .. "\", \"\"))\n    while true do end\n  end\nend\n"
   check_rolled_back(tmp, waits, function(project: Project, _: string)
     local output = project.root .. "/../cancelled.out"
-    local fd = assert(Fs.open_write(output)):release()
+    local file = assert(Fs.open_write(output))
     local start = Test.cosmic({ "test", "--jobs", "1", "reads_test.tl" },
-      { timeout_ns = Child.FOREVER, cwd = project.root, env = project.env, stdout = fd, stderr = fd })
+      { timeout_ns = Child.FOREVER, cwd = project.root, env = project.env, stdout = file.fd, stderr = file.fd })
     local handle <close> = assert(Child.start(start.argv, start.options))
-    assert(Fs.close(fd))
+    assert(file:close())
     local deadline = Clock.monotonic_ns() + Clock.seconds(20)
     while not assert(Fs.status(hang)).exists do
       assert(Clock.monotonic_ns() < deadline, assert(Fs.read(output)))

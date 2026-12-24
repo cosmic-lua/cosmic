@@ -105,16 +105,16 @@ end
 --- nothing ([`skip_if_unsandboxed`]).
 local function run(root: string, output: string, env: {string:string}, words?: {string},
                    unchecked?: boolean): string
-  local fd = assert(Fs.open_write(output)):release()
+  local out = assert(Fs.open_write(output))
   local args: mut {string} = { "test" }
   for _, word in ipairs(words or {}) do
     args[#args + 1] = word
   end
   local started = Test.cosmic(args, {
-    cwd = root, env = env, stdout = fd, stderr = fd, process_group = true, timeout_ns = Clock.seconds(60),
+    cwd = root, env = env, stdout = out.fd, stderr = out.fd, process_group = true, timeout_ns = Clock.seconds(60),
   })
   local result, trouble = Child.run(started.argv, started.options)
-  assert(Fs.close(fd))
+  assert(out:close())
   local text = assert(Fs.read(output))
   assert(result ~= nil, tostring(trouble) .. text)
   assert(unchecked == true or result.ok, tostring(trouble) .. text)
@@ -451,11 +451,11 @@ local function tool_project(tmp: string): function(string), function(string): st
   local step = 0
   local function ran(wanted: string, unchecked?: boolean): string
     step = step + 1
-    local fd = assert(Fs.open_write(tmp .. "/" .. tostring(step) .. ".out")):release()
+    local file = assert(Fs.open_write(tmp .. "/" .. tostring(step) .. ".out"))
     local result, trouble = Child.run({ tool, "test" }, {
-      cwd = root, env = env, stdout = fd, stderr = fd, process_group = true, timeout_ns = Clock.seconds(60),
+      cwd = root, env = env, stdout = file.fd, stderr = file.fd, process_group = true, timeout_ns = Clock.seconds(60),
     })
-    assert(Fs.close(fd))
+    assert(file:close())
     local text = assert(Fs.read(tmp .. "/" .. tostring(step) .. ".out"))
     assert(result ~= nil, tostring(trouble) .. text)
     assert(unchecked == true or result.ok, tostring(trouble) .. text)
@@ -501,7 +501,7 @@ for _, dir in ipairs({ "/dev/null", here }) do
   print(if dir == "/dev/null" then "plain" else "reruns" end, "start: " .. table.concat(start, " "), "boot: " .. table.concat(boot, " "))
 end
 ]] }, { timeout_ns = Clock.seconds(60), stdout = fd, stderr = fd })
-  assert(Fs.close(fd))
+  assert(sys.close(fd))
   local text = assert(Fs.read(said))
   assert(result ~= nil and result.ok, tostring(trouble) .. text)
   local real = assert(sys.realpath(program))
@@ -576,16 +576,16 @@ end
 --- `then_do` is given that directory, to move the test's input or stop it. What the run said, and whether it passed.
 local function run_then(tmp: string, root: string, env: {string:string}, out: string, words: {string},
                         then_do: function(string)): string, boolean
-  local fd = assert(Fs.open_write(out)):release()
+  local opened = assert(Fs.open_write(out))
   local args: mut {string} = { "test" }
   for _, word in ipairs(words) do
     args[#args + 1] = word
   end
   local started = Test.cosmic(args, { timeout_ns = Child.FOREVER,
-    cwd = root, env = env, stdout = fd, stderr = fd, process_group = true,
+    cwd = root, env = env, stdout = opened.fd, stderr = opened.fd, process_group = true,
   })
   local handle <close> = assert(Child.start(started.argv, started.options))
-  assert(Fs.close(fd))
+  assert(opened:close())
   local deadline = Clock.monotonic_ns() + 30000000000
   local found = ""
   local ended = false

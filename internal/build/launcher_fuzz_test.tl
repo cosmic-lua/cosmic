@@ -366,8 +366,8 @@ local function harm(leaf: string, damage: Damage, value: string, outside: string
     if is_file then
       assert(Fs.chmod(entry, 0x1c0))
       local fd = assert(sys.open(entry, sys.O_WRONLY | sys.O_TRUNC))
-      assert(Fs.put(fd, value))
-      assert(Fs.close(fd))
+      assert(Fs.from_fd(fd):write(value))
+      assert(sys.close(fd))
       assert(Fs.chmod(entry, 0x140))
     end
   elseif damage == "replace the entry" then
