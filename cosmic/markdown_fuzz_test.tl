@@ -13,7 +13,7 @@ Test.policy{}
 
 --- What opens or ends a construct, and what markup would need to get out of one.
 local TOKENS <const> = { "# ", "## ", "#", "`", "``", "```", "```js\n", "~~~", "*", "**", "_", "__", "~~", "[", "]", "](",
-  "](javascript:a)", "](http://a.b 't')", "(", ")", "![", "<", ">", "</p>", "<script>", "<a href='", "<http://a.b/>", "<x@y.z>",
+  "](javascript:a)", "](http://a.b 't')", "](b 't\"x=y')", "[a](javascript:a)", "(", ")", "![", "<", ">", "</p>", "<script>", "<a href='", "<http://a.b/>", "<x@y.z>",
   "javascript:", "data:", "&", "&lt;", "&#106;", "\\", "\"", "'", "> ", "- ", "* ", "1. ", "7) ", "\n", "\n\n", "|", "| a | b |\n",
   "|---|:-:|\n", "---", "===", "    ", "\t", " ", "  \n", "a", "b c", "=", "\0", "\r\n", "\xc3\xa9", "\xff", "\xc2\xa0" }
 
