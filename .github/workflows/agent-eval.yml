@@ -55,9 +55,9 @@
           default: "agent",
         },
         usd: {
-          description: "The most a round of eval/tree may spend, in dollars: 2 and 0.48 for each rep, or more",
+          description: "The most a round of eval/tree may spend, in dollars: 4 and 0.48 for each rep, or more",
           required: false,
-          default: "4",
+          default: "6",
         },
       },
     },

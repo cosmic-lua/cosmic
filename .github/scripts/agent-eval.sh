@@ -78,11 +78,11 @@ own_reps() {
   echo $(((EVAL_REPS + ${EVAL_PART#*/} - ${EVAL_PART%/*}) / ${EVAL_PART#*/}))
 }
 
-# This job's share of the round's dollars, rounded down: RUN_USD, which a run holds back while it is under way, and of
-# what all jobs leave after that, as much as it has of the reps.
+# This job's share of the round's dollars, rounded down: RUN_USD twice, as its two runs under way hold it back, and of
+# what all jobs leave after that, as much as it has of the reps. With less, a job makes one run at a time.
 share() {
-  awk "BEGIN { all = $EVAL_USD - $EVAL_JOBS * $RUN_USD
-    printf \"%.4f\", int(($RUN_USD + all * $(own_reps) / ($EVAL_PAIRS * $EVAL_REPS)) * 10000) / 10000 }"
+  awk "BEGIN { all = $EVAL_USD - $EVAL_JOBS * 2 * $RUN_USD
+    printf \"%.4f\", int((2 * $RUN_USD + all * $(own_reps) / ($EVAL_PAIRS * $EVAL_REPS)) * 10000) / 10000 }"
 }
 
 case "${1-}" in
@@ -175,7 +175,7 @@ tree-prepare)
   # What an earlier attempt paid is not known here.
   [ "$GITHUB_RUN_ATTEMPT" = 1 ] || refuse "a re-run could pass usd: dispatch a new round"
   # A pair of tasks with two arms is 4 runs a rep.
-  need=$(awk "BEGIN { print $EVAL_JOBS * $RUN_USD + $EVAL_PAIRS * 4 * $EVAL_REPS * $EXPECT_USD }")
+  need=$(awk "BEGIN { print $EVAL_JOBS * 2 * $RUN_USD + $EVAL_PAIRS * 4 * $EVAL_REPS * $EXPECT_USD }")
   awk "BEGIN { exit !($EVAL_USD >= $need) }" || refuse "usd is too few for $EVAL_REPS reps: give $need or more"
   if [ "$(own_reps)" -eq 0 ]; then
     echo "agent-eval.sh: part $EVAL_PART of $EVAL_REPS reps is empty"
