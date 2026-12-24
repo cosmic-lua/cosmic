@@ -235,24 +235,19 @@ end
 --- refuses ([`Pipeline.review`]: in a module of the discipline its contracts and the calls it judged no rule of, in a
 --- standard-library module its stub, the generator's own refusals), each worded as a build words it. The checker's errors are
 --- refusals here: the new checker words them itself ([`internal.build.error_render`]). A declaration file is checked and
---- written nothing. In cosmic's own tree a marker whose finding is gone is refused too ([`add_stale`]).
+--- written nothing. The second value is the markers that hold more than their lines have.
 local function generated_of(compiled: build_module.Plan, pipeline: Pipeline.Built,
-                            hints?: function(): {Sqlite.Handle}, {boolean}): plan.Compiled
+                            hints?: function(): {Sqlite.Handle}, {boolean}): mut {Refusal}, {Ceilings.Spot}
   local stale: mut {Ceilings.Spot} = {}
   if not AnalysisSchema.is_declaration(compiled.kind) then
     local told = Pipeline.review(compiled, pipeline, hints, stale)
-    local refusals = syntax_read.refusals_of(told)
-    -- A template's Teal holds no marker of its author's.
-    if compiled.generated ~= true then
-      add_stale(refusals, compiled.file, compiled.source, stale)
-    end
-    return { refusals = refusals }
+    return syntax_read.refusals_of(told), stale
   end
   local build = pipeline.build
   build:lower({ compiled.path })
   local outcome = build:result(compiled.path, true)
   if outcome == nil then
-    return { refusals = {} }
+    return {}, {}
   end
   local told: mut {Driver.Told} = {}
   for _, line in ipairs(build:held(outcome, pipeline.project ~= true, nil, stale)) do
@@ -263,22 +258,25 @@ local function generated_of(compiled: build_module.Plan, pipeline: Pipeline.Buil
       told[#told + 1] = { text = ErrorRender.line(compiled.file, warning), file = compiled.file, problem = warning }
     end
   end
-  local refusals = syntax_read.refusals_of(told)
-  add_stale(refusals, compiled.file, compiled.source, stale)
-  return { refusals = refusals }
+  return syntax_read.refusals_of(told), stale
 end
 
 --- [`generated_of`] and what the modules `sites` (the document's `require`s) are refused for ([`broken`]), where `listed` says
---- which the stage lists and `written` gives the text of one.
+--- which the stage lists and `written` gives the text of one. Where neither refuses anything, a marker whose finding is gone is
+--- refused ([`add_stale`]): an error, here or in a module required, can take away the finding of a marker that is needed.
 function syntax_read.generated(compiled: build_module.Plan, pipeline: Pipeline.Built,
                                hints: function(): {Sqlite.Handle}, {boolean}, sites: {Site},
                                listed: function(name: string): boolean,
                                written: function(name: string): string?): plan.Compiled
-  local made = generated_of(compiled, pipeline, hints)
+  local refusals, stale = generated_of(compiled, pipeline, hints)
   for _, refusal in ipairs(broken(pipeline, sites, listed, written)) do
-    made.refusals[#made.refusals + 1] = refusal -- checked: view_written
+    refusals[#refusals + 1] = refusal
   end
-  return made
+  -- A template's Teal holds no marker of its author's.
+  if #refusals == 0 and not (compiled.generated == true) then
+    add_stale(refusals, compiled.file, compiled.source, stale)
+  end
+  return { refusals = refusals }
 end
 
 return syntax_read

@@ -20,6 +20,8 @@ cp "$root/vendor/wuffs/PIN" "$tree/vendor/wuffs/PIN"
 for file in write_wuffs_parsers wuffs_parsers c_tokens c/layout; do
   cp "$root/internal/build/$file.tl" "$tree/internal/build/$file.tl"
 done
+# Asked from the caller's directory, where a relative COSMIC_BOOTSTRAP is.
+release=$("$root/bin/cosmic-bootstrap")
 cd "$tree"
-COSMIC_BUILD_HOME="$stage/build" "$root/bin/cosmic-bootstrap" internal/build/write_wuffs_parsers.tl
+COSMIC_STANDALONE=0 COSMIC_BUILD_HOME="$stage/build" "$release" internal/build/write_wuffs_parsers.tl
 cp "$tree"/core/*_wuffs.h "$root/core/"

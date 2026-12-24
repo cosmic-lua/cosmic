@@ -6,7 +6,7 @@
 ---
 --- That script runs it on the pinned release, in a project it makes of this
 --- file, what it requires, core/*.wuffs and the pin: a module this requires
---- anew is named there. The paths are that project's. It needs Go, which
+--- anew is named there, and none may use what the release lacks. The paths are that project's. It needs Go, which
 --- fetches the compiler of vendor/wuffs/PIN's version and holds it to
 --- Go's checksum database.
 
