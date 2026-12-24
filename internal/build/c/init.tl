@@ -128,7 +128,7 @@ local function include_dirs(root: string, cwd: string): {string}
   local prefix = if cwd == root then "" else root .. "/" end
   local out: mut {string} = {}
   for _, dir in ipairs({
-      "core", "vendor/lua/src", "vendor/sqlite", "vendor/miniz",
+      "core", "vendor/lua/src", "vendor/sqlite",
       "vendor/aws-lc/include", "vendor/aws-lc", "vendor/wuffs/release/c", "vendor/cares/include",
       "vendor/yyjson/src", "vendor/zstd/lib",
       "vendor/sha1dc", "vendor/mimalloc/include",
@@ -234,7 +234,7 @@ local function command(root: string, zig: string, file: string, cwd: string, var
   end
   for _, word in ipairs({
       "-fno-color-diagnostics", "-std=c11", "-Wno-unused-command-line-argument",
-      "-DLUA_USE_POSIX", "-DMINIZ_NO_ZLIB_COMPATIBLE_NAMES",
+      "-DLUA_USE_POSIX",
       "-DCOSMIC_PORTABLE_REQUIRED_TARGET_MASK=UINT64_C(1)",
       "-DCOSMIC_PORTABLE_RELEASE_CONFIGURATION_ID=1",
   }) do

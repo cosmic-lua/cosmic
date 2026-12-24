@@ -451,7 +451,6 @@ pub fn build(b: *std.Build) void {
     for ([_]struct { []const u8, std.Build.LazyPath }{
         .{ "lua", vendor_sources.lua },
         .{ "sqlite", vendor_sources.sqlite },
-        .{ "miniz", vendor_sources.miniz },
         .{ "wuffs", vendor_sources.wuffs },
         .{ "cares", vendor_sources.cares },
         .{ "yyjson", vendor_sources.yyjson },
@@ -1150,7 +1149,6 @@ fn closureChecks(b: *std.Build, step: *std.Build.Step, sources: Sources) void {
         deps.addArg("-Wno-unused-command-line-argument");
         deps.addArgs(&.{
             "-DLUA_USE_POSIX",
-            "-DMINIZ_NO_ZLIB_COMPATIBLE_NAMES",
             "-DCOSMIC_TARGET_ID=1",
             "-DCOSMIC_TARGET_NAME=\"closure\"",
             "-DCOSMIC_CONFIGURATION_ID=1",
@@ -1297,11 +1295,10 @@ fn prebuiltVendor(b: *std.Build, dir: []const u8) []const std.Build.LazyPath {
 /// The include directories of the vendored libraries' public headers, which
 /// the core's own C reads to call into them, in the order a name is looked
 /// up.
-fn libraryIncludes(b: *std.Build, trees: vendor_libs.Sources) [11]std.Build.LazyPath {
+fn libraryIncludes(b: *std.Build, trees: vendor_libs.Sources) [10]std.Build.LazyPath {
     return [_]std.Build.LazyPath{
         trees.lua.path(b, "src"),
         trees.sqlite,
-        trees.miniz,
         trees.yyjson.path(b, "src"),
         trees.wuffs.path(b, "release/c"),
         trees.zstd.path(b, "lib"),
@@ -1440,7 +1437,6 @@ fn core(
     // libraries, which hold the time, are optimized together, once, before
     // any core links them ([`vendorLinked`]).
     const core_flags = own_c ++ [_][]const u8{
-        "-DMINIZ_NO_ZLIB_COMPATIBLE_NAMES",
         "-fno-lto",
     };
     // Only the core's own C is instrumented: the vendored libraries have

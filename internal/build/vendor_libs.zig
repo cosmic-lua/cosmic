@@ -269,7 +269,6 @@ pub const Sources = struct {
     sqlite: std.Build.LazyPath,
     /// SQLite's own extensions, from its source tree's ext/misc/.
     sqlite_ext: std.Build.LazyPath,
-    miniz: std.Build.LazyPath,
     wuffs: std.Build.LazyPath,
     zstd: std.Build.LazyPath,
     cares: std.Build.LazyPath,
@@ -294,7 +293,6 @@ pub fn sourcesOf(b: *std.Build, trees: []const u8) Sources {
         .lua = patched(b, trees, "lua"),
         .sqlite = patched(b, trees, "sqlite"),
         .sqlite_ext = patched(b, trees, "sqlite-ext"),
-        .miniz = patched(b, trees, "miniz"),
         .wuffs = patched(b, trees, "wuffs"),
         .zstd = patched(b, trees, "zstd"),
         .cares = patched(b, trees, "cares"),
@@ -383,7 +381,6 @@ pub fn vendorLibraries(
     const lua = sources.lua;
     const sqlite = sources.sqlite;
     const sqlite_ext = sources.sqlite_ext;
-    const miniz = sources.miniz;
     const wuffs = sources.wuffs;
     const zstd = sources.zstd;
     const cares = sources.cares;
@@ -597,22 +594,6 @@ pub fn vendorLibraries(
         .root = lua_src,
         .files = &lua_sources,
         .flags = lua_flags,
-    });
-
-    // miniz writes deflate; Wuffs reads it, so its decoder is compiled out.
-    // miniz reaches for fseeko/ftello, which are POSIX rather than C11.
-    // Its zlib-compatible aliases are off: the core calls the mz_ names,
-    // and the aliases are static wrappers every including file warns on.
-    vendorPart(b, &libraries, configuration, target, "miniz", &.{miniz}).addCSourceFiles(.{
-        .root = miniz,
-        .files = &.{"miniz.c"},
-        .flags = &.{
-            "-std=c11",
-            debug_dir,
-            "-D_XOPEN_SOURCE=700",
-            "-DMINIZ_NO_ZLIB_COMPATIBLE_NAMES",
-            "-DMINIZ_NO_INFLATE_APIS",
-        },
     });
 
     // sha1dc is SHA-1 that detects the near-collision blocks of known
@@ -890,8 +871,9 @@ pub fn emitted(b: *std.Build, compiles: []const *std.Build.Step.Compile) []const
 /// in the build directory's `vendor-libs/<target>/` and in a bundle a
 /// prerelease publishes (internal/build/vendor_libs.tl).
 pub const vendor_library_names = [_][]const u8{
-    "sqlite", "sqlite-ext", "yyjson", "simdutf",    "lua",           "miniz",      "sha1dc",
-    "wuffs",  "zstd",       "cares",  "aws-lc-ssl", "aws-lc-crypto", "aws-lc-asm", "mimalloc",
+    "sqlite", "sqlite-ext", "yyjson", "simdutf",    "lua",           "sha1dc",
+    "wuffs",  "zstd",       "cares",  "aws-lc-ssl", "aws-lc-crypto", "aws-lc-asm",
+    "mimalloc",
 };
 
 /// Hardens every C and C++ file a release core's module compiles, the
