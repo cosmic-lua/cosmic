@@ -1730,6 +1730,25 @@ local record Sqlite
   RANGE: integer
   --- A statement a handle held to queries refused ([`Handle.reads_only`]).
   AUTH: integer
+  --- A database this program may not write: a read-only handle or file.
+  READONLY: integer
+  --- A database file that could not be opened, or is not there.
+  CANTOPEN: integer
+  --- A constraint of the schema refused the write. `extended_code` says
+  --- which kind: [`Sqlite.CONSTRAINT_UNIQUE`] and the names beside it.
+  CONSTRAINT: integer
+  --- An `extended_code`: a `CHECK` of the table refused a value.
+  CONSTRAINT_CHECK: integer
+  --- An `extended_code`: a foreign key names a row that is not
+  --- there, or a row that others name was to go.
+  CONSTRAINT_FOREIGNKEY: integer
+  --- An `extended_code`: a `NOT NULL` column was given NULL.
+  CONSTRAINT_NOTNULL: integer
+  --- An `extended_code`: a row has the primary key already.
+  CONSTRAINT_PRIMARYKEY: integer
+  --- An `extended_code`: a row has the values of a `UNIQUE`
+  --- column or index already.
+  CONSTRAINT_UNIQUE: integer
 
   --- One parameter value, as a statement's `values` list holds it. An
   --- integer, a float or a string binds as itself, a string as text; a
@@ -2378,6 +2397,14 @@ Sqlite.BUSY = BUSY
 Sqlite.MISUSE = MISUSE
 Sqlite.RANGE = RANGE
 Sqlite.AUTH = 23
+Sqlite.READONLY = 8
+Sqlite.CANTOPEN = CANTOPEN
+Sqlite.CONSTRAINT = 19
+Sqlite.CONSTRAINT_CHECK = 275
+Sqlite.CONSTRAINT_FOREIGNKEY = 787
+Sqlite.CONSTRAINT_NOTNULL = 1299
+Sqlite.CONSTRAINT_PRIMARYKEY = 1555
+Sqlite.CONSTRAINT_UNIQUE = 2067
 Sqlite.version = sqlite.version
 Sqlite.NULL = sqlite.NULL
 
