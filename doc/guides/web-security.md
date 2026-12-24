@@ -221,7 +221,8 @@ guesses. [`Attempts.limiter`] counts failures per key in memory: after
 failure, and forgets the key after a success; [`Attempts.too_many`]
 returns a 429 with `Retry-After`. Read the form first and do not wait on
 anything between asking and recording, or concurrent guesses each see the
-count from before the others failed.
+count from before the others failed. [`Password.verify`] waits: record the
+failure before it, and reset the key once the password is right.
 
 The key is the choice that matters. One key for everyone stops a guesser
 however many addresses it has, but anyone can lock everyone out; it suits
@@ -401,6 +402,26 @@ cosmic test --quiet
 test: 6 tests passed
 ```
 
+## passwords
+
+Keep what [`Password.hash`] returns, never the password.
+[`Password.verify`] is true for the password it was made from, and fails
+with kind "mismatch" for another. Both take some
+tenths of a second of CPU time on purpose, a millisecond at a time, so the
+other visitors do not wait. For a name with no account, pass nil as the kept
+text: that is a mismatch too, after the same work, so its time does not tell
+which names exist. Hashes take turns, and one that would wait behind 32 others
+fails at once with kind "timeout": send a 503 for it.
+
+```teal
+local Password = require("cosmic.password")
+
+local kept = assert(Password.hash("correct horse"))
+assert(Password.verify("correct horse", kept))
+local ok, why = Password.verify("correct horse", nil)
+assert(ok == nil and why.kind == "mismatch")
+```
+
 [`Attempts.client_key`]: ../../cosmic/web/attempts.tl
 [`Attempts.limiter`]: ../../cosmic/web/attempts.tl
 [`Attempts.too_many`]: ../../cosmic/web/attempts.tl
@@ -412,5 +433,7 @@ test: 6 tests passed
 [`Csrf.middleware`]: ../../cosmic/web/csrf.tl
 [`Headers.middleware`]: ../../cosmic/web/headers.tl
 [`Htmx.head`]: ../../cosmic/web/htmx.tl
+[`Password.hash`]: ../../cosmic/password.tl
+[`Password.verify`]: ../../cosmic/password.tl
 [`Web.html`]: ../../cosmic/web/init.tl
 [`Web.safe_next`]: ../../cosmic/web/init.tl

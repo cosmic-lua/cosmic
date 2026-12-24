@@ -127,6 +127,10 @@ them.
   handshake; [`Hash.blake2s`] takes a key and a shorter digest, as its
   MACs do. quantum-safe.
 
+[`cosmic.password`] hashes passwords with scrypt (RFC 7914) at N = 2^15,
+r = 8 and p = 3, 32 MiB: cosmic's own C, so that a server can take it in
+steps, around AWS-LC's PBKDF2 of HMAC-SHA-256. quantum-safe.
+
 [`Hash.hkdf`] derives keys (RFC 5869). [`Hash.siphash`] is SipHash,
 cosmic's own C, a keyed hash for hash tables and not for
 authentication.
@@ -245,6 +249,7 @@ simulations and tests.
 [`cosmic.key`]: ../cosmic/key.tl
 [`cosmic.mcp`]: ../cosmic/mcp/init.tl
 [`cosmic.net`]: ../cosmic/net.tl
+[`cosmic.password`]: ../cosmic/password.tl
 [`cosmic.srp`]: ../cosmic/srp.tl
 [`cosmic.tailnet.noise`]: ../cosmic/tailnet/noise.tl
 [`cosmic.tailnet.wireguard`]: ../cosmic/tailnet/wireguard/init.tl
