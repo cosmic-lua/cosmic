@@ -1363,12 +1363,9 @@ static int peer_owner (int fd, bool dialed, uid_t *uid) {
   address_bytes(&there, there_bytes);
 #if defined(__linux__)
   return proc_peer(there_bytes, address_port(&there), here_bytes, address_port(&here), dialed, uid);
-#elif defined(__APPLE__)
-  (void)dialed;
-  return pcb_owner(there_bytes, address_port(&there), here_bytes, address_port(&here), uid);
 #else
   (void)dialed;
-  return ENOSYS;
+  return pcb_owner(there_bytes, address_port(&there), here_bytes, address_port(&here), uid);
 #endif
 }
 

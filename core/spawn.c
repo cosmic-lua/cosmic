@@ -2711,7 +2711,7 @@ COSMIC_SYSCALL(exit_watch, 1) {
   /* pidfd_open sets close-on-exec itself. */
   int watch = (int)syscall(SYS_pidfd_open, (pid_t)value, 0);
   if (watch < 0) return cosmic_fail(L, errno);
-#elif defined(__APPLE__)
+#else
   int watch = kqueue();
   if (watch < 0) return cosmic_fail(L, errno);
   /* A kqueue is not inherited across fork, but may be across a spawn's
@@ -2730,8 +2730,6 @@ COSMIC_SYSCALL(exit_watch, 1) {
     close(watch);
     return cosmic_fail(L, number);
   }
-#else
-  return cosmic_fail(L, ENOSYS);
 #endif
   /* Nothing between the open and its push can raise: pushing an integer
    * allocates nothing. */
@@ -2890,7 +2888,7 @@ COSMIC_SYSCALL(children, 0) {
     lua_rawseti(L, -2, ++count);
   }
   return 1;
-#elif defined(__APPLE__)
+#else
   /* libproc does not say how many children there are before it is asked.
    * So the block starts zeroed, every pid in it is a child, and one in its
    * last place asks again with a larger block. */
@@ -2919,8 +2917,6 @@ COSMIC_SYSCALL(children, 0) {
     lua_rawseti(L, -2, ++count);
   }
   return 1;
-#else
-  return cosmic_fail(L, ENOSYS);
 #endif
 }
 

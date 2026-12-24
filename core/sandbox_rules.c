@@ -2935,7 +2935,7 @@ COSMIC_SYSCALL(restrict_self, 2) {
                               partly);
   }
   return cosmic_ok(L);
-#elif defined(__APPLE__)
+#else
   /* A profile holds the whole process, every thread of it, so unlike
    * Landlock's ruleset no other thread refuses it; a child started before
    * it and a descriptor open before it are what it does not hold. */
@@ -2991,14 +2991,6 @@ COSMIC_SYSCALL(restrict_self, 2) {
                             limits_moved ? "; the process is now partly restricted" : "");
   seatbelt_held = true;
   return cosmic_ok(L);
-#else
-  (void)promise_bits;
-  (void)rlimits;
-  (void)rlimit_count;
-  (void)grant_paths;
-  (void)grant_letters;
-  (void)grant_count;
-  return cosmic_fail_effect(L, ENOSYS);
 #endif
 }
 
