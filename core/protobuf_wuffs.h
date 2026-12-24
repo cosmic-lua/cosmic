@@ -1,5 +1,5 @@
 /* The C of core/protobuf.wuffs, which core/protobuf.c includes: do not edit it;
- * `bin/cosmic internal/build/write_wuffs_parsers.tl` writes it again.
+ * [`bin/wuffs-parsers`] writes it again.
  * wuffs-c 0.4.0-alpha.13
  * sha256 523dd130f695976a6adea5c818f516163a330ec7dd5370364301a903ff268347 */
 

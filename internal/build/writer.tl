@@ -214,8 +214,9 @@ local insert_docs =
   "JOIN inputs i ON i.path = m.path " ..
   "JOIN docs d ON d.source_hash = i.source_hash ORDER BY m.path, d.ordinal"
 
---- The guide's own line of each line of the module made of a guide ([`internal.build.doctest`]) that has one, by the module: a
---- use is listed under the guide's file, so at a line of it. [`fill_doc_lines`] fills it for a write.
+--- The guide's own line of each line of the module made of a guide ([`internal.build.doctest`]) that has one, and the
+--- template's last line for the line past it where the module made of a template ends, by the module: a use is listed under
+--- the guide's or the template's file, so at a line of it. [`fill_doc_lines`] fills it for a write.
 local make_doc_lines <const> = {
   "DROP TABLE IF EXISTS temp.doc_lines",
   "CREATE TEMP TABLE doc_lines (path TEXT NOT NULL, line INTEGER NOT NULL, doc INTEGER NOT NULL, " ..
@@ -225,7 +226,7 @@ local make_doc_lines <const> = {
 --- The line of the use `r` of the module `p` in its file `i`, given [`to_doc_line`].
 local used_line <const> = "coalesce(l.doc, r.line)"
 
---- The join that finds the guide's line of the use `r`.
+--- The join that finds the line of the use `r` in the guide or the template.
 local to_doc_line <const> = "LEFT JOIN temp.doc_lines l ON l.path = p.path AND l.line = r.line"
 
 --- Whether the use is in the file at all: one that the helpers of a guide's module make is in no line of the guide.
@@ -869,16 +870,16 @@ local function find_reused(db: Sqlite.Handle): boolean
   return true
 end
 
---- Fills `temp.doc_lines` ([`make_doc_lines`]) for each planned guide, or, `reusing` a base, for each whose rows do not
---- stand in it.
+--- Fills `temp.doc_lines` ([`make_doc_lines`]) for each planned guide and template, or, `reusing` a base, for each whose
+--- rows do not stand in it.
 local function fill_doc_lines(db: Sqlite.Handle, reusing: boolean): boolean, string
   for _, statement in ipairs(make_doc_lines) do
     local ok, trouble = db:exec(statement)
     if not ok then return false, tostring(trouble) end
   end
+  local standing = if reusing then " AND p.path NOT IN " .. reused_modules else "" end
   local guides, trouble = db:rows("SELECT p.path, i.source FROM plan p JOIN inputs i ON i.path = p.path " ..
-      "WHERE i.origin = 'doctest'" .. (if reusing then " AND p.path NOT IN " .. reused_modules else "" end) ..
-      " ORDER BY p.path")
+      "WHERE i.origin = 'doctest'" .. standing .. " ORDER BY p.path")
   if guides == nil then return false, tostring(trouble) end
   for _, guide in ipairs(guides) do
     for line, doc in pairs(Doctest.doc_lines(guide:text(2))) do
@@ -887,6 +888,12 @@ local function fill_doc_lines(db: Sqlite.Handle, reusing: boolean): boolean, str
       if not ok then return false, tostring(put_trouble) end
     end
   end
+  -- Line N of a template is line N of its module, whose last statement stands after the template's last newline.
+  local newlines = "length(CAST(f.data AS TEXT)) - length(replace(CAST(f.data AS TEXT), char(10), ''))"
+  local ends, ends_trouble = db:run("INSERT INTO temp.doc_lines (path, line, doc) " ..
+      "SELECT p.path, " .. newlines .. " + 1, " .. newlines .. " FROM plan p JOIN inputs i ON i.path = p.path " ..
+      "JOIN files f ON f.path = i.file WHERE i.origin = 'template' AND substr(CAST(f.data AS TEXT), -1) = char(10)" .. standing)
+  if not ends then return false, tostring(ends_trouble) end
   return true, ""
 end
 
