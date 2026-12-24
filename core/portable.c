@@ -68,14 +68,16 @@ static uint64_t be64 (const unsigned char *p) {
   return value;
 }
 
-/* A reader of this version names the one it finds: the older format is
- * the one a program built by an earlier release has. */
-_Static_assert(COSMIC_PORTABLE_VERSION == 2, "version_error names version 2");
+/* A reader of this version names the one it finds: the older formats are
+ * the ones programs built by earlier releases have. */
+_Static_assert(COSMIC_PORTABLE_VERSION == 3, "version_error names version 3");
 static const char *version_error (uint32_t version) {
-  return version == 1
-             ? "artifact format version 1; this release reads version 2"
-             : "artifact format version is unsupported; this release reads "
-               "version 2";
+  switch (version) {
+    case 1: return "artifact format version 1; this release reads version 3";
+    case 2: return "artifact format version 2; this release reads version 3";
+    default:
+    return "artifact format version is unsupported; this release reads version 3";
+  }
 }
 
 static bool range_ends_at_or_before (uint64_t offset, uint64_t length,
@@ -136,7 +138,8 @@ static bool decode_blocks (int fd, const char *trailer_magic, uint64_t first_cor
   if (file_length > (uint64_t)INT64_MAX)
     return reject(out, error, "artifact is too large");
   if (file_length < first_core + COSMIC_PORTABLE_MANIFEST_LENGTH +
-                        SQLITE_HEADER_LENGTH + COSMIC_PORTABLE_TRAILER_LENGTH)
+                        SQLITE_HEADER_LENGTH + COSMIC_PORTABLE_SHA256_LENGTH +
+                        COSMIC_PORTABLE_TRAILER_LENGTH)
     return reject(out, error, "artifact is truncated");
   uint64_t trailer_offset = file_length - COSMIC_PORTABLE_TRAILER_LENGTH;
   if (!cosmic_read_at(fd, trailer, sizeof trailer, trailer_offset))
@@ -158,10 +161,12 @@ static bool decode_blocks (int fd, const char *trailer_magic, uint64_t first_cor
       decoded->manifest_offset + decoded->manifest_length !=
           decoded->database_offset)
     return reject(out, error, "manifest range differs from database offset");
+  /* The file's own digest lies between the two; no start reads it. */
+  uint64_t digest_offset = trailer_offset - COSMIC_PORTABLE_SHA256_LENGTH;
   if (!range_ends_at_or_before(decoded->database_offset,
-                               decoded->database_length, trailer_offset) ||
-      decoded->database_offset + decoded->database_length != trailer_offset)
-    return reject(out, error, "database range differs from trailer offset");
+                               decoded->database_length, digest_offset) ||
+      decoded->database_offset + decoded->database_length != digest_offset)
+    return reject(out, error, "database range differs from digest offset");
   if (decoded->manifest_offset < first_core ||
       decoded->manifest_offset % COSMIC_PORTABLE_CORE_ALIGNMENT != 0)
     return reject(out, error, "manifest offset is not aligned after the cores");

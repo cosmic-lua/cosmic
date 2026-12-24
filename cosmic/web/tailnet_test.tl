@@ -6,6 +6,7 @@ local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local H2 = require("cosmic.http.h2")
 local Testing = require("cosmic.clock.testing")
+local Headers = require("cosmic.web.headers")
 local type Json = require("cosmic.json")
 local Net = require("cosmic.net")
 local Passage = require("cosmic.net.passage")
@@ -187,6 +188,43 @@ local function test_a_cross_site_get_does_not_borrow_the_identity()
   local open = Web.test_client(app_of(seen, { whois = stand_in(seen), required = false }))
   local anonymous = open:get("/", { peer = Net.tcp("192.0.2.7", 1), headers = stream("cross-site") })
   assert(anonymous.status == 200 and anonymous.body == "nobody", "no identity, nothing to borrow")
+end
+
+--- A browser sends no `Sec-Fetch-` header over plain http, so the reply
+--- itself keeps another site from showing it in a frame.
+local function test_a_reply_with_an_identity_is_not_framed_by_another_site()
+  local seen = new_seen()
+  local shared = Web.text("shared")
+  local app = Web.app{
+    middleware = { Web.tailnet{ whois = stand_in(seen), required = false } },
+    routes = {
+      Web.get("/", function(_: Web.Request): Web.Response return shared end),
+      Web.get("/own", function(_: Web.Request): Web.Response
+        return Web.text("own", { headers = { ["x-frame-options"] = "DENY" } })
+      end),
+    },
+  }
+  local client = Web.test_client(app)
+  local will = Net.tcp("100.64.0.2", 50123)
+  assert(client:get("/", { peer = will }).headers["x-frame-options"] == "SAMEORIGIN")
+  assert(client:get("/missing", { peer = will }).headers["x-frame-options"] == "SAMEORIGIN", "an error page too")
+  assert(client:get("/own", { peer = will }).headers["x-frame-options"] == "DENY", "the app's own header stays")
+  assert(client:get("/", { peer = Net.tcp("192.0.2.7", 1) }).headers["x-frame-options"] == nil,
+    "no identity, nothing to borrow, and the shared response is not changed")
+  local tailnet = Web.tailnet{ whois = stand_in(seen) }
+  for _, option in ipairs({ "DENY", "" }) do
+    local around = Web.test_client(Web.app{
+      middleware = { Headers.middleware{ frame_options = option }, tailnet }, routes = app.spec.routes })
+    assert((around:get("/", { peer = will }).headers["x-frame-options"] or "") == option, "the headers around decide")
+  end
+  -- A route's own headers miss the error page of its handler, which is made further out.
+  local within = Web.test_client(Web.app{ middleware = { tailnet }, routes = {
+    Web.get("/", function(_: Web.Request): Web.Response return shared end, { middleware = { Headers.middleware{} } }),
+    Web.get("/gone", function(_: Web.Request): Web.Response return Web.abort(404) end,
+      { middleware = { Headers.middleware{} } }),
+  } })
+  assert(within:get("/", { peer = will }).headers["x-frame-options"] == "DENY")
+  assert(within:get("/gone", { peer = will }).headers["x-frame-options"] == "SAMEORIGIN")
 end
 
 --- A name that ends in the root's dot is the same name, for the Host and

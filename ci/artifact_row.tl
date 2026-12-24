@@ -5,6 +5,7 @@
 --- This project cannot require internal/build/artifact.tl, so the artifact is read apart at its trailer here.
 
 local Fs = require("cosmic.fs")
+local Hash = require("cosmic.hash")
 local Sqlite = require("cosmic.sqlite")
 
 --- An artifact read apart: everything ahead of its database (`head`), the trailer's fields, and the database.
@@ -24,6 +25,11 @@ end
 
 local trailer_length <const> = 48
 
+--- The bytes between the database and the trailer: the SHA-256 of all ahead of it, since version 3.
+local function digest_length(version: integer): integer
+  return if version < 3 then 0 else 32 end
+end
+
 --- `bytes`, an artifact, read apart at its trailer. Raises where it is none.
 function ArtifactRow.apart(bytes: string): Apart
   local at = #bytes - trailer_length + 1
@@ -31,7 +37,7 @@ function ArtifactRow.apart(bytes: string): Apart
   assert(magic == "CosmicT1" or magic == "CosmicH1", "no artifact trailer")
   local version, length, manifest_offset, manifest_length, database_offset, database_length =
     string.unpack(">I4I4I8I8I8I8", bytes, at + 8)
-  assert(length == trailer_length and database_offset + database_length == #bytes - trailer_length,
+  assert(length == trailer_length and database_offset + database_length == #bytes - trailer_length - digest_length(version),
     "the artifact trailer's ranges do not fit the file")
   return { head = bytes:sub(1, database_offset), magic = magic, version = version, length = length,
     manifest_offset = manifest_offset, manifest_length = manifest_length,
@@ -60,6 +66,11 @@ end
 --- `released_as` row, which names the release the bytes are.
 function ArtifactRow.with(bytes: string, scratch: string, built_from: string?, release?: string): string
   local parts = ArtifactRow.apart(bytes)
+  -- A digest written over damage would hide it.
+  local body = #parts.head + #parts.database
+  local closing = digest_length(parts.version)
+  assert(closing == 0 or bytes:sub(body + 1, body + closing) == Hash.sha256(bytes:sub(1, body)),
+    "the artifact's bytes do not match the digest it carries")
   assert(Fs.write(scratch, parts.database))
   local db = assert(Sqlite.open(scratch, { writable = true }))
   if built_from == nil then
@@ -84,7 +95,8 @@ function ArtifactRow.with(bytes: string, scratch: string, built_from: string?, r
     database:sub(97)
   local trailer = parts.magic .. string.pack(">I4I4I8I8I8I8", parts.version, parts.length,
     parts.manifest_offset, parts.manifest_length, #parts.head, #database)
-  return parts.head .. database .. trailer
+  local rewritten = parts.head .. database
+  return rewritten .. (if closing > 0 then Hash.sha256(rewritten) else "" end) .. trailer
 end
 
 return ArtifactRow

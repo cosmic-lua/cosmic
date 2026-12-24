@@ -9,7 +9,7 @@ local record launcher
 end
 
 local template = [=[#!/bin/sh
-# Cosmic portable artifact format v2.
+# Cosmic portable artifact format v3.
 #
 # The directory containing the managed cache leaf is the trust boundary: it
 # must be controlled by this user, or be a sticky temp directory. The launcher,
