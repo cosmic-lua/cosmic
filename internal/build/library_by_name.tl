@@ -4,7 +4,8 @@
 
 local record LibraryByName
   --- Those the core requires, of any program: [`cosmic.errors`] for an uncaught error's guidance (core/main.c), and
-  --- [`cosmic.removed`] for what a removed name became (core/surface.c).
+  --- [`cosmic.removed`] for what a removed name became (core/surface.c). It requires [`cosmic.failure`] by name too
+  --- (core/fail.h), which the first requires.
   ASKED: {string}
 
   --- The module [`cosmic.child`] runs as a program of its own, for a child that is held to its connections: the relay

@@ -606,7 +606,7 @@ end
 --- The database one executable carries, as bytes: the project's own
 --- projection at `project` joined with what the running binary holds
 --- that a program needs at run time -- the `cosmic.*` modules it requires,
---- directly or not ([`keep_required_library`]), every declaration, the
+--- directly or not, or all of them ([`keep_required_library`]), every declaration, the
 --- error catalog of those modules, the time zones -- the project's
 --- documentation that its users read ([`documented_modules`]), the bill of
 --- materials it ships under, and `main` naming the module the

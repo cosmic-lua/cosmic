@@ -254,7 +254,8 @@ local function test_a_program_carries_the_library_it_requires(tmp: string)
 end
 
 --- A module of the standard library that another names in a string alone, and so may start by it, is known here:
---- where it is started, internal/build/library_by_name.tl must name it, or a built program lacks it.
+--- where it is started, internal/build/library_by_name.tl must name it or a
+--- module that requires it, or a built program lacks it.
 local function test_each_library_module_named_by_a_string_is_known()
   local known: {string: string} = {
     ["cosmic.child.hold internal.cosmic.relay_credential_main"] = "started",

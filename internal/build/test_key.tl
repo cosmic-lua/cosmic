@@ -403,7 +403,7 @@ local harness_alone <const>: {string} = { "cosmic.child", "cosmic.child.hold", "
 --- holds) moves only the keys of tests whose closure holds it: bump the epoch where the fault could
 --- have kept a wrong verdict.
 local key_roots <const>: {string} = { "internal.build.declared_key", "internal.build.shared_verdicts",
-  "internal.build.host_requires", "internal.build.lua_tail" }
+  "internal.build.host_requires", "internal.build.library_by_name", "internal.build.lua_tail" }
 local key_own <const>: {string} = { "internal.build.test_key", "internal.build.stamp" }
 
 --- The module that holds the epoch, which every key holds beside the
