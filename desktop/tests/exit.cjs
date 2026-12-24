@@ -20,7 +20,7 @@ const L=require('./lib.cjs'),fs=require('fs'),assert=require('assert');
  await p.route('**/key?v=151',async r=>{await p.waitForTimeout(1500);await r.fulfill({headers:{'access-control-allow-origin':'*'},json:{publicKey:ckey}})});
  await p.evaluate(h=>{location.hash=h},`#auth-key=${AUTH}&login-server=http://127.0.0.1:8080`);await join.waitFor();await p.waitForTimeout(1200);await press(join);await p.waitForTimeout(300);
  await p.evaluate(()=>[...document.querySelectorAll('.window')].find(w=>/Join a tailnet/.test(w.querySelector('h2').textContent)).querySelector('.close').click());await p.waitForTimeout(4000);
- assert.equal(await p.evaluate(async()=>(await tab.hello()).control),'');assert.match(await t.who(),/^ \|/);await p.unroute('**/key?v=151');
+ assert.equal(await p.evaluate(async()=>(await tab.cosmic("hello")).control),'');assert.match(await t.who(),/^ \|/);await p.unroute('**/key?v=151');
  // What is no such link.
  for(const [hash,why] of [['#auth-key=a b','its key is no key'],[`#auth-key=${AUTH}&login-server=http://evil.example`,'no https address'],[`#auth-key=${AUTH}&login-server=https://a.example/x`,'no https address'],[`#x&auth-key=${AUTH}&control-key=1`,'is no key']]){
   await p.evaluate(h=>{location.hash=h},hash);await p.waitForTimeout(300);assert((await said()).includes(why),hash+': '+await said());assert.equal(p.url(),base);await shut();await p.waitForTimeout(100);}
