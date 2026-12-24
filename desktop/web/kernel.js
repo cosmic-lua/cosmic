@@ -66,8 +66,9 @@ export class Kernel {
   }
 
   /** Starts `cosmic` with `words`. `out(bytes, fd)` takes what it prints, and `parent` the stream of a program that started it.
-   *  `serve(kind, rest, to, on)` answers the streams that only a terminal's shell opens, and says whether it did. */
-  start(words, {out, parent, serve, env: own = {}, agent = false}) {
+   *  `serve(kind, rest, to, on)` answers the streams that only a terminal's shell opens, and says whether it did.
+   *  `draws`: the columns and rows of the terminal that shows what it prints, which draws pictures. */
+  start(words, {out, parent, serve, env: own = {}, agent = false, draws}) {
     const worker = new Worker(new URL('program.js', import.meta.url), {type: 'module'}), waiting = [], children = new Map(), closers = new Map();
     let finish, live = false, over = false;
     const missed = [];
@@ -119,7 +120,7 @@ export class Kernel {
     };
     Promise.all([this.loading(), this.home(), this.cosmic('hello')]).then(([module, files, {openrouter}]) => {
       if (over) return;
-      const env = {HOME: '/root', PWD: '/home/tab', TMPDIR: '/tmp', PATH: '/bin', LANG: 'C.UTF-8', COSMIC_BUILD_CACHE: '0', ...(openrouter ? {OPENROUTER_API_KEY: KEPT_KEY, COSMIC_AGENT_PROVIDER: 'openrouter'} : {}), ...own};
+      const env = {HOME: '/root', PWD: '/home/tab', TMPDIR: '/tmp', PATH: '/bin', LANG: 'C.UTF-8', COSMIC_BUILD_CACHE: '0', ...(openrouter ? {OPENROUTER_API_KEY: KEPT_KEY, COSMIC_AGENT_PROVIDER: 'openrouter'} : {}), ...own, ...(draws ? {TERM_PROGRAM: 'cosmic', COLUMNS: String(draws.columns), LINES: String(draws.rows)} : {})};
       worker.postMessage({module, args: ['cosmic', ...words], env, files});
       live = true;
       if (missed.length) worker.postMessage({changes: missed});

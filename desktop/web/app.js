@@ -7,6 +7,7 @@ import {SAMPLES} from './samples.js';
 import {Hints, MOTD} from './hints.js';
 import {SCENES} from './scenes.js';
 import {sky} from './stars.js';
+import {dropping, raster} from './drop.js';
 
 const $ = id => document.getElementById(id);
 if (top !== self) { document.body.textContent = 'This page does not run in a frame.'; throw new Error('framed'); }
@@ -142,7 +143,7 @@ const tab = {
   busy, write: (path, bytes) => kernel.write(path, bytes), remove: path => kernel.remove(path),
   async open(what) {
     const path = what.replace(/^(\.?\/)+/, '');
-    browse((await tab.files()).some(file => file.path === path) ? 'tab:/' + encodeURIComponent(path) : what);
+    if ((await tab.files()).some(file => file.path === path)) await view(path); else browse(what);
   },
   /** Whether messages may come to the terminals; `on` sets it. */
   async messages(on) { if (on !== undefined) { hints.seen[on ? 'delete' : 'add']('mute'); await told(); } return !hints.seen.has('mute'); },
@@ -472,9 +473,19 @@ function files() {
     const files = await tab.files();
     table(w.body, files.map(f => [f.path, `${f.size.toLocaleString()} bytes`, false,
       ...(/^text|json|javascript/.test(f.type) ? [['Edit', () => edit(f.path)]] : []),
-      ['View', () => browse('tab:/' + encodeURIComponent(f.path))]]), 'No files yet. The Guide has programs that make some, or type: echo Hello > hello.txt');
+      ['View', () => view(f.path)]]), 'No files yet. The Guide has programs that make some, or type: echo Hello > hello.txt');
   };
   w.draw();
+}
+/** Shows the file `path` in a window: a picture as it is, and anything else, SVG too, as a page in a frame of its own. */
+async function view(path) {
+  const bytes = await tab.read(path), type = raster(bytes);
+  if (!type) return browse('tab:/' + encodeURIComponent(path));
+  const image = el('img', null, {className: 'picture', alt: path, src: `data:${type};base64,${to64(bytes)}`});
+  const good = await image.decode().then(() => true, () => false);
+  const desk = $('desk'), most = Math.min(1, desk.clientWidth * .7 / image.naturalWidth, desk.clientHeight * .7 / image.naturalHeight);
+  const w = show('picture ' + path, good ? `${path}  ${image.naturalWidth} × ${image.naturalHeight}` : path, Math.max(280, image.naturalWidth * most + 2), Math.max(160, image.naturalHeight * most + 39));
+  w.body.replaceChildren(good ? image : el('p', 'This picture is damaged, or too large to show.', {className: 'empty'}));
 }
 async function edit(path, draft) {
   const w = show('edit ' + path, path, 480, 340);
@@ -717,6 +728,12 @@ async function land() {
   await desktop();
 }
 land().catch(error => splash('The tab did not start', error.message, 'Load again', () => location.reload(), true));
+
+dropping({
+  ready: () => Boolean(hints) && $('gate').hidden, taken: async () => (await cosmic('files')).files.map(file => file.path), write: tab.write, view,
+  terminal: node => [...windows.values()].find(w => w.terminal && w.node.contains(node))?.terminal,
+  files: () => open('files'), refused: text => { note(text); open('log'); },
+});
 
 // A test drives the page through this, on the loopback alone.
 if (LOCAL) self.tab = {cosmic, browse, open, kernel, front: () => shellWindow().terminal};
