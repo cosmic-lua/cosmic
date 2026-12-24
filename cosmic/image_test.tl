@@ -211,9 +211,11 @@ local function test_info_gives_the_orientation_a_jpegs_exif_names()
   end
   -- An APP1 of XMP comes before or after it.
   local xmp = "http://ns.adobe.com/xap/1.0/\0<x/>"
-  local both = with_app1(xmp)
-  both = both:sub(1, 2) .. with_app1(exif(">", 6)):sub(3, 2 + 4 + #exif(">", 6)) .. both:sub(3)
-  assert(assert(Image.info(both)).orientation == 6)
+  local turned = exif(">", 6)
+  for _, pair in ipairs({ { xmp, turned }, { turned, xmp } }) do
+    local first, second = with_app1(assert(pair[1])), with_app1(assert(pair[2]))
+    assert(assert(Image.info(first:sub(1, 6 + #assert(pair[1])) .. second:sub(3))).orientation == 6)
+  end
   -- A directory past the end, and the largest offset.
   for _, at in ipairs({ 200, 0xffffffff }) do
     assert(assert(Image.info(with_app1("Exif\0\0II\42\0" .. string.pack("<I4", at)))).orientation == nil)

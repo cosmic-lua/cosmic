@@ -512,8 +512,8 @@ end
 
 --- Every honest-return failure inside the function body `body` that carries literal text: `return nil, ...` (a value)
 --- and `return false, ...` (an effect) alike, then `return refuse(...)`, its text after `lead` (the `prefix: ` of the
---- chunk's [`Failure.refuser`], or ""), each read through the functions `said_by` knows. Searches the whole body, nested blocks included, but never crosses into a
---- function declared inside it.
+--- chunk's [`Failure.refuser`], or ""), each read through the functions `said_by` knows. Searches the whole
+--- body, nested blocks included, but never crosses into a function declared inside it.
 local function catalog_in_body(chunk: Ast.Chunk, body: Ast.Block, symbol: string, lead: string,
                                said_by: function(Ast.Name): Ast.Exp?): {Analyzer.CatalogEntry}
   local out: mut {Analyzer.CatalogEntry} = {}

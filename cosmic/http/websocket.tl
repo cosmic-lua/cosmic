@@ -49,6 +49,7 @@ local Clock = require("cosmic.clock")
 local type Server = require("cosmic.http.server")
 local Tls = require("cosmic.tls")
 local Url = require("cosmic.url")
+local Waits = require("internal.cosmic.waits")
 local raw = require("internal.cosmic.text")
 
 --- What kind a [`Message`] is.
@@ -229,10 +230,12 @@ local class Socket
   end
 
   --- Internal: closes the connection as `shut` does, and waits until the task whose close went first is over with it. Nil
-  --- and why where this task is cancelled first.
+  --- and why where this task is cancelled first. It waits for no other where no wait can be, as in a `<close>` handler of a
+  --- task being killed: that other task ends the connection.
   function shut_whole(self): (true) | (nil, Failure)
     self:shut()
-    while not self.close_over do
+    local parks = Waits.parks
+    while not self.close_over and parks ~= nil and parks() do
       local ok, why = self:hearing():wait()
       if not ok then return nil, why end
     end
@@ -720,11 +723,12 @@ local class Socket
   --- go first, then the close frame. Then it waits as long as the socket's
   --- `timeout_ns` for the peer's close, dropping what comes before it (or
   --- for the task receiving to read it), and closes the connection. True
-  --- where it was already closed, once a close that another task is in is
-  --- over. Nil and a [`Failure`] where the close
-  --- frame could not be sent or the peer did not answer in time; the
-  --- connection is closed all the same. A code no close frame may carry,
-  --- and a bad reason, raise.
+  --- where it was already closed. Where another task is closing the
+  --- connection, it returns once that is over; cancelled first, it gives
+  --- nil and a [`Failure`] of kind "cancelled", and the other task goes on.
+  --- Nil and a [`Failure`] where the close frame could not be sent or the
+  --- peer did not answer in time; the connection is closed all the same. A
+  --- code no close frame may carry, and a bad reason, raise.
   function close(self, code?: integer, reason?: string): (true) | (nil, Failure)
     code = code or 1000
     reason = reason or ""

@@ -4,6 +4,7 @@
 --- (cosmic/fuzz.tl).
 
 local Clock = require("cosmic.clock")
+local Defer = require("cosmic.defer")
 local Failure = require("cosmic.failure")
 local Fuzz = require("cosmic.fuzz")
 local Hash = require("cosmic.hash")
@@ -490,7 +491,8 @@ local function test_a_close_returns_once_the_connection_is_closed()
 end
 
 --- A close asked for while the task receiving is inside a slow close of the connection returns once that is over, by its
---- end or by a kill of that task; one that is cancelled does not wait for it.
+--- end or by a kill of that task; one that is cancelled does not wait for it, and nor does one in a `<close>` handler of
+--- a task being killed, which cannot.
 local function test_a_close_waits_for_the_close_another_task_is_in()
   local _time <close> = HeldClock.hold()
   for _, how in ipairs({ "ends", "killed", "cancelled" }) do
@@ -515,6 +517,28 @@ local function test_a_close_waits_for_the_close_another_task_is_in()
       assert(closing:join(Clock.seconds(1)))
     end)
   end
+end
+
+--- The last case of the test above: the kill returns, and the other task's close goes on to its end.
+local function test_a_close_in_a_killed_tasks_cleanup_waits_for_no_other()
+  local _time <close> = HeldClock.hold()
+  local stream = peer("\x88\x80\0\0\0\0", { 6 })
+  local ws = WebSocket.over(stream, "server")
+  stream.ending = function() assert(Clock.sleep(Clock.ms(200))) end
+  local cleaned = false
+  Poll.run(function()
+    local reading = Poll.spawn(function() local _, _ = ws:receive() end)
+    local held = Poll.spawn(function()
+      local _over <close> = Defer.new(function() cleaned = ws:close() == true end)
+      assert(Clock.sleep(Clock.seconds(1)))
+    end)
+    assert(Clock.sleep(Clock.ms(50)))
+    assert(ws.closed and not stream.closed)
+    held:kill()
+    assert(cleaned and not stream.closed)
+    assert(reading:join(Clock.seconds(1)))
+    assert(stream.closed)
+  end)
 end
 
 --- Where the close frame cannot be written, each of two closes says so.
