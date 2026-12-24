@@ -110,7 +110,6 @@ local Response = require("cosmic.web.response")
 local Session = require("cosmic.web.session")
 local Types = require("cosmic.web.types")
 local Url = require("cosmic.url")
-local Share = require("internal.cosmic.web_share")
 
 local record Oidc
   --- Who logged in: see [`cosmic.web.identity.Oidc`].
@@ -682,7 +681,7 @@ function Oidc.middleware(opts: Oidc.Options): Types.Middleware
     -- Nothing waits between asking and counting, and an address counts its
     -- trades under way, so that trades waiting on the provider count too.
     -- An IPv6 client counts by its /64, or one host has an address for each trade.
-    local address = Share.client_key(req) or (if req.client ~= nil then req.client.host else "-" end)
+    local address = Attempts.client_key(req)
     local wait_ns = math.max(by_address:wait_ns(address), failed_by_address:wait_ns(address),
       everyone:wait_ns(""))
     if wait_ns == 0 and (trading[address] or 0) >= FAILURES_PER_ADDRESS then
