@@ -1,7 +1,8 @@
 --- Where a [`cosmic.tailnet`] node keeps what it must find again when
 --- it starts once more: its machine key and its node key, the URL of the
 --- control server it registered with, as Go's `tsnet` keeps them in its
---- `ipn.StateStore`. A store holds strings by name.
+--- `ipn.StateStore`. A store holds strings by name, and takes any name:
+--- a node key that control has yet to register is kept under one of its own.
 ---
 ---     local store = Store.dir("/var/lib/worker/tailnet")
 ---     assert(store:write("example", "kept"))

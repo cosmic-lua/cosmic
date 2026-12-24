@@ -2134,6 +2134,69 @@ local function test_up_that_times_out_waiting_for_the_map_closes_the_node()
   end)
 end
 
+--- A store that fails to keep the registered node key while `stopping`.
+local class StoppingStore is Store.State
+  kept: Store.State
+  mut stopping: boolean
+
+  function read(self, name: string): (string | false) | (nil, Failure)
+    return self.kept:read(name)
+  end
+
+  function write(self, name: string, value: string): (true) | (nil, Failure)
+    if self.stopping and name == "node" then return nil, Failure.new("the power went") end
+    return self.kept:write(name, value)
+  end
+end
+
+--- A node that stops once control registered it, before it kept that,
+--- is the same node when it starts again: so is one whose key was being
+--- replaced.
+local function test_a_node_stopped_as_it_registers_is_the_same_node()
+  local world = new_world()
+  local state: StoppingStore = { kept = Store.memory(), stopping = true }
+  local function starts(): string?
+    local key: string? = nil
+    Poll.run(function()
+      local a = Tailnet.start(options(world, "a", 1, { state = state }), WAIT)
+      if a ~= nil then
+        key = assert(a:netmap()).node_key
+        a:close()
+      end
+    end)
+    return key
+  end
+  assert(starts() == nil)
+  assert(#world.known == 1)
+  local first = world.known[1]!.key
+  state.stopping = false
+  assert(starts() == first and #world.known == 1, tostring(#world.known))
+  -- Control expires the key, and the node stops as it registers the next.
+  world.expired[first] = true
+  state.stopping = true
+  assert(starts() == nil)
+  local second = world.known[1]!.key
+  assert(second ~= first)
+  state.stopping = false
+  assert(starts() == second and #world.known == 1, tostring(#world.known))
+  -- Control expires that one too, and a person takes the expiry back before the next is registered.
+  world.expired[second] = true
+  world.refuse_renewals = 1
+  assert(starts() == nil)
+  world.expired[second] = nil
+  assert(starts() == second and #world.known == 1, tostring(#world.known))
+  -- The node stops as it registers a third key, and that one expires too before it starts again.
+  world.expired[second] = true
+  state.stopping = true
+  assert(starts() == nil)
+  local third = world.known[1]!.key
+  assert(third ~= second)
+  world.expired[third] = true
+  state.stopping = false
+  local fourth = starts()
+  assert(fourth ~= nil and fourth ~= third and fourth == world.known[1]!.key and #world.known == 1, tostring(fourth))
+end
+
 --- A node key registered with one control server is not used with
 --- another: the node registers anew there, with a new key.
 local function test_a_stored_node_key_is_for_its_control_server_alone(tmp: string)
