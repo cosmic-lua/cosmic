@@ -388,7 +388,8 @@ static int frames_next (lua_State *L) {
   if (status.repr == wuffs_base__note__end_of_data &&
       wuffs_base__image_decoder__num_decoded_frames(c->decoder) > 0) {
     lua_pushboolean(L, false);
-    return 1;
+    lua_pushinteger(L, 0);
+    return 2;
   }
   if (status.repr == NULL) {
     if (!frames_turn(f, wuffs_base__frame_config__bounds(&config),
