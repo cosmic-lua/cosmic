@@ -198,6 +198,11 @@ local record Scopes
     global_writes: {string: {integer}}
     --- Every error, in source order.
     errors: {Error}
+    --- The functions that return a value, past a lone call, and declare no return list, by the id of each one's [`Ast.Fn`](lang.ast) or
+    --- method, and by the id of the binding of a local one; and the name of each such member of a declaration. What a call
+    --- of one answers is not known, and the missing list is the one mistake to tell.
+    unlisted: {integer: boolean}
+    unlisted_members: {string: boolean}
   end
 
   --- Resolves the names of `chunk`, which is the parse of a source named
@@ -301,6 +306,10 @@ local record State
   mut globals: {string: {integer}}
   mut global_writes: {string: {integer}}
   mut errors: mut {Scopes.Error}
+  mut unlisted: mut {integer: boolean}
+  mut unlisted_members: mut {string: boolean}
+  --- Whether a `return` of the function being walked gives a value.
+  mut returning: boolean
   mut unknown: mut {Unknown}
   --- How many nearest-name searches have been made; they stop at `GUESSES`, where a run with no globals begins.
   mut guessed: integer
@@ -345,7 +354,7 @@ local NO_TOKENS <const>: Lexer.Tokens = Lexer.lex("", "").tokens
 local S: State = { -- checked: literal_missing
   tokens = NO_TOKENS, filename = "", declared = {}, visible = {}, names = {}, marks = {}, ends = {}, frames = {},
   loop_parent = {}, loop_level = {}, vars = {}, list = {}, resolved = {}, globals = {}, global_writes = {},
-  errors = {}, unknown = {}, guessed = 0, assign_end = 0, write_end = {}, write_loop = {}, captured = {},
+  errors = {}, unlisted = {}, unlisted_members = {}, returning = false, unknown = {}, guessed = 0, assign_end = 0, write_end = {}, write_loop = {}, captured = {},
   made = {}, entry_of = {}, spine = {}, top = 0, defer = false, pending = {}, own = nil, floor = math.maxinteger,
   enclosing = {}, nested_types = {},
 }
@@ -358,6 +367,7 @@ local function reset(tokens: Lexer.Tokens, name: string, declared: {string: Scop
   S.loop_parent, S.loop_level = {}, {}
   S.vars, S.list, S.resolved, S.globals, S.global_writes = {}, {}, {}, {}, {}
   S.errors, S.unknown, S.guessed, S.params, S.assign_end = {}, {}, 0, nil, 0
+  S.unlisted, S.unlisted_members, S.returning = {}, {}, false
   S.write_end, S.write_loop, S.captured, S.made, S.entry_of = {}, {}, {}, {}, {}
   S.spine, S.top, S.global_names, S.defer, S.pending, S.own = {}, 0, nil, false, {}, nil
   S.floor = math.maxinteger
@@ -1002,7 +1012,11 @@ local function walk_function(id: integer, last: integer, params: {Ast.Param}, re
   end
   S.own = nil
   S.defer = false
+  local returning = S.returning
+  S.returning = false
   stats(body.stats)
+  if S.returning and rets == nil then S.unlisted[id] = true end
+  S.returning = returning
   S.defer = deferring
   close()
   pop_frame()
@@ -1175,6 +1189,10 @@ local function stat_local(s: Ast.Local)
       copy = value
     end
     local v = declare(b, "local", s.last + 1, true, copy, is_global) -- checked: nil_not_allowed
+    if b ~= nil and value ~= nil and ((value.kind == "FunctionLit" and S.unlisted[value.fn.id] == true) or
+        (value.kind == "Name" and value.binding ~= nil and S.unlisted[value.binding!] == true)) then
+      S.unlisted[b.id] = true
+    end
     if #bindings == 1 and #values == 1 then
       v.module = required(value) -- checked: field_fixed
       -- Offered as the fix only where the chain starts at a module or a type.
@@ -1291,6 +1309,7 @@ typedecl = function(d: Ast.Node, nested: boolean) -- checked: not_assigned
       walk_typeparams(m.typeparams)
       S.defer = deferring_method
       walk_function(m.id, m.last, m.params, m.rets, m.body, nil)
+      if S.unlisted[m.id] == true then S.unlisted_members[m.name.name] = true end
       close()
     elseif KINDS[m.kind] ~= nil then
       typedecl(m, true)
@@ -1315,6 +1334,8 @@ local function stat_function(s: Ast.Function)
     colon = S.tokens.text[path[2].first - 1] == ":" -- checked: nil_not_allowed
   end
   walk_fn(s.fn, s.typeparams, colon and s or nil) -- checked: and_ternary
+  local named = path[#path]
+  if named ~= nil and S.unlisted[s.fn.id] == true then S.unlisted_members[named.text] = true end
 end
 
 local function stat_if(s: Ast.If)
@@ -1370,10 +1391,16 @@ stat = function(s: Ast.Stat)
     S.own = own
     walk_fn(s.fn, s.typeparams, nil)
     S.own = nil
+    if S.unlisted[s.fn.id] == true then S.unlisted[s.name.id] = true end
   elseif (s.kind == "Function") then
     stat_function(s)
   elseif (s.kind == "Return") then
     walk_exps(s.values)
+    -- One call alone may answer nothing: `return done()` ends a function that returns no value too.
+    local only = s.values[1]
+    if only ~= nil and (#s.values > 1 or (only.kind ~= "Call" and only.kind ~= "MethodCall")) then
+      S.returning = true
+    end
   elseif (s.kind == "Do") then
     walk_block(s.body)
   elseif (s.kind == "If") then
@@ -1579,6 +1606,7 @@ function Scopes.build(chunk: Ast.Chunk, name: string, declared: {string: Scopes.
   end)
   local answer: Scopes.Scoped = {
     vars = S.vars, list = S.list, resolved = S.resolved, globals = S.globals, global_writes = S.global_writes,
+    unlisted = S.unlisted, unlisted_members = S.unlisted_members,
     errors = errors,
   }
   reset(NO_TOKENS, "", {})

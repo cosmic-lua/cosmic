@@ -76,7 +76,7 @@ function Operators.disjoint_fix(ctx: Ctx, node: Ast.Binary, left: Type, right: T
       return "remove the test: " .. quoted(text_of(ctx, empty)) .. " is nil here"
     end
     return quoted(text_of(ctx, subject_node)) .. " is never nil: remove the test, or give it a type that admits nil (`" ..
-      show(ctx, shown) .. "?`) where it is made"
+      show(ctx, ctx.store:optional(shown)) .. "`) where it is made"
   end
   local texty, numbery = all_text(left) or all_text(right), below(ctx, left, ctx.store.number) or
     below(ctx, right, ctx.store.number)

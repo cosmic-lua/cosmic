@@ -229,7 +229,7 @@ end
 local NO_TOKENS <const>: Lexer.Tokens = Lexer.lex("", "").tokens
 
 local G: State = {
-  tokens = NO_TOKENS, scoped = { vars = {}, list = {}, resolved = {}, globals = {}, global_writes = {}, errors = {} },
+  tokens = NO_TOKENS, scoped = { vars = {}, list = {}, resolved = {}, globals = {}, global_writes = {}, errors = {}, unlisted = {}, unlisted_members = {} },
   indent = 0, saved = {}, errors = {}, loops = {}, schemas = {},
   truthy = Truthy.never_false, guarded = nil, classes = {}, types = {}, wraps = {}, tags = {}, served = false,
   checks = {}, returns = {}, fields = {}, spreads = {}, receivers = {},

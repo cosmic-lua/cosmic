@@ -263,6 +263,24 @@ local record Frame
   owner: string
   --- Whether a `return` returned a value where no return list is written: the function's type is then not what was meant.
   mut unsure: boolean
+  --- What each `return` walked so far gives, and those that give another number of values than the function declares:
+  --- [`lang.check.returned`] tells of both at the function's end.
+  returned: mut {Returning}
+  miscounted: mut {Miscounted}
+end
+
+--- A `return` of a function, and the lists of values it may give.
+local record Returning
+  at: Ast.Return
+  lists: {Types.Alt}
+end
+
+--- A `return_arity` that waits for the end of its function: the fix, and what is added after the return list it offers.
+local record Miscounted
+  at: Ast.Node
+  msg: string
+  fix: string
+  cut: string
 end
 
 --- What one `check` holds.
@@ -541,6 +559,7 @@ local record Context
   type Ranged = Ranged
   type BodyFills = BodyFills
   type Frame = Frame
+  type Returning = Returning
   type Ctx = Ctx
 end
 
@@ -554,8 +573,26 @@ function Context.quoted(s: string): string
 end
 local quoted = Context.quoted
 
+--- Whether the type `t` names `invalid` anywhere.
+function Context.names_invalid(t: Type): boolean
+  if t.tag == "invalid" then
+    return true
+  end
+  for _, part in ipairs(Types.parts(t)) do
+    if Context.names_invalid(part) then
+      return true
+    end
+  end
+  return false
+end
+
+--- `t` as a program writes it. A part that was refused where it is written, and so has no type, is `...`.
 function Context.show(ctx: Ctx, t: Type): string
-  return Types.display(t, ctx.binders, ctx.fn_names)
+  local text = Types.display(t, ctx.binders, ctx.fn_names)
+  if text:find("invalid", 1, true) ~= nil and Context.names_invalid(t) then
+    return (text:gsub("%f[%w_]invalid%f[^%w_]", "..."))
+  end
+  return text
 end
 local show = Context.show
 
