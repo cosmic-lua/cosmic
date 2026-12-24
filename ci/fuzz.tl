@@ -1,7 +1,7 @@
--- fuzz.yml's run: every property fuzzed on the checked core, from the
+-- fuzz.yml's run: the properties it names, or every one, fuzzed on the checked core, from the
 -- checkout's root, its output kept in `$RUNNER_TEMP/fuzz.out`, then written to the
 -- job's log and summed up on the run's page, which says what failed.
--- FUZZ_SEED and FUZZ_ITERS come from the job.
+-- FUZZ_SEED and FUZZ_ITERS come from the job, and so do the tests to fuzz.
 --
 -- The run is `test --fuzz-deep` of the sanitized tool in GITHUB_WORKSPACE. It
 -- ends by itself before the job's own limit would cut it off with nothing said.
@@ -17,10 +17,12 @@ local State = require("ci.state")
 
 local record Fuzz
   --- One fuzz run: the checkout it runs in, the runner's scratch, the
-  --- environment the test starts from, where its output goes once it
+  --- environment the test starts from, the selectors of the tests to
+  --- fuzz (all where none), where its output goes once it
   --- ended, and where the run's summary goes.
   record Run
     root: string
+    selectors?: {string}
     temp: string
     env: {string:string}
     log: integer
@@ -140,8 +142,8 @@ function Fuzz.failure(next_chunk: function(): string, seed: string): string
     end
     return #failing == failing_lines and #reports == report_lines
   end)
-  return "\nThe shrunk inputs are the run's fuzz-inputs-" .. seed ..
-    " artifact; once fixed, keep each in testdata/fuzz/<property>/ as its" ..
+  return "\nThe inputs are in the run's artifact whose name begins fuzz-inputs-" .. seed ..
+    "; once fixed, keep each in testdata/fuzz/<property>/ as its" ..
     " report says.\n\n~~~~\n" .. joined(failing, failing_lines) .. "\n" ..
     joined(reports, report_lines) .. "~~~~\n"
 end
@@ -210,7 +212,7 @@ local function reading(path: string, use: function(Next))
   if not called then error(raised, 0) end
 end
 
---- Fuzzes every property `r.root` holds on its checked core, writing
+--- Fuzzes the properties of `r.selectors`, or every one `r.root` holds, on its checked core, writing
 --- the output to `$temp/fuzz.out`, then to `r.log`, and returns the
 --- status: 124 where the run was ended at its limit.
 function Fuzz.execute(r: Fuzz.Run): integer
@@ -231,7 +233,10 @@ function Fuzz.execute(r: Fuzz.Run): integer
   env["FUZZ_SECONDS"] = r.env["FUZZ_SECONDS"] or property_seconds
   -- A deep run checks each fuzz property of the tree (each `fuzz_*` function) at the job's FUZZ_ITERS, whatever
   -- verdict stands for it.
-  local argv: {string} = { BuildPaths.directory(r.root, env) .. executable, "test", "--fuzz-deep" }
+  local argv: mut {string} = { BuildPaths.directory(r.root, env) .. executable, "test", "--fuzz-deep" }
+  for _, selector in ipairs(r.selectors or {}) do
+    argv[#argv + 1] = selector
+  end
   local out = r.temp .. "/fuzz.out"
   local fd = assert(Descriptor.open_write(out))
   local result, trouble = Seams.calls().child_run(argv, { timeout_ns = limit_ns, grace_ns = grace_ns, process_group = true, cwd = r.root, env = env,
@@ -260,12 +265,13 @@ function Fuzz.execute(r: Fuzz.Run): integer
   return if result.timed_out then 124 else Child.shell_status(result) end
 end
 
---- `driver.tl fuzz`: the run, from the checkout GITHUB_WORKSPACE names,
+--- `driver.tl fuzz [selector...]`: the run, from the checkout GITHUB_WORKSPACE names,
 --- with RUNNER_TEMP's scratch, and this process's environment.
-function Fuzz.fuzz(_argv: {string}): integer
+function Fuzz.fuzz(argv: {string}): integer
   return Fuzz.execute({
     root = State.canonical_directory(Context.required("GITHUB_WORKSPACE")),
     temp = Context.required("RUNNER_TEMP"),
+    selectors = argv,
     env = Env.all(),
     log = Descriptor.stdout,
     summarize = function(text: string) local _ = Context.summarize(text) end,
