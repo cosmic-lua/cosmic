@@ -43,6 +43,7 @@ local record code_hash
   --- `requires`) and not from the rows of a parse, so that a tree not yet parsed says the same of itself as a parsed one;
   --- and its source as the binary carries it: the tree's text, or, for a template or a C header, the Teal the build
   --- made from it (`derived`). Of two files of one import path, which a build refuses, it reads the first by name.
+  --- A reader is for one state of the database: it finds the files once.
   staged: function(db: Sqlite.Handle): Reader
 
   --- What names the lexer this process runs, which the rows `lexed_code` keeps are of: the image hash of the
