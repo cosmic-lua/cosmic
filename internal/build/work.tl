@@ -836,6 +836,12 @@ function work.tell_busy(verb: string, path: string)
   tell_once("busy", path, verb .. ": " .. work.holding(path) .. "; not waiting for it, reading what it last committed")
 end
 
+--- Whether a file is at `path`.
+local function there(path: string): boolean
+  local status, _ = Fs.status(path)
+  return status ~= nil and status.exists
+end
+
 --- What a build of the project at `root`, by this tool, does to a database
 --- it left unread, as the line that says so ends: where `root` is known, the
 --- command to run, and where it is not, the project it is run in.
@@ -852,11 +858,13 @@ end
 --- misread. A lookup removes one of an older schema itself
 --- ([`work.try_open_older`]), so this is said of a newer one, or one a run holds.
 function work.tell_other_schema(verb: string, path: string, schema: string, root?: string)
-  -- Making a newer tool's file again removes it, so the advice is that tool first.
-  local advice = if order_of(schema) == "newer" then
-    "a newer tool wrote it" .. (if root ~= nil then "; use that tool in " .. root ..
-        ", or, for this one, " .. remedy(root) else "" end) else
-    remedy(root) end
+  local advice = remedy(root)
+  if order_of(schema) == "newer" then
+    -- Making a newer tool's file again removes it, so the advice is that tool first, and alone in a checkout of
+    -- cosmic's, whose tests no other tool runs.
+    advice = "a newer tool wrote it" .. (if root == nil then "" elseif there(root .. "/bin/cosmic") then
+      "; run bin/cosmic in " .. root else "; use that tool in " .. root .. ", or, for this one, " .. advice end)
+  end
   tell_once("other_schema", path, verb .. ": " .. path .. " is of schema " .. schema ..
       ", not this tool's " .. version .. "; reading none of it and leaving it where it is: " ..
       advice)
