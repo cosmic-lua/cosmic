@@ -62,17 +62,18 @@ export class Verbs {
   async tailscale([verb, ...rest], io) {
     const {tab} = this;
     if (verb === 'up') {
-      const [got, left] = options(rest, {hostname: '', 'login-server': '', 'auth-key': '', 'control-key': ''});
-      if (left.length) throw new Error('up takes options alone: --hostname, --login-server, --auth-key');
-      const me = await this.held(tab.up({name: got.hostname, control: got['login-server'], key: got['control-key'], auth: got['auth-key'],
+      const [got, left] = options(rest, {hostname: '', 'login-server': '', 'auth-key': '', 'control-key': '', 'exit-node': ''});
+      if (left.length) throw new Error('up takes options alone: --hostname, --login-server, --auth-key, --exit-node');
+      const me = await this.held(tab.up({name: got.hostname, control: got['login-server'], key: got['control-key'], auth: got['auth-key'], exit: got['exit-node'],
         login: url => { io.out('To add this tab to your tailnet, sign in and approve it:\n\n  '); this.terminal.link(url); io.out('\n\nWaiting for the approval. Ctrl-C gives up.\n'); }}), () => tab.down().catch(() => {}));
-      io.out(`This tab is ${me.dns.replace(/\.$/, '') || me.name}, ${me.address}.\n`);
+      io.out(`This tab is ${me.dns.replace(/\.$/, '') || me.name}, ${me.address}.\n${got['exit-node'] ? `Every site is now reached through ${me.exit}, which sees each one you visit; an agent's programs still use this browser. \`cosmic tailscale up --exit-node=\` ends that.\n` : ''}`);
     } else if (verb === 'down') { await tab.down(); io.out('The tab is off the tailnet. `cosmic tailscale up` brings the same machine back.\n'); }
     else if (verb === 'logout') { await tab.logout(); io.out("The machine's key is erased here. Remove the machine from the tailnet's own list too.\n"); }
     else if (verb === 'status') {
       const me = await tab.status(), row = (address, name, user, os, state) => io.out(`${address.padEnd(16)} ${name.padEnd(24)} ${user.padEnd(24)} ${os.padEnd(8)} ${state}\n`);
       row(me.address, me.name, '', 'this tab', me.serving ? 'serves its files' : '');
-      for (const p of me.peers) row(p.address, p.dns.split('.')[0] || p.name, p.user, p.os, p.online ? 'online' : 'offline');
+      for (const p of me.peers) row(p.address, p.dns.split('.')[0] || p.name, p.user, p.os, (p.online ? 'online' : 'offline') + ({used: ', the exit node', offered: ', offers an exit node'}[p.exit] ?? ''));
+      if (me.exit_why) io.out(`The exit node ${me.exit} carries nothing: ${me.exit_why}\n`);
     } else if (verb === 'ping') {
       if (rest.length !== 1) throw new Error('ping NAME');
       io.out(`${rest[0]} answered in ${(await this.held(tab.ping(rest[0]))).ms.toFixed(1)} ms\n`);
