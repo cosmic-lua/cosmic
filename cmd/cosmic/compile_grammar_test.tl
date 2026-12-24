@@ -155,16 +155,14 @@ local function test_a_cosmic_module_is_typed_from_the_binary_when_no_declaration
   assert(ran.out:find("require(\"cosmic.fs\")", 1, true), ran.out)
 end
 
---- Given a declaration file, a module of the binary's own is one the checker cannot declare: typed `invalid`, and said so.
-local function test_a_cosmic_module_is_invalid_and_reported_beside_a_declaration_file(tmp: string)
+--- Given a declaration file, which declares the globals, a module of the binary's own is still the one it carries.
+local function test_a_cosmic_module_is_typed_from_the_binary_beside_a_declaration_file(tmp: string)
   local decl = file(tmp, "std.d.tl", "--- @kind binding\nglobal print: function(...: any)\n")
   local text = "local Fs = require(\"cosmic.fs\")\nlocal data, _ = Fs.read(\"x\")\nlocal n: integer = data\nreturn n\n"
   local ran = run({ "--errors", decl, file(tmp, "uses.tl", text) })
   assert(ran.code == 0, ran.err)
-  assert(ran.err:find("uses.tl:1:", 1, true) and ran.err:find("(unchecked_binding)", 1, true), ran.err)
-  assert(ran.err:find("cosmic.fs", 1, true), ran.err)
-  -- Nothing is typed from it, so the mistake after it is not reported on top: `invalid` is one report.
-  assert(not ran.err:find("uses.tl:3:", 1, true), ran.err)
+  assert(not ran.err:find("unchecked_binding", 1, true) and not ran.err:find("require_unknown", 1, true), ran.err)
+  assert(ran.err:find("uses.tl:3:", 1, true) and ran.err:find("(not_assignable)", 1, true), ran.err)
 end
 
 --- A cosmic module given as a file is the module the file names, and is checked from it.
@@ -472,7 +470,7 @@ end
 
 --- A build over `text`, the module `m`.
 local function built(text: string): Driver.Build
-  local build = Driver.new({ globals = {}, adjust = nil, external = {}, types = false })
+  local build = Driver.new({ globals = {}, adjust = nil, types = false })
   build:provide(Driver.files(Driver.index({ { "m.tl", text }, { "d.d.tl", "local record D\n  n: integer\nend\nreturn D\n" } },
     function(_file: string): boolean
       return false
@@ -496,7 +494,7 @@ end
 
 --- A build of `text` as the module `m` whose checker keeps the type of each node.
 local function typed_build(text: string): Driver.Build
-  local build = Driver.new({ globals = {}, adjust = nil, external = {}, types = true })
+  local build = Driver.new({ globals = {}, adjust = nil, types = true })
   build:provide(Driver.files(Driver.index({ { "m.tl", text } }, function(_file: string): boolean
     return false
   end)))

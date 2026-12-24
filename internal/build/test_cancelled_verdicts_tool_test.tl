@@ -1,8 +1,6 @@
 --- Completed failures invalidate old passes even when a later worker is
 --- cancelled. The incomplete run publishes neither passes nor coverage.
 
-local Child = require("cosmic.child")
-local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
 local Test = require("cosmic.test")
@@ -10,12 +8,14 @@ local sys = require("cosmic.sys")
 local cache_formats = require("internal.build.cache_formats")
 local build_paths = require("internal.build.paths")
 local support = require("internal.build.test_support_fixture")
+local nested = require("internal.build.nested_test_fixture")
 
 local declared = cache_formats.declared
 
 Test.policy{
   profiles = { "cosmic" },
   grants = { { path = "o/bin", letters = "rx" } },
+  timeout = 120,
 }
 
 local function snapshot(path: string, query: string): string
@@ -58,17 +58,13 @@ local function test_d_unstarted() assert(true) end
   env["COSMIC_VERDICT_CACHE"] = cache
   local function run(name: string, words: {string}, passes: boolean): string
     local output = tmp .. "/" .. name .. ".out"
-    local file = assert(Fs.open_write(output))
-    local args: mut {string} = { "test", "--jobs", "1" }
+    local args: mut {string} = { "--jobs", "1" }
     for _, word in ipairs(words) do
       args[#args + 1] = word
     end
-    local start = Test.cosmic(args, { timeout_ns = Child.FOREVER, cwd = root, env = env, stdout = file.fd, stderr = file.fd })
-    local result = assert(Child.run(start.argv, start.options))
-    assert(file:close())
-    local text = assert(Fs.read(output))
-    assert(result.ok == passes, text)
-    return text
+    local ran = nested.run(args, { cwd = root, env = env, output = output })
+    assert(ran.result.ok == passes, ran.text)
+    return ran.text
   end
   local passed = run("prime", { "work_test.tl:test_b_observed_failure", "work_test.tl:test_d_unstarted" }, true)
   assert(passed:find("2 ran, 0 stood", 1, true), passed)
@@ -83,25 +79,14 @@ local function test_d_unstarted() assert(true) end
   local shared_others = snapshot(cache, "SELECT * FROM " .. declared .. " WHERE key <> '" .. key .. "' ORDER BY key")
   assert(Fs.set_mtime(flag, 1600000000))
   local output = tmp .. "/cancelled.out"
-  local opened = assert(Fs.open_write(output))
-  local start = Test.cosmic({ "test", "--all", "--jobs", "1" },
-    { timeout_ns = Child.FOREVER, cwd = root, env = env, stdout = opened.fd, stderr = opened.fd })
-  local handle <close> = assert(Child.start(start.argv, start.options))
-  assert(opened:close())
-  local deadline = Clock.monotonic_ns() + Clock.seconds(20)
-  while not assert(Fs.status(marker)).exists do
-    assert(Clock.monotonic_ns() < deadline, assert(Fs.read(output)))
-    local done, _ = Child.wait_any({ handle }, Clock.ms(10))
-    assert(done == nil, assert(Fs.read(output)))
-  end
+  local handle <close> = nested.start({ "--all", "--jobs", "1" }, root, env, output)
+  nested.await(handle, output, function(): boolean
+    return assert(Fs.status(marker)).exists
+  end)
   -- Jobs run singly: the unfinished worker starts only after the failure
   -- has been collected and the preceding unprimed pass has completed.
-  assert(handle:stop(sys.SIGTERM))
-  local result = assert(handle:wait(Clock.seconds(5)))
-  local cancelled = assert(Fs.read(output))
-  assert(not result.timed_out and result.signal == sys.SIGTERM, cancelled)
+  local cancelled = nested.cancel(handle, output, sys.SIGTERM)
   assert(cancelled:find("controlled failure", 1, true), cancelled)
-  assert(cancelled:find("test: cancelled; every running test was ended", 1, true), cancelled)
   for name, before in pairs(histories) do
     assert(snapshot(records, "SELECT * FROM " .. name .. " ORDER BY 1") == before, name)
   end

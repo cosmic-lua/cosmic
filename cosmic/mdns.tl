@@ -134,11 +134,15 @@
 --- responder joined it on. The responder holds 64 instances at most, each with what a search
 --- keeps of one, and responds to a query with one message for each instance the query asks
 --- about, none over 9000 bytes, though one may be longer than a frame of an Ethernet carries
---- whole. It reads a query as a search reads a response: one over 9000 bytes, one that is no
---- DNS message, a response and a query of another kind are ignored. A member's query (from the
---- group's port) that arrived with fewer than 255 hops came from past the local link and draws
---- nothing; a query from another port is a program's that sends with the hops its system gives,
---- so is not held to 255, and draws a response only to a nearby address.
+--- whole. It sends the group no record that it sent there for an earlier query within the last
+--- second, or within the last quarter of a second where the query probes for the record's name
+--- (section 6). So a search by "group" made just after another may have to ask again, and
+--- finds nothing if it ends within the second. It reads a query as a search reads a response:
+--- one over 9000 bytes, one that is no DNS message, a response and a query of another kind are
+--- ignored, and so is one of more than 128 questions. A member's query (from the group's port)
+--- that arrived with fewer than 255 hops came from past the local link and draws nothing; a
+--- query from another port is a program's that sends with the hops its system gives, so is not
+--- held to 255, and draws a response only to a nearby address.
 ---
 --- Responding is all it does of a publisher's part. It does not probe for its names before it
 --- uses them, announce its records, say goodbye as it stops or settle a conflict with another
@@ -392,6 +396,20 @@ local HOPS <const> = 255
 --- The datagrams a search in a task reads before it lets the run's other tasks have a turn: a
 --- wait that always finds a datagram ready never gives them one.
 local YIELD_AFTER <const> = 16
+
+--- The questions a query may hold and still be answered: a reply to a program that is no member
+--- repeats them all, once for each instance. A search puts fewer in its QUESTION_BYTES, unless
+--- they are for names of a few letters, which no service or host of a search has.
+local MAX_QUESTIONS <const> = 128
+
+--- How long a record sent to the group is not sent there again (RFC 6762 section 6), so that a
+--- stream of small queries draws no stream of whole responses to every machine of the link.
+local AGAIN_NS <const> = Clock.seconds(1)
+
+--- The same for a query that probes: one whose authority section holds the records its sender
+--- means to publish. It takes the names after three probes a quarter of a second apart that
+--- nothing responds to (section 8.1), so a responder silent for a second would lose its own.
+local AGAIN_PROBED_NS <const> = Clock.ms(250)
 
 --- An instance as a search assembles it.
 local record Entry
@@ -1182,32 +1200,53 @@ local function sent_as(record: Dns.Record, legacy: boolean): Dns.Record
   return { ...record, cache_flush = false, ttl_seconds = math.min(record.ttl_seconds, LEGACY_TTL) }
 end
 
---- The responses to `query` for `published`, as bytes: one for each instance the query
+--- A response as bytes, and the sections of records it holds.
+local record Response
+  bytes: string
+  sections: {{Dns.Record}}
+end
+
+--- The responses to `query` for `published`: one for each instance the query
 --- asks about, with the records asked for as answers and, beside a pointer or an SRV record,
 --- those a searcher asks for next as additionals. An address two instances share is an answer
---- once. `legacy` is whether the query came from a program that is no member of the group.
-local function replies(published: {Publication}, query: Dns.Message, legacy: boolean): {string}
-  local out: mut {string} = {}
+--- once. `legacy` is whether the query came from a program that is no member of the group. A
+--- member's is told nothing the group was sent a moment before `now`: `sent` has when that was.
+local function replies(published: {Publication}, query: Dns.Message, legacy: boolean,
+                       sent: {Dns.Record: integer}, now: integer): {Response}
+  local out: mut {Response} = {}
+  if #query.questions > MAX_QUESTIONS then return out end
+  -- The types asked for at each name, read once for all the instances.
+  local wanted: mut {string: mut {integer: boolean}} = {}
+  for _, asked in ipairs(query.questions) do
+    if asked.class == Dns.IN or asked.class == ANY_CLASS then
+      local name = asked.name:lower()
+      local types = wanted[name] or {}
+      types[asked.type] = true
+      wanted[name] = types
+    end
+  end
+  local function asks_for(name: string, rtype: integer): boolean
+    local types = wanted[name]
+    return types ~= nil and (types[rtype] == true or types[Dns.ANY] == true)
+  end
+  local again = if #query.authorities > 0 then AGAIN_PROBED_NS else AGAIN_NS end
+  -- False for a record the group had from an earlier query too short a time ago.
+  local function due(record: Dns.Record): boolean
+    local last = sent[record]
+    if legacy or last == nil then return true end
+    -- A pointer is a name many share, which no one probes for.
+    return now - last >= if record.type == Dns.PTR then AGAIN_NS else again end
+  end
   local told: mut {string: boolean} = {}
   for _, held in ipairs(published) do
-    local ptr, srv, txt, a, aaaa = false, false, false, false, false
-    for _, asked in ipairs(query.questions) do
-      if asked.class == Dns.IN or asked.class == ANY_CLASS then
-        local name, any = asked.name:lower(), asked.type == Dns.ANY
-        if name == held.service then ptr = ptr or any or asked.type == Dns.PTR end
-        if name == held.instance then
-          srv = srv or any or asked.type == Dns.SRV
-          txt = txt or any or asked.type == Dns.TXT
-        end
-        if name == held.host then
-          a = a or any or asked.type == Dns.A
-          aaaa = aaaa or any or asked.type == Dns.AAAA
-        end
-      end
-    end
+    local ptr = asks_for(held.service, Dns.PTR) and due(held.pointer)
+    local srv = asks_for(held.instance, Dns.SRV) and due(held.srv)
+    local txt = asks_for(held.instance, Dns.TXT) and due(held.txt)
+    local a, aaaa = asks_for(held.host, Dns.A), asks_for(held.host, Dns.AAAA)
     local answers: mut {Dns.Record} = {}
     local additionals: mut {Dns.Record} = {}
     local function put(record: Dns.Record, asked: boolean, beside: boolean)
+      if not due(record) then return end
       local shaped = sent_as(record, legacy)
       if asked then
         answers[#answers + 1] = shaped
@@ -1237,7 +1276,9 @@ local function replies(published: {Publication}, query: Dns.Message, legacy: boo
       local bytes, _ = Dns.encode(message)
       -- Over the size only for the questions a query of a program that is no member has it
       -- repeat: such a response is not sent.
-      if bytes ~= nil and #bytes <= MAX_MESSAGE then out[#out + 1] = bytes end
+      if bytes ~= nil and #bytes <= MAX_MESSAGE then
+        out[#out + 1] = { bytes = bytes, sections = { answers, additionals } }
+      end
     end
   end
   return out
@@ -1248,6 +1289,7 @@ end
 local function respond(socket: Net.Datagram, port: integer, group: Net.Address, vias: {string},
                        published: {Publication}): Failure
   local heard = 0
+  local sent: mut {Dns.Record: integer} = {}
   while true do
     local packet, why = socket:receive()
     if packet == nil then return why end
@@ -1256,20 +1298,26 @@ local function respond(socket: Net.Datagram, port: integer, group: Net.Address, 
     -- A query from another port is a program's that is no member, sent with the hops the
     -- system gives it, so it cannot be held to 255: its reply goes to a private address alone.
     local member = packet.address.port == port
-    local query, _ = Dns.decode(packet.data)
-    if query ~= nil and #packet.data <= MAX_MESSAGE and not query.response and query.opcode == 0 and
+    local query: Dns.Message? = nil
+    if #packet.data <= MAX_MESSAGE then query = Dns.decode(packet.data) end
+    if query ~= nil and not query.response and query.opcode == 0 and
         (not member or local_link(packet)) then
       -- A question from another port is from a program that is no member of the group. Its reply
       -- goes by unicast to the address the query gives as its own, so only to a private one: a
       -- query that named a far one would draw replies many times its size to whoever that is.
       local to = Nearby.reply(packet.address.host, packet.address.port, port)
       local legacy = to == "source"
-      local answers: {string} = if to ~= "none" then replies(published, query, legacy) else {} end
-      for _, bytes in ipairs(answers) do
+      local now = Clock.monotonic_ns()
+      local answers: {Response} = if to ~= "none" then replies(published, query, legacy, sent, now) else {} end
+      for _, response in ipairs(answers) do
         if legacy then
-          local _, _ = socket:send(bytes, packet.address)
-        else
-          local _, _ = send_by(socket, vias, bytes, group)
+          local _, _ = socket:send(response.bytes, packet.address)
+        elseif send_by(socket, vias, response.bytes, group) then
+          for _, section in ipairs(response.sections) do
+            for _, record in ipairs(section) do
+              sent[record] = now
+            end
+          end
         end
       end
     end

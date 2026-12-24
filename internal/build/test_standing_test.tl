@@ -5,10 +5,10 @@
 --- does not declare moves nothing; a Linux leg's sandbox, which refuses
 --- it such a read, is what fails it.
 
-local Child = require("cosmic.child")
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
 local Clock = require("cosmic.clock")
+local nested = require("internal.build.nested_test_fixture")
 
 --- The program itself, which its tests start.
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }
@@ -17,20 +17,9 @@ Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx
 --- names every test there, unless others are given.
 local function run(root: string, output: string, env: {string:string}, fails?: boolean,
                    words?: {string}): string
-  local out = assert(Fs.open_write(output))
-  local args: mut {string} = { "test" }
-  for _, word in ipairs(words or { "suite" }) do
-    args[#args + 1] = word
-  end
-  local started = Test.cosmic(args, {
-    cwd = root, env = env, stdout = out.fd, stderr = out.fd,
-    process_group = true, timeout_ns = Clock.seconds(60),
-  })
-  local result, trouble = Child.run(started.argv, started.options)
-  assert(out:close())
-  local text = assert(Fs.read(output))
-  assert(result ~= nil and (result.ok == fails) ~= true, tostring(trouble) .. text)
-  return text
+  local ran = nested.run(words or { "suite" }, { cwd = root, env = env, output = output, timeout_ns = Clock.seconds(60) })
+  assert((ran.result.ok == fails) ~= true, ran.text)
+  return ran.text
 end
 
 --- A test that reads outside its tree is keyed by what it declares of

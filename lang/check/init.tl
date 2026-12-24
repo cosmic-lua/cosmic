@@ -57,9 +57,9 @@
 --- or named by a function made before every path assigns it), `unreachable` and `narrowing_dropped`; a function
 --- declared to narrow must show it where it returns (`narrows_unproved`).
 ---
---- **What it leaves.** A binding of C and a global the declarations lack are typed `invalid` and reported
---- (`unchecked_binding`), so that no `invalid` is silent: the one that stands for a mistake already reported, by this
---- checker or by the lowering of the declarations, is the only other.
+--- **What it leaves.** A global the declarations lack, and a required module that returns nothing the checker has a type
+--- for, are typed `invalid` and reported (`unchecked_binding`), so that no `invalid` is silent: the one that stands for a
+--- mistake already reported, by this checker or by the lowering of the declarations, is the only other.
 ---
 --- **Types of names.** A local, parameter or loop variable has the type its annotation or value gives;
 --- a name of a record or class used as a value ([`Fs.read`]) is the declaration's own type; a module

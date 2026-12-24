@@ -21,7 +21,7 @@ local function problems_of(text: string, stubs?: {string: string}): {Driver.Prob
   local index = Driver.index({ { "m.tl", text } }, nothing)
   local build = Driver.new({
     globals = { Driver.declarations("std", "std.d.tl", LIBRARY, {}) },
-    adjust = nil, external = {}, types = false,
+    adjust = nil, types = false,
   })
   build:provide(Driver.files(index))
   build:provide(Driver.stubs(stubs or {}))
@@ -37,7 +37,7 @@ local function problems_of_each(texts: {string}, stubs?: {string: string}): {{Dr
   local index = Driver.index(files, nothing)
   local build = Driver.new({
     globals = { Driver.declarations("std", "std.d.tl", LIBRARY, {}) },
-    adjust = nil, external = {}, types = false,
+    adjust = nil, types = false,
   })
   build:provide(Driver.files(index))
   build:provide(Driver.stubs(stubs or {}))

@@ -960,16 +960,15 @@ end
 --- under `qualifier` to know which symbols there are: the modules and
 --- declarations that stand for a name, each doc row's names, kind and
 --- signature (not its text or line, which no link reads), and the names
---- each module binds. Quoted by type as [`internal.build.closure_store`] quotes a row, so
---- no two rows spell one line.
+--- each module binds. Each value stands behind its type and its length in
+--- bytes, so no two rows spell one line.
 local function symbols_digest(db: Database, qualifier: string): string?
   local function quoted(columns: {string}): string
     local out: mut {string} = {}
     for i, column in ipairs(columns) do
-      out[i] = "typeof(" .. column .. ") || ':' || quote(CASE WHEN typeof(" .. column ..
-        ") = 'text' THEN CAST(" .. column .. " AS BLOB) ELSE " .. column .. " END)"
+      out[i] = "typeof(" .. column .. ") || octet_length(" .. column .. ") || ':' || " .. column
     end
-    return table.concat(out, " || ',' || ")
+    return table.concat(out, " || ")
   end
   local function digest(columns: {string}, from: string, order: string): string
     return "coalesce((SELECT lower(hex(sha256(group_concat(" .. quoted(columns) ..
@@ -985,7 +984,7 @@ local function symbols_digest(db: Database, qualifier: string): string?
   local row: Sqlite.Row? = nil
   if rows ~= nil then row = rows[1] end
   if row == nil then return nil end
-  return Hash.hex_sha256(table.concat({ "link-fill-1", row:text(1), row:text(2),
+  return Hash.hex_sha256(table.concat({ "link-fill-2", row:text(1), row:text(2),
     row:text(3), row:text(4) }, "\n"))
 end
 
