@@ -22,6 +22,7 @@
 #include "coverage.h"
 #include "profile.h"
 #include "errnos.h"
+#include "fail.h"
 #include "json.h"
 #include "lauxlib.h"
 #include "lualib.h"
@@ -689,11 +690,7 @@ static int compiled_load (lua_State *L) {
   const char *name = luaL_checkstring(L, 2);
   luaL_checktype(L, 3, LUA_TTABLE);
   lua_settop(L, 3);
-  if (luaL_loadbufferx(L, text, length, name, "tc") != LUA_OK) {
-    lua_pushnil(L);
-    lua_insert(L, -2);
-    return 2;
-  }
+  if (luaL_loadbufferx(L, text, length, name, "tc") != LUA_OK) return cosmic_refused_from_top(L);
   lua_pushvalue(L, 3);
   lua_setupvalue(L, -2, 1); /* a main chunk's one upvalue, _ENV */
   return 1;
@@ -712,11 +709,7 @@ static int compiled_load_binary (lua_State *L) {
   const char *name = luaL_checkstring(L, 2);
   luaL_checktype(L, 3, LUA_TTABLE);
   lua_settop(L, 3);
-  if (luaL_loadbufferx(L, bytes, length, name, "b") != LUA_OK) {
-    lua_pushnil(L);
-    lua_insert(L, -2);
-    return 2;
-  }
+  if (luaL_loadbufferx(L, bytes, length, name, "b") != LUA_OK) return cosmic_refused_from_top(L);
   /* A main chunk's first upvalue is _ENV; a dumped function may have
    * none, and then the table is left to pop, as `load` sets it only where
    * there is one. */
