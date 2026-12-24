@@ -2047,6 +2047,65 @@ local function test_the_server_closes_a_quiet_reply_as_its_client_leaves()
   end
 end
 
+--- The server compresses at most 32 Reader replies at once. The next
+--- goes as the handler gave it, its `Vary` still said, while a whole body
+--- is compressed as before; and a reply that ends, by its HEAD, its last byte
+--- or its client's leaving, makes room for another.
+local function test_a_bound_holds_the_reader_replies_compressed_at_once()
+  local quiets: mut {Quiet} = {}
+  local troubles = troubles_of(function(req: Server.Request): Server.Reply
+    if req.path == "/whole" then return { status = 200, headers = TEXT_TYPE, body = TEXT } end
+    if req.path == "/short" then
+      return { status = 200, headers = TEXT_TYPE, body = Stream.from_string(TEXT) }
+    end
+    local made: Quiet = { notifier = Poll.notifier(), started = false, closed_ns = nil, skip = nil }
+    quiets[#quiets + 1] = made
+    return { status = 200, headers = TEXT_TYPE, body = made, until_gone = true }
+  end, function(address: Net.Address)
+    local open: mut {Peer} = {}
+    --- The Content-Encoding of a new reply that stays open, "" for none.
+    local function streamed(): string
+      local p = peer(address)
+      open[#open + 1] = p
+      send(p, get("/", "Accept-Encoding: gzip\r\n"))
+      assert(line(p) == "HTTP/1.1 200 OK")
+      local coding, varies = "", false
+      while true do
+        local said = line(p):lower()
+        if said == "" then break end
+        coding = said:match("^content%-encoding: (.*)$") or coding
+        varies = varies or said == "vary: accept-encoding"
+      end
+      assert(varies)
+      return coding
+    end
+    local p = peer(address)
+    for _ = 1, 33 do
+      send(p, "HEAD /short HTTP/1.1\r\nHost: h\r\nAccept-Encoding: gzip\r\n\r\n")
+      assert(reply(p, "HEAD").headers["content-encoding"] == "gzip")
+      send(p, get("/short", "Accept-Encoding: gzip\r\n"))
+      assert(reply(p).headers["content-encoding"] == "gzip")
+    end
+    for i = 1, 32 do
+      assert(streamed() == "gzip", tostring(i))
+    end
+    assert(streamed() == "")
+    send(p, get("/whole", "Accept-Encoding: gzip\r\n"))
+    assert(reply(p).headers["content-encoding"] == "gzip")
+    local _, _ = open[1]!.conn:close()
+    local until_ns = Clock.monotonic_ns() + Clock.seconds(5)
+    while quiets[1]!.closed_ns == nil and Clock.monotonic_ns() < until_ns do
+      assert(Clock.sleep(Clock.ms(5)))
+    end
+    assert(Clock.sleep(Clock.ms(20)))
+    assert(streamed() == "gzip")
+    for _, each in ipairs(open) do
+      local _, _ = each.conn:close()
+    end
+  end, { compress = true })
+  assert(#troubles == 0, troubles[1])
+end
+
 --- A Reader of "one two three" in three pieces, 30 ms apart.
 local class Slow is Stream.Reader
   mut at: integer
