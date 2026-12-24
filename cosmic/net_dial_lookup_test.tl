@@ -218,6 +218,15 @@ local function test_a_refused_lookup_keeps_its_errno()
   end
 end
 
+--- A host that is no name is not the name server's fault.
+local function test_a_malformed_name_is_not_the_name_servers_fault()
+  for _, complete in ipairs({ false, true }) do
+    local conn, why = Net.dial("a..b", 80, { resolve = { complete = complete }, timeout_ns = Clock.seconds(20) })
+    assert(conn == nil and why.errno == 0 and why.message:find("Invalid argument", 1, true) ~= nil, tostring(why))
+    assert(why.message:find("name server", 1, true) == nil, tostring(why))
+  end
+end
+
 --- A complete lookup is waited for whole, and one family's failure is the
 --- dial's.
 local function test_a_complete_lookup_is_waited_for()

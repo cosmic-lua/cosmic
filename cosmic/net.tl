@@ -1578,11 +1578,14 @@ local function events_of(fds: {integer}, masks: {integer}, wait: integer?, askin
   return {}
 end
 
---- `why`, a lookup's failure, as a dial says it. That of a system call
---- is of the name server, not of the host, which nothing reached: it
---- gives no errno, and its words do not end as a refusal by the host does.
+--- `why`, a lookup's failure, as a dial says it: with no errno, which
+--- would read as the answer of the host, which nothing reached. That of a
+--- system call is of the name server, and its words do not end as a
+--- refusal by the host does; EINVAL is of a `host` that is no name, and
+--- ENOMEM of this process.
 local function unasked(why: Failure): Failure
   if why.errno == 0 then return why end
+  if why.errno == raw.EINVAL or why.errno == sys.ENOMEM then return Failure.new(why.message) end
   return Failure.new("the name server could not be asked (" .. why.message .. ")")
 end
 
