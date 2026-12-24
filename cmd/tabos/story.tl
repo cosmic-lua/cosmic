@@ -129,7 +129,7 @@ end
 local PLAIN <const>: Scene = { title = "cosmic", first = "ls", motd = "A small machine, somewhere in the dark.\n\nType \27]8;;type:\als\27]8;;\a to look around.\n\n" }
 
 -- The addresses that read as a sentence, such as use.cosmic.as/a-database: the same desktop and the same files, with
--- other first words. publish.sh reads the names here.
+-- other first words. cards.mjs reads them here, for the previews.
 local SCENES <const>: {string: Scene} = {
   -- The plain address, with a store that ends with the browser's tab (app.js).
   ["a-fresh-start"] = { title = PLAIN.title, first = PLAIN.first,
@@ -139,6 +139,8 @@ local SCENES <const>: {string: Scene} = {
     motd = 'Every file here is a table. In one of them, a star belongs nowhere.\n\nType: \27]8;;type:\acosmic sql "SELECT hours, degrees FROM stars WHERE constellation IS NULL" stars.csv\27]8;;\a\n\n' },
   ["a-tailnet-client"] = { title = "cosmic, as a tailnet client", first = "tailnet",
     motd = "There are other machines out here. Some may be yours.\n\nType: \27]8;;type:\acosmic tailscale up\27]8;;\a\n\n" },
+  ["a-wireguard-client"] = { title = "cosmic, as a WireGuard client", first = "lock",
+    motd = "A private network, and nothing to install.\n\nDrop a WireGuard config here, home.conf say. On a machine that reaches its Endpoint:\n\n  cosmic wireguard relay --token-file relay.token --origin https://use.cosmic.as ENDPOINT\n\nThen type: \27]8;;type:\acosmic wireguard up home.conf --relay=wss://YOUR-RELAY/\27]8;;\a\n\n" },
   ["an-agent"] = { title = "cosmic, as an agent", first = "agent",
     motd = "Someone here writes programs. They need a key.\n\nType: \27]8;;type:\acosmic key openrouter\27]8;;\a (or anthropic, or openai)\n\n" },
 }
@@ -158,6 +160,7 @@ cosmic docs "what you want"     find how
 git clone URL                   someone's code, to change       (cosmic key github)
 cosmic agent                    someone who writes programs   (cosmic key openrouter)
 cosmic tailscale up             your other machines
+cosmic wireguard up FILE        a network of WireGuard's       (--relay=wss://…)
 cosmic lock                     a lock that only your passkey opens
 
 files  machines  log            more windows
@@ -291,7 +294,10 @@ local class Story
     end
     if self.seen["mute"] == true then return "" end
     local at = if follows then self:next(now, self.offered, false) else 0 end
-    if at ~= 0 then said[#said + 1] = self:offer(at, now) end
+    if at ~= 0 then
+      said[#said + 1] = self:offer(at, now)
+      self.seen["said-" .. STEPS[at]!.name] = true
+    end
     if #said == 0 then return "" end
     return "\n" .. (table.concat(said, "\n"):gsub("\n*$", "")) .. "\n\n"
   end
@@ -310,15 +316,23 @@ local class Story
     return ("%s\nEach thing you find lights a star: %d of %d.\n"):format(words, #STEPS - dark, #STEPS)
   end
 
-  --- What `wall` writes when the hands rest, at `time`, or "".
+  --- What `wall` writes when the hands rest, at `time`, or "". A step of the story that is on the screen already is not
+  --- said again: whoever leaves it lying hears of `hint` once, and then of the doors.
   function wall(self, now: Now, time: string): string
     if self.seen["mute"] == true then return "" end
-    local at = self:next(now, math.max(self.offered, 1) - 1, true)
-    if at == 0 then return "" end
-    local quiet = if self.seen["told"] == true then "" else "\n(hint, when you are lost. mesg n, and it is quiet here.)\n" end
-    self.seen["said-" .. STEPS[at]!.name] = true
+    local told, place = self.seen["told"] == true, self.offered
+    local waits = place > 0 and place <= STORY and self.seen["said-" .. STEPS[place]!.name] == true
+    local at = if waits and not told then 0 else self:next(now, if waits then STORY else math.max(place, 1) - 1 end, true) end
+    if (at == 0 and told) or (waits and at <= STORY and at ~= 0) then return "" end
+    local words = ""
+    if at ~= 0 then
+      words = self:offer(at, now)
+      self.seen["said-" .. STEPS[at]!.name] = true
+      if waits then self.offered = place end
+    end
+    local quiet = if told then "" else linked("`hint`, when you are lost. `mesg n`, and it is quiet here.") .. "\n" end
     self.seen["told"] = true
-    return ("\nBroadcast message from cosmic (somewhere) (%s):\n\n%s%s\n"):format(time, self:offer(at, now), quiet)
+    return ("\nBroadcast message from cosmic (somewhere) (%s):\n\n%s%s%s\n"):format(time, words, if words ~= "" and quiet ~= "" then "\n" else "" end, quiet)
   end
 
   --- What the page shows first: the words of its address `name`, the help, and the stars that are lit. A first visit gets
@@ -352,6 +366,7 @@ local class Story
     for at, step in ipairs(STEPS) do
       if step.name == scene.first and not (self.seen[step.name] == true) and (named or self.offered == 0) then
         self.offered = at
+        self.seen["said-" .. step.name] = true
       end
     end
     local ok, trouble = self:save()

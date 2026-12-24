@@ -144,7 +144,7 @@ function Session.new(request: Session.Request): Shell
   end
   local mask = Machine.umask()
   return Shells.new({ launch = Programs.launch, find = Programs.find, alone = Programs.served, marked = not Machine.in_page(), shells = 0, mask = mask, jobs = {}, last_job = 0, made = 0,
-    began = Clock.monotonic_ns(), history = {}, over = 0, ends = {}, base = {}, limits = {}, ended = false }, {
+    began = Clock.monotonic_ns(), history = {}, over = 0, ends = {}, ended = false }, {
       builtins = builtins, applet = Applets.find, vars = vars, options = options, args = request.args, name = request.name, cwd = cwd,
       fds = if apart ~= nil then apart.fds else { [0] = standard(0), [1] = standard(1), [2] = standard(2) } end, interactive = request.interactive, pid = Proc.pid(), parent = Machine.parent(), mask = mask,
     })
@@ -344,6 +344,9 @@ function Session.run(request: Session.Request): integer
           local name = if signal == sys.SIGINT then "INT" elseif signal == sys.SIGTERM then "TERM" else "HUP" end
           if shell.traps[name] ~= nil then
             shell.caught[#shell.caught + 1] = name
+          elseif signal == sys.SIGTERM and shell.interactive then
+            -- A prompt goes on, as those of other shells do.
+            continue
           elseif signal ~= sys.SIGINT then
             ending = signal
             shell.session.ended = true

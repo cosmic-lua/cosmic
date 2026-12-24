@@ -78,7 +78,10 @@ local function test_a_message_comes_once()
   assert(story:act({ about = "arrive", name = "" }))
   local first, second = assert(story:act({ about = "rest", time = "12:00" }))["say"], assert(story:act({ about = "rest", time = "12:01" }))["say"]
   has(tostring(first), "mesg n")
-  assert(first ~= second and not tostring(second):find("mesg n", 1, true))
+  assert(not tostring(first):find("look", 1, true), "what is on the screen is not said again")
+  has(tostring(second), "cosmic repl")
+  assert(not tostring(second):find("mesg n", 1, true))
+  has(hint(story), "ls")
 end
 
 local function test_who_mends_the_program_goes_on_too()

@@ -21,6 +21,11 @@ local record Company
   paths: {string}
   --- Whether it goes to what lies under them too.
   under: boolean
+  --- How its keys begin, and how many characters may follow.
+  begins: string
+  most: integer
+  --- Where a person makes one.
+  keys: string
   --- What a browser must send beside the key.
   headers: {string: string}
 end
@@ -54,11 +59,14 @@ end
 
 Ways.COMPANIES = {
   { id = "anthropic", name = "Anthropic", env = "ANTHROPIC_API_KEY", stands = "sk-ant-kept-by-this-tab",
+    begins = "sk-ant-", most = 500, keys = "https://platform.claude.com/settings/keys",
     origin = "https://api.anthropic.com", paths = { "/v1/messages", "/v1/models" }, under = false,
     headers = { ["anthropic-dangerous-direct-browser-access"] = "true" } },
   { id = "openai", name = "OpenAI", env = "OPENAI_API_KEY", stands = "sk-kept-by-this-tab",
+    begins = "sk-", most = 500, keys = "https://platform.openai.com/api-keys",
     origin = "https://api.openai.com", paths = { "/v1/responses", "/v1/chat/completions", "/v1/models" }, under = false, headers = {} },
   { id = "openrouter", name = "OpenRouter", env = "OPENROUTER_API_KEY", stands = "sk-or-v1-kept-by-this-tab",
+    begins = "sk-or-", most = 200, keys = "https://openrouter.ai/keys",
     origin = "https://openrouter.ai", paths = { "/api/v1/chat/completions", "/api/v1/responses", "/api/v1/messages", "/api/v1/models", "/api/v1/generation" },
     under = true, headers = {} },
 }

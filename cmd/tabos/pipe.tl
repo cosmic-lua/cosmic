@@ -1,6 +1,7 @@
 --- A stream of bytes that JavaScript carries: a WebSocket, or the stream between this program and
 --- its page. The host opens one where a program opens `/dev/url/<url>`.
 
+local Defer = require("cosmic.defer")
 local Failure = require("cosmic.failure")
 local Poll = require("cosmic.poll")
 local type Stream = require("cosmic.stream")
@@ -13,6 +14,8 @@ local class Pipe is Stream.Duplex
   to: integer
   mut open: boolean
   mut limit?: integer
+  --- What came before the first read asked, "" for nothing.
+  mut early: string
   --- Never present.
   skip?: function(Pipe, n: integer): (true) | (nil, Failure)
 
@@ -21,6 +24,12 @@ local class Pipe is Stream.Duplex
   end
 
   function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
+    if self.early ~= "" then
+      local most = max_bytes or #self.early
+      local data = self.early:sub(1, most)
+      self.early = self.early:sub(most + 1)
+      return data
+    end
     while self.open do
       local data, why, errno = sys.read(self.from, max_bytes or 65536)
       if data == "" then return false end
@@ -76,7 +85,7 @@ end
 function Pipes.open(url: string): (Pipe) | (nil, Failure)
   local fd, why = sys.open("/dev/url/" .. url, sys.O_RDWR | sys.O_NONBLOCK, 0)
   if fd == nil then return nil, Failure.new(why) end
-  local pipe: Pipe = { from = fd, to = fd, open = true, limit = nil, skip = nil }
+  local pipe: Pipe = { from = fd, to = fd, open = true, early = "", limit = nil, skip = nil }
   return pipe
 end
 
@@ -84,13 +93,33 @@ end
 function Pipes.page(): Pipe, boolean
   local pipe = Pipes.open("page:")
   if pipe ~= nil then return pipe, true end
-  local plain: Pipe = { from = 0, to = 1, open = true, limit = nil, skip = nil }
+  local plain: Pipe = { from = 0, to = 1, open = true, early = "", limit = nil, skip = nil }
   return plain, false
 end
 
 --- Opens a WebSocket at `url` as [`cosmic.tailnet`] asks for one.
 function Pipes.web_socket(url: string, protocols: {string}): (Stream.Duplex) | (nil, Failure)
   return Pipes.open(url .. "#" .. table.concat(protocols, ","))
+end
+
+--- [`web_socket`], once the other side has taken it: nil and why where that takes more than `timeout_ns`, or it refuses.
+function Pipes.taken_web_socket(url: string, protocols: {string}, timeout_ns: integer): (Stream.Duplex) | (nil, Failure)
+  local pipe, why = Pipes.open(url .. "#" .. table.concat(protocols, ","))
+  if pipe == nil then return nil, why end
+  local held: Pipe? = pipe
+  local _ <close> = Defer.new(function()
+    local left = held
+    if left ~= nil then local _, _ = left:close() end
+  end)
+  -- It takes bytes once it is open, and also once it has failed, which a read then tells.
+  local ok, late = Poll.writable(pipe.from, timeout_ns)
+  if ok == nil then return nil, late end
+  local data, refused, errno = sys.read(pipe.from, 65536)
+  if data == "" then return nil, Failure.closed("it was closed at once") end
+  if data == nil and errno ~= sys.EAGAIN then return nil, Failure.new(refused) end
+  pipe.early = data or ""
+  held = nil
+  return pipe
 end
 
 return Pipes

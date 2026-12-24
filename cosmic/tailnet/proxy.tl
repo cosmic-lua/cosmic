@@ -168,7 +168,7 @@ local IDLE_NS <const> = Clock.hours(1)
 --- The most bytes read at once, and the most a request may take.
 local CHUNK <const> = 16384
 --- The realm of the password asked for.
-local REALM <const> = "cosmic tailscale proxy"
+local REALM <const> = "cosmic proxy"
 local target <const> = Ip.authority
 local send <const> = Front.send
 --- What [`Proxy.tailnet`] says of an address that is neither the

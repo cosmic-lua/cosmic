@@ -39,7 +39,7 @@ export function sky(canvas, loading) {
   glint.className = 'glint'; canvas.after(glint);
   function shine() {
     clearTimeout(timer);
-    if (calm.matches || document.hidden || !stars.length) return;
+    if (calm.matches || document.hidden || !stars.length || canvas.classList.contains('still')) return;
     timer = setTimeout(() => {
       const {x, y} = stars[Math.floor(Math.random() * stars.length)];
       glint.style.transform = `translate(${x}px, ${y}px)`;
@@ -58,8 +58,8 @@ export function sky(canvas, loading) {
     /** Ends the wait: the galaxy's stars go to their places, where it was on the screen, and else they stand there at once. */
     open() {
       if (!canvas.classList.contains('still')) return;
-      canvas.classList.remove('still');
-      const seen = Number(getComputedStyle(loading).opacity) > 0.2, end = () => { way = 1; draw(); loading.remove(); };
+      canvas.classList.remove('still'); shine();
+      const seen = loading && Number(getComputedStyle(loading).opacity) > 0.2, end = () => { way = 1; draw(); loading?.remove(); };
       if (!seen || calm.matches || document.hidden) return end();
       loading.classList.add('gone');
       const first = performance.now(), step = now => { const t = (now - first) / 1700; if (t >= 1) return end(); way = 1 - (1 - Math.max(0, t)) ** 3; draw(); requestAnimationFrame(step); };

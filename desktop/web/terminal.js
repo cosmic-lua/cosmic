@@ -12,6 +12,12 @@ const masked = text => text.replace(/(--[\w-]+-(?:key|token)[= ]+|--(?:token|sec
 /** The one that turns while the page loads (index.html), for a smaller wait. */
 const GALAXY = document.querySelector('.galaxy')?.cloneNode(true);
 
+/** `text` with … for all that may be a key, though some of it is none: for what leaves the tab unasked. */
+export const bare = text => masked(text.replace(/-----BEGIN [^-]*-----[^]*?(-----END [^-]*-----|$)/g, '…'))
+  .replace(/(\b(?:bearer|basic)\s+)[\w.~+/=-]+/gi, '$1…').replace(/(:\/\/)[^\s/@]+@/g, '$1…@').replace(/(\s(?:-u|--user)[= ]\s*)\S+/g, '$1…')
+  .replace(/([\w-]*(?:key|token|secret|passw(?:or)?d|passphrase|auth|credential|cookie|signature)[\w-]*["']?(?:\s*[:=]|\s(?:\\\s)?)\s*)("[^"]*"?|'[^']*'?|[^\s,;&|]+)/gi, (all, name, value) => /[:=]\s*$/.test(name) || /^-/.test(name) || /\d/.test(value) ? name + '…' : all)
+  .replace(/[\w+/=.-]{20,}/g, word => /\d/.test(word) && /[a-z]/i.test(word) && !word.split(/[/.-]/).every(part => /^([a-z]{0,20}|\d{1,4})$/i.test(part)) ? '…' : word);
+
 export class Terminal {
   constructor(body, {close}) {
     Object.assign(this, {close, past: [], at: 0, size: 0, tail: '', decoders: {}, held: {}, drawing: null, queue: [], colors: [], program: null, asking: null, quiet: false, rests: [], readies: []});
@@ -151,6 +157,14 @@ export class Terminal {
     for (const [name, part] of all.reverse()) for (const piece of part.split(/(?<=\n)/)) { line.push([name, piece]); if (piece.endsWith('\n')) end(); }
     end();
     return {text, past: this.past.slice(-200).map(masked)};
+  }
+  /** The last `most` lines that say something, with nothing in them that may be a key. */
+  lines(most) {
+    let text = '', node = this.out.lastChild;
+    for (; node && text.length < 40_000; node = node.previousSibling) text = node.textContent + text;
+    // Nor does the end of a line whose start is not seen stand for itself.
+    if (node) text = text.slice(text.indexOf('\n') + 1);
+    return bare(text).split('\n').filter(line => line.trim()).slice(-most);
   }
   back({text, past}) {
     for (const [name, part] of text) { if (part) this.add(Object.assign(el('span', String(name)), {textContent: part}), part.length); }

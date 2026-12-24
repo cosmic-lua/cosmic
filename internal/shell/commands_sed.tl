@@ -592,14 +592,14 @@ function Machine.run(command: Command, steps: {Step}, source: Source, out: Lines
         break
       elseif kind == "D" then
         deleted = true
-        local stop = space:find("\n", 1, true)
+        local stop = space:find(mark, 1, true)
         if stop ~= nil then
           space = space:sub(stop + 1)
           fresh = false
         end
         break
       elseif kind == "P" then
-        local stop = space:find("\n", 1, true)
+        local stop = space:find(mark, 1, true)
         if stop ~= nil then out:line(space:sub(1, stop - 1), true) else out:line(space, ended) end
       elseif kind == "n" or kind == "N" then
         if source.held == false then
@@ -615,16 +615,16 @@ function Machine.run(command: Command, steps: {Step}, source: Source, out: Lines
         end
         local line, whole = source:take()
         local text = if line == false then "" else line end
-        space = if kind == "n" then text else space .. "\n" .. text end
+        space = if kind == "n" then text else space .. mark .. text end
         ended = whole
       elseif kind == "h" then
         hold, hold_ended = space, ended
       elseif kind == "H" then
-        hold, hold_ended = hold .. "\n" .. space, ended
+        hold, hold_ended = hold .. mark .. space, ended
       elseif kind == "g" then
         space, ended = hold, hold_ended
       elseif kind == "G" then
-        space, ended = space .. "\n" .. hold, hold_ended
+        space, ended = space .. mark .. hold, hold_ended
       elseif kind == "x" then
         space, hold = hold, space
         ended, hold_ended = hold_ended, ended

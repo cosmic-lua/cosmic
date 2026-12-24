@@ -74,15 +74,13 @@ const on = {
     const s = await cosmic('status');
     who(`${(s.dns || s.name).replace(/\.$/, '')}  ${s.address}`, true);
     waiting?.done(s); waiting = null; refresh('machines');
-    // They come back behind what is in use.
-    const top = [...windows.values()].find(({node}) => node.classList.contains('front')), at = document.activeElement;
-    if (later.length) trying().catch(() => {});
-    for (const one of later.splice(0)) again(one).node.style.zIndex = 0;
-    if (top) front(top);
-    if (PHONE.matches && at !== document.activeElement && top?.node.contains(at)) at.focus({preventScroll: true});
+    reopen();
   },
+  /** The WireGuard tunnel is up. Where the tab is on a tailnet too, the windows wait for that. */
+  async tunnel() { if (await free()) reopen(); },
   down({why}) {
     joining = up = false; link = null; who(''); refresh('machines');
+    cosmic('hello').then(({tunnel}) => { if (tunnel.up) reopen(); }).catch(() => {});
     if (waiting) { waiting.fail(new Error(why || 'given up')); waiting = null; } else if (why) note(why);
   },
   desk({ask, agent, what, with: args}) {
@@ -118,7 +116,7 @@ async function join(control, key, name, auth_key, mine = given) {
 
 /** What the shell's commands ask of the tab. */
 const tab = {
-  hello: () => cosmic('hello'), status: () => cosmic('status'),
+  hello: () => cosmic('hello'),
   async up({exit, ...how}) {
     if (exit === '') { await cosmic('exit', {name: ''}); refresh('machines'); }
     const me = await this.join(how);
@@ -151,12 +149,16 @@ const tab = {
   async logout() {
     giveUp();
     await cosmic('leave'); on.down({why: ''});
-    // The next tailnet may be another's: it hears nothing of the sites of this one.
-    later.length = 0;
-    for (const w of [...windows.values()]) if (w.key.startsWith('site ') && !w.past.every(({url}) => url.startsWith('tab:'))) w.node.querySelector('.close').click();
-    await keepShape();
+    // The next tailnet may be another's.
+    await leaveSites();
   },
-  ping: host => cosmic('ping', {host}), serve: on => cosmic('serve', {on}),
+  /** A command of the terminal that the tab's own program reads: what it says, and may ask first. */
+  async command(more) {
+    const got = await cosmic('command', {...more, origin: location.origin});
+    if (got.other) await leaveSites();
+    return got;
+  },
+  cancel: () => cosmic('wireguard cancel').catch(() => {}),
   locked: () => !!keep.lock,
   /** Whether to offer a passkey before a secret is kept: there is none, and nobody has said to go on without. */
   unsealed: () => !!self.PublicKeyCredential && !keep.lock && !open_said,
@@ -188,7 +190,7 @@ const tab = {
   messages: async on => !await word('mute', on === undefined ? undefined : !on),
   hint: async () => (await story('hint')).say, help: () => scene.help,
   install: () => install(), edit: path => edit(path), window: name => open(name),
-  agent: () => { const agent = new Agent(++agent_count, desk, asker); agents.set(agent.id, agent); return agent; },
+  agent: terminal => { const agent = new Agent(++agent_count, desk, asker, terminal); agents.set(agent.id, agent); return agent; },
 };
 /** What the shell of `agent`'s terminal may ask of the tab: no more than the agent itself. */
 function lent(agent) {
@@ -510,6 +512,22 @@ function again(one) {
   return placedAs(windows.get(one.key), one);
 }
 /** Counts the starts that did not last. */
+/** Whether the tab is on no tailnet that a window of a site would wait for. */
+const free = async () => { const {control, down} = await cosmic('hello'); return !control || down; };
+/** Opens the windows that waited for a network, behind what is in use. */
+function reopen() {
+  const top = [...windows.values()].find(({node}) => node.classList.contains('front')), at = document.activeElement;
+  if (later.length) trying().catch(() => {});
+  for (const one of later.splice(0)) again(one).node.style.zIndex = 0;
+  if (top) front(top);
+  if (PHONE.matches && at !== document.activeElement && top?.node.contains(at)) at.focus({preventScroll: true});
+}
+/** Closes the windows of sites: the next network may be another's, and hears nothing of the sites of this one. */
+function leaveSites() {
+  later.length = 0;
+  for (const w of [...windows.values()]) if (w.key.startsWith('site ') && (!w.past.length || !w.past.every(({url}) => url.startsWith('tab:')))) w.node.querySelector('.close').click();
+  return keepShape();
+}
 let tries = 0;
 async function trying() {
   clearTimeout(trying.timer);
@@ -529,9 +547,11 @@ async function back() {
     await trying().catch(error => note(error.message));
   } catch (error) { note(error.message); was = {all: []}; }
   was.all = was.all.filter(one => !one.key.startsWith('terminal ') || (Array.isArray(one.past) && Array.isArray(one.text) && one.text.every(Array.isArray)));
-  const main = was.all.find(({key}) => key === 'terminal 1'), {control} = await cosmic('hello');
+  const main = was.all.find(({key}) => key === 'terminal 1'), {control, tunnel} = await cosmic('hello');
   if (main) { top = again(main); if (scene.title !== 'cosmic' && was.name !== NAME) windows.get('terminal 1').terminal.say('\n' + scene.motd, 'hello'); } else open('terminal');
-  for (const one of was.all) if (one === main) top = windows.get('terminal 1'); else try { if (one.page && !one.page.url.startsWith('tab:')) { if (control) later.push(one); } else top = again(one) ?? top; } catch (error) { note(error.message); }
+  for (const one of was.all) if (one === main) top = windows.get('terminal 1'); else try { if (one.page && !one.page.url.startsWith('tab:')) { if (control || tunnel.wanted) later.push(one); } else top = again(one) ?? top; } catch (error) { note(error.message); }
+  // The tunnel may have come up meanwhile, and told so before there was a window that waits.
+  if (later.length && (await cosmic('hello')).tunnel.up && await free()) reopen();
   top ??= windows.get('terminal 1');
   front(top); (top.terminal ?? windows.get('terminal 1').terminal).input.focus();
 }
@@ -555,6 +575,7 @@ const desk = {
   },
   files: async () => (await cosmic('files')).files.map(file => file.path),
   machines: async () => (await cosmic('status')).peers.map(({name, dns, address, os, user, online}) => ({name: dns.split('.')[0] || name, address, os, user, online})),
+  state: async () => ({joined: (await cosmic('hello')).up, locked: tab.locked(), github: !!(await cosmic('secret', {name: 'github'})).value}),
   view,
   began() { working(); },
   /** Tells the person what an agent did. */
@@ -646,32 +667,14 @@ function machines() {
   const w = show('machines', 'Machines', 460, 340);
   if (w.draw) return w.draw();
   w.draw = async () => {
-    try {
-      const s = await cosmic('status');
-      const rows = s.peers.map(p => [p.dns.split('.')[0] || p.name, `${p.address}  ${p.os}  ${p.user}`, !p.online,
-        ...(p.exit === 'used' ? [['Stop as exit', () => leaveBy()]] : p.exit === 'offered' && p.online ? [['Use as exit', () => leaveBy(p)]] : []),
-        ...(p.online ? [['Open', () => browse((p.dns || p.name).replace(/\.$/, ''))]] : [])]);
-      const services = s.services.map(one => [one.name, 'a site of the tailnet', false, ['Open', () => browse(`https://${one.dns}/`)]]);
-      if (s.exit && !s.peers.some(p => p.exit === 'used')) rows.unshift([s.exit, `the exit node, which carries nothing: ${s.exit_why}`, true, ['Stop as exit', () => leaveBy()]]);
-      table(w.body, [...services, ...rows], 'No other machine is visible to this tab.');
-    } catch {
-      const {exit} = await cosmic('hello');
-      if (exit) return table(w.body, [[exit, 'the exit node, which carries every site, but this tab is not on its tailnet now', true, ['Stop as exit', () => cosmic('exit', {name: ''}).then(w.draw).catch(error => note(error.message))]]], '');
-      w.body.replaceChildren(el('p', 'This tab can be a machine on your Tailscale network: it then opens the sites of your other machines, and they can open the files here.', {className: 'empty'}),
-        el('button', 'Join a tailnet', {className: 'main', onclick: () => type('cosmic tailscale up')}));
-    }
+    const {on, rows, exit} = await cosmic('machines');
+    if (on) return table(w.body, rows.map(one => [one.name, one.about, one.off, ...(one.exit ? [[one.exit, () => type(one.line)]] : []), ...(one.open ? [['Open', () => browse(one.open)]] : [])]), 'No other machine is visible to this tab.');
+    if (exit) return table(w.body, [[exit, 'the exit node, which carries every site, but this tab is not on its tailnet now', true, ['Stop as exit', () => cosmic('exit', {name: ''}).then(w.draw).catch(error => note(error.message))]]], '');
+    w.body.replaceChildren(el('p', 'This tab can be a machine on your Tailscale network: it then opens the sites of your other machines, and they can open the files here.', {className: 'empty'}),
+      el('button', 'Join a tailnet', {className: 'main', onclick: () => type('cosmic tailscale up')}));
   };
   w.draw();
   const timer = setInterval(w.draw, 5000); w.gone = () => clearInterval(timer);
-}
-/** Has a machine carry what goes to the internet, or none. */
-function leaveBy(machine) {
-  type(`cosmic tailscale up --exit-node=${machine ? exitWord(machine) : ''}`);
-}
-/** What a machine is called in a line that a shell reads: the control server wrote its name, which may be no name at all. */
-function exitWord({dns, address}) {
-  const name = dns.replace(/\.$/, '');
-  return /^[a-z\d-]+(\.[a-z\d-]+)*$/i.test(name) ? name : address.replace(/[^\da-f.:]/gi, '');
 }
 function files() {
   const w = show('files', 'Files', 420, 300);
@@ -742,7 +745,8 @@ function shellWindow(another = false, was, agent = null) {
   const last = [...windows.values()].filter(w => w.terminal && !w.agent).sort((a, b) => b.node.style.zIndex - a.node.style.zIndex)[0];
   if (last && !another) { front(last); last.terminal.input.focus(); return last; }
   const w = show('terminal ' + ++terminals, terminals === 1 ? 'Terminal' : `Terminal ${terminals}`, 760, 480);
-  const terminal = w.terminal = new Terminal(w.body, {close: () => w.node.querySelector('.close').click()}), shell = new Shell(terminal, kernel, agent ? lent(agent) : tab, agent);
+  const terminal = w.terminal = new Terminal(w.body, {close: () => w.node.querySelector('.close').click()}); terminal.window = w.id;
+  const shell = new Shell(terminal, kernel, agent ? lent(agent) : tab, agent);
   marked(w, agent); w.says = async () => ({text: terminal.text()});
   terminal.shell = shell;
   const name = w.name = terminals === 1 ? 'Terminal' : `Terminal ${terminals}`;
@@ -847,7 +851,7 @@ function log() {
 }
 
 // --- pages of tailnet machines, each in a frame with an origin of its own ----------------------
-/** Reads `url`, of the tab's own files or of a site of the tailnet, as `init` says: method, headers, body, `from` (the
+/** Reads `url`, of the tab's own files or of a site of the tailnet or the tunnel, as `init` says: method, headers, body, `from` (the
  *  site whose page asks), `page` (it is to be shown). */
 async function read(url, {method, headers, body, from, page, at} = {}) {
   const to = new URL(url);
@@ -861,9 +865,13 @@ async function read(url, {method, headers, body, from, page, at} = {}) {
 /** Reads what was typed: a name alone is a Service, whose site is https, or a machine, whose site is mostly http. */
 async function typed(text, init) {
   if (/^(\w+:\/\/|tab:)/.test(text)) return read(text, init);
-  const {services, exit} = await cosmic('status'), host = text.trim().split(/[/:?#]/, 1)[0].toLowerCase();
-  // A public site, which an exit node carries: https, and never less because that machine did not reach it.
-  if (exit && host.includes('.') && !(await cosmic('lookup', {host})).address) return read((/^[^/?#]*:(?!443(?!\d))\d/.test(text.trim()) ? 'http://' : 'https://') + text.trim(), init);
+  // As the browser reads it: an international name in its ASCII form, and no user.
+  const host = plain(new URL('http://' + text.trim()).hostname), {tunnel} = await cosmic('hello');
+  // With a tunnel and no tailnet, there are no machines to know.
+  const {services, exit} = await cosmic('status').catch(error => { if (tunnel.wanted) return {services: []}; throw error; });
+  // A public site, which an exit node or the tunnel carries: https, and never less because it was not reached there.
+  const {address, own} = (exit || tunnel.all) && host.includes('.') ? await cosmic('lookup', {host}) : {own: true};
+  if (!address && !own) return read((/^[^/?#]*:(?!443(?!\d))\d/.test(text.trim()) ? 'http://' : 'https://') + text.trim(), init);
   const first = services.some(one => one.name === host || one.dns === host) || /\.ts\.net$/.test(host) ? 'https://' : 'http://';
   try { return await read(first + text.trim(), init); } catch (error) {
     // Nothing listens there. What else fails, such as a certificate, is not a reason to go on without TLS.
@@ -871,7 +879,7 @@ async function typed(text, init) {
     try { return await read((first === 'https://' ? 'http://' : 'https://') + text.trim(), init); } catch (second) { throw /cannot dial/.test(second.message) ? error : second; }
   }
 }
-/** Whether `host` opens here: the tailnet has it, or an exit node carries it. */
+/** Whether `host` opens here: the tailnet has it, or the WireGuard tunnel or an exit node carries it. */
 const known = async host => await kernel.route(plain(host)) === 'node';
 const pieces = new Map();
 const BODY_MOST = 4 << 20;
@@ -1027,4 +1035,4 @@ dropping({
 });
 
 // A test drives the page through this, on the loopback alone.
-if (LOCAL) self.tab = {leave_open: tab.leave_open, exit_word: exitWord, cosmic, browse, open, kernel, desk, front: () => shellWindow().terminal};
+if (LOCAL) self.tab = {leave_open: tab.leave_open, cosmic, browse, open, kernel, desk, front: () => shellWindow().terminal};
