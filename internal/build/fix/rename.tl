@@ -27,6 +27,7 @@ local Fs = require("cosmic.fs")
 local Lexer = require("lang.lexer")
 local Parser = require("lang.parser")
 local Pipeline = require("internal.build.pipeline")
+local Put = require("internal.build.fix.put")
 local Rewrite = require("lang.rewrite")
 local Types = require("lang.types")
 local Sqlite = require("cosmic.sqlite")
@@ -821,8 +822,8 @@ function Rename.run(root: string, own: boolean, old: string, new: string): (Rena
     end
     if #splices > 0 then
       count = count + #splices
-      local ok, write_trouble = Fs.write(path, spliced(source, splices))
-      if not ok then return nil, tostring(write_trouble) end
+      local why = Put.over(path, source, spliced(source, splices))
+      if why ~= "" then return nil, why end
       written[#written + 1] = file
     end
   end
@@ -853,8 +854,11 @@ function Rename.run(root: string, own: boolean, old: string, new: string): (Rena
       end
       table.sort(more_files)
       for _, file in ipairs(more_files) do
-        local ok, write_trouble = Fs.write(root .. "/" .. file, more.texts[file]!)
-        if not ok then return nil, tostring(write_trouble) end
+        local path = root .. "/" .. file
+        local was, read_trouble = Fs.read(path)
+        if was == nil then return nil, tostring(read_trouble) end
+        local why = Put.over(path, was, more.texts[file]!)
+        if why ~= "" then return nil, why end
         local seen = false
         for _, w in ipairs(written) do
           if w == file then seen = true end

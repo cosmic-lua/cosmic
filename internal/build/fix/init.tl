@@ -898,15 +898,11 @@ function fix.lay_out(files: {string}, checking: boolean, changed: mut {string}, 
     if out == nil then
       failures[#failures + 1] = file .. ": " .. flow_trouble
     elseif out ~= source then
-      local written, write_trouble = true, ""
-      if not checking then
-        local wrote_ok, wrote_why = Fs.write(file, out)
-        written, write_trouble = wrote_ok == true, if wrote_ok then "" else tostring(wrote_why) end
-      end
-      if written then
+      local why = if checking or source == nil then "" else Put.over(file, source, out) end
+      if why == "" then
         changed[#changed + 1] = file
       else
-        failures[#failures + 1] = file .. ": " .. write_trouble
+        failures[#failures + 1] = why
       end
     end
   end
@@ -1201,13 +1197,12 @@ function fix.links(context: link_resolve.Context, files: {string}, mode?: string
           if text == nil then
             out[#out + 1] = file .. ": link: " .. trouble
           else
-            local written, write_trouble = Fs.write(file, text)
-            if written then
+            local why = Put.over(file, source, text)
+            if why == "" then
               source = text
               rewritten[#rewritten + 1] = file
             else
-              local said_write = file .. ": " .. tostring(write_trouble)
-              out[#out + 1] = said_write
+              out[#out + 1] = why
             end
           end
         end
@@ -1718,13 +1713,11 @@ local function lay_out_c(ctx: Fix)
     if out == nil then
       failures[#failures + 1] = file .. ": " .. layout_trouble
     elseif out ~= source then
-      changed[#changed + 1] = file
-      if ctx.checking ~= true then
-        local written, write_trouble = Fs.write(root .. "/" .. file, out)
-        if not written then
-          local said = tostring(write_trouble)
-          failures[#failures + 1] = said
-        end
+      local why = if ctx.checking == true or source == nil then "" else Put.over(root .. "/" .. file, source, out) end
+      if why == "" then
+        changed[#changed + 1] = file
+      else
+        failures[#failures + 1] = why
       end
     end
     if String.ends_with(file, ".c") then compiled[#compiled + 1] = file end
@@ -2245,8 +2238,13 @@ local function make_rewrites(ctx: Fix)
     voice.say(line)
   end
   local failures = copied(assert(ctx.failures))
+  local told: mut {string: boolean} = {}
+  for _, line in ipairs(failures) do
+    told[line] = true
+  end
   for _, line in ipairs(made.failures) do
-    failures[#failures + 1] = line
+    -- A link that is not laid out was told when its layout was not written.
+    if told[line] ~= true then failures[#failures + 1] = line end
   end
   ctx.failures = failures
   if #made.written == 0 then return end
@@ -2289,10 +2287,9 @@ local function edit_marked(root: string, file: string, edit: function(text: stri
   end
   local edited = edit(text)
   if edited ~= text then
-    local wrote, write_trouble = Fs.write(path, edited)
-    if wrote ~= true then
-      local said = tostring(write_trouble)
-      failures[#failures + 1] = said
+    local why = Put.over(path, text, edited)
+    if why ~= "" then
+      failures[#failures + 1] = why
     else
       changed[#changed + 1] = file
     end

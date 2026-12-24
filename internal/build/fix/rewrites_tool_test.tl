@@ -166,6 +166,19 @@ local function test_the_rewrites_keep_the_mode_and_leave_a_link(tmp: string)
       left:find("laid out  " .. tmp .. "/left.tl; it does not check (above)", 1, true) ~= nil, left)
 end
 
+--- A link written into a comment keeps the mode of the file too.
+local function test_a_link_written_keeps_the_mode(tmp: string)
+  local root = tmp .. "/project"
+  assert(Fs.mkdirs(root))
+  local text = "--- A library.\nlocal record lib\nend\n\n--- Goes.\nfunction lib.go(): integer\n  return 1\nend\n\n" ..
+    "--- As `lib.go` goes.\nfunction lib.come(): integer\n  return 2\nend\n\nreturn lib\n"
+  assert(Fs.write(root .. "/lib.tl", text))
+  assert(Fs.chmod(root .. "/lib.tl", 0x1ed))
+  local out = fix(root, { "lib.tl" })
+  assert(out:find("fixed  lib.tl (links)", 1, true) ~= nil, out)
+  assert((assert(Fs.stat(root .. "/lib.tl")).mode & 0xfff) == 0x1ed, "the mode was lost")
+end
+
 --- A file whose errors all have a rewrite builds once they are written: the run passes.
 local function test_a_file_put_right_by_its_rewrites_builds(tmp: string)
   local root = tmp .. "/project"

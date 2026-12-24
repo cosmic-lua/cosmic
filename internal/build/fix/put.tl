@@ -1,5 +1,4 @@
---- The one way `cosmic fix` writes a Teal file it read: laid out ([`internal.build.fix`]), or with the checker's rewrites in it
---- ([`internal.build.fix.rewrites`]).
+--- The one way `cosmic fix` writes a file it read, whatever it changed in it.
 local Fs = require("cosmic.fs")
 
 local record Put
