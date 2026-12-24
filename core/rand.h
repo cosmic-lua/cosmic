@@ -1,7 +1,7 @@
-/* The bulk draws of cosmic.rand's seeded `Source`: the same xoshiro256**
- * generator and the same samplers as cosmic/rand.tl, operation for
- * operation, so a batch drawn here is bit for bit what that many single
- * draws there would give. */
+/* The generator of cosmic.rand's seeded `Source`, xoshiro256** seeded by
+ * splitmix64, and its bulk draws: the same samplers as cosmic/rand.tl,
+ * operation for operation, so a batch drawn here is bit for bit what that
+ * many single draws there would give. */
 
 #ifndef COSMIC_RAND_H
 #define COSMIC_RAND_H
@@ -22,6 +22,12 @@ enum cosmic_rand_kind {
 struct cosmic_rand {
   uint64_t s[4];
 };
+
+/* The state splitmix64 fills from `seed`. */
+struct cosmic_rand cosmic_rand_seed (uint64_t seed);
+
+/* The next 64 bits of `generator`. */
+uint64_t cosmic_rand_bits (struct cosmic_rand *generator);
 
 /* The next value of `kind` from `generator`. A float takes no parameter;
  * a normal takes its mean in `first` and its standard deviation in

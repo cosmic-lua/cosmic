@@ -296,7 +296,7 @@ local record Web
   --- script of the app's own page. Put it inside the login's middleware, on
   --- the app, a mount or a route. Where both run, a passkey counts for as
   --- long as [`Web.passkeys`] says, also once the provider's login that
-  --- registered it is past [`Web.oidc`]'s `max_age`: name "oidc" where only
+  --- registered it is past [`Web.oidc`]'s `max_age_ns`: name "oidc" where only
   --- the provider may say who comes in.
   require_login: function(by?: Login.By): Types.Middleware
 

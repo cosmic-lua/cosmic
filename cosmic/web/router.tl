@@ -125,7 +125,7 @@ local function parse(pattern: string, mount: boolean): Parsed?, string
   local seen: mut {string:boolean} = {}
   local at = 1
   while at <= #rest + 1 do
-    local slash = rest:find("/", at, true) or #rest + 1
+    local slash = rest:find("/", at, true) or (#rest + 1)
     local piece = rest:sub(at, slash - 1)
     if piece == "" then return nil, "the pattern holds an empty segment" end
     if parsed.wild then return nil, "'*name' must be the last segment" end
@@ -295,7 +295,7 @@ local function add_leaf(route: Types.Route, ctx: Router.Context, root: Types.Nod
   for _, mw in ipairs(ctx.chain) do
     stack[#stack + 1] = mw
   end
-  for _, mw in ipairs(route.middleware or {}) do -- checked: condition_type, literal_needs_type
+  for _, mw in ipairs(route.middleware or {}) do -- checked: condition_type
     stack[#stack + 1] = mw
   end
   local handler = Middleware.compose(stack, assert(route.handler))
@@ -435,7 +435,7 @@ local function add_mount(route: Types.Route, ctx: Router.Context, root: Types.No
   for _, mw in ipairs(ctx.chain) do
     own[#own + 1] = mw
   end
-  for _, mw in ipairs(route.middleware or {}) do -- checked: condition_type, literal_needs_type
+  for _, mw in ipairs(route.middleware or {}) do -- checked: condition_type
     own[#own + 1] = mw
   end
   if route.name ~= "" and route.name:find(":", 1, true) ~= nil then

@@ -832,7 +832,7 @@ end
 --- Reads one message from `link` and routes it: false where the read was cancelled, which leaves the lines as they
 --- were, or where the link broke (the server is done, or wrote what is not a message).
 local function read_one(link: Link): boolean
-  local line, trouble = link.lines:read()
+  local line, trouble = link.lines:next()
   if line == nil then
     -- Lines read on only after these two words ([`Stream.lines`]); a failure of the same kind in other words
     -- (a guard's signal) has failed them for good, and breaks the link with its kind kept.
@@ -1129,7 +1129,7 @@ function McpClient.http(url: string, opts: McpClient.HttpOptions): McpClient.Ses
   if next(opts.headers or {}) ~= nil and parts == nil and url:sub(1, 8):lower() ~= "https://" then
     error("mcp: http: opts.headers go only to a URL that can be read: " .. tostring(unread), 2)
   end
-  if parts ~= nil and parts.scheme == "http" and next(opts.headers or {}) ~= nil and not Net.is_loopback(parts.host) then
+  if parts ~= nil and parts.scheme == "http" and next(opts.headers or {}) ~= nil and not Net.loopback(parts.host) then
     error("mcp: http: opts.headers would go in the clear over http:// to " .. parts.host ..
         "; use an https:// URL, or a loopback host such as 127.0.0.1", 2)
   end
@@ -1223,7 +1223,8 @@ function McpClient.http(url: string, opts: McpClient.HttpOptions): McpClient.Ses
       if auth == nil then return nil, why end
       local status, header = next(refusal)
       if status == nil or header == nil or answered[status] == true then return nil, why end
-      local remedy, awhy = auth.challenged(status, if header ~= "" then header else nil end, may_refresh)
+      local remedy, awhy = auth.challenged(status, if header ~= "" then header else nil end,
+        { may_refresh = may_refresh })
       if remedy == nil then return nil, awhy end
       if remedy == "refreshed" then may_refresh = false else answered[status] = true end
     end

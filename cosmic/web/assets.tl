@@ -327,8 +327,8 @@ function Assets.embedded(): Assets.Source
       if rows == nil then return miss(path, "not held") end
       local row = rows[1]
       if row == nil then return miss(path, "not held") end
-      local packed: string? = if row:is_null(4) then nil else row:bytes(4) end
-      local squeezed: string? = if row:is_null(5) then nil else row:bytes(5) end
+      local packed: string? = if row:null(4) then nil else row:bytes(4) end
+      local squeezed: string? = if row:null(5) then nil else row:bytes(5) end
       asset = make(path, row:bytes(1),
         { sha256 = row:text(2), type = row:text(3), gzip = packed, zstd = squeezed })
       held[path] = asset
@@ -496,7 +496,7 @@ function Assets.default(opts?: Assets.DefaultOptions): Assets.Source
   local given = opts and opts.root
   if opts ~= nil and opts.dev == true then return from_disk(given) end
   if is_built() then return Assets.embedded() end
-  local log = opts and opts.log or function(text: string)
+  local log = (opts and opts.log) or function(text: string)
     local _, _ = Fs.put(Fs.stderr, text .. "\n")
   end
   local own = if given == nil then Assets.own_static() else nil end

@@ -846,7 +846,7 @@ end
 --- a piece at a time as the bytes bring it, wherever the feeds split.
 local function test_a_step_reader_gives_the_head_then_the_body_as_it_comes()
   local chunked = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nabcd\r\n2\r\nef\r\n0\r\n\r\n"
-  assert(stepped(chunked, #chunked) == "head 200 OK |data abcd|data ef|done", stepped(chunked, #chunked))
+  assert(stepped(chunked, #chunked) == "head 200 OK |data abcdef|done", stepped(chunked, #chunked))
   local split = stepped(chunked, 3)
   local body = split:match("^head 200 OK |(.*)|done$")!
   local pieces = body:gsub("data ", ""):gsub("|", "")
@@ -895,3 +895,17 @@ local function bench_format_a_response_of_64_kib(b: Bench.B)
     assert(Message.format_response({ status = 200, headers = headers, body = body }))
   end
 end
+
+--- A response of 64 KiB in chunks of `size` bytes read, given whole.
+local function read_chunks(b: Bench.B, size: integer)
+  local chunk = ("%x\r\n"):format(size) .. ("x"):rep(size) .. "\r\n"
+  local text = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n" .. chunk:rep((64 * 1024) // size) .. "0\r\n\r\n"
+  for _ = 1, b.n do
+    local read = Message.response_reader():feed(text)
+    assert(read.response ~= nil and #assert(read.response).body == 64 * 1024, read.reason)
+  end
+end
+
+local function bench_read_64_chunks_of_1_kib(b: Bench.B) read_chunks(b, 1024) end
+
+local function bench_read_4_chunks_of_16_kib(b: Bench.B) read_chunks(b, 16 * 1024) end

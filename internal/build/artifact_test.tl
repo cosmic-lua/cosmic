@@ -393,6 +393,8 @@ local function test_split_refuses_a_trailer_that_does_not_fit()
     program:sub(1, -9) .. string.pack(">I8", 19),
     -- One too long for any integer, which reads negative.
     program:sub(1, -9) .. string.pack(">I8", -1),
+    -- A manifest so far on that no integer holds its end.
+    program:sub(1, -33) .. string.pack(">I8", math.maxinteger) .. program:sub(-24),
   }
   for i, bytes in ipairs(refused) do
     local parts, trouble = artifact.split(bytes)
@@ -530,8 +532,8 @@ local function test_a_release_frame_is_the_same_every_time_and_names_its_size()
   -- The frame header descriptor: bit 2 a content checksum, bits 6-7 the size of
   -- a content size field, which the single-segment and size flags make present.
   local descriptor = assert(one:byte(5))
-  assert(descriptor & 0x04 ~= 0, "the frame carries a checksum")
-  assert(descriptor & 0xc0 ~= 0 or descriptor & 0x20 ~= 0, "the frame names its content size")
+  assert((descriptor & 0x04) ~= 0, "the frame carries a checksum")
+  assert((descriptor & 0xc0) ~= 0 or (descriptor & 0x20) ~= 0, "the frame names its content size")
   assert(assert(Stream.run(assert(Compress.decoder("zstd", { max_window = 1 << 23 })), one)) == core)
 end
 

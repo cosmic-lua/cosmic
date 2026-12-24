@@ -18,8 +18,8 @@ local function test_a_directory_store_keeps_names_for_the_next(tmp: string)
   assert(again:read("machine") == "privkey:three")
   assert(again:read("node") == "privkey:two")
   assert(again:read("other") == false)
-  assert(assert(Fs.stat(dir .. "/tailnet.state")).mode & 0x1ff == 0x180)
-  assert(assert(Fs.stat(dir)).mode & 0x1ff == 0x1c0)
+  assert((assert(Fs.stat(dir .. "/tailnet.state")).mode & 0x1ff) == 0x180)
+  assert((assert(Fs.stat(dir)).mode & 0x1ff) == 0x1c0)
 end
 
 local function test_a_store_that_does_not_read_says_why(tmp: string)

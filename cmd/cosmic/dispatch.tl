@@ -163,10 +163,7 @@ end
 --- wrote, with `argv` as the run's command line, the file at slot 1.
 local function run_projected(file: string, argv: {string}, tree_root: Root, name: string, database: string): integer
   local Store = require("cosmic.store")
-  -- TODO: attach this run's published projection before its writer releases
-  -- the publication lock, once writer exposes a stable-consumption callback:
-  -- another successful build can replace the path before this attach.
-  --
+  -- Another build of the tree may have replaced it since this run wrote it: the run then stands on that build.
   -- The projection is the tool's own output of this run, not a file it was handed.
   local attached, attach_trouble = Store.attach(database, { unchecked_bytecode = true })
   if not attached then
@@ -188,7 +185,7 @@ local function run_projected(file: string, argv: {string}, tree_root: Root, name
     given = argv[slot]
   end
   -- The file's top level finds its words in `arg` and in its `...`, as `lua file a b` gives them.
-  rawset(_G as {string:any}, "arg", arguments) -- checked: cast_refused, unchecked_binding
+  rawset(_G as mut {string:mut {integer:string}}, "arg", arguments) -- checked: cast_refused, unchecked_binding
   -- What [`Proc.relaunch`] takes as `script`, so the program can start itself again.
   local source_run = require("internal.cosmic.source_run")
   source_run.script = tree_root.file
@@ -457,16 +454,6 @@ local function load_removed_catalog()
   local _, _ = pcall(require, "cosmic.removed")
 end
 
---- The flags of earlier releases that were the command line's first word, each with what replaced it. Only the first
---- word is asked: `cosmic test --check-types` is a current flag of a verb.
-local RETIRED_FLAGS <const>: {string: string} = {
-  ["--make"] = "use `cosmic build` to build a program, or `cosmic test` to run a tree's tests",
-  ["--docs"] = "use `cosmic docs`",
-  ["--check-types"] = "use `cosmic test`, which checks the tree's types as it builds (`cosmic test --check-types` also " ..
-    "checks the values at run time)",
-  ["--check-format"] = "use `cosmic check`",
-}
-
 --- `cosmic --profile <dir> <command...>`: runs the command with `COSMIC_PROFILE=<dir>`, so each cosmic process
 --- of it writes `<dir>/<pid>.prof` (`cosmic help profile`). The core reads the variable as it starts, before any
 --- Lua runs, so this process starts the tool again with it set, and exits as that child does (128 plus the signal
@@ -586,7 +573,7 @@ function Dispatch.main(argv: {string}): integer
     -- A chunk read from standard input, run as `-e` runs one: `echo 'print(1)' | cosmic -`. Read here, not
     -- through cosmic.flags, which `-e` never loads.
     local Fs = require("cosmic.fs")
-    if require("cosmic.proc").is_tty(Fs.stdin) then
+    if require("cosmic.proc").tty(Fs.stdin) then
       log:complain("- runs standard input as a chunk, and standard input is a terminal: pipe the code in, " ..
           "or give a file; see `cosmic help -e`")
       return 5
@@ -800,11 +787,6 @@ function Dispatch.main(argv: {string}): integer
     return logger.verdict(verb, code)
   end
   if verb:sub(1, 1) == "-" then
-    local retired = RETIRED_FLAGS[verb]
-    if retired ~= nil then
-      log:complain("cosmic " .. verb .. " was removed: " .. retired)
-      return 2
-    end
     local hint = require("cmd.cosmic.verb_list").hints[verb]
     if hint ~= nil then
       log:complain("no such option: " .. verb .. "; " .. hint)

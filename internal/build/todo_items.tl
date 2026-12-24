@@ -236,7 +236,7 @@ local function nullable(value: string?): Sqlite.Param
 end
 
 local function optional(row: Sqlite.Row, at: integer): string?
-  if row:is_null(at) then return nil end
+  if row:null(at) then return nil end
   return row:text(at)
 end
 
@@ -1059,7 +1059,7 @@ function Todos.score(todo: Todos.Todo): number
   for _, each in ipairs(Todos.GROUPS) do
     if each.name == todo.group_name then weight = each.weight end
   end
-  return todo.impact * weight / (EFFORT_COST[todo.effort] or 4)
+  return (todo.impact * weight) / (EFFORT_COST[todo.effort] or 4)
 end
 
 --- Open, triaged items, best score first (see [`Todos.score`]); ties go to the older item.

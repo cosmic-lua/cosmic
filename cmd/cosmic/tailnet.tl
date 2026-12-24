@@ -38,6 +38,7 @@ local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
 local Proxy = require("cosmic.tailnet.proxy")
 local Rand = require("cosmic.rand")
+local TerminalText = require("internal.build.terminal_text")
 local bare = require("internal.build.bare")
 local shared = require("cmd.cosmic.tailnet_run")
 local sys = require("cosmic.sys")
@@ -301,7 +302,7 @@ end
 function verb.answer(conn: Net.Conn, opts: Proxy.Options)
   if shared.is_own(conn) then
     -- It is told why a dial fails, so the log is not.
-    Proxy.serve(conn, { dial = opts.dial, stats = opts.stats, timeouts = { idle = shared.idle_ns } })
+    Proxy.serve(conn, { dial = opts.dial, stats = opts.stats, timeouts = { idle_ns = shared.idle_ns } })
   else
     Proxy.serve(conn, opts)
   end
@@ -392,7 +393,7 @@ end
 local function standard_read(path: string): string?, string
   local st, trouble = Fs.stat(path)
   if st == nil then return nil, tostring(trouble) end
-  if st.mode & 0x3f ~= 0 then
+  if (st.mode & 0x3f) ~= 0 then
     return nil, path .. ": its group or others may read it (chmod 600 it)"
   end
   local text, why = Fs.read(path, 4096)
@@ -632,7 +633,7 @@ local function plan_of(io: verb.Io, sub: string, parsed: Flags.Parsed): verb.Pla
       return nil, { why = kept .. ": its first line is the password, 1 to 255 bytes", code = bare.undone }
     end
     password = first
-  elseif not Net.is_loopback(host) then
+  elseif not Net.loopback(host) then
     return nil, { why = "a proxy off the loopback (--listen " .. listen ..
         ") acts as this node's user for whoever reaches it: give --password-file", code = bare.refused }
   end
@@ -670,7 +671,7 @@ local function route_of(word: string): shared.Route?
 end
 
 --- `cosmic tailscale run`: the program's own words are left as they are.
-local function run_program(io: verb.Io, parsed: Flags.Parsed, complain: function(line: string)): integer
+local function run_program(io: verb.Io, parsed: Flags.Parsed, complain: function(line: string), err: function(line: string)): integer
   local words = parsed.rest or {}
   local name = words[1]
   if name == nil or name == "" then return refuse(complain, "run takes a program to run", "run") end
@@ -681,7 +682,7 @@ local function run_program(io: verb.Io, parsed: Flags.Parsed, complain: function
     complain("run: no program " .. bare.escape(name) .. " on PATH")
     return NOT_FOUND
   end
-  return io.launch(node, { path, table.unpack(words, 2) }, io.err)
+  return io.launch(node, { path, table.unpack(words, 2) }, err)
 end
 
 --- `cosmic tailscale proxy ...`, or another command that joins a
@@ -691,9 +692,11 @@ end
 --- @param io what it reads and runs; the process's own when nil
 function verb.run(line: verb_spec.Read, io?: verb.Io): integer
   local to = io or standard
-  local complain = bare.complainer("tailscale", to.err)
+  -- Each line may repeat a peer's or a file's words.
+  local function err(said: string) to.err(TerminalText.lines(said)) end
+  local complain = bare.complainer("tailscale", err)
   local sub, parsed = assert(line.path[1]), line.line
-  if sub == "run" then return run_program(to, parsed, complain) end
+  if sub == "run" then return run_program(to, parsed, complain, err) end
   if sub == "connect" then
     local host, port = parsed.words[1], parsed.words[2]
     local number = port_of(port)
@@ -702,11 +705,11 @@ function verb.run(line: verb_spec.Read, io?: verb.Io): integer
     end
     -- A node the line names is another than the `run`'s, perhaps.
     if to.inside() and parsed.values["--hostname"] == nil and parsed.values["--state"] == nil then
-      return to.join(nil, host, number, to.err)
+      return to.join(nil, host, number, err)
     end
     local node, astray = node_of(to, parsed)
     if node == nil then return refuse(complain, astray.why, sub) end
-    return to.join(node.state, host, number, to.err)
+    return to.join(node.state, host, number, err)
   end
   if sub == "forward" then
     local routes: mut {shared.Route} = {}
@@ -723,7 +726,7 @@ function verb.run(line: verb_spec.Read, io?: verb.Io): integer
     end
     local node, astray = node_of(to, parsed)
     if node == nil then return refuse(complain, astray.why, sub) end
-    return to.forward(node, routes, to.err)
+    return to.forward(node, routes, err)
   end
   local plan, miss = plan_of(to, sub, parsed)
   if plan == nil then
@@ -732,10 +735,10 @@ function verb.run(line: verb_spec.Read, io?: verb.Io): integer
     return miss.code
   end
   if plan.browser ~= nil and parsed.values["--password-file"] == nil then
-    to.err("cosmic: tailscale: the browser asks once a session for the proxy's password (any user name), kept in " ..
+    err("cosmic: tailscale: the browser asks once a session for the proxy's password (any user name), kept in " ..
         assert(plan.state) .. "/proxy-password")
   end
-  return to.serve(plan, to.err)
+  return to.serve(plan, err)
 end
 
 return verb

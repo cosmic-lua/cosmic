@@ -306,7 +306,7 @@ local function mark(x: {integer}, y: {integer}, cost: integer, removed: mut {int
         end
         d = d + 1
       end
-      if px <= 0 and py <= 0 or px >= n and py >= m or px < 0 then
+      if (px <= 0 and py <= 0) or (px >= n and py >= m) or px < 0 then
         -- No split that makes both halves smaller: the part is all change.
         for i = a0 + 1, a1 do
           removed[i] = true
@@ -661,6 +661,9 @@ function Diff.parse(text: string, opts?: Diff.ParseOptions): ({Diff.Entry}) | (n
       if d == nil then return nil, Failure.at("a hunk comes before any file", at) end
       local a, b, c, e = line:match("^@@ %-(%d+),?(%d*) %+(%d+),?(%d*) @@")
       if a == nil then return nil, Failure.at("a hunk header is not `@@ -a,b +c,d @@`", at) end
+      if (line:match("^@@ [^@]*") or ""):find(("%d"):rep(16)) ~= nil then
+        return nil, Failure.at("a hunk header holds a number past any text's end", at)
+      end
       local old_start, old_count = math.tointeger(a) or 0, count(b)
       local new_start, new_count = math.tointeger(c) or 0, count(e)
       local want_old, want_new = old_count, new_count

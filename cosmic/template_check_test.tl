@@ -14,7 +14,6 @@ local Array = require("cosmic.array")
 local Fs = require("cosmic.fs")
 local Html = require("cosmic.html")
 local Htmx = require("cosmic.web.htmx")
-local GrammarMode = require("internal.build.grammar_mode")
 local Test = require("cosmic.test")
 local importer = require("internal.build.importer")
 local template_fixture = require("internal.build.template_fixture")
@@ -206,7 +205,7 @@ local function build(tmp: string, case: string, files: {string: string}): {strin
     local _, _ = work.close(handle)
     return nil, stage_trouble
   end
-  local result, trouble = importer.compile(handle, GrammarMode.tool("template-check-test"), false)
+  local result, trouble = importer.compile(handle, "template-check-test", false)
   local _, _ = work.close(handle)
   if result == nil then
     return nil, trouble

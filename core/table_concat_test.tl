@@ -91,5 +91,5 @@ local function test_concat_reads_through_index_once_each()
   ]]))
   local reads, length = run()
   assert(reads == 50, "read " .. tostring(reads) .. " times")
-  assert(length == 1000 * 50 * 51 // 2 + 49, tostring(length))
+  assert(length == (1000 * 50 * 51) // 2 + 49, tostring(length))
 end

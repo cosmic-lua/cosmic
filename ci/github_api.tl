@@ -262,7 +262,7 @@ end
 local function request_for(client: GithubApi.Client, method: string, path: string,
                            seconds?: integer): GithubApi.Request
   return { method = method, url = client.base .. "/" .. path, headers = {},
-    timeout_ns = seconds and Clock.seconds(seconds) or nil }
+    timeout_ns = (seconds and Clock.seconds(seconds)) or nil }
 end
 
 --- What `reply` to a `method` request for `path` says of a refusal, as an error: the request, the status and
@@ -313,7 +313,7 @@ local max_pages <const> = 1000
 function GithubApi.pages(client: GithubApi.Client, path: string, seconds?: integer): {string}?, string
   local pages: mut {string} = {}
   local now = client.now_ns or Clock.monotonic_ns
-  local deadline = now() + (seconds and Clock.seconds(seconds) or request_ns)
+  local deadline = now() + ((seconds and Clock.seconds(seconds)) or request_ns)
   local url = request_for(client, "GET", path, seconds).url
   local seen: mut {string:boolean} = { [url] = true }
   local limit = tostring(max_pages)

@@ -255,7 +255,7 @@ local function edited(draw: function(integer): integer, lines: {string}, permill
     local r = draw(1000)
     if r <= permille / 3 then
       -- removed
-    elseif r <= permille * 2 / 3 then
+    elseif r <= (permille * 2) / 3 then
       out[#out + 1] = line .. " -- x"
     elseif r <= permille then
       out[#out + 1] = "  new line " .. tostring(draw(1000000000))
@@ -587,4 +587,11 @@ end
 local function test_a_quoted_word_in_a_message_is_not_a_file_name()
   local files = assert(Diff.parse("diff --git a/x b/y\nrename from x\nthe \"fix\" is here\nrename to y\n"))
   assert(#files == 1)
+end
+
+local function test_parse_refuses_a_line_number_past_any_text()
+  for _, range in ipairs({ "-9223372036854775807,1 +1,1", "-1,9223372036854775807 +1,1", "-1,1 +1000000000000000,1" }) do
+    local none, why = Diff.parse("--- a/x\n+++ b/x\n@@ " .. range .. " @@\n-a\n+b\n")
+    assert(none == nil and tostring(why):find("past any text's end", 1, true) ~= nil, range)
+  end
 end

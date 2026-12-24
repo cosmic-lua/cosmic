@@ -88,7 +88,7 @@ function NearNames.cut(text: string, most: integer): string
   if most < 3 then return "" end
   local at = most - 3
   -- A byte 10xxxxxx continues a character: back up to the start of one.
-  while at > 0 and (text:byte(at + 1) or 0) & 0xC0 == 0x80 do at = at - 1 end
+  while at > 0 and ((text:byte(at + 1) or 0) & 0xC0) == 0x80 do at = at - 1 end
   return text:sub(1, at) .. "..."
 end
 

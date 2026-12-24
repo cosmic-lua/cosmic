@@ -34,6 +34,7 @@ local Check = require("lang.check")
 local Clock = require("cosmic.clock")
 local Declarations = require("lang.declarations")
 local Lexer = require("lang.lexer")
+local Markers = require("internal.build.markers")
 local RemovedFix = require("internal.build.removed_fix")
 local Scopes = require("lang.scopes")
 local SourceParse = require("internal.build.source_parse")
@@ -132,6 +133,8 @@ local record Driver
     --- Whether the module `name`, which a file the build read requires, is a binding of C as well: asked as each file is read, before
     --- anything of it is lowered, so whoever makes the build need not read the files first. None is where not given.
     outside?: function(name: string): boolean
+    --- Whether the sources are a project's, where no marker holds anything ([`Declarations.Input.held`]).
+    project?: boolean
     --- The names of the language's own modules ([`Declarations.Program.library`]); none where not given.
     library?: {string: boolean}
     --- What a `require` of `name` in the file `file` that names no module may have meant, as "`b.m` (b/m.tl)" each: the modules
@@ -802,9 +805,10 @@ function Driver.new(options: Driver.Options): Driver.Build
   end
 
   --- The fix for a name that is not declared where it names a module of cosmic as a program binds it (`Csv`:
-  --- [`cosmic.csv`]): the line to write, so the next try needs no lookup; nil where it names none. A module is one that
-  --- `options.meant` names for `cosmic.<name>`, spelled so: the binary's docs, read once and never raising, which leave
-  --- out the tools' own modules. A name in lower case is a variable more often than a module, so only a capital's counts.
+  --- [`cosmic.csv`], and `CsvFile`: [`cosmic.csv.file`]): the line to write, so the next try needs no lookup; nil where it
+  --- names none. A module is one that `options.meant` names for `cosmic.<name>`, spelled so: the binary's docs, read once
+  --- and never raising, which leave out the tools' own modules. A name in lower case is a variable more often than a
+  --- module, so only a capital's counts.
   local function undeclared_module(result: Driver.Outcome, offset: integer): string?
     local tokens = result.chunk.tokens
     local at = RemovedFix.token_at(tokens, offset)
@@ -815,9 +819,11 @@ function Driver.new(options: Driver.Options): Driver.Build
       return nil
     end
     local module = "cosmic." .. name:lower()
-    for _, found in ipairs(ending(module, result.source.filename)) do
-      if found:sub(1, #module + 4) == "`" .. module .. "` (" then
-        return module
+    for _, spelled in ipairs({ module, "cosmic." .. name:gsub("(%l)(%u)", "%1.%2"):lower() }) do
+      for _, found in ipairs(ending(spelled, result.source.filename)) do
+        if found:sub(1, #spelled + 4) == "`" .. spelled .. "` (" then
+          return spelled
+        end
       end
     end
     return nil
@@ -868,11 +874,19 @@ function Driver.new(options: Driver.Options): Driver.Build
       scoped = scoped, broken = #syntax > 0, lowered = nil, checked = nil, syntax = syntax, scope_errors = {},
       declared = {}, bodies = {}, errors = {}, warnings = {}, types = {}, callees = {},
     }
+    local held: mut {integer: boolean} = {}
+    if options.project ~= true and source.pinned == "" and Markers.mentions(read.text) then
+      for _, mark in ipairs(Markers.read(read.text, source.filename, read.chunk.tokens).marks) do
+        for _, segment in ipairs(mark.segments) do
+          if segment.stage == "checked" then held[mark.line] = true end
+        end
+      end
+    end
     return {
       result = result, lowered = false, closed = false, checked = false, bodies = false,
       input = {
         module = source.module, filename = source.filename, chunk = read.chunk, dialect = source.dialect, scoped = scoped,
-        entry = source.entry,
+        entry = source.entry, held = held,
       },
     }
   end

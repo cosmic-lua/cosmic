@@ -163,7 +163,7 @@ kernel                               Linux; macOS
     sqlite3, its ext/misc functions  vendored, patched (patch/)
     yyjson, wuffs                    vendored, patched (patch/)
     c-ares, expat, aws-lc            vendored, patched (patch/)
-    miniz, zstd, nanopb, sha1dc      vendored pristine
+    miniz, zstd, sha1dc              vendored pristine
     regex                            the core's own C, a Pike VM
     argon2                           intended
     syscall table                    C, one function per syscall
@@ -224,7 +224,8 @@ null-argument and `_FORTIFY_SOURCE` checks, which musl's lack. a
 `TODO:` above the checked core in `build.zig` for each says how a
 header the checked build force-includes would recover them.
 
-`bin/zig build sanitized` boots with that core and embeds it in the
+`bin/zig build sanitized` stages the tree as a boot does, on the host's
+release core. the checked core then assembles the tool that embeds it, the
 build directory's `sanitized/bin/cosmic`, beside the release cores a
 boot would carry: the host's alone, or every one under
 `-Dboot-cores=all`, which CI passes. the scheduled
@@ -265,13 +266,12 @@ native, per target:
 - AWS-LC, which serves TLS and also hashing, HMAC, authenticated
   encryption, X25519, ML-KEM, big-integer arithmetic, and Ed25519,
   P-256 ECDSA, RSA and ML-DSA signatures.
-- nanopb for the Protocol Buffers wire format, and sha1dc for SHA-1
-  with collision detection, as git names objects.
-- Wuffs to read deflate, zlib, xz and bzip2 and to hash CRC-32. its C
-  is generated from a language whose compiler proves that no index
-  leaves its bounds. it has no encoders, so miniz writes deflate, and
+- sha1dc for SHA-1 with collision detection, as git names objects.
+- Wuffs to read deflate, zlib, xz, bzip2, PNG and JPEG and to hash
+  CRC-32. its C is generated from a language whose compiler proves that
+  no index leaves its bounds. it has no encoders, so miniz writes deflate, and
   nothing writes xz or bzip2.
-- zstd both ways, yyjson for JSON, and expat for XML.
+- zstd both ways, and yyjson for JSON.
 - mimalloc as the Linux cores' malloc: zig's libc malloc keeps every
   page it has used, and mimalloc returns freed pages to the kernel.
 - the core's own regex engine ([`cosmic.regex`]).
@@ -373,19 +373,20 @@ exists.
 - The Protocol Buffers wire format moved to C on both halves. take an
   845-byte message of a hundred fields. a decoder written by hand on
   the Teal reader took 180 µs, and takes 35 µs on the core's. the same
-  message written field by field took 75 µs, and takes 25 µs. nanopb,
-  which is fuzzed upstream (OSS-Fuzz), reads. the writer is the core's
-  own C, a varint and a copy for each field, held to the bytes the
-  reference implementation writes. nanopb reads each key, varint and
-  length. the core's own C indexes the fields and returns each by its
-  number and type ([`cosmic.protobuf`]). nanopb's generated structures
-  are not used. A varint whose tenth byte holds more than the 64th bit
-  is refused, as nanopb refuses it.
-- XML starts in C on the same half. expat is fuzzed upstream
-  (OSS-Fuzz) and bounds entity expansion. it reads no external entity
-  unless a handler asks, and the core sets no such handler. expat
-  reads. the core's own C hands each event to Lua. it appends the
-  event under `lua_pcall`, so no raise crosses expat.
+  message written field by field took 75 µs, and takes 25 µs. the core's
+  own C reads and writes: it indexes the fields and returns each by its
+  number and type ([`cosmic.protobuf`]), and what it writes is held to the
+  bytes the reference implementation writes. A varint whose tenth byte
+  holds more than the 64th bit is refused.
+- XML is read by the core's own reader, written in Wuffs
+  ([`core/xml.wuffs`]), on both halves: the text comes from anywhere, and
+  Teal would take a loop over every byte of it. it finds whole tokens. the
+  core's own C ([`core/xml.c`]) keeps the open elements and the
+  namespaces, and appends the events, all under one `lua_pcall`. it
+  replaced expat, a large library whose faults were mostly in document
+  types: the reader passes over a document type that names a file, and
+  refuses one that holds declarations. so no text can expand, and no
+  limit on expansion is needed.
 - JSON's fractured layout ([`Json.TextLayout`]) is the core's own C
   on the first half alone, a pass over every byte of a large text.
   written in Teal, the layout took 3.1 s on a 10 MB document, and a
@@ -401,6 +402,18 @@ exists.
   every other token and makes every error. over 1.8 MB of the tree's
   source, lexing took 159 ms in Teal and takes 64 ms. the lexer's fuzz
   test checks that the tokens of both tile any source.
+- the Huffman code of HTTP/2 header text is the core's own, written in
+  Wuffs ([`core/hpack.wuffs`]), for the reason above and because the
+  first half holds too: a peer writes those bytes before it signs in.
+  a connection's first 8 header fields took 69 us to read in Teal and
+  take 11 us. Teal keeps the header tables and every limit. the Wuffs
+  compiler proves each index and each sum in bounds. [`doc/c.md`] says
+  how such a file is kept.
+- the plain chunks of a chunked HTTP/1.1 body, those that need no
+  judgement, are joined by the core's own Wuffs ([`core/chunks.wuffs`]),
+  for the same reasons. 64 chunks of 1 KiB took 205 us to read in Teal
+  and take 40 us. Teal reads every other chunk, makes every refusal and
+  keeps every limit.
 
 the benchmark harness, not taste, moves a module across the line in
 either direction.
@@ -911,10 +924,10 @@ tree with any refused file.
 
 semantic identities keep different kinds of reuse separate:
 
-- the compiler identity holds the modules that decide generated code,
-  stored analysis and acceptance. it also holds the checker's source,
-  the Teal compiler's and Lua's pins, and Lua's patches
-  ([`internal.build.identity.compiler_identity`]). module keys carry it.
+- the compile identity ([`internal.build.code_identity`]) holds the
+  modules that decide generated code, stored analysis and acceptance,
+  the checker's among them. it also holds Lua's pin and patches and the
+  declarations of the language. module keys carry it.
   importer coordination, diagnostic presentation and general
   standard-library plumbing stay outside it.
 - the analyzer identity keys stored parses
@@ -931,7 +944,8 @@ semantic identities keep different kinds of reuse separate:
   projection's bytes, including its standard-library dependencies. the
   projection records which compiler and writer produced it, so a
   self-rebuild can settle on its own code.
-- the runtime basis holds the same pins, patches and checker source.
+- the runtime basis holds Lua's pin and patches and the declarations
+  of the language.
   startup combines it with the validated target, configuration and
   exact core digest, to identify the running runtime. every test
   verdict holds that runtime identity.
@@ -1055,10 +1069,8 @@ does run runs in a process of its own.
 
   it parses only what no sibling has, too. a source's parse is shared
   under the analyzer that made it and the source's hash. a boot names
-  its analyzer by the very parse it has yet to make. so it takes an
-  analyzer's parses only where the `requires` rows that analyzer found
-  name it again over this tree ([`internal/build/importer.tl`]'s
-  `shared_analyzer`).
+  its analyzer from the tree's sources, before it parses one
+  ([`internal/build/importer.tl`]'s `tree_code`).
 
   the boot bridge's own compiles share the file too, in a table of
   their own ([`core/bridge.lua`]). they are the compiler's, and every
@@ -1194,8 +1206,7 @@ goes:
   narrows none of it.
 
 the processor is keyed, for good, by the features a core chooses code
-by, alone (`dispatched` in [`internal/build/declared_key.tl`], which
-[`ci/host_id.tl`] mirrors). they are AWS-LC's AES, SHA and
+by, alone (`dispatched` in [`internal/build/declared_key.tl`]). they are AWS-LC's AES, SHA and
 carry-less multiply instructions, Wuffs' vector checksums, and the VNNI instructions of the core's own int8
 vector search. no Linux core links a libm that dispatches. every one,
 the checked core too, is static musl. the rest of /proc/cpuinfo's
@@ -1304,7 +1315,7 @@ file once for all of them. a record whose anchor does not match fails
 the build by name.
 
 vendored: Lua 5.5, the SQLite amalgamation and eight of its ext/misc
-extensions, miniz, Wuffs, zstd, c-ares, yyjson, expat, nanopb, sha1dc,
+extensions, miniz, Wuffs, zstd, c-ares, yyjson, expat, sha1dc,
 mimalloc, AWS-LC, Mozilla's CA bundle, the IANA time zone database's compiled
 `zoneinfo`, and tl. intended: argon2's reference implementation, built
 without threads. a library that needs a
@@ -1961,6 +1972,17 @@ two more rules hold in every project:
   bare `cosmic docs` in the tree lists it, and a project may not
   require it.
 
+a module says in the same way, with the line `--- @computes`, that it
+only computes. it then requires only modules that say it too and an
+audited list of the C bindings, and uses no global that reaches a file,
+a process or the loader. each module answers for its own text, so the
+claim holds of all that it reaches, and [`cosmic.html`], [`cosmic.url`],
+[`cosmic.cbor`], [`cosmic.dns`] and the other readers of untrusted
+bytes are held to it. the claim is about code. a function that a caller
+passes in does what the caller's code does, and a memory fault in the C
+below is not contained: only a sandbox holds what a process may do.
+the rule is in [`internal.build.computes`].
+
 test support is a file of the top-level `test/` directory. in
 cosmic's own tree, a test or test support may be required only by a
 test or test support, since the tool carries neither. a module of the
@@ -2006,7 +2028,7 @@ target. a name marked intended is no module yet.
   is [`internal/build/embed.tl`].
 - **second**: [`cosmic.http`], [`cosmic.net`], [`cosmic.dns`],
   [`cosmic.zip`], [`cosmic.tar`], [`cosmic.compress`],
-  [`cosmic.codec`], [`cosmic.bigint`], [`cosmic.url`],
+  [`cosmic.codec`], [`cosmic.image`], [`cosmic.bigint`], [`cosmic.url`],
   [`cosmic.sandbox`], [`cosmic.signal`], [`cosmic.poll`],
   [`cosmic.stream`] and [`cosmic.template`]. SSE is
   [`cosmic.web.sse`]. a UUID is [`Rand.uuid`]. a fetch is the `cosmic
@@ -2018,7 +2040,8 @@ target. a name marked intended is no module yet.
   of these, `html` is built ([`cosmic.html`]).
 
 a module for a file format names a function that reads it by what the
-function takes. `read` takes a path ([`Csv.read`]). `decode` takes the
+function takes. `read` takes a path ([`CsvFile.read`]), and stands in a
+module of its own, so that the decoder only computes. `decode` takes the
 text or bytes themselves ([`Csv.decode`], [`X509.decode`]). `parse` is for
 a syntax rather than a file's format: a URL, a date, a diff.
 
@@ -2037,7 +2060,7 @@ with the status `proposed`.
 [`internal.build.driver`]: ../internal/build/driver.tl
 [`internal.build.parse_derive`]: ../internal/build/parse_derive.tl
 [`internal.build.derivation`]: ../internal/build/derivation.tl
-[`internal.build.identity.compiler_identity`]: ../internal/build/identity.tl
+[`internal.build.code_identity`]: ../internal/build/code_identity.tl
 [`internal.build.identity`]: ../internal/build/identity.tl
 [`internal.build.importer.analyzer_identity`]: ../internal/build/importer.tl
 [`internal.build.importer`]: ../internal/build/importer.tl
@@ -2080,7 +2103,6 @@ with the status `proposed`.
 [`internal/build/zig.tl`]: ../internal/build/zig.tl
 [`internal/build/zig_fetch.tl`]: ../internal/build/zig_fetch.tl
 [`ci/cosmic-driver.pin`]: ../ci/cosmic-driver.pin
-[`ci/host_id.tl`]: ../ci/host_id.tl
 [`ci/orchestration.tl`]: ../ci/orchestration.tl
 [`ci/train_suites.tl`]: ../ci/train_suites.tl
 [`ci/place_tree.tl`]: ../ci/place_tree.tl
@@ -2153,7 +2175,12 @@ with the status `proposed`.
 [`Test.policy`]: ../cosmic/test.tl
 
 [`Child.start`]: ../cosmic/child/init.tl
+[`core/chunks.wuffs`]: ../core/chunks.wuffs
+[`core/hpack.wuffs`]: ../core/hpack.wuffs
 [`core/lexer.c`]: ../core/lexer.c
+[`core/xml.c`]: ../core/xml.c
+[`core/xml.wuffs`]: ../core/xml.wuffs
+[`cosmic.cbor`]: ../cosmic/cbor.tl
 [`cosmic.clock.testing`]: ../cosmic/clock/testing.tl
 [`cosmic.codec`]: ../cosmic/codec.tl
 [`cosmic.compress`]: ../cosmic/compress.tl
@@ -2166,6 +2193,7 @@ with the status `proposed`.
 [`cosmic.html`]: ../cosmic/html.tl
 [`cosmic.http.h1`]: ../cosmic/http/h1.tl
 [`cosmic.http.server`]: ../cosmic/http/server.tl
+[`cosmic.image`]: ../cosmic/image.tl
 [`cosmic.json`]: ../cosmic/json.tl
 [`cosmic.log`]: ../cosmic/log.tl
 [`cosmic.net`]: ../cosmic/net.tl
@@ -2191,12 +2219,14 @@ with the status `proposed`.
 [`cosmic/sandbox/init.tl`]: ../cosmic/sandbox/init.tl
 [`cosmic/sandbox/policy.tl`]: ../cosmic/sandbox/policy.tl
 [`Csv.decode`]: ../cosmic/csv.tl
-[`Csv.read`]: ../cosmic/csv.tl
+[`CsvFile.read`]: ../cosmic/csv/file.tl
+[`doc/c.md`]: c.md
 [`doc/guides/project.md`]: guides/project.md
 [`doc/performance/aws-lc.md`]: performance/aws-lc.md
 [`Fs.status`]: ../cosmic/fs.tl
 [`Http.minimal_roots`]: ../cosmic/http/init.tl
 [`internal.build.compile_reads`]: ../internal/build/compile_reads.tl
+[`internal.build.computes`]: ../internal/build/computes.tl
 [`internal.build.identity.apart_from_tool`]: ../internal/build/identity.tl
 [`internal.build.pipeline`]: ../internal/build/pipeline.tl
 [`internal.build.refusals.uncarried_only`]: ../internal/build/refusals.tl

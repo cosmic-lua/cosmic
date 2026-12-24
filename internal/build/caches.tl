@@ -31,6 +31,7 @@ local zig_caches = require("internal.build.zig_caches")
 --- locate each ([`cache_names.variables`]).
 local record caches
   cores: function(environment: {string:string}): string?
+  default_cores: function(environment: {string:string}, system: string): string?
 end
 
 --- Where the cache `name` is for a tree at `root`, with `environment`
@@ -39,9 +40,8 @@ end
 --- is no cache, or where neither XDG_CACHE_HOME nor HOME names a cache
 --- directory (internal/build/zig.tl then keeps zig's caches in the tree's build
 --- directory, which COSMIC_BUILD_HOME alone can name then).
--- TODO: take the bootstrap cosmic's and the launcher's cores directory
--- from the code that decides them, once either is Teal: today
--- bin/cosmic-bootstrap and internal/build/launcher.tl's shell each spell
+-- TODO: take the bootstrap cosmic's directory from the code that decides
+-- it, once that is Teal: today bin/cosmic-bootstrap spells
 -- [`Fs.cache_dir`]'s rule again, which this follows.
 local function paths(name: string, root: string, environment: {string:string}): {string}
   local out: mut {string} = {}
@@ -71,22 +71,26 @@ local function paths(name: string, root: string, environment: {string:string}): 
 end
 
 --- Where a portable cosmic's launcher extracts its cores, with
---- `environment` the variables that locate it: COSMIC_PORTABLE_CACHE;
---- else, on macOS with no absolute XDG_CACHE_HOME,
---- `$HOME/Library/Caches/cosmic/cores`, as the launcher has it; else the
---- `cores` cache ([`Fs.cache_dir`]). Nil where none names a
+--- `environment` the variables that locate it: COSMIC_PORTABLE_CACHE,
+--- else [`caches.default_cores`] on this host. Nil where none names a
 --- directory. This program's own core is there, where it is a portable
 --- artifact, so a sandboxed worker that declares the `bootstrap` cache
 --- is given cores of its own to write instead ([`internal.build.test_sandbox`]).
 function caches.cores(environment: {string:string}): string?
   local portable = environment["COSMIC_PORTABLE_CACHE"]
   if portable ~= nil then return portable end
-  local xdg, home = environment["XDG_CACHE_HOME"], environment["HOME"]
-  if (xdg == nil or xdg:sub(1, 1) ~= "/") and home ~= nil and home:sub(1, 1) == "/" then
-    local uname, _ = sys.uname()
-    if uname ~= nil and uname.sysname == "Darwin" then
-      return home .. "/Library/Caches/cosmic/cores"
-    end
+  local host, _ = sys.uname()
+  return caches.default_cores(environment, if host ~= nil then host.sysname else "" end)
+end
+
+--- Where the launcher ([`internal.build.launcher`]) keeps its cores on `system`, a system's name as `uname` says it,
+--- with no COSMIC_PORTABLE_CACHE to move them: the `cores` cache ([`Fs.cache_dir`]), but on macOS with no absolute
+--- XDG_CACHE_HOME `$HOME/Library/Caches/cosmic/cores`. Nil where neither variable is an absolute path. The launcher is
+--- shell and spells this rule itself; internal/build/launcher_test.tl holds the two together, for both systems.
+function caches.default_cores(environment: {string:string}, system: string): string?
+  local xdg, home = environment["XDG_CACHE_HOME"] or "", environment["HOME"] or ""
+  if system == "Darwin" and xdg:sub(1, 1) ~= "/" and home:sub(1, 1) == "/" then
+    return home .. "/Library/Caches/cosmic/cores"
   end
   local cores, _ = Fs.cache_dir("cores", { environment = environment, make = false })
   return cores

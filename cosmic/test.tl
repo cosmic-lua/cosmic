@@ -292,24 +292,6 @@ local record Test
   end
 end
 
---- What a test runner installed as `__runner` on this module's table
---- -- no part of its type -- to learn what `policy` stands for as the
---- module it runs loads, and to have a call once
---- that module has loaded refused: a table whose `handed` is called with
---- the [`Needs`] the policy stands for, whose `loaded` the runner sets once the
---- module has loaded, and whose `skipped` is called with the reason
---- each `skip` is given and returns the value `skip` raises to end the
---- test (nothing, to let it go on). Its `directory`, where it gives
---- one, is the running test's own directory ([`Test.environment`]).
---- Nil when none is installed.
-local function runner_in(module: any): {string:any}?
-  if module is {string:any} then -- checked: is_on_record
-    local installed = module.__runner -- checked: map_field
-    if installed is {string:any} then return installed end
-  end
-  return nil
-end
-
 local record Declared
   --- The files of the parent directory this module's policy declared
   --- ([`Needs.parent`]), by their relative paths.
@@ -328,12 +310,12 @@ local function caller(): string
   return trace:match("\n%s*([^\n]-:%d+):") or "an earlier call"
 end
 
---- Records that this module declared its policy, and hands the `needs` it
---- stands for to the runner: the place `policy` is held to being called once,
+--- Records that this module declared its policy, and hands what the policy
+--- declares to the runner: the place `policy` is held to being called once,
 --- as the module loads.
-local function declare(needs: Test.Needs)
-  local installed = runner_in(Test)
-  if installed ~= nil and installed.loaded == true then -- checked: map_field
+local function declare(policy: TestPolicy.Declared)
+  local installed = TestPolicy.runner
+  if installed ~= nil and installed.loaded then
     error("test: policy is called at the top of a test module, while it loads", 3)
   end
   local called_at = declared.called_at
@@ -343,11 +325,11 @@ local function declare(needs: Test.Needs)
   end
   declared.called_at = caller()
   declared.parents = {}
-  for _, relative in ipairs(needs.parent or {}) do
+  for _, relative in ipairs(policy.parent) do
     declared.parents[relative] = true
   end
-  local handed = installed ~= nil and installed.handed or nil -- checked: map_field
-  if handed is function(Test.Needs) then handed(needs) end -- untyped: call
+  local handed = if installed ~= nil then installed.handed else nil end
+  if handed ~= nil then handed(policy) end
 end
 
 local LIMIT_FIELDS <const>: {string:boolean} = {
@@ -477,6 +459,13 @@ local function policy_of(given: any): Test.Policy?, string
   return out, ""
 end
 
+--- What the policy handed to [`Test.policy`] stands for, or nil and why, naming the field.
+local function declared_by(given: any): TestPolicy.Declared?, string
+  local policy, why = policy_of(given)
+  if policy == nil then return nil, why end
+  return TestPolicy.declared(policy)
+end
+
 -- TODO: hand the calls grants to the runner, which keeps them in the key, once
 -- every module that starts a process declares "fork" (and the others it
 -- makes): the filter runs on every worker, but until a test says what it
@@ -503,9 +492,7 @@ end
 --- @return Needs|nil The `needs` it stands for
 --- @return Failure Why there is none, naming the field
 function Test.needs_of(given: any): (Test.Needs) | (nil, Failure)
-  local policy, why = policy_of(given)
-  if policy == nil then return nil, Failure.new(why) end
-  local found, trouble = TestPolicy.declared(policy)
+  local found, trouble = declared_by(given)
   if found == nil then return nil, Failure.new(trouble) end
   local function listed(list: mut {string}): mut {string}?
     return if #list > 0 then list else nil end
@@ -576,11 +563,11 @@ end
 --- and, under a runner, for a call once the module has loaded, as from
 --- inside a test.
 function Test.policy(policy: Test.Policy)
-  local needs, trouble = Test.needs_of(policy)
-  if needs == nil then
-    error("test: policy " .. tostring(trouble), 2)
+  local found, trouble = declared_by(policy)
+  if found == nil then
+    error("test: policy " .. trouble, 2)
   end
-  declare(needs)
+  declare(found)
 end
 
 --- Where this worker reads `relative`, a file of the project root's parent
@@ -605,9 +592,9 @@ function Test.parent(relative: string): string
     error(string.format("test: parent(%q) is not declared; grant " ..
         "{ path = \"/parent/%s\", letters = \"r\" } in Test.policy", relative, relative), 2)
   end
-  local installed = runner_in(Test)
-  local base = installed ~= nil and installed.parent or nil -- checked: map_field
-  if not (base is string) then
+  local installed = TestPolicy.runner
+  local base = if installed ~= nil then installed.parent else nil end
+  if base == nil then
     error("test: parent is given by a runner only, and this one gives none", 2)
   end
   return base .. "/" .. relative
@@ -622,8 +609,8 @@ end
 ---     local LIMIT <const> = if Test.mode().types_checked then 100 else 50 end
 --- @return the run's mode
 function Test.mode(): Test.Mode
-  local installed = runner_in(Test)
-  return { types_checked = installed ~= nil and installed["types_checked"] == true }
+  local installed = TestPolicy.runner
+  return { types_checked = installed ~= nil and installed.types_checked == true }
 end
 
 --- Ends the running test as skipped: this host cannot check what it
@@ -673,14 +660,14 @@ end
 function Test.skip(reason: string, need?: string)
   if reason == "" then error("test: skip's reason is empty", 2) end
   if need == "" then error("test: skip's need is empty", 2) end
-  local installed = runner_in(Test)
+  local installed = TestPolicy.runner
   if installed == nil then return end
-  if installed.loaded ~= true then -- checked: map_field
+  if not installed.loaded then
     error("test: skip is called from a test as it runs, not as its module loads", 2)
   end
-  local skipped = installed.skipped -- checked: map_field
-  if skipped is function(string, string?): any then
-    local ending = skipped(reason, need) -- untyped: call
+  local skipped = installed.skipped
+  if skipped ~= nil then
+    local ending = skipped(reason, need)
     if ending ~= nil then error(ending, 0) end
   end
 end
@@ -697,10 +684,9 @@ end
 --- @param reason what the run drew or read that left nothing to check
 function Test.passed_unchecked(reason: string)
   if reason == "" then error("test: passed_unchecked's reason is empty", 2) end
-  local installed = runner_in(Test)
-  if installed == nil then return end
-  local deliberate = installed.deliberate -- checked: map_field
-  if deliberate is function(string) then deliberate(reason) end -- untyped: call
+  local installed = TestPolicy.runner
+  local deliberate = if installed ~= nil then installed.deliberate else nil end
+  if deliberate ~= nil then deliberate(reason) end
 end
 
 --- Calls `fn` and checks that it raises: returns the message it raised, as
@@ -717,7 +703,7 @@ end
 --- @param says text the message must hold; none checks only that it raised
 function Test.raises(fn: function(), says?: string): string
   local ok, err = pcall(fn)
-  local wanted = says and (" naming " .. string.format("%q", says)) or ""
+  local wanted = (says and (" naming " .. string.format("%q", says))) or ""
   assert(not ok, "test: expected a raise" .. wanted .. ", but the call returned")
   local message = tostring(err)
   assert(says == nil or message:find(says, 1, true) ~= nil,
@@ -741,7 +727,7 @@ end
 ---
 ---     assert(Test.line(Stream.lines(accepted)) == "hello")
 function Test.line(lines: Stream.Lines): string
-  local line, why = lines:read()
+  local line, why = lines:next()
   if line == nil then error(tostring(why), 2) end
   if line == false then error("the lines ended", 2) end
   return line
@@ -755,10 +741,8 @@ Test.runtime_environment = {
 --- The running test's own directory, as the runner names it, or nil
 --- outside a runner.
 local function test_directory(): string?
-  local installed = runner_in(Test)
-  local directory = if installed ~= nil then installed["directory"] else nil end
-  if directory is string then return directory end
-  return nil
+  local installed = TestPolicy.runner
+  return if installed ~= nil then installed.directory else nil end
 end
 
 --- The environment to start a process of this very program with, for a

@@ -1,0 +1,10 @@
+file: src/lmathlib.c
+note: math.abs of the least integer raises, as its minus does (patch/lua/66-overflow-declared.txt).
+--- find
+    if (n < 0) n = (lua_Integer)(0u - (lua_Unsigned)n);
+--- replace
+    if (n == LUA_MININTEGER)
+      return luaL_error(L, "attempt to compute math.abs(%I), which no integer holds",
+                        (LUAI_UACINT)n);
+    if (n < 0) n = -n;
+--- end

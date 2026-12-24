@@ -27,6 +27,10 @@ Test.policy{
     { path = "ci/cosmic-driver.pin", letters = "r" },
     { path = "ci", letters = "r" },
     { path = "ci/images", letters = "r" },
+    -- mcp-conformance.yml's path filter names them.
+    { path = "test/mcp_conformance", letters = "r" },
+    { path = "cosmic/mcp", letters = "r" },
+    { path = "cosmic/oauth.tl", letters = "r" },
   },
 }
 
@@ -1279,8 +1283,8 @@ local function test_a_job_passes_its_shell_to_its_actions()
       end
       for _, step in ipairs(if shell ~= nil then job.steps else {} end) do -- checked: literal_needs_type
         local uses = step.uses
-        local dir = uses is string and uses:match("^%./") and normal(uses) or nil
-        local file = dir and action_file(dir) or nil
+        local dir = (uses is string and uses:match("^%./") and normal(uses)) or nil
+        local file = (dir and action_file(dir)) or nil
         if dir ~= nil and file ~= nil then
           local inputs = read_as(ACTION, file, (assert(Fs.read(file)))).inputs or {}
           if inputs["shell"] ~= nil then
@@ -1347,12 +1351,12 @@ local function test_each_image_has_one_digest_everywhere()
   assert(count > 0, "no workflow pins an image by digest")
 end
 
---- A leg's verdict cache is named by the host's features as well as its
+--- A leg's verdict cache is named by the host's kernel as well as its
 --- container, or on macOS its runner (the driver's `leg-host-id`, which
---- takes the features itself, so it runs after the driver is
+--- reads the kernel itself, so it runs after the driver is
 --- bootstrapped, and in ci/ with the driver's other commands): every
---- declared-key verdict's key holds them (internal/build/declared_key.tl's
---- `host_identity`), and a leg's runners do not share one set, so a
+--- declared-key verdict's key holds it (internal/build/declared_key.tl's
+--- `host_identity`), and a leg's runners may not share one, so a
 --- cache named by the container alone could restore another host's
 --- verdicts, none of which would stand.
 local function test_the_verdict_cache_is_named_by_the_host_too()
@@ -1470,7 +1474,7 @@ local function test_a_job_moves_its_tree_once_and_puts_it_back_once()
         -- last step it is) comes first.
         local bootstrap = 0
         for i, step in ipairs(steps) do
-          if step.id == "driver" and step.uses == DRIVER or step.id == "setup" and step.uses == LEG_SETUP then
+          if (step.id == "driver" and step.uses == DRIVER) or (step.id == "setup" and step.uses == LEG_SETUP) then
             bootstrap = i
           end
         end
@@ -2247,7 +2251,7 @@ local function test_each_kind_of_run_has_its_legs()
   for name, job in pairs(push) do
     local half = train[name] == nil
     for key, value in pairs(job) do
-      assert(half and (key == "name" or key == "shard") or assert(train[name] or train[name .. "-1of2"])[key] == value,
+      assert((half and (key == "name" or key == "shard")) or assert(train[name] or train[name .. "-1of2"])[key] == value,
         "a push runs " .. name .. " otherwise: " .. key)
     end
   end
@@ -2662,7 +2666,7 @@ local function test_check_leaves_the_legs_saves_to_the_suite()
   end
 end
 
---- A manual run of a branch runs each checked phase in four shares at once, each a job named
+--- A manual run of a branch runs the checked suite in six shares at once and the narrowing suite in four, each a job named
 --- for its share, which saves no verdicts, and a train the shares ci/train_suites.tl names; every other run runs each whole, as one job: `linux-x86_64-checked`, whose
 --- run checks the C functions, which a share cannot (internal/build/test.tl), and `linux-x86_64-checked-narrowing`.
 --- Whole, the checked suite took 1738-1749 s of its 1860 s deadline and missed it on slower runners (45557741219);
@@ -2682,8 +2686,9 @@ local function test_a_run_of_a_change_runs_the_checked_phases_in_shares()
     return table.concat(out, " ")
   end
   local dealt: {string: string} = {
-    checked = "linux-x86_64-checked-1=1/4=linux-x86_64-checked linux-x86_64-checked-2=2/4=linux-x86_64-checked " ..
-      "linux-x86_64-checked-3=3/4=linux-x86_64-checked linux-x86_64-checked-4=4/4=linux-x86_64-checked",
+    checked = "linux-x86_64-checked-1=1/6=linux-x86_64-checked linux-x86_64-checked-2=2/6=linux-x86_64-checked " ..
+      "linux-x86_64-checked-3=3/6=linux-x86_64-checked linux-x86_64-checked-4=4/6=linux-x86_64-checked " ..
+      "linux-x86_64-checked-5=5/6=linux-x86_64-checked linux-x86_64-checked-6=6/6=linux-x86_64-checked",
     narrowing = "linux-x86_64-checked-narrowing-1=1/4=linux-x86_64-checked-narrowing " ..
       "linux-x86_64-checked-narrowing-2=2/4=linux-x86_64-checked-narrowing " ..
       "linux-x86_64-checked-narrowing-3=3/4=linux-x86_64-checked-narrowing " ..
@@ -2700,8 +2705,8 @@ local function test_a_run_of_a_change_runs_the_checked_phases_in_shares()
   end
   for _, kind in ipairs({ "train", "full", "dispatch" }) do
     for _, entry in ipairs(legs_of(checked, kind)) do
-      assert(entry["phase"] == "checked" and entry["worker"] == "linux-x86_64-checked" or
-          entry["phase"] == "narrowing" and entry["worker"] == "linux-x86_64-checked-narrowing",
+      assert((entry["phase"] == "checked" and entry["worker"] == "linux-x86_64-checked") or
+          (entry["phase"] == "narrowing" and entry["worker"] == "linux-x86_64-checked-narrowing"),
         "a checked job's phase and worker do not match: " .. tostring(entry["phase"]) .. " " .. tostring(entry["worker"]))
     end
   end
@@ -2724,15 +2729,15 @@ local function test_a_run_of_a_change_runs_the_checked_phases_in_shares()
     local chosen, trouble = Json.decode(TrainSuites.matrix(2, whole_suite))
     assert(chosen ~= nil, trouble)
     local entries = entries_of(chosen)
-    assert(#entries == (if whole_suite then 5 else 2 end), "a train's checked jobs: " .. tostring(#entries))
+    assert(#entries == (if whole_suite then 7 else 2 end), "a train's checked jobs: " .. tostring(#entries))
     for _, entry in ipairs(entries) do
       local phase = assert(entry["phase"])
       local like = manual[assert(entry["name"])] or assert(manual["linux-x86_64-checked-" .. (if phase == "narrowing" then "narrowing-" else "" end) .. "1"])
       for key, value in pairs(like) do
-        assert(entry[key] == value or like["name"] ~= entry["name"] and (key == "name" or key == "shard"),
+        assert(entry[key] == value or (like["name"] ~= entry["name"] and (key == "name" or key == "shard")),
           "a train runs " .. tostring(entry["name"]) .. " otherwise: " .. key)
       end
-      assert(entry["shard"] == "2/4" or whole_suite and phase == "checked", "a train runs another share: " .. tostring(entry["shard"]))
+      assert(entry["shard"] == "2/4" or (whole_suite and phase == "checked"), "a train runs another share: " .. tostring(entry["shard"]))
     end
   end
   local env = map_of(checked.env)
@@ -2744,8 +2749,13 @@ local function test_a_run_of_a_change_runs_the_checked_phases_in_shares()
     local phase = if id == "checked-suite" then "checked" else "narrowing" end
     assert(step_with_id(checked.steps, id)["if"] == "matrix.phase == '" .. phase .. "'", id .. " runs in the other phase")
   end
-  assert(step_named(checked.steps, "build the checked core and the format decoder")["if"] == "matrix.phase == 'checked'",
-    "the narrowing phase builds the checked core")
+  assert(step_named(checked.steps, "build the format decoder")["if"] == "matrix.phase == 'checked'",
+    "the narrowing phase builds the format decoder")
+  -- Else the second build stages the tree again: no failure, 30 s lost.
+  assert(step_with_id(checked.steps, "boot").run == "cosmic-ci platform boot ${{ matrix.phase == 'checked' && 'checked' || '' }}" and
+      step_with_id(job_of(ci_workflow().jobs, "platform").steps, "boot").run ==
+      "cosmic-ci platform boot ${{ matrix.part == 'product' && 'checked' || '' }}",
+    "`product` or a checked suite's job boots without the checked core it needs")
   assert(param(step_named(checked.steps, "tear down the leg"), "diagnostics") ==
       "${{ runner.temp }}/cosmic-ci/platform/${{ matrix.phase == 'checked' && 'checked' || 'local' }}-diagnostics",
     "a phase keeps another phase's diagnostics")
@@ -2776,7 +2786,7 @@ local function test_only_a_push_reports_the_check_main_requires()
   end
   for path, workflow in pairs(decoded_workflows()) do
     for name, job in pairs(workflow.jobs) do
-      assert(job == job_of(ci.jobs, "ci") or path == DIR .. "/ci.yml" and name == "ci" or (job.name or name) ~= "ci",
+      assert(job == job_of(ci.jobs, "ci") or (path == DIR .. "/ci.yml" and name == "ci") or (job.name or name) ~= "ci",
         path .. ": " .. name .. " reports a check named ci")
     end
   end

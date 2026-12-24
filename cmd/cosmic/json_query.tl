@@ -271,7 +271,7 @@ local function render(node: Node): string
         local seen = assert(node.seen[name], "a field of the node was counted")
         local field = assert(node.fields[name], "a name listed is a field")
         local optional = if seen < node.objects then "?" else "" end
-        members[#members + 1] = (name:match("^[%a_][%w_]*$") and name or Json.quote(name)) .. optional .. ": " .. render(field)
+        members[#members + 1] = ((name:match("^[%a_][%w_]*$") and name) or Json.quote(name)) .. optional .. ": " .. render(field)
       end
       table.insert(parts, "{" .. table.concat(members, ", ") .. "}")
     end

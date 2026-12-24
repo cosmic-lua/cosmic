@@ -995,7 +995,7 @@ local class Stack
     local key = destination .. source .. string.pack(">I2I2", s.destination_port, s.source_port)
     local now = self.clock()
     local tcb = self.tcbs[key]
-    if tcb ~= nil and tcb.state == "TIME-WAIT" and s.flags & tcp.SYN ~= 0 and s.flags & tcp.ACK == 0 and
+    if tcb ~= nil and tcb.state == "TIME-WAIT" and (s.flags & tcp.SYN) ~= 0 and (s.flags & tcp.ACK) == 0 and
         self:listener_at(destination, s.destination_port) ~= nil and tcp.after(s.seq, tcb.rcv_nxt) then
       -- A new connection on the pair of ports TIME-WAIT holds, its
       -- sequence numbers past the old one's (RFC 9293 3.6.1); any other
@@ -1012,7 +1012,7 @@ local class Stack
       return ""
     end
     local listener = self:listener_at(destination, s.destination_port)
-    if listener ~= nil and s.flags & (tcp.SYN | tcp.ACK | tcp.RST) == tcp.SYN then
+    if listener ~= nil and (s.flags & (tcp.SYN | tcp.ACK | tcp.RST)) == tcp.SYN then
       if listener.pending >= listener.backlog then return "a full backlog" end
       local made = tcp.accepted(self.link, key, destination, source, s, self:isn(key),
         self.options, now, s.destination_port)
@@ -1487,8 +1487,8 @@ function Netstack.new(opts: Options): (Stack) | (nil, Failure)
     end
   end
   if v4 == nil and v6 == nil then return nil, Failure.new("netstack: a stack needs an address") end
-  local receive_bytes = opts.receive_bytes or 256 * 1024
-  local send_bytes = opts.send_bytes or 256 * 1024
+  local receive_bytes = opts.receive_bytes or (256 * 1024)
+  local send_bytes = opts.send_bytes or (256 * 1024)
   if receive_bytes < 1024 or receive_bytes > 0x3fffffff then
     error("netstack: receive_bytes is from 1024 to 2^30", 2)
   end

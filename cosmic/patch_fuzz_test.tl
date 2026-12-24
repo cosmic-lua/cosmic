@@ -114,7 +114,7 @@ local function check_patch(tmp: string, text: string, opts: Patch.Options): bool
     if ("/" .. path .. "/"):find("/.git/", 1, true) ~= nil then
       return false, "a .git was made: " .. path
     end
-    if stat.mode & 0xe00 ~= 0 then
+    if (stat.mode & 0xe00) ~= 0 then
       return false, "a file got a setuid, setgid or sticky bit: " .. path
     end
   end

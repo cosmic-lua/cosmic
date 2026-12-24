@@ -1104,7 +1104,7 @@ local function test_a_refusal_is_heard_before_the_reset_of_what_was_not_read()
     local head, why = p.conn:read()
     local events = assert(sys.poll({ p.conn.fd }, { 0 }, 0))
     assert(head is string and head:find("^HTTP/1.1 403 ") ~= nil, tostring(head) .. " " .. tostring(why))
-    assert(assert(events[1]) & (sys.POLLERR | sys.POLLHUP) == 0, "the connection was reset before the reply was read")
+    assert((assert(events[1]) & (sys.POLLERR | sys.POLLHUP)) == 0, "the connection was reset before the reply was read")
     sending:cancel()
     assert(sending:join())
   end, { limits = { body_bytes = 64 << 20 } })
@@ -1788,7 +1788,7 @@ local function test_incompressible_bytes_stay_and_a_bad_spec_is_refused()
   local state = 12345
   for i = 1, 2000 do
     state = (state * 1103515245 + 12345) % 2147483648
-    noise[i] = string.char(state // 65536 % 256)
+    noise[i] = string.char((state // 65536) % 256)
   end
   local random = table.concat(noise)
   serving(function(_req: Server.Request): Server.Reply

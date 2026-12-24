@@ -46,13 +46,15 @@ local function keeps(bodies: {string})
 end
 
 local function exempting(which: string, keys: {string}): Rules.Exemptions
-  local out: Rules.Exemptions = { exempt = {}, parsing = {}, casts = {}, modes = {} }
-  local named: mut {string: string} = which == "exempt" and out.exempt or which == "parsing" and out.parsing or -- checked: and_ternary, or_mix
-    which == "modes" and out.modes or out.casts -- checked: or_mix
+  local named: mut {string: string} = {}
   for _, key in ipairs(keys) do
     named[key] = "a test's own exemption"
   end
-  return out
+  local out: Rules.Exemptions = { exempt = {}, parsing = {}, casts = {}, modes = {} }
+  if which == "exempt" then return { ...out, exempt = named } end
+  if which == "parsing" then return { ...out, parsing = named } end
+  if which == "modes" then return { ...out, modes = named } end
+  return { ...out, casts = named }
 end
 
 local function test_a_dropped_error_slot_is_flagged_wherever_it_is_truncated()

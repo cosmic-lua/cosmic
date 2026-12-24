@@ -210,8 +210,8 @@ local class Dir
   mut fd: integer
 
   --- The bytes of the file `name`, as [`Fs.read`] returns them; a name that is no file (a directory, a pipe, a
-  --- device) fails. With `limit`, it reads at most that many bytes.
-  function read(self, name: string, limit?: integer): (string) | (nil, Failure)
+  --- device) fails. With `max_bytes`, it reads at most that many bytes.
+  function read(self, name: string, max_bytes?: integer): (string) | (nil, Failure)
     local named = self.path .. "/" .. name
     if self.fd < 0 then return nil, Failure.new("the directory is closed", named) end
     -- Opened not to wait, so a pipe swapped in at the name is refused, not waited on: only a file is read.
@@ -223,7 +223,7 @@ local class Dir
       if st == nil then return nil, Failure.of_errno(st_errno, st_why, named) end
       return nil, Failure.new("no file (" .. st.kind .. "): a Dir reads files", named)
     end
-    local data, trouble = read_fd(fd, named, limit)
+    local data, trouble = read_fd(fd, named, max_bytes)
     local _, _ = sys.close(fd)
     if data == nil then return nil, trouble end
     return data
@@ -634,15 +634,15 @@ end
 --- [`Failure`] that names `path` and the errno that says why
 --- (`why.errno == sys.ENOENT` for a file that is not there).
 ---
---- With `limit`, it reads at most that many bytes: a file that grows
+--- With `max_bytes`, it reads at most that many bytes: a file that grows
 --- while it is read (a log another process appends to) gives the bytes
---- up to `limit`, not a read that never reaches its end.
-function Fs.read(path: string, limit?: integer): (string) | (nil, Failure)
+--- up to `max_bytes`, not a read that never reaches its end.
+function Fs.read(path: string, max_bytes?: integer): (string) | (nil, Failure)
   local fd, _, errno = sys.open(path, sys.O_RDONLY)
   if fd == nil then
     return nil, Failure.system(errno, path)
   end
-  local data, trouble = read_fd(fd, path, limit)
+  local data, trouble = read_fd(fd, path, max_bytes)
   local _, _ = sys.close(fd)
   if data == nil then return nil, trouble end
   return data
@@ -1157,7 +1157,7 @@ function Fs.private_dir(path: string): (true) | (nil, Failure)
   if st.uid ~= sys.getuid() then
     return nil, Failure.new("owned by another user", path)
   end
-  if st.mode & 0x12 ~= 0 then
+  if (st.mode & 0x12) ~= 0 then
     return nil, Failure.new("writable by its group or others", path)
   end
   return true

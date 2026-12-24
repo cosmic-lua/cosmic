@@ -13,6 +13,7 @@ local type raw_socket = require("internal.cosmic.socket")
 local raw = require("internal.cosmic.socket")
 local socket_fixture = require("internal.build.socket_fixture")
 local DeepPathFixture = require("internal.build.deep_path_fixture")
+local Untyped = require("internal.build.untyped_fixture")
 
 --- A TCP socket refused on the worker's own loopback.
 Test.policy{ loopback = { "127.0.0.1" } }
@@ -151,7 +152,7 @@ local function test_an_address_is_read_once(tmp: string)
       if key == "kind" then return "unix" end -- checked: any_use
       if key ~= "path" then return nil end -- checked: any_use
       reads = reads + 1
-      return reads == 1 and path or nil -- checked: and_ternary
+      return Untyped.value(if reads == 1 then path else nil end)
     end,
   }
   local listener = assert(raw.listen(setmetatable({} as raw_socket.Address, fickle), 1)) -- checked: cast_refused, setmetatable_call
@@ -265,8 +266,8 @@ local function test_descriptor_passing_preserves_files_and_listener_ownership(tm
   local listening <close> = assert(passed[1], "two descriptors passed")
   local reading <close> = assert(passed[2], "two descriptors passed")
   assert(listening:fd() ~= original:fd() and reading:fd() ~= file)
-  assert(assert(sys.fd_flags(reading:fd())) & sys.FD_CLOEXEC ~= 0)
-  assert(assert(sys.fd_flags(listening:fd())) & sys.FD_CLOEXEC ~= 0)
+  assert((assert(sys.fd_flags(reading:fd())) & sys.FD_CLOEXEC) ~= 0)
+  assert((assert(sys.fd_flags(listening:fd())) & sys.FD_CLOEXEC) ~= 0)
   assert(sys.close(file))
   assert(original:close())
   assert(sys.read(reading:fd(), 32) == "passed file")

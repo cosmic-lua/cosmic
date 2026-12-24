@@ -72,16 +72,16 @@ function c_tokens.lex(s: string): {c_tokens.Token}
     elseif c == "\n" then
       stop, kind = i, "newline"
     elseif c == " " or c == "\t" then
-      stop, kind = (s:find("[^ \t]", i) or #s + 1) - 1, "space"
+      stop, kind = (s:find("[^ \t]", i) or (#s + 1)) - 1, "space"
     elseif s:sub(i, i + 1) == "/*" then
       local close = s:find("*/", i + 2, true)
       stop, kind = if close ~= nil then close + 1 else #s end, "comment"
     elseif s:sub(i, i + 1) == "//" then
-      stop, kind = (s:find("\n", i, true) or #s + 1) - 1, "comment"
+      stop, kind = (s:find("\n", i, true) or (#s + 1)) - 1, "comment"
     elseif c == "\"" or c == "'" then
       stop, kind = literal_end(s, i), "literal"
     elseif c:match("[%a_]") then
-      stop, kind = (s:find("[^%w_]", i) or #s + 1) - 1, "word"
+      stop, kind = (s:find("[^%w_]", i) or (#s + 1)) - 1, "word"
     elseif c:match("%d") ~= nil or (c == "." and s:sub(i + 1, i + 1):match("%d") ~= nil) then
       local j = i + 1
       while j <= #s do

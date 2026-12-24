@@ -57,6 +57,7 @@ local type Json = require("cosmic.json")
 local Clock = require("cosmic.clock")
 local Time = require("cosmic.time")
 local bare = require("internal.build.bare")
+local plural = require("internal.build.plural")
 local verb_spec = require("cmd.cosmic.verb_spec")
 
 --- The `cosmic time` verb: `run` is what [`cmd/cosmic/dispatch.tl`] calls.
@@ -281,8 +282,7 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
   local parsed = read.line
   local words_taken = assert(arity[sub], "arity names every subcommand of cmd.cosmic.help.time")
   if #parsed.words ~= words_taken then
-    return refuse(("%s takes %d word%s, not %d"):format(sub, words_taken,
-      if words_taken == 1 then "" else "s" end, #parsed.words))
+    return refuse(("%s takes %s, not %d"):format(sub, plural.count(words_taken, "word"), #parsed.words))
   end
   local as_json = parsed.set["--json"] == true
   local format = parsed.values["--format"] or "rfc3339"

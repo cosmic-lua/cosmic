@@ -85,12 +85,12 @@ local function serve_h2(noise: Noise.Conn, handle: function(p: Peer, r: Request)
       local _ = why
       break
     end
-    if f.type == H2.SETTINGS and f.flags & H2.ACK == 0 then
+    if f.type == H2.SETTINGS and (f.flags & H2.ACK) == 0 then
       send(p, H2.SETTINGS, H2.ACK, 0, "")
-    elseif f.type == H2.PING and f.flags & H2.ACK == 0 then
+    elseif f.type == H2.PING and (f.flags & H2.ACK) == 0 then
       send(p, H2.PING, H2.ACK, 0, f.payload)
     elseif f.type == H2.HEADERS then
-      assert(f.flags & H2.END_HEADERS ~= 0)
+      assert((f.flags & H2.END_HEADERS) ~= 0)
       local headers: mut {string: string} = {}
       -- A field sent twice is joined, as HTTP joins it.
       for _, field in ipairs(assert(decoder:decode(f.payload))) do
@@ -99,11 +99,11 @@ local function serve_h2(noise: Noise.Conn, handle: function(p: Peer, r: Request)
       end
       open[f.stream] = { stream = f.stream, headers = headers, body = "" }
       parts[f.stream] = {}
-      if f.flags & H2.END_STREAM ~= 0 then handle(p, open[f.stream]!) end
+      if (f.flags & H2.END_STREAM) ~= 0 then handle(p, open[f.stream]!) end
     elseif f.type == H2.DATA then
       local list = parts[f.stream]!
       list[#list + 1] = f.payload
-      if f.flags & H2.END_STREAM ~= 0 then
+      if (f.flags & H2.END_STREAM) ~= 0 then
         local r = open[f.stream]!
         handle(p, { stream = r.stream, headers = r.headers, body = table.concat(list) })
       end
@@ -365,8 +365,8 @@ end
 local function test_a_rate_limited_answer_says_how_long_to_wait()
   local control, machine, node, disco = TailKey.generate(), TailKey.generate(), TailKey.generate(), TailKey.generate()
   local date = Time.format_http(Clock.now_ns() + Clock.seconds(60))
-  local statuses: {integer} = { 429, 429, 429, 503, 503, 500, 200, 429, 503, 503 }
-  local afters: {string} = { "120", "600", "99999", "soon", "", "120", "", date, "7", "" }
+  local statuses: {integer} = { 429, 429, 429, 503, 503, 500, 200, 429, 503, 503, 429 }
+  local afters: {string} = { "120", "600", "99999", "soon", "", "120", "", date, "7", "", "Fri, 01 Jan 1700 00:00:00 GMT" }
   local next_answer = 0
   local handle = function(p: Peer, r: Request)
     next_answer = next_answer + 1
@@ -402,6 +402,9 @@ local function test_a_rate_limited_answer_says_how_long_to_wait()
     assert(ok == nil and why.code == 503 and Control.retry_after(why) == Clock.seconds(7), why!.message)
     local ok2, why2 = client:update({ node = node, disco = disco.public, hostname = "x" })
     assert(ok2 == nil and why2.code == 503 and Control.retry_after(why2) == 0, why2!.message)
+    -- The time since a date of 1700 is more nanoseconds than an integer holds.
+    local ok3, why3 = client:update({ node = node, disco = disco.public, hostname = "x" })
+    assert(ok3 == nil and Control.retry_after(why3) >= Clock.seconds(5), why3!.message)
     assert(client:close())
   end)
 end

@@ -121,16 +121,18 @@ local function declared(r: Programs.Run, owner: string, name: string): {string}
     return out
   end
   local entry = r.program.globals[owner]
-  local decl = entry ~= nil and entry.decl or nil -- checked: and_ternary
-  local body = decl ~= nil and decl.body or nil
-  for _, f in ipairs(body ~= nil and body.fields or {}) do -- checked: literal_needs_type
-    if f.name == name then
-      out[#out + 1] = Types.display(f.type)
+  local decl = if entry ~= nil then entry.decl else nil end
+  local body = if decl ~= nil then decl.body else nil end
+  if body ~= nil then
+    for _, f in ipairs(body.fields) do
+      if f.name == name then
+        out[#out + 1] = Types.display(f.type)
+      end
     end
-  end
-  for _, m in ipairs(body ~= nil and body.methods or {}) do -- checked: literal_needs_type
-    if m.name == name then
-      out[#out + 1] = Types.display(m.type)
+    for _, m in ipairs(body.methods) do
+      if m.name == name then
+        out[#out + 1] = Types.display(m.type)
+      end
     end
   end
   return out

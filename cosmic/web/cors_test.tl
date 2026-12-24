@@ -190,7 +190,7 @@ end
 
 local function test_a_preflight_is_answered_without_the_router()
   local client = Web.test_client(make_app{ allow_origins = { APP }, allow_credentials = true,
-    allow_methods = { "GET", "POST", "DELETE" }, allow_headers = { "X-Token", "Authorization" }, max_age = 120 })
+    allow_methods = { "GET", "POST", "DELETE" }, allow_headers = { "X-Token", "Authorization" }, max_age_seconds = 120 })
   ran = 0
   local res = preflight(client, APP, "DELETE", "X-Token, authorization")
   assert(res.status == 204 and res.body == "")
@@ -257,7 +257,7 @@ local function test_a_preflight_has_a_default_age_and_method_list()
   assert(res.headers["access-control-allow-methods"] == "GET, HEAD, POST")
   assert(res.headers["access-control-allow-headers"] == nil)
   assert(preflight(client, APP, "PUT").status == 403)
-  local zero = Web.test_client(make_app{ allow_origins = { APP }, max_age = 0 })
+  local zero = Web.test_client(make_app{ allow_origins = { APP }, max_age_seconds = 0 })
   assert(preflight(zero, APP, "GET").headers["access-control-max-age"] == "0")
 end
 
@@ -276,7 +276,7 @@ local function test_a_config_that_cannot_work_raises_at_construction()
   bad({ allow_origins = { APP }, allow_methods = { "GE T" } })
   bad({ allow_origins = { APP }, allow_headers = { "X Bad" } })
   bad({ allow_origins = { APP }, expose_headers = { "X\r\nBad" } })
-  bad({ allow_origins = { APP }, max_age = -1 })
+  bad({ allow_origins = { APP }, max_age_seconds = -1 })
 end
 
 local function test_cors_outside_csrf_lets_a_refusal_reach_the_page()

@@ -33,7 +33,7 @@ local function test_each_accessor_reads_the_type_it_names()
   assert(row:number(2) == 1.5)
   assert(row:text(3) == "seven")
   assert(row:blob(4) == "a\0\255")
-  assert(row:is_null(5) and not row:is_null(1) and not row:is_null(3))
+  assert(row:null(5) and not row:null(1) and not row:null(3))
   assert(row:kind(1) == "integer" and row:kind(2) == "number" and row:kind(3) == "text")
   assert(row:kind(4) == "blob" and row:kind(5) == "null")
 end
@@ -87,7 +87,7 @@ local function test_a_column_the_row_lacks_raises_with_its_width()
   local one = first_row((assert(assert(Sqlite.memory()):rows("SELECT 1"))))
   assert(Test.raises(function() one:integer(2) end):find("the row has 1 column", 1, true))
   assert(Test.raises(function() row:kind(6) end):find("row:kind(6)", 1, true))
-  assert(Test.raises(function() row:is_null(0) end):find("row:is_null(0)", 1, true))
+  assert(Test.raises(function() row:null(0) end):find("row:null(0)", 1, true))
 end
 
 local function test_number_keeps_the_sign_of_a_negative_zero()
@@ -169,7 +169,7 @@ local function test_map_builds_a_record_per_row()
       "INSERT INTO t VALUES ('a', 1, NULL), ('b', 2, 'two'), ('c', 3, 'three')"))
   local found = assert(db:map("SELECT name, n, note FROM t WHERE n > ?1 ORDER BY n",
     { { integer = 1 } }, function(r: Sqlite.Row): Entry
-      return { name = r:text(1), n = r:integer(2), note = not r:is_null(3) and r:text(3) or nil } -- checked: and_ternary
+      return { name = r:text(1), n = r:integer(2), note = not r:null(3) and r:text(3) or nil } -- checked: and_ternary
     end))
   assert(#found == 2)
   assert(found[1].name == "b" and found[1].n == 2 and found[1].note == "two")
@@ -243,7 +243,7 @@ local function test_a_query_and_its_each_give_rows_the_same_accessors()
   local db = assert(Sqlite.memory())
   local q <close> = assert(db:query("SELECT 5, 'x', NULL"))
   local row = SqliteFixture.next_row(q)
-  assert(row:integer(1) == 5 and row:text(2) == "x" and row:is_null(3) and row:count() == 3)
-  local nothing, why = q:read()
+  assert(row:integer(1) == 5 and row:text(2) == "x" and row:null(3) and row:count() == 3)
+  local nothing, why = q:next()
   assert(nothing == false and why == nil)
 end

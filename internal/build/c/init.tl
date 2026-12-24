@@ -131,7 +131,7 @@ local function include_dirs(root: string, cwd: string): {string}
       "core", "vendor/lua/src", "vendor/sqlite", "vendor/miniz",
       "vendor/aws-lc/include", "vendor/aws-lc", "vendor/wuffs/release/c", "vendor/cares/include",
       "vendor/yyjson/src", "vendor/zstd/lib", "vendor/expat/lib",
-      "vendor/nanopb", "vendor/sha1dc", "vendor/mimalloc/include",
+      "vendor/sha1dc", "vendor/mimalloc/include",
   }) do
     out[#out + 1] = prefix .. dir
   end
@@ -501,7 +501,7 @@ local function declared_in(root: string): {string: rules.Declared}
       local read, _ = gen_syscalls.read(header)
       found = read
     end
-    for _, call in ipairs(found ~= nil and found.calls or {}) do -- checked: literal_needs_type
+    for _, call in ipairs((found ~= nil and found.calls) or {}) do -- checked: literal_needs_type
       local descriptors: mut {integer} = {}
       for i, parameter in ipairs(call.parameters) do
         if gen_syscalls.descriptor(parameter) then

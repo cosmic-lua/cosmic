@@ -250,7 +250,7 @@ local function read_dir(dir: string, relative: string, inputs: Inputs): boolean,
       -- As git keeps a mode: whether its owner may run the file. The
       -- other bits are the umask's of whoever checked the tree out, and
       -- would name one tree by several keys.
-      local mode = if st.mode & 0x40 ~= 0 then 0x1ed else 0x1a4 end
+      local mode = if (st.mode & 0x40) ~= 0 then 0x1ed else 0x1a4 end
       inputs.files[#inputs.files + 1] = { path = under, mode = mode, data = data }
     end
   end

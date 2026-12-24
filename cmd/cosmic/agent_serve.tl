@@ -542,7 +542,7 @@ function Serve.main(command: {string}, port: integer, say: function(line: string
                     host?: string): integer
   local start = start_ns or Serve.START_NS
   local at = host or "127.0.0.1"
-  if not Net.is_loopback(at) then
+  if not Net.loopback(at) then
     say("serve: listening at " .. at .. ", not the loopback: any machine that reaches this address (a container's " ..
         "is reached from its network) may try the token; publish the port to the host's loopback, the same number " ..
         "on both sides (container run -p 127.0.0.1:" .. tostring(port) .. ":" .. tostring(port) .. ")")
@@ -570,7 +570,7 @@ function Serve.main(command: {string}, port: integer, say: function(line: string
   local waited = false
   Poll.within(function()
     local reading = Poll.spawn(function()
-      local line, read_why = lines:read()
+      local line, read_why = lines:next()
       if line is string then read_line = line elseif line == nil then first_why = read_why end
     end)
     local done, _ = reading:join(start)

@@ -115,7 +115,7 @@ local function test_the_level_and_mask_are_in_the_format_information()
   for level, bits in pairs(levels) do
     for mask = 0, 7 do
       local code = assert(Qr.encode("format", { level = level, mask = mask }))
-      assert(code.mask == mask and Fixture.format(code) == (bits << 3) | mask, ("%s%d"):format(level, mask))
+      assert(code.mask == mask and Fixture.format(code) == ((bits << 3) | mask), ("%s%d"):format(level, mask))
     end
   end
 end
@@ -374,7 +374,7 @@ local function vector_rows(v: Vector): {{boolean}}
     local cells: mut {boolean} = { false, false }
     for x = 0, #v.rows - 1 do
       local digit = assert(math.tointeger(tonumber(hex:sub(x // 4 + 1, x // 4 + 1), 16)))
-      cells[#cells + 1] = (digit >> (3 - x % 4)) & 1 == 1
+      cells[#cells + 1] = ((digit >> (3 - x % 4)) & 1) == 1
     end
     cells[#cells + 1] = false
     cells[#cells + 1] = false
@@ -586,6 +586,8 @@ local function test_what_is_no_code_is_refused_with_why()
     { '<svg viewBox="0 0 10 12"></svg>', "qr: the SVG has no square viewBox of a module a unit" },
     { '<svg viewBox="0 0 29 29"><path d="M0,0h3v1h-3zL1,1"/></svg>', "qr: the SVG's path is not the runs of modules Qr.svg draws" },
     { '<svg viewBox="0 0 29 29"><path d="M27,0h3v1h-3z"/></svg>', "qr: the SVG's path holds M27,0h3v1h-3z, which is no run of modules inside it" },
+    { '<svg viewBox="0 0 29 29"><path d="M9223372036854775807,1h5v1h-5z"/></svg>',
+      "qr: the SVG's path holds M9223372036854775807,1h5v1h-5z, which is no run of modules inside it" },
     { "  \n  \n", "qr: the text draws nothing" },
     { "  ##\n####\n", "qr: a code is 21 to 177 modules a side, 4 apart, not 2" },
   }

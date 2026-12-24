@@ -1,0 +1,7 @@
+file: src/lvm.c
+note: The minus of the least integer raises (patch/lua/66-overflow-declared.txt).
+--- find
+          setivalue(s2v(ra), intop(-, 0, ib));
+--- replace
+          setivalue(s2v(ra), l_subi(L, 0, ib));
+--- end

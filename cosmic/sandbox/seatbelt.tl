@@ -236,15 +236,15 @@ local function plain(path: string): boolean
   return path:find("[^A-Za-z0-9/_.+@~ -]") == nil
 end
 
---- Produces a default-deny profile without reading the host. `options`
+--- Produces a default-deny profile without reading the host. `opts`
 --- carries canonical host paths and directory kinds obtained by the
 --- enforcement caller. A file uses `literal`, a directory `subpath`, and
 --- files past a few of the same letters one anchored `regex` for many.
 --- Every path value is a parameter, including profile and socket paths;
 --- none is interpolated into SBPL. The "system" profile is macOS's even
 --- when compiling on another host. A start of this program names
---- `options.core` (`rx`, or `r` where `options.booted`), and with the policy's `database` that core and
---- `options.database` (`r`) are the program alone, which the policy's own `database` must be. A policy's `tmp` is granted `rwc` through
+--- `opts.core` (`rx`, or `r` where `opts.booted`), and with the policy's `database` that core and
+--- `opts.database` (`r`) are the program alone, which the policy's own `database` must be. A policy's `tmp` is granted `rwc` through
 --- the parameter [`Seatbelt.Profile`]'s `tmp` names, which the caller sets.
 --- A policy's `connect` is reached through the network relay alone, at
 --- [`Seatbelt.Options.relay_port`] of the host's loopback.
@@ -256,13 +256,13 @@ end
 --- process of this program that executes the child's program last (a
 --- cosmic child's core applies its profile itself at boot), and
 --- [`Sandbox.restrict`] in the process that calls it.
-function Seatbelt.compile(policy: rules.Policy, options?: Seatbelt.Options): (Seatbelt.Profile) | (nil, Failure)
+function Seatbelt.compile(policy: rules.Policy, opts?: Seatbelt.Options): (Seatbelt.Profile) | (nil, Failure)
   local setup = policy.setup or {}
   local verdict = rules.check(policy)
   if not verdict.ok then return nil, Failure.new(verdict.why) end
   local trouble = unsupported(policy)
   if trouble ~= "" then return refuse(trouble) end
-  local relay_port = options and options.relay_port
+  local relay_port = opts and opts.relay_port
   if #rules.connects(policy) > 0 then
     if relay_port == nil or math.type(relay_port) ~= "integer" or relay_port < 1 or relay_port > 65535 then
       return refuse("connect needs the port of the network relay that serves it")
@@ -272,7 +272,7 @@ function Seatbelt.compile(policy: rules.Policy, options?: Seatbelt.Options): (Se
   end
   local grants: mut {rules.Grant} = {}
   local directories: mut {string:boolean} = {}
-  local paths = options and options.paths or {}
+  local paths = (opts and opts.paths) or {}
   local function add(path: string, letters: string): string
     local held = paths[path]
     if held == nil then
@@ -306,22 +306,22 @@ function Seatbelt.compile(policy: rules.Policy, options?: Seatbelt.Options): (Se
     end
   end
   local database = setup.database
-  local options_core = options and options.core
-  local options_database = options and options.database
+  local options_core = opts and opts.core
+  local options_database = opts and opts.database
   -- A policy's own `database` is the file its core runs on, which a start
   -- of this program names itself, so the two must be one file.
   if database ~= nil then
-    if options == nil or options_core == nil or options_database == nil then
+    if opts == nil or options_core == nil or options_database == nil then
       return refuse("database needs the core to run and the database it runs on")
     end
-    local named, held = options.paths[database.path], options.paths[options_database]
+    local named, held = opts.paths[database.path], opts.paths[options_database]
     if named == nil or held == nil or named.path ~= held.path then
       return refuse("database " .. string.format("%q", database.path) ..
           " is not the database the core is run on, " .. string.format("%q", options_database))
     end
   end
   if options_core ~= nil then
-    trouble = add(options_core, if options ~= nil and options.booted == true then "r" else "rx" end)
+    trouble = add(options_core, if opts ~= nil and opts.booted == true then "r" else "rx" end)
     if trouble ~= "" then return refuse(trouble) end
   end
   if options_database ~= nil then
@@ -402,7 +402,7 @@ function Seatbelt.compile(policy: rules.Policy, options?: Seatbelt.Options): (Se
     parameters["MARK"] = mark
     text[#text + 1] = '(allow mach-lookup (global-name (param "MARK")))'
   end
-  local serves = options and options.serves_relay
+  local serves = opts and opts.serves_relay
   -- The relay runs its core alone, which the start executes under the profile.
   local runs: string?
   if serves ~= nil and options_core ~= nil then
@@ -465,7 +465,7 @@ function Seatbelt.compile(policy: rules.Policy, options?: Seatbelt.Options): (Se
     allow(text, fattr, "rwc", '(subpath (param "' .. tmp .. '"))')
     pin(text, tmp)
   end
-  local terminal = options and options.terminal
+  local terminal = opts and opts.terminal
   if terminal ~= nil then
     if not absolute(terminal) then return refuse("terminal needs an absolute canonical path") end
     -- Data and ioctl alone: file-write* would let a child without `fattr`
@@ -633,7 +633,7 @@ function Seatbelt.resolve(policy: rules.Policy, base?: string, core?: string, da
     local walked: string? = nil
     if walk == true then
       local reached = PlantedLink.walk(from_base(at), roots)
-      if reached.refused ~= "" then return reached.refused end
+      if reached.refused ~= "" then return reached.refused .. "; grant the real path" end
       walked = reached.real
       if walked == nil then
         -- Not there when it was walked: one there by now was not judged.
@@ -675,7 +675,7 @@ function Seatbelt.resolve(policy: rules.Policy, base?: string, core?: string, da
     end
   end
   local policy_database = setup.database
-  for _, name in ipairs({ core or "", database or "", policy_database and policy_database.path or "" }) do
+  for _, name in ipairs({ core or "", database or "", (policy_database and policy_database.path) or "" }) do
     if name ~= "" then
       local trouble = look(name, name, true)
       if trouble ~= "" then return refuse(string.format("%q", name) .. ": " .. trouble) end

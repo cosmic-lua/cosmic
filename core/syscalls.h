@@ -57,6 +57,8 @@ const char *cosmic_path (lua_State *L, int index);
 
 /* Opens the table as the [`cosmic.sys`] module. */
 int cosmic_open_syscalls (lua_State *L);
+/* The table behind [`internal.cosmic.errnos`]. */
+int cosmic_open_errnos (lua_State *L);
 
 /* Whether `text`, `used` bytes of a /proc/<pid>/mountinfo, lists the
  * filesystem on `device` ("major:minor", as its third field writes it)
@@ -731,6 +733,20 @@ COSMIC_SYSCALL(setrlimit, 3);
  * ---@return integer errno the error number, when bytes is nil
  */
 COSMIC_SYSCALL(entropy, 1);
+
+/*
+ * --- Makes the state of a xoshiro256** generator from a seed, by splitmix64.
+ * ---@param seed integer the seed
+ * ---@return {integer} state the four state words
+ */
+COSMIC_SYSCALL(rand_seed, 1);
+
+/*
+ * --- Draws the next 64 bits of a xoshiro256** generator.
+ * ---@param state {integer} the four state words, which the call advances in place
+ * ---@return integer bits the bits
+ */
+COSMIC_SYSCALL(rand_bits, 1);
 
 /*
  * --- Draws `count` values from a xoshiro256** generator, as cosmic.rand's

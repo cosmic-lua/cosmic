@@ -117,7 +117,7 @@ local function read_all(text: string, boundary: string, chunk: integer, step: in
     return out
   end
   while true do
-    local part, why = reader:next_part()
+    local part, why = reader:next()
     if part == nil then
       out.failure = tostring(why)
       return out

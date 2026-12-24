@@ -27,7 +27,7 @@ local type ReplyTo = function(query: Dns.Message, packet: Net.Packet): {string}
 
 --- A record of type `rtype` at `name` that lives two minutes.
 local function at(name: string, rtype: integer): Dns.Record
-  return { name = name, type = rtype, class = Dns.IN, cache_flush = false, ttl = 120 }
+  return { name = name, type = rtype, class = Dns.IN, cache_flush = false, ttl_seconds = 120 }
 end
 
 --- The whole name of the instance `instance` of `service`.
@@ -434,7 +434,7 @@ local function hostile(query: Dns.Message): {string}
   assert(#oversize <= 9216, tostring(#oversize))
   local past: mut {Dns.Record} = {}
   for i, record in ipairs(whole) do
-    past[i] = { ...record, ttl = 0 }
+    past[i] = { ...record, ttl_seconds = 0 }
   end
   return {
     "",
@@ -1809,7 +1809,7 @@ local function test_a_responder_answers_another_port_with_the_id_the_question_an
     assert(of_type(reply.additionals, Dns.TXT).name == "Web._http._tcp.local")
     for _, section in ipairs({ reply.answers, reply.additionals }) do
       for _, record in ipairs(section) do
-        assert(record.ttl >= 1 and record.ttl <= 10 and not record.cache_flush, tostring(record.ttl))
+        assert(record.ttl_seconds >= 1 and record.ttl_seconds <= 10 and not record.cache_flush, tostring(record.ttl_seconds))
       end
     end
   end)
@@ -1828,11 +1828,11 @@ local function test_a_responder_answers_a_member_with_no_question_and_whole_live
     assert(reply.id == 0 and reply.authoritative and #reply.questions == 0, tostring(reply.id))
     assert(#reply.answers == 1 and #reply.additionals == 4, ("%d %d"):format(#reply.answers, #reply.additionals))
     local pointed = assert(reply.answers[1])
-    assert(pointed.type == Dns.PTR and pointed.ttl == 4500 and not pointed.cache_flush, tostring(pointed.ttl))
+    assert(pointed.type == Dns.PTR and pointed.ttl_seconds == 4500 and not pointed.cache_flush, tostring(pointed.ttl_seconds))
     local where, text, address = of_type(reply.additionals, Dns.SRV), of_type(reply.additionals, Dns.TXT),
       of_type(reply.additionals, Dns.A)
-    assert(where.ttl == 120 and where.cache_flush and text.ttl == 4500 and text.cache_flush)
-    assert(address.ttl == 120 and address.cache_flush and address.address == "192.0.2.7")
+    assert(where.ttl_seconds == 120 and where.cache_flush and text.ttl_seconds == 4500 and text.cache_flush)
+    assert(address.ttl_seconds == 120 and address.cache_flush and address.address == "192.0.2.7")
   end)
 end
 

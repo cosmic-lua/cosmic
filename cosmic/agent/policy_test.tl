@@ -96,7 +96,7 @@ local function test_the_sandbox_holds_the_tools()
   -- Held to its owner, and read alone under --sandbox read.
   assert(assert(Fs.chmod(home, 0x1ff)))
   local looked = assert(Policy.of(dir, { mode = "read", network = false, grants = {}, home = home }))
-  assert(assert(Fs.stat(home)).mode & 0x3f == 0)
+  assert((assert(Fs.stat(home)).mode & 0x3f) == 0)
   r = bash("cat ~/x; echo no > ~/x", dir, looked)
   assert(r.text:find("kept", 1, true) ~= nil and r.text:find("Read-only", 1, true) ~= nil, r.text)
   assert(slurp(home .. "/x") == "kept\n")
@@ -623,7 +623,7 @@ local function test_what_gits_config_names_is_held()
   end
   assert(allows(p, real .. "/ci/other", "rwc") and allows(p, real .. "/tools/x", "rwc"), "nothing else is held")
   -- The session around the tools does not write them either: its child may not see the user's config that names one.
-  local session = assert(Policy.session(p, { keeps = {}, reads = {}, connect = {}, env = {}, servers = {} }))
+  local session = assert(Policy.session(p, { work = real, keeps = {}, reads = {}, connect = {}, env = {}, servers = {} }))
   assert(not allows(session, real .. "/.husky/_/pre-commit", "c") and not allows(session, real .. "/.gitconfig", "w"))
   assert(allows(session, real .. "/ci/other", "rwc"))
   local ran = bash("echo x > .husky/_/pre-commit; echo x > .gitconfig; mv .husky was; echo x > ci/check; echo y > ci/new",

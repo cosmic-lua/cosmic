@@ -348,7 +348,7 @@ local function test_subscribing_to_names_and_leaving_leaves_no_topic_behind()
     local count = 0
     for _, each in ipairs({ hub, none }) do
       local inner: any = each -- checked: any_use
-      for _ in pairs((inner as {string:{string:any}}).topics as {string:any}) do -- checked: cast_refused*2
+      for _ in pairs((inner as {string:{string:any}})["topics"] as {string:any}) do -- checked: cast_refused*2
         count = count + 1
       end
     end

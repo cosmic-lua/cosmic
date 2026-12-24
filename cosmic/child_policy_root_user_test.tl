@@ -102,7 +102,7 @@ end
 local function test_a_root_caller_s_named_user_owns_its_files_from_start_to_start(tmp: string)
   local at = ChildPolicy.placed(tmp)
   local named = 4242
-  local dir = tmp .. "/theirs"
+  local dir = assert(sys.realpath(tmp)) .. "/theirs"
   assert(Fs.mkdirs(dir))
   assert(Fs.write(dir .. "/inside", "secret\n"))
   assert(sys.chown(dir, named, named))
@@ -259,6 +259,35 @@ local function test_a_root_caller_s_closed_read_only_grant_is_idmapped_and_stays
   assert(not assert(Fs.status(dir .. "/made")).exists)
 end
 
+--- A grant idmapped to its owner gives that owner's files beneath it, and
+--- not those of another whose directory lies on the way to a path held to
+--- less, or is itself the path a cap holds.
+local function test_a_root_caller_s_held_directory_is_mapped_as_the_grant_above_it(tmp: string)
+  local at = ChildPolicy.placed(tmp)
+  local dir = assert(sys.realpath(tmp)) .. "/theirs"
+  assert(Fs.mkdirs(dir .. "/roots/kept"))
+  assert(Fs.write(dir .. "/roots/shut", "root's\n"))
+  assert(Fs.write(dir .. "/roots/own", "theirs\n"))
+  for _, name in ipairs({ "shut", "own" }) do
+    assert(sys.chmod(dir .. "/roots/" .. name, octal("600")))
+  end
+  for _, name in ipairs({ "", "/roots/kept", "/roots/own" }) do
+    assert(sys.chown(dir .. name, 2000, 2000))
+  end
+  -- A directory it may pass through and not list is no bar to the paths beneath it.
+  assert(sys.chmod(dir .. "/roots", octal("711")))
+  local lesser: {Sandbox.Grant} = { { path = dir .. "/roots/kept", letters = "r" },
+    { at_most = dir .. "/roots/kept", letters = "r" }, { at_most = dir .. "/roots", letters = "r" } }
+  for i, held in ipairs(lesser) do
+    local policy: Sandbox.Policy = { isolate = { "file" }, grants = { { path = at.probe, letters = "rx" },
+      { path = at.work, letters = "r" }, { path = dir, letters = "rwc" }, held } }
+    local own = ChildPolicy.under(at.probe, policy, at.work, { "cat", dir .. "/roots/own" })
+    assert(own.code == 0 and own.said == "theirs\n", tostring(i) .. ": " .. own.said)
+    local shut = ChildPolicy.under(at.probe, policy, at.work, { "cat", dir .. "/roots/shut" })
+    assert(shut.code ~= 0 and shut.said:find("Permission denied", 1, true) ~= nil, tostring(i) .. ": " .. shut.said)
+  end
+end
+
 --- A closed file of a file system that gives no idmapped mount -- procfs
 --- here, as an overlay or a network file system may not -- fails the start,
 --- which names it and what such a mount needs.
@@ -267,7 +296,7 @@ local function test_a_root_caller_s_closed_grant_where_nothing_is_idmapped_fails
   local file: string? = nil
   for _, path in ipairs({ "/proc/vmallocinfo", "/proc/kpageflags", "/proc/slabinfo", "/proc/timer_list" }) do
     local st = sys.stat(path)
-    if st ~= nil and st.kind == "file" and st.uid == 0 and st.mode & octal("77") == 0 then
+    if st ~= nil and st.kind == "file" and st.uid == 0 and (st.mode & octal("77")) == 0 then
       file = path
       break
     end

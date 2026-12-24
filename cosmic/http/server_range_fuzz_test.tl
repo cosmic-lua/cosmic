@@ -134,7 +134,7 @@ local function fuzz_reading_a_range_is_total_and_within_the_representation(): Fu
           return false, "an unsatisfiable range has bounds"
         end
         local a, n = small(first), small(last)
-        if first == "" and (n == nil or n > 0) or first ~= "" and a ~= nil and a < size then
+        if (first == "" and (n == nil or n > 0)) or (first ~= "" and a ~= nil and a < size) then
           return false, "a range holding a byte is unsatisfiable"
         end
         return true, ""

@@ -263,7 +263,7 @@ local function private(path: string, kind: sys.Kind): boolean, string
     return false, path .. ": not a " .. (if kind == "dir" then "directory" else kind end)
   end
   if st.uid ~= sys.getuid() then return false, path .. ": owned by another user" end
-  if st.mode & 0x12 ~= 0 then return false, path .. ": writable by its group or others" end
+  if (st.mode & 0x12) ~= 0 then return false, path .. ": writable by its group or others" end
   return true, ""
 end
 
@@ -407,48 +407,6 @@ local function known(cache: shared_compiles.Cache, key: string): boolean
   return rows ~= nil and rows[1] ~= nil
 end
 
---- A list of hashes, as SQLite's `json_each` reads it: each is hex.
-local function json_list(hashes: {string}): string
-  return '["' .. table.concat(hashes, '","') .. '"]'
-end
-
---- The analyzers whose parses the cache holds of every one of `hashes`,
---- the most lately used first.
-function shared_compiles.analyzers(cache: shared_compiles.Cache,
-                                   hashes: {string}): {string}?, string
-  local rows, trouble = cache.db:rows(
-    "SELECT analyzer FROM " .. parsed .. " WHERE source_hash IN " ..
-      "(SELECT value FROM json_each(?1)) GROUP BY analyzer " ..
-      "HAVING count(DISTINCT source_hash) = ?2 ORDER BY max(used_ns) DESC, analyzer",
-    { text(json_list(hashes)), { integer = #hashes } })
-  if rows == nil then return nil, tostring(trouble) end
-  local out: mut {string} = {}
-  for _, row in ipairs(rows) do
-    out[#out + 1] = row:text(1)
-  end
-  return out, ""
-end
-
---- What `analyzer` found each of `hashes` requires, by hash, of those
---- the cache holds a parse of. Unchecked against a digest -- only a
---- whole row read by [`look_parse`] is -- so it is a guess, for
---- [`internal.build.importer`]'s fixed point, and nothing it guesses is kept: a
---- source's requires are the same whether its lines are mapped or not.
-function shared_compiles.requires(cache: shared_compiles.Cache, analyzer: string,
-                                  hashes: {string}): {string:{string}}?, string
-  local rows, trouble = cache.db:rows(
-    "SELECT source_hash, requires FROM " .. parsed .. " WHERE analyzer = ?1 " ..
-      "AND source_hash IN (SELECT value FROM json_each(?2))",
-    { text(analyzer), text(json_list(hashes)) })
-  if rows == nil then return nil, tostring(trouble) end
-  local out: mut {string:{string}} = {}
-  for _, row in ipairs(rows) do
-    local names = unpacked_requires(row:text(2))
-    if names ~= nil then out[row:text(1)] = names end
-  end
-  return out, ""
-end
-
 --- The parse kept under `key`, or nil, and why when the cache could not
 --- be read. A row that does not decode to what its digest says is a miss,
 --- and is deleted, as `look` deletes a compile's.
@@ -554,9 +512,9 @@ function shared_compiles.look_compressed(cache: shared_compiles.Cache, key: impo
   local row = rows[1]
   if row == nil then return nil, "" end
   local found: importer.Shared.Compressed = { path = key.path, sha256 = key.sha256, rules = key.rules, core = key.core,
-    gzip = if row:is_null(1) then nil else bytes_at(row, 1) end,
-    zstd = if row:is_null(2) then nil else bytes_at(row, 2) end }
-  if (not row:is_null(1) and found.gzip == nil) or (not row:is_null(2) and found.zstd == nil) or
+    gzip = if row:null(1) then nil else bytes_at(row, 1) end,
+    zstd = if row:null(2) then nil else bytes_at(row, 2) end }
+  if (not row:null(1) and found.gzip == nil) or (not row:null(2) and found.zstd == nil) or
       text_at(row, 3) ~= compressed_digest(found) then
     local _, _ = cache.db:run("DELETE FROM " .. compressed ..
         " WHERE path = ?1 AND sha256 = ?2 AND rules = ?3 AND core = ?4", where)
@@ -612,10 +570,7 @@ end
 --- over any row of its key, each row used made the latest, and, when
 --- anything was written, what is no longer kept dropped (`evict`),
 --- bounded by `bound_bytes` (by default 256 MB). A parse replaces its
---- key's row because it is right by construction, where that row may
---- not be: a `requires` guess [`internal.build.importer`]'s fixed point reads
---- without a digest could have led it to parse here what the row
---- holds, and would lead every later build there again.
+--- key's row, since it was made here for want of one that reads whole.
 function shared_compiles.settle(cache: shared_compiles.Cache, owed: shared_compiles.Owed,
                                 now_ns: integer, bound_bytes?: integer): boolean, string
   local parses = owed.parses or {}
@@ -942,26 +897,6 @@ function shared_compiles.for_build(environment?: {string:string}): importer.Shar
         lua = made.lua, bytecode = made.bytecode, references = made.references,
         fact_wraps = made.fact_wraps, parameter_checks = made.parameter_checks, stale = made.stale,
       })
-    end,
-    analyzers = function(hashes: {string}): {string}
-      local cache = open.cache
-      if cache == nil then return {} end
-      local found, found_trouble = shared_compiles.analyzers(cache, hashes)
-      if found == nil then
-        drop(found_trouble)
-        return {}
-      end
-      return found
-    end,
-    requires = function(analyzer: string, hashes: {string}): {string:{string}}
-      local cache = open.cache
-      if cache == nil then return {} end
-      local found, found_trouble = shared_compiles.requires(cache, analyzer, hashes)
-      if found == nil then
-        drop(found_trouble)
-        return {}
-      end
-      return found
     end,
     parse = function(analyzer: string, source_hash: string,
                      mapped: boolean): importer.Shared.Parse?

@@ -281,10 +281,10 @@ local function between_holds(input: string): boolean, string
   if not text_ok then
     return false, ("%d to %d in %s: %s"):format(from, to, name, tostring(text))
   end
-  local back, _ = Time.parse_duration(text) -- checked: any_use
+  local back, _ = Time.parse_duration(text)
   if back == nil or back.years ~= d.years or back.months ~= d.months or back.days ~= d.days or
       back.ns ~= d.ns then
-    return false, text .. " does not read back" -- checked: any_use
+    return false, text .. " does not read back"
   end
   local dir = if to > from then 1 elseif to < from then -1 else 0 end
   if ((d.years or 0) * dir < 0) or ((d.months or 0) * dir < 0) or ((d.days or 0) * dir < 0) or

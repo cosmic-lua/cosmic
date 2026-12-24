@@ -266,19 +266,23 @@ local function test_an_entry_count_disagreeing_with_the_central_directory_is_ref
   assert(r == nil and tostring(trouble):find("holds 3 entries", 1, true) ~= nil, tostring(trouble))
 end
 
-local function test_a_huge_zip64_central_directory_size_is_refused()
+local function test_a_huge_zip64_central_directory_is_refused()
   local raw, eocd = three_entry_zip()
   local cd_offset = rd32(raw, eocd + 16)
   local body = raw:sub(1, eocd - 1)
   local z64 = #body
-  local forged = body ..
-    "PK\6\6" .. le64(44) .. le16(45) .. le16(45) .. le32(0) .. le32(0) ..
-    le64(3) .. le64(3) .. le64(1 << 40) .. le64(cd_offset) ..
-    "PK\6\7" .. le32(0) .. le64(z64) .. le32(1) ..
-    "PK\5\6" .. le16(0) .. le16(0) .. le16(0xFFFF) .. le16(0xFFFF) ..
-    le32(0xFFFFFFFF) .. le32(0xFFFFFFFF) .. le16(0)
-  local r, trouble = Zip.open_string(forged)
-  assert(r == nil and tostring(trouble):find("outside", 1, true) ~= nil, tostring(trouble))
+  -- A size and an offset each, the last pair of a sum no integer holds.
+  local cases: {{integer}} = { { 1 << 40, cd_offset }, { 138, math.maxinteger }, { math.maxinteger, math.maxinteger } }
+  for _, case in ipairs(cases) do
+    local forged = body ..
+      "PK\6\6" .. le64(44) .. le16(45) .. le16(45) .. le32(0) .. le32(0) ..
+      le64(3) .. le64(3) .. le64(assert(case[1])) .. le64(assert(case[2])) ..
+      "PK\6\7" .. le32(0) .. le64(z64) .. le32(1) ..
+      "PK\5\6" .. le16(0) .. le16(0) .. le16(0xFFFF) .. le16(0xFFFF) ..
+      le32(0xFFFFFFFF) .. le32(0xFFFFFFFF) .. le16(0)
+    local r, trouble = Zip.open_string(forged)
+    assert(r == nil and tostring(trouble):find("outside", 1, true) ~= nil, tostring(trouble))
+  end
 end
 
 --- A zip64 locator that points past the file, or so near its end that
@@ -583,7 +587,7 @@ local function test_a_streamed_entry_carries_a_data_descriptor_after_its_body()
   local bytes = c:result()
   -- The local header: bit 3 set, and no CRC or sizes.
   assert(bytes:sub(1, 4) == "PK\3\4")
-  assert(rd32(bytes, 7) & 0xFFFF == 8, "general-purpose bit 3")
+  assert((rd32(bytes, 7) & 0xFFFF) == 8, "general-purpose bit 3")
   assert(rd32(bytes, 15) == 0 and rd32(bytes, 19) == 0 and rd32(bytes, 23) == 0)
   -- The descriptor follows the body and repeats what the central
   -- directory records.
@@ -596,7 +600,7 @@ local function test_a_streamed_entry_carries_a_data_descriptor_after_its_body()
   assert(entry.crc32 == rd32(bytes, at + 4) and entry.compressed_size == #body)
   -- A string body keeps its local header sizes and no descriptor.
   local s = by_path(entries_of(r), "s.txt")
-  assert(rd32(bytes, s.offset + 7) & 0xFFFF == 0)
+  assert((rd32(bytes, s.offset + 7) & 0xFFFF) == 0)
   assert(rd32(bytes, s.offset + 19) == 6)
 end
 
@@ -626,7 +630,7 @@ local function test_a_streamed_size_of_2_gib_or_more_announces_zip64_up_front()
   local header = pieces[1]
   assert(header ~= nil, "the local header went out")
   assert(header:sub(1, 4) == "PK\3\4")
-  assert(rd32(header, 5) & 0xFFFF == 45, "version needed")
+  assert((rd32(header, 5) & 0xFFFF) == 45, "version needed")
   assert(header:sub(-20, -17) == le16(1) .. le16(16), "a zip64 extra field of two sizes")
   -- With the field there, the header's own sizes are the sentinel.
   assert(rd32(header, 19) == 0xFFFFFFFF and rd32(header, 23) == 0xFFFFFFFF)
@@ -645,7 +649,7 @@ local function test_a_zstd_entry_announcing_zip64_up_front_asks_for_version_6_3(
   local header = assert(pieces[1])
   assert(header:sub(1, 4) == "PK\3\4")
   assert(header:sub(-20, -17) == le16(1) .. le16(16), "a zip64 extra field of two sizes")
-  assert(rd32(header, 5) & 0xFFFF == 63, "version needed")
+  assert((rd32(header, 5) & 0xFFFF) == 63, "version needed")
   do
     local done, _ = w:close()
     assert(not done)
@@ -706,7 +710,7 @@ local function test_a_failing_body_fails_and_aborts_the_writer()
 end
 
 local function test_a_streamed_body_takes_bounded_memory()
-  local block = {} as {integer} -- checked: cast_refused, literal_needs_type
+  local block: mut {integer} = {}
   for i = 1, 65536 do
     block[i] = (i * 131 + (i >> 8) + (i >> 3) * 7) & 255
   end
@@ -747,7 +751,7 @@ local function test_a_streamed_body_takes_bounded_memory()
     assert(written > 0 and (method == "deflate" or written > #chunk * rounds), method)
     assert(early < 512 and late < early + 128,
       ("%s grew %.0f KiB, then %.0f KiB, over %d KiB of input"):format(
-        method, early, late, #chunk * rounds // 1024))
+        method, early, late, (#chunk * rounds) // 1024))
   end
 end
 

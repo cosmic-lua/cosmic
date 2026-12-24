@@ -147,7 +147,7 @@ local function parse4(packet: string): (Packet.Header) | (nil, Failure)
   if raw.ones_sum(packet, 0, 1, ihl) ~= 0xffff then
     return nil, Failure.new("a bad IPv4 header checksum")
   end
-  if flags & 0x3fff ~= 0 then return nil, Failure.new("an IPv4 fragment") end
+  if (flags & 0x3fff) ~= 0 then return nil, Failure.new("an IPv4 fragment") end
   -- A source route (LSRR 131, SSRR 137) names hops past this end, which
   -- routes nothing: it is dropped, as Linux drops one by default.
   local at = 21

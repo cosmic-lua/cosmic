@@ -46,7 +46,7 @@ local function run(root: string, output: string, env: {string:string},
   local result, trouble = Child.run(started.argv, started.options)
   assert(Fs.close(fd))
   local text = assert(Fs.read(output))
-  assert(result ~= nil and result.ok == fails ~= true, tostring(trouble) .. text)
+  assert(result ~= nil and (result.ok == fails) ~= true, tostring(trouble) .. text)
   return text
 end
 
@@ -185,7 +185,7 @@ local function test_a_rebooted_run_stands_on_the_first_ones_verdicts(tmp: string
   local env, said, _ = seeded(tmp)
   tmp = assert(Fs.absolute(tmp))
   env["COSMIC_REBOOTED"] = "1"
-  env["COSMIC_REBOOTED_TOOL"] = tmp .. "/rebooted/o/bin/cosmic"
+  env["COSMIC_REBOOTED_PROCESS"] = "42"
   env["OLDPWD"] = tmp .. "/elsewhere"
   checkout(tmp .. "/rebooted", "one\n")
   said("rebooted", tmp .. "/rebooted", "0 ran, 5 stood")

@@ -62,7 +62,7 @@ function held.new(options: Pipeline.Options, serve: function(module: string): Dr
     if focus ~= nil and focus.module == module then return focus.source end
     return serve(module)
   end
-  local build = TreeProgram.build(index, options.globals, true, nil, provider, StandardMeant.wrap(meant))
+  local build = TreeProgram.build(index, options.globals, true, nil, provider, StandardMeant.wrap(meant), options.project)
   return {
     options = options,
     build = build,
@@ -119,14 +119,16 @@ function held.document(self: Program, source: Driver.Source, reading?: SourcePar
 end
 
 --- The program as [`Pipeline.review`] reads it for the document `text`, the file `file`, the module `module`: the index it
---- judges a standard-library module's stub by is made of the document alone.
-function held.built(self: Program, file: string, text: string, module: string, tests: boolean): Pipeline.Built
+--- judges a standard-library module's stub by is made of the document alone, and `text_of` gives the text of any other module
+--- of the tree.
+function held.built(self: Program, file: string, text: string, module: string, tests: boolean,
+                    text_of: function(name: string): string?): Pipeline.Built
   local index = Driver.index({ { file, text, module } }, none, function(_: string, _: string): Driver.Extra
     return { tests = tests }
   end)
   return { build = self.build, index = index, globals = self.options.globals,
     standard = self.standard, types = true, given = {}, stubs = nil, stubbed = nil, stored = {}, project = self.options.project,
-    standing = {} }
+    standing = {}, text_of = text_of }
 end
 
 return held

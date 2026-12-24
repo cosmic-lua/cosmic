@@ -68,7 +68,7 @@ local function check(input: string): boolean, string
   if mask < 8 and code.mask ~= mask then
     return false, ("mask %d, not %d"):format(code.mask, mask)
   end
-  if Fixture.format(code) ~= ((FORMAT[level] or 0) << 3) | code.mask then
+  if Fixture.format(code) ~= (((FORMAT[level] or 0) << 3) | code.mask) then
     return false, "format information"
   end
   if not Fixture.finders(code) then return false, "finder patterns" end

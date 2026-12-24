@@ -304,8 +304,8 @@ local function same_files(paths: {test_hold.Path}, path: string): {string}
   local core_name = (named or path):match("/(core%-[^/]+)$")
   for _, grant in ipairs(paths) do
     local there, _ = sys.stat(grant.path)
-    if there ~= nil and there.kind == "file" and (file ~= nil and there.dev == file.dev and there.ino == file.ino or
-        core_name ~= nil and grant.path:match("/(core%-[^/]+)$") == core_name) then
+    if there ~= nil and there.kind == "file" and ((file ~= nil and there.dev == file.dev and there.ino == file.ino) or
+        (core_name ~= nil and grant.path:match("/(core%-[^/]+)$") == core_name)) then
       out[#out + 1] = grant.path
     end
   end

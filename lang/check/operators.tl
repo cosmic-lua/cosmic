@@ -86,19 +86,19 @@ function Operators.disjoint_fix(ctx: Ctx, node: Ast.Binary, left: Type, right: T
   return "compare values of one type, or remove the test"
 end
 
---- The integer an integer literal or its negation (`-1`) writes, else nil.
+--- The integer an integer literal or its negation (`-1`) writes, else nil, as for the negation of the least integer.
 function Operators.literal_integer(e: Ast.Node): integer?
   local at = peel(e)
   if (at.kind == "Integer") then return at.value end
   if (at.kind == "Unary") and at.op == "-" then
     local inner = peel(at.operand)
-    if (inner.kind == "Integer") then return -inner.value end
+    if (inner.kind == "Integer") and inner.value ~= math.mininteger then return -inner.value end
   end
   return nil
 end
 
 --- The bounds of `s:sub(i, j)` when both are literals of one sign (`sub(1, 19)`, `sub(-3)`), else 0, 0 (never a bound
---- of one sign).
+--- of one sign), as for one past 2^53, where the arithmetic on it may not fit.
 function Operators.literal_range(e: Ast.Node): integer, integer
   local at = peel(e)
   if not ((at.kind == "MethodCall") and at.name == "sub") or #at.args < 1 or #at.args > 2 then
@@ -107,6 +107,8 @@ function Operators.literal_range(e: Ast.Node): integer, integer
   local i = Operators.literal_integer(assert(at.args[1]))
   local j = if #at.args == 2 then Operators.literal_integer(assert(at.args[2])) else -1 end
   if i == nil or j == nil or (i > 0) ~= (j > 0) or i == 0 or j == 0 then return 0, 0 end
+  local most <const> = 1 << 53
+  if i > most or i < -most or j > most or j < -most then return 0, 0 end
   return i, j
 end
 
@@ -180,7 +182,7 @@ function Operators.ordered(ctx: Ctx, node: Ast.Binary, left: Type, right: Type)
   if l.tag == "invalid" or r.tag == "invalid" or l.tag == "never" or r.tag == "never" then
     return
   end
-  if number(l) and number(r) or all_text(l) and all_text(r) then
+  if (number(l) and number(r)) or (all_text(l) and all_text(r)) then
     return
   end
   -- Two values of one parameter bounded by `Ordered` are both numbers or both strings; one bounded by `Numeric` is a number.
@@ -232,13 +234,53 @@ function Operators.ordered(ctx: Ctx, node: Ast.Binary, left: Type, right: Type)
   end
 end
 
+--- The type of an operation that was refused and answers one of `types`: what they join to, else their union. A marker
+--- may hold the refusal, and what is wrong with the value after it is found all the same.
+local function one_of(ctx: Ctx, types: {Type}): Type
+  for _, t in ipairs(types) do
+    if t.tag == "invalid" then return t end
+  end
+  return join(ctx, types) or ctx.store:union(types)
+end
+
+--- What a value of type `t` is where it is true (`holds`), or where it is `false` or nil: `never` where it is not so.
+local function where_it_holds(ctx: Ctx, t: Type, holds: boolean): Type
+  local store = ctx.store
+  if t.tag == "any" and not holds then return store:optional(store:atom("false")) end
+  local kept: mut {Type} = {}
+  if not holds and nilable(t) then kept[1] = ctx.nil_type end
+  for _, m in ipairs(members_of(store, store:non_nil(t))) do
+    if m.tag == "boolean" then
+      kept[#kept + 1] = store:atom(if holds then "true" else "false" end)
+    elseif m.tag == "any" or m.tag == "var" or m.tag == "invalid" or (m.tag == "false") ~= holds then
+      kept[#kept + 1] = m
+    end
+  end
+  return if #kept == 0 then store.never else store:union(kept) end
+end
+
+--- `t`, a part of the type `left` of the left operand `node` of an `and` or `or` that was refused for it. A `left` that is
+--- itself a refused `and` or `or` has a type only where a marker holds it, on whatever line that is.
+local function kept_left(ctx: Ctx, node: Ast.Exp, left: Type, t: Type): Type
+  local told = ctx.refused_logic[peel(node).id] == true
+  return if told and left.tag ~= "invalid" then t else Context.kept(ctx, node, t) end
+end
+
 --- `a or b`: both booleans, or a `T?` replaced by a default of its own type.
 function Operators.disjunction(ctx: Ctx, node: Ast.Binary, left: Type, expected: Type?): Type
   local store = ctx.store
   local left_kind = if left.tag == "invalid" then "bad" else condition_kind(ctx, node.left, left, node) end
   if left_kind == "bad" then
-    local _ = ctx.walk.expr(ctx, node.right, nil)
-    return ctx.invalid
+    -- The left was refused, as the `c and x` of the ternary `c and x or y` is: the whole answers what the left is where
+    -- it holds, or the right.
+    ctx.refused_logic[node.id] = true
+    local held = kept_left(ctx, node.left, left, where_it_holds(ctx, left, true))
+    if held.tag == "invalid" then
+      local _ = ctx.walk.expr(ctx, node.right, nil)
+      return held
+    end
+    local wanted = if held.tag == "never" or has_enum(ctx, held) then expected else expected or held end
+    return one_of(ctx, { held, ctx.walk.expr(ctx, node.right, wanted) })
   end
   if left_kind == "bool" then
     local right = ctx.walk.expr(ctx, node.right, expected)
@@ -267,7 +309,8 @@ function Operators.disjunction(ctx: Ctx, node: Ast.Binary, left: Type, expected:
         tq(ctx, right) .. ": `or` of a boolean and another type answers either",
       "write the test: `if " .. text_of(ctx, node.left) .. " then ... else ... end`, or make both operands booleans",
       { show(ctx, left), show(ctx, right) }, nil, rewrite)
-    return ctx.invalid
+    ctx.refused_logic[node.id] = true
+    return Context.kept(ctx, node, one_of(ctx, { store:atom("true"), right }))
   end
   local kept = store:non_nil(left)
   -- An enum is not the position of a string: `x or "lit"` joins to `string`.
@@ -286,7 +329,8 @@ function Operators.disjunction(ctx: Ctx, node: Ast.Binary, left: Type, expected:
         " is " .. tq(ctx, right) .. ", which have no common type for the default",
       "give a default of " .. tq(ctx, kept) .. ", or write the test: `if " .. text_of(ctx, node.left) .. " == nil then " ..
         "... end`", { show(ctx, left), show(ctx, right) })
-    return ctx.invalid
+    ctx.refused_logic[node.id] = true
+    return Context.kept(ctx, node, store:union({ kept, right }))
   end
   return both
 end
@@ -307,8 +351,10 @@ function Operators.conjunction(ctx: Ctx, node: Ast.Binary, left: Type, expected:
   local store = ctx.store
   local left_kind = if left.tag == "invalid" then "bad" else condition_kind(ctx, node.left, left, nil, "and") end
   if left_kind == "bad" then
-    local _ = ctx.walk.expr(ctx, node.right, nil)
-    return ctx.invalid
+    ctx.refused_logic[node.id] = true
+    local short = kept_left(ctx, node.left, left, where_it_holds(ctx, left, false))
+    local answered = ctx.walk.expr(ctx, node.right, if short.tag == "invalid" then nil else expected end)
+    return one_of(ctx, { short, answered })
   end
   if left_kind == "true" then
     -- The left is always there, so `and` answers the right.
@@ -334,13 +380,15 @@ function Operators.conjunction(ctx: Ctx, node: Ast.Binary, left: Type, expected:
         "use the `if` expression: `if " .. text_of(ctx, node.left) .. " then " .. text_of(ctx, node.right) .. " else " ..
           text_of(ctx, parent.right) .. " end`, which ends with `end`",
         nil, nil, Operators.ternary_rewrite(ctx, node, parent, right))
-      return ctx.invalid
+      ctx.refused_logic[node.id] = true
+      return Context.kept(ctx, parent, one_of(ctx, { store:atom("false"), right }))
     end
     report(ctx, "or_mix", node, subject(ctx, node.left) .. " is a boolean and " .. subject(ctx, node.right) .. " is " ..
         tq(ctx, right) .. ": `and` answers the left operand when it is false",
       "write the test: `if " .. text_of(ctx, node.left) .. " then ... end`, or make both operands booleans",
       { show(ctx, left), show(ctx, right) })
-    return ctx.invalid
+    ctx.refused_logic[node.id] = true
+    return Context.kept(ctx, node, one_of(ctx, { store:atom("false"), right }))
   end
   return store:optional(right)
 end
@@ -350,6 +398,7 @@ end
 --- the right operand's end, which a call that never returns does not reach.
 function Operators.logical(ctx: Ctx, node: Ast.Binary, left: Type, expected: Type?): Type
   local is_and = node.op == "and"
+  ctx.refused_logic[node.id] = nil
   local ly, ln = ctx.walk.edges(ctx, ctx.flow, node.left)
   local into, short = ly, ln
   if not is_and then
@@ -374,10 +423,67 @@ function Operators.logical(ctx: Ctx, node: Ast.Binary, left: Type, expected: Typ
   return result
 end
 
+--- The operators by how a reader groups them. `mixed` compares these names.
+local FAMILY <const>: {string: string} = {
+  ["or"] = "or", ["and"] = "and", ["<"] = "compare", [">"] = "compare", ["<="] = "compare", [">="] = "compare",
+  ["~="] = "compare", ["=="] = "compare", ["|"] = "bits", ["~"] = "bits", ["&"] = "bits", ["<<"] = "bits",
+  [">>"] = "bits", [".."] = "join", ["+"] = "add", ["-"] = "add", ["*"] = "multiply", ["/"] = "multiply",
+  ["//"] = "multiply", ["%"] = "multiply", ["^"] = "power",
+}
+
+--- The families that stand without parentheses as an operand of an operator of a family: the order that arithmetic is
+--- taught with, a comparison of what is computed, and a condition made of comparisons.
+local BARE <const>: {string: {string: boolean}} = {
+  ["or"] = { compare = true }, ["and"] = { compare = true },
+  compare = { join = true, add = true, multiply = true, power = true },
+  add = { add = true, multiply = true, power = true },
+  multiply = { power = true },
+  -- `..` takes no number, so its own refusal (`concat_type`) tells these, with a `tostring( )` that shows the order.
+  join = { add = true, multiply = true, power = true },
+}
+
+--- The operators whose operands group either way with one result, so `a op b op c` needs no parentheses. `+` and `-` are
+--- in [`BARE`].
+local ASSOCIATIVE <const>: {string: boolean} = {
+  ["or"] = true, ["and"] = true, ["|"] = true, ["~"] = true, ["&"] = true, [".."] = true, ["*"] = true,
+}
+
+--- Reports `inner`, an operand of the operator `op`, of the family `outer` (nil for a unary operator), with no
+--- parentheses around it, where the order of the two operators is one that a reader must remember. The rewrite writes
+--- the parentheses that Lua reads there, so the meaning stays.
+local function mixed(ctx: Ctx, op: string, outer: string?, inner: Ast.Exp)
+  local other: string
+  if inner.kind == "Binary" then
+    other = inner.op
+    local family = FAMILY[other]
+    if outer ~= nil and family ~= nil then
+      local bare = BARE[outer]
+      if (other == op and ASSOCIATIVE[op] == true) or (bare ~= nil and bare[family] == true) then
+        return
+      end
+    end
+  elseif (inner.kind == "Unary" and inner.op == "not") or inner.kind == "IsTest" then
+    other = if inner.kind == "IsTest" then "is" else "not" end
+    if outer == nil or op == "and" or op == "or" then return end
+  else
+    return
+  end
+  report(ctx, "mixed_operators", inner, "`" .. other .. "` and `" .. op .. "` stand together with no parentheses: " ..
+      subject(ctx, inner) .. " is read first",
+    "write `(" .. text_of(ctx, inner) .. ")`, as `cosmic fix` does, or put the parentheses where you mean them", nil, nil,
+    { before = "(", after = ")" })
+end
+
 --- A binary expression whose left operand has type `left`.
 function Operators.binary(ctx: Ctx, node: Ast.Binary, left: Type, expected: Type?): Type
   local store = ctx.store
   local op = node.op
+  -- An `and` that is refused (a ternary, say) is put right first: its own rewrite takes the `or` with it.
+  local family = FAMILY[op]
+  if op ~= "or" or (left.tag ~= "invalid" and ctx.refused_logic[node.left.id] ~= true) then
+    mixed(ctx, op, family, node.left)
+  end
+  mixed(ctx, op, family, node.right)
   if op == "or" or op == "and" then
     return Operators.logical(ctx, node, left, expected)
   end
@@ -387,11 +493,11 @@ function Operators.binary(ctx: Ctx, node: Ast.Binary, left: Type, expected: Type
   ctx.comparing = outer
   if op == ".." then
     local l, r = Operands.string_operand(ctx, node.left, left), Operands.string_operand(ctx, node.right, right)
-    return (l and r) and store.string or ctx.invalid -- checked: and_ternary
+    return if l and r then store.string else Context.kept(ctx, if l then node.right else node.left end, store.string) end
   elseif ARITHMETIC[op] == true or DIVISION[op] == true then
     local l, r = Operands.arithmetic_operand(ctx, node.left, left, op), Operands.arithmetic_operand(ctx, node.right, right, op)
     if l == 0 or r == 0 then
-      return ctx.invalid
+      return Context.kept(ctx, if l == 0 then node.left else node.right end, store.number)
     end
     if (l == 3 or r == 3) and ARITHMETIC[op] == true then
       -- A `Numeric` parameter is `integer` or `number`: with itself or an integer the operation gives its own type, as
@@ -402,10 +508,10 @@ function Operators.binary(ctx: Ctx, node: Ast.Binary, left: Type, expected: Type
         return right
       end
     end
-    return (l == 1 and r == 1 and ARITHMETIC[op]) and store.integer or store.number -- checked: or_mix
+    return if l == 1 and r == 1 and ARITHMETIC[op] == true then store.integer else store.number end
   elseif BITWISE[op] == true then
     local l, r = Operands.integer_operand(ctx, node.left, left, op), Operands.integer_operand(ctx, node.right, right, op)
-    return (l and r) and store.integer or ctx.invalid -- checked: and_ternary
+    return if l and r then store.integer else Context.kept(ctx, if l then node.right else node.left end, store.integer) end
   elseif ORDERED[op] == true then
     Operators.ordered(ctx, node, left, right)
     return store.boolean
@@ -423,19 +529,24 @@ end
 --- A unary expression whose operand has type `operand`.
 function Operators.unary(ctx: Ctx, node: Ast.Unary, operand: Type): Type
   local op = node.op
+  -- `^` alone binds tighter than a sign or a `not`, so no other operator is the operand of one without parentheses.
+  mixed(ctx, op, nil, node.operand)
   if op == "not" then
     local _ = condition_kind(ctx, node.operand, operand, nil, "not")
     return ctx.store.boolean
   elseif op == "#" then
-    return Operands.length_operand(ctx, node.operand, operand) and ctx.store.integer or ctx.invalid -- checked: and_ternary
+    return if Operands.length_operand(ctx, node.operand, operand) then ctx.store.integer else
+      Context.kept(ctx, node.operand, ctx.store.integer) end
   elseif op == "-" then
     local c = Operands.arithmetic_operand(ctx, node.operand, operand, "-")
     if c == 3 then
       return operand
     end
-    return c == 1 and ctx.store.integer or c == 2 and ctx.store.number or ctx.invalid -- checked: and_ternary, or_mix
+    return if c == 1 then ctx.store.integer elseif c == 2 then ctx.store.number else
+      Context.kept(ctx, node.operand, ctx.store.number) end
   end
-  return Operands.integer_operand(ctx, node.operand, operand, "~") and ctx.store.integer or ctx.invalid -- checked: and_ternary
+  return if Operands.integer_operand(ctx, node.operand, operand, "~") then ctx.store.integer else
+    Context.kept(ctx, node.operand, ctx.store.integer) end
 end
 
 --- Whether a value of type `value` may be a `tested`: some member of one is below some member of the other (a class
@@ -634,7 +745,7 @@ function Operators.if_expression(ctx: Ctx, node: Ast.IfExp, expected: Type?): Ty
     end
     report(ctx, "arms_differ", node, "the arms of this `if` have no common type: " .. listed(type_names(ctx, types)),
       "type the result: `local name: " .. show(ctx, types[1]) .. " = if ... end`, or make the arms one type") -- checked: index_may_be_nil
-    return ctx.invalid
+    return Context.kept(ctx, node, ctx.store:union(types))
   end
   return both
 end

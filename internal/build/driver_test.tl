@@ -23,13 +23,13 @@ local function nothing(_file: string): boolean
 end
 
 --- A build over `files` (pairs of a path and its text, in the new grammar) with the small library of the checker's tests as
---- its globals.
-local function build_of(files: {{string}}): Driver.Build, Driver.Index
+--- its globals, of a project outside cosmic's tree where `project`.
+local function build_of(files: {{string}}, project?: boolean): Driver.Build, Driver.Index
   local index = Driver.index(files, nothing)
   local build = Driver.new({
     globals = { Driver.declarations("std", "std.d.tl", Programs.library, {}) },
     adjust = nil, external = { "cosmic.sys" },
-    types = true,
+    types = true, project = project,
     meant = TreeProgram.meant(index, true),
   })
   build:provide(Driver.files(index))
@@ -427,6 +427,18 @@ local function test_a_project_is_held_by_no_marker()
   for _, line in ipairs(told) do
     assert(not line:find("marker", 1, true), "no marker to add in a project: " .. line)
   end
+end
+
+--- What a marker lets stand keeps its type, so a wrong use of it is an error of its own; a project's marker lets nothing
+--- stand, so there one mistake stays one error.
+local function test_a_marked_error_hides_no_later_one_but_in_a_project()
+  local files = { { "m.tl", "local m: {string: integer} = {}\nlocal a = m.b -- checked: map_field\nlocal c: string = a\nreturn c\n" } }
+  local function codes(build: Driver.Build): string
+    return codes_of(assert(build:result("m", true)).errors)
+  end
+  local tree, outside = codes((build_of(files))), codes((build_of(files, true)))
+  assert(tree == "map_field not_assignable", tree)
+  assert(outside == "map_field", outside)
 end
 
 local function test_an_error_of_a_free_code_is_not_refused_in_its_stage_alone()
@@ -1110,6 +1122,7 @@ end
 --- Docs that hold [`cosmic.csv`] and the tools' own [`cosmic.store`], as a binary's would.
 local CSV_DOCS <const>: StandardMeant.Docs = {
   index = { { module = "cosmic.csv", text = "CSV reading and writing.", closed = "" },
+    { module = "cosmic.csv.file", text = "CSV files.", closed = "" },
     { module = "cosmic.store", text = "The tools' own store.", closed = "" } },
   exact = function(_: string): {{string}} return {} end,
   takes = function(_: string): {{string}} return {} end,
@@ -1140,6 +1153,8 @@ local function test_a_name_not_declared_that_names_a_cosmic_module_is_told_the_r
       "local d = Store.open()\nCsv = 1\nreturn a + b + c + d\n")
   local said = fixes["`Csv` is not declared"]
   assert(said == "require its module above this use: `local Csv = require(\"cosmic.csv\")`", said)
+  said = undeclared_fixes("local a = CsvFile.read(\"x\")\nreturn a\n")["`CsvFile` is not declared"]
+  assert(said == "require its module above this use: `local CsvFile = require(\"cosmic.csv.file\")`", said)
   -- A name in lower case is a variable more often, a name no module answers to and one of the tools' own module keep
   -- the general fix, as does a name assigned with no declaration.
   for _, name in ipairs({ "csv", "Nosuch", "Store" }) do

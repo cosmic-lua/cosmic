@@ -304,8 +304,8 @@ local function instant(s: integer, n: integer): integer?, string
   if s < MIN_S or (s == MIN_S and n < MIN_NS) or s > MAX_S or (s == MAX_S and n > MAX_NS) then
     return nil, RANGE
   end
-  -- At MIN_S the product wraps past the bottom and the sum wraps back:
-  -- Lua's integers are two's complement.
+  -- MIN_S * NS is outside what an integer holds, though the sum is not.
+  if s < 0 then return (s + 1) * NS + (n - NS), "" end
   return s * NS + n, ""
 end
 
@@ -325,7 +325,7 @@ local function civil_at(s: integer, n: integer): Time.Civil
   local d = civil_from_days(days)
   return {
     year = d.year, month = d.month, day = d.day,
-    hour = into // 3600, minute = into % 3600 // 60, second = into % 60, ns = n,
+    hour = into // 3600, minute = (into % 3600) // 60, second = into % 60, ns = n,
     weekday = (days + 3) % 7 + 1, yday = days - days_from_civil(d.year, 1, 1) + 1,
     offset = 0, abbreviation = "UTC", dst = false,
   }
@@ -622,7 +622,7 @@ local function make_zone(name: string, rules: Rules): Time.Zone
     end,
   }
   -- Teal's metatable record has no `__metatable`; Lua reads it all the same.
-  rawset(hidden as {string:any}, "__metatable", false) -- checked: cast_refused
+  rawset(hidden as mut {string:boolean}, "__metatable", false) -- checked: cast_refused
   setmetatable(zone, hidden) -- checked: setmetatable_call -- untyped: call
   rules_of[zone] = rules
   return zone
@@ -757,7 +757,7 @@ end
 --- seconds after when it has any, as local mean time does.
 local function offset_text(offset: integer): string
   local a = math.abs(offset)
-  local text = ("%s%02d:%02d"):format(if offset < 0 then "-" else "+" end, a // 3600, a % 3600 // 60)
+  local text = ("%s%02d:%02d"):format(if offset < 0 then "-" else "+" end, a // 3600, (a % 3600) // 60)
   if a % 60 ~= 0 then text = text .. (":%02d"):format(a % 60) end
   return text
 end
@@ -765,7 +765,7 @@ end
 --- `offset` rounded to the nearest whole minute, which is all an RFC 3339
 --- offset can say.
 local function whole_minutes(offset: integer): integer
-  return (offset + 30) // 60 * 60
+  return ((offset + 30) // 60) * 60
 end
 
 --- A POSIX TZ string as a [`Posix`], or nil and why: `EST5EDT`,
@@ -1543,7 +1543,7 @@ end
 local function whole_months(from: integer, to: integer, zone: Time.Zone?): integer
   local a_s, b_s = local_seconds(from, zone), local_seconds(to, zone)
   local a_day, b_day = a_s // DAY, b_s // DAY
-  local a_time, b_time = a_s % DAY * NS + from % NS, b_s % DAY * NS + to % NS
+  local a_time, b_time = (a_s % DAY) * NS + from % NS, (b_s % DAY) * NS + to % NS
   if b_day > a_day and b_time < a_time then
     b_day = b_day - 1
   elseif b_day < a_day and b_time > a_time then
@@ -2050,15 +2050,17 @@ function Time.format_duration(d: Time.Duration): string
   end
   local parts: mut {string} = {}
   local function put(n: integer, unit: string)
-    if n ~= 0 then table.insert(parts, ("%d%s"):format(math.abs(n), unit)) end
+    if n ~= 0 then parts[#parts + 1] = tostring(n):gsub("^-", "") .. unit end
   end
   put(years, "y")
   put(months, "mo")
   put(days, "d")
-  local span = math.abs(ns)
-  put(span // (3600 * NS), "h")
-  put(span % (3600 * NS) // (60 * NS), "m")
-  local seconds, nanos = span % (60 * NS) // NS, span % NS
+  -- Split before the sign is dropped: the least integer has no positive one.
+  local nanos = if ns < 0 then -(ns % -NS) else ns % NS end
+  local whole = if ns < 0 then (ns + nanos) // -NS else ns // NS end
+  put(whole // 3600, "h")
+  put((whole % 3600) // 60, "m")
+  local seconds = whole % 60
   if seconds ~= 0 or nanos ~= 0 then
     local text = ("%d"):format(seconds)
     if nanos ~= 0 then text = text .. "." .. fraction_text(nanos) end

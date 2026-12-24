@@ -298,8 +298,8 @@ local function test_a_channel_seals_what_python_seals_for_each_counter()
   end
 end
 
---- A counter at its end must stop the channel: counting on would wrap to
---- a nonce already used.
+--- A counter at its end must stop the channel: counting on would
+--- raise in place of the refusal.
 local function test_a_channel_refuses_to_count_past_its_last_message()
   local a_to_b, b_to_a = channel_keys()
   local last = math.maxinteger - 1

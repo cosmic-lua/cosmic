@@ -39,7 +39,7 @@ local function test_a_worktree_reaches_its_repository()
     assert(not allows(w, common .. "/objects/ab/cd", "c"), at)
     assert(allows(w, common .. "/worktrees/wt/index", "r"), at)
     assert(not allows(w, at .. "/.git", "w") and allows(w, at .. "/new.txt", "rwc"), at)
-    local held = assert(Policy.session(w, { keeps = {}, reads = {}, connect = {}, env = {}, servers = {} }))
+    local held = assert(Policy.session(w, { work = at, keeps = {}, reads = {}, connect = {}, env = {}, servers = {} }))
     assert(allows(held, common .. "/objects/ab/cd", "rwc") and allows(held, at .. "/.git", "rw"), at)
     -- The repository's own checkout is not the worktree's.
     assert(not allows(w, repo .. "/tracked.txt", "r"), at)
@@ -101,7 +101,7 @@ local function test_the_agents_own_program_is_read_and_run()
   assert(not allows(inside, dir .. "/bin/other", "c") and allows(inside, dir .. "/src.tl", "rwc"))
   -- The agent's own process writes the capped .git, and still runs its program: no grant of its own
   -- for the program's cap leaves bin noexec there.
-  local held = assert(Policy.session(inside, { keeps = {}, reads = {}, connect = {}, env = {}, servers = {} }))
+  local held = assert(Policy.session(inside, { work = dir, keeps = {}, reads = {}, connect = {}, env = {}, servers = {} }))
   assert(allows(held, dir .. "/bin/cosmic", "rx"))
   local outside = assert(Policy.of(dir, { mode = "write", network = false, grants = {}, executable = beside .. "/cosmic" }))
   assert(allows(outside, beside .. "/cosmic", "rx") and not allows(outside, beside .. "/cosmic", "w"))
@@ -143,8 +143,9 @@ end
 --- as far as this process may.
 local function test_the_tools_may_hold_many_files_open()
   local function limit_of(): integer
-    local tools = assert(Policy.of(scratch(), { mode = "write", network = false, grants = {} }))
-    local session = assert(Policy.session(tools, { keeps = {}, reads = {}, connect = {}, env = {}, servers = {} }))
+    local work = scratch()
+    local tools = assert(Policy.of(work, { mode = "write", network = false, grants = {} }))
+    local session = assert(Policy.session(tools, { work = work, keeps = {}, reads = {}, connect = {}, env = {}, servers = {} }))
     local given = assert(assert(tools.limits).open_files)
     assert(assert(session.limits).open_files == given, tostring(given))
     local shown = table.concat(Policy.describe(tools), "\n")
@@ -326,9 +327,54 @@ local function test_a_grant_through_a_link_out_of_what_is_granted_is_refused()
       end
       grants[#grants + 1] = { path = open .. "/up2", letters = "rwc" }
     end
+    -- A link of the person's own is followed a link at a time.
+    for _, over in ipairs({ dir .. "/out", home .. "/out" }) do
+      local own = assert(Fs.absolute(scratch())) .. "/own"
+      assert(Fs.symlink(over, own))
+      for _, path in ipairs({ own, own .. "/in" }) do
+        local p, why = asked(mode, path)
+        assert(p == nil and why:find("/out\", which leads out of", 1, true) ~= nil, mode .. " " .. path .. ": " .. why)
+      end
+    end
+    local own = assert(Fs.absolute(scratch())) .. "/own"
+    assert(Fs.symlink(open .. "/inner", own))
+    assert(allows(assert(asked(mode, own, "rwc")), open .. "/in/f", "rw"))
     -- Granted alone, the link is beneath no grant: a name of the person's own.
     local alone = assert(asked(mode, open .. "/out/in"))
     assert(allows(alone, away .. "/in/f", "rw") and not allows(alone, away .. "/f", "r"))
+  end
+end
+
+--- What PATH and SSL_CERT_FILE name is granted by its real path, and not
+--- through a link of the working directory that leads out of it.
+local function test_a_path_entry_or_cert_through_a_link_out_of_the_tree_is_left_out()
+  local dir, away = assert(Fs.absolute(scratch())), assert(Fs.absolute(scratch()))
+  assert(Fs.mkdirs(dir .. "/real/bin"))
+  assert(Fs.write(away .. "/f", "x"))
+  assert(Fs.symlink(away, dir .. "/tools"))
+  assert(Fs.symlink("real", dir .. "/venv"))
+  assert(Fs.symlink(away .. "/f", dir .. "/ca.pem"))
+  local own = assert(Fs.absolute(scratch())) .. "/own"
+  assert(Fs.symlink(away, own))
+  -- A grant named bin brings its prefix by its own name alone.
+  local tools = assert(Fs.absolute(scratch())) .. "/tools"
+  assert(Fs.mkdirs(tools .. "/bin"))
+  assert(Fs.write(tools .. "/f", "x"))
+  assert(Fs.symlink(".", tools .. "/bin/latest"))
+  for name, brings in pairs({ ["/bin"] = true, ["/bin/latest"] = false }) do
+    local made = assert(Policy.of(dir, { mode = "write", network = false, path = tools .. name, user_home = own,
+      grants = { { path = tools .. "/bin", letters = "rwxc" } } }))
+    assert(allows(made, tools .. "/f", "r") == brings, name)
+  end
+  for _, mode in ipairs({ "write", "read" }) do
+    local function of(path: string, cert?: string): Sandbox.Policy
+      local made = assert(Policy.of(dir, { mode = mode, network = true, grants = {}, path = path, cert_file = cert }))
+      return made
+    end
+    assert(not allows(of(dir .. "/tools:" .. dir .. "/venv/bin"), away .. "/f", "r"), mode)
+    assert(allows(of(own), away .. "/f", "r"), mode)
+    assert(not allows(of("", dir .. "/ca.pem"), away .. "/f", "r"), mode)
+    assert(allows(of("", away .. "/f"), away .. "/f", "r"), mode)
   end
 end
 
@@ -405,7 +451,7 @@ local function test_the_session_holds_what_its_tools_and_servers_have()
   assert(Fs.write(note, "rules"))
   local tools = assert(Policy.of(work, { mode = "write", network = false, grants = {} }))
   local server: Sandbox.Policy = { grants = { { path = served, letters = "r" }, { connect = "mcp.test:443" } } }
-  local p = assert(Policy.session(tools, { keeps = { kept }, reads = { note }, connect = { "api.test:443" },
+  local p = assert(Policy.session(tools, { work = work, keeps = { kept }, reads = { note }, connect = { "api.test:443" },
     env = { "HOME" }, servers = { server } }))
   assert(allows(p, work .. "/a.txt", "rwc"))
   assert(allows(p, kept .. "/sessions.db", "rwc"))

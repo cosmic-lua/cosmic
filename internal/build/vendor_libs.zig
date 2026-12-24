@@ -272,7 +272,6 @@ pub const Sources = struct {
     /// SQLite's own extensions, from its source tree's ext/misc/.
     sqlite_ext: std.Build.LazyPath,
     miniz: std.Build.LazyPath,
-    nanopb: std.Build.LazyPath,
     wuffs: std.Build.LazyPath,
     zstd: std.Build.LazyPath,
     cares: std.Build.LazyPath,
@@ -299,7 +298,6 @@ pub fn sourcesOf(b: *std.Build, trees: []const u8) Sources {
         .sqlite = patched(b, trees, "sqlite"),
         .sqlite_ext = patched(b, trees, "sqlite-ext"),
         .miniz = patched(b, trees, "miniz"),
-        .nanopb = patched(b, trees, "nanopb"),
         .wuffs = patched(b, trees, "wuffs"),
         .zstd = patched(b, trees, "zstd"),
         .cares = patched(b, trees, "cares"),
@@ -390,7 +388,6 @@ pub fn vendorLibraries(
     const sqlite = sources.sqlite;
     const sqlite_ext = sources.sqlite_ext;
     const miniz = sources.miniz;
-    const nanopb = sources.nanopb;
     const wuffs = sources.wuffs;
     const zstd = sources.zstd;
     const cares = sources.cares;
@@ -654,17 +651,8 @@ pub fn vendorLibraries(
         .flags = &.{ "-std=c11", debug_dir, "-DSHA1DC_FORCE_ALIGNED_ACCESS" },
     });
 
-    // nanopb reads the Protocol Buffers wire format for cosmic.protobuf:
-    // its stream functions, without the generated structures it is
-    // usually given, which pb_common.c walks for pb_decode.c.
-    vendorPart(b, &libraries, configuration, target, "nanopb", &.{nanopb}).addCSourceFiles(.{
-        .root = nanopb,
-        .files = &.{ "pb_common.c", "pb_decode.c" },
-        .flags = &.{ "-std=c11", debug_dir },
-    });
-
-    // Wuffs reads deflate, zlib, xz and bzip2 for cosmic.compress, and
-    // hashes CRC-32. Its C is generated from a language whose compiler
+    // Wuffs reads deflate, zlib, xz and bzip2 for cosmic.compress, PNG and
+    // JPEG for cosmic.image, and hashes CRC-32. Its C is generated from a language whose compiler
     // proves that no index leaves its bounds and no sum overflows. It is one
     // file, compiled with only the modules those formats need. It takes its
     // vector kernels where the target's features allow them, and asks an
@@ -682,6 +670,10 @@ pub fn vendorLibraries(
             "-DWUFFS_CONFIG__MODULE__CRC64",   "-DWUFFS_CONFIG__MODULE__DEFLATE",
             "-DWUFFS_CONFIG__MODULE__LZMA",    "-DWUFFS_CONFIG__MODULE__SHA256",
             "-DWUFFS_CONFIG__MODULE__XZ",      "-DWUFFS_CONFIG__MODULE__ZLIB",
+            "-DWUFFS_CONFIG__MODULE__PNG",     "-DWUFFS_CONFIG__MODULE__JPEG",
+            // cosmic.image asks for no other layout of a pixel.
+            "-DWUFFS_CONFIG__DST_PIXEL_FORMAT__ENABLE_ALLOWLIST",
+            "-DWUFFS_CONFIG__DST_PIXEL_FORMAT__ALLOW_RGBA_NONPREMUL",
         },
     });
 
@@ -924,8 +916,8 @@ pub fn emitted(b: *std.Build, compiles: []const *std.Build.Step.Compile) []const
 /// in the build directory's `vendor-libs/<target>/` and in a bundle a
 /// prerelease publishes (internal/build/vendor_libs.tl).
 pub const vendor_library_names = [_][]const u8{
-    "sqlite",   "sqlite-ext", "yyjson", "simdutf", "expat", "lua",        "miniz",         "sha1dc",
-    "nanopb",   "wuffs",      "zstd",   "cares",   "aws-lc-ssl", "aws-lc-crypto", "aws-lc-asm", "mimalloc",
+    "sqlite", "sqlite-ext", "yyjson", "simdutf",    "expat",         "lua",        "miniz",    "sha1dc",
+    "wuffs",  "zstd",       "cares",  "aws-lc-ssl", "aws-lc-crypto", "aws-lc-asm", "mimalloc",
 };
 
 /// Hardens every C and C++ file a release core's module compiles, the

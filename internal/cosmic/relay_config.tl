@@ -309,45 +309,45 @@ end
 function relay_config.upstream(env: {string:string}): relay_config.Upstream?, string
   local value = env.https_proxy or env["HTTPS_PROXY"] -- checked: map_field
   if value == nil or value == "" then return nil, "" end
-  local scheme, rest = value:match("^(%a[%w+.-]*)://(.*)$") -- untyped: call
-  if scheme ~= nil then
+  local scheme, beyond = value:match("^(%a[%w+.-]*)://(.*)$")
+  local rest = value
+  if scheme ~= nil and beyond ~= nil then
     if lower(scheme) ~= "http" then
       -- No reason below repeats the value: it may hold a password, and no
       -- pattern that hides one is right for every place an "@" or "/" may fall.
       return nil, ("https_proxy has the scheme \"%s\", not http:// (the relay speaks plain HTTP to its upstream)"):format(scheme)
     end
-  else
-    rest = value
+    rest = beyond
   end
-  rest = rest:gsub("/.*$", "") -- untyped: call
-  local userinfo, hostport = rest:match("^(.*)@(.-)$") -- untyped: call
-  if userinfo == nil then hostport = rest end
+  rest = rest:gsub("/.*$", "")
+  local userinfo, held = rest:match("^(.*)@(.-)$")
+  local hostport = held or rest
   local host: string
   local port: integer? = 80
-  local bracketed, after = hostport:match("^%[([^%]]*)%](.*)$") -- untyped: call
-  if bracketed ~= nil then
+  local bracketed, after = hostport:match("^%[([^%]]*)%](.*)$")
+  if bracketed ~= nil and after ~= nil then
     host = bracketed
     if after ~= "" then
-      port = if after:sub(1, 1) == ":" then number_of(after:sub(2)) else nil end -- untyped: call*2
+      port = if after:sub(1, 1) == ":" then number_of(after:sub(2)) else nil end
     end
   else
-    local name, at = hostport:match("^([^:]*):?(.*)$") -- untyped: call
-    host = name
-    if at ~= "" then port = number_of(at) end
+    local name, at = hostport:match("^([^:]*):?(.*)$")
+    host = name or ""
+    if at ~= nil and at ~= "" then port = number_of(at) end
   end
-  if host == nil or host == "" or port == nil then -- checked: compare_disjoint
+  if host == "" or port == nil then
     return nil, "https_proxy has no usable host:port (http://[user:password@]host[:port])"
   end
   local upstream: relay_config.Upstream = { host = lower(host), port = port, no_proxy = {} }
   if userinfo ~= nil and userinfo ~= "" then
-    local user, password = userinfo:match("^([^:]*):?(.*)$") -- untyped: call
-    local name, name_why = Url.unescape(user)
+    local user, password = userinfo:match("^([^:]*):?(.*)$")
+    local name, name_why = Url.unescape(user or "")
     if name == nil then return nil, "https_proxy's user: " .. tostring(name_why) end
-    local secret, secret_why = Url.unescape(password)
+    local secret, secret_why = Url.unescape(password or "")
     if secret == nil then return nil, "https_proxy's password: " .. tostring(secret_why) end
     upstream.authorization = "Basic " .. Codec.base64(name .. ":" .. secret) -- checked: field_fixed
   end
-  for entry in ((env.no_proxy or env["NO_PROXY"] or "") .. ","):gmatch("([^,]*),") do -- checked: map_field -- untyped: call
+  for entry in ((env.no_proxy or env["NO_PROXY"] or "") .. ","):gmatch("([^,]*),") do -- checked: map_field
     local trimmed = String.trim(entry)
     if trimmed ~= "" then
       local lowered = lower(trimmed)

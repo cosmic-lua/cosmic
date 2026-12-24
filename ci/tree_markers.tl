@@ -19,8 +19,8 @@ local record Markers
   docs_run: Marker
   --- internal/build/fix/init.tl's verb, after which the fix-marker edit puts its line.
   fix_run: Marker
-  --- The last line of internal/build/identity.tl's `compiler_roots`, which the fixed-point identity cases extend.
-  compiler_roots_last: Marker
+  --- The line of internal/build/identity.tl's `pins` that names the pin, which the fixed-point identity cases widen.
+  basis_pins: Marker
   --- The walk of internal/build/identity.tl's `stamper` identity, which the fixed-point identity case widens.
   stamper_walk: Marker
   --- internal/build/identity.tl's `tool_files` line for build.zig.zon, after which the fixed-point fingerprint cases add one.
@@ -58,7 +58,7 @@ local test_clock: Markers.Marker = { path = "cmd/cosmic/test.tl", line = "local 
 local test_run: Markers.Marker = { path = "cmd/cosmic/test.tl", line = "function verb.run(read: verb_spec.Read): integer" }
 local docs_run: Markers.Marker = { path = "cmd/cosmic/docs.tl", line = "local function run(read: verb_spec.Read): integer" }
 local fix_run: Markers.Marker = { path = "internal/build/fix/init.tl", line = "local function collected(asked: fix.Asked, checking: boolean): integer" }
-local compiler_roots_last: Markers.Marker = { path = "internal/build/identity.tl", line = "  \"internal.build.tree\", \"internal.build.withheld\"," }
+local basis_pins: Markers.Marker = { path = "internal/build/identity.tl", line = "  \"ORDER BY path) FROM tool WHERE path = 'vendor/lua/PIN' \" .." }
 local stamper_walk: Markers.Marker = { path = "internal/build/identity.tl", line = "    return reach({ \"internal.build.stamps\" }, requires)" }
 local tool_files_zon: Markers.Marker = { path = "internal/build/identity.tl", line = "  [\"build.zig.zon\"] = true," }
 
@@ -120,10 +120,10 @@ local TreeMarkers: Markers = {
   test_run = test_run,
   docs_run = docs_run,
   fix_run = fix_run,
-  compiler_roots_last = compiler_roots_last,
+  basis_pins = basis_pins,
   stamper_walk = stamper_walk,
   tool_files_zon = tool_files_zon,
-  all = { test_clock, test_run, docs_run, fix_run, compiler_roots_last, stamper_walk, tool_files_zon },
+  all = { test_clock, test_run, docs_run, fix_run, basis_pins, stamper_walk, tool_files_zon },
   step8 = step8,
   docs_marker = docs_marker,
   fix_marker = fix_marker,

@@ -416,7 +416,7 @@ local function run_rounds(ask: test_against.Ask, copy: Copy, sides: {Side}, roun
     timed[i] = timed_in(child(s, words, FIRST_SECONDS, guard))
   end
   refuse_untimed(ask, copy, sides, timed)
-  local tty = Proc.is_tty(2)
+  local tty = Proc.tty(2)
   for round = 1, rounds do
     if tty then
       local _, _ = Fs.put(Fs.stderr, string.format("\rtest: --against: round %d/%d", round, rounds))
@@ -931,7 +931,7 @@ local function against_stored(ask: test_against.Ask, id: string, named_arm: stri
       end
       stop_on_signal(guard)
       -- One child times every bench: sizing each takes a few batches, then it times one a round.
-      local seconds = FIRST_SECONDS + #benches * (rounds + 8) * timing.target_ms // 100
+      local seconds = FIRST_SECONDS + (#benches * (rounds + 8) * timing.target_ms) // 100
       take_all(new, child(new, words, seconds, guard))
     else
       run_rounds(ask, copy, { new }, rounds, timing, guard)

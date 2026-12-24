@@ -76,6 +76,7 @@
 --- @public
 
 local Codec = require("cosmic.codec")
+local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local Fields = require("cosmic.http.fields")
 local Json = require("cosmic.json")
@@ -170,9 +171,10 @@ local record Passkeys
     --- a passkey is asked to verify ("preferred") but one that does not
     --- is taken.
     require_verification?: boolean
-    --- How long a login counts, in seconds; nil for as long as the
-    --- session.
-    max_age?: integer
+    --- How long a login counts, in nanoseconds, at least a second; nil for
+    --- as long as the session. It counts in whole seconds: a fraction is
+    --- dropped.
+    max_age_ns?: integer
     --- The time in seconds since the epoch, for a test.
     now?: function(): integer
   end
@@ -311,7 +313,12 @@ function Passkeys.middleware(opts: Passkeys.Options): Types.Middleware
   if not Response.local_path(after_logout) then
     error("passkeys: after_logout must be a path of this app", 2)
   end
-  local store, max_age = opts.store, opts.max_age
+  local store = opts.store
+  local max_age_ns = opts.max_age_ns
+  if max_age_ns ~= nil and (math.type(max_age_ns) ~= "integer" or max_age_ns < Clock.seconds(1)) then
+    error("passkeys: max_age_ns is a number of nanoseconds, at least a second", 2)
+  end
+  local max_age = if max_age_ns ~= nil then max_age_ns // Clock.seconds(1) else nil end
   local verification: Webauthn.UserVerification = if opts.require_verification == true then "required" else "preferred" end
   local now = Login.clock(opts.now)
   local script = SCRIPT:gsub("PREFIX", function(): string return (assert(Json.encode(prefix))) end)

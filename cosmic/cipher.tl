@@ -207,8 +207,8 @@ end
 ---     local alice = Cipher.channel(to_bob, to_alice)
 ---     local bob = Cipher.channel(to_alice, to_bob)
 ---     assert(bob:open(alice:seal("hello")) == "hello")
-function Cipher.channel(output_key: string, input_key: string, options?: Cipher.ChannelOptions): Cipher.Channel
-  local o: Cipher.ChannelOptions = options or {}
+function Cipher.channel(output_key: string, input_key: string, opts?: Cipher.ChannelOptions): Cipher.Channel
+  local o: Cipher.ChannelOptions = opts or {}
   if #output_key ~= Cipher.key_length or #input_key ~= Cipher.key_length then
     error("cipher: a channel's key is 32 bytes", 2)
   end

@@ -23,6 +23,7 @@ local String = require("cosmic.string")
 --- is no hash and the C sum keeps the bytes off the Lua loop.
 
 local sums = require("internal.cosmic.hash")
+local text_raw = require("internal.cosmic.text")
 
 local record Tar
   --- A tar's entry: a [`Stream.ArchiveEntry`] that also says who owns it
@@ -249,50 +250,32 @@ end
 --- some 20.
 local NUMBER_LIMIT <const> = 128
 
---- The `key=value` records of a pax extended header body, each
---- prefixed with its own decimal byte length. Only the keys [`apply_pax`]
---- reads are kept, and every `GNU.sparse.*` key folds into one
---- valueless `GNU.sparse.` marker, so global (`g`) headers, which last
---- for the reader's lifetime, retain a handful of values however many
---- distinct keys an archive sends. Each entry after a global header reads
---- its values again, so nothing long may stay: a number of more than
---- [`NUMBER_LIMIT`] bytes is refused, and so, in a header that is
---- `for_all` entries, is a `path` or `linkpath`, which would give every
+--- What the `key=value` records of a pax extended header's body say of the
+--- keys [`apply_pax`] reads, the last record of a key standing. Every
+--- `GNU.sparse.*` key is one valueless `GNU.sparse.` marker, so global
+--- (`g`) headers, which last for the reader's lifetime, retain a handful of
+--- values however many distinct keys an archive sends. Each entry after a
+--- global header reads its values again, so nothing long may stay: a number
+--- of more than [`NUMBER_LIMIT`] bytes is refused, and so, in a header that
+--- is `for_all` entries, is a `path` or `linkpath`, which would give every
 --- entry one name. A `path` or `linkpath` that holds a NUL byte is
 --- refused too.
 local function parse_pax(body: string, for_all: boolean): ({string:string}) | (nil, Failure)
-  local out: mut {string:string} = {}
-  local at = 1
-  while at <= #body do
-    local sp = body:find(" ", at, true)
-    if sp == nil then break end
-    local len = math.tointeger(tonumber(body:sub(at, sp - 1)))
-    if len == nil or len <= 0 or at + len - 1 > #body then break end
-    -- A record holds its own length and the space after it. One that says
-    -- less would have the same digits read again from the next byte on.
-    if at + len <= sp then break end
-    local rec = body:sub(at, at + len - 1)
-    local eq = rec:find("=", 1, true)
-    if eq ~= nil then
-      local key = rec:sub(sp - at + 2, eq - 1)
-      if key:sub(1, 11) == "GNU.sparse." then
-        out["GNU.sparse."] = ""
-      elseif key == "path" or key == "linkpath" then
-        if for_all then return refuse("a pax global header gives every entry one " .. key) end
-        local value = rec:sub(eq + 1, #rec - 1) -- drop the trailing newline
-        local refusal = nul_refusal(value, "inside a pax " .. key)
-        if refusal ~= "" then return nil, Failure.new(refusal) end
-        out[key] = value
-      elseif key == "size" or key == "mtime" or key == "uid" or key == "gid" then
-        local value = rec:sub(eq + 1, #rec - 1)
-        if #value > NUMBER_LIMIT then
-          return refuse("a pax " .. key .. " of " .. String.counted(#value, "byte") .. " is over the " ..
-              tostring(NUMBER_LIMIT) .. "-byte limit")
-        end
-        out[key] = value
-      end
+  local out = text_raw.pax_fields(body)
+  for _, key in ipairs({ "path", "linkpath" }) do
+    local value = out[key]
+    if value ~= nil then
+      if for_all then return refuse("a pax global header gives every entry one " .. key) end
+      local refusal = nul_refusal(value, "inside a pax " .. key)
+      if refusal ~= "" then return nil, Failure.new(refusal) end
     end
-    at = at + len
+  end
+  for _, key in ipairs({ "size", "mtime", "uid", "gid" }) do
+    local value = out[key]
+    if value ~= nil and #value > NUMBER_LIMIT then
+      return refuse("a pax " .. key .. " of " .. String.counted(#value, "byte") .. " is over the " ..
+          tostring(NUMBER_LIMIT) .. "-byte limit")
+    end
   end
   return out
 end
@@ -321,7 +304,7 @@ local function apply_pax(fields: {string:string}, f: Fields): (true) | (nil, Fai
       f.size = n
     elseif key == "mtime" then
       local seconds = tonumber(value)
-      if seconds ~= nil and seconds >= -2 ^ 63 and seconds < 2 ^ 63 then
+      if seconds ~= nil and seconds >= -(2 ^ 63) and seconds < 2 ^ 63 then
         f.mtime = math.floor(seconds)
       end
     elseif key == "uid" then
@@ -516,9 +499,8 @@ local function parse_header(self: EntryReader, block: string, typeflag: string, 
     name, linkname, size, mtime, uid, gid, sparse = f.name, f.linkname, f.size, f.mtime, f.uid, f.gid, f.sparse
   end
   if size < 0 then return refuse("negative entry size") end
-  -- Its padding added, a size this near the integer limit could wrap
-  -- negative, and `next` would skip none of its body; a block below the
-  -- limit is a bound no padding crosses.
+  -- Its padding added, a size this near the integer limit would overflow
+  -- in `next`; a block below the limit is a bound no padding crosses.
   if size > math.maxinteger - BLOCK then
     return refuse("entry size " .. tostring(size) .. " is too large")
   end
@@ -786,9 +768,9 @@ local class EntryWriter is Tar.Writer
   deterministic: boolean
 
   function add_file(self, path: string, data: string | Stream.Reader,
-                    fopts?: Stream.EntryOptions): (true) | (nil, Failure)
-    fopts = fopts or {}
-    local given = fopts.size
+                    opts?: Stream.EntryOptions): (true) | (nil, Failure)
+    opts = opts or {}
+    local given = opts.size
     if given ~= nil and given < 0 then
       error("tar: opts.size must be at least 0", 2)
     end
@@ -800,8 +782,8 @@ local class EntryWriter is Tar.Writer
     else
       return nil, Failure.new("tar: add_file needs opts.size for a Reader body")
     end
-    local mode = fopts.mode or 0x1a4
-    local mtime = fopts.mtime or 0
+    local mode = opts.mode or 0x1a4
+    local mtime = opts.mtime or 0
     local ok, trouble = put_entry(self, path, "0", size, mode, mtime, "")
     if not ok then return nil, trouble end
     local sink = self.sink
@@ -824,18 +806,18 @@ local class EntryWriter is Tar.Writer
     return sink:put(pad_bytes(size))
   end
 
-  function add_dir(self, path: string, fopts?: Stream.EntryOptions): (true) | (nil, Failure)
-    fopts = fopts or {}
-    local mode = fopts.mode or 0x1ed
-    local mtime = fopts.mtime or 0
+  function add_dir(self, path: string, opts?: Stream.EntryOptions): (true) | (nil, Failure)
+    opts = opts or {}
+    local mode = opts.mode or 0x1ed
+    local mtime = opts.mtime or 0
     local dirpath = if path:sub(-1) == "/" then path else path .. "/" end
     return put_entry(self, dirpath, "5", 0, mode, mtime, "")
   end
 
-  function add_symlink(self, path: string, target: string, fopts?: Stream.EntryOptions): (true) | (nil, Failure)
-    fopts = fopts or {}
-    local mode = fopts.mode or 0x1ff
-    local mtime = fopts.mtime or 0
+  function add_symlink(self, path: string, target: string, opts?: Stream.EntryOptions): (true) | (nil, Failure)
+    opts = opts or {}
+    local mode = opts.mode or 0x1ff
+    local mtime = opts.mtime or 0
     return put_entry(self, path, "2", 0, mode, mtime, target)
   end
 

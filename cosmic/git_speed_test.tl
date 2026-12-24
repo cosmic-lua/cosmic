@@ -37,13 +37,14 @@ local function test_a_bracket_of_many_classes(tmp: string)
   assert(ok, why)
 end
 
---- Attributes lines whose pattern has `n` stars, which almost matches a name of a few letters more.
+--- Attributes lines whose pattern has `n` stars, which almost matches a name of a few letters more. The name leaves room
+--- in the 255 bytes a name may have for the ending of the temporary file it is written through.
 local function test_a_pattern_of_many_stars(tmp: string)
   local function adds(n: integer): function()
     local name = ("a"):rep(2 * n)
     local repo = repository(tmp .. "/" .. tostring(n), name, ".gitattributes", (("*a"):rep(n) .. "b x\n"):rep(100))
     return function() assert(repo:add({ name })) end
   end
-  local ok, why = Speed.within(adds(30), adds(120), 10)
+  local ok, why = Speed.within(adds(25), adds(100), 10)
   assert(ok, why)
 end

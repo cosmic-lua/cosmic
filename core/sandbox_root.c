@@ -145,15 +145,16 @@ static int make_mirrored (const char *path, size_t skip) {
 }
 
 /* The directory `name` in the one `dir` holds, opened without following
- * a link: a link there is refused with ELOOP, whatever it leads to. The
- * descriptor, or -1 with errno. */
+ * a link: a link there is refused with ELOOP, whatever it leads to. It is
+ * held for its path alone, so one that may be searched but not listed is
+ * passed as any walk passes it. The descriptor, or -1 with errno. */
 static int open_unlinked_directory (int dir, const char *name) {
   struct stat st;
   if (fstatat(dir, name, &st, AT_SYMLINK_NOFOLLOW) == 0 && S_ISLNK(st.st_mode)) {
     errno = ELOOP;
     return -1;
   }
-  return openat(dir, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+  return openat(dir, name, O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
 }
 
 /* openat2(2) and its `struct open_how`, which a libc may not name. */
@@ -595,6 +596,54 @@ static int enter_root (const char *root) {
   return 0;
 }
 
+/* Whether `fd` is the root of a mount. A kernel that does not say (before
+ * 5.8) answers no: a mount more is made there, which holds as well. */
+static bool mount_root (int fd) {
+  /* struct statx, fixed by the kernel's ABI: stx_attributes at 8. */
+  uint64_t x[32] = { 0 };
+  return syscall(SYS_statx, fd, "", AT_EMPTY_PATH, 0, x) == 0 &&
+         (x[1] & 0x2000U /* STATX_ATTR_MOUNT_ROOT */) != 0;
+}
+
+/* Makes a mount point of each directory on the way from `above`, a name a
+ * writable path was just placed at, down to `name`, one placed beneath it
+ * (core/spawn.c's `settle_names`' `held`), but those `last`, a name held
+ * before beneath the same path or NULL, has on its way too: a copy of what
+ * the root shows there, moved onto itself, so it is written, run and
+ * mapped as the bind it is in. A directory that is a mount point already
+ * is left: a sandbox started in one of the same policy finds each so, and
+ * a copy of each would copy every mount beneath it again at each level.
+ * `target` is written into, its first `skip` bytes naming the root.
+ * 0, or an errno. */
+static int hold_way (char *target, size_t room, size_t skip, const char *above, const char *name,
+                     const char *last, bool shown) {
+  size_t from = strcmp(above, "/") == 0 ? 0 : strlen(above);
+  size_t same = 0;
+  while (last != NULL && last[same] != '\0' && last[same] == name[same]) same++;
+  for (size_t n = from + 1; name[n] != '\0'; n++) {
+    /* `last` had the directory on its way where it goes on from it too. */
+    if (name[n] != '/' || n < same) continue;
+    if (skip + n + 1 >= room) return ENAMETOOLONG;
+    /* With the slash after it, a directory missing is made as one on the way. */
+    memcpy(target + skip, name, n + 1);
+    target[skip + n + 1] = '\0';
+    int held;
+    int number = make_target(target, skip, 1, shown, &held);
+    if (number != 0) return number;
+    if (!mount_root(held)) {
+      int tree = (int)syscall(SYS_open_tree, held, "",
+                              COSMIC_OPEN_TREE_CLONE | AT_EMPTY_PATH | AT_RECURSIVE | O_CLOEXEC);
+      if (tree < 0 || syscall(SYS_move_mount, tree, "", held, "",
+                              COSMIC_MOVE_MOUNT_F_EMPTY_PATH | COSMIC_MOVE_MOUNT_T_EMPTY_PATH) != 0)
+        number = errno;
+      if (tree >= 0) close(tree);
+    }
+    close(held);
+    if (number != 0) return number;
+  }
+  return 0;
+}
+
 /* In an unveiled child's program's process ([`start_program`]), in its
  * namespaces -- user, pid, mount, System V IPC, and the network with
  * `offline` -- before anything else of it:
@@ -629,14 +678,18 @@ static int enter_root (const char *root) {
  * refuses, and bound from that descriptor; where its `ids` entry is
  * `checked`, it must still be the file `spawn` resolved (device and
  * inode), or the start fails (ESTALE), so the root shows that file, at
- * the name it was given, or nothing.
+ * the name it was given, or nothing. A path `over` flags is bound from
+ * what the root shows at its name by then, held to the same file: so it
+ * is mapped as the bind it is over, whoever owns the path itself. Once a
+ * path is placed, the way from it to each beneath it that gives less is
+ * held ([`hold_way`]).
  *
  * A UTS namespace would change nothing a child sees: its host's name
  * and kernel stay what `uname` returns, which no key holds. */
 static int build_root (const char *root, char *const *paths, char *const *names,
                        char *const *link_places, char *const *link_targets, int link_count,
                        const char *const *at, const int *writable, const int *noexec,
-                       const int *idmapped, const struct sandbox_file_id *ids, int count, int mapped,
+                       const int *over, const int *idmapped, const struct sandbox_file_id *ids, int count, int mapped,
                        unsigned long tmp_bytes, int tmp_exec, int unix_guard,
                        const int *unix_ok,
                        int *own) {
@@ -714,6 +767,19 @@ static int build_root (const char *root, char *const *paths, char *const *names,
       own_proc = 1;
       continue;
     }
+    if (over[i]) {
+      /* What the root shows here is bound, where it is the same file. */
+      struct stat shown;
+      if (fstat(held, &shown) != 0) number = errno;
+      else if (shown.st_dev != st.st_dev || shown.st_ino != st.st_ino) number = ESTALE;
+      close(source);
+      source = number == 0 ? fcntl(held, F_DUPFD_CLOEXEC, 0) : -1;
+      if (source < 0) {
+        if (number == 0) number = errno;
+        close(held);
+        return number;
+      }
+    }
     /* A detached copy of the mount tree at the descriptor (or the
      * idmapped one made from it: [`idmapped_tree`]), made read-only and
      * noexec as the path is, and judged by what it shows, before it is
@@ -754,6 +820,14 @@ static int build_root (const char *root, char *const *paths, char *const *names,
       number = errno;
     if (tree >= 0 && !mapped_tree) close(tree);
     close(held);
+    /* Before anything is placed beneath it, so no copy is of another bind. */
+    const char *last = NULL;
+    for (int j = i + 1; number == 0 && ids[i].holds && j < count; j++) {
+      if (!ids[j].held || ids[j].by != i) continue;
+      const char *name = at[j] != NULL ? at[j] : paths[j];
+      number = hold_way(target, sizeof target, strlen(root), placed, name, last, ids[j].shown);
+      last = name;
+    }
     if (number != 0) return number;
   }
   /* A link a placed path holds is not here: `spawn` dropped it. */
@@ -1167,7 +1241,7 @@ static _Noreturn int start_program (void *argument) {
                      build_root(plan->root_dir, plan->resolved_paths, plan->given_names,
                                 plan->link_places, plan->link_targets, plan->link_count,
                                 plan->bound_at, plan->unveiled_writable, plan->unveiled_noexec,
-                                plan->idmap_fds, plan->resolved_ids,
+                                plan->unveiled_over, plan->idmap_fds, plan->resolved_ids,
                                 plan->unveil_count, start->mapped, plan->tmp_bytes, plan->tmp_exec,
                                 plan->unix_guard, plan->unveiled_unix, &own_proc));
   }

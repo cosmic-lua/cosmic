@@ -10,7 +10,7 @@ local ValueLists = require("lang.check.values")
 local type Type = Types.Type
 local type Alt = Types.Alt
 local type Ctx = Context.Ctx
-local type Fill = Context.Fill
+local type Range = Context.Range
 local type Grow = Context.Grow
 local type Privacy = Context.Privacy
 local type Span = Context.Span
@@ -419,61 +419,47 @@ function Writes.counts_up(s: Ast.ForNum): boolean
   return given.kind == "Integer" and given.value >= 1
 end
 
---- The local `t` whose keys the numeric loop `s` counts by its form, whatever its body does: from a literal of 1 or more,
---- with no step or a literal step of 1 or more, to a limit of at most `#t` ([`Writes.length_limit`]); nil for another form.
---- The hint of a read the loop could not prove names what in the body stopped it ([`Writes.length_breaker`]).
+--- The integer that the step `e` of a loop is written as (`2`, `-1`), 1 for no step; nil for any other expression.
+local function step_of(e: Ast.Exp?): integer?
+  if e == nil then
+    return 1
+  end
+  local at = peel(e)
+  if at.kind == "Unary" and at.op == "-" then
+    local by = peel(at.operand)
+    return if by.kind == "Integer" then -by.value else nil end
+  end
+  return if at.kind == "Integer" then at.value else nil end
+end
+
+--- The bounds of the numeric loop `s`, where they are written as those of one that counts keys: the expression its index
+--- is at most, and the literal of 1 or more that it is at least. It counts up from the literal to the expression by a
+--- literal of 1 or more, or down from the expression to the literal by one of -1 or less. Nil for another form.
+function Writes.key_bounds(s: Ast.ForNum): (Ast.Exp, integer) | (nil, integer)
+  local step = step_of(s.step) or 0
+  local most, least = s.to, peel(s.from)
+  if step < 0 then
+    most, least = s.from, peel(s.to)
+  end
+  if step == 0 or least.kind ~= "Integer" or least.value < 1 then
+    return nil, 0
+  end
+  return most, least.value
+end
+
+--- The local `t` whose keys the numeric loop `s` counts by its form, whatever its body does: [`Writes.key_bounds`] with a
+--- bound of at most `#t` ([`Writes.length_limit`]); nil for another form. The hint of a read the loop could not prove
+--- names what in the body stopped it ([`Writes.length_breaker`]).
 function Writes.counted_array(s: Ast.ForNum): Ast.Exp?
-  local step = s.step
-  if not Writes.counts_up(s) then
+  local most, _ = Writes.key_bounds(s)
+  if most == nil then
     return nil
   end
-  local object, slack = Writes.length_limit(s.to, s.var.id, nil)
+  local object, _ = Writes.length_limit(most, s.var.id, nil)
   if object == nil or not (object.kind == "Name") or object.binding == nil then
     return nil
   end
-  -- A step past 1 counts the keys only to the length itself ([`Writes.fill_of`]); a shorter limit only by 1
-  -- ([`Writes.span_of`]).
-  local unit = true
-  if step ~= nil then
-    local given = peel(step)
-    unit = given.kind == "Integer" and given.value == 1
-  end
-  if not unit and slack ~= 0 then
-    return nil
-  end
   return object
-end
-
---- What the numeric loop `s` knows of its index, if it counts the keys of an array: `for i = 1, #t do` (or a limit
---- [`Writes.length_limit`] holds at most `#t`, such as `math.min(n, #t)`), from a literal
---- of 1 or more by a literal step of 1 or more, over a local `t` that the body does not assign, append to, shorten or
---- pass to a call, and whose index nothing assigns. `t` has at least as many elements at each pass as it had when the
---- loop began, so `i` is a key it has.
-function Writes.fill_of(s: Ast.ForNum, pending?: mut {Ast.Node}): Fill?
-  local from = peel(s.from)
-  local step = s.step
-  if not ((from.kind == "Integer") and from.value >= 1) then
-    return nil
-  elseif step ~= nil then
-    local given = peel(step)
-    if not ((given.kind == "Integer") and given.value >= 1) then
-      return nil
-    end
-  end
-  local object, slack = Writes.length_limit(s.to, s.var.id, pending)
-  if object == nil or slack ~= 0 or not (object.kind == "Name") then
-    return nil
-  end
-  local held = object.binding
-  if held == nil or not Writes.keeps_length(s.body, held, s.var.id, pending) then
-    return nil
-  end
-  local unit = true
-  if step ~= nil then
-    local given = peel(step)
-    unit = given.kind == "Integer" and given.value == 1
-  end
-  return { var = s.var.id, object = object, unit = unit }
 end
 
 --- The bound that the comparison `e` sets on a local, if it is written in one of the forms of a range test: a lower bound
@@ -523,8 +509,8 @@ end
 --- `i`. So `t` keeps every element it had and `i` its value, in the block and in the operands of the chain evaluated after
 --- the bounds; the range is given to the block alone, so a read in such an operand is still optional. A function made in the block may run when `t` is shorter: its body starts with no range
 --- ([`Functions.function_body`]).
-function Writes.ranges_of(cond: Ast.Exp, body: Ast.Block, pending?: mut {Ast.Node}): {Fill}
-  local out: mut {Fill} = {}
+function Writes.ranges_of(cond: Ast.Exp, body: Ast.Block, pending?: mut {Ast.Node}): {Range}
+  local out: mut {Range} = {}
   for _, range in ipairs(Writes.range_tests(cond)) do
     local object = peel(range.object)
     local held = if object.kind == "Name" then object.binding else nil end
@@ -540,7 +526,7 @@ end
 --- literal and above by the length of a local `t` in operands of one chain of `and` ([`Writes.bound`]). Those of them
 --- that [`Writes.ranges_of`] gives are the ones whose condition and block keep the length; the hint of a read under any other names
 --- what stopped it.
-function Writes.range_tests(cond: Ast.Exp): {Fill}
+function Writes.range_tests(cond: Ast.Exp): {Range}
   local operands: mut {Ast.Node} = {}
   local waiting: mut {Ast.Exp} = { cond }
   while #waiting > 0 do
@@ -563,34 +549,28 @@ function Writes.range_tests(cond: Ast.Exp): {Fill}
       highs[#highs + 1] = bound
     end
   end
-  local out: mut {Fill} = {}
+  local out: mut {Range} = {}
   for _, high in ipairs(highs) do
     local array = high.array
     local object = if array ~= nil then peel(array) else nil end
     if array ~= nil and object ~= nil and object.kind == "Name" and object.binding ~= nil and low[high.var] == true then
-      out[#out + 1] = { var = high.var, object = array, unit = true }
+      out[#out + 1] = { var = high.var, object = array }
     end
   end
   return out
 end
 
---- What the numeric loop `s` knows of the keys around its index, if it counts keys of an array by 1: `for i = a, #t do`
---- or `for i = a, #t - b do`, or a limit of `math.min(n, #t - b)` ([`Writes.length_limit`]), from a literal `a` of 1
---- or more to at most the length of a local `t` less a literal `b` of 0 or more, with no step or a literal step of 1, where [`Writes.keeps_length`] says the body cannot shorten `t`, assign `t`
---- or assign `i`. The limit is computed once, before the first pass, so `a <= i <= #t - b` for the length `t` had then,
---- and `t` has at least as many elements at each pass.
+--- What the numeric loop `s` knows of the keys around its index, if it counts keys of an array: `for i = a, #t - b do`, by
+--- a literal step of 1 or more or none, or `for i = #t - b, a, -1 do`, by one of -1 or less ([`Writes.key_bounds`]), with
+--- literals `a` of 1 or more and `b` of 0 or more, or `math.min(n, #t - b)` for the bound ([`Writes.length_limit`]), where
+--- [`Writes.keeps_length`] says the body cannot shorten `t`, assign `t` or assign `i`. The bounds are computed once, before
+--- the first pass, so `a <= i <= #t - b` for the length `t` had then, and `t` has at least as many elements at each pass.
 function Writes.span_of(s: Ast.ForNum, pending?: mut {Ast.Node}): Span?
-  local from = peel(s.from)
-  local step = s.step
-  if not ((from.kind == "Integer") and from.value >= 1) then
+  local most, least = Writes.key_bounds(s)
+  if most == nil then
     return nil
-  elseif step ~= nil then
-    local given = peel(step)
-    if not ((given.kind == "Integer") and given.value == 1) then
-      return nil
-    end
   end
-  local object, slack = Writes.length_limit(s.to, s.var.id, pending)
+  local object, slack = Writes.length_limit(most, s.var.id, pending)
   if object == nil or not (object.kind == "Name") then
     return nil
   end
@@ -598,14 +578,14 @@ function Writes.span_of(s: Ast.ForNum, pending?: mut {Ast.Node}): Span?
   if held == nil or not Writes.keeps_length(s.body, held, s.var.id, pending) then
     return nil
   end
-  return { var = s.var.id, object = object, from = from.value, slack = slack }
+  return { var = s.var.id, object = object, from = least, slack = slack }
 end
 
 --- Whether `node`, a read of an array at an integer key, reads an element the array has, by one of two proofs. The read
 --- is then the element type, not an optional.
 ---
 --- A counted loop ([`Writes.span_of`]): the key is `i`, `i + c` or `i - c`, with `i` the index of a loop `for i = a,
---- #t - b do` by 1 over the local `t` the read names and `c` a literal, where the offset (`c` or `-c`) keeps the key
+--- #t - b do`, or of one that counts down, over the local `t` the read names and `c` a literal, where the offset (`c` or `-c`) keeps the key
 --- inside the array: `a` plus the offset is 1 or more, and the offset is at most `b`. The index is an integer from `a`
 --- to `#t - b`, as `#t` was when the loop began, and `t` has kept every key it had then through each pass, so the key
 --- is from 1 to `#t`. In `for i = 2, #t - 1 do` the reads `t[i - 1]`, `t[i]` and `t[i + 1]` are all elements.
@@ -649,8 +629,8 @@ function Writes.counted_key(ctx: Ctx, object: Ast.Exp, at: Ast.Exp): boolean
   end
   for _, loop in ipairs(ctx.loops) do
     local span = loop.span
-    -- `from + offset` wraps to a negative where the sum is past the largest integer, which refuses the read.
-    if span ~= nil and name.binding == span.var and span.from + offset >= 1 and offset <= span.slack and
+    -- `from > -offset` is `from + offset >= 1`, for a sum that may not fit.
+    if span ~= nil and name.binding == span.var and span.from > -offset and offset <= span.slack and
         Writes.same_place(span.object, object) then
       return true
     end
@@ -994,7 +974,7 @@ end
 --- Whether the write `p` leaves the array it writes with no hole: the statement has the values `vals`. The array has its
 --- elements from 1 to its length, so a write that puts a value that is not nil
 ---   - at 1 appends (the array is empty) or overwrites (it is not),
----   - at the index of a loop over `1` to the length of the array ([`Writes.fill_of`]), which has that element,
+---   - at the index of a loop that counts keys of the array ([`Writes.span_of`]), which has that element,
 ---   - at the index of a loop that counts from 1 by 1 and writes the array in every pass ([`Writes.grow_in`]), which has
 ---     the keys before it,
 ---   - at an integer `i` in the block of an `if` whose condition holds `i >= 1 and i <= #t` ([`Writes.ranges_of`]),
@@ -1003,7 +983,7 @@ end
 --- to be there is [`Tests.overwrites`]'s.
 ---
 --- A write in a function made inside the loop (`saved = function() u[i] = 1 end`) or the block is refused only because the
---- body of a function does not inherit `ctx.loops` or `ctx.ranges` ([`Functions.function_body`]), which hold the fill and the
+--- body of a function does not inherit `ctx.loops` or `ctx.ranges` ([`Functions.function_body`]), which hold the span and the
 --- range; [`Writes.keeps_length`] does not decide it. Keep the two apart: a closure may run when the array is shorter.
 function Writes.leaves_no_hole(ctx: Ctx, vals: Values, p: Pending): boolean
   local written = value_at(ctx, vals, p.at)
@@ -1022,8 +1002,8 @@ function Writes.leaves_no_hole(ctx: Ctx, vals: Values, p: Pending): boolean
       array = object.binding
     end
     for _, loop in ipairs(ctx.loops) do
-      local fill = loop.fill
-      if fill ~= nil and key.binding == fill.var and Writes.same_place(fill.object, target.object) then
+      local span = loop.span
+      if span ~= nil and key.binding == span.var and Writes.same_place(span.object, target.object) then
         return true
       end
       local grow = loop.grow

@@ -158,8 +158,8 @@ end
 --- A child run starts with no mark of the reboot that entered this process, is not told to stop at its first failure,
 --- and has every other variable.
 local function test_a_child_takes_no_reboot_mark()
-  local env = mutate.child_environment({ COSMIC_REBOOTED = "1", COSMIC_REBOOTED_TOOL = "/t", COSMIC_TEST_BAIL = "1", PATH = "/bin" })
-  assert(env["COSMIC_REBOOTED"] == nil and env["COSMIC_REBOOTED_TOOL"] == nil and env["COSMIC_TEST_BAIL"] == nil and env["PATH"] == "/bin")
+  local env = mutate.child_environment({ COSMIC_REBOOTED = "1", COSMIC_TEST_BAIL = "1", PATH = "/bin" })
+  assert(env["COSMIC_REBOOTED"] == nil and env["COSMIC_TEST_BAIL"] == nil and env["PATH"] == "/bin")
   assert(env["COSMIC_TEST_ON_CHECKED"] == "0", "a mutant would be judged on the checked core")
 end
 

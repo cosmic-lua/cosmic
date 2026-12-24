@@ -1089,10 +1089,10 @@ local class Events
   --- The next event; `false` at the stream's end, which is the
   --- daemon's, or nil and a Failure. Waits until one comes, as
   --- [`cosmic.net`] waits.
-  function read(self): (Notify | false) | (nil, Failure)
+  function next(self): (Notify | false) | (nil, Failure)
     if self.closed then return nil, Failure.new("tailscale: the events are closed") end
     while true do
-      local line, why = self.lines:read()
+      local line, why = self.lines:next()
       if line == nil then return nil, read_failure(why) end
       if line == false then return false end
       if line:find("%S") ~= nil then
@@ -1487,7 +1487,7 @@ local class Client is Types.Source
   ---
   ---     local events <close> = assert(ts:watch())
   ---     while true do
-  ---       local event, why = events:read()
+  ---       local event, why = events:next()
   ---       assert(event ~= nil, why)
   ---       if event == false or event.state == "Running" then break end
   ---     end
@@ -1538,7 +1538,7 @@ local class Client is Types.Source
       if reason is string then return nil, Failure.new(reason) end
       return nil, reason
     end
-    local first, bad = events:read()
+    local first, bad = events:next()
     if first == nil then return failed(bad) end
     if first == false then return failed("tailscale: serve: the daemon ended the stream") end
     local session = first.session
@@ -1778,7 +1778,7 @@ end
 local function owned_dir(path: string): boolean
   local st, _ = sys.lstat(path)
   if st == nil or st.kind ~= "dir" or not owned(path) then return false end
-  return st.mode & 0x12 == 0
+  return (st.mode & 0x12) == 0
 end
 
 --- Where tailscaled listens by default under `root` ("" for /), looked

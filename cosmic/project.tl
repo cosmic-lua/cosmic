@@ -61,7 +61,7 @@ local function trusted(path: string): boolean, string
   end
   if st.kind ~= "dir" then return false, path .. ": not a directory" end
   if st.uid ~= sys.getuid() then return false, path .. ": owned by another user" end
-  if st.mode & 0x12 ~= 0 then return false, path .. ": writable by its group or others" end
+  if (st.mode & 0x12) ~= 0 then return false, path .. ": writable by its group or others" end
   return true, ""
 end
 

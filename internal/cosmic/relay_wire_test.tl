@@ -2,6 +2,7 @@ local Clock = require("cosmic.clock")
 local Fixture = require("internal.build.relay_wire_fixture")
 local Test = require("cosmic.test")
 local Wire = require("internal.cosmic.relay_wire")
+local Untyped = require("internal.build.untyped_fixture")
 
 local function connect_head(input: string): Wire.Connect
   return Wire.connect_reader():feed(input)
@@ -918,7 +919,7 @@ local function test_the_watch_passes_what_is_no_hello()
   end
   local numbers: mut {string} = {}
   for i = 1, 3000 do
-    numbers[i] = string.pack("<i4", i * 7 % 30)
+    numbers[i] = string.pack("<i4", (i * 7) % 30)
   end
   for _, input in ipairs({
       -- Another message type, a session id past the message, and a message too short for its suites.
@@ -1086,19 +1087,19 @@ local function string_work(work: function()): integer
   local record Patched
     host: mut {string: any}
     name: string
-    original: any
+    original: function(...: any): any...
   end
   local saved: mut {Patched} = {}
   --- Replaces `host[name]` with a wrapper that adds `cost(result, args)`.
   local function patch(host: mut {string: any}, name: string, cost: function({any}, {any}): integer)
     local original = host[name] as function(...: any): any... -- checked: cast_refused
     saved[#saved + 1] = { host = host, name = name, original = original }
-    host[name] = function(...: any): any... -- checked: any_use
+    Untyped.put(host, name, function(...: any): any...
       local args = table.pack(...)
       local results = table.pack(original(...))
       total = total + cost(results, args)
       return table.unpack(results, 1, results.n)
-    end
+    end)
   end
   local function length(result: {any}): integer
     return #tostring(result[1])
@@ -1112,20 +1113,20 @@ local function string_work(work: function()): integer
     local from = math.tointeger(args[3]) or 1
     return math.max(1, #subject - from + 1)
   end
-  local lib = string as any as {string: any} -- checked: cast_refused*2
+  local lib = string as any as mut {string: any} -- checked: cast_refused*2
   patch(lib, "sub", length)
   patch(lib, "reverse", length)
   patch(lib, "gsub", length)
   patch(lib, "byte", function(): integer return 1 end)
   patch(lib, "find", scan)
   patch(lib, "match", scan)
-  patch(table as any as {string: any}, "concat", length) -- checked: cast_refused*2
+  patch(table as any as mut {string: any}, "concat", length) -- checked: cast_refused*2
   local ok, trouble = pcall(function(): boolean
     work()
     return true
   end)
   for _, entry in ipairs(saved) do
-    entry.host[entry.name] = entry.original
+    Untyped.put(entry.host, entry.name, entry.original)
   end
   assert(ok, trouble)
   return total
@@ -1180,7 +1181,7 @@ local function test_string_work_counts_a_reader_that_reads_its_buffer_again()
     end
   end)
   assert(once < 3 * #input, once)
-  assert(again > #input * #input / 4, again)
+  assert(again > (#input * #input) / 4, again)
 end
 
 local function test_a_hello_fed_a_byte_at_a_time_costs_its_length()
