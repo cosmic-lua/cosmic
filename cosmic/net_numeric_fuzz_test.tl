@@ -1,5 +1,6 @@
 local Fuzz = require("cosmic.fuzz")
 local Net = require("cosmic.net")
+local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 
 Test.policy{ loopback = { "127.0.0.1" } }
@@ -44,6 +45,11 @@ local function fuzz_numeric_hosts_match_the_strict_syntax_before_binding(): Fuzz
         if not expected then return false, "bound an invalid numeric host" end
         Fuzz.label("bound")
       else
+        -- macOS gives its loopback interface 127.0.0.1 alone: the kernel's word for another says that the syntax was taken.
+        if expected and host ~= "127.0.0.1" and why.kind == "system" and
+            sys.errno_name(why.errno) == "EADDRNOTAVAIL" then
+          return true, ""
+        end
         if expected then return false, "a valid loopback was refused: " .. tostring(why) end
         if not why.message:find("not a numeric", 1, true) then
           return false, "refused after parsing: " .. tostring(why)

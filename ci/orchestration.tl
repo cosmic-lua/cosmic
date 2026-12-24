@@ -340,7 +340,7 @@ local gating_iters <const> = "300"
 --- suite's file ([`suite_verdicts`]), so that where `env` names one the two hand their workers the same variables.
 --- Both draw `gating_iters` inputs for each fuzz property, those of one seed, so that a check that gates a change gives
 --- the same verdict on every run. The search for a rare fault, with a seed of its own, is fuzz.yml's each week, where a
---- find blocks nobody's merge. The checked suite, whose core is about 3 times slower, draws none.
+--- find blocks nobody's merge. The checked runs, about 3 times slower, draw none.
 function Orchestration.suite_env(name: string, work: string, env: {string:string}): {string:string}
   assert(name == "local" or name == "portable", "suite_env: no gating suite " .. name)
   local out: mut {string:string} = {
@@ -1742,7 +1742,8 @@ local function phase_named_suite(p: PlatformContext): integer
   mkdir(p.local_diagnostics)
   local timeout = if modules == nil then given_timeout_ns else named_timeout_ns end
   local values = if core then { COSMIC_VERDICT_CACHE = "0", COSMIC_TEST_TIMEOUT = checked_suite_test_timeout_s }
-    elseif types then Maps.with(Orchestration.suite_env("local", p.work, Env.all()), { COSMIC_TEST_TIMEOUT = checked_narrowing_test_timeout_s })
+    elseif types then Maps.with(Orchestration.suite_env("local", p.work, Env.all()),
+      { COSMIC_TEST_TIMEOUT = checked_narrowing_test_timeout_s, FUZZ_ITERS = "0" })
     else Orchestration.suite_env("local", p.work, Env.all()) end
   local env = Orchestration.suite_run(values).env
   return logged(c, "named suite", argv, p.local_diagnostics .. "/named-test.out", p.local_diagnostics .. "/named-test.err",
@@ -1809,7 +1810,7 @@ local function phase_changed_types(p: PlatformContext): integer
   local files = changed_modules(p, what)
   if #files == 0 then return 0 end
   local run = Orchestration.suite_run(Maps.with(Orchestration.suite_env("local", p.work, Env.all()),
-    { COSMIC_TEST_TIMEOUT = checked_narrowing_test_timeout_s }))
+    { COSMIC_TEST_TIMEOUT = checked_narrowing_test_timeout_s, FUZZ_ITERS = "0" }))
   local status = changed_run(p, what, "bin/cosmic", { "--check-types" }, files, run.env)
   return if status == 0 then carried_checks(what, changed_stem(p, what) .. ".out") else status end
 end

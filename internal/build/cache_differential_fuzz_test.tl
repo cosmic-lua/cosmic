@@ -36,7 +36,7 @@ local sys = require("cosmic.sys")
 --- The program itself, which the property starts.
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } }, timeout = 120 }
 
---- The inputs a run that is not deep checks.
+--- The inputs a run that is not deep checks, each some 3 s: a smoke test. The weekly deep run is the search.
 local PLAIN_ITERS <const> = 3
 
 --- A module with a function `value` whose body adds `add`, of a type `kind`.

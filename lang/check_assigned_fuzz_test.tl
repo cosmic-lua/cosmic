@@ -395,7 +395,6 @@ end
 local function fuzz_the_checker_refuses_exactly_the_programs_that_read_before_they_assign(): Fuzz.Target
   return Fuzz.target({
     name = "checker definite assignment",
-    cost = 4,
     gen = draw_bytes,
     check = check,
     requires = { "refused", "accepted", "jumps", "endless", "closures", "loop locals" },

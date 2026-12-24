@@ -1165,7 +1165,6 @@ end
 local function fuzz_a_type_with_a_mistake_in_it_is_related_without_raising_and_explained_as_any_other(): Fuzz.Target
   return Fuzz.target({
     name = "relation invalid",
-    cost = 3,
     gen = gen_long,
     check = function(input: string): boolean, string
       local w = Programs.world()
