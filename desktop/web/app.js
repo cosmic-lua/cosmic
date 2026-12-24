@@ -719,7 +719,7 @@ async function sampled(names = []) {
 }
 /** `text`, which is Markdown, as cosmic renders it: HTML that holds no script. */
 const rendered = async text => (await cosmic('markdown', {text})).html;
-/** The guide, guide.md: its shell blocks are buttons that type them in a terminal, and its other blocks are copied. */
+/** The guide, guide.md: its shell blocks are buttons that type them in a terminal, and its other blocks are copied: `console`, to finish and run here, and `text`, for a computer. */
 async function guide() {
   const w = show('guide', 'Guide', 420, 640, true);
   if (w.body.firstChild) return;
@@ -731,14 +731,14 @@ async function guide() {
   if (!got.ok) throw new Error(`the guide did not load (${got.status})`);
   page.append(...new DOMParser().parseFromString(await rendered(await got.text()), 'text/html').body.childNodes);
   for (const block of page.querySelectorAll('pre')) {
-    const line = block.textContent.trim(), runs = !!block.querySelector('.language-sh'), does = block.previousElementSibling;
+    const line = block.textContent.trim(), runs = !!block.querySelector('.language-sh'), here = !!block.querySelector('.language-console'), does = block.previousElementSibling, says = does.textContent.replace(/:$/, '');
     const button = el('button', null, {onclick: async () => {
       try {
-        if (!runs) { await navigator.clipboard.writeText(line); button.firstChild.textContent = 'Copied. Paste it in a terminal of your computer'; return; }
+        if (!runs) { await navigator.clipboard.writeText(line); button.firstChild.textContent = here ? 'Copied. Paste it here, with your own words in it' : 'Copied. Paste it in a terminal of your computer'; setTimeout(() => { button.firstChild.textContent = says; }, 4000); return; }
         await sampled(Object.keys(SAMPLES).filter(name => line.includes(name) || (line.includes('.tl') && name === 'stars.csv'))); type(line); button.classList.add('done');
       } catch (error) { note(error.message); }
     }});
-    button.append(el('span', does.textContent.replace(/:$/, '')), el('code', line));
+    button.append(el('span', says), el('code', line));
     does.remove(); block.replaceWith(button);
   }
 }

@@ -130,7 +130,53 @@ Copy the lines that get it for your computer:
 base=https://github.com/cosmic-lua/cosmic/releases/latest/download; curl -fsSLO "$base/cosmic" -O "$base/SHA256SUMS" && grep "  cosmic$" SHA256SUMS | shasum -a 256 -c && chmod +x cosmic
 ```
 
-## 7. Make this tab yours
+## 7. Change a repository on GitHub
+
+Clone, edit, commit and open a pull request, with git's own words.
+
+Clone a public repository, which needs no key:
+
+```sh
+git clone https://github.com/octocat/Hello-World
+```
+
+A clone here has the newest commit alone, and `--depth 50` brings more. To send changes, you need a repository that you may
+write to, and a token for it.
+
+Keep a GitHub token in this tab. It says where to make one, and what the token needs:
+
+```sh
+cosmic key github
+```
+
+Say who commits:
+
+```console
+git config --global user.name "Your name"; git config --global user.email you@example.com
+```
+
+Clone your repository, and start a branch:
+
+```console
+cd && git clone https://github.com/OWNER/NAME && cd NAME && git switch -c from-a-tab
+```
+
+Change a file, with `edit README.md` for one. Then look at what changed:
+
+```sh
+git diff
+```
+
+Commit it, and open the pull request:
+
+```console
+git add . && git commit -m "Say what changed" && git pr
+```
+
+Only a `git` that you start in a terminal uses the token. An agent can change files and commit, but it cannot push. `cd`
+brings you back to the files of this guide, and `cosmic key github --clear` forgets the token.
+
+## 8. Make this tab yours
 
 None of the above needs these.
 

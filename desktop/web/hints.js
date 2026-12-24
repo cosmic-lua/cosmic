@@ -7,6 +7,9 @@ const NEXT = [
   ['files', /^ls\b/, 'Some of these run: cosmic sky.tl', now => now.files.has('sky.tl')],
   ['window', /^cosmic sky\.tl$/, 'You can look at it: open sky.svg'],
   ['listen', /^cosmic (agent )?key (anthropic|openai|openrouter)$/, 'It is listening now: cosmic agent ask "what can you see?"'],
+  ['cloned', /^(cosmic )?git clone\b/, 'It is yours to change. cd goes in, and git diff shows what you did.'],
+  ['committed', /^(cosmic )?git commit\b/, 'Only this tab has that. To send it: cosmic key github, then git pr'],
+  ['sends', /^cosmic key github$/, 'Your git can send now: git push, or git pr'],
   ['machines', /^cosmic tailscale up/, 'There they are: machines'],
 ];
 /**
@@ -20,9 +23,10 @@ const LATER = [
   ['repl', 'It talks back.', 'cosmic repl', /^(cosmic )?repl/],
   ['guide', 'There is a path, if you want one.', 'guide', /^guide/],
   ['check', 'Some mistakes never get to run.', 'cosmic check oops.tl', /\boops\.tl/, now => now.files.has('oops.tl')],
-  ['agent', 'There is someone who can write this for you. They need a key.', 'cosmic key openrouter', /^cosmic key/, now => !now.router],
+  ['agent', 'There is someone who can write this for you. They need a key.', 'cosmic key openrouter', /^cosmic (agent )?key (?!github)/, now => !now.router],
   ['terminal', 'One terminal is rarely enough.', 'terminal', /^terminal/],
   ['sql', 'A file can be a database.', 'cosmic sql "SELECT name, magnitude FROM stars ORDER BY magnitude LIMIT 5" stars.csv', /^cosmic sql/, now => now.files.has('stars.csv')],
+  ['git', 'What others wrote can live here, too. You can send it back changed.', 'git clone https://github.com/octocat/Hello-World', /^(cosmic )?git\b/],
   ['tailnet', 'There are other machines out here. Some are yours.', 'cosmic tailscale up', /^cosmic tailscale/, now => !now.up],
   ['serve', 'They can see you, too, if you let them.', 'cosmic tailscale serve on', /^cosmic tailscale serve/, now => now.up],
   ['notes', 'A program can keep one, too.', 'cosmic notes.tl Look up tonight; cosmic sql "SELECT * FROM note" notes.db', /\bnotes\.tl/, now => now.files.has('notes.tl')],
