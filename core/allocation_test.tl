@@ -54,6 +54,7 @@ local Http = require("cosmic.http")
 -- The raw trust store, whose loading the roots walk refuses.
 local raw_x509 = require("internal.cosmic.x509")
 local Image = require("cosmic.image")
+local image_fixture = require("internal.build.image_fixture")
 local Json = require("cosmic.json")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
@@ -729,6 +730,27 @@ local function test_an_image_leaves_nothing_whenever_an_allocation_fails()
   end)
   assert(ended > 0, "an image allocates")
   assert_c_heap(bytes, blocks, "an image under refusal")
+end
+
+--- The frames of an animation hold a canvas, and a second one where a frame
+--- is taken off again, until they are closed or refused.
+local function test_frames_leave_nothing_whenever_an_allocation_fails()
+  local gif = image_fixture.gif_header(1, 1) .. image_fixture.gif_frame(0, 0, 1, 1, "\1", nil, false, 3) ..
+    image_fixture.gif_frame(0, 0, 1, 1, "\2")
+  local webp = image_fixture.webp(image_fixture.vp8x(2, 17, 9) .. image_fixture.anmf(0, 0, 17, 9, image_fixture.WEBP_LOSSLESS:sub(13)))
+  collectgarbage("collect")
+  local bytes, blocks = testing.c_heap()
+  local ended = AllocationFixture.under_every_failure(function()
+    for _, image in ipairs({ gif, webp }) do
+      local frames <close> = assert(Image.frames(image))
+      for _ = 1, 2 do
+        local frame, why = frames:next()
+        if frame == nil then error(why) end
+      end
+    end
+  end)
+  assert(ended > 0, "frames allocate")
+  assert_c_heap(bytes, blocks, "frames under refusal")
 end
 
 --- `deflate` and `inflate` in a query, and the store's source lookup

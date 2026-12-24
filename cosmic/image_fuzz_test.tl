@@ -41,7 +41,7 @@ local function gen_gif(src: Fuzz.Source): string
   for _ = 1, src:int(0, 2) do
     local width, height = src:int(0, 12), src:int(0, 12)
     local indexes = string.rep(string.char(src:int(0, 127), src:int(0, 127)), (width * height + src:int(0, 2)) // 2)
-    out[#out + 1] = image_fixture.gif_frame(src:int(0, 4), src:int(0, 4), width, height, indexes, src:int(0, 127), src:int(0, 1) == 1)
+    out[#out + 1] = image_fixture.gif_frame(src:int(0, 4), src:int(0, 4), width, height, indexes, src:int(0, 127), src:int(0, 1) == 1, src:int(0, 7))
   end
   local bytes = table.concat(out) .. ";"
   return if src:int(0, 3) == 0 then Fuzz.mutate(src, bytes, 4) else bytes end
@@ -59,7 +59,7 @@ local function gen_webp(src: Fuzz.Source): string
     local inner = Fuzz.pick(src, parts)
     if src:int(0, 2) == 0 then inner = Fuzz.pick(src, parts) .. inner end
     if src:int(0, 2) > 0 then
-      inner = image_fixture.anmf(src:int(0, 4), src:int(0, 4), src:int(16, 17), 9, inner)
+      inner = image_fixture.anmf(src:int(0, 4), src:int(0, 4), src:int(16, 17), 9, inner, src:int(0, 3))
     end
     out[#out + 1] = inner
   end
@@ -67,11 +67,42 @@ local function gen_webp(src: Fuzz.Source): string
   return if src:int(0, 3) == 0 then Fuzz.mutate(src, bytes, 4) else bytes end
 end
 
+--- An animated PNG of up to four frames, whose places need not fit.
+local function gen_apng(src: Fuzz.Source): string
+  local width, height = src:int(1, 8), src:int(1, 8)
+  local colour = Fuzz.pick(src, { 0, 2, 4, 6 })
+  local out: mut {string} = {
+    image_fixture.PNG_MAGIC, chunk("IHDR", string.pack(">I4I4BBBBB", width, height, 8, colour, 0, 0, src:int(0, 1))),
+    chunk("acTL", string.pack(">I4I4", src:int(1, 4), 0)),
+  }
+  local sequence = 0
+  local still = src:int(0, 1) == 0
+  if still then
+    out[#out + 1] = chunk("IDAT", assert(Compress.encode("zlib", string.rep("\0", 400))))
+  end
+  for _ = 1, src:int(1, 4) do
+    local left, top = src:int(0, 2), src:int(0, 2)
+    out[#out + 1] = chunk("fcTL", string.pack(">I4I4I4I4I4I2I2BB", sequence, math.max(1, width - left), math.max(1, height - top),
+      left, top, src:int(0, 9), src:int(0, 3), src:int(0, 2), src:int(0, 1)))
+    local data = assert(Compress.encode("zlib", string.rep("\0" .. Fuzz.bytes(src, 6), 80)))
+    if still or sequence > 0 then
+      out[#out + 1] = chunk("fdAT", string.pack(">I4", sequence + 1) .. data)
+      sequence = sequence + 2
+    else
+      out[#out + 1] = chunk("IDAT", data)
+      sequence = sequence + 1
+    end
+  end
+  local bytes = table.concat(out) .. chunk("IEND", "")
+  return if src:int(0, 7) == 0 then Fuzz.mutate(src, bytes, 2) else bytes end
+end
+
 local function gen_image(src: Fuzz.Source): string
-  local kind = src:int(0, 4)
+  local kind = src:int(0, 5)
   if kind == 0 then return gen_png(src) end
   if kind == 1 then return gen_gif(src) end
   if kind == 2 then return gen_webp(src) end
+  if kind == 3 then return gen_apng(src) end
   local bytes = Fuzz.pick(src, WHOLE)
   if src:int(0, 3) > 0 then bytes = Fuzz.mutate(src, bytes, 6) end
   return bytes
@@ -103,6 +134,50 @@ local function fuzz_reading_any_image_is_total(): Fuzz.Target
       end
       -- The same bytes give the same pixels: none is left from the heap.
       return assert(Image.decode(input)).rgba == image.rgba, "a second reading gave other pixels"
+    end,
+  })
+end
+
+--- The frames of `input`, at most 40, and why there is no more.
+local function read_frames(input: string): {string}, string
+  local frames, why = Image.frames(input, { max_pixels = 1 << 20 })
+  if frames == nil then return {}, tostring(why) end
+  local held <close> = frames
+  local shown: mut {string} = {}
+  while #shown < 40 do
+    local frame, trouble = held:next()
+    if frame == nil then return shown, tostring(trouble) end
+    if frame == false then return shown, "" end
+    if #frame.image.rgba ~= held.width * held.height * 4 or frame.duration_ns < 0 then
+      return shown, "a frame of another size"
+    end
+    shown[#shown + 1] = frame.image.rgba
+  end
+  return shown, ""
+end
+
+local function fuzz_reading_any_images_frames_is_total(): Fuzz.Target
+  return Fuzz.target({
+    name = "image frames total",
+    gen = gen_image,
+    requires = { "one frame", "more frames", "refused" },
+    check = function(input: string): boolean, string
+      local shown, why = read_frames(input)
+      Fuzz.label(if #shown == 0 then "refused" elseif #shown == 1 then "one frame" else "more frames" end)
+      if why ~= "" and why:find("^image: ") == nil then return false, why end
+      local image, err = Image.decode(input, { max_pixels = 1 << 20 })
+      if (image == nil) ~= (#shown == 0) then
+        return false, "one reads it and one does not: " .. why .. ", " .. tostring(err)
+      end
+      if image ~= nil and image.rgba ~= shown[1] then
+        return false, "the first frame is another image"
+      end
+      local again = read_frames(input)
+      if #again ~= #shown then return false, "a second reading gave other frames" end
+      for i, rgba in ipairs(again) do
+        if rgba ~= shown[i] then return false, "a second reading gave other pixels" end
+      end
+      return true, ""
     end,
   })
 end

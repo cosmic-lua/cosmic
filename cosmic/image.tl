@@ -1,6 +1,7 @@
 --- Raster images: [`Image.info`] reads the format and the size out of a
 --- PNG's, JPEG's, GIF's or WebP's header, [`Image.decode`] gives its
---- pixels, and [`Image.encode`] writes pixels as a PNG.
+--- pixels, [`Image.frames`] those of each frame of an animation, and
+--- [`Image.encode`] writes pixels as a PNG.
 ---
 ---     local bytes = assert(Fs.read("photo.jpg"))
 ---     local info = assert(Image.info(bytes))
@@ -15,8 +16,8 @@
 --- A decoded image is the picture as stored. Colour profiles, gamma, and
 --- the orientation a camera writes beside its photo (EXIF) are not applied:
 --- [`Image.info`] gives a JPEG's as `orientation`, to turn the pixels by.
---- Of an animated PNG, GIF or WebP, the first frame is given, with nothing
---- around it where it is smaller than the whole.
+--- Of an animated PNG, GIF or WebP, [`Image.decode`] gives the first
+--- frame, with nothing around it where it is smaller than the whole.
 
 local Compress = require("cosmic.compress")
 local Failure = require("cosmic.failure")
@@ -25,6 +26,203 @@ local raw = require("internal.cosmic.image")
 local raw_compress = require("internal.cosmic.compress")
 
 local refuse <const> = Failure.refuser("image")
+
+--- An image as pixels.
+local record Pixels
+  --- The pixels of a row.
+  width: integer
+  --- The rows.
+  height: integer
+  --- Four bytes a pixel (red, green, blue and alpha, 0 to 255 each,
+  --- the colours not multiplied by the alpha), row by row from the top,
+  --- each from the left: the pixel at column x and row y, from 0,
+  --- begins at byte `(y * width + x) * 4 + 1`. An image with no
+  --- transparency has 255 for every alpha.
+  rgba: string
+end
+
+--- One frame of an animation, drawn over what the ones before it left.
+local record Frame
+  --- The whole picture while the frame is shown.
+  image: Pixels
+  --- How long it is shown, in nanoseconds, as the file has it. 0 for a
+  --- still image, and in many a GIF, where browsers take 100 ms for any
+  --- time under 20 ms.
+  duration_ns: integer
+end
+
+--- A frame of a WebP, or the image of one that is still.
+local record WebpFrame
+  --- It as a WebP of its own, with nothing beside it but its alpha.
+  bytes: string
+  width: integer
+  height: integer
+  --- Where it lies on the canvas.
+  left: integer
+  top: integer
+  --- How long it is shown.
+  duration_ns: integer
+  --- Whether it is blended with what is there, and whether its place is
+  --- cleared before the next.
+  over: boolean
+  clear: boolean
+  --- Where the walk for the next goes on.
+  after: integer
+end
+
+--- The image, `width` by `height`, among the chunks from `from` to `last`
+--- of the WebP in `bytes`, as a WebP of its own, or false where there is
+--- none. Wuffs reads a WebP of one frame, and refuses some whose header
+--- names what stands beside it (an alpha that the lossless form holds
+--- itself), so it is given the image alone.
+local function webp_image(bytes: string, from: integer, last: integer, width: integer, height: integer): (string | false) | (nil, Failure)
+  local alpha = ""
+  local at = from
+  while at + 7 <= last do
+    local kind = bytes:sub(at, at + 3)
+    local length = string.unpack("<I4", bytes, at + 4)
+    local after = at + 8 + length
+    if after - 1 > last then return refuse("truncated WebP") end
+    if kind == "ALPH" or kind == "VP8 " or kind == "VP8L" then
+      -- A chunk of an odd length has a byte of padding.
+      local padded = bytes:sub(at, after - 1) .. string.rep("\0", length & 1)
+      if kind == "ALPH" then
+        -- Wuffs takes the pixels that one with no compression lacks as clear.
+        if length < 1 or (((bytes:byte(at + 8) or 0) & 3) == 0 and length < 1 + width * height) then
+          return refuse("truncated WebP")
+        end
+        alpha = padded
+      else
+        if kind == "VP8 " and alpha ~= "" then
+          padded = string.pack("<c4I4I4I3I3", "VP8X", 10, 0x10, width - 1, height - 1) .. alpha .. padded
+        end
+        return "RIFF" .. string.pack("<I4", 4 + #padded) .. "WEBP" .. padded
+      end
+    end
+    at = after + (length & 1)
+  end
+  return false
+end
+
+--- Where a WebP's chunks begin, after its magic.
+local WEBP_CHUNKS <const> = 13
+
+--- The frame of the WebP in `bytes`, whose canvas is `width` by `height`,
+--- that is next from `from`, which is `WEBP_CHUNKS` for the first and
+--- `after` the last for another; or false after the last.
+local function webp_frame(bytes: string, from: integer, width: integer, height: integer): (WebpFrame | false) | (nil, Failure)
+  local first = from == WEBP_CHUNKS
+  local whole = string.unpack("<I4", bytes, 5) + 8
+  -- Whatever follows the animation in the file is no part of it.
+  local last = if first then #bytes else math.min(#bytes, whole) end
+  local at = from
+  while at + 7 <= last do
+    local kind = bytes:sub(at, at + 3)
+    local length = string.unpack("<I4", bytes, at + 4)
+    local body = at + 8
+    local after = body + length
+    if after - 1 > last then return refuse("truncated WebP") end
+    if kind == "ANMF" then
+      if length < 16 then return refuse("corrupt WebP (a frame that holds no image)") end
+      local x, y, w, h, ms, flags = string.unpack("<I3I3I3I3I3B", bytes, body)
+      local left, top, wide, high = x * 2, y * 2, w + 1, h + 1
+      if left + wide > width or top + high > height then
+        return refuse("corrupt WebP (a frame outside of its canvas)")
+      end
+      -- The frame's own chunks come after its place, its time and its flags.
+      local image, why = webp_image(bytes, body + 16, after - 1, wide, high)
+      if image == nil then return nil, why end
+      if image == false then return refuse("corrupt WebP (a frame that holds no image)") end
+      return {
+        bytes = image, width = wide, height = high, left = left, top = top, duration_ns = ms * 1000000,
+        over = (flags & 2) == 0, clear = (flags & 1) == 1, after = after + (length & 1),
+      }
+    end
+    if first and (kind == "VP8 " or kind == "VP8L") then
+      -- From the first chunk, for the alpha that comes before it.
+      local image, why = webp_image(bytes, from, last, width, height)
+      if image == nil then return nil, why end
+      if image == false then break end
+      return {
+        bytes = image, width = width, height = height, left = 0, top = 0, duration_ns = 0,
+        over = false, clear = false, after = math.max(#bytes, whole) + 1,
+      }
+    end
+    at = after + (length & 1)
+  end
+  if first or (#bytes < whole and from <= whole) then return refuse("truncated WebP") end
+  return false
+end
+
+--- The pixels of `frame` alone, no more than the `most` of its canvas.
+local function frame_pixels(frame: WebpFrame, most: integer): (string) | (nil, Failure)
+  local rgba, width, height = raw.decode("webp", frame.bytes, most)
+  if rgba == nil then return nil, width end
+  if width ~= frame.width or height ~= frame.height then
+    return refuse("corrupt WebP (a frame of another size than its header names)")
+  end
+  return rgba
+end
+
+--- The next frame's canvas and time, or false after the last.
+local function step(self: Frames): (string | false, integer) | (nil, Failure)
+  if not self.webp then return self.raw:next(self.bytes) end
+  local frame, why = webp_frame(self.bytes, self.at, self.width, self.height)
+  if frame == nil then return nil, why end
+  if frame == false then return false, 0 end
+  local rgba, trouble = frame_pixels(frame, self.width * self.height)
+  if rgba == nil then return nil, trouble end
+  local shown, err = self.raw:draw(rgba, frame.width, frame.height, frame.left, frame.top, frame.over, frame.clear)
+  if shown == nil then return nil, err end
+  self.at = frame.after
+  return shown, frame.duration_ns
+end
+
+--- An image's frames, first to last: see [`Image.frames`]. It is a class, so
+--- the frames are held in a `<close>` variable.
+local class Frames
+  --- The pixels of a row of every frame.
+  width: integer
+  --- The rows of every frame.
+  height: integer
+  --- Internal: the canvas the frames are drawn on.
+  raw: raw.Frames
+  --- Internal: the image, as a file has it.
+  bytes: string
+  --- Internal: whether [`webp_frame`] finds the frames, or the core's decoder.
+  webp: boolean
+  --- Internal: where the walk for the next frame begins.
+  mut at: integer
+  --- Internal: whether the last frame has been given.
+  mut ended: boolean
+  --- Internal: what every later `next` returns.
+  mut failed?: Failure
+
+  --- The next frame, or false after the last. Nil and a Failure for one
+  --- that is corrupt or cut short, where memory runs out, and once closed:
+  --- the same again from then on.
+  function next(self): (Frame | false) | (nil, Failure)
+    local failed = self.failed
+    if failed ~= nil then return nil, failed end
+    if self.ended then return false end
+    local rgba, duration_ns = step(self)
+    if rgba == nil then
+      self.failed = duration_ns
+      return nil, duration_ns
+    end
+    if rgba == false then
+      self.ended = true
+      return false
+    end
+    return { image = { width = self.width, height = self.height, rgba = rgba }, duration_ns = duration_ns }
+  end
+
+  --- Gives back the memory, as the collector would later.
+  function __close(self)
+    if self.failed == nil then self.failed = Failure.new("image: the frames are closed") end
+    local _held <close> = self.raw
+  end
+end
 
 local record Image
   --- The formats [`Image.info`] and [`Image.decode`] read.
@@ -54,21 +252,11 @@ local record Image
     orientation?: integer
   end
 
-  --- An image as pixels.
-  record Pixels
-    --- The pixels of a row.
-    width: integer
-    --- The rows.
-    height: integer
-    --- Four bytes a pixel (red, green, blue and alpha, 0 to 255 each,
-    --- the colours not multiplied by the alpha), row by row from the top,
-    --- each from the left: the pixel at column x and row y, from 0,
-    --- begins at byte `(y * width + x) * 4 + 1`. An image with no
-    --- transparency has 255 for every alpha.
-    rgba: string
-  end
+  type Pixels = Pixels
+  type Frame = Frame
+  type Frames = Frames
 
-  --- How [`Image.decode`] reads.
+  --- How [`Image.decode`] and [`Image.frames`] read.
   record DecodeOptions
     --- The most pixels, width times height, an image may have: 67108864
     --- (2^26) by default. A larger one fails before any memory is taken
@@ -76,7 +264,8 @@ local record Image
     --- for 8-bit RGBA), a progressive JPEG up to 16 (1 GiB at the
     --- default), a GIF 4, and a WebP 6 to 9 and 3 MiB more, or up to 14
     --- where its first frame is smaller than the whole, and up to three
-    --- copies of the file. Not positive raises.
+    --- copies of the file. [`Image.frames`] takes up to 8 more, and 4 for
+    --- each frame that is held. Not positive raises.
     max_pixels?: integer
   end
 
@@ -188,68 +377,9 @@ local function webp_size(bytes: string): integer?, integer?
   return nil, nil
 end
 
---- The first frame of a WebP, or its only one.
-local record Frame
-  --- It as a WebP of its own, with nothing beside it but its alpha.
-  bytes: string
-  width: integer
-  height: integer
-  --- Where it lies on the canvas.
-  left: integer
-  top: integer
-end
-
---- The first frame of the WebP in `bytes`, whose canvas is `width` by
---- `height`, found by walking its chunks. Wuffs reads a WebP of one frame,
---- and refuses some whose header names what stands beside it (an alpha that
---- the lossless form holds itself), so it is given the frame alone.
-local function webp_frame(bytes: string, width: integer, height: integer): (Frame) | (nil, Failure)
-  local left, top = 0, 0
-  local alpha = ""
-  local animated = false
-  -- The walk is over the file, and then over the frame.
-  local at, last = 13, #bytes
-  while at + 7 <= last do
-    local kind = bytes:sub(at, at + 3)
-    local length = string.unpack("<I4", bytes, at + 4)
-    local body = at + 8
-    local after = body + length
-    if after - 1 > last then return refuse("truncated WebP") end
-    if kind == "ANMF" then
-      if animated or length < 16 then break end
-      animated = true
-      last, alpha = after - 1, ""
-      left, top, width, height = string.unpack("<I3I3I3I3", bytes, body)
-      left, top, width, height = left * 2, top * 2, width + 1, height + 1
-      -- The frame's own chunks come after its place, its time and its flags.
-      at = body + 16
-    else
-      local wanted = kind == "ALPH" or kind == "VP8 " or kind == "VP8L"
-      -- A chunk of an odd length has a byte of padding.
-      local padded = if wanted then bytes:sub(at, after - 1) .. string.rep("\0", length & 1) else "" end
-      if kind == "ALPH" then
-        -- Wuffs takes the pixels that one with no compression lacks as clear.
-        if length < 1 or (((bytes:byte(body) or 0) & 3) == 0 and length < 1 + width * height) then
-          return refuse("truncated WebP")
-        end
-        alpha = padded
-      elseif wanted then
-        if kind == "VP8 " and alpha ~= "" then
-          padded = string.pack("<c4I4I4I3I3", "VP8X", 10, 0x10, width - 1, height - 1) .. alpha .. padded
-        end
-        local whole = "RIFF" .. string.pack("<I4", 4 + #padded) .. "WEBP" .. padded
-        return { bytes = whole, width = width, height = height, left = left, top = top }
-      end
-      at = after + (length & 1)
-    end
-  end
-  if not animated then return refuse("truncated WebP") end
-  return refuse("corrupt WebP (its first frame holds no image)")
-end
-
 --- `rgba`, the pixels of `frame`, on a canvas of `width` by `height` pixels
 --- that is transparent elsewhere.
-local function on_canvas(rgba: string, frame: Frame, width: integer, height: integer): string
+local function on_canvas(rgba: string, frame: WebpFrame, width: integer, height: integer): string
   if frame.width == width and frame.height == height then return rgba end
   local row = frame.width * 4
   local gap = string.rep("\0", (width - frame.width) * 4)
@@ -263,8 +393,8 @@ local function on_canvas(rgba: string, frame: Frame, width: integer, height: int
   return table.concat(parts)
 end
 
---- The pixels of the WebP in `bytes`, on its whole canvas.
-local function webp_pixels(bytes: string, max_pixels: integer): (Image.Pixels) | (nil, Failure)
+--- The size of the WebP in `bytes`, held to `max_pixels`.
+local function webp_canvas(bytes: string, max_pixels: integer): (integer, integer) | (nil, Failure)
   local width, height = webp_size(bytes)
   if width == nil or height == nil then
     return refuse("the webp header is cut short or names no size")
@@ -272,16 +402,18 @@ local function webp_pixels(bytes: string, max_pixels: integer): (Image.Pixels) |
   if width * height > max_pixels then
     return refuse(("%d x %d is over the limit of %d pixels"):format(width, height, max_pixels))
   end
-  local frame, why = webp_frame(bytes, width, height)
+  return width, height
+end
+
+--- The pixels of the WebP in `bytes`, on its whole canvas.
+local function webp_pixels(bytes: string, max_pixels: integer): (Image.Pixels) | (nil, Failure)
+  local width, height = webp_canvas(bytes, max_pixels)
+  if width == nil then return nil, height end
+  local frame, why = webp_frame(bytes, WEBP_CHUNKS, width, height)
   if frame == nil then return nil, why end
-  if frame.left + frame.width > width or frame.top + frame.height > height then
-    return refuse("corrupt WebP (a frame outside of its canvas)")
-  end
-  local rgba, got_width, got_height = raw.decode("webp", frame.bytes, max_pixels)
-  if rgba == nil then return nil, got_width end
-  if got_width ~= frame.width or got_height ~= frame.height then
-    return refuse("corrupt WebP (a frame of another size than its header names)")
-  end
+  if frame == false then return refuse("truncated WebP") end
+  local rgba, trouble = frame_pixels(frame, width * height)
+  if rgba == nil then return nil, trouble end
   return { width = width, height = height, rgba = on_canvas(rgba, frame, width, height) }
 end
 
@@ -334,6 +466,49 @@ function Image.decode(bytes: string, opts?: Image.DecodeOptions): (Image.Pixels)
   local rgba, width, height = raw.decode(format, bytes, max_pixels)
   if rgba == nil then return nil, width end
   return { width = width, height = height, rgba = rgba }
+end
+
+--- The frames of the animated PNG, GIF or WebP in `bytes`, one at a time,
+--- each decoded when it is asked for; of a still image, its one. The
+--- background is transparent, as in browsers, whatever colour the file
+--- names. A PNG's picture for viewers that show no animation is not given
+--- where it is no frame of it. Nil and a Failure as [`Image.decode`], but
+--- for what is wrong with a frame, which `next` gives after the whole ones.
+---
+--- A small file may hold many frames of a large canvas: a program that reads
+--- anyone's bounds the frames it takes, as well as `max_pixels`.
+---
+---     local frames <close> = assert(Image.frames(bytes))
+---     while true do
+---       local frame, why = frames:next()
+---       if frame == nil then error(why) end
+---       if frame == false then break end
+---       print(#frame.image.rgba, frame.duration_ns // 1000000 .. " ms")
+---     end
+function Image.frames(bytes: string, opts?: Image.DecodeOptions): (Image.Frames) | (nil, Failure)
+  local asked = if opts ~= nil then opts.max_pixels else nil end
+  local max_pixels = asked or MAX_PIXELS
+  if max_pixels <= 0 then error("image: max_pixels must be positive", 2) end
+  local format = format_of(bytes)
+  if format == nil then return refuse("not a PNG, JPEG, GIF or WebP image") end
+  local held: raw.Frames
+  local width, height: integer, integer
+  if format == "webp" then
+    local wide, high = webp_canvas(bytes, max_pixels)
+    if wide == nil then return nil, high end
+    local made, why = raw.canvas(wide, high)
+    if made == nil then return nil, why end
+    held, width, height = made, wide, high
+  else
+    local made, wide, high = raw.frames(format, bytes, max_pixels)
+    if made == nil then return nil, wide end
+    held, width, height = made, wide, high
+  end
+  local frames: Frames = {
+    width = width, height = height, raw = held, bytes = bytes, webp = format == "webp", at = WEBP_CHUNKS,
+    ended = false, failed = nil,
+  }
+  return frames
 end
 
 --- One of a PNG's chunks.
