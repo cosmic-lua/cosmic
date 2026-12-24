@@ -266,8 +266,13 @@ function State.dropped<T is Some>(self: State<T>): integer return self.drops end
 --- A new empty queue for the tasks of the running [`Poll.run`]; `T`
 --- comes from the declaration it is bound to
 --- (`local q: Channel.Queue<string> = Channel.new()`). It raises outside a
---- run (in [`Poll.notifier`]'s words), and for a capacity under 1.
+--- run, and for a capacity under 1.
 function Channel.new<T is Some>(opts?: Channel.Options): Channel.Queue<T>
+  local run = Waits.run
+  if run == nil or run() == 0 then
+    error("channel: Channel.new outside Poll.run: make the queue in the function `Poll.run(main)` runs, or in a task " ..
+        "that function spawns", 2)
+  end
   local capacity = DEFAULT_CAPACITY
   local overflow: Channel.Overflow = "block"
   if opts ~= nil then
