@@ -172,12 +172,14 @@ local function test_an_optional_boolean_that_and_or_assert_passes_on_has_no_rewr
 end
 
 --- A loop over the list itself is written as one over `ipairs`, with its one name as the value; one with two names, or a
---- comment in what is written again, has no rewrite.
+--- comment in what is written again, has no rewrite, nor has one whose body reads a `_`.
 local function test_a_loop_over_a_list_is_written_over_ipairs()
   local text, told = rewritten("local xs = { 1, 2 }\nfor x in xs do print(x) end\nfor y  in { 3,\n  4 } do print(y) end\n")
   assert(text == "local xs = { 1, 2 }\nfor _, x in ipairs(xs) do print(x) end\nfor _, y in ipairs({ 3, 4 }) do print(y) end\n", text)
   assert(told[1] == "a.tl:2:5: list_loop: `x in xs` -> `_, x in ipairs(xs)`", told[1])
-  for _, kept in ipairs({ "for i, x in xs do print(i, x) end\n", "for x -- each\n  in xs do print(x) end\n" }) do
+  local called = rewritten("local function f(): {string}, string return { \"a\" }, \"b\" end\nfor x in f() do print(x) end\n")
+  assert(called:find("\nfor _, x in ipairs((f())) do print(x) end\n", 1, true) ~= nil, called)
+  for _, kept in ipairs({ "for i, x in xs do print(i, x) end\n", "local _ = 5\nfor x in xs do print(x, _) end\n", "for x -- each\n  in xs do print(x) end\n" }) do
     local edits, errors = edits_of("local xs = { 1, 2 }\n" .. kept)
     assert(errors == 1 and #edits == 0, tostring(errors) .. " errors, " .. tostring(#edits) .. " rewrites: " .. kept)
   end

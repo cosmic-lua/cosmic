@@ -2386,28 +2386,35 @@ local function passed_back(ctx: Ctx, at: Ast.Node, iterator: Fn, given: {Type}, 
 end
 
 --- Reports the loop `s` over the array `list` itself, which is no iterator function: Lua would call it. With one name
---- `cosmic fix` writes the loop over `ipairs`.
-local function for_list(ctx: Ctx, s: Ast.ForIn, list: Ast.Exp, t: Type)
+--- `cosmic fix` writes the loop over `ipairs`, unless the body reads a `_` that the index would hide. `several` says that
+--- the expression answers more values than the list, which parentheses cut.
+local function for_list(ctx: Ctx, s: Ast.ForIn, list: Ast.Exp, t: Type, several: boolean)
   local value = s.vars[1]
   if value == nil then
     return
   end
-  local text = Context.full_text(ctx, list)
   local names = if #s.vars == 1 then "_, " .. value.name else value.name .. ", " .. (s.vars[2] or value).name end
   local rewrite: Codes.Rewrite? = nil
-  local commented = false
+  local kept = #s.vars > 1
   for i = value.first + 1, base_of(list).last do
-    commented = commented or ctx.tokens.comments[i] ~= nil
+    kept = kept or ctx.tokens.comments[i] ~= nil
   end
-  if #s.vars == 1 and not commented then
+  Ast.walk(s.body, function(node: Ast.Node): boolean
+    kept = kept or (node.kind == "Name" and node.text == "_")
+    return not kept
+  end)
+  local function given(text: string): string
+    return "ipairs(" .. (if several then "(" .. text .. ")" else text end) .. ")"
+  end
+  if not kept then
     local from = Lexer.offset(ctx.tokens, value.first)
-    rewrite = { before = "", after = "", text = names .. " in ipairs(" .. text .. ")", place = {
+    rewrite = { before = "", after = "", text = names .. " in " .. given(Context.full_text(ctx, list)), place = {
       y = Lexer.y(ctx.tokens, value.first), x = Lexer.x(ctx.tokens, value.first), offset = from,
       length = Lexer.stop(ctx.tokens, base_of(list).last) - from,
     } }
   end
   report(ctx, "list_loop", list, subject(ctx, list) .. " is " .. tq(ctx, t) .. ", and a `for` calls what follows `in`, " ..
-      "which is no function here", "write `for " .. names .. " in ipairs(" .. text_of(ctx, list) .. ") do`" ..
+      "which is no function here", "write `for " .. names .. " in " .. given(text_of(ctx, list)) .. " do`" ..
       (if rewrite ~= nil then ", as `cosmic fix` does" else "" end), { show(ctx, t) }, nil, rewrite)
 end
 
@@ -2484,7 +2491,7 @@ local function for_generic(ctx: Ctx, s: Ast.ForIn)
     end
   end
   if iterator ~= nil and iterator.tag == "array" and #s.iterators == 1 then
-    for_list(ctx, s, s.iterators[1], iterator)
+    for_list(ctx, s, s.iterators[1], iterator, vals.types[2] ~= nil or vals.tail ~= nil)
     -- One name is taken as the value, and two as the index and the value.
     for i = 1, #s.vars do
       types[#types + 1] = if i == #s.vars then iterator.element elseif i == 1 then store.integer else ctx.invalid end
