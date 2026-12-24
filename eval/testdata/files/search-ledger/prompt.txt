@@ -1,0 +1,1 @@
+Port ledger.py to main.tl in this directory: a cosmic program (Teal, checked), run as `cosmic main.tl`, that prints the same text. Keep its structure: a Ledger with the same methods, each of which returns its refusal as a value and raises nothing. It must pass `cosmic check .` with no use of the type `any`.
