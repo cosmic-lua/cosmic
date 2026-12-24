@@ -737,6 +737,8 @@ local function test_an_image_leaves_nothing_whenever_an_allocation_fails()
     local again = assert(Image.encode(image))
     assert(assert(Image.info(again)).width == 2)
     assert(assert(Image.resize(image, 3, 2)).height == 2)
+    -- One the core resizes on its side.
+    assert(assert(Image.resize(noise, 1, 256)).height == 256)
     -- Larger than what is first taken for it.
     assert(#assert(Image.encode(noise, { format = "jpeg", quality = 100 })) > 8192)
     -- Turned as it is decoded: an orientation of 6 beside the picture.
