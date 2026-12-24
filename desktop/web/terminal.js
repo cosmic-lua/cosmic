@@ -45,8 +45,10 @@ export class Terminal {
   /** Takes one escape of the kitty graphics protocol: a PNG in base64, in parts, to be shown `c` columns wide or `r` rows
    *  high. That is what `cosmic image` prints; nothing else of the protocol is known here. */
   picture(part, kind) {
-    const [, list, data] = /^G([^;]*);?([\w+/]*={0,2})$/.exec(part) ?? [];
-    if (list === undefined) return;
+    // The protocol's own limit is 4096. A search with two ways to read a long part would take the square of its length.
+    if (part[0] !== 'G' || part.length > 65536) return;
+    const cut = part.indexOf(';'), list = part.slice(1, cut < 0 ? undefined : cut), data = cut < 0 ? '' : part.slice(cut + 1);
+    if (!/^[A-Za-z0-9+/]*={0,2}$/.test(data)) return;
     const keys = Object.fromEntries(list.split(',').map(one => one.split('=')));
     if (keys.a === 'T') this.drawing = keys.f === '100' && (keys.t ?? 'd') === 'd' ? {keys, data: [], size: 0} : null;
     const {drawing} = this;
@@ -65,9 +67,9 @@ export class Terminal {
     if (/^\d{1,4}$/.test(c)) image.style.width = c + 'ch'; else if (/^\d{1,4}$/.test(r)) { image.style.height = r * 1.4 + 'em'; image.style.width = 'auto'; }
     if (this.tail) this.put(this.tail, kind);
     this.tail = ''; this.prompt.textContent = '';
-    this.add(image, 100 + text.length / 100);
+    this.add(image, 100 + text.length / 100 + width * height / 1000);
   }
-  /** Adds `node` to what was printed, and drops the oldest where that is too much: `cost` is in characters. */
+  /** Adds `node` to what was printed, and drops the oldest where that is too much: `cost` is in characters, or what a picture weighs as them. */
   add(node, cost) {
     node.cost = cost; this.out.append(node);
     for (this.size += cost; this.size > PRINTED_MOST && this.out.childNodes.length > 1;) { this.size -= this.out.firstChild.cost ?? 0; this.out.firstChild.remove(); }
@@ -105,7 +107,7 @@ export class Terminal {
   /** Puts the names of `files` in the line being typed, written as a shell reads them. */
   name(files) {
     const {input} = this, at = input.selectionStart ?? input.value.length, before = input.value.slice(0, at);
-    const text = (/\S$/.test(before) ? ' ' : '') + files.map(file => file.replace(/[^\w.\/@%+=:,\u0080-\uffff-]/g, '\\$&')).join(' ') + ' ';
+    const text = (/\S$/.test(before) ? ' ' : '') + files.map(file => file.replace(/^-/, './-').replace(/[^\w.\/@%+=:,\u0080-\uffff-]|\s/g, '\\$&')).join(' ') + ' ';
     input.setRangeText(text, at, input.selectionEnd ?? at, 'end'); input.focus();
   }
   down() { this.node.scrollTop = this.node.scrollHeight; }
@@ -113,6 +115,7 @@ export class Terminal {
 
   /** Reads one line, asked for by `question`; `hidden` shows none of it. */
   ask(question, hidden = false) {
+    this.held = {};
     this.print(question);
     return new Promise(done => { this.asking = {done, hidden}; this.input.type = hidden ? 'password' : 'text'; this.input.focus(); this.next(); });
   }

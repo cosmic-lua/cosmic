@@ -10,7 +10,7 @@ export function raster(bytes) {
 
 /** A name for a file called `given` that none of `taken` has. The names with a dot first are the programs' own. */
 export function free(given, taken) {
-  const name = given.normalize('NFC').replace(/[\p{C}/\\]+/gu, '-').replace(/^[.\s]+/, '').trim() || 'file';
+  const name = given.normalize('NFC').replace(/[\p{C}\p{Zl}\p{Zp}/\\]+/gu, '-').replace(/^[.\s]+/, '').trim() || 'file';
   const [, stem, end] = /^(.+?)(\.\w{1,8})?$/.exec(name);
   let short = stem;
   // The store takes 200 bytes.
