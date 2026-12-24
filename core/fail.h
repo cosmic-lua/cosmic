@@ -6,7 +6,8 @@
  *
  * A binding outside that table whose Teal type is `(T) | (nil, Failure)`
  * returns `nil, Failure` through cosmic_failure: no errno, and no Teal
- * re-wrap of its words.
+ * re-wrap of its words. One whose Teal wrapper makes the Failure returns
+ * `nil, why` through cosmic_refused.
  */
 
 #ifndef COSMIC_FAIL_H
@@ -32,9 +33,7 @@ static inline int cosmic_fail_effect (lua_State *L, int number) {
   return 3;
 }
 
-/* nil and the message on top of the stack: what a binding outside that
- * table returns where it has no errno to give and its Teal wrapper, not
- * the binding, makes the Failure. */
+/* nil and the message on top of the stack. */
 static inline int cosmic_refused_from_top (lua_State *L) {
   lua_pushnil(L);
   lua_insert(L, -2);
