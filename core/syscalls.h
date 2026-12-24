@@ -167,7 +167,9 @@ COSMIC_SYSCALL(open, 3);
 COSMIC_SYSCALL(open_temporary, 2);
 
 /*
- * --- Closes a descriptor.
+ * --- Closes a descriptor. One of a database file a connection of this process
+ * --- holds a lock on ([`cosmic.sqlite`]) is closed once the lock has ended, as an
+ * --- earlier close would end the lock; so is a `flock` taken through it let go.
  * ---@param fd integer the descriptor to close
  * ---@return boolean ok false on failure
  * ---@return string error what went wrong, when ok is false
@@ -635,6 +637,17 @@ COSMIC_SYSCALL(getegid, 0);
 COSMIC_SYSCALL(getppid, 0);
 
 /*
+ * --- Returns the path of the program a process runs, as the kernel holds
+ * --- it, whatever name the process was started with. macOS answers for any
+ * --- user's process, Linux for this user's (EACCES for another's).
+ * ---@param pid integer the process id; one that is not positive raises
+ * ---@return string|nil path the program's path, or nil on failure
+ * ---@return string error what went wrong, when path is nil
+ * ---@return integer errno the error number, when path is nil: ESRCH or ENOENT for no such process
+ */
+COSMIC_SYSCALL(process_path, 1);
+
+/*
  * --- Starts a session with this process as its leader, and a process group
  * --- of its own, with no controlling terminal. It fails with EPERM where
  * --- the process already leads a process group.
@@ -807,7 +820,7 @@ COSMIC_SYSCALL(disposition, 2);
 COSMIC_SYSCALL(dup, 1);
 
 /*
- * --- Makes `to` name what `fd` names, closing what `to` named first. When `fd` is `to`, nothing changes, its close-on-exec flag included; otherwise `to` is left open across exec, as a process's standard descriptors are.
+ * --- Makes `to` name what `fd` names, closing what `to` named first. When `fd` is `to`, nothing changes, its close-on-exec flag included; otherwise `to` is left open across exec, as a process's standard descriptors are. Refused, EBUSY, where `to` names a database file a connection of this process holds a lock on, which the close would end.
  * ---@param fd integer the descriptor to copy
  * ---@param to integer the descriptor to make a copy of it
  * ---@return boolean ok false on failure

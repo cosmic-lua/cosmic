@@ -131,6 +131,7 @@
 
 local Clock = require("cosmic.clock")
 local Hash = require("cosmic.hash")
+local Ip = require("internal.cosmic.ip")
 local Log = require("cosmic.log")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
@@ -333,7 +334,7 @@ local TLS_ALERT <const> = "\21\3\3\0\2\2\40"
 
 local lower <const> = Wire.lower
 local span <const> = Front.span
-local target <const> = Front.target
+local target <const> = Ip.authority
 local read_before <const> = Front.read_before
 local send <const> = Front.send
 local refusal <const> = Front.refusal

@@ -1,4 +1,4 @@
---- A snippet of Teal for a test whose subject is a module's types, not the checker: the new checker reads it as a file
+--- A snippet of Teal for a test whose subject is a module's types, not the checker: the checker reads it as a file
 --- alone ([`Pipeline.checked_alone`]), whichever grammar the run asks for, so the verdict and its words are one in both.
 --- One checker lives as long as the module ([`Pipeline.kept_alone`]), so what a snippet lowers of the standard library
 --- is lowered once for the test's snippets, not once for each.
@@ -9,7 +9,7 @@
 local Pipeline = require("internal.build.pipeline")
 
 local record SnippetFixture
-  --- Whether `text`, a module of its own, passes the new checker with no warning: true and "", or false and the lines that
+  --- Whether `text`, a module of its own, passes the checker with no warning: true and "", or false and the lines that
   --- refuse it.
   compiles: function(text: string): boolean, string
 

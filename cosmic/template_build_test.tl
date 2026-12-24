@@ -58,7 +58,7 @@ local function compile(root: string): {string: string}?, string
   if result == nil then
     return nil, trouble
   end
-  -- The new checker goes on past a module it refuses, to name them all.
+  -- The checker goes on past a module it refuses, to name them all.
   if #result.refused > 0 then
     return nil, table.concat(result.refused, "\n")
   end

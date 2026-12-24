@@ -1,4 +1,4 @@
---- The syntax tree of the new checker's grammar,
+--- The syntax tree of the checker's grammar,
 --- which [`lang.parser`] builds.
 ---
 --- [`Node`] is a tagged union on `kind`. A node is a range of tokens: `first`

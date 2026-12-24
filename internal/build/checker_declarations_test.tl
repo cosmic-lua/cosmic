@@ -19,7 +19,7 @@ local function test_the_files_are_the_prelude_and_the_library_of_the_tree()
   assert((assert(Fs.read(CheckerDeclarations.stdlib_file()))):find("global record coroutine", 1, true) ~= nil)
 end
 
---- A tree of cosmic's own as far as the build asks, with the files of the new checker's globals, staged under `tmp`.
+--- A tree of cosmic's own as far as the build asks, with the files of the checker's globals, staged under `tmp`.
 local function own_tree(tmp: string, files: {string: string}): work.Handle, string
   local root = tmp .. "/own"
   assert(Fs.mkdirs(root .. "/core"))
