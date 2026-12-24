@@ -4,6 +4,7 @@
 
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
+local Defer = require("cosmic.defer")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
@@ -1196,45 +1197,58 @@ local function fresh(above: integer): string
   if st == nil then return unread end
   local names, unlisted = Fs.list("/proc/self/fd/" .. tostring(above))
   if names == nil then return tostring(unlisted) end
-  if st.uid ~= sys.geteuid() or (st.mode & 0x1ff) ~= 0x1c9 or #names > 0 then
+  if st.uid ~= sys.geteuid() or #names > 0 then
     return "it is not the directory this process made"
+  end
+  local mode = st.mode & 0x1ff
+  if mode ~= 0x1c9 then
+    return ("its mode is %03o and not 711, so it is another directory, or the one above has a default ACL that shuts "):format(mode) ..
+      "others out: point TMPDIR at a directory with none"
   end
   return ""
 end
 
 --- Makes a directory in `parent` that stays this process's own, and in it `tmp`, which is given to `user`. The first
 --- is held open as `held`'s `tmp_above`. It has its mode from the start, and what is at its name by the time it is
---- opened is neither changed nor removed unless it is `fresh`. The path of `tmp`, or nil and why, with nothing left.
+--- opened is not changed unless it is `fresh`. The path of `tmp`, or nil and why, with nothing left: by its name only an
+--- empty directory is removed.
 local function own_tmp(parent: string, user: MappedUser, held: Held): string?, string
   local bytes, dry = sys.entropy(8)
   if bytes == nil then return nil, dry end
-  local outer = parent .. "/cosmic-sandbox-" .. bytes:gsub(".", function(byte: string): string
+  local name = "cosmic-sandbox-" .. bytes:gsub(".", function(byte: string): string
     return ("%02x"):format(byte:byte()!)
   end)
+  local outer = parent .. "/" .. name
+  local within, closed = sys.open_dir(if parent == "" then "/" else parent end)
+  if within == nil then return nil, parent .. ": " .. closed end
+  local _ <close> = Defer.new(function()
+    local _, _ = sys.close(within)
+  end)
   local umask = sys.umask(0)
-  local made, unmade = sys.mkdir(outer, 0x1c9)
-  local _ = sys.umask(umask)
+  local _ <close> = Defer.new(function()
+    local _ = sys.umask(umask)
+  end)
+  local made, unmade = sys.mkdirat(within, name, 0x1c9)
   if not made then return nil, outer .. ": " .. unmade end
-  local above, shut = sys.open_dir(outer)
-  if above == nil then return nil, outer .. ": " .. shut end
-  local why = fresh(above)
-  if why ~= "" then
-    local _, _ = sys.close(above)
-    return nil, outer .. ": " .. why
-  end
-  local inner, uninner = sys.mkdirat(above, "tmp", 0x1c0)
-  if inner then
-    local given, ungiven = sys.lchown(tmp_in(above), user.uid, user.gid)
-    if given then
-      held.tmp_above = above
-      return outer .. "/tmp", ""
+  local above, shut = sys.open_dir_at(within, name)
+  local why = if above == nil then shut else fresh(above) end
+  if above ~= nil and why == "" then
+    local inner, uninner = sys.mkdirat(above, "tmp", 0x1c0)
+    if inner then
+      local given, ungiven = sys.lchown(tmp_in(above), user.uid, user.gid)
+      if given then
+        held.tmp_above = above
+        return outer .. "/tmp", ""
+      end
+      why = ungiven
+      local _, _ = sys.rmdirat(above, "tmp")
+    else
+      why = uninner
     end
-    uninner = ungiven
-    local _, _ = sys.rmdirat(above, "tmp")
   end
-  local _, _ = sys.remove_held(above, outer)
-  local _, _ = sys.close(above)
-  return nil, outer .. ": " .. uninner
+  if above ~= nil then local _, _ = sys.close(above) end
+  local _, _ = sys.rmdirat(within, name)
+  return nil, outer .. ": " .. why
 end
 
 --- Removes what [`Hold.make_tmp`] made: the directory `tmp`, through `above` where it is not nil, and `above`'s own,
@@ -1243,11 +1257,12 @@ function Hold.remove_tmp(tmp: string, above?: integer): (true) | (nil, Failure)
   if above == nil then return Fs.remove_tree(tmp) end
   local emptied, trouble = Fs.remove_tree(tmp_in(above))
   local removed, why, errno = sys.remove_held(above, Fs.dirname(tmp))
+  -- One that something else removed meanwhile has no name left.
+  local st, _ = sys.fstat(above)
+  local gone = st ~= nil and st.nlink == 0
   local _, _ = sys.close(above)
   if emptied == nil then return nil, trouble end
-  if not removed and errno ~= sys.ENOENT then
-    return nil, Failure.of_errno(errno, why, Fs.dirname(tmp))
-  end
+  if not removed and not gone then return nil, Failure.of_errno(errno, why, Fs.dirname(tmp)) end
   return true
 end
 
