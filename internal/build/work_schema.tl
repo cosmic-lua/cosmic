@@ -222,6 +222,13 @@ local RECORDS <const> = [[CREATE TABLE IF NOT EXISTS todos (id INTEGER PRIMARY K
                                                      PRIMARY KEY (test, kind, site, target, declared,
                                                                   actual)) WITHOUT ROWID]]
 
+--- The view `coverage` over `coverage_modules`, a statement of its own after the table, so an open makes it again
+--- where its text moved, as it does the `inputs` view.
+local COVERAGE_VIEW <const> = [[CREATE VIEW IF NOT EXISTS coverage AS
+  SELECT m.ran_at_ns AS ran_at_ns, m.path AS path, j.value AS line,
+         CAST(substr(m.hit, j.key + 1, 1) AS INTEGER) AS hit
+  FROM coverage_modules m, json_each('[' || replace(m.lines, ' ', ',') || ']') j]]
+
 --- `files` is the staged tree, one row per file the build consumes,
 --- holding the bytes exactly as they were on disk. A file gone from
 --- the tree is a row gone from the table. A file written within the
@@ -509,13 +516,6 @@ local RECORDS <const> = [[CREATE TABLE IF NOT EXISTS todos (id INTEGER PRIMARY K
 --- the run before's. `type_violation_tests` holds a row for every test that
 --- met each, with how often, so the tests that meet any are counted.
 ---
---- The view `coverage` over `coverage_modules`, a statement of its own after the table, so an open makes it again
---- where its text moved, as it does the `inputs` view.
-local COVERAGE_VIEW <const> = [[CREATE VIEW IF NOT EXISTS coverage AS
-  SELECT m.ran_at_ns AS ran_at_ns, m.path AS path, j.value AS line,
-         CAST(substr(m.hit, j.key + 1, 1) AS INTEGER) AS hit
-  FROM coverage_modules m, json_each('[' || replace(m.lines, ' ', ',') || ']') j]]
-
 --- The statements of `derived`, `inputs` and the tables a parse fills
 --- are [`internal.build.analysis_schema`]'s, which this places between the
 --- stage's and the records': what a parse's rows are shaped by is kept
