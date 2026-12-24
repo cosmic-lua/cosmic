@@ -358,8 +358,6 @@ function verb.decoder(name: verb.Name): verb.Coder
   end
 end
 
-local spec = Verb.spec or {}
-
 --- The encodings, by the name a command line gives.
 local names: {verb.Name} = { "hex", "base64", "base64url" }
 
@@ -687,25 +685,9 @@ local class OutputWriter is Stream.Writer
   end
 end
 
---- `cosmic codec <encoding> [options] [<file>|-]`: writes the encoding
---- of the input, or with `-d` the bytes it spells, to standard output or
---- the file `-o` names, and returns the exit
---- code: 0 done, 2 a command line it refused, 5 an input or a write it could not use.
---- `argv` is the command line, `codec` at slot 1. `io` is where the text is read and
---- written; the process's own when nil.
-function verb.run(argv: {string}, io?: verb.Io): integer
-  local parsed, trouble = Flags.parse(argv, 2, spec)
-  if parsed == nil then
-    return Flags.refuser(Verb, "cosmic codec", bare.complainer("codec", (io or standard).err))(tostring(trouble))
-  end
-  return verb.run_parsed(parsed, io)
-end
-
---- Runs the line `given` that [`Flags.dispatch`] read, as [`verb.run`] does its own.
---- `given` is the line's options and words. `io` is the streams to use, the
---- process's own by default. Returns the exit code.
-function verb.run_parsed(given: Flags.Parsed, io?: verb.Io): integer
-  local to = io or standard
+--- Runs the line Flags.dispatch read (`read`), reading and writing through `to`, as [`verb.run`] says.
+local function run_read(read: verb_spec.Read, to: verb.Io): integer
+  local given = read.line
   local complain = bare.complainer("codec", to.err)
   local refuse = Flags.refuser(Verb, "cosmic codec", complain)
   local request, trouble = arguments(given)
@@ -771,14 +753,27 @@ function verb.run_parsed(given: Flags.Parsed, io?: verb.Io): integer
   return bare.ok
 end
 
+--- `cosmic codec <encoding> [options] [<file>|-]`: writes the encoding
+--- of the input, or with `-d` the bytes it spells, to standard output or
+--- the file `-o` names, and returns the exit
+--- code: 0 done, 2 a command line it refused, 5 an input or a write it could not use.
+--- `argv` is the command line, `codec` at slot 1. `io` is where the text is read and
+--- written; the process's own when nil.
+function verb.run(argv: {string}, io?: verb.Io): integer
+  local to = io or standard
+  return verb_spec.run("codec", Verb, argv, function(read: verb_spec.Read): integer
+    return run_read(read, to)
+  end,
+    function(text: string) local _, _ = to.out(text) end, to.err)
+end
+
 --- The `codec` verb as [`cmd/cosmic/verb_list.tl`] lists it. Reads what it is
 --- given, never the tree.
 verb.spec = {
   name = "codec",
   guide = "more quick tools",
   tests = { "cmd.cosmic.codec_test", "cmd.cosmic.codec_tool_test" },
-  run = function(argv: {string}): integer return verb.run(argv) end,
-  parsed = function(read: verb_spec.Read): integer return verb.run_parsed(read.line) end,
+  parsed = function(read: verb_spec.Read): integer return run_read(read, standard) end,
   bare = true,
   exits = "`codec` prints its text or bytes and nothing after, and exits 0 when it wrote them, 2 for a command line it refused, 5 for an input it could not read or decode, or a write that failed.",
   passthrough = "its output is data for a pipe, so its exit status is the verdict (cmd/cosmic/codec_test.tl)",

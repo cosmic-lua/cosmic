@@ -822,7 +822,6 @@ verb.spec = {
   name = "release",
   guide = "none: finds and fetches cosmic's own releases, described by `cosmic help release`",
   tests = { "cmd.cosmic.release_test", "internal.build.pinned_launcher_test" },
-  run = function(argv: {string}): integer return verb.run(argv) end,
   parsed = function(read: verb_spec.Read): integer return run_read(read, standard) end,
   bare = true,
   exits = "`release` prints the release, the list or the cached path and nothing after, and exits 0 when it " ..
