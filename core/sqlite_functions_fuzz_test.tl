@@ -354,6 +354,7 @@ local function fuzz_rtree_survives_damaged_trees(tmp: string): Fuzz.Target
   local path = tmp .. "/rtree.db"
   return Fuzz.target({
     name = "sqlite rtree damaged trees",
+    cost = 5,
     gen = function(src: Fuzz.Source): string
       return Fuzz.pack({ tostring(Fuzz.pick(src, { 1, 40, 600, 3000 })), Fuzz.pick(src, DAMAGES),
         tostring(src:int(0, 1 << 30)), Fuzz.bytes(src, 24) })

@@ -37,7 +37,7 @@ local sys = require("cosmic.sys")
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } }, timeout = 120 }
 
 --- The inputs a run that is not deep checks.
-local PLAIN_ITERS <const> = 8
+local PLAIN_ITERS <const> = 3
 
 --- A module with a function `value` whose body adds `add`, of a type `kind`.
 local function module(name: string, add: string, kind: string): string

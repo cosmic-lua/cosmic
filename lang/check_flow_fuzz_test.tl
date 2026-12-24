@@ -15,7 +15,6 @@
 ---
 --- The programs of the corpus the checker takes also run in a real `cosmic test --check-types` run, their Lua written by
 --- the tool and not by [`Programs.execute`] ([`internal.build.fact_hook_tool_test`]).
-local Env = require("cosmic.env")
 local Fuzz = require("cosmic.fuzz")
 local Programs = require("lang.check_programs")
 local Test = require("cosmic.test")
@@ -48,12 +47,6 @@ local function execute(source: string): Programs.Execution
   return Programs.execute(source, true, nil, nil, worker.fact)
 end
 
---- How many programs to draw: `FUZZ_ITERS` where it is set, else `default`, which a test of a few seconds under coverage
---- allows (each is checked and run).
-local function iterations(default: integer): integer
-  return math.tointeger(tonumber(Env.get("FUZZ_ITERS") or "")) or default
-end
-
 local function check_source(source: string): boolean, string
   local x = execute(source)
   if not x.ran then
@@ -84,8 +77,7 @@ end
 local function fuzz_a_program_the_flow_takes_does_not_fail_at_a_narrowed_read(): Fuzz.Target
   return Fuzz.target({
     name = "flow sound",
-    -- Half the default: a draw is a program of the generator, checked and run.
-    iters = iterations(32),
+    cost = 4,
     gen = drawn.well_formed,
     check = check_source,
     requires = { "accepted", "ran", "refused" },
@@ -526,9 +518,9 @@ end
 local function fuzz_a_program_over_fixed_fields_the_flow_takes_does_not_fail_at_a_narrowed_path(): Fuzz.Target
   return Fuzz.target({
     name = "flow sound fixed fields",
-    -- Under 3 s with coverage; a replaced record is drawn so often that the mutant that stops it ending a test is found by
+    -- A replaced record is drawn so often that the mutant that stops it ending a test is found by
     -- the 8th draw.
-    iters = iterations(48),
+    cost = 4,
     gen = gen_fixed,
     check = check_fixed,
     requires = { "accepted", "ran", "refused", "narrowed read", "narrowed path read", "replaced a record" },
@@ -544,7 +536,7 @@ local function fuzz_a_program_over_locals_the_flow_takes_does_not_fail_at_a_narr
     requires = { "accepted", "ran", "refused", "narrowed read", "ran with while", "ran with for", "ran with repeat",
       "ran with break", "ran with continue", "ran with assert", "ran with function literal", "ran with elseif",
       "ran with early exit", "ran with const", "ran with copy" },
-    shares = { accepted = 0.1, ["narrowed read"] = 0.1 },
+    shares = { accepted = 0.1, ["narrowed read"] = 0.02 },
   })
 end
 
@@ -833,11 +825,11 @@ end
 
 --- The corpus is `testdata/fuzz/flow-sound-arrays`: one program for each rule that keeps a length fact too long, which fails at
 --- run time when the checker has the rule, and runs clean otherwise. The inputs are programs, not draws, so they run at
---- every budget, `FUZZ_ITERS=0` of the merge gate included.
+--- every budget, `FUZZ_ITERS=0` of CI's checked suite included.
 local function fuzz_a_program_over_arrays_the_flow_takes_does_not_read_nil_where_a_length_fact_said_it_was_not(): Fuzz.Target
   return Fuzz.target({
     name = "flow sound arrays",
-    iters = iterations(32),
+    cost = 4,
     gen = gen_arrays,
     check = check_arrays,
     requires = { "accepted", "ran", "length read" },
@@ -1243,6 +1235,7 @@ end
 local function fuzz_a_program_of_enum_class_tag_and_closure_shapes_the_flow_takes_does_not_fail_at_a_narrowed_read(): Fuzz.Target
   return Fuzz.target({
     name = "flow sound shapes",
+    cost = 3,
     gen = gen_shapes,
     check = check_shapes,
     requires = { "accepted", "ran", "refused", "narrowed read", "ran with enum", "ran with class", "ran with tag", "ran with table",

@@ -223,6 +223,35 @@ local function test_max_iters_caps_the_count_but_not_a_named_one()
   end
 end
 
+-- A costly property draws its share of what FUZZ_ITERS asks for, never fewer than the default 64 nor more than asked;
+-- its report names a count that reaches the input that failed.
+local function test_cost_divides_the_count_down_to_the_default()
+  local function holds(_input: string): boolean, string return true, "" end
+  for asked, want in pairs({ [0] = 0, [10] = 10, [64] = 64, [100] = 64, [300] = 75 }) do
+    local record Ran
+      mut count: integer
+    end
+    local ran: Ran = { count = -1 }
+    assert(Env.with("FUZZ_ITERS", tostring(asked), function()
+      ran.count = Fuzz.run({ name = "costly", cost = 4, gen = any_bytes, check = holds })
+    end))
+    assert(ran.count == want, ("FUZZ_ITERS=%d ran %d, want %d"):format(asked, ran.count, want))
+  end
+  local record Drawn
+    mut count: integer
+  end
+  local drawn: Drawn = { count = 0 }
+  local _, why = pcall(function()
+    assert(Env.with("FUZZ_ITERS", "300", function()
+      Fuzz.run({ name = "costly", cost = 4, gen = any_bytes, check = function(_input: string): boolean, string
+        drawn.count = drawn.count + 1
+        return drawn.count < 70, "the 70th"
+      end })
+    end))
+  end)
+  assert(tostring(why):find("FUZZ_ITERS=280", 1, true) ~= nil, tostring(why))
+end
+
 --- A count a check shares with the test that made it.
 local record Tally
   mut value: integer

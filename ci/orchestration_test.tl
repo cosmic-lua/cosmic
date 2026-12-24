@@ -1416,7 +1416,7 @@ chmod 755 o/bin/cosmic
   for name, value in pairs({ COSMIC_CI_REQUIRE_SANDBOX = "1", HOME = "/home/runner",
       HTTPS_PROXY = "http://proxy:3128", SSL_CERT_FILE = "/etc/ssl/cert.pem",
       XDG_CACHE_HOME = tmp .. "/cache", TARGET = "x86_64-linux-musl",
-      COSMIC_WORKER = "worker", FUZZ_ITERS = "0", COSMIC_TEST_SANDBOX = "1" }) do
+      COSMIC_WORKER = "worker", FUZZ_ITERS = "300", FUZZ_SEED = "1", COSMIC_TEST_SANDBOX = "1" }) do
     assert(env[name] == value, name .. " did not reach the suite: " .. tostring(env[name]))
   end
   assert(env["PATH"] ~= nil and env["PATH"] ~= "", "PATH did not reach the suite")
