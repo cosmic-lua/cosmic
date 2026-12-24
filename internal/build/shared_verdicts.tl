@@ -57,7 +57,7 @@ local record shared_verdicts
   record Found
     --- Its hits as the row keeps them, a line a module, each of its lines or runs of lines by its first's distance
     --- from the line before (`packed`). A run stands on thousands of rows that repeat most of their lines, so the
-    --- reader knows a line it has met by this text, and reads only one it has not ([`internal.build.test_hits`]'s `decode_kept`).
+    --- reader knows a line it has met by this text, and reads only one it has not ([`internal.build.test_hits`]'s `decode_hits`).
     kept: string
     elapsed_ns: integer
   end
@@ -206,14 +206,14 @@ end
 
 local schema <const> = cache_formats.verdicts
 
---- Hits as [`internal.build.test_hits`]'s `take` writes them -- a line per module, its path and the text its lines are
+--- One module's line of a row of hits: its path and the text its lines are
 --- numbered in, a tab, then the lines it hit, ascending and comma-separated, a run of adjacent lines as its first, a
---- `+` and how many follow -- packed with each line or run's first as its distance from the last line before it, the
---- runs kept: what [`internal.build.test_hits`]'s `fold_row` reads where lines are distances. Most hits are runs of lines, so the
+--- `+` and how many follow. Returned with each line or run's first as its distance from the last line before it, the
+--- runs kept, which is what a row holds ([`internal.build.test_hits`]'s `row_line`). Most hits are runs of lines, so the
 --- distances are small and few. What comes before the tab is carried as it is. Only a binary of this module's code
---- reads a row it packs: every verdict's key holds that code ([`internal.build.test_key`]'s `key_code`), so one that spelled
---- every line apart reaches none of these rows. This packs one line, a module's: the runner packs each as it spells
---- it ([`internal.build.test_hits`]'s `take`), once a run, so it is the core's ([`internal.cosmic.text`]'s `packed`): the
+--- reads a shared row it packs: every verdict's key holds that code ([`internal.build.test_key`]'s `key_code`), so one
+--- that spelled every line apart reaches none of these rows. The runner packs each line as it spells
+--- it, once a run, so it is the core's ([`internal.cosmic.text`]'s `packed`): the
 --- runner is serial, and a pattern rewrite of every row was 4.9 s of a full run's runner (0.7 s in C).
 function shared_verdicts.packed_line(whole: string): string
   return packed_text(whole)

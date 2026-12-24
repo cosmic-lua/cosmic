@@ -132,7 +132,7 @@ end
 
 --- The shape of the schema. A file of another shape holds nothing the
 --- tree cannot produce again, so it is thrown away.
-local version <const> = "40"
+local version <const> = "41"
 
 work.schema = work_schema.statements
 

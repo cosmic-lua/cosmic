@@ -33,12 +33,12 @@ local record test_state
     elapsed_ns: integer
   end
 
-  --- One line of a shared row's hits, folded: its `text` as this checkout keeps it (as it came, "" for a path it
-  --- does not own), and, where folding it left the module's lines out, the `path` and why (`left`).
+  --- One line of a row of hits, folded, for the rows that repeat it: its `text` as this checkout keeps it (as it came, ""
+  --- for a path it does not own), the `path` it names and, where folding it left the module's lines out, why (`left`, "" for none).
   record SharedLine
     text: string
-    path?: string
-    left?: string
+    path: string
+    left: string
   end
 
   --- How many tests this run ran, and how many it settled from a
@@ -203,28 +203,24 @@ local record test_state
   record FoldedLines
     --- Its line of a test's row of hits.
     row: string
-    --- `row` packed as the shared verdicts keep it ([`shared_verdicts.packed_line`]).
-    packed: string
     --- Whether every one of them is a line of the module: an instruction's number can be past the last.
     whole: boolean
   end
 
   --- What a worker's load, or its test, came to, once taken.
   record Taken
-    --- Its part of the test's row of hits, a line a module, and the same packed, each in parts to join. The parts
+    --- Its part of the test's row of hits, a line a module, in parts to join. The parts
     --- are strings every test that hit the same lines holds.
     rows: {string}
-    packed: {string}
     --- Whether every line was placed: where one was not, the test's row lacks lines it reached.
     whole: boolean
   end
 
   --- The hits of one load, `from`, the one table [`worker.decode`] returns for every report that spells them alike,
-  --- and what they came to, each half of the row joined.
+  --- and what they came to, its half of the row joined.
   record LoadTaken
     from: {string:worker.Lines}
     row: string
-    packed: string
     whole: boolean
   end
 
@@ -295,10 +291,8 @@ local record test_state
     taking: Taking
     --- Each test's own row of hits, in parts to join, its load's and then a line a module its test hit. The parts are
     --- strings every test that hit the same lines holds: joined, the rows of a run took hundreds of megabytes.
+    --- The shared verdicts keep them as they stand ([`shared_verdicts.settle`]).
     by_test: mut {string: {string}}
-    --- Each test's row of `by_test` packed as the shared verdicts keep it, in the same parts:
-    --- [`shared_verdicts.settle`] writes them as they stand.
-    packed_by_test: mut {string: {string}}
     --- Whether the tree is cosmic's own, whose C a test's hits can be
     --- read against ([`internal.build.dispatch_sites`]).
     own_tree: boolean
