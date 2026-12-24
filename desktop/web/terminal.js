@@ -4,6 +4,10 @@ import {raster} from './drop.js';
 const PRINTED_MOST = 400_000, PICTURE_MOST = 32 << 20, PIXELS_MOST = 1 << 26, encoder = new TextEncoder();
 const el = (name, className) => Object.assign(document.createElement(name), {className});
 
+/** `text` with … for what looks like a key: what is kept for a reload is to hold none. */
+const masked = text => text.replace(/(--[\w-]*(?:key|token|secret|password)[= ]+|\b\w*(?:KEY|TOKEN|SECRET|PASSWORD)=)[^\s;&|]+/g, '$1…')
+  .replace(/\b(tskey-|sk-|gh[pousr]_|github_pat_|xox[a-z]-|AKIA)[\w-]{8,}/g, '$1…');
+
 export class Terminal {
   constructor(body, {close}) {
     Object.assign(this, {close, past: [], at: 0, size: 0, tail: '', decoders: {}, held: {}, drawing: null, queue: [], colors: [], program: null, asking: null});
@@ -110,8 +114,8 @@ export class Terminal {
   /** What it shows, for `back`, but for a key that a line held: the last of the text with its colors, and of the lines typed. */
   kept(most = 40_000) {
     const text = [];
-    for (let node = this.out.lastChild, left = most; node && left > 0; node = node.previousSibling) { const part = node.textContent.slice(-left).replace(/(--auth-key[= ]+)\S+/g, '$1…'); left -= part.length; text.unshift([node.className, part]); }
-    return {text, past: this.past.slice(-200).map(line => line.replace(/(--auth-key[= ]+)\S+/g, '$1…'))};
+    for (let node = this.out.lastChild, left = most; node && left > 0; node = node.previousSibling) { const part = masked(node.textContent.slice(-left)); left -= part.length; text.unshift([node.className, part]); }
+    return {text, past: this.past.slice(-200).map(masked)};
   }
   back({text, past}) {
     for (const [name, part] of text) { if (part) this.add(Object.assign(el('span', String(name)), {textContent: part}), part.length); }
@@ -180,7 +184,7 @@ export class Terminal {
       this.put(`${this.tail}${input.type === 'password' ? '' : input.value}^C\n`, 'typed'); this.tail = ''; this.prompt.textContent = ''; input.value = ''; this.queue = [];
       if (this.asking) { this.asking = null; input.type = 'text'; }
       this.idle = false; this.ran_line = null; this.shell.interrupt();
-    } else if (event.ctrlKey && event.key === 'd' && !input.value) { take(); if (this.program) this.program.end(); else if (this.idle) { this.close(); if (this.idle && this.node.isConnected) this.print('$ '); } }
+    } else if (event.ctrlKey && event.key === 'd' && !input.value) { take(); this.program?.mark(); }
     else if (event.ctrlKey && event.key === 'l') { take(); const tail = this.tail; this.clear(); this.print(tail); }
     else if (event.ctrlKey && event.key === 'u') { take(); input.value = input.value.slice(input.selectionStart); input.setSelectionRange(0, 0); }
     else if (event.key === 'ArrowUp') { take(); if (this.at > 0) this.show(--this.at); }
