@@ -17,5 +17,5 @@ await t.run('edit README.md');await t.p.waitForTimeout(500);console.log(await t.
 await t.run('echo more >> a.txt');assert((await click('Change a file, with')).includes('+more'));
 assert((await paste('Commit it, and open')).includes('/pull/'));
 await by('Keep a GitHub token').evaluate(x=>x.scrollIntoView({block:'center'}));
-const h=await t.p.evaluate(async()=>{const {Hints}=await import(document.querySelector('script[src*="app.js"]')?new URL('hints.js',document.querySelector('script[src*="app.js"]').src).href:'/hints.js');const x=new Hints(new Set(),['git']);const s=x.message({files:new Set()});x.after('cosmic key github',{files:new Set()});return [s,x.seen.has('agent')];});console.log(h);assert(h[0].includes('git clone')&&!h[1]);
+const h=await t.p.evaluate(async()=>{const {Hints}=await import(document.querySelector('script[src*="app.js"]')?new URL('hints.js',document.querySelector('script[src*="app.js"]').src).href:'/hints.js');const x=new Hints(new Set(),['git']);const s=x.message({files:new Set(),locked:true});x.after('cosmic key github',{files:new Set()});return [s,x.seen.has('agent')];});console.log(h);assert(h[0].includes('git clone')&&!h[1]);
 console.log('PASS');await t.ctx.close()})().catch(e=>{console.log(e);process.exit(1)});
