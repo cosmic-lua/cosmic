@@ -161,7 +161,7 @@ kernel                               Linux; macOS
     malloc                           mimalloc, vendored, patched (Linux)
     lua 5.5                          vendored, patched (patch/)
     sqlite3, its ext/misc functions  vendored, patched (patch/)
-    yyjson, wuffs                    vendored, patched (patch/)
+    wuffs                            vendored, patched (patch/)
     c-ares, aws-lc                   vendored, patched (patch/)
     zstd, sha1dc                     vendored pristine
     regex                            the core's own C, a Pike VM
@@ -274,7 +274,7 @@ native, per target:
 - the core's own compressors: deflate ([`core/deflate.c`]), which writes
   zlib, gzip, zip and PNG, xz ([`core/xz.c`]) and bzip2
   ([`core/bzip2.c`]).
-- zstd both ways, and yyjson to print a float.
+- zstd both ways.
 - mimalloc as the Linux cores' malloc: zig's libc malloc keeps every
   page it has used, and mimalloc returns freed pages to the kernel.
 - the core's own regex engine ([`cosmic.regex`]).
@@ -373,8 +373,10 @@ exists.
   for the one read, and keeps 64-bit integers exact. it writes tokens on
   a tape of 16 KB, as often as a text fills it, and the core's C makes
   the Lua values, so that no document stands beside them however large
-  the text is. it takes about the time yyjson took (0.86 to 1.13 of it,
-  over 13 documents). yyjson still prints each float's shortest form.
+  the text is. it takes about the time that yyjson, a library it
+  replaced, took: 0.86 to 1.13 of it, over 13 documents.
+  [`core/shortest.c`] finds each float's shortest digits, for JSON and
+  for Lua's `tostring`.
 - The Protocol Buffers wire format moved to C on both halves. take an
   845-byte message of a hundred fields. a decoder written by hand on the
   Teal reader took 180 µs, and takes 35 µs on the core's. the same
@@ -1340,8 +1342,8 @@ file once for all of them. a record whose anchor does not match fails
 the build by name.
 
 vendored: Lua 5.5, the SQLite amalgamation and eight of its ext/misc
-extensions, Wuffs, zstd, c-ares, yyjson, sha1dc,
-mimalloc, AWS-LC, Mozilla's CA bundle, the IANA time zone database's compiled
+extensions, Wuffs, zstd, c-ares, sha1dc, mimalloc, AWS-LC,
+Mozilla's CA bundle, the IANA time zone database's compiled
 `zoneinfo`, and tl. intended: argon2's reference implementation, built
 without threads. a library that needs a
 configuration header gets a hand-written one under `core/`
@@ -2217,6 +2219,7 @@ with the status `proposed`.
 [`core/jsontape.wuffs`]: ../core/jsontape.wuffs
 [`core/lexer.c`]: ../core/lexer.c
 [`core/protobuf.wuffs`]: ../core/protobuf.wuffs
+[`core/shortest.c`]: ../core/shortest.c
 [`core/tags.wuffs`]: ../core/tags.wuffs
 [`core/xml.c`]: ../core/xml.c
 [`core/xml.wuffs`]: ../core/xml.wuffs

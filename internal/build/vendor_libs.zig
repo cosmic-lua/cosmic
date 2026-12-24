@@ -279,7 +279,6 @@ pub const Sources = struct {
     wuffs: std.Build.LazyPath,
     zstd: std.Build.LazyPath,
     cares: std.Build.LazyPath,
-    yyjson: std.Build.LazyPath,
     simdutf: std.Build.LazyPath,
     /// SHA-1 with collision detection, for cosmic.hash's sha1dc.
     sha1dc: std.Build.LazyPath,
@@ -303,7 +302,6 @@ pub fn sourcesOf(b: *std.Build, trees: []const u8) Sources {
         .wuffs = patched(b, trees, "wuffs"),
         .zstd = patched(b, trees, "zstd"),
         .cares = patched(b, trees, "cares"),
-        .yyjson = patched(b, trees, "yyjson"),
         .simdutf = patched(b, trees, "simdutf"),
         .sha1dc = patched(b, trees, "sha1dc"),
         .mimalloc = patched(b, trees, "mimalloc"),
@@ -391,14 +389,13 @@ pub fn vendorLibraries(
     const wuffs = sources.wuffs;
     const zstd = sources.zstd;
     const cares = sources.cares;
-    const yyjson = sources.yyjson;
     const simdutf = sources.simdutf;
     const sha1dc = sources.sha1dc;
 
     // The libraries' compiles run beside one another; the longest are
     // added first, so they are not the last to start: SQLite's
     // amalgamation is the longest single compile by far (over 20 s
-    // released, 80 s under the checked core's sanitizer), then yyjson.
+    // released, 80 s under the checked core's sanitizer).
     //
     // SQLite's compile-time configuration, as flags rather than a
     // configuration header: a flag is part of the compile's cache key,
@@ -487,29 +484,6 @@ pub fn vendorLibraries(
         .flags = &(sqlite_flags ++ [_][]const u8{"-DSQLITE_CORE=1"}),
     });
 
-    // yyjson reads JSON for cosmic.json, and writes each number's
-    // shortest form for its encoder. What the core never calls is
-    // compiled out: the incremental reader, file and FILE* I/O, and
-    // JSON Pointer and Patch. The non-standard extensions stay, for
-    // the JSON5 a caller asks for by name; every other read is RFC 8259.
-    const yyjson_src = yyjson.path(b, "src");
-    const yyjson_mod = vendorPart(b, &libraries, configuration, target, "yyjson", &.{yyjson_src});
-    yyjson_mod.addCSourceFiles(.{
-        .root = yyjson_src,
-        .files = &.{"yyjson.c"},
-        .flags = &.{
-            "-std=c11",
-            debug_dir,
-            "-DYYJSON_DISABLE_INCR_READER=1",
-            "-DYYJSON_DISABLE_FILE=1",
-            "-DYYJSON_DISABLE_UTILS=1",
-        },
-    });
-    // core/shortest.c gives a float's digits by it, to core/json.c and to
-    // Lua: it is compiled here, so that LTO joins all three. `cosmic check`
-    // holds it to the warnings of the core's own C.
-    yyjson_mod.addCSourceFile(.{ .file = shortest(b), .flags = &.{ "-std=c11", debug_dir } });
-
     // simdutf encodes and decodes base64 for cosmic.codec (core/text.c
     // falls back to its own decoder for what simdutf refuses, which names
     // the refusal) and checks long strings are UTF-8 for core/json.c and
@@ -587,7 +561,12 @@ pub fn vendorLibraries(
         configFile(b, "core/simd_text.h"),
         configFile(b, "core/chars.h"),
         configFile(b, "core/shortest.h"),
+        wuffs.path(b, "release/c"),
     });
+    // Compiled here, not with the core's own C, so that LTO joins it to
+    // both its callers, Lua and core/json.c. It reads a table of Wuffs'.
+    // `cosmic check` holds it to the warnings of the core's own C.
+    lua_mod.addCSourceFile(.{ .file = shortest(b), .flags = &.{ "-std=c11", debug_dir } });
     // A release core without LTO (macOS: zig's Mach-O linker cannot do
     // it) compiles Lua as one file that includes the others, as Lua's
     // own onelua.c does (which also makes Lua's internals static; not
@@ -886,9 +865,8 @@ pub fn emitted(b: *std.Build, compiles: []const *std.Build.Step.Compile) []const
 /// in the build directory's `vendor-libs/<target>/` and in a bundle a
 /// prerelease publishes (internal/build/vendor_libs.tl).
 pub const vendor_library_names = [_][]const u8{
-    "sqlite", "sqlite-ext", "yyjson", "simdutf",    "lua",           "sha1dc",
-    "wuffs",  "zstd",       "cares",  "aws-lc-ssl", "aws-lc-crypto", "aws-lc-asm",
-    "mimalloc",
+    "sqlite", "sqlite-ext", "simdutf",    "lua",           "sha1dc",     "wuffs",
+    "zstd",   "cares",      "aws-lc-ssl", "aws-lc-crypto", "aws-lc-asm", "mimalloc",
 };
 
 /// Hardens every C and C++ file a release core's module compiles, the

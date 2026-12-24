@@ -28,7 +28,6 @@ Test.policy{
     { path = "vendor/aws-lc/crypto/", letters = "r" },
     { path = "vendor/sqlite/", letters = "r" },
     { path = "vendor/wuffs/release/c/", letters = "r" },
-    { path = "vendor/yyjson/src/", letters = "r" },
     { path = "/cache/zig", letters = "rwxc" },
   },
   env = { "COSMIC_BOOTSTRAP", "COSMIC_ZIG" },
