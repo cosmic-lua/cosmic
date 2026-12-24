@@ -1253,12 +1253,9 @@ end
 --- An array or map type that `t` holds whose elements or values may be nil, or nil: what an instance makes of a type
 --- parameter that an argument gave as optional.
 function Calls.sparse(t: Type): Type?
-  local function maybe(x: Type): boolean
-    return x.tag == "nil" or ((x.tag == "union") and x.nilable)
-  end
-  if (t.tag == "array") and maybe(t.element) then
+  if (t.tag == "array") and nilable(t.element) then
     return t
-  elseif (t.tag == "map") and maybe(t.value) then
+  elseif (t.tag == "map") and nilable(t.value) then
     return t
   end
   for _, part in ipairs(Types.parts(t)) do

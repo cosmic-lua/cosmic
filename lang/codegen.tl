@@ -477,25 +477,7 @@ local function precedence(e: Ast.Exp): integer?
   return nil
 end
 
---- The expression that `e` is written to the left of, or nil where it has none.
-local function left_of(e: Ast.Exp): Ast.Exp?
-  if (e.kind == "Binary") then
-    return e.left
-  elseif (e.kind == "Call") then
-    return e.callee
-  elseif (e.kind == "Field") then
-    return e.object
-  elseif (e.kind == "Index") then
-    return e.object
-  elseif (e.kind == "MethodCall") then
-    return e.object
-  elseif (e.kind == "IsTest") then
-    return e.value
-  elseif (e.kind == "Cast") then
-    return e.value
-  end
-  return nil
-end
+local left_of = Ast.left_of
 
 --- Whether the expression begins with a long string, which an index brackets with spaces: `t[ [[k]] ]`.
 local function begins_long(e: Ast.Exp): boolean
@@ -1625,6 +1607,16 @@ local function if_statement(s: Ast.If): Output
   return out
 end
 
+--- `out`, the head of a loop at the line `y`, with the loop's `body`, on the line `body_y`, and the `word` that ends it, at
+--- the token `last`.
+local function loop_closed(out: Output, body: Ast.Block, y: integer, body_y: integer, word: string, last: integer): Output
+  local inside, labelled = loop_body(body)
+  add_child(out, inside, " ")
+  indent_out(y, body_y)
+  add_child(out, close_text(word, line_of(last), labelled), " ", G.indent)
+  return out
+end
+
 local function while_statement(s: Ast.While): Output
   local y = line_of(s.first)
   local body_y = line_of(s.body.first)
@@ -1633,11 +1625,7 @@ local function while_statement(s: Ast.While): Output
   put(out, "while")
   add_child(out, exp(s.cond), " ")
   put(out, " do")
-  local body, labelled = loop_body(s.body)
-  add_child(out, body, " ")
-  indent_out(y, body_y)
-  add_child(out, close_text("end", line_of(s.last), labelled), " ", G.indent)
-  return out
+  return loop_closed(out, s.body, y, body_y, "end", s.last)
 end
 
 local function repeat_statement(s: Ast.Repeat): Output
@@ -1673,11 +1661,7 @@ local function for_num_statement(s: Ast.ForNum): Output
     add_child(out, exp(step), " ")
   end
   put(out, " do")
-  local body, labelled = loop_body(s.body)
-  add_child(out, body, " ")
-  indent_out(y, body_y)
-  add_child(out, close_text("end", line_of(s.last), labelled), " ", G.indent)
-  return out
+  return loop_closed(out, s.body, y, body_y, "end", s.last)
 end
 
 --- `math.maxinteger`, which an array never reaches: the bound of a loop that ends at the first nil.
@@ -1724,11 +1708,7 @@ local function list_loop(s: Ast.ForIn, items: Ast.Exp): Output
     read = value.name
   end
   put(out, " if " .. read .. " == nil then break end")
-  local body, labelled = loop_body(s.body)
-  add_child(out, body, " ")
-  indent_out(y, body_y)
-  add_child(out, close_text("end end", line_of(s.last), labelled), " ", G.indent)
-  return out
+  return loop_closed(out, s.body, y, body_y, "end end", s.last)
 end
 
 local function for_in_statement(s: Ast.ForIn): Output
@@ -1753,11 +1733,7 @@ local function for_in_statement(s: Ast.ForIn): Output
   put(out, " in")
   add_child(out, exps(s.iterators, line_of(iterator.first)), " ")
   put(out, " do")
-  local body, labelled = loop_body(s.body)
-  add_child(out, body, " ")
-  indent_out(y, body_y)
-  add_child(out, close_text("end", line_of(s.last), labelled), " ", G.indent)
-  return out
+  return loop_closed(out, s.body, y, body_y, "end", s.last)
 end
 
 --- A method of the class `class`: `function C.name(self, ...)` on the line of the method.
