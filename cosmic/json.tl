@@ -454,7 +454,9 @@ local function value_of(v: any): Json.Value?
   local big = raw.as_number(v)
   if big ~= nil then return big end
   local object = members_of(v)
-  if object == nil or Json.layout(object) == "mixed" then return nil end
+  if object == nil or (not raw.is_array(object) and Json.layout(object) == "mixed") then
+    return nil
+  end
   return object
 end
 
@@ -975,79 +977,97 @@ end
 local record Check
 end
 
---- How many levels of tables `v` holds, as `heights` has it: 0 for what is no table.
-local function height_of(v: any, heights: {string: integer}): integer
-  if type(v) ~= "table" then return 0 end
-  return heights[("%p"):format(v)] or 0
+--- Puts `step` at `depth` of `path`.
+local function put(path: mut {string | integer}, depth: integer, step: string | integer)
+  if depth >= 1 and depth <= #path then
+    path[depth] = step
+  else
+    path[#path + 1] = step
+  end
+end
+
+--- The JSON Pointer of the value at `depth` on `path`.
+local function pointer_at(path: {string | integer}, depth: integer): string
+  local steps: mut {string | integer} = {}
+  for i, step in ipairs(path) do
+    if i < depth then steps[#steps + 1] = step end
+  end
+  return pointer_of(steps)
 end
 
 --- The elements of the array `v`, whose members are `m`, checked.
-function Check.items(v: any, m: Json.Members, pointer: string, depth: integer, active: mut {string: boolean},
+function Check.items(v: any, m: Json.Members, path: mut {string | integer}, depth: integer, active: mut {string: boolean},
                      done: mut {string: Json.Value}, heights: mut {string: integer}): ({Json.Value}) | (nil, Failure)
   local t = table_of(v)
-  if t == nil then return refuse("the value at " .. at_pointer(pointer) .. " is not a table") end
+  if t == nil then
+    return refuse("the value at " .. at_pointer(pointer_at(path, depth)) .. " is not a table")
+  end
   local items: mut {Json.Value} = {}
   local below = 0
   for i = 1, m.extent do
-    local item, why = Check.value(t[i], pointer .. "/" .. tostring(i - 1), depth + 1, active, done, heights)
+    put(path, depth, i)
+    local item, why = Check.value(t[i], path, depth + 1, active, done, heights)
     if item == nil then return nil, why end
     items[i] = item
-    below = math.max(below, height_of(t[i], heights))
+    if type(item) == "table" then below = math.max(below, heights[""] or 0) end
   end
-  heights[("%p"):format(t)] = below + 1
+  heights[""] = below + 1
   return Json.array(items)
 end
 
 --- The object `v`, whose members are `m`, checked.
-function Check.members(v: any, m: Json.Members, pointer: string, depth: integer, active: mut {string: boolean},
+function Check.members(v: any, m: Json.Members, path: mut {string | integer}, depth: integer, active: mut {string: boolean},
                        done: mut {string: Json.Value}, heights: mut {string: integer}): ({string: Json.Value}) | (nil, Failure)
   local t = table_of(v)
-  if t == nil then return refuse("the value at " .. at_pointer(pointer) .. " is not a table") end
+  if t == nil then
+    return refuse("the value at " .. at_pointer(pointer_at(path, depth)) .. " is not a table")
+  end
   local members: mut {string: Json.Value} = {}
   local below = 0
   for _, key in ipairs(m.keys) do
     if key is string then
       if utf8.len(key) == nil then
-        return refuse("a name at " .. at_pointer(pointer) .. " is not UTF-8")
+        return refuse("a name at " .. at_pointer(pointer_at(path, depth)) .. " is not UTF-8")
       end
-      local member, why = Check.value(t[key], pointer .. "/" .. Json.pointer_token(key), depth + 1, active, done, heights)
+      put(path, depth, key)
+      local member, why = Check.value(t[key], path, depth + 1, active, done, heights)
       if member == nil then return nil, why end
       members[key] = member
-      below = math.max(below, height_of(t[key], heights))
+      if type(member) == "table" then below = math.max(below, heights[""] or 0) end
     end
   end
-  heights[("%p"):format(t)] = below + 1
+  heights[""] = below + 1
   return members
 end
 
 --- Why the table `t`, whose members are `m`, is not an array or an object
 --- JSON can say, or "" when it is one; nesting past the limit is refused too.
-local function table_why(m: Json.Members, pointer: string, depth: integer): string
+local function table_why(m: Json.Members, path: mut {string | integer}, depth: integer): string
   if depth > Json.depth_limit then
-    return ("nesting at %s is deeper than %d"):format(at_pointer(pointer), Json.depth_limit)
+    return ("nesting at %s is deeper than %d"):format(at_pointer(pointer_at(path, depth)), Json.depth_limit)
   end
   if m.layout == "mixed" then
-    return "the table at " .. at_pointer(pointer) .. " has keys that are neither all names nor all positions from 1"
+    return "the table at " .. at_pointer(pointer_at(path, depth)) .. " has keys that are neither all names nor all positions from 1"
   end
   if m.layout == "hole" or (m.layout == "array" and #m.keys > 0) then
-    return "the array at " .. at_pointer(pointer) .. " has a hole; fill it with Json.null (decode with null_value = Json.null keeps a null)"
+    return "the array at " .. at_pointer(pointer_at(path, depth)) .. " has a hole; fill it with Json.null (decode with null_value = Json.null keeps a null)"
   end
   return ""
 end
 
 --- `v` as a [`Json.Value`] with its parts checked. nil and a [`Failure`]
 --- naming the first part that is none, by its JSON Pointer.
-function Check.value(v: any, pointer: string, depth: integer, active: mut {string: boolean},
+function Check.value(v: any, path: mut {string | integer}, depth: integer, active: mut {string: boolean},
                      done: mut {string: Json.Value}, heights: mut {string: integer}): (Json.Value) | (nil, Failure)
   if v is string then
     if utf8.len(v) == nil then
-      return refuse("the string at " .. at_pointer(pointer) .. " is not UTF-8")
+      return refuse("the string at " .. at_pointer(pointer_at(path, depth)) .. " is not UTF-8")
     end
     return v
   end
   if v is number then
     if v ~= v or v == math.huge or v == -math.huge then
-      return refuse("the number at " .. at_pointer(pointer) .. " is NaN or an infinity")
+      return refuse("the number at " .. at_pointer(pointer_at(path, depth)) .. " is NaN or an infinity")
     end
     return v
   end
@@ -1057,8 +1077,8 @@ function Check.value(v: any, pointer: string, depth: integer, active: mut {strin
   if big ~= nil then return big end
   local t = table_of(v)
   if t == nil then
-    if v == nil then return refuse("no value at " .. at_pointer(pointer)) end
-    return refuse(("the value at %s is a %s, which JSON cannot say"):format(at_pointer(pointer), type(v)))
+    if v == nil then return refuse("no value at " .. at_pointer(pointer_at(path, depth))) end
+    return refuse(("the value at %s is a %s, which JSON cannot say"):format(at_pointer(pointer_at(path, depth)), type(v)))
   end
   -- A table is told apart by its address: a map cannot be keyed by a table.
   local id = ("%p"):format(t)
@@ -1066,30 +1086,32 @@ function Check.value(v: any, pointer: string, depth: integer, active: mut {strin
   if converted ~= nil then
     -- A copy already made stands wherever the tables below it still nest within the limit from here.
     local height = heights[id] or 1
+    heights[""] = height
     if depth + height - 1 > Json.depth_limit then
-      return refuse(("nesting at %s is deeper than %d"):format(at_pointer(pointer), Json.depth_limit))
+      return refuse(("nesting at %s is deeper than %d"):format(at_pointer(pointer_at(path, depth)), Json.depth_limit))
     end
     return converted
   end
   if active[id] == true then
-    return refuse("the table at " .. at_pointer(pointer) .. " contains itself")
+    return refuse("the table at " .. at_pointer(pointer_at(path, depth)) .. " contains itself")
   end
   local m = Json.members(t, GAPS)
-  local why = table_why(m, pointer, depth)
+  local why = table_why(m, path, depth)
   if why ~= "" then return refuse(why) end
   active[id] = true
   local result: Json.Value
   if m.layout == "array" then
-    local items, trouble = Check.items(v, m, pointer, depth, active, done, heights)
+    local items, trouble = Check.items(v, m, path, depth, active, done, heights)
     if items == nil then return nil, trouble end
     result = items
   else
-    local members, trouble = Check.members(v, m, pointer, depth, active, done, heights)
+    local members, trouble = Check.members(v, m, path, depth, active, done, heights)
     if members == nil then return nil, trouble end
     result = members
   end
   active[id] = nil
   done[id] = result
+  heights[id] = heights[""] or 1
   return result
 end
 
@@ -1117,7 +1139,7 @@ end
 ---     local decoded = Json.decode('{"tools": ["a", "b"]}')!
 ---     local value = Json.to_value(decoded)!
 function Json.to_value(value: any): (Json.Value) | (nil, Failure)
-  return Check.value(value, "", 1, {}, {}, {})
+  return Check.value(value, {}, 1, {}, {}, {})
 end
 
 --- `v` as an object where it is one, nil where it is not: missing, a scalar, [`Json.null`] or an array. It looks at `v`
@@ -1177,10 +1199,10 @@ function Json.to_object(value: any): ({string: Json.Value}) | (nil, Failure)
   local t = table_of(value)
   if t == nil then return refuse("expected a JSON object, got " .. kind(value)) end
   local m = Json.members(t, GAPS)
-  local why = table_why(m, "", 1)
+  local why = table_why(m, {}, 1)
   if why ~= "" then return refuse(why) end
   if m.layout ~= "object" then return refuse("expected a JSON object, got " .. kind(value)) end
-  return Check.members(value, m, "", 1, { [("%p"):format(t)] = true }, {}, {})
+  return Check.members(value, m, {}, 1, { [("%p"):format(t)] = true }, {}, {})
 end
 
 --- `value` as an array, a list of [`Json.Value`]: [`Json.to_value`]
@@ -1192,10 +1214,10 @@ function Json.to_array(value: any): ({Json.Value}) | (nil, Failure)
   local t = table_of(value)
   if t == nil then return refuse("expected a JSON array, got " .. kind(value)) end
   local m = Json.members(t, GAPS)
-  local why = table_why(m, "", 1)
+  local why = table_why(m, {}, 1)
   if why ~= "" then return refuse(why) end
   if m.layout ~= "array" then return refuse("expected a JSON array, got " .. kind(value)) end
-  return Check.items(value, m, "", 1, { [("%p"):format(t)] = true }, {}, {})
+  return Check.items(value, m, {}, 1, { [("%p"):format(t)] = true }, {}, {})
 end
 
 --- The highest position of an array whose members `m` are, holes and all.
@@ -1470,6 +1492,26 @@ function Json.from_pointer(value: any, text: string): (Json.Steps) | (nil, Failu
   end
 end
 
+--- The JSON Pointer of what the first `count` of `steps` reach from `value`.
+local function reached_by(value: any, steps: Json.Steps, count: integer): string
+  local at, parts: any, mut {string} = value, {}
+  for i = 1, count do
+    local step = Array.at(steps, i)
+    local t = table_of(at)
+    if t == nil then break end
+    if step is string then
+      parts[#parts + 1] = "/" .. Json.pointer_token(step)
+      at = t[step]
+    else
+      local position = step
+      if position < 0 then position = last_position(t) + 1 + position end
+      parts[#parts + 1] = "/" .. tostring(position - 1)
+      at = t[position]
+    end
+  end
+  return table.concat(parts)
+end
+
 --- The value `steps` reach in `value`. A negative position
 --- counts from the end. nil and a [`Failure`] naming, by its JSON Pointer,
 --- the first step that reaches nothing: a member or element not there,
@@ -1479,40 +1521,41 @@ end
 --- a [`Json.Value`]: a value `steps` reach that is none (a function, or a table with mixed keys) is refused.
 function Json.get(value: any, steps: Json.Steps): (Json.Value) | (nil, Failure)
   local at = value
-  local reached = ""
   for i, step in ipairs(steps) do
     local bad = bad_step(i, step)
     if bad ~= nil then return refuse(bad) end
     local t = table_of(at)
     if t == nil then
-      return refuse(("the value at %s is %s, not an array or object"):format(at_pointer(reached), kind(at)))
+      return refuse(("the value at %s is %s, not an array or object"):format(at_pointer(reached_by(value, steps, i - 1)), kind(at)))
+    end
+    if step is integer and step >= 1 and raw.is_array(t) then
+      at = t[step]
+      if at ~= nil then continue end
     end
     local shape = container(t)
     if step is string then
       if shape ~= "object" then
-        return refuse(("the value at %s is %s, not an object"):format(at_pointer(reached),
+        return refuse(("the value at %s is %s, not an object"):format(at_pointer(reached_by(value, steps, i - 1)),
           if shape == "array" then "an array" else "a table with mixed keys" end))
       end
-      reached = reached .. "/" .. Json.pointer_token(step)
       at = t[step]
     else
       if shape ~= "array" then
-        return refuse(("the value at %s is %s, not an array"):format(at_pointer(reached),
+        return refuse(("the value at %s is %s, not an array"):format(at_pointer(reached_by(value, steps, i - 1)),
           if shape == "object" then "an object" else "a table with mixed keys" end))
       end
       local position = step
       if position < 0 then position = last_position(t) + 1 + position end
       if position < 1 then
-        return refuse(("no element %s from the end at %s"):format(tostring(step):sub(2), at_pointer(reached)))
+        return refuse(("no element %s from the end at %s"):format(tostring(step):sub(2), at_pointer(reached_by(value, steps, i - 1))))
       end
-      reached = reached .. "/" .. tostring(position - 1)
       at = t[position]
     end
-    if at == nil then return refuse("no value at " .. at_pointer(reached)) end
+    if at == nil then return refuse("no value at " .. at_pointer(reached_by(value, steps, i))) end
   end
   local found = value_of(at)
   if found == nil and at ~= nil then
-    return refuse(("the value at %s is none JSON can hold"):format(at_pointer(reached)))
+    return refuse(("the value at %s is none JSON can hold"):format(at_pointer(reached_by(value, steps, #steps))))
   end
   if found == nil then return Json.null end
   return found
@@ -1955,28 +1998,14 @@ function Json.from_path(text: string): (Json.Steps) | (nil, Failure)
   return steps
 end
 
---- The children of the table `t`, in order, each with its step: an
---- array's elements by position, an object's members by name in byte
---- order; nil for a table with mixed keys.
-local function children(t: {any: any}): {Json.Match}? -- declared: key_type
+--- The steps to the children of the table `t`, in order; nil for a table with mixed keys.
+local function steps_under(t: {any: any}): {string | integer}? -- declared: key_type
   local m = Json.members(t, GAPS)
-  local out: mut {Json.Match} = {}
-  if m.layout == "array" or m.layout == "hole" then
-    if #m.keys > 0 then
-      for _, k in ipairs(m.keys) do
-        out[#out + 1] = { steps = { k }, value = t[k] }
-      end
-    else
-      for i = 1, m.extent do
-        if t[i] ~= nil then out[#out + 1] = { steps = { i }, value = t[i] } end
-      end
-    end
-  elseif m.layout == "object" then
-    for _, k in ipairs(m.keys) do
-      out[#out + 1] = { steps = { k }, value = t[k] }
-    end
-  else
-    return nil
+  if m.layout == "mixed" then return nil end
+  if m.layout == "object" or #m.keys > 0 then return m.keys end
+  local out: mut {string | integer} = {}
+  for i = 1, m.extent do
+    if t[i] ~= nil then out[#out + 1] = i end
   end
   return out
 end
@@ -2015,10 +2044,10 @@ local function apply(seg: Json.Segment, node: Json.Match, out: mut {Json.Match})
       end
     end
   else
-    local kids = children(t)
-    if kids == nil then return mixed_at(node.steps) end
-    for _, kid in ipairs(kids) do
-      table.insert(out, { steps = extended(node.steps, Array.at(kid.steps, 1)), value = kid.value })
+    local below = steps_under(t)
+    if below == nil then return mixed_at(node.steps) end
+    for _, step in ipairs(below) do
+      table.insert(out, { steps = extended(node.steps, step), value = t[step] })
     end
   end
   return true
@@ -2038,27 +2067,28 @@ end
 --- before its children and an array's in order, as RFC 9535 visits
 --- them; `depth` counts the levels walked, up to `limit`, and `walk` the
 --- values.
-local function descend(seg: Json.Segment, node: Json.Match, out: mut {Json.Match}, depth: integer,
+local function descend(seg: Json.Segment, value: any, path: mut {string | integer}, out: mut {Json.Match}, depth: integer,
                        limit: integer, walk: Walk): (true) | (nil, Failure)
   if walk.left <= 0 then
     return refuse("the query's descendant segments after the first walk more than " ..
         String.counted(walk.most, "value") .. " (max_walked)")
   end
   walk.left = walk.left - 1
-  local ok, why = apply(seg, node, out)
+  local ok, why = apply(seg, { steps = path, value = value }, out)
   if ok == nil then return nil, why end
-  local t = table_of(node.value)
+  local t = table_of(value)
   if t == nil then return true end
   if depth >= limit then
     return refuse("a value nests deeper than " .. String.counted(limit, "level") ..
-        " at " .. at_pointer(pointer_of(node.steps)) .. " (does it contain itself?)")
+        " at " .. at_pointer(pointer_of(path)) .. " (does it contain itself?)")
   end
-  local kids = children(t)
-  if kids == nil then return mixed_at(node.steps) end
-  for _, kid in ipairs(kids) do
-    local walked, trouble = descend(seg, { steps = extended(node.steps, Array.at(kid.steps, 1)), value = kid.value },
-      out, depth + 1, limit, walk)
+  local below = steps_under(t)
+  if below == nil then return mixed_at(path) end
+  for _, step in ipairs(below) do
+    path[#path + 1] = step
+    local walked, trouble = descend(seg, t[step], path, out, depth + 1, limit, walk)
     if walked == nil then return nil, trouble end
+    table.remove(path)
   end
   return true
 end
@@ -2091,7 +2121,7 @@ function Json.select(value: any, query: Json.Query, opts?: Json.SelectOptions): 
     local out: mut {Json.Match} = {}
     for _, node in ipairs(nodes) do
       if seg.descendant then
-        local ok, why = descend(seg, node, out, 0, limit, walk)
+        local ok, why = descend(seg, node.value, table.move(node.steps, 1, #node.steps, 1, {}), out, 0, limit, walk)
         if ok == nil then return nil, why end
       else
         local ok, why = apply(seg, node, out)

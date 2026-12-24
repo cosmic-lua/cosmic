@@ -1,0 +1,69 @@
+file: src/lobject.c
+note: throwaway: an integer's text is written digit by digit, not by snprintf; a float whose shortest text has 15 digits or fewer takes it, which is what %.15g writes.
+--- find
+static int tostringbuffFloat (lua_Number n, char *buff) {
+  /* first conversion */
+--- replace
+int luaO_integertext (char *buff, lua_Integer n) {
+  char digits[24];
+  int at = 24;
+  lua_Unsigned u = n < 0 ? 0u - l_castS2U(n) : l_castS2U(n);
+  do { digits[--at] = cast_char('0' + u % 10); u /= 10; } while (u != 0);
+  if (n < 0) digits[--at] = '-';
+  memcpy(buff, digits + at, cast_sizet(24 - at));
+  buff[24 - at] = '\0';
+  return 24 - at;
+}
+
+struct yyjson_val { uint64_t tag; union { uint64_t u; double f; } uni; };
+char *yyjson_write_number (const struct yyjson_val *val, char *buf);
+
+/* `n` as "%.15g" writes it, with ".0" where that looks like an integer; 0 where 15 digits do not say `n`. */
+static int shorttext (lua_Number n, char *buff) {
+  struct yyjson_val v;
+  char text[40], digits[24];
+  int count = 0, point = -1, exponent = 0, len = 0, i;
+  const char *s = text;
+  if (!(n - n == 0) || n == 0) return 0;
+  if (n > -1e9 && n < 1e9 && n == (lua_Number)(int)n) {
+    len = luaO_integertext(buff, (int)n);
+    buff[len++] = '.'; buff[len++] = '0';
+    return len;
+  }
+  v.tag = 4 | (2 << 3);
+  v.uni.f = n;
+  char *end = yyjson_write_number(&v, text);
+  if (end == NULL) return 0;
+  *end = '\0';
+  if (*s == '-') { buff[len++] = '-'; s++; }
+  for (; *s != '\0' && *s != 'e'; s++) {
+    if (*s == '.') { point = count; continue; }
+    if (count == 0 && *s == '0') { if (point >= 0) exponent--; continue; }
+    if (count >= 22) return 0;
+    digits[count++] = *s;
+  }
+  if (point < 0) point = count;
+  if (*s == 'e') exponent += atoi(s + 1);
+  /* the value is 0.d1d2... * 10^(point + exponent) */
+  exponent += point;
+  while (count > 1 && digits[count - 1] == '0') count--;
+  if (count > 15) return 0;
+  if (exponent - 1 < -4 || exponent - 1 >= 15) return 0;  /* the exponent form: left to snprintf */
+  if (exponent <= 0) {
+    buff[len++] = '0'; buff[len++] = '.';
+    for (i = exponent; i < 0; i++) buff[len++] = '0';
+    memcpy(buff + len, digits, cast_sizet(count));
+    return len + count;
+  }
+  for (i = 0; i < exponent; i++) buff[len++] = i < count ? digits[i] : '0';
+  buff[len++] = '.';
+  if (count <= exponent) buff[len++] = '0';
+  for (i = exponent; i < count; i++) buff[len++] = digits[i];
+  return len;
+}
+
+static int tostringbuffFloat (lua_Number n, char *buff) {
+  int quick = shorttext(n, buff);
+  if (quick > 0) return quick;
+  /* first conversion */
+--- end

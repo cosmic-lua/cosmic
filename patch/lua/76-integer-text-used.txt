@@ -1,0 +1,7 @@
+file: src/lobject.c
+note: throwaway
+--- find
+    len = lua_integer2str(buff, LUA_N2SBUFFSZ, ivalue(obj));
+--- replace
+    len = luaO_integertext(buff, ivalue(obj));
+--- end

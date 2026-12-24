@@ -41,7 +41,18 @@ end
 --- @param text string The text to read
 --- @return function(): string? The next line, or nil after the last
 function String.lines(text: string): function(): string?
-  return (text .. "\n"):gmatch("([^\n]*)\n")
+  local at: integer? = 1
+  return function(): string?
+    local from = at
+    if from == nil then return nil end
+    local newline = text:find("\n", from, true)
+    if newline == nil then
+      at = nil
+      return text:sub(from)
+    end
+    at = newline + 1
+    return text:sub(from, newline - 1)
+  end
 end
 
 --- `text` without the whitespace at either end: the ASCII bytes `%s`

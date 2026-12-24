@@ -1,0 +1,14 @@
+file: src/lstrlib.c
+note: throwaway
+--- find
+        case 'd': case 'i':
+          flags = L_FMTFLAGSI;
+--- replace
+        case 'd': case 'i':
+          if (form[2] == '\0') {
+            extern int luaO_integertext (char *buff, lua_Integer n);
+            nb = luaO_integertext(buff, luaL_checkinteger(L, arg));
+            break;
+          }
+          flags = L_FMTFLAGSI;
+--- end
