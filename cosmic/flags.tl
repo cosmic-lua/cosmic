@@ -394,9 +394,8 @@ end
 --- name given twice is returned once.
 ---
 ---     Flags.nearest("stauts", { "start", "status", "stash" })  -- => { "status" }
---- @param word string The word given
---- @param names {string} The names it could have been
---- @return {string} The near names, likeliest first
+---
+--- `names` are the names it could have been.
 function Flags.nearest(word: string, names: {string}): {string}
   local bare = word:gsub("^%-+", "")
   local reach = Distance.reach(bare)
@@ -439,9 +438,8 @@ end
 --- mean one of build, built?". "" when none is near.
 ---
 ---     Flags.meant("biuld", { "build", "test" })  -- => "; did you mean build?"
---- @param word string The word given
---- @param names {string} The names it could have been
---- @return string The ending, or ""
+---
+--- `names` are the names it could have been.
 function Flags.meant(word: string, names: {string}): string
   local found = Flags.nearest(word, names)
   if #found == 0 then
@@ -517,7 +515,11 @@ local function read(argv: {string}, from: integer, spec: {string:boolean | Flags
         error("flags: " .. name .. "'s default " .. default .. " is not a value it takes", 3)
       end
       for _, alias in ipairs(entry.aliases or {}) do
-        if not nameable(alias) or named[alias] ~= nil or alias == "-h" or alias == "--help" then
+        if alias == "-h" or alias == "--help" then
+          error("flags: " .. name .. "'s alias " .. alias .. " is kept for help, and is no alias: `Flags.dispatch` answers it, " ..
+              "and `Flags.asks_help` says whether a line that `Flags.parse` reads gives it", 3)
+        end
+        if not nameable(alias) or named[alias] ~= nil then
           error("flags: " .. name .. "'s alias " .. alias .. " is not an option of its own", 3)
         end
         named[alias] = name
@@ -714,11 +716,6 @@ end
 --- could reach ("--a=b"), raises, as does an [`Option`] whose `value` is
 --- "", and one whose `aliases`, `choices`, `integer` or `default` the
 --- [`Option`] fields' own text says raise.
---- @param argv {string} The command line: the words after the program's name, as typed
---- @param from integer The first slot to read
---- @param spec {string:boolean|Option} Each option, and whether it takes a value
---- @return Parsed | nil What the line held
---- @return Failure | nil Why it was refused: `tostring` gives the words
 function Flags.parse(argv: {string}, from: integer,
                      spec: {string:boolean | Flags.Option}): (Flags.Parsed) | (nil, Failure)
   return read(argv, from, spec, {})
@@ -986,9 +983,7 @@ end
 --- The options `spec` names, one line each as [`Flags.help`] lists them:
 --- indented two spaces, sorted, what each does in a column. "" when it
 --- names none. For help of another shape that still lists options the
---- same way.
---- @param spec {string:boolean|Option} The options
---- @return string The lines, without a newline after the last
+--- same way. Returns the lines, without a newline after the last.
 function Flags.options(spec: {string:boolean | Flags.Option}): string
   local rows = option_rows(spec)
   return table.concat(row_lines(rows, row_width(rows)), "\n")
@@ -1108,14 +1103,11 @@ end
 ---       prog count --jobs 8 --exclude 'output/**' src/*.tl
 ---                             each file's count, eight at once, leaving out the
 ---                             generated files
---- @param command Command The command to describe
---- @param name string What the usage line calls it: the program, and the
----   command's own word after it when it has one ("prog count"); not
----   empty, or this raises
---- @param width? integer The columns a line may reach, at least 1, or
----   this raises: an example's 80, and an option's and `about`'s
----   unbounded, when nil
---- @return string The help
+---
+--- `name` is what the usage line calls it: the program, and the command's own
+--- word after it when it has one ("prog count"); not empty, or this raises.
+--- `width` is the columns a line may reach, at least 1, or this raises: an
+--- example's 80, and an option's and `about`'s unbounded, when nil.
 function Flags.help(command: Flags.Command, name: string, width?: integer): string
   if name == "" then
     error("flags: help's name is empty", 2)
@@ -1182,12 +1174,9 @@ end
 --- The usage line of `command`, as its help's first line and every refusal's end give it ("usage: prog count
 --- [options] <file>"), or of the subcommand that `words` name, one level a word: "usage: prog time add <time>
 --- <duration>" for `Flags.usage(time, "prog time", { "add" })`. The walk stops at a word that names no
---- subcommand, and the line is then that of the last command reached.
---- @param command Command The command the words start from
---- @param name string What its usage line calls it: the program, and the command's own word after it when it
----   has one ("prog time"); not empty, or this raises
---- @param words? {string} The words that name its subcommands, outermost first; none when nil
---- @return string The usage line, with no newline
+--- subcommand, and the line is then that of the last command reached. `name` is what its usage line calls it:
+--- the program, and the command's own word after it when it has one ("prog time"); not empty, or this raises.
+--- `words` are the words that name its subcommands, outermost first; none when nil.
 function Flags.usage(command: Flags.Command, name: string, words?: {string}): string
   if name == "" then
     error("flags: usage's name is empty", 2)
@@ -1213,9 +1202,8 @@ end
 ---     A device is paired with once. ...
 ---
 ---     see also: pair, unpair
---- @param topic Topic The topic
---- @param name string The word `help` takes for it; not empty, or this raises
---- @return string The page
+---
+--- `name` is the word `help` takes for it; not empty, or this raises.
 function Flags.topic_help(topic: Flags.Topic, name: string): string
   if name == "" then
     error("flags: a topic's name is empty", 2)
@@ -1263,10 +1251,8 @@ end
 ---       globs    How a file is named by a pattern.
 ---
 ---     `prog help <command or topic>` says more.
---- @param program string What the help calls the program
---- @param commands {string:Command} Each command, by the word that names it
---- @param documented? Documented What the help says beyond the commands
---- @return string The help, without a newline after the last line
+---
+--- Returns the help, without a newline after the last line.
 function Flags.program_help(program: string, commands: {string:Flags.Command},
                             documented?: Flags.Documented): string
   local wrap = documented and documented.width
@@ -1374,10 +1360,6 @@ end
 --- an option's value would go, which [`Flags.parse`] refuses anyway. For
 --- a program that reads its own line, as [`Flags.dispatch`] does not:
 --- its refusals and its help are then the same rule's.
---- @param argv {string} The command line
---- @param from integer The first slot to read
---- @param spec {string:boolean|Option} The options the command names
---- @return boolean Whether help was asked for
 function Flags.asks_help(argv: {string}, from: integer,
                          spec: {string:boolean | Flags.Option}): boolean
   local slot = from
@@ -1642,16 +1624,9 @@ end
 ---     if ran == nil then local _, _ = Fs.stderr:write("prog: " .. tostring(why) .. "\n") return 2 end
 ---     if ran.help ~= "" then print(ran.help) end
 ---     return ran.code
---- @param argv {string} The command line
---- @param from integer The slot holding the command
---- @param commands {string:Command} Each command, by the word that names it
---- @param program string What help calls the program ("prog" in `prog build
----   --help`): not read from `argv`, which holds the words after the program's
----   name
---- @param documented Documented | nil Where the program's documentation is and how its help is ordered; nil for a
----   program whose help comes from its commands' records alone
---- @return Dispatched | nil What the command returned, or the help
---- @return Failure | nil Why nothing ran: `tostring` gives the words
+---
+--- `program` is what help calls the program ("prog" in `prog build --help`): not read from `argv`, which holds
+--- the words after the program's name.
 function Flags.dispatch(argv: {string}, from: integer,
                         commands: {string:Flags.Command}, program: string,
                         documented?: Flags.Documented): (Flags.Dispatched) | (nil, Failure)
@@ -1927,12 +1902,8 @@ end
 ---     end
 ---     -- prog biuld => prog: no such command: biuld; did you mean build?
 ---     --               prog: `prog help` lists the commands.
---- @param argv {string} The command line
---- @param commands {string:Command} Each command, by the word that names it
---- @param program string What help calls the program
---- @param documented Documented | nil As [`Flags.dispatch`] takes it
---- @param to Io | nil Where it writes
---- @return integer The exit status
+---
+--- `documented`: as [`Flags.dispatch`] takes it.
 function Flags.main(argv: {string}, commands: {string:Flags.Command}, program: string,
                     documented?: Flags.Documented, to?: Flags.Io): integer
   local streams = to or Flags.std_io()
@@ -1959,8 +1930,6 @@ end
 ---
 ---     local streams = Flags.std_io(function(line: string): string return "prog: " .. line end)
 ---     streams.err("no such file") -- prog: no such file
---- @param said function | nil How a line on `err` is worded; as it is where nil
---- @return Flags.Io The streams
 function Flags.std_io(said?: function(line: string): string): Flags.Io
   return {
     out = function(line: string)
@@ -1978,8 +1947,6 @@ end
 ---
 ---     local ends = Flags.verdicts(Flags.std_io().err)
 ---     return ends.refused("give one path") -- 2
---- @param err function Where why is said
---- @return Flags.Verdicts The three
 function Flags.verdicts(err: function(line: string)): Flags.Verdicts
   return {
     failed = function(why: string): integer
@@ -2003,10 +1970,8 @@ end
 ---
 ---     local refuse = Flags.refuser(command, "prog", Flags.std_io().err)
 ---     return refuse("give one path", "count") -- give one path; usage: prog count [options] <file>...
---- @param command Command The command whose usage line ends each refusal
---- @param name string The words it is called as; not empty, or a refusal raises
---- @param err function Where the refusal is said
---- @return function The refusal: says why and the usage line, and returns 2
+---
+--- `name` is the words it is called as; not empty, or a refusal raises.
 function Flags.refuser(command: Flags.Command, name: string, err: function(line: string)):
     function(why: string, ...: string): integer
   return function(why: string, ...: string): integer
@@ -2033,9 +1998,6 @@ end
 --- `close` ([`Stream.open`]).
 ---
 ---     local reader, why = Flags.reader(parsed.words[1] or "-")
---- @param path string The file, or "-"
---- @return Stream.Reader | nil The bytes, to read
---- @return Failure Why there is none, naming the file
 function Flags.reader(path: string): (Stream.Reader) | (nil, Failure)
   local streams = require("cosmic.stream")
   if path ~= "-" then return streams.open(path) end
@@ -2051,9 +2013,6 @@ end
 ---
 ---     local text, why = Flags.read(parsed.values["--key"])
 ---     -- cosmic tool --key - < key.pem: the key from standard input
---- @param path string The file, or "-"
---- @return string | nil The bytes
---- @return Failure Why there are none
 function Flags.read(path: string): (string) | (nil, Failure)
   if path ~= "-" then return Fs.read(path) end
   local reader, why = Flags.reader(path)
@@ -2065,12 +2024,8 @@ end
 
 --- Writes `data` whole to the file `path` names, through [`Fs.write_output`] (a new file is renamed into
 --- place once complete, standard output or a device is written in place), or to standard output for
---- "-". Nil and why, naming the file, when the bytes did not all go.
---- @param path string The file, or "-"
---- @param data string The bytes
---- @param mode integer | nil The file's mode, as [`Fs.write_output`] takes it: nil keeps a replaced file's, less the umask
---- @return true | nil True when they all went
---- @return Failure Why they did not
+--- "-". Nil and why, naming the file, when the bytes did not all go. `mode` is the file's mode, as
+--- [`Fs.write_output`] takes it: nil keeps a replaced file's, less the umask. Returns true when they all went.
 function Flags.write(path: string, data: string, mode?: integer): (true) | (nil, Failure)
   if path ~= "-" then return Fs.write_output(path, data, mode) end
   local wrote, why = Fs.stdout:write(data)
@@ -2094,11 +2049,9 @@ end
 ---     if spool == nil then return undone(trouble) end
 ---     local _ <close> = spool
 ---     open(spool.path)
---- @param bytes string What the file holds
---- @param name string The file's name, which a message that names the file shows
---- @param mode integer | nil The file's mode, as [`Fs.write`] takes it (0755 for an executable)
---- @return Flags.Spool | nil The file, or nil when it could not be written
---- @return Failure Why not, when there is no file
+---
+--- `name` is the file's name, which a message that names the file shows. `mode` is the file's mode, as
+--- [`Fs.write`] takes it (0755 for an executable).
 function Flags.spool(bytes: string, name: string, mode?: integer): (Flags.Spool) | (nil, Failure)
   local dir, dir_why = Fs.mkdtemp("cosmic-stdin-")
   if dir == nil then return nil, unspooled(dir_why) end
@@ -2116,9 +2069,8 @@ end
 --- read standard input, which is read once; give one of them a file". "" when at most one does.
 ---
 ---     local why = Flags.one_stdin(parsed.values, { "--account", "--key" })
---- @param values {string:string} The paths the line gives, by how a refusal names each ("--key")
---- @param names {string} The names of `values` that are read as files; one `values` lacks is skipped
---- @return string The refusal, or ""
+---
+--- `names` are the names of `values` that are read as files; one `values` lacks is skipped.
 function Flags.one_stdin(values: {string:string}, names: {string}): string
   local named: mut {string} = {}
   for _, name in ipairs(names) do

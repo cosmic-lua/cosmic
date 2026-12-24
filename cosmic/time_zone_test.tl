@@ -224,14 +224,11 @@ local function test_a_zone_made_by_hand_is_refused()
   assert(not formatted and tostring(format_err):find("not a zone", 1, true) ~= nil, tostring(format_err))
 end
 
---- An empty name is no name a caller could mean: it raises, where any other
---- name that names no zone gets nil and why. Text that may name
---- nothing (a TZ of `:posix/`) is refused, not raised, as every zone read
---- from text is.
-local function test_an_empty_zone_name_raises()
-  local ok, why: boolean, any = pcall(function() local _, _ = Time.zone("") end)
-  assert(not ok and tostring(why):find("time: the zone name is empty", 1, true) ~= nil, tostring(why))
-  assert(tostring(why):find("time_zone_test", 1, true), "blames the caller: " .. tostring(why))
+--- An empty name, as `--tz ""` gives one, is refused with why, as any other name that names no zone is, and so is text
+--- that may name nothing (a TZ of `:posix/`).
+local function test_an_empty_zone_name_is_refused()
+  local none, why = Time.zone("")
+  assert(none == nil and tostring(why) == "time: the zone name is empty", tostring(why))
   local from_text, local_why = Time.local_zone({ tz = ":posix/" })
   assert(from_text == nil and tostring(local_why):find("the zone name is empty", 1, true) ~= nil, tostring(local_why))
 end

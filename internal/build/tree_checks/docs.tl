@@ -111,8 +111,8 @@ end
 ---
 --- A member is found by text, not by resolving the name: `type Any = Name`
 --- in the returned record's body, a nested declaration there, or
---- `Record.Name = ...`.
---- @param files where given, the files (paths from the tree's root) whose modules are checked
+--- `Record.Name = ...`. `files`, where given, is the files (paths from the
+--- tree's root) whose modules are checked.
 function tree_docs.unnamed_types(db: Build, files?: {string: boolean}): {string}
   local named, values = among("d.file", files)
   local rows, trouble = db:rows(
@@ -466,9 +466,9 @@ local doc_rules: {DocRule} = {
 --- what a caller can rely on. The paths refused are `internal/build/`, a
 --- `internal.build.<module>` the tree has, `core/`, `internal.cosmic`,
 --- `internal/cosmic/`, `vendor/` and a C file's name (`foo.c`, not a
---- header in angle brackets). `build.zig` is a file name, not a module.
---- @param files where given, the files (paths from the tree's root) whose docs are checked, as a run of `cosmic fix` over
----   some paths checks them: no word is said of an exemption, since the files not named may match it
+--- header in angle brackets). `build.zig` is a file name, not a module. `files`, where given, is the files (paths
+--- from the tree's root) whose docs are checked, as a run of `cosmic fix` over some paths checks them: no word is
+--- said of an exemption, since the files not named may match it.
 function tree_docs.public_docs(db: Build, excused?: {string: string}, files?: {string: boolean}): {string}
   excused = excused or doc_exempt
   local named, values = among("d.file", files)

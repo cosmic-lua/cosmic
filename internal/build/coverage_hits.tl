@@ -24,7 +24,6 @@ end
 --- path, in the form [`cosmic.coverage`]'s `stop` returns: reads only, so
 --- the window is as it was.
 --- Empty when none is open.
---- @return Hits Every line hit so far
 function coverage_hits.snapshot(): NativeCoverage.Hits
   return native.snapshot()
 end

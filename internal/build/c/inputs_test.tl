@@ -4,7 +4,7 @@ local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
 local inputs = require("internal.build.c.inputs")
 
-Test.policy{}
+Test.policy{ grants = { { path = "core", letters = "r" }, { path = "vendor/wuffs", letters = "r" } } }
 
 --- Writes `files` (by name) under `dir`.
 local function write(dir: string, files: {string: string})
@@ -173,4 +173,35 @@ local function test_a_backslash_continued_directive_is_one_line(tmp: string)
   assert(before ~= nil)
   write(tmp, { ["a.h"] = "int b;\n" })
   assert(key_of(tmp) ~= before)
+end
+
+--- Words of a `//` line name no header and define no macro: the source of Wuffs says "those who #include the" and "unless you
+--- #define the" in comments, which left each file that includes it with no key.
+local function test_a_directive_in_a_line_comment_is_not_read(tmp: string)
+  write(tmp, { ["main.c"] = "// #include the \"x\" file\n  // unless you #define the\n// macro\nint x;\n// #include_next <a.h>\n" })
+  assert(key_of(tmp) ~= nil)
+  -- Each of these lines has a directive the compiler reads.
+  for _, text in ipairs({ '/*\n// */ #include "a.h"\n', '// c\r#include "a.h"\n', '// c\n#include "a.h"\n', '#include "a.h" // c\n' }) do
+    write(tmp, { ["main.c"] = text, ["a.h"] = "int a;\n" })
+    local before = key_of(tmp)
+    assert(before ~= nil)
+    write(tmp, { ["a.h"] = "int b;\n" })
+    assert(key_of(tmp) ~= before, "a header was not read: " .. text)
+  end
+end
+
+--- A file with no key is compiled again by each check of the tree, with nothing said of it.
+local function test_each_c_file_of_the_core_has_a_key()
+  local root = assert(Fs.absolute("."))
+  local words = { "zig", "cc" }
+  local reader = inputs.reader(root, { root .. "/core", root .. "/vendor/wuffs/release/c" }, words)
+  local count = 0
+  for _, name in ipairs(assert(Fs.list("core"))) do
+    if name:find("%.c$") ~= nil then
+      count = count + 1
+      local key, _ = inputs.key(reader, root .. "/core/" .. name, words, "zig-1")
+      assert(key ~= nil, "core/" .. name .. " has no key")
+    end
+  end
+  assert(count > 0, "core/ holds no C file")
 end

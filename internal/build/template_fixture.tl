@@ -74,10 +74,10 @@ local function untyped(value: any): any
 end
 
 --- Loads the module `path` of `modules`, the Lua of each module by its import path. Raises when a module is not there or
---- does not load, or `path` exports no `render`; a module that does not load is named with its text.
---- @param given the modules of the core a module may require, by import path: [`cosmic.html`] and
---- [`cosmic.template.slots`] by default, or stand-ins for them
---- @param globals the globals a module may read (all of them by default): it finds any other but `require` nil
+--- does not load, or `path` exports no `render`; a module that does not load is named with its text. `given` is the
+--- modules of the core a module may require, by import path: [`cosmic.html`] and [`cosmic.template.slots`] by
+--- default, or stand-ins for them. `globals` are the globals a module may read (all of them by default): it finds any
+--- other but `require` nil.
 function template_fixture.load(modules: {string: string}, path: string, given?: any, globals?: {string}): template_fixture.Module
   local core = if given ~= nil then given else untyped({ ["cosmic.html"] = Html, ["cosmic.template.slots"] = Slots }) end
   local render, required = load_module(modules, path, core, globals)

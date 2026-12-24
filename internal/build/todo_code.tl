@@ -69,14 +69,11 @@ local function normal(text: string): string
 end
 
 --- The key of a TODO, before repeats are numbered.
---- @param path the file
---- @param text the TODO's text
 function Code.key(path: string, text: string): string
   return path .. "#" .. Hash.hex_sha256(normal(text)):sub(1, 10)
 end
 
 --- Rows, with keys, from TODOs in file and line order.
---- @param found the TODOs
 function Code.rows(found: {Code.Source}): {Code.Row}
   local rows: mut {Code.Row} = {}
   local bases: mut {string} = {}
@@ -162,9 +159,8 @@ end
 --- The TODOs whose path or text has every one of `words`, case aside. A
 --- word `path:line`, whose path is a TODO's file, keeps only the TODO
 --- that holds the line ([`at_lines`]); several such words keep each one's.
---- @param rows the TODOs
---- @param words the words; none keeps every row
---- @param pattern a Lua pattern the path must match, or nil
+--- `words` are the words; none keeps every row. `pattern` is a Lua pattern
+--- the path must match, or nil.
 function Code.match(rows: {Code.Row}, words: {string}, pattern: string?): {Code.Row}
   local starts, rest, named = at_lines(rows, words)
   local out: mut {Code.Row} = {}
@@ -184,7 +180,6 @@ function Code.match(rows: {Code.Row}, words: {string}, pattern: string?): {Code.
 end
 
 --- Whether a TODO waits on the pin, a prerelease or a release.
---- @param row the TODO
 function Code.pinned(row: Code.Row): boolean
   local text = row.text:lower()
   return text:find("%f[%a]pin%f[%A]") ~= nil or text:find("prerelease", 1, true) ~= nil or
@@ -193,9 +188,7 @@ end
 
 --- The rows a listing keeps: with `logged`, those an item tracks; with
 --- `unlogged`, those none tracks; with `pin`, those that wait on the pin.
---- @param rows the TODOs
---- @param tracked the title of the item that tracks each key
---- @param only which rows to keep
+--- `tracked` is the title of the item that tracks each key.
 function Code.only(rows: {Code.Row}, tracked: {string: string}, only: Code.Only): {Code.Row}
   local out: mut {Code.Row} = {}
   for _, row in ipairs(rows) do
@@ -209,7 +202,6 @@ function Code.only(rows: {Code.Row}, tracked: {string: string}, only: Code.Only)
 end
 
 --- The rows oldest first, by date; rows with no date come last.
---- @param rows the TODOs
 function Code.oldest(rows: {Code.Row}): {Code.Row}
   local out: mut {Code.Row} = {}
   for _, row in ipairs(rows) do
@@ -235,9 +227,8 @@ local function short(text: string, most: integer): string
 end
 
 --- One line for a TODO: `path:line date commit [item T] text {key}`.
---- @param row the TODO
---- @param title the title of the item that tracks it, or nil
---- @param most the most bytes of text shown
+--- `title` is the title of the item that tracks it, or nil. `most` is
+--- the most bytes of text shown.
 function Code.line(row: Code.Row, title: string?, most: integer): string
   local stamp = (if row.date ~= "" then " " .. row.date .. " " .. row.commit
     elseif row.commit ~= "" then " ? " .. row.commit else "" end)
@@ -246,8 +237,6 @@ function Code.line(row: Code.Row, title: string?, most: integer): string
 end
 
 --- The row with `key`, or nil.
---- @param rows the TODOs
---- @param key the key
 function Code.find(rows: {Code.Row}, key: string): Code.Row?
   for _, row in ipairs(rows) do
     if row.key == key then return row end
@@ -277,12 +266,10 @@ local OTHER_FILE_MARGIN = 0.1
 --- What the tree says about a key an item holds. A TODO is found under its
 --- key; else reading like the item's text in its own file ("changed"); else
 --- with the same text in another file (a moved file: "moved"); else reading
---- closer still like it in one other file ("changed").
---- @param rows the TODOs
---- @param key the key
---- @param alike the word-share function of two texts, 0 to 1
---- @param said the text the item holds, to find a changed TODO; "" for none
---- @param taken keys other items hold, which are never this item's TODO; nil for none
+--- closer still like it in one other file ("changed"). `alike` is the word-share
+--- function of two texts, 0 to 1. `said` is the text the item holds, to find a
+--- changed TODO; "" for none. `taken`: keys other items hold, which are never this
+--- item's TODO; nil for none.
 function Code.state(rows: {Code.Row}, key: string, alike: function(string, string): number, said: string,
                     taken?: {string: boolean}): Code.Found
   local row = Code.find(rows, key)
@@ -357,7 +344,6 @@ function Code.state(rows: {Code.Row}, key: string, alike: function(string, strin
 end
 
 --- A draft's `what` from a TODO: its text, cut to fit.
---- @param row the TODO
 function Code.what(row: Code.Row): string
   local text = row.text
   if #text < 40 then text = "The TODO in " .. row.path .. " says: " .. text end

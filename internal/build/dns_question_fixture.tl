@@ -14,8 +14,6 @@ local record dns_question_fixture
 end
 
 --- The question of a DNS `query`: its name, its type and where it ends.
---- @param query the bytes of a query of one question
---- @return what it asks
 function dns_question_fixture.question(query: string): dns_question_fixture.Asked
   local labels: mut {string} = {}
   local at = 13

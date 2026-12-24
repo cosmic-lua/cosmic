@@ -756,9 +756,7 @@ end
 --- the `platform` class a platform never has gets `na` without a probe;
 --- any other asks its probe, once per `host`, and gets `present` with
 --- its key text, or `skipped`. Raises where a probe cannot tell.
---- @param names requirements as written
---- @param entries the table to read in place of the real one, for a test
---- @return the outcome of each
+--- `entries` is the table to read in place of the real one, for a test.
 function host_requires.answer(host: host_requires.Host, names: {string},
                               entries?: {string: host_requires.Entry}): {host_requires.Answer}
   local out: mut {host_requires.Answer} = {}

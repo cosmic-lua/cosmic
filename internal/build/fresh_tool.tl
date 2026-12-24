@@ -106,8 +106,8 @@ end
 --- ([`work.tool_read_unwritten`]), no lock is taken or waited for and nothing is rebuilt. Nil for a release or a
 --- copy of a tool, which record no checkout ([`tree.checkout`]), and where the tool stands as the database
 --- records it. Where the database cannot say (it is missing, of another schema, or the tool moved on), the tool may
---- be stale, and the note says "may".
---- @param seen how a test has the check see the running tool ([`fresh_tool.Seen`])
+--- be stale, and the note says "may". `seen` is how a test has the check see the running tool
+--- ([`fresh_tool.Seen`]).
 function fresh_tool.stale_note(seen?: fresh_tool.Seen): string?
   local home = fresh_tool.checkout(seen)
   if home == nil then return nil end

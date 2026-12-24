@@ -1,4 +1,4 @@
-/* Streaming compression codecs: deflate, zlib and gzip (written by miniz,
+/* Streaming compression codecs: deflate, zlib and gzip (written by core/deflate.c,
  * read by Wuffs), zstd's encoder and decoder, and Wuffs' xz and bzip2
  * decoders, as userdata "stream" objects a caller feeds chunks into. */
 

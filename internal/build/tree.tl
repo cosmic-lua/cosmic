@@ -109,8 +109,8 @@ end
 --- root cannot be read or the tool cannot be held to it: a tool in the build directory of `root` that records
 --- another root, or none, is cosmic's own tool of a tree it was not built from, and no command goes on as if the
 --- tree were a project. So is such a tool built from this root where the root has no `core/`. A tool outside the
---- build directory is a project's tool, a release among them: it is built from no checkout.
---- @param executable the path the tool was started as, or nil for this process's ([`tree.own_tool`])
+--- build directory is a project's tool, a release among them: it is built from no checkout. `executable` is the
+--- path the tool was started as, or nil for this process's ([`tree.own_tool`]).
 function tree.standing_of(root: string, built: string?, executable?: string): tree.Standing?, string
   local here, trouble = tree.built_from(root)
   if here == nil then return nil, trouble end
@@ -118,9 +118,9 @@ function tree.standing_of(root: string, built: string?, executable?: string): tr
 end
 
 --- What `root` is to the running tool: [`tree.standing_of`] for the [`built_from`] the binary carries
---- ([`cosmic.store.meta`]), or `carried` where a test gives another.
---- @param carried the tool's [`built_from`], or nil to read the binary's
---- @param executable the path the tool was started as, or nil for this process's
+--- ([`cosmic.store.meta`]), or `carried` where a test gives another. `carried` is the tool's
+--- [`built_from`], or nil to read the binary's. `executable` is the path the tool was started as, or
+--- nil for this process's.
 function tree.standing(root: string, carried?: string, executable?: string): tree.Standing?, string
   local built = carried
   if built == nil then built = Store.meta("built_from") end
@@ -134,9 +134,9 @@ end
 --- tool, which runs on in a project as it is: a release, which records no
 --- checkout; a copy run from outside the checkout's build directory, which
 --- a rebuild would not replace; a process that cannot see that directory,
---- as a sandboxed one.
---- @param built the tool's [`built_from`], nil for one that records none
---- @param executable the path the tool was started as, or nil for this process's
+--- as a sandboxed one. `built` is the tool's [`built_from`], nil for one that
+--- records none. `executable` is the path the tool was started as, or nil for
+--- this process's.
 function tree.checkout(built: string?, executable?: string): tree.Standing?
   if built == nil then return nil end
   local own, _ = tree.own_tool(built, executable)

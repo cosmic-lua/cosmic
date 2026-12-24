@@ -31,6 +31,7 @@ local analysis_schema = require("internal.build.analysis_schema")
 local work_schema = require("internal.build.work_schema")
 local type Database = work_schema.Database
 local todo_scan = require("internal.build.todo_scan")
+local file_time = require("internal.build.file_time")
 local gen_syscalls = require("internal.build.gen_syscalls")
 local bind = require("internal.build.bind")
 local link_files = require("internal.build.link_files")
@@ -253,7 +254,7 @@ function work.holding(path: string): string
     seen.named = named
     local marked, _ = sys.stat(holder_file(path))
     if marked ~= nil then
-      seen.age_ns = Clock.now_ns() - (marked.mtime * Clock.seconds(1) + marked.mtime_ns)
+      seen.age_ns = Clock.now_ns() - file_time.ns(marked.mtime, marked.mtime_ns)
     end
   end
   return work.holder_line(path, seen)
@@ -954,8 +955,8 @@ local STAT_COLUMNS <const> = "ifnull(size, 0), ifnull(mtime_ns, -1), ifnull(ctim
 --- cells are compared as they are read: a tree has thousands of rows, and every start of the tool in one asks this.
 local function stands(row: Sqlite.Row, st: sys.Stat): boolean
   local ctime_ns = st.ctime_ns
-  return st.size == row:integer(2) and st.mtime * 1000000000 + st.mtime_ns == row:integer(3) and
-    ctime_ns ~= nil and st.ctime * 1000000000 + ctime_ns == row:integer(4) and -- checked: compare_disjoint
+  return st.size == row:integer(2) and file_time.ns(st.mtime, st.mtime_ns) == row:integer(3) and
+    ctime_ns ~= nil and file_time.ns(st.ctime, ctime_ns) == row:integer(4) and -- checked: compare_disjoint
     st.ino == row:integer(5) and st.dev == row:integer(6)
 end
 
@@ -1140,7 +1141,7 @@ local function put_row(put: Sqlite.Statement, file: string, st: sys.Stat,
                        data: string, sha256: string, kind?: string): boolean, string
   local changed: Sqlite.Param = Sqlite.NULL
   if settled and st.ctime_ns ~= nil then -- checked: compare_disjoint
-    changed = Clock.seconds(st.ctime) + st.ctime_ns
+    changed = file_time.ns(st.ctime, st.ctime_ns)
   end
   local tag: Sqlite.Param = Sqlite.NULL
   if kind ~= nil then tag = kind end
@@ -1553,9 +1554,9 @@ local function staging(db: Database, root: string, own_tree: boolean, handle?: w
           end
           continue
         end
-        local mtime_ns = Clock.seconds(stat.mtime) + stat.mtime_ns
+        local mtime_ns = file_time.ns(stat.mtime, stat.mtime_ns)
         local settled = stat.ctime_ns ~= nil and -- checked: compare_disjoint
-          math.max(mtime_ns, Clock.seconds(stat.ctime) + stat.ctime_ns) < now - settle_ns
+          math.max(mtime_ns, file_time.ns(stat.ctime, stat.ctime_ns)) < now - settle_ns
         -- At most the size the stat saw: a file that grows while it is
         -- read (a strace log in the tree, written as this run reads)
         -- is staged as it stood at the stat, not read without end.
@@ -1620,8 +1621,8 @@ local function staging(db: Database, root: string, own_tree: boolean, handle?: w
       return nil, tostring(prepare_trouble)
     end
     for path, st in pairs(discovery) do
-      local mtime_ns = Clock.seconds(st.mtime) + st.mtime_ns
-      local ctime_ns = if st.ctime_ns ~= nil then Clock.seconds(st.ctime) + st.ctime_ns else nil end -- checked: compare_disjoint
+      local mtime_ns = file_time.ns(st.mtime, st.mtime_ns)
+      local ctime_ns = if st.ctime_ns ~= nil then file_time.ns(st.ctime, st.ctime_ns) else nil end -- checked: compare_disjoint
       local settled = ctime_ns ~= nil and math.max(mtime_ns, ctime_ns) < now - settle_ns
       local saved, why = discovery_put:run({ path, st.size, if settled then mtime_ns else Sqlite.NULL end,
         if settled then ctime_ns or 0 else Sqlite.NULL end, st.ino, st.dev })
@@ -1680,10 +1681,9 @@ end
 ---
 --- The walk goes where `cosmic fix` looks for links, too
 --- ([`link_files.skipper`]): what only that walk reaches (doc/'s prose,
---- `.claude/`) is staged into `linked` alone.
---- @param standing what `root` is to the running tool, which the handle
----   keeps. Whether it is cosmic's own tree decides which files are the
----   tool's sources, and so is a part of what a stage reads.
+--- `.claude/`) is staged into `linked` alone. `standing` is what `root` is to the running tool, which the
+--- handle keeps. Whether it is cosmic's own tree decides which files are the tool's sources, and so is a
+--- part of what a stage reads.
 function work.stage(handle: work.Handle, standing: tree.Standing): work.Staged?, string
   handle.standing = standing
   return staging(handle.db, handle.root, standing.own, handle)
@@ -1695,8 +1695,8 @@ end
 --- the write lock ([`cmd/cosmic/dispatch.tl`]): what that run last committed, where it stands as the tree does, is what a
 --- stage of its own would leave, so the run need not wait for the lock to know whether its projection holds. The
 --- database is opened as [`work.tool_read_unwritten`] opens it. Nil and why where it is missing, of another
---- schema, or a stage would write any row; the caller closes the database.
---- @param standing what `root` is to the running tool ([`work.stage`])
+--- schema, or a stage would write any row; the caller closes the database. `standing` is what `root` is to the
+--- running tool ([`work.stage`]).
 function work.settled_read(root: string, standing: tree.Standing): Database?, string
   local directory, _ = build_paths.optional(root)
   if directory == nil then return nil, "no build directory" end

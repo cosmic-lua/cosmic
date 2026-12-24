@@ -28,9 +28,6 @@ end
 --- [`Web.abort`] raised by a middleware or by what is below it becomes a
 --- response at that layer, so the middleware outside it sees the error
 --- page as a response (any other raise passes through).
---- @param stack {Types.Middleware} The middleware, outermost first
---- @param handler Types.Handler The handler they wrap
---- @return Types.Handler The wrapped handler
 function Middleware.compose(stack: {Types.Middleware}, handler: Types.Handler): Types.Handler
   local composed = handler
   for i = #stack, 1, -1 do
@@ -41,9 +38,8 @@ function Middleware.compose(stack: {Types.Middleware}, handler: Types.Handler): 
   return composed
 end
 
---- A sink that writes each line to standard error under `name`.
---- @param name string | nil The program's name ("web" by default)
---- @return Types.Sink The sink
+--- A sink that writes each line to standard error under `name`. `name`
+--- is the program's name ("web" by default).
 function Middleware.stderr_sink(name?: string): Types.Sink
   local logger = Log.new(name or "web")
   return { line = function(_self: Types.Sink, text: string) logger:complain(text) end }
@@ -69,8 +65,6 @@ end
 --- `GET /items/42 200 3ms 1.2KB client=127.0.0.1`. The query string is
 --- left out unless `log_query` asks for it. It sits where the app puts it,
 --- first to time and see everything, including the router's 404s.
---- @param opts AccessLogOptions | nil What to log and where
---- @return Types.Middleware The middleware
 function Middleware.access_log(opts?: Middleware.AccessLogOptions): Types.Middleware
   opts = opts or {}
   return function(inner: Types.Handler): Types.Handler

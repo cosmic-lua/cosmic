@@ -357,8 +357,8 @@ end
 --- run as a build does: `cosmic fix`, which stages and compiles the
 --- directory to check it whatever it holds (`internal.build.fix.spill`), so
 --- that what its links name is the tree as it stands rather than
---- whatever an earlier `cosmic test` left.
---- @param carried the `built_from` the tool carries, as [`tree.standing`] takes it
+--- whatever an earlier `cosmic test` left. `carried` is the `built_from` the tool
+--- carries, as [`tree.standing`] takes it.
 function rebuild.here(verb: string, start?: boolean, root?: string, carried?: string): boolean, string
   local at = root
   if at == nil then

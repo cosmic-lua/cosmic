@@ -32,8 +32,6 @@ local record Request
 end
 
 --- A key for a typed value of the request or the app: see [`Web.key`].
---- @param name string The name, for messages
---- @return Types.Key<T> The key
 function Request.key<T>(name: string): Types.Key<T>
   if type(name) ~= "string" or name == "" then
     error("web: key takes a name", 2)
@@ -49,8 +47,6 @@ local QUERY: Types.Key<Url.Query> = Request.key("query")
 --- leading zero), or an IPv6 literal in brackets, then optionally ":" and a port of
 --- one to five digits, 65535 at most. Nothing else is a host, so what
 --- follows a host cannot smuggle in userinfo or a path (`good.com:@evil.com`).
---- @param value string The header's value
---- @return Request.HostPort | nil The host and port, nil where `value` is neither
 function Request.parse_host(value: string): Request.HostPort?
   local lower = value:lower()
   local host, tail: string, string
@@ -80,9 +76,7 @@ end
 --- [`Types.AppSpec.trusted_hosts`] as [`Web.app`] keeps them: at any
 --- port, and for `"loopback"`, any name of this machine
 --- ([`Url.loopback`]). A header that is not `host[:port]` whole names none.
---- @param hosts {string} The trusted hosts, lowercase
---- @param value string | nil The Host header
---- @return boolean Whether it names one of them
+--- `hosts` is the trusted hosts, lowercase.
 function Request.trusts_host(hosts: {string}, value?: string): boolean
   local named = if value ~= nil then Request.parse_host(value) else nil end
   if named == nil then return false end
@@ -234,9 +228,7 @@ end
 --- The peers `list` names, an app's [`Types.AppSpec.trusted_proxy`]: false
 --- for none (nil, `false` or an empty list), or nil and a Failure for a `list`
 --- that is no list (`true`) or holds an entry of none of the forms it
---- describes.
---- @param list {string} | boolean | nil The entries. A Lua caller may pass
---- a boolean.
+--- describes. `list` is the entries. A Lua caller may pass a boolean.
 function Request.proxies(list: ({string} | boolean)?): (Types.Proxies | false) | (nil, Failure)
   if list == nil or list == false then return false end
   if type(list) ~= "table" then
@@ -308,9 +300,6 @@ end
 --- header, or the last `X-Forwarded-Host` entry where it came through one
 --- of the app's `proxies`; nil where it names none. The server's
 --- [`Server.ServeSpec.body_limit`] reads it before the request is made.
---- @param app Types.App The app
---- @param raw Server.Request The server's request
---- @return string|nil The host
 function Request.host_of(app: Types.App, raw: Server.Request): string?
   local host = raw.headers["host"]
   local proxies = app.proxies
@@ -322,10 +311,6 @@ end
 
 --- Wraps `raw`, the server's request, for `app`, with the path `parts`
 --- the app made canonical.
---- @param app Types.App The app serving the request
---- @param raw Server.Request The request
---- @param parts Request.Parts The canonical path
---- @return Types.Request The request
 function Request.new(app: Types.App, raw: Server.Request, parts: Request.Parts): Types.Request
   local headers = raw.headers
   local scheme = if raw.tls ~= nil then "https" else "http" end

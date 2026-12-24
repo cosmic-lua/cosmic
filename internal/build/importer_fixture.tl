@@ -9,8 +9,7 @@ end
 
 --- Stages and compiles one fixture run. Reopening the same root keeps its
 --- working database, which lets a test exercise the real warm cache.
---- @param root the fixture tree
---- @return the importer's result, or nil and why it did not compile
+--- Returns the importer's result, or nil and why it did not compile.
 function importer_fixture.compile_fixture(root: string): importer.Result?, string
   local handle, open_trouble = work.open(root)
   if handle == nil then

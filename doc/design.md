@@ -269,8 +269,10 @@ native, per target:
 - sha1dc for SHA-1 with collision detection, as git names objects.
 - Wuffs to read deflate, zlib, xz, bzip2, PNG and JPEG and to hash
   CRC-32. its C is generated from a language whose compiler proves that
-  no index leaves its bounds. it has no encoders, so miniz writes deflate, and
-  nothing writes xz or bzip2.
+  no index leaves its bounds. it has no encoders, so nothing writes xz
+  or bzip2.
+- the core's own deflate compressor ([`core/deflate.c`]), which writes
+  zlib, gzip, zip and PNG.
 - zstd both ways, and yyjson for JSON.
 - mimalloc as the Linux cores' malloc: zig's libc malloc keeps every
   page it has used, and mimalloc returns freed pages to the kernel.
@@ -279,7 +281,7 @@ native, per target:
 - the syscall table, the database VFS and the entry.
 
 measured stripped on x86_64 musl: Lua 360 KB, SQLite with the flags
-below 1.1 MB, FTS5 another 222 KB, miniz 98 KB. Lua and SQLite
+below 1.1 MB, FTS5 another 222 KB. Lua and SQLite
 together in one static binary take 1.4 MB. three carried cores were
 on the order of 6 MB per shipped binary with Mbed TLS, before any
 Teal. AWS-LC adds 2 to 3 MB to each core
@@ -416,6 +418,9 @@ exists.
   for the same reasons. 64 chunks of 1 KiB took 205 us to read in Teal
   and take 40 us. Teal reads every other chunk, makes every refusal and
   keeps every limit.
+- the header lines of an HTTP/1.1 head that need no judgement are read in
+  Wuffs too ([`core/fields.wuffs`]), for the proof alone: C read them
+  about as fast. Teal reads every other line and makes every refusal.
 - git's deltas ([`core/delta.wuffs`]) are applied in Wuffs for the same
   two reasons: a remote's pack holds one for every second object or so,
   and nobody has checked it yet. a delta of a 60 KiB file, in 3,000
@@ -2116,6 +2121,7 @@ with the status `proposed`.
 [`ci/place_tree.tl`]: ../ci/place_tree.tl
 [`core/bigint.c`]: ../core/bigint.c
 [`core/bridge.lua`]: ../core/bridge.lua
+[`core/deflate.c`]: ../core/deflate.c
 [`core/trust.c`]: ../core/trust.c
 [`core/unzstd.c`]: ../core/unzstd.c
 [`core/process.h`]: ../core/process.h
@@ -2185,6 +2191,7 @@ with the status `proposed`.
 [`Child.start`]: ../cosmic/child/init.tl
 [`core/chunks.wuffs`]: ../core/chunks.wuffs
 [`core/delta.wuffs`]: ../core/delta.wuffs
+[`core/fields.wuffs`]: ../core/fields.wuffs
 [`core/hpack.wuffs`]: ../core/hpack.wuffs
 [`core/lexer.c`]: ../core/lexer.c
 [`core/protobuf.wuffs`]: ../core/protobuf.wuffs

@@ -577,4 +577,25 @@ function tree_readers.cache_names(file: string, text: string, known?: {string}, 
   return out
 end
 
+--- Each `@param` or `@return` line of a comment in `text`, that of the Teal file `file` of the tree, as
+--- `<file>:<line>: ...`. A signature gives the names and types already, and nothing holds such a line to it. A line of a
+--- string is none, and the core's C headers keep theirs, which their declarations are made from.
+function tree_readers.doc_tags(file: string, text: string): {string}
+  local out: mut {string} = {}
+  if text:find("@param", 1, true) == nil and text:find("@return", 1, true) == nil then
+    return out
+  end
+  local tokens = Lexer.lex(text, file).tokens
+  for at = 1, #tokens.text do
+    for _, comment in ipairs(tokens.comments[at] or {}) do
+      local tag = comment.text:match("^%-%-+%s*@(%a+)")
+      if tag == "param" or tag == "return" then
+        out[#out + 1] = file .. ":" .. tostring(comment.y) .. ": a comment has an `@" .. tag .. "` line; say it in the " ..
+          "comment's prose, a parameter by its name in backticks, or remove the line where the signature says it all"
+      end
+    end
+  end
+  return out
+end
+
 return tree_readers

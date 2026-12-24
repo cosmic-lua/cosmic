@@ -81,7 +81,7 @@ local record Image
 
   --- How [`Image.encode`] writes.
   record EncodeOptions
-    --- How hard to compress, 0 to 10, default 6, as [`Compress.encode`]
+    --- How hard to compress, 1 to 9, default 6, as [`Compress.encode`]
     --- does for zlib. Any other raises.
     level?: integer
   end
@@ -260,7 +260,7 @@ function Image.encode(pixels: Image.Pixels, opts?: Image.EncodeOptions): (string
     error(("image: %d x %d pixels take 4 bytes each, and rgba has %d"):format(width, height, #pixels.rgba), 2)
   end
   local level = if opts ~= nil then opts.level else nil end
-  if level ~= nil and (level < 0 or level > 10) then error("image: level must be 0 to 10", 2) end
+  if level ~= nil and (level < 1 or level > 9) then error("image: level must be 1 to 9", 2) end
   local rows, opaque = raw.filter(pixels.rgba, width, height)
   if rows == nil then return nil, opaque end
   local data, why = Compress.encode("zlib", rows, { level = level })

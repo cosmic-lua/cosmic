@@ -12,8 +12,8 @@ end
 
 --- This worker's relaunch, which runs the core on the sealed database
 --- of its closure. A held worker (internal.build.confine's `held_variable`) that
---- does not fails the test; an unheld one is skipped.
---- @return the relaunch, whose `database` is set
+--- does not fails the test; an unheld one is skipped. Returns the relaunch,
+--- whose `database` is set.
 function sealed_fixture.relaunch(): Proc.Relaunch
   local relaunch, _ = Proc.relaunch()
   local on_database = relaunch ~= nil and relaunch.database ~= nil

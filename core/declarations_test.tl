@@ -122,7 +122,7 @@ end
 
 --- What a value of the type `declared_type` is ([`Surface`]'s `kinds`), or
 --- nil where it may be one of several, or is of a type of another module.
---- @param named what a value of each type the module declares is, by name
+--- `named` is what a value of each type the module declares is, by name.
 local function held_as(declared_type: Ast.Type, named: {string: string}): string?
   if declared_type.kind == "TypeName" then return if #declared_type.path == 1 then named[declared_type.path[1]!] else nil end end
   if declared_type.kind == "TypeOptional" or declared_type.kind == "TypeMut" then
@@ -150,8 +150,7 @@ local function kinds_named(items: {Ast.Member}): {string: string}
   return named
 end
 
---- What `items` declare.
---- @param named as [`held_as`]'s
+--- What `items` declare. `named`: as [`held_as`]'s.
 local function surface_of(items: {Ast.Member}, is_userdata: boolean, named: {string: string}): Surface
   local s: Surface = { fields = {}, metamethods = {}, kinds = {}, optional = {}, userdata = is_userdata, nested = {} }
   for _, member in ipairs(items) do

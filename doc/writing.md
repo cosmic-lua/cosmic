@@ -164,8 +164,10 @@ comment is none, nor is a comment inside a table constructor, so a
 table's entries are documented by the record that types it. write a
 Teal doc with `---`, so a `--` note beside it stays out. a doc says
 what a caller needs: what the function takes and returns, how it
-fails, what it guarantees. it does not describe the implementation unless the caller
-must know it. a module's leading `---` block says what the module is
+fails, what it guarantees. it says so in prose, and names a parameter
+in backticks where it needs a word: the signature gives the names and
+types, so `@param` and `@return` lines are refused. it does not describe
+the implementation unless the caller must know it. a module's leading `---` block says what the module is
 for and the rules that hold across it.
 
 a function the record a module returns declares as a field, and the

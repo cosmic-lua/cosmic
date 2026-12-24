@@ -857,6 +857,9 @@ local function execute(argv: {string}, program: string): integer
     local status = Child.shell_status(result)
     say(phase .. ": status " .. tostring(status) .. ", " ..
         tostring((Clock.monotonic_ns() - start) // Clock.seconds(1)) .. " s, log " .. path)
+    if phase == "fixtures" and driver_env["COSMIC_CI_FIXED_POINT"] == "skip" then
+      say("fixtures: the fixed-point regression did not run (COSMIC_CI_FIXED_POINT=skip): COSMIC_CI_FIXED_POINT=run runs it")
+    end
     if status ~= 0 then
       -- Diagnostics must not replace the phase status, or retain an entire
       -- internal/build/fuzzer log in memory. Stop at an overlong line as well.
@@ -891,8 +894,7 @@ local function execute(argv: {string}, program: string): integer
   return 0
 end
 
---- @param argv the phases to run
---- @param program this script's own path
+--- `argv` is the phases to run. `program` is this script's own path.
 function Local.run(argv: {string}, program: string): integer
   local ended: Ended = { status = 0 }
   do

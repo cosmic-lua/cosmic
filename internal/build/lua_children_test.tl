@@ -120,9 +120,8 @@ local _, _ = Fs.stdout:write(tostring(result.ok) .. " " .. (result.stderr or "")
 end
 
 --- The compiler's identity is no row of the artifact a child runs, as its
---- key leaves it out where the closure holds no reader of it beyond what
---- `lua` adds (internal.build.test_inputs' `compiler_sought`); a row every key
---- holds still reads.
+--- key leaves it out where the closure holds no reader of it, which what
+--- `lua` adds is not; a row every key holds still reads.
 local function test_the_compilers_identity_is_not_in_what_a_child_runs()
   skip_unless_sandboxed()
   local row = "compiled_by"
