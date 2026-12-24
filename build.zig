@@ -467,7 +467,6 @@ pub fn build(b: *std.Build) void {
         .{ "lua", vendor_sources.lua },
         .{ "sqlite", vendor_sources.sqlite },
         .{ "wuffs", vendor_sources.wuffs },
-        .{ "cares", vendor_sources.cares },
         .{ "sqlite-ext", vendor_sources.sqlite_ext },
         .{ "zstd", vendor_sources.zstd },
         .{ "simdutf", vendor_sources.simdutf },
@@ -804,7 +803,7 @@ pub fn build(b: *std.Build) void {
     sanitized.dependOn(closures);
     const checked_target = hostTarget(b);
     const checked_host = baselineTarget(b, if (address_sanitizer == null) checked_target.query else addressTarget(checked_target.query));
-    const checked_libraries = vendor_libs.vendorLibraries(b, checked_target, sanitized_configuration, checked_host, vendor_sources);
+    const checked_libraries = vendor_libs.vendorLibraries(b, sanitized_configuration, checked_host, vendor_sources);
     if (address_sanitizer != null) for (checked_libraries) |library| checkAddresses(b, library.root_module, vendor_sources.config);
     const checked_vendor = vendor_libs.emitted(b, checked_libraries);
     const checked = observedCore(b, mapper, sanitized, checked_target, sanitized_configuration, checked_host, sources, checked_vendor, address_sanitizer);
@@ -1388,7 +1387,7 @@ fn prebuiltVendor(b: *std.Build, dir: []const u8) []const std.Build.LazyPath {
 /// The include directories of the vendored libraries' public headers, which
 /// the core's own C reads to call into them, in the order a name is looked
 /// up.
-fn libraryIncludes(b: *std.Build, trees: vendor_libs.Sources) [9]std.Build.LazyPath {
+fn libraryIncludes(b: *std.Build, trees: vendor_libs.Sources) [8]std.Build.LazyPath {
     return [_]std.Build.LazyPath{
         trees.lua.path(b, "src"),
         trees.sqlite,
@@ -1402,7 +1401,6 @@ fn libraryIncludes(b: *std.Build, trees: vendor_libs.Sources) [9]std.Build.LazyP
         // constant in time, which no public header declares. The tree's
         // root holds only directories, so no header of a core/ name.
         trees.aws_lc,
-        trees.cares.path(b, "include"),
     };
 }
 
