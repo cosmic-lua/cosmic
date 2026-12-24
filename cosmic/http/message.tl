@@ -356,18 +356,12 @@ local record Outcome
   consumed: integer
   next: integer
   reason: string
-  --- When `done`: the message's kind, and its first line's three parts,
-  --- in the order sent.
-  kind?: Message.Kind
-  first?: string
-  second?: string
-  third?: string
-  headers?: {string:string}
-  values?: {string:{string}}
-  body?: string
+  --- When `done`: the message's head, and its whole body.
+  head?: wire.Parsed
+  body: string
 end
 
-local MORE <const>: Outcome = { status = "more", consumed = 0, next = 1, reason = "" }
+local MORE <const>: Outcome = { status = "more", consumed = 0, next = 1, reason = "", body = "" }
 
 --- The integer `value` of the option `name`, or `default`; raises where
 --- it is below 1.
@@ -408,9 +402,9 @@ local function settings(opts: Message.Options?, kind: Message.Kind?): wire.Gramm
 end
 
 --- The reader under all three: of `g.kind`, or of either kind.
-local record Machine
-  feed: function(chunk: string, from: integer): Outcome
-  finish: function(): Outcome
+local record Machine<T>
+  feed: function(chunk: string, from: integer): T
+  finish: function(): T
 end
 
 --- Each header's values in `head`, each line's apart.
@@ -422,31 +416,36 @@ local function values_of(head: wire.Parsed): {string:{string}}
   return values
 end
 
---- A reader held to `g`: [`wire.parser`]'s steps, the body gathered.
-local function machine(g: wire.Grammar): Machine
+--- A reader held to `g`: [`wire.parser`]'s steps, the body gathered, and
+--- each outcome as `view` has it. A final one is kept, and given again.
+local function machine<T>(g: wire.Grammar, view: function(Outcome): T): Machine<T>
   local parser = wire.parser(g)
   local body: mut {string} = {}
+  local last: mut {T} = {}
 
   --- `event`, a final step, as an outcome.
-  local function outcome(event: wire.Event): Outcome
+  local function outcome(event: wire.Event): T
+    local kept = last[1]
+    if kept ~= nil then return kept end
     local head = parser:message()
+    local out: T
     if event.step ~= "done" or head == nil then
       local status: Message.Status = if event.step == "empty" then "empty" else "refused" end
-      return { status = status, consumed = 0, next = 1, reason = event.reason }
+      out = view({ status = status, consumed = 0, next = 1, reason = event.reason, body = "" })
+    else
+      out = view({ status = "done", consumed = parser:taken(), next = event.next, reason = "", head = head,
+        body = table.concat(body) })
     end
-    return {
-      status = "done", consumed = parser:taken(), next = event.next, reason = "", kind = head.kind,
-      first = head.first, second = head.second, third = head.third, headers = head.headers,
-      values = values_of(head), body = table.concat(body),
-    }
+    last[1] = out
+    return out
   end
 
-  local function feed(chunk: string, from: integer): Outcome
+  local function feed(chunk: string, from: integer): T
     local pos = from
     while true do
       local event = parser:feed(chunk, pos)
       local step = event.step
-      if step == "more" then return MORE end
+      if step == "more" then return view(MORE) end
       if step == "data" then
         body[#body + 1] = event.piece or ""
         pos = event.next
@@ -458,55 +457,31 @@ local function machine(g: wire.Grammar): Machine
     end
   end
 
-  local function finish(): Outcome
-    return outcome(parser:finish())
-  end
-
-  return { feed = feed, finish = finish }
+  return { feed = feed, finish = function(): T return outcome(parser:finish()) end }
 end
 
---- `read` as a request reader's result.
-local function request_read(read: Outcome): Message.RequestRead
-  local method, target, protocol, headers, values, body =
-    read.first, read.second, read.third, read.headers, read.values, read.body
-  if read.status ~= "done" or method == nil or target == nil or protocol == nil or headers == nil or
-      values == nil or body == nil then
-    return { status = read.status, consumed = 0, next = 1, reason = read.reason }
-  end
-  return {
-    status = "done", consumed = read.consumed, next = read.next, reason = "",
-    request = { method = method, target = target, protocol = protocol, headers = headers, values = values,
-      body = body },
-  }
+--- The request whose head is `head`.
+local function request_of(head: wire.Parsed, body: string): Message.Request
+  return { method = head.first, target = head.second, protocol = head.third, headers = head.headers,
+    values = values_of(head), body = body }
 end
 
---- `read` as a response reader's result.
-local function response_read(read: Outcome): Message.ResponseRead
-  local protocol, status, reason, headers, values, body =
-    read.first, math.tointeger(tonumber(read.second or "")), read.third, read.headers, read.values, read.body
-  if read.status ~= "done" or protocol == nil or status == nil or reason == nil or headers == nil or
-      values == nil or body == nil then
-    return { status = read.status, consumed = 0, next = 1, reason = read.reason }
-  end
-  return {
-    status = "done", consumed = read.consumed, next = read.next, reason = "",
-    response = { protocol = protocol, status = status, reason = reason, headers = headers, values = values,
-      body = body },
-  }
+--- The response whose head is `head`.
+local function response_of(head: wire.Parsed, body: string): Message.Response
+  -- The parser refuses a status that is not three digits.
+  local status = assert(math.tointeger(tonumber(head.second)), "a status the parser took is a number")
+  return { protocol = head.first, status = status, reason = head.third, headers = head.headers,
+    values = values_of(head), body = body }
 end
 
---- `read` as the result of a reader of either kind.
 local function either_read(read: Outcome): Message.Read
-  if read.kind == "request" then
-    local got = request_read(read)
-    return { status = got.status, kind = "request", request = got.request, consumed = got.consumed,
-      next = got.next, reason = got.reason }
-  elseif read.kind == "response" then
-    local got = response_read(read)
-    return { status = got.status, kind = "response", response = got.response, consumed = got.consumed,
-      next = got.next, reason = got.reason }
-  end
-  return { status = read.status, consumed = 0, next = 1, reason = read.reason }
+  local head = read.head
+  local kind = head and head.kind
+  return {
+    status = read.status, kind = kind, consumed = read.consumed, next = read.next, reason = read.reason,
+    request = if head ~= nil and kind == "request" then request_of(head, read.body) else nil end,
+    response = if head ~= nil and kind == "response" then response_of(head, read.body) else nil end,
+  }
 end
 
 --- A reader of one request, for the side of a connection that is asked:
@@ -514,24 +489,16 @@ end
 --- `opts` are the defaults when nil; an option that is not what
 --- [`Message.Options`] says raises.
 function Message.request_reader(opts?: Message.Options): Message.RequestReader
-  local reader = machine(settings(opts, "request"))
-  local last: mut {Message.RequestRead} = {}
-  --- One record for each outcome of the machine, so a final outcome is
-  --- the same value at every call.
-  local function answer(read: Outcome): Message.RequestRead
-    local kept = last[1]
-    if kept ~= nil and read.status ~= "more" then return kept end
-    local out = request_read(read)
-    if read.status ~= "more" then last[1] = out end
-    return out
-  end
+  local reader = machine(settings(opts, "request"), function(read: Outcome): Message.RequestRead
+    local head = read.head
+    return { status = read.status, consumed = read.consumed, next = read.next, reason = read.reason,
+      request = if head ~= nil then request_of(head, read.body) else nil end }
+  end)
   return {
     feed = function(_: Message.RequestReader, chunk: string, from?: integer): Message.RequestRead
-      return answer(reader.feed(chunk, from or 1))
+      return reader.feed(chunk, from or 1)
     end,
-    finish = function(_: Message.RequestReader): Message.RequestRead
-      return answer(reader.finish())
-    end,
+    finish = function(_: Message.RequestReader): Message.RequestRead return reader.finish() end,
   }
 end
 
@@ -541,22 +508,16 @@ end
 --- no body; the caller says when the stream ends, with `finish`, which
 --- is where a response read to the end of the stream ends.
 function Message.response_reader(opts?: Message.Options): Message.ResponseReader
-  local reader = machine(settings(opts, "response"))
-  local last: mut {Message.ResponseRead} = {}
-  local function answer(read: Outcome): Message.ResponseRead
-    local kept = last[1]
-    if kept ~= nil and read.status ~= "more" then return kept end
-    local out = response_read(read)
-    if read.status ~= "more" then last[1] = out end
-    return out
-  end
+  local reader = machine(settings(opts, "response"), function(read: Outcome): Message.ResponseRead
+    local head = read.head
+    return { status = read.status, consumed = read.consumed, next = read.next, reason = read.reason,
+      response = if head ~= nil then response_of(head, read.body) else nil end }
+  end)
   return {
     feed = function(_: Message.ResponseReader, chunk: string, from?: integer): Message.ResponseRead
-      return answer(reader.feed(chunk, from or 1))
+      return reader.feed(chunk, from or 1)
     end,
-    finish = function(_: Message.ResponseReader): Message.ResponseRead
-      return answer(reader.finish())
-    end,
+    finish = function(_: Message.ResponseReader): Message.ResponseRead return reader.finish() end,
   }
 end
 
@@ -570,22 +531,12 @@ end
 --- [`Message.response_reader`]'s, `head_only` holding of a response
 --- alone, and a message is framed as the reader of its own kind would.
 function Message.reader(opts?: Message.Options): Message.Reader
-  local reader = machine(settings(opts, nil))
-  local last: mut {Message.Read} = {}
-  local function answer(read: Outcome): Message.Read
-    local kept = last[1]
-    if kept ~= nil and read.status ~= "more" then return kept end
-    local out = either_read(read)
-    if read.status ~= "more" then last[1] = out end
-    return out
-  end
+  local reader = machine(settings(opts, nil), either_read)
   return {
     feed = function(_: Message.Reader, chunk: string, from?: integer): Message.Read
-      return answer(reader.feed(chunk, from or 1))
+      return reader.feed(chunk, from or 1)
     end,
-    finish = function(_: Message.Reader): Message.Read
-      return answer(reader.finish())
-    end,
+    finish = function(_: Message.Reader): Message.Read return reader.finish() end,
   }
 end
 
@@ -612,10 +563,7 @@ function Message.response_steps(opts?: Message.Options): Message.StepReader
     lengthless = o.lengthless,
   }, "response")
   local parser = wire.parser(grammar)
-  local final: Message.Step? = nil
   local function step_of(event: wire.Event): Message.Step
-    local kept = final
-    if kept ~= nil then return kept end
     local step = event.step
     if step == "more" then return { status = "more", next = event.next, reason = "" } end
     if step == "data" then
@@ -623,17 +571,10 @@ function Message.response_steps(opts?: Message.Options): Message.StepReader
     end
     if step == "head" then
       local head = assert(parser:message(), "a parser that read a head holds it")
-      -- The parser refuses a status that is not three digits.
-      local status = assert(math.tointeger(tonumber(head.second)), "a status the parser took is a number")
-      return {
-        status = "head", next = event.next, reason = "",
-        response = { protocol = head.first, status = status, reason = head.third, headers = head.headers,
-          values = values_of(head), body = "" },
-      }
+      return { status = "head", next = event.next, reason = "", response = response_of(head, "") }
     end
     local stepped: Message.Stepped = if step == "done" then "done" elseif step == "empty" then "empty" else "refused" end
-    final = { status = stepped, next = event.next, reason = event.reason }
-    return assert(final)
+    return { status = stepped, next = event.next, reason = event.reason }
   end
   return {
     feed = function(_: Message.StepReader, chunk: string, from?: integer): Message.Step
@@ -670,7 +611,7 @@ local function written(first: string, fields: {Message.Field}, headers: {string:
     local lower = if size == #"content-length" or size == #"transfer-encoding" then header.name:lower() else "" end
     if lower == "content-length" then
       if given ~= nil then return nil, Failure.new("Content-Length is given twice") end
-      given = wire.length_of(value)
+      given = if value is string then Fields.length(value) else nil end
       if given == nil then
         return nil, Failure.new("Content-Length is not one value of at most 18 digits")
       end

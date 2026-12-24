@@ -54,6 +54,7 @@
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
 local Compress = require("cosmic.compress")
+local Defer = require("cosmic.defer")
 local Failure = require("cosmic.failure")
 local Fields = require("cosmic.http.fields")
 local Hash = require("cosmic.hash")
@@ -142,9 +143,6 @@ local class Response is Stream.Reader
   script?: Scripts.Script
   --- Internal: whether `close` was called. No caller reads or writes it.
   mut closed: boolean
-  --- Internal: present only on a response whose body is decoded (see `opts.decompress`).
-  --- No caller reads or writes it.
-  mut skip?: function(Response, n: integer): (true) | (nil, Failure) -- declared: interface_disagrees
 
   --- The next chunk of the body, as [`Stream.Reader`] reads it; decoded
   --- when `opts.decompress` asked for it. One read at a time: a second
@@ -693,21 +691,6 @@ local function zlib_header(head: string): boolean
   return (cmf & 0x0f) == 8 and (cmf * 256 + flg) % 31 == 0
 end
 
---- Moves `reader` forward `n` bytes by reading and discarding them:
---- nil and a Failure when it fails or ends first.
-local function discard(reader: Stream.Reader, n: integer): (true) | (nil, Failure)
-  local left = n
-  while left > 0 do
-    local chunk, trouble = reader:read(math.min(left, 65536))
-    if chunk == nil then return nil, trouble end
-    if chunk == false then
-      return nil, Failure.new("http: truncated body while skipping")
-    end
-    left = left - #chunk
-  end
-  return true
-end
-
 --- A Reader of `source` decoded from `coding` ("zstd", "gzip",
 --- "x-gzip" or "deflate"). Its codec is made from the first bytes, so
 --- a body with none (a HEAD's, a 204's, a 304's) is empty, not a
@@ -843,14 +826,6 @@ local class DecodingReader is Stream.Reader
   end
 end
 
-local function skip_decoding(self: DecodingReader, n: integer): (true) | (nil, Failure)
-  return discard(self, n)
-end
-
-local function skip_decoded(self: Response, n: integer): (true) | (nil, Failure)
-  return discard(self.body, n)
-end
-
 --- `response` with its body decoded from the coding its
 --- Content-Encoding names, or nil and why when that is none this reads,
 --- or it names two (the response is closed then). `response` itself when
@@ -860,9 +835,8 @@ local function decoded(response: Response, deadline: integer?): Response?, strin
   local named = response.headers["content-encoding"]
   if named == nil then return response, "" end
   local coding = ""
-  for listed in named:gmatch("[^,]+") do
-    local one = String.trim(listed):lower()
-    if one ~= "identity" and one ~= "" then
+  for _, one in ipairs(Fields.members(named:lower())) do
+    if one ~= "identity" then
       if one ~= "zstd" and one ~= "gzip" and one ~= "x-gzip" and one ~= "deflate" then
         local _, _ = response:close()
         return nil, ("http: cannot decode a body of Content-Encoding %q"):format(one)
@@ -878,10 +852,9 @@ local function decoded(response: Response, deadline: integer?): Response?, strin
   if coding == "" then return response, "" end
   local reader: DecodingReader = {
     source = response.body, coding = coding, codec = nil, head = "", ended = false, failed = nil,
-    deadline = deadline, skip = skip_decoding,
+    deadline = deadline, skip = nil,
   }
   response.body = reader
-  response.skip = skip_decoded
   return response, ""
 end
 
@@ -1648,12 +1621,8 @@ function Http.get(url: string, opts: Http.GetOptions): (Http.Reply) | (nil, Fail
     end)
   end
   local response, trouble = opened(url, opts, nil)
-  if response == nil then
-    return nil, trouble
-  end
-  local body, why = whole(response, limit, opts.decompress == true, "GET")
-  if body == nil then return nil, why end
-  return body
+  if response == nil then return nil, trouble end
+  return whole(response, limit, opts.decompress == true, "GET")
 end
 
 --- Sends `method` to `url`, with `opts.body` when given, and reads the
@@ -1683,8 +1652,8 @@ function Http.request(method: string, url: string, opts: Http.RequestOptions): (
     error(("http: Http.request sends no body with %s"):format(method), 2)
   end
   local limit = body_limit(opts.max_bytes, DEFAULT_MAX_BYTES)
+  local sent: Sent = { method = method, body = opts.body, length = opts.body_length }
   if opts.version == "2" then
-    local sent: Sent = { method = method, body = opts.body, length = opts.body_length }
     checked(opts, sent)
     return within(function(): (Http.Reply) | (nil, Failure)
       local response, trouble = opened(url, opts, sent)
@@ -1692,27 +1661,9 @@ function Http.request(method: string, url: string, opts: Http.RequestOptions): (
       return whole(response, limit, opts.decompress == true, method)
     end)
   end
-  local response, trouble = opened(url, opts, { method = method, body = opts.body, length = opts.body_length })
-  if response == nil then
-    return nil, trouble
-  end
-  local body, why = whole(response, limit, opts.decompress == true, method)
-  if body == nil then return nil, why end
-  return body
-end
-
--- Own both resources while a writer or a hasher may raise: a failed
--- call must not leave a staged file waiting for garbage collection.
-local class PendingDownload
-  mut response?: Response
-  mut file?: Stream.FileWriter
-
-  function __close(self)
-    local response = self.response
-    if response ~= nil then local _, _ = response:close() end
-    local file = self.file
-    if file ~= nil then local _, _ = file:abort() end
-  end
+  local response, trouble = opened(url, opts, sent)
+  if response == nil then return nil, trouble end
+  return whole(response, limit, opts.decompress == true, method)
 end
 
 --- An algorithm and the hex digest a download must have by it.
@@ -1763,37 +1714,9 @@ local function wanted_digests(opts: Http.DownloadOptions): {Given}
   return out
 end
 
---- The outcome of a download, classified where it succeeds or fails.
-local enum DownloadKind
-  "downloaded"
-  "http_status"
-  "digest_mismatch"
-  "failed"
-end
-
---- One completed download, as `downloading` returns it. `reason` is
---- empty on success; it adds no caller URL to a failure's reason.
-local record DownloadResult
-  --- Success, HTTP rejection, checksum mismatch, or another failure.
-  kind: DownloadKind
-  --- Empty on success; otherwise the human reason, without an added URL.
-  reason: string
-  --- Present only for `failed` from a step that gave a [`Failure`]: it,
-  --- so its kind (a timeout, a cancel) is kept.
-  failure?: Failure
-  --- Present only for `http_status`: the rejected response's status.
-  status?: integer
-  --- Present only for `digest_mismatch`: the checked algorithm.
-  algorithm?: Hash.Algorithm
-  --- The supplied checksum, lowercased.
-  expected?: string
-  --- The computed digest as lower-case hex.
-  actual?: string
-end
-
 --- [`Http.download`]'s work.
 local function downloading(url: string, path: string,
-                           opts: Http.DownloadOptions, limit: integer): DownloadResult
+                           opts: Http.DownloadOptions, limit: integer): (true) | (nil, Failure)
   local record Check
     algorithm: Hash.Algorithm
     hex: string
@@ -1803,10 +1726,21 @@ local function downloading(url: string, path: string,
   local checks: mut {Check} = {}
   for _, pair in ipairs(given) do
     local hashing, trouble = Stream.hashing(pair.algorithm)
-    if hashing == nil then return { kind = "failed", reason = tostring(trouble) } end
+    if hashing == nil then return nil, trouble end
     checks[#checks + 1] = { algorithm = pair.algorithm, hex = pair.wanted, hashing = hashing }
   end
-  local pending <close>: PendingDownload = { response = nil, file = nil }
+  -- Own both resources while a writer or a hasher may raise: a failed
+  -- call must not leave a staged file waiting for garbage collection.
+  local record Pending
+    mut response?: Response
+    mut file?: Stream.FileWriter
+  end
+  local pending: Pending = {}
+  local _ <close> = Defer.new(function()
+    local response, file = pending.response, pending.file
+    if response ~= nil then local _, _ = response:close() end
+    if file ~= nil then local _, _ = file:abort() end
+  end)
   -- `opts` is checked here, so a refusal is raised at `CALLER`; the open
   -- goes through [`opened`], a level deeper, which finds nothing more to
   -- refuse.
@@ -1814,18 +1748,19 @@ local function downloading(url: string, path: string,
   local response, open_trouble = opened(url, opts, nil)
   pending.response = response
   if response == nil then
-    return { kind = "failed", reason = tostring(open_trouble), failure = open_trouble }
+    return nil, open_trouble
   end
   if response.status < 200 or response.status >= 300 then
-    return { kind = "http_status", status = response.status, reason = "HTTP " .. tostring(response.status) }
+    local status = response.status
+    return nil, Failure.coded(require("cosmic.url").without_userinfo(url) .. ": HTTP " .. tostring(status), status)
   end
   if said_over(response, limit, opts.decompress == true, "GET") then
-    return { kind = "failed", reason = over(limit) }
+    return nil, Failure.new(over(limit))
   end
   local file, create_trouble = Stream.create(path, opts.mode)
   pending.file = file
   if file == nil then
-    return { kind = "failed", reason = tostring(create_trouble), failure = create_trouble }
+    return nil, create_trouble
   end
   local sink: Stream.Writer = file
   for _, check in ipairs(checks) do
@@ -1837,27 +1772,26 @@ local function downloading(url: string, path: string,
   local _, _ = response:close()
   pending.response = nil
   if copied == nil then
-    return { kind = "failed", reason = tostring(trouble), failure = trouble }
+    return nil, trouble
   end
-  if copied > limit then return { kind = "failed", reason = over(limit) } end
+  if copied > limit then return nil, Failure.new(over(limit)) end
   for _, check in ipairs(checks) do
     local digest, digest_trouble = check.hashing:digest()
     if digest == nil then
-      return { kind = "failed", reason = tostring(digest_trouble), failure = digest_trouble }
+      return nil, digest_trouble
     end
     local hex = Codec.hex(digest)
     if hex ~= check.hex then
-      return { kind = "digest_mismatch", algorithm = check.algorithm, expected = check.hex, actual = hex,
-        reason = path .. ": " .. check.algorithm .. " mismatch: want " .. check.hex .. ", got " .. hex }
+      return nil, Failure.mismatch(check.algorithm .. " mismatch: want " .. check.hex .. ", got " .. hex, path)
     end
   end
   local committed, commit_trouble = file:sync()
   if committed then committed, commit_trouble = file:close() end
   if not committed then
-    return { kind = "failed", reason = tostring(commit_trouble), failure = commit_trouble }
+    return nil, commit_trouble
   end
   pending.file = nil
-  return { kind = "downloaded", reason = "" }
+  return true
 end
 
 --- Raises on `opts.digests` at the public entry point's caller, as
@@ -1889,26 +1823,18 @@ end
 function Http.download(url: string, path: string, opts: Http.DownloadOptions): (true) | (nil, Failure)
   stated(opts)
   local limit = body_limit(opts.max_bytes, DOWNLOAD_MAX_BYTES)
-  local result: DownloadResult
   if opts.version == "2" then
     checked(opts)
     digests_checked(opts)
-    local got: DownloadResult? = nil
-    Poll.within(function() got = downloading(url, path, opts, limit) end)
-    result = got or { kind = "failed", reason = "http: the download ended with no result" }
-  else
-    result = downloading(url, path, opts, limit)
+    local done, failure: boolean?, Failure? = nil, nil
+    Poll.within(function() done, failure = downloading(url, path, opts, limit) end)
+    if done == true then return true end
+    return nil, failure or Failure.new("http: the download ended with no result")
   end
-  if result.kind == "downloaded" then return true end
-  local status = result.status
-  if result.kind == "http_status" and status ~= nil then
-    return nil, Failure.coded(require("cosmic.url").without_userinfo(url) .. ": HTTP " .. tostring(status), status)
-  end
-  if result.kind == "digest_mismatch" then
-    return nil, Failure.mismatch(assert(result.algorithm) .. " mismatch: want " .. assert(result.expected) ..
-        ", got " .. assert(result.actual), path)
-  end
-  return nil, result.failure or Failure.of_words(result.reason)
+  -- Not a tail call: `CALLER` counts this level.
+  local done, failure = downloading(url, path, opts, limit)
+  if not done then return nil, failure end
+  return true
 end
 
 --- Whether the TLS stack reads `der` as one X.509 certificate, as it
