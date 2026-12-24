@@ -44,4 +44,21 @@ function Example.encode()
   print(info.format, info.width, info.height) -- png	2	2
 end
 
+--- Every frame of an animated GIF, each the whole picture, one at a time.
+function Example.frames()
+  -- One pixel, black for 100 ms and then white for 200.
+  local bytes = "GIF89a\1\0\1\0\240\0\0\0\0\0\255\255\255" ..
+    "!\249\4\0\10\0\0\0,\0\0\0\0\1\0\1\0\0\2\2\68\1\0" ..
+    "!\249\4\0\20\0\0\0,\0\0\0\0\1\0\1\0\0\2\2\76\1\0;"
+  local frames <close> = assert(Image.frames(bytes))
+  while true do
+    local frame, why = frames:next()
+    if frame == nil then error(why) end
+    if frame == false then break end
+    print(frame.image.rgba:byte(1), frame.duration_ns // 1000000)
+  end
+  -- 0	100
+  -- 255	200
+end
+
 return Example

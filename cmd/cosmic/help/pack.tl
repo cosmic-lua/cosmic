@@ -72,8 +72,12 @@
 --- a CA bundle that names no version by its digest, with the last version
 --- known after a `+`.
 ---
---- It exits 0 when it printed or wrote, 5 when it cannot read the file or
---- write the copy, or when the file does not carry a part that is asked
+--- It checks every byte of the file against the digest the file carries
+--- first, and refuses a damaged one, whichever part the damage is in. With
+--- `--rebase` it checks this cosmic too, whose launcher it copies.
+---
+--- It exits 0 when it printed or wrote, 5 when it cannot read the file, finds
+--- it damaged or cannot write the copy, or when the file does not carry a part that is asked
 --- for, and 2 for a command line that it refuses.
 --- @public
 
