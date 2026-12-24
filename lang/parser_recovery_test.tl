@@ -77,8 +77,8 @@ local function test_every_reserved_word_names_a_field_and_a_lua_keyword_is_calle
   clean("x = t.match + t.continue + t.mut + t.is + t.as + t.asserts + t.userdata + t.goto + t.global")
   clean("t:match(p)\nt.goto()\nx = { match = 1, goto = 2, global = 3, as = 4 }")
   clean("local record R\n  match: integer\n  goto?: string\n  mut global: T\nend")
-  -- A word only this grammar reserves is a name to Lua, so it names a method, which `t:match(p)` calls.
-  clean("local class C\n  function match(self, p: string): boolean\n    return p == \"\"\n  end\nend")
+  -- A word the grammar adds to Lua's names a method, which `t:is(p)` calls.
+  clean("local class C\n  function is(self, p: string): boolean\n    return p == \"\"\n  end\nend")
   assert(codes(parse("local class C\n  function goto(self)\n  end\nend")) == "reserved_word")
 end
 
@@ -331,14 +331,29 @@ local function test_the_function_statements_that_name_a_method_say_where_it_goes
 end
 
 local function test_a_reserved_word_where_a_name_is_used_says_it_is_reserved_and_suggests_a_rename()
-  local parsed = parse("as(p)\ncontinue(p)\nmut = 1\nuserdata.x = 1\nlocal function f(as) end\nlocal goto = 1")
-  assert(codes(parsed) == "reserved_word reserved_word reserved_word reserved_word reserved_word reserved_word", codes(parsed))
-  has(error_at(parsed, 1).fix, "`alias`", "as")
-  has(error_at(parsed, 2).fix, "`continued`", "continue")
-  has(error_at(parsed, 3).fix, "`mutable`", "mut")
-  has(error_at(parsed, 5).fix, "`alias`", "a parameter")
-  has(tree(parsed), "(CallStat (Call (Name \"as\") [(Name \"p\")])) (CallStat (Call (Name \"continue\") [(Name \"p\")])) (Assign [(Name \"mut\")] [(Integer 1)])", "read as the names")
-  clean("local m = s:match(p)\nlocal c = t.continue(p)")
+  local parsed = parse("local function f(goto) end\nlocal goto = 1\nx = global")
+  assert(codes(parsed) == "reserved_word reserved_word reserved_word", codes(parsed))
+  has(error_at(parsed, 1).fix, "`goto_`", "a parameter")
+  has(error_at(parsed, 3).fix, "`global_`", "a value")
+end
+
+--- The words the grammar adds to Lua's are names wherever Lua has one.
+local function test_the_words_the_grammar_adds_name_variables_parameters_functions_and_fields()
+  for _, word in ipairs({ "continue", "mut", "is", "asserts", "userdata", "as" }) do
+    for _, form in ipairs({ "local W = 1", "W = 1", "W, x = 1, 2", "W(x)", "W.x = 1", "W[1] = 2", "W:f()", "f(W, 1)", "x = W",
+        "local function W(W: integer): integer return W end", "function W.f() end", "for W = 1, 2 do f(W) end",
+        "for W, x in pairs(t) do f(W) end", "local f = function(W, x) return W.x end", "local t = { W = W, W }",
+        "x = y\nW = 1", "x = y\nW(1)", "f()\nW.x = 2", "x = -W + W", "x = W is T", "x = W as T", "x = (W)", "x.W = s:W()",
+        "local record R\n  W: integer\n  mut W2: integer\nend", "local x: function(W: integer): boolean",
+        "x = y is T\nW(1)", "x = y as T\nW = 1", "local h: function(): integer\nW(2)", "local function g(): T\n  W(1)\n  return 2\nend",
+        "local record R\n  f: function(): T\n  W: integer\n  W2?: T\nend", "local record R\n  W?: integer\nend",
+        "local t = { ...W }", "local t = { ...W.x, k = 1 }", "local t = { ...W(), k = 1 }", "local t: {W: T, b: T}", "local t: {b: T, W: T}" }) do
+      clean((form:gsub("W", word)))
+    end
+  end
+  has(clean("x = y\nis = 1"), "(Assign [(Name \"x\")] [(Name \"y\")]) (Assign [(Name \"is\")] [(Integer 1)])", "two statements")
+  assert(codes(parse("local type mut = {T}")) == "reserved_word")
+  has(clean("local t = { ...is T }"), "(IsTest", "a test of the vararg")
 end
 
 --- A `;` ends a statement, as in Lua, and is no statement; one between a table's items is refused, and the rest of
@@ -446,19 +461,6 @@ local function test_a_string_or_table_item_on_the_next_line_without_a_comma_is_a
   end
   assert(codes(parse("local t = { f\"x\" }")) == "string_call", "on one line it is the call it was")
   clean("local t = {\n  function()\n    f(\n      \"x\")\n  end,\n}")
-end
-
--- reserved words at the start of a statement
-
-local function test_a_reserved_word_assigned_to_or_called_is_read_as_the_name_it_was_meant_for()
-  local parsed = parse("mut = 1\ncontinue = true\nmut(a, b)\ncontinue(a)\ncontinue, mut = 1, 2")
-  assert(codes(parsed) == "reserved_word reserved_word reserved_word reserved_word reserved_word reserved_word", codes(parsed))
-  has(error_at(parsed, 1).fix, "`mutable`", "mut")
-  has(error_at(parsed, 2).fix, "`continued`", "continue")
-  has(tree(parsed), "(Assign [(Name \"mut\")] [(Integer 1)]) (Assign [(Name \"continue\")] [(Boolean true)]) " ..
-      "(CallStat (Call (Name \"mut\") [(Name \"a\") (Name \"b\")])) (CallStat (Call (Name \"continue\") [(Name \"a\")]))", "tree")
-  assert(#parsed.chunk.body.stats == 5)
-  clean("for i = 1, 2 do continue end")
 end
 
 -- what a repeat's body declares

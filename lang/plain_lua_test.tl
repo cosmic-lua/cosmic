@@ -74,6 +74,13 @@ print(("abc"):gsub("%w", "%0%0", 2))
 print(("hello"):gsub("l", { l = "L" }))]==], gives = "a;b;;c\t3\naabbc\t2\nheLLo\t2" },
   { lua = [==[local match = ("abc"):match("b")
 print(match)]==], gives = "b" },
+  { lua = [==[local is, as, mut = 1, 2, 3
+is = is + as
+as, mut = mut, is
+print(is, as, mut)]==], gives = "3\t3\t3" },
+  { lua = [==[local continue, asserts, userdata = 1, "x", { mut = 2 }
+continue = continue + userdata.mut
+print(continue, asserts)]==], gives = "3\tx" },
   { lua = [==[for k, v in ("a=1, b=2"):gmatch("(%w+)=(%w+)") do print(k, v) end]==], gives = "a\t1\nb\t2" },
   { lua = [==[print(("key = value"):find("(%w+) = (%w+)"))
 print(("a.b"):find(".", 2, true))]==], gives = "1\t11\tkey\tvalue\n2\t2" },

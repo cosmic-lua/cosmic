@@ -35,6 +35,32 @@ local function repository(dir: string)
   assert(repo:commit({ message = "first", author = who, committer = who }))
 end
 
+local function pkt(line: string): string
+  return ("%04x"):format(#line + 4) .. line
+end
+
+local function reply(kind: string, body: string): string
+  return "HTTP/1.1 200 OK\r\nContent-Type: " .. kind .. "\r\nContent-Length: " .. tostring(#body) ..
+    "\r\nConnection: close\r\n\r\n" .. body
+end
+
+--- A forge with the token `t` whose push is answered by an empty remote that takes `ref`, and whose API opens pull
+--- request 7, writing each request's URL and Authorization to `asked`.
+local function forge_for(ref: string, asked: mut {string}): AgentGithub.Forge
+  local advertised = pkt("# service=git-receive-pack\n") .. "0000" ..
+    pkt(string.rep("0", 40) .. " capabilities^{}\0report-status atomic\n") .. "0000"
+  local function request(method: string, url: string, how: Http.RequestOptions): (Http.Reply) | (nil, Failure)
+    local line = method .. " " .. url .. " " .. tostring((how.headers or {})["Authorization"])
+    asked[#asked + 1] = line
+    return { status = 201, body = '{"number": 7, "html_url": "https://github.com/o/r/pull/7"}', headers = {} }
+  end
+  return { prefix = "agent/", timeout_ns = Clock.seconds(30), pushed = {}, url = "http://github.test/o/r.git",
+    github = { timeout_ns = Clock.seconds(30), request = request },
+    token = function(_: Github.Repository): (string) | (nil, Failure) return "t" end,
+    script = { reply("application/x-git-receive-pack-advertisement", advertised),
+      reply("application/x-git-receive-pack-result", pkt("unpack ok\n") .. pkt("ok " .. ref .. "\n") .. "0000") } }
+end
+
 local SNIPPET <const> = [[
 local Host = require("cosmic.agent.host")
 local Fs = require("cosmic.fs")
@@ -138,6 +164,36 @@ local function test_a_snippet_in_a_directory_with_no_dot_git_cannot_make_one()
   assert(Git.open(dir) == nil, "an empty .git is no repository")
 end
 
+--- What the agent serves of git is of the working directory's own repository ([`Policy.foreign`]).
+local function test_a_git_call_is_refused_in_a_repository_of_another_directory()
+  local other, dir = assert(Fs.mkdtemp("agent-git-")), assert(Fs.mkdtemp("agent-git-"))
+  repository(other)
+  assert(Fs.write(dir .. "/.git", "gitdir: " .. assert(Fs.absolute(other)) .. "/.git\n"))
+  local head, _ = assert(Git.open(other)):head()
+  local w = Worker.new()
+  local asked: mut {string} = {}
+  local context: Tools.Context = { cwd = dir, worker = w, github = forge_for("refs/heads/agent/x", asked),
+    policy = assert(Policy.of(dir, { mode = "write", network = false, grants = {} })) }
+  local r = Tools.run("run", { code = [[
+local Host = require("cosmic.agent.host")
+Host.write("new.txt", "new\n")
+local _, add = pcall(Host.git_add, { "new.txt" })
+local _, commit = pcall(Host.git_commit, "new")
+local _, push = pcall(Host.git_push, "agent/x")
+local _, pull = pcall(Host.github_pr, { branch = "agent/x", title = "x" })
+return table.concat({ tostring(add), tostring(commit), tostring(push), tostring(pull) }, "\n")
+]] }, context)
+  Worker.close(w)
+  assert(not r.is_error, r.text)
+  for _, name in ipairs({ "git.add", "git.commit", "git.push", "github.pr" }) do
+    assert(r.text:find(name .. ": the agent does not use this repository", 1, true) ~= nil, name .. ": " .. r.text)
+  end
+  assert(#asked == 0)
+  local repo = assert(Git.open(other))
+  local after, _ = repo:head()
+  assert(head is string and after == head and #assert(repo:status()).staged == 0)
+end
+
 local function test_a_read_only_session_commits_nothing()
   local dir = assert(Fs.mkdtemp("agent-git-"))
   repository(dir)
@@ -147,32 +203,6 @@ local function test_a_read_only_session_commits_nothing()
   local r = Tools.run("run", { code = "require(\"cosmic.agent.host\").git_add({ \"a.txt\" })" }, context)
   Worker.close(w)
   assert(r.is_error and r.text:find("read the working directory alone", 1, true) ~= nil, r.text)
-end
-
-local function pkt(line: string): string
-  return ("%04x"):format(#line + 4) .. line
-end
-
-local function reply(kind: string, body: string): string
-  return "HTTP/1.1 200 OK\r\nContent-Type: " .. kind .. "\r\nContent-Length: " .. tostring(#body) ..
-    "\r\nConnection: close\r\n\r\n" .. body
-end
-
---- A forge with the token `t` whose push is answered by an empty remote that takes `ref`, and whose API opens pull
---- request 7, writing each request's URL and Authorization to `asked`.
-local function forge_for(ref: string, asked: mut {string}): AgentGithub.Forge
-  local advertised = pkt("# service=git-receive-pack\n") .. "0000" ..
-    pkt(string.rep("0", 40) .. " capabilities^{}\0report-status atomic\n") .. "0000"
-  local function request(method: string, url: string, how: Http.RequestOptions): (Http.Reply) | (nil, Failure)
-    local line = method .. " " .. url .. " " .. tostring((how.headers or {})["Authorization"])
-    asked[#asked + 1] = line
-    return { status = 201, body = '{"number": 7, "html_url": "https://github.com/o/r/pull/7"}', headers = {} }
-  end
-  return { prefix = "agent/", timeout_ns = Clock.seconds(30), pushed = {}, url = "http://github.test/o/r.git",
-    github = { timeout_ns = Clock.seconds(30), request = request },
-    token = function(_: Github.Repository): (string) | (nil, Failure) return "t" end,
-    script = { reply("application/x-git-receive-pack-advertisement", advertised),
-      reply("application/x-git-receive-pack-result", pkt("unpack ok\n") .. pkt("ok " .. ref .. "\n") .. "0000") } }
 end
 
 local PUSH <const> = [[

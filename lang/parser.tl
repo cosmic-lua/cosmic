@@ -168,22 +168,13 @@ local S: State = {
   require_nodes = {}, require_names = {}, consts = {}, unequal = {}, class = "",
 }
 
-local ADDED <const>: mut {string: boolean} = {}
-for _, word in ipairs(Lexer.added) do
-  ADDED[word] = true
-end
-
 local DECL_WORD <const>: mut {string: boolean} = {}
 for _, word in ipairs(Lexer.declaration_words) do
   DECL_WORD[word] = true
 end
 
---- The reserved words that no name is, which a use as one is refused with a
---- rename: the ones the grammar adds, and `goto` and `global`.
-local RESERVED_NAME <const>: mut {string: boolean} = { ["goto"] = true, ["global"] = true }
-for word in pairs(ADDED) do
-  RESERVED_NAME[word] = true
-end
+--- The words Lua 5.5 reserves that earlier versions read as names, which a use as one is refused with a rename.
+local RESERVED_NAME <const>: {string: boolean} = { ["goto"] = true, ["global"] = true }
 
 --- The words Lua reserves, which Lua reads as no name: a field named by one is written `t["end"]` in the Lua made.
 local LUA_WORD <const>: mut {string: boolean} = {}
@@ -219,11 +210,6 @@ local SYNC <const>: {string: boolean} = {
 --- two differ by a few): deeper input is an error, not a stack overflow. A loop over an array is two of Lua's levels
 --- ([`lang.codegen`]), so about a hundred of them nested are Lua's own error, at the load.
 local MAX_NESTING <const> = 200
-
-local RENAME <const>: {string: string} = {
-  continue = "continued", mut = "mutable", is = "is_a", asserts = "asserted",
-  userdata = "data", as = "alias",
-}
 
 local function advance()
   local s = S
@@ -561,7 +547,7 @@ local function binding(what: string): Ast.Binding
   end
   local word = S.text
   if S.kind == "keyword" and RESERVED_NAME[word] == true then
-    local suggestion = RENAME[word] or (word .. "_")
+    local suggestion = word .. "_"
     report("reserved_word", first, "`" .. word .. "` is a reserved word and cannot name " .. what,
       "rename " .. what .. ", for example `" .. suggestion .. "`; `" .. word .. "` stays legal as a field name: `t." .. word .. "`, `s:" .. word .. "(x)`")
     advance()
@@ -782,15 +768,26 @@ local function parse_annotation(): Ast.Type
   return t
 end
 
+--- The tokens after a name that begins a statement (an assignment, an index or a call) or a field of a declaration.
+local AFTER_NAME <const>: {string: boolean} = {
+  ["="] = true, [","] = true, ["."] = true, [":"] = true, ["["] = true, ["("] = true, ["?"] = true,
+}
+
+--- Whether the token `n` places after the current one is the operator `word` (`is` or `as`). At the head of a line that goes
+--- on as a statement or a field begins (`is = 1`, `as(x)`, `is: T`), it is a name.
+local function is_operator(word: string, n: integer): boolean
+  return peek_text(n) == word and not (begins_line(S.pos + n) and AFTER_NAME[peek_text(n + 1)] == true)
+end
+
 local function parse_rtype(): Ast.RType
   local first = S.pos
-  if S.kind == "identifier" and peek_text(1) == "is" then
+  if S.kind == "identifier" and is_operator("is", 1) then
     local param = S.text
     advance()
     advance()
     local t = parse_type()
     return { kind = "Narrows", id = 0, first = first, last = end_of(), param = param, type = t, asserts = false }
-  elseif S.text == "asserts" and peek_kind(1) == "identifier" and peek_text(2) == "is" then
+  elseif S.text == "asserts" and peek_kind(1) == "identifier" and is_operator("is", 2) then
     advance()
     local param = S.text
     advance()
@@ -997,7 +994,7 @@ end
 parse_base_inner = function(first: integer, t: string, k: Lexer.Kind): Ast.Type
   if t == "{" then
     return parse_collection()
-  elseif k == "identifier" then
+  elseif k == "identifier" and (t ~= "mut" or peek_text(1) == ":" or peek_text(1) == "?") then
     local path = parse_path()
     local args: {Ast.Type} = {}
     local last = S.pos - 1
@@ -1222,6 +1219,11 @@ end
 local function begins_spread(): boolean
   local k = peek_kind(1)
   local t = peek_text(1)
+  local after = peek_text(2)
+  if t == "is" or t == "as" then
+    -- `...is T` tests the vararg, and `...is }` spreads the variable `is`.
+    return after == "}" or after == "," or after == "." or after == "[" or (after == "(" and peek_text(3) == ")")
+  end
   return k == "identifier" or k == "string" or k == "integer" or k == "number" or t == "(" or t == "{" or t == "nil" or
     t == "true" or t == "false" or t == "function" or t == "if" or t == "not" or t == "#"
 end
@@ -1316,7 +1318,7 @@ local function parse_if_expression(): Ast.Exp
     -- A token on a later line cannot continue the `else` value, so the `end` belongs right after it: blame that token.
     local last = S.pos - 1
     local ends = S.yends[last] or S.ys[last]
-    local what = if S.kind == "keyword" and BEGINS_STATEMENT[S.text] == true then
+    local what = if BEGINS_STATEMENT[S.text] == true then
       "; " .. shown(S.pos) .. " begins a statement, which cannot continue an expression"
       else "" end
     local text = S.texts[last] or ""
@@ -1385,7 +1387,7 @@ local function parse_primary(): Ast.Exp -- checked: not_assigned
     advance()
   elseif k == "keyword" and RESERVED_NAME[t] == true then
     report("reserved_word", first, "`" .. t .. "` is a reserved word and cannot name a variable or a function",
-      "rename what is called `" .. t .. "`, for example `" .. (RENAME[t] or (t .. "_")) ..
+      "rename what is called `" .. t .. "`, for example `" .. t .. "_" ..
         "`; `" .. t .. "` stays legal as a field name: `t." .. t .. "`, `s:" .. t .. "(x)`")
     advance()
     return { kind = "Name", id = 0, first = first, last = first, text = t }
@@ -1584,7 +1586,7 @@ end
 --- `e`, a prefix expression that began at `first`, with a trailing `is T`, or
 --- any number of `as T`: the tree writes `e as any as T` as often as `e as T`.
 local function finish_postfix(first: integer, e: Ast.Exp): Ast.Exp
-  if S.text == "is" then
+  if is_operator("is", 0) then
     advance()
     local tfirst = S.pos
     local ty = parse_base()
@@ -1594,7 +1596,7 @@ local function finish_postfix(first: integer, e: Ast.Exp): Ast.Exp
     end
     settle()
     local test: Ast.IsTest = { kind = "IsTest", id = 0, first = first, last = S.pos - 1, value = e, type = ty }
-    if S.text == "is" then
+    if is_operator("is", 0) then
       report("chained_is", S.pos, "`is` does not chain: `a is B is C` tests a boolean")
       advance()
       parse_base()
@@ -1603,7 +1605,7 @@ local function finish_postfix(first: integer, e: Ast.Exp): Ast.Exp
     end
     return test
   end
-  while S.text == "as" do
+  while is_operator("as", 0) do
     advance()
     local ty = parse_annotation()
     e = { kind = "Cast", id = 0, first = first, last = S.pos - 1, value = e, type = ty }
@@ -1633,7 +1635,7 @@ local function subexpression(limit: integer, seed: Ast.Exp?): Ast.Exp
   local unary = if seed ~= nil then nil else UNARY[S.text] end
   if seed ~= nil then
     left = seed
-    if S.text == "is" or S.text == "as" then
+    if is_operator("is", 0) or is_operator("as", 0) then
       left = finish_postfix(first, left)
     end
   elseif unary ~= nil then
@@ -1642,7 +1644,7 @@ local function subexpression(limit: integer, seed: Ast.Exp?): Ast.Exp
     left = { kind = "Unary", id = 0, first = first, last = S.pos - 1, op = unary, operand = operand }
   else
     left = parse_prefix()
-    if S.text == "is" or S.text == "as" then
+    if is_operator("is", 0) or is_operator("as", 0) then
       left = finish_postfix(first, left)
     end
   end
@@ -1857,14 +1859,7 @@ local function parse_method(first: integer, seen: mut {string: boolean}): Ast.Me
     advance()
     advance()
   end
-  local name: Ast.Binding
-  if S.kind == "keyword" and ADDED[S.text] == true then
-    -- A word only this grammar reserves is a name to Lua, so a method may have it, as a field may: `r:is(x)` calls it.
-    name = { kind = "Binding", id = 0, first = S.pos, last = S.pos, name = S.text }
-    advance()
-  else
-    name = binding("a method")
-  end
+  local name = binding("a method")
   if name.name ~= "" then
     local declares_type = seen[name.name] == true and seen["\0method " .. name.name] ~= true
     if seen[name.name] ~= nil then
@@ -1941,7 +1936,7 @@ local STATEMENT_START <const>: {string: boolean} = {
 --- name that is no deeper than the declaration.
 local function begins_statement(open: integer): boolean
   local t = S.text
-  if S.kind ~= "keyword" or not begins_line(S.pos) or names_a_field() then
+  if not begins_line(S.pos) or names_a_field() then
     return false
   elseif t == "function" then
     if peek_kind(1) ~= "identifier" or (peek_text(2) ~= "." and peek_text(2) ~= ":") then
@@ -2023,7 +2018,7 @@ end
 local function parse_supers(owner: string): {Ast.TypeName}, Ast.Type?
   local supers: mut {Ast.TypeName} = {}
   local array: Ast.Type? = nil
-  if S.text ~= "is" then
+  if not is_operator("is", 0) then
     return supers, array
   end
   advance()
@@ -2170,6 +2165,9 @@ parse_typedecl = function(first: integer, scope: Ast.Scope?): Decl
   local word = S.text
   local at = S.pos
   advance()
+  if S.text == "mut" then
+    report("reserved_word", S.pos, "`mut` begins a type (`mut {T}`) and cannot name one", "name the type otherwise")
+  end
   local name = binding("a type")
   name.doc = doc_of(first)
   if word == "record" or word == "interface" or word == "class" or word == "enum" then
@@ -2730,7 +2728,7 @@ end
 
 --- Whether an operator goes on from the expression just read.
 local function goes_on(): boolean
-  return BINARY[S.text] ~= nil or at_unequal() or S.text == "is" or S.text == "as"
+  return BINARY[S.text] ~= nil or at_unequal() or is_operator("is", 0) or is_operator("as", 0)
 end
 
 --- The `return` that the last expression of the chunk is, if `e`, read from the token `first`, goes on to the end of
@@ -2931,13 +2929,13 @@ parse_statement = function(): Ast.Stat
   local first = S.pos
   if at_match() then
     return refuse_match()
-  elseif handler ~= nil and S.kind == "keyword" and not named_as_a_variable() then
+  elseif handler ~= nil and not named_as_a_variable() then
     stat = handler()
   elseif S.kind == "identifier" and DECL_WORD[S.text] == true and peek_kind(1) == "identifier" then
     report("bare_declaration", first, "`" .. S.text .. " " .. peek_text(1) .. "` declares a type that nothing scopes",
       "write `local " .. S.text .. " " .. peek_text(1) .. "`; a module shares a type by returning it for others to `require`")
     stat = parse_typedecl(first, nil)
-  elseif S.kind == "identifier" or S.text == "(" or (S.kind == "keyword" and RESERVED_NAME[S.text] == true) then
+  elseif S.kind == "identifier" or S.text == "(" then
     stat = parse_expression_statement()
   elseif at_unequal() then
     return skip_junk(first, false)
