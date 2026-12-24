@@ -51,7 +51,7 @@ end
 --- Two devices, A at 100.64.0.1 and B at 100.64.0.2, each the other's
 --- peer; `a_config` and `b_config` add to each peer's configuration.
 local function wire(a_config?: Wireguard.PeerConfig, b_config?: Wireguard.PeerConfig,
-                    b_under_load?: integer): Wire
+                    b_under_load?: integer, first_seed?: integer): Wire
   local sent: mut {Flight} = {}
   local flight: mut {Flight} = {}
   local at_a: mut {Delivered} = {}
@@ -76,7 +76,7 @@ local function wire(a_config?: Wireguard.PeerConfig, b_config?: Wireguard.PeerCo
     })
   end
   local w: Wire = {
-    a = make(a_key, true, 1), b = make(b_key, false, 2, b_under_load), a_key = a_key, b_key = b_key,
+    a = make(a_key, true, first_seed or 1), b = make(b_key, false, (first_seed or 1) + 1, b_under_load), a_key = a_key, b_key = b_key,
     clock = clock, flight = flight, at_a = at_a, at_b = at_b, drop = nil, sent = sent,
   }
   local ac = a_config or {}
@@ -127,6 +127,58 @@ local function kind_count(w: Wire, kind: integer, from_a: boolean): integer
     if f.from_a == from_a and Noise.kind(f.data) == kind then n = n + 1 end
   end
   return n
+end
+
+--- As [`advance`], with each datagram `latency` on its way.
+local function advance_slowly(w: Wire, by: integer, latency: integer)
+  local target = w.clock[1]! + by
+  local arrivals: mut {integer} = {}
+  while true do
+    while #arrivals < #w.flight do arrivals[#arrivals + 1] = w.clock[1]! + latency end
+    local next_at = math.min(target, arrivals[1] or target, w.a:deadline() or target, w.b:deadline() or target)
+    w.clock[1] = math.max(w.clock[1]!, next_at)
+    w.a:tick()
+    w.b:tick()
+    if arrivals[1] ~= nil and arrivals[1] <= w.clock[1]! then
+      while #arrivals < #w.flight do arrivals[#arrivals + 1] = w.clock[1]! + latency end
+      table.remove(arrivals, 1)
+      local f = table.remove(w.flight, 1)!
+      if f.from_a then w.b:receive(f.data, "a:1") else w.a:receive(f.data, "b:51820") end
+    elseif next_at >= target then
+      return
+    end
+  end
+end
+
+--- Initiations that cross on a slow path: each side answers the other's and
+--- drops the answer to its own. The next two do not cross, whenever within
+--- the way's time the second side began, with no more packets given.
+local function test_two_initiations_that_cross_are_tried_again()
+  for _, latency_ms in ipairs({ 20, 50, 100, 150, 200, 300, 450 }) do
+    local latency = latency_ms * 1000000
+    for seed = 1, 20 do
+      local w = wire(nil, nil, nil, 10 * seed)
+      assert(w.a:send(Packet.ip(A4, B4, UDP, "ping")))
+      w.clock[1] = w.clock[1]! + (latency * (seed % 5)) // 5
+      assert(w.b:send(Packet.ip(B4, A4, UDP, "pong")))
+      advance_slowly(w, 9 * SECOND, latency)
+      assert(#w.at_a == 1 and #w.at_b == 1, ("at %d ms, seed %d"):format(latency_ms, seed))
+    end
+  end
+end
+
+--- A packet given to the side that answered a handshake, where the word that
+--- would have confirmed its answer was lost, waits for a handshake of its own.
+local function test_a_packet_waits_out_an_answer_never_confirmed()
+  local w = wire()
+  w.drop = function(f: Flight): boolean return Noise.kind(f.data) == Noise.TRANSPORT end
+  assert(w.b:set_peer(w.a_key.public.bytes, { endpoint = "a:1", keepalive_seconds = 300 }))
+  pump(w)
+  assert(kind_count(w, Noise.RESPONSE, true) == 1)
+  w.drop = nil
+  assert(w.a:send(Packet.ip(A4, B4, UDP, "ping")) and #w.flight == 0)
+  advance(w, 8 * SECOND)
+  assert(#w.at_b == 1)
 end
 
 local function test_two_devices_handshake_and_exchange_packets()

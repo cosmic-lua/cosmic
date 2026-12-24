@@ -182,6 +182,141 @@ local function test_an_added_file_keeps_its_stat_data(tmp: string)
   assert(fields[10] == 6, "size " .. tostring(fields[10]))
 end
 
+--- The files of `root`'s packs whose names match `ending`.
+local function pack_files(root: string, ending: string): {string}
+  local out: mut {string} = {}
+  for _, name in ipairs(assert(Fs.walk(root .. "/.git/objects/pack"))) do
+    if name:find(ending) ~= nil then out[#out + 1] = root .. "/.git/objects/pack/" .. name end
+  end
+  return out
+end
+
+--- The new objects of a large `add` and a large tree go in the store as one pack each, and those of a small one as loose
+--- objects; what is there already is not stored again.
+local function test_a_large_add_makes_one_pack(tmp: string)
+  local root = tmp .. "/repo"
+  empty(root, "main")
+  local names: mut {string} = {}
+  for i = 1, 40 do
+    names[i] = ("d%d/f"):format(i)
+    -- Two files of one text are one object.
+    put(root, names[i]!, "text " .. tostring(i // 2) .. "\n")
+  end
+  put(root, "large", ("x"):rep(600000))
+  names[#names + 1] = "large"
+  local repo = assert(Git.open(root))
+  local function stored(): integer, integer
+    local packs, loose = 0, 0
+    for _, path in ipairs(assert(Fs.walk(root .. "/.git/objects"))) do
+      if path:find("%.pack$") ~= nil then packs = packs + 1 end
+      if path:find("^%x%x/") ~= nil then loose = loose + 1 end
+    end
+    return packs, loose
+  end
+  assert(repo:add(names))
+  local packs, loose = stored()
+  assert(packs == 0 and loose == 22, ("%d packs, %d loose"):format(packs, loose))
+  for i = 1, 40 do
+    put(root, names[i]!, "other " .. tostring(i) .. "\n")
+  end
+  assert(repo:add(names))
+  packs, loose = stored()
+  assert(packs == 1 and loose == 22, ("%d packs, %d loose"):format(packs, loose))
+  local who: Git.Person = { name = "A", email = "a@b", time = 1700000000, tz = "+0000" }
+  local commit = assert(repo:commit({ message = "m", author = who, committer = who }))
+  packs, loose = stored()
+  -- The top tree waits with the forty; the commit is loose.
+  assert(packs == 2 and loose == 23, ("%d packs, %d loose"):format(packs, loose))
+  assert(repo:add(names))
+  packs, loose = stored()
+  assert(packs == 2 and loose == 23, ("%d packs, %d loose"):format(packs, loose))
+  local files = assert(assert(Git.open(root)):files(commit))
+  for i = 1, 40 do
+    assert(assert(repo:read(files[names[i]!]!.oid)).data == "other " .. tostring(i) .. "\n")
+  end
+  local seen = 0
+  -- What a reader of the pack makes of it is the index that stands beside it.
+  for _, path in ipairs(pack_files(root, "%.pack$")) do
+    empty(tmp .. "/other", "main")
+    local pack = assert(Fs.read(path))
+    -- The pack of the trees names blobs that are not there.
+    local taken = assert(Git.open(tmp .. "/other")):index_pack(pack)
+    if taken ~= nil then
+      local index = (Fs.basename(path):gsub("pack$", "idx"))
+      assert(assert(Fs.read(tmp .. "/other/.git/objects/pack/" .. index)) ==
+          assert(Fs.read((path:gsub("pack$", "idx")))))
+      seen = seen + 1
+    end
+  end
+  assert(seen == 1)
+end
+
+--- A pack that is there with a damaged index, or none but its index, is no reason to leave its objects out.
+local function test_a_damaged_pack_is_written_again(tmp: string)
+  local root = tmp .. "/repo"
+  empty(root, "main")
+  local names: mut {string} = {}
+  for i = 1, 40 do
+    names[#names + 1] = "f" .. tostring(i)
+    put(root, names[i]!, "text " .. tostring(i) .. "\n")
+  end
+  assert(assert(Git.open(root)):add(names))
+  local index, path = pack_files(root, "%.idx$")[1]!, pack_files(root, "%.pack$")[1]!
+  local pack = assert(Fs.read(path))
+  local sound = assert(Fs.read(index))
+  local function added(repo: Git.Repo)
+    assert(Fs.remove(root .. "/.git/index"))
+    assert(repo:add(names))
+  end
+  local function taken(repo: Git.Repo) assert(repo:index_pack(pack) == 40) end
+  local function read_whole(repo: Git.Repo): boolean
+    for i = 1, 40 do
+      if repo:read(GitFixture.blob_oid("text " .. tostring(i) .. "\n")) == nil then return false end
+    end
+    return true
+  end
+  local function heals(harm: function(), store: function(Git.Repo))
+    harm()
+    -- Lists the packs with the damage there.
+    local before = assert(Git.open(root))
+    assert(not read_whole(before))
+    store(assert(Git.open(root)))
+    assert(read_whole(before))
+    assert(read_whole(assert(Git.open(root))))
+    assert(#pack_files(root, "%.pack$") == 1)
+  end
+  for _, store in ipairs({ added, taken }) do
+    heals(function() assert(Fs.write(index, "")) end, store)
+    heals(function() assert(Fs.remove(path)) end, store)
+  end
+  -- A name in the index is another's: past its header and its counts by first byte, 8 and 1024 bytes.
+  heals(function()
+    assert(Fs.write(index, sound:sub(1, 1040) .. ("\0"):rep(12) .. sound:sub(1053)))
+  end, taken)
+  -- A cut pack: a handle opened then keeps its size, so it is a new one that reads.
+  assert(Fs.write(path, ""))
+  taken(assert(Git.open(root)))
+  assert(read_whole(assert(Git.open(root))))
+end
+
+--- A repository opened before another one's large `add` sees the objects at once.
+local function test_the_pack_of_another_add_is_seen(tmp: string)
+  local root = tmp .. "/repo"
+  empty(root, "main")
+  local before, too = assert(Git.open(root)), assert(Git.open(root))
+  local names: mut {string} = {}
+  for i = 1, 40 do
+    names[i] = "f" .. tostring(i)
+    put(root, names[i]!, "text " .. tostring(i) .. "\n")
+  end
+  local first, second = GitFixture.blob_oid("text 1\n"), GitFixture.blob_oid("text 2\n")
+  -- Lists the packs, of which there is none.
+  assert(not too:has(first) and before:rev(second:sub(1, 12)) == nil)
+  assert(assert(Git.open(root)):add(names))
+  assert(before:rev(second:sub(1, 12)) == second)
+  assert(too:has(first))
+end
+
 --- Status writes back the stat data of a file it found holds what the index records, as git status does, so the next
 --- status does not read it again; a file it found changed stays one whose content is read.
 local function test_status_writes_back_stale_stat_data_and_keeps_a_racy_change_seen(tmp: string)
