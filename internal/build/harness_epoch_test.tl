@@ -208,6 +208,21 @@ local unfollowed: {string:{string:boolean}} = {
   ["internal.build.test_worker"] = { ["cosmic.fuzz"] = true, ["internal.build.warm"] = true },
 }
 
+--- What each module of `db` requires by value: its `imports` rows but those [`test_key.type_only_imports`] names.
+local function value_imports(db: Sqlite.Handle): {string:{string}}
+  local erased = assert(test_key.type_only_imports(db))
+  local out: mut {string:mut {string}} = {}
+  for _, row in ipairs((assert(db:rows("SELECT path, requires FROM imports")))) do
+    local path, requires = row:text(1), row:text(2)
+    if (erased[path] or {})[requires] ~= true then
+      local list = out[path] or {}
+      out[path] = list
+      table.insert(list, requires)
+    end
+  end
+  return out
+end
+
 --- Every module of the tree a module the harness runs requires by value
 --- (what every worker loads, and the sandbox's maker, `harness_own`) is
 --- in the harness's digest. Otherwise an edit to it moves neither a key
@@ -222,7 +237,7 @@ local function test_the_harness_holds_what_it_runs_requires()
     named[name] = true
   end
   named["internal.build.harness_epoch"] = true
-  local by_value = assert(test_key.value_imports(db))
+  local by_value = value_imports(db)
   local tree: mut {string:boolean} = {}
   for _, row in ipairs((assert(db:rows("SELECT path FROM modules")))) do
     tree[row:text(1)] = true
@@ -266,7 +281,7 @@ local function test_what_is_split_off_a_module_of_the_harness_is_held()
   local db = assert(Sqlite.open(projection))
   local found, trouble = test_key.harness(db)
   assert(found ~= nil, trouble)
-  local by_value = assert(test_key.value_imports(db))
+  local by_value = value_imports(db)
   local _, _ = db:close()
   local named: mut {string:boolean} = {}
   for _, name in ipairs(found.names) do
@@ -340,38 +355,6 @@ local function test_the_harness_names_its_library()
       "delete its entry")
 end
 
---- An edge of `imports` is followed unless the importer's bytecode
---- lacks the name it requires: a require spelt `require"x"`, or split
---- across lines, keeps the name there and is followed; a `local type`
---- one, which Teal erases, leaves none and is not.
-local function test_value_imports_follows_every_spelling_of_a_require()
-  local db = assert(Sqlite.memory())
-  assert(db:exec("CREATE TABLE modules (path TEXT, kind TEXT, bytecode BLOB); " ..
-      "CREATE TABLE imports (path TEXT, requires TEXT)"))
-  local compiled = dumped(table.concat({
-    'local a = require"cosmic.fs"',
-    'local b = require(',
-    '  "cosmic.env")',
-    'return a, b',
-  }, "\n"), true)
-  assert(db:run("INSERT INTO modules VALUES ('internal.build.x', 'module', deflate(?1))",
-    { { blob = compiled } }))
-  for _, wanted in ipairs({ "cosmic.fs", "cosmic.env", "cosmic.child" }) do
-    assert(db:run("INSERT INTO imports VALUES ('internal.build.x', ?1)", { { text = wanted } }))
-  end
-  -- An importer the table holds no bytecode of is followed as it is.
-  assert(db:run("INSERT INTO imports VALUES ('internal.build.y', 'cosmic.time')"))
-  local by_value = assert(test_key.value_imports(db))
-  local _, _ = db:close()
-  local kept: mut {string:boolean} = {}
-  for _, name in ipairs(by_value["internal.build.x"] or {}) do
-    kept[name] = true
-  end
-  assert(kept["cosmic.fs"] == true and kept["cosmic.env"] == true, "a require's spelling dropped its edge")
-  assert(kept["cosmic.child"] ~= true, "an edge the bytecode does not name was followed")
-  assert((by_value["internal.build.y"] or {})[1] == "cosmic.time")
-end
-
 --- `declaration_modules` names, for each declaration, the modules it requires, directly or through the declarations
 --- it requires, sorted: a cycle of declarations ends, a require spelled in a comment is none, and a declaration that
 --- requires no module has no entry.
@@ -395,18 +378,20 @@ local function test_declaration_modules_follows_declarations_to_their_modules()
   assert(found["internal.cosmic.c"] == nil, "a declaration that requires no module has an entry")
 end
 
---- The edges `type_only_imports` names are the ones `value_imports`
---- leaves out, of the importers whose bytecode the table holds.
-local function test_type_only_imports_is_what_value_imports_drops()
+--- An edge is by type alone where the importer's bytecode lacks the name it requires, as Teal's erased `local type`
+--- leaves it: a require spelt `require"x"`, or split across lines, keeps the name there, and an importer that is no
+--- module, or that the table holds no bytecode of, has no such edge.
+local function test_type_only_imports_are_those_the_bytecode_does_not_name()
   local db = assert(Sqlite.memory())
   assert(db:exec("CREATE TABLE modules (path TEXT, kind TEXT, bytecode BLOB); " ..
       "CREATE TABLE imports (path TEXT, requires TEXT)"))
-  local compiled = dumped('local a = require"cosmic.fs" return a', true)
+  local compiled = dumped('local a = require"cosmic.fs"\nlocal b = require(\n  "cosmic.env")\nreturn a, b', true)
   assert(db:run("INSERT INTO modules VALUES ('internal.build.x', 'module', deflate(?1))",
     { { blob = compiled } }))
   assert(db:run("INSERT INTO modules VALUES ('internal.build.t_test', 'test', deflate(?1))",
     { { blob = compiled } }))
-  for _, row in ipairs({ { "internal.build.x", "cosmic.fs" }, { "internal.build.x", "cosmic.child" },
+  for _, row in ipairs({ { "internal.build.x", "cosmic.fs" }, { "internal.build.x", "cosmic.env" },
+      { "internal.build.x", "cosmic.child" },
       { "internal.build.y", "cosmic.time" }, { "internal.build.t_test", "cosmic.child" } }) do
     assert(db:run("INSERT INTO imports VALUES (?1, ?2)",
       { { text = row[1] }, { text = row[2] } }))
@@ -415,7 +400,7 @@ local function test_type_only_imports_is_what_value_imports_drops()
   local _, _ = db:close()
   local edges = assert(erased["internal.build.x"], "a type-only edge was kept")
   assert(edges["cosmic.child"] == true, "a type-only edge was kept")
-  assert(edges["cosmic.fs"] ~= true, "a value edge was dropped")
+  assert(edges["cosmic.fs"] ~= true and edges["cosmic.env"] ~= true, "a value edge was dropped")
   assert(erased["internal.build.y"] == nil, "an importer with no bytecode lost an edge")
   assert(erased["internal.build.t_test"] == nil, "a test's own edge was dropped")
 end

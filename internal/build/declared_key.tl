@@ -320,8 +320,7 @@ local record declared_key
     --- the whole projection, keyed by its contents.
     closure_store?: string
     --- What a checked run (`cosmic test --check-types`) holds in its key, and an ordinary run
-    --- leaves nil: the format of the checks its compile writes and the digest of the harness
-    --- module that defines the hooks they call ([`internal.build.test_key`]'s `checks_part`). Held by
+    --- leaves nil: the format of the checks its compile writes ([`internal.build.test_key`]'s `checks_part`). Held by
     --- name, so that no checked key is an ordinary one whatever the bytes are.
     checks?: string
     --- The file of the build directory that the worker is given at o/cosmic.db where its module
