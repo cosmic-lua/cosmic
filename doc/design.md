@@ -224,7 +224,8 @@ null-argument and `_FORTIFY_SOURCE` checks, which musl's lack. a
 `TODO:` above the checked core in `build.zig` for each says how a
 header the checked build force-includes would recover them.
 
-`bin/zig build sanitized` boots with that core and embeds it in the
+`bin/zig build sanitized` stages the tree as a boot does, on the host's
+release core. the checked core then assembles the tool that embeds it, the
 build directory's `sanitized/bin/cosmic`, beside the release cores a
 boot would carry: the host's alone, or every one under
 `-Dboot-cores=all`, which CI passes. the scheduled
@@ -266,9 +267,9 @@ native, per target:
   encryption, X25519, ML-KEM, big-integer arithmetic, and Ed25519,
   P-256 ECDSA, RSA and ML-DSA signatures.
 - sha1dc for SHA-1 with collision detection, as git names objects.
-- Wuffs to read deflate, zlib, xz and bzip2 and to hash CRC-32. its C
-  is generated from a language whose compiler proves that no index
-  leaves its bounds. it has no encoders, so miniz writes deflate, and
+- Wuffs to read deflate, zlib, xz, bzip2, PNG and JPEG and to hash
+  CRC-32. its C is generated from a language whose compiler proves that
+  no index leaves its bounds. it has no encoders, so miniz writes deflate, and
   nothing writes xz or bzip2.
 - zstd both ways, and yyjson for JSON.
 - mimalloc as the Linux cores' malloc: zig's libc malloc keeps every
@@ -918,10 +919,10 @@ tree with any refused file.
 
 semantic identities keep different kinds of reuse separate:
 
-- the compiler identity holds the modules that decide generated code,
-  stored analysis and acceptance. it also holds the checker's source,
-  the Teal compiler's and Lua's pins, and Lua's patches
-  ([`internal.build.identity.compiler_identity`]). module keys carry it.
+- the compile identity ([`internal.build.code_identity`]) holds the
+  modules that decide generated code, stored analysis and acceptance,
+  the checker's among them. it also holds Lua's pin and patches and the
+  declarations of the language. module keys carry it.
   importer coordination, diagnostic presentation and general
   standard-library plumbing stay outside it.
 - the analyzer identity keys stored parses
@@ -938,7 +939,8 @@ semantic identities keep different kinds of reuse separate:
   projection's bytes, including its standard-library dependencies. the
   projection records which compiler and writer produced it, so a
   self-rebuild can settle on its own code.
-- the runtime basis holds the same pins, patches and checker source.
+- the runtime basis holds Lua's pin and patches and the declarations
+  of the language.
   startup combines it with the validated target, configuration and
   exact core digest, to identify the running runtime. every test
   verdict holds that runtime identity.
@@ -2021,7 +2023,7 @@ target. a name marked intended is no module yet.
   is [`internal/build/embed.tl`].
 - **second**: [`cosmic.http`], [`cosmic.net`], [`cosmic.dns`],
   [`cosmic.zip`], [`cosmic.tar`], [`cosmic.compress`],
-  [`cosmic.codec`], [`cosmic.bigint`], [`cosmic.url`],
+  [`cosmic.codec`], [`cosmic.image`], [`cosmic.bigint`], [`cosmic.url`],
   [`cosmic.sandbox`], [`cosmic.signal`], [`cosmic.poll`],
   [`cosmic.stream`] and [`cosmic.template`]. SSE is
   [`cosmic.web.sse`]. a UUID is [`Rand.uuid`]. a fetch is the `cosmic
@@ -2053,7 +2055,7 @@ with the status `proposed`.
 [`internal.build.driver`]: ../internal/build/driver.tl
 [`internal.build.parse_derive`]: ../internal/build/parse_derive.tl
 [`internal.build.derivation`]: ../internal/build/derivation.tl
-[`internal.build.identity.compiler_identity`]: ../internal/build/identity.tl
+[`internal.build.code_identity`]: ../internal/build/code_identity.tl
 [`internal.build.identity`]: ../internal/build/identity.tl
 [`internal.build.importer.analyzer_identity`]: ../internal/build/importer.tl
 [`internal.build.importer`]: ../internal/build/importer.tl
@@ -2185,6 +2187,7 @@ with the status `proposed`.
 [`cosmic.html`]: ../cosmic/html.tl
 [`cosmic.http.h1`]: ../cosmic/http/h1.tl
 [`cosmic.http.server`]: ../cosmic/http/server.tl
+[`cosmic.image`]: ../cosmic/image.tl
 [`cosmic.json`]: ../cosmic/json.tl
 [`cosmic.log`]: ../cosmic/log.tl
 [`cosmic.net`]: ../cosmic/net.tl

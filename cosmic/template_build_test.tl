@@ -8,7 +8,6 @@
 -- new grammar's, and the guarantee these tests hold, that a slot of the wrong safe type is refused, is the checker's.
 local Fs = require("cosmic.fs")
 local Html = require("cosmic.html")
-local GrammarMode = require("internal.build.grammar_mode")
 local Test = require("cosmic.test")
 local importer = require("internal.build.importer")
 local template_fixture = require("internal.build.template_fixture")
@@ -54,7 +53,7 @@ local function compile(root: string): {string: string}?, string
     local _, _ = work.close(handle)
     return nil, stage_trouble
   end
-  local result, trouble = importer.compile(handle, GrammarMode.tool("template-build-test"), false)
+  local result, trouble = importer.compile(handle, "template-build-test", false)
   local _, _ = work.close(handle)
   if result == nil then
     return nil, trouble

@@ -22,13 +22,13 @@ end
 
 local function test_a_reader_is_given_the_value_and_any_other_the_marker()
   local process = reader({ host_image = "core", runtime_basis = "basis", image_hash = "image",
-    compiler = "tool" })
+    compiled_by = "tool" })
   local read = assert(test_key.sealed_meta(false, true, process))
   assert(spelled(read) == "core_sha256=core main=cmd.cosmic.main runtime_basis=basis image_hash=image",
     spelled(read))
   local other = assert(test_key.sealed_meta(true, false, process))
   assert(spelled(other) ==
-      "core_sha256=core main=cmd.cosmic.main runtime_basis=basis withheld_meta=image_hash compiler=tool",
+      "core_sha256=core main=cmd.cosmic.main runtime_basis=basis withheld_meta=image_hash compiled_by=tool",
     spelled(other))
 end
 

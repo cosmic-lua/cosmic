@@ -8,7 +8,6 @@ local Fs = require("cosmic.fs")
 local type Sqlite = require("cosmic.sqlite")
 local Test = require("cosmic.test")
 local importer = require("internal.build.importer")
-local code_identity = require("internal.build.code_identity")
 local shared_compiles = require("internal.build.shared_compiles")
 local work = require("internal.build.work")
 
@@ -69,16 +68,6 @@ local function test_a_checked_compile_is_keyed_by_a_compiler_of_its_own()
   assert(importer.checked_tool("t") ~= importer.checked_tool("u"))
 end
 
---- The checks the new checker's generator writes (the calls of `__fact`) are another Lua than the fork's, and so another
---- compiler of a key: a compile cached with one is never taken for the other, or for none.
-local function test_a_compile_with_fact_wraps_is_keyed_apart_from_the_forks_checks_and_from_none()
-  local wraps = importer.checked_tool("t", true)
-  assert(wraps ~= importer.checked_tool("t") and wraps ~= "t")
-  assert(wraps == importer.checked_tool("t", true))
-  assert(wraps ~= importer.checked_tool("u", true))
-  assert(importer.checked_tool("t", false) == importer.checked_tool("t"))
-end
-
 --- The same source compiles to two keys and two Luas, and the shared
 --- cache gives neither to the other: a compile of one kind is taken from
 --- it only when an entry of that kind was kept.
@@ -96,7 +85,7 @@ local function test_no_cache_entry_is_shared_between_the_two(tmp: string)
   local second = lib(checked)
   assert(checks_in(second), "a checked compile carries no check")
   assert(first.key ~= second.key, "one key for a module with and without checks")
-  assert(checked.tool == importer.checked_tool(code_identity.coded("keys-test"), true) and plain.tool == code_identity.coded("keys-test"))
+  assert(checked.tool == importer.checked_tool("keys-test") and plain.tool == "keys-test")
 
   -- Each kind then stands on the entry of its own.
   local plain_again = compile(tmp .. "/plain-again", cache, false)

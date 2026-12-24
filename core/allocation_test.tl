@@ -50,6 +50,7 @@ local Hpack = require("cosmic.http.hpack")
 local Http = require("cosmic.http")
 -- The raw trust store, whose loading the roots walk refuses.
 local raw_x509 = require("internal.cosmic.x509")
+local Image = require("cosmic.image")
 local Json = require("cosmic.json")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
@@ -112,7 +113,7 @@ local function test_the_store_finalizes_its_statement_whenever_an_allocation_fai
     assert(Store.bytecode("cosmic.fs"))
   end)
   ended = ended + AllocationFixture.under_every_failure(function()
-    Store.meta("compiler")
+    Store.meta("runtime_basis")
   end)
   assert(ended > 0, "copying a module's bytes out allocates")
   collectgarbage("collect")
@@ -299,7 +300,7 @@ end
 local function test_a_record_lookup_leaves_nothing_whenever_an_allocation_fails(tmp: string)
   local server <close> = assert(Net.datagram(Net.udp("127.0.0.1", 0)))
   local servers = "127.0.0.1:" .. tostring(server.address.port)
-  local text: Dns.Record = { name = "a.example.test", type = Dns.TXT, class = Dns.IN, cache_flush = false, ttl = 60,
+  local text: Dns.Record = { name = "a.example.test", type = Dns.TXT, class = Dns.IN, cache_flush = false, ttl_seconds = 60,
     txt = { "found" } }
   local before = AllocationFixture.next_descriptor(tmp)
   local bytes, blocks = testing.c_heap()
@@ -702,6 +703,24 @@ local function test_one_byte_updates_do_not_allocate_a_slice_each()
     assert(done and refused == 0 and reached == count + 1,
       case.name .. " allocated past " .. tostring(granted) .. " in " .. tostring(reached) .. " updates")
   end
+end
+
+--- A decoded image is a block of the C heap that Lua is given as a string:
+--- a refusal at any step, that one's too, leaves none of it, and neither
+--- does an image that is refused half way.
+local function test_an_image_leaves_nothing_whenever_an_allocation_fails()
+  local png = assert(Codec.unbase64(
+    "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAEUlEQVR4nGP4z8Dwn4HhfwMAD3oDfgvLLrEAAAAASUVORK5CYII="))
+  collectgarbage("collect")
+  local bytes, blocks = testing.c_heap()
+  local ended = AllocationFixture.under_every_failure(function()
+    local image = assert(Image.decode(png))
+    assert(image.rgba == "\255\0\0\255\0\0\255\128")
+    local cut, why = Image.decode(png:sub(1, 45))
+    assert(cut == nil and (tostring(why) == "image: truncated PNG" or tostring(why) == "image: out of memory"))
+  end)
+  assert(ended > 0, "decoding allocates")
+  assert_c_heap(bytes, blocks, "an image under refusal")
 end
 
 --- `deflate` and `inflate` in a query, and the store's source lookup

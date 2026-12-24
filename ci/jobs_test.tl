@@ -31,7 +31,7 @@ end
 
 local function test_each_kind_of_run_has_its_jobs()
   local suites = "linux-x86_64-checked linux-x86_64-checked-narrowing"
-  local shares = "linux-x86_64-checked-1 linux-x86_64-checked-2 linux-x86_64-checked-3 linux-x86_64-checked-4 " ..
+  local shares = "linux-x86_64-checked-1 linux-x86_64-checked-2 linux-x86_64-checked-3 linux-x86_64-checked-4 linux-x86_64-checked-5 linux-x86_64-checked-6 " ..
     "linux-x86_64-checked-narrowing-1 linux-x86_64-checked-narrowing-2 linux-x86_64-checked-narrowing-3 linux-x86_64-checked-narrowing-4"
   local linux = "linux-x86_64 linux-aarch64 alpine-x86_64"
   local record Case

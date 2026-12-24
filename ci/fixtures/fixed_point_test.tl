@@ -124,7 +124,7 @@ end
 -- rebuild is done by a tool the first built, so this holds only when a
 -- tool built by a rebuild compiles and writes what a boot does.
 -- `settle` is what the edit makes each rebuilt tool do to itself (`internal.build.reboot`). An edit that moves the
--- writer's identity (`internal.build.identity`'s `writer_modules`) or the compiler's (`compiler_modules`) leaves a
+-- writer's identity (`internal.build.identity`'s `writer_modules`) or that of the code that compiles (`internal.build.code_identity`) leaves a
 -- tool whose database was built by other code than its own, which it builds again once. One that moves only the code
 -- that works out the tool's stamps (its `stamper`) leaves a tool without stamps, which it writes, building nothing.
 -- Each identity hashes its modules' code text, so an edit to a comment moves none; nor does an edit outside all three.
@@ -134,7 +134,7 @@ end
 -- takes the rest back from the leg's compiles (COSMIC_FIXTURE_COMPILES, [`seeded_compiles`]), which the boot made under
 -- the product's compiler identity, or from the checkout's own working database. What a rebuilt compiler compiles is one
 -- case's subject ([`test_a_rebuilt_compiler_lands_on_the_booted_tool`]): both its settles are cold. The two that
--- redefine the compiler's identity compile cold under the redefined one, which no row stands under; undone, their
+-- redefine the runtime basis compile cold under the redefined one, which no row stands under; undone, their
 -- settle takes the leg's compiles back, as their subject is the rebuild's way.
 --
 -- The trees hold no tests ([`Fixture.leave_out_tests`]): the tool carries none, and they would double each compile.
@@ -240,8 +240,8 @@ local function coded(source: string): string
   return "local _ = \"a fixed-point fixture\"\n" .. source
 end
 
--- `internal.build.plans` is in the compiler's identity (`internal.build.identity`'s
--- `compiler_roots`) and not the writer's: each rebuilt tool compiles
+-- `internal.build.plans` is in the compile identity (`internal.build.code_walk`'s
+-- `compile_roots`) and not the writer's: each rebuilt tool compiles
 -- the whole tree again with its own compiler.
 --
 -- What this case checks is what a compiler compiles, so neither settle takes a compile back. The undone stage ends on a
@@ -252,52 +252,57 @@ local function test_a_rebuilt_compiler_lands_on_the_booted_tool(tmp: string)
   run_fixed_point_case(tmp, "compiler", "internal/build/plans.tl", coded, "builds", "both")
 end
 
--- `internal.build.todos` is in neither identity, nor in the code a compile is
--- keyed by (internal.build.pipeline's `coded`, which a rebuilt tool's
--- `compiled_by` is held to), nor in the code the tool's stamps are worked
+-- `internal.build.todos` is in neither identity, nor in the code the tool's stamps are worked
 -- out by (internal.build.stamps and what it requires): the stale tool's compiler,
 -- writer and stamping code are the tree's, and each rebuild is final.
--- internal.build.positions, which internal.build.tree_program requires for its hints, is in
--- the code a compile is keyed by.
--- internal/build/fixed_point_walks_test.tl holds it outside all four, on every
+-- internal/build/fixed_point_walks_test.tl holds it outside all three, on every
 -- change, so a require that brings it into one fails there and not only
 -- in this case, on a train.
 local function test_a_self_rebuild_lands_on_the_booted_tool(tmp: string)
   run_fixed_point_case(tmp, "outside", "internal/build/todos.tl", commented, "nothing", "none")
 end
 
--- An edit to how the compiler's identity is defined (`internal.build.identity`'s
--- `compiler_identity`): the stale tool records the tree's identity by
--- its own, older definition, so the tool it writes carries a name its
--- own code does not give the tree. Settling, that tool keys its compiles
--- by the identity its own code takes (`internal.build.reboot`'s `into`), which is
--- what the tool it writes carries, so each stage settles once. Keyed by
--- the carried name instead, the settled tool would be unsettled still,
--- and refuse (exit 3). The edit widens the stamping code's identity
--- (`stamper`) too: the settling tool carries the older name of its own
--- stamping code, and stamps all the same (internal.build.stamps' `fill_own`).
+-- `source` with the runtime basis of internal/build/identity.tl widened by build.zig.zon.
+local function rebased(source: string): string
+  return at_marker(source, TreeMarkers.basis_pins,
+    "  \"ORDER BY path) FROM tool WHERE path IN ('vendor/lua/PIN', 'build.zig.zon') \" ..")
+end
+
+-- `source` with the stamping code's identity (`stamper`) of internal/build/identity.tl widened by internal.build.todos.
+local function restamped(source: string): string
+  return at_marker(source, TreeMarkers.stamper_walk,
+    "    return reach({ \"internal.build.stamps\", \"internal.build.todos\" }, requires)")
+end
+
+-- An edit to how the runtime basis, which the compile identity holds,
+-- is defined (`internal.build.identity`'s `pins`): the stale tool records the
+-- tree's basis by its own, older definition, so the tool it writes
+-- carries a basis its own code does not give the tree. Settling, that
+-- tool keys its compiles by the basis its own code takes
+-- (`internal.build.importer`'s `prepare_compile`), which is what the tool it
+-- writes carries, so each stage settles once. Keyed by the carried basis
+-- instead, the settled tool would be unsettled still, and refuse
+-- (exit 3). The edit widens the stamping code's identity (`stamper`)
+-- too: the settling tool carries the older name of its own stamping
+-- code, and stamps all the same (internal.build.stamps' `fill_own`).
 local function test_a_redefined_compiler_lands_on_the_booted_tool(tmp: string)
   run_fixed_point_case(tmp, "identity", "internal/build/identity.tl", function(source: string): string
-    local roots, stamper = TreeMarkers.compiler_roots_last, TreeMarkers.stamper_walk
-    local widened = at_marker(source, roots, roots.line .. " \"internal.build.clock\",")
-    return at_marker(widened, stamper, "    return reach({ \"internal.build.stamps\", \"internal.build.todos\" }, requires)")
+    return restamped(rebased(source))
   end, "builds", "edited")
 end
 
--- One commit that moves both what the fingerprint covers and how the
--- compiler's identity is defined. The tool the stale tool writes is
--- stale by its own code and carries the identity the older definition
--- takes. Settling on the "teal" path, it carries the tree's code
+-- One commit that moves what the fingerprint covers and how the
+-- runtime basis and `stamper` are defined. The tool the stale tool writes is stale by
+-- its own code and carries the basis the older definition takes.
+-- Settling on the "teal" path, it carries the tree's code
 -- (`internal.build.reboot`'s `carries_tree_code`), so it keys its compiles, and
--- signs what it writes, by the identities its own code takes, and the
--- tool it writes is settled: each stage rebuilds once and settles once.
--- Keyed by the carried names, it would be unsettled still, and refuse
--- (exit 3).
+-- signs what it writes, by what its own code takes, and the tool it
+-- writes is settled: each stage rebuilds once and settles once. Keyed by
+-- the carried basis, it would be unsettled still, and refuse (exit 3).
 local function test_a_redefined_fingerprint_and_compiler_land_on_the_booted_tool(tmp: string)
   run_fixed_point_case(tmp, "fingerprint-identity", "internal/build/identity.tl", function(source: string): string
-    local zon, roots = TreeMarkers.tool_files_zon, TreeMarkers.compiler_roots_last
-    local covered = at_marker(source, zon, zon.line .. "\n  [\"README.md\"] = true,")
-    return at_marker(covered, roots, roots.line .. " \"internal.build.clock\",")
+    local zon = TreeMarkers.tool_files_zon
+    return at_marker(restamped(rebased(source)), zon, zon.line .. "\n  [\"README.md\"] = true,")
   end, "builds", "edited")
 end
 
@@ -305,13 +310,13 @@ end
 -- but internal.build.work is code the tool's stamps are worked out by (internal.build.stamps
 -- requires it through internal.build.importer): the stale tool writes a tool without
 -- stamps, which writes them itself, building nothing. That
--- internal.build.work is in neither the writer's identity nor the compiler's is
+-- internal.build.work is in neither the writer's identity nor the compile identity is
 -- internal/build/importer_test.tl's to hold (its tests of each identity's closure).
 local function test_a_staging_edit_settles_for_its_stamps_alone(tmp: string)
   run_fixed_point_case(tmp, "staging", "internal/build/work.tl", coded, "stamps", "none")
 end
 
--- `internal.build.clock` is in the writer's identity and not the compiler's.
+-- `internal.build.clock` is in the writer's identity and not the compile identity.
 local function test_a_rebuilt_writer_lands_on_the_booted_tool(tmp: string)
   run_fixed_point_case(tmp, "writer", "internal/build/clock.tl", coded, "builds", "none")
 end

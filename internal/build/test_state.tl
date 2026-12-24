@@ -384,9 +384,9 @@ local record test_state
     rerun_prefix: string
     views: mut {string:{string:string}}
     --- What keys each verdict ([`internal.build.declared_key`]): the
-    --- digests of the tree's files the run has taken, and the compiler's
-    --- identity ([`internal.build.identity`]'s `Identities`) as the running tool's `meta`
-    --- names it, `compiler` and then `compiled_by`, which a key holds
+    --- digests of the tree's files the run has taken, and the identity
+    --- of the code that compiles ([`internal.build.code_identity`]) and then the running
+    --- tool's `compiled_by`, which a key holds
     --- only where its closure reads it ([`declared_key.reads_compiler`]).
     mut digests?: declared_key.Digests
     mut compiler?: string

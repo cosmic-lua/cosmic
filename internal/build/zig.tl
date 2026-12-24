@@ -1145,8 +1145,8 @@ end
 
 --- Whether `given`, the words after bin/zig, is a build of a step that
 --- boots, writing the working database in the build directory beside a
---- tool: `boot`, and `sanitized`, which boots the checked core into the
---- build directory's `sanitized`.
+--- tool: `boot`, and `sanitized`, which stages the tree there too and
+--- puts the checked core's tool in the build directory's `sanitized`.
 function Zig.boots(given: {string}): boolean
   if given[1] ~= "build" then
     return false

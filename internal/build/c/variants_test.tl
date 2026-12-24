@@ -61,7 +61,7 @@ local function test_a_host_only_checked_boot_waits_for_the_hosts_core_alone()
   for step in source:gmatch("checked_boot%.step%.dependOn(%b())") do
     waits[#waits + 1] = step
   end
-  assert(table.concat(waits, " ") == "(if (boot_cores == .all) cores else host_core) (vendored)", table.concat(waits, " "))
+  assert(table.concat(waits, " ") == "(if (boot_cores == .all) cores else host_core) (host_stage)", table.concat(waits, " "))
 end
 
 --- A step keyed by zig's absolute path runs again where zig is kept elsewhere: the vendored libraries' LTO is over a

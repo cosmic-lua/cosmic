@@ -1,3 +1,4 @@
+local Clock = require("cosmic.clock")
 local Cookies = require("cosmic.web.cookies")
 local Failure = require("cosmic.failure")
 local Json = require("cosmic.json")
@@ -40,7 +41,7 @@ end
 --- Sessions for tests: the options, with the clock.
 local record Extra
   cookie_name?: string
-  max_age?: integer
+  max_age_ns?: integer
   rolling?: boolean
   secure?: boolean
   same_site?: Cookies.SameSite
@@ -50,7 +51,7 @@ end
 
 local function options(store: Session.Store, extra?: Extra): Session.Options
   local x: Extra = extra or {}
-  return { store = store, cookie_name = x.cookie_name, max_age = x.max_age, rolling = x.rolling,
+  return { store = store, cookie_name = x.cookie_name, max_age_ns = x.max_age_ns, rolling = x.rolling,
     secure = x.secure, same_site = x.same_site, path = x.path, domain = x.domain,
     now = function(): integer return now end }
 end
@@ -166,7 +167,7 @@ local function test_a_write_sends_one_cookie_that_the_next_request_reads_back()
   assert(#lines == 1 and res.headers["vary"] == "Cookie")
   local parsed = assert(Cookies.parse_set_cookie(lines[1]))
   assert(parsed.name == NAME and parsed.http_only and parsed.same_site == "Lax" and parsed.path == "/")
-  assert(parsed.secure and parsed.max_age == 14 * 86400)
+  assert(parsed.secure and parsed.max_age_seconds == 14 * 86400)
   local read = client:get("/get/user")
   assert(read:text() == "ada")
   assert(#set_cookies(read) == 0, "a request that only reads writes nothing")
@@ -242,7 +243,7 @@ local function test_a_tampered_or_unknown_cookie_is_anonymous_and_expired_on_the
   local lines = set_cookies(res)
   assert(#lines == 1)
   local gone = assert(Cookies.parse_set_cookie(lines[1]))
-  assert(gone.name == NAME and gone.value == "" and gone.max_age == 0)
+  assert(gone.name == NAME and gone.value == "" and gone.max_age_seconds == 0)
   local untouched = client:get("/nothing", { cookies = { [NAME] = "garbage" } })
   assert(#set_cookies(untouched) == 0, "an unread session is never inspected")
   local written = client:post("/set/a/b", { cookies = { [NAME] = "garbage" } })
@@ -250,7 +251,7 @@ local function test_a_tampered_or_unknown_cookie_is_anonymous_and_expired_on_the
 end
 
 local function test_an_expired_cookie_session_is_anonymous()
-  local client = browser(make_app(options(cookie_store(), { max_age = 100 })))
+  local client = browser(make_app(options(cookie_store(), { max_age_ns = Clock.seconds(100) })))
   client:post("/set/user/ada")
   now = now + 99
   assert(client:get("/get/user"):text() == "ada")
@@ -259,7 +260,7 @@ local function test_an_expired_cookie_session_is_anonymous()
 end
 
 local function test_rolling_extends_the_lifetime_once_half_is_gone()
-  local client = browser(make_app(options(cookie_store(), { max_age = 1000, rolling = true })))
+  local client = browser(make_app(options(cookie_store(), { max_age_ns = Clock.seconds(1000), rolling = true })))
   client:post("/set/user/ada")
   now = now + 400
   assert(#set_cookies(client:get("/get/user")) == 0, "more than half is left")
@@ -268,7 +269,7 @@ local function test_rolling_extends_the_lifetime_once_half_is_gone()
   assert(res:text() == "ada" and #set_cookies(res) == 1, "less than half is left")
   now = now + 900
   assert(client:get("/get/user"):text() == "ada", "the renewed session outlived the first lifetime")
-  local fixed = browser(make_app(options(cookie_store(), { max_age = 1000 })))
+  local fixed = browser(make_app(options(cookie_store(), { max_age_ns = Clock.seconds(1000) })))
   fixed:post("/set/user/ada")
   now = now + 600
   assert(#set_cookies(fixed:get("/get/user")) == 0)
@@ -425,7 +426,7 @@ local function test_logout_expires_the_prefixed_cookie()
   local client = browser(make_app(options((sqlite_store()))))
   client:post("/login")
   local gone = first_set_cookie(client:post("/logout"))
-  assert(gone.name == NAME and gone.value == "" and gone.max_age == 0)
+  assert(gone.name == NAME and gone.value == "" and gone.max_age_seconds == 0)
   assert(gone.secure and gone.path == "/" and gone.domain == nil, "expired with the attributes it was set with")
   assert(client.jar[NAME] == nil)
 end
@@ -449,8 +450,8 @@ local function test_a_cookie_name_takes_the_prefix_and_a_domain_takes_secure_pre
 end
 
 local function test_options_that_cannot_work_are_refused_before_serving()
-  local ok, why = pcall(Session.middleware, options(cookie_store(), { max_age = 0 }))
-  assert(not ok and tostring(why):find("max_age", 1, true) ~= nil)
+  local ok, why = pcall(Session.middleware, options(cookie_store(), { max_age_ns = Clock.seconds(0) }))
+  assert(not ok and tostring(why):find("max_age_ns", 1, true) ~= nil)
   for _, name in ipairs({ "__Host-x", "__secure-x" }) do
     ok, why = pcall(Session.middleware, options(cookie_store(), { cookie_name = name }))
     assert(not ok and tostring(why):find("prefix", 1, true) ~= nil, tostring(why))
@@ -473,7 +474,7 @@ local function test_sqlite_sessions_are_revocable_by_logout_and_by_subject()
   assert(client:get("/id"):text() == stolen)
   local out = client:post("/logout")
   local gone = first_set_cookie(out)
-  assert(gone.max_age == 0 and gone.value == "" and client.jar[NAME] == nil)
+  assert(gone.max_age_seconds == 0 and gone.value == "" and client.jar[NAME] == nil)
   local thief = browser(app)
   assert(thief:get("/get/user", { cookies = { [NAME] = stolen } }):text() == "-", "the id is revoked")
   assert(session_count(db) == 0)
@@ -539,7 +540,7 @@ end
 
 local function test_sqlite_expiry_and_rolling_follow_the_clock()
   local store = sqlite_store()
-  local client = browser(make_app(options(store, { max_age = 1000, rolling = true })))
+  local client = browser(make_app(options(store, { max_age_ns = Clock.seconds(1000), rolling = true })))
   client:post("/set/user/ada")
   now = now + 600
   assert(client:get("/get/user"):text() == "ada")

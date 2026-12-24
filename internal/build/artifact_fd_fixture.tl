@@ -164,7 +164,7 @@ function artifact_fd_fixture.swapped_link_changes_nothing(tmp: string, policy?: 
   local flipping = assert(Child.start({ artifact_fd_fixture.program_of(relaunch), "--artifact", copy, "-e",
     filled(flipper, values) }, { timeout_ns = Child.FOREVER, env = env, fds = fds, stdin = "stream", stdout = "stream",
       stderr = "capture" }))
-  local said, _ = Stream.lines(assert(flipping.stdout_stream)):read()
+  local said, _ = Stream.lines(assert(flipping.stdout_stream)):next()
   if said ~= "flipping" then
     local ended, why = flipping:wait(Clock.seconds(2))
     error("the flipper did not start: " .. tostring(said) .. "\n" ..
