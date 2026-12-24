@@ -356,8 +356,9 @@ local function tail_problem(ctx: Ctx, f: Fn, off: integer, n: integer, tail: Typ
   return nil, nil, false
 end
 
---- Reports a call with the wrong number of arguments.
-local function arity_error(ctx: Ctx, node: Ast.Node, callee: string, f: Fn, off: integer, n: integer, why: string)
+--- Reports a call with the wrong number of arguments. `declared` is the generic function that `f` is an instance of, if any: a
+--- type parameter that a missing argument would have given is shown as declared.
+local function arity_error(ctx: Ctx, node: Ast.Node, callee: string, f: Fn, off: integer, n: integer, why: string, declared?: Fn)
   local np = #f.params - off
   local fixed = Naming.fixed(ctx, ctx.callee_module)
   local required = 0
@@ -387,9 +388,20 @@ local function arity_error(ctx: Ctx, node: Ast.Node, callee: string, f: Fn, off:
         show(ctx, ctx.store:non_nil(missing.type)) .. "`), not after its type (`: " .. show(ctx, missing.type) ..
         "`), which takes nil but must be passed"
     end
+    local wanted = if missing ~= nil then tq(ctx, missing.type) else "" end
+    local original = if declared ~= nil then declared.params[n + off + 1] else nil end
+    if declared ~= nil and original ~= nil and missing ~= nil and names_invalid(missing.type) then
+      local shown = Calls.shown(ctx, declared, original.type)
+      local tparam = if original.type.tag == "var" then declared.tparams[original.type.index + 1] else nil end
+      local bounds: {Type} = if tparam ~= nil then tparam.bounds or {} else {} end
+      for i, bound in ipairs(bounds) do
+        shown = shown .. (if i == 1 then " is " else " & " end) .. show(ctx, bound)
+      end
+      wanted = quoted(shown)
+    end
     report(ctx, "arity", node, callee .. " takes " .. (if required < np then tostring(required) .. " to " .. plural(np, "argument") else
       plural(required, "argument") end) .. ", but " .. tostring(n) .. " " .. (if n == 1 then "is" else "are" end) .. " given",
-      "pass the missing argument " .. tostring((n + 1)) .. (if missing ~= nil then ", " .. tq(ctx, missing.type) else "" end) ..
+      "pass the missing argument " .. tostring((n + 1)) .. (if wanted ~= "" then ", " .. wanted else "" end) ..
         (if fixed then "" else ", or " .. declare end), { Types.display(f, ctx.binders, ctx.fn_names) })
   end
 end
@@ -726,7 +738,7 @@ local function apply_function(ctx: Ctx, node: Ast.Node, callee: string, f: Fn, a
       if not reported and why == "too many" then
         reported = true
         ctx.spill = Calls.spill_note(ctx, args, n, n, true)
-        arity_error(ctx, node, quoted(callee), f, off, n, why)
+        arity_error(ctx, node, quoted(callee), f, off, n, why, declared)
         ctx.spill = nil
       end
     else
@@ -741,7 +753,7 @@ local function apply_function(ctx: Ctx, node: Ast.Node, callee: string, f: Fn, a
     end
   end
   if why == "too few" or (why == "too many" and not reported) then
-    arity_error(ctx, node, quoted(callee), f, off, n, why)
+    arity_error(ctx, node, quoted(callee), f, off, n, why, declared)
   end
   Calls.note_plain(ctx, node, recv, vals.types, vals.tail, vals.lists)
   local opened = if (node.kind == "Call") then Calls.opened_handle(ctx, node, f.rets) else nil end
@@ -1141,6 +1153,10 @@ function Calls.solve(ctx: Ctx, node: Ast.Node, callee: string, c: Fn, args: {Ast
         { show(ctx, k.first), show(ctx, k.second) })
     end
   end
+  -- A parameter that an argument left out would give is not a second mistake: the arity is reported.
+  if loud and arity_problem(c, off, prep.count, prep.tail ~= nil or prep.lists ~= nil) == "too few" then
+    unbound = {}
+  end
   for _, i in ipairs(unbound) do
     local letter = quoted(Calls.parameter_name(ctx, c, i))
     local msg = name .. " is generic, and nothing fixes its type parameter " .. letter .. ": no argument has it, and the " ..
@@ -1538,6 +1554,25 @@ local function made_mut(store: Types.Store, t: Type): Type
   return t
 end
 
+--- Reports a call of `table.insert` whose position is written as a number below 1, at which Lua raises.
+local function insert_position(ctx: Ctx, node: Ast.Node, callee: string, args: {Ast.Exp})
+  local at = args[2]
+  if callee ~= "table.insert" or node.kind ~= "Call" or #args ~= 3 or at == nil then return end
+  local base = peel(node.callee)
+  local library = if base.kind == "Field" then peel(base.object) else nil end
+  if library == nil or library.kind ~= "Name" or library.binding ~= nil then return end
+  local written = peel(at)
+  local below_one = written.kind == "Integer" and written.value < 1
+  if written.kind == "Unary" and written.op == "-" then
+    local by = peel(written.operand)
+    below_one = by.kind == "Integer" and by.value >= 0
+  end
+  if below_one then
+    report(ctx, "insert_position", at, "`table.insert` takes a position from 1, and raises at " .. subject(ctx, at),
+      "write the position `1` to put the value first", {})
+  end
+end
+
 local function apply_overloads(ctx: Ctx, node: Ast.Node, callee: string, cands: {Type}, args: {Ast.Exp}, recv: Type?,
                                expected: Type?, key?: string): {Alt}
   local off = if recv ~= nil then 1 else 0 end
@@ -1546,6 +1581,7 @@ local function apply_overloads(ctx: Ctx, node: Ast.Node, callee: string, cands: 
   if (callee == "assert" or callee == "must") and #args == 1 and (node.kind == "Call") and Tests.quiet_callee(node.callee) then
     asserting = callee
   end
+  insert_position(ctx, node, callee, args)
   -- The first store into an empty table with no type gives it one: the value is checked first.
   local early: mut {integer: Type}? = nil
   if Unfilled.inserts(ctx, callee, args) then

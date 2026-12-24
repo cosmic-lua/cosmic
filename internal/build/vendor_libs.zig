@@ -411,12 +411,7 @@ pub fn vendorLibraries(
     // (`sqrt`, `ln`, `pow`, ...) and the percentile aggregates
     // (`median`, `percentile`, ...) are on, which the bare amalgamation
     // leaves out: about 12 KB per raw core on Linux, 17 KB on macOS. The
-    // `bytecode` and `tables_used` tables are on: what a statement compiles
-    // to, and which tables and indexes it opens, learned without running
-    // it, in about 4 KB. They compile what they are given, which applies a
-    // PRAGMA that changes a connection setting, so patch/sqlite/ keeps them
-    // from the views and triggers a database file holds. The R*Tree is on:
-    // an index of boxes and ranges, for which rows a box or a span
+    // R*Tree is on: an index of boxes and ranges, for which rows a box or a span
     // overlaps, in about 44 KB per raw core (35 KB on macOS). SQLite's own
     // fuzzcheck builds with it; OSS-Fuzz's SQLite target does not, so
     // core/sqlite_functions_fuzz_test.tl damages trees here, and
@@ -459,7 +454,6 @@ pub fn vendorLibraries(
         "-DSQLITE_ENABLE_FTS5=1",
         "-DSQLITE_ENABLE_MATH_FUNCTIONS=1",
         "-DSQLITE_ENABLE_PERCENTILE=1",
-        "-DSQLITE_ENABLE_BYTECODE_VTAB=1",
         "-DSQLITE_ENABLE_RTREE=1",
         "-DSQLITE_ENABLE_CARRAY=1",
         "-DSQLITE_ENABLE_OVERSIZE_CELL_CHECK=1",

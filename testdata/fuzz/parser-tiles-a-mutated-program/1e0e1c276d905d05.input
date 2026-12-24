@@ -1,0 +1,12 @@
+do 
+ do 
+ local a : string ? | string = a 
+ local a = a 
+ return 
+ end 
+ a ( ) 
+ local a = a 
+ a = a 
+ return a 
+ end 
+ local a : function ( ( p1 ? : function ( p1 : string ? ) , p2 : string ? , p3 : string ? | string ) = a 

@@ -10,6 +10,7 @@ internal/build/compile_grammar.tl
 internal/build/driver.tl
 internal/build/markers.tl
 internal/build/removed_fix.tl
+internal/build/require_fix.tl
 internal/build/seed.tl
 internal/build/source_parse.tl
 internal/build/test_names.tl

@@ -1,0 +1,20 @@
+file: sqlite3.c
+note: instr() compares the needle at each place its first byte is met; it counts each compare (the record before this one).
+--- find
+    firstChar = zNeedle[0];
+    while( nNeedle<=nHaystack
+       && (zHaystack[0]!=firstChar || memcmp(zHaystack, zNeedle, nNeedle)!=0)
+    ){
+      N++;
+--- replace
+    CosmicLook look = { sqlite3_context_db_handle(context), 0, 0 };
+    firstChar = zNeedle[0];
+    while( nNeedle<=nHaystack
+       && (zHaystack[0]!=firstChar || memcmp(zHaystack, zNeedle, nNeedle)!=0)
+    ){
+      if( zHaystack[0]==firstChar && cosmicLook(&look, nNeedle) ){
+        sqlite3_result_error_code(context, SQLITE_INTERRUPT);
+        goto endInstr;
+      }
+      N++;
+--- end

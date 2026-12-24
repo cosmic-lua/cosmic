@@ -16,6 +16,16 @@ local function test_splices_are_made_in_the_order_given()
   assert(made == "aXd12ef!", made)
 end
 
+local function test_texts_put_in_at_one_place_are_all_made_once()
+  local function put(text: string): Rewrite.Edit
+    return Rewrite.edit("c", 1, 1, 1, 1, { before = "", after = "", text = text, place = { y = 1, x = 1, offset = 1, length = 0 } })
+  end
+  local made = Rewrite.apply("x", { put("b\n\n"), put("a\n\n"), put("c\n\n"), put("a\n\n") })
+  assert(made.text == "a\nb\nc\n\nx" and #made.made == 3, made.text)
+  made = Rewrite.apply("x", { put("\nb"), put("\na") })
+  assert(made.text == "\na\nbx", made.text)
+end
+
 --- The edits the checker's errors in `r` hold.
 local function edits_in(r: Programs.Run): {Rewrite.Edit}
   local out: mut {Rewrite.Edit} = {}
