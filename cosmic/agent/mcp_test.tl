@@ -62,6 +62,11 @@ local function test_a_config_it_cannot_follow_is_refused_naming_what(tmp: string
     { '{"servers": {"a": {"command": ["/x"], "sandbox": "maybe"}}}', "want \"on\" or \"off\"" },
     { '{"servers": {"a": {"command": ["/x"], "sandbox": "off", "policy": {}}}}', "the sandbox off takes no policy" },
     { '{"servers": {"a": {"command": ["/x"], "policy": {"grants": [{"path": "/", "letters": "xr"}]}}}}', "servers.a.policy:" },
+    { '{"servers": {"a": {"command": ["/x"], "policy": {"grants": [{"path": ".", "letters": "r"}]}}}}', "\".\" is relative" },
+    { '{"servers": {"a": {"command": ["/x"], "policy": {"grants": [{"path": "/d", "from": "d", "letters": "r"}]}}}}',
+      "\"d\" is relative" },
+    { '{"servers": {"a": {"command": ["/x"], "policy": {"grants": [{"at_most": "d", "letters": "r"}]}}}}', "\"d\" is relative" },
+    { '{"servers": {"a": {"command": ["/x/../y"]}}}', "absolute path" },
     { '{"servers": {"a": {"command": ["/x"], "tools": 1}}}', "no such key \"tools\"" },
   }
   for _, case in ipairs(cases) do
@@ -88,7 +93,7 @@ local function test_a_server_starts_under_the_runs_mark(tmp: string)
   local own, runs = assert(Sandbox.mark()), assert(Sandbox.mark())
   local servers = assert(loaded(tmp, '{"servers": {"a": {"command": ["/bin/sh"], "policy": {"grants": ' ..
       '[{"profile": "system"}], "setup": {"mark": ' .. Json.quote(own) .. '}}}}}'))
-  local set = AgentMcp.new(servers, tmp, runs)
+  local set = AgentMcp.new(servers, tmp, nil, runs)
   local tools, why = AgentMcp.tools(set, "a")
   AgentMcp.close(set)
   assert(tools == nil and tostring(why):find("setup.mark: given two values", 1, true) ~= nil, tostring(why))
@@ -115,8 +120,48 @@ local function test_a_program_the_tools_could_write_is_not_run(tmp: string)
   local set = AgentMcp.new(assert(loaded(tmp, '{"servers": {"a": {"command": ["' .. planted .. '"], "sandbox": "off"}}}')),
     tmp)
   local tools, why = AgentMcp.tools(set, "a")
-  assert(tools == nil and tostring(why):find("lies in the working directory", 1, true) ~= nil, tostring(why))
+  assert(tools == nil and tostring(why):find("which the tools may write", 1, true) ~= nil, tostring(why))
   assert(set.handles["a"] == nil)
+end
+
+--- A directory a grant lets the tools write runs no program either, by its own name or through a link in it; one the
+--- tools only read does.
+local function test_a_program_under_a_writable_grant_is_not_run(tmp: string)
+  local work, granted, read = tmp .. "/work", tmp .. "/granted", tmp .. "/read"
+  for _, dir in ipairs({ work, granted, read }) do
+    assert(Fs.mkdirs(dir))
+  end
+  assert(Fs.write(granted .. "/srv", "#!/bin/sh\nexit 3\n", 0x1ed))
+  assert(Fs.write(read .. "/srv", "#!/bin/sh\nexit 3\n", 0x1ed))
+  assert(Fs.symlink(read .. "/srv", granted .. "/link"))
+  assert(Fs.symlink(granted .. "/srv", read .. "/link"))
+  local tools: Sandbox.Policy = { grants = { { path = work, letters = "rwxc" }, { path = granted, letters = "rw" },
+    { path = read, letters = "rx" } } }
+  local function why_of(program: string): string
+    local set = AgentMcp.new(assert(loaded(tmp, '{"servers": {"a": {"command": ["' .. program .. '"], "sandbox": "off"}}}')),
+      work, tools)
+    local listed, why = AgentMcp.tools(set, "a")
+    assert(listed == nil, program)
+    AgentMcp.close(set)
+    return tostring(why)
+  end
+  for _, program in ipairs({ granted .. "/srv", granted .. "/link", read .. "/link" }) do
+    local why = why_of(program)
+    assert(why:find("it is not run", 1, true) ~= nil, program .. ": " .. why)
+  end
+  local ran = why_of(read .. "/srv")
+  assert(ran:find("it is not run", 1, true) == nil, ran)
+end
+
+--- A server starts in /, where no tool writes, and not in the working directory.
+local function test_a_server_starts_outside_the_working_directory(tmp: string)
+  for _, sandbox in ipairs({ ', "sandbox": "off"', "" }) do
+    local set = AgentMcp.new(assert(loaded(tmp, '{"servers": {"s": {"command": ["/bin/sh", "-c", ' ..
+        '"read line; pwd -P >&2; exit 3"]' .. sandbox .. '}}}')), tmp)
+    local _, why = AgentMcp.tools(set, "s")
+    assert(tostring(why):find("standard error:\n/\n", 1, true) ~= nil, tostring(why))
+    AgentMcp.close(set)
+  end
 end
 
 --- A call cut off before its reply (the snippet's time ran out) ends its server, which may be out of step, and the
