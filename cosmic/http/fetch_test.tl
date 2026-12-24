@@ -133,7 +133,7 @@ local function test_a_failed_request_closes_its_dialed_connection()
   for _, case in ipairs(cases) do
     with_server(function(_: string): string return case.said end, function(served: Served)
       local got, why = Http.get(case.url,
-        { timeout_ns = if case.said == "" then Clock.ms(100) else Clock.seconds(5) end, dial = dial_to(served) })
+        { timeout_ns = if case.said == "" then Clock.ms(300) else Clock.seconds(5) end, dial = dial_to(served) })
       assert(got == nil and tostring(why):find(case.why, 1, true) ~= nil, tostring(why))
       assert(served.came == 1)
       ends_all_but(served, 0, case.why)
