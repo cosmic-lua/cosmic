@@ -133,7 +133,6 @@ local record h2_server
 end
 
 local START_WINDOW <const> = h2_rules.START_WINDOW
-local START_FRAME_SIZE <const> = h2_rules.START_FRAME_SIZE
 local MOST_WINDOW <const> = h2_rules.MOST_WINDOW
 local error_name <const> = h2_rules.error_name
 local QUEUED_MOST <const> = h2_connection.QUEUED_MOST
@@ -148,6 +147,10 @@ local STREAM_WINDOW <const> = 256 * 1024
 --- The window of the connection, all its streams' bodies together: given
 --- back as a handler reads, so it bounds the bytes a connection holds.
 local CONNECTION_WINDOW <const> = 1024 * 1024
+--- The largest frame a client may send, as its SETTINGS name it: a large
+--- body then comes in a quarter of the frames, and what a connection may
+--- hold is still bounded by its window and by the largest header list.
+local READ_FRAME_SIZE <const> = 64 * 1024
 --- How many of the largest header lists the streams of a connection
 --- may hold at once: past them a stream is refused, so a client cannot
 --- make each of `max_streams` streams hold one (HPACK makes a large one
@@ -1083,7 +1086,7 @@ function h2_server.serve(source: Stream.Reader, writer: Stream.Writer, first: st
     active = 0, last_id = 0, sent = 0, paced = 0, short = 0, short_ns = 0, short_at = 0, fresh_at = 0, waiting = {},
     busy = Poll.notifier(), draining = false, tasks = {}, head_bytes = 0,
   }
-  local settings = string.pack(">I2I4I2I4I2I4", h2_rules.MAX_CONCURRENT_STREAMS, math.min(o.max_streams, MOST_WINDOW),
+  local settings = string.pack(">I2I4I2I4I2I4I2I4", h2_rules.MAX_FRAME_SIZE, READ_FRAME_SIZE, h2_rules.MAX_CONCURRENT_STREAMS, math.min(o.max_streams, MOST_WINDOW),
     h2_rules.INITIAL_WINDOW_SIZE, STREAM_WINDOW, h2_rules.MAX_HEADER_LIST_SIZE,
     math.min(o.head_bytes, MOST_WINDOW))
   enqueue(c.core, frame_bytes(H2.SETTINGS, 0, 0, settings))
@@ -1099,7 +1102,7 @@ function h2_server.serve(source: Stream.Reader, writer: Stream.Writer, first: st
       return
     end
     reader.first = rest .. reader.first
-    h2_connection.read(c.core, c, H2.frames(reader, START_FRAME_SIZE), o.timeout_ns)
+    h2_connection.read(c.core, c, H2.frames(reader, READ_FRAME_SIZE), o.timeout_ns)
   end)
   -- The connection takes its handlers and tasks with it.
   local function end_all()
