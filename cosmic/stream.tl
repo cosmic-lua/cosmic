@@ -237,7 +237,7 @@ local record Stream
   end
 
   --- What an archive entry is. A zip entry is a "file", a "dir", a
-  --- "symlink", or "other" for a symlink that is encrypted.
+  --- "symlink", or "other" for a symlink whose target cannot be read.
   enum EntryKind
     "file"
     "dir"
