@@ -28,12 +28,12 @@ local function test_another_version_or_program_is_refused(tmp: string)
   assert(other:exec("CREATE TABLE notes (text TEXT)"))
   assert(other:close())
   local db, why = Sessions.open(tmp .. "/other.db")
-  assert(db == nil and why:find("another program's database", 1, true) ~= nil, why)
+  assert(db == nil and tostring(why):find("another program's database", 1, true) ~= nil, why)
   local later = assert(Sqlite.open(tmp .. "/later.db", { writable = true, create = true }))
   assert(later:exec("PRAGMA user_version = 99"))
   assert(later:close())
   db, why = Sessions.open(tmp .. "/later.db")
-  assert(db == nil and why:find("version 99", 1, true) ~= nil, why)
+  assert(db == nil and tostring(why):find("version 99", 1, true) ~= nil, why)
 end
 
 --- A database of version 1 to 4 is made version 5, with an empty table pushed, which has no table kept, its sessions as they
@@ -79,10 +79,11 @@ local function test_a_fork_holds_its_sessions_messages_and_outputs()
   assert(assert(assert(Sessions.pushed(db, a))["o/r"])["agent/y"] == nil)
   local loaded = assert(Sessions.load(db, b))
   assert(#loaded.messages == 1 and loaded.model == "n" and not loaded.ended)
-  local answer = assert(Sessions.answer(db, b, "c1"))
+  local answer = Sessions.answer(db, b, "c1")
+  assert(answer ~= nil and answer ~= false)
   assert(answer.text == "out" and not answer.is_error)
   local none, none_why = Sessions.fork(db, 999, "/c", "m", 2)
-  assert(none == nil and none_why:find("no session 999", 1, true) ~= nil, none_why)
+  assert(none == nil and tostring(none_why):find("no session 999", 1, true) ~= nil, none_why)
 end
 
 --- A branch pushed again is kept at its last commit, for its session and repository alone; a row whose commit is no
@@ -175,7 +176,7 @@ local function test_a_session_reads_as_typed_messages()
   assert(result.kind == "tool_result" and result.text == "out" and result.is_error == true and result.call == "c1")
   assert(assert(assert(h.messages[4]).usage).cost == nil)
   local none, why = Sessions.read(db, 99)
-  assert(none == nil and why:find("no session 99", 1, true) ~= nil, why)
+  assert(none == nil and tostring(why):find("no session 99", 1, true) ~= nil, why)
   assert(db:close())
 end
 

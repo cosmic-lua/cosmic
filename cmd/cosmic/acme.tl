@@ -140,11 +140,7 @@ local standard: verb.Io = {
     return true, ""
   end,
   run = default_run,
-  request = function(method: string, url: string, opts: Http.RequestOptions): Http.Reply?, string
-    local body, why = Http.request(method, url, opts)
-    if body == nil then return nil, tostring(why) end
-    return body, ""
-  end,
+  request = Http.request,
 }
 
 --- `cosmic acme key`: writes a new key to the one word, "-" for standard

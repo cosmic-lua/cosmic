@@ -131,6 +131,40 @@ local function test_an_optional_field_of_any_is_an_optional_field()
   has(source, why, "local sh_c5 = Shape.build.optional(sh_s1, Shape.string)")
 end
 
+--- A doc comment is the calling module's own: a compile is not keyed by the comments of a module it requires.
+local function test_a_fields_doc_comment_is_on_its_node()
+  local source, why = of_record(table.concat({
+    "local record Inner",
+    "  --- how many",
+    "  n: integer",
+    "end",
+    "local record R",
+    "  --- the words, as [`String.trim`] leaves them:",
+    '  --- 100% of "them"; optional = false',
+    "  s?: string",
+    "  t: string",
+    "  -- a line of dashes, as the docs read one",
+    "  u: string",
+    "  --- each one",
+    "  --- TODO: a note to the maintainers",
+    "  list: {Inner}",
+    "end",
+  }, "\n"))
+  has(source, why, '["s"] = { about = "the words, as `String.trim` leaves them: 100% of \\"them\\"; optional = false", ' ..
+      'kind = "string", optional = true }')
+  has(source, why, '["t"] = { kind = "string", optional = false }')
+  has(source, why, '["u"] = { about = "a line of dashes, as the docs read one", kind = "string", optional = false }')
+  has(source, why, '["list"] = { about = "each one", kind = "list", optional = false, of = { kind = "record", ' ..
+      'optional = false, fields = { ["n"] = { about = "how many", kind = "integer", optional = false } } } }')
+  assert(Node.parse(source!, "main.tl") ~= nil)
+  local other, other_why = resolved({
+    ["main.tl"] = 'local Shape = require("cosmic.shape")\nlocal Lib = require("lib")\n' ..
+      'local S = Shape.record_of("lib.R")\nreturn { S, Lib }\n',
+    ["lib.tl"] = "local record Lib\n  record R\n    --- of another module\n    s: string\n  end\nend\nreturn Lib\n",
+  })
+  has(other, other_why, '["s"] = { kind = "string", optional = false }')
+end
+
 local function test_what_is_spliced_is_a_call_the_parser_reads()
   local source, why = of_record("local record R\n  s: string\nend")
   assert(source ~= nil, why)

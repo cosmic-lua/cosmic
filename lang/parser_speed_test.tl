@@ -1,4 +1,4 @@
---- The speed of the new checker's parser ([`lang.parser`]), held to counts
+--- The speed of the checker's parser ([`lang.parser`]), held to counts
 --- of its work and never to a clock. The
 --- parser costs a small multiple of a walk of the tree it makes, and four times the
 --- input costs about four times as much, for each form that could cost more than its

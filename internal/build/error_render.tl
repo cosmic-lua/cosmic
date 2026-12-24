@@ -1,4 +1,4 @@
---- A module's errors and warnings from the new checker ([`internal.build.driver`]), as the lines a build prints.
+--- A module's errors and warnings from the checker ([`internal.build.driver`]), as the lines a build prints.
 ---
 --- One line for each problem, the errors first and then the warnings, each in source order:
 ---
@@ -6,8 +6,7 @@
 ---
 --- The place is the file's, the code is the key of `cosmic docs <code>` ([`internal.build.error_catalog`]) and the fix is written
 --- against the program's own names; an error about a name cosmic removed carries what to write instead as its fix
---- ([`internal.build.removed_fix`]). This is the layout of [`internal.build.importer`]'s `complain`, with the fork's message and hint
---- replaced by the checker's message and fix.
+--- ([`internal.build.removed_fix`]).
 ---
 --- A fix repeated word for word in one file (the same advice for several unused functions) is printed on the first line
 --- that has it, with how many more lines it holds for, and those lines carry the message and the code alone.

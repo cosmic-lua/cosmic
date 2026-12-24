@@ -199,10 +199,10 @@ local function notice_text(directory: string, notice: bom.Notice): string?, stri
 end
 
 --- The files of the tree that descend whole from a vendored tree, by its
---- name: the standard library's declarations the new checker types a program against ([`lang/stdlib.d.tl`]) were
+--- name: the standard library's declarations the checker types a program against ([`lang/stdlib.d.tl`]) were
 --- written from tl's, not tl's own source. They are listed with the tree's patches, as modified rather than patched. The
 --- binary carries their text, with [`lang/prelude.d.tl`]'s, as rows of `decls` ([`internal.build.checker_declarations`]), for the
---- projects the new checker types.
+--- projects the checker types.
 local descendants: {string:{string}} = {
   tl = { "lang/stdlib.d.tl" },
 }

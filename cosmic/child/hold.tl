@@ -374,7 +374,7 @@ function Hold.root_of(merged: Rules.Policy, base: string, idmap: {integer: boole
   if proc then held_binds[#held_binds + 1] = { path = "/proc", idmap = false } end
   local tmp: integer?
   if setup.tmp == true then tmp = require("cosmic.sandbox").tmp_bytes(merged.limits) end
-  return { binds = held_binds, tmp = tmp, tmp_exec = tmp_exec or nil }, "" -- checked: or_mix
+  return { binds = held_binds, tmp = tmp, tmp_exec = if tmp_exec then true else nil end }, ""
 end
 
 --- Why a `u` grant cannot be held under `isolate` file, or "". Below
@@ -931,7 +931,7 @@ function Hold.relaunch_from(start: Proc.Relaunch, user: MappedUser?, database?: 
   local core_fd = math.tointeger(tonumber(launched.env["COSMIC_PORTABLE_CORE_FD"]))
   local fds: mut {integer:integer} = {}
   for number, given in pairs(launched.fds) do
-    fds[number] = number == core_fd and fd or given -- checked: and_ternary
+    fds[number] = if number == core_fd then fd else given end
   end
   local argv: mut {string} = { copy }
   table.move(launched.argv, 2, #launched.argv, #argv + 1, argv)

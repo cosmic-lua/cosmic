@@ -63,7 +63,7 @@ function Example.iteration_select()
 end
 
 -- TODO: write the metatable of this example as a class, once the library's handles are classes (a change of its own,
--- library by library): the new checker refuses a call of `setmetatable`, a literal of `metatable` that leaves its
+-- library by library): the checker refuses a call of `setmetatable`, a literal of `metatable` that leaves its
 -- fields out and a cast, which the markers on the lines hold until then.
 
 --- getmetatable and setmetatable query/install metatables; __metatable can

@@ -65,7 +65,7 @@ local record plan
     column: integer
   end
 
-  --- What the new checker's compile of a text refused it for.
+  --- What the checker's compile of a text refused it for.
   record Compiled
     refusals: {Refusal}
   end

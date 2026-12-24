@@ -1,4 +1,4 @@
---- The scope builder of the new checker's grammar: it walks the tree
+--- The scope builder of the checker's grammar: it walks the tree
 --- [`lang.parser`] builds and says, for every name that refers to something,
 --- which [`Binding`](lang.ast) it refers to, and what the program does to each
 --- binding: read it, assign it, capture it in a function.
@@ -415,7 +415,7 @@ end
 
 local function push_frame(id: integer, last: integer)
   local current = S.frames[#S.frames]
-  local entry = current ~= nil and current.loop or 0 -- checked: and_ternary
+  local entry = if current ~= nil then current.loop else 0 end
   S.frames[#S.frames + 1] = { id = id, loop = 0 }
   S.made[id] = last
   S.entry_of[id] = entry
@@ -511,7 +511,7 @@ local function nearest(name: string, types: boolean): string, Scopes.Place?
   local globals = global_names()
   for _, other in ipairs(globals) do
     local declared = S.declared[other]
-    local space: Scopes.Space = declared ~= nil and declared.space or "type" -- checked: and_ternary
+    local space: Scopes.Space = if declared ~= nil then declared.space else "type" end
     if seen[other] ~= true and fits(space, types) then
       local d = near(name, other, limit)
       if d < best_distance then
@@ -879,7 +879,7 @@ end
 
 local function narrows(n: Ast.Narrows)
   local params = S.params
-  local bound = params ~= nil and params[n.param] or nil -- checked: and_ternary
+  local bound = if params ~= nil then params[n.param] else nil end
   if bound == nil then
     report("unknown_parameter", n.first, "the narrowing return names " .. quoted(n.param) ..
         ", which is no parameter of this function",
@@ -1314,7 +1314,7 @@ local function stat_function(s: Ast.Function)
     use_name(first, false) -- checked: nil_not_allowed
     colon = S.tokens.text[path[2].first - 1] == ":" -- checked: nil_not_allowed
   end
-  walk_fn(s.fn, s.typeparams, colon and s or nil) -- checked: and_ternary
+  walk_fn(s.fn, s.typeparams, if colon then s else nil end)
 end
 
 local function stat_if(s: Ast.If)
