@@ -41,14 +41,13 @@ Test.policy{
     { path = "vendor/simdutf/", letters = "r" },
     { path = "vendor/sqlite-ext/", letters = "r" },
     { path = "vendor/wuffs/", letters = "r" },
-    { path = "vendor/yyjson/", letters = "r" },
     { path = "vendor/zstd/", letters = "r" },
   },
 }
 
 --- The vendored libraries vendor_libs.zig compiles C from, each walked whole.
 local LIBRARIES <const> = { "aws-lc", "cares", "lua", "mimalloc", "miniz",
-  "sha1dc", "simdutf", "sqlite", "sqlite-ext", "wuffs", "yyjson", "zstd" }
+  "sha1dc", "simdutf", "sqlite", "sqlite-ext", "wuffs", "zstd" }
 
 --- The vendored trees build.zig patches that hold no C: the Teal
 --- compiler, which the core loads as Lua.
