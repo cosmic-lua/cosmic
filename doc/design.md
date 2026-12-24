@@ -269,8 +269,10 @@ native, per target:
 - sha1dc for SHA-1 with collision detection, as git names objects.
 - Wuffs to read deflate, zlib, xz, bzip2, PNG and JPEG and to hash
   CRC-32. its C is generated from a language whose compiler proves that
-  no index leaves its bounds. it has no encoders, so miniz writes deflate, and
-  nothing writes xz or bzip2.
+  no index leaves its bounds. it has no encoders, so nothing writes xz
+  or bzip2.
+- the core's own deflate compressor ([`core/deflate.c`]), which writes
+  zlib, gzip, zip and PNG.
 - zstd both ways, and yyjson for JSON.
 - mimalloc as the Linux cores' malloc: zig's libc malloc keeps every
   page it has used, and mimalloc returns freed pages to the kernel.
@@ -279,7 +281,7 @@ native, per target:
 - the syscall table, the database VFS and the entry.
 
 measured stripped on x86_64 musl: Lua 360 KB, SQLite with the flags
-below 1.1 MB, FTS5 another 222 KB, miniz 98 KB. Lua and SQLite
+below 1.1 MB, FTS5 another 222 KB. Lua and SQLite
 together in one static binary take 1.4 MB. three carried cores were
 on the order of 6 MB per shipped binary with Mbed TLS, before any
 Teal. AWS-LC adds 2 to 3 MB to each core
@@ -2116,6 +2118,7 @@ with the status `proposed`.
 [`ci/place_tree.tl`]: ../ci/place_tree.tl
 [`core/bigint.c`]: ../core/bigint.c
 [`core/bridge.lua`]: ../core/bridge.lua
+[`core/deflate.c`]: ../core/deflate.c
 [`core/trust.c`]: ../core/trust.c
 [`core/unzstd.c`]: ../core/unzstd.c
 [`core/process.h`]: ../core/process.h
