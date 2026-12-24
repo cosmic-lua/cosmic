@@ -78,6 +78,12 @@ local HELD_AT_MOST <const> = 32
 local DDL_TIME_NS <const> = 1000000000
 local VALUE_BYTES <const> = 1000000
 
+--- `sql`, a query of this module's own, prepared on `handle`, or nil.
+local function own_query(handle: sqlite.Handle, sql: string): sqlite.Statement?
+  local outcome = handle:prepare_result(sql, true)
+  return if outcome is sqlite.PrepareResult then nil else outcome end
+end
+
 --- Each statement of `ddl` run in a new memory database, or SQLite's refusal.
 local function made(ddl: string): Held
   if ddl:find("\0", 1, true) ~= nil then return { refused = "a schema's DDL cannot hold a NUL" } end
@@ -94,10 +100,10 @@ local function made(ddl: string): Held
     return { refused = if ran.timed_out == true then "the DDL ran past " .. tostring(DDL_TIME_NS // 1000000) ..
         " ms at check time" else ran.reason end }
   end
-  local tables, _ = handle:prepare("SELECT count(*) FROM sqlite_schema WHERE type = 'table'")
+  local tables = own_query(handle, "SELECT count(*) FROM sqlite_schema WHERE type = 'table'")
   local has_tables = false
   if tables ~= nil then
-    local stepped, _ = tables:step()
+    local stepped = tables:step_result(true)
     has_tables = stepped == "row" and tables:integer(0) > 0
     tables:finalize()
   end
@@ -135,15 +141,13 @@ end
 
 --- Whether `name` is a `STRICT` table of `handle`'s main database.
 local function is_strict(handle: sqlite.Handle, name: string): boolean
-  local statement, _ = handle:prepare("SELECT strict FROM pragma_table_list WHERE schema = 'main' AND name = ?1")
+  local statement = own_query(handle, "SELECT strict FROM pragma_table_list WHERE schema = 'main' AND name = ?1")
   if statement == nil then return false end
-  local unbound = statement:bind_all({ name })
-  local stepped: string? = nil
-  if unbound == nil then
-    local step, _ = statement:step()
-    stepped = step
+  local strict = false
+  if statement:bind_all({ name }) == nil then
+    local step = statement:step_result(true)
+    strict = step == "row" and statement:integer(0) == 1
   end
-  local strict = stepped == "row" and statement:integer(0) == 1
   statement:finalize()
   return strict
 end
@@ -154,12 +158,12 @@ end
 --- table of SQLite's own.
 local function may_hold_null(handle: sqlite.Handle, name: string, column: string): boolean
   if name:sub(1, 7) == "sqlite_" then return false end
-  local statement, _ = handle:prepare("SELECT \"notnull\" = 0 AND pk = 0 AND hidden = 0 AND EXISTS (SELECT 1 FROM pragma_table_list " ..
+  local statement = own_query(handle, "SELECT \"notnull\" = 0 AND pk = 0 AND hidden = 0 AND EXISTS (SELECT 1 FROM pragma_table_list " ..
       "WHERE schema = 'main' AND name = ?1 AND type = 'table') FROM pragma_table_xinfo(?1, 'main') WHERE name = ?2")
   if statement == nil then return false end
   local may = false
   if statement:bind_all({ name, column }) == nil then
-    local step, _ = statement:step()
+    local step = statement:step_result(true)
     may = step == "row" and statement:integer(0) == 1
   end
   statement:finalize()
@@ -197,12 +201,12 @@ end
 --- SQLite gives a column of such a view the origin of its first arm, whose type the later arms need not keep. A longer
 --- name that holds the view's counts too.
 local function reads_view(handle: sqlite.Handle, upper: string): boolean, boolean
-  local statement, _ = handle:prepare("SELECT name, sql FROM sqlite_schema WHERE type = 'view' " ..
+  local statement = own_query(handle, "SELECT name, sql FROM sqlite_schema WHERE type = 'view' " ..
       "UNION ALL SELECT name, sql FROM sqlite_temp_schema WHERE type = 'view'")
   if statement == nil then return false, false end
   local named, compound = false, false
   while not compound do
-    local step, _ = statement:step()
+    local step = statement:step_result(true)
     if step ~= "row" then break end
     local name = statement:bytes(0):upper()
     if upper:find(name, 1, true) ~= nil then
@@ -214,9 +218,9 @@ local function reads_view(handle: sqlite.Handle, upper: string): boolean, boolea
   return named, compound
 end
 
---- What `handle:prepare(sql)` gave: the statement, or SQLite's refusal; or the text of what the
---- core raised, for SQL that holds no statement or more than one, and for a handle a copy of the
---- process holds.
+--- What a prepare gave: the statement, or its refusal; or the text of what the core raised, for a
+--- handle a copy of the process holds (and, by a release before this one, for SQL that holds no
+--- statement or more than one).
 local record Prepared
   statement?: sqlite.Statement
   refusal: string
@@ -224,11 +228,10 @@ local record Prepared
 end
 
 local function try_prepare(handle: sqlite.Handle, sql: string): Prepared
-  local called, statement, why = pcall(function(): (sqlite.Statement?, string)
-    return handle:prepare(sql)
-  end)
-  if not called then return { refusal = "", raised = tostring(statement) } end
-  return { statement = statement, refusal = why }
+  local called, outcome = pcall(handle.prepare_result, handle, sql, true)
+  if not called then return { refusal = "", raised = tostring(outcome) } end
+  if outcome is sqlite.PrepareResult then return { refusal = outcome.reason } end
+  return { statement = outcome, refusal = "" }
 end
 
 --- What SQLite says of `sql` against the schema `ddl`: nil where the DDL itself is refused

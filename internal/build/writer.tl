@@ -1659,7 +1659,7 @@ local apart_required <const> = dropped_modules ..
 --- The condition under which a doc row `d` of a library module that is
 --- not public (`internal.cosmic.*`, or a closed directory's own) is a
 --- type a public declaration names -- [`sqlite.Handle`] -- or is declared
---- under one ([`Handle.exec`]), at any depth ([`symbols.named_types`]).
+--- under one ([`Handle.close`]), at any depth ([`symbols.named_types`]).
 --- [`symbols.shown_docs`] still hides these rows from every public query;
 --- only the resolution of that declaration's page ([`cosmic.doc`]) reads
 --- them.

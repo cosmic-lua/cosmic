@@ -2832,3 +2832,11 @@ local function bench_timer_heap_2000_waits(b: Bench.B)
     end)
   end
 end
+
+local function bench_spawn_and_join(b: Bench.B)
+  Poll.run(function()
+    for _ = 1, b.n do
+      Poll.spawn(function() end):join()!
+    end
+  end)
+end
