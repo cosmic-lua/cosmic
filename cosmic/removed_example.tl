@@ -62,21 +62,32 @@ function Example.iteration_select()
   assert(sum == 10 and seen["a"] == true and seen["b"] == true and value == "b" and count == 3)
 end
 
--- TODO: write the metatable of this example as a class, once the library's handles are classes (a change of its own,
--- library by library): the checker refuses a call of `setmetatable`, a literal of `metatable` that leaves its
--- fields out and a cast, which the markers on the lines hold until then.
+--- A version, as `tostring` writes it.
+local class Version
+  major: integer
 
---- getmetatable and setmetatable query/install metatables; __metatable can
---- protect one. rawget, rawset, rawlen and rawequal bypass metamethods. Teal
---- does not infer arbitrary __index, __newindex, __call, arithmetic,
---- comparison, concatenation, length, or conversion metamethod behavior.
+  function __tostring(self): string
+    return "v" .. tostring(self.major)
+  end
+end
+
+--- A program calls no setmetatable: a class declares the metamethods Lua
+--- runs for its values, __close, __gc, __tostring, __lt and __le, and a
+--- table literal typed as the class has them. There is no __index,
+--- __newindex, __call, arithmetic, concatenation or length metamethod: write
+--- a method. The one metatable a program sets is a weak map's __mode.
+--- rawget, rawset, rawlen and rawequal bypass metamethods, and getmetatable
+--- answers the metatable, or its __metatable field where it has one.
 function Example.metatables_raw()
-  local values: mut {string:integer} = { present = 2 }
-  local mt: metatable<mut {string:integer}> = { __index = function(): integer return 9 end }
-  setmetatable(values, mt) -- checked: setmetatable_call
-  assert(values["missing"] == 9 and rawget(values, "missing") == nil)
-  rawset(values, "missing", 4)
-  assert(rawequal(values, values) and rawlen({ 1, 2 }) == 2 and getmetatable(values) == mt)
+  local old: Version = { major = 1 }
+  local new: Version = { major = 2 }
+  assert(tostring(old) == "v1" and tostring(new) == "v2")
+  assert(not rawequal(old, { major = 1 }) and getmetatable(old) == getmetatable(new))
+  local cache: mut {string: Version} = setmetatable({}, { __mode = "v" })
+  cache["new"] = new
+  assert(rawget(cache, "new") == new and rawget(cache, "old") == nil)
+  rawset(cache, "old", old)
+  assert(rawequal(cache["old"], old) and rawlen({ 1, 2 }) == 2)
 end
 
 --- load(chunk, name, mode, environment) accepts text or a reader; runtime
