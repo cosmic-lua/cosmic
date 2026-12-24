@@ -204,7 +204,6 @@ verb.spec = {
   name = "qr",
   guide = "more quick tools",
   tests = { "cmd.cosmic.qr_test", "cmd.cosmic.qr_tool_test" },
-  run = function(argv: {string}): integer return verb.run(argv) end,
   parsed = function(read: verb_spec.Read): integer return run_read(read, standard) end,
   bare = true,
   exits = "`qr` prints the code, its SVG or the text it read, and nothing after; it exits 0 when it printed or wrote, 1 when the text is too large for a code or a drawing holds no code it can read, 2 when it refuses its command line, 5 when it cannot read its input or a write fails.",

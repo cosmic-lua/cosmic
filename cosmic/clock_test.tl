@@ -218,6 +218,15 @@ local function test_left_is_nil_for_no_deadline_and_never_below_zero()
   assert(Clock.left(nil) == nil)
   assert(Clock.left(Clock.monotonic_ns() - Clock.seconds(1)) == 0)
   local limit = Clock.seconds(60)
-  local left = assert(Clock.left(Clock.monotonic_ns() + limit))
+  local left = assert(Clock.left(Clock.deadline(limit)))
   assert(left > 0 and left <= limit, tostring(left))
+end
+
+local function test_a_deadline_is_nil_for_a_wait_with_no_end()
+  assert(Clock.deadline(nil) == nil)
+  assert(Clock.deadline(math.maxinteger) == nil, "a sum past the last integer is no end, not an error")
+  local before = Clock.monotonic_ns()
+  local at = assert(Clock.deadline(Clock.seconds(60)))
+  assert(at >= before + Clock.seconds(60) and at <= Clock.monotonic_ns() + Clock.seconds(60), tostring(at))
+  assert(assert(Clock.deadline(0)) >= before)
 end

@@ -694,6 +694,34 @@ local function test_todos_makes_a_free_database_of_another_schema_again(tmp: str
   assert(result.stdout:find("a.tl:1: ", 1, true), result.stdout .. result.stderr)
 end
 
+--- `cosmic todos` of an older tool than the one that made the working
+--- database lists no TODO and leaves the file, and `todos add` still logs
+--- the item.
+local function test_todos_leaves_a_database_of_a_newer_schema(tmp: string)
+  local root = tmp .. "/tree"
+  assert(Fs.mkdirs(root))
+  assert(Fs.mkdirs(tmp .. "/overlay"))
+  assert(Fs.write(root .. "/a.tl", text({ "-- TODO: never listed" })))
+  local made = assert(work.open(root))
+  assert(made.db:run("UPDATE meta SET value = '99999' WHERE key = 'schema'"))
+  local path = made.dir .. "/build.db"
+  assert(work.close(made))
+  local env = { COSMIC_BUILD_CACHE = "0", COSMIC_BUILD_HOME = assert(Env.get("COSMIC_BUILD_HOME")) }
+  local listed = invoke.run({ "todos", "list" }, { cwd = root, env = env })
+  assert(listed.code == 5, tostring(listed.code) .. ": " .. listed.stdout .. listed.stderr)
+  assert(listed.stderr:find("a newer tool wrote it", 1, true), listed.stderr)
+  assert(not listed.stdout:find("a.tl", 1, true), listed.stdout)
+  local added = invoke.run({ "todos", "--overlay", tmp .. "/overlay", "add", "--title", "json-skip-bom", "--area", "json",
+    "--source", "a test", "--what", "Decode skips a UTF-8 BOM at the start.",
+    "--why", "Files from Windows tools start with one.", "--check", "cosmic/json_test.tl decodes a BOM file" },
+    { cwd = root, env = env })
+  assert(added.code == 0, added.stdout .. added.stderr)
+  local db = assert(Sqlite.open(path))
+  local schema = assert(db:rows("SELECT value FROM meta WHERE key = 'schema'"))
+  assert(db:close())
+  assert(assert(schema[1]):text(1) == "99999", "a database of a newer schema was made again")
+end
+
 --- `cosmic todos` in a tree whose working database is of another schema
 --- and held by another run refuses it, reading none of it: it may be
 --- another tool's rows, and what that run commits is not this tool's to

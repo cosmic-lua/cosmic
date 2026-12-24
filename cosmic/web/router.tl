@@ -443,6 +443,7 @@ local function add_mount(route: Types.Route, ctx: Router.Context, root: Types.No
   local mount: Types.Mount = { prefix = full_prefix }
   if route.fallback ~= nil then
     mount.handler = Middleware.compose(own, route.fallback)
+    mount.miss = Middleware.compose(own, ctx.terminal)
     mount.info = { name = if route.name ~= "" then ctx.name_prefix .. route.name else "" end,
       pattern = if full_prefix == "/" then "/*" else full_prefix .. "/*" end, methods = {} }
   else
@@ -600,7 +601,7 @@ function Router.lookup(router: Types.Router, method: string, segments: {string},
       return Router.lookup(mount_router, method, segments, trailing, hit.at)
     end
     return { kind = "match", route = mount.info, params = {}, handler = assert(mount.handler),
-      mount_path = mount.prefix }
+      miss = mount.miss, mount_path = mount.prefix }
   end
   local methods = assert(hit.methods)
   local terminal = methods.by_method[method]
@@ -629,7 +630,7 @@ function Router.lookup(router: Types.Router, method: string, segments: {string},
     end
   end
   return { kind = "match", route = terminal.info, params = params, handler = terminal.handler,
-    mount_path = router.mount_path }
+    miss = router.miss, mount_path = router.mount_path }
 end
 
 --- The outcome of `OPTIONS *`, which names no resource: 204 with every

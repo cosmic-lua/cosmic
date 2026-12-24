@@ -93,6 +93,13 @@ local CASES <const>: {Case} = {
   { code = "long_string_ended", source = "local x = 1\nf([[\nlocal s = [[\n  a\n]]\nreturn s\n]])\nlocal y = 2", y = 2, x = 3, count = 1,
     says = "ends at the `]]` on line 5, within the text it was to hold, and the rest of that text, to line 7, is read as code",
     fix = "write `[=[` here and `]=]` on line 7" },
+  { code = "long_string_ended", source = "f(g(h([[\\Ahttps?://[^/]]])))\nlocal y = 2", y = 1, x = 7, count = 1,
+    says = "ends at the first `]]` of the `]]]` on line 1, and the last `]` is read as code",
+    fix = "write `[=[` here and `]=]` after the text" },
+  { code = "long_string_ended", source = "print(t[[[key]]])", y = 1, x = 8, count = 1, says = "begins at the first `[[` of the `[[[`",
+    fix = "put a space after the first `[`: `[ [[key]] ]`" },
+  { code = "long_string_ended", source = "local t = { [[[a b]]] = 1 }", y = 1, x = 13, count = 1,
+    says = "the last `]` is read as code", fix = "`[ [[a b]] ]`" },
   { code = "long_string_ended", source = "f({ old = [[a[b[1]] = 2]], new = 1 })", y = 1, x = 11, count = 1, says = "`]]` on line 1",
     fix = "`[=[`" },
   { code = "long_string_ended", source = "f([=[\nx = [=[ a ]=]\ny = ]==]\nz = b[c[1]]\n]=])", y = 1, x = 3, count = 1,
@@ -138,7 +145,7 @@ local CASES <const>: {Case} = {
   { code = "inline_record", source = "local function f(x: { a?: integer }) end", y = 1, x = 23,
     says = "two or more fields, and a map's key type is never optional", fix = "declare a record" },
   { code = "unclosed", source = "local function f(c: boolean): integer\n  return if c then 1 else 2\nend\nlocal x = 1", y = 3, x = 1,
-    says = "the `if` expression on line 2 has no `end`", fix = "`if cond then a else b end`", count = 2 },
+    says = "the `if` expression on line 2 has no `end`", fix = "`if cond then a else b end`", count = 1 },
   { code = "unclosed", source = "local function f(c: boolean)\n  local x = if c then \"a\" else \"b\"\n  local y = 1\nend", y = 2, x = 32,
     says = "its `else` value ends at `\"b\"` on line 2", fix = "write `end` after `\"b\"` on line 2", count = 1 },
   { code = "unclosed", source = "local function f(c: boolean)\n  print(\"a\" .. if c then \"x\" else \"y\"\n  )\nend", y = 2, x = 35,
@@ -396,10 +403,28 @@ local function test_input_nested_past_the_limit_is_refused_not_overflowed()
   assert(#ok.errors == 0, "150 levels are fine")
 end
 
---- A fix that is a respelling moves no token: the text with each written in parses, and is as long as the source. Where a fix
---- would move one, the error carries none.
-local function test_an_error_whose_fix_moves_no_token_carries_it()
+--- A fix that is a respelling, which moves no token, or the `end` of an `if` expression, is carried as an edit: the text
+--- with it written in parses. Where another fix would move a token, the error carries none.
+local function test_an_error_whose_fix_is_an_edit_carries_it()
   local cases: {{string}} = {
+    { "local x = if c then 1 else 2\nlocal y = 1", "local x = if c then 1 else 2 end\nlocal y = 1" },
+    { "local x = if c then 1 else 2", "local x = if c then 1 else 2 end" },
+    { "f(if c then 1 else g(2), 3)", "f(if c then 1 else g(2) end, 3)" },
+    { "f(if c then 1 else 2)", "f(if c then 1 else 2 end)" },
+    { "local t = { a = if c then 1 else 2 }", "local t = { a = if c then 1 else 2 end }" },
+    { "local t = u[if c then 1 else 2]", "local t = u[if c then 1 else 2 end]" },
+    { "local x = f(g([[\\A[^/]]]))\nlocal y = 1", "local x = f(g([=[\\A[^/]]=]))\nlocal y = 1" },
+    { "local x = [[\n a[b]]]\nlocal y = 1", "local x = [=[\n a[b]]=]\nlocal y = 1" },
+    { "local x = [[a]] ]" },
+    { "print(t[[[key]]])" },
+    { "local x = [[a[b]] ]" },
+    { "local function f()\n  local x = if c then 1 else 2\nend\nlocal y = 1", "local function f()\n  local x = if c then 1 else 2 end\nend\nlocal y = 1" },
+    { "local function f(): integer\n  return if c then 1 else 2 -- two\nend\nlocal y = 1",
+      "local function f(): integer\n  return if c then 1 else 2 end -- two\nend\nlocal y = 1" },
+    -- what follows is no end of a value, or the value is missing
+    { "f(if c then 1 else 2 3)" },
+    { "f(if c then 1 else)" },
+    { "f(if c then 1)" },
     { "local x: T | nil = 1", "local x: T?      = 1" },
     { "local x: T? | nil", "local x: T?      " },
     { "local x: {string: A.B|nil}", "local x: {string: A.B?   }" },
@@ -443,7 +468,7 @@ local function test_an_error_whose_fix_moves_no_token_carries_it()
       if repair == nil then
         whole = false
       else
-        text = text:sub(1, repair.offset - 1) .. repair.text .. text:sub(repair.offset + #repair.text)
+        text = text:sub(1, repair.offset - 1) .. repair.text .. text:sub(repair.offset + repair.length)
       end
     end
     assert(whole == (want ~= nil), source .. ": " .. text)

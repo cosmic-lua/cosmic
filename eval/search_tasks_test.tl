@@ -38,7 +38,9 @@ end
 local function test_all_leaves_the_search_tasks_out()
   local options, why = parsed("all", 1)
   assert(options ~= nil, why)
-  assert(#options.tasks == #Agent.tasks)
+  for _, task in ipairs(options.tasks) do
+    assert(task.name:sub(1, 7) ~= "search-", task.name)
+  end
 end
 
 --- The limits of a round's search runs are added up before the first.

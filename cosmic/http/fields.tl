@@ -54,6 +54,14 @@ function Fields.join(name: string, values: {string}): string
   return table.concat(values, if name == "cookie" then "; " else ", " end)
 end
 
+--- Has `headers`, a response's, hold the lines of a repeated Set-Cookie
+--- with "\n" between: a cookie may hold a ", " of its own. `repeated` has
+--- the values of each name given more than once.
+function Fields.part_cookies(headers: mut {string:string}, repeated: {string:{string}})
+  local cookies = repeated["set-cookie"]
+  if cookies ~= nil then headers["set-cookie"] = table.concat(cookies, "\n") end
+end
+
 --- The size a Content-Length of one value names: nil where it is not
 --- digits alone or names more than 18 digits past its leading zeros.
 function Fields.length(text: string): integer?
@@ -71,6 +79,32 @@ function Fields.length_or_most(text: string): integer?
   local size = Fields.length(text)
   if size == nil and text:find("^%d+$") ~= nil then return math.maxinteger end
   return size
+end
+
+--- Every byte a URL never holds literally, to its escape: a space, a
+--- control byte, a byte past ASCII, and `"` `<` `>` `\` `^` `` ` `` `{`
+--- `|` `}` -- the bytes Python requests' requote_uri escapes. Every
+--- reserved byte and `%` are left out: what they mean is the caller's.
+local escape_unsafe: mut {string:string} = {}
+do
+  for byte = 0, 255 do
+    local ch = string.char(byte)
+    if byte <= 32 or byte >= 127 or ('"<>\\^`{|}'):find(ch, 1, true) ~= nil then
+      escape_unsafe[ch] = ("%%%02X"):format(byte)
+    end
+  end
+end
+
+--- `tail`, what follows a URL's scheme and authority, as a request sends
+--- it: each `%` not followed by two hex digits is written `%25`, and each
+--- byte `escape_unsafe` holds is escaped.
+---
+---     assert(Fields.escaped("/caf\xc3\xa9?q=100%") == "/caf%C3%A9?q=100%25")
+function Fields.escaped(tail: string): string
+  local percents = tail:gsub("()%%", function(percent: integer): string
+    return if tail:find("^%x%x", percent + 1) then "%" else "%25" end
+  end)
+  return (percents:gsub('[\0-\32\127-\255"<>\\^`{|}]', escape_unsafe))
 end
 
 --- Whether `text` is a token (RFC 9110 5.6.2): a method, a header's name,

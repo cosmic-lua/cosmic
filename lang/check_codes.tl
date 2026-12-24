@@ -103,6 +103,8 @@ local record Codes
     "operand_type"
     -- `==` of two types that cannot be equal
     "compare_disjoint"
+    -- a condition that a test before it, in the same words, decided
+    "condition_repeated"
     -- an operator on a type variable
     "generic_op"
     -- `e as T`
@@ -164,6 +166,8 @@ local record Codes
     "iterator_variables"
     -- `for x in list do`, with no `ipairs`
     "list_loop"
+    -- a numeric `for` whose bounds and step, as written, never count
+    "loop_never_counts"
     -- a literal pattern, replacement, format or key table of the string library that Lua raises on
     "pattern_malformed"
     "format_malformed"
@@ -555,6 +559,12 @@ Codes.catalog = {
     fix = "compare values of one type, or remove the test",
   },
   {
+    code = "condition_repeated", rule = "a condition is asked once",
+    why = "a test that calls nothing answers the same the second time, so in one `if` chain, `and` or `or` it decides nothing and " ..
+      "most often stands where another test was meant",
+    fix = "write the test you mean, or remove the second one",
+  },
+  {
     code = "generic_op", rule = "generic bodies compare, pass and store",
     why = "a type variable ranges over every type, so an operator is defined on it only through its bound: `Ordered` " ..
       "gives `<` of two of its values, and `Numeric` arithmetic and `<` with any number",
@@ -731,6 +741,12 @@ Codes.catalog = {
     code = "list_loop", rule = "calls take the arguments the function declares",
     why = "a generic `for` calls the value after `in` for each step, and a list cannot be called: Lua raises there",
     fix = "write `for _, x in ipairs(<list>) do`, as `cosmic fix` does",
+  },
+  {
+    code = "loop_never_counts", rule = "a loop can run",
+    why = "a numeric `for` counts up unless it has a negative step, so `for i = #xs, 1 do` passes over a list of two items or " ..
+      "more in silence, and a step of 0 raises",
+    fix = "write the step: `for i = #xs, 1, -1 do` counts down",
   },
   {
     code = "pattern_malformed", rule = "literals of the string library are read",
