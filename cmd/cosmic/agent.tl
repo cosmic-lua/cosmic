@@ -1712,6 +1712,9 @@ local function session_policy(r: Run, got: Flags.Parsed, here: string, tools: Sa
     if url ~= nil then
       local reached = target_of(url)
       if reached ~= nil then connect[#connect + 1] = reached end
+    elseif server.socket ~= nil then
+      -- A session that nests other sandboxes cannot be given one socket of a directory.
+      return { why = "the MCP server " .. server.name .. " is reached at a socket, which a held session cannot be given alone", unheld = true }
     elseif server_policy ~= nil then
       held_servers[#held_servers + 1] = server_policy
     else

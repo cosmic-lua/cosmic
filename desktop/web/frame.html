@@ -75,7 +75,7 @@
       site = new URL(url).origin;
       page = new DOMParser().parseFromString(text(), 'text/html');
       base = new URL(page.querySelector('base[href]')?.getAttribute('href') ?? '', url).href;
-      for (const gone of page.querySelectorAll('base, meta[http-equiv], link[rel~=icon], link[rel~=preload], link[rel~=modulepreload], link[rel~=manifest]')) gone.remove();
+      for (const gone of page.querySelectorAll('base, meta[http-equiv], link[rel~=icon], link[rel~=preload], link[rel~=modulepreload], link[rel~=manifest], link[rel~=dns-prefetch i], link[rel~=preconnect i], link[rel~=prefetch i]')) gone.remove();
       await load(page, true);
     } else {
       page = document.implementation.createHTMLDocument('');

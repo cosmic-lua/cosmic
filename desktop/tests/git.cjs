@@ -31,7 +31,7 @@ const L=require('./lib.cjs'),assert=require('assert'),{execFileSync}=require('ch
  // A program sees no token, and one that sends the stand-in for it gets no answer.
  await has('env | grep -c TOKEN; cosmic -e \'print(require("cosmic.env").get("GITHUB_TOKEN"))\'','nil');
  // Nor does a `git` that a program starts: it cannot push.
- for(const how of [{},{agent:true,typed:true}]){const said=await t.p.evaluate(async how=>{let text='';const one=tab.kernel.start(['git','push'],{...how,env:{PWD:'/home/tab/repo'},out:bytes=>{text+=new TextDecoder().decode(bytes);}});return `${await one.done} ${text}`;},how);assert(said.startsWith('5 ')&&said.includes('GitHub takes a push only with a token'),said);}
+ for(const how of [{},{inside:true,guarded:true,typed:true}]){const said=await t.p.evaluate(async how=>{let text='';const one=tab.kernel.start(['git','push'],{...how,env:{PWD:'/home/tab/repo'},out:bytes=>{text+=new TextDecoder().decode(bytes);}});return `${await one.done} ${text}`;},how);assert(said.startsWith('5 ')&&said.includes('GitHub takes a push only with a token'),said);}
  // What the tab cannot keep fails the program that wrote it.
  await has('cosmic -e \'assert(require("cosmic.fs").write("big", ("x"):rep(25 << 20)))\'; echo "status $?"','big was not kept','status 5');
  const before=asked.length;

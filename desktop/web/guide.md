@@ -149,6 +149,12 @@ Set a key of OpenRouter, or `anthropic` or `openai` in its place, then ask a mod
 cosmic key openrouter
 ```
 
+The agent sees this desktop: it reads, opens, draws in and arranges windows. It asks you before it reads what may be private:
+
+```sh
+cosmic agent ask "Draw a clock that ticks on the right, and put my terminal on the left half."
+```
+
 Encrypt what this tab keeps, with a passkey:
 
 ```sh

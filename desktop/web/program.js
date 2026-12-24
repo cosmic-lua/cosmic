@@ -13,7 +13,8 @@ function remote(url, stream) {
   streams.set(id, stream);
   send({open: id, url});
   return {
-    write(bytes) { send({write: id, bytes: bytes.slice()}); },
+    // Whoever is told that a file is written finds it.
+    write(bytes) { if (/\b(page|unix):/.test(url)) changes(); send({write: id, bytes: bytes.slice()}); },
     close() { streams.delete(id); send({close: id}); },
   };
 }
@@ -24,6 +25,7 @@ const HERE = '/home/tab/', HOME = '/root/', KEPT = '.root/';
 const inside = path => path.startsWith(KEPT) ? HOME + path.slice(KEPT.length) : HERE + path;
 const outside = path => path.startsWith(HERE) ? path.slice(HERE.length) : path.startsWith(HOME) && !path.startsWith(HOME + '.cache/') ? KEPT + path.slice(HOME.length) : null;
 
+const PROMPT = encoder.encode('\x1b]133;A'), prompts = bytes => { for (let at = bytes.indexOf(27); at >= 0; at = bytes.indexOf(27, at + 1)) if (PROMPT.every((byte, i) => bytes[at + i] === byte)) return true; return false; };
 const NONE = new Uint8Array(), contents = node => node.bytes.bytes.subarray(0, node.bytes.size);
 const same = (a, b) => a.length === b.length && a.every((byte, i) => byte === b[i]);
 
@@ -71,12 +73,16 @@ self.onmessage = async ({data}) => {
     if (data.why) stream?.fail(data.why); else if (data.end) stream?.end();
     return;
   }
-  const {module, database: {index, parts}, args: [name, ...words], env, files} = data, schemes = {};
+  const {module, database: {index, parts}, args: [name, ...words], env, files, given = {}} = data, schemes = {};
   for (const name of ['tcp', 'tls', 'unix', 'run', 'out', 'page', 'exec', 'in', 'err', 'interrupt', 'complete', 'drawn']) schemes[name] = remote;
   database = new PartedBytes(index, parts, text => send({out: encoder.encode(text), fd: 2}));
-  const at = {'/cosmic.db': database};
+  const at = {'/cosmic.db': database, ...given};
   for (const [name, bytes] of files) { kept.set(name, bytes); if (!name.endsWith('/')) at[inside(name)] = bytes.slice(); }
-  host = new Host({args: [name, '--database', '/cosmic.db', ...words], env, files: at, schemes, out: (fd, bytes) => send({out: bytes.slice(), fd})});
+  host = new Host({args: [name, '--database', '/cosmic.db', ...words], env, files: at, schemes, out: (fd, bytes) => {
+    // A shell that asks for the next line is done with the files of the last.
+    if (prompts(bytes)) changes();
+    send({out: bytes.slice(), fd});
+  }});
   host.parents(HERE); host.parents(HOME);
   for (const [name] of files) if (name.endsWith('/')) host.parents(inside(name));
   host.stdin.opened();

@@ -11,7 +11,7 @@ const masked = text => text.replace(/(--[\w-]+-(?:key|token)[= ]+|--(?:token|sec
 
 export class Terminal {
   constructor(body, {close}) {
-    Object.assign(this, {close, past: [], at: 0, size: 0, tail: '', decoders: {}, held: {}, drawing: null, queue: [], colors: [], program: null, asking: null});
+    Object.assign(this, {close, past: [], at: 0, size: 0, tail: '', decoders: {}, held: {}, drawing: null, queue: [], colors: [], program: null, asking: null, rests: [], readies: []});
     this.node = el('div', 'term'); this.out = el('span'); this.live = el('span', 'live'); this.prompt = el('span');
     this.input = Object.assign(el('input'), {ariaLabel: 'Command line', autocapitalize: 'off', autocomplete: 'off', spellcheck: false, placeholder: ' '});
     this.input.setAttribute('autocorrect', 'off');
@@ -53,6 +53,7 @@ export class Terminal {
   show_text(part, kind) {
     const text = part.replace(/\x1b\[[0-9;?]*[A-Za-ln-z]/g, '').replace(/\r(?!\n)/g, '\n');
     if (!text) return;
+    this.tap?.(text.replace(/\x1b\[[\d;]*m/g, ''));
     // A line with no end is the prompt of what comes next.
     const cut = text.lastIndexOf('\n') + 1;
     if (cut) { this.put(this.tail + text.slice(0, cut), kind); this.tail = text.slice(cut); } else this.tail += text;
@@ -133,13 +134,15 @@ export class Terminal {
   /** The shell is to prompt, after a line that ended with `status`. */
   rest(status) {
     this.colors = []; this.drawing = null; this.named?.('');
+    this.status = status; this.tap = null;
+    for (const done of this.rests.splice(0)) done();
     if (this.tail) this.show_text('\n', '');
     const line = this.ran_line;
     this.ran_line = null;
     if (line != null && status === 0) this.ran?.(line, this)?.catch?.(() => {});
   }
   /** The shell waits for a line. */
-  ready() { this.idle = true; this.shell.prompted = true; this.next(); }
+  ready() { this.idle = this.began = true; this.shell.prompted = true; for (const done of this.readies.splice(0)) done(); this.next(); }
   /** How wide a character is, in pixels. */
   wide() { const probe = el('span', ''); probe.textContent = '0'.repeat(50); this.out.append(probe); const wide = probe.getBoundingClientRect().width / 50; probe.remove(); return wide || 8; }
   link(url) {
@@ -158,6 +161,30 @@ export class Terminal {
   cells() {
     const {clientWidth, clientHeight} = this.node, size = parseFloat(getComputedStyle(this.node).fontSize);
     return {columns: Math.max(1, Math.floor((clientWidth - 32) / (size * .6))), rows: Math.max(1, Math.floor((clientHeight - 29) / (size * 1.4)))};
+  }
+  /** What it shows, but for a line being typed. */
+  text() { return this.out.textContent + this.prompt.textContent; }
+  /** Enters `line`, for the program that runs or for the shell, and waits `ms` for the prompt: what was printed, and the status. */
+  async watched(line, ms, signal) {
+    this.watching = true;
+    try { return await this.watches(line, ms, signal); } finally { this.watching = false; }
+  }
+  async watches(line, ms, signal) {
+    let output = '', stop;
+    const over = new Promise(done => { const timer = setTimeout(done, ms); stop = () => { clearTimeout(timer); done(); }; signal?.addEventListener('abort', stop, {once: true}); });
+    const wait = (list, then) => Promise.race([new Promise(done => list.push(done)).then(() => then), over.then(() => false)]);
+    // A shell that is starting has not asked for its first line.
+    if (!this.began && !await wait(this.readies, true)) return {output, ended: false};
+    if (signal?.aborted) return {output, ended: false};
+    this.tap = text => { output = (output + text).slice(-1 << 16); };
+    const rest = wait(this.rests, true);
+    this.enter(line);
+    const ended = await rest;
+    if (!ended) this.tap = null;
+    // The next line waits for the prompt.
+    if (ended && !this.idle) await wait(this.readies, true);
+    stop();
+    return {output, ended, status: this.status};
   }
   down() { this.node.scrollTop = this.node.scrollHeight; }
   clear() { this.out.replaceChildren(); this.size = 0; this.tail = ''; this.prompt.textContent = ''; }
