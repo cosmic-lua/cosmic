@@ -1,0 +1,7 @@
+file: release/c/wuffs-v0.4.c
+note: A VP8 loop filter's sharpness caps its interior limit at 9 less the sharpness (RFC 6386, 15.2); the larger of the two was taken. A lossy WebP with a sharpness came out with other pixels than libwebp's. Seen with 0.4.0-alpha.13; not reported upstream.
+--- find
+        v_ilevel = wuffs_base__u32__max(v_ilevel, ((uint32_t)(((uint8_t)(9u - self->private_impl.f_filt_sharpness)))));
+--- replace
+        v_ilevel = wuffs_base__u32__min(v_ilevel, ((uint32_t)(((uint8_t)(9u - self->private_impl.f_filt_sharpness)))));
+--- end

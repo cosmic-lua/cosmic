@@ -1,5 +1,5 @@
-/* PNG and JPEG decoded whole into 8-bit RGBA by the vendored Wuffs, and the
- * rows of a PNG filtered for deflate, for cosmic/image.tl, which says what
+/* PNG, JPEG, GIF and WebP decoded whole into 8-bit RGBA by the vendored
+ * Wuffs, and the rows of a PNG filtered for deflate, for cosmic/image.tl, which says what
  * an image is. */
 
 #include "image.h"
@@ -17,10 +17,12 @@
 typedef enum {
   IMAGE_PNG,
   IMAGE_JPEG,
+  IMAGE_GIF,
+  IMAGE_WEBP,
 } image_format;
 
-static const char *const format_names[] = {"png", "jpeg", NULL};
-static const char *const format_words[] = {"PNG", "JPEG"};
+static const char *const format_names[] = {"png", "jpeg", "gif", "webp", NULL};
+static const char *const format_words[] = {"PNG", "JPEG", "GIF", "WebP"};
 
 /* What one decode allocates on the C heap. */
 struct canvas {
@@ -72,6 +74,33 @@ static int refused (lua_State *L, struct canvas *c, image_format format,
   return cosmic_failure_from_top(L);
 }
 
+/* The bytes that `format`'s decoder takes. */
+static size_t decoder_size (image_format format) {
+  switch (format) {
+    case IMAGE_PNG: return sizeof__wuffs_png__decoder();
+    case IMAGE_JPEG: return sizeof__wuffs_jpeg__decoder();
+    case IMAGE_GIF: return sizeof__wuffs_gif__decoder();
+    default: return sizeof__wuffs_webp__decoder();
+  }
+}
+
+/* Makes the `size` bytes at `decoder` a decoder of `format`. A GIF's keeps
+ * to the size in the header, where its first frame would leave it, and
+ * passes over pixels after the frame's last, as browsers do. */
+static wuffs_base__status decoder_begin (image_format format, void *decoder, size_t size) {
+  switch (format) {
+    case IMAGE_PNG: return wuffs_png__decoder__initialize(decoder, size, WUFFS_VERSION, 0);
+    case IMAGE_JPEG: return wuffs_jpeg__decoder__initialize(decoder, size, WUFFS_VERSION, 0);
+    case IMAGE_WEBP: return wuffs_webp__decoder__initialize(decoder, size, WUFFS_VERSION, 0);
+    default: break;
+  }
+  wuffs_base__status status = wuffs_gif__decoder__initialize(decoder, size, WUFFS_VERSION, 0);
+  if (status.repr != NULL) return status;
+  status = wuffs_gif__decoder__set_quirk(decoder, WUFFS_GIF__QUIRK_IMAGE_BOUNDS_ARE_STRICT, 1);
+  if (status.repr != NULL) return status;
+  return wuffs_gif__decoder__set_quirk(decoder, WUFFS_GIF__QUIRK_IGNORE_TOO_MUCH_PIXEL_DATA, 1);
+}
+
 /* decode(format, bytes, max_pixels): the pixels as a string of four bytes
  * each (red, green, blue, alpha; not premultiplied), row by row from the
  * top, the width and the height; or nil and a Failure. Nothing is allocated
@@ -86,13 +115,10 @@ static int decode (lua_State *L) {
   /* No call into Lua from here until the canvas is freed or given over, but
    * those of the refusals, which free it first. */
   struct canvas c = {NULL, NULL, NULL};
-  size_t size = format == IMAGE_PNG ? sizeof__wuffs_png__decoder() : sizeof__wuffs_jpeg__decoder();
+  size_t size = decoder_size(format);
   c.decoder = cosmic_malloc(size);
   if (c.decoder == NULL) return cosmic_failure(L, "image: out of memory");
-  wuffs_base__status status =
-      format == IMAGE_PNG
-          ? wuffs_png__decoder__initialize(c.decoder, size, WUFFS_VERSION, 0)
-          : wuffs_jpeg__decoder__initialize(c.decoder, size, WUFFS_VERSION, 0);
+  wuffs_base__status status = decoder_begin(format, c.decoder, size);
   if (status.repr != NULL) return refused(L, &c, format, status);
   wuffs_base__image_decoder *decoder = c.decoder;
 
@@ -103,6 +129,11 @@ static int decode (lua_State *L) {
   uint32_t width = wuffs_base__pixel_config__width(&config.pixcfg);
   uint32_t height = wuffs_base__pixel_config__height(&config.pixcfg);
   uint64_t count = (uint64_t)width * height;
+  if (count == 0) {
+    canvas_free(&c);
+    lua_pushfstring(L, "image: the %s has no pixels", format_words[format]);
+    return cosmic_failure_from_top(L);
+  }
   if (count > (uint64_t)max_pixels) {
     canvas_free(&c);
     lua_pushfstring(L, "image: %I x %I is over the limit of %I pixels",
@@ -110,7 +141,7 @@ static int decode (lua_State *L) {
     return cosmic_failure_from_top(L);
   }
 
-  /* Both formats cap a side at 65535 or 0xffffff, so four bytes a pixel do
+  /* Every format caps a side at 0xffffff or less, so four bytes a pixel do
    * not overflow 64 bits. Zeroed, both of them, so that no image can show
    * what the heap held before. The byte past the end is Lua's NUL. */
   uint64_t room = count * 4;

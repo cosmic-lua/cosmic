@@ -268,8 +268,8 @@ native, per target:
   encryption, X25519, ML-KEM, big-integer arithmetic, and Ed25519,
   P-256 ECDSA, RSA and ML-DSA signatures.
 - sha1dc for SHA-1 with collision detection, as git names objects.
-- Wuffs to read deflate, zlib, xz, bzip2, PNG and JPEG and to hash
-  CRC-32. its C is generated from a language whose compiler proves that
+- Wuffs to read deflate, zlib, xz, bzip2, PNG, JPEG, GIF and WebP and
+  to hash CRC-32. its C is generated from a language whose compiler proves that
   no index leaves its bounds. it has no encoders.
 - the core's own compressors: deflate ([`core/deflate.c`]), which writes
   zlib, gzip, zip and PNG, xz ([`core/xz.c`]) and bzip2

@@ -1,0 +1,9 @@
+file: release/c/wuffs-v0.4.c
+note: Whether a VP8 segment's loop filter strength replaces the frame's or is added to it was asked of the header's filter deltas, not of the segments' own bit (RFC 6386, 9.3), as the segments' quantizers ask it. A lossy WebP whose two bits differ came out with other pixels than libwebp's. Seen with 0.4.0-alpha.13; not reported upstream.
+--- find
+      } else if ( ! self->private_impl.f_filt_deltas_enabled) {
+        v_level = 
+--- replace
+      } else if (self->private_impl.f_seg_absolute) {
+        v_level = 
+--- end

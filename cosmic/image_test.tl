@@ -1,6 +1,7 @@
 local Bench = require("cosmic.bench")
 local Codec = require("cosmic.codec")
 local Compress = require("cosmic.compress")
+local Hash = require("cosmic.hash")
 local Image = require("cosmic.image")
 local Test = require("cosmic.test")
 local image_fixture = require("internal.build.image_fixture")
@@ -9,12 +10,12 @@ local BASELINE <const> = image_fixture.BASELINE
 local PROGRESSIVE <const> = image_fixture.PROGRESSIVE
 local GREY <const> = image_fixture.GREY
 local CMYK <const> = image_fixture.CMYK
--- The first bytes of a GIF and of the three kinds of WebP, of the same
--- gradient.
-local GIF <const> = assert(Codec.unbase64("R0lGODdhEQAJAIEAAA=="))
-local WEBP_LOSSY <const> = assert(Codec.unbase64("UklGRk4AAABXRUJQVlA4IEIAAAAwAwCdASoRAAkAP3Ggxli0q6ejsA=="))
-local WEBP_LOSSLESS <const> = assert(Codec.unbase64("UklGRioAAABXRUJQVlA4TB4AAAAvEAACALmM6H/sIqL/ASEBYYj/Vw=="))
-local WEBP_ALPHA <const> = assert(Codec.unbase64("UklGRpwAAABXRUJQVlA4WAoAAAAQAAAAEAAACAAAQUxQSDYAAAABuQ=="))
+local WEBP_LOSSY <const> = image_fixture.WEBP_LOSSY
+local WEBP_LOSSLESS <const> = image_fixture.WEBP_LOSSLESS
+local WEBP_LOSSY_ALPHA <const> = image_fixture.WEBP_LOSSY_ALPHA
+local WEBP_LOSSLESS_ALPHA <const> = image_fixture.WEBP_LOSSLESS_ALPHA
+local gif_header, gif_frame = image_fixture.gif_header, image_fixture.gif_frame
+local webp, vp8x, anmf = image_fixture.webp, image_fixture.vp8x, image_fixture.anmf
 
 local PNG_MAGIC <const> = image_fixture.PNG_MAGIC
 local chunk = image_fixture.chunk
@@ -145,8 +146,8 @@ local function test_info_reads_each_format_from_its_header()
   local cases: {Case} = {
     { bytes = png({ width = 17, height = 9, depth = 8, colour = 0, rows = "" }):sub(1, 24), format = "png" },
     { bytes = BASELINE, format = "jpeg" }, { bytes = PROGRESSIVE, format = "jpeg" }, { bytes = CMYK, format = "jpeg" },
-    { bytes = GIF, format = "gif" }, { bytes = WEBP_LOSSY, format = "webp" }, { bytes = WEBP_LOSSLESS, format = "webp" },
-    { bytes = WEBP_ALPHA, format = "webp" },
+    { bytes = gif_header(17, 9), format = "gif" }, { bytes = WEBP_LOSSY, format = "webp" }, { bytes = WEBP_LOSSLESS, format = "webp" },
+    { bytes = WEBP_LOSSY_ALPHA, format = "webp" }, { bytes = WEBP_LOSSLESS_ALPHA, format = "webp" },
   }
   for i, case in ipairs(cases) do
     local info = assert(Image.info(case.bytes))
@@ -229,13 +230,130 @@ local function refusal(bytes: string, opts?: Image.DecodeOptions): string
   return tostring(err)
 end
 
-local function test_other_formats_are_refused_by_name()
-  assert(refusal(GIF) == "image: cosmic reads the size of a gif and not its pixels; it decodes png and jpeg")
-  assert(refusal(WEBP_LOSSY) == "image: cosmic reads the size of a webp and not its pixels; it decodes png and jpeg")
-  assert(refusal("") == "image: not a PNG or JPEG image")
-  assert(refusal("<svg/>") == "image: not a PNG or JPEG image")
+local function test_other_formats_are_refused()
+  assert(refusal("") == "image: not a PNG, JPEG, GIF or WebP image")
+  assert(refusal("<svg/>") == "image: not a PNG, JPEG, GIF or WebP image")
   local info, err = Image.info("<svg/>")
   assert(info == nil and tostring(err) == "image: not a PNG, JPEG, GIF or WebP image")
+end
+
+--- The palette's colour `n` of [`image_fixture.gif_header`], as a pixel.
+local function gif_colour(n: integer): string
+  return string.char(n, 2 * n, 255 - n, 255)
+end
+
+local function test_a_gif_is_read_as_rgba()
+  local bytes = gif_header(3, 2) .. gif_frame(0, 0, 3, 2, "\0\1\2\125\126\127", 2) .. ";"
+  local image = decoded(bytes)
+  assert(image.width == 3 and image.height == 2)
+  assert(image.rgba == gif_colour(0) .. gif_colour(1) .. "\0\0\0\0" .. gif_colour(125) .. gif_colour(126) .. gif_colour(127),
+    Codec.hex(image.rgba))
+  -- Rows 0, 8, then 4, then 2 and 6, then the odd ones.
+  local rows = decoded(gif_header(1, 9) .. gif_frame(0, 0, 1, 9, "\0\8\4\2\6\1\3\5\7", nil, true) .. ";").rgba
+  for y = 0, 8 do
+    assert(rows:sub(y * 4 + 1, y * 4 + 4) == gif_colour(y), tostring(y))
+  end
+  -- More pixels than the frame has room for are passed over.
+  assert(decoded(gif_header(1, 1) .. gif_frame(0, 0, 1, 1, "\7\8\9") .. ";").rgba == gif_colour(7))
+end
+
+local function test_the_first_frame_of_a_gif_lies_on_its_canvas()
+  local second = gif_frame(0, 0, 3, 2, "\9\9\9\9\9\9")
+  local image = decoded(gif_header(3, 2) .. gif_frame(1, 1, 1, 1, "\5") .. second .. ";")
+  assert(image.rgba == string.rep("\0", 16) .. gif_colour(5) .. "\0\0\0\0")
+  -- A frame that reaches out of the canvas is cut to it.
+  local cut = decoded(gif_header(2, 1) .. gif_frame(1, 0, 2, 2, "\5\6\7\8") .. ";")
+  assert(cut.width == 2 and cut.height == 1 and cut.rgba == "\0\0\0\0" .. gif_colour(5))
+end
+
+local function test_a_gif_with_no_whole_frame_is_refused()
+  local whole = gif_header(2, 2) .. gif_frame(0, 0, 2, 2, "\1\2\3\4") .. ";"
+  -- What comes after the last pixel's code is not read.
+  for n = 6, #whole - 6 do
+    assert(refusal(whole:sub(1, n)) == "image: truncated GIF", ("%d bytes: %s"):format(n, refusal(whole:sub(1, n))))
+  end
+  assert(refusal(gif_header(2, 2) .. ";") == "image: corrupt GIF (end of data)")
+  assert(refusal(gif_header(2, 2) .. gif_frame(0, 0, 2, 2, "\1\2\3") .. ";") == "image: corrupt GIF (not enough data)")
+  assert(refusal(gif_header(0, 2) .. gif_frame(0, 0, 2, 2, "\1\2\3\4") .. ";") == "image: the GIF has no pixels")
+end
+
+--- Holds each pixel of `image` to the gradient of `image_fixture`, no
+--- channel more than `off` from it, and its alpha to the fixtures' one, or
+--- to 255 where `alpha` is false.
+local function assert_gradient(image: Image.Pixels, off: integer, alpha: boolean)
+  assert(image.width == 17 and image.height == 9)
+  for y = 0, 8 do
+    for x = 0, 16 do
+      local got = pixel(image, x, y)
+      local want: {integer} = { 15 * x, 28 * y, 10 * (x + y) }
+      local see = if not alpha then 255 elseif (x + y) % 3 == 0 then 0 else 255 - 20 * y end
+      assert(got[4] == see, ("alpha of (%d, %d): %d"):format(x, y, assert(got[4])))
+      -- What a lossy encoder leaves under a pixel no one sees is its own.
+      if see > 0 or off == 0 then
+        for i, value in ipairs(want) do
+          local difference = math.abs(value - assert(got[i]))
+          assert(difference <= off, ("channel %d of (%d, %d) is %d off"):format(i, x, y, difference))
+        end
+      end
+    end
+  end
+end
+
+local function test_a_webp_is_read_as_rgba()
+  assert_gradient(decoded(WEBP_LOSSY), 40, false)
+  assert_gradient(decoded(WEBP_LOSSLESS), 0, false)
+  assert_gradient(decoded(WEBP_LOSSY_ALPHA), 40, true)
+  assert_gradient(decoded(WEBP_LOSSLESS_ALPHA), 0, true)
+end
+
+--- The hashes are of what libwebp 1.6.0 gives.
+local function test_a_lossy_webp_is_read_bit_for_bit()
+  local whole = Codec.hex(Hash.sha256(decoded(image_fixture.WEBP_SEGMENTS).rgba))
+  assert(whole == "a5162e0e54e61bfdc494eb73c2a1e5bf0747dc4d4a5331c7f15bdcfa6e7ebba5", whole)
+  whole = Codec.hex(Hash.sha256(decoded(image_fixture.WEBP_STEPS).rgba))
+  assert(whole == "ac46ade78cef78fa522658e46a3ba812d612380a681d4fca3fac0e2ef0a19094", whole)
+end
+
+local function test_the_first_frame_of_an_animated_webp_lies_on_its_canvas()
+  local lossless, lossy_alpha = WEBP_LOSSLESS:sub(13), WEBP_LOSSY_ALPHA:sub(31)
+  local control = image_fixture.riff("ANIM", "\9\9\9\9\0\0")
+  local second = anmf(0, 0, 17, 9, WEBP_LOSSY:sub(13))
+  -- A chunk no one knows, of an odd length, is passed over.
+  local unknown = image_fixture.riff("what", "\1\2\3")
+  local full = decoded(webp(vp8x(2, 17, 9) .. control .. unknown .. anmf(0, 0, 17, 9, unknown .. lossless) .. second))
+  assert_gradient(full, 0, false)
+  for _, case in ipairs({ { lossless, WEBP_LOSSLESS }, { lossy_alpha, WEBP_LOSSY_ALPHA } }) do
+    local alone = decoded(assert(case[2])).rgba
+    local image = decoded(webp(vp8x(0x12, 21, 14) .. control .. anmf(2, 4, 17, 9, assert(case[1])) .. second))
+    assert(image.width == 21 and image.height == 14)
+    for y = 0, 13 do
+      local row = image.rgba:sub(y * 84 + 1, (y + 1) * 84)
+      local inside = y >= 4 and y < 13
+      local want = if inside then "\0\0\0\0\0\0\0\0" .. alone:sub((y - 4) * 68 + 1, (y - 3) * 68) .. "\0\0\0\0\0\0\0\0" else string.rep("\0", 84) end
+      assert(row == want, tostring(y))
+    end
+  end
+end
+
+local function test_a_webp_that_makes_no_sense_is_refused()
+  local lossless = WEBP_LOSSLESS:sub(13)
+  local outside = webp(vp8x(2, 17, 9) .. anmf(2, 0, 17, 9, lossless))
+  assert(refusal(outside) == "image: corrupt WebP (a frame outside of its canvas)", refusal(outside))
+  local other = "image: corrupt WebP (a frame of another size than its header names)"
+  assert(refusal(webp(vp8x(0, 18, 9) .. lossless)) == other)
+  assert(refusal(webp(vp8x(2, 17, 9) .. anmf(0, 0, 16, 9, lossless))) == other)
+  local empty = webp(vp8x(2, 17, 9) .. anmf(0, 0, 17, 9, "") .. anmf(0, 0, 17, 9, lossless))
+  assert(refusal(empty) == "image: corrupt WebP (its first frame holds no image)")
+  -- The canvas is held to the limit, not only the frame on it.
+  local wide = webp(vp8x(2, 1 << 24, 1 << 24) .. anmf(0, 0, 17, 9, lossless))
+  assert(refusal(wide) == "image: 16777216 x 16777216 is over the limit of 67108864 pixels", refusal(wide))
+  assert(refusal(WEBP_LOSSY, { max_pixels = 152 }) == "image: 17 x 9 is over the limit of 152 pixels")
+  for _, whole in ipairs({ WEBP_LOSSY, WEBP_LOSSLESS, WEBP_LOSSY_ALPHA, outside }) do
+    -- The last chunk may lack its byte of padding.
+    for n = 12, #whole - 2 do
+      assert(refusal(whole:sub(1, n)) == "image: truncated WebP", ("%d bytes: %s"):format(n, refusal(whole:sub(1, n))))
+    end
+  end
 end
 
 local function test_a_size_over_the_limit_is_refused_before_memory_is_taken()
