@@ -1048,9 +1048,10 @@ local function boot(root: string, argv: {string}, host_only: boolean, why: strin
   return enter(tool, argv, run_in), false
 end
 
---- Whether `argv` is a `cosmic test` of named files, which compiles the tests it runs and no other
+--- Whether `argv` is a `cosmic test` of named files, which leaves the other tests out
 --- ([`internal.build.test`]), so that a boot for it need compile none. A word of the line is taken for a file by its
---- look: one that is the value of an option costs the run time and changes nothing it does.
+--- look: one that is the value of an option costs the run time and changes nothing it does, and so does a test named
+--- in another way, for which the boot compiles them all.
 function reboot.names_tests(argv: {string}): boolean
   if argv[1] ~= "test" then return false end
   for slot = 2, #argv do

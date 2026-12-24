@@ -2219,8 +2219,8 @@ end
 --- Where nothing a build reads has moved since the last whole build
 --- ([`run_stamp.holds`]), the plan and the projection it left stand and
 --- nothing is derived, compiled or written. A checked run always builds:
---- the stamp is of the unchecked projection. A run that compiled only what its tests need writes them aside, in the
---- layout's `part`, and leaves no stamp.
+--- the stamp is of the unchecked projection. A run that left other tests out ([`modules_wanted`]) writes the rest
+--- aside, in the layout's `part`, and leaves no stamp.
 --- The exit code to stop with, or nil to go on.
 local function build_tree(ctx: Run): integer?
   local handle, staged, started = assert(ctx.handle), assert(ctx.staged), assert(ctx.started)

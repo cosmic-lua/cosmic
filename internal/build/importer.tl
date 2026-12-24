@@ -2204,10 +2204,6 @@ function importer.last_build(db: Database, tool: string): importer.Result?
   }
 end
 
---- Compiles a self-build after deriving its sources and recording its
---- complete identities, keyed by the code that compiles: the tree's for a
---- boot, the running tool's for a rebuild ([`internal.build.code_identity`]), on
---- the tree's runtime basis.
 --- What a caller that runs no test but those it names itself needs of the tree staged in `db` ([`importer.Wanted`]):
 --- every module but the tests, none of which the tool carries. A guide's module is a test that `cosmic docs` shows, so
 --- the tool carries its page. And a test that a link of the tree may name is kept, since a link to a module that is not
@@ -2239,6 +2235,10 @@ function importer.but_tests(db: Sqlite.Handle, modules: {Module}): {string:boole
   return needed, ""
 end
 
+--- Compiles a self-build after deriving its sources and recording its
+--- complete identities, keyed by the code that compiles: the tree's for a
+--- boot, the running tool's for a rebuild ([`internal.build.code_identity`]), on
+--- the tree's runtime basis.
 --- Like [`importer.compile`], consumes `shared`, finishing
 --- it exactly once on success or failure. The working database and its
 --- transaction remain the caller's, as does publishing the completed
