@@ -74,6 +74,8 @@ held, they read the last build.
 
 Look things up with the tool, not grep: `bin/cosmic docs <symbol or
 words>`, `uses <symbol>`, `sql '<statement>'`, `todos list <paths>`.
+Rename a member, field or method with `bin/cosmic fix --rename
+String.trim=strip`, not a script: it finds each use and link.
 
 ## held findings
 
