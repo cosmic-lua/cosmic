@@ -1238,6 +1238,7 @@ end
 --- [`Failure`] saying why the server did not agree (the status it
 --- answered with, or the header it got wrong); `conn` is closed then.
 --- A header of `opts.headers` the handshake writes itself raises.
+--- @entry a program that has a connection of its own, as through a proxy
 function WebSocket.client(conn: Stream.Duplex, host: string, target: string, opts?: DialOptions): (Socket) | (nil, Failure)
   opts = opts or {}
   check_options(opts.max_message_bytes, opts.timeout_ns, 2)
