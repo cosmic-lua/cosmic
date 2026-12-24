@@ -118,6 +118,11 @@ local function test_the_standard_librarys_declarations_are_listed_with_tl(tmp: s
   local document = assert(bom.cyclonedx(rows, "cosmic", "1"))
   assert(document:find("modified by cosmic", 1, true) ~= nil and not document:find("patched by cosmic", 1, true),
     document)
+  -- Declarations that are there and cannot be read (a directory in their place, for root too) are told, not left out.
+  assert(Fs.remove(tmp .. "/lang/stdlib.d.tl"))
+  assert(Fs.mkdirs(tmp .. "/lang/stdlib.d.tl"))
+  local filled, why = bom.fill(database(), tmp, "main.")
+  assert(not filled and why:find("lang/stdlib.d.tl", 1, true) ~= nil, why)
   assert(db:close())
 end
 

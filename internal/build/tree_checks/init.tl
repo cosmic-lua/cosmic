@@ -488,6 +488,8 @@ function tree_checks.whole(given: tree_checks.Whole): tree_checks.Found
   local kept = run_memo(root, db, help)
   local run_held: tree_checks.Held? = nil
   local all_held = false
+  -- Whether the checks have the docs they read.
+  local whole = true
   if kept ~= nil then
     local memo = kept.db
     local lines: mut {string: {string}} = {}
@@ -506,6 +508,8 @@ function tree_checks.whole(given: tree_checks.Whole): tree_checks.Found
     end
     all_held = count == #checks
     run_held = { lines = lines, found = function(name: string, found: {string})
+      -- What a check says without the docs it reads holds for no other run.
+      if not whole then return end
       local rows: mut {{string}} = {}
       for _, line in ipairs(found) do
         rows[#rows + 1] = { "L" .. line }
@@ -518,6 +522,7 @@ function tree_checks.whole(given: tree_checks.Whole): tree_checks.Found
   if not all_held then
     local made, carried_trouble = docs_checks.carried(paths.projection, paths.docs_check, true)
     if made == nil then
+      whole = false
       findings[#findings + 1] = "tree checks: " .. carried_trouble
     end
     carried = made
