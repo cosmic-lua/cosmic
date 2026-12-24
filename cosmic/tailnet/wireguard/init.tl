@@ -696,7 +696,13 @@ local class Device
     if not retry then peer.attempts = 0 end
     local now = self.clock()
     local last = peer.last_sent_handshake
-    if last ~= nil and now - last < REKEY_TIMEOUT then return end
+    if last ~= nil and now - last < REKEY_TIMEOUT then
+      -- Where two initiations cross, each side has just answered the other's when its retry is
+      -- due: with none set again (as in wireguard-go), what waits to go would wait on for the
+      -- next packet given to send.
+      if retry then self:arm(peer, "retransmit_handshake", last + REKEY_TIMEOUT + self:jitter()) end
+      return
+    end
     local marked = retry or (last ~= nil and now - last < REKEY_AFTER_TIME)
     peer.last_sent_handshake = now
     local static_static = peer.static_static

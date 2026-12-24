@@ -129,6 +129,19 @@ local function kind_count(w: Wire, kind: integer, from_a: boolean): integer
   return n
 end
 
+--- Initiations that cross on a slow way: each side answers the other's and
+--- drops the answer to its own, and its retry comes due under REKEY_TIMEOUT
+--- after that answer. One is sent still, with no more packets given.
+local function test_two_initiations_that_cross_are_tried_again()
+  local w = wire()
+  assert(w.a:send(Packet.ip(A4, B4, UDP, "ping")) and w.b:send(Packet.ip(B4, A4, UDP, "pong")))
+  w.clock[1] = w.clock[1]! + SECOND // 2
+  pump(w)
+  assert(#w.at_a == 0 and #w.at_b == 0)
+  advance(w, 7 * SECOND)
+  assert(#w.at_a == 1 and #w.at_b == 1)
+end
+
 local function test_two_devices_handshake_and_exchange_packets()
   local w = wire()
   local ping = Packet.ip(A4, B4, UDP, "ping")
