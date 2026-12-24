@@ -134,6 +134,14 @@ local function test_a_missing_end_and_a_string_ended_early_are_mended(tmp: strin
   assert(out:find("fix: rewrote user.tl:1:35: unclosed: `end` written", 1, true), out)
   local text = assert(Fs.read(root .. "/user.tl"))
   assert(text == "local n = if #arg > 0 then 1 else 2 end\nprint(n, (\"a]\"):find([=[[^/]]=]))\n", out .. "\n" .. text)
+  -- One error hides the next: each is mended in its turn.
+  local hidden = "local function f(a: boolean): integer\n  return if a then 1 else 2\nend\nprint(f(true))\n" ..
+    "print((\"x\"):find([[[^/]]]), (\"x\"):find([[[^a]]]))\n"
+  assert(Fs.write(root .. "/two.tl", hidden))
+  out = fix(root, { "two.tl" })
+  text = assert(Fs.read(root .. "/two.tl"))
+  assert(text == "local function f(a: boolean): integer\n  return if a then 1 else 2 end\nend\nprint(f(true))\n" ..
+      "print((\"x\"):find([=[[^/]]=]), (\"x\"):find([=[[^a]]=]))\n", out .. "\n" .. text)
 end
 
 --- A file outside the project is rewritten and laid out too, a rewrite that bares another included, and a check of it says so.

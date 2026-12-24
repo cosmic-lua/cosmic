@@ -1861,23 +1861,20 @@ local READS <const> = "read"
 
 --- The text `source` of the Teal file `file`, which does not parse, with the fix of each syntax error written in, and a line
 --- that tells each, in the words of [`internal.build.fix.rewrites`]; nil where an error has no fix to write
---- ([`SourceParse.repaired`]).
+--- ([`SourceParse.mended`]).
 local function mended_syntax(file: string, source: string): string?, {string}
   local dialect: Ast.Dialect = if String.ends_with(file, ".d.tl") then "decl" else "tl" end
   local given = SourceParse.source(Declarations.module_of(file), file, source, dialect)
-  local parsed = SourceParse.parse(given)
+  local mended = SourceParse.mended(given)
+  if mended == nil then return nil, {} end
   local told: mut {string} = {}
-  for _, e in ipairs(parsed.syntax) do
-    local repair = e.repair
-    if repair ~= nil then
-      local was = String.trim(source:sub(repair.offset, repair.offset + repair.length - 1))
-      local becomes = String.trim(repair.text)
-      told[#told + 1] = file .. ":" .. tostring(e.y) .. ":" .. tostring(e.x) .. ": " .. e.code .. ": " ..
-        (if was == "" then "`" .. becomes .. "` written" elseif becomes == "" then "`" .. was .. "` deleted" else
-          "`" .. was .. "` -> `" .. becomes .. "`" end)
-    end
+  for _, m in ipairs(mended.made) do
+    local was, now = String.trim(m.was), String.trim(m.now)
+    told[#told + 1] = file .. ":" .. tostring(m.y) .. ":" .. tostring(m.x) .. ": " .. m.code .. ": " ..
+      (if was == "" then "`" .. now .. "` written" elseif now == "" then "`" .. was .. "` deleted" else
+        "`" .. was .. "` -> `" .. now .. "`" end)
   end
-  return SourceParse.repaired(given, parsed, true), told
+  return mended.text, told
 end
 
 --- Whether `source`, the Teal file `file`, does not parse and `cosmic fix` writes the fixes that make it parse.

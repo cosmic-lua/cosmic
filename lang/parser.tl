@@ -3147,6 +3147,17 @@ local function ended_one_early(tokens: Lexer.Tokens, name: string, errors: {Pars
       if after == place.offset + #token and wrong[after] == true then
         local text = token:sub(3, -2)
         local more = longer_than("", text)
+        local before = tokens.text[i - 1] or ""
+        if token:find("^%[%[%[[%w_%-. ]*%]%]$") ~= nil and
+            (tokens.kind[i - 1] == "identifier" or before == ")" or before == "]" or tokens.text[i + 2] == "=") then
+          -- `t[[[key]]]`: a plain word, where an index or a table's key may stand.
+          return {
+            filename = name, code = "long_string_ended",
+            msg = "the string that begins here begins at the first `[[` of the `[[[`, and the last `]` is read as code",
+            fix = "for a long string within brackets, put a space after the first `[`: `[ " .. token:sub(2) .. " ]`",
+            y = place.y, x = place.x, offset = place.offset, length = 2, other = Lexer.place(tokens, i + 1),
+          }
+        end
         return {
           filename = name, code = "long_string_ended",
           msg = "the string that begins here ends at the first `]]` of the `]]]` on line " .. tostring(Lexer.yend(tokens, i)) ..
