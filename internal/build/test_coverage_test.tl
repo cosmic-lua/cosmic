@@ -33,16 +33,42 @@ local function write_module(db: Sqlite.Handle, hits: {string:{integer:boolean}},
   return wrote.hit, wrote.lines
 end
 
---- A module's coverage is a row for each executable line, hit where a test hit it, and the counts returned are of
+--- A module's coverage, spread by the view, is a row for each executable line, hit where a test hit it, and the counts returned are of
 --- those rows: a line hit that the module does not have is no row and is not counted.
 local function test_a_modules_coverage_counts_the_rows_written_and_those_hit()
   local db, hits = coverage_of(9)
-  assert(db:exec("INSERT INTO coverage (ran_at_ns, path, line, hit) VALUES (7, 'core/a.c', 1, 1), (6, 'internal.build.lib', 1, 1)"))
+  assert(db:exec("INSERT INTO coverage_modules (ran_at_ns, path, lines, hit) " ..
+      "VALUES (7, 'core/a.c', '1', CAST('1' AS BLOB)), (6, 'internal.build.lib', '1', CAST('1' AS BLOB))"))
   local hit, lines = write_module(db, hits, 7)
   assert(hit == 5 and lines == 9, tostring(hit) .. " of " .. tostring(lines))
   local rows = assert(assert(db:rows(
     "SELECT count(*), sum(hit), group_concat(line, ' ') FROM coverage WHERE ran_at_ns = 7 AND path = 'internal.build.lib' AND hit = 1"))[1]):as_texts()
   assert(rows[1] == "5" and rows[2] == "5" and rows[3] == "1 3 5 7 9", table.concat(rows, "|"))
+  assert(db:close())
+end
+
+--- A module whose lines are not kept is read first by `ensure`; one `ensure` cannot read stops the write with its
+--- reason, and one with no executable line has no row.
+local function test_a_module_not_kept_is_read_first()
+  local db, hits = coverage_of(3)
+  local asked: mut {string} = {}
+  local function write(hash: string, ensure: function(string): string): (TestCoverage.Written?, string)
+    return TestCoverage.write_module_coverage(db,
+      function(visit: function(string, string): boolean, string): boolean, string
+        return visit("internal.build.lib", hash)
+      end, ensure, hits, 1)
+  end
+  local wrote = assert(write("new", function(path: string): string
+    asked[#asked + 1] = path
+    assert(db:exec("INSERT INTO executable (source_hash, lines) VALUES ('new', '1 2')"))
+    return ""
+  end))
+  assert(wrote.hit == 1 and wrote.lines == 2 and asked[1] == "internal.build.lib")
+  local none, why = write("unread", function(_: string): string return "no such file" end)
+  assert(none == nil and why == "no such file", why)
+  assert(db:exec("DELETE FROM coverage_modules; INSERT INTO executable (source_hash, lines) VALUES ('empty', '')"))
+  local empty = assert(write("empty", function(path: string): string return path end))
+  assert(empty.lines == 0 and #assert(db:rows("SELECT path FROM coverage_modules")) == 0)
   assert(db:close())
 end
 

@@ -8,7 +8,7 @@
 ---   would climb out of the directory they are joined under.
 --- - [`Url.decode_query`] and [`Url.encode_query`]: a query string or an
 ---   urlencoded form body read into a [`Query`] of names and values, and
----   written back.
+---   written back. [`Url.with_query`] adds one to a URL.
 --- - [`Url.parse`]: `scheme://[userinfo@]host[:port][/path][?query][#fragment]`
 ---   read into a [`Parts`].
 --- - [`Url.resolve`]: a reference resolved against a base, as a browser
@@ -280,6 +280,21 @@ function Url.encode_query(list: {Url.Pair}): string
     out[i] = name .. "=" .. value
   end
   return table.concat(out, "&")
+end
+
+--- `url` with `query`, as [`Url.encode_query`] writes one, added to the
+--- query it has, or as its query where it has none: before its
+--- fragment, and the URL as it is where `query` is `""`.
+---
+---     Url.with_query("/find?lang=en#top", "q=a+b") -- "/find?lang=en&q=a+b#top"
+--- @param url string A URL or a path, escaped
+--- @param query string The encoded text to add, without a `?`
+--- @return string The URL with both
+function Url.with_query(url: string, query: string): string
+  if query == "" then return url end
+  local hash = url:find("#", 1, true) or (#url + 1)
+  local before = url:sub(1, hash - 1)
+  return before .. (if before:find("?", 1, true) ~= nil then "&" else "?" end) .. query .. url:sub(hash)
 end
 
 --- Why `text`, which holds a space or control byte at `at`, is no URL: a

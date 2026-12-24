@@ -34,7 +34,7 @@ local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local Http = require("cosmic.http")
 local _, trouble = Http.open("https://127.0.0.1:1/", { timeout_ns = Clock.seconds(60), connect_timeout_ns = Clock.seconds(2) })
-local _, _ = Fs.put(Fs.stdout, tostring(trouble))
+local _, _ = Fs.stdout:write(tostring(trouble))
 ]]))
   local started = Test.cosmic({ "--standalone", script },
     { env = { SSL_CERT_FILE = cert_file, XDG_CACHE_HOME = tmp .. "/cache" },
@@ -86,7 +86,7 @@ return function(argv: {string}): integer
   local guard = assert(Signal.guard())
 ]] .. body .. [[
   local caught = assert(guard:release())
-  local _, _ = Fs.put(Fs.stdout, " " .. tostring(caught))
+  local _, _ = Fs.stdout:write(" " .. tostring(caught))
   return 0
 end
 ]]))
@@ -120,7 +120,7 @@ local function test_a_caught_signal_ends_a_read_that_waits(tmp: string)
   assert(first == "part")
   assert(Fs.write(marker, ""))
   local data, why = response:read()
-  local _, _ = Fs.put(Fs.stdout, tostring(data) .. " " .. tostring(why))
+  local _, _ = Fs.stdout:write(tostring(data) .. " " .. tostring(why))
 ]], function(conn: Net.Conn, _head: string)
   assert(conn:write("HTTP/1.1 200 OK\r\nContent-Length: 100000\r\n\r\npart"))
 end)
@@ -146,7 +146,7 @@ local function test_a_caught_signal_ends_only_the_read_of_a_decoded_body(tmp: st
     local _, _ = Clock.sleep(Clock.ms(1))
     task:cancel()
   end)
-  local _, _ = Fs.put(Fs.stdout, tostring(data) .. " " .. tostring(why) .. ", " .. next_why)
+  local _, _ = Fs.stdout:write(tostring(data) .. " " .. tostring(why) .. ", " .. next_why)
 ]], function(conn: Net.Conn, _head: string)
   assert(conn:write(("HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: %d\r\n\r\n%s"):format(#packed, packed:sub(1, 4))))
 end)
@@ -161,7 +161,7 @@ local function test_a_caught_signal_ends_a_download_that_waits(tmp: string)
   local said = interrupted(tmp, [[
   local target = marker .. ".target"
   local ok, why = Http.download(url, target, { timeout_ns = Clock.seconds(60) })
-  local _, _ = Fs.put(Fs.stdout, tostring(ok) .. " " .. tostring(why))
+  local _, _ = Fs.stdout:write(tostring(ok) .. " " .. tostring(why))
 ]], function(conn: Net.Conn, _head: string)
   assert(conn:write("HTTP/1.1 200 OK\r\nContent-Length: 100000\r\n\r\npart"))
   for _ = 1, 2000 do
@@ -197,7 +197,7 @@ local Http = require("cosmic.http")
 return function(argv: {string}): integer
   local body = argv[3]
   local got, trouble = Http.request((argv[1] or ""), (argv[2] or ""), if body ~= nil then { timeout_ns = 60000000000, body = body } else { timeout_ns = 60000000000 } end)
-  local _, _ = Fs.put(Fs.stdout, if got ~= nil then tostring(got.status) .. " " .. got.body else tostring(trouble) end)
+  local _, _ = Fs.stdout:write(if got ~= nil then tostring(got.status) .. " " .. got.body else tostring(trouble) end)
   return 0
 end
 ]]))
@@ -300,7 +300,7 @@ local Http = require("cosmic.http")
 
 return function(argv: {string}): integer
   local _, trouble = Http.open((argv[1] or ""), { timeout_ns = Clock.seconds(10), classical = true })
-  local _, _ = Fs.put(Fs.stdout, tostring(trouble))
+  local _, _ = Fs.stdout:write(tostring(trouble))
   return 0
 end
 ]]))
@@ -345,7 +345,7 @@ local Http = require("cosmic.http")
 
 return function(argv: {string}): integer
   local _, trouble = Http.open((argv[1] or ""), { timeout_ns = Clock.seconds(10) })
-  local _, _ = Fs.put(Fs.stdout, tostring(trouble))
+  local _, _ = Fs.stdout:write(tostring(trouble))
   return 0
 end
 ]]))
@@ -378,7 +378,7 @@ local Http = require("cosmic.http")
 
 return function(argv: {string}): integer
   local _, trouble = Http.open((argv[1] or ""), { timeout_ns = Clock.seconds(10), classical = argv[2] == "classical" })
-  local _, _ = Fs.put(Fs.stdout, tostring(trouble))
+  local _, _ = Fs.stdout:write(tostring(trouble))
   return 0
 end
 ]]))
@@ -442,7 +442,7 @@ return function(argv: {string}): integer
       local got, why = Http.get("https://127.0.0.1:" .. tostring(port) .. "/",
         { timeout_ns = Clock.seconds(20) })
       server:stop()
-      local _, _ = Fs.put(Fs.stdout, if got ~= nil then tostring(got.status) else tostring(why) end)
+      local _, _ = Fs.stdout:write(if got ~= nil then tostring(got.status) else tostring(why) end)
     end,
   })
   return 0

@@ -129,9 +129,6 @@ end
 --- them no word of `comparison`. A number or a single letter is no word
 --- here, and nor is a word of the errno the message ends with: `x: Permission
 --- denied` is any function's.
---
--- TODO: catalog a message a function builds through a helper of its own (`unknown(name, name)` of cosmic.flags), once
--- internal.build.syntax_analyzer reads a message through a call.
 local function carried_letters(message: string, candidate: string): integer?
   -- The errno the message ends with is at these places of it.
   local ends = errno_of(message)

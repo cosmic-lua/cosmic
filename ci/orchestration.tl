@@ -3,6 +3,7 @@ local Capabilities = require("ci.capabilities")
 local ChangedTests = require("ci.changed_tests")
 local Clock = require("cosmic.clock")
 local ContextEnv = require("ci.context")
+local Descriptor = require("ci.descriptor")
 local Env = require("cosmic.env")
 local Failures = require("ci.failures")
 local Fixture = require("ci.fixture")
@@ -456,15 +457,15 @@ end
 local function replay(out: string, err: string): boolean
   local replay_ok = named("COSMIC_CI_SELFTEST_REPLAY_FAILURE") ~= "true"
   if replay_ok then
-    local out_ok, _ = Fs.put(Fs.stdout, read(out))
+    local out_ok, _ = Descriptor.put(Descriptor.stdout, read(out))
     replay_ok = out_ok == true
     if replay_ok then
-      local err_ok, _ = Fs.put(Fs.stderr, read(err))
+      local err_ok, _ = Descriptor.put(Descriptor.stderr, read(err))
       replay_ok = err_ok == true
     end
   end
   if not replay_ok then
-    local _, _ = Fs.put(Fs.stderr, "could not replay retained output\n")
+    local _, _ = Descriptor.put(Descriptor.stderr, "could not replay retained output\n")
   end
   return replay_ok
 end
@@ -476,7 +477,7 @@ end
 function Orchestration.say_figures(name: string, directory: string, to?: integer): integer
   local said = 0
   for _, line in ipairs(Fixture.figure_lines(directory)) do
-    local _, _ = Fs.put(to or Fs.stderr, name .. ": " .. line .. "\n")
+    local _, _ = Descriptor.put(to or Descriptor.stderr, name .. ": " .. line .. "\n")
     said = said + 1
   end
   return said
@@ -512,7 +513,7 @@ end
 local function say_bound(name: string, started_ns: integer, bound_ns: integer, kind?: string)
   local lines = Orchestration.bound_lines(name, Clock.monotonic_ns() - started_ns, bound_ns, kind)
   for _, line in ipairs(lines) do
-    local _, _ = Fs.put(Fs.stderr, line .. "\n")
+    local _, _ = Descriptor.put(Descriptor.stderr, line .. "\n")
   end
   local warning = lines[2]
   if warning ~= nil then
@@ -590,7 +591,7 @@ local function report_skips(name: string, out: string)
     if skips ~= "" then ContextEnv.summarize(skips) end
   end)
   if not called then
-    local _, _ = Fs.put(Fs.stderr, name .. " suite: skipped tests not reported: " .. tostring(trouble) .. "\n")
+    local _, _ = Descriptor.put(Descriptor.stderr, name .. " suite: skipped tests not reported: " .. tostring(trouble) .. "\n")
   end
 end
 
@@ -1166,7 +1167,7 @@ local function checked_suite(c: Context, target: string, work: string,
   -- aarch64 Linux's skipping legs run, with every test (`--all`), the
   -- modules their list names ([`platform_lists`]).
   if named("COSMIC_CI_CHECKED_SUITE") == "skip" then
-    local _, _ = Fs.put(Fs.stderr, "checked suite: skipped on this leg " ..
+    local _, _ = Descriptor.put(Descriptor.stderr, "checked suite: skipped on this leg " ..
         "(COSMIC_CI_CHECKED_SUITE=skip)\n")
     -- Such a leg keeps none of the suite's verdicts either, which the job
     -- that runs it keeps in a cache entry of its own. A file left in the
@@ -1175,7 +1176,7 @@ local function checked_suite(c: Context, target: string, work: string,
     local stale = Orchestration.suite_verdicts(Env.all(), "checked")
     if stale ~= "0" and assert(Fs.status(stale)).exists then
       local removed, trouble = Fs.remove(stale)
-      local _, _ = Fs.put(Fs.stderr, if removed then ("checked suite: removed this leg's " .. stale .. "\n") else
+      local _, _ = Descriptor.put(Descriptor.stderr, if removed then ("checked suite: removed this leg's " .. stale .. "\n") else
         ("checked suite: could not remove " .. stale .. ": " .. tostring(trouble) .. "\n") end)
     end
     local words = Orchestration.platform_words(target, c.root)
@@ -1332,13 +1333,13 @@ end
 local function tree_written(root: string, name: string, before: {string: string}?, trouble: string): integer
   local after, after_trouble = tree_now(root)
   if before == nil or after == nil then
-    local _, _ = Fs.put(Fs.stderr, name .. " suite: could not tell what it wrote into the tree: " ..
+    local _, _ = Descriptor.put(Descriptor.stderr, name .. " suite: could not tell what it wrote into the tree: " ..
         (if before == nil then trouble else after_trouble end) .. "\n")
     return 0
   end
   local changed = TreeWrites.changed(before, after)
   if #changed == 0 then return 0 end
-  local _, _ = Fs.put(Fs.stderr, name .. " suite: a test wrote into the checkout, which a test may not " ..
+  local _, _ = Descriptor.put(Descriptor.stderr, name .. " suite: a test wrote into the checkout, which a test may not " ..
       "(doc/testing.md); the Linux sandbox holds the tree read-only, so run its tests with COSMIC_TEST_SANDBOX=0 " ..
       "to find it:\n  " .. table.concat(changed, "\n  ") .. "\n")
   return 1
@@ -1375,12 +1376,12 @@ local function suite(c: Context, name: string, executable: string,
   end)
   local snapshot_status = snapped.status
   if not snap_called then
-    local _, _ = Fs.put(Fs.stderr, tostring(snap_answer) .. "\n")
+    local _, _ = Descriptor.put(Descriptor.stderr, tostring(snap_answer) .. "\n")
   end
   if status == 124 then
-    local _, _ = Fs.put(Fs.stderr, suite_timed_out(name))
+    local _, _ = Descriptor.put(Descriptor.stderr, suite_timed_out(name))
   elseif status ~= 0 then
-    local _, _ = Fs.put(Fs.stderr,
+    local _, _ = Descriptor.put(Descriptor.stderr,
       name .. " suite: failed (status " .. tostring(status) .. ")\n")
   end
   if status ~= 0 then return status end
@@ -1468,14 +1469,14 @@ local function boot(p: PlatformContext, checked_core: boolean): integer
   -- A cache named but absent costs a cold compile of vendor/ and core/
   -- (minutes) and fails nothing, so say so where the log shows it.
   if cache ~= nil and not assert(Fs.status(cache)).is_dir then
-    local _, _ = Fs.put(Fs.stderr, "build: no zig-cache at " .. cache ..
+    local _, _ = Descriptor.put(Descriptor.stderr, "build: no zig-cache at " .. cache ..
         "; compiling from nothing\n")
   end
   -- A restore or a copy gives every file of zig's caches a new inode,
   -- which zig 0.17 reads as a changed C source (ci/zig_restat.tl).
   if cache then
     local restat = ZigRestat.run(root, cache, named("COSMIC_ZIG_GLOBAL_CACHE"))
-    local _, _ = Fs.put(Fs.stderr, restat.out .. restat.err)
+    local _, _ = Descriptor.put(Descriptor.stderr, restat.out .. restat.err)
   end
   -- What changes in CI's restored caches after this is what the build
   -- wrote, not the restat (.github/scripts/zig-core-delta.sh collect):
@@ -1484,7 +1485,7 @@ local function boot(p: PlatformContext, checked_core: boolean): integer
   if seed then
     local marked, why = Fs.write(seed .. ".restored", "")
     if not marked then
-      local _, _ = Fs.put(Fs.stderr, "build: could not mark " .. seed .. ".restored: " .. tostring(why) .. "\n")
+      local _, _ = Descriptor.put(Descriptor.stderr, "build: could not mark " .. seed .. ".restored: " .. tostring(why) .. "\n")
     end
     -- The kernel stamps a ctime at its timer's tick (1 to 4 ms), and a
     -- file zig wrote in the marker's tick would read as no newer.
@@ -1564,7 +1565,7 @@ local function phase_darwin_suite(p: PlatformContext): integer
   local c = p.operation
   local listed, trouble = Fs.read(c.root .. "/" .. darwin_list)
   if listed == nil then
-    local _, _ = Fs.put(Fs.stderr, "darwin suite: cannot read " .. darwin_list .. ": " ..
+    local _, _ = Descriptor.put(Descriptor.stderr, "darwin suite: cannot read " .. darwin_list .. ": " ..
         tostring(trouble) .. "\n")
     return 1
   end
@@ -1576,7 +1577,7 @@ local function phase_darwin_suite(p: PlatformContext): integer
       assert(Fs.status(native .. ".status")).exists then
     local code = math.tointeger(tonumber((read(native .. ".status"):gsub("%s+$", ""))))
     if code ~= nil and Orchestration.native_ran_every(read(native .. ".out"), code) then
-      local _, _ = Fs.put(Fs.stderr, "darwin suite: the native suite ran every test here, none " ..
+      local _, _ = Descriptor.put(Descriptor.stderr, "darwin suite: the native suite ran every test here, none " ..
           "standing, so the listed modules ran on this leg already\n")
       return 0
     end
@@ -1597,9 +1598,9 @@ local function phase_darwin_suite(p: PlatformContext): integer
   say_bound("darwin", began, suite_timeout_ns, "suite")
   report_skips("darwin", out)
   if status == 124 then
-    local _, _ = Fs.put(Fs.stderr, suite_timed_out("darwin"))
+    local _, _ = Descriptor.put(Descriptor.stderr, suite_timed_out("darwin"))
   elseif status ~= 0 then
-    local _, _ = Fs.put(Fs.stderr, "darwin suite: failed (status " .. tostring(status) .. ")\n")
+    local _, _ = Descriptor.put(Descriptor.stderr, "darwin suite: failed (status " .. tostring(status) .. ")\n")
   end
   if status ~= 0 then return status end
   return wrote
@@ -1623,12 +1624,12 @@ end
 local function carried_checks(what: string, out: string): integer
   local text = read(out)
   if text:find("test: run-time types:", 1, true) == nil then
-    local _, _ = Fs.put(Fs.stderr, what .. ": the run reported nothing of the checks, so it carried none\n")
+    local _, _ = Descriptor.put(Descriptor.stderr, what .. ": the run reported nothing of the checks, so it carried none\n")
     return 1
   end
   local wraps, checks = text:match("test: run%-time types: (%d+) fact wraps? and (%d+) parameter checks? written")
   if wraps == nil or wraps == "0" or checks == "0" then
-    local _, _ = Fs.put(Fs.stderr, what .. ": the compile wrote " ..
+    local _, _ = Descriptor.put(Descriptor.stderr, what .. ": the compile wrote " ..
         String.counted(math.tointeger(tonumber(wraps or "0")) or 0, "fact wrap") .. " and " ..
         String.counted(math.tointeger(tonumber(checks or "0")) or 0, "parameter check") .. ", so the run carried none\n")
     return 1
@@ -1717,7 +1718,7 @@ local function phase_named_suite(p: PlatformContext): integer
       return assert(Fs.status(c.root .. "/" .. path)).exists
     end) end
   if words == nil then
-    local _, _ = Fs.put(Fs.stderr, "named suite: this commit holds none of the modules\n")
+    local _, _ = Descriptor.put(Descriptor.stderr, "named suite: this commit holds none of the modules\n")
     return 0
   end
   local core, types = c.worker == "linux-x86_64-checked", c.worker == "linux-x86_64-checked-narrowing"
@@ -1749,7 +1750,7 @@ local function changed_tests(p: PlatformContext, what: string, otherwise: string
   local read_list, trouble = Fs.read(named("COSMIC_CI_FORMAT_CHANGED") or "")
   local listed = read_list or otherwise
   if listed == nil then
-    local _, _ = Fs.put(Fs.stderr, what .. ": what changed is not known, so a train runs these first: " ..
+    local _, _ = Descriptor.put(Descriptor.stderr, what .. ": what changed is not known, so a train runs these first: " ..
         tostring(trouble) .. "\n")
     return {}
   end
@@ -1757,7 +1758,7 @@ local function changed_tests(p: PlatformContext, what: string, otherwise: string
   local files = pick(db, listed)
   assert(db:close())
   if #files == 0 then
-    local _, _ = Fs.put(Fs.stderr, what .. ": this change reaches none\n")
+    local _, _ = Descriptor.put(Descriptor.stderr, what .. ": this change reaches none\n")
   end
   return files
 end
@@ -1767,7 +1768,7 @@ local function changed_modules(p: PlatformContext, what: string): {string}
   return changed_tests(p, what, nil, function(db: Sqlite.Handle, listed: string): {string}
     local chosen = ChangedTests.modules(db, listed)
     if chosen.left_out > 0 then
-      local _, _ = Fs.put(Fs.stderr, what .. ": " .. String.counted(chosen.left_out, "changed test module") ..
+      local _, _ = Descriptor.put(Descriptor.stderr, what .. ": " .. String.counted(chosen.left_out, "changed test module") ..
           " past the first " .. tostring(#chosen.files) .. " left to a train\n")
     end
     return chosen.files
@@ -1834,7 +1835,7 @@ local function phase_changed_core(p: PlatformContext): integer
     COSMIC_TEST_TIMEOUT = checked_suite_test_timeout_s })
   local status = changed_run(p, what, "sanitized/bin/cosmic", {}, files, run.env)
   if status ~= 0 then
-    local _, _ = Fs.put(Fs.stderr, what .. ": where the change is not at fault, main may fail them alone: a train that " ..
+    local _, _ = Descriptor.put(Descriptor.stderr, what .. ": where the change is not at fault, main may fail them alone: a train that " ..
         "leaves the core as it is runs a quarter of the checked suite\n")
   end
   return status
@@ -1894,7 +1895,7 @@ local function format_command(root: string): {string}
     local found, trouble = Fs.read(listed)
     text = found
     if found == nil then
-      local _, _ = Fs.put(Fs.stderr, "format check: the whole tree, since what changed is not known: " ..
+      local _, _ = Descriptor.put(Descriptor.stderr, "format check: the whole tree, since what changed is not known: " ..
           tostring(trouble) .. "\n")
     end
   end
@@ -1918,7 +1919,7 @@ end
 --- COSMIC_CI_CHECKED_SUITE does the checked suite.
 local function format_check(p: PlatformContext): integer
   if named("COSMIC_CI_FORMAT") == "skip" then
-    local _, _ = Fs.put(Fs.stderr, "format check: skipped on this leg " ..
+    local _, _ = Descriptor.put(Descriptor.stderr, "format check: skipped on this leg " ..
         "(COSMIC_CI_FORMAT=skip)\n")
     return 0
   end
@@ -1939,7 +1940,7 @@ local function phase_vendor_libs(p: PlatformContext): integer
   local root = p.root
   local commit = named("GITHUB_SHA")
   if commit == nil or not commit:match("^" .. ("%x"):rep(40) .. "$") then
-    local _, _ = Fs.put(Fs.stderr, "vendor library bundles: GITHUB_SHA names no commit to record\n")
+    local _, _ = Descriptor.put(Descriptor.stderr, "vendor library bundles: GITHUB_SHA names no commit to record\n")
     return 1
   end
   local built = p.work .. "/vendor-build"
@@ -2117,7 +2118,7 @@ local function phase_portable(p: PlatformContext): integer
     return true
   end)
   if not hash_called then
-    local _, _ = Fs.put(Fs.stderr, tostring(hash_error) .. "\n")
+    local _, _ = Descriptor.put(Descriptor.stderr, tostring(hash_error) .. "\n")
   end
   if s ~= 0 then return s end
   if not hash_called then return 1 end
@@ -2249,7 +2250,7 @@ local function phase_fixtures(p: PlatformContext): integer
   -- before its suites), and a pull request does not (ci.yml sets COSMIC_CI_FIXED_POINT=skip); main's Sunday
   -- scheduled run, and a dispatch with ci.yml's `fixed_point` input, run it on every leg.
   if named("COSMIC_CI_FIXED_POINT") == "skip" then
-    local _, _ = Fs.put(Fs.stderr, "fixture: fixed-point-regression: skipped on this leg " ..
+    local _, _ = Descriptor.put(Descriptor.stderr, "fixture: fixed-point-regression: skipped on this leg " ..
         "(COSMIC_CI_FIXED_POINT=skip)\n")
   else
     -- The leg's compiles, which its rebuilds take back but where a case compiles cold (fixtures/fixed_point_test.tl's

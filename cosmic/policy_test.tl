@@ -26,7 +26,8 @@ local function test_decode_reads_every_field()
       {"loopback": "127.0.0.1"}, {"loopback": "127.1.2.3"}, {"env": "HOME"}],
     "isolate": ["file", "proc"],
     "setup": {"set_env": {"MODE": "fast"}, "tmp": true},
-    "limits": {"open_files": 64, "file_bytes": 0, "cpu_seconds": 9, "processes": 4, "tmp_bytes": 65536}
+    "limits": {"open_files": 64, "file_bytes": 0, "cpu_seconds": 9, "processes": 4, "tmp_bytes": 65536,
+      "memory_bytes": 7, "cpu_percent": 50}
   }]]))
   assert(Sandbox.profiles(policy)[1] == "system")
   assert(Array.at(Sandbox.paths(policy), 1).path == "data" and Array.at(Sandbox.paths(policy), 1).letters == "rwxcu")
@@ -37,6 +38,7 @@ local function test_decode_reads_every_field()
   assert(assert(policy.limits).open_files == 64 and assert(policy.limits).file_bytes == 0)
   assert(assert(policy.limits).cpu_seconds == 9 and assert(policy.limits).processes == 4)
   assert(assert(policy.limits).tmp_bytes == 65536)
+  assert(assert(policy.limits).memory_bytes == 7 and assert(policy.limits).cpu_percent == 50)
 end
 
 local function test_decode_of_an_empty_policy_holds_nothing()
@@ -91,6 +93,9 @@ local function test_decode_refusals_name_the_field()
     { text = '{"limits": {"file_bytes": -1}}', path = "$.limits.file_bytes" },
     { text = '{"limits": {"processes": 0}}', path = "$.limits.processes" },
     { text = '{"limits": {"tmp_bytes": 0}}', path = "$.limits.tmp_bytes" },
+    { text = '{"limits": {"memory_bytes": 0}}', path = "$.limits.memory_bytes" },
+    { text = '{"limits": {"cpu_percent": 0}}', path = "$.limits.cpu_percent" },
+    { text = '{"limits": {"cpu_percent": 1000001}}', path = "$.limits.cpu_percent" },
     { text = '{"limits": {"open_files": "many"}}', path = "$.limits.open_files" },
     { text = '{"limits": {"bogus": 1}}', path = "$.limits.bogus" },
     { text = '[]', path = "want record" },
@@ -152,7 +157,7 @@ local function test_encode_decode_encode_is_the_identity()
     { grants = { { path = "a b", letters = "rwxcu", from = "/h" }, { path = "/x\u{e9}", letters = "c" }, { calls = "nest" }, { calls = "fattr" }, { calls = "jit" }, { calls = "fork" }, { connect = "h:1" }, { connect = "*:*" }, { loopback = "127.9.9.9" }, { env = "A" }, { env = "B" },
       { at_most = "a b/.git", letters = "r" }, { at_most = "/x\u{e9}", letters = "rx" } },
       isolate = { "file", "proc" },
-      setup = { set_env = { K = "v", E = "" }, tmp = true }, limits = { open_files = 3, file_bytes = 0, cpu_seconds = 1, processes = 2, tmp_bytes = 4096 } },
+      setup = { set_env = { K = "v", E = "" }, tmp = true }, limits = { open_files = 3, file_bytes = 0, cpu_seconds = 1, processes = 2, tmp_bytes = 4096, memory_bytes = 5, cpu_percent = 6 } },
     { setup = { set_env_digests = { X = string.rep("a", 64) } } },
   }
   for i, p in ipairs(policies) do

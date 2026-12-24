@@ -620,7 +620,7 @@ local function report(s: Serving, trouble: string)
     on_error(trouble)
     return
   end
-  local _, _ = Fs.put(Fs.stderr, trouble .. "\n")
+  local _, _ = Fs.stderr:write(trouble .. "\n")
 end
 
 --- What a handler raised, with the stack it raised from.

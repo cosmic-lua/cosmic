@@ -106,7 +106,7 @@ local function test_a_build_waits_for_the_lock_before_removing_a_file_of_another
       'local Fs = require("cosmic.fs") ' ..
       'local handle = assert(work.open(' .. string.format("%q", tmp) .. ')) ' ..
       'local rows = assert(handle.db:rows("SELECT value FROM meta WHERE key = \'schema\'")) ' ..
-      'assert(Fs.put(1, assert(assert(rows[1]):as_text(1)))) assert(work.close(handle))')
+      'assert(Fs.stdout:write(assert(assert(rows[1]):as_text(1)))) assert(work.close(handle))')
   local during, _ = Fs.stat(path)
   assert(held:exec("ROLLBACK"))
   assert(held:close())
@@ -160,10 +160,10 @@ local function opening_script(tmp: string): string
     'local Fs = require("cosmic.fs") ' ..
     'local handle = assert(work.open(' .. string.format("%q", tmp) .. ')) ' ..
     'local path = handle.dir .. "/build.db" assert(work.close(handle)) ' ..
-    'if not assert(Fs.status(path)).exists then assert(Fs.put(1, "gone")) return end ' ..
+    'if not assert(Fs.status(path)).exists then assert(Fs.stdout:write("gone")) return end ' ..
     'local db = assert(Sqlite.open(path)) ' ..
     'local rows = assert(db:rows("SELECT value FROM meta WHERE key = \'schema\'")) ' ..
-    'assert(db:close()) assert(Fs.put(1, assert(assert(rows[1]):as_text(1))))'
+    'assert(db:close()) assert(Fs.stdout:write(assert(assert(rows[1]):as_text(1))))'
 end
 
 --- A build granted the write lock on a file another run removed while it
@@ -280,7 +280,7 @@ local function test_a_build_whose_file_is_replaced_while_it_waits_to_log_opens_t
       'local path = handle.dir .. "/build.db" assert(work.close(handle)) ' ..
       'local db = assert(Sqlite.open(path)) ' ..
       'local rows = assert(db:rows("SELECT value FROM meta WHERE key = \'run\'")) ' ..
-      'assert(db:close()) assert(Fs.put(1, assert(assert(rows[1]):as_text(1))))')
+      'assert(db:close()) assert(Fs.stdout:write(assert(assert(rows[1]):as_text(1))))')
   -- Another file, at another inode, at the path.
   assert(Fs.remove(path))
   assert(Fs.write(path, bytes))
@@ -327,9 +327,9 @@ local function test_a_settled_source_rewrite_runs_new_bytecode(tmp: string)
   assert(work.close(handle))
   assert(run() == "OLD\n")
   local before = assert(Fs.stat(path))
-  local fd = assert(Fs.open_write(path)):release()
-  assert(Fs.put(fd, 'print("NEW")\n'))
-  assert(Fs.close(fd))
+  local out = assert(Fs.open_write(path))
+  assert(out:write('print("NEW")\n'))
+  assert(out:close())
   assert(Fs.set_mtime(path, 0, 0))
   local after = assert(Fs.stat(path))
   assert(after.size == before.size and after.ino == before.ino)

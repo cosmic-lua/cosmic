@@ -20,6 +20,7 @@
 local Auth = require("cosmic.agent.auth")
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
+local Descriptor = require("ci.descriptor")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local Http = require("cosmic.http")
@@ -248,7 +249,7 @@ end
 
 function Identity.command(argv: {string}): integer
   if argv[1] == nil then
-    local _, _ = Fs.put(Fs.stderr, "usage: driver.tl identity-run -- EXECUTABLE [ARG...]\n")
+    local _, _ = Descriptor.put(Descriptor.stderr, "usage: driver.tl identity-run -- EXECUTABLE [ARG...]\n")
     return 2
   end
   local guard <close> = assert(Signal.guard())
@@ -272,10 +273,10 @@ function Identity.command(argv: {string}): integer
       return guard:cancelled()
     end,
     say = function(line: string)
-      local _, _ = Fs.put(Fs.stdout, line .. "\n")
+      local _, _ = Descriptor.put(Descriptor.stdout, line .. "\n")
     end,
     warn = function(line: string)
-      local _, _ = Fs.put(Fs.stderr, line .. "\n")
+      local _, _ = Descriptor.put(Descriptor.stderr, line .. "\n")
     end,
   })
   -- Released, not closed: the signal, if one came, is in the status.

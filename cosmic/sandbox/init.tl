@@ -1179,6 +1179,12 @@ local function not_in_process(merged: Sandbox.Policy): string
   if (merged.limits or {}).tmp_bytes ~= nil then
     return "limits.tmp_bytes is the size of a /tmp of a sandbox's own, which only a child has"
   end
+  if (merged.limits or {}).memory_bytes ~= nil then
+    return "limits.memory_bytes is held by a cgroup, which only a child is started in"
+  end
+  if (merged.limits or {}).cpu_percent ~= nil then
+    return "limits.cpu_percent is held by a cgroup, which only a child is started in"
+  end
   local user = setup.user
   local group = setup.group
   if user ~= nil and (user ~= sys.getuid() or

@@ -2519,11 +2519,11 @@ end
 function Agent.main(argv: {string}, given?: Agent.World): integer
   local options, why = Agent.parse(argv)
   if options == nil then
-    local _, _ = Fs.put(Fs.stderr, "eval/agent: " .. why .. "\n")
+    local _, _ = Fs.stderr:write("eval/agent: " .. why .. "\n")
     return 2
   end
   local function complain(text: string): integer
-    local _, _ = Fs.put(Fs.stderr, "eval/agent: " .. text .. "\n")
+    local _, _ = Fs.stderr:write("eval/agent: " .. text .. "\n")
     return 2
   end
   local out = options.out
@@ -2574,7 +2574,7 @@ function Agent.main(argv: {string}, given?: Agent.World): integer
       local note = frozen.note
       if note ~= nil then
         log(note)
-        local _, _ = Fs.put(Fs.stderr, "eval/agent: " .. note .. "\n")
+        local _, _ = Fs.stderr:write("eval/agent: " .. note .. "\n")
       end
     else
       running[#running + 1] = tool
@@ -2593,7 +2593,7 @@ function Agent.main(argv: {string}, given?: Agent.World): integer
     earlier = Agent.by_sha(Agent.renamed(before, options.against_as), shas)
     local note = Agent.unmatched(options, earlier)
     if note ~= nil then
-      local _, _ = Fs.put(Fs.stderr, "eval/agent: --against " .. against .. ": " .. note .. "\n")
+      local _, _ = Fs.stderr:write("eval/agent: --against " .. against .. ": " .. note .. "\n")
     end
   end
   if options.arms == nil then
@@ -2655,7 +2655,7 @@ function Agent.main(argv: {string}, given?: Agent.World): integer
     local _, _ = db:close()
     -- A stop is noted in the database, where the call that started the arms reads it: an exit of 1 is a crash's.
     if stopped ~= nil then
-      local _, _ = Fs.put(Fs.stderr, "eval/agent: stopped: " .. stopped .. "\n")
+      local _, _ = Fs.stderr:write("eval/agent: stopped: " .. stopped .. "\n")
     end
     return 0
   end
@@ -2672,11 +2672,11 @@ function Agent.main(argv: {string}, given?: Agent.World): integer
   print(out .. "/report.md")
   log("report written: " .. tostring(#results) .. " runs")
   if stopped ~= nil then
-    local _, _ = Fs.put(Fs.stderr, "eval/agent: stopped: " .. stopped .. "\n")
+    local _, _ = Fs.stderr:write("eval/agent: stopped: " .. stopped .. "\n")
     return 3
   end
   if missing > 0 then
-    local _, _ = Fs.put(Fs.stderr, "eval/agent: " .. tostring(missing) .. " of " .. tostring(expected) ..
+    local _, _ = Fs.stderr:write("eval/agent: " .. tostring(missing) .. " of " .. tostring(expected) ..
         " runs are not in the database: run the same command again to go on\n")
     return 3
   end

@@ -461,11 +461,11 @@ local function preview(path: string): string
   local fd = assert(Descriptor.open_read(path))
   local taken: Taken = {}
   local called, raised = pcall(function()
-    local text, trouble = Fs.take(fd, 8192)
+    local text, trouble = Descriptor.take(fd, 8192)
     taken.text = text
     if text == nil then taken.trouble = tostring(trouble) end
   end)
-  local closed, close_trouble = Fs.close(fd)
+  local closed, close_trouble = Descriptor.close(fd)
   if not called then error(raised) end
   assert(closed, tostring(close_trouble))
   return (assert(taken.text, taken.trouble))
@@ -487,7 +487,7 @@ function Fixture.call_with_environment(label: string, argv: {string},
         "; stdout=" .. out .. "; stderr=" .. err)
   end
   local remains = finished.remains
-  assert(Fs.put(Fs.stderr, "fixture: " .. label .. ": DONE (" ..
+  assert(Descriptor.put(Descriptor.stderr, "fixture: " .. label .. ": DONE (" ..
       tostring(outcome.elapsed_ns // 1000000) .. " ms; code=" ..
       tostring(finished.code) .. "; signal=" .. tostring(finished.signal) ..
       "; timed_out=" .. tostring(finished.timed_out) ..
@@ -515,7 +515,7 @@ function Fixture.call_with_descriptors(label: string, argv: {string},
       environment, nil, nil, fds)
   end)
   for _, fd in pairs(fds) do
-    local _, _ = Fs.close(fd)
+    local _, _ = Descriptor.close(fd)
   end
   if not called then error(raised) end
   return (assert(done.outcome, label .. ": no outcome"))

@@ -171,7 +171,7 @@ local Fs = require("cosmic.fs")
 local Tailscale = require("cosmic.tailscale")
 return function(argv: {string}): integer
   local ts = assert(Tailscale.connect({ socket = argv[1] or "" }))
-  local function say(line: string) local _, _ = Fs.put(Fs.stdout, line .. "\n") end
+  local function say(line: string) local _, _ = Fs.stdout:write(line .. "\n") end
 ]] .. body .. [[
   return 0
 end
@@ -445,7 +445,7 @@ return function(argv: {string}): integer
   local port = assert(math.tointeger(tonumber(argv[1] or "")))
   local ts = assert(Tailscale.connect({ port = port, token = "abc123" }))
   local status = assert(ts:status())
-  local _, _ = Fs.put(Fs.stdout, status.backend_state)
+  local _, _ = Fs.stdout:write(status.backend_state)
   return 0
 end
 ]])

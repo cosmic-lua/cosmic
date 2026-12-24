@@ -1,6 +1,5 @@
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
-local Fs = require("cosmic.fs")
 local Descriptor = require("ci.descriptor")
 local Seams = require("ci.seams")
 local StackSample = require("ci.stack_sample")
@@ -61,7 +60,7 @@ local function prepare(request: Runner.Request): Child.Options, {integer}
   end
   if not opened then
     for _, fd in ipairs(descriptors) do
-      local _, _ = Fs.close(fd)
+      local _, _ = Descriptor.close(fd)
     end
     error(open_failure)
   end
@@ -86,7 +85,7 @@ end
 local function release(descriptors: {integer})
   local close_ok, close_trouble = true, ""
   for _, fd in ipairs(descriptors) do
-    local ok, why = Fs.close(fd)
+    local ok, why = Descriptor.close(fd)
     if not ok then close_ok, close_trouble = false, tostring(why) end
   end
   if not close_ok then error(close_trouble) end
@@ -192,7 +191,7 @@ local function named(phase: string, attempt: function(): Runner.Outcome): Runner
   if outcome.status ~= "success" then
     local trouble = outcome.trouble
     local why = if trouble ~= nil then (": " .. trouble) else "" end
-    local _, _ = Seams.calls().fs_put(Fs.stderr, phase .. ": " .. outcome.status .. " (status " ..
+    local _, _ = Seams.calls().fs_put(Descriptor.stderr, phase .. ": " .. outcome.status .. " (status " ..
         tostring(outcome.code) .. ")" .. why .. "\n")
   end
   return outcome
@@ -232,7 +231,7 @@ function Runner.phase(action: function(): integer): integer
     reached.code = action()
   end)
   if not called then
-    local _, _ = Seams.calls().fs_put(Fs.stderr, tostring(raised) .. "\n")
+    local _, _ = Seams.calls().fs_put(Descriptor.stderr, tostring(raised) .. "\n")
   end
   return reached.code
 end
