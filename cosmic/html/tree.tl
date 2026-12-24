@@ -101,7 +101,7 @@ local record HtmlTree
   record Options
     --- Read the text as what an element of this name holds, rather than as a page: `"tr"` for `<td>1<td>2`. The
     --- document then holds the nodes themselves, with no `<html>` around them. An element of SVG or MathML is named
-    --- `"svg path"` or `"math mi"`.
+    --- `"svg path"` or `"math mi"`, and `"svg"` and `"math"` are the outer ones. What is no name raises.
     inside?: string
   end
 end
@@ -111,10 +111,12 @@ local type Element = HtmlTree.Element
 local type Text = HtmlTree.Text
 local type Document = HtmlTree.Document
 
---- The work a text may take, in steps of about the same time (an open element passed, a node or an attribute made
---- again): so many, and so many more for each byte. Real pages take under 1 a byte.
+--- The work a text may take, in steps (an open element passed, or a node put in its place): so many, and so many more for
+--- each byte. Real pages take under 1 a byte. An element made again, which no tag of the text pays for, is more of them:
+--- it takes ten times as long, and memory.
 local STEPS <const> = 1000000
 local STEPS_A_BYTE <const> = 10
+local STEPS_AGAIN <const> = 10
 
 --- The words of `text` as a set.
 local function set(text: string): {string: boolean}
@@ -307,6 +309,8 @@ local type Holder = Element | Document
 local record Open
   node: Element
   name: string
+  --- Its name in lower case, as an end tag gives it.
+  lower: string
   --- Whether it is of HTML, as the names in the rules are.
   html: boolean
   special: boolean
@@ -344,7 +348,7 @@ local function open_of(node: Element, parent: Holder): Open
   end
   local foreign_bound = holds_text or annotation or (node.namespace == "svg" and SVG_HTML[name] == true)
   return {
-    node = node, name = name, html = html, holds_text = holds_text, holds_html = holds_html,
+    node = node, name = name, lower = name:lower(), html = html, holds_text = holds_text, holds_html = holds_html,
     special = foreign_bound or (html and SPECIAL[name] == true),
     bound = foreign_bound or (html and BOUNDS[name] == true),
     parent = parent, open = false, listed = false, marker = false,
@@ -647,7 +651,7 @@ local class Builder
   function mark(self)
     local node: Element = { kind = "element", name = "", namespace = "html", attributes = {}, children = {} }
     self.formatting[#self.formatting + 1] = {
-      node = node, name = "", html = false, special = false, bound = false, holds_text = false, holds_html = false,
+      node = node, name = "", lower = "", html = false, special = false, bound = false, holds_text = false, holds_html = false,
       parent = self.document, open = false, listed = false, marker = true,
     }
   end
@@ -708,6 +712,7 @@ local class Builder
 
   --- An element made of the start tag that made `entry`, at no place yet.
   function again(self, entry: Open, parent: Holder): Open
+    self.left = self.left - STEPS_AGAIN
     local attributes = copy(entry.node.attributes)
     for _ in pairs(attributes) do
       self.left = self.left - 1
@@ -1663,7 +1668,7 @@ local class Builder
         self:finish(name)
         return
       end
-      if entry.name:lower() == name then
+      if entry.lower == name then
         while #stack >= i do self:pop() end
         return
       end
@@ -1783,11 +1788,20 @@ function HtmlTree.read(text: string, opts?: HtmlTree.Options): (HtmlTree.Documen
   local inside = if opts ~= nil then opts.inside else nil end
   local context: Open? = nil
   if inside ~= nil then
-    local space, name = inside:match("^(%l+) (%S+)$")
-    local node: Element = {
-      kind = "element", name = name or inside, attributes = {}, children = {},
-      namespace = if space == "svg" then "svg" elseif space == "math" then "math" else "html" end,
-    }
+    local lower = inside:lower()
+    local given = lower:match("^svg ") or lower:match("^math ") or ""
+    local name = lower:sub(#given + 1)
+    if name:find("^%l[%w-]*$") == nil then
+      error(("HtmlTree.read: inside is %q, not the name of an element"):format(inside), 2)
+    end
+    local space: Namespace = "html"
+    if given == "svg " or (given == "" and name == "svg") then
+      space = "svg"
+      name = SVG_ELEMENTS[name] or name
+    elseif given == "math " or (given == "" and name == "math") then
+      space = "math"
+    end
+    local node: Element = { kind = "element", name = name, attributes = {}, children = {}, namespace = space }
     context = open_of(node, document)
   end
   local builder: Builder = {
@@ -1815,7 +1829,8 @@ function HtmlTree.read(text: string, opts?: HtmlTree.Options): (HtmlTree.Documen
 end
 
 --- The elements in `node`, in the order of their start tags, `node` itself left out; with `name`, those of that name.
---- The first is `HtmlTree.elements(page, "title")[1]`.
+--- The first is `HtmlTree.elements(page, "main")[1]`. SVG has elements of names that HTML has too, such as `<title>` and
+--- `<a>`: their `namespace` tells them apart.
 function HtmlTree.elements(node: HtmlTree.Element | HtmlTree.Document, name?: string): {HtmlTree.Element}
   local found: mut {Element} = {}
   -- What is left to look at, the next last.
@@ -1834,7 +1849,8 @@ function HtmlTree.elements(node: HtmlTree.Element | HtmlTree.Document, name?: st
 end
 
 --- The elements that show nothing of what they hold.
-local HIDDEN <const> = set("head script style template iframe noembed noframes datalist")
+local HIDDEN <const> = set(
+  "head title script style template iframe noembed noframes datalist video audio canvas object desc annotation")
 --- The elements that begin and end a line.
 local BLOCKS <const> = set(
   "address article aside blockquote caption center dd details dialog dir div dl dt fieldset figcaption figure footer " ..
@@ -1902,13 +1918,20 @@ local record Shown
 end
 
 --- The text a person sees in `node`: spaces and line feeds run together as on a page, each block on lines of its own, an
---- empty line between paragraphs, a tab between the cells of a row, and a `<pre>` as it is. What scripts, styles, templates
---- and the page's head hold is left out, but the text of a `<script>` or `<style>` that is `node` itself is given as it
---- is, and that of a `<title>` too. No style is read, so text that a style hides is shown.
+--- empty line between paragraphs, a tab between the cells of a row (but for cells that hold blocks), and a `<pre>` as it
+--- is. Ask for the text of the `<pre>`, not of a `<code>` in it, whose lines would be run together.
+---
+--- Left out is what a page does not show: its head, scripts, styles, templates, what stands in for a film or a drawing,
+--- and an element with the attribute `hidden`. When such an element is `node` itself its text is given, that of a
+--- `<script>` or `<style>` as it is. No style is read, so text that a style hides is shown, and so is what a closed
+--- `<details>` holds.
 function HtmlTree.text(node: HtmlTree.Element | HtmlTree.Document): string
   if node.kind == "element" and (INSIDE[node.name] == "script" or INSIDE[node.name] == "rawtext") then
-    local held = node.children[1]
-    return if held ~= nil and held.kind == "text" then held.text else "" end
+    local parts: mut {string} = {}
+    for _, child in ipairs(node.children) do
+      if child.kind == "text" then parts[#parts + 1] = child.text end
+    end
+    return table.concat(parts)
   end
   local writer: Writer = { out = {}, lines = 0, tabs = 0, space = false }
   local kept = if node.kind == "element" and KEEPS_SPACES[node.name] == true then 1 else 0 end
@@ -1933,7 +1956,7 @@ function HtmlTree.text(node: HtmlTree.Element | HtmlTree.Document): string
       if child.name == "br" then
         writer.lines = writer.lines + 1
         writer.space = false
-      elseif HIDDEN[child.name] ~= true then
+      elseif HIDDEN[child.name] ~= true and child.attributes["hidden"] == nil then
         if child.name == "p" or BLOCKS[child.name] == true then
           writer:edge(if child.name == "p" then 2 else 1 end)
         end

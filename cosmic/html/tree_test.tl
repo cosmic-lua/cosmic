@@ -21,6 +21,9 @@ local function test_text_is_what_a_page_shows()
     { "<title>t</title><style>s</style><script>s</script>shown<template>t</template><iframe>f</iframe>", "shown" },
     { "<noscript>a</noscript><!-- c --><svg><text>b</text></svg>", "ab" },
     { "1 &lt; 2 &amp;amp; caf&eacute;", "1 < 2 &amp; caf\u{E9}" },
+    { "a<div hidden>b</div>c<svg><title>t</title><desc>d</desc></svg><video>v</video>", "ac" },
+    { "x<datalist><option>o</datalist><noframes>f</noframes><math><mi>y</mi><annotation>t</annotation></math>", "xy" },
+    { "<textarea>\na  b\n c</textarea>", "a  b\n c" },
     { "", "" }, { " \n ", "" },
   }
   for _, case in ipairs(cases) do
@@ -37,6 +40,8 @@ local function test_text_of_what_a_page_hides_is_given_when_asked()
   assert(only("title") == "A title")
   assert(only("script") == " a <b>\n")
   assert(only("style") == "")
+  local split = assert(HtmlTree.read("<svg><style>a<!--c-->b</style></svg>"))
+  assert(HtmlTree.text(HtmlTree.elements(split, "style")[1]!) == "ab")
 end
 
 local function test_elements_come_in_order()
@@ -59,6 +64,28 @@ local function test_an_end_tag_where_there_is_nothing_to_close()
   -- The end tag in <svg> reaches the <b> ahead of it, though the text is not a page.
   local piece = assert(HtmlTree.read("<b><svg></b>x", { inside = "svg g" }))
   assert(#piece.children == 2 and piece.children[2]!.kind == "text")
+end
+
+--- What a piece of a page is inside of is named as a tag is, whatever its case.
+local function test_inside_names_an_element()
+  local function first(text: string, inside: string): string
+    local node = assert(HtmlTree.read(text, { inside = inside })).children[1]!
+    return if node.kind == "element" then node.namespace .. " " .. node.name else node.kind end
+  end
+  assert(first("<td>1", "tr") == "html td" and first("<td>1", "TR") == "html td" and first("<td>1", "div") == "text")
+  assert(first("<circle/>", "svg") == "svg circle" and first("<circle/>", "svg g") == "svg circle")
+  assert(first("<p>", "svg foreignobject") == "html p" and first("<lineargradient/>", "SVG g") == "svg linearGradient")
+  assert(first("<mi>", "math") == "math mi" and first("<form>x", "form") == "text")
+  for _, wrong in ipairs({ "", "<tr>", "xml a", "svg ", "a b c" }) do
+    local ok, why = pcall(HtmlTree.read, "x", { inside = wrong })
+    assert(not ok and tostring(why):find("not the name of an element", 1, true) ~= nil, wrong)
+  end
+end
+
+--- An end tag of HTML closes nothing past an `<annotation-xml>`.
+local function test_math_holds_an_end_tag()
+  local page = assert(HtmlTree.read("<div><math><annotation-xml encoding=text/html></div>x"))
+  assert(#HtmlTree.elements(page, "annotation-xml")[1]!.children == 1)
 end
 
 local function test_a_byte_order_mark_is_dropped()
@@ -91,11 +118,18 @@ local function test_a_text_made_to_be_slow_is_refused()
   for name, text in pairs({
       ["formatting elements opened again"] = "<p>" .. many .. ("<p>x"):rep(4000),
       ["a search through deep elements"] = "<p><object>" .. ("<div>"):rep(30000),
+      ["elements made again"] = "<p>" .. many:sub(1, 280) .. ("<p>x"):rep(20000),
       ["misnested"] = many .. ("<div>"):rep(4000) .. ("</font>"):rep(4000),
   }) do
     local page, why = HtmlTree.read(text)
     assert(page == nil and tostring(why):find("too much work", 1, true) ~= nil, name)
   end
+end
+
+--- A long name costs an end tag nothing: this took minutes when each compared the name again.
+local function test_long_names_in_svg_are_read()
+  local text = "<svg>" .. ("<" .. ("a"):rep(100000) .. ">"):rep(5) .. ("</x>"):rep(125000)
+  assert(#HtmlTree.elements(assert(HtmlTree.read(text))) == 9)
 end
 
 --- Honest texts of awkward shapes are read.
