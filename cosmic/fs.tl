@@ -696,6 +696,19 @@ local function check_nanoseconds(ns: integer?)
   end
 end
 
+--- The bytes, and the pieces, a [`StagedFile`] holds back at the most.
+local HELD_BYTES <const>, HELD_PIECES <const> = 65536, 1024
+
+--- Writes what `self` holds back.
+local function flush(self: StagedFile): (true) | (nil, Failure)
+  if self.held_bytes == 0 then return true end
+  local data = table.concat(self.held)
+  self.held, self.held_bytes = {}, 0
+  local ok, why, errno = write_all(self.fd, data, "")
+  if not ok then return nil, failing(self, why, errno) end
+  return true
+end
+
 --- What [`Fs.create`] and [`Fs.output`] return: its methods live on the
 --- record's own table, so creating a file costs a table, not four closures.
 local class StagedFile is Fs.Staged
@@ -707,11 +720,27 @@ local class StagedFile is Fs.Staged
   -- nil until a call fails.
   mut failure?: Failure
   mut closed: boolean
+  -- Small writes to the temporary file, held back to be written together, and how many bytes they are. No one can
+  -- read that file, so only its writer could tell; where `fd` writes `path` in place none are held.
+  mut held: mut {string}
+  mut held_bytes: integer
 
   function write(self, data: string): (true) | (nil, Failure)
     if self.closed then return nil, Failure.new("the file is closed", self.path) end
     local failed = self.failure
     if failed ~= nil then return nil, failed end
+    if data == "" then return true end
+    if self.temporary ~= nil and #data < HELD_BYTES then
+      local held, bytes = self.held, self.held_bytes + #data
+      held[#held + 1] = data
+      self.held_bytes = bytes
+      if bytes < HELD_BYTES and #held < HELD_PIECES then return true end
+      return flush(self)
+    end
+    if self.held_bytes > 0 then
+      local flushed, trouble = flush(self)
+      if flushed == nil then return nil, trouble end
+    end
     local ok, why, errno = write_all(self.fd, data, "")
     if not ok then return nil, failing(self, why, errno) end
     return true
@@ -721,6 +750,8 @@ local class StagedFile is Fs.Staged
     if self.closed then return nil, Failure.new("the file is closed", self.path) end
     local failed = self.failure
     if failed ~= nil then return nil, failed end
+    local flushed, trouble = flush(self)
+    if flushed == nil then return nil, trouble end
     local ok, why, errno = sys.fsync(self.fd)
     if ok then return true end
     -- A character device or a FIFO has no storage to flush, and fsync on
@@ -736,6 +767,8 @@ local class StagedFile is Fs.Staged
     if self.closed then return nil, Failure.new("the file is closed", self.path) end
     local failed = self.failure
     if failed ~= nil then return nil, failed end
+    local flushed, trouble = flush(self)
+    if flushed == nil then return nil, trouble end
     local set, _, errno = sys.futimens(self.fd, nil, nil, seconds, ns)
     if not set then return nil, Failure.system(errno, self.path) end
     return true
@@ -754,6 +787,11 @@ local class StagedFile is Fs.Staged
     if self.closed then
       if failed ~= nil then return nil, failed end
       return true
+    end
+    -- Before it counts as closed: a flush out of memory raises, and leaves `abort` the file to clean up.
+    if failed == nil then
+      local flushed, trouble = flush(self)
+      if flushed == nil then failed = trouble end
     end
     self.closed = true
     local closed, close_why, close_errno = sys.close(self.fd)
@@ -830,6 +868,7 @@ local function staged_file(path: string, mode?: integer): (StagedFile) | (nil, F
   if temporary == nil then return nil, Failure.of_errno(errno, why, path) end
   local staged: StagedFile = {
     path = path, fd = temporary.fd, temporary = temporary.path, failure = nil, closed = false,
+    held = {}, held_bytes = 0,
   }
   return staged
 end
@@ -839,7 +878,9 @@ end
 --- symlink is never followed), which `close` renames onto `path`, so a
 --- reader of `path` sees the old contents or the new, never a mix. A
 --- failure, or `abort`, leaves `path` as it was and removes the
---- temporary file. The file is always a new one, so it gets `mode`
+--- temporary file. Small writes are held back and written together, so
+--- a later `write`, `sync` or `close` may be the one that reports a
+--- full disk. The file is always a new one, so it gets `mode`
 --- (default 0644, less the umask) and never keeps an existing file's
 --- mode. Nothing is synced unless `sync` is called, so a crash can
 --- still lose the write. It returns nil and a Failure naming `path`
@@ -867,10 +908,11 @@ end
 function Fs.write(path: string, data: string, mode?: integer): (true) | (nil, Failure)
   local file, trouble = staged_file(path, mode)
   if file == nil then return nil, trouble end
-  local wrote, write_failure = file:write(data)
+  -- Past `file:write`, which would hold a small one back for the close.
+  local wrote, why, errno = write_all(file.fd, data, "")
   if not wrote then
     local _, _ = file:abort()
-    return nil, write_failure
+    return nil, Failure.of_errno(errno, why, path)
   end
   return file:close()
 end
@@ -992,7 +1034,7 @@ function Fs.output(path: string, mode?: integer): (Fs.Staged) | (nil, Failure)
     if reopened == nil then return nil, Failure.of_errno(reopen_errno, reopen_why, path) end
     fd = reopened
   end
-  local file: StagedFile = { path = path, fd = fd, temporary = nil, failure = nil, closed = false }
+  local file: StagedFile = { path = path, fd = fd, temporary = nil, failure = nil, closed = false, held = {}, held_bytes = 0 }
   return file
 end
 

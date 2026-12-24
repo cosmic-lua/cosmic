@@ -247,7 +247,8 @@ local function test_create_leaves_no_temp_file_when_write_fails(tmp: string)
     return nil, "injected failure", 0
   end
   local w = assert(Stream.create(path))
-  local ok, why = w:write("data")
+  -- Large enough to be written at once, not held back.
+  local ok, why = w:write(("data"):rep(25000))
   sys.write = real_write -- checked: field_fixed
   assert(not ok and tostring(why) == path .. ": injected failure", why)
   local closed, trouble = w:close()
