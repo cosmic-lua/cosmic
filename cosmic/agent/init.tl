@@ -52,19 +52,20 @@
 --- the next request continues them. There is no limit on turns, no
 --- approval of tool calls.
 ---
---- A conversation has no length limit either: past 150k tokens of
---- input, the server sums up what came before into a compaction block
---- at the head of its reply (server-side compaction). cosmic agent keeps
---- and sends the whole conversation still, and the server reads it
---- from the last compaction block on, so a request after one costs
---- what the summary and the turns since cost. A provider whose server
---- compacts none (OpenRouter) asks the model for that summary itself,
---- by a request of its own before a request that would read past its `compact_at`,
---- sends the summary in place of what came before the newest step (the
---- last prompt, or the last calls and their results), keeps it at
---- the head of the reply the same way, and from then on sends only
---- the summary, that step and what came since. What the summary leaves
---- out is still in sessions.db, where Host.history in run finds it.
+--- A conversation has no length limit either: past 150k tokens of input
+--- (90k of Haiku 5.5, whose prices rise at 100k), the server sums up
+--- what came before into a compaction block at the head of its reply
+--- (server-side compaction). cosmic agent keeps and sends the whole
+--- conversation still, and the server reads it from the last compaction
+--- block on, so a request after one costs what the summary and the
+--- turns since cost. A provider whose server compacts none (OpenRouter)
+--- asks the model for that summary itself, by a request of its own
+--- before a request that would read past its `compact_at`, sends the
+--- summary in place of what came before the newest step (the last
+--- prompt, or the last calls and their results), keeps it at the head
+--- of the reply the same way, and from then on sends only the summary,
+--- that step and what came since. What the summary leaves out is still
+--- in sessions.db, where Host.history in run finds it.
 ---
 --- Each request asks the API (beta headers): to fall back to another
 --- model where one refuses (server-side-fallback-2026-07-01); to say
@@ -483,9 +484,11 @@ local record Agent
     mut read?: integer
     --- How many messages `read` counts: what came after them is new to the next request.
     mut read_to?: integer
-    --- How many tokens the model takes, input and output together ([`Provider.context`]); nil where that is not known,
+    --- How many tokens the model takes, input and output together ([`Provider.Context`]); nil where that is not known,
     --- or the provider does not say; less than it says once a request was refused as too long.
     mut context?: integer
+    --- The least prompt the model has higher prices for ([`Provider.Context`]); nil where none is known.
+    mut price_step?: integer
     --- The provider and model `context` is of; nil until it was asked, and where `context` is a guess.
     mut context_of?: string
     --- The last of `messages` that a compaction block heads: a summary of what came before. Nil where none is. Where
@@ -603,9 +606,6 @@ local PRICES <const>: {string: Agent.Price} = {
   ["claude-haiku-5-5"] = { input = 0.1, output = 0.5, cache_read = 0.01,
     long = { input = 0.5, output = 2.5, cache_read = 0.05 } },
 }
---- The most tokens a prompt may hold before [`Agent.Price`]'s `long` prices apply.
-local SHORT_PROMPT <const> = 100000
-
 local MAX_TOKENS <const> = 32000
 --- The most a summary of the conversation may be, where the provider's server compacts none: with the
 --- thinking before it, for which Anthropic asks for 16000 at least of Opus 5.6.
@@ -1154,7 +1154,8 @@ function Agent.cost(model: string, usage: {string: Json.Value}): number?
   if split ~= nil then
     five, hour = n(split["ephemeral_5m_input_tokens"]), n(split["ephemeral_1h_input_tokens"])
   end
-  local p = if input + read + five + hour > SHORT_PROMPT then listed.long or listed else listed end
+  local short = Anthropic.SHORT_PROMPT[model]
+  local p = if short ~= nil and input + read + five + hour > short then listed.long or listed else listed end
   return (input * p.input + output * p.output + read * p.cache_read + five * 1.25 * p.input + hour * 2 * p.input) / 1e6
 end
 
@@ -1241,11 +1242,15 @@ local function learn_context(s: Agent.Session)
   if s.context_of == of then return end
   local ask = s.provider.context
   local answered = true
-  s.context = if ask ~= nil then ask(s.model, function(path: string): string?
-    local text, came = get(s, path)
-    if not came then answered = false end
-    return text
-  end) else nil end
+  s.context, s.price_step = nil, nil
+  if ask ~= nil then
+    local takes = ask(s.model, function(path: string): string?
+      local text, came = get(s, path)
+      if not came then answered = false end
+      return text
+    end)
+    if takes ~= nil then s.context, s.price_step = takes.tokens, takes.price_step end
+  end
   if answered then s.context_of = of end
 end
 
@@ -1730,7 +1735,7 @@ local function crowded(s: Agent.Session): integer?
   local compact_at = s.provider.compact_at
   -- One message is a prompt that nothing came before.
   if compact_at == nil or s.provider.summary == nil or #s.messages < 2 then return nil end
-  local most, reads, at = compact_at(s.context), to_read(s), s.compacted_at
+  local most, reads, at = compact_at(s.context, s.price_step), to_read(s), s.compacted_at
   if reads < most and not s.refused then return nil end
   -- Right after a summary, one more only where the request would not fit.
   if at == #s.messages and not overfull(s, reads, LEAST_TOKENS) then return nil end
@@ -2161,6 +2166,7 @@ local class AgentSession is Agent.Session
   mut read?: integer
   mut read_to?: integer
   mut context?: integer
+  mut price_step?: integer
   mut context_of?: string
   mut compacted_at?: integer
   mut holds_audio: boolean
@@ -2243,7 +2249,7 @@ function Agent.new(options: Agent.Options): Agent.Session
     build = options.build, messages = held, db = options.db, id = options.id,
     restarts = options.restarts or 0, ended = options.ended == true, stopped = false, spent = false,
     on = nil, before = nil, after = nil, on_failed = nil, steering = nil, stopping = nil, last_reply = nil,
-    sent_ns = nil, read = nil, read_to = nil, context = nil, context_of = nil,
+    sent_ns = nil, read = nil, read_to = nil, context = nil, price_step = nil, context_of = nil,
     compacted_at = compacted_at, holds_audio = Attachment.holds_audio(held), summary_failures = 0, refused = false, affordable = nil, drops_thinking = false,
     budget = options.budget,
   }
