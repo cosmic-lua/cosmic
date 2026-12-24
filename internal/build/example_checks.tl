@@ -228,9 +228,9 @@ local function key_of(problem: Driver.Problem): string
 end
 
 --- `said`, the findings of the checker over `text` (the chunk `where` names), less what the markers of `text` hold: the
---- findings of a code of a stage on a line that the markers of that stage do not hold, each told with a count, and each
---- marker that holds more of a code than its line has. A refusal of the build has a code that no marker holds, and is told as
---- it is. `marks` is false for a guide's block, which carries none.
+--- findings of a code of a stage on a line that the markers of that stage do not hold, each told, with a count where `marks`, and
+--- each marker that holds more of a code than its line has. A refusal of the build has a code that no marker holds, and is
+--- told as it is. `marks` is false for a guide's block, which carries none.
 local function held(where: string, text: string, said: {Driver.Told}, marks: boolean): {string}
   local out: mut {string} = {}
   -- The findings and the markers by line and `<stage> <code>`.
@@ -285,11 +285,10 @@ local function held(where: string, text: string, said: {Driver.Told}, marks: boo
     local key = assert(entry:match("^%d+ (.*)$"))
     local code = assert(key:match("^%S* (%S+)$"))
     local n, has = assert(assert(found[y])[key]), allowed(y, key)
-    if n > has and told[entry] ~= true then
+    if marks and n > has and told[entry] ~= true then
       told[entry] = true
-      local how = if marks then ", marked " .. tostring(has) .. " rather than add a marker" else "" end
       out[#out + 1] = where .. ": " .. String.counted(n, "error") .. " of " .. code .. " on line " .. tostring(y) ..
-        " of the text shown" .. how .. "; follow the fix above"
+        " of the text shown, marked " .. tostring(has) .. " rather than add a marker; follow the fix above"
     end
   end
   table.sort(marked_lines)

@@ -194,6 +194,8 @@ local record Pipeline
     nearby?: {string: string}
     --- Where it is refused: the rewrites of its errors that put each right with the meaning kept ([`lang.rewrite`]).
     edits?: {Rewrite.Edit}
+    --- How many of the errors told past the syntax errors, of the text with those repaired, have a rewrite.
+    later?: integer
     --- Where it is refused for names not declared that are each a module of cosmic's ([`Pipeline.implied`]): `{ name,
     --- module }` of each, in the order they first stand.
     implicit?: {{string}}
@@ -1393,7 +1395,8 @@ local function past_syntax(made: Pipeline.Alone, file: string, text: string,
   for _, line in ipairs(more.told) do
     told[#told + 1] = line
   end
-  return Pipeline.refused(told, nil, more.implicit)
+  -- The edits are of the repaired text, which no caller holds: only their number says anything of this one.
+  return { code = nil, lines = Driver.texts(told), told = told, implicit = more.implicit, later = #(more.edits or {}) }
 end
 
 function Pipeline.checked_alone_each(items: {{string}}, options: Pipeline.Options, tests?: boolean,

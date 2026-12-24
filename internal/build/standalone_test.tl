@@ -91,8 +91,7 @@ local function test_a_refusal_of_a_file_alone_speaks_of_no_marker(tmp: string)
   local variables = { XDG_CACHE_HOME = tmp .. "/cache" }
   local code, trouble = standalone.code("bad.tl", "local n: integer = \"no\"\nreturn n\n", variables)
   assert(code == nil and trouble:find("(not_assignable)", 1, true) ~= nil, tostring(trouble))
-  assert(trouble:find("marker", 1, true) == nil, trouble)
-  assert(trouble:find("1 error of not_assignable in its bodies on line 1; follow the fix above", 1, true) ~= nil, trouble)
+  assert(trouble:find("marker", 1, true) == nil and trouble:find("1 error of", 1, true) == nil, trouble)
 end
 
 --- The modules a file requires are read by the checker that compiles it ([`standalone.requires`], which `cosmic sandbox --closure`
