@@ -223,9 +223,6 @@ local record test
     forced: boolean
     --- Whether a verdict another checkout reached is looked up (not `--no-shared`).
     consult: boolean
-    --- Whether a verdict is also looked up under the key of another host of
-    --- the same rest but for its kernel (COSMIC_TEST_FOREIGN_KERNEL=1).
-    accept_foreign: boolean
     census: boolean
     --- Whether the run compiles the tree with run-time checks and reports what they find (`--check-types`).
     checks: boolean
@@ -1836,9 +1833,6 @@ local record Run
   mut cascade?: Refusals.Cascade
   mut forced?: boolean
   mut consult?: boolean
-  --- Whether a verdict is also looked up under the key of another host of
-  --- the same rest but for its kernel (COSMIC_TEST_FOREIGN_KERNEL=1).
-  mut accept_foreign?: boolean
   mut census?: boolean
   --- Whether the run compiles the tree with run-time checks and reports
   --- what they find (`--check-types`).
@@ -2524,7 +2518,6 @@ local function make_recording(ctx: Run)
     tally = tally, not_run = 0,
     owed = { kept = {}, used = {}, failed = {}, stores = {} },
     consult_shared = ctx.consult == true,
-    accept_foreign = ctx.accept_foreign == true and ctx.consult == true and ctx.sandboxed == true,
     origin = checkout_id(records, assert(ctx_root), ctx.run_at_ns),
     views = {}, caches = {}, unkeyed = {},
     forbiddable = {},
@@ -2764,12 +2757,6 @@ local function look_up_verdicts(ctx: Run)
     if runs_tool then
       table.insert(parts, { "program", test_key.program_of(rec):sub(1, 12) })
     end
-    -- Last, so the parts above keep their places: the identity itself,
-    -- which a gathering run keys other hosts' verdicts by
-    -- ([`shared_verdicts.hosts_like`]), and the rest of it that is no
-    -- feature.
-    table.insert(parts, { "host identity", assert(rec.host) })
-    table.insert(parts, { "host rest", assert(rec.host_rest) })
     rec.owed.parts = shared_verdicts.named(parts)
   end
   -- In a fresh checkout (as CI's is), where every keyed test was looked
@@ -3593,7 +3580,7 @@ local function run(options: test.Options, on_checked: mut {string}, held?: logge
     run_at_ns = Clock.now_ns(), argv = options.argv, spent = spent,
     root = options.root, limits = options.limits, shard = options.shard, sandbox_mode = options.sandbox_mode,
     selectors = options.selectors, forced = options.forced, consult = options.consult,
-    accept_foreign = options.accept_foreign, census = options.census, checks = options.checks, bail = options.bail,
+    census = options.census, checks = options.checks, bail = options.bail,
     floors = options.floors, show_output = options.show_output, profile = options.profile, bench = options.bench,
     fuzz_deep = options.fuzz_deep, fuzz_case = options.fuzz_case, list = options.list,
     held_lines = held,
@@ -3655,7 +3642,7 @@ function test.run(options: test.Options): integer
   rebuild_lock.release()
   local asked: test_checked.Asked = { root = options.root, selectors = options.selectors, limit_words = options.limit_words,
     forced = options.forced, consult = options.consult, bail = options.bail, show_output = options.show_output,
-    alone = options.quiet == true or options.limits.deadline_s ~= nil or options.checks or options.census or options.accept_foreign or options.list == true or
+    alone = options.quiet == true or options.limits.deadline_s ~= nil or options.checks or options.census or options.list == true or
       options.fuzz_deep == true or options.fuzz_case ~= nil or options.bench ~= nil or options.profile ~= nil or
       options.shard ~= nil or options.floors ~= nil }
   if code ~= 0 or #on_checked == 0 or not test_checked.wanted(asked) then return code end

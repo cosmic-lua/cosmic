@@ -337,12 +337,6 @@ local record declared_key
     tree?: string
   end
 
-  --- A host's identity and the digest of the rest of it but its kernel
-  --- ([`host_split`]).
-  record Split
-    identity: string
-    rest: string
-  end
   --- Where [`host_identity`] and [`system_identity`] look, for a test: each
   --- a path, but `sysname`, `machine`, `own_proc`, whether a sandbox gets
   --- a /proc of its own, `host_id`, the value of `host_variable`,
@@ -1219,9 +1213,7 @@ function declared_key.compute(digests: declared_key.Digests, -- checked: not_ass
   local started = monotonic_ns()
   -- All but the test's name is its module's, and the same for each of
   -- its tests: digested once, while a snapshot holds.
-  -- Per host too: a lookup under another host's key (internal/build/test_key.tl's
-  -- `lookup`) asks for the same module's inputs under it.
-  -- And per program: a key with the program's modules left out ([`program_parts`]) holds another.
+  -- Per host too, which `spec` names. And per program: a key with the program's modules left out ([`program_parts`]) holds another.
   local inputs = once(digests, "m\0" .. spec.group .. "\0" .. spec.host .. "\0" .. tostring(spec.cpu) .. "\0" ..
       tostring(spec.program), function(): string
         return inputs_of(digests, spec)
@@ -1589,7 +1581,7 @@ local system_variable <const> = "COSMIC_SYSTEM_ID"
 --- kernel's build and version are left out: hosted runners of one CI
 --- leg run builds of one series from more than one cloud, and what a
 --- test can tell of a kernel -- Landlock's ABI, whether a sandbox gets a
---- /proc of its own -- every key holds ([`host_split`]), and its module
+--- /proc of its own -- every key holds ([`host_identity`]), and its module
 --- declares the rest that [`internal.build.host_requires`] names (a user
 --- namespace, nesting). What no name there covers -- a flavor's config,
 --- a backport within the series -- a key no longer tells apart.
@@ -1627,23 +1619,52 @@ local function kernel_text(from: declared_key.HostSources): string
   return release:match("^(%d+%.%d+)") or release
 end
 
---- [`host_identity`] and, beside it, the digest of every line of it
---- but the kernel's ([`host_kernel`]: its release's series, and the
---- Landlock ABI it gives), in
---- order. Two hosts of one rest differ in their kernel alone, which
---- is what a CI gathering run asks of the hosts whose verdicts it takes
---- (internal/build/shared_verdicts.tl's `hosts_like`). The processor's features
---- are in neither: a key holds them only where its module declares
---- `cpu_features` ([`host_cpu`]).
-function declared_key.host_split(digests: declared_key.Digests,
-                                 sources?: declared_key.HostSources): declared_key.Split
+--- What of this host every sandboxed worker runs on, whatever its
+--- module declares, as every key holds it -- each part because it
+--- decides what the core does, or what a sandbox lets a worker do:
+---
+--- - its kernel's series (of `uname`'s release, as /proc/sys/kernel/osrelease holds it, [`host_kernel`];
+---   on macOS, the system volume's SystemVersion.plist, which names its
+---   build, and the OS cryptex's, `darwin_system`) and the Landlock ABI it gives
+---   ([`confine.landlock_abi`]): the syscalls the core makes, and what a
+---   sandbox is, are the kernel's. Not its build or version string:
+---   hosted runners of one CI leg run builds of one series from more
+---   than one cloud, and the rest of what a test can tell of a kernel --
+---   whether a user namespace is allowed, or may nest -- its module
+---   declares ([`internal.build.host_requires`]), and its key holds;
+--- - its name and machine (`uname`): the core a run selects;
+--- - not the processor's features a core chooses code by
+---   ([`sys.cpu_features`], each once, `dispatched`): [`host_cpu`] keys
+---   them, in the key of a module that declares `cpu_features` alone;
+--- - the user, groups and capabilities this process -- and so every
+---   worker -- runs with, and whether no_new_privs and a seccomp filter
+---   hold it (/proc/self/status; on macOS, which has none, the user and
+---   groups [`sys.getgid`] and [`sys.getgroups`] return, each group
+---   once, sorted): whether a file's permissions refuse a
+---   read, whether a sandbox may map ids or nest another, and which
+---   calls a filter refuses are theirs;
+--- - whether a sandbox gets a /proc of its own
+---   ([`confine.own_proc_given`]), which a test of the sandbox
+---   expects different things of; and
+--- - what the host says of itself besides (`host_variable`): CI names
+---   the container's seccomp profile and engine there, which decide
+---   what a sandbox may do; its image is [`system_identity`]'s.
+---
+--- What the host has installed -- its packages and the system it says
+--- it is -- is [`system_identity`]'s, which only the key of a module given
+--- the system's paths holds: a worker that is not given them reads
+--- nothing of them. Worked out once a run. `sources` moves where it
+--- looks, for a test; a field it leaves nil is this host's own. Of
+--- these, what differs between runners of one CI leg -- the kernel --
+--- names the leg's verdict cache too ([`host_kernel`],
+--- ci/host_id.tl): a change to how it is keyed changes both,
+--- and the command.
+function declared_key.host_identity(digests: declared_key.Digests,
+                                    sources?: declared_key.HostSources): string
   local started = monotonic_ns()
   local from: declared_key.HostSources = sources or {}
   local lines: mut {string} = {}
-  -- Whether each line is the kernel's ([`host_kernel`]) alone.
-  local featured: mut {integer:boolean} = {}
   lines[#lines + 1] = "kernel " .. kernel_text(from)
-  featured[#lines] = true
   local names, _ = sys.uname()
   if names ~= nil then lines[#lines + 1] = "uname " .. names.sysname .. " " .. names.machine end
   lines[#lines + 1] = "uid " .. tostring(from.uid or sys.getuid())
@@ -1689,61 +1710,10 @@ function declared_key.host_split(digests: declared_key.Digests,
     abi = given or 0
   end
   lines[#lines + 1] = "landlock " .. tostring(abi)
-  -- The kernel's, as its series is: the rest leaves it out.
-  featured[#lines] = true
   local host_id = from.host_id or sys.getenv(host_variable) or ""
   lines[#lines + 1] = "host " .. host_id
-  local rest: mut {string} = {}
-  for i, line in ipairs(lines) do
-    if featured[i] ~= true then rest[#rest + 1] = line end
-  end
   digests.spent_ns = digests.spent_ns + (monotonic_ns() - started)
-  return { identity = hex_sha256(table.concat(lines, "\n")), rest = hex_sha256(table.concat(rest, "\n")) }
-end
-
---- What of this host every sandboxed worker runs on, whatever its
---- module declares, as every key holds it -- each part because it
---- decides what the core does, or what a sandbox lets a worker do:
----
---- - its kernel's series (of `uname`'s release, as /proc/sys/kernel/osrelease holds it, [`host_kernel`];
----   on macOS, the system volume's SystemVersion.plist, which names its
----   build, and the OS cryptex's, `darwin_system`) and the Landlock ABI it gives
----   ([`confine.landlock_abi`]): the syscalls the core makes, and what a
----   sandbox is, are the kernel's. Not its build or version string:
----   hosted runners of one CI leg run builds of one series from more
----   than one cloud, and the rest of what a test can tell of a kernel --
----   whether a user namespace is allowed, or may nest -- its module
----   declares ([`internal.build.host_requires`]), and its key holds;
---- - its name and machine (`uname`): the core a run selects;
---- - not the processor's features a core chooses code by
----   ([`sys.cpu_features`], each once, `dispatched`): [`host_cpu`] keys
----   them, in the key of a module that declares `cpu_features` alone;
---- - the user, groups and capabilities this process -- and so every
----   worker -- runs with, and whether no_new_privs and a seccomp filter
----   hold it (/proc/self/status; on macOS, which has none, the user and
----   groups [`sys.getgid`] and [`sys.getgroups`] return, each group
----   once, sorted): whether a file's permissions refuse a
----   read, whether a sandbox may map ids or nest another, and which
----   calls a filter refuses are theirs;
---- - whether a sandbox gets a /proc of its own
----   ([`confine.own_proc_given`]), which a test of the sandbox
----   expects different things of; and
---- - what the host says of itself besides (`host_variable`): CI names
----   the container's seccomp profile and engine there, which decide
----   what a sandbox may do; its image is [`system_identity`]'s.
----
---- What the host has installed -- its packages and the system it says
---- it is -- is [`system_identity`]'s, which only the key of a module given
---- the system's paths holds: a worker that is not given them reads
---- nothing of them. Worked out once a run. `sources` moves where it
---- looks, for a test; a field it leaves nil is this host's own. Of
---- these, what differs between runners of one CI leg -- the kernel --
---- names the leg's verdict cache too ([`host_kernel`],
---- ci/host_id.tl): a change to how it is keyed changes both,
---- and the command.
-function declared_key.host_identity(digests: declared_key.Digests,
-                                    sources?: declared_key.HostSources): string
-  return declared_key.host_split(digests, sources).identity
+  return hex_sha256(table.concat(lines, "\n"))
 end
 
 --- What the host has installed, as the key of a module given the

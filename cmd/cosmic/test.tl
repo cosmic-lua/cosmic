@@ -358,9 +358,6 @@ local function options_of(read: verb_spec.Read): Read
   -- checkout's own evidence, or a run.
   local consult = not (parsed.set["--no-shared"] == true or
     Env.read("COSMIC_TEST_NO_SHARED") == "1")
-  -- Only the CI gathering run asks this (ci/orchestration.tl's
-  -- `checked_suite`); it reads verdicts the shares of the same run kept.
-  local accept_foreign = Env.read("COSMIC_TEST_FOREIGN_KERNEL") == "1"
   local census = parsed.set["--census"] == true
   -- TODO: run a checked run's three tests that compare the bytecode of a
   -- module with the binary's (internal/build/harness_epoch_test.tl,
@@ -426,7 +423,7 @@ local function options_of(read: verb_spec.Read): Read
   end
   return { code = 0, options = {
     argv = argv, root = root, limits = limits, limit_words = limit_words(parsed), sandbox_mode = sandbox_mode, selectors = selectors, forced = forced,
-    consult = consult, accept_foreign = accept_foreign, census = census, checks = checks, bail = bail,
+    consult = consult, census = census, checks = checks, bail = bail,
     show_output = show_output, shard = shard, floors = floors, profile = profile, bench = bench,
     fuzz_deep = fuzz_deep, fuzz_case = fuzz_case, list = list, quiet = parsed.set["--quiet"] == true,
   } }

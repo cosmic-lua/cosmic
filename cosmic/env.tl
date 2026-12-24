@@ -68,8 +68,6 @@ local record Env
     --- For a test of the runner alone: "1" holds a project that is not cosmic's own tree to the check
     --- that a test entering processor-selected code declares `cpu_features`.
     "COSMIC_TEST_DISPATCH_CHECK"
-    --- "1" accepts verdicts from a host with another kernel.
-    "COSMIC_TEST_FOREIGN_KERNEL"
     --- For a test of the runner alone: stands in for the harness epoch.
     "COSMIC_TEST_HARNESS_EPOCH"
     --- For a test of the runner alone: salts the harness's digest.
