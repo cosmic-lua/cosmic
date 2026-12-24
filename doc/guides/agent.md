@@ -78,7 +78,8 @@ what differs: the model itself sums up a long conversation, the cache is
 not kept warm, and the cost is the one OpenRouter reports.
 
 To show the model a picture, pass `--image` (PNG, JPEG, GIF or WebP, up
-to 3.75 MiB; repeat it for more) to `ask`:
+to 32 MiB; repeat it for more) to `ask`. A side over 2576 pixels, the most
+that Claude reads, is made that long before it is sent:
 
 ```sh
 cosmic agent ask --image shot.png 'what is wrong with this page?'

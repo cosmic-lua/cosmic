@@ -6,7 +6,9 @@ local Attachment = require("cosmic.agent.attachment")
 local Bench = require("cosmic.bench")
 local Codec = require("cosmic.codec")
 local Fs = require("cosmic.fs")
+local Image = require("cosmic.image")
 local Json = require("cosmic.json")
+local Rand = require("cosmic.rand")
 local Test = require("cosmic.test")
 
 Test.policy{ env = { "TMPDIR" } }
@@ -51,6 +53,51 @@ local function test_one_that_is_too_big_is_refused()
   -- An image as big as a sound may be is still too big.
   local wide, wide_why = Attachment.new(PNG .. string.rep("x", Attachment.LIMITS.image.max_bytes + 10))
   assert(wide == nil and has(tostring(wide_why), "image"), wide_why)
+end
+
+--- A picture of `width` by `height`, of one colour.
+local function picture(width: integer, height: integer): Image.Pixels
+  return { width = width, height = height, rgba = string.rep("\30\60\90\255", width * height) }
+end
+
+local function test_a_large_image_is_made_smaller()
+  -- As a retina screen of 3840 by 2160 is: no side over 2576, and the same shape.
+  local shot = assert(Attachment.new(assert(Image.encode(picture(3840, 2160)))))
+  local info = assert(Image.info(shot.data))
+  assert(shot.media_type == "image/png" and info.format == "png" and info.width == 2576 and info.height == 1449,
+    ("%d x %d"):format(info.width, info.height))
+  assert(assert(Image.decode(shot.data)).rgba:sub(1, 4) == "\30\60\90\255")
+  -- A photo stays a JPEG.
+  local photo = assert(Attachment.new(assert(Image.encode(picture(1000, 3000), { format = "jpeg" }))))
+  local size = assert(Image.info(photo.data))
+  assert(photo.media_type == "image/jpeg" and size.format == "jpeg" and size.width == 859 and size.height == 2576)
+  -- A line keeps a pixel of its short side.
+  local line = assert(Image.info(assert(Attachment.new(assert(Image.encode(picture(9000, 1))))).data))
+  assert(line.width == 2576 and line.height == 1)
+end
+
+local function test_an_image_that_fits_is_sent_as_it_is()
+  for _, side in ipairs({ 10, 2576 }) do
+    local bytes = assert(Image.encode(picture(side, 20)))
+    assert(assert(Attachment.new(bytes)).data == bytes, tostring(side))
+  end
+end
+
+local function test_an_image_of_too_many_bytes_is_sent_as_a_jpeg()
+  local bytes = assert(Image.encode({ width = 1200, height = 900, rgba = assert(Rand.entropy(1 << 20)):rep(5):sub(1, 1200 * 900 * 4) }))
+  assert(#bytes > Attachment.LIMITS.image.max_bytes, tostring(#bytes))
+  local path = agent_fixture.scratch() .. "/photo.png"
+  assert(Fs.write(path, bytes))
+  local sent = assert(Attachment.from_file(path, "image"))
+  local info = assert(Image.info(sent.data))
+  assert(sent.media_type == "image/jpeg" and info.width == 1200 and info.height == 900)
+  assert(#sent.data <= Attachment.LIMITS.image.max_bytes)
+  assert(Attachment.check({ sent }))
+end
+
+local function test_an_image_file_over_32_mib_is_refused()
+  local none, why = Attachment.new(PNG .. string.rep("x", 32 * 1024 * 1024), "image")
+  assert(none == nil and tostring(why) == "the image is more than 32 MiB: make it smaller", why)
 end
 
 local function test_an_mp4_past_the_limit_is_too_big_not_no_sound()
