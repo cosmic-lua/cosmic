@@ -1,4 +1,4 @@
---- The subtype relation of the new checker:
+--- The subtype relation of the checker:
 --- whether a value of one
 --- type of a [`lang.types`] store may stand where another is wanted, and, where it
 --- may not, a structured reason a later error renders in the program's own terms.

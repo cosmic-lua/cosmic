@@ -1,4 +1,4 @@
---- The parser of the new checker's grammar: the tokens of [`lang.lexer`] to the syntax tree of
+--- The parser of the checker's grammar: the tokens of [`lang.lexer`] to the syntax tree of
 --- [`lang.ast`], in one of two dialects, `tl` for a program and `decl` for a
 --- declaration file (`.d.tl`).
 ---

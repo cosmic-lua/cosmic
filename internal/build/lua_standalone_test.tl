@@ -38,7 +38,7 @@ local function run(words: {string}): boolean, string, string
   return ran.ok, ran.stdout, ran.stderr
 end
 
---- A Teal file runs standalone, checked by the new checker: typed against a module of the
+--- A Teal file runs standalone, checked by the checker: typed against a module of the
 --- standard library the test module requires, and running it. One that
 --- requires a module outside the closure is refused, where the worker is
 --- sandboxed: the checker, which types it from the rows the artifact carries,

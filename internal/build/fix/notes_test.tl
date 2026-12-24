@@ -65,7 +65,7 @@ local function test_notes_name_what_the_library_already_has(tmp: string)
       "stands in for `which`", 1, true) == 1, notes[1])
 end
 
---- A file written with a class and an optional type is read by the new checker's tree, and a function of its exported
+--- A file written with a class and an optional type is read by the checker's tree, and a function of its exported
 --- record is noted.
 local function test_a_file_with_a_class_is_noted(tmp: string)
   assert(Fs.mkdirs(tmp .. "/tree/tools"))

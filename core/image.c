@@ -12,6 +12,7 @@
 
 #include "check.h"
 #include "fail.h"
+#include "image_change.h"
 #include "lauxlib.h"
 #include "memory.h"
 #include "meta.h"
@@ -387,7 +388,8 @@ static int frames_next (lua_State *L) {
   if (status.repr == wuffs_base__note__end_of_data &&
       wuffs_base__image_decoder__num_decoded_frames(c->decoder) > 0) {
     lua_pushboolean(L, false);
-    return 1;
+    lua_pushinteger(L, 0);
+    return 2;
   }
   if (status.repr == NULL) {
     if (!frames_turn(f, wuffs_base__frame_config__bounds(&config),
@@ -461,6 +463,21 @@ static const luaL_Reg frames_methods[] = {
   {NULL, NULL},
 };
 
+/* The pixels that are the first three arguments: a string of four bytes
+ * each, the width and the height. Raises where they do not fit. */
+static const unsigned char *check_pixels (lua_State *L, int *width, int *height) {
+  size_t len;
+  const char *rgba = luaL_checklstring(L, 1, &len);
+  *width = cosmic_checkint(L, 2);
+  *height = cosmic_checkint(L, 3);
+  luaL_argcheck(L, *width > 0, 2, "the width must be positive");
+  luaL_argcheck(L, *height > 0, 3, "the height must be positive");
+  /* Under 2^62, so the product does not overflow. */
+  luaL_argcheck(L, len % 4 == 0 && len / 4 == (uint64_t)*width * (uint64_t)*height, 1,
+                "the pixels must be width * height * 4 bytes");
+  return (const unsigned char *)rgba;
+}
+
 /* What a filter writes for the byte `x`, given `a` to its left, `b` above
  * and `c` above to the left: the predictor PNG names Paeth. */
 static unsigned char paeth (int a, int b, int c) {
@@ -504,14 +521,9 @@ static inline __attribute__((always_inline)) uint32_t filter_row (
  * the one whose bytes are smallest, row by row. nil and a Failure where
  * memory runs out. */
 static int filter (lua_State *L) {
-  size_t len;
-  const unsigned char *rgba = (const unsigned char *)luaL_checklstring(L, 1, &len);
-  lua_Integer width = luaL_checkinteger(L, 2), height = luaL_checkinteger(L, 3);
-  luaL_argcheck(L, width > 0 && width <= INT32_MAX, 2, "the width must be from 1 to 2147483647");
-  luaL_argcheck(L, height > 0 && height <= INT32_MAX, 3, "the height must be from 1 to 2147483647");
-  /* Under 2^62, so neither product overflows. */
-  luaL_argcheck(L, len % 4 == 0 && len / 4 == (uint64_t)width * (uint64_t)height, 1,
-                "the pixels must be width * height * 4 bytes");
+  int width, height;
+  const unsigned char *rgba = check_pixels(L, &width, &height);
+  size_t len = (size_t)width * (size_t)height * 4;
 
   bool opaque = true;
   for (size_t i = 3; i < len && opaque; i += 4) opaque = rgba[i] == 255;
@@ -553,11 +565,25 @@ static int filter (lua_State *L) {
   return 2;
 }
 
+/* turn(rgba, width, height, orientation): the pixels as they are shown; or
+ * nil and a Failure where memory runs out. */
+static int turn (lua_State *L) {
+  int width, height;
+  const unsigned char *rgba = check_pixels(L, &width, &height);
+  int orientation = cosmic_checkint(L, 4);
+  luaL_argcheck(L, orientation >= 1 && orientation <= 8, 4, "the orientation must be from 1 to 8");
+  unsigned char *turned = cosmic_turned(rgba, (size_t)width, (size_t)height, orientation);
+  if (turned == NULL) return cosmic_failure(L, "image: out of memory");
+  push_block(L, turned, (size_t)width * (size_t)height * 4);
+  return 1;
+}
+
 static const luaL_Reg module[] = {
   {"canvas", canvas},
   {"decode", decode},
   {"filter", filter},
   {"frames", frames},
+  {"turn", turn},
   {NULL, NULL},
 };
 
