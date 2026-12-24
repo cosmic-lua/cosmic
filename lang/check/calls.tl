@@ -862,9 +862,53 @@ function Calls.typed_literal(e: Ast.Exp): boolean
   return true
 end
 
+--- Matches the types the function literal `written` writes against the function `want` takes: a parameter it leaves untyped
+--- says nothing, and its body is checked once the call is solved. So `map({ 1, 2 }, function(x): integer return x + 1 end)`
+--- gives the type parameter that `map` returns.
+local function match_written(ctx: Ctx, solver: Generics.Solver, want: Type, written: Ast.FunctionLit, at: integer)
+  local wanted = ctx.store:non_nil(want)
+  if wanted.tag ~= "fn" or #wanted.tparams > 0 then return end
+  for i, p in ipairs(written.fn.params) do
+    local typed, takes = p.type, wanted.params[i]
+    local t = if typed ~= nil then ctx.lowered.types[typed.id] else nil end
+    if t ~= nil and takes ~= nil and not p.variadic then
+      Generics.match(solver, takes.type, t, "from", at)
+    end
+  end
+  local rets = written.fn.rets
+  if rets ~= nil then
+    local answers = ctx.store:fn({ params = {}, rets = wanted.rets })
+    Generics.match(solver, answers, ctx.store:fn({ params = {}, rets = Functions.alts_of_rets(ctx, rets) }), "into", at)
+  end
+end
+
+--- Whether the function literal `e` returns a value anywhere, functions inside it aside.
+local function answers(e: Ast.Exp): boolean
+  return Ast.any(e, function(n: Ast.Node): boolean return n.kind == "Return" and #n.values > 0 end,
+    function(n: Ast.Node): boolean
+      return n == e or (n.kind ~= "FunctionLit" and n.kind ~= "Function")
+    end)
+end
+
+--- The position of the argument that is a function literal which returns a value and writes no return list, where what it
+--- returns would give the type parameter `index` of `c`; nil where there is none.
+local function silent_function(ctx: Ctx, c: Fn, args: {Ast.Exp}, off: integer, index: integer): integer?
+  for i, a in ipairs(args) do
+    local e = peel(a)
+    local want = parameter_at(c, off, i)
+    local wanted = if want ~= nil then ctx.store:non_nil(want) else nil end
+    if e.kind == "FunctionLit" and e.fn.rets == nil and answers(e) and wanted ~= nil and wanted.tag == "fn" and #wanted.tparams == 0 and
+        Generics.names(ctx.store:fn({ params = {}, rets = wanted.rets }))[index] == true then
+      return i
+    end
+  end
+  return nil
+end
+
 --- The function type `c`, which is generic, as a call with these arguments instantiates it: each type parameter solved
 --- from the receiver and the arguments, then from what the call is `expected` to return, then from a literal whose position
---- names a parameter nothing else solved (typed on its own), and each checked against its bound ([`lang.generics`]). Where it cannot
+--- names a parameter nothing else solved (typed on its own; of a function that leaves a parameter untyped, the types it
+--- writes), and each checked against its bound ([`lang.generics`]). Where it cannot
 --- be, a `loud` call reports it (`infer_conflict`, `cannot_infer`, `bound_unmet`) and goes on with `invalid` for the
 --- parameter, so the arguments are checked and one mistake is one error; a call that is not loud (a candidate among
 --- overloads) returns nil and why.
@@ -1022,9 +1066,15 @@ function Calls.solve(ctx: Ctx, node: Ast.Node, callee: string, c: Fn, args: {Ast
         prep.pending[i] = nil
         prep.known[i] = t
         Generics.match(solver, want, t, "into", i)
-      elseif failure == "" then
-        failure = "argument " .. tostring(i) .. " is a literal whose type depends on a type parameter nothing else gives"
+      elseif e.kind == "FunctionLit" then
+        match_written(ctx, solver, want, e, i)
       end
+    end
+  end
+  for i = 1, #args do
+    local want = parameter_at(c, off, i)
+    if failure == "" and prep.pending[i] == true and want ~= nil and Generics.unsolved(solver, want) then
+      failure = "argument " .. tostring(i) .. " is a literal whose type depends on a type parameter nothing else gives"
     end
   end
   -- A guess, so it does not choose among overloads: the candidate after it may fit without one. The functions written as
@@ -1089,9 +1139,11 @@ function Calls.solve(ctx: Ctx, node: Ast.Node, callee: string, c: Fn, args: {Ast
       "call is not expected to answer it"
     problems[#problems + 1] = msg
     if loud then
+      local silent = silent_function(ctx, c, args, off, i)
       report(ctx, "cannot_infer", node, msg,
-        "type the result, so the call is expected to have the type (`local v: T = " .. callee .. "(...)`), or pass an " ..
-          "argument that has it", { Types.display(c, ctx.binders, ctx.fn_names) })
+        if silent ~= nil then "write what the function passed as argument " .. tostring(silent) .. " returns (`function(...): T`)"
+          else "type the result, so the call is expected to have the type (`local v: T = " .. callee .. "(...)`), or pass an " ..
+            "argument that has it" end, { Types.display(c, ctx.binders, ctx.fn_names) })
     end
   end
   for i, tp in ipairs(c.tparams) do
