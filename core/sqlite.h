@@ -59,8 +59,9 @@ int cosmic_sqlite_hold_to_queries_watched (sqlite3 *db,
 /* Whether the call running on `db`, whose handle has been given a time
  * limit, is past it or a guard caught a signal, which the call then fails for with
  * SQLITE_INTERRUPT. SQLite asks between a statement's steps; a virtual
- * table asks here within a long one. */
-bool cosmic_sqlite_stopped (sqlite3 *db);
+ * table asks here within a long one, and so does a function that takes long.
+ * `db` is a `sqlite3 *`, untyped so that this is itself such a callback. */
+bool cosmic_sqlite_stopped (void *db);
 
 /* SQLite's locks are POSIX record locks: a close of any descriptor of a file
  * ends every one this process holds on it, and another process may then

@@ -1,0 +1,13 @@
+file: ext/misc/decimal.c
+note: decimal_mul() and decimal_pow2() take the product of the digits of two numbers, up to minutes, in one call, and SQLite asks its progress handler nothing until a function returns. decimalMul() asks for them every 64K digit products through cosmic_sqlite_progress() (patch/sqlite/), so a time limit stops one: the function fails with SQLITE_INTERRUPT. This record keeps the function's context where decimalMul() finds it, the next asks, and the last two set it. The library is built for one thread.
+--- find
+/*
+** Multiply A by B.   A := A * B
+--- replace
+/* The function whose product decimalMul() may stop, or 0. */
+static sqlite3_context *decimalAsked = 0;
+int cosmic_sqlite_progress(sqlite3*);
+
+/*
+** Multiply A by B.   A := A * B
+--- end

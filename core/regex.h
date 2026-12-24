@@ -28,8 +28,10 @@ struct cosmic_regex *cosmic_regex_new (const char *pattern, size_t length,
                                        size_t *error_at);
 
 /* Whether `r` matches anywhere in `text` (`length` bytes, read as UTF-8,
- * under 2 GiB). */
-bool cosmic_regex_test (struct cosmic_regex *r, const char *text, size_t length);
+ * under 2 GiB): 1 or 0, or -1 where `stopped`, asked now and then with
+ * `asked`, said to stop. */
+int cosmic_regex_test (struct cosmic_regex *r, const char *text, size_t length,
+                       bool (*stopped)(void *asked), void *asked);
 
 /* Frees `r`; NULL is none. */
 void cosmic_regex_free (struct cosmic_regex *r);
