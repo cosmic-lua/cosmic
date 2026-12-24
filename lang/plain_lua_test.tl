@@ -53,8 +53,9 @@ for _, f in ipairs(fs) do f() end]==], gives = "1\n2\n3" },
   { lua = [==[local x = 10
 repeat local y = x x = x - 3 until y < 5
 print(x)]==], gives = "1" },
-  { lua = [==[for i = 3, 1, -1 do print(i) end
-for i = 1, 0 do print("never", i) end]==], gives = "3\n2\n1" },
+  { lua = [==[local n = 0
+for i = 3, 1, -1 do print(i) end
+for i = 1, n do print("never", i) end]==], gives = "3\n2\n1" },
   { lua = [==[for x = 0, 1, 0.5 do print(x) end
 for x = 1, 2.5 do print(x) end]==], gives = "0.0\n0.5\n1.0\n1\n2" },
   { lua = [==[print(7 // 2, 7 / 2, 7 % 3, -7 // 2, -7 % 3, 7 % -3, 7.5 // 2, -7.5 % 2)]==], gives = "3\t3.5\t1\t-4\t2\t-2\t3.0\t0.5" },
@@ -204,7 +205,10 @@ print(x)]==], gives = "2", refused = "shadows" },
   { lua = [==[print(string.format("%d", 3.0))]==], gives = "3", refused = "not_assignable" },
   { lua = [==[local ok, e = pcall(error, { code = 2 })
 print(ok, e.code)]==], gives = "false\t2", refused = "any_use" },
+  { lua = [==[for i = 1, 0 do print("never", i) end
+print("end")]==], gives = "end", refused = "loop_never_counts" },
   { lua = [==[print(0x1p4)]==], gives = "16.0", refused = "hex_float" },
+  { lua = [==[print(0xffffffffffffffffff)]==], gives = "-1", refused = "hex_wraps" },
   { lua = [==[local t = { a = 1 }
 print(t.b)]==], gives = "nil", refused = "field_unknown" },
 }

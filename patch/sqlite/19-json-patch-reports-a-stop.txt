@@ -1,0 +1,9 @@
+file: sqlite3.c
+note: json_patch() and jsonb_patch() fail where the merge was stopped.
+--- find
+    }else if( rc==JSON_MERGE_TOODEEP ){
+--- replace
+    }else if( rc==JSON_MERGE_STOPPED ){
+      sqlite3_result_error_code(ctx, SQLITE_INTERRUPT);
+    }else if( rc==JSON_MERGE_TOODEEP ){
+--- end

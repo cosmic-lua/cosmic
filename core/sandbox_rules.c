@@ -2060,7 +2060,8 @@ int grants_ruleset (const char *const *paths, const unsigned *letters, char *tar
   struct grant_walk cache = { .fd = -1 };
   for (int i = 0; i < count; i++) {
     int above;
-    char *target = targets != NULL ? targets + (size_t)i * PATH_MAX : NULL;
+    char own_target[PATH_MAX];
+    char *target = targets != NULL ? targets + (size_t)i * PATH_MAX : own_target;
     char refused[PATH_MAX];
     /* The walk gives the name it reached the file by. */
     int fd = cosmic_grant_open(paths, &set, i, &above, target, refused, &cache);
@@ -2068,6 +2069,8 @@ int grants_ruleset (const char *const *paths, const unsigned *letters, char *tar
     int number = 0;
     if (fd < 0 || fstat(fd, &st) != 0) {
       number = errno;
+    } else if ((letters[i] & GRANT_NAMED) != 0 && strcmp(target, paths[i]) != 0) {
+      number = ESTALE;
     } else {
       uint64_t rights = grant_rights(letters[i], abi);
       if (!S_ISDIR(st.st_mode)) rights &= LANDLOCK_FILE_ACCESS | LANDLOCK_ACCESS_FS_RESOLVE_UNIX;
@@ -2352,16 +2355,16 @@ int read_grants (lua_State *L, int list, int arg, const char *field, const char 
     lua_pushliteral(L, "access");
     lua_rawget(L, -3);
     const char *access = plain_field(L, -1, arg, field, "a grant's access");
-    static const char order[] = "rwxcu";
+    static const char order[] = "rwxcun";
     unsigned held = 0;
     for (const char *c = access; *c != '\0'; c++) {
       const char *at = strchr(order, *c);
       if (at == NULL)
-        luaL_argerror(L, arg, lua_pushfstring(L, "%s: a grant's access is letters of \"rwxcu\"", field));
+        luaL_argerror(L, arg, lua_pushfstring(L, "%s: a grant's access is letters of \"rwxcun\"", field));
       else held |= 1u << (at - order);
     }
     if (held == 0)
-      luaL_argerror(L, arg, lua_pushfstring(L, "%s: a grant's access names no letter of \"rwxcu\"", field));
+      luaL_argerror(L, arg, lua_pushfstring(L, "%s: a grant's access names no letter of \"rwxcun\"", field));
     paths[count] = grant_path;
     letters[count] = held;
     count++;

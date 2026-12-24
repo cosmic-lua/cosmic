@@ -1,0 +1,11 @@
+file: sqlite3.c
+note: unhex(X,Y) reads Y for each character of X that is no digit; it counts Y for each.
+--- find
+        if( !strContainsChar(zPass, nPass, ch) ) goto unhex_null;
+--- replace
+        if( cosmicLook(&look, nPass) ){
+          sqlite3_result_error_code(pCtx, SQLITE_INTERRUPT);
+          goto unhex_null;
+        }
+        if( !strContainsChar(zPass, nPass, ch) ) goto unhex_null;
+--- end

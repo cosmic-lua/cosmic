@@ -143,6 +143,11 @@ local CASES <const>: {Case} = {
     msg = "`xs[2]` may leave a hole in the array `xs`", fix = "append with `xs[#xs + 1] = v` or `table.insert`",
   },
   {
+    code = "insert_position", at = { line = 2, column = 18 },
+    source = "local xs: mut {integer} = {}\ntable.insert(xs, 0, 5)\nprint(#xs)\n",
+    msg = "`table.insert` takes a position from 1, and raises at `0`", fix = "write the position `1` to put the value first",
+  },
+  {
     code = "float_key", source = "local xs: mut {integer} = {}\nlocal i: number = 1.5\nlocal v = xs[i]\n", at = { line = 3, column = 14 },
     msg = "`i` is a `number`, and `xs` is keyed by `integer`", fix = "convert it: `math.tointeger(i)` or `math.floor(i)`",
     codes = "float_key",
@@ -331,6 +336,26 @@ local CASES <const>: {Case} = {
     code = "compare_disjoint", source = "local n = 1\nif n == \"a\" then\nend\n",
     msg = "`n` is `integer` and `\"a\"` is `string`, which share no value: the test is never true",
     fix = "convert one side so both have one type: `tostring(n) == s`, or `tonumber(s) == n`",
+  },
+  {
+    code = "condition_repeated", at = { line = 2, column = 36 },
+    source = "local function f(a: integer): string\n  if a == 1 then return \"x\" elseif a == 1 then return \"y\" end\n" ..
+      "  return \"z\"\nend\n",
+    msg = "`a == 1` is a condition of this `if` already, and this one is asked only where that is false",
+    fix = "remove this branch, or write the test you mean in its place",
+  },
+  {
+    code = "condition_repeated", at = { line = 2, column = 20 },
+    source = "local function f(a: integer): boolean\n  return a == 1 or a == 1\nend\n",
+    msg = "`a == 1` is an operand of this `or` already, so here it is always false",
+    fix = "remove it, or write the test you mean in its place",
+  },
+  {
+    code = "condition_repeated", at = { line = 4, column = 10 },
+    source = "local function f(v: \"a\" | \"b\"): integer\n  if v == \"a\" then return 1\n  elseif v == \"b\" then return 2\n" ..
+      "  elseif v == \"c\" then return 3 end\nend\n",
+    msg = "the branches before this one take every value there is, so `v == \"c\"` is never asked",
+    fix = "remove this branch, or write the test you mean in its place",
   },
   -- A record that holds the value wanted in one field, as a [`Shape.Typed`] holds its `spec`.
   {
@@ -651,6 +676,31 @@ local CASES <const>: {Case} = {
     code = "list_loop", at = { line = 2, column = 10 },
     source = "local xs: {string} = {}\nfor s in xs do\n  print(s:upper())\nend\n",
     msg = "`xs` is `{string}`, and a `for` calls what follows `in`", fix = "write `for _, s in ipairs(xs) do`, as `cosmic fix` does",
+  },
+  {
+    code = "loop_never_counts", at = { line = 2, column = 9 },
+    source = "local xs = { 1, 2 }\nfor i = #xs, 1 do\n  print(i)\nend\n",
+    msg = "this `for` counts up from `#xs` to `1`, so its body runs only where `#xs` is at most 1",
+    fix = "to count down write `for i = #xs, 1, -1 do`, or test the length with an `if`",
+  },
+  {
+    code = "loop_never_counts", at = { line = 2, column = 9 },
+    source = "local xs = { 1, 2 }\nfor i = #xs, 0, 2 do\n  print(i)\nend\n",
+    msg = "this `for` counts up from `#xs` to `0`, so its body runs only where `#xs` is at most 0",
+    fix = "to count down write `for i = #xs, 0, -2 do`, or test the length with an `if`",
+  },
+  {
+    code = "loop_never_counts", at = { line = 2, column = 9 },
+    source = "local xs = { 1, 2 }\nfor i = #xs, -3 do\n  print(i)\nend\n",
+    msg = "this `for` counts up from `#xs` to `-3`, so its body never runs", fix = "to count down write `for i = #xs, -3, -1 do`",
+  },
+  {
+    code = "loop_never_counts", at = { line = 1, column = 9 }, source = "for i = 3, 1 do\n  print(i)\nend\n",
+    msg = "this `for` counts up from `3` to `1`, so its body never runs", fix = "to count down write `for i = 3, 1, -1 do`",
+  },
+  {
+    code = "loop_never_counts", at = { line = 1, column = 15 }, source = "for i = 3, 1, 0 do\n  print(i)\nend\n",
+    msg = "the step of this `for` is 0, and Lua raises \"'for' step is zero\"", fix = "write the step the loop counts by",
   },
   {
     code = "not_callable", at = { line = 2, column = 10 },
@@ -1088,11 +1138,13 @@ local function test_a_write_through_a_view_read_out_of_a_collection_names_the_in
 end
 
 local function test_a_local_given_nil_alone_is_told_to_be_declared_optional()
-  local e = first_error("local function f(xs: {integer}): integer\n  local x = nil\n  for _, v in ipairs(xs) do\n    x = v\n  end\n" ..
-      "  return x or 0\nend\n", "not_assignable")
+  -- A function that may run before the last store reads it.
+  local e = first_error("local function f(xs: {integer}): integer\n  local x = nil\n  local get = function(): integer? return x end\n" ..
+      "  for _, v in ipairs(xs) do\n    x = v\n  end\n  return get() or 0\nend\n", "not_assignable")
   assert(has(e.fix, "`local x: integer? = nil`"), e.fix)
   assert(not has(e.fix, "pass a value of type `nil`"), e.fix)
-  local optional = first_error("local function f(xs: {string}): string\n  local x = nil\n  x = xs[1]\n  return x or \"\"\nend\n",
+  local optional = first_error("local function f(xs: {string}): string\n  local x = nil\n  local get = function(): string? return x end\n" ..
+      "  x = xs[1]\n  return get() or \"\"\nend\n",
     "not_assignable")
   assert(has(optional.fix, "`local x: string? = nil`"), optional.fix)
   -- What is declared `nil` and is no local keeps the plain fix.
@@ -1962,7 +2014,7 @@ end
 local function test_the_arms_of_an_if_expression_are_held_to_the_type_the_position_wants_when_they_have_no_join()
   local head = "local b: boolean = true\nlocal enum Color \"red\" \"green\" end\n"
   expect_codes(head .. "local x: string = if b then 1 else \"a\" end\n", "not_assignable")
-  expect_codes(head .. "local x: string = if b then \"a\" elseif b then 2 else 3 end\n", "not_assignable not_assignable")
+  expect_codes(head .. "local x: string = if b then \"a\" elseif tostring(b) == \"x\" then 2 else 3 end\n", "not_assignable not_assignable")
   expect_codes(head .. "local x: integer? = if b then 1 else nil end\n", "")
   -- the position's type reaches the arms: a string is a member of the enum or it is not
   expect_codes(head .. "local c: Color = if b then \"red\" else \"blue\" end\n", "enum_member")
@@ -2280,7 +2332,7 @@ local function test_a_write_inside_a_range_test_of_its_index_overwrites_only_whi
   assert(guarded("i >= 1 and i <= #xs", "    xs[i] = v") == "")
   assert(guarded("1 <= i and i <= #xs", "    xs[i] = v") == "")
   assert(guarded("#xs >= i and i >= 1", "    xs[i] = v") == "")
-  assert(guarded("c and (i >= 1) and (i <= #xs) and c", "    xs[i] = v") == "")
+  assert(guarded("c and (i >= 1) and (i <= #xs) and v > 1", "    xs[i] = v") == "")
   -- `i > 0` is `i >= 1` for an integer, and `i < #xs` is inside the array too
   assert(guarded("i > 0 and i <= #xs", "    xs[i] = v") == "")
   assert(guarded("i >= 1 and i < #xs", "    xs[i] = v") == "")
@@ -3115,13 +3167,25 @@ local function test_a_loop_that_counts_down_or_by_more_than_one_holds_the_keys_b
   for _, loop in ipairs({ "for i = #xs, 0, -1 do\n  total = xs[i]", "for i = #xs, 1, -1 do\n  total = xs[i - 1]",
       "for i = #xs, 1, -1 do\n  total = xs[i + 1]", "for i = #xs + 1, 1, -1 do\n  total = xs[i]",
       "for i = #ys, 1, -1 do\n  total = xs[i]",
-      -- it counts up from the length, or down to it, or by a step of no known sign
-      "for i = #xs, 1 do\n  total = xs[i]", "for i = #xs, 9, 1 do\n  total = xs[i]", "for i = 1, #xs, -1 do\n  total = xs[i]",
+      -- it counts up from the length, or by a step of no known sign
+      "for i = #xs, 9, 1 do\n  total = xs[i]",
       "for i = 1, #xs, total do\n  total = xs[i]", "for i = #xs, 1, -total do\n  total = xs[i]",
       -- the body shortens the array, whose later passes are at lower keys all the same
       "for i = #xs, 1, -1 do\n  table.remove(xs)\n  total = xs[i]", "for i = #xs, 1, -1 do\n  xs[#xs] = nil\n  total = xs[i]" }) do
     local got = counted(loop .. "\nend\n")
     assert(got == "index_may_be_nil", got .. " in\n" .. loop)
+  end
+end
+
+local function test_a_numeric_loop_that_never_counts_is_refused()
+  for _, loop in ipairs({ "1, 0", "1.5, 1", "-1, -2", "1, 3, -1", "-3, -1, -2", "0, 5, -0.5", "1, 2, 0", "1, 2, 0.0", "1, 2, -0",
+      "#xs, 1", "#xs, 0", "(#xs), 1, 1", "1, #xs, -1" }) do
+    Programs.refused("local xs = { 1, 2 }\nfor i = " .. loop .. " do print(i, #xs) end\n", "loop_never_counts")
+  end
+  -- One pass is a pass, and what is not written out is not judged.
+  for _, loop in ipairs({ "1, 1", "1, 3", "3, 1, -1", "3, 1, -2", "#xs, 1, -1", "#xs, 10", "#xs + 1, 3", "1, #xs", "0, #xs - 1", "1, n",
+      "n, 1", "3, 1, n", "#xs, n", "0, #xs, -1", "3, #xs, -1", "10, #xs, -1", "#xs, 2" }) do
+    Programs.accepted("local xs = { 1, 2 }\nlocal n = tonumber(\"3\") or 0\nfor i = " .. loop .. " do print(i, #xs, n) end\n")
   end
 end
 
@@ -3183,7 +3247,7 @@ local function test_a_read_inside_a_range_test_of_its_index_is_not_optional_whil
   assert(guarded("i >= 1 and i <= #xs", "    return xs[i]") == "")
   assert(guarded("1 <= i and #xs >= i", "    return xs[i]") == "")
   assert(guarded("i > 0 and i < #xs", "    return xs[i]") == "")
-  assert(guarded("c and (i >= 1) and (i <= #xs) and c", "    return xs[i]") == "")
+  assert(guarded("c and (i >= 1) and (i <= #xs) and #ys > 0", "    return xs[i]") == "")
   -- an operand, a declared local, a write at the index, a loop in the block and a call of `math` on the index
   assert(guarded("i >= 1 and i <= #xs", "    local a: integer = xs[i]\n    xs[i] = a + 1\n    return xs[i] * 2 + math.max(i, 2)") == "")
   assert(guarded("i >= 1 and i <= #xs", "    local s = 0\n    while s < 9 do\n      s = s + xs[i]\n    end\n    return s") == "")
@@ -4039,4 +4103,66 @@ end
 --- An array of nothing but nil has no type of an element to go on with, marked or not.
 local function test_a_literal_of_nil_alone_has_no_type()
   expect_codes("local a = { nil } -- checked: array_of_optional\nfor _, x in ipairs(a) do\n  print(x)\nend\n", "array_of_optional")
+end
+
+local function test_a_function_that_ends_after_an_if_is_told_the_member_no_branch_takes()
+  local tags = "local record A\n  kind: \"a\"\nend\nlocal record B\n  kind: \"b\"\nend\nlocal record C\n  kind: \"c\"\nend\n"
+  local e = first_error(tags .. "local function f(v: A | B | C): integer\n  if v.kind == \"a\" then\n    return 1\n  elseif v.kind == \"b\" then\n" ..
+      "    return 2\n  end\nend\n", "missing_return")
+  assert(has(e.msg, "with no `return`: there `v` may be `C`") and has(e.fix, "return where `v` is `C`, or end every path"), e.msg .. e.fix)
+  local text = first_error("local function f(v: \"x\" | \"y\" | \"z\"): integer\n  if v == \"x\" then\n    return 1\n  end\nend\n", "missing_return")
+  assert(has(text.msg, "there `v` may be `\"y\" | \"z\"`"), text.msg)
+  -- Nothing is left out where the branch does not return, nor where the condition says nothing of a value.
+  local plain = first_error("local function f(v: \"x\" | \"y\"): integer\n  if v == \"x\" then\n    print(v)\n  end\nend\n", "missing_return")
+  assert(not has(plain.msg, "there `"), plain.msg)
+  local number = first_error("local function f(n: integer): integer\n  if n > 1 then\n    return 1\n  end\nend\n", "missing_return")
+  assert(not has(number.msg, "there `"), number.msg)
+  -- A branch that takes a member and does not return leaves it.
+  local taken = first_error("local function f(v: \"x\" | \"y\" | \"z\"): integer\n  if v == \"x\" then\n    print(v)\n  elseif v == \"y\" then\n" ..
+      "    return 1\n  end\nend\n", "missing_return")
+  assert(has(taken.msg, "there `v` may be `\"x\" | \"z\"`"), taken.msg)
+end
+
+local function test_a_field_that_no_name_is_near_is_told_with_the_fields_there_are()
+  local opts = "local record Limits\n  timeout_ms?: integer\n  retries?: integer\nend\nlocal function take(o: Limits) print(o.retries) end\n"
+  local e = first_error(opts .. "take({ timeout = 3 })\n", "literal_unknown")
+  assert(has(e.fix, "`Limits` has `timeout_ms: integer?`; its other members: retries; write one of them, or declare `timeout` in `Limits`"), e.fix)
+  local near = first_error(opts .. "take({ retrys = 3 })\n", "literal_unknown")
+  assert(near.fix == "write `retries`, or declare `retrys` in `Limits`", near.fix)
+  -- Only a field that the literal may still give is told, and a method is none.
+  local given = first_error(opts .. "take({ retries = 1, zzzzzz = 3 })\n", "literal_unknown")
+  assert(given.fix == "`Limits` has: timeout_ms; write one of them, or declare `zzzzzz` in `Limits`", given.fix)
+  local all = first_error(opts .. "take({ retries = 1, timeout_ms = 2, zzzzzz = 3 })\n", "literal_unknown")
+  assert(all.fix == "declare `zzzzzz` in `Limits`", all.fix)
+  local method = first_error("local class K\n  gamma: integer\n  function run(self): integer return self.gamma end\nend\n" ..
+      "local k: K = { gamma = 1, run = function(self: K): integer return self.gamma end }\nprint(k)\n", "literal_unknown")
+  assert(method.fix == "declare `run` in `K`", method.fix)
+end
+
+local function test_two_tests_of_a_place_that_one_operator_decides_are_told_the_other_operator()
+  local head = "local function f(k: string, b: boolean, j: string): boolean\n  return "
+  local tail = "\nend\nprint(f(\"a\", true, \"b\"))\n"
+  local e = first_error(head .. "k ~= \"a\" or k ~= \"b\"" .. tail, "enum_member")
+  assert(e.fix == "write `and` in place of this `or`: `k` is never both texts, so one of the two tests is always true", e.fix)
+  local both = first_error(head .. "k == \"a\" and \"b\" == k" .. tail, "enum_member")
+  assert(both.fix == "write `or` in place of this `and`: `k` is one text, so the two tests are never both true", both.fix)
+  local long = first_error(head .. "b or k ~= \"a\" or k ~= \"b\"" .. tail, "enum_member")
+  assert(has(long.fix, "write `and` in place"), long.fix)
+  -- Where the place is of a type that lacks the text, the operator is not at fault.
+  local other = first_error("local function f(k: \"a\" | \"b\", b: boolean): boolean\n  return b or k ~= \"c\"\nend\nprint(f(\"a\", true))\n", "enum_member")
+  assert(has(other.fix, "write `\"a\"` or `\"b\"`"), other.fix)
+  local never = first_error("local function f(k: \"a\" | \"b\"): boolean\n  return k ~= \"a\" or k ~= \"c\"\nend\nprint(f(\"a\"))\n", "enum_member")
+  assert(not has(never.fix, "in place"), never.fix)
+  local gone = first_error("local function f(k: \"a\" | \"b\" | \"c\"): boolean\n  if k == \"c\" then return true end\n" ..
+      "  return k ~= \"a\" or k ~= \"c\"\nend\nprint(f(\"a\"))\n", "enum_member")
+  assert(not has(gone.fix, "in place"), gone.fix)
+end
+
+local function test_a_generic_call_that_lacks_an_argument_is_one_error_that_names_the_type_parameter()
+  local twice = "local function twice<T is Numeric>(x: T): T\n  return x + x\nend\nprint(twice())\n"
+  Programs.refused(twice, "arity")
+  local e = first_error(twice, "arity")
+  assert(has(e.fix, "pass the missing argument 1, `T is Numeric`"), e.fix)
+  local second = first_error("local function pair<T>(n: integer, xs: {T}): T?\n  return xs[n]\nend\nlocal v = pair(1)\nprint(v)\n", "arity")
+  assert(has(second.fix, "pass the missing argument 2, `{T}`"), second.fix)
 end

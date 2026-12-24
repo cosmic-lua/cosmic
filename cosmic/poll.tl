@@ -1004,7 +1004,7 @@ end
 --- or why the poll failed). A signal that ends [`sys.poll`] early with
 --- nothing ready and is not the guard's leaves it waiting.
 local function held_wait(fds: {integer}, masks: {integer}, timeout_ns: integer?): {integer}?, string
-  local deadline = if timeout_ns ~= nil then Clock.monotonic_ns() + timeout_ns else nil end
+  local deadline = Clock.deadline(timeout_ns)
   -- The wait also ends at a signal the innermost guard caught, as the
   -- core's own waits do: the guards' wake pipe wakes it.
   -- While a run is going -- a task that cannot yield, a coroutine of its
@@ -1126,7 +1126,7 @@ end
 --- nil) has passed, polling again where a signal ends a poll early with
 --- nothing ready.
 local function held_ready(fds: {integer}, events: {integer}, timeout_ns: integer?): ({integer}) | (nil, Failure)
-  local deadline = if timeout_ns ~= nil then Clock.monotonic_ns() + timeout_ns else nil end
+  local deadline = Clock.deadline(timeout_ns)
   while true do
     local left = Clock.left(deadline)
     local revents, trouble = sys.poll(fds, events, Poll.milliseconds(left))

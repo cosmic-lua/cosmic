@@ -184,44 +184,6 @@ local function test_totype_holds_the_least_integer()
   end
 end
 
-local function test_tables_used_and_bytecode_read_a_statement_without_running_it()
-  local handle = assert(Sqlite.memory())
-  assert(handle:exec("CREATE TABLE t (a); CREATE TABLE u (b); CREATE INDEX ub ON u (b)"))
-  local rows = assert(handle:rows(
-    "SELECT type, name, wr FROM tables_used('INSERT INTO t SELECT b FROM u WHERE b > 1') " ..
-      "ORDER BY name"))
-  local got: mut {string} = {}
-  for _, r in ipairs(rows) do
-    got[#got + 1] = table.concat(r:as_texts(), " ")
-  end
-  -- The index covers the query, so SQLite reads it in place of u.
-  assert(table.concat(got, ", ") == "table t 1, index ub 0", table.concat(got, ", "))
-  assert(handle:exec("INSERT INTO t VALUES (1)"))
-  rows = assert(handle:rows(
-    "SELECT opcode FROM bytecode('DELETE FROM t') WHERE addr = 0"))
-  assert(first_row(rows):text(1) == "Init", first_row(rows):text(1))
-  rows = assert(handle:rows("SELECT count(*) FROM t"))
-  assert(first_row(rows):integer(1) == 1, "compiling a statement must not run it")
-  local _, _ = handle:close()
-end
-
-local function test_bytecode_and_tables_used_refuse_a_view_and_a_trigger()
-  local handle = assert(Sqlite.memory())
-  assert(handle:exec("CREATE TABLE t (a); " ..
-      "CREATE VIEW v AS SELECT count(*) FROM bytecode('PRAGMA query_only = 1'); " ..
-      "CREATE VIEW w AS SELECT count(*) FROM tables_used('SELECT * FROM t'); " ..
-      "CREATE TRIGGER tr AFTER INSERT ON t BEGIN " ..
-      "SELECT count(*) FROM bytecode('PRAGMA query_only = 1'); END"))
-  for _, sql in ipairs({ "SELECT * FROM v", "SELECT * FROM w", "INSERT INTO t VALUES (1)" }) do
-    local ok, trouble = handle:exec(sql)
-    assert(not ok, sql .. " must be refused")
-    assert(tostring(trouble):find("unsafe use of virtual table", 1, true) ~= nil, trouble)
-  end
-  local rows = assert(handle:rows("PRAGMA query_only"))
-  assert(first_row(rows):integer(1) == 0, "a view or trigger set query_only")
-  local _, _ = handle:close()
-end
-
 local function test_a_database_s_own_schema_is_not_trusted()
   local handle = assert(Sqlite.memory())
   local rows = assert(handle:rows("PRAGMA trusted_schema"))

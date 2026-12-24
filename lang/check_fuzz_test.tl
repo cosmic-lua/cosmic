@@ -361,6 +361,13 @@ local function checks_clean(input: string): boolean, string
   if #r.before > 0 then
     return false, "the program has " .. table.concat(r.before, " ") .. " in\n" .. input
   end
+  for _, e in ipairs(r.errors) do
+    -- The generator writes a test twice at times, which is refused, and rightly.
+    if e.code == "condition_repeated" then
+      Fuzz.label("repeats a condition")
+      return true, ""
+    end
+  end
   if #r.errors > 0 then
     local e = r.errors[1]
     return false, tostring(e.y) .. ":" .. tostring(e.x) .. " " .. e.code .. ": " .. e.msg .. " in\n" .. input

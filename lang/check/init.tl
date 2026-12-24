@@ -1472,6 +1472,7 @@ local function local_statement(ctx: Ctx, s: Ast.Local, after: Ast.Stat?)
       local from = if written ~= nil and held ~= nil and held.assigned then place_of(ctx, ctx.flow, written) else nil end
       ctx.vars[b.id] = if held ~= nil and held.assigned then TableLiterals.widened(ctx, t, if from ~= nil then from.declared
         else nil end) else t end
+      if written ~= nil then Unfilled.start_nil(ctx, b, written) end
     else
       ctx.vars[b.id] = ctx.invalid
     end
@@ -1780,6 +1781,8 @@ local function check_assignment(ctx: Ctx, s: Ast.Assign): Values?
   local placed: mut {integer: boolean} = {}
   local function place(i: integer, target: Ast.Exp)
     placed[i] = true
+    -- The first store in a local given `nil` alone gives it a type, so the value is checked with none expected.
+    if Unfilled.waits(ctx, target) ~= nil then return end
     local want, deleting = place_of_target(ctx, s, target, i, removes, runs_code, pending)
     if want ~= nil then
       wants[i] = want
@@ -1909,6 +1912,10 @@ local function check_assignment(ctx: Ctx, s: Ast.Assign): Values?
   for i, target in ipairs(s.targets) do
     local t = value_at(ctx, vals, i)
     local want = wants[i]
+    local waiting = Unfilled.waits(ctx, target)
+    if waiting ~= nil and t ~= nil and not Unfilled.store_first(ctx, waiting, t) then
+      want = ctx.nil_type
+    end
     if t ~= nil and want ~= nil then
       local at = s.values[math.min(i, #s.values)]
       -- Only a literal nil deletes the key of a map; any other value is one of its value type.
@@ -2276,14 +2283,15 @@ local ROUNDS <const> = 6
 --- which goes back to the head, and the state the loop leaves in. The head is where the entry and the back edge meet,
 --- so a place keeps a fact only if the back edge keeps it too, and a local is unset if it may be; the passes that
 --- settle it report nothing (`ctx.quiet`), and one more that reports is made from the head they settle on. A loop whose
---- entry knows nothing has no head to settle.
+--- entry knows nothing has no head to settle, unless a store in it may give a local its type ([`Unfilled.start_nil`]).
 local function run_loop(ctx: Ctx, entry: Flow.State, walk: function(head: Flow.State): Flow.State, Flow.State): Flow.State
   local head = entry
-  if Flow.has_facts(entry) or next(entry.lens) ~= nil or entry.unsets > 0 then
+  if Flow.has_facts(entry) or next(entry.lens) ~= nil or entry.unsets > 0 or ctx.nil_starts_n > 0 then
     local round = 0
     while true do
       round = round + 1
       local back = entry
+      local waiting = Unfilled.waiting(ctx)
       Unfilled.quietly(ctx, function()
         back = walk(head)
       end)
@@ -2291,7 +2299,9 @@ local function run_loop(ctx: Ctx, entry: Flow.State, walk: function(head: Flow.S
       if round > ROUNDS then
         nxt = Flow.forget(nxt)
       end
-      if Flow.same(nxt, head) then
+      -- A local from before the loop that the pass gave a type was nil in the code before the store: one more pass reads it as
+      -- typed. One that the body declares starts again in each pass.
+      if Flow.same(nxt, head) and not Unfilled.filled_since(ctx, waiting) then
         break
       end
       head = nxt
@@ -2435,6 +2445,50 @@ local function numeric_bound(ctx: Ctx, e: Ast.Exp, what: string): integer
   return Operands.arithmetic_operand(ctx, e, t, "for " .. what)
 end
 
+--- Reports the loop `s` where what is written shows that it cannot count: a step of 0, at which Lua raises, a literal start
+--- past a literal limit, and a length counted up to 1 or less (`for i = #xs, 1 do`), or 1 counted down to a length, which runs
+--- its body for a list of one item or none alone.
+local function loop_counts(ctx: Ctx, s: Ast.ForNum)
+  local function number_of(e: Ast.Exp?): number?
+    if e == nil then return nil end
+    local at = peel(e)
+    if at.kind == "Unary" and at.op == "-" then
+      local by = number_of(at.operand)
+      return if by ~= nil then -by else nil end
+    end
+    return if at.kind == "Integer" or at.kind == "Float" then at.value else nil end
+  end
+  local function counts_length(e: Ast.Exp): boolean
+    local at = peel(e)
+    return at.kind == "Unary" and at.op == "#"
+  end
+  local step_node = s.step
+  local step = if step_node == nil then 1 else number_of(step_node) end
+  if step == nil then return end
+  if step_node ~= nil and step == 0 then
+    report(ctx, "loop_never_counts", step_node, "the step of this `for` is 0, and Lua raises \"'for' step is zero\"",
+      "write the step the loop counts by, or leave it out to count by 1", {})
+    return
+  end
+  local from, to = number_of(s.from), number_of(s.to)
+  local up = step > 0
+  local start, limit = text_of(ctx, s.from), text_of(ctx, s.to)
+  -- A length is 0 or more, so it never counts up to less.
+  local never = (from ~= nil and to ~= nil and (if up then from > to else from < to end)) or
+    (up and counts_length(s.from) and to ~= nil and to < 0)
+  local down = up and counts_length(s.from) and to ~= nil and to <= 1
+  local rising = not up and from == 1 and counts_length(s.to)
+  if not (never or down or rising) then return end
+  local name = s.var.name
+  -- The same step the other way; a step of 1 is left out.
+  local by = if step == -1 then "" elseif up then ", -" .. tostring(step) else ", " .. tostring(-step) end
+  local other = "to count " .. (if up then "down" else "up" end) .. " write `for " .. name .. " = " .. start .. ", " .. limit .. by .. " do`"
+  report(ctx, "loop_never_counts", s.from, "this `for` counts " .. (if up then "up" else "down" end) .. " from " ..
+      quoted(start) .. " to " .. quoted(limit) .. ", so its body " .. (if never then "never runs" else
+        "runs only where " .. quoted(if down then start else limit end) .. " is at most " .. (if down then limit else start end) end),
+    other .. (if never then "" else ", or test the length with an `if`" end), {})
+end
+
 local function for_numeric(ctx: Ctx, s: Ast.ForNum)
   local from = numeric_bound(ctx, s.from, "start")
   local _ = numeric_bound(ctx, s.to, "limit")
@@ -2443,6 +2497,7 @@ local function for_numeric(ctx: Ctx, s: Ast.ForNum)
   if step_node ~= nil then
     step = numeric_bound(ctx, step_node, "step")
   end
+  loop_counts(ctx, s)
   ctx.vars[s.var.id] = if from == 1 and step == 1 then ctx.store.integer else ctx.store.number end
   if Writes.counts_up(s) then
     ctx.positive[s.var.id] = true
@@ -2882,8 +2937,12 @@ end
 --- where the ends of the arms, and of the path that took none, meet.
 local function if_statement(ctx: Ctx, s: Ast.If)
   local ends: mut {Flow.State} = {}
+  local failed: mut {string: boolean} = {}
+  local live = ctx.flow.live
   for _, arm in ipairs(s.arms) do
+    local told, reached = #ctx.errors, ctx.flow.live or not live
     local _ = condition(ctx, arm.cond)
+    Operators.arm_repeats(ctx, arm.cond, failed, reached, #ctx.errors > told)
     local yes, no = edges(ctx, ctx.flow, arm.cond)
     ctx.flow = yes
     local waiting: mut {Ast.Node} = {}
@@ -3140,8 +3199,10 @@ function Check.check(program: Declarations.Program, input: Declarations.Input, l
       return false
     end, function(_node: Ast.Node, _spelled: string, _found: LoadOrder.Found) end),
     literals = {}, spreads = {}, tags = {}, receivers = {}, declared = {}, union_fields = {}, spine = {},
+    said_operands = {},
     ternaries = {}, refused_logic = {}, right_types = {}, spare = {}, plain_calls = {}, invalid = store.invalid, nil_type = store:atom("nil"), flow = Flow.start(), unfixed_now = {}, string_subs = {}, annotated = {}, assigning = {}, quiet = 0, muted = 0, proving = 0, closers = 0, callee_module = "", member_module = "", given_by = {}, wanted_by = "", moves = {},
     loops = {}, ranges = {}, lost_ranges = {}, map_reads = {}, positive = {}, ranged = {}, keys = {}, edges = {}, guards = {}, ties = {}, top = tops, module_table = module_table(input, lowered), initialized = {}, given = {}, handed = false, reads = {}, unfixed = {}, narrowed = {}, inert = {}, runs = {}, inferred = {}, boundaries = {}, types = {}, callees = {}, consts = {}, unread_schemas = {}, unfilled = {}, unfilled_literals = {}, united_literals = {}, unfilled_n = 0, body_fills = {}, asking = false, field_maps = {}, discards = {}, written_functions = {}, call_columns = {}, row_lists = {}, row_columns = {}, null_tests = nil, starts = {}, library = {}, typed = typed ~= false, warnings = {},
+    nil_starts = {}, nil_starts_n = 0,
     unite = function(a: Type, b: Type): Type
       return store:union({ a, b })
     end,

@@ -4,6 +4,7 @@
  * sha256 86709eb914109c8d1c27f0cacf1d650156ed77b8666dc6067ab863d94eef5c68 */
 
 #pragma clang system_header
+#pragma clang attribute push(__attribute__((no_sanitize("coverage"))), apply_to = function)
 
 #define WUFFS_IMPLEMENTATION
 #define WUFFS_CONFIG__STATIC_FUNCTIONS
@@ -1961,3 +1962,5 @@ wuffs_jsontape__reader__unescape (
 // ¡ WUFFS MONOLITHIC RELEASE DISCARDS EVERYTHING BELOW.
 
 #endif  // WUFFS_INCLUDE_GUARD__JSONTAPE
+
+#pragma clang attribute pop

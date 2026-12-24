@@ -27,13 +27,10 @@ function Example.ms()
   assert(not ok)
 end
 
---- Seconds as nanoseconds: a deadline five seconds from the monotonic
---- clock.
+--- Seconds as nanoseconds: whole ones and a quarter of one.
 function Example.seconds()
-  local deadline = Clock.monotonic_ns() + Clock.seconds(5)
   print(Clock.seconds(5), Clock.seconds(0.25))
   assert(Clock.seconds(5) == 5000000000 and Clock.seconds(0.25) == 250000000)
-  assert(deadline > Clock.monotonic_ns())
 end
 
 --- Minutes as nanoseconds: ninety seconds, written two ways.
@@ -49,6 +46,16 @@ end
 function Example.hours()
   print(Clock.hours(24), Clock.hours(0.5))
   assert(Clock.hours(24) == 86400 * 1000000000 and Clock.hours(0.5) == Clock.minutes(30))
+end
+
+--- Two waits that end together within one timeout: the deadline is taken
+--- once, and each wait gets what is left. No timeout is no deadline.
+function Example.deadline()
+  local deadline = Clock.deadline(Clock.seconds(5))
+  local left = Clock.left(deadline)
+  print(left ~= nil, Clock.deadline(nil))
+  assert(left ~= nil and left > 0 and left <= Clock.seconds(5))
+  assert(Clock.deadline(nil) == nil and Clock.left(nil) == nil)
 end
 
 --- A span as the count of a unit that covers it, for a call that takes

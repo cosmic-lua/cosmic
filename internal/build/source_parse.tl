@@ -226,10 +226,29 @@ local record SourceParse
   parse: function(source: Source): Parsed
 
   --- The text of `source`, which `read` parsed with errors, with the fix of each error written in: nil where it has none,
-  --- and unless every error has a fix that is a respelling ([`Parser.Repair`]) and the text with them all parses.
-  --- Each fix is as long as what it replaces, padded with spaces, so that every place stays; `tight` leaves the padding
-  --- out, for a text that is written to the file.
-  repaired: function(source: Source, read: Parsed, tight?: boolean): string?
+  --- and unless every error has a fix that is an edit ([`Parser.Repair`]) and the text with them all parses. A respelling
+  --- is padded with spaces, so that every place stays.
+  repaired: function(source: Source, read: Parsed): string?
+
+  --- What [`SourceParse.mended`] wrote for one error: the text `was` at its place, and what stands there `now`.
+  record Mend
+    code: string
+    y: integer
+    x: integer
+    was: string
+    now: string
+  end
+
+  --- A text that parses, and the fixes that made it so, in the order they were written.
+  record Mended
+    text: string
+    made: {Mend}
+  end
+
+  --- The text of `source`, which does not parse, as `cosmic fix` writes it: each fix that is an edit written in without its
+  --- padding. Nil unless the text then parses. One error may hide others or cause them, so where the
+  --- text with every fix does not parse, the first fix alone is written and the text parsed again.
+  mended: function(source: Source): Mended?
 
   --- The line over what the checker says of the repaired text of `file`, under the syntax errors.
   repaired_heading: function(file: string): string
@@ -430,26 +449,68 @@ end
 local function tightened(text: string, repair: Parser.Repair): string
   local fix = repair.text:gsub(" +$", "")
   local before = if fix ~= "" then fix else text:sub(repair.offset - 1, repair.offset - 1) end
-  local after = repair.offset + #repair.text
+  local after = repair.offset + repair.length
   if before:find("[%w_]$") ~= nil and text:find("^[%w_]", after) ~= nil then return fix .. " " end
   return fix
 end
 
-function SourceParse.repaired(source: SourceParse.Source, read: SourceParse.Parsed, tight?: boolean): string?
-  if #read.syntax == 0 then return nil end
+--- The most times a text is parsed again with one more fix: a parse of a long file takes some milliseconds.
+local MOST_MENDS <const> = 64
+
+--- `text` with the fixes of `errors` written in, and what they put right; nil where one has none that is an edit, or two
+--- overlap.
+local function written_in(text: string, errors: {SourceParse.Problem}, tight: boolean): string?, {SourceParse.Mend}
   local splices: mut {Rewrite.Splice} = {}
+  local made: mut {SourceParse.Mend} = {}
   local from = 1
-  for _, p in ipairs(read.syntax) do
+  for _, p in ipairs(errors) do
     local repair = p.repair
-    if repair == nil or repair.offset < from then return nil end
-    splices[#splices + 1] = { offset = repair.offset, length = #repair.text,
-      text = if tight == true then tightened(read.text, repair) else repair.text end }
-    from = repair.offset + #repair.text
+    if repair == nil or repair.offset < from then return nil, {} end
+    local fix = if tight then tightened(text, repair) else repair.text end
+    splices[#splices + 1] = { offset = repair.offset, length = repair.length, text = fix }
+    made[#made + 1] = { code = p.code, y = p.y, x = p.x, was = text:sub(repair.offset, repair.offset + repair.length - 1),
+      now = fix }
+    from = repair.offset + repair.length
   end
-  local repaired = Rewrite.splice(read.text, splices)
-  local again = SourceParse.source(source.module, source.filename, repaired, source.dialect)
-  if #SourceParse.parse(again).syntax > 0 then return nil end
-  return repaired
+  return Rewrite.splice(text, splices), made
+end
+
+--- What parses `now` as the text of `source`.
+local function reparsed(source: SourceParse.Source, now: string): SourceParse.Parsed
+  return SourceParse.parse(SourceParse.source(source.module, source.filename, now, source.dialect))
+end
+
+function SourceParse.repaired(source: SourceParse.Source, read: SourceParse.Parsed): string?
+  if #read.syntax == 0 then return nil end
+  local text, _ = written_in(read.text, read.syntax, false)
+  return if text ~= nil and #reparsed(source, text).syntax == 0 then text else nil end
+end
+
+function SourceParse.mended(source: SourceParse.Source): SourceParse.Mended?
+  local made: mut {SourceParse.Mend} = {}
+  local read = SourceParse.parse(source)
+  for _ = 1, MOST_MENDS do
+    local first = read.syntax[1]
+    if first == nil then break end
+    local whole, all = written_in(read.text, read.syntax, true)
+    if whole ~= nil and #reparsed(source, whole).syntax == 0 then
+      for _, m in ipairs(all) do
+        made[#made + 1] = m
+      end
+      return { text = whole, made = made }
+    end
+    local one, only = written_in(read.text, { first }, true)
+    if one == nil then return nil end
+    read = reparsed(source, one)
+    local left = read.syntax[1]
+    -- A fix that leaves an error where it was, or shows one before it, put nothing right.
+    if left ~= nil and (left.y < first.y or (left.y == first.y and (left.x < first.x or (left.x == first.x and left.code == first.code)))) then
+      return nil
+    end
+    made[#made + 1] = only[1]!
+    if left == nil then return { text = one, made = made } end
+  end
+  return nil
 end
 
 function SourceParse.repaired_heading(file: string): string

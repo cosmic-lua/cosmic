@@ -1891,7 +1891,7 @@ end
 local function dialing(host: string, port: integer, opts: Net.DialOptions): (Net.Conn) | (nil, Failure)
   local timeout_ns = opts.timeout_ns
   local budget = opts.connect_ns or timeout_ns
-  local deadline = if budget ~= nil then Clock.monotonic_ns() + budget else nil end
+  local deadline = Clock.deadline(budget)
   local where = Ip.authority(host, port)
   local found, unfound = targets(host, opts, budget)
   if found == nil then return nil, Failure.within(unfound, where) end
@@ -2359,7 +2359,7 @@ local function drain(s: Serving)
   local renewer = s.renewer
   if not s.hurried then
     local grace = s.spec.grace_ns
-    local deadline = if grace ~= nil then Clock.monotonic_ns() + grace else nil end
+    local deadline = Clock.deadline(grace)
     -- A task of its own, so a signal can end the grace by cancelling it.
     local grace_task = Poll.spawn(function()
       while true do

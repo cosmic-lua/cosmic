@@ -374,12 +374,13 @@ end
 
 --- What `t` (named) has, for a read of the field `name` it does not have: the members `name` may mean ([`Context.nearest`]
 --- `close`, then [`NearNames.related`] ones) with their types, then the names of the others; nil where it has none.
-function Naming.members_told(ctx: Ctx, t: Type, name: string, close: string): string?
+--- `may` is the names to tell of, where not all of them are.
+function Naming.members_told(ctx: Ctx, t: Type, name: string, close: string, may?: {string}): string?
   local NearNames = require("lang.near_names")
   if not (t.tag == "named") then return nil end
   local index = members_index(ctx, t.decl, t.value)
   if index == nil then return nil end
-  local names = names_of(ctx, t)
+  local names = may or names_of(ctx, t)
   if #names == 0 then return nil end
   local picked: mut {string} = {}
   local taken: mut {string: boolean} = {}
