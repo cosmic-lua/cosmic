@@ -71,11 +71,11 @@ local class Version
   end
 end
 
---- A program calls no setmetatable: a class declares the metamethods Lua
---- runs for its values, __close, __gc, __tostring, __lt and __le, and a
---- table literal typed as the class has them. There is no __index,
---- __newindex, __call, arithmetic, concatenation or length metamethod: write
---- a method. The one metatable a program sets is a weak map's __mode.
+--- A program calls setmetatable for a weak map's __mode alone. A class
+--- declares the metamethods Lua runs for its values, __close, __gc,
+--- __tostring, __lt and __le, and a table literal typed as the class has
+--- them. There is no __index, __newindex, __call, __eq, arithmetic,
+--- concatenation or length metamethod: write a method.
 --- rawget, rawset, rawlen and rawequal bypass metamethods, and getmetatable
 --- answers the metatable, or its __metatable field where it has one.
 function Example.metatables_raw()
