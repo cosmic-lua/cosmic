@@ -62,7 +62,7 @@ local record TreeProgram
   --- that neither declares are left untyped (`external`). With `types` the checker keeps the type of each node. A `require`
   --- that names no module is told what it may have meant by `meant`, which is [`TreeProgram.meant`] of `index` where none is given.
   build: function(index: Driver.Index, globals: Globals, types?: boolean, stubs?: {string: Driver.Source},
-    standard?: Driver.Provider, meant?: function(name: string, file: string): {string}): Driver.Build
+    standard?: Driver.Provider, meant?: function(name: string, file: string): {string}, project?: boolean): Driver.Build
 
   --- Lowers in `build` the modules `module` requires, directly or not, and retires each but those `rest` names, the modules
   --- the caller has yet to write: `module` is then lowered with only their syntax held beside its own. `module` is not
@@ -317,7 +317,7 @@ end
 
 function TreeProgram.build(index: Driver.Index, globals: TreeProgram.Globals, types?: boolean,
                            stubs?: {string: Driver.Source}, standard?: Driver.Provider,
-                           meant?: function(name: string, file: string): {string}): Driver.Build
+                           meant?: function(name: string, file: string): {string}, project?: boolean): Driver.Build
   -- A binding of C is typed when the tree has the header its declaration is derived from, and is left untyped (`external`)
   -- where it does not.
   local external: mut {string} = {}
@@ -327,7 +327,7 @@ function TreeProgram.build(index: Driver.Index, globals: TreeProgram.Globals, ty
     end
   end
   local build = Driver.new({
-    globals = globals.sources, adjust = globals.adjust, external = external, types = types == true,
+    globals = globals.sources, adjust = globals.adjust, external = external, types = types == true, project = project,
     library = TreeProgram.library_modules(globals),
     meant = meant or TreeProgram.meant(index, true),
   })

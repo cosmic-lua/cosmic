@@ -470,7 +470,7 @@ local function test_a_finished_coder_raises_and_an_unknown_name_is_refused()
 end
 
 local function test_a_long_stream_takes_bounded_memory()
-  local block = {} as {integer} -- checked: cast_refused, literal_needs_type
+  local block: mut {integer} = {}
   for i = 1, 65536 do
     block[i] = (i * 131 + (i >> 8)) & 255
   end

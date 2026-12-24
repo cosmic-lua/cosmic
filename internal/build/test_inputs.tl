@@ -36,6 +36,7 @@ local Test = require("cosmic.test")
 local cache_names = require("internal.build.cache_names")
 local CodeWalk = require("internal.build.code_walk")
 local type PolicyRules = require("internal.build.policy_rules")
+local type TestPolicy = require("internal.cosmic.test_policy")
 local type inputs = require("internal.build.inputs")
 local type positions = require("internal.build.positions")
 
@@ -248,12 +249,12 @@ local function closure(m: Module, by_path: {string:Module},
       seen[here.path] = true
       if own_file_only ~= true or here == m then files[#files + 1] = here.file end
       names[#names + 1] = here.path
-      local erased = type_only ~= nil and type_only[here.path] or {} -- checked: and_ternary, literal_needs_type
+      local erased = (if type_only ~= nil then type_only[here.path] else nil end) or {}
       for _, name in ipairs(here.requires) do
         local other = by_path[name]
         local declared = declarations[name]
         if name == "cosmic.fuzz" then fuzzes = true end
-        if erased[name] then
+        if erased[name] == true then
           -- Loads nothing, so no part of the closure.
         elseif other ~= nil and seen[name] ~= true then
           stack[#stack + 1] = other
@@ -575,6 +576,15 @@ function test_inputs.canonical(maybe: PolicyRules.Declared?): string
     lines[#lines + 1] = line
   end
   return table.concat(lines, "\n")
+end
+
+--- What a module's `policy` call handed its runner, as the build reads a declaration
+--- ([`internal.build.policy_rules`]), for `canonical`.
+function test_inputs.as_read(policy: TestPolicy.Declared): PolicyRules.Declared
+  return { reads = policy.reads, runs = policy.runs, host = policy.host, env = policy.env, network = policy.network,
+    tool = policy.tool, lua = policy.lua, nests = policy.nests, setid = policy.setid, noexec = policy.noexec,
+    store = policy.store, system = policy.system, cpu_features = policy.cpu_features, store_text = policy.store_text,
+    caches = policy.caches, parent = policy.parent, requires = policy.requires, timeout = policy.timeout }
 end
 
 --- What a `policy` stands for, as the build reads a declaration

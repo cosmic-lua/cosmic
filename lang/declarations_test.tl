@@ -1043,9 +1043,10 @@ end
   local decl = program.store:find("t", "R")
   assert(decl ~= nil)
   local statics = program.statics[decl]
-  assert(statics ~= nil and statics.defined and statics.untyped and not statics.declared and not statics.n) -- checked: map_field*4
-  assert(Types.display(statics.defined.type) == "function<T>(T, p2?: string): {T}", Types.display(statics.defined.type)) -- checked: map_field*2
-  assert(statics.untyped.type.tag == "invalid") -- checked: map_field
+  assert(statics ~= nil and statics["declared"] == nil and statics["n"] == nil)
+  local defined = Types.display(statics["defined"]!.type)
+  assert(defined == "function<T>(T, p2?: string): {T}", defined)
+  assert(statics["untyped"]!.type.tag == "invalid")
   -- the statement of a declared field is lowered once, as any function is
   local twice = 0
   for _, e in ipairs(result.lowered.errors) do
@@ -1097,9 +1098,10 @@ global missing <const> = Lib.missing
   local result = Programs.lower(program, "t", source, "decl")
   assert(Programs.codes(result.lowered) == "", Programs.codes(result.lowered))
   local values = program.values
-  assert(#values.print == 1 and Types.display(values.print[1]) == "function(...: any)") -- checked: map_field*2
-  assert(#values.tonumber == 2 and Types.display(values.tonumber[2]) == "function(any, integer): integer?") -- checked: map_field*2
-  assert(Types.display(values.arg[1]) == "{string}" and Types.display(values.version[1]) == "string") -- checked: map_field*2
+  local prints, tonumbers = values["print"]!, values["tonumber"]!
+  assert(#prints == 1 and Types.display(prints[1]!) == "function(...: any)")
+  assert(#tonumbers == 2 and Types.display(tonumbers[2]!) == "function(any, integer): integer?")
+  assert(Types.display(values["arg"]![1]!) == "{string}" and Types.display(values["version"]![1]!) == "string")
   assert(values.missing == nil) -- checked: map_field
 end
 

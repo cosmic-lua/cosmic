@@ -44,6 +44,8 @@ local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Html = require("cosmic.html")
+--- The raw joiner of chunks, whose buffer a parser hides.
+local raw_chunks = require("internal.cosmic.chunks")
 local Slots = require("cosmic.template.slots")
 local raw_html = require("internal.cosmic.html")
 local Hpack = require("cosmic.http.hpack")
@@ -716,10 +718,12 @@ local function test_an_image_leaves_nothing_whenever_an_allocation_fails()
   local ended = AllocationFixture.under_every_failure(function()
     local image = assert(Image.decode(png))
     assert(image.rgba == "\255\0\0\255\0\0\255\128")
+    local again = assert(Image.encode(image))
+    assert(assert(Image.info(again)).width == 2)
     local cut, why = Image.decode(png:sub(1, 45))
     assert(cut == nil and (tostring(why) == "image: truncated PNG" or tostring(why) == "image: out of memory"))
   end)
-  assert(ended > 0, "decoding allocates")
+  assert(ended > 0, "an image allocates")
   assert_c_heap(bytes, blocks, "an image under refusal")
 end
 
@@ -1270,6 +1274,16 @@ local function test_the_header_code_leaves_nothing_whenever_an_allocation_fails(
     assert(Hpack.huffman_decode(coded .. "\xff\xff\xff\xff") == nil)
   end)
   assert(ended > 0, "a text past the inline buffer allocates")
+end
+
+--- The plain chunks of a body are joined in Lua's own buffer; a refusal as it is made raises, and leaves nothing.
+local function test_the_chunk_joiner_leaves_nothing_whenever_an_allocation_fails()
+  local body = "7d0\r\n" .. ("x"):rep(2000) .. "\r\n"
+  local ended = AllocationFixture.under_every_failure(function()
+    local joined, after = raw_chunks.join(body .. body, 1, 8000)
+    assert(joined ~= nil and #joined == 4000 and after == 2 * #body + 1)
+  end)
+  assert(ended > 0, "data past the inline buffer allocates")
 end
 
 --- `decode` holds a yyjson document and `encode` its output on the C

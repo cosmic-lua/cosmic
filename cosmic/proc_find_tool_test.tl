@@ -15,7 +15,7 @@ Test.policy{
 
 local function lookup(dir: string, path: string?): string
   local env = Test.environment()
-  env.PATH = path -- checked: map_field
+  if path ~= nil then env["PATH"] = path else env["PATH"] = nil end
   local script = [[
 local Env = require("cosmic.env")
 local Proc = require("cosmic.proc")

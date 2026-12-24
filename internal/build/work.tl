@@ -962,7 +962,7 @@ end
 --- Whether each file `table_name` has a row for still stands as the row says, by path, where `stats` holds what a
 --- stat says of it now; false for one it holds none of. An unchanged file costs a stat and a comparison, never a query.
 local function known_in(db: Sqlite.Handle, table_name: string,
-                        stats: {string:sys.Stat}): {string:boolean}?, string
+                        stats: {string:sys.Stat}): mut {string:boolean}?, string
   local rows, trouble = db:query("SELECT path, " .. STAT_COLUMNS .. " FROM " .. table_name)
   if rows == nil then
     return nil, tostring(trouble)
@@ -1453,7 +1453,7 @@ local function staging(db: Database, root: string, own_tree: boolean, handle?: w
     if st == nil then return nil, tostring(stat_trouble) end
     stats[file] = st
   end
-  local known: mut {string:{string:boolean}} = {}
+  local known: mut {string:mut {string:boolean}} = {}
   for _, table_name in ipairs({ "files", "tool", "scanned", "linked" }) do
     local rows, trouble = known_in(db, table_name, stats)
     if rows == nil then
@@ -1520,10 +1520,10 @@ local function staging(db: Database, root: string, own_tree: boolean, handle?: w
       if input or tool then
         staged.files = staged.files + 1
       end
-      local write_files = input and moved(known.files, file) -- checked: map_field
-      local write_tool = tool and moved(known.tool, file) -- checked: map_field
-      local write_scanned = scan and moved(known.scanned, file) -- checked: map_field
-      local write_linked = link_kind ~= nil and moved(known.linked, file) -- checked: map_field
+      local write_files = input and moved(known["files"]!, file)
+      local write_tool = tool and moved(known["tool"]!, file)
+      local write_scanned = scan and moved(known["scanned"]!, file)
+      local write_linked = link_kind ~= nil and moved(known["linked"]!, file)
       if write_files or write_tool or write_scanned or write_linked then
         -- Asked again: the first look at it may be thousands of files ago, and a row keeps the stat its bytes were read
         -- under. What was judged by its size then is judged again.

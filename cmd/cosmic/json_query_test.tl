@@ -7,6 +7,7 @@ local Json = require("cosmic.json")
 local Test = require("cosmic.test")
 local json_query = require("cmd.cosmic.json_query")
 local JsonFixture = require("internal.build.json_fixture")
+local Untyped = require("internal.build.untyped_fixture")
 
 local decoded = JsonFixture.decoded
 
@@ -153,8 +154,8 @@ local function test_flatten_stops_at_max_depth_naming_the_pointer()
 end
 
 local function test_flatten_fails_on_a_cycle_and_on_mixed_keys()
-  local loop: {string:any} = { name = "x" } -- checked: any_use
-  loop.self = loop -- checked: map_field
+  local loop: mut {string:any} = { name = "x" } -- checked: any_use
+  Untyped.put(loop, "self", loop)
   local leaves, err = json_query.flatten(loop)
   assert(leaves == nil and err == 'the value at pointer "/self" contains itself', err)
   local mixed: {any:any} = { a = 1, [1] = 2 } -- declared: key_type

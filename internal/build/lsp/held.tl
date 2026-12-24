@@ -62,7 +62,7 @@ function held.new(options: Pipeline.Options, serve: function(module: string): Dr
     if focus ~= nil and focus.module == module then return focus.source end
     return serve(module)
   end
-  local build = TreeProgram.build(index, options.globals, true, nil, provider, StandardMeant.wrap(meant))
+  local build = TreeProgram.build(index, options.globals, true, nil, provider, StandardMeant.wrap(meant), options.project)
   return {
     options = options,
     build = build,

@@ -608,7 +608,7 @@ local function declare(binding: Ast.Binding, kind: Scopes.Kind, from: integer, c
     local stack = S.visible[name]
     prior = stack[#stack - 1] -- checked: nil_not_allowed*2
   end
-  local primitive = not is_global and TYPE_KINDS[kind] and Scopes.primitives[name] -- checked: or_mix
+  local primitive = not is_global and TYPE_KINDS[kind] == true and Scopes.primitives[name] == true
   if primitive and Scopes.bounds[name] ~= true then
     report("primitive_type_name", token, quoted(name) .. " is a primitive type, so " .. with_article(KIND_WORDS[kind]) .. -- checked: index_may_be_nil
         " of that name could never be named",

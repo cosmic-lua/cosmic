@@ -4,9 +4,11 @@
 --- a policy refuses where it has no `needs` to stand for.
 
 local Fs = require("cosmic.fs")
+local Json = require("cosmic.json")
 local Test = require("cosmic.test")
 local Analyzer = require("internal.build.syntax_analyzer")
 local type PolicyRules = require("internal.build.policy_rules")
+local TestPolicy = require("internal.cosmic.test_policy")
 local test_inputs = require("internal.build.test_inputs")
 
 -- The source of cosmic.sandbox.policy, whose `Policy` fields [`Test.Policy`] repeats.
@@ -163,15 +165,27 @@ local function test_a_policy_is_keyed_as_its_needs()
     assert(test_inputs.canonical(test_inputs.as_declared(handed)) ==
         test_inputs.canonical(from_needs), pair.policy .. ": the worker is handed another needs")
     from_needs.place, from_policy.place = nil, nil
-    for field, value in pairs(from_needs as {string:any}) do -- checked: cast_refused
-      local other = (from_policy as {string:any})[field] -- checked: cast_refused
-      if value is {string} and other is {string} then
-        assert(table.concat(value, " ") == table.concat(other, " "), pair.policy .. " " .. field)
-      else
-        assert(value == other, pair.policy .. " " .. field)
-      end
+    local other_fields = from_policy as {string: Json.Value} -- checked: cast_refused
+    for field, value in pairs(from_needs as {string: Json.Value}) do -- checked: cast_refused
+      assert(Json.encode(value) == Json.encode(other_fields[field]!), pair.policy .. " " .. field)
     end
   end
+end
+
+--- What the worker is handed of a policy, read as a declaration, is what the build read of its text, field for field.
+local function test_a_worker_is_handed_what_the_build_read()
+  local policy = assert(TestPolicy.declared({
+    profiles = { "cosmic", "system" }, env = { "PATH", "TMPDIR" }, loopback = { "127.0.0.1" }, timeout = 120,
+    grants = { { path = "testdata", letters = "r" }, { path = "o/bin", letters = "rx" }, { calls = "nest" }, { calls = "fork" } },
+  }))
+  local handed = test_inputs.as_read(policy)
+  local read, why = declared('Test.policy { profiles = { "cosmic", "system" }, env = { "PATH", "TMPDIR" }, ' ..
+      'loopback = { "127.0.0.1" }, timeout = 120, ' ..
+      'grants = { { path = "testdata", letters = "r" }, { path = "o/bin", letters = "rx" }, { calls = "nest" }, { calls = "fork" } } }')
+  assert(read ~= nil, why)
+  read.place = nil
+  local as_handed, as_read = Json.encode_any(handed)!, Json.encode_any(read)!
+  assert(as_handed == as_read, as_handed .. "\nis not\n" .. as_read)
 end
 
 --- What a policy cannot say as a `needs` is refused, naming the line and

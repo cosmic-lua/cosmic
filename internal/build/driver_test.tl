@@ -23,13 +23,13 @@ local function nothing(_file: string): boolean
 end
 
 --- A build over `files` (pairs of a path and its text, in the new grammar) with the small library of the checker's tests as
---- its globals.
-local function build_of(files: {{string}}): Driver.Build, Driver.Index
+--- its globals, of a project outside cosmic's tree where `project`.
+local function build_of(files: {{string}}, project?: boolean): Driver.Build, Driver.Index
   local index = Driver.index(files, nothing)
   local build = Driver.new({
     globals = { Driver.declarations("std", "std.d.tl", Programs.library, {}) },
     adjust = nil, external = { "cosmic.sys" },
-    types = true,
+    types = true, project = project,
     meant = TreeProgram.meant(index, true),
   })
   build:provide(Driver.files(index))
@@ -427,6 +427,18 @@ local function test_a_project_is_held_by_no_marker()
   for _, line in ipairs(told) do
     assert(not line:find("marker", 1, true), "no marker to add in a project: " .. line)
   end
+end
+
+--- What a marker lets stand keeps its type, so a wrong use of it is an error of its own; a project's marker lets nothing
+--- stand, so there one mistake stays one error.
+local function test_a_marked_error_hides_no_later_one_but_in_a_project()
+  local files = { { "m.tl", "local m: {string: integer} = {}\nlocal a = m.b -- checked: map_field\nlocal c: string = a\nreturn c\n" } }
+  local function codes(build: Driver.Build): string
+    return codes_of(assert(build:result("m", true)).errors)
+  end
+  local tree, outside = codes((build_of(files))), codes((build_of(files, true)))
+  assert(tree == "map_field not_assignable", tree)
+  assert(outside == "map_field", outside)
 end
 
 local function test_an_error_of_a_free_code_is_not_refused_in_its_stage_alone()
