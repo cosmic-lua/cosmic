@@ -262,6 +262,6 @@ local function test_nest_refuses_the_runtimes_own_descriptors_rather_than_raisin
   if handle ~= nil then
     local _, _ = handle:close()
   end
-  assert(handle == nil and why.message:find("retains of its own", 1, true) ~= nil and -- checked: or_mix
-      why.message:find("nest", 1, true), tostring(why))
+  assert(handle == nil and why.message:find("retains of its own", 1, true) ~= nil and
+      why.message:find("nest", 1, true) ~= nil, tostring(why))
 end

@@ -1,6 +1,8 @@
+local type Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local GithubApi = require("ci.github_api")
 local GithubApiFake = require("ci.github_api_fake")
+local type Http = require("cosmic.http")
 local Json = require("cosmic.json")
 local ZigCopy = require("ci.zig_copy")
 
@@ -22,18 +24,14 @@ local function context(tmp: string, log: mut {string}, answers: {string:GithubAp
     end
     return answers[method .. " " .. path]
   end, "repos/o/r")
-  local client: GithubApi.Client = {
-    base = fake.client.base, fetch = fake.client.fetch,
-    upload_origin = "https://uploads.test:443", upload_path = "",
-    send = function(request: GithubApi.Request): GithubApi.Reply?, string
-      local name = request.url:match("^https://uploads%.test/repos/o/r/releases/7/assets%?name=(.*)$")
-      if name == nil then return fake.client.send(request) end
-      local line = "upload " .. name .. " " .. (request.body or "")
-      log[#log + 1] = line
-      return answers["upload " .. name] or GithubApiFake.reply("{}", 201), ""
-    end,
-  }
-  return { client = client, repository = "o/r", pin = PIN, temp = tmp,
+  fake.client.request = function(_method: string, url: string, opts: Http.RequestOptions): (Http.Reply) | (nil, Failure)
+    local name = assert(url:match("^https://uploads%.test/repos/o/r/releases/7/assets%?name=(.*)$"), url)
+    local bytes = opts.body
+    local line = "upload " .. name .. " " .. (if bytes is string then bytes else "" end)
+    log[#log + 1] = line
+    return answers["upload " .. name] or GithubApiFake.reply(GithubApiFake.asset(name), 201)
+  end
+  return { client = fake.client, repository = "o/r", pin = PIN, temp = tmp,
     download = function(url: string, path: string, sha256: string): string
       local line = "download " .. url .. " " .. sha256:sub(1, 1)
       log[#log + 1] = line
@@ -44,8 +42,7 @@ end
 
 --- GitHub's answer for release 7, with `assets` as its JSON list.
 local function release(assets: string, status?: integer): GithubApi.Reply
-  return GithubApiFake.reply('{"id":7,"upload_url":"https://uploads.test/repos/o/r/releases/7/assets{?name,label}",' ..
-      '"assets":[' .. assets .. "]}", status)
+  return GithubApiFake.reply('{"id":7,"assets":[' .. assets .. "]}", status)
 end
 
 local MADE <const> = release("", 201)
@@ -115,7 +112,7 @@ local function test_a_failed_upload_deletes_the_draft(tmp: string)
   local log: mut {string} = {}
   local ok, why = pcall(ZigCopy.publish, context(tmp, log, { ["POST /releases"] = MADE,
     ["upload zig-aarch64-macos-0.17.1.tar.xz"] = GithubApiFake.reply('{"message":"no room"}', 500) }))
-  assert(not ok and tostring(why):find("HTTP 500: no room", 1, true) ~= nil, tostring(why))
+  assert(not ok and tostring(why):find("status 500, no room", 1, true) ~= nil, tostring(why))
   assert(tostring(why):find("; the draft is left: DELETE repos/o/r/releases/7: HTTP 404", 1, true) ~= nil, tostring(why))
   assert(log[#log] == "DELETE /releases/7", table.concat(log, "\n"))
   ok, why = pcall(ZigCopy.publish, context(tmp, log, { ["POST /releases"] = MADE, ["GET /releases/7"] = release(LINUX),

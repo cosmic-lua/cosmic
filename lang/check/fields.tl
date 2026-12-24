@@ -311,7 +311,7 @@ function Fields.member_read(ctx: Ctx, node: Ast.Node, t: Type, name: string): Ty
         takes_receiver(ctx, t.decl, first.type) then
       -- The implementation depends on the receiver, which agreement fixes to the implementing type: read as a value, it
       -- would be called with another implementer.
-      local receiver = (node.kind == "Field") and text_of(ctx, node.object) or "v" -- checked: and_ternary
+      local receiver = if node.kind == "Field" then text_of(ctx, node.object) else "v" end
       local fix = "call it as `" .. receiver .. ":" .. name .. "(...)`"
       if nilable(first.type) then
         -- An optional method is there or not: a call needs the test of the place first, which narrows it.
@@ -399,7 +399,7 @@ function Fields.member_read(ctx: Ctx, node: Ast.Node, t: Type, name: string): Ty
     return first.type
   elseif (t.tag == "var") then
     local scope = ctx.bounds[#ctx.bounds - t.depth]
-    local parameter = scope ~= nil and scope[t.index + 1] or nil -- checked: and_ternary
+    local parameter = if scope ~= nil then scope[t.index + 1] else nil end
     local bounds = if parameter ~= nil then parameter.bounds else nil end
     if bounds ~= nil then
       -- `T is A & B` has the fields of each: the first bound that declares one gives it.

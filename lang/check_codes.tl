@@ -777,8 +777,9 @@ Codes.catalog = {
     code = "sql_column", rule = "SQL on a handle of a schema is read",
     why = "a row read from SQL on a handle of a schema has the columns the SQL gives, each of the type its table " ..
       "declares, so a read past the last column, or a read that raises on every cell of the declared type (`text` of an " ..
-      "`INTEGER` column), fails when it runs, and is found where it is written",
-    fix = "read a column the SQL gives with the read of its declared type: <what>",
+      "`INTEGER` column), fails when it runs, and is found where it is written. So is a read of a column that may be NULL, " ..
+      "on which every read raises, in a program that tests nowhere if it is",
+    fix = "read a column the SQL gives with the read of its declared type: <what>, after `row:null(<n>)` where it may be NULL",
   },
   {
     code = "paren_is", rule = "narrowing declarations",

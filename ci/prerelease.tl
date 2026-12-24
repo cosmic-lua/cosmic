@@ -807,7 +807,6 @@ end
 local record ReleaseView
   prerelease?: any
   draft?: any
-  upload_url?: any
   assets?: {AssetRow}
 end
 local RELEASE_VIEW <const> = Shape.record_of("ReleaseView")
@@ -864,15 +863,9 @@ local function resumed(p: Prerelease.Publish, release: integer): ReleaseView
   return if deleted == 0 then state else view(p, release) end
 end
 
--- Not verified against a live release: that GitHub responds to an asset
--- request made as bytes with a redirect to a signed URL on another host
--- (or the bytes themselves, which `download` also takes), and that the
--- uploads host takes a body of ~17 MB sent without `Expect`.
-
 --- Downloads the asset `name`, whose id is `id`, into `destination`.
 local function download(p: Prerelease.Publish, id: integer, name: string, destination: string)
-  local ok, why = GithubApi.download(p.client, "repos/" .. p.repository ..
-      "/releases/assets/" .. tostring(id), destination .. "/" .. name, "application/octet-stream")
+  local ok, why = GithubApi.download(p.client, p.repository, id, name, destination .. "/" .. name)
   assert(ok, why)
 end
 
@@ -1081,8 +1074,6 @@ function Prerelease.publish(p: Prerelease.Publish): string
     verify_tag(p)
   end
   local state = resumed(p, release)
-  local upload_url = state.upload_url
-  assert(upload_url is string, tag .. " names no upload URL")
   -- Resume an interrupted draft by accepting only identical existing
   -- assets. source.json may name an earlier successful run for this SHA.
   local existing: mut {string:boolean} = {}
@@ -1100,7 +1091,7 @@ function Prerelease.publish(p: Prerelease.Publish): string
   end
   for _, name in ipairs(ASSETS) do
     if existing[name] ~= true then
-      local uploaded, trouble = GithubApi.upload(p.client, upload_url, name,
+      local uploaded, trouble = GithubApi.upload(p.client, p.repository, release, name,
         read(p.release .. "/" .. name), asset_types[name])
       assert(uploaded, tag .. ": " .. trouble)
     end
@@ -1281,8 +1272,6 @@ function Prerelease.publish_vendor_libs(p: Prerelease.Publish, dir: string): str
     verify_tag(p)
   end
   local state = resumed(p, release)
-  local upload_url = state.upload_url
-  assert(upload_url is string, tag .. " names no upload URL")
   local existing: mut {string:boolean} = {}
   local names, asset_ids = assets_of(state)
   for _, name in ipairs(names) do
@@ -1298,7 +1287,7 @@ function Prerelease.publish_vendor_libs(p: Prerelease.Publish, dir: string): str
   end
   for _, name in ipairs(assets.names) do
     if existing[name] ~= true then
-      local uploaded, trouble = GithubApi.upload(p.client, upload_url, name, read(dir .. "/" .. name),
+      local uploaded, trouble = GithubApi.upload(p.client, p.repository, release, name, read(dir .. "/" .. name),
         if name == vendor_pin then "text/plain" else "application/octet-stream" end)
       assert(uploaded, tag .. ": " .. trouble)
     end

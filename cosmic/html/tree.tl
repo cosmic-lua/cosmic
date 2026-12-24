@@ -118,6 +118,8 @@ local type Document = HtmlTree.Document
 local STEPS <const> = 1000000
 local STEPS_A_BYTE <const> = 10
 local STEPS_AGAIN <const> = 10
+--- The bytes of a name or a value that take about as long to compare as a step.
+local BYTES_A_STEP <const> = 256
 
 --- The words of `text` by themselves in lower case.
 local function by_lower(text: string): {string: string}
@@ -652,8 +654,11 @@ local class Builder
   function same_attributes(self, a: {string: string}, b: {string: string}): boolean
     local more = 0
     for name, value in pairs(a) do
-      self.left = self.left - 1
-      if b[name] ~= value then return false end
+      local other = b[name]
+      self.left = self.left - 1 - #name // BYTES_A_STEP
+      if other == nil or #other ~= #value then return false end
+      self.left = self.left - #value // BYTES_A_STEP
+      if other ~= value then return false end
       more = more + 1
     end
     for _ in pairs(b) do
@@ -758,8 +763,9 @@ local class Builder
   --- Any other end tag in a page's body.
   function end_plain(self, name: string)
     local stack = self.stack
+    local cost = 1 + #name // BYTES_A_STEP
     for i = #stack, 2, -1 do
-      self.left = self.left - 1
+      self.left = self.left - cost
       local entry = stack[i]!
       if entry.html and entry.name == name then
         self:imply(name)
@@ -1653,8 +1659,9 @@ local class Builder
     end
     local stack = self.stack
     if #stack == 1 then return end
+    local cost = 1 + #name // BYTES_A_STEP
     for i = #stack, 1, -1 do
-      self.left = self.left - 1
+      self.left = self.left - cost
       local entry = stack[i]!
       if entry.html then
         self:finish(name)

@@ -313,7 +313,8 @@ local function start_confined(probe: string, args: {string}, output: integer,
     stdout = output, stderr = output,
     sandbox = { unveil = root_fixture.of { reads = probe_reads(probe) }, offline = online ~= true } })
   if pid ~= nil then return pid end
-  refused("unveiling", trouble, errno) -- checked: missing_return
+  refused("unveiling", trouble, errno)
+  error("a refused unveiling skips the test")
 end
 
 --- Runs the case `args` as [`start_confined`] starts it, its output in `tmp`: its
