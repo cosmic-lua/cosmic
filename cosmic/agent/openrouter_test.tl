@@ -1034,7 +1034,9 @@ local function test_a_conversation_is_summed_up_before_its_model_costs_more()
   local function requests(steps: {integer}, replies: {string}): {string}
     local bodies: mut {string} = {}
     local s = Agent.new({ provider = OpenRouter.provider, model = "x/y", effort = "low", base_url = "https://or.test",
-      sign = function(): ({string: string}) | (nil, Failure) return { authorization = "Bearer k" } end, system = "sys",
+      sign = function(): ({string: string}) | (nil, Failure)
+        return { authorization = "Bearer k" }
+      end, system = "sys",
       cwd = "/", tools = {}, send = function(url: string, opts: Http.OpenOptions): (Agent.Reply) | (nil, Failure)
         if url:sub(-10) == "/endpoints" then
           return { status = 200, headers = {}, body = Stream.from_string(priced(steps)) }
