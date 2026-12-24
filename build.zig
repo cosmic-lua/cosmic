@@ -492,6 +492,11 @@ pub fn build(b: *std.Build) void {
         "boot-cores",
         "which release cores the tool of boot or sanitized carries: host (default) or all",
     ) orelse .host;
+    const address_sanitizer = b.option(
+        []const u8,
+        "address-sanitizer",
+        "build sanitized's core with AddressSanitizer too, on the runtime at this absolute path (.github/scripts/address-sanitizer.sh)",
+    );
     const portable_hook_cores = b.step(
         "portable-hook-cores",
         "build release and retained-artifact test fixture cores",
@@ -687,7 +692,7 @@ pub fn build(b: *std.Build) void {
             prebuiltVendor(b, prebuilt_dir.?)
         else
             compiled);
-        const exe = observedCore(b, mapper, cores, t, release_configuration, resolved, sources, vendor);
+        const exe = observedCore(b, mapper, cores, t, release_configuration, resolved, sources, vendor, null);
         const out = b.addInstallFile(
             exe.getEmittedBin(),
             b.fmt("core/{s}/cosmic-core", .{t.name}),
@@ -745,6 +750,8 @@ pub fn build(b: *std.Build) void {
     // -831.56112555875472 on a glibc checked core, -831.5611255587545 on
     // the release and musl ones); and every runner of one architecture,
     // glibc or musl, builds its checked core for the same target.
+    // Under `-Daddress-sanitizer` it is linked against glibc and runs on
+    // the host's ([`addressTarget`]), and none of this holds for it.
     //
     // What that gave up is what glibc's headers carried, which musl's do
     // not and zig adds nothing to: `__nonnull` on their declarations
@@ -780,9 +787,11 @@ pub fn build(b: *std.Build) void {
     closureChecks(b, closures, sources);
     sanitized.dependOn(closures);
     const checked_target = hostTarget(b);
-    const checked_host = baselineTarget(b, checked_target.query);
-    const checked_vendor = vendor_libs.emitted(b, vendor_libs.vendorLibraries(b, checked_target, sanitized_configuration, checked_host, vendor_sources));
-    const checked = observedCore(b, mapper, sanitized, checked_target, sanitized_configuration, checked_host, sources, checked_vendor);
+    const checked_host = baselineTarget(b, if (address_sanitizer == null) checked_target.query else addressTarget(checked_target.query));
+    const checked_libraries = vendor_libs.vendorLibraries(b, checked_target, sanitized_configuration, checked_host, vendor_sources);
+    if (address_sanitizer != null) for (checked_libraries) |library| checkAddresses(b, library.root_module, vendor_sources.config);
+    const checked_vendor = vendor_libs.emitted(b, checked_libraries);
+    const checked = observedCore(b, mapper, sanitized, checked_target, sanitized_configuration, checked_host, sources, checked_vendor, address_sanitizer);
     const checked_install = b.addInstallFile(
         checked.getEmittedBin(),
         "sanitized/cosmic-core",
@@ -1115,7 +1124,7 @@ const closure_checked = [_][]const u8{
 /// for each target a core ships for (their `#if` branches keep different
 /// includes) and with the checked core's defines, over every C file a core
 /// is built from. None is zig's native target: that takes the build
-/// machine's libc, which no core links.
+/// machine's libc, whose headers no core is compiled with.
 ///
 /// Both steps are cached, for each checkout: the compiler runs at the tree's
 /// root and is given paths under it, so its list names no checkout, but
@@ -1191,7 +1200,8 @@ const Sources = struct {
 /// and its debug information, which [`core/coverage_map.zig`] reads to write
 /// the table, then linked again carrying it. The table is indexed by block,
 /// so it is only true of a second link holding the first's blocks in the
-/// first's order; `checks` gains the step that holds it to that.
+/// first's order; `checks` gains the step that holds it to that. With
+/// `address_sanitizer`, its runtime's path, both links check addresses.
 fn observedCore(
     b: *std.Build,
     mapper: *std.Build.Step.Compile,
@@ -1201,19 +1211,80 @@ fn observedCore(
     target: std.Build.ResolvedTarget,
     sources: Sources,
     vendor: []const std.Build.LazyPath,
+    address_sanitizer: ?[]const u8,
 ) *std.Build.Step.Compile {
     const first = core(b, target_record, configuration, target, sources, vendor, false, .first_link);
+    if (address_sanitizer) |runtime| linkAddressSanitizer(b, first, runtime, sources.vendored.config);
     const write_map = b.addRunArtifact(mapper);
     write_map.addArg("write");
     write_map.addFileArg2(first.getEmittedBin(), .{});
     const map = write_map.addOutputFileArg2("coverage_map.c", .{});
     const second = core(b, target_record, configuration, target, sources, vendor, false, .{ .map = map });
+    if (address_sanitizer) |runtime| linkAddressSanitizer(b, second, runtime, sources.vendored.config);
     const check_map = b.addRunArtifact(mapper);
     check_map.addArg("check");
     check_map.addFileArg2(first.getEmittedBin(), .{});
     check_map.addFileArg2(second.getEmittedBin(), .{});
     checks.dependOn(&check_map.step);
     return second;
+}
+
+/// The target of a checked core under AddressSanitizer (`-Daddress-sanitizer`).
+/// zig compiles C for it but has no runtime for it, and the one clang ships
+/// is built for glibc, whose malloc it replaces: so this core is linked
+/// against glibc, where every other Linux core is static musl.
+fn addressTarget(query: std.Target.Query) std.Target.Query {
+    if (query.os_tag != .linux) @panic("-Daddress-sanitizer builds a Linux core alone");
+    var glibc = query;
+    glibc.abi = .gnu;
+    glibc.glibc_version = .{ .major = 2, .minor = 39, .patch = 0 };
+    return glibc;
+}
+
+/// Has every C file of `mod`, a part of the checked core, check the memory
+/// it reads and writes. These go past `vendor_libs.harden`'s flags, so they
+/// are added after it, and here, since an edit to vendor_libs.zig compiles
+/// every release library again.
+fn checkAddresses(b: *std.Build, mod: *std.Build.Module, config: vendor_libs.ConfigHeaders) void {
+    // core/checked-libc/ wraps musl's headers. glibc's own mark their
+    // arguments nonnull.
+    const checked_libc = config.checked_libc.generated.index;
+    var kept: usize = 0;
+    for (mod.include_dirs.items) |dir| {
+        if (dir == .path and dir.path == .generated and dir.path.generated.index == checked_libc) continue;
+        mod.include_dirs.items[kept] = dir;
+        kept += 1;
+    }
+    mod.include_dirs.shrinkRetainingCapacity(kept);
+    // A fortified copy checks the object it writes alone, and by a call the
+    // runtime does not see. mimalloc is linked for the calls the core makes
+    // to it by name, and is not malloc: the runtime's is. SQLite's lookaside
+    // and the first pages of its page cache are slots of one block, whose
+    // ends the runtime does not know.
+    const unfortified = [_][]const u8{"-U_FORTIFY_SOURCE"};
+    const checked = unfortified ++ [_][]const u8{ "-fsanitize=address", "-fno-omit-frame-pointer", "-DSQLITE_DEFAULT_LOOKASIDE=0,0", "-DSQLITE_DEFAULT_PCACHE_INITSZ=0" };
+    const mimalloc = unfortified ++ [_][]const u8{ "-UMI_MALLOC_OVERRIDE", "-UMI_LIBC_MUSL" };
+    for (mod.link_objects.items) |object| switch (object) {
+        .c_source_file => |file| file.flags = std.mem.concat(b.allocator, []const u8, &.{ file.flags, &checked }) catch @panic("OOM"),
+        .c_source_files => |files| {
+            const allocator = files.files.len == 1 and std.mem.eql(u8, files.files[0], "static.c");
+            files.flags = std.mem.concat(b.allocator, []const u8, &.{ files.flags, if (allocator) &mimalloc else &checked }) catch @panic("OOM");
+        },
+        else => {},
+    };
+}
+
+/// [`checkAddresses`] of a core, linked with AddressSanitizer's `runtime`.
+fn linkAddressSanitizer(b: *std.Build, exe: *std.Build.Step.Compile, runtime: []const u8, config: vendor_libs.ConfigHeaders) void {
+    const mod = exe.root_module;
+    checkAddresses(b, mod, config);
+    // glibc's <poll.h> names it under _GNU_SOURCE alone.
+    mod.addCMacro("POLLMSG", "0x400");
+    mod.addObjectFile(.{ .cwd_relative = runtime });
+    mod.linkSystemLibrary("unwind", .{});
+    // glibc's own calls to malloc, free and the rest reach the runtime's
+    // only where the core exports them.
+    exe.rdynamic = true;
 }
 
 /// A step that runs the zig that runs this build with `words`, keyed by
@@ -1562,9 +1633,9 @@ fn hostTarget(b: *std.Build) Target {
         // The shipped target this host runs: the one the bridge boots
         // with, and the one the checked core is built for. The host's ABI
         // is not matched: it names only the libc the build machine has
-        // (gnu on a glibc runner, musl on Alpine, none on macOS), which no
-        // core links, and every shipped Linux core is static musl, which
-        // runs on either libc's host.
+        // (gnu on a glibc runner, musl on Alpine, none on macOS), and every
+        // shipped Linux core is static musl, which runs on either libc's
+        // host.
         if (target.query.os_tag == host.os.tag and
             target.query.cpu_arch == host.cpu.arch) return target;
     }

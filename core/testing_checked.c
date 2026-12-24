@@ -552,3 +552,23 @@ int cosmic_open_testing (lua_State *L) {
   lua_setfield(L, -2, "configuration");
   return 1;
 }
+
+#if __has_feature(address_sanitizer)
+/* AddressSanitizer's options, compiled in because a test's worker has none
+ * of the runner's ASAN_OPTIONS. Leaks are the counted heap's to see. The rest
+ * keeps a whole report in the end of a worker's output that `cosmic test`
+ * shows, 4096 bytes. */
+const char *__asan_default_options (void);
+const char *__asan_default_options (void) {
+  return "detect_leaks=0:allocator_may_return_null=1:print_legend=0:malloc_context_size=6:"
+         "stack_trace_format='#%n %f:%l'";
+}
+
+/* The runtime brings its own handlers of undefined behavior, which replace
+ * zig's. Zig's end the program. These print and go on, unless
+ * `halt_on_error` is set. */
+const char *__ubsan_default_options (void);
+const char *__ubsan_default_options (void) {
+  return "halt_on_error=1:print_stacktrace=1";
+}
+#endif
