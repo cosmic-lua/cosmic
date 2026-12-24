@@ -8,8 +8,8 @@
 --- depth (`cosmic help tailscale file get`), as do `cosmic <verb>
 --- <subcommand>... --help` and `cosmic <verb> help <subcommand>...`.
 ---
---- Help keeps within the terminal's width where that is below 80
---- columns, and `COLUMNS` names another width.
+--- `cosmic help` keeps within the terminal's width where that is below
+--- 80 columns, and `COLUMNS` names another width.
 --- @public
 
 local Flags = require("cosmic.flags")

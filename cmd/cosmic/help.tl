@@ -58,11 +58,11 @@ local page_width <const> = 80
 local help_width <const> = 70
 
 --- The columns that the reader has, at most [`page_width`], for help to keep within: what `COLUMNS` says, which goes
---- before the terminal's own word as POSIX has it, else the terminal's width, else [`page_width`]. A width too small
---- to set text in counts as 20.
+--- before the terminal's own word as POSIX has it, else the terminal's width, else [`page_width`]. One below 1 says
+--- nothing, and one too small to set text in counts as 20.
 local function reader_width(): integer
   local width = math.tointeger(tonumber(Env.get("COLUMNS") or ""))
-  if width == nil and Proc.tty(Fs.stdout.fd) then
+  if (width == nil or width < 1) and Proc.tty(Fs.stdout.fd) then
     local size, _ = sys.winsize(Fs.stdout.fd)
     if size ~= nil then width = size.columns end
   end
@@ -239,7 +239,7 @@ local function spec_notes(verb: string, spec: verb_spec.Spec?, width: integer): 
   end
   local paragraphs: mut {string} = {}
   if verb == "fix" then
-    paragraphs[1] = fix_layout
+    paragraphs[1] = if width < page_width then reflow.text(fix_layout, wide) else fix_layout end
   end
   local exits = spec.exits
   if exits ~= nil then

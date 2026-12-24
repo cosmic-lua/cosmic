@@ -660,15 +660,16 @@ local function test_a_run_held_to_no_checkout_loads_no_reboot(tmp: string)
 end
 
 --- Help keeps within a narrow terminal: its prose, its lists and its options. Only a usage, a command and an example,
---- which are typed as they stand, may be wider; a wide terminal changes nothing.
+--- which are typed as they stand, may be wider, and the list inside a list that `fix` has; a wide terminal changes nothing.
 local function test_help_keeps_within_a_narrow_terminal(tmp: string)
-  for _, words in ipairs({ { "help" }, { "help", "exit" }, { "help", "hash" }, { "help", "archive", "create" } }) do
+  for _, words in ipairs({ { "help" }, { "help", "exit" }, { "help", "hash" }, { "help", "fix" }, { "help", "archive", "create" } }) do
     local wide = invoke.run(words, { cwd = tmp, env = {} })
     assert(wide.code == 0 and invoke.run(words, { cwd = tmp, env = { COLUMNS = "200" } }).stdout == wide.stdout)
     local ran = invoke.run(words, { cwd = tmp, env = { COLUMNS = "42" } })
     assert(ran.code == 0, ran.stderr)
     for line in ran.stdout:gmatch("[^\n]+") do
-      assert(#line <= 42 or line:find("^  %S") ~= nil or line:find("^usage: ") ~= nil, line)
+      assert(#line <= 42 or line:find("^  %S") ~= nil or line:find("^usage: ") ~= nil or
+          (words[2] == "fix" and line:find("^    ") ~= nil), line)
     end
     -- Nothing is lost on the way.
     assert(ran.stdout:gsub("%s+", "") == wide.stdout:gsub("%s+", ""), ran.stdout)
