@@ -1,7 +1,7 @@
 /* The C of core/tags.wuffs, which core/tags.c includes: do not edit it;
  * [`bin/wuffs-parsers`] writes it again.
  * wuffs-c 0.4.0-alpha.13
- * sha256 30b816cabe27cee8a9b55a8e359dc15e78ed8654f90cc16e877442b92a9bfb30 */
+ * sha256 8f3d86fe96612e21c726766356f97e4f5f81326dfc00c876150e641cc777b529 */
 
 #pragma clang system_header
 

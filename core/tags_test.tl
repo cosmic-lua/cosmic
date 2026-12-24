@@ -175,8 +175,8 @@ local function test_only_its_own_end_tag_ends_raw_text()
   assert(raw.next("", 1, "data", "") == nil and raw.next("a", 2, "data", "") == nil and raw.next("a", 9, "data", "") == nil)
 end
 
---- What html5lib's cases do not hold: CDATA sections where a tree reads foreign elements, NULs, and the two targets of an
---- instruction that start with "xml".
+--- What html5lib's cases do not hold: the text of foreign elements, a NUL in an instruction, and the two targets that no
+--- instruction has, "xml" and "xml-stylesheet".
 local function test_sections_and_instructions()
   local function read(text: string, mode: raw.Mode): string
     local kind, after, name, _, _, data = raw.next(text, 1, mode, "")
@@ -192,6 +192,8 @@ local function test_sections_and_instructions()
     { "a\0b", "foreign", 'text 4 "a\\0b" nil' },
     { "</>a", "data", 'text 4 "" nil' },
     { "<?a x\0y>", "data", 'instruction 9 "a" x\0y' },
+    { "<?xml a?>", "data", 'comment 10 "?xml a?" nil' },
+    { "<?XML-StyleSheet a?>", "data", 'comment 21 "?XML-StyleSheet a?" nil' },
     { "<?xml-stylesheet a?>", "data", 'comment 21 "?xml-stylesheet a?" nil' },
     { "<?xml-stylesheets a?>", "data", 'instruction 22 "xml-stylesheets" a' },
     { "<?a", "data", "nothing" },
