@@ -317,7 +317,7 @@ function Body.read(self: Body, max_bytes?: integer): (string | false) | (nil, Fa
     self.pending = self.prologue
     self.prologue = ""
   end
-  local beat_at = if self.heartbeat_ns > 0 then Clock.monotonic_ns() + self.heartbeat_ns else nil end
+  local beat_at = Clock.deadline(if self.heartbeat_ns > 0 then self.heartbeat_ns else nil end)
   while self.pending == "" do
     local timeout = Clock.left(beat_at)
     local self_deadline = self.deadline
@@ -448,7 +448,7 @@ local function event_stream(req: Types.Request, source: Sse.EventSource,
     prologue = prologue, read = Body.read, close = Body.close,
   }
   local max_age_ns = given.max_age_ns
-  if max_age_ns ~= nil then body.deadline = Clock.monotonic_ns() + max_age_ns end
+  body.deadline = Clock.deadline(max_age_ns)
   body.guard = Defer.new(function()
     if body.waiting then
       body.waiting = false

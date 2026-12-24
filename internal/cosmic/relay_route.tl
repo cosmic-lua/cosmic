@@ -145,7 +145,7 @@ local class Ends is Stream.Duplex
 
   function write(self, data: string): (true) | (nil, Failure)
     local limit = self.limit
-    local deadline: integer? = if limit ~= nil then Clock.monotonic_ns() + limit else nil end
+    local deadline = Clock.deadline(limit)
     local from = 1
     while from <= #data do
       if not self.open then return nil, Failure.of_words("route: the end is closed") end
