@@ -608,7 +608,7 @@ end
 --- deflater, whenever an allocation fails: a refusal raises or returns
 --- nil and a message, and leaves no block behind.
 local function test_compress_leaves_nothing_whenever_an_allocation_fails()
-  local function packed(format: Compress.EncodeFormat): string
+  local function packed(format: Compress.Format): string
     local encoder = assert(Compress.encoder(format))
     return assert(encoder:update(hello)) .. assert(encoder:finish())
   end
@@ -643,12 +643,15 @@ local function test_compress_leaves_nothing_whenever_an_allocation_fails()
     assert(#out > 0)
   end)
   assert_c_heap(bytes, blocks, "deflating under refusal")
-  ended = ended + AllocationFixture.under_every_failure(function()
-    local encoder = assert(Compress.encoder("zstd"))
-    local out = assert(encoder:update(string.rep(hello, 64))) .. assert(encoder:finish())
-    assert(#out > 0)
-  end)
-  assert_c_heap(bytes, blocks, "zstd encoding under refusal")
+  local encoders: {Compress.Format} = { "zstd", "xz", "bz2" }
+  for _, format in ipairs(encoders) do
+    ended = ended + AllocationFixture.under_every_failure(function()
+      local encoder = assert(Compress.encoder(format, { level = 1 }))
+      local out = assert(encoder:update(string.rep(hello, 64))) .. assert(encoder:finish())
+      assert(#out > 0)
+    end)
+    assert_c_heap(bytes, blocks, format .. " encoding under refusal")
+  end
   assert(ended > 0, "decoding allocates")
 end
 

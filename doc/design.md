@@ -269,10 +269,10 @@ native, per target:
 - sha1dc for SHA-1 with collision detection, as git names objects.
 - Wuffs to read deflate, zlib, xz, bzip2, PNG and JPEG and to hash
   CRC-32. its C is generated from a language whose compiler proves that
-  no index leaves its bounds. it has no encoders, so nothing writes xz
-  or bzip2.
-- the core's own deflate compressor ([`core/deflate.c`]), which writes
-  zlib, gzip, zip and PNG.
+  no index leaves its bounds. it has no encoders.
+- the core's own compressors: deflate ([`core/deflate.c`]), which writes
+  zlib, gzip, zip and PNG, xz ([`core/xz.c`]) and bzip2
+  ([`core/bzip2.c`]).
 - zstd both ways, and yyjson for JSON.
 - mimalloc as the Linux cores' malloc: zig's libc malloc keeps every
   page it has used, and mimalloc returns freed pages to the kernel.
@@ -2121,7 +2121,9 @@ with the status `proposed`.
 [`ci/place_tree.tl`]: ../ci/place_tree.tl
 [`core/bigint.c`]: ../core/bigint.c
 [`core/bridge.lua`]: ../core/bridge.lua
+[`core/bzip2.c`]: ../core/bzip2.c
 [`core/deflate.c`]: ../core/deflate.c
+[`core/xz.c`]: ../core/xz.c
 [`core/trust.c`]: ../core/trust.c
 [`core/unzstd.c`]: ../core/unzstd.c
 [`core/process.h`]: ../core/process.h
