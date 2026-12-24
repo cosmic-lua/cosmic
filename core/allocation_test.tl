@@ -1334,13 +1334,13 @@ local function test_json_leaves_nothing_whenever_an_allocation_fails()
   assert_c_heap(bytes, blocks, "JSON under refusal")
 end
 
---- A parser holds expat's state, and the character data it has not yet
---- put in an event, on the C heap, and appends each event under
---- `lua_pcall`; a refusal anywhere, Lua's, expat's or the text buffer's,
---- raises or returns nil and a message, and leaves nothing behind.
+--- A parser holds the text it has not read, the elements that are open and
+--- the character data that is not in an event yet on the C heap, and reads
+--- under `lua_pcall`; a refusal anywhere, Lua's or the C heap's, raises or
+--- returns nil and a message, and leaves nothing behind.
 local function test_xml_leaves_nothing_whenever_an_allocation_fails()
-  local text = '<!DOCTYPE r [<!ENTITY e "entity">]><r xmlns:x="urn:x" x:k="v">' ..
-    string.rep("text &e; ", 40) .. '<!-- c --><?pi data?><x:i a="1"/></r>'
+  local text = '<?xml version="1.0" encoding="ISO-8859-1"?><r xmlns:x="urn:x" x:k="v&amp;">' ..
+    string.rep("text &lt; ", 40) .. '<!-- c --><?pi data?><x:i a="1"/></r>'
   collectgarbage("collect")
   local bytes, blocks = testing.c_heap()
   local ended = AllocationFixture.under_every_failure(function()

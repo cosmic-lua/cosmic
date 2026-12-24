@@ -6,14 +6,17 @@ local Xml = require("cosmic.xml")
 --- document may hold.
 local PIECES <const>: {string} = {
   "<a>", "</a>", "<b x='1'>", "</b>", "<c/>", "<p:d xmlns:p='urn:p'>", "</p:d>", "<q:e xmlns:q='urn:q' q:k='1' xml:lang='en' j='2'/>", "text", " ", "\n",
-  "&amp;", "&#x41;", "&e;", "&bogus;", "<![CDATA[<x>]]>", "<!-- note -->", "<?pi data?>", "\u{E9}",
+  "&amp;", "&#x41;", "&bogus;", "\r", "\r\n", "&#13;", "]", "<![CDATA[<x>]]>", "<!-- note -->", "<?pi data?>", "\u{E9}",
   "<", ">", "&", "]]>", "\0", "\xff", "'", '"',
 }
 
 --- A document: an optional prolog, a root, and pieces inside it.
 local function gen_document(src: Fuzz.Source): string
   local parts: mut {string} = {}
-  if src:int(0, 2) == 0 then parts[#parts + 1] = '<!DOCTYPE r [<!ENTITY e "entity">]>' end
+  if src:int(0, 2) == 0 then
+    parts[#parts + 1] = Fuzz.pick(src, { '<?xml version="1.0"?>', '<?xml version="1.0" encoding="ISO-8859-1"?>',
+      "<!DOCTYPE r SYSTEM 'r.dtd'>", '<!DOCTYPE r PUBLIC "p" "r.dtd">\n', '<!DOCTYPE r [<!ENTITY e "entity">]>' })
+  end
   parts[#parts + 1] = "<r>"
   while Fuzz.more(src, #parts, 40) do
     local piece = if src:int(0, 9) == 0 then Fuzz.bytes(src, 4) else Fuzz.pick(src, PIECES) end
