@@ -1,4 +1,4 @@
---- The new checker's grammar for `cosmic compile` ([`cmd/cosmic/compile.tl`]): files written
+--- The checker's grammar for `cosmic compile` ([`cmd/cosmic/compile.tl`]): files written
 --- in it, lexed ([`lang.lexer`]), parsed ([`lang.parser`]), scoped ([`lang.scopes`]), lowered
 --- ([`lang.declarations`]), checked ([`lang.check`]) and written as Lua ([`lang.codegen`]), the way
 --- [`internal.build.tree_checks`] and [`lang.check_programs`] drive them, but for the files a command line
@@ -120,13 +120,12 @@ local record compile_grammar
   --- reads a test narrowed), and the tests it cannot write. The generator is told what the syntax of the text shows
   --- ([`Truthy.never_false`]) and, for a module the checker kept the types of and found no error in, what the type
   --- report shows ([`Truthy.typed`]): an `if` expression whose values are a name, a call, a field or an index that can be
-  --- neither false nor nil is then `c and a or b`. With `counted` the test of a record, an interface or a userdata is written as the fork
-  --- writes it, the test for a table (for userdata): the tree's own, which the `checked` markers hold as the checker's
-  --- `is_on_record` and let no more of, so that the program is not refused for a test the fork wrote. Without it such a test
-  --- is refused, as it is of a program that has no marker for it. With `served` the Lua is that of a build that serves every
+  --- neither false nor nil is then `c and a or b`. With `marked` the caller holds the module to its markers, so the test of
+  --- a record, an interface or a userdata, which the checker refuses as `is_on_record` where no marker is, is written as the test
+  --- for a table (for userdata). Without it such a test is refused here. With `served` the Lua is that of a build that serves every
   --- module ([`Codegen.Inputs`]'s `served`: a type import never read as a value is not loaded), as the build's compile writes
   --- it; without it, that of a file compiled alone, as `cosmic compile` does.
-  emit: function(build: Driver.Build, result: Driver.Outcome, facts?: boolean, counted?: boolean, served?: boolean): Emitted
+  emit: function(build: Driver.Build, result: Driver.Outcome, facts?: boolean, marked?: boolean, served?: boolean): Emitted
 
   --- Compiles `sources` together. The result holds one entry for each, in order. After a syntax error in
   --- any file no file has Lua and the other stages did not run. With `facts` the Lua checks the conclusions of the
@@ -153,7 +152,7 @@ local REPORTED <const> = 20
 
 --- The tests of `result` that the Lua cannot tell.
 local function untold_tests(program: Declarations.Program, result: Driver.Outcome, lowered: Declarations.Lowered,
-                            counted?: boolean): {string}
+                            marked?: boolean): {string}
   local refused: mut {string} = {}
   local library = program.globals["table"]
   Ast.walk(result.chunk.body, function(node: Ast.Node): boolean
@@ -164,9 +163,8 @@ local function untold_tests(program: Declarations.Program, result: Driver.Outcom
       local tagged = checked ~= nil and checked.tags[node.type.id] ~= nil
       if t ~= nil and (t.tag == "named") and t.decl.kind ~= "enum" and not tagged and
           not (library ~= nil and library.decl == t.decl) then
-        -- Where `counted`, the test of a record is the test for a table, as the fork writes it: the checker reports it
-        -- (`is_on_record`) and the `checked` markers hold it, so the tests the tree has are the ones this writes and no more.
-        local held = counted == true and (t.decl.kind == "record" or t.decl.kind == "interface" or t.decl.kind == "userdata")
+        -- Where `marked`, a marker holds the test of a record, which is written as the test for a table.
+        local held = marked == true and (t.decl.kind == "record" or t.decl.kind == "interface" or t.decl.kind == "userdata")
         if t.decl.kind == "class" then
           if t.decl.module ~= result.module then
             why = "the class belongs to " .. t.decl.module .. ", whose table this module cannot reach"
@@ -241,7 +239,7 @@ local function receiver_table(program: Declarations.Program, result: Driver.Outc
   return under("require(" .. string.format("%q", decl.module) .. ")", #top.names + 1), ""
 end
 
-function compile_grammar.emit(build: Driver.Build, result: Driver.Outcome, facts?: boolean, counted?: boolean, served?: boolean):
+function compile_grammar.emit(build: Driver.Build, result: Driver.Outcome, facts?: boolean, marked?: boolean, served?: boolean):
     compile_grammar.Emitted
   local checked = result.checked
   local lowered = result.lowered
@@ -249,7 +247,7 @@ function compile_grammar.emit(build: Driver.Build, result: Driver.Outcome, facts
     return { code = nil, trouble = "" }
   end
   local inputs = Codegen.inputs_of(checked, lowered)
-  local refusals = untold_tests(build.program, result, lowered, counted)
+  local refusals = untold_tests(build.program, result, lowered, marked)
   inputs.served = served
   local wrap_count, check_count = 0, 0
   if facts == true then

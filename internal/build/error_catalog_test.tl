@@ -1,4 +1,4 @@
---- Tests of [`internal.build.error_catalog`]: every code the new checker emits has a row (rule, why, fix), no row names a code
+--- Tests of [`internal.build.error_catalog`]: every code the checker emits has a row (rule, why, fix), no row names a code
 --- nothing emits, and the rows are written to the `catalog` table as `cosmic docs <code>` reads them.
 local ErrorCatalog = require("internal.build.error_catalog")
 local Errors = require("cosmic.errors")

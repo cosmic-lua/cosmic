@@ -99,7 +99,7 @@ local function test_a_notice_range_must_hold_a_line()
   assert(kind:find("none of library, data and test", 1, true), kind)
 end
 
---- The binary carries the new checker's declarations of the standard library, not tl's own source, so they are listed
+--- The binary carries the checker's declarations of the standard library, not tl's own source, so they are listed
 --- with tl as the code that is not upstream's as published.
 local function test_the_standard_librarys_declarations_are_listed_with_tl(tmp: string)
   assert(Fs.mkdirs(tmp .. "/internal/build/bom"))

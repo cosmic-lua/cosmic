@@ -1,4 +1,4 @@
---- The new checker's expressions and flow: every
+--- The checker's expressions and flow: every
 --- expression and statement of a module's bodies typed against the declarations [`lang.declarations`] lowered,
 --- by the relation of [`lang.relation`], under the facts [`lang.flow`] holds.
 ---

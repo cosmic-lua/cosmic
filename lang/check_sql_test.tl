@@ -238,6 +238,9 @@ local function test_ddl_sqlite_refuses_is_refused()
     "sql_schema", "SQLite refuses the schema's DDL")
   says('local Sqlite = require("cosmic.sqlite")\nlocal Bad <const> = Sqlite.schema("ATTACH \'x.db\' AS x")\nprint(Bad)\n',
     "sql_schema", "too many attached databases")
+  says('local Sqlite = require("cosmic.sqlite")\nlocal schema Bad "CREATE VIRTUAL TABLE temp.x ' ..
+      'USING csv(filename=\'x.csv\'); CREATE TABLE t (y)"\nprint(Sqlite, Bad)\n',
+    "sql_schema", "opens no file")
 end
 
 local function test_a_table_of_an_attached_database_is_not_read()

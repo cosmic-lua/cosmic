@@ -1,4 +1,4 @@
---- How the new checker's parser ([`lang.parser`]) reads the forms that are
+--- How the checker's parser ([`lang.parser`]) reads the forms that are
 --- nearly the grammar's and the programs that are cut short: which word is a
 --- field name, which comma ends a list, what a `|` at the start of a line
 --- is, what a missing `end` is blamed on, and the refusals that carry a

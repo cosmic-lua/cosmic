@@ -133,9 +133,9 @@ local function test_the_sandbox_holds_the_tools()
   local shown = table.concat(Policy.describe(homed, home), "\n")
   assert(shown:find("home: " .. assert(Fs.absolute(home)), 1, true) ~= nil and shown:find("rwxc  ", 1, true) ~= nil, shown)
   local off, off_why = Policy.of(dir, { mode = "off", network = false, grants = {} })
-  assert(off == nil and off_why == "")
+  assert(off == nil and tostring(off_why) == "--sandbox off has no policy")
   local bad, bad_why = Policy.of(dir, { mode = "loose", network = false, grants = {} })
-  assert(bad == nil and bad_why:find("write, read or off", 1, true) ~= nil)
+  assert(bad == nil and tostring(bad_why):find("write, read or off", 1, true) ~= nil)
 end
 
 --- In a checkout, a snippet's edit of a source the tool rebuilds itself from does not reach the next run: the
@@ -184,7 +184,7 @@ local function test_a_checkouts_rebuild_sources_are_held()
   assert(allows(all, dir .. "/core/new.c", "c") and not allows(all, dir .. "/internal/build/paths.tl", "w"))
   local beneath, why = Policy.of(dir, { mode = "write", network = false,
     grants = { { path = dir .. "/cosmic/agent", letters = "rw" } } })
-  assert(beneath == nil and why:find("grant " .. assert(Fs.absolute(dir)) .. "/cosmic itself", 1, true) ~= nil, why)
+  assert(beneath == nil and tostring(why):find("grant " .. assert(Fs.absolute(dir)) .. "/cosmic itself", 1, true) ~= nil, why)
   -- Read alone where the grant is a read.
   assert(Policy.of(dir, { mode = "write", network = false, grants = { { path = dir .. "/cosmic/agent", letters = "r" } } }))
 end
@@ -254,7 +254,7 @@ local function test_a_repository_git_finds_otherwise_is_held()
   assert(Fs.mkdirs(dangling .. "/sub"))
   assert(sys.symlink(dangling .. "/nowhere", dangling .. "/sub/.git"))
   local refused, why = Policy.of(dangling, { mode = "write", network = false, grants = {} })
-  assert(refused == nil and why:find("leads nowhere", 1, true) ~= nil, why)
+  assert(refused == nil and tostring(why):find("leads nowhere", 1, true) ~= nil, why)
 end
 
 --- What else leads git to a repository a command made: a link out of the working directory to one, names in another
@@ -354,9 +354,9 @@ local function test_what_a_command_made_is_taken_aside_after_it()
     local hidden = sweep()
     assert(#hidden == 1 and hidden[1]!:find("unlisted", 1, true) ~= nil and #sweep() == 0)
     local second, why = Policy.hold_git(dir, locks)
-    assert(second == nil and why:find("unlisted", 1, true) ~= nil, why)
+    assert(second == nil and tostring(why):find("unlisted", 1, true) ~= nil, why)
     second, why = Policy.hold_git(dir .. "/hide/x", locks)
-    assert(second == nil and why:find("rename it back", 1, true) ~= nil, why)
+    assert(second == nil and tostring(why):find("rename it back", 1, true) ~= nil, why)
     assert(Fs.mkdirs(dir .. "/hide/x/.git/hooks"))
     assert(#Policy.release_git(held) == 1 and there("hide/x/.git.refused-2"))
   end
@@ -370,7 +370,7 @@ local function test_uncap_leaves_the_repositories_of_a_directory()
   assert(Fs.mkdirs(dir .. "/old/.git"))
   assert(Fs.mkdirs(dir .. "/build/x/.git/hooks"))
   local real = assert(Fs.absolute(dir))
-  local function of(uncapped: {string}, mode?: string): Sandbox.Policy?, string
+  local function of(uncapped: {string}, mode?: string): (Sandbox.Policy) | (nil, Failure)
     return Policy.of(dir, { mode = mode or "write", network = false, grants = {}, uncapped = uncapped })
   end
   -- "later" is not there yet. What the config of one there names is not held either.
@@ -449,16 +449,16 @@ local function test_uncap_leaves_the_repositories_of_a_directory()
   end
   assert(sys.symlink("sub", dir .. "/alias"))
   local aliased, alias_why = of({ "alias/out" })
-  assert(aliased == nil and alias_why:find("goes through the link", 1, true) ~= nil, alias_why)
+  assert(aliased == nil and tostring(alias_why):find("goes through the link", 1, true) ~= nil, alias_why)
   -- What it does not take.
   for _, bad in ipairs({ ".", "..", dir, "build/../..", "none/../..", "/etc" }) do
     local refused, why = of({ bad })
-    assert(refused == nil and why:find("names no directory below", 1, true) ~= nil, bad .. ": " .. why)
+    assert(refused == nil and tostring(why):find("names no directory below", 1, true) ~= nil, bad .. ": " .. tostring(why))
     local unheld, _ = Policy.hold_git(dir, locks, nil, { bad })
     assert(unheld == nil, bad)
   end
   local read, read_why = of({ "build" }, "read")
-  assert(read == nil and read_why:find("only --sandbox write", 1, true) ~= nil, read_why)
+  assert(read == nil and tostring(read_why):find("only --sandbox write", 1, true) ~= nil, read_why)
   -- A snippet's refused write there says so.
   local told = assert(Policy.held_why(dir, "old/.git/hooks/h", Failure.system(sys.EACCES)))
   assert(told:find("--uncap " .. real .. "/old", 1, true) ~= nil, told)
@@ -466,8 +466,8 @@ local function test_uncap_leaves_the_repositories_of_a_directory()
   -- What no sandbox can hold: a dangling link, a .git naming what cannot be read, and too many.
   local function refused_without(name: string, want: string)
     local refused, why = of({})
-    assert(refused == nil and why:find(want, 1, true) ~= nil and why:find("--uncap", 1, true) ~= nil and
-        why:find("--sandbox off", 1, true) == nil, name .. ": " .. why)
+    assert(refused == nil and tostring(why):find(want, 1, true) ~= nil and tostring(why):find("--uncap", 1, true) ~= nil and
+        tostring(why):find("--sandbox off", 1, true) == nil, name .. ": " .. tostring(why))
     assert(of({ name }), name)
   end
   assert(Fs.mkdirs(dir .. "/dangling"))
@@ -581,14 +581,14 @@ local function test_what_a_repository_names_is_held()
   assert(Fs.write(top .. "/n/.git", "gitdir: " .. more .. "/cut" .. string.rep("/", 2 * 1024 * 1024) .. "\n"))
   assert(Fs.write(top .. "/l/.git/commondir", string.rep("/", 2 * 1024 * 1024) .. more .. "/long\n"))
   local big, big_why = Policy.of(top, { mode = "write", network = false, grants = {} })
-  assert(big == nil and big_why:find("cannot be read as git reads it", 1, true) ~= nil, big_why)
+  assert(big == nil and tostring(big_why):find("cannot be read as git reads it", 1, true) ~= nil, big_why)
   -- The working directory's own .git naming what git does not take, or what holds it.
   local own = scratch()
   local open = scratch()
   for _, text in ipairs({ "gitdir: gone\n", "gitdir: .\n", "gitdir: " .. open .. "/made\n" }) do
     assert(Fs.write(own .. "/.git", text))
     local refused, why = Policy.of(own, { mode = "write", network = false, grants = { { path = open, letters = "rwc" } } })
-    assert(refused == nil and why:find(own .. "/.git names", 1, true) ~= nil, text .. ": " .. why)
+    assert(refused == nil and tostring(why):find(own .. "/.git names", 1, true) ~= nil, text .. ": " .. tostring(why))
   end
   -- What no command can make there is no one's to hold: git refuses it as it is.
   assert(Fs.write(own .. "/.git", "gitdir: /\n"))
@@ -639,7 +639,7 @@ local function test_what_gits_config_names_is_held()
   assert(allows(open, real .. "/.husky/_/pre-commit", "c") and not allows(open, real .. "/.gitconfig", "w"))
   local beneath, why = Policy.of(dir, { mode = "write", network = false,
     grants = { { path = real .. "/.husky/pre-commit", letters = "rw" } } })
-  assert(beneath == nil and why:find("grant " .. real .. "/.husky itself", 1, true) ~= nil, why)
+  assert(beneath == nil and tostring(why):find("grant " .. real .. "/.husky itself", 1, true) ~= nil, why)
   -- A repository whose worktree is elsewhere, a linked worktree outside, and a submodule not checked out.
   local far = scratch()
   repository(far, "[core]\n")
@@ -692,10 +692,10 @@ local function test_what_gits_config_names_is_held()
   local here = scratch()
   repository(here, "[core]\n\thooksPath = .\n")
   local all, all_why = Policy.of(here, { mode = "write", network = false, grants = {} })
-  assert(all == nil and all_why:find("a directory of their own as core.hooksPath", 1, true) ~= nil, all_why)
+  assert(all == nil and tostring(all_why):find("a directory of their own as core.hooksPath", 1, true) ~= nil, all_why)
   assert(Fs.write(here .. "/.git/config", ("#"):rep(1024 * 1024 + 1)))
   all, all_why = Policy.of(here, { mode = "write", network = false, grants = {} })
-  assert(all == nil and all_why:find("git's config cannot be read", 1, true) ~= nil, all_why)
+  assert(all == nil and tostring(all_why):find("git's config cannot be read", 1, true) ~= nil, all_why)
   assert(Policy.hold_git(here, scratch()) == nil)
   assert(Fs.write(here .. "/.git/config", "[include]\n\tpath = /dev/zero\n"))
   assert(Policy.of(here, { mode = "write", network = false, grants = {} }) ~= nil)
@@ -785,7 +785,7 @@ local function test_what_a_command_makes_for_gits_config_is_taken_aside()
   -- Its name is held while a run is live: a second run is refused, and the end takes it aside.
   assert(#sweep() == 0 and assert(Fs.status(own .. "/.git")).exists)
   local second, why = Policy.hold_git(own, locks)
-  assert(second == nil and why:find("end that run first", 1, true) ~= nil, why)
+  assert(second == nil and tostring(why):find("end that run first", 1, true) ~= nil, why)
   local lines = table.concat(Policy.release_git(held), "\n")
   assert(lines:find("/.git.refused", 1, true) ~= nil and not assert(Fs.status(own .. "/.git")).exists, lines)
 end

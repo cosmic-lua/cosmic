@@ -157,7 +157,7 @@ local IDLE_NS <const> = Clock.hours(1)
 local CHUNK <const> = 16384
 --- The realm of the password asked for.
 local REALM <const> = "cosmic tailscale proxy"
-local target <const> = Front.target
+local target <const> = Ip.authority
 local send <const> = Front.send
 --- What a refusal of [`Proxy.tailnet`] says.
 local OUTSIDE <const> = "the proxy reaches the tailnet alone"

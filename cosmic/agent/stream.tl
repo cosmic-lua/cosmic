@@ -42,7 +42,7 @@ end
 
 --- The message streamed by `read`, or nil and why. `delta` is told of
 --- each piece of content ([`Stream.Piece`]) as it comes, the first of them first.
-function Stream.message(read: Stream.Read, delta?: function(piece: Stream.Piece)): {string: Json.Value}?, string
+function Stream.message(read: Stream.Read, delta?: function(piece: Stream.Piece)): ({string: Json.Value}) | (nil, Failure)
   local message: mut {string: Json.Value} = {}
   local usage: mut {string: Json.Value} = {}
   local blocks: mut {integer: mut {string: Json.Value}} = {}
@@ -52,10 +52,10 @@ function Stream.message(read: Stream.Read, delta?: function(piece: Stream.Piece)
   local last = -1
   local started, stopped = false, false
 
-  --- Acts on one event's data: false and why where the stream says it failed.
-  local function act(data: string): boolean, string
+  --- Acts on one event's data: nil and why where the stream says it failed.
+  local function act(data: string): (true) | (nil, Failure)
     local event, bad = Json.decode_object(data, { null_value = Json.null })
-    if event == nil then return false, "a streamed event is not JSON: " .. tostring(bad) end
+    if event == nil then return nil, Failure.within(bad, "a streamed event is not JSON") end
     local kind = event["type"]
     local at = event["index"]
     local index = Json.integer_of(at) or -1
@@ -70,7 +70,9 @@ function Stream.message(read: Stream.Read, delta?: function(piece: Stream.Piece)
       if index > last then last = index end
     elseif kind == "content_block_delta" then
       local block = blocks[index]
-      if block == nil then return false, "a delta for a block not started: " .. tostring(index) end
+      if block == nil then
+        return nil, Failure.new("a delta for a block not started: " .. tostring(index))
+      end
       local piece = copy(event["delta"])
       if delta ~= nil then
         local piece_kind, words = piece["type"], piece["text"]
@@ -108,7 +110,7 @@ function Stream.message(read: Stream.Read, delta?: function(piece: Stream.Piece)
             local none: {string: Json.Value} = {}
             block["input"] = none
           else
-            return false, "a tool call's streamed input is not a JSON object: " .. tostring(input_bad)
+            return nil, Failure.within(input_bad, "a tool call's streamed input is not a JSON object")
           end
         else
           block["input"] = input
@@ -129,20 +131,20 @@ function Stream.message(read: Stream.Read, delta?: function(piece: Stream.Piece)
       local e = copy(event["error"])
       local said = e["message"]
       local named = e["type"]
-      return false, "the stream failed: " .. (if named is string then named .. ": " else "" end) ..
-        (if said is string then said else data end)
+      return nil, Failure.new("the stream failed: " .. (if named is string then named .. ": " else "" end) ..
+          (if said is string then said else data end))
     end
-    return true, ""
+    return true
   end
 
   local ok, why = Sse.read(read, function(data: string): (boolean) | (nil, Failure)
     local fine, act_why = act(data)
-    if not fine then return nil, Failure.new(act_why) end
+    if not fine then return nil, act_why end
     return not stopped
   end, { partial = true, max_bytes = 64 * 1024 * 1024 })
-  if ok == nil then return nil, why.message end
-  if not started then return nil, "the stream ended before its message began" end
-  if not stopped then return nil, "the stream ended before its message did" end
+  if ok == nil then return nil, why end
+  if not started then return nil, Failure.new("the stream ended before its message began") end
+  if not stopped then return nil, Failure.new("the stream ended before its message did") end
   local content: mut {Json.Value} = {}
   for i = 0, last do
     local block = blocks[i]
@@ -151,7 +153,7 @@ function Stream.message(read: Stream.Read, delta?: function(piece: Stream.Piece)
   message["content"] = Json.array(content)
   message["usage"] = usage
   if next(broken) ~= nil then message["bad_calls"] = broken end
-  return message, ""
+  return message
 end
 
 return Stream

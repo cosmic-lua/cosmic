@@ -27,7 +27,7 @@
 --- a module of cosmic's. What it does with the names it has is refused as anywhere: a call of a function that is gone, a
 --- failure not tested. A block that does not parse is text, unless a line of it starts with `local`.
 ---
---- An example is compiled by the new checker as a file alone ([`internal.build.pipeline`]'s `checked_alone`): the standard library
+--- An example is compiled by the checker as a file alone ([`internal.build.pipeline`]'s `checked_alone`): the standard library
 --- is the declarations the tool carries. What the examples still write that the checker refuses is held by markers, as in
 --- the rest of the tree ([`internal.build.markers`]): `-- checked: <code>` at the end of the line, which is part of the text shown, so a
 --- marker in an example file is the marker its chunk is judged by. A finding with no marker on its line is refused, and so
@@ -125,7 +125,7 @@ function example_checks.kept_in(db: Sqlite.Handle, salt: string): example_checks
   }
 end
 
---- What the new checker says of each of `items`, `{ name, source }`, as that chunk alone: all in one build, so what they
+--- What the checker says of each of `items`, `{ name, source }`, as that chunk alone: all in one build, so what they
 --- read of the standard library is checked once.
 local function problems(options: Pipeline.Options, items: {{string}}): {{Driver.Told}}
   local out: mut {{Driver.Told}} = {}
@@ -228,9 +228,9 @@ local function key_of(problem: Driver.Problem): string
 end
 
 --- `said`, the findings of the checker over `text` (the chunk `where` names), less what the markers of `text` hold: the
---- findings of a code of a stage on a line that the markers of that stage do not hold, each told with a count, and each
---- marker that holds more of a code than its line has. A refusal of the build has a code that no marker holds, and is told as
---- it is. `marks` is false for a guide's block, which carries none.
+--- findings of a code of a stage on a line that the markers of that stage do not hold, each told, with a count where `marks`, and
+--- each marker that holds more of a code than its line has. A refusal of the build has a code that no marker holds, and is
+--- told as it is. `marks` is false for a guide's block, which carries none.
 local function held(where: string, text: string, said: {Driver.Told}, marks: boolean): {string}
   local out: mut {string} = {}
   -- The findings and the markers by line and `<stage> <code>`.
@@ -285,11 +285,10 @@ local function held(where: string, text: string, said: {Driver.Told}, marks: boo
     local key = assert(entry:match("^%d+ (.*)$"))
     local code = assert(key:match("^%S* (%S+)$"))
     local n, has = assert(assert(found[y])[key]), allowed(y, key)
-    if n > has and told[entry] ~= true then
+    if marks and n > has and told[entry] ~= true then
       told[entry] = true
-      local how = if marks then ", marked " .. tostring(has) .. " rather than add a marker" else "" end
       out[#out + 1] = where .. ": " .. String.counted(n, "error") .. " of " .. code .. " on line " .. tostring(y) ..
-        " of the text shown" .. how .. "; follow the fix above"
+        " of the text shown, marked " .. tostring(has) .. " rather than add a marker; follow the fix above"
     end
   end
   table.sort(marked_lines)
