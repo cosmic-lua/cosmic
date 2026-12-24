@@ -228,16 +228,15 @@ local function test_sort_gives_a_comparator_the_elements_alone()
   for _, n in ipairs({ 8, 50 }) do
     local seen = Test.raises(function()
       assert(load(([[
-        local list, seen = {}, {}
+        local list = {}
         local metatable = { __lt = function(a, b)
-          seen[type(a) .. " " .. type(b)] = true
+          assert(a ~= nil and b ~= nil)
           for i = #list, 1, -1 do list[i] = nil end
           return false
         end }
         list[1] = 1
         for i = 2, %d do list[i] = setmetatable({}, metatable) end
         table.sort(list)
-        assert(not next(seen, next(seen)) or not (seen["nil nil"] or seen["nil table"] or seen["table nil"]))
         error("sorted " .. #list, 0)
       ]]):format(n)))()
     end)

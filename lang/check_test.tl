@@ -1577,6 +1577,9 @@ local function test_a_long_call_is_cut_after_its_own_callee()
     local fix = error_of(open .. call .. long .. ")\n", "failure_ignored").fix
     assert(has(fix, "`local v, why = " .. shown .. "`") and has(fix, "`" .. shown .. "!`"), fix)
   end
+  -- a callee that passes its varargs on is whole
+  local passed = error_of(open .. "local function g(...: integer) h(...).two(" .. long .. ") end\ng(1)\n", "failure_ignored").fix
+  assert(has(passed, "`h(...).two(...)!`"), passed)
 end
 
 local function test_a_pcall_taken_as_a_value_in_a_test_file_names_test_raises()

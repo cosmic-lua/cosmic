@@ -176,19 +176,20 @@ function Naming.bound(alts: {Alt}, discard?: boolean): string
   return if discard == true then ("_, "):rep(#names - 1) .. "_" else table.concat(names, ", ") end
 end
 
---- The call `node` as a fix spells it: its text, or its callee and `(...)` where the text is too long to show whole.
+--- The call `node` as a fix spells it: its text, or its callee and `(...)` where the text is too long to show whole. Where
+--- the callee is too long too, the text cut short.
 function Naming.call(ctx: Ctx, node: Ast.Node): string
   local text = text_of(ctx, node)
   if text:sub(-3) == "..." then
     -- The callee may hold calls of its own (`f(1).g(...)`), whose parentheses are not this call's.
-    local callee: string? = nil
+    local callee, method = text, ""
     if node.kind == "Call" then
       callee = text_of(ctx, node.callee)
     elseif node.kind == "MethodCall" then
-      callee = text_of(ctx, node.object) .. ":" .. node.name
+      callee, method = text_of(ctx, node.object), ":" .. node.name
     end
-    if callee ~= nil and callee:find("...", 1, true) == nil then
-      return callee .. "(...)"
+    if callee:sub(-3) ~= "..." then
+      return callee .. method .. "(...)"
     end
   end
   return text
