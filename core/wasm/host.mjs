@@ -11,11 +11,11 @@
 // WebSocket, with its subprotocols after a `#`, and `schemes` adds others.
 
 const E = {OK: 0, AGAIN: 6, BADF: 8, CONNREFUSED: 14, CONNRESET: 15, EXIST: 20, INVAL: 28, IO: 29, ISDIR: 31, NOENT: 44,
-  NOSPC: 51, NOSYS: 52, NOTDIR: 54, NOTEMPTY: 55, PIPE: 64, SPIPE: 70, XDEV: 75};
+  NOSPC: 51, NAMETOOLONG: 37, ILSEQ: 25, NOSYS: 52, NOTDIR: 54, NOTEMPTY: 55, PIPE: 64, SPIPE: 70, XDEV: 75};
 const KIND = {device: 2, dir: 3, file: 4, stream: 6};
 const POLL_IN = 1, POLL_OUT = 2;
 const UNREAD_MOST = 64 << 20, UNSENT_MOST = 1 << 20;
-const encoder = new TextEncoder(), decoder = new TextDecoder();
+const encoder = new TextEncoder(), decoder = new TextDecoder(), strict = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true});
 
 class Exit extends Error {
   constructor(status) { super('exit ' + status); this.status = status; }
@@ -112,8 +112,10 @@ const memoryFiles = {create: () => new MemoryBytes(), move() {}, remove() {}, li
 // of them is whole at every moment, then its bytes. Where the pool has a key,
 // each header and each block of the bytes is sealed: a nonce, what it holds,
 // and a tag.
-const HEADER = 4096, BYTES = 2 * HEADER, SPARE = 16, BLOCK = 4096, NONCE = 24, TAG = 16, SEAL = NONCE + TAG;
-const FOR = {header: 0, block: 1, pool: 2};
+const HEADER = 4096, BYTES = 2 * HEADER, BLOCK = 4096, NONCE = 24, TAG = 16, SEAL = NONCE + TAG;
+const FOR = {header: 0, block: 1, pool: 2, log: 3};
+// How many blocks written wait for a commit, and how much a file grows at once at most.
+const DIRTY_MOST = 1024, GROWTH_MOST = 2 ** 30;
 
 function digest(bytes) {
   let sum = 0x811c9dc5;
@@ -166,41 +168,49 @@ class Cipher {
 }
 const NO_ID = new Uint8Array(16);
 
+/** One file of the pool, `number` its name there. */
 class PooledBytes {
-  constructor(handle, cipher) { Object.assign(this, {handle, cipher, turn: 0, size: Math.max(0, handle.getSize() - BYTES)}); }
+  constructor(pool, number, handle) { Object.assign(this, {pool, number, handle, turn: 0, place: 1, size: 0, named: false}); }
   header(place) {
     let block = new Uint8Array(HEADER);
     if (this.handle.read(block, {at: place * HEADER}) < HEADER) return null;
-    if (this.cipher) block = this.cipher.unseal(FOR.header, NO_ID, place, block);
+    if (this.pool.cipher) block = this.pool.cipher.unseal(FOR.header, this.pool.id, 2 * this.number + place, block);
     if (!block) return null;
     const view = new DataView(block.buffer), length = view.getUint32(4, true);
     if (length === 0 || length > block.length - 8 || digest(block.subarray(4)) !== view.getUint32(0, true)) return null;
     return JSON.parse(decoder.decode(block.subarray(8, 8 + length)));
   }
+  /** What the header says, the later of the two; null where neither can be read. */
+  entry() {
+    const headers = [this.header(0), this.header(1)];
+    this.place = (headers[1]?.turn ?? -1) > (headers[0]?.turn ?? -1) ? 1 : 0;
+    this.turn = headers[this.place]?.turn ?? 0;
+    return headers[this.place];
+  }
   /** Names the file, whose name is what the header says; no name is a spare. */
-  name(entry, turn) {
-    let block = new Uint8Array(HEADER - (this.cipher ? SEAL : 0));
+  name(entry) {
+    const turn = ++this.pool.turn, place = 1 - this.place, {cipher} = this.pool;
+    let block = new Uint8Array(HEADER - (cipher ? SEAL : 0));
     const text = encoder.encode(JSON.stringify({...entry, turn}));
-    if (text.length > block.length - 8) refuse(E.INVAL);
+    if (text.length > block.length - 8) refuse(E.NAMETOOLONG);
     block.set(text, 8);
     const view = new DataView(block.buffer);
     view.setUint32(4, text.length, true);
     view.setUint32(0, digest(block.subarray(4)), true);
-    this.place = 1 - (this.place ?? 1);
-    if (this.cipher) block = this.cipher.seal(FOR.header, NO_ID, this.place, block);
-    this.put(block, this.place * HEADER);
+    if (cipher) block = cipher.seal(FOR.header, this.pool.id, 2 * this.number + place, block);
+    this.put(block, place * HEADER);
     this.handle.flush();
-    this.turn = turn;
+    Object.assign(this, {turn, place, named: 'path' in entry});
   }
-  put(bytes, at) {
-    let wrote = 0;
-    try { wrote = this.handle.write(bytes, {at}); } catch { /* as one that wrote nothing */ }
-    if (wrote !== bytes.length) refuse(E.NOSPC);
-  }
-  cut(size) { try { this.handle.truncate(size); } catch { refuse(E.NOSPC); } }
-  /** What the header holds of the bytes. */
+  put(bytes, at) { if (this.handle.write(bytes, {at}) !== bytes.length) refuse(E.NOSPC); }
+  /** What the header holds of the bytes, and what takes it up again: nothing for these. */
   about() { return {}; }
-  begin() {}
+  begin() { this.size = Math.max(0, this.handle.getSize() - BYTES); }
+  /** Lets go of every byte. */
+  empty() {
+    if (this.handle.getSize() > BYTES) this.handle.truncate(BYTES);
+    this.size = 0;
+  }
   read(into, at) { return at >= this.size ? 0 : this.handle.read(into, {at: at + BYTES}); }
   write(from, at) {
     this.put(from, at + BYTES);
@@ -208,41 +218,50 @@ class PooledBytes {
     return from.length;
   }
   resize(size) {
-    this.cut(size + BYTES);
+    this.handle.truncate(size + BYTES);
     this.size = size;
   }
   flush() { this.handle.flush(); }
 }
 
-/** The same, each block of its bytes sealed. The last block is as long as what it holds. */
+/** The same, each block of its bytes sealed; the last is as long as what it holds. A block half written opens as none,
+ *  so what is written waits here until the pool commits it ([`PrivateFiles`]' `commit`). */
 class SealedBytes extends PooledBytes {
-  constructor(handle, cipher) {
-    super(handle, cipher);
-    const whole = Math.floor(this.size / (BLOCK + SEAL)), rest = this.size % (BLOCK + SEAL);
-    this.size = whole * BLOCK + Math.max(0, rest - SEAL);
-  }
+  dirty = new Map();
   about() { return {id: Array.from(this.id)}; }
   begin(entry) {
     this.id = Uint8Array.from(entry?.id ?? crypto.getRandomValues(new Uint8Array(16)));
     this.last = null;
+    const raw = Math.max(0, this.handle.getSize() - BYTES);
+    this.size = Math.floor(raw / (BLOCK + SEAL)) * BLOCK + Math.max(0, raw % (BLOCK + SEAL) - SEAL);
   }
-  place_of(number) { return BYTES + number * (BLOCK + SEAL); }
+  empty() {
+    super.empty();
+    this.last = null;
+    this.dirty.clear();
+    this.pool.dirty?.delete(this);
+  }
+  /** Where the blocks of the first `size` bytes end in the file. */
+  end() { return BYTES + this.size + Math.ceil(this.size / BLOCK) * SEAL; }
   load(number) {
+    const dirty = this.dirty.get(number);
+    if (dirty) return dirty;
     if (this.last?.number === number) return this.last.bytes;
     const length = Math.min(BLOCK, this.size - number * BLOCK);
     if (length <= 0) return new Uint8Array();
     const sealed = new Uint8Array(length + SEAL);
-    const got = this.handle.read(sealed, {at: this.place_of(number)});
-    const bytes = got === sealed.length ? this.cipher.unseal(FOR.block, this.id, number, sealed) : null;
+    const got = this.handle.read(sealed, {at: BYTES + number * (BLOCK + SEAL)});
+    const bytes = got === sealed.length ? this.pool.cipher.unseal(FOR.block, this.id, number, sealed) : null;
     if (!bytes) refuse(E.IO);
     this.last = {number, bytes};
     return bytes;
   }
   store(number, bytes) {
     this.last = null;
-    this.put(this.cipher.seal(FOR.block, this.id, number, bytes), this.place_of(number));
-    this.last = {number, bytes};
+    this.dirty.set(number, bytes);
+    this.pool.dirty.add(this);
     this.size = Math.max(this.size, number * BLOCK + bytes.length);
+    if (++this.pool.waiting > DIRTY_MOST) this.pool.commit();
   }
   read(into, at) {
     let done = 0;
@@ -261,7 +280,6 @@ class SealedBytes extends PooledBytes {
       const number = Math.floor((at + done) / BLOCK), to = (at + done) % BLOCK;
       const part = from.subarray(done, done + BLOCK - to), held = Math.min(BLOCK, this.size - number * BLOCK);
       const bytes = new Uint8Array(Math.max(held, to + part.length));
-      // A block written whole is not read: one that a loss of power cut short is so made good.
       if (to > 0 || part.length < held) bytes.set(this.load(number));
       bytes.set(part, to);
       this.store(number, bytes);
@@ -270,12 +288,13 @@ class SealedBytes extends PooledBytes {
     return done;
   }
   resize(size) {
-    const number = Math.floor(size / BLOCK), rest = size % BLOCK;
+    if (size > this.size + GROWTH_MOST) refuse(E.NOSPC);
     if (size < this.size) {
-      const kept = rest > 0 ? this.load(number).slice(0, rest) : null;
+      const number = Math.floor(size / BLOCK), kept = size % BLOCK > 0 ? this.load(number).slice(0, size % BLOCK) : null;
+      for (const at of this.dirty.keys()) if (at >= number) this.dirty.delete(at);
       this.last = null;
-      this.cut(this.place_of(number));
-      this.size = number * BLOCK;
+      this.size = size;
+      this.pool.dirty.add(this);
       if (kept) this.store(number, kept);
     }
     // A hole is written as zeros, sealed: one left would open as no block does.
@@ -285,28 +304,47 @@ class SealedBytes extends PooledBytes {
       this.store(last, bytes);
     }
   }
+  flush() { this.pool.commit(); }
+  /** Puts sealed blocks, `[number, bytes]`, in their places in a file that ends at `end`. */
+  place_blocks(blocks, end) {
+    if (this.handle.getSize() > end) this.handle.truncate(end);
+    for (const [number, sealed] of blocks) this.put(sealed, BYTES + number * (BLOCK + SEAL));
+    this.handle.flush();
+  }
 }
 
 /** Files that outlive the page, in the browser's private storage of its origin. The browser opens a file there only
  *  while the thread is free, and a program opens one at any time, so this keeps a pool of open files and names them in
  *  their first bytes. One worker at a time has a pool: a second is refused. */
 export class PrivateFiles {
-  /** Opens the pool `name`, or makes it. One made with `key`, 32 bytes, is sealed: names and bytes are read and changed
-   *  with that key alone, and a changed byte is an I/O error. That hides neither how many files there are nor how long
-   *  each is, and an older copy of a file or a block, put back in its own place, is not told from the new. `module` is
-   *  a compiled cosmic program, whose cipher a pool with a key uses. */
-  static async open(name, {key, module} = {}) {
+  /** Opens the pool `name`, or makes it. It holds `spare` files ready: as many can a program make, directories
+   *  included, before it waits once.
+   *
+   *  A pool made with `key`, 32 bytes, is sealed, by the cipher of `module`, a compiled cosmic program: names and bytes
+   *  are read and changed with that key alone, and a changed byte is an I/O error. What it does not hide is how many
+   *  files there are and how long each is. What it does not notice is an older copy of a file or a part of one put back
+   *  in its place, or a file cut short. */
+  static async open(name, {key, module, spare = 32} = {}) {
     const files = new PrivateFiles();
-    Object.assign(files, {spare: [], named: new Map(), turn: 0, cipher: key === undefined ? null : await Cipher.open(key, module)});
+    Object.assign(files, {title: name, most: spare, spare: [], named: new Map(), damaged: [], handles: [], turn: 0, waiting: 0,
+      cipher: key === undefined ? null : await Cipher.open(key, module), dirty: key === undefined ? null : new Set()});
     const root = await navigator.storage.getDirectory();
     files.directory = await root.getDirectoryHandle(name, {create: true});
-    const found = [];
-    for await (const [at, handle] of files.directory.entries()) if (/^\d+$/.test(at)) found.push([Number(at), handle]);
-    files.count = Math.max(0, ...found.map(([at]) => at + 1));
     try {
-      files.about = await (await files.directory.getFileHandle('pool', {create: true})).createSyncAccessHandle();
-      files.check(name, found.length > 0);
-      for (const [, handle] of found) files.take(files.pooled(await handle.createSyncAccessHandle()));
+      // The file `pool` first: who has it has the pool, and what is listed after it stays so.
+      const mark = await files.handle('pool'), numbers = [];
+      for await (const [at] of files.directory.entries()) if (/^\d+$/.test(at)) numbers.push(Number(at));
+      files.count = numbers.reduce((most, at) => Math.max(most, at + 1), 0);
+      files.check(mark, numbers.length > 0);
+      if (files.cipher) files.log = await files.handle('log');
+      const found = [];
+      for (const number of numbers) {
+        const bytes = await files.pooled(number);
+        found.push([bytes, bytes.entry()]);
+        files.turn = Math.max(files.turn, bytes.turn);
+      }
+      if (files.cipher) files.replay(found);
+      for (const [bytes, entry] of found) files.take(bytes, entry);
       await files.refill();
     } catch (error) {
       files.close();
@@ -315,74 +353,131 @@ export class PrivateFiles {
     }
     return files;
   }
-  /** Holds the pool to the key it was made with, or to none: its file `pool` is one sealed word, or empty. */
-  check(name, used) {
-    const sealed = new Uint8Array(this.about.getSize());
-    this.about.read(sealed, {at: 0});
-    if (sealed.length === 0 && !used && this.cipher) {
-      this.about.write(this.cipher.seal(FOR.pool, NO_ID, 0, encoder.encode('cosmic')), {at: 0});
-      this.about.flush();
+  async handle(name) {
+    const file = await this.directory.getFileHandle(String(name), {create: true}), handle = await file.createSyncAccessHandle();
+    this.handles.push(handle);
+    return handle;
+  }
+  async pooled(number) { return new (this.cipher ? SealedBytes : PooledBytes)(this, number, await this.handle(number)); }
+  /** Holds the pool to the key it was made with, or to none: its file `pool` is the pool's id, sealed, or empty. */
+  check(mark, used) {
+    const sealed = new Uint8Array(mark.getSize()), files = `the files "${this.title}"`;
+    mark.read(sealed, {at: 0});
+    if (!this.cipher) {
+      if (sealed.length > 0) throw new Error(`${files} are sealed: open them with their key`);
       return;
     }
-    if (sealed.length > 0 && !this.cipher) throw new Error(`the files "${name}" are sealed: open them with their key`);
-    if (sealed.length === 0 && this.cipher) throw new Error(`the files "${name}" were made with no key: open them with none`);
-    if (this.cipher && !this.cipher.unseal(FOR.pool, NO_ID, 0, sealed)) throw new Error(`the files "${name}" were sealed with another key`);
+    if (sealed.length > 0) {
+      this.id = this.cipher.unseal(FOR.pool, NO_ID, 0, sealed);
+      if (!this.id) throw new Error(`${files} were sealed with another key`);
+      return;
+    }
+    if (used) throw new Error(`${files} have no mark of a key: they were made with none, or the mark is lost`);
+    this.id = crypto.getRandomValues(new Uint8Array(16));
+    mark.write(this.cipher.seal(FOR.pool, NO_ID, 0, this.id), {at: 0});
+    mark.flush();
   }
-  pooled(handle) { return this.cipher ? new SealedBytes(handle, this.cipher) : new PooledBytes(handle, null); }
-  take(bytes) {
-    const headers = [bytes.header(0), bytes.header(1)];
-    bytes.place = (headers[1]?.turn ?? -1) > (headers[0]?.turn ?? -1) ? 1 : 0;
-    const entry = headers[bytes.place];
-    if (entry) {
-      bytes.turn = entry.turn;
-      this.turn = Math.max(this.turn, entry.turn);
+  take(bytes, entry) {
+    if (!entry && bytes.handle.getSize() > BYTES) {
+      // Bytes with no header are no cut-off write of this pool's: they are left as they are.
+      this.damaged.push(bytes.number);
+      console.error(`cosmic: file ${bytes.number} of "${this.title}" is damaged: neither copy of its name can be read`);
+      return;
     }
     if (!entry?.path) {
-      if (bytes.size > 0) bytes.resize(0);
-      return this.spare.push(bytes);
+      bytes.empty();
+      this.spare.push(bytes);
+      return;
     }
     bytes.kind = entry.kind;
+    bytes.named = true;
     bytes.begin(entry);
     // A rename onto a file ends with two of the name when it is cut off: the later one holds.
     const other = this.named.get(entry.path);
-    if (other && other.turn > bytes.turn) return this.release(bytes);
+    if (other && other.turn > bytes.turn) {
+      this.release(bytes);
+      return;
+    }
     if (other) this.release(other);
     this.named.set(entry.path, bytes);
   }
   release(bytes) {
-    bytes.name({}, ++this.turn);
-    bytes.resize(0);
+    if (bytes.named) bytes.name({});
+    bytes.empty();
     this.spare.push(bytes);
   }
-  async refill() {
-    while (this.spare.length < SPARE) {
-      const handle = await this.directory.getFileHandle(String(this.count++), {create: true});
-      this.spare.push(this.pooled(await handle.createSyncAccessHandle()));
-    }
-  }
-  get low() { return this.spare.length < SPARE / 2; }
+  async refill() { while (this.spare.length < this.most) this.spare.push(await this.pooled(this.count++)); }
+  get low() { return this.spare.length < this.most / 2; }
   create(path, kind) {
-    const bytes = this.spare.pop() ?? refuse(E.NOSPC);
+    const bytes = this.spare.at(-1) ?? refuse(E.NOSPC);
     bytes.kind = kind;
     bytes.begin();
-    bytes.name({path, kind, ...bytes.about()}, ++this.turn);
+    bytes.name({path, kind, ...bytes.about()});
+    this.spare.pop();
     this.named.set(path, bytes);
     return bytes;
   }
   move(bytes, from, to) {
-    bytes.name({path: to, kind: bytes.kind, ...bytes.about()}, ++this.turn);
+    this.commit();
+    bytes.name({path: to, kind: bytes.kind, ...bytes.about()});
     this.named.delete(from);
     this.named.set(to, bytes);
   }
   /** Takes the name off now; the bytes stay until `release`, for a program that has the file open. */
   remove(bytes, path) {
+    this.commit();
+    bytes.name({});
     if (this.named.get(path) === bytes) this.named.delete(path);
-    bytes.name({}, ++this.turn);
+  }
+  /** Puts what was written to sealed files in place, all of it or none, whenever the machine stops: it is written to
+   *  the file `log` first, and an opening that finds a whole log there writes it in place again. The log says where
+   *  each block goes, and in a file of which id, so that one made since is left alone. */
+  commit() {
+    if (!this.dirty?.size) return;
+    const files = [...this.dirty].map(bytes => ({bytes, end: bytes.end(),
+      blocks: [...bytes.dirty].map(([number, block]) => [number, this.cipher.seal(FOR.block, bytes.id, number, block)])}));
+    const words = encoder.encode(JSON.stringify(files.map(({bytes, end, blocks}) =>
+      ({number: bytes.number, id: Array.from(bytes.id), end, blocks: blocks.map(([number, sealed]) => [number, sealed.length])}))));
+    const parts = [new Uint8Array(4)];
+    for (let at = 0; at < words.length; at += BLOCK) parts.push(this.cipher.seal(FOR.log, this.id, at, words.subarray(at, at + BLOCK)));
+    new DataView(parts[0].buffer).setUint32(0, words.length, true);
+    for (const {blocks} of files) for (const [, sealed] of blocks) parts.push(sealed);
+    const log = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
+    let at = 0;
+    for (const part of parts) { log.set(part, at); at += part.length; }
+    if (this.log.write(log, {at: 0}) !== log.length) refuse(E.NOSPC);
+    this.log.flush();
+    for (const {bytes, end, blocks} of files) bytes.place_blocks(blocks, end);
+    for (const {bytes} of files) bytes.dirty.clear();
+    this.dirty.clear();
+    this.waiting = 0;
+  }
+  replay(found) {
+    const log = new Uint8Array(this.log.getSize()), words = [];
+    if (log.length < 4 || this.log.read(log, {at: 0}) !== log.length) return;
+    const length = new DataView(log.buffer).getUint32(0, true);
+    let at = 4;
+    for (let done = 0; done < length; done += BLOCK) {
+      const size = Math.min(BLOCK, length - done) + SEAL, part = this.cipher.unseal(FOR.log, this.id, done, log.subarray(at, at + size));
+      if (!part) return;
+      words.push(...part);
+      at += size;
+    }
+    const files = JSON.parse(decoder.decode(Uint8Array.from(words)));
+    for (const file of files) {
+      file.id = Uint8Array.from(file.id);
+      file.blocks = file.blocks.map(([number, size]) => { at += size; return [number, log.subarray(at - size, at)]; });
+      if (!file.blocks.every(([number, sealed]) => this.cipher.unseal(FOR.block, file.id, number, sealed))) return;
+    }
+    for (const {number, id, end, blocks} of files) {
+      const [bytes, entry] = found.find(([one]) => one.number === number) ?? [];
+      if (entry?.id && id.every((byte, i) => byte === entry.id[i])) bytes.place_blocks(blocks, end);
+    }
   }
   list() { return [...this.named].map(([path, bytes]) => ({path, kind: bytes.kind, bytes})); }
+  /** Lets go of the pool, for another worker to open. */
   close() {
-    this.about?.close();
-    for (const bytes of [...this.spare, ...this.named.values()]) bytes.handle.close();
+    try { this.commit(); } finally { for (const handle of this.handles) handle.close(); }
   }
 }
 
@@ -411,9 +506,15 @@ export class Host {
   }
   /** Puts the files of `store` ([`PrivateFiles`]) under the directory `path`. */
   mount(path, store) {
+    path = '/' + path.split('/').filter(part => part !== '').join('/');
+    if (path === '/') throw new Error('private files are mounted under a directory of their own, such as /data');
     this.parents(path + '/');
     this.mounts.push({path, store});
-    for (const {path: within, kind, bytes} of store.list()) this.nodes.set(path + within, this.node(kind, bytes, store));
+    this.mounts.sort((a, b) => b.path.length - a.path.length);
+    const list = store.list();
+    for (const {path: within, kind, bytes} of list) this.nodes.set(path + within, this.node(kind, bytes, store));
+    // A rename of a directory that was cut off leaves files whose directory has no name yet.
+    for (const {path: within} of list) this.parents(path + within);
   }
   /** The store of the files under `path`, and their path in it. */
   store(path) {
@@ -436,10 +537,23 @@ export class Host {
     } catch (error) {
       if (error instanceof Exit) return error.status;
       throw error;
+    } finally {
+      for (const [fd, open] of this.descriptors) {
+        if (open.kind === 'stream') open.close();
+        if (open.node) { open.node.users--; this.unused(open.node); }
+        this.descriptors.delete(fd);
+      }
+      for (const {store} of this.mounts) {
+        try { store.commit?.(); } catch { throw new Error('the last bytes written to private files could not be kept: the storage refused them'); }
+      }
     }
   }
 
-  get view() { return new DataView(this.memory.buffer); }
+  /** The program's memory, whose bytes move when it grows. */
+  get view() {
+    if (this.held?.buffer !== this.memory.buffer) this.held = new DataView(this.memory.buffer);
+    return this.held;
+  }
   bytes(at, length) { return new Uint8Array(this.memory.buffer, at, length); }
 
   /** Whether what the program waits for has come. */
@@ -454,7 +568,10 @@ export class Host {
     const timeout = view.getBigInt64(record + 8, true), list = [];
     for (let i = 0; i < count; i++) list.push([view.getInt32(fds + 8 * i, true), view.getInt16(fds + 8 * i + 4, true)]);
     const until = timeout < 0n ? Infinity : performance.now() + Number(timeout) / 1e6;
-    for (const {store} of this.mounts) if (store.low) await store.refill();
+    // What cannot be written or made now is refused where the program next asks for it.
+    for (const {store} of this.mounts) {
+      try { store.commit?.(); if (store.low) await store.refill(); } catch { /* as said */ }
+    }
     await turn();
     for (;;) {
       if (this.ready(list)) return;
@@ -471,7 +588,9 @@ export class Host {
   }
   changed() { this.wake?.(); }
 
-  text(at, length) { return decoder.decode(this.bytes(at, length).slice()); }
+  text(at, length) {
+    try { return strict.decode(this.bytes(at, length).slice()); } catch { return refuse(E.ILSEQ); }
+  }
   path(fd, at, length) {
     const from = this.descriptors.get(fd) ?? refuse(E.BADF);
     if (from.kind !== 'dir') refuse(E.NOTDIR);
@@ -531,7 +650,7 @@ export class Host {
       const view = this.view, part = this.bytes(view.getUint32(list + 8 * i, true), view.getUint32(list + 8 * i + 4, true));
       if (part.length === 0) continue;
       let done;
-      try { done = each(part, total); } catch (error) { if (total > 0 && error.errno === E.AGAIN) break; throw error; }
+      try { done = each(part, total); } catch (error) { if (total > 0) break; throw error; }
       total += done;
       if (done < part.length) break;
     }
@@ -554,7 +673,13 @@ export class Host {
     const args = words(this.args), env = words(Object.entries(this.env).map(([name, value]) => `${name}=${value}`));
     const sizes = list => (count, size) => { u32(count, list.length); u32(size, list.reduce((sum, one) => sum + one.length, 0)); };
     const copy = list => (at, to) => { for (const one of list) { u32(at, to); this.bytes(to, one.length).set(one); at += 4; to += one.length; } };
-    const now = clock => BigInt(Math.round((clock === 0 ? performance.timeOrigin + performance.now() : performance.now()) * 1e6));
+    // The page's finer clock may stand still while the machine sleeps, so it is held to the date.
+    let origin = performance.timeOrigin;
+    const now = clock => {
+      const at = performance.now();
+      if (clock === 0 && Math.abs(origin + at - Date.now()) > 20) origin = Date.now() - at;
+      return clock === 0 ? BigInt(Math.floor(origin)) * 1000000n + BigInt(Math.round((origin % 1 + at) * 1e6)) : BigInt(Math.round(at * 1e6));
+    };
     const time = (node, at, flags) => { if (flags & 2) node.time = Date.now(); else if (flags & 1) node.time = Number(at / 1000000n); };
     const table = {
       args_sizes_get: sizes(args), args_get: copy(args), environ_sizes_get: sizes(env), environ_get: copy(env),
@@ -701,7 +826,7 @@ export class Host {
           this.unused(old);
         }
       },
-      path_readlink: () => refuse(E.INVAL),
+      path_readlink: (fd, name, length) => { this.found(this.path(fd, name, length)); refuse(E.INVAL); },
       // Asked by poll(2) of what is ready now, and by a sleep that cannot give the thread back, which holds it here.
       poll_oneoff: (list, to, count, at) => {
         const view = this.view, events = [];
@@ -735,7 +860,13 @@ export class Host {
       },
     };
     const guarded = call => (...words) => {
-      try { call(...words); return E.OK; } catch (error) { if (error instanceof Refusal) return error.errno; throw error; }
+      try { call(...words); return E.OK; } catch (error) { 
+        if (error instanceof Refusal) return error.errno;
+        // A buffer too large to make, and what the browser refuses of its storage.
+        if (error instanceof RangeError || error.name === 'QuotaExceededError') return E.NOSPC;
+        if (error instanceof DOMException) return E.IO;
+        throw error;
+      }
     };
     return new Proxy({}, {get: (_, name) => guarded(table[name] ?? (() => refuse(E.NOSYS)))});
   }
