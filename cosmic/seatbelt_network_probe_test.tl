@@ -305,6 +305,8 @@ end
 --- Whether a datagram `program`, the fake, sent under `text` reached `socket`:
 --- a name server's query, sent as a lookup of a name sends it.
 local function udp_arrives(program: string, socket: Net.Datagram, text: string, port: integer, host: string): string
+  -- A lookup asks a silent server twice, so the one before may have left its second query.
+  while socket:receive(0) ~= nil do end
   local ended = run_under(text, {}, { program, "query", host, tostring(port), "ping.test" })
   assert(ended.started and ended.text:find("asked", 1, true) ~= nil, "the fake sent nothing: " .. ended.why .. brief(ended.text))
   local packet = socket:receive(Clock.ms(100))
@@ -514,8 +516,8 @@ local function resolver_files(skip: string?): {string}
   return lines
 end
 
---- A resolver and what shows it worked: c-ares asking the servers of
---- resolv.conf (the fake), Apple's dnsinfo that c-ares reads through configd
+--- A resolver and what shows it worked: cosmic asking the servers of
+--- resolv.conf (the fake), Apple's dnsinfo, read through configd
 --- (scutil --dns prints it), and the C library's, through mDNSResponder.
 local record Resolver
   name: string
@@ -537,7 +539,7 @@ local function answered(resolver: Resolver, text: string): boolean
 end
 
 --- What each resolver does under `text`, for the report, and whether the
---- first of them (c-ares's own way) worked.
+--- first of them (cosmic's own way) worked.
 local function resolve_under(program: string, text: string, report: mut {string}, label: string): boolean, {string:boolean}
   local worked: mut {string:boolean} = {}
   local first = false
@@ -576,14 +578,14 @@ local function test_what_a_resolver_is_refused_with_network_and_resolver_files(t
   local no_files = profile(strict(program), { OUTBOUND })
   local bare, _ = resolve_under(program, no_files, report, "network, no resolver files")
   local with_files = profile(strict(program), { OUTBOUND, table.concat(resolver_files(nil), "\n") })
-  local c_ares, worked = resolve_under(program, with_files, report, "network and resolver files")
+  local own, worked = resolve_under(program, with_files, report, "network and resolver files")
   -- The log is slow to read, and says only why a check below fails.
-  if bare or not c_ares or worked["scutil --dns"] == true then
+  if bare or not own or worked["scutil --dns"] == true then
     table.insert(report, SeatbeltFixture.denials())
   end
   assert(compiles(no_files, {}), "the strict profile does not compile\n" .. table.concat(report, "\n"))
-  assert(not bare, "the c-ares way resolved with no resolver file\n" .. table.concat(report, "\n"))
-  assert(c_ares, "the c-ares way fails with outbound network and the resolver files\n" .. table.concat(report, "\n"))
+  assert(not bare, "cosmic's way resolved with no resolver file\n" .. table.concat(report, "\n"))
+  assert(own, "cosmic's way fails with outbound network and the resolver files\n" .. table.concat(report, "\n"))
   -- Apple's dnsinfo (scutil --dns) needs a Mach service, which the next test names.
   assert(worked["scutil --dns"] ~= true, "dnsinfo needs no Mach service\n" .. table.concat(report, "\n"))
   conclude(report)
@@ -626,7 +628,7 @@ local function test_which_mach_services_a_resolver_needs(tmp: string)
     return profile(strict(program), lines)
   end
   local all = with(mach_rules(nil))
-  local c_ares, worked = resolve_under(program, all, report, "candidate mach services")
+  local own, worked = resolve_under(program, all, report, "candidate mach services")
   local every = with({ "(allow mach-lookup)" })
   local _, any_worked = resolve_under(program, every, report, "every mach lookup")
   -- Each prefix taken out in turn: the resolver that then fails needs it.
@@ -657,7 +659,7 @@ local function test_which_mach_services_a_resolver_needs(tmp: string)
   end
   local _ = any_worked
   assert(worked["scutil --dns"] == true, "dnsinfo fails with the Mach list\n" .. table.concat(report, "\n"))
-  assert(c_ares, "the c-ares way of resolving fails even with outbound, files and the Mach list\n" ..
+  assert(own, "cosmic's way of resolving fails even with outbound, files and the Mach list\n" ..
       table.concat(report, "\n"))
   conclude(report)
 end

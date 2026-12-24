@@ -20,10 +20,11 @@
 #
 # The `tree-` steps run eval/tree with `cosmic agent` on two commits of main, EVAL_OLD and EVAL_NEW: EVAL_TASKS,
 # and of EVAL_REPS the part EVAL_PART (K/N). The round is EVAL_JOBS such jobs, which make EVAL_PAIRS pairs of tasks, and
-# spends at most EVAL_USD: each job has a share of its own, and what one leaves goes to no other. EVAL_RUNNER claude has Claude Code work in the second arm, and
+# spends at most EVAL_USD: each job has a share of its own, and what one leaves goes to no other. EVAL_RUNNER claude has Claude Code work in the second arm, pi has Pi, and
 # EVAL_EFFORT, where it is not empty, is that arm's effort. Its runs
 # last longer than an access token, so eval/signer.tl signs their requests in.
-# `tree-gather` prints runs.db in the log too, as base64 of gzip, so that the parts of a round can be put together.
+# `tree-gather` prints runs.db in the log too, as base64 of gzip, so that the parts of a round can be put together,
+# and of each run that failed its grade, its change and its words.
 set -eu
 # A runner's steps run with umask 0, which bin/cosmic refuses for its build directory.
 umask 022
@@ -67,6 +68,21 @@ install_claude() {
   sudo tar -xzf "$EVAL_DIR/claude.tgz" -C /usr/local/bin --no-same-owner --strip-components=1 package/claude
   rm "$EVAL_DIR/claude.tgz"
   /usr/local/bin/claude --version
+}
+
+# Pi, as its GitHub release serves it: a program with the files it reads beside it.
+PI_VERSION=1.11.0
+PI_SHA256=347e2f9f2a33eca08b60587e227ea9262772bf1f344708a9b7fc31f7d2bcb6ba
+
+# Puts Pi in /opt/pi, and on the PATH of a round.
+install_pi() {
+  curl -fsSL --retry 3 -o "$EVAL_DIR/pi.tgz" \
+    "https://github.com/earendil-works/pi/releases/download/v$PI_VERSION/pi-linux-x64.tar.gz"
+  echo "$PI_SHA256  $EVAL_DIR/pi.tgz" | sha256sum -c -
+  sudo tar -xzf "$EVAL_DIR/pi.tgz" -C /opt --no-same-owner pi
+  sudo ln -sf /opt/pi/pi /usr/local/bin/pi
+  rm "$EVAL_DIR/pi.tgz"
+  PI_OFFLINE=1 /usr/local/bin/pi --version
 }
 
 tree() {
@@ -196,7 +212,11 @@ tree-prepare)
     mkdir -p "$EVAL_DIR"
     install_claude
     ;;
-  *) refuse "runner is agent or claude" ;;
+  pi)
+    mkdir -p "$EVAL_DIR"
+    install_pi
+    ;;
+  *) refuse "runner is agent, claude or pi" ;;
   esac
   case $EVAL_EFFORT in
   "" | low | medium | high | xhigh | max) ;;
@@ -237,7 +257,8 @@ tree-gather)
     mkdir -p "$results/unfinished/${slot%%/*}"
     cp "$db" "$results/unfinished/${slot%%/*}/"
   done
-  for transcripts in "$EVAL_DIR"/tree/slots/*/home/.cache/cosmic/agent/home/.claude/projects; do
+  for transcripts in "$EVAL_DIR"/tree/slots/*/home/.cache/cosmic/agent/home/.claude/projects \
+    "$EVAL_DIR"/tree/slots/*/home/.cache/cosmic/agent/home/.pi/sessions; do
     [ -d "$transcripts" ] || continue
     slot=${transcripts#"$EVAL_DIR/tree/slots/"}
     mkdir -p "$results/unfinished/${slot%%/*}"
@@ -254,6 +275,16 @@ tree-gather)
     [ -s "$results/$name" ] || continue
     printf '\n===== %s\n' "$name"
     gzip -9 < "$results/$name" | base64
+  done
+  for grade in "$results"/runs/*/*/grade.txt; do
+    [ -s "$grade" ] && [ "$(head -n 1 "$grade")" = "grade: fail" ] || continue
+    run=${grade%/grade.txt}
+    for name in grade.txt change.diff words.txt; do
+      [ -s "$run/$name" ] || continue
+      printf '\n===== failed %s/%s\n' "${run#"$results/runs/"}" "$name"
+      # Its end, where an agent's answer is; set in, as a line of a model's could pass for the start of a file.
+      tail -c 30000 "$run/$name" | tr '\r' '\n' | sed 's/^/| /'
+    done
   done
   printf '\n::%s::\n' "$stop"
   ;;

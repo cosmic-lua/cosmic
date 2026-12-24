@@ -153,7 +153,7 @@ local function test_the_harness_holds_what_a_worker_runs_and_what_keys_it()
   assert(db:exec("CREATE TABLE modules (path TEXT, kind TEXT, source_hash BLOB, " ..
       "bytecode BLOB); CREATE TABLE imports (path TEXT, requires TEXT)"))
   local key_code = { "internal.build.test_key", "internal.build.stamp", "internal.build.declared_key", "internal.build.shared_verdicts",
-    "internal.build.artifact", "internal.build.bind", "internal.build.harness_epoch", "internal.build.host_requires",
+    "internal.build.artifact", "internal.build.bind", "internal.build.harness_epoch", "internal.build.library_by_name", "internal.build.host_requires",
     "internal.build.host_names", "internal.build.lua_tail" }
   local imports: {{string}} = {
     { "internal.build.declared_key", "internal.build.artifact" }, { "internal.build.declared_key", "cosmic.fs" },
@@ -230,7 +230,7 @@ local function test_the_harness_holds_what_a_worker_runs_and_what_keys_it()
   for _, name in ipairs({ "internal.build.test_key", "internal.build.stamp", "internal.build.declared_key", "internal.build.shared_verdicts",
       "internal.build.artifact", "internal.build.test_worker", "internal.build.test_sandbox", "internal.build.test_policy",
       "cmd.cosmic.main", "internal.build.confine", "internal.build.lua_tail",
-      "internal.build.test_inputs", "cosmic.test", "internal.build.host_requires", "internal.build.host_names",
+      "internal.build.test_inputs", "cosmic.test", "internal.build.host_requires", "internal.build.library_by_name", "internal.build.host_names",
       "internal.build.caches", "internal.build.zig_caches" }) do
     assert(edited(name) == "", name .. " moved " .. edited(name))
     assert(recompiled(name) == "harness", name .. " recompiled moved " .. recompiled(name))
@@ -323,7 +323,7 @@ local function test_the_harness_walks_the_key_code_by_value()
     add(name)
   end
   for _, name in ipairs({ "internal.build.test_key", "internal.build.stamp", "internal.build.declared_key", "internal.build.shared_verdicts",
-      "internal.build.host_requires", "internal.build.artifact", "internal.build.test_sandbox", "internal.build.test_policy",
+      "internal.build.host_requires", "internal.build.library_by_name", "internal.build.artifact", "internal.build.test_sandbox", "internal.build.test_policy",
       "internal.build.caches", "internal.build.zig_caches", "internal.build.closure_store", "internal.build.schema", "internal.build.lua_tail",
       "cosmic.child", "cosmic.child.hold", "cosmic.sandbox", "cosmic.sandbox.policy", "cosmic.time", "cosmic.sqlite", "cosmic.stream" }) do
     add(name)

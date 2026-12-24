@@ -24,7 +24,7 @@ local function build_of(files: {string: string}): Driver.Build
   end)
   local build = Driver.new({
     globals = { Driver.declarations("std", "std.d.tl", Programs.library, {}) },
-    adjust = nil, external = {}, types = false,
+    adjust = nil, types = false,
   })
   build:provide(Driver.files(index))
   build:lower({ "main" })

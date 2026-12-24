@@ -39,13 +39,12 @@ pub const libraries = [_][]const u8{
 };
 
 /// The core's own C this target leaves out, for which core/wasm/system.c
-/// and core/wasm/entry.c stand: processes, sockets, TLS, the sandbox and
-/// the start of a program from a file. core/vector.c's kernels are in
-/// `_Float16`, which clang has not on wasm.
+/// and core/wasm/entry.c stand: processes, sockets, the sandbox and the
+/// start of a program from a file.
 pub const left_out = [_][]const u8{
     "boot.c",         "cache_owner.c",   "namespace_calls.c", "profile.c",
     "sandbox_root.c", "sandbox_rules.c", "socket.c",          "spawn.c",
-    "startup.c",      "syscalls.c",      "tls.c",             "vector.c",
+    "startup.c",      "syscalls.c",
 };
 
 fn leaves(names: []const []const u8, name: []const u8) bool {
@@ -82,19 +81,19 @@ pub fn flagged(b: *std.Build, mod: *std.Build.Module, more: []const []const u8) 
 }
 
 /// The archives this core links: those of every core, but for the DNS
-/// resolver, TLS and the Linux cores' allocator.
+/// resolver, AWS-LC's assembly and the Linux cores' allocator.
 pub fn vendored(b: *std.Build, trees: []const u8) []const std.Build.LazyPath {
     const release = vendor_libs.release_configuration;
     const all = vendor_libs.vendorLibraries(b, target, release, b.resolveTargetQuery(target.query), vendor_libs.sourcesOf(b, trees));
     var kept: std.ArrayList(std.Build.LazyPath) = .empty;
     for (all, vendor_libs.vendor_library_names) |library, name| {
-        if (leaves(&.{ "cares", "aws-lc-ssl", "aws-lc-asm", "mimalloc" }, name)) continue;
+        if (leaves(&.{ "cares", "aws-lc-asm", "mimalloc" }, name)) continue;
         // WASI has no memory that two processes share, so no write-ahead log.
         // SQLite's own choice there is a lock file, which a page that is
         // closed leaves behind: core/wasm/system.c grants its locks instead.
         flagged(b, library.root_module, if (std.mem.startsWith(u8, name, "sqlite"))
             &.{ "-DSQLITE_OMIT_WAL=1", "-DSQLITE_DEFAULT_UNIX_VFS=\"unix\"", "-Dfcntl=cosmic_wasm_fcntl" }
-        else if (std.mem.eql(u8, name, "aws-lc-crypto"))
+        else if (std.mem.startsWith(u8, name, "aws-lc-"))
             &.{"-DOPENSSL_NO_ASM"}
         else
             &.{});

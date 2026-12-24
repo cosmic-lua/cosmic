@@ -273,6 +273,11 @@ local record Options
   --- quote what control sent, are written `\xHH`.
   log?: function(line: string)
   --- More fields of the Hostinfo sent to control (`OS`, `RequestTags`).
+  --- A node that names no `RequestTags` asks, once logged in, for the tags
+  --- its last map gave it: Tailscale's control expires the key of a tagged
+  --- node that asks for none, or for tags its own may not give. A login
+  --- asks only for the tags named here, so name them where a person logs
+  --- the node in, or it joins as their own device.
   hostinfo?: {string: Json.Value}
   --- The UDP port magicsock binds: one the system picks where nil.
   port?: integer
@@ -734,8 +739,14 @@ local class Node is WebTailnet.Node
   mut report_owed: boolean
   --- Internal: what wakes [`reporter`], once it runs.
   mut report_notifier?: Poll.Notifier
-  --- Internal: whether the last map says the node is tagged.
-  mut tagged: boolean
+  --- Internal: the node's tags, as the last map gave them.
+  mut tags: {string}
+  --- Internal: whether a map has come since the last login. A report
+  --- waits for it, as the tags may have changed with the login.
+  mut mapped: boolean
+  --- Internal: that the node key expired, and why, until the node is
+  --- logged in again; "" else.
+  mut expired_why: string
   --- Internal: listeners made by [`listen`] and [`listen_service`], and open.
   listeners: mut {Listener: boolean}
   --- Internal: the services it hosts: by name, the ports a listener is open at.
@@ -773,7 +784,7 @@ local class Node is WebTailnet.Node
   end
 
   --- Internal: the Hostinfo fields sent beside the host name.
-  function hostinfo(self): {string: Json.Value}
+  function hostinfo(self): mut {string: Json.Value}
     local out: mut {string: Json.Value} = {}
     for k, v in pairs(self.options.hostinfo or {}) do
       out[k] = v
@@ -801,7 +812,7 @@ local class Node is WebTailnet.Node
   --- Internal: the services the node tells control it hosts: none
   --- until its map says it is tagged, as Go refuses one before it is told.
   function advertised(self): {string: {integer: boolean}}
-    if not self.tagged then return {} end
+    if #self.tags == 0 then return {} end
     return self.services
   end
 
@@ -825,8 +836,14 @@ local class Node is WebTailnet.Node
 
   --- Internal: the map options of a poll or an update.
   function map_options(self, timeout_ns?: integer, on_netmap?: function(ControlMap.NetMap)): Control.MapOptions
+    local hostinfo: mut {string: Json.Value} = self:hostinfo()
+    -- Control takes other tags than the node has, or last asked for, as a
+    -- wish to change them, and expires the key where it may not.
+    if hostinfo["RequestTags"] == nil and #self.tags > 0 then
+      hostinfo["RequestTags"] = Json.array(self.tags)
+    end
     return {
-      node = self.node_key!, disco = self.disco!.public, hostname = self.hostname, hostinfo = self:hostinfo(),
+      node = self.node_key!, disco = self.disco!.public, hostname = self.hostname, hostinfo = hostinfo,
       endpoints = self.endpoints, timeout_ns = timeout_ns, on_netmap = on_netmap,
       on_c2n = function(request: Message.Request): Message.ResponseParts
         return self:c2n(request)
@@ -974,6 +991,9 @@ local class Node is WebTailnet.Node
           -- running node's device and socket take it then. Control that asks
           -- for a login may know the key made for that by a run that stopped.
           -- That key may have expired since, and then a new one replaces it.
+          if reg.node_key_expired and self.expired_why == "" then
+            self.expired_why = self:why_expired()
+          end
           if self.renew_from == nil or leftover then self.renew_from = self.node_key!.public end
           leftover = self.made_key ~= nil
           renewed = not leftover
@@ -1050,6 +1070,8 @@ local class Node is WebTailnet.Node
       if ok == nil then return ended(why3!) end
     end
     self.enrolled = true
+    self.expired_why = ""
+    self.mapped = false
     self.renew_from = nil
     if self.stack ~= nil and self.plane_key ~= self.node_key!.public.bytes then
       local ok, why3 = self:rekey()
@@ -1156,9 +1178,10 @@ local class Node is WebTailnet.Node
       if self.expiry_armed ~= armed then return end
       self.expiry_task = nil
       self.expiry_text = ""
+      self.expired_why = self:why_expired()
       local client = self.client
       if client ~= nil and not self.closed then
-        self.log("the node key expired")
+        self.log(self.expired_why)
         local _, _ = client:close()
       end
     end)
@@ -1246,7 +1269,6 @@ local class Node is WebTailnet.Node
         client = self.client
       end
       if client ~= nil then
-        self:wake_reporter()
         local opts = self:map_options(nil, function(map: ControlMap.NetMap)
           if not map.self.expired and not self:expiry_passed(map) then wait = RETRY_FIRST_NS end
           self:apply(map)
@@ -1322,15 +1344,15 @@ local class Node is WebTailnet.Node
   --- Internal: the task that sends control each report owed, one update
   --- at a time. One that fails is tried again with backoff, or at once
   --- where what it reports changes. With no connection to control, the
-  --- report stays owed until [`polling`] has connected. Control reads
-  --- none of these from the poll itself.
+  --- report stays owed until [`polling`] has connected and a map has
+  --- come. Control reads none of these from the poll itself.
   function reporter(self)
     local notifier = Poll.notifier()
     self.report_notifier = notifier
     local wait = RETRY_FIRST_NS
     while not self.closed do
       local client = self.client
-      if client == nil or not self.report_owed then
+      if client == nil or not self.mapped or not self.report_owed then
         wait = RETRY_FIRST_NS
         local ok, _ = notifier:wait()
         if ok == nil then return end
@@ -1694,15 +1716,38 @@ local class Node is WebTailnet.Node
     return true
   end
 
+  --- Internal: says that the node key expired, and names the tags the
+  --- program asked for where the node is known to have others, a likely
+  --- cause.
+  function why_expired(self): string
+    local told = "the node key expired"
+    local named = (self.options.hostinfo or {})["RequestTags"]
+    if named == nil or #self.tags == 0 then return told end
+    local asked = Json.array_of(named) or {}
+    local wanted: mut {string} = {}
+    for _, tag in ipairs(asked) do
+      wanted[#wanted + 1] = tostring(tag)
+    end
+    local has: mut {string} = { table.unpack(self.tags) }
+    table.sort(wanted)
+    table.sort(has)
+    local want_text, has_text = table.concat(wanted, ", "), table.concat(has, ", ")
+    if want_text == has_text then return told end
+    return ("%s: the node has the tags %s and asked for %s"):format(told, has_text,
+      if want_text == "" then "none" else want_text end)
+  end
+
   --- Internal: takes a network map.
   function apply(self, map: ControlMap.NetMap)
     if self.closed then return end
     if map.self.expired then
       -- The poll ends, and the login that follows registers a new key.
       self:watch_expiry("")
+      if #map.self.tags > 0 then self.tags = map.self.tags end
+      self.expired_why = self:why_expired()
       local client = self.client
       if client ~= nil then
-        self.log("control expired the node key")
+        self.log(self.expired_why)
         local _, _ = client:close()
       end
       self:drop_peers()
@@ -1710,6 +1755,17 @@ local class Node is WebTailnet.Node
     end
     self:take_control_time(map)
     self:watch_expiry(map.self.key_expiry)
+    -- Before the first report to control, which asks for them.
+    local before = table.concat(self.tags, ",")
+    self.tags = map.self.tags
+    local first = not self.mapped
+    self.mapped = true
+    if table.concat(self.tags, ",") ~= before then
+      self:report()
+    elseif first then
+      -- Not for each map: a wake ends the wait after a report that failed.
+      self:wake_reporter()
+    end
     if self.stack == nil then
       local addresses = map.self.ips
       -- A map before control has numbered the node (awaiting approval) waits.
@@ -1723,11 +1779,6 @@ local class Node is WebTailnet.Node
       end
     end
     self.map = map
-    local tagged = #map.self.tags > 0
-    if tagged ~= self.tagged then
-      self.tagged = tagged
-      if next(self.services) ~= nil then self:report() end
-    end
     self:bind_all(assert(self.stack))
     self:check_funnels()
     self.filter = NodeFilter.renew(self.filter, map.packet_filter)
@@ -2173,8 +2224,10 @@ local class Node is WebTailnet.Node
   --- (`active`: a session lives up to 3 minutes past its handshake, where
   --- tailscaled's Active means traffic in about the last 2), its last
   --- handshake and whether control says it is
-  --- online. `health` names what keeps peers from reaching the node: no
-  --- connection to control, or to its home DERP region. Never fails.
+  --- online. `health` names what keeps peers from reaching the node: a
+  --- node key control expired, no connection to control, or to its home
+  --- DERP region, or a service's or Funnel listener that may take no
+  --- connection. Never fails.
   function status(self): (TsNode.Status) | (nil, Failure)
     local map = self.map
     local state = "NoState"
@@ -2191,6 +2244,7 @@ local class Node is WebTailnet.Node
     local failure = self.failure
     if failure ~= nil then health[#health + 1] = failure.message end
     if self.started and not self.closed then
+      if self.expired_why ~= "" then health[#health + 1] = self.expired_why end
       if self.client == nil then health[#health + 1] = "not connected to control" end
       local sock = self.sock
       if sock ~= nil and not sock:home_up() then
@@ -2198,6 +2252,17 @@ local class Node is WebTailnet.Node
         health[#health + 1] = if home == 0 then "no home DERP region yet"
           else "not connected to the home DERP region " .. self:derp_code(home) end
       end
+      local refused: mut {string} = {}
+      for listener in pairs(self.listeners) do
+        local why = listener.failure or listener.refused
+        if why ~= nil then refused[#refused + 1] = why.message end
+      end
+      for port, listener in pairs(self.by_port) do
+        local why = listener.failure
+        if why ~= nil then refused[#refused + 1] = ("port %d: %s"):format(port, why.message) end
+      end
+      table.sort(refused)
+      table.move(refused, 1, #refused, #health + 1, health)
     end
     local peers: mut {TsNode.Peer} = {}
     local own: TsNode.Peer? = nil
@@ -2707,7 +2772,7 @@ function Tailnet.new(opts: Options): Node
     device = nil, sock = nil, filter = NodeFilter.new({}), configured = {}, lapsed = {}, discos = {}, by_port = {}, funnel_addresses = setmetatable({}, { __mode = "k" }), peerapi = nil, peerapi_reads = 0, tsmp_asked = {}, by_address = {}, derp_map = nil, auth_url = "",
     endpoints = {}, home_derp = 0, reported_home = 0, renew_from = nil, made_key = nil, plane_key = "", expiry_text = "", skew_ns = 0, wall_ahead_ns = Clock.now_ns() - Clock.monotonic_ns(),
     expiry_task = nil, expiry_armed = 0, peer_expiry = nil, peer_ticker = Tickers.new(), stack_error_at = nil, version = Control.CAPABILITY_VERSION, report_owed = false, report_notifier = nil, listeners = {}, services = {},
-    tagged = false,
+    tags = {}, mapped = false, expired_why = "",
     owned = setmetatable({}, { __mode = "k" }), tasks = {},
     ready = Poll.waiters("tailnet: a wait on a node runs only in a task of Poll.run"), failure = nil, closed = false, started = false,
   }

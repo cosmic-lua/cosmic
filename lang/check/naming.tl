@@ -176,13 +176,20 @@ function Naming.bound(alts: {Alt}, discard?: boolean): string
   return if discard == true then ("_, "):rep(#names - 1) .. "_" else table.concat(names, ", ") end
 end
 
---- The call `node` as a fix spells it: its text, or its callee and `(...)` where the text is too long to show whole.
+--- The call `node` as a fix spells it: its text, or its callee and `(...)` where the text is too long to show whole. Where
+--- the callee is too long too, the text cut short.
 function Naming.call(ctx: Ctx, node: Ast.Node): string
   local text = text_of(ctx, node)
   if text:sub(-3) == "..." then
-    local open = text:find("(", 1, true)
-    if open ~= nil then
-      return text:sub(1, open) .. "...)"
+    -- The callee may hold calls of its own (`f(1).g(...)`), whose parentheses are not this call's.
+    local callee, method = text, ""
+    if node.kind == "Call" then
+      callee = text_of(ctx, node.callee)
+    elseif node.kind == "MethodCall" then
+      callee, method = text_of(ctx, node.object), ":" .. node.name
+    end
+    if callee:sub(-3) ~= "..." then
+      return callee .. method .. "(...)"
     end
   end
   return text
@@ -411,8 +418,8 @@ function Naming.members_told(ctx: Ctx, t: Type, name: string, close: string, may
     end
   end
   local owner = quoted(Naming.owner(t.decl))
-  local told = if #typed > 0 then owner .. " has " .. table.concat(typed, ", ") .. "; " ..
-      (if #rest > 0 then "its other members: " else "" end) else owner .. " has: " end
+  local told = if #typed > 0 then owner .. " has " .. table.concat(typed, ", ") ..
+      (if #rest > 0 then "; its other members: " else "" end) else owner .. " has: " end
   if #rest > 0 then
     told = told .. table.concat(rest, ", ") .. (if more > 0 then ", and " .. tostring(more) .. " more" else "" end)
   end

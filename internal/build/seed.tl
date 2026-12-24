@@ -100,7 +100,7 @@ function Seed.program(root: string, declared: {string: string}): Seed.Program
     end
   end
   local build = Driver.new({
-    globals = { prelude, stdlib }, external = {}, types = false,
+    globals = { prelude, stdlib }, types = false,
     -- The globals adjustment of a build of the tree, so that the seed refuses a use of a withheld name as that does.
     adjust = withheld.adjust,
   })

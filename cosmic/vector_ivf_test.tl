@@ -295,6 +295,39 @@ local function test_iterations_under_one_raise()
       :find("iterations is at least 1", 1, true))
 end
 
+--- A table with holes, which the checker refuses to make, can say any
+--- length: one of 2^60 centroids or more, whose hits' 16 bytes each wrap a
+--- size_t, is refused before any is written. `#` finds a length by doubling
+--- from the array part, adding bits of the state's random seed, so the
+--- chunk finds the entries it asks for, one by one.
+local function test_nearest_refuses_a_length_memory_cannot_hold()
+  local ask = assert(load([[
+    local nearest_n, one = ...
+    local held = table.create(4, 256)
+    for i = 1, 5 do held[i] = one end
+    local at = 10
+    repeat
+      held[at] = nil
+      at = at - 1
+      held[at] = one
+    until #held == at
+    while at < 1 << 60 do
+      held[2 * at] = one
+      if #held ~= 2 * at then
+        held[2 * at] = nil
+        held[2 * at + 1] = one
+        at = 2 * at + 1
+      else
+        at = 2 * at
+      end
+    end
+    assert(#held == at, "the table says it is long")
+    return nearest_n(held, one, math.maxinteger)
+  ]]))
+  assert(Test.raises(function() ask(Vector.nearest_n, Vector.pack({ 1, 0 })) end)
+      :find("not enough memory", 1, true))
+end
+
 local function test_nearest_refusals()
   local one = Vector.pack({ 1, 0 })
   assert(Test.raises(function() Vector.nearest({}, one) end):find("no centroids", 1, true))

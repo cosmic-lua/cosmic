@@ -20,9 +20,8 @@
 --- THE PROGRAM is the files named: they are the
 --- whole program, a `.d.tl` among them declares the globals every file may use and must carry `--- @kind binding` (`--- @kind language`
 --- is only for the build of cosmic's own tree, which this is not), and a `cosmic.*`
---- module no file named is the module of is then typed `invalid` and reported, since the checker cannot declare the binary's own
---- modules. With no `.d.tl` named the files are checked as `cosmic --standalone` checks a file: against the globals and the
---- `cosmic.*` modules this binary carries, and a warning is listed with the errors, so `--errors` names what `--standalone` would
+--- module no file named is the module of is the one this binary carries. With no `.d.tl` named the files are checked as
+--- `cosmic --standalone` checks a file: against the globals this binary carries, and a warning is listed with the errors, so `--errors` names what `--standalone` would
 --- refuse (still exit 0, the Lua still written). A syntax error refuses and writes nothing, any other error is reported and the Lua written anyway.
 ---
 --- Like `cosmic json` it prints no summary: its standard output is the Lua of a single file written without `-o`, and its
@@ -245,9 +244,9 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
         "it still types a require of it")
   end
 
-  -- With no `.d.tl` named the files are checked as a standalone run checks one: its globals, its `cosmic.*` modules and
-  -- the warnings it refuses ([`internal.build.pipeline`]'s `alone`). The exit contract stays: type errors are listed, not refused.
-  local alone: Grammar.Standalone? = nil
+  -- The `cosmic.*` modules are the binary's own. With no `.d.tl` named the files are checked as a standalone run checks
+  -- one: its globals too, and the warnings it refuses ([`internal.build.pipeline`]'s `alone`). The exit contract stays:
+  -- type errors are listed, not refused.
   local Pipeline = require("internal.build.pipeline")
   local options, options_why = Pipeline.alone()
   if options == nil then
@@ -276,20 +275,18 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
     complain(reserved)
     return bare.refused
   end
-  if #skipped == 0 then
-    local ProjectRefusals = require("internal.build.project_refusals")
-    alone = {
-      globals = options.globals.sources, adjust = options.globals.adjust, library = library, standard = Pipeline.carried(),
-      refusals = function(chunk: Ast.Chunk, scoped: Scopes.Scoped): {Grammar.Problem}
-        local found: mut {Grammar.Problem} = {}
-        for _, at in ipairs(ProjectRefusals.places(chunk, scoped, Pipeline.kept)) do
-          found[#found + 1] = { code = at.code, msg = at.msg, fix = at.fix, y = at.y, x = at.x, offset = at.offset }
-        end
-        return found
-      end,
-    }
-  end
-  local made = require("internal.build.compile_grammar").compile(todo, nil, alone)
+  local ProjectRefusals = require("internal.build.project_refusals")
+  local standalone: Grammar.Standalone = {
+    globals = options.globals.sources, adjust = options.globals.adjust, library = library, standard = Pipeline.carried(),
+    refusals = function(chunk: Ast.Chunk, scoped: Scopes.Scoped): {Grammar.Problem}
+      local found: mut {Grammar.Problem} = {}
+      for _, at in ipairs(ProjectRefusals.places(chunk, scoped, Pipeline.kept)) do
+        found[#found + 1] = { code = at.code, msg = at.msg, fix = at.fix, y = at.y, x = at.x, offset = at.offset }
+      end
+      return found
+    end,
+  }
+  local made = require("internal.build.compile_grammar").compile(todo, nil, standalone)
   local refused = false
   for _, compiled in ipairs(made) do
     for _, e in ipairs(compiled.syntax_errors) do

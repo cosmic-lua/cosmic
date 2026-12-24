@@ -1,7 +1,8 @@
 --- Building a project into portable executables: one file each, the retained
 --- multi-core prefix with a database behind it, so it runs on its own with no
---- `cosmic` beside it. The database holds the standard library, the error
---- catalog, the bill of materials and the name of the main module, and of the
+--- `cosmic` beside it. The database holds the standard library's modules the
+--- program requires, with their error catalog, the bill of materials and the
+--- name of the main module, and of the
 --- project's modules those its main requires, directly or through another
 --- module, those under its own `cmd/<name>/`, a test or an example aside, and
 --- the module it names as its pages ([`PagesNamed.of`]): no other program's
@@ -55,6 +56,7 @@ local bind = require("internal.build.bind")
 -- Declares what text this module reads ([`internal.build.code_walk`]'s `markers`): all.
 local _ = require("internal.build.reads.all")
 local LibraryNames = require("internal.cosmic.library_names")
+local LibraryByName = require("internal.build.library_by_name")
 
 local record embed
   --- What [`embed.tree`] tells of a build beyond the programs it wrote.
@@ -429,14 +431,43 @@ local function copy_library(binary: Sqlite.Handle, out: Sqlite.Handle, names: {s
   return true, ""
 end
 
---- A table every program carries whole or by a fixed choice of rows, and how they are read.
+--- The statements that leave in a program's database, once it holds its project's modules and every `imports` row, only
+--- the modules of the standard library those require, directly or not, and those reached by name
+--- ([`internal.build.library_by_name`]), with their rows of `imports`, `decl_imports` and `catalog`. The parser refuses
+--- a computed name, so what a program loads is among them ([`embed.database`]). A program with a module of its project
+--- that requires [`cosmic.store`] may read any module by name, and keeps them all. The declarations, which are small and
+--- which `imports` does not name, all stay.
+local function keep_required_library(): {string}
+  local asked: mut {string} = {}
+  for index, name in ipairs(LibraryByName.ASKED) do
+    asked[index] = "(" .. Sqlite.literal(name) .. ")"
+  end
+  return {
+    "CREATE TEMP TABLE unrequired (path TEXT PRIMARY KEY) WITHOUT ROWID",
+    "WITH RECURSIVE required(path) AS (VALUES " .. table.concat(asked, ", ") ..
+      " UNION SELECT path FROM main.modules WHERE NOT " .. LibraryNames.where("path") ..
+      " OR EXISTS (SELECT 1 FROM main.imports WHERE requires = 'cosmic.store' AND NOT " ..
+      LibraryNames.where("imports.path") .. ")" ..
+      " UNION SELECT i.requires FROM main.imports i JOIN required r ON i.path = r.path" ..
+      " UNION SELECT " .. Sqlite.literal(LibraryByName.RELAY) .. " FROM required WHERE path = 'cosmic.child') " ..
+      "INSERT INTO temp.unrequired SELECT path FROM main.modules WHERE path NOT IN (SELECT path FROM required)",
+    "DELETE FROM main.modules WHERE path IN (SELECT path FROM temp.unrequired)",
+    "DELETE FROM main.imports WHERE path IN (SELECT path FROM temp.unrequired)",
+    "DELETE FROM main.decl_imports WHERE path IN (SELECT path FROM temp.unrequired)",
+    "DELETE FROM main.catalog WHERE module IN (SELECT path FROM temp.unrequired)",
+    "DROP TABLE temp.unrequired",
+  }
+end
+
+--- A table a program's database begins with, whole or by a fixed choice of rows, and how they are read.
 local record CommonTable
   name: string
   columns: {string}
   select: string
 end
 
---- The tables beside the library's own that a program carries whatever its project holds.
+--- The tables beside the library's own that a program's database begins with, whatever its project holds. All stay
+--- whole but `catalog` ([`keep_required_library`]).
 local common_tables: {CommonTable} = {
   -- The time zones [`cosmic.time`] falls back on where the host has
   -- none of its own.
@@ -467,8 +498,8 @@ local common_tables: {CommonTable} = {
     select = "SELECT kind, name, value FROM ca_revoked ORDER BY rowid" },
 }
 
---- Copies into `out` the rows of `binary`, the running program's database, that a program carries whatever its project
---- holds: the standard library (`names` of [`library_names`]) and [`common_tables`]. False and why where a table
+--- Copies into `out` the rows of `binary`, the running program's database, that a program's database begins
+--- with, whatever its project holds: the standard library (`names` of [`library_names`]) and [`common_tables`]. False and why where a table
 --- cannot be copied.
 local function copy_common(binary: Sqlite.Handle, out: Sqlite.Handle, names: {string}): boolean, string
   local copied, copy_trouble = copy_library(binary, out, names)
@@ -496,7 +527,7 @@ local function program_identity(): string?
     tostring(file.mtime_ns), tostring(file.ctime), tostring(file.ctime_ns) }, " ")
 end
 
---- A database at `building` that holds the rows of `binary` every program carries ([`copy_common`]), and no others yet.
+--- A database at `building` that holds the rows of `binary` every program begins with ([`copy_common`]), and no others yet.
 --- They are kept at `keeping` as the database file they make, under a first line that names the running program
 --- ([`program_identity`]) and digests that file. A build that finds it as it was kept begins from a copy; any other
 --- file there, one cut short or altered too, is written again. Nil and why where the database cannot be made.
@@ -574,8 +605,9 @@ end
 
 --- The database one executable carries, as bytes: the project's own
 --- projection at `project` joined with what the running binary holds
---- that a program needs at run time -- every `cosmic.*` module, every
---- declaration, the error catalog, the time zones -- the project's
+--- that a program needs at run time -- the `cosmic.*` modules it requires,
+--- directly or not, or all of them ([`keep_required_library`]), every declaration, the
+--- error catalog of those modules, the time zones -- the project's
 --- documentation that its users read ([`documented_modules`]), the bill of
 --- materials it ships under, and `main` naming the module the
 --- executable runs. Written beside the projection, then vacuumed, so
@@ -746,6 +778,9 @@ function embed.database(project: string, main: string, roots?: string, stamp?: s
       "SELECT '', path, data, sha256, type, gzip, zstd FROM project.payload p WHERE p.program = " .. program ..
       " OR (p.program = '' AND NOT EXISTS (SELECT 1 FROM project.payload o WHERE o.program = " .. program ..
       " AND o.path = p.path)) ORDER BY path"
+    for _, statement in ipairs(keep_required_library()) do
+      project_rows[#project_rows + 1] = statement
+    end
     for _, rebuild in ipairs(schema.rebuild("")) do
       project_rows[#project_rows + 1] = rebuild
     end

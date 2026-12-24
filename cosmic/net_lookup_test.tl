@@ -44,11 +44,11 @@ local zone: {string: Answer} = {
     { ...record_of("example.test", Dns.HTTPS), svcb = { priority = 1, target = ".", alpn = { "h2", "h3" }, port = 8443,
       ech = "\x00\x02ab", others = { [65280] = "" } } },
   } },
-  -- A port of one byte: c-ares does not read a param's value, and cosmic.dns refuses it.
+  -- A port of one byte.
   ["misshapen.example.test 65"] = { rcode = 0, answers = {
     { ...record_of("misshapen.example.test", Dns.HTTPS), rdata = "\x00\x01\x00\x00\x03\x00\x01\x50" },
   } },
-  -- A port given twice: c-ares alone sees both (patch/cares/).
+  -- A port given twice.
   ["repeated.example.test 65"] = { rcode = 0, answers = {
     { ...record_of("repeated.example.test", Dns.HTTPS),
       rdata = "\x00\x01\x00\x00\x03\x00\x02\x00\x50\x00\x03\x00\x02\x01\xbb" },
@@ -158,12 +158,36 @@ local function test_failures_say_whether_the_name_or_its_records_are_missing()
   end)
 end
 
---- c-ares takes the response, so its status is success: the refusal is [`Dns.decode`]'s, and no "no record of that
---- type".
+--- A response that is no DNS message fails as a server's failure, not as "no record of that type".
 local function test_a_response_only_dns_decode_refuses_fails()
   with_server(function(port: integer)
     local none, why = Net.lookup("misshapen.example.test", Dns.HTTPS, at(port))
     assert(none == nil and why.message == "name server failed", tostring(why))
+  end)
+end
+
+--- A response of some 8,000 bytes whose names all point at one long name: read, though with each name
+--- whole it is more than a message holds.
+local function test_a_response_whose_names_whole_pass_a_message_is_read()
+  Poll.run(function()
+    local server <close> = assert(Net.datagram(Net.udp("127.0.0.1", 0)))
+    local port = assert(server.address.port)
+    local answering = Poll.spawn(function()
+      local asked = assert(server:receive())
+      local question = asked.data:sub(13)
+      -- Each at the question's name; the first holds the long name, and the rest point at it.
+      local head = "\xc0\x0c\x00\x21\x00\x01\x00\x00\x00\x3c"
+      local long = ("\x3f" .. ("x"):rep(63)):rep(3) .. "\xc0\x0c"
+      local first = head .. string.pack(">s2", "\0\0\0\0\0\1" .. long)
+      local pointer = string.pack(">I2", 0xc000 | (12 + #question + #head + 8))
+      local rest = head .. string.pack(">s2", "\0\0\0\0\0\1" .. pointer)
+      local header = asked.data:sub(1, 2) .. "\x85\x80\x00\x01" .. string.pack(">I2", 401) .. "\0\0\0\0"
+      assert(server:send(header .. question .. first .. rest:rep(400), asked.address))
+    end)
+    local found = assert(Net.lookup("long.example.test", Dns.SRV, at(port)))
+    local last = assert(assert(found[401]).srv)
+    assert(last.target == (("x"):rep(63) .. "."):rep(3) .. "long.example.test", last.target)
+    assert(answering:join())
   end)
 end
 

@@ -105,7 +105,7 @@
 #define RECVFROM_TYPE_RETV ssize_t
 #define GETHOSTNAME_TYPE_ARG2 size_t
 
-/* Randomness for query IDs, DNS cookies and server shuffling comes from
+/* Randomness for query IDs and server shuffling comes from
  * the OS -- arc4random_buf(3) on Darwin, getrandom(2) on Linux -- so
  * c-ares never falls back to its own rand()-seeded RC4 generator.
  *

@@ -236,6 +236,16 @@ local function read_fd(fd: integer, named: string, limit?: integer): (string) | 
   return table.concat(parts)
 end
 
+--- A descriptor closed with its scope, and none where it is -1. Made before the descriptor is, it closes that where a
+--- later step raises, as one that finds no memory does.
+local class Descriptor
+  mut fd: integer
+
+  function __close(self)
+    if self.fd >= 0 then local _, _ = sys.close(self.fd) end
+  end
+end
+
 --- How many temporary files [`Fs.Dir`]'s `write` made, to name the next one.
 local dir_writes = 0
 
@@ -258,16 +268,16 @@ local class Dir
     local named = self.path .. "/" .. name
     if self.fd < 0 then return nil, Failure.new("the directory is closed", named) end
     -- Opened not to wait, so a pipe swapped in at the name is refused, not waited on: only a file is read.
+    local held <close>: Descriptor = { fd = -1 }
     local fd, why, errno = sys.openat(self.fd, name, sys.O_RDONLY | sys.O_NONBLOCK)
     if fd == nil then return nil, Failure.of_errno(errno, why, named) end
+    held.fd = fd
     local st, st_why, st_errno = sys.fstat(fd)
     if st == nil or st.kind ~= "file" then
-      local _, _ = sys.close(fd)
       if st == nil then return nil, Failure.of_errno(st_errno, st_why, named) end
       return nil, Failure.new("no file (" .. st.kind .. "): a Dir reads files", named)
     end
     local data, trouble = read_fd(fd, named, max_bytes)
-    local _, _ = sys.close(fd)
     if data == nil then return nil, trouble end
     return data
   end
@@ -681,12 +691,13 @@ end
 --- while it is read (a log another process appends to) gives the bytes
 --- up to `max_bytes`, not a read that never reaches its end.
 function Fs.read(path: string, max_bytes?: integer): (string) | (nil, Failure)
+  local held <close>: Descriptor = { fd = -1 }
   local fd, _, errno = sys.open(path, sys.O_RDONLY)
   if fd == nil then
     return nil, Failure.system(errno, path)
   end
+  held.fd = fd
   local data, trouble = read_fd(fd, path, max_bytes)
-  local _, _ = sys.close(fd)
   if data == nil then return nil, trouble end
   return data
 end
@@ -1569,14 +1580,6 @@ end
 function Fs.walk(root: string, opts?: Fs.WalkOptions): ({string}) | (nil, Failure)
   if opts == nil then return walk(root, false, nil) end
   return walk(root, opts.follow == true, opts.skip)
-end
-
-local class Descriptor
-  fd: integer
-
-  function __close(self)
-    local _, _ = sys.close(self.fd)
-  end
 end
 
 --- A fresh, private directory under `parent`, which must exist; the call

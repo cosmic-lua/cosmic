@@ -9,7 +9,7 @@ local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
-local confine = require("internal.build.confine")
+local fixture = require("internal.build.test_isolation_fixture")
 local nested_test_fixture = require("internal.build.nested_test_fixture")
 
 --- The program itself, which its tests start. A test that runs `cosmic test`
@@ -239,13 +239,7 @@ end
 --- Asserts that `text`, what the run of [`stopped_runner`] said, has both tests pass in copies of one worker; skips the
 --- test where the host forks none.
 local function not_a_copys(text: string)
-  if text:find("; sandboxed", 1, true) == nil then
-    Test.skip("its run's workers ran unsandboxed, where none forks: this host nests no sandbox in this test's", "nest")
-  end
-  local abi, _ = confine.landlock_abi()
-  if abi == nil or abi < 6 then
-    Test.skip("a worker forks where Landlock scopes signals, from ABI 6", "landlock:6")
-  end
+  fixture.needs_forks(text)
   assert(text:find("2 tests ran in copies of 1 worker", 1, true), text)
   assert(text:find("2 tests passed", 1, true), text)
 end

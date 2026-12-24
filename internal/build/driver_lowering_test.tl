@@ -20,7 +20,7 @@ local function build_of(files: {{string}}): Driver.Build
   local index = Driver.index(files, nothing)
   local build = Driver.new({
     globals = { Driver.declarations("std", "std.d.tl", Programs.library, {}) },
-    adjust = nil, external = { "cosmic.sys" }, types = true,
+    adjust = nil, types = true,
   })
   build:provide(Driver.files(index))
   return build
