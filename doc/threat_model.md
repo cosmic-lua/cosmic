@@ -49,9 +49,13 @@ that this host cannot hold fails the start.
   name does, and the same address checks hold.
 - **credentials**: a `credential` grant names a variable of the caller
   and one host. the program gets a placeholder. the relay sends the
-  program's plain request over TLS to that host alone, and puts the
+  program's request over TLS to that host alone, and puts the
   secret in the placeholder's place in an `Authorization` or `X-Api-Key`
-  header ([`internal/cosmic/relay_credential.tl`]). it follows no
+  header ([`internal/cosmic/relay_credential.tl`]). it ends the program's
+  own TLS to that host, with a certificate made for this start and its
+  credential hosts. only this program trusts the authority that signed it,
+  and that authority's key is dropped at once
+  ([`internal/cosmic/relay_certificate.tl`]). it follows no
   redirect, and puts the placeholder back where a reply holds the
   secret. how a reply is cut in pieces tells the program nothing of the
   secret.
@@ -290,6 +294,7 @@ stand. a change to the sandbox asks for a macOS run before it lands
 [`HeldRun.run`]: ../cosmic/sandbox/held_run.tl
 [`Http.minimal_roots`]: ../cosmic/http/init.tl
 [`internal/build/declared_key.tl`]: ../internal/build/declared_key.tl
+[`internal/cosmic/relay_certificate.tl`]: ../internal/cosmic/relay_certificate.tl
 [`internal/cosmic/relay_credential.tl`]: ../internal/cosmic/relay_credential.tl
 [`internal/cosmic/relay_server.tl`]: ../internal/cosmic/relay_server.tl
 [`Sandbox.restrict`]: ../cosmic/sandbox/init.tl

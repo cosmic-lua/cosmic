@@ -1,9 +1,11 @@
 --- The sandbox relay's one HTTP exchange that carries a secret: a program's
---- plain request to a host of a policy's `credential` grant
+--- request to a host of a policy's `credential` grant
 --- ([`cosmic.sandbox`]), made again over TLS with the secret in the place of
 --- the placeholder the program holds. [`internal.cosmic.relay_server`]
---- calls it for port 80 of such a host, whichever way the program asked
---- (a plain request to a proxy, a CONNECT or SOCKS5).
+--- calls it for ports 80 and 443 of such a host, whichever way the program
+--- asked (a plain request to a proxy, a CONNECT or SOCKS5). At 443 it ends
+--- the program's TLS, with a certificate that the program's sandbox alone
+--- trusts ([`internal.cosmic.relay_certificate`]).
 ---
 --- What the program sends is untrusted, and it wants the secret. So:
 ---
@@ -43,6 +45,7 @@ local Http = require("cosmic.http")
 local type Net = require("cosmic.net")
 local Stream = require("cosmic.stream")
 local Time = require("cosmic.time")
+local Tls = require("cosmic.tls")
 local type Config = require("internal.cosmic.relay_config")
 local wire = require("cosmic.http.wire")
 
@@ -55,6 +58,10 @@ local record Credential
     held: mut {Config.Credential}
     --- The PEM of what the host's certificate is verified against.
     trust: string
+    --- The certificate the program's TLS is ended with, and its key.
+    pair: Tls.Pair
+    --- `pair`, loaded by the first exchange that needs it.
+    mut certs?: Tls.Certs
     --- Connects to the host's port 443. The same function for each request
     --- to one host, so that [`cosmic.http`] keeps its connections.
     dial: function(host: string, port: integer): (Net.Conn) | (nil, Failure)
@@ -317,11 +324,35 @@ local function reachable(value: string, host: string): string
   end))
 end
 
+--- Ends the TLS of `client`, a program's connection to `to`: "" or why not.
+local function secured(client: Net.Conn, to: Credential.To): string
+  local certs = to.certs
+  if certs == nil then
+    -- The program's TLS crosses no network, so one of any age will do.
+    certs = Tls.certs(Tls.static({ to.pair }), { alpn = { "http/1.1" }, classical = true })
+    to.certs = certs
+  end
+  client:set_timeout(to.head_ns)
+  local done, why = client:serve_tls(certs)
+  return if done then "" else why end
+end
+
 --- Reads one request from `client`, `first` being what was read of it
 --- already, makes it at `to`, and sends the program the reply. The caller
---- closes `client`. What was done, for the relay's log: it holds no
---- secret, and no path.
-function Credential.exchange(client: Net.Conn, first: string, to: Credential.To): string
+--- closes `client`. With `secure`, the program speaks TLS, which is ended
+--- here. What was done, for the relay's log: it holds no secret, and no
+--- path.
+function Credential.exchange(client: Net.Conn, first: string, to: Credential.To, secure: boolean): string
+  if secure then
+    if first ~= "" then
+      return "refused: the program sent before it was told that it is connected"
+    end
+    local untold = secured(client, to)
+    if untold ~= "" then
+      return "refused: the program's TLS, which has to trust the certificates that SSL_CERT_FILE names in the sandbox: " ..
+        untold
+    end
+  end
   local sent: Sent = { conn = client, each = to.idle_ns, deadline = Clock.monotonic_ns() + to.head_ns, skip = nil }
   local input = wire.input(sent)
   input.buf = first
@@ -397,7 +428,9 @@ function Credential.exchange(client: Net.Conn, first: string, to: Credential.To)
         out[name] = cookies
         continue
       end
-      if name == "location" or name == "link" then value = reachable(value, to.host) end
+      if not secure and (name == "location" or name == "link") then
+        value = reachable(value, to.host)
+      end
       out[name] = hidden(value, secrets)
     end
   end

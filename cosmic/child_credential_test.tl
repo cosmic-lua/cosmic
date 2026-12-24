@@ -1,6 +1,6 @@
 --- [`Child.start`]'s `policy` with a `credential` grant, on a live child: the
---- program holds a placeholder, and the test's own TLS server gets the
---- secret from the relay the start runs. The start is made by a process of
+--- program holds a placeholder and sends `https://`, and the test's own TLS
+--- server gets the secret from the relay the start runs. The start is made by a process of
 --- its own, since the secret is read from its environment. What a program can try against the
 --- relay is internal/cosmic/relay_credential_test.tl's. It runs on Linux and
 --- on macOS, and skips itself where the host gives no sandbox.
@@ -37,7 +37,8 @@ local sys = require("cosmic.sys")
 return function()
   local held = sys.getenv("TOKEN")
   print("held\t" .. tostring(held))
-  local got, why = Http.get("http://api.a.test/v1", { headers = { Authorization = "Bearer " .. tostring(held) }, timeout_ns = Clock.seconds(20) })
+  local got, why = Http.get("https://api.a.test/v1", { headers = { Authorization = "Bearer " .. tostring(held) }, timeout_ns = Clock.seconds(20) })
+  print("trust\t" .. tostring(sys.getenv("SSL_CERT_FILE")))
   print("status\t" .. tostring(got ~= nil and got.status or why))
   print("body\t" .. (got ~= nil and got.body or ""))
   return 0
@@ -128,9 +129,11 @@ local function test_a_credential_reaches_its_server_and_not_the_program(tmp: str
       local held = said:match("held\t(%x+)\n")
       assert(held ~= nil and #held == #secret, said)
       assert(said:find("status\t200\n", 1, true) ~= nil and said:find("body\tyou sent Bearer " .. held .. "\n", 1, true) ~= nil, said)
+      local trust = assert(said:match("trust\t([^\n]+)\n"))
+      assert(trust:find("cosmic-trust-", 1, true) ~= nil and Fs.stat(trust) == nil, "the child's certificates are removed with it: " .. trust)
       assert(#sent == 1 and sent[1] == "/v1 Bearer " .. secret, table.concat(sent, "\n"))
       assert(#asked == 1 and asked[1] == "CONNECT api.a.test:443 HTTP/1.1", table.concat(asked, "\n"))
-      assert(said:find("http api.a.test:80: allowed GET over TLS, credential TOKEN put in: status 200", 1, true) ~= nil, said)
+      assert(said:find("connect api.a.test:443: allowed GET over TLS, credential TOKEN put in: status 200", 1, true) ~= nil, said)
       assert(start(secret, "one", port):find("held\t" .. held, 1, true) == nil, "each start has a placeholder of its own")
       assert(start("", "one", port):find("TOKEN is not set", 1, true) ~= nil)
       assert(start("short", "one", port):find("visible ASCII", 1, true) ~= nil)

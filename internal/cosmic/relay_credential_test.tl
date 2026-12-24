@@ -7,6 +7,7 @@
 local Array = require("cosmic.array")
 local Clock = require("cosmic.clock")
 local Codec = require("cosmic.codec")
+local Certificate = require("internal.cosmic.relay_certificate")
 local type Config = require("internal.cosmic.relay_config")
 local Credential = require("internal.cosmic.relay_credential")
 local type Failure = require("cosmic.failure")
@@ -17,7 +18,9 @@ local Poll = require("cosmic.poll")
 local Relay = require("internal.cosmic.relay_server")
 local Server = require("cosmic.http.server")
 local Stream = require("cosmic.stream")
+local Tls = require("cosmic.tls")
 local Test = require("cosmic.test")
+local X509 = require("cosmic.x509")
 local TlsFixture = require("internal.build.tls_fixture")
 
 Test.policy{ grants = { { path = "testdata/tls", letters = "r" } }, loopback = { "127.0.0.1" } }
@@ -41,6 +44,8 @@ local record Rig
   --- Each connection the relay made, "address:port".
   asked: mut {string}
   log: mut {string}
+  --- What the program trusts, as PEM.
+  authority: string
 end
 
 --- A body that sends one line, and ends once `waits` is told.
@@ -85,8 +90,9 @@ local function rigged(tmp: string, setup: Setup, body: function(rig: Rig))
       return if answer ~= nil then answer(req, sent) else { status = 200, body = "ok" } end
     end,
   }, function(address: Net.Address)
+    local made = assert(Certificate.make({ host }))
     local http, socks = assert(Net.listen(Net.tcp("127.0.0.1", 0))), assert(Net.listen(Net.tcp("127.0.0.1", 0)))
-    local rig: Rig = { http = http.address, socks = socks.address, seen = seen, asked = {}, log = {} }
+    local rig: Rig = { http = http.address, socks = socks.address, seen = seen, asked = {}, log = {}, authority = made.authority }
     local credentials: mut {Config.Credential} = { { name = "TOKEN", host = host, placeholder = HELD, value = SECRET } }
     for _, one in ipairs(setup.more or {}) do
       credentials[#credentials + 1] = one
@@ -94,7 +100,7 @@ local function rigged(tmp: string, setup: Setup, body: function(rig: Rig))
     local relay = Relay.start({
       http = http, socks = socks, grants = {}, resolve = { hosts_file = tmp .. "/hosts" }, upstream = setup.upstream,
       credentials = credentials,
-      trust = TlsFixture.read("ca.pem"), exchange = Credential.exchange,
+      trust = TlsFixture.read("ca.pem"), pair = made.pair, exchange = Credential.exchange,
       log = function(line: string) rig.log[#rig.log + 1] = line end,
       connect = function(_: string, addresses: {string}, port: integer, timeout_ns: integer): Net.Conn?, string
         local at = Array.at(addresses, 1) .. ":" .. tostring(port)
@@ -118,10 +124,8 @@ local function rigged(tmp: string, setup: Setup, body: function(rig: Rig))
   assert(#troubles == 0, table.concat(troubles, "\n"))
 end
 
---- Everything the relay sends back for `text`, to the end.
-local function sent(at: Net.Address, text: string): string
-  local conn = assert(Net.connect(at, { timeout_ns = Clock.seconds(5) }))
-  conn:set_timeout(Clock.seconds(5))
+--- What `conn` gives for `text`, to the end.
+local function answered(conn: Net.Conn, text: string): string
   assert(conn:write(text))
   local out = ""
   while true do
@@ -132,6 +136,26 @@ local function sent(at: Net.Address, text: string): string
   local _, _ = conn:close()
   assert(out:find(SECRET, 1, true) == nil, "the program was given the secret: " .. out)
   return out
+end
+
+--- Everything the relay sends back for `text`, to the end.
+local function sent(at: Net.Address, text: string): string
+  local conn = assert(Net.connect(at, { timeout_ns = Clock.seconds(5) }))
+  conn:set_timeout(Clock.seconds(5))
+  return answered(conn, text)
+end
+
+--- A tunnel through the relay to `target`, to which the program has said nothing yet.
+local function tunnelled(rig: Rig, target: string): Net.Conn
+  local conn = assert(Net.connect(rig.http, { timeout_ns = Clock.seconds(5) }))
+  conn:set_timeout(Clock.seconds(5))
+  assert(conn:write(Fixture.connect(target)))
+  local head = ""
+  while head:find("\r\n\r\n", 1, true) == nil do
+    head = head .. Fixture.read_exact(conn, 1)
+  end
+  assert(head:find("^HTTP/1.1 200 ") ~= nil, head)
+  return conn
 end
 
 --- A request as a program sends it to a plain proxy: `lines` are its
@@ -190,11 +214,57 @@ local function test_a_tunnel_to_port_80_is_the_same_exchange(tmp: string)
   end)
 end
 
---- Only port 80 is the relay's: TLS of the program's own to the host is a
---- `connect` grant's to give, and so is any other host or port.
+--- A program that sends `https://` alone gets the same: its TLS ends at the
+--- relay, which it trusts for that host and no other, and the server's TLS
+--- is the relay's own.
+local function test_a_program_that_speaks_tls_gets_the_same_exchange(tmp: string)
+  rigged(tmp, { answer = function(req: Server.Request): Server.Reply
+    return { status = 200, headers = { Location = "https://api.a.test/next" }, body = "you sent " .. assert(req.headers["authorization"]) }
+  end }, function(rig: Rig)
+    -- Twice: the certificate is loaded once and serves each connection.
+    for _, options in ipairs({ { roots = "none", ca = rig.authority }, { roots = "none", ca = rig.authority, classical = true } }) do
+      local conn = tunnelled(rig, "api.a.test:443")
+      local secured, why = conn:start_tls(assert(Tls.client(options)), "api.a.test")
+      assert(secured, why)
+      local reply = answered(conn, asking("GET /path", { BEARER }))
+      assert(reply:find("you sent Bearer " .. HELD, 1, true) ~= nil, reply)
+      assert(reply:lower():find("location: https://api.a.test/next\r\n", 1, true) ~= nil, reply)
+      assert(rig.seen[#rig.seen]!.headers["authorization"] == "Bearer " .. SECRET)
+    end
+    assert(#rig.seen == 2)
+    -- No other name is certified, and a program that does not trust the relay gives it nothing.
+    for name, ca in pairs({ ["b.test"] = rig.authority, ["api.a.test"] = TlsFixture.read("ca.pem") }) do
+      local conn = tunnelled(rig, "api.a.test:443")
+      local secured, _ = conn:start_tls(assert(Tls.client({ roots = "none", ca = ca })), name)
+      assert(not secured, name)
+      local _, _ = conn:close()
+    end
+    -- What is no TLS is none of the relay's to read here, before the reply or after it.
+    answered(tunnelled(rig, "api.a.test:443"), asking("GET /path", { BEARER }))
+    sent(rig.http, Fixture.connect("api.a.test:443") .. asking("GET /path", { BEARER }))
+    assert(sent(rig.http, asking("GET http://api.a.test:443/path", { BEARER })):find("^HTTP/1.1 400 ") ~= nil)
+    assert(#rig.seen == 2)
+  end)
+end
+
+--- What the relay presents is for the hosts it was made for, its key signs
+--- nothing else, and no two sandboxes have one authority.
+local function test_a_certificate_is_for_its_hosts_alone()
+  local made, other = assert(Certificate.make({ "a.test", "b.test" })), assert(Certificate.make({ "a.test" }))
+  assert(table.concat(assert(Tls.leaf(made.pair.cert)).names, ",") == "a.test,b.test")
+  assert(made.authority ~= other.authority and made.pair.key ~= other.pair.key)
+  assert(made.authority:find("PRIVATE", 1, true) == nil and #assert(Tls.leaf(made.authority)).names == 0)
+  local leaf, above = assert(X509.pem_chain(made.pair.cert))[1]!, assert(X509.pem_chain(made.authority))[1]!
+  assert(X509.verify({ leaf }, { anchors = { above }, host = "c.test" }) == nil)
+  assert(X509.verify({ leaf }, { anchors = { above }, host = "b.test" }))
+  assert(X509.verify({ leaf }, { anchors = { assert(X509.pem_chain(other.authority))[1]! } }) == nil)
+end
+
+--- Ports 80 and 443 are the relay's: any other port or host is a `connect`
+--- grant's to give.
 local function test_nothing_else_is_opened(tmp: string)
   rigged(tmp, {}, function(rig: Rig)
-    for _, target in ipairs({ "api.a.test:443", "api.a.test:8080", "evil.test:80", "x.api.a.test:80", "93.184.216.34:80" }) do
+    for _, target in ipairs({ "evil.test:443", "api.a.test:8080", "evil.test:80", "x.api.a.test:80", "93.184.216.34:80" }) do
       local reply = sent(rig.http, Fixture.connect(target))
       assert(reply:find("^HTTP/1.1 403 not granted") ~= nil, target .. ": " .. reply)
     end
@@ -371,13 +441,86 @@ local function test_each_cookie_of_a_reply_is_passed_on(tmp: string)
   end)
 end
 
---- What would have a server hand the secret out in a form the relay does
---- not see is not asked of it.
-local function test_no_part_and_no_encoding_is_asked_for(tmp: string)
+--- The program has no say in the form of a reply, with a secret or without.
+local function test_no_other_form_of_a_reply_is_asked_for(tmp: string)
+  local forms: {string} = { "Range: bytes=0-9", "Request-Range: bytes=0-9", "X-Any-Range: bytes=0-9", "If-Range: x",
+    "A-IM: range", "Accept-Charset: utf-16", "Accept-Encoding: gzip",
+    "Accept: text/plain; Charset=utf-16;q=1, a/b" }
   rigged(tmp, {}, function(rig: Rig)
-    sent(rig.http, asking(GET, { BEARER, "Range: bytes=0-9", "Accept-Encoding: gzip" }))
-    local got = rig.seen[1]!.headers
-    assert(got["range"] == nil and got["accept-encoding"] == "identity", tostring(got["accept-encoding"]))
+    for _, first in ipairs({ BEARER, "X-Other: 1" }) do
+      sent(rig.http, asking(GET, { first, table.unpack(forms) }))
+      local got = rig.seen[#rig.seen]!.headers
+      assert(got["accept-encoding"] == "identity", tostring(got["accept-encoding"]))
+      assert(got["accept"] == "text/plain;q=1, a/b", tostring(got["accept"]))
+      for name in pairs(got) do
+        assert(name:find("range", 1, true) == nil and name ~= "a-im" and name ~= "accept-charset", name .. " was sent on")
+      end
+    end
+    -- What says which part the request's own body is goes on.
+    sent(rig.http, asking("PUT http://api.a.test/path", { "Content-Range: bytes 5-6/9", "Content-Length: 2" }, "ab"))
+    assert(rig.seen[#rig.seen]!.headers["content-range"] == "bytes 5-6/9")
+  end)
+end
+
+--- A form that the server chooses is refused where a secret in it would not be found.
+local function test_a_reply_in_another_form_is_refused(tmp: string)
+  local answer: Server.Reply = { status = 200 }
+  rigged(tmp, { answer = function(): Server.Reply return answer end }, function(rig: Rig)
+    local function status(method: string, reply: Server.Reply): string
+      answer = reply
+      return sent(rig.http, asking(method .. " http://api.a.test/path", { BEARER })):match("^HTTP/1.1 (%d+)") or "none"
+    end
+    for _, coding in ipairs({ "gzip", "br" }) do
+      assert(status("GET", { status = 200, headers = { ["Content-Encoding"] = coding }, body = "x" }) == "502")
+      assert(status("GET", { status = 304, headers = { ["Content-Encoding"] = coding } }) == "304")
+    end
+    assert(status("GET", { status = 206, headers = { ["Content-Range"] = "bytes 0-9/99" }, body = "0123456789" }) == "502")
+    for charset, want in pairs({ ["utf-16"] = "502", ["\"UTF-16LE\""] = "502", ["IBM037"] = "502", ["unicode"] = "502", ["utf-8; charset=utf-16"] = "502", ["windows-1252"] = "200", ["utf-8"] = "200", ["iso-8859-1"] = "200" }) do
+      assert(status("GET", { status = 200, headers = { ["Content-Type"] = "text/plain; charset=" .. charset }, body = "x" }) == want, charset)
+    end
+  end)
+end
+
+--- A server that keeps a Basic header and shows it to a later request, in either alphabet, shows no secret.
+local function test_a_secret_in_base64_is_hidden_whenever_it_is_shown(tmp: string)
+  local kept = ""
+  local url = false
+  rigged(tmp, { answer = function(req: Server.Request): Server.Reply
+    local given = req.headers["authorization"]
+    if given ~= nil then kept = given end
+    return { status = 200, body = if url then (kept:gsub("[+/]", { ["+"] = "-", ["/"] = "_" })) else kept end }
+  end }, function(rig: Rig)
+    for _, user in ipairs({ "", "u", "us", "use" }) do
+      for _, alphabet in ipairs({ false, true }) do
+        url = alphabet
+        sent(rig.http, asking(GET, { "Authorization: Basic " .. Codec.base64(user .. ":" .. HELD .. ":after") }))
+        sent(rig.http, asking(GET, { "Authorization: Basic " .. Codec.base64(user .. ":" .. HELD) }))
+        assert(kept:find(Codec.base64(user .. ":" .. SECRET), 1, true) ~= nil, "the server got the secret")
+        local reply = sent(rig.http, asking(GET))
+        local text = assert(reply:match("Basic ([%w+/=_-]+)"), reply):gsub("[-_]", { ["-"] = "+", ["_"] = "/" })
+        local shown = assert(Codec.unbase64(text))
+        -- The rest of SECRET is text that HELD has too.
+        for at = 1, #"ghp_R3al+Secret/Value-" - 2 do
+          assert(shown:find(SECRET:sub(at, at + 2), 1, true) == nil, "the reply shows a part of the secret: " .. shown)
+        end
+      end
+    end
+  end)
+end
+
+--- A secret is put after a scheme that servers know, and after nothing else.
+local function test_a_scheme_is_a_known_one(tmp: string)
+  rigged(tmp, {}, function(rig: Rig)
+    for _, scheme in ipairs({ "Longer ", "Bearer  ", "a=b ", "x y " }) do
+      sent(rig.http, asking(GET, { "Authorization: " .. scheme .. HELD }))
+      assert(rig.seen[#rig.seen]!.headers["authorization"] == scheme .. HELD, scheme)
+    end
+    -- So for the user of a Basic one.
+    for size, want in pairs({ [16] = SECRET, [17] = HELD }) do
+      local user = string.rep("u", size) .. ":"
+      sent(rig.http, asking(GET, { "Authorization: Basic " .. Codec.base64(user .. HELD) }))
+      assert(rig.seen[#rig.seen]!.headers["authorization"] == "Basic " .. Codec.base64(user .. want))
+    end
   end)
 end
 

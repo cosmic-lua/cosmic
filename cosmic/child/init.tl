@@ -86,6 +86,7 @@ local Fs = require("cosmic.fs")
 local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
 local type RelayConfig = require("internal.cosmic.relay_config")
+local type RelayStart = require("internal.cosmic.relay_start")
 local Innermost = require("internal.cosmic.innermost_guard")
 local Waits = require("internal.cosmic.waits")
 local Signal = require("cosmic.signal")
@@ -1578,6 +1579,14 @@ local function end_child(self: Handle): (Result) | (nil, Failure)
   if cgroup_trouble ~= "" then remains[#remains + 1] = cgroup_trouble end
   local tmp_trouble = remove_tmp(self)
   if tmp_trouble ~= "" then remains[#remains + 1] = tmp_trouble end
+  local trust = self._trust
+  if trust ~= nil then
+    self._trust = nil
+    local removed, why = Fs.remove_tree(trust)
+    if not removed then
+      remains[#remains + 1] = "child: the certificates in " .. trust .. " were not removed: " .. tostring(why)
+    end
+  end
   local r: Result = {
     code = if final.code >= 0 then final.code else nil end,
     signal = if final.signal >= 0 then final.signal else nil end,
@@ -2058,6 +2067,10 @@ local class Handle
   --- The temporary directory a policy's `tmp` made for the child, removed
   --- once the child is settled; nil for none.
   mut _tmp: string?
+  --- The directory of the certificates the program is to trust, removed once
+  --- the child is settled ([`internal.cosmic.relay_start`]'s `secured`); nil
+  --- for none.
+  mut _trust: string?
   --- The directory of the cgroup the child was started in, ended and removed
   --- once the child is; nil for none.
   mut _cgroup: string?
@@ -2227,7 +2240,7 @@ local function make_handle(pid: integer, process_group: boolean, limit: integer,
     pid = pid, process_group = process_group, _closed = false, _exit_fd = -1, _limit = limit,
     _explicit_close = false, _drain_next = 1, _deadline = deadline, _grace = grace, _relay_gone = false,
     stdout_stream = nil, stderr_stream = nil, stdin_stream = nil, _feed_fd = nil, _result = nil, _status = nil,
-    _streams = nil, _input_fd = nil, _input = nil, _input_at = nil, _tmp = nil, _cgroup = nil, _relay = nil, _handover = nil,
+    _streams = nil, _input_fd = nil, _input = nil, _input_at = nil, _tmp = nil, _trust = nil, _cgroup = nil, _relay = nil, _handover = nil,
     _seatbelt = nil, resolved = resolved,
   }
   -- Owned only once the handle is made, with its finalizer, so the finalizer covers the child from then.
@@ -4051,8 +4064,8 @@ end
 --- under Seatbelt (`seatbelt`), the listeners on the host's loopback and a
 --- token too. Nil and why, with nothing left running, where it
 --- cannot have them.
-local function prepare_relay(connect: {string}, opts: Options, status: TsStatus.Status?, seatbelt: boolean,
-                             credentials: {RelayConfig.Credential}): RelayPrep?, string
+local function prepare_relay(connect: {string}, opts: Options, held: Held, seatbelt: boolean): RelayPrep?, string
+  local status, credentials = held.tailnet_status, held.credentials or {}
   local Relay = require("internal.cosmic.relay_config")
   local RelayStarter = require("internal.cosmic.relay_start")
   -- A descriptor given as the relay's log is the relay's standard error, on
@@ -4106,7 +4119,10 @@ local function prepare_relay(connect: {string}, opts: Options, status: TsStatus.
   local config = handover.config
   config.log = if log == "null" then "null" else "stderr" end
   config.token = token
-  if trust ~= nil then config.credentials, config.trust = credentials, trust end
+  if trust ~= nil then
+    local pair = assert(held.pair, "a start with credentials has their hosts' certificate")
+    config.credentials, config.trust, config.cert, config.cert_key = credentials, trust, pair.cert, pair.key
+  end
   -- `program.digest` is the hex SHA-256 [`Store.seal`] hashed the file to,
   -- which is what `$.database.sha256` holds; [`Rules.union`] checks it anyway.
   local policy = RelayStarter.policy(program.path, program.digest, seatbelt)
@@ -4264,10 +4280,6 @@ function Child.policy_of(opts: Options): (Rules.Policy | false) | (nil, Failure)
   return policy_of(opts)
 end
 
---- [`Child.start`] on options already validated. With `pty`, one that
---- [`Child.start_on_pty`] has just made, the standard streams it names are
---- its slave, which is not refused as a terminal is; stream 0 among them
---- also makes it the child's controlling terminal.
 local begin_relay: function(RelayPrep, integer?): RelayLaunch?, string
 
 --- What [`start`]'s held child is to reach the network through: the relay
@@ -4291,7 +4303,7 @@ local function start_relay(held: Held, opts: Options,
     -- The relay starts first on the listening sockets the preparation
     -- bound, opens its database, which is then removed, and serves before
     -- the program exists, whose profile and environment name its port.
-    local made, relay_trouble = prepare_relay(held_relay, opts, held.tailnet_status, true, held.credentials or {})
+    local made, relay_trouble = prepare_relay(held_relay, opts, held, true)
     if made == nil then
       return nil, relay_trouble
     end
@@ -4343,7 +4355,7 @@ local function start_relay(held: Held, opts: Options,
     -- exists: the database is then removed, so no program can swap it
     -- while the relay opens it. The relay waits for the program's
     -- listeners on its end of this channel.
-    local made, relay_trouble = prepare_relay(held_relay, opts, held.tailnet_status, false, held.credentials or {})
+    local made, relay_trouble = prepare_relay(held_relay, opts, held, false)
     if made == nil then
       return nil, relay_trouble
     end
@@ -4517,12 +4529,12 @@ local function unmake(held: Held?, cgroup: Cgroup.Made?)
   end
 end
 
-local function start(argv: {string}, opts: Options, pty?: Pty, serves_relay?: integer, relays?: boolean): (Handle) | (nil, Failure) -- checked: not_assigned
+--- [`start`]'s, under `policy`, which grants the file of `secured` where the
+--- policy has a `credential` grant.
+local function start_under(argv: {string}, opts: Options, policy: Rules.Policy?, secured: RelayStart.Secured?, pty?: Pty, -- checked: not_assigned
+                           serves_relay?: integer, relays?: boolean): (Handle) | (nil, Failure)
   -- Refuse an explicit terminal before inspecting any platform policy:
   -- it needs a relay even on a host that cannot apply that policy.
-  local layered, layered_why = policy_of(opts)
-  if layered == nil then return nil, Failure.within(layered_why, "child: start") end
-  local policy: Rules.Policy? = if layered ~= false then layered else nil end
   if policy ~= nil then
     local streams: {integer: integer | string} = { [0] = opts.stdin, [1] = opts.stdout, [2] = opts.stderr } -- checked: nil_not_allowed*3
     for number, stream in pairs(streams) do
@@ -4541,6 +4553,14 @@ local function start(argv: {string}, opts: Options, pty?: Pty, serves_relay?: in
       made, why = held_to(argv, opts, policy, relays == true)
     end
     if made == nil then return nil, Failure.within(why!, "child: start") end
+    if secured ~= nil then
+      made.pair = secured.pair
+      for _, name in ipairs(require("internal.cosmic.relay_certificate").VARIABLES) do
+        -- A value of the policy's own stays. One passed on from this process does not: the file holds the
+        -- certificates it names.
+        if (setup_of(policy).set_env or {})[name] == nil then made.env[name] = secured.file end
+      end
+    end
     held = made
   end
   local grouped = opts.process_group ~= false
@@ -4695,6 +4715,26 @@ local function start(argv: {string}, opts: Options, pty?: Pty, serves_relay?: in
     end
   end
   return h
+end
+
+--- [`Child.start`] on options already validated. With `pty`, one that
+--- [`Child.start_on_pty`] has just made, the standard streams it names are
+--- its slave, which is not refused as a terminal is; stream 0 among them
+--- also makes it the child's controlling terminal.
+local function start(argv: {string}, opts: Options, pty?: Pty, serves_relay?: integer, relays?: boolean): (Handle) | (nil, Failure)
+  local layered, layered_why = policy_of(opts)
+  if layered == nil then return nil, Failure.within(layered_why, "child: start") end
+  if layered == false or #require("cosmic.sandbox").credentials(layered) == 0 then
+    return start_under(argv, opts, if layered ~= false then layered else nil end, nil, pty, serves_relay, relays)
+  end
+  local secured, unsecured = require("internal.cosmic.relay_start").secured(layered)
+  if secured == nil then return refuse("start: sandbox: " .. unsecured) end
+  local own <close> = secured
+  local policy = with_grants(layered, { { path = own.file, letters = "r" } })
+  local handle, why = start_under(argv, opts, policy, own, pty, serves_relay, relays)
+  if handle == nil then return nil, why end
+  handle._trust, own.kept = own.dir, true
+  return handle
 end
 
 --- Starts the relay's process of `prep` as a child of its own: this
