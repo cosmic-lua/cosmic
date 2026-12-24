@@ -227,6 +227,14 @@ local function test_a_malformed_name_is_not_the_name_servers_fault()
   end
 end
 
+--- A server that is no address is named as the fault, not the host.
+local function test_a_server_that_is_no_address_is_named()
+  local servers: {Net.Endpoint} = { { host = "localhost", port = 53 } }
+  local conn, why = Net.dial("example.test", 80, { resolve = { servers = servers } })
+  assert(conn == nil and why.errno == 0, tostring(why))
+  assert(why.message:find("opts.resolve.servers", 1, true) ~= nil, tostring(why))
+end
+
 --- A complete lookup is waited for whole, and one family's failure is the
 --- dial's.
 local function test_a_complete_lookup_is_waited_for()

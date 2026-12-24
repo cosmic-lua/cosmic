@@ -1581,8 +1581,8 @@ end
 --- `why`, a lookup's failure, as a dial says it: with no errno, which
 --- would read as the answer of the host, which nothing reached. That of a
 --- system call is of the name server, and its words do not end as a
---- refusal by the host does; EINVAL is of a `host` that is no name, and
---- ENOMEM of this process.
+--- refusal by the host does; EINVAL is of what the lookup was given, such as
+--- a `host` that is no name, and ENOMEM of this process.
 local function unasked(why: Failure): Failure
   if why.errno == 0 then return why end
   if why.errno == raw.EINVAL or why.errno == sys.ENOMEM then return Failure.new(why.message) end
@@ -1800,8 +1800,10 @@ local function targets(host: string, opts: Net.DialOptions, budget: integer?): (
   local own = asked.timeout_ns
   Poll.checked_ns(own, "net", "opts.resolve.timeout_ns", 3)
   if own ~= nil and (lookup_ns == nil or own < lookup_ns) then lookup_ns = own end
-  local servers, refused = server_list(asked.servers, 3)
-  if servers == nil then return nil, refused end
+  local servers = server_list(asked.servers, 3)
+  if servers == nil then
+    return nil, Failure.new("the host of a server in opts.resolve.servers is no IP address")
+  end
   if asked.complete == true then
     local found, why = Net.resolve(host, {
       timeout_ns = lookup_ns, servers = asked.servers, hosts_file = asked.hosts_file, complete = true })
