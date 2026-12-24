@@ -39,12 +39,11 @@
 ---   each as a request event, with `"warm": true`.
 --- - `serve` runs one session, as `rpc` does, and shows it as a web page on
 ---   this machine (`--port`, default 8765). It prints a URL with a secret
----   token: open it once, and the browser keeps a cookie. The page sends
----   prompts, with images and sounds, steers and stops a turn. The server
----   signs no request, and runs no
----   tool; the session behind it does, held to the sandbox as every
----   session is. Close the page and the session goes on; reopen it and the
----   page shows what happened.
+---   token, which the page keeps for its own tab. The page sends prompts,
+---   with images and sounds, steers and stops a turn. The server signs no
+---   request, and runs no tool; the session behind it does, held to the
+---   sandbox as every session is. Close the page and the session goes on;
+---   open the URL again and the page shows what happened.
 --- - `sessions` lists the newest sessions in this directory.
 --- - `show` prints a kept session as Markdown: the newest in this
 ---   directory, or `--session`'s. `--full` prints every line of it.

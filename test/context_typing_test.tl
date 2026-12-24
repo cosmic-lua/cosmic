@@ -18,7 +18,7 @@
 --- binds none early), overloads that disagree give no context, and a
 --- `...` away from the expected vararg stays `any`.
 ---
---- Each fixture is a module of its own, read by the new checker alone ([`internal.build.snippet_fixture`]).
+--- Each fixture is a module of its own, read by the checker alone ([`internal.build.snippet_fixture`]).
 
 local Programs = require("lang.check_programs")
 local Snippet = require("internal.build.snippet_fixture")
@@ -26,7 +26,7 @@ local Test = require("cosmic.test")
 
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }
 
---- Checks `source` as the one module of a fresh fixture: true, or false and what the new checker refused. `tmp` and `case`
+--- Checks `source` as the one module of a fresh fixture: true, or false and what the checker refused. `tmp` and `case`
 --- are kept for the callers' sake: a snippet needs no directory.
 local function compiles(_: string, _: string, source: string): boolean, string
   return Snippet.compiles(source)
@@ -101,7 +101,7 @@ print(ok, trouble)
 ]])
   assert(ok, "an if with an else, an error at the end and pcall's optional returns need no return at the end, but: " ..
       tostring(trouble))
-  -- The fork let a declared `: boolean` return list stand with no return at the end; the new checker does not.
+  -- The fork let a declared `: boolean` return list stand with no return at the end; the checker does not.
   ok, trouble = compiles(tmp, "ends-declared", each_prelude .. [[
 print(each(function(k): boolean print(k) end))
 ]])
@@ -193,7 +193,7 @@ end
 print(#map(function(x: string): string return x:upper() end, {"a"}))
 print(#map(function(x) return x:upper() end, {"a"}))
 ]])
-  -- The new checker binds A from the later argument `{"a"}` as well, so x is a string and `x:upper()` is fine; what no
+  -- The checker binds A from the later argument `{"a"}` as well, so x is a string and `x:upper()` is fine; what no
   -- argument fixes is B, the result of the second literal, which does not declare it.
   assert(refused_by(ok, trouble, "cannot_infer"),
     "nothing fixes B, the result of a literal whose parameter is untyped, but: " .. tostring(trouble))

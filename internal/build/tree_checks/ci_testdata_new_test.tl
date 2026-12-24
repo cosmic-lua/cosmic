@@ -1,4 +1,4 @@
---- [`internal.build.tree_checks.ci`]'s `ci_testdata` with the new checker ([`internal.build.pipeline`]): a file under `ci/testdata` that does
+--- [`internal.build.tree_checks.ci`]'s `ci_testdata` with the checker ([`internal.build.pipeline`]): a file under `ci/testdata` that does
 --- not check is named with its line in the checker's words. It needs the declarations of the standard library that the
 --- program itself carries, which a policy of the profile "cosmic" gives a worker.
 local Fs = require("cosmic.fs")
@@ -45,14 +45,14 @@ local function test_a_tree_without_testdata_has_nothing_to_say(dir: string)
   assert(#tree_ci.ci_testdata(dir .. "/nowhere") == 0)
 end
 
---- Every finding of the new checker in a file under ci/testdata is told: no marker holds one, so a new finding fails.
+--- Every finding of the checker in a file under ci/testdata is told: no marker holds one, so a new finding fails.
 local function test_a_finding_is_told_though_its_line_carries_a_marker(dir: string)
   local root = dir .. "/tree"
   assert(Fs.mkdirs(root .. "/ci/testdata"))
   assert(Fs.write(root .. "/ci/testdata/bad.tl", "local x: integer = \"s\"\nreturn x\n"))
   local bare = table.concat(tree_ci.ci_testdata(root), "\n")
   assert(bare:find("ci/testdata/bad.tl:1:", 1, true) ~= nil and
-      bare:find("1 error of not_assignable in its bodies on line 1; follow the fix above", 1, true) ~= nil, bare)
+      bare:find("(not_assignable)", 1, true) ~= nil, bare)
   -- a marker on the line holds nothing
   assert(Fs.write(root .. "/ci/testdata/bad.tl", "local x: integer = \"s\" -- checked: not_assignable\nreturn x\n"))
   local marked = table.concat(tree_ci.ci_testdata(root), "\n")

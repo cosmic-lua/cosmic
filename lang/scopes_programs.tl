@@ -2,7 +2,7 @@
 --- bind and use names in every way Lua's scoping allows (nested blocks and
 --- functions, shadowing, `local x = x`, `repeat ... until`, loop variables,
 --- assignments to names of the enclosing function), written in the part of
---- the grammar that Teal shares, so that the fork and the new checker read
+--- the grammar that Teal shares, so that the fork and the checker read
 --- the same text. Names come from a small pool, so that one is often bound
 --- twice and used from a function inside the scope that binds it, and now
 --- and then a name that nothing binds, which is a global.
@@ -75,7 +75,7 @@ local function use(g: Gen): string
         return name
       end
     end
-    return n > 0 and g.seen[g.draw(1, n)] or "print" -- checked: and_ternary
+    return if n > 0 then g.seen[g.draw(1, n)] or "print" else "print" end
   end
   return name
 end

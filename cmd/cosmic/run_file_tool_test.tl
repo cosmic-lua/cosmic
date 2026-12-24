@@ -228,7 +228,7 @@ local function run_new_in(root: string, file: string): Child.Result
   return (assert(Child.run(started.argv, started.options)))
 end
 
---- The file run with the new checker: a broken sibling it does not reach is left out in the checker's words, one it reaches
+--- The file run with the checker: a broken sibling it does not reach is left out in the checker's words, one it reaches
 --- stops the run with them, and a file that is whole runs.
 local function test_a_file_run_with_the_new_checker_is_told_a_refusal_in_its_words(tmp: string)
   local root = tree_of(tmp, "new", { ["good.tl"] = 'print("ok")\n', ["bad.tl"] = TYPE_ERROR,
@@ -375,14 +375,16 @@ local function test_a_require_the_tree_does_not_hold_names_the_tree_and_its_rule
       "since the working directory does not hold the file;") ~= nil, said)
 end
 
---- A file run whose tree would be `/` (run from `/`) is refused before anything is staged, saying what to do.
-local function test_a_file_run_from_the_root_directory_is_refused(tmp: string)
-  local root = tree_of(tmp, "lone", { ["x.tl"] = 'print("ran")\n' })
+--- A file run from `/`, as cron and a service start one, builds the file's own directory, and a refusal says so.
+local function test_a_file_run_from_the_root_directory_builds_its_own_directory(tmp: string)
+  local root = tree_of(tmp, "lone", { ["m.tl"] = "local record M\n  n: integer\nend\nlocal m: M = { n = 1 }\nreturn m\n",
+    ["x.tl"] = 'local m = require("m")\nprint(m.n)\n', ["y.tl"] = 'local _ = require("nowhere")\n' })
   local result = run_in("/", root .. "/x.tl")
-  local said = tostring(result.stderr)
-  assert(result.code == 5 and result.stdout == "", said)
-  assert(said:find("x.tl: this run would build the tree of `/`, the working directory, which holds the file, and " ..
-      "cosmic does not build `/`; run the file from its project's root\n", 1, true) ~= nil, said)
+  assert(result.code == 0 and result.stdout == "1\n", tostring(result.stdout) .. tostring(result.stderr))
+  local missing = run_in("/", root .. "/y.tl")
+  local said = tostring(missing.stderr)
+  assert(missing.code == 4 and said:find("/lone, the file's own directory, since the working directory is `/`;", 1, true) ~= nil,
+    said)
 end
 
 --- A refusal of another code gets no tree hint: the tree held every module the file names.

@@ -8,11 +8,12 @@
 --- late, or comes back, gets the events kept so far first.
 ---
 --- Who may use the page: whoever holds the token that `serve` printed in
---- its URL. `/login?token=...` swaps the token for a cookie of this server
---- (HttpOnly, SameSite=Strict), and every other path needs that cookie.
---- A request must name this machine's loopback as its Host, and a command
---- must come from the page itself (a custom header, and an Origin that is
---- this server's).
+--- its URL, after the `#`, which a browser sends to no server. The page
+--- keeps it for its tab and sends it as the header `x-agent-token` with
+--- each request for the events and each command. The page itself, which
+--- holds nothing of the session, is anyone's. No cookie is set: a browser
+--- sends one to every port of its host. A request must name this machine's
+--- loopback as its Host, and a command must come with this server's Origin.
 ---
 --- A prompt or a follow-up may carry images and sounds, as `ask --image`
 --- and `--audio` do: the page sends each file's bytes in base64, and the
@@ -23,7 +24,6 @@ local Attachment = require("cosmic.agent.attachment")
 local Auth = require("cosmic.agent.auth")
 local Child = require("cosmic.child")
 local Codec = require("cosmic.codec")
-local Cookies = require("cosmic.web.cookies")
 local Csp = require("cosmic.web.csp")
 local Failure = require("cosmic.failure")
 local Hash = require("cosmic.hash")
@@ -35,7 +35,6 @@ local Poll = require("cosmic.poll")
 local Signal = require("cosmic.signal")
 local Stream = require("cosmic.stream")
 local String = require("cosmic.string")
-local Url = require("cosmic.url")
 local Rand = require("cosmic.rand")
 local Sse = require("cosmic.web.sse")
 local Web = require("cosmic.web")
@@ -43,7 +42,7 @@ local Web = require("cosmic.web")
 local record Serve
   --- What [`Serve.build`] takes.
   record Options
-    --- The secret of the URL that `serve` prints: its holder may log in.
+    --- The secret of the URL that `serve` prints: its holder reads the events and sends commands.
     token: string
     --- Passes one JSON line to the rpc child's standard input: true, or
     --- false and why not (the child has ended).
@@ -250,16 +249,71 @@ function onEvent(e) {
   }
 }
 
-const events = new EventSource("/events");
-events.addEventListener("agent", (ev) => {
-  try { onEvent(JSON.parse(ev.data)); } catch (err) { add("bad", String(err)); }
-});
-events.addEventListener("reset", () => location.reload());
+// The token of the URL, taken out of the address and kept for this tab: whether there was one.
+function takeToken() {
+  const given = location.hash.match(/^#token=(.+)$/);
+  if (!given) return false;
+  sessionStorage.setItem("token", given[1]);
+  history.replaceState(null, "", location.pathname);
+  return true;
+}
+takeToken();
+// The URL of a server started again, opened in this tab, changes the address alone.
+addEventListener("hashchange", () => { if (takeToken()) location.reload(); });
+const token = sessionStorage.getItem("token") || "";
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// The id of the last event read, from which a stream that broke goes on.
+let last = "";
+
+function onBlock(block) {
+  let kind = "", data = "";
+  for (const line of block.split("\n")) {
+    if (line.startsWith("event: ")) kind = line.slice(7);
+    else if (line.startsWith("id: ")) last = line.slice(4);
+    else if (line.startsWith("data: ")) data += line.slice(6);
+  }
+  if (kind === "reset") location.reload();
+  if (kind !== "agent") return;
+  try { onEvent(JSON.parse(data)); } catch (err) { add("bad", String(err)); }
+}
+
+// Reads the events until the server ends the stream: whether to ask again. An EventSource can send no header.
+async function readEvents() {
+  const headers = { "x-agent-token": token };
+  if (last) headers["last-event-id"] = last;
+  const res = await fetch("/events", { headers, cache: "no-store" });
+  // Another ask would get the same refusal; a server with too many pages open answers 503.
+  if (res.status >= 400 && res.status < 500) { add("bad", (await res.text()).trim()); return false; }
+  if (!res.ok) return true;
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  let text = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) return true;
+    // Only what came can end a block, so what waits is not searched again.
+    let from = Math.max(text.length - 1, 0), end;
+    text += value;
+    let start = 0;
+    while ((end = text.indexOf("\n\n", from)) >= 0) {
+      onBlock(text.slice(start, end));
+      start = from = end + 2;
+    }
+    text = text.slice(start);
+  }
+}
+
+(async () => {
+  for (let more = true; more && !ended; ) {
+    try { more = await readEvents(); } catch (err) { more = true; }
+    if (more && !ended) await pause(1000);
+  }
+})();
 
 async function command(body) {
   const res = await fetch("/command", {
     method: "POST",
-    headers: { "content-type": "application/json", "x-agent-ui": "1" },
+    headers: { "content-type": "application/json", "x-agent-token": token },
     body: JSON.stringify(body),
   });
   if (!res.ok) add("bad", (await res.text()).trim());
@@ -315,6 +369,8 @@ abort.addEventListener("click", () => command({ type: "abort" }));
 ]==]
 
 local TOPIC <const> = "agent"
+--- The paths that need no token: the page, before its script can send one.
+local OPEN <const>: {string: boolean} = { ["/"] = true, ["/app.js"] = true, ["/app.css"] = true }
 --- The longest line of the session's output: a prompt's message holds its images and sounds, and its words, which JSON
 --- may write longer than the page did.
 local MAX_LINE <const> = 2 * Serve.MAX_COMMAND
@@ -362,10 +418,6 @@ end
 
 function Serve.build(options: Serve.Options): Serve.Built
   local hub = Sse.new_hub{ replay = Serve.KEPT, queue = Serve.KEPT, max_event_bytes = Serve.MAX_EVENT }
-  local sid = random_text()
-  -- Cookies of a host do not part by port, so the port names this server's cookie:
-  -- two servers on one machine keep apart, and one does not take the other's sid.
-  local cookie = "agent_serve_" .. tostring(options.port)
   local origin = "http://127.0.0.1:" .. tostring(options.port)
   local origin_name = "http://localhost:" .. tostring(options.port)
   local kept: mut {Sse.Event} = {}
@@ -392,38 +444,22 @@ function Serve.build(options: Serve.Options): Serve.Built
     hub:publish(TOPIC, ev)
   end
 
-  local function signed_in(req: Web.Request): boolean
-    local jar = Cookies.parse(req:header("cookie"))
-    local given = jar[cookie]
-    return given ~= nil and Hash.equal(given, sid)
-  end
-
   local function guard(inner: Web.Handler): Web.Handler
     return function(req: Web.Request): Web.Response
-      if req.path == "/login" or signed_in(req) then return inner(req) end
-      return Web.text("this page is for the URL that `cosmic agent serve` printed\n", { status = 401 })
+      local given = req:header("x-agent-token")
+      if OPEN[req.path] == true or (given ~= nil and Hash.equal(given, options.token)) then
+        return inner(req)
+      end
+      return Web.text("open the URL that `cosmic agent serve` printed\n", { status = 401 })
     end
   end
 
   local function from_page(req: Web.Request): boolean
-    if req:header("x-agent-ui") ~= "1" then return false end
     local from = req:header("origin")
     return from == origin or from == origin_name
   end
 
   local routes: {Web.Route} = {
-    Web.get("/login", function(req: Web.Request): Web.Response
-      local query, why = req:query()
-      if query == nil then return Web.text(tostring(why) .. "\n", { status = 400 }) end
-      local given = Url.query_first(query, "token")
-      if given == nil or not Hash.equal(given, options.token) then
-        return Web.text("not the token that `cosmic agent serve` printed\n", { status = 403 })
-      end
-      local res = Web.redirect("/")
-      local ok, trouble = Cookies.set(res, cookie, sid, { http_only = true, same_site = "Strict", path = "/" })
-      if not ok then return Web.text(tostring(trouble) .. "\n", { status = 500 }) end
-      return res
-    end),
     Web.get("/", function(_req: Web.Request): Web.Response
       return asset(INDEX, "text/html; charset=utf-8")
     end),
@@ -606,7 +642,7 @@ function Serve.main(command: {string}, port: integer, say: function(line: string
   local served, trouble = Web.serve(built.app, { server = {
     listeners = { Net.tcp(at, port) },
     on_ready = function(_addresses: {Net.Address}, server: Net.Server)
-      say(("serve: open http://127.0.0.1:%d/login?token=%s"):format(port, token))
+      say(("serve: open http://127.0.0.1:%d/#token=%s"):format(port, token))
       built.feed(opening)
       local watcher: Poll.Task? = nil
       Poll.spawn(function()

@@ -91,6 +91,13 @@ local function test_prefix_mask_and_contains()
   assert(not Ip.contains(assert(Ip.prefix("::/0")), "\10\0\0\1"))
 end
 
+local function test_an_authority_brackets_an_ipv6_host()
+  for host, named in pairs({ ["a.test"] = "a.test", ["192.0.2.7"] = "192.0.2.7", ["::1"] = "[::1]" }) do
+    assert(Ip.authority(host) == named, Ip.authority(host))
+    assert(Ip.authority(host, 80) == named .. ":80", Ip.authority(host, 80))
+  end
+end
+
 local function test_endpoint_reads_and_writes_canonical_text()
   local cases: {{string}} = {
     { "192.0.2.7:41641", "192.0.2.7:41641" },

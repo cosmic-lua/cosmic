@@ -30,6 +30,7 @@
 --- that carries one.
 
 local Codec = require("cosmic.codec")
+local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local Mime = require("cosmic.mime")
@@ -119,14 +120,14 @@ local function not_of(kind?: Attachment.Kind): string
 end
 
 --- What a file past `limits` is refused with.
-local function too_big(limits: Attachment.Limits): string
-  return "the " .. limits.noun .. " is more than " .. String.counted(limits.max_bytes, "byte") .. " (" ..
-    limits.size .. "): make it smaller"
+local function too_big(limits: Attachment.Limits): Failure
+  return Failure.new("the " .. limits.noun .. " is more than " .. String.counted(limits.max_bytes, "byte") .. " (" ..
+      limits.size .. "): make it smaller")
 end
 
 --- The attachment `data` is, or nil and why: its media type is read from its bytes. Where `kind` is given, an
 --- attachment of the other kind is refused.
-function Attachment.new(data: string, kind?: Attachment.Kind): Attachment.Item?, string
+function Attachment.new(data: string, kind?: Attachment.Kind): (Attachment.Item) | (nil, Failure)
   local sniffed = Mime.sniff(data)
   local found = if sniffed ~= nil then KINDS[sniffed] else nil end
   -- What an MP4 file holds may be told at its end, which a file cut at the limit lacks.
@@ -135,25 +136,25 @@ function Attachment.new(data: string, kind?: Attachment.Kind): Attachment.Item?,
     return nil, too_big(sound)
   end
   if sniffed == nil or found == nil or (kind ~= nil and found ~= kind) then
-    return nil, not_of(kind)
+    return nil, Failure.new(not_of(kind))
   end
   local limits = limits_of(found)
   if #data > limits.max_bytes then
     return nil, too_big(limits)
   end
-  return { kind = found, media_type = sniffed, data = data }, ""
+  return { kind = found, media_type = sniffed, data = data }
 end
 
 --- The attachment the file at `path` is, or nil and why, as [`Attachment.new`] reads its bytes.
-function Attachment.from_file(path: string, kind?: Attachment.Kind): Attachment.Item?, string
+function Attachment.from_file(path: string, kind?: Attachment.Kind): (Attachment.Item) | (nil, Failure)
   local most = if kind ~= nil then limits_of(kind).max_bytes
     else math.max(Attachment.LIMITS.image.max_bytes, Attachment.LIMITS.audio.max_bytes) end
   -- One byte past the most tells a file that is too big without reading all of it.
   local data, why = Fs.read(path, most + 1)
-  if data == nil then return nil, tostring(why) end
+  if data == nil then return nil, why end
   local item, item_why = Attachment.new(data, kind)
-  if item == nil then return nil, path .. ": " .. item_why end
-  return item, ""
+  if item == nil then return nil, Failure.about(item_why, path) end
+  return item
 end
 
 --- The attachment as the content block the conversation keeps: an image as the Messages API's
@@ -213,30 +214,30 @@ function Attachment.carried(messages: {Json.Value}): integer
   return total
 end
 
---- Whether `items` may join a session whose `messages` already carry images or sounds: true, or false and why, where
+--- Whether `items` may join a session whose `messages` already carry images or sounds: true, or nil and why, where
 --- all of them in base64 would pass [`Attachment.SESSION_MAX`].
-function Attachment.fits_session(messages: {Json.Value}, items: {Attachment.Item}): boolean, string
-  if #items == 0 then return true, "" end
+function Attachment.fits_session(messages: {Json.Value}, items: {Attachment.Item}): (true) | (nil, Failure)
+  if #items == 0 then return true end
   local held = Attachment.carried(messages)
   local adding = 0
   for _, item in ipairs(items) do
     adding = adding + ((#item.data + 2) // 3) * 4
   end
-  if held + adding <= Attachment.SESSION_MAX then return true, "" end
+  if held + adding <= Attachment.SESSION_MAX then return true end
   if held == 0 then
-    return false, "the images and clips are " .. String.counted(adding, "byte") .. " in base64, and a session keeps " ..
-      "at most " .. String.counted(Attachment.SESSION_MAX, "byte") .. " of them, since each request sends them all " ..
-      "again and a request takes at most 32 MB: send fewer or smaller ones"
+    return nil, Failure.new("the images and clips are " .. String.counted(adding, "byte") .. " in base64, and a session keeps " ..
+        "at most " .. String.counted(Attachment.SESSION_MAX, "byte") .. " of them, since each request sends them all " ..
+        "again and a request takes at most 32 MB: send fewer or smaller ones")
   end
-  return false, "the session already carries " .. String.counted(held, "byte") .. " of images and clips in base64, " ..
-    "and these add " .. String.counted(adding, "byte") .. ": a session keeps at most " ..
-    String.counted(Attachment.SESSION_MAX, "byte") .. ", since each request sends them all again and a request " ..
-    "takes at most 32 MB; start a fresh session for them with cosmic agent ask, or go on without them"
+  return nil, Failure.new("the session already carries " .. String.counted(held, "byte") .. " of images and clips in base64, " ..
+      "and these add " .. String.counted(adding, "byte") .. ": a session keeps at most " ..
+      String.counted(Attachment.SESSION_MAX, "byte") .. ", since each request sends them all again and a request " ..
+      "takes at most 32 MB; start a fresh session for them with cosmic agent ask, or go on without them")
 end
 
---- Whether `items` may go with one prompt: true, or false and why (too many of a kind, too many bytes, or a media
+--- Whether `items` may go with one prompt: true, or nil and why (too many of a kind, too many bytes, or a media
 --- type no kind takes).
-function Attachment.check(items: {Attachment.Item}): boolean, string
+function Attachment.check(items: {Attachment.Item}): (true) | (nil, Failure)
   local counts: mut {string: integer} = {}
   for _, item in ipairs(items) do
     counts[item.kind] = (counts[item.kind] or 0) + 1
@@ -245,30 +246,30 @@ function Attachment.check(items: {Attachment.Item}): boolean, string
   for _, kind in ipairs(kinds) do
     local limits, count = limits_of(kind), counts[kind] or 0
     if count > limits.max_count then
-      return false, "a prompt takes at most " .. String.counted(limits.max_count, limits.noun) .. ", not " ..
-        tostring(count)
+      return nil, Failure.new("a prompt takes at most " .. String.counted(limits.max_count, limits.noun) .. ", not " ..
+          tostring(count))
     end
   end
   local totals: mut {string: integer} = {}
   for i, item in ipairs(items) do
     local kind = KINDS[item.media_type]
     if kind == nil or kind ~= item.kind then
-      return false, "attachment " .. tostring(i) .. " is " .. item.media_type .. ": use image/png, image/jpeg, " ..
-        "image/gif, image/webp, audio/wav, audio/mpeg, audio/mp4, audio/ogg or audio/flac"
+      return nil, Failure.new("attachment " .. tostring(i) .. " is " .. item.media_type .. ": use image/png, image/jpeg, " ..
+          "image/gif, image/webp, audio/wav, audio/mpeg, audio/mp4, audio/ogg or audio/flac")
     end
     local limits = limits_of(kind)
     if #item.data > limits.max_bytes then
-      return false, limits.noun .. " " .. tostring(i) .. " is " .. String.counted(#item.data, "byte") .. "; the most is " ..
-        String.counted(limits.max_bytes, "byte")
+      return nil, Failure.new(limits.noun .. " " .. tostring(i) .. " is " .. String.counted(#item.data, "byte") .. "; the most is " ..
+          String.counted(limits.max_bytes, "byte"))
     end
     local total = (totals[kind] or 0) + #item.data
     totals[kind] = total
     if total > limits.max_total then
-      return false, "the " .. limits.noun .. "s are more than " .. String.counted(limits.max_total, "byte") ..
-        " in all"
+      return nil, Failure.new("the " .. limits.noun .. "s are more than " .. String.counted(limits.max_total, "byte") ..
+          " in all")
     end
   end
-  return true, ""
+  return true
 end
 
 return Attachment

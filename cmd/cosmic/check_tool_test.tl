@@ -38,8 +38,8 @@ local function test_a_file_outside_a_tree_is_checked_alone(tmp: string)
   assert(not built(root), "a check of a file alone built its directory")
 end
 
---- The summary of files checked alone names `cosmic fix` where it rewrites an error, of the types or the syntax, and
---- nowhere else.
+--- The summary of files checked alone says how many of the errors `cosmic fix` rewrites, of the types or the syntax, in
+--- which files, and nothing where it rewrites none.
 local function test_the_summary_names_fix_where_it_mends_an_error(tmp: string)
   local root = tmp .. "/loose"
   assert(Fs.mkdirs(root))
@@ -49,10 +49,31 @@ local function test_the_summary_names_fix_where_it_mends_an_error(tmp: string)
   for _, file in ipairs({ "mended.tl", "syntax.tl" }) do
     local mended = tool_fixture.cosmic(root, { "check", file, "wrong.tl" })
     assert(mended.code == 1 and
-        mended.err:find("2 of 2 files refused, `cosmic fix <paths>` mends at least one error for you", 1, true) ~= nil, mended.out .. mended.err)
+        mended.err:find("2 of 2 files refused, `cosmic fix " .. file .. "` mends 1 of these 2 errors, ", 1, true) ~= nil, mended.out .. mended.err)
   end
+  local one = tool_fixture.cosmic(root, { "check", "mended.tl" })
+  assert(one.err:find("1 of 1 file refused, `cosmic fix mended.tl` mends this error, ", 1, true) ~= nil, one.out .. one.err)
+  -- An error of a type past one of the syntax is counted too.
+  assert(Fs.write(root .. "/both.tl", "local n: integer | nil = 4\nprint(\"n\" .. #(tostring(n)))\n"))
+  local both = tool_fixture.cosmic(root, { "check", "both.tl" })
+  assert(both.err:find("`cosmic fix both.tl` mends these 2 errors, ", 1, true) ~= nil, both.out .. both.err)
   local wrong = tool_fixture.cosmic(root, { "check", "wrong.tl" })
-  assert(wrong.code == 1 and wrong.err:find("error for you", 1, true) == nil, wrong.out .. wrong.err)
+  assert(wrong.code == 1 and wrong.err:find("mends", 1, true) == nil, wrong.out .. wrong.err)
+end
+
+--- A file alone is held to the rules of its tree's build for how a function fails, so that one which passes is not refused
+--- by the check of its tree. A run holds it to none.
+local function test_a_file_alone_is_held_to_the_rules_of_its_trees_build(tmp: string)
+  local root = tmp .. "/loose"
+  assert(Fs.mkdirs(root))
+  assert(Fs.write(root .. "/half.tl", "local function half(n: integer): integer?, string?\n  if n % 2 ~= 0 then\n" ..
+      "    return nil, \"odd\"\n  end\n  return n // 2, nil\nend\n\nprint((half(4)))\n"))
+  for _, line in ipairs({ { "check", "half.tl" }, { "check", "--standalone", "half.tl" }, { "check", "." } }) do
+    local checked = tool_fixture.cosmic(root, line)
+    assert(checked.code == 1 and checked.out:find("(reason_not_string)", 1, true) ~= nil, checked.out .. checked.err)
+  end
+  local ran = tool_fixture.cosmic(root, { "--standalone", "half.tl" })
+  assert(ran.code == 0 and ran.out == "2\n", ran.out .. ran.err)
 end
 
 --- A static asset is no source, alone or in a tree: a check refuses it as `cosmic fix` does.
@@ -62,7 +83,7 @@ local function test_a_static_asset_is_refused(tmp: string)
   assert(Fs.write(root .. "/static/a.tl", 'print(("a"):byte() + 1)\n'))
   local ran = tool_fixture.cosmic(root, { "check", "static/a.tl" })
   assert(ran.code == 1 and (ran.out .. ran.err):find("static/a.tl: a static asset", 1, true) ~= nil and
-      ran.err:find("error for you", 1, true) == nil, ran.out .. ran.err)
+      ran.err:find("mends", 1, true) == nil, ran.out .. ran.err)
 end
 
 --- A file that requires a module beside it is checked in its tree, and so is every file once the tree was built.
