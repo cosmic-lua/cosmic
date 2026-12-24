@@ -165,11 +165,13 @@ static int run_gc (lua_State *L) {
 }
 
 /* PBKDF2 with one round of HMAC-SHA-256, which begins and ends scrypt. It
- * fails only where the library has no memory: raises then, as Lua does. */
-static void stretch (lua_State *L, const char *password, size_t password_len,
+ * fails only where the library has no memory: finishes `run` and raises
+ * then, as Lua does. `salt` may lie in the run's mapping. */
+static void stretch (lua_State *L, struct run *run, const char *password, size_t password_len,
                      const uint8_t *salt, size_t salt_len, uint8_t *out, size_t len) {
   if (PKCS5_PBKDF2_HMAC(password, password_len, salt, salt_len, 1, EVP_sha256(), len, out) != 1) {
     ERR_clear_error();
+    release(run);
     luaL_error(L, "not enough memory");
   }
 }
@@ -209,7 +211,7 @@ static int scrypt_start (lua_State *L) {
   run->now = (struct salsa *)(void *)(run->map + each * run->lanes);
   run->next = run->now + run->block;
   run->table = run->next + run->block;
-  stretch(L, password, password_len, (const uint8_t *)salt, salt_len, run->map, each * run->lanes);
+  stretch(L, run, password, password_len, (const uint8_t *)salt, salt_len, run->map, each * run->lanes);
   load_lane(run);
   return 1;
 }
@@ -234,7 +236,7 @@ static int run_step (lua_State *L) {
     size_t password_len;
     lua_getiuservalue(L, 1, 1);
     const char *password = luaL_checklstring(L, -1, &password_len);
-    stretch(L, password, password_len, run->map, run->lanes * run->block * SALSA_BYTES, key, sizeof key);
+    stretch(L, run, password, password_len, run->map, run->lanes * run->block * SALSA_BYTES, key, sizeof key);
     release(run);
     lua_pushlstring(L, (const char *)key, sizeof key);
     OPENSSL_cleanse(key, sizeof key);

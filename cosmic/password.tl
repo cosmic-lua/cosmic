@@ -12,8 +12,9 @@
 --- [`Poll.run`], as every handler of [`cosmic.web`] is, it works a
 --- millisecond at a time and the other tasks run between, so a login holds
 --- no other visitor up. Hashes of one process then take turns, first come
---- first served: a crowd of logins waits longer, and takes the memory of
---- one.
+--- first served, and take the memory of one. At most 32 wait for a turn,
+--- some seconds in all: one more fails at once, with kind "timeout", as it
+--- would wait too long, so a login page can send a 503.
 ---
 --- So these calls wait, as a network call does. A login that limits wrong
 --- guesses with [`cosmic.web.attempts`] records the failure before it
@@ -53,10 +54,14 @@ local SALT_BYTES <const> = 16
 local HASH_BYTES <const> = 32
 
 --- The most a kept text may ask for: the memory of N = 2^17 and r = 8,
---- filled 16 times.
+--- and 4 times the mixing of that with p = 1, some 5 times a new hash's.
 local MOST_BYTES <const> = 128 * 1024 * 1024
+local MOST_MIXED <const> = 4 * MOST_BYTES
 local MOST_P <const> = 16
 local MOST_R <const> = 32
+
+--- The most hashes that wait for a turn.
+local MOST_WAITING <const> = 32
 
 local WRONG <const> = "password: the password is wrong"
 
@@ -64,13 +69,24 @@ local WRONG <const> = "password: the password is wrong"
 --- thread, so two at once would end no sooner and hold twice the memory.
 local turns = Poll.lock("password: another hash is being made")
 
+--- How many hashes hold the turn or wait for it.
+local asked = 0
+
 --- scrypt's key for `password`: a step at a time in a task, at one go
---- elsewhere.
+--- elsewhere, and where the task cannot yield (within a comparison of
+--- `table.sort`).
 local function derived(password: string, salt: string, log2_n: integer, r: integer, p: integer): (string) | (nil, Failure)
-  local shared = Poll.in_task()
+  local shared = Poll.in_task() and coroutine.isyieldable()
   local held = false
+  if shared then
+    if asked > MOST_WAITING then
+      return nil, Failure.timeout("password: " .. tostring(MOST_WAITING) .. " hashes wait for their turn already")
+    end
+    asked = asked + 1
+  end
   local _ <close> = Defer.new(function()
     if held then turns:release() end
+    if shared then asked = asked - 1 end
   end)
   if shared then
     local ok, why = turns:acquire()
@@ -105,16 +121,17 @@ local function read(text: string): Kept?
   local salt, hash = unpadded(salt_text), unpadded(hash_text)
   if log2_n == nil or r == nil or p == nil or salt == nil or hash == nil then return nil end
   if r < 1 or r > MOST_R or p < 1 or p > MOST_P or #hash ~= HASH_BYTES then return nil end
-  if log2_n < 1 or log2_n >= 16 * r or log2_n > 24 or ((128 * r) << log2_n) > MOST_BYTES then
-    return nil
-  end
+  if log2_n < 1 or log2_n >= 16 * r or log2_n > 24 then return nil end
+  local bytes = (128 * r) << log2_n
+  if bytes > MOST_BYTES or bytes * p > MOST_MIXED then return nil end
   return { log2_n = log2_n, r = r, p = p, salt = salt, hash = hash }
 end
 
 --- The text to keep for `password`, with a new random salt:
 --- `$scrypt$ln=15,r=8,p=3$SALT$HASH`, the form passlib and others read.
 --- Nil and a Failure where the system refuses the memory, or, of kind
---- "cancelled", where the task was cancelled meanwhile.
+--- "cancelled", where the task was cancelled meanwhile, or, of kind
+--- "timeout", where too many wait.
 function Password.hash(password: string): (string) | (nil, Failure)
   local salt, no_salt = Rand.entropy(SALT_BYTES)
   if salt == nil then return nil, no_salt end
@@ -126,13 +143,17 @@ end
 
 --- True where `password` is the one `kept` was made from; for another,
 --- nil and a Failure of kind "mismatch". Pass nil as `kept` where there
---- is no such account: that is a mismatch too, after the work of a real
---- one, so its time does not tell which names exist.
+--- is no such account: that is a mismatch too, after the work of one
+--- that [`Password.hash`] made, so its time does not tell which names
+--- exist.
 ---
 --- `kept` is what [`Password.hash`] returned, or a scrypt hash another
 --- program wrote in that form, of 32 bytes, with at most 128 MiB of
---- memory and p = 16. Another text, and what fails [`Password.hash`],
---- give a Failure of another kind.
+--- memory, mixed 4 times at most (N * r * p of 2^22), and p = 16. A hash
+--- of other costs takes another time, which does tell that its name
+--- exists: replace it with a new one at the next right password. Another
+--- text, and what fails [`Password.hash`], give a Failure of another
+--- kind.
 function Password.verify(password: string, kept: string?): (true) | (nil, Failure)
   if kept == nil then
     local done, why = derived(password, ("\0"):rep(SALT_BYTES), LOG2_N, R, P)

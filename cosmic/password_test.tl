@@ -42,7 +42,7 @@ local function test_a_new_hash_verifies_and_never_repeats()
   assert(not right("correct horsf", first))
 end
 
---- No account: false, after as much work as a wrong password takes.
+--- No account is a mismatch, after as much work as a wrong password takes.
 local function test_no_kept_text_takes_as_long_as_one()
   local kept = assert(Password.hash("a"))
   local function cost(text: string?): integer
@@ -62,6 +62,7 @@ local function test_other_texts_are_refused()
     "", "correct horse", "$2b$12$abcdefghijklmnopqrstuv", "$argon2id$v=19$m=19456,t=2,p=1$" .. salt .. "$" .. hash,
     "$scrypt$ln=0,r=8,p=1$" .. salt .. "$" .. hash,
     "$scrypt$ln=18,r=8,p=1$" .. salt .. "$" .. hash,
+    "$scrypt$ln=17,r=8,p=5$" .. salt .. "$" .. hash,
     "$scrypt$ln=16,r=1,p=1$" .. salt .. "$" .. hash,
     "$scrypt$ln=99,r=8,p=1$" .. salt .. "$" .. hash,
     "$scrypt$ln=10,r=0,p=1$" .. salt .. "$" .. hash,
@@ -100,6 +101,35 @@ local function test_other_tasks_run_meanwhile()
   assert(order[1] == 1 and order[2] == 2)
   -- 2 hashes of 192 MiB mixed, 1 MiB a step.
   assert(turns > 300, tostring(turns))
+end
+
+--- Past 32 that wait, a hash fails at once; one made where a task cannot yield does not wait.
+local function test_a_crowd_is_bounded()
+  local failed, first = 0, ""
+  Poll.run(function()
+    local tasks: mut {Poll.Task} = {}
+    for i = 1, 35 do
+      tasks[i] = Poll.spawn(function()
+        local text, why = Password.hash("p")
+        if text == nil and why.kind == "timeout" then
+          failed = failed + 1
+          first = tostring(why)
+        end
+      end)
+    end
+    assert(Clock.sleep(0))
+    assert(failed == 2, tostring(failed))
+    local names = { "b", "a" }
+    table.sort(names, function(a: string, b: string): boolean
+      assert(right("password", known[1]!.kept))
+      return a < b
+    end)
+    for _, task in ipairs(tasks) do
+      task:cancel()
+    end
+  end)
+  assert(first:find("32 hashes wait", 1, true) ~= nil, first)
+  Poll.run(function() assert(right("password", known[1]!.kept)) end)
 end
 
 --- A cancelled hash fails as cancelled, a killed one is gone, and either gives its turn to the next.

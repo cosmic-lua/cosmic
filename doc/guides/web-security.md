@@ -382,7 +382,8 @@ with kind "mismatch" for another. Both take some
 tenths of a second of CPU time on purpose, a millisecond at a time, so the
 other visitors do not wait. For a name with no account, pass nil as the kept
 text: that is a mismatch too, after the same work, so its time does not tell
-which names exist.
+which names exist. Hashes take turns, and one that would wait behind 32 others
+fails at once with kind "timeout": send a 503 for it.
 
 ```teal
 local Password = require("cosmic.password")
