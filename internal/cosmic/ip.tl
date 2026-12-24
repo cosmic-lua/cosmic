@@ -236,9 +236,17 @@ end
 ---
 ---     assert(Ip.endpoint_text(assert(Ip.address("::FFFF:192.0.2.7")), 9) == "192.0.2.7:9")
 function Ip.endpoint_text(bytes: {integer}, port: integer): string
-  local text = Ip.text(bytes)
-  if text:find(":", 1, true) then return "[" .. text .. "]:" .. tostring(port) end
-  return text .. ":" .. tostring(port)
+  return Ip.authority(Ip.text(bytes), port)
+end
+
+--- `host` and `port` as a URL's authority names them, `host:port`: an
+--- IPv6 host, given without brackets, goes in them. The host alone where
+--- `port` is nil.
+---
+---     assert(Ip.authority("::1", 80) == "[::1]:80" and Ip.authority("a.test") == "a.test")
+function Ip.authority(host: string, port?: integer): string
+  local named = if host:find(":", 1, true) ~= nil then "[" .. host .. "]" else host end
+  return if port ~= nil then named .. ":" .. tostring(port) else named end
 end
 
 --- `host` with an IPv4 address mapped into IPv6 (`::ffff:192.0.2.7`, as a

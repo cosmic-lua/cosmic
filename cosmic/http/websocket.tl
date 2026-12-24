@@ -1001,8 +1001,7 @@ local function same_host(origin: string, host: string, secure: boolean): boolean
   -- A page in the clear is no page of a server that serves TLS: a
   -- network attacker writes it.
   if secure and parts.scheme ~= "https" then return false end
-  local name = parts.host
-  if name:find(":", 1, true) ~= nil then name = "[" .. name .. "]" end
+  local name = Ip.authority(parts.host)
   local port = parts.port or DEFAULT_PORTS[parts.scheme]
   host = host:lower()
   if host == name .. ":" .. tostring(port) then return true end
@@ -1289,8 +1288,7 @@ function WebSocket.connect(url: string, opts?: DialOptions): (Socket) | (nil, Fa
   local default_port = DEFAULT_PORTS[parts.scheme]
   local port: integer = parts.port or default_port or 0
   if port == 0 then return nil, Failure.new("websocket: port 0: there is no such port") end
-  local name = if parts.host:find(":", 1, true) ~= nil then "[" .. parts.host .. "]" else parts.host end
-  local host = if port == default_port then name else name .. ":" .. tostring(port) end
+  local host = Ip.authority(parts.host, if port ~= default_port then port else nil end)
   local query = parts.query
   local target = (if parts.path == "" then "/" else parts.path end) ..
     (if query ~= nil then "?" .. query else "" end)

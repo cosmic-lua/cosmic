@@ -76,6 +76,7 @@ local Fields = require("cosmic.http.fields")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
+local Ip = require("internal.cosmic.ip")
 local Jose = require("cosmic.jose")
 local Json = require("cosmic.json")
 local JsonSchema = require("cosmic.jsonschema")
@@ -2319,9 +2320,7 @@ local function main(self: McpServer.Instance, called: string, argv: {string}, fr
     handle = self:handler(wanted.spec),
     on_ready = function(addresses: {Net.Address}, _: Net.Server)
       for _, bound in ipairs(addresses) do
-        local host = bound.host or ""
-        if host:find(":", 1, true) then host = "[" .. host .. "]" end
-        say("mcp: serving http://" .. host .. ":" .. tostring(bound.port) .. path)
+        say("mcp: serving http://" .. Ip.authority(bound.host or "", bound.port) .. path)
       end
     end,
   }

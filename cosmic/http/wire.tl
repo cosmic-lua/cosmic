@@ -15,6 +15,7 @@
 
 local Failure = require("cosmic.failure")
 local Fields = require("cosmic.http.fields")
+local Ip = require("internal.cosmic.ip")
 local Number = require("cosmic.number")
 local Stream = require("cosmic.stream")
 local String = require("cosmic.string")
@@ -505,10 +506,8 @@ local function target_parts(method: string, target: string): (Target) | (nil, Fa
       return nil, Failure.new("an absolute target's scheme is not http or https")
     end
     if parts.userinfo ~= nil then return nil, Failure.new("an absolute target holds userinfo") end
-    local host = if parts.host:find(":", 1, true) then "[" .. parts.host .. "]" else parts.host end
-    local port = parts.port
     return { path = if parts.path ~= "" then parts.path else "/" end, query = parts.query or "",
-      authority = if port ~= nil then host .. ":" .. tostring(port) else host end }
+      authority = Ip.authority(parts.host, parts.port) }
   end
   local mark = target:find("?", 1, true)
   if mark == nil then return { path = target, query = "" } end

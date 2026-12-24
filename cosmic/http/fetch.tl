@@ -155,7 +155,7 @@ local function authority_of(parts: Url.Parts): string
   if (parts.scheme == "https" and port == 443) or (parts.scheme == "http" and port == 80) then
     port = nil
   end
-  return Url.origin(parts.scheme, parts.host, port):sub(#parts.scheme + 4)
+  return Ip.authority(parts.host, port)
 end
 
 --- The path and query of `parts`, from "/".
