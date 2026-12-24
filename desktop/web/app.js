@@ -6,6 +6,7 @@ import {Terminal} from './terminal.js';
 import {SAMPLES} from './samples.js';
 import {Hints, MOTD} from './hints.js';
 import {SCENES} from './scenes.js';
+import {COSMIC, TAB, early, rest} from './parts.js';
 import {sky} from './stars.js';
 import {dropping, raster} from './drop.js';
 
@@ -33,7 +34,7 @@ function cosmic(what, more = {}) {
 }
 /** Ends the tab's own program, and what waits for it. */
 function halt() {
-  worker?.terminate(); worker = null; joining = up = false;
+  worker?.terminate(); TAB.stop(worker); worker = null; joining = up = false;
   for (const [, fail] of asked.values()) fail(new Error('the tab started again'));
   asked.clear(); kernel.cut();
 }
@@ -151,13 +152,7 @@ const tab = {
   install: () => install(), edit: path => edit(path), window: name => open(name),
 };
 
-// The command line, which programs in the terminal run: one module for all of them.
-let module;
-const loading = () => module ??= WebAssembly.compileStreaming(fetch(beside('cosmic.wasm')).then(answer => {
-  if (!answer.ok) throw new Error(`the command line did not load (${answer.status})`);
-  return answer;
-})).then(ready => { kernel.loaded = true; return ready; }).catch(error => { module = null; throw error; });
-const kernel = new Kernel(cosmic, loading);
+const kernel = new Kernel(cosmic, COSMIC);
 
 
 // --- the store, and the passkey that may lock it ------------------------------------------------
@@ -247,7 +242,9 @@ function start(key) {
   mine.onerror = event => { if (mine === worker) on.broken({why: event.message || 'the worker did not start'}); };
   return new Promise((done, fail) => {
     started = done; failed = fail;
-    mine.postMessage({start: true, pool: keep.pool, key, ca: LOCAL ? localStorage['tab-os.test-ca'] : undefined});
+    TAB.start(mine, {start: true, pool: keep.pool, key, ca: LOCAL ? localStorage['tab-os.test-ca'] : undefined}).then(() => {
+      if (mine !== worker) TAB.stop(mine);
+    }, error => { if (mine === worker) halt(); fail(error); });
   }).finally(() => { started = () => {}; failed = null; });
 }
 let changing = false;
@@ -274,11 +271,11 @@ async function move(from_key, key, lock) {
     await new Promise((done, fail) => {
       mover.onmessage = ({data}) => data.moved ? done() : fail(new Error(data.why));
       mover.onerror = event => fail(new Error(event.message || 'the worker did not start'));
-      mover.postMessage({move: {from, from_key, pool, key, lock: lock && JSON.stringify(lock)}});
+      TAB.start(mover, {move: {from, from_key, pool, key, lock: lock && JSON.stringify(lock)}}).catch(fail);
     });
     Object.assign(keep, {pool, lock});
   } catch (error) { why = error; }
-  mover.terminate();
+  mover.terminate(); TAB.stop(mover);
   // What is left of the other store goes with the next load.
   await clear(keep.pool).catch(error => note(error.message));
   await start(why ? from_key : key); await resume();
@@ -321,7 +318,8 @@ async function desktop(key) {
   // Known before the tailnet is: its names are never asked of the public.
   kernel.suffix = (await tab.secret('suffix').catch(() => ({value: ''}))).value;
   $('gate').hidden = true;
-  loading().catch(() => {});
+  const all = rest();
+  all.catch(() => {});
   hints = new Hints(new Set((await tab.secret('seen').catch(() => ({value: ''}))).value.split(' ').filter(Boolean)), SCENE.next);
   // A scene brings its files once; the plain address does so on a first visit alone.
   const scene = 'at-' + NAME, first = SCENE.title ? !hints.seen.has(scene) : !hints.seen.size && !(await cosmic('files')).files.length;
@@ -334,7 +332,7 @@ async function desktop(key) {
   addEventListener('visibilitychange', () => { if (document.hidden) keepShape().catch(() => {}); });
   await resume();
   // After the command line has loaded, so that nothing is loaded twice.
-  loading().then(kept).catch(error => note(error.message));
+  all.then(kept).catch(error => note(error.message));
 }
 $('over').onclick = () => {
   if ($('over').dataset.sure) return erase().catch(error => { $('note').textContent = error.message; });
@@ -771,6 +769,7 @@ function browse(url, from) {
 async function land() {
   sky($('sky'));
   if (!await hold()) return splash('Open in another tab', ELSEWHERE, 'Load again', () => location.reload());
+  early();
   // What a change of the lock, or an erasing, left when it was cut off.
   const [store] = await stores();
   keep.pool = store?.whole ? store.name : 'tab-os'; keep.lock = JSON.parse(store?.whole && store.lock || 'null');

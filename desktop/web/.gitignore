@@ -1,1 +1,3 @@
 *.wasm
+/tabos/
+/cosmic/

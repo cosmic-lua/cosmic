@@ -38,6 +38,8 @@ export class Shell {
           TZ: Intl.DateTimeFormat().resolvedOptions().timeZone ?? 'UTC'},
       });
       terminal.attach(program);
+      const late = setTimeout(() => terminal.print('Loading cosmic, once…\n', 'soft'), 1000);
+      Promise.race([this.kernel.command.ready(), program.done]).catch(() => {}).then(() => clearTimeout(late));
       const status = await program.done;
       for (const run of this.runs.values()) run.stop();
       for (const answer of this.answers.values()) answer(null);

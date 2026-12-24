@@ -22,8 +22,8 @@ const joined = parts => {
 };
 
 export class Kernel {
-  /** `cosmic(what, more)` asks the tab's own program, and `loading` resolves to the module of the command line. */
-  constructor(cosmic, loading) { Object.assign(this, {cosmic, loading, suffix: '', conns: new Map(), early: [], dialing: 0, live: new Set(), files: new Map(), saving: Promise.resolve()}); }
+  /** `cosmic(what, more)` asks the tab's own program, and `command` is the command line (parts.js). */
+  constructor(cosmic, command) { Object.assign(this, {cosmic, command, suffix: '', conns: new Map(), early: [], dialing: 0, live: new Set(), files: new Map(), saving: Promise.resolve()}); }
 
   /** What a connection of the tailnet has to say. */
   conn({conn, body, why}) {
@@ -82,7 +82,7 @@ export class Kernel {
       kill: (status = 130) => {
         if (over) return;
         over = true; this.live.delete(program);
-        worker.terminate();
+        worker.terminate(); this.command.stop(worker);
         for (const close of closers.values()) close();
         for (const {program: child} of children.values()) child.kill();
         finish(status);
@@ -120,10 +120,11 @@ export class Kernel {
       } else if (kind === 'page' && parent) { on(bytes => parent({bytes}), () => {}); to({opened: true}); }
       else fail(kind === 'unix' ? 'this tab has no such service; `cosmic tailscale status` asks its own node' : 'nothing answers here');
     };
-    Promise.all([this.loading(), this.home(), this.cosmic('hello')]).then(([module, files, {openrouter}]) => {
+    Promise.all([this.home(), this.cosmic('hello'), this.command.ready()]).then(async ([files, {openrouter}]) => {
       if (over) return;
       const env = {HOME: '/root', PWD: '/home/tab', TMPDIR: '/tmp', PATH: '/bin', LANG: 'C.UTF-8', COSMIC_BUILD_CACHE: '0', ...(openrouter ? {OPENROUTER_API_KEY: KEPT_KEY, COSMIC_AGENT_PROVIDER: 'openrouter'} : {}), ...own, ...(draws ? {TERM_PROGRAM: 'cosmic', COLUMNS: String(draws.columns), LINES: String(draws.rows)} : {})};
-      worker.postMessage({module, args: ['cosmic', ...words], env, files});
+      await this.command.start(worker, {args: ['cosmic', ...words], env, files});
+      if (over) return this.command.stop(worker);
       live = true;
       if (missed.length) worker.postMessage({changes: missed});
       for (const message of waiting) worker.postMessage(message);
