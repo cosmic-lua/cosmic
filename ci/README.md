@@ -46,7 +46,8 @@ check-islands ROOT`, which `bin/cosmic check .` runs on a staged copy,
 internal/build/fix/pinned_ci.tl) type-checks each of those scripts
 alone on the running driver, runs none, and fails on a syntax error or any finding. It also runs the
 release's check over the staged copy of `ci/`, since the driver runs
-on the release.
+on the release, and has the release compile the standard library's files
+of `internal/build/seed.txt`, since an edit to one starts no boot that would.
 
 Which files run standalone on the pinned release is [`ci/bootstrap-files.txt`],
 and it is enforced where the run happens, not found by reading the tree. What

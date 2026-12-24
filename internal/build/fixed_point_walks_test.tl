@@ -4,7 +4,9 @@
 --- how its rebuilt tool settles, from where its module sits, but no pull request runs it: a require that moves its
 --- module into or out of a walk fails here, on every change, instead.
 local CodeWalk = require("internal.build.code_walk")
+local Fs = require("cosmic.fs")
 local Store = require("cosmic.store")
+local Test = require("cosmic.test")
 local identity = require("internal.build.identity")
 -- Required so that a test's store holds them and what they reach: a walk reads [`Store.requires`], which knows only
 -- the modules of the test's closure.
@@ -12,6 +14,8 @@ local _ = require("internal.build.pipeline")
 local _ = require("internal.build.stamps")
 local _ = require("internal.build.todos")
 local _ = require("internal.build.writer")
+
+Test.policy{ grants = { { path = "internal/build/seed.txt", letters = "r" } } }
 
 local function set_of(names: {string}): {string:boolean}
   local set: mut {string:boolean} = {}
@@ -75,6 +79,21 @@ local function test_each_fixed_point_case_s_module_sits_where_the_case_says()
   end
   assert(#wrong == 0, "move the require, or the case in ci/fixtures/fixed_point_test.tl and here: " ..
       table.concat(wrong, "; "))
+end
+
+--- An edit to a file of the standard library that the seed lists starts no boot, so each must be in the writer's identity:
+--- there an edit has the rebuilt tool write itself once more, with the edited file at work.
+local function test_the_seed_s_library_files_are_in_the_writer_s_identity()
+  local writer = set_of((assert(identity.writer_modules(Store.requires))))
+  local held = 0
+  for line in assert(Fs.read("internal/build/seed.txt")):gmatch("[^\n]+") do
+    if line:find("^cosmic/") ~= nil or line:find("^internal/cosmic/") ~= nil then
+      held = held + 1
+      local module = line:gsub("%.tl$", ""):gsub("/init$", ""):gsub("/", ".")
+      assert(writer[module] == true, line .. " is in internal/build/seed.txt but not in the writer's identity")
+    end
+  end
+  assert(held > 0, "the seed lists no file of the standard library")
 end
 
 --- The links' code identity (`linker` of [`identity.modules`]) is a part of the writer's: every module of it is in the writer's,
