@@ -658,8 +658,8 @@ local function test_every_policy_field_has_a_flag()
     assert(words ~= nil, "Policy.limits." .. name .. " has no flag: add one to cosmic sandbox " ..
         "and to cmd.cosmic.help.sandbox's spec, and a sample here")
     seen[support.nth(words, 1)] = true
-    local set = (policy_after(words)["limits"] as {string:any}) -- checked: cast_refused
-    assert(set ~= nil and set[name] == 5, support.nth(words, 1) .. " does not set Policy.limits." .. name)
+    local set = policy_after(words)["limits"] as {string:any} -- checked: cast_refused
+    assert(set[name] == 5, support.nth(words, 1) .. " does not set Policy.limits." .. name)
   end
   local setup = fields["setup"]
   assert(setup ~= nil and setup.kind == "record" and next(assert(setup.fields)) ~= nil)

@@ -266,19 +266,23 @@ local function test_an_entry_count_disagreeing_with_the_central_directory_is_ref
   assert(r == nil and tostring(trouble):find("holds 3 entries", 1, true) ~= nil, tostring(trouble))
 end
 
-local function test_a_huge_zip64_central_directory_size_is_refused()
+local function test_a_huge_zip64_central_directory_is_refused()
   local raw, eocd = three_entry_zip()
   local cd_offset = rd32(raw, eocd + 16)
   local body = raw:sub(1, eocd - 1)
   local z64 = #body
-  local forged = body ..
-    "PK\6\6" .. le64(44) .. le16(45) .. le16(45) .. le32(0) .. le32(0) ..
-    le64(3) .. le64(3) .. le64(1 << 40) .. le64(cd_offset) ..
-    "PK\6\7" .. le32(0) .. le64(z64) .. le32(1) ..
-    "PK\5\6" .. le16(0) .. le16(0) .. le16(0xFFFF) .. le16(0xFFFF) ..
-    le32(0xFFFFFFFF) .. le32(0xFFFFFFFF) .. le16(0)
-  local r, trouble = Zip.open_string(forged)
-  assert(r == nil and tostring(trouble):find("outside", 1, true) ~= nil, tostring(trouble))
+  -- A size and an offset each, the last pair of a sum no integer holds.
+  local cases: {{integer}} = { { 1 << 40, cd_offset }, { 138, math.maxinteger }, { math.maxinteger, math.maxinteger } }
+  for _, case in ipairs(cases) do
+    local forged = body ..
+      "PK\6\6" .. le64(44) .. le16(45) .. le16(45) .. le32(0) .. le32(0) ..
+      le64(3) .. le64(3) .. le64(assert(case[1])) .. le64(assert(case[2])) ..
+      "PK\6\7" .. le32(0) .. le64(z64) .. le32(1) ..
+      "PK\5\6" .. le16(0) .. le16(0) .. le16(0xFFFF) .. le16(0xFFFF) ..
+      le32(0xFFFFFFFF) .. le32(0xFFFFFFFF) .. le16(0)
+    local r, trouble = Zip.open_string(forged)
+    assert(r == nil and tostring(trouble):find("outside", 1, true) ~= nil, tostring(trouble))
+  end
 end
 
 --- A zip64 locator that points past the file, or so near its end that
@@ -706,7 +710,7 @@ local function test_a_failing_body_fails_and_aborts_the_writer()
 end
 
 local function test_a_streamed_body_takes_bounded_memory()
-  local block = {} as {integer} -- checked: cast_refused, literal_needs_type
+  local block: mut {integer} = {}
   for i = 1, 65536 do
     block[i] = (i * 131 + (i >> 8) + (i >> 3) * 7) & 255
   end

@@ -986,7 +986,7 @@ end
 
 local function test_argument_shape_errors_raise()
   Test.raises(function() local _, _ = Compress.decoder("brotli" as Compress.Format) end) -- checked: cast_refused
-  Test.raises(function() local _, _ = Compress.encoder("brotli" as Compress.Format) end) -- checked: cast_refused
+  Test.raises(function() local _, _ = Compress.encoder("brotli" as Compress.EncodeFormat) end) -- checked: cast_refused
   Test.raises(function() local _, _ = Compress.encoder("raw", { level = 11 }) end)
   Test.raises(function() local _, _ = Compress.encoder("raw", { level = -1 }) end)
   Test.raises(function() local _, _ = Compress.decoder("xz", { max_memory = 0 }) end)
@@ -1055,7 +1055,7 @@ local function test_one_shot_deflate_frames_as_its_format_says()
   assert(as_raw == nil)
   local as_gzip, _ = Compress.decode("gzip", zl)
   assert(as_gzip == nil)
-  Test.raises(function() local _, _ = Compress.encode("lz4" as Compress.Format, plain) end) -- checked: cast_refused
+  Test.raises(function() local _, _ = Compress.encode("lz4" as Compress.EncodeFormat, plain) end) -- checked: cast_refused
 end
 
 --- Without a level, a one-shot zlib encode compresses as a streaming

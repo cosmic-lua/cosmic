@@ -118,18 +118,22 @@ local function test_retry_and_decompress_hold_over_a_dialed_connection()
     handle = function(req: Server.Request): Server.Reply
       count = count + 1
       if count == 1 then return { status = 429, headers = { ["Retry-After"] = "0" } } end
+      -- A date so long past that the time since is more nanoseconds than an integer holds.
+      if count == 2 then
+        return { status = 429, headers = { ["Retry-After"] = "Fri, 01 Jan 1700 00:00:00 GMT" } }
+      end
       assert(req.headers["accept-encoding"] ~= nil)
       return { status = 200, headers = { ["Content-Encoding"] = "gzip" },
         body = assert(Compress.encode("gzip", big)) }
     end,
     client = function(a: Netstack.Stack)
       local got = assert(Http.get("http://peer.test/", { timeout_ns = Clock.seconds(20), dial = to_b(a, asked),
-        retry = { attempts = 2 }, decompress = true }))
+        retry = { attempts = 3 }, decompress = true }))
       assert(got.status == 200 and got.body == big, tostring(got.status) .. " " .. tostring(#got.body))
     end,
   })
   -- The answer left unread took its connection with it.
-  assert(count == 2 and table.concat(asked, ",") == "peer.test:80,peer.test:80", table.concat(asked, ","))
+  assert(count == 3 and table.concat(asked, ",") == "peer.test:80,peer.test:80,peer.test:80", table.concat(asked, ","))
 end
 
 local function test_a_followed_redirect_dials_the_host_and_port_it_names()

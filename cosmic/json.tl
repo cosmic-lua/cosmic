@@ -280,6 +280,12 @@ local record Json
   --- How a Lua table encodes: see [`Json.layout`].
   type TableLayout = raw.TableLayout
 
+  --- How [`Json.members`] reads a table.
+  record MembersOptions
+    --- List the integer keys of a marked array that has a gap.
+    gaps?: boolean
+  end
+
   --- What a walk over a table visits: see [`Json.members`].
   record Members
     --- How the table encodes: see [`Json.layout`].
@@ -302,7 +308,7 @@ local record Json
     --- one is not JSON, and the same again on every later read. A
     --- `null` line leaves a hole unless `null_value` is given, so give
     --- it to count the values with `#`.
-    read: function(LineReader, most: integer): ({Json.Value} | false) | (nil, Failure)
+    next: function(LineReader, most: integer): ({Json.Value} | false) | (nil, Failure)
   end
 
   --- The type of [`Json.null`], the one value of it.
@@ -422,6 +428,9 @@ Json.depth_limit = raw.depth_limit
 --- What a function returns for a failure of this module: nil and a
 --- [`Failure`] of `why` under the module's name.
 local refuse <const> = Failure.refuser("json")
+
+--- How every walk here lists a table: one value, so no walk makes its own.
+local GAPS <const>: Json.MembersOptions = { gaps = true }
 
 --- `v` as a map of values, or nil when it is none.
 local function members_of(v: any): {string: Json.Value}?
@@ -730,8 +739,8 @@ local class LinesOfText is Json.LineReader
   -- Why a read failed, which every later one returns too.
   mut failed?: Failure
 
-  function read(self, most: integer): ({Json.Value} | false) | (nil, Failure)
-    if most < 1 then error(("json: read(%d): read at least one value"):format(most), 2) end
+  function next(self, most: integer): ({Json.Value} | false) | (nil, Failure)
+    if most < 1 then error(("json: next(%d): read at least one value"):format(most), 2) end
     local failed = self.failed
     if failed ~= nil then return nil, failed end
     local at = self.at
@@ -755,8 +764,8 @@ end
 --- [`Failure`] when `opts` is refused.
 ---
 ---     local lines = assert(Json.line_reader('{"n": 1}\n{"n": 2}\n'))
----     local values = lines:read(100)!
----     assert(values ~= false and #values == 2 and lines:read(100) == false)
+---     local values = lines:next(100)!
+---     assert(values ~= false and #values == 2 and lines:next(100) == false)
 function Json.line_reader(text: string, opts?: Json.DecodeOptions): (Json.LineReader) | (nil, Failure)
   local line_opts: Json.DecodeOptions = opts or {}
   local chosen, why = lines_selection(line_opts)
@@ -870,15 +879,15 @@ end
 --- `t`'s [`Json.layout`] with what a walk over it visits. The keys are
 --- an object's string keys, or a hole's integer keys, sorted, so the
 --- elements around a gap keep their indexes; an array has none, unless
---- `gaps` is true and it is a marked one with a gap, which then lists
+--- `opts.gaps` is true and it is a marked one with a gap, which then lists
 --- its integer keys, so a walk need not count up to an extent a stray
 --- index set. The extent is an array's highest index, where `rawlen` is
 --- only a border of a decoded array that dropped a `null`; 0 for any
 --- other layout. Unlike [`Json.layout`], it scans a marked array, to
 --- find that extent and to report "mixed" for one that holds a key
 --- other than a positive integer.
-function Json.members(t: {any:any}, gaps?: boolean): Json.Members -- declared: key_type
-  local layout, keys, extent = raw.classify(t, true, gaps == true)
+function Json.members(t: {any:any}, opts?: Json.MembersOptions): Json.Members -- declared: key_type
+  local layout, keys, extent = raw.classify(t, true, opts ~= nil and opts.gaps == true)
   return { layout = layout, keys = keys, extent = extent }
 end
 
@@ -1065,7 +1074,7 @@ function Check.value(v: any, pointer: string, depth: integer, active: mut {strin
   if active[id] == true then
     return refuse("the table at " .. at_pointer(pointer) .. " contains itself")
   end
-  local m = Json.members(t, true)
+  local m = Json.members(t, GAPS)
   local why = table_why(m, pointer, depth)
   if why ~= "" then return refuse(why) end
   active[id] = true
@@ -1167,7 +1176,7 @@ end
 function Json.to_object(value: any): ({string: Json.Value}) | (nil, Failure)
   local t = table_of(value)
   if t == nil then return refuse("expected a JSON object, got " .. kind(value)) end
-  local m = Json.members(t, true)
+  local m = Json.members(t, GAPS)
   local why = table_why(m, "", 1)
   if why ~= "" then return refuse(why) end
   if m.layout ~= "object" then return refuse("expected a JSON object, got " .. kind(value)) end
@@ -1182,7 +1191,7 @@ end
 function Json.to_array(value: any): ({Json.Value}) | (nil, Failure)
   local t = table_of(value)
   if t == nil then return refuse("expected a JSON array, got " .. kind(value)) end
-  local m = Json.members(t, true)
+  local m = Json.members(t, GAPS)
   local why = table_why(m, "", 1)
   if why ~= "" then return refuse(why) end
   if m.layout ~= "array" then return refuse("expected a JSON array, got " .. kind(value)) end
@@ -1198,7 +1207,7 @@ end
 
 --- The highest position of the array `t`, as [`last_of`] says of its members.
 local function last_position(t: {any: any}): integer -- declared: key_type
-  return last_of(Json.members(t, true))
+  return last_of(Json.members(t, GAPS))
 end
 
 --- Whether `t` holds an array's elements, as `encode` would write it:
@@ -1245,7 +1254,7 @@ local function diff_shape(v: any): string, Json.Members?
   if raw.as_number(v) ~= nil then return "number", nil end
   local t = table_of(v)
   if t == nil then error("json: diff: a " .. type(v) .. " is not a JSON value", 0) end
-  local m = Json.members(t, true)
+  local m = Json.members(t, GAPS)
   if m.layout == "mixed" then
     error("json: diff: a table with mixed keys is not a JSON value", 0)
   end
@@ -1494,7 +1503,7 @@ function Json.get(value: any, steps: Json.Steps): (Json.Value) | (nil, Failure)
       local position = step
       if position < 0 then position = last_position(t) + 1 + position end
       if position < 1 then
-        return refuse(("no element %d from the end at %s"):format(-step, at_pointer(reached)))
+        return refuse(("no element %s from the end at %s"):format(tostring(step):sub(2), at_pointer(reached)))
       end
       reached = reached .. "/" .. tostring(position - 1)
       at = t[position]
@@ -1593,7 +1602,7 @@ function Check.changed(at: any, steps: Json.Steps, i: integer, reached: string,
   local position = step
   if position < 0 then position = count + 1 + position end
   if position < 1 then
-    return refuse(("no element %d from the end at %s"):format(-step, at_pointer(reached)))
+    return refuse(("no element %s from the end at %s"):format(tostring(step):sub(2), at_pointer(reached)))
   end
   local here = reached .. "/" .. tostring(position - 1)
   local child = t[position]
@@ -1950,7 +1959,7 @@ end
 --- array's elements by position, an object's members by name in byte
 --- order; nil for a table with mixed keys.
 local function children(t: {any: any}): {Json.Match}? -- declared: key_type
-  local m = Json.members(t, true)
+  local m = Json.members(t, GAPS)
   local out: mut {Json.Match} = {}
   if m.layout == "array" or m.layout == "hole" then
     if #m.keys > 0 then

@@ -28,6 +28,12 @@ local raw = require("internal.cosmic.text")
 local String = require("cosmic.string")
 
 local record Url
+  --- What [`Url.secure`] and [`Url.loopback`] count as this machine.
+  record HostOptions
+    --- Count `localhost` and a name under `.localhost`, as a browser does.
+    browser?: boolean
+  end
+
   --- An absolute URL's parts, as [`Url.parse`] reads them. The scheme
   --- and host are lowercased; the user info, path, query and fragment
   --- are as written, still escaped.
@@ -498,40 +504,40 @@ end
 --- Whether `parts` name a URL whose bytes no one between may read or
 --- change: https, or http to this machine. This machine is a loopback
 --- address in any numeric spelling (127/8, `::1`, `0:0:0:0:0:0:0:1`,
---- `::ffff:127.0.0.1`). Where `browser`, it is also `localhost` and a
+--- `::ffff:127.0.0.1`). With `opts.browser`, it is also `localhost` and a
 --- name under `.localhost`, as a browser counts them (it never asks DNS
 --- for them): for a URL a browser goes to, a redirect or an origin. A
---- URL this program fetches itself leaves `browser` off, as a name could
+--- URL this program fetches itself leaves it off, as a name could
 --- be resolved anywhere. The one rule of login, OAuth and passkey code.
 ---
 ---     assert(Url.secure(assert(Url.parse("http://127.0.0.1:8080/cb"))))
 ---     assert(not Url.secure(assert(Url.parse("http://localhost/cb"))))
----     assert(Url.secure(assert(Url.parse("http://localhost/cb")), true))
+---     assert(Url.secure(assert(Url.parse("http://localhost/cb")), { browser = true }))
 --- @param parts Parts The URL's parts, from [`Url.parse`]
---- @param browser boolean | nil Whether `localhost` counts
+--- @param opts HostOptions | nil Whether `localhost` counts
 --- @return boolean Whether it is https or http to this machine
-function Url.secure(parts: Url.Parts, browser?: boolean): boolean
+function Url.secure(parts: Url.Parts, opts?: Url.HostOptions): boolean
   if parts.scheme == "https" then return true end
   if parts.scheme ~= "http" then return false end
-  return Url.loopback(parts.host, browser)
+  return Url.loopback(parts.host, opts)
 end
 
 --- Whether `host` names this machine, by [`Url.secure`]'s rule: a
 --- loopback address in any numeric spelling, with or without the
---- brackets of a URL or a Host header (`[::1]`), and where `browser`,
+--- brackets of a URL or a Host header (`[::1]`), and with `opts.browser`,
 --- `localhost` and a name under `.localhost`. The one loopback rule of
 --- URLs and of Host-header checks.
 ---
 ---     assert(Url.loopback("127.0.0.2") and Url.loopback("[::ffff:127.0.0.1]"))
----     assert(not Url.loopback("localhost") and Url.loopback("localhost", true))
+---     assert(not Url.loopback("localhost") and Url.loopback("localhost", { browser = true }))
 --- @param host string A host: a name, an address, or an IPv6 address in brackets
---- @param browser boolean | nil Whether `localhost` counts
+--- @param opts HostOptions | nil Whether `localhost` counts
 --- @return boolean Whether it names this machine
-function Url.loopback(host: string, browser?: boolean): boolean
+function Url.loopback(host: string, opts?: Url.HostOptions): boolean
   -- Brackets hold only an IPv6 address (`[127.0.0.1]` is no host).
   local inner = host:match("^%[(.*:.*)%]$")
   if Ip.loopback(inner or host) then return true end
-  if browser ~= true or host:find("[%[%]:]") ~= nil then return false end
+  if opts == nil or opts.browser ~= true or host:find("[%[%]:]") ~= nil then return false end
   local name = (host:lower():gsub("%.$", ""))
   return name == "localhost" or name:sub(-10) == ".localhost"
 end

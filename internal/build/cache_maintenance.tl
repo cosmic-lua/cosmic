@@ -424,7 +424,7 @@ local function new_keys(db: Sqlite.Handle, restored: Sqlite.Handle?,
   local old_opened, old_why = restored:query("SELECT key FROM " .. quoted(name) .. " ORDER BY key")
   if old_opened == nil then return nil, tostring(old_why) end
   local old <close> = old_opened
-  local previous, previous_why = old:read()
+  local previous, previous_why = old:next()
   if previous == nil then return nil, tostring(previous_why) end
   local fresh = 0
   for row in live:each() do
@@ -435,7 +435,7 @@ local function new_keys(db: Sqlite.Handle, restored: Sqlite.Handle?,
       if previous:kind(1) ~= "text" then return nil, "restored compile key is not text" end
       local old_key = previous:text(1)
       if old_key >= key then break end
-      previous, previous_why = old:read()
+      previous, previous_why = old:next()
       if previous == nil then return nil, tostring(previous_why) end
     end
     if previous == false or previous:text(1) ~= key then fresh = fresh + 1 end

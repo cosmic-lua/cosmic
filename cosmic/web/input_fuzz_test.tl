@@ -129,11 +129,11 @@ local function fuzz_a_content_type_of_any_bytes_parses(): Fuzz.Target
       local req = { headers = { ["content-type"] = input } } as Types.Request -- checked: cast_refused
       local ok, m = pcall(Input.media_type, req)
       if not ok then return false, "raised: " .. tostring(m) end
-      if m.essence ~= m.essence:lower() then return false, "essence not lowercase" end -- checked: any_use*2
-      for name in pairs(m.params) do -- checked: any_use
+      if m.essence ~= m.essence:lower() then return false, "essence not lowercase" end
+      for name in pairs(m.params) do
         if name ~= name:lower() then return false, "parameter name not lowercase" end
       end
-      Fuzz.label(if m.essence:find("/", 1, true) then "typed" else "empty" end) -- checked: any_use
+      Fuzz.label(if m.essence:find("/", 1, true) then "typed" else "empty" end)
       return true, ""
     end,
   })

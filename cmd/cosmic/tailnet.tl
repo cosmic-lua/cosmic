@@ -302,7 +302,7 @@ end
 function verb.answer(conn: Net.Conn, opts: Proxy.Options)
   if shared.is_own(conn) then
     -- It is told why a dial fails, so the log is not.
-    Proxy.serve(conn, { dial = opts.dial, stats = opts.stats, timeouts = { idle = shared.idle_ns } })
+    Proxy.serve(conn, { dial = opts.dial, stats = opts.stats, timeouts = { idle_ns = shared.idle_ns } })
   else
     Proxy.serve(conn, opts)
   end
@@ -633,7 +633,7 @@ local function plan_of(io: verb.Io, sub: string, parsed: Flags.Parsed): verb.Pla
       return nil, { why = kept .. ": its first line is the password, 1 to 255 bytes", code = bare.undone }
     end
     password = first
-  elseif not Net.is_loopback(host) then
+  elseif not Net.loopback(host) then
     return nil, { why = "a proxy off the loopback (--listen " .. listen ..
         ") acts as this node's user for whoever reaches it: give --password-file", code = bare.refused }
   end

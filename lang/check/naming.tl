@@ -130,11 +130,11 @@ function Naming.report(ctx: Ctx, code: Code, node: Ast.Node, msg: string, fix: s
   if spill ~= nil then
     fix = fix .. spill
   end
-  local why = code == "nil_not_allowed" and dropped_by(ctx, node) or nil -- checked: and_ternary
+  local why = if code == "nil_not_allowed" then dropped_by(ctx, node) else nil end
   if why ~= nil then
     code = "narrowing_dropped"
     other = why
-    local at = why.y .. ":" .. why.x
+    local at = tostring(why.y) .. ":" .. tostring(why.x)
     local name = text_of(ctx, node)
     msg = msg .. " (a test showed it was not nil, and the assignment at " .. at .. " dropped that)"
     fix = "test " .. quoted(name) .. " again after the assignment at " .. at .. " (`if " .. name ..

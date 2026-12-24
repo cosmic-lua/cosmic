@@ -47,7 +47,7 @@ end
 --- granted ::1 is not the sandbox's own 127.0.0.1 that `localhost` names.
 local function test_a_granted_loopback_address_is_not_direct()
   local function skipped(connect: {string}, loopback?: {string}): string
-    return RelayConfig.proxy_env(loopback or {}, nil, nil, connect).NO_PROXY -- checked: map_field
+    return RelayConfig.proxy_env(loopback or {}, nil, nil, connect)["NO_PROXY"]!
   end
   assert(skipped({ "127.0.0.1:8080" }) == "::1", skipped({ "127.0.0.1:8080" }))
   assert(skipped({ "127.0.0.1:*" }) == "::1")

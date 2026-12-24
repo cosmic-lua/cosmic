@@ -154,10 +154,11 @@ local record Session
     --- "__Host-" ("__Secure-" with a `domain`). A name given with either
     --- prefix raises: the middleware adds it.
     cookie_name?: string
-    --- The lifetime in seconds from the session's start (14 days).
-    max_age?: integer
+    --- The lifetime from the session's start, in nanoseconds, at least a
+    --- second (14 days). It counts in whole seconds: a fraction is dropped.
+    max_age_ns?: integer
     --- Extend the lifetime on use (false): once less than half of
-    --- `max_age` is left, a request that reads the session renews it, so
+    --- `max_age_ns` is left, a request that reads the session renews it, so
     --- it writes at most about twice a period.
     rolling?: boolean
     --- The cookie's path ("/"); a `Secure` cookie without a `domain`,
@@ -212,7 +213,7 @@ local record Session
     --- The pending messages, removed: each is shown once.
     take_flashes: function(Handle): {Flash}
     --- Whether the request came without a valid session.
-    is_new: function(Handle): boolean
+    fresh: function(Handle): boolean
     --- Whether what the session holds stays on the server
     --- ([`Store.on_server`]): false for a signed cookie, which the browser
     --- can read and which has little room.
@@ -499,7 +500,7 @@ local function make_handle(st: State): Session.Handle
       return out
     end,
     on_server = function(_: Session.Handle): boolean return st.opts.store.on_server == true end,
-    is_new = function(_: Session.Handle): boolean
+    fresh = function(_: Session.Handle): boolean
       ensure(st)
       return not st.valid
     end,
@@ -563,10 +564,11 @@ end
 --- @param opts Session.Options The store and the cookie
 --- @return Types.Middleware The middleware
 function Session.middleware(opts: Session.Options): Types.Middleware
-  local max_age = opts.max_age or (14 * DAY)
-  if max_age < 1 then
-    error("session: max_age is a number of seconds, at least 1", 0)
+  local max_age_ns = opts.max_age_ns or Clock.seconds(14 * DAY)
+  if max_age_ns < Clock.seconds(1) then
+    error("session: max_age_ns is a number of nanoseconds, at least a second", 0)
   end
+  local max_age = max_age_ns // Clock.seconds(1)
   local base = opts.cookie_name or "session"
   local lower = base:lower()
   if lower:sub(1, 7) == "__host-" or lower:sub(1, 9) == "__secure-" then
@@ -634,7 +636,7 @@ function Session.middleware(opts: Session.Options): Types.Middleware
         if token == nil then error("session: " .. tostring(save_why), 0) end
         kept = token
         local attrs = attributes(opts, secure)
-        attrs.max_age = math.max(st.data.expires - st.now, 1)
+        attrs.max_age_seconds = math.max(st.data.expires - st.now, 1)
         local ok, format_why = Cookies.set(res, cookie, token, attrs)
         if not ok then error("session: " .. tostring(format_why), 0) end
       elseif st.invalidated or st.bad_cookie then

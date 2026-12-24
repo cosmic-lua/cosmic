@@ -661,6 +661,9 @@ function Diff.parse(text: string, opts?: Diff.ParseOptions): ({Diff.Entry}) | (n
       if d == nil then return nil, Failure.at("a hunk comes before any file", at) end
       local a, b, c, e = line:match("^@@ %-(%d+),?(%d*) %+(%d+),?(%d*) @@")
       if a == nil then return nil, Failure.at("a hunk header is not `@@ -a,b +c,d @@`", at) end
+      if (line:match("^@@ [^@]*") or ""):find(("%d"):rep(16)) ~= nil then
+        return nil, Failure.at("a hunk header holds a number past any text's end", at)
+      end
       local old_start, old_count = math.tointeger(a) or 0, count(b)
       local new_start, new_count = math.tointeger(c) or 0, count(e)
       local want_old, want_new = old_count, new_count

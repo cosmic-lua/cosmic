@@ -5,6 +5,7 @@
 local Child = require("cosmic.child")
 local Test = require("cosmic.test")
 local test_child = require("internal.build.test_child")
+local TestPolicy = require("internal.cosmic.test_policy")
 
 --- The program itself, which the policy test below starts again, past its launcher.
 Test.policy{ profiles = { "cosmic" } }
@@ -26,12 +27,6 @@ local function test_raises_answers_the_message_and_refuses_otherwise()
     'naming "x", but it raised: else')
 end
 
---- `module`'s table, whose fields a runner installs, as its untyped self.
-local function fields_of(module: any): mut {string:any}
-  if module is mut {string:any} then return module end -- checked: is_on_record
-  error("fields_of: the module is not a table with string keys", 2)
-end
-
 --- `skip` records its reason with the runner and raises what the runner's
 --- `skipped` returns, so the test ends there. Run under a stand-in
 --- runner, put back as it was: this test's own runner would otherwise
@@ -39,18 +34,17 @@ end
 local function test_skip_raises_what_the_runner_answers()
   local ending: {string:string} = {}
   local given: mut {string} = {}
-  local fake: {string:any} = {
-    loaded = true, -- checked: any_use
-    skipped = function(reason: string): {string:string} -- checked: any_use
+  local fake: TestPolicy.Runner = {
+    loaded = true,
+    skipped = function(reason: string): {string:string}
       given[#given + 1] = reason
       return ending
     end,
   }
-  local module = fields_of(Test)
-  local own = module.__runner -- checked: map_field
-  module.__runner = fake -- checked: map_field
+  local own = TestPolicy.runner
+  TestPolicy.runner = fake
   local ok, raised: boolean, any = pcall(Test.skip, "no kernel")
-  module.__runner = own -- checked: map_field
+  TestPolicy.runner = own
   assert(not ok and raised == ending, tostring(raised))
   assert(#given == 1 and given[1] == "no kernel")
 end
@@ -58,13 +52,12 @@ end
 --- `mode` returns what the runner says of the run. Run under stand-in
 --- runners, put back as it was.
 local function test_mode_reads_what_the_runner_says()
-  local module = fields_of(Test)
-  local own = rawget(module, "__runner")
-  rawset(module, "__runner", { types_checked = true })
+  local own = TestPolicy.runner
+  TestPolicy.runner = { loaded = true, types_checked = true }
   local checked = Test.mode().types_checked
-  rawset(module, "__runner", { types_checked = false })
+  TestPolicy.runner = { loaded = true, types_checked = false }
   local plain = Test.mode().types_checked
-  rawset(module, "__runner", own)
+  TestPolicy.runner = own
   assert(checked and not plain)
 end
 

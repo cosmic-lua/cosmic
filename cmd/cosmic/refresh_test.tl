@@ -37,7 +37,7 @@ end
 local function test_a_file_that_is_no_artifact_is_refused(tmp: string)
   local path = tmp .. "/plain"
   assert(Fs.write(path, "#!/bin/sh\n" .. ("# a script, not an artifact\n"):rep(4), 0x1ed))
-  local lines, trouble = refresh.binary(path, tmp .. "/out", { datasets.cacert }, { cacert = bundle }) -- checked: map_field
+  local lines, trouble = refresh.binary(path, tmp .. "/out", { datasets["cacert"]! }, { cacert = bundle })
   assert(lines == nil and trouble:find("no artifact trailer", 1, true) ~= nil, trouble)
 end
 

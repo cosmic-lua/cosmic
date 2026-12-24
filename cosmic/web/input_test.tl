@@ -10,6 +10,7 @@ local Test = require("cosmic.test")
 local Url = require("cosmic.url")
 local Web = require("cosmic.web")
 local Failure = require("cosmic.failure")
+local Untyped = require("internal.build.untyped_fixture")
 
 --- A record node read as a map of untrusted values, which is all a hand-written record says of its type.
 local function dynamic(node: Shape.Node): Shape.Spec<{string:any}>
@@ -363,12 +364,12 @@ local function test_check_spec_refuses_what_text_cannot_carry()
   refuses(Nodes.string, "form", "binds to a record")
   -- Shape.record refuses a hand-built kind, so corrupt a built spec.
   local odd = Nodes.record({ x = Nodes.optional(Nodes.string) })
-  local leaf = assert(assert(odd.fields)["x"]) as any as {string:any} -- checked: cast_refused*2
-  leaf["kind"] = "bogus"
+  local leaf = assert(assert(odd.fields)["x"]) as any as mut {string:any} -- checked: cast_refused*2
+  Untyped.put(leaf, "kind", "bogus")
   refuses(odd, "form", "x of a form is of kind bogus")
   local listing = Nodes.record({ x = Nodes.list(Nodes.optional(Nodes.string)) })
-  local element = assert(assert(assert(listing.fields)["x"]).of) as any as {string:any} -- checked: cast_refused*2
-  element["kind"] = "bogus"
+  local element = assert(assert(assert(listing.fields)["x"]).of) as any as mut {string:any} -- checked: cast_refused*2
+  Untyped.put(element, "kind", "bogus")
   refuses(listing, "query", "list of kind bogus")
   refuses(Nodes.record({}), "cookie", "is not a source")
   Input.check_spec(Nodes.record({ m = Nodes.map(Nodes.string) }), "body")

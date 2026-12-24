@@ -739,15 +739,15 @@ local function expression(ctx: Context, node: Node, state: State)
       end
     elseif n.kind == "DeclRefExpr" then
       local r = tree.referent(n)
-      local id = r ~= nil and r.id or nil -- checked: and_ternary
-      local p = id ~= nil and state.strings[id] or nil -- checked: and_ternary
+      local id = if r ~= nil then r.id else nil end
+      local p = if id ~= nil then state.strings[id] else nil end
       local parent = n.parent
       local assigned = parent ~= nil and parent.kind == "BinaryOperator" and
         tree.operator(parent) == "=" and parent.children[1] == n
-      if p ~= nil and p.gone ~= 0 and not assigned and state.reported["s" .. id] ~= true then
+      if id ~= nil and p ~= nil and p.gone ~= 0 and not assigned and state.reported["s" .. id] ~= true then
         state.reported["s" .. id] = true
-        report(ctx, n, "string-after-pop", "reads " .. p.name .. " (from line " .. p.line ..
-            "), which points into a string that left the stack on line " .. p.gone ..
+        report(ctx, n, "string-after-pop", "reads " .. p.name .. " (from line " .. tostring(p.line) ..
+            "), which points into a string that left the stack on line " .. tostring(p.gone) ..
             ": copy it first, or keep the string on the stack while it is read")
       end
     elseif n.kind == "BinaryOperator" and tree.operator(n) == "=" then
@@ -968,10 +968,12 @@ local read: mut {{Node}: {Function}} = setmetatable({}, { __mode = "k" }) -- dec
 local function functions(decls: {Node}): {Function}
   local known = read[decls]
   if known ~= nil then return known end
-  -- The first header declaration of each function, by name.
+  -- The first header declaration of each function, by name. A `_wuffs.h` is no header in this: it is the C that the
+  -- Wuffs compiler made for the one file that includes it ([`internal.build.wuffs_parsers`]).
   local prototypes: mut {string: Node} = {}
   for _, decl in ipairs(decls) do
-    if decl.kind == "FunctionDecl" and String.ends_with(decl.file or "", ".h") then
+    local file = decl.file or ""
+    if decl.kind == "FunctionDecl" and String.ends_with(file, ".h") and not String.ends_with(file, "_wuffs.h") then
       local name = name_of(decl)
       if name ~= nil and prototypes[name] == nil then prototypes[name] = decl end
     end

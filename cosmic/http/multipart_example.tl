@@ -31,7 +31,7 @@ function Example.reader()
   local files: mut {string: string} = {}
   local form = assert(Multipart.reader(Stream.from_string(body), { boundary = "XX" }))
   while true do
-    local part, why = form:next_part()
+    local part, why = form:next()
     if part == nil then error(tostring(why)) end
     if part == false then break end
     local data = assert(Stream.read_all(part.body))
@@ -42,7 +42,7 @@ function Example.reader()
 
   local half = body:sub(1, (assert(body:find("cat", 1, true))))
   local cut = assert(Multipart.reader(Stream.from_string(half), { boundary = "XX" }))
-  local part, _ = cut:next_part()
+  local part, _ = cut:next()
   assert(part ~= nil and part ~= false)
   local data, why = Stream.read_all(part.body)
   print(data, why)

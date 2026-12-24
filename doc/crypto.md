@@ -26,7 +26,7 @@ quantum-accessible memory, so it is not known to beat a classical
 search in practice. both stay out of reach.
 
 [`cosmic/crypto_doc_test.tl`] holds this page to the code: each value of
-[`Key.Alg`], [`Hash.Algorithm`], [`Cipher.Algorithm`] and [`Jose.Alg`]
+[`Key.Algorithm`], [`Hash.Algorithm`], [`Cipher.Algorithm`] and [`Jose.Algorithm`]
 has a list entry here that names it in backticks.
 
 ## tls
@@ -261,8 +261,8 @@ simulations and tests.
 [`Hash.hkdf`]: ../cosmic/hash.tl
 [`Hash.siphash`]: ../cosmic/hash.tl
 [`Http.minimal_roots`]: ../cosmic/http/init.tl
-[`Jose.Alg`]: ../cosmic/jose.tl
-[`Key.Alg`]: ../cosmic/key.tl
+[`Jose.Algorithm`]: ../cosmic/jose.tl
+[`Key.Algorithm`]: ../cosmic/key.tl
 [`Rand.entropy`]: ../cosmic/rand.tl
 [`Rand.new`]: ../cosmic/rand.tl
 [`Tls.CertsOptions`]: ../cosmic/tls.tl

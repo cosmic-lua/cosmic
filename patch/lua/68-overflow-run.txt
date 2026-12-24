@@ -1,0 +1,15 @@
+file: src/lvm.c
+note: The add, subtract and multiply instructions raise on overflow (patch/lua/66-overflow-declared.txt). The for loop's own step needs no check: forprep counts the rounds first, so the counter never passes the limit.
+--- find
+#define l_addi(L,a,b)	intop(+, a, b)
+#define l_subi(L,a,b)	intop(-, a, b)
+#define l_muli(L,a,b)	intop(*, a, b)
+--- replace
+#define l_checkedi(L,builtin,op,a,b)	__extension__ ({ lua_Integer r_; \
+  if (l_unlikely(builtin(a, (lua_Integer)(b), &r_))) { \
+    savestate(L, ci); luaG_overflow(L, op, a, b); } \
+  r_; })
+#define l_addi(L,a,b)	l_checkedi(L, __builtin_add_overflow, "+", a, b)
+#define l_subi(L,a,b)	l_checkedi(L, __builtin_sub_overflow, "-", a, b)
+#define l_muli(L,a,b)	l_checkedi(L, __builtin_mul_overflow, "*", a, b)
+--- end

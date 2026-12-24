@@ -11,6 +11,7 @@ local worker = require("internal.build.test_worker")
 local Boundaries = require("lang.boundaries")
 local BoundaryChecks = require("lang.boundary_checks")
 local Types = require("lang.types")
+local Untyped = require("internal.build.untyped_fixture")
 
 Test.policy{}
 
@@ -362,14 +363,18 @@ local function test_a_class_and_a_tag_planted_false_are_one_row_each()
   worker.install_checks()
   local before = #worker.violations()
   local api = loaded(programs.compiled("shapes.tl", programs.shapes, true), "shapes.tl", false) as Shapes -- checked: cast_refused
-  local square = api.square() as {string:any} -- checked: cast_refused
+  local square = api.square() as mut {string:any} -- checked: cast_refused
   local dog = api.dog() as {string:any} -- checked: cast_refused
   assert(api.area_after(square, nothing) == 4 and api.pet_after(dog, nothing) == "rex")
   assert(#since(before) == 0, "a conclusion that held was recorded")
-  local ok, message = pcall(api.area_after, square, function() square["kind"] = "circle" end)
+  local ok, message = pcall(function(): integer
+    return api.area_after(square, function() Untyped.put(square, "kind", "circle") end)
+  end)
   assert(not ok and tostring(message) == "fact violated at shapes.tl:42:12: s is a table whose kind is string \"circle\", " ..
       "the checker proved kind one of square", tostring(message))
-  local ok_dog, message_dog = pcall(api.pet_after, dog, function() setmetatable(dog, nil) end) -- checked: setmetatable_call
+  local ok_dog, message_dog = pcall(function(): string
+    return api.pet_after(dog, function() setmetatable(dog, nil) end) -- checked: setmetatable_call
+  end)
   assert(not ok_dog and message_dog == "fact violated at shapes.tl:49:12: p is a table of another class, the checker proved " ..
       "a table of one of its classes", tostring(message_dog))
   local met = since(before)
@@ -379,11 +384,11 @@ local function test_a_class_and_a_tag_planted_false_are_one_row_each()
   assert(spelled(met[2]) == "fact | shapes.tl:49:12 | p | a table of one of its classes | a table of another class | 1",
     spelled(met[2]))
   -- A narrowing read before a call and after it is checked at both: the read before holds, and the one after meets the plant.
-  square["kind"] = "square"
+  Untyped.put(square, "kind", "square")
   assert(api.area_between(square, nothing) == 8)
   assert(#since(before) == 2, "a conclusion that held was recorded")
-  local ok_between, message_between = pcall(api.area_between, square, function()
-    square["kind"] = "circle"
+  local ok_between, message_between = pcall(function(): integer
+    return api.area_between(square, function() Untyped.put(square, "kind", "circle") end)
   end)
   assert(not ok_between and tostring(message_between):find("fact violated at shapes.tl:", 1, true) == 1 and
       tostring(message_between):find("the checker proved kind one of square", 1, true) ~= nil, tostring(message_between))
@@ -393,7 +398,9 @@ local function test_a_class_and_a_tag_planted_false_are_one_row_each()
   local box: TagBox = { s = { kind = "b" } }
   assert(api.tag_only(box, nothing) == "b")
   assert(#since(before) == 3, "a conclusion that held was recorded")
-  local ok_tag, message_tag = pcall(api.tag_only, box, function() box.s = { kind = "a" } end)
+  local ok_tag, message_tag = pcall(function(): string
+    return api.tag_only(box, function() box.s = { kind = "a" } end)
+  end)
   assert(not ok_tag and tostring(message_tag):find("fact violated at shapes.tl:", 1, true) == 1 and
       tostring(message_tag):find("kind one of c|b", 1, true) ~= nil, tostring(message_tag))
   assert(#since(before) == 4, tostring(#since(before)) .. " rows")
@@ -403,9 +410,9 @@ local function test_a_class_and_a_tag_planted_false_are_one_row_each()
   assert(api.all_return(member) == 2 and api.all_assign(member) == 2)
   assert(#since(before) == 4, "a conclusion that held was recorded")
   local stray: TagMember = { kind = "zz" }
-  local ok_return, message_return = pcall(api.all_return, stray)
+  local ok_return, message_return = pcall(function(): integer return api.all_return(stray) end)
   assert(not ok_return and tostring(message_return):find("fact violated at shapes.tl:", 1, true) == 1, tostring(message_return))
-  local ok_assign, message_assign = pcall(api.all_assign, stray)
+  local ok_assign, message_assign = pcall(function(): integer return api.all_assign(stray) end)
   assert(not ok_assign and tostring(message_assign):find("fact violated at shapes.tl:", 1, true) == 1, tostring(message_assign))
   assert(#since(before) == 6, tostring(#since(before)) .. " rows")
 end

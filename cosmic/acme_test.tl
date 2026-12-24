@@ -288,7 +288,7 @@ local function test_a_csr_refuses_no_names_and_a_name_that_is_no_dns_name()
 end
 
 local function test_an_ed25519_or_ml_dsa_key_is_refused_as_account_and_as_certificate_key()
-  local algs: {Key.Alg} = { "ed25519", "ml-dsa-65" }
+  local algs: {Key.Algorithm} = { "ed25519", "ml-dsa-65" }
   for _, alg in ipairs(algs) do
     local key = Key.generate(alg)
     local made, why = pcall(Acme.client, { directory = BASE .. "/directory", key = key })
@@ -485,6 +485,16 @@ local function test_a_429_past_the_most_it_waits_fails_saying_how_long()
   long.rate_retry_after = "999999"
   local _, far = client_of(long):account({ terms_agreed = true })
   assert(tostring(far)!:find("it asks for 999999 s", 1, true) ~= nil, far)
+  local endless = new_server()
+  endless.rate_limited = 1
+  endless.rate_retry_after = "99999999999"
+  local _, never = client_of(endless):account({ terms_agreed = true })
+  assert(tostring(never)!:find("it asks for 9223372037 s", 1, true) ~= nil, never)
+  -- A date so long past that the time since is more nanoseconds than an integer holds asks for no wait.
+  local past = new_server()
+  past.rate_limited = 1
+  past.rate_retry_after = "Fri, 01 Jan 1700 00:00:00 GMT"
+  assert(client_of(past):account({ terms_agreed = true }))
 end
 
 local function test_a_429_on_the_directory_and_new_nonce_is_waited_out_too()

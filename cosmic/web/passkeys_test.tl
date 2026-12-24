@@ -3,6 +3,7 @@
 --- that is not bound to the challenge, the user, the store or the app's
 --- origin is refused.
 
+local Clock = require("cosmic.clock")
 local Cbor = require("cosmic.cbor")
 local Codec = require("cosmic.codec")
 local Failure = require("cosmic.failure")
@@ -120,7 +121,7 @@ local record Extra
   store?: Web.PasskeyStore
   sessions?: Session.Store
   prefix?: string
-  max_age?: integer
+  max_age_ns?: integer
   require_verification?: boolean
   trusted_hosts?: {string}
   --- The handle the user `name` gets ("handle-" .. name).
@@ -177,7 +178,7 @@ local function rig_of(extra?: Extra): Rig
         now = function(): integer return time.now end },
       Web.passkeys{
         rp_id = RP, rp_name = "Example", origin = ORIGIN, store = store, prefix = e.prefix,
-        max_age = e.max_age, require_verification = e.require_verification,
+        max_age_ns = e.max_age_ns, require_verification = e.require_verification,
         now = function(): integer return time.now end,
         user = function(req: Web.Request): Web.PasskeyUser?
           local name = req:header("x-user")
@@ -466,7 +467,7 @@ end
 --- A route that requires a login takes one with a passkey, for as long as it counts, as it takes a provider's; one
 --- that names whose login it takes no other's.
 local function test_a_required_login_may_be_a_passkeys()
-  local rig = rig_of({ max_age = 60 })
+  local rig = rig_of({ max_age_ns = Clock.seconds(60) })
   local client, key = browser(rig.app), key_new()
   local json = { headers = { accept = "application/json" } }
   assert(client:get("/members", json).status == 401)
@@ -777,7 +778,7 @@ local function test_the_script_names_the_prefix()
 end
 
 local function test_max_age_ends_a_login()
-  local rig = rig_of({ max_age = 60 })
+  local rig = rig_of({ max_age_ns = Clock.seconds(60) })
   local client = browser(rig.app)
   assert(register(client, key_new(), "ada").status == 201)
   assert(client:get("/"):text() == "handle-ada verified")

@@ -708,7 +708,7 @@ local function hear(hunt: Hunt, packet: Net.Packet, now: integer)
   for _, section in ipairs({ message.answers, message.additionals }) do
     for _, record in ipairs(section) do
       local srv = record.srv
-      if record.ttl > 0 then
+      if record.ttl_seconds > 0 then
         records[#records + 1] = record
         local key = record.name:lower()
         if srv ~= nil and srv.target ~= "." and placing[key] == nil then placing[key] = srv end
@@ -1114,7 +1114,7 @@ end
 --- A record of a responder's at `name` that lives `ttl` seconds. All but a pointer are the only
 --- record of their name and type, which the cache-flush bit says (RFC 6762 section 10.2).
 local function published_at(name: string, rtype: integer, ttl: integer): Dns.Record
-  return { name = name, type = rtype, class = Dns.IN, cache_flush = rtype ~= Dns.PTR, ttl = ttl }
+  return { name = name, type = rtype, class = Dns.IN, cache_flush = rtype ~= Dns.PTR, ttl_seconds = ttl }
 end
 
 --- What a responder holds for `given`, or nil and why it publishes no such instance. `hosts` is
@@ -1203,7 +1203,7 @@ end
 --- with no cache to flush and a short life.
 local function sent_as(record: Dns.Record, legacy: boolean): Dns.Record
   if not legacy then return record end
-  return { ...record, cache_flush = false, ttl = math.min(record.ttl, LEGACY_TTL) }
+  return { ...record, cache_flush = false, ttl_seconds = math.min(record.ttl_seconds, LEGACY_TTL) }
 end
 
 --- The responses to `query` for `published`, as bytes: one for each instance the query

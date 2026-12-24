@@ -92,11 +92,13 @@ end
 local function test_tokens_reads_a_grant()
   local got = assert(Oauth.tokens(reply(200, '{"access_token":"at","token_type":"bearer","expires_in":3600.0,' ..
       '"refresh_token":"rt","refresh_token_expires_in":60,"scope":"a  b","id_token":"jwt"}')))
-  assert(got.access_token == "at" and got.token_type == "bearer" and got.expires_in == 3600)
-  assert(got.refresh_token == "rt" and got.refresh_expires_in == 60 and got.id_token == "jwt")
+  assert(got.access_token == "at" and got.token_type == "bearer" and got.expires_in_seconds == 3600)
+  assert(got.refresh_token == "rt" and got.refresh_expires_in_seconds == 60 and got.id_token == "jwt")
   assert(got.scopes ~= nil and #got.scopes == 2 and got.scopes[1] == "a" and got.scopes[2] == "b")
   local bare = assert(Oauth.tokens(reply(200, '{"access_token":"at","expires_in":-5}')))
-  assert(bare.expires_in == nil and bare.scopes == nil and bare.refresh_token == nil)
+  assert(bare.expires_in_seconds == nil and bare.scopes == nil and bare.refresh_token == nil)
+  local endless = assert(Oauth.tokens(reply(200, '{"access_token":"at","expires_in":9223372036854775807}')))
+  assert(endless.expires_in_seconds == (1 << 32))
 end
 
 local function test_tokens_refuses_what_grants_nothing()

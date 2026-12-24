@@ -8,6 +8,7 @@ local Snippet = require("internal.build.snippet_fixture")
 local String = require("cosmic.string")
 local Test = require("cosmic.test")
 local Url = require("cosmic.url")
+local Untyped = require("internal.build.untyped_fixture")
 
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }
 
@@ -30,13 +31,13 @@ end
 --- Calls `f` with `...` as the checker would not allow: whatever it is
 --- declared to take.
 local function attempt(f: any, ...: any): boolean, any
-  return pcall(f as Call, ...) -- cast: a function of the core's, called past its declaration -- checked: cast_refused, not_assignable
+  return pcall(f as Call, ...) -- cast: a function of the core's, called past its declaration -- checked: cast_refused
 end
 
 --- Runs the Lua `body` on `...`, for an operator the checker refuses.
 local function lua(body: string, ...: any): boolean, any
   local chunk = assert(load(body))
-  return pcall(chunk as Call, ...) -- cast: the chunk is untyped Lua -- checked: cast_refused, not_assignable
+  return pcall(chunk as Call, ...) -- cast: the chunk is untyped Lua -- checked: cast_refused
 end
 
 local function test_escape_replaces_the_five_characters()
@@ -791,8 +792,8 @@ local function test_json_names_what_it_cannot_encode()
   assert(json == nil and why.message:find("/users/0/name", 1, true) ~= nil, tostring(why))
   local nan, nan_why = Html.json(0 / 0)
   assert(nan == nil and nan_why.message ~= "")
-  local cycle: {string: any} = {}
-  cycle.me = cycle -- checked: map_field
+  local cycle: mut {string: any} = {}
+  Untyped.put(cycle, "me", cycle)
   local cyclic, cyclic_why = Html.json(cycle)
   assert(cyclic == nil and cyclic_why.message ~= "")
   local bytes, bytes_why = Html.json("\xff")

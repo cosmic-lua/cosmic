@@ -304,8 +304,8 @@ local function instant(s: integer, n: integer): integer?, string
   if s < MIN_S or (s == MIN_S and n < MIN_NS) or s > MAX_S or (s == MAX_S and n > MAX_NS) then
     return nil, RANGE
   end
-  -- At MIN_S the product wraps past the bottom and the sum wraps back:
-  -- Lua's integers are two's complement.
+  -- MIN_S * NS is outside what an integer holds, though the sum is not.
+  if s < 0 then return (s + 1) * NS + (n - NS), "" end
   return s * NS + n, ""
 end
 
@@ -622,7 +622,7 @@ local function make_zone(name: string, rules: Rules): Time.Zone
     end,
   }
   -- Teal's metatable record has no `__metatable`; Lua reads it all the same.
-  rawset(hidden as {string:any}, "__metatable", false) -- checked: cast_refused
+  rawset(hidden as mut {string:boolean}, "__metatable", false) -- checked: cast_refused
   setmetatable(zone, hidden) -- checked: setmetatable_call -- untyped: call
   rules_of[zone] = rules
   return zone
@@ -2050,15 +2050,17 @@ function Time.format_duration(d: Time.Duration): string
   end
   local parts: mut {string} = {}
   local function put(n: integer, unit: string)
-    if n ~= 0 then table.insert(parts, ("%d%s"):format(math.abs(n), unit)) end
+    if n ~= 0 then parts[#parts + 1] = tostring(n):gsub("^-", "") .. unit end
   end
   put(years, "y")
   put(months, "mo")
   put(days, "d")
-  local span = math.abs(ns)
-  put(span // (3600 * NS), "h")
-  put((span % (3600 * NS)) // (60 * NS), "m")
-  local seconds, nanos = (span % (60 * NS)) // NS, span % NS
+  -- Split before the sign is dropped: the least integer has no positive one.
+  local nanos = if ns < 0 then -(ns % -NS) else ns % NS end
+  local whole = if ns < 0 then (ns + nanos) // -NS else ns // NS end
+  put(whole // 3600, "h")
+  put((whole % 3600) // 60, "m")
+  local seconds = whole % 60
   if seconds ~= 0 or nanos ~= 0 then
     local text = ("%d"):format(seconds)
     if nanos ~= 0 then text = text .. "." .. fraction_text(nanos) end

@@ -1,7 +1,6 @@
 --- Where each module the fixed-point fixture (ci/fixtures/fixed_point_test.tl) edits sits among the walks a rebuilt
---- tool is held to: the compiler's identity ([`identity.compiler_modules`]), the writer's
---- ([`identity.writer_modules`]), the code that reads ([`code_identity.coded`], the walk [`CodeWalk.pipeline`]) and
---- the code that works out the tool's stamps (internal.build.stamps and all it requires). Each case of the fixture says
+--- tool is held to: the code that compiles ([`code_identity.coded`], the walk [`CodeWalk.pipeline`]), the
+--- writer's ([`identity.writer_modules`]) and the code that works out the tool's stamps (internal.build.stamps and all it requires). Each case of the fixture says
 --- how its rebuilt tool settles, from where its module sits, but no pull request runs it: a require that moves its
 --- module into or out of a walk fails here, on every change, instead.
 local CodeWalk = require("internal.build.code_walk")
@@ -43,24 +42,22 @@ local record Case
   module: string
   --- The fixture's case that edits it.
   case: string
-  compiler: boolean
-  writer: boolean
   coded: boolean
+  writer: boolean
   stamps: boolean
 end
 
 --- The fixture's cases that edit a module's code, each with where its module sits. The `identity` and `fingerprint`
---- cases edit internal/build/identity.tl's definitions of the walks themselves, which no walk's membership says. `outside` (internal.build.todos) is in no walk, so its rebuild is
+--- cases edit internal/build/identity.tl's definitions of the identities themselves, which no walk's membership says. `outside` (internal.build.todos) is in no walk, so its rebuild is
 --- final; a require that brings it into one fails the fixture's case.
 local cases: {Case} = {
-  { module = "internal.build.todos", case = "outside", compiler = false, writer = false, coded = false, stamps = false },
-  { module = "internal.build.plans", case = "compiler", compiler = true, writer = false, coded = false, stamps = true },
-  { module = "internal.build.clock", case = "writer", compiler = false, writer = true, coded = false, stamps = false },
-  { module = "internal.build.work", case = "staging", compiler = false, writer = false, coded = false, stamps = true },
+  { module = "internal.build.todos", case = "outside", coded = false, writer = false, stamps = false },
+  { module = "internal.build.plans", case = "compiler", coded = true, writer = false, stamps = true },
+  { module = "internal.build.clock", case = "writer", coded = false, writer = true, stamps = false },
+  { module = "internal.build.work", case = "staging", coded = false, writer = false, stamps = true },
 }
 
 local function test_each_fixed_point_case_s_module_sits_where_the_case_says()
-  local compiler = set_of((assert(identity.compiler_modules(Store.requires))))
   local writer = set_of((assert(identity.writer_modules(Store.requires))))
   local coded = set_of((assert(CodeWalk.reach(CodeWalk.pipeline, Store.requires))))
   local stamps = stamping_code()
@@ -72,9 +69,8 @@ local function test_each_fixed_point_case_s_module_sits_where_the_case_says()
     end
   end
   for _, c in ipairs(cases) do
-    check(c, "the compiler's identity", c.compiler, compiler)
     check(c, "the writer's identity", c.writer, writer)
-    check(c, "the code that reads", c.coded, coded)
+    check(c, "the code that compiles", c.coded, coded)
     check(c, "the stamping code", c.stamps, stamps)
   end
   assert(#wrong == 0, "move the require, or the case in ci/fixtures/fixed_point_test.tl and here: " ..
