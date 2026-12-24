@@ -17,17 +17,19 @@ export const bare = text => masked(text.replace(/-----BEGIN [^-]*-----[^]*?(----
 
 export class Terminal {
   constructor(body, {close}) {
-    Object.assign(this, {close, past: [], at: 0, size: 0, tail: '', decoders: {}, held: {}, drawing: null, queue: [], colors: [], program: null, asking: null, rests: [], readies: []});
+    Object.assign(this, {close, past: [], at: 0, size: 0, tail: '', decoders: {}, held: {}, drawing: null, queue: [], colors: [], program: null, asking: null, quiet: false, rests: [], readies: []});
     this.node = el('div', 'term'); this.out = el('span'); this.live = el('span', 'live'); this.prompt = el('span');
-    this.input = Object.assign(el('input'), {ariaLabel: 'Command line', autocapitalize: 'off', autocomplete: 'off', spellcheck: false, placeholder: ' '});
-    this.input.setAttribute('autocorrect', 'off');
+    // What is hidden has a field of its own, and only one of the two is in the page: a Mac guards its keyboard for as long
+    // as a password field has the focus, and a field that turns back into text keeps that guard.
+    const field = type => { const one = Object.assign(el('input'), {type, ariaLabel: 'Command line', autocapitalize: 'off', autocomplete: 'off', spellcheck: false, placeholder: ' '}); one.setAttribute('autocorrect', 'off'); return one; };
+    this.input = this.open = field('text'); this.secret = field('password');
     const line = el('span', 'line'), back = el('span', 'colors');
     line.append(back, this.input); this.hues = new Colors(this.input, back, null);
     this.live.append(this.prompt, line); this.node.append(this.out, this.live); body.append(this.node);
     this.out.setAttribute('role', 'log');
     this.node.onmouseup = () => { if (getSelection().isCollapsed) this.input.focus({preventScroll: true}); };
-    this.input.onkeydown = event => { const was = this.input.value; this.key(event); if (this.input.value !== was) this.hues.draw(); };
-    this.input.onpaste = event => {
+    this.open.onkeydown = this.secret.onkeydown = event => { const was = this.input.value; this.key(event); if (this.input.value !== was) this.hues.draw(); };
+    this.open.onpaste = this.secret.onpaste = event => {
       const text = event.clipboardData.getData('text');
       if (!text.includes('\n')) return;
       event.preventDefault();
@@ -207,12 +209,23 @@ export class Terminal {
   ask(question, hidden = false) {
     this.held = {};
     this.print(question);
-    return new Promise(done => { this.asking = {done, hidden}; this.input.type = hidden ? 'password' : 'text'; this.input.focus(); this.next(); });
+    return new Promise(done => { this.asking = {done, hidden}; this.field(); this.input.focus(); this.next(); });
+  }
+  /** From here a key is about to be asked for: what is typed is hidden, and waits for a question. */
+  hush(quiet) { this.quiet = quiet; this.field(); this.next(); }
+  /** Puts the field in the page that belongs there now. The focus goes over first, so that a phone keeps its keyboard. */
+  field() {
+    const was = this.input, now = this.quiet || this.asking?.hidden ? this.secret : this.open;
+    if (was === now) return;
+    now.value = now === this.secret ? was.value : ''; was.value = '';
+    this.input = now; was.after(now);
+    if (document.activeElement === was) now.focus({preventScroll: true});
+    was.remove(); this.hues.draw();
   }
   /** Gives the lines typed to `program` until it is null. */
   attach(program) { this.program = program; this.next(); }
 
-  next() { while (this.queue.length && (this.asking || this.program || this.idle)) this.enter(this.queue.shift()); }
+  next() { while (this.queue.length && (this.asking || (!this.quiet && (this.program || this.idle)))) this.enter(this.queue.shift()); }
   enter(line) {
     const hidden = this.asking?.hidden;
     // A line that holds a key is one text, which `kept` can mask.
@@ -221,7 +234,7 @@ export class Terminal {
     if (parts) { this.put(this.tail, 'typed'); for (const [part, kind] of parts) this.add(Object.assign(el('span', kind ? 'h-' + kind : 'typed'), {textContent: part}), part.length); this.put('\n', ''); }
     else this.put(`${this.tail}${hidden ? '' : line}\n`, 'typed');
     this.tail = ''; this.prompt.textContent = ''; this.down();
-    if (this.asking) { const {done} = this.asking; this.asking = null; this.input.type = 'text'; return done(line); }
+    if (this.asking) { const {done} = this.asking; this.asking = null; this.field(); return done(line); }
     if (line.trim() && line !== this.past.at(-1)) this.past.push(line);
     this.at = this.past.length;
     if (this.idle) { this.idle = false; this.ran_line = line; }
@@ -232,13 +245,13 @@ export class Terminal {
     if (event.key === 'Enter' && !event.isComposing) {
       take();
       const line = input.value; input.value = '';
-      this.typed = {line, parts: this.hues.parts(line)};
+      this.typed = input === this.secret ? null : {line, parts: this.hues.parts(line)};
       this.queue.push(line); this.next();
       if (this.queue.length) this.down();
     } else if (event.ctrlKey && event.key === 'c' && getSelection().isCollapsed && input.selectionStart === input.selectionEnd) {
       take();
-      this.put(`${this.tail}${input.type === 'password' ? '' : input.value}^C\n`, 'typed'); this.tail = ''; this.prompt.textContent = ''; input.value = ''; this.queue = [];
-      if (this.asking) { this.asking = null; input.type = 'text'; }
+      this.put(`${this.tail}${input === this.secret ? '' : input.value}^C\n`, 'typed'); this.tail = ''; this.prompt.textContent = ''; input.value = ''; this.queue = [];
+      this.asking = null; this.quiet = false; this.field();
       this.idle = false; this.ran_line = null; this.shell.interrupt();
     } else if (event.ctrlKey && event.key === 'd' && !input.value) { take(); this.program?.mark(); }
     else if (event.ctrlKey && event.key === 'l') { take(); const tail = this.tail; this.clear(); this.print(tail); }

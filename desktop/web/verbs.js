@@ -67,7 +67,7 @@ export class Verbs {
     if (verb === 'up') {
       const [got, left] = options(rest, {hostname: '', 'login-server': '', 'auth-key': '', 'control-key': '', 'exit-node': ''});
       if (left.length) throw new Error('up takes options alone: --hostname, --login-server, --auth-key, --exit-node');
-      if (!(await tab.hello()).control) await this.seal(io);
+      if (!(await tab.hello()).control) await this.quietly(() => this.seal(io));
       const me = await this.held(tab.up({name: got.hostname, control: got['login-server'], key: got['control-key'], auth: got['auth-key'], exit: got['exit-node'],
         login: url => { this.terminal.print('To add this tab to your tailnet, sign in and approve it:\n\n  '); this.terminal.link(url); this.terminal.print('\n\nWaiting for the approval. Ctrl-C gives up.\n'); }}), () => tab.down().catch(() => {}));
       io.out(`This tab is ${me.dns.replace(/\.$/, '') || me.name}, ${me.address}.\n${got['exit-node'] ? `Every site is now reached through ${me.exit}, which sees each one you visit; an agent's programs, and \`git\` with a GitHub token, still use this browser. \`cosmic tailscale up --exit-node=\` ends that.\n` : ''}`);
@@ -88,6 +88,8 @@ export class Verbs {
     }
   }
 
+  /** Does `work`, which asks for a key: what is typed ahead of the question is not shown, and goes to nothing else. */
+  async quietly(work) { this.terminal.hush(true); try { return await work(); } finally { this.terminal.hush(false); } }
   /** Offers a passkey before the first secret is kept, so that it is written open only for whoever says so, once. `key` is the
    *  form of the key that is asked for next. */
   async seal(io, key) {
@@ -111,9 +113,11 @@ export class Verbs {
   async token(clear, io) {
     const {tab} = this;
     if (clear) { await tab.secret('github', ''); io.out('Forgotten.\n'); return; }
-    await this.seal(io, TOKEN);
-    this.terminal.print('Make a token for the repositories you choose, with "Contents" and "Pull requests", read and write:\n\n  '); this.terminal.link('https://github.com/settings/personal-access-tokens/new'); this.terminal.print('\n\n');
-    const token = (await this.held(this.terminal.ask('GitHub token (github_pat_…): ', true))).trim();
+    const token = await this.quietly(async () => {
+      await this.seal(io, TOKEN);
+      this.terminal.print('Make a token for the repositories you choose, with "Contents" and "Pull requests", read and write:\n\n  '); this.terminal.link('https://github.com/settings/personal-access-tokens/new'); this.terminal.print('\n\n');
+      return (await this.held(this.terminal.ask('GitHub token (github_pat_…): ', true))).trim();
+    });
     if (!TOKEN.test(token)) throw new Error('that is no GitHub token');
     await tab.secret('github', token);
     io.out(`Kept in this tab${tab.locked() ? ', encrypted under your passkey' : '; `cosmic lock` encrypts it'}. Only git in your terminal uses it, scripts you run there too, and with GitHub alone. Programs and agents never see it.\n`);
@@ -129,8 +133,7 @@ export class Verbs {
     if (id === 'github' && !more.length) return this.token(got.clear, io);
     if (!model || more.length) throw new Error('cosmic key anthropic|openai|openrouter|github [--clear]; the key is asked for, so that no history holds it');
     if (got.clear) { await tab.secret(id, ''); io.out('Forgotten.\n'); return; }
-    await this.seal(io, model.key);
-    const key = (await this.held(this.terminal.ask(`${model.name} key (${model.begins}): `, true))).trim();
+    const key = await this.quietly(async () => { await this.seal(io, model.key); return (await this.held(this.terminal.ask(`${model.name} key (${model.begins}): `, true))).trim(); });
     if (!model.key.test(key)) throw new Error(`that is no ${model.name} key; make one at ${model.keys}`);
     await tab.secret(id, key);
     io.out(`Kept in this tab${tab.locked() ? ', encrypted under your passkey' : '; `cosmic lock` encrypts it'}. Programs here never see it: the page adds it to requests for ${new URL(model.origin).hostname}.\n`);
