@@ -8,7 +8,6 @@
 #include <errno.h>
 #include <limits.h>
 #include <string.h>
-#include <sys/types.h>
 #include <unistd.h>
 #if defined(__APPLE__)
 #include <sys/random.h>
@@ -18,6 +17,7 @@
 #include <openssl/mem.h>
 
 #include "lua.h"
+#include "portable.h"
 #include "words.h"
 
 /* AWS-LC seeds its generator from the operating system, not from CPU
@@ -277,16 +277,9 @@ static int digest_fd (const char *name, int fd, uint64_t offset,
     size_t take = length - consumed < sizeof bytes
                       ? (size_t)(length - consumed)
                       : sizeof bytes;
-    ssize_t got;
-    do {
-      got = pread(fd, bytes, take, (off_t)(offset + consumed));
-    } while (got < 0 && errno == EINTR);
-    if (got <= 0) {
-      ok = 0;
-      break;
-    }
-    ok = EVP_DigestUpdate(&context, bytes, (size_t)got);
-    consumed += (uint64_t)got;
+    ok = cosmic_read_at(fd, bytes, take, offset + consumed) &&
+         EVP_DigestUpdate(&context, bytes, take);
+    consumed += take;
   }
   unsigned int finished = 0;
   if (ok) ok = EVP_DigestFinal_ex(&context, out, &finished);
