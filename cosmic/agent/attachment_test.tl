@@ -101,13 +101,31 @@ local function test_an_image_that_would_grow_is_sent_as_it_is()
   local noise = { width = 2600, height = 400, rgba = assert(Rand.entropy(1 << 20)):rep(4):sub(1, 2600 * 400 * 4) }
   local poor = assert(Image.encode(noise, { format = "jpeg", quality = 5 }))
   assert(assert(Attachment.new(poor)).data == poor)
-  -- The same picture as a PNG is far over what any JPEG of it is.
-  local sent = assert(Attachment.new(assert(Image.encode(noise))))
-  assert(sent.media_type == "image/jpeg" and assert(Image.info(sent.data)).width == 2576)
-  -- One pixel's width over the most the API takes goes smaller, whatever its bytes.
-  local long = assert(Image.encode(picture(8001, 1)))
-  local shorter = assert(Attachment.new(long))
-  assert(assert(Image.info(shorter.data)).width == 2576)
+  -- With a side the API takes, it stays; with a longer one it is made smaller, though that is more bytes.
+  for _, long in ipairs({ 8000, 8001 }) do
+    -- Black and white columns, whose edges become many greys.
+    local row = assert(Rand.entropy(long)):gsub(".", function(byte: string): string
+      return if byte < "\128" then "\0\0\0\255" else "\255\255\255\255" end
+    end)
+    local lines = { width = long, height = 60, rgba = row:rep(60) }
+    local bytes = assert(Image.encode(lines))
+    local sent = assert(Attachment.new(bytes)).data
+    assert((sent == bytes) == (long == 8000), tostring(long))
+    if long == 8001 then assert(#sent > #bytes and assert(Image.info(sent)).width == 2576) end
+  end
+end
+
+--- A picture that could be sent as it is never becomes a JPEG that draws what is transparent over white, or one
+--- without the colour of each pixel.
+local function test_a_picture_that_is_no_photo_keeps_what_it_shows()
+  local bytes = assert(Rand.entropy(1 << 20)):rep(4)
+  local clear = assert(Image.encode({ width = 2700, height = 300, rgba = bytes:sub(1, 2700 * 300 * 4) }))
+  local sent = assert(Attachment.new(clear))
+  assert(#clear <= Attachment.LIMITS.image.max_bytes and sent.media_type == "image/png")
+  local opaque = { width = 2700, height = 300, rgba = (bytes:sub(1, 2700 * 300 * 4):gsub("(...).", "%1\255")) }
+  local shown = assert(Attachment.new(assert(Image.encode(opaque))))
+  local small = assert(Image.resize(opaque, 2576, 286))
+  assert(shown.media_type == "image/png" or shown.data == assert(Image.encode(small, { format = "jpeg", quality = 95 })))
 end
 
 local function test_a_damaged_image_past_the_limit_says_so()

@@ -340,7 +340,7 @@ async function submit() {
     // The session holds each file to its limits, once a large image is made smaller: this only keeps the page
     // from sending what no command takes, with room for the words.
     const size = picked.reduce((sum, f) => sum + Math.ceil(f.size / 3) * 4, 0);
-    if (size > FILES_MAX) { add("bad", "the files are more than one prompt takes here, 23 MiB: send fewer or smaller ones"); return; }
+    if (size > FILES_MAX) { add("bad", "the files are more than one prompt takes here, " + Math.floor(FILES_MAX * 3 / 4 / 1048576) + " MiB: send fewer or smaller ones"); return; }
     if (busy) body.type = "follow_up";
     body.attachments = await Promise.all(picked.map(base64));
   }

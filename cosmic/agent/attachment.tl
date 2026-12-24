@@ -131,7 +131,7 @@ end
 --- smaller themselves; the older ones read 1568. Small text is lost at 1568, so it is this for all of them.
 local SIDE <const> = 2576
 
---- The most pixels of a side that the Messages API takes.
+--- The most pixels of a side that the Messages API takes; 3000 where a request carries over 20 images.
 local MAX_SIDE <const> = 8000
 
 --- The most bytes an image's file may be, which is made smaller before it is sent.
@@ -143,10 +143,11 @@ local function too_big(limits: Attachment.Limits): Failure
       limits.size .. "): make it smaller")
 end
 
---- `item` as it is sent, and why it could not be made smaller, where it could not be read. Where it is large, it is
---- the first of these that is fewer bytes than the file, or, for a file that can not be sent, than the limit: a
---- PNG, which keeps text sharp; a JPEG with the colour of each pixel; and a plain JPEG, the only one for a photo
---- that is a JPEG already. Else it stays as it is.
+--- `item` as it is sent, and why it could not be made smaller, where it could not be read. A large one is made
+--- smaller where that is fewer bytes than the file, and else it stays as it is; one that can not be sent as it is
+--- may take all that the limit allows. A photo that is a JPEG is a JPEG again. Any other is a PNG, which keeps text
+--- sharp and what is transparent, or a JPEG with the colour of each pixel. A plain JPEG, or one of a picture that is
+--- not opaque, which is then over white, is only for a file that can not be sent as it is.
 local function shrunk(item: Attachment.Item): (Attachment.Item, Failure?)
   local most = Attachment.LIMITS.image.max_bytes
   local info, info_why = Image.info(item.data)
@@ -159,15 +160,19 @@ local function shrunk(item: Attachment.Item): (Attachment.Item, Failure?)
   local small, small_why = Image.resize(whole, math.max(1, math.floor((whole.width * scale) + 0.5)),
     math.max(1, math.floor((whole.height * scale) + 0.5)))
   if small == nil then return item, small_why end
-  local room = if longest <= MAX_SIDE then math.min(most, #item.data - 1) else most end
-  local ways: {Image.EncodeOptions} = { { format = "png" }, { format = "jpeg", quality = 95 }, { format = "jpeg" } }
-  for i = if info.format == "jpeg" then #ways else 1 end, #ways do
-    local way = assert(ways[i])
-    local data, data_why = Image.encode(small, way)
-    if data == nil then return item, data_why end
-    if #data <= room then
-      return { kind = "image", media_type = if way.format == "png" then "image/png" else "image/jpeg" end, data = data }, nil
-    end
+  local forced = longest > MAX_SIDE or #item.data > most
+  local room = if forced then most else #item.data - 1 end
+  if info.format ~= "jpeg" then
+    local png, png_why = Image.encode(small)
+    if png == nil then return item, png_why end
+    if #png <= room then return { kind = "image", media_type = "image/png", data = png }, nil end
+    -- The kind of a PNG's pixels: 6 has an alpha, which one that is all opaque is written without.
+    if not forced and png:byte(26) == 6 then return item, nil end
+  end
+  for _, quality in ipairs(if info.format == "jpeg" then { 85 } elseif forced then { 95, 85 } else { 95 } end) do
+    local jpeg, jpeg_why = Image.encode(small, { format = "jpeg", quality = quality })
+    if jpeg == nil then return item, jpeg_why end
+    if #jpeg <= room then return { kind = "image", media_type = "image/jpeg", data = jpeg }, nil end
   end
   return item, nil
 end
