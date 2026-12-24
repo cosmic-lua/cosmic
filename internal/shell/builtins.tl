@@ -445,8 +445,8 @@ local function trap(shell: Shell, command: Command): integer
     local name = if word == "0" or word:upper() == "EXIT" then "EXIT" elseif signal ~= nil then signal.name else nil end
     if name == nil then
       command:stop("no signal " .. word)
-    elseif UNCAUGHT[name] == true and action ~= "-" and action ~= "" then
-      command:fail("a shell of cosmic's cannot catch SIG" .. name .. "; it catches HUP, INT and TERM")
+    elseif UNCAUGHT[name] == true and action ~= "-" then
+      command:fail("a shell of cosmic's cannot catch or ignore SIG" .. name .. "; it catches HUP, INT and TERM")
       continue
     end
     if action == "-" then shell.traps[name] = nil else shell.traps[name] = action end
@@ -509,9 +509,10 @@ local function kill(shell: Shell, command: Command): integer
       end
     elseif word:sub(1, 1) == "%" then
       command:fail(word .. ": no such job")
-    elseif id == shell.pid and (id > Jobs.above or Machine.in_wasm()) and signal ~= 0 then
+    elseif id == shell.pid and (id > Jobs.above or called == "PIPE" or Machine.in_wasm()) and signal ~= 0 then
       -- A shell in this process, which a signal cannot be sent to: it does what the signal would.
       local target = shell.origin or shell
+      if HARMLESS[called] == true or (called == "TERM" and target.interactive) then continue end
       if target.traps[called] == nil then
         target.killed = 128 + signal
         Flow.leave(128 + signal)
@@ -524,7 +525,7 @@ local function kill(shell: Shell, command: Command): integer
       if not ok then command:fail(word .. ": " .. sys.errno_message(errno)) end
       if ok and id == shell.pid and signal ~= 0 then
         -- What a signal does to a process is done by when `kill` returns. One that ends it ends this wait.
-        local ends = ENDS[called] == true and (shell.origin or shell).traps[called] == nil
+        local ends = ENDS[called] == true and (shell.origin or shell).traps[called] == nil and not (called == "TERM" and (shell.origin or shell).interactive)
         local slept, late = Clock.sleep(if ends then 1000000000 else 10000000 end)
         if slept == nil then Flow.give_up(late) end
       end
@@ -573,7 +574,7 @@ local function limits(shell: Shell, command: Command): integer
     asked = asked + 1
     local given, why = sys.getrlimit(one.resource)
     if given == nil then command:stop(why) end
-    local now = shell:limit(one.resource) or given
+    local now = shell.limits[one.letter] or given
     local word = options.words[1]
     if word == nil or all then
       local value = if options:has("H") then now.hard else now.soft end
@@ -588,13 +589,13 @@ local function limits(shell: Shell, command: Command): integer
     if shell.main then
       local ok, trouble = sys.setrlimit(one.resource, soft, hard)
       if not ok then command:stop(trouble) end
-    elseif soft > hard then
-      command:stop("the soft limit cannot be above the hard one")
-    elseif hard > now.hard and sys.geteuid() ~= 0 then
-      command:stop("only root raises a hard limit")
+      continue
     end
-    shell:hold(one.resource, soft, hard, given)
-    shell:ready()
+    if soft > hard then command:stop("the soft limit cannot be above the hard one") end
+    if hard > now.hard then
+      command:stop("only the first shell raises a hard limit, and only for root")
+    end
+    shell.limits[one.letter] = { soft = soft, hard = hard }
   end
   if asked == 0 then command:misused("ulimit [-H|-S] [-a|-c|-f|-n|-t|-u] [LIMIT]") end
   return 0
@@ -688,6 +689,7 @@ local BUILTINS: {string: Shells.Builtin} = {
         local held = shell.vars[name]
         if held == nil then locals[name] = false else locals[name] = held end
         shell.vars[name] = { value = nil, exported = held ~= nil and held.exported, fixed = false }
+        if name == "OPTIND" then shell.letter = 2 end
       end
       if value ~= nil then shell:set(name, value) end
     end

@@ -46,6 +46,8 @@ local record Launch
   streams: {integer: Flow.Open}
   --- Whether it is a job's, which is beside the terminal.
   beside: boolean
+  --- What `ulimit` holds it to, by the letter of each.
+  limits: {string: sys.Limits}
 end
 
 --- What the shells of one session share.
@@ -60,9 +62,6 @@ local record Session
   alone: function(name: string): boolean
   --- How many shells of their own there have been in this process.
   mut shells: integer
-  --- The limits that the process had for its first shell, and the soft ones that it has now, of those that one was set of.
-  base: mut {integer: sys.Limits}
-  limits: mut {integer: integer}
   --- The process's `umask`, as it was last set.
   mut mask: integer
   jobs: mut {integer: Job}
@@ -203,12 +202,17 @@ local class Shell
   parent: integer
   --- Its `umask`.
   mut mask: integer
-  --- The limits that `ulimit` set in it, by the system's number of each.
-  limits: mut {integer: sys.Limits}
+  --- The limits that `ulimit` set in it, by the letter of each, for the programs it starts. The first shell's are the
+  --- process's own.
+  limits: mut {string: sys.Limits}
   --- The shell that this is a part of, as `( )` is; nil for one that is whole.
   origin?: Shell
   --- The status of a whole shell of this process that `kill $$` ended.
   mut killed?: integer
+  --- Whether it runs its `trap ... EXIT`, which nothing cuts short.
+  mut closing: boolean
+  --- Whether it is a job, or a part of one, which goes on where the shell that made it was ended.
+  mut apart: boolean
   --- The names of signals that came and have a `trap`, which runs once the command under way has ended.
   caught: mut {string}
   --- Whether it is the first of the session, which signals are for.
@@ -742,9 +746,9 @@ local class Shell
     for name, action in pairs(self.traps) do
       if action == "" then traps[name] = "" end
     end
-    local limits: mut {integer: sys.Limits} = {}
-    for resource, one in pairs(self.limits) do
-      limits[resource] = one
+    local limits: mut {string: sys.Limits} = {}
+    for letter, one in pairs(self.limits) do
+      limits[letter] = one
     end
     return {
       session = self.session, builtins = self.builtins, applet = self.applet, vars = vars, functions = functions, aliases = aliases,
@@ -752,42 +756,12 @@ local class Shell
       tasks = tasks or self.tasks, leaving = nil, levels = 0, loops = 0, calls = self.calls, tested = self.tested, captured = nil,
       line = self.line, letter = self.letter, interactive = false, locals = nil,
       pid = if own == true then Jobs.shells + self.session.shells else self.pid end, parent = if own == true then self.pid else self.parent end,
-      mask = self.mask, limits = limits, origin = if own == true then nil else self.origin or self end, killed = nil, caught = {}, main = false, beside_terminal = self.beside_terminal or tasks ~= nil,
+      mask = self.mask, limits = limits, origin = if own == true then nil else self.origin or self end, killed = nil, closing = self.closing, apart = own ~= true and self.apart, caught = {}, main = false, beside_terminal = self.beside_terminal or tasks ~= nil,
     }
   end
 
-  --- What `ulimit` set of `resource`, or nil where nobody set it.
-  function limit(self, resource: integer): sys.Limits?
-    return self.limits[resource] or self.session.base[resource]
-  end
-
-  --- Keeps what `ulimit` sets, where the process has `real`.
-  function hold(self, resource: integer, soft: integer, hard: integer, real: sys.Limits)
-    local session = self.session
-    if self.main then
-      session.base[resource] = { soft = soft, hard = hard }
-      session.limits[resource] = soft
-      return
-    end
-    if session.base[resource] == nil then
-      session.base[resource] = { soft = real.soft, hard = real.hard }
-      session.limits[resource] = real.soft
-    end
-    self.limits[resource] = { soft = soft, hard = hard }
-  end
-
-  --- Sets the process's `umask` and limits to this shell's, before it makes a file or starts a program.
+  --- Sets the process's `umask` to this shell's, before it makes a file or starts a program.
   function ready(self)
-    for resource, soft in pairs(self.session.limits) do
-      local wanted = self:limit(resource)
-      if wanted ~= nil and wanted.soft ~= soft then
-        local real, _ = sys.getrlimit(resource)
-        if real ~= nil then
-          local ok, _, _ = sys.setrlimit(resource, wanted.soft, real.hard)
-          if ok then self.session.limits[resource] = wanted.soft end
-        end
-      end
-    end
     if self.session.mask == self.mask then return end
     local _ = sys.umask(self.mask)
     self.session.mask = self.mask
@@ -804,6 +778,7 @@ local class Shell
     if last ~= nil then
       self.traps["EXIT"] = nil
       self.status = status
+      self.closing = true
       local after = self:guarded(function(): integer
         self:source(last)
         return status
@@ -860,8 +835,9 @@ local class Shell
     local status = self:step(node)
     self.status = status
     if #self.caught > 0 then self:trapped() end
+    if self.closing then return status end
     local killed = (self.origin or self).killed
-    if killed ~= nil then Flow.leave(killed) end
+    if killed ~= nil and not self.apart then Flow.leave(killed) end
     if self.session.ended then Flow.leave(130) end
     return status
   end
@@ -1056,6 +1032,7 @@ local class Shell
     local tasks: mut {Poll.Task} = {}
     -- A job has no input of the shell's.
     local inner = self:fork({ [0] = Flow.reader(Flow.text("")) }, tasks)
+    inner.apart = true
     session.made = session.made + 1
     local id = session.made
     local done: mut {integer} = {}
@@ -1212,12 +1189,15 @@ local class Shell
         self:export(one.name)
       end
       if #argv == 1 then return 0 end
-      -- The program stands in the shell's place, and so no `trap` is left, unless there is no such program.
-      local last = self.traps["EXIT"]
+      local program = argv[2] or ""
+      if self.builtins[program] == nil and self.applet(program) == nil and self.session.find(program, self:get("PATH") or "", self.cwd) == nil then
+        local status = self:invoke(Commands.after(argv, 1), true)
+        if self.interactive then return status end
+        Flow.leave(status)
+      end
+      -- The program stands in the shell's place, and so no `trap` is left.
       self.traps["EXIT"] = nil
-      local status = self:invoke(Commands.after(argv, 1), true)
-      if last ~= nil and (status == 126 or status == 127) then self.traps["EXIT"] = last end
-      Flow.leave(status)
+      Flow.leave(self:invoke(Commands.after(argv, 1), true))
     end
     return self:redirected(node.redirects, function(): integer
       if #node.assigns == 0 then return self:invoke(argv) end
@@ -1313,7 +1293,7 @@ local class Shell
   end
 
   function call(self, body: Syntax.Node, argv: {string}): integer
-    local args, locals, loops = self.args, self.locals, self.loops
+    local args, locals, loops, letter = self.args, self.locals, self.loops, self.letter
     self.args = Commands.after(argv, 1)
     local own: mut {string: Variable | false} = {}
     self.locals = own
@@ -1327,6 +1307,8 @@ local class Shell
       status = self.levels
     end
     self:restore(own)
+    -- With an `OPTIND` of its own it read options of its own.
+    if own["OPTIND"] ~= nil then self.letter = letter end
     self.args, self.locals, self.loops = args, locals, loops
     if not ok then error(trouble, 0) end
     return status
@@ -1342,7 +1324,7 @@ local class Shell
     for _, fd in ipairs({ 1, 2 }) do
       self:writes(fd):flush()
     end
-    local status = self.session.launch({ argv = argv, cwd = self.cwd, env = self:environment(), streams = self.fds, beside = self.beside_terminal })
+    local status = self.session.launch({ argv = argv, cwd = self.cwd, env = self:environment(), streams = self.fds, beside = self.beside_terminal, limits = self.limits })
     if status ~= nil then return status end
     if name:find("/", 1, true) ~= nil then
       local there, why = Fs.stat(self:place(name))
@@ -1479,7 +1461,7 @@ function Shells.new(session: Shells.Session, start: Shells.Start): Shells.Shell
   end
   return {
     session = session, builtins = start.builtins, applet = start.applet, vars = start.vars, functions = {}, aliases = {},
-    options = start.options, args = start.args, name = start.name, cwd = start.cwd, status = 0, fds = fds, traps = {}, caught = {}, limits = {}, origin = nil, killed = nil, tasks = {},
+    options = start.options, args = start.args, name = start.name, cwd = start.cwd, status = 0, fds = fds, traps = {}, caught = {}, limits = {}, origin = nil, killed = nil, closing = false, apart = false, tasks = {},
     leaving = nil, levels = 0, loops = 0, calls = 0, tested = 0, captured = nil, line = 0, letter = 2, interactive = start.interactive,
     locals = nil, pid = start.pid, parent = start.parent, mask = start.mask, main = true, beside_terminal = false,
   }

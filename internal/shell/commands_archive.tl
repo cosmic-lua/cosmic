@@ -139,13 +139,18 @@ local function packer(format: Codes.Format, suffix: string, unpacks: boolean, pr
       end
       local target = name .. ending
       if back then
-        local bare = if String.ends_with(name, ending) and #name > #ending then name:sub(1, -#ending - 1) else nil end
+        local bare: string? = nil
+        for _, one in ipairs({ ending, suffix }) do
+          if bare == nil and String.ends_with(name, one) and #name > #one then
+            bare = name:sub(1, -#one - 1)
+          end
+        end
         bare = bare or name:match("^(.+)%.tgz$") or name:match("^(.+)%.tbz2?$") or name:match("^(.+)%.txz$")
         if bare == nil then
           command:fail(name .. ": its name does not end in " .. ending .. ", so it is left")
           continue
         end
-        target = if not String.ends_with(name, ending) then bare .. ".tar" else bare end
+        target = if String.ends_with(name, ending) or String.ends_with(name, suffix) then bare else bare .. ".tar" end
       elseif String.ends_with(name, ending) and not options:has("f") then
         command:fail(name .. ": it has the suffix " .. ending .. " already")
         continue
