@@ -32,6 +32,22 @@ static inline int cosmic_fail_effect (lua_State *L, int number) {
   return 3;
 }
 
+/* nil and the message on top of the stack: what a binding outside that
+ * table returns where it has no errno to give and its Teal wrapper, not
+ * the binding, makes the Failure. */
+static inline int cosmic_refused_from_top (lua_State *L) {
+  lua_pushnil(L);
+  lua_insert(L, -2);
+  return 2;
+}
+
+/* nil and `why`, as [`cosmic_refused_from_top`]. */
+static inline int cosmic_refused (lua_State *L, const char *why) {
+  lua_pushnil(L);
+  lua_pushstring(L, why);
+  return 2;
+}
+
 static inline int cosmic_ok (lua_State *L) {
   lua_pushboolean(L, 1);
   return 1;
@@ -66,18 +82,14 @@ static inline int cosmic_failure_from_top (lua_State *L) {
     lua_pushliteral(L, "cosmic.failure");
     if (lua_pcall(L, 1, 1, 0) != LUA_OK || !lua_istable(L, -1)) {
       lua_pop(L, 1);
-      lua_pushnil(L);
-      lua_insert(L, -2);
-      return 2;
+      return cosmic_refused_from_top(L);
     }
   }
   lua_getfield(L, -1, "new");
   lua_remove(L, -2);
   lua_insert(L, -2);
   lua_call(L, 1, 1);
-  lua_pushnil(L);
-  lua_insert(L, -2);
-  return 2;
+  return cosmic_refused_from_top(L);
 }
 
 /* nil and a Failure of `message`, as [`cosmic_failure_from_top`]. */
