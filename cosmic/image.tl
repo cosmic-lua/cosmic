@@ -559,9 +559,10 @@ end
 --- bicubic filter in which every pixel has its part, so that text and thin
 --- lines do not break up as they shrink. The two sides need not keep their
 --- proportion. A pixel counts by its alpha, so a transparent one leaves no
---- rim of its colour. Nil and a Failure where memory runs out. Raises where
---- a side is less than 1 or more than 2147483647, or `pixels.rgba` is not of
---- its size.
+--- rim of its colour. Nil and a Failure where memory runs out. While it
+--- works it may take as much as the two pictures again, and about 50 bytes
+--- for each pixel of the old and of the new width. Raises where a side is
+--- less than 1 or more than 2147483647, or `pixels.rgba` is not of its size.
 ---
 ---     -- At most 1024 pixels a side, and no larger than it is.
 ---     local photo = assert(Image.decode(bytes))

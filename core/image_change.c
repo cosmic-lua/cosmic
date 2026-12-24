@@ -41,22 +41,6 @@ unsigned char *cosmic_turned (const unsigned char *rgba, size_t w, size_t h, int
   return turned;
 }
 
-/* One side of a resize: for each pixel out, the first pixel in that has a
- * part in it, how many there are, and the weight of each, which sum to 1. */
-struct weights {
-  size_t *first;
-  size_t *count;
-  float *values;
-  /* The room for the weights of one pixel. */
-  size_t stride;
-};
-
-static void weights_free (struct weights *w) {
-  cosmic_free(w->first);
-  cosmic_free(w->count);
-  cosmic_free(w->values);
-}
-
 /* The bicubic filter with a = -0.5 (Catmull and Rom's), which is 0 from 2
  * on: what Pillow's BICUBIC uses. */
 static double cubic (double x) {
@@ -66,82 +50,110 @@ static double cubic (double x) {
   return 0;
 }
 
-/* Fills `w` for `in` pixels made `out`. Where that is fewer, the filter is
- * as much wider, so that every pixel in has its part. False where memory
- * runs out, with `w` the caller's to free all the same. */
-static bool weights_fill (struct weights *w, size_t in, size_t out) {
+/* The pixels in that have a part in one pixel out. */
+struct span {
+  size_t first;
+  size_t count;
+};
+
+/* The most pixels in that have a part in a pixel, of `in` made `out`. */
+static size_t most_weights (size_t in, size_t out) {
+  double scale = (double)in / (double)out;
+  size_t most = (size_t)(2 * (scale > 1 ? scale : 1)) * 2 + 3;
+  return most < in ? most : in;
+}
+
+/* Which of `in` pixels have a part in pixel `i` of the `out` they are made,
+ * and in `values`, with room for most_weights, the weight of each, which sum
+ * to 1. Where `out` is fewer, the filter is as much wider, so that every
+ * pixel in has its part. */
+static struct span weigh (size_t in, size_t out, size_t i, float *values) {
   double scale = (double)in / (double)out;
   double wide = scale > 1 ? scale : 1;
-  double reach = 2 * wide;
-  w->stride = (size_t)reach * 2 + 3;
-  if (w->stride > in) w->stride = in;
-  if (out > SIZE_MAX / sizeof(float) / w->stride) return false;
-  w->first = cosmic_malloc(out * sizeof *w->first);
-  w->count = cosmic_malloc(out * sizeof *w->count);
-  w->values = cosmic_calloc(out * w->stride, sizeof *w->values);
-  if (w->first == NULL || w->count == NULL || w->values == NULL) return false;
-  for (size_t i = 0; i < out; i++) {
-    double middle = ((double)i + 0.5) * scale;
-    double from = middle - reach + 0.5, to = middle + reach + 0.5;
-    size_t first = from <= 0 ? 0 : (size_t)from;
-    size_t end = to >= (double)in ? in : (size_t)to;
-    if (end - first > w->stride) end = first + w->stride;
-    float *values = w->values + i * w->stride;
-    double sum = 0;
-    for (size_t k = first; k < end; k++) sum += cubic(((double)k + 0.5 - middle) / wide);
-    for (size_t k = first; k < end; k++) {
-      values[k - first] = (float)(cubic(((double)k + 0.5 - middle) / wide) / sum);
-    }
-    w->first[i] = first;
-    w->count[i] = end - first;
+  double middle = ((double)i + 0.5) * scale;
+  double from = middle - 2 * wide + 0.5, to = middle + 2 * wide + 0.5;
+  size_t first = from <= 0 ? 0 : (size_t)from;
+  size_t end = to >= (double)in ? in : (size_t)to;
+  size_t most = most_weights(in, out);
+  if (end - first > most) end = first + most;
+  double sum = 0;
+  for (size_t k = first; k < end; k++) sum += cubic(((double)k + 0.5 - middle) / wide);
+  for (size_t k = first; k < end; k++) {
+    values[k - first] = (float)(cubic(((double)k + 0.5 - middle) / wide) / sum);
   }
-  return true;
+  return (struct span){first, end - first};
 }
 
-/* A pixel's red, green, blue and alpha. */
-typedef float four __attribute__((vector_size(16)));
+/* A pixel's red, green, blue and alpha. Doubles, as a sum may be of
+ * millions, each of them too small a part of a float to add to it. A block
+ * of the heap is not aligned for a vector of this size, so it asks for no
+ * more than a double does. */
+typedef double four __attribute__((vector_size(32), aligned(8)));
 
-static inline unsigned char to_byte (float value) {
-  return value <= 0 ? 0 : value >= 255 ? 255 : (unsigned char)(value + 0.5f);
+static inline unsigned char to_byte (double value) {
+  return value <= 0 ? 0 : value >= 255 ? 255 : (unsigned char)(value + 0.5);
 }
 
-/* Writes to `row` the `w` columns of the picture's rows from `first` on,
- * each its colours times its alpha and its alpha, summed by `values`. */
-static void sum_rows (const unsigned char *rgba, size_t w, size_t first, size_t count,
-                      const float *values, four *row) {
+/* Writes to `row` the `w` columns of the picture's rows in `span`, each its
+ * colours times its alpha and its alpha, summed by `values`. */
+static void sum_rows (const unsigned char *rgba, size_t w, struct span span, const float *values, four *row) {
   memset(row, 0, w * sizeof *row);
-  for (size_t k = 0; k < count; k++) {
-    const unsigned char *from = rgba + (first + k) * w * 4;
-    float weight = values[k];
+  for (size_t k = 0; k < span.count; k++) {
+    const unsigned char *from = rgba + (span.first + k) * w * 4;
+    double weight = values[k];
     for (size_t x = 0; x < w; x++, from += 4) {
-      float alpha = from[3];
+      double alpha = from[3];
       four pixel = {from[0], from[1], from[2], 1};
       row[x] += pixel * (alpha * weight);
     }
   }
 }
 
-unsigned char *cosmic_resized (const unsigned char *rgba, size_t w, size_t h, size_t new_w,
-                               size_t new_h) {
-  struct weights across = {0}, down = {0};
-  if (new_w > (SIZE_MAX - 1) / 4 / new_h) return NULL;
+/* The resize of the picture's columns made rows and its rows columns. */
+static unsigned char *resized_aside (const unsigned char *rgba, size_t w, size_t h, size_t new_w, size_t new_h) {
+  enum { ASIDE = 5 };
+  unsigned char *aside = cosmic_turned(rgba, w, h, ASIDE);
+  if (aside == NULL) return NULL;
+  unsigned char *resized = cosmic_resized(aside, h, w, new_h, new_w);
+  cosmic_free(aside);
+  if (resized == NULL) return NULL;
+  unsigned char *upright = cosmic_turned(resized, new_h, new_w, ASIDE);
+  cosmic_free(resized);
+  return upright;
+}
+
+unsigned char *cosmic_resized (const unsigned char *rgba, size_t w, size_t h, size_t new_w, size_t new_h) {
+  if (w == 0 || h == 0 || new_w == 0 || new_h == 0 || new_w > (SIZE_MAX - 1) / 4 / new_h) return NULL;
+  /* The work is about w * new_h. On its side it is h * new_w, and the lesser
+   * of the two is never far over the larger picture's pixels. A picture that
+   * keeps its proportion has both alike, and stays as it is. */
+  if (w * new_h / 2 > h * new_w) return resized_aside(rgba, w, h, new_w, new_h);
+
+  size_t most = most_weights(w, new_w);
+  if (new_w > SIZE_MAX / sizeof(float) / most) return NULL;
   /* The largest first, so that a size that does not fit costs no work. */
   unsigned char *resized = cosmic_malloc(new_w * new_h * 4 + 1);
   four *row = cosmic_malloc(w * sizeof *row);
-  if (resized == NULL || row == NULL || !weights_fill(&across, w, new_w) || !weights_fill(&down, h, new_h)) {
+  float *down = cosmic_calloc(most_weights(h, new_h), sizeof *down);
+  /* The weights of each column out, `most` apart. */
+  float *across = cosmic_malloc(new_w * most * sizeof *across);
+  struct span *spans = cosmic_malloc(new_w * sizeof *spans);
+  if (resized == NULL || row == NULL || down == NULL || across == NULL || spans == NULL) {
     cosmic_free(resized);
     resized = NULL;
     goto done;
   }
+  for (size_t x = 0; x < new_w; x++) spans[x] = weigh(w, new_w, x, across + x * most);
   unsigned char *to = resized;
   for (size_t y = 0; y < new_h; y++) {
-    sum_rows(rgba, w, down.first[y], down.count[y], down.values + y * down.stride, row);
+    struct span rows = weigh(h, new_h, y, down);
+    sum_rows(rgba, w, rows, down, row);
     for (size_t x = 0; x < new_w; x++, to += 4) {
-      const float *values = across.values + x * across.stride;
-      const four *from = row + across.first[x];
+      const float *values = across + x * most;
+      const four *from = row + spans[x].first;
       four sum = {0, 0, 0, 0};
-      for (size_t k = 0; k < across.count[x]; k++) sum += from[k] * values[k];
-      float alpha = sum[3];
+      for (size_t k = 0; k < spans[x].count; k++) sum += from[k] * (double)values[k];
+      double alpha = sum[3];
       to[3] = to_byte(alpha);
       /* A pixel no one sees has no colour. */
       for (int c = 0; c < 3; c++) to[c] = to[3] == 0 ? 0 : to_byte(sum[c] / alpha);
@@ -149,8 +161,9 @@ unsigned char *cosmic_resized (const unsigned char *rgba, size_t w, size_t h, si
   }
   *to = '\0';
   done:
-  weights_free(&across);
-  weights_free(&down);
   cosmic_free(row);
+  cosmic_free(down);
+  cosmic_free(across);
+  cosmic_free(spans);
   return resized;
 }

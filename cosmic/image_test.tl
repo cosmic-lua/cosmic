@@ -719,6 +719,38 @@ local function test_a_resized_picture_keeps_its_colours()
   assert(assert(Image.resize(photo, 17, 9)).rgba == photo.rgba)
 end
 
+--- One line of millions of pixels, either way: no sum loses the small part
+--- each has, and the work does not grow by the line's length for each row.
+local function test_a_long_line_resizes_to_its_colour()
+  local long = 5000000
+  for _, size in ipairs({ { long, 1 }, { 1, long } }) do
+    local line = plain(assert(size[1]), assert(size[2]), "\255\20\30\255")
+    for _, side in ipairs({ 1, 200 }) do
+      local made = assert(Image.resize(line, side, side))
+      assert(made.rgba == string.rep("\255\20\30\255", side * side), ("%d x %d to %d"):format(line.width, line.height, side))
+    end
+  end
+  -- And it is the same picture on its side.
+  local wide: Image.Pixels = { width = 300, height = 2, rgba = decoded(BASELINE).rgba:sub(1, 600):rep(4) }
+  local parts: mut {string} = {}
+  for x = 0, 299 do
+    for y = 0, 1 do
+      local at = (y * 300 + x) * 4
+      parts[#parts + 1] = wide.rgba:sub(at + 1, at + 4)
+    end
+  end
+  local tall: Image.Pixels = { width = 2, height = 300, rgba = table.concat(parts) }
+  local across, down = assert(Image.resize(wide, 3, 5)), assert(Image.resize(tall, 5, 3))
+  for x = 0, 2 do
+    for y = 0, 4 do
+      local a, b = pixel(across, x, y), pixel(down, y, x)
+      for c = 1, 4 do
+        assert(math.abs(assert(a[c]) - assert(b[c])) <= 1, ("%d, %d"):format(x, y))
+      end
+    end
+  end
+end
+
 local function test_a_resized_picture_is_its_own_average()
   -- Black and white in turn shrink to one grey.
   local both = string.rep("\0\0\0\255\255\255\255\255", 32)
