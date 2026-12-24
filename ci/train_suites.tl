@@ -94,7 +94,7 @@ local function core_changed(git: ChangedPaths.Git, base: string): string?, strin
 end
 
 --- One job of ci.yml's `checked` matrix, as JSON: the share `share` of `count`, dealt by
---- test name, or, for 0, the whole suite. A share that runs `beside` the
+--- test module, or, for 0, the whole suite. A share that runs `beside` the
 --- others is named otherwise than one alone: ci/train.tl tells by its name
 --- that only a wide train runs it.
 local function job(phase: string, share: integer, count: integer, beside: boolean): string

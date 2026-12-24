@@ -882,7 +882,7 @@
     # where it changes the core (ci/train_suites.tl). That, and both phases
     # of a manual run of a branch, run in shares at once (`cosmic test
     # --shard`), each its own job (two checked shares took 16.4 and 11.8
-    # minutes, since tests are dealt by name, not time); a share saves
+    # minutes, since tests are dealt by module, not time); a share saves
     # nothing. Elsewhere each phase is one job, whose checked run checks
     # the C functions too, which a share cannot.
     checked: {
