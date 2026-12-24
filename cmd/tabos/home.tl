@@ -22,9 +22,20 @@ local class Keys is Store.State
       { name, Sqlite.blob(value) })
   end
 
-  --- Forgets the node, and keeps the person's own secrets.
+  --- Writes all of `values`, by their names, or none.
+  function write_all(self, values: {string: string}): (true) | (nil, Failure)
+    return self.db:transact(function(): (true) | (nil, Failure)
+      for name, value in pairs(values) do
+        local ok, why = self:write(name, value)
+        if ok == nil then return nil, why end
+      end
+      return true
+    end)
+  end
+
+  --- Forgets the node, and keeps the person's own secrets and the WireGuard tunnel.
   function forget(self): (true) | (nil, Failure)
-    return self.db:run("DELETE FROM keep WHERE name NOT LIKE 'secret.%'")
+    return self.db:run("DELETE FROM keep WHERE name NOT LIKE 'secret.%' AND name NOT LIKE 'wireguard.%'")
   end
 end
 
@@ -86,7 +97,8 @@ end
 function Home.open(dir: string): (Keys, Files) | (nil, Failure)
   local keys, why = Sqlite.open(dir .. "/keys.db", { writable = true })
   if keys == nil then return nil, why end
-  local ok, why2 = keys:exec("CREATE TABLE IF NOT EXISTS keep (name TEXT PRIMARY KEY, value BLOB NOT NULL)")
+  -- What is forgotten is overwritten, and not only unlinked.
+  local ok, why2 = keys:exec("PRAGMA secure_delete = ON; CREATE TABLE IF NOT EXISTS keep (name TEXT PRIMARY KEY, value BLOB NOT NULL)")
   if ok == nil then return nil, why2 end
   local files, why3 = Sqlite.open(dir .. "/home.db", { writable = true })
   if files == nil then return nil, why3 end

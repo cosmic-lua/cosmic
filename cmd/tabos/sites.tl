@@ -1,4 +1,4 @@
---- The sites of the tailnet, as the tab's windows ask for them: what a browser says of a request
+--- The sites of the tailnet and of the WireGuard tunnel, as the tab's windows ask for them: what a browser says of a request
 --- (where it comes from, and its cookies), said by the node, since no page may reach the node itself.
 
 local Clock = require("cosmic.clock")
@@ -8,7 +8,7 @@ local type Home = require("cmd.tabos.home")
 local Http = require("cosmic.http")
 local Json = require("cosmic.json")
 local type Net = require("cosmic.net")
-local type Tailnet = require("cosmic.tailnet")
+local type Tunnels = require("cmd.tabos.tunnel")
 local Url = require("cosmic.url")
 
 local WAIT <const> = Clock.seconds(20)
@@ -73,7 +73,7 @@ local function origin_of(parts: Url.Parts): string
 end
 
 --- `url` with the whole name of the machine or Service it names by its first label, which is the name in its certificate.
-local function whole(node: Tailnet.Node, url: string): (Url.Parts, string) | (nil, Failure)
+local function whole(ways: Tunnels.Ways, url: string): (Url.Parts, string) | (nil, Failure)
   local parts, bad = Url.parse(url)
   if parts == nil then return nil, bad end
   if parts.scheme ~= "http" and parts.scheme ~= "https" then
@@ -82,8 +82,8 @@ local function whole(node: Tailnet.Node, url: string): (Url.Parts, string) | (ni
   if not plain(parts.host) then
     return nil, Failure.new("not a name of a machine: " .. parts.host)
   end
-  local suffix = node:suffix()
-  if parts.scheme == "https" and suffix ~= "" and parts.host:find("[.:]") == nil and node:lookup(parts.host) ~= nil then
+  local suffix = ways:suffix()
+  if parts.scheme == "https" and suffix ~= "" and parts.host:find("[.:]") == nil and ways:lookup(parts.host) ~= nil then
     local rest = url:match("^%w+://[^/?#]*(.*)$") or ""
     local port = if parts.port ~= nil and parts.port ~= 443 then ":" .. tostring(parts.port) else "" end
     local full = "https://" .. parts.host:lower() .. "." .. suffix .. port .. rest
@@ -97,7 +97,7 @@ end
 local class Sites
   keys: Home.Keys
   --- The cookies of each host. A port has none of its own, as in every browser.
-  jar: mut {string: mut {Cookie}}
+  mut jar: mut {string: mut {Cookie}}
   --- Certificates the tab trusts besides the public ones: a test's.
   ca: string
 
@@ -118,6 +118,12 @@ local class Sites
       end
       self.jar[host] = cookies
     end
+  end
+
+  --- Drops every cookie: the next network may be another's, with the same names and addresses.
+  function clear(self)
+    self.jar = {}
+    self:keep()
   end
 
   --- Keeps those that last longer than the tab.
@@ -188,13 +194,13 @@ local class Sites
 
   --- Opens `ask`, following its redirects: the response, whose body is still to read, where it was found, and what
   --- site led there last.
-  function open(self, node: Tailnet.Node, ask: Ask, wait: integer): (Http.Response, string, Url.Parts, string) | (nil, Failure)
+  function open(self, ways: Tunnels.Ways, ask: Ask, wait: integer): (Http.Response, string, Url.Parts, string) | (nil, Failure)
     local url, method, body, from = ask.url, ask.method, ask.body, ask.from
     if method == "TRACE" or method == "TRACK" or method == "CONNECT" then
       return nil, Failure.new("no page may send " .. method)
     end
     for _ = 0, REDIRECTS do
-      local parts, full = whole(node, url)
+      local parts, full = whole(ways, url)
       if parts == nil then return nil, full end
       url = full
       local site = origin_of(parts)
@@ -220,7 +226,7 @@ local class Sites
         -- A tailnet's certificates come from Let's Encrypt, whose servers offer no hybrid key exchange; WireGuard is around it.
         classical = true, ca = if self.ca ~= "" then self.ca else nil end, low_speed_bytes = if wait == Http.FOREVER then 0 else nil end,
         dial = function(host: string, port: integer): (Net.Conn) | (nil, Failure)
-          return node:dial(host, port, { timeout_ns = WAIT })
+          return ways:dial(host, port, { timeout_ns = WAIT })
         end })
       if res == nil then return nil, failed end
       local set = res.headers["set-cookie"]
@@ -240,8 +246,8 @@ local class Sites
   end
 
   --- All of what `ask` asks for.
-  function fetch(self, node: Tailnet.Node, ask: Ask): (Http.Response, string, string, string, string, string) | (nil, Failure)
-    local res, url, parts, from = self:open(node, ask, WAIT)
+  function fetch(self, ways: Tunnels.Ways, ask: Ask): (Http.Response, string, string, string, string, string) | (nil, Failure)
+    local res, url, parts, from = self:open(ways, ask, WAIT)
     if res == nil then return nil, url end
     local pieces: mut {string} = {}
     local size = 0

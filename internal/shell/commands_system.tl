@@ -49,15 +49,17 @@ end
 
 --- `2`, `1.5m` or `3h` in nanoseconds.
 local function length(command: Command, text: string): integer
-  -- A hundred million seconds are more than three years.
-  if text == "infinity" or text == "inf" then return 100000000000000000 end
+  -- A hundred million seconds are more than three years, and as good as no end.
+  local longest <const> = 100000000000000000
+  if text:lower() == "infinity" or text:lower() == "inf" then return longest end
   local digits, unit = text:match("^([%d.]+)([smhd]?)$")
   local n = tonumber(digits or "")
   local by: {string: integer} = { [""] = 1, s = 1, m = 60, h = 3600, d = 86400 }
-  if n == nil or n > 1e8 then
+  if n == nil then
     command:misused("`" .. text .. "` is no length of time; write 2, 0.5 or 3m")
   end
-  return math.tointeger(math.floor(n * (by[unit or ""] or 1) * 1e9)) or 0
+  local ns = n * (by[unit or ""] or 1) * 1e9
+  return if ns >= longest then longest else math.tointeger(math.floor(ns)) or 0 end
 end
 
 local function date(command: Command): integer
