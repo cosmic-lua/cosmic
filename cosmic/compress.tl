@@ -291,9 +291,13 @@ end
 ---     local packed = assert(Compress.encode("gzip", page))
 function Compress.encode(format: Compress.Format, data: string, opts?: Compress.EncodeOptions): (string) | (nil, Failure)
   check_encode(format, opts)
-  local encoder, why = raw_encoder(format, opts, #data)
-  if encoder == nil then return nil, why end
-  return Stream.run(coder(encoder), data)
+  local made, why = raw_encoder(format, opts, #data)
+  if made == nil then return nil, why end
+  -- Freed here: a zstd encoder holds megabytes that the collector does not count.
+  local encoder <close> = coder(made)
+  local out, trouble = Stream.run(encoder, data)
+  if out == nil then return nil, trouble end
+  return out
 end
 
 --- `data` expanded whole from `format`, as [`Compress.decoder`] reads

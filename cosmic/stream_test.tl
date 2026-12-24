@@ -1554,3 +1554,20 @@ local function test_a_prepended_reader_takes_any_max_bytes_within_its_prefix()
   local reader = Stream.prepend("abc", Stream.from_string("de"))
   assert(reader:read(1)! == "a" and reader:read(math.maxinteger)! == "bc" and reader:read(math.maxinteger)! == "de")
 end
+
+local function bench_read_all_1_mib_string(b: Bench.B)
+  local text = ("x"):rep(1 << 20)
+  b.reset()
+  for _ = 1, b.n do
+    local _ = Stream.read_all(Stream.from_string(text))!
+  end
+end
+
+local function bench_read_all_small_file(b: Bench.B)
+  local path = b.dir .. "/small"
+  Fs.write(path, ("some words\n"):rep(1000))!
+  b.reset()
+  for _ = 1, b.n do
+    local _ = Stream.read_all(Stream.open(path)!)!
+  end
+end

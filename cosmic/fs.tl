@@ -80,6 +80,14 @@ local class Scratch
   end
 end
 
+--- Flushes `fd` to storage. What has none to flush to, a device, a FIFO or a file of a file system with no sync, fails
+--- fsync EINVAL or EOPNOTSUPP: no failure, as there is no more to ask of it.
+local function flush(fd: integer): (true) | (false, string, integer)
+  local ok, why, errno = sys.fsync(fd)
+  if ok or errno == sys.EINVAL or errno == sys.EOPNOTSUPP then return true end
+  return false, why, errno
+end
+
 --- Writes all of `data` to `fd`; a write that moves nothing fails
 --- "`blame`write made no progress", `blame` being "fs: " where no caller
 --- names the file.
@@ -149,7 +157,7 @@ local class File
 
   --- Flushes the file's data and metadata to storage.
   function sync(self): (true) | (nil, Failure)
-    local ok, why, errno = sys.fsync(self.fd)
+    local ok, why, errno = flush(self.fd)
     if not ok then return nil, Failure.of_errno(errno, why) end
     return true
   end
@@ -477,7 +485,11 @@ local record Fs
   --- returns it.
   interface Staged is Writer
     --- Flushes what was written to storage, so that the rename `close`
-    --- makes cannot reach it before the data does.
+    --- makes cannot reach it before the data does. After the last
+    --- `write`, it has `close` flush the name as well
+    --- ([`Fs.sync_dir`]): once `close` returns true, a loss of power
+    --- leaves the new file at the path. Where that flush fails, `close`
+    --- fails with the new file in place, though a loss of power may undo it.
     sync: function(Staged): (true) | (nil, Failure)
     --- Sets the file's modification time, as [`Fs.set_mtime`] takes it,
     --- before `close` puts the file at its path. Call it after the last
@@ -700,7 +712,7 @@ end
 local HELD_BYTES <const>, HELD_PIECES <const> = 65536, 1024
 
 --- Writes what `self` holds back.
-local function flush(self: StagedFile): (true) | (nil, Failure)
+local function write_held(self: StagedFile): (true) | (nil, Failure)
   if self.held_bytes == 0 then return true end
   local data = table.concat(self.held)
   self.held, self.held_bytes = {}, 0
@@ -724,22 +736,25 @@ local class StagedFile is Fs.Staged
   -- read that file, so only its writer could tell; where `fd` writes `path` in place none are held.
   mut held: mut {string}
   mut held_bytes: integer
+  -- Whether `sync` was called since the last write: `close` then keeps the name too.
+  mut synced: boolean
 
   function write(self, data: string): (true) | (nil, Failure)
     if self.closed then return nil, Failure.new("the file is closed", self.path) end
     local failed = self.failure
     if failed ~= nil then return nil, failed end
+    self.synced = false
     if data == "" then return true end
     if self.temporary ~= nil and #data < HELD_BYTES then
       local held, bytes = self.held, self.held_bytes + #data
       held[#held + 1] = data
       self.held_bytes = bytes
       if bytes < HELD_BYTES and #held < HELD_PIECES then return true end
-      return flush(self)
+      return write_held(self)
     end
     if self.held_bytes > 0 then
-      local flushed, trouble = flush(self)
-      if flushed == nil then return nil, trouble end
+      local written, trouble = write_held(self)
+      if written == nil then return nil, trouble end
     end
     local ok, why, errno = write_all(self.fd, data, "")
     if not ok then return nil, failing(self, why, errno) end
@@ -750,16 +765,12 @@ local class StagedFile is Fs.Staged
     if self.closed then return nil, Failure.new("the file is closed", self.path) end
     local failed = self.failure
     if failed ~= nil then return nil, failed end
-    local flushed, trouble = flush(self)
-    if flushed == nil then return nil, trouble end
-    local ok, why, errno = sys.fsync(self.fd)
-    if ok then return true end
-    -- A character device or a FIFO has no storage to flush, and fsync on
-    -- one fails EINVAL (Linux) or ENOTSUP: no failure of the write.
-    if self.temporary == nil and (errno == sys.EINVAL or errno == sys.EOPNOTSUPP) then
-      return true
-    end
-    return nil, failing(self, why, errno)
+    local written, trouble = write_held(self)
+    if written == nil then return nil, trouble end
+    local ok, why, errno = flush(self.fd)
+    if not ok then return nil, failing(self, why, errno) end
+    self.synced = true
+    return true
   end
 
   function set_mtime(self, seconds: integer, ns?: integer): (true) | (nil, Failure)
@@ -767,8 +778,8 @@ local class StagedFile is Fs.Staged
     if self.closed then return nil, Failure.new("the file is closed", self.path) end
     local failed = self.failure
     if failed ~= nil then return nil, failed end
-    local flushed, trouble = flush(self)
-    if flushed == nil then return nil, trouble end
+    local written, trouble = write_held(self)
+    if written == nil then return nil, trouble end
     local set, _, errno = sys.futimens(self.fd, nil, nil, seconds, ns)
     if not set then return nil, Failure.system(errno, self.path) end
     return true
@@ -788,10 +799,10 @@ local class StagedFile is Fs.Staged
       if failed ~= nil then return nil, failed end
       return true
     end
-    -- Before it counts as closed: a flush out of memory raises, and leaves `abort` the file to clean up.
+    -- Before it counts as closed: a write out of memory raises, and leaves `abort` the file to clean up.
     if failed == nil then
-      local flushed, trouble = flush(self)
-      if flushed == nil then failed = trouble end
+      local written, trouble = write_held(self)
+      if written == nil then failed = trouble end
     end
     self.closed = true
     local closed, close_why, close_errno = sys.close(self.fd)
@@ -804,6 +815,13 @@ local class StagedFile is Fs.Staged
     if failed ~= nil then
       discard(self)
       return nil, failed
+    end
+    if self.synced and temporary ~= nil then
+      local kept, unkept = Fs.sync_dir(Fs.dirname(self.path))
+      if not kept then
+        self.failure = unkept
+        return nil, unkept
+      end
     end
     return true
   end
@@ -867,7 +885,7 @@ local function staged_file(path: string, mode?: integer): (StagedFile) | (nil, F
   local temporary, why, errno = sys.open_temporary(path, mode or 0x1a4)
   if temporary == nil then return nil, Failure.of_errno(errno, why, path) end
   local staged: StagedFile = {
-    path = path, fd = temporary.fd, temporary = temporary.path, failure = nil, closed = false,
+    path = path, fd = temporary.fd, temporary = temporary.path, failure = nil, closed = false, synced = false,
     held = {}, held_bytes = 0,
   }
   return staged
@@ -877,13 +895,14 @@ end
 --- created exclusively (so two writers never share one and a planted
 --- symlink is never followed), which `close` renames onto `path`, so a
 --- reader of `path` sees the old contents or the new, never a mix. A
---- failure, or `abort`, leaves `path` as it was and removes the
+--- failure before the rename, or `abort`, leaves `path` as it was and removes the
 --- temporary file. Small writes are held back and written together, so
 --- a later `write`, `sync` or `close` may be the one that reports a
 --- full disk. The file is always a new one, so it gets `mode`
 --- (default 0644, less the umask) and never keeps an existing file's
---- mode. Nothing is synced unless `sync` is called, so a crash can
---- still lose the write. It returns nil and a Failure naming `path`
+--- mode. Nothing is synced unless `sync` is called: without it a loss of
+--- power can leave the old contents, the new, or a cut, zeroed or empty file. Call it
+--- before `close` for a file that must not be lost. It returns nil and a Failure naming `path`
 --- when the temporary file cannot be made, or when `path` names a
 --- device, a FIFO or a socket, a link to one, or one of the process's own
 --- descriptors (`/dev/stdout`), which the rename would replace with a
@@ -901,8 +920,9 @@ end
 --- reader sees the old contents or the new, never a mix, and a
 --- failure before the rename leaves the old file. The file is always a
 --- new one, so it gets `mode` (default 0644, less the umask) and never
---- keeps an existing file's mode. Nothing is synced, so a crash can
---- still lose the write. A device, FIFO or socket at `path` is refused,
+--- keeps an existing file's mode. Nothing is synced, so a loss of power
+--- can leave the old contents, the new, or a cut, zeroed or empty file: for one that
+--- must not be lost, use [`Fs.save`]. A device, FIFO or socket at `path` is refused,
 --- as [`Fs.create`] says. Returns true, or nil and a [`Failure`] that
 --- names `path` and the errno.
 function Fs.write(path: string, data: string, mode?: integer): (true) | (nil, Failure)
@@ -917,12 +937,62 @@ function Fs.write(path: string, data: string, mode?: integer): (true) | (nil, Fa
   return file:close()
 end
 
+--- Writes `data` to `path` as [`Fs.write`] does, and flushes the bytes and the name to storage: once it returns true,
+--- a loss of power leaves `data` at `path`, and before that it leaves the old contents. For state that must not be
+--- lost, such as a key or a program's own records; it costs a wait for the disk, which [`Fs.write`] does not.
+--- A failure leaves the old contents, or, where only the flush of the name failed, `data`, which may yet be undone.
+--- The directory itself must be there to stay: one just made needs a [`Fs.sync_dir`] of its parent.
+--- On macOS a sync ends at the drive, which may lose what is still in its own cache.
+---
+---     assert(Fs.save(dir .. "/state.json", text, 0x180))
+function Fs.save(path: string, data: string, mode?: integer): (true) | (nil, Failure)
+  local file, trouble = staged_file(path, mode)
+  if file == nil then return nil, trouble end
+  local ok, why = file:write(data)
+  if ok ~= nil then ok, why = file:sync() end
+  if ok == nil then
+    local _, _ = file:abort()
+    return nil, why!
+  end
+  return file:close()
+end
+
+--- Writes all of `data` to `fd` and flushes it to storage.
+local function write_synced(fd: integer, data: string): (true) | (false, string, integer)
+  local wrote, why, errno = write_all(fd, data, "")
+  if not wrote then return false, why, errno end
+  return flush(fd)
+end
+
+--- Flushes the names in the directory `path` to storage: a file made, moved or removed there stays so through a loss
+--- of power, which a sync of the file alone does not promise. A directory this process may not read, and a file system
+--- that flushes no directory, are passed over: there is no more to ask of them.
+function Fs.sync_dir(path: string): (true) | (nil, Failure)
+  local fd, why, errno = sys.open(path .. "/.", sys.O_RDONLY)
+  if fd == nil then
+    if errno == sys.EACCES or errno == sys.EPERM then return true end
+    return nil, Failure.of_errno(errno, why, path)
+  end
+  local synced, sync_why, sync_errno = flush(fd)
+  local _, _ = sys.close(fd)
+  if not synced then return nil, Failure.of_errno(sync_errno, sync_why, path) end
+  return true
+end
+
+--- Keeps the name of `path`, a file just made, and removes the file where it cannot: a failure leaves no file.
+local function keep_new(path: string): (true) | (nil, Failure)
+  local ok, why = Fs.sync_dir(Fs.dirname(path))
+  if ok ~= nil then return true end
+  local _, _ = sys.unlink(path)
+  return nil, why
+end
+
 --- Makes `path` with an exclusive create and writes `data` to it, for a file
 --- system with neither a move that never replaces nor a hard link; the name is removed if the write fails.
 local function exclusive_write(path: string, data: string, mode?: integer): (true) | (nil, Failure)
   local fd, why, errno = sys.open(path, sys.O_WRONLY | sys.O_CREAT | sys.O_EXCL, mode or 420)
   if fd == nil then return nil, Failure.of_errno(errno, why, path) end
-  local wrote, write_why, write_errno = write_all(fd, data, "")
+  local wrote, write_why, write_errno = write_synced(fd, data)
   local closed, close_why, close_errno = sys.close(fd)
   if not wrote then
     local _, _ = sys.unlink(path)
@@ -932,15 +1002,16 @@ local function exclusive_write(path: string, data: string, mode?: integer): (tru
     local _, _ = sys.unlink(path)
     return nil, Failure.of_errno(close_errno, close_why, path)
   end
-  return true
+  return keep_new(path)
 end
 
 --- Writes `data` to a new file at `path` through a temporary neighbor and a
---- move that never replaces, so a crash mid-write leaves no cut file at `path` and a name
+--- move that never replaces, so a crash or a loss of power mid-write leaves no cut file at `path` and a name
 --- there already, a link included, is never replaced or written through:
 --- the failure is EEXIST (`why.errno == sys.EEXIST`) and the temporary file
---- is gone. The file gets `mode` (default 0644, less the umask). Nothing is
---- synced. Where a file system has no such move and takes no hard link in its
+--- is gone. The file gets `mode` (default 0644, less the umask). The bytes and
+--- the name are synced, since the first write of `path` is the last: a file a loss of power left empty would
+--- stay so. Where a file system has no such move and takes no hard link in its
 --- place (EPERM, EOPNOTSUPP, EXDEV), the file is made in place with an exclusive create instead, and
 --- removed again if its write fails. Returns true, or nil and a
 --- [`Failure`] that names `path` and the errno.
@@ -948,7 +1019,7 @@ function Fs.write_new(path: string, data: string, mode?: integer): (true) | (nil
   local file, trouble = staged_file(path, mode)
   if file == nil then return nil, trouble end
   local temporary = file.temporary!
-  local wrote, write_why, write_errno = write_all(file.fd, data, "")
+  local wrote, write_why, write_errno = write_synced(file.fd, data)
   local closed, close_why, close_errno = sys.close(file.fd)
   file.closed = true
   local why, errno = "", 0
@@ -958,7 +1029,7 @@ function Fs.write_new(path: string, data: string, mode?: integer): (true) | (nil
     why, errno = close_why, close_errno
   else
     local moved, move_why, move_errno = sys.rename_new(temporary, path)
-    if moved then return true end
+    if moved then return keep_new(path) end
     why, errno = move_why, move_errno
     if errno == sys.EPERM or errno == sys.EOPNOTSUPP or errno == sys.EXDEV then
       local _, _ = sys.unlink(temporary)
@@ -1034,7 +1105,9 @@ function Fs.output(path: string, mode?: integer): (Fs.Staged) | (nil, Failure)
     if reopened == nil then return nil, Failure.of_errno(reopen_errno, reopen_why, path) end
     fd = reopened
   end
-  local file: StagedFile = { path = path, fd = fd, temporary = nil, failure = nil, closed = false, held = {}, held_bytes = 0 }
+  local file: StagedFile = {
+    path = path, fd = fd, temporary = nil, failure = nil, closed = false, synced = false, held = {}, held_bytes = 0,
+  }
   return file
 end
 

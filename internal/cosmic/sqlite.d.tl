@@ -80,9 +80,8 @@ local record sqlite
     --- Highest parameter index (including gaps introduced by ?NNN).
     parameters: function(Statement): integer
 
-    --- "row" when a row is ready, "done" when the statement is finished.
-    step: function(Statement): string?, string
-    --- "row" or "done" without a result allocation; a captured failure otherwise.
+    --- "row" when a row is ready, "done" when the statement is finished,
+    --- with no table made; a captured failure otherwise.
     --- Where the caller can yield and `blocks` is not true, a step before
     --- the run's first row does not wait at a lock: it fails BUSY with
     --- `parked` set, for the caller to wait and step again.
@@ -124,12 +123,9 @@ local record sqlite
     bytes: function(Statement, index: integer): string
     --- Rewinds the statement to run again and clears every binding, so
     --- each parameter binds again before the next step; an unbound
-    --- parameter is NULL. Returns true and an empty reason, or false and
-    --- the previous step's failure, in which case the statement is
-    --- rewound all the same.
-    reset: function(Statement): boolean, string
-    --- As [`Statement.reset`], but true with no table made, or the
-    --- failure as [`Statement.step_result`] captures one. A statement
+    --- parameter is NULL. Returns true, with no table made, or the
+    --- failure as [`Statement.step_result`] captures one, in which case
+    --- the statement is rewound all the same. A statement
     --- stopped before its end in autocommit commits at its reset, so a
     --- failure there is its own.
     reset_result: function(Statement): boolean | ExecResult
@@ -154,10 +150,8 @@ local record sqlite
     --- `;`-separated statements in one call -- the one thing a typed
     --- handle's `run` and `rows` cannot do, since each of
     --- those prepares exactly one statement. Reach for `run` once a value
-    --- needs binding.
-    exec: function(Handle, sql: string): boolean, string
-    --- Executes once and snapshots the result before another operation
-    --- changes it. Embedded NUL raises; exec returns false and a reason.
+    --- needs binding. The outcome is captured before another operation
+    --- changes it; SQL that holds a NUL is refused with SQLITE_MISUSE.
     exec_result: function(Handle, sql: string): ExecResult
     --- Waits up to timeout_ns at locks, rounded up to milliseconds,
     --- checking the innermost guard's unread signal without taking it.
@@ -204,16 +198,15 @@ local record sqlite
     --- in: see [`cosmic.sqlite`]'s [`cosmic.sqlite.Handle.erase`]. A borrowed handle
     --- raises.
     erase_result: function(Handle): ExecResult
-    --- Compiles `sql`, which must hold exactly one statement.
-    prepare: function(Handle, sql: string): Statement?, string
-    --- The statement, or a failure captured before cleanup or another
-    --- operation. Empty, multiple, overlong or NUL-containing SQL raises.
+    --- Compiles `sql`: the statement, or a failure captured before cleanup
+    --- or another operation. SQL that holds no statement, more than one or
+    --- a NUL, or is too long, is refused with SQLITE_MISUSE.
     --- Where the caller can yield and `blocks` is not true, it does not
     --- wait at a lock, as [`Statement.step_result`] does not.
     prepare_result: function(Handle, sql: string, blocks?: boolean): Statement | PrepareResult
     --- As [`prepare_result`], but the statement a [`Statement.release`] of
     --- one prepared from the same SQL kept, where the handle keeps one: a
-    --- handle that owns its connection keeps up to 16, and closing it
+    --- handle that owns its connection keeps up to 64, and closing it
     --- finalizes them first. A borrowed handle keeps none.
     prepare_cached_result: function(Handle, sql: string, blocks?: boolean): Statement | PrepareResult
     --- How long a call on the handle waits at another connection's lock,
@@ -271,8 +264,8 @@ local record sqlite
   --- `create` is explicitly false; read-only opens never create. Every
   --- handle checks each cell's size as it reads it, and is in SQLite's
   --- defensive mode unless `defensive` is explicitly false.
-  open: function(path: string, writable?: boolean, immutable?: boolean, create?: boolean, defensive?: boolean): Handle?, string
-  --- A captured open outcome. Invalid path/options raise.
+  --- The outcome is captured; a path that holds a NUL is refused with
+  --- SQLITE_MISUSE.
   open_result: function(path: string, writable?: boolean, immutable?: boolean, create?: boolean, defensive?: boolean): OpenResult
   --- Disowns every connection this process has open through this module ([`cosmic.sqlite`]'s `disown`).
   disown: function()

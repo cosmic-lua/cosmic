@@ -53,8 +53,8 @@ A value goes in a statement as a bound parameter, in a list with one
 value per `?N`: `db:run("insert into t values (?1, ?2)", { 4, "d" })`.
 An integer, a float, a string and a boolean bind as themselves (a string
 as text, a boolean as 1 or 0). `Sqlite.blob(bytes)` binds bytes as a
-blob, and [`Sqlite.NULL`] binds NULL, since a list cannot hold `nil`. A
-table or column
+blob, and [`Sqlite.NULL`] binds NULL, since a list cannot hold `nil`: for
+a `note: string?`, write `{ note or Sqlite.NULL }`. A table or column
 name that comes from data goes in as `Sqlite.identifier(name)`, which
 quotes it so SQL reads it as that one name; `Sqlite.literal(text)` quotes
 a text for the few places SQL takes no parameter, such as a column's

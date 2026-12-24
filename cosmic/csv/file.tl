@@ -203,7 +203,7 @@ function CsvFile.load(handle: Sqlite.Handle, name: string, source: CsvFile.Sourc
   if text ~= nil then assert(handle.connection:csv_text(own)) end
   if not called then
     -- The copy raised between its steps, so its savepoint may still stand.
-    local _, _ = handle.connection:exec("ROLLBACK TO cosmic_csv_load; RELEASE cosmic_csv_load")
+    local _, _ = handle:exec("ROLLBACK TO cosmic_csv_load; RELEASE cosmic_csv_load")
     error(made, 0)
   end
   if made == nil then return nil, (assert(why, "a load that made nothing says why")) end

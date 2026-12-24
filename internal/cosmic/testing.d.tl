@@ -7,7 +7,7 @@
 --- [`unbound_socket`], [`path_connect`], [`loopback_reach`]), [`path_attribute`], [`path_watch`],
 --- [`sysv_make`], [`sysv_remove`],
 --- [`vector_kernel`], [`with_thread`], [`start_memory`],
---- [`process_seen`] and [`entropy_source`], which are
+--- [`process_seen`], [`swap_call`] and [`entropy_source`], which are
 --- real in every core. `configuration` says which core is running,
 --- "sanitized" for the checked one.
 --- @kind binding
@@ -161,6 +161,11 @@ local record testing
 
   --- Puts back the functions [`hold_waits`] took out.
   release_waits: function()
+
+  --- Puts `call` in the place of [`cosmic.sys`]'s own function `name`, and returns the one that was there, which the
+  --- caller puts back; real in every core. Raises where there is none. Code that took the function in a local before
+  --- keeps the host's.
+  swap_call: function(name: string, call: any): any
 
   --- Whether this process has a child it has not reaped, running or
   --- ended; real in every core. It reaps none.
