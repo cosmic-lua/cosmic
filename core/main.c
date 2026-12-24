@@ -434,7 +434,7 @@ int cosmic_runtime_entry (const struct cosmic_startup *startup, int argc,
       return 125;
     }
   }
-#elif defined(__APPLE__)
+#else
   /* macOS applies one profile to a process, so a policy's start leaves a
    * cosmic child's to its core: the trampoline executes the core with no
    * profile, and here, before any module loads, the core holds itself to

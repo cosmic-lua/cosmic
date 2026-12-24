@@ -403,13 +403,13 @@ return function(argv: {string}): integer
   local command = argv[1]
   local handler = if command ~= nil then subcommands[command] else nil end
   if handler == nil then
-    local _, _ = Fs.put(Fs.stderr, "usage: tool.tl SUBCOMMAND ARGS...\n")
+    local _, _ = Fs.stderr:write("usage: tool.tl SUBCOMMAND ARGS...\n")
     local names: mut {string} = {}
     for name in pairs(subcommands) do
       names[#names + 1] = name
     end
     table.sort(names)
-    local _, _ = Fs.put(Fs.stderr, "subcommands: " .. table.concat(names, ", ") .. "\n")
+    local _, _ = Fs.stderr:write("subcommands: " .. table.concat(names, ", ") .. "\n")
     return 2
   end
   -- Reindex argv[2:] down to [1:].

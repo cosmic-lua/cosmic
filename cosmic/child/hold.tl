@@ -56,6 +56,9 @@ local record Held
   --- which a program of a policy never is ([`mapped_user`]); nil for this
   --- process's own. The directory `tmp` makes is given to them.
   user?: MappedUser
+  --- The policy's limits where a cgroup of the child's own holds one
+  --- ([`cosmic.child.cgroup`]), which the start makes; nil for no cgroup.
+  cgroup_limits?: Rules.Limits
   --- `user`, where the child gives root up for it directly, in no
   --- namespace (spawn's `credentials`); nil where it is mapped into one.
   drop?: MappedUser

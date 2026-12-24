@@ -82,7 +82,7 @@ return function(argv: {string}): integer
   for _, version in ipairs(versions) do
     local got = assert(Http.get("http://files.test:8080/hello?x=" .. version, { timeout_ns = Clock.seconds(60),
       via = Net.unix((argv[1] or "")), version = version }))
-    local _, _ = Fs.put(Fs.stdout, tostring(got.status) .. " " .. got.body .. "\n")
+    local _, _ = Fs.stdout:write(tostring(got.status) .. " " .. got.body .. "\n")
   end
   return 0
 end
@@ -109,7 +109,7 @@ return function(argv: {string}): integer
     { timeout_ns = Clock.seconds(30), via = via, method = "POST", body = body }))
   local back = assert(Stream.read_all(echoed))
   local refused = assert(Http.request("POST", "http://files.test/refused", { timeout_ns = Clock.seconds(30), via = via, body = body }))
-  local _, _ = Fs.put(Fs.stdout, table.concat({ counted.body, tostring(back == body), tostring(refused.status) }, " "))
+  local _, _ = Fs.stdout:write(table.concat({ counted.body, tostring(back == body), tostring(refused.status) }, " "))
   return 0
 end
 ]])
@@ -171,7 +171,7 @@ return function(argv: {string}): integer
   local via = Net.unix((argv[1] or ""))
   local moved = assert(Http.get("http://files.test/moved", { timeout_ns = Clock.seconds(60), via = via }))
   local followed = assert(Http.get("http://files.test/moved", { timeout_ns = Clock.seconds(60), via = via, follow = true }))
-  local _, _ = Fs.put(Fs.stdout, table.concat({
+  local _, _ = Fs.stdout:write(table.concat({
     tostring(moved.status) .. " " .. (moved.headers["location"] or "") .. " " .. moved.body,
     tostring(followed.status) .. " " .. followed.body,
   }, "\n"))
@@ -208,7 +208,7 @@ return function(argv: {string}): integer
   local response = assert(Http.open("http://files.test:8080/streamed?y=2", { timeout_ns = Clock.seconds(60), via = Net.unix((argv[1] or "")) }))
   local body = assert(Stream.read_all(response))
   local _, _ = response:close()
-  local _, _ = Fs.put(Fs.stdout, tostring(response.status) .. " " .. body)
+  local _, _ = Fs.stdout:write(tostring(response.status) .. " " .. body)
   return 0
 end
 ]])
@@ -226,7 +226,7 @@ local Net = require("cosmic.net")
 return function(argv: {string}): integer
   local response = assert(Http.open("http://files.test/moved", { timeout_ns = Clock.seconds(60), via = Net.unix((argv[1] or "")) }))
   local _, _ = response:close()
-  local _, _ = Fs.put(Fs.stdout, tostring(response.status) .. " " .. (response.headers["location"] or ""))
+  local _, _ = Fs.stdout:write(tostring(response.status) .. " " .. (response.headers["location"] or ""))
   return 0
 end
 ]])
@@ -242,7 +242,7 @@ return function(argv: {string}): integer
   local dest = destination((argv[1] or ""))
   local ok, why = Http.download("http://files.test:8080/pkg.tar?z=3", dest, { timeout_ns = Clock.seconds(60), via = Net.unix((argv[1] or "")) })
   assert(ok, why)
-  local _, _ = Fs.put(Fs.stdout, (assert(Fs.read(dest))))
+  local _, _ = Fs.stdout:write((assert(Fs.read(dest))))
   return 0
 end
 ]])
@@ -267,7 +267,7 @@ return function(argv: {string}): integer
   local followed, followed_why = Http.download("http://files.test/moved", dest, { timeout_ns = Clock.seconds(60), via = via, follow = true })
   assert(followed, tostring(followed_why))
   lines[#lines + 1] = (assert(Fs.read(dest)))
-  local _, _ = Fs.put(Fs.stdout, table.concat(lines, "\n"))
+  local _, _ = Fs.stdout:write(table.concat(lines, "\n"))
   return 0
 end
 ]])
@@ -386,7 +386,7 @@ return function(argv: {string}): integer
   post()
   Poll.run(post)
   post()
-  local _, _ = Fs.put(Fs.stdout, table.concat(lines, "|"))
+  local _, _ = Fs.stdout:write(table.concat(lines, "|"))
   return 0
 end
 ]])
@@ -408,7 +408,7 @@ local Net = require("cosmic.net")
 return function(argv: {string}): integer
   local got = assert(Http.request("POST", "http://files.test/",
     { timeout_ns = Clock.seconds(20), via = Net.unix((argv[1] or "")), body = ("x"):rep(3 << 20) }))
-  local _, _ = Fs.put(Fs.stdout, tostring(got.status) .. " " .. got.body)
+  local _, _ = Fs.stdout:write(tostring(got.status) .. " " .. got.body)
   return 0
 end
 ]])
@@ -453,7 +453,7 @@ return function(argv: {string}): integer
   assert(sys.kill(sys.getpid(), sys.SIGINT))
   local unsent, refused = Http.request("POST", "http://files.test/", { timeout_ns = Clock.seconds(20), via = via, body = "x" })
   assert(second:release())
-  local _, _ = Fs.put(Fs.stdout, table.concat({ tostring(first), tostring(none), tostring(why), tostring(rest), tostring(over),
+  local _, _ = Fs.stdout:write(table.concat({ tostring(first), tostring(none), tostring(why), tostring(rest), tostring(over),
     tostring(unsent), tostring(refused) }, " "))
   return 0
 end
@@ -518,7 +518,7 @@ return function(argv: {string}): integer
         end
         return conn
       end })
-    local _, _ = Fs.put(Fs.stdout, table.concat(lines, "|") .. "|" .. tostring(b) .. "|" .. tostring(untaken))
+    local _, _ = Fs.stdout:write(table.concat(lines, "|") .. "|" .. tostring(b) .. "|" .. tostring(untaken))
   end)
   return 0
 end
@@ -577,7 +577,7 @@ return function(argv: {string}): integer
   assert(second:release())
   local text = kept:read()
   local _, _ = kept:close()
-  local _, _ = Fs.put(Fs.stdout, table.concat({ tostring(first), tostring(none), tostring(why), tostring(over),
+  local _, _ = Fs.stdout:write(table.concat({ tostring(first), tostring(none), tostring(why), tostring(over),
     tostring(unread), tostring(refused), tostring(text) }, " "))
   return 0
 end

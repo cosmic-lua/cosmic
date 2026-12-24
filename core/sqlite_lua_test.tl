@@ -16,7 +16,7 @@ local Sqlite = require("cosmic.sqlite")
 local db = assert(Sqlite.open(%q, { writable = true }))
 assert(db:exec("BEGIN IMMEDIATE"))
 print("held")
-local _, _ = Fs.take(Fs.stdin, 1)
+local _, _ = Fs.stdin:read(1)
 assert(db:close())
 ]]
   local command = Test.cosmic({ "-e", script:format(path) },

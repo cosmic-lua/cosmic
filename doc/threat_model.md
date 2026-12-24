@@ -23,8 +23,10 @@ these are not defended against:
 - a fault in the kernel, in the hardware, or in a trusted part below.
 - a program that uses up what its policy leaves unlimited. by default
   that is CPU time and disk, and threads and processes too unless
-  `isolate` is set and the kernel is Linux 5.17 or later. a policy has
-  no limit for memory.
+  `isolate` is set and the kernel is Linux 5.17 or later, and memory:
+  `limits.memory_bytes` and `limits.cpu_percent` hold the processes of a
+  sandbox together where cosmic may make a cgroup for it. the relay that
+  serves `connect` is outside both.
 
 ## the sandbox
 
@@ -126,8 +128,8 @@ parts of a policy that a running process can take on. `cosmic run` and
 ### known limits on macOS
 
 - **metadata shows**, always. so do the names in `/`.
-- **no namespaces.** `isolate`, `loopback`, `nest`, `limits.processes`
-  and `limits.tmp_bytes` are refused. so is a root caller.
+- **no namespaces.** `isolate`, `loopback`, `nest`, and in `limits`
+  `processes`, `tmp_bytes`, `memory_bytes` and `cpu_percent` are refused. so is a root caller.
 - **a process may outlive the sandbox.** one that leaves its group is
   not ended with the program. Seatbelt still holds it.
 - **no named shared memory**, whatever is granted. a program shares

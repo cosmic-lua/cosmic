@@ -548,7 +548,7 @@ local standard: sql.Output = {
     return true, ""
   end,
   err = function(line: string)
-    local _, _ = Fs.put(Fs.stderr, line .. "\n")
+    local _, _ = Fs.stderr:write(line .. "\n")
   end,
   summary = function(detail: string)
     local _, _ = logger.summary("sql", detail)
@@ -880,7 +880,7 @@ local function is_database(path: string): boolean
   local opened, _ = Fs.open_read(path)
   if opened == nil then return false end
   local file <close> = opened
-  local head, _ = Fs.take(file.fd, #SQLITE_HEADER)
+  local head, _ = file:read(#SQLITE_HEADER)
   return head == SQLITE_HEADER
 end
 

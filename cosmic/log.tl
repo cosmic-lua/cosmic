@@ -25,9 +25,9 @@ local record Log
   end
 end
 
---- Writes `text` to `fd`, and returns as a Logger's calls do.
-local function put(fd: integer, text: string): Failure?
-  local wrote, why = Fs.put(fd, text)
+--- Writes `text` to `file`, and returns as a Logger's calls do.
+local function put(file: Fs.File, text: string): Failure?
+  local wrote, why = file:write(text)
   if not wrote then return why end
   return nil
 end

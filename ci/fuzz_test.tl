@@ -185,7 +185,7 @@ end
 --- A checkout whose checked core is a script standing in for it: it
 --- says what it was given and ran with, and fails as told.
 local function fake_checkout(root: string, exit: string, body?: {string})
-  write(root .. "/internal/build/paths.tl", "local Fs = require(\"cosmic.fs\")\nlocal record Paths end\nfunction Paths.main(argv: {string}): integer\n  assert(Fs.put(Fs.stdout, assert(argv[1]) .. \"/o\\n\"))\n  return 0\nend\nreturn Paths\n")
+  write(root .. "/internal/build/paths.tl", "local record Paths end\nfunction Paths.main(argv: {string}): integer\n  print(assert(argv[1]) .. \"/o\")\n  return 0\nend\nreturn Paths\n")
   write(root .. "/AGENTS.md", "fixture\n")
   write(root .. "/o/sanitized/bin/cosmic", table.concat(body or {
     "#!/bin/sh",
@@ -209,7 +209,7 @@ local function test_execute_runs_the_checked_core_on_every_property(tmp: string)
     env = { FUZZ_SEED = "9", FUZZ_ITERS = "5", PATH = "/usr/bin:/bin" },
     log = log_fd,
     summarize = function(text: string) summary[#summary + 1] = text end })
-  assert(Fs.close(log_fd))
+  assert(Descriptor.close(log_fd))
   assert(status == 3, tostring(status))
   local out = read(temp .. "/fuzz.out")
   assert(out == read(tmp .. "/log"), "the log differs from the kept output")
@@ -230,7 +230,7 @@ local function test_execute_leaves_the_seconds_a_job_names_alone(tmp: string)
   local log_fd = assert(Descriptor.open_write(tmp .. "/log"))
   local status = Fuzz.execute({ root = root, temp = temp, env = { FUZZ_SECONDS = "7" }, log = log_fd,
     summarize = function(_text: string) end })
-  assert(Fs.close(log_fd))
+  assert(Descriptor.close(log_fd))
   assert(status == 0)
   assert(read(temp .. "/fuzz.out"):find(temp .. "/fuzz 7 3600\n", 1, true), read(temp .. "/fuzz.out"))
 end
@@ -244,7 +244,7 @@ local function test_execute_passes_and_says_so_briefly(tmp: string)
   local status = Fuzz.execute({ root = root, temp = temp, env = {},
     log = log_fd,
     summarize = function(text: string) summary[#summary + 1] = text end })
-  assert(Fs.close(log_fd))
+  assert(Descriptor.close(log_fd))
   assert(status == 0)
   assert(#summary == 1 and summary[1] == Fuzz.header("", ""))
 end
@@ -261,7 +261,7 @@ local function test_execute_lists_the_tests_that_ran_long_whatever_the_status(tm
     local summary: mut {string} = {}
     local status = Fuzz.execute({ root = root, temp = temp, env = {}, log = log_fd,
       summarize = function(text: string) summary[#summary + 1] = text end })
-    assert(Fs.close(log_fd))
+    assert(Descriptor.close(log_fd))
     assert(tostring(status) == exit)
     local slow = assert(summary[2], "no slow tests listed: " .. table.concat(summary))
     assert(slow:find("~~~~\nslow: lang/a_fuzz_test.tl:test_a took 7 min 1 s\n~~~~\n", 1, true), slow)
@@ -275,7 +275,7 @@ local function test_execute_raises_for_a_core_it_cannot_execute(tmp: string)
   assert(Fs.chmod(root .. "/o/sanitized/bin/cosmic", 0x1a4))
   assert(Fs.mkdirs(temp))
   Test.raises(function()
-    local _ = Fuzz.execute({ root = root, temp = temp, env = {}, log = Fs.stdout, summarize = function(_text: string)
+    local _ = Fuzz.execute({ root = root, temp = temp, env = {}, log = Descriptor.stdout, summarize = function(_text: string)
     end })
   end, "o/sanitized/bin/cosmic")
 end
@@ -300,7 +300,7 @@ local function test_execute_says_a_run_was_ended_at_its_limit(tmp: string)
   local called, status = pcall(Fuzz.execute, { root = root, temp = temp, env = { PATH = "/usr/bin:/bin" }, log = log,
     summarize = function(text: string) summary[#summary + 1] = text end })
   seams.child_run = run
-  assert(Fs.close(log))
+  assert(Descriptor.close(log))
   assert(called and status == 124, tostring(status))
   assert(bound.value == Clock.minutes(70), tostring(bound.value))
   -- The shell may say between the two that its `sleep` was terminated.

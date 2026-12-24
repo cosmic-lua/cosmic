@@ -358,6 +358,21 @@ local function test_a_pattern_of_many_properties_is_refused_at_once()
   assert(re(string.rep("\\pL", 100), "i"):test(string.rep("\u{e9}", 100)))
 end
 
+local function test_folding_many_wide_classes_is_refused_at_once()
+  -- Folding `\D` looks up each letter that has another case and adds
+  -- nothing, since the class holds them all: tens of thousands took seconds.
+  -- `{0}` keeps the program small, so its size refuses none of these.
+  for _, class in ipairs({ "\\D", "\\W", "[\\S]", "\\P{Nd}", "[\\x{1}-\\x{10ffff}]" }) do
+    local many = string.rep(class, 3000)
+    assert(refusal("(?i)" .. many):find("classes are too large", 1, true), class)
+    assert(refusal("(?:" .. many .. "){0}", "i"):find("classes are too large", 1, true), class)
+    -- Without `i` nothing is folded.
+    re(many)
+    -- A hundred are within the bound.
+    assert(re(string.rep(class, 100), "i"):test(string.rep("-", 100)), class)
+  end
+end
+
 local function test_a_repeat_of_nothing_compiles_at_once()
   -- Each level would emit a thousand copies of the one inside it: a
   -- trillion steps, which the test's deadline would end.

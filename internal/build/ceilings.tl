@@ -76,6 +76,9 @@ local record Ceilings
   --- The words that count errors: `at` says where they are, "on line N" where it is not given.
   counted: function(count: Count, at?: string): string
 
+  --- What is said of `spot`, a marker that holds more than its line has.
+  stale_said: function(spot: Spot): string
+
   --- What [`Ceilings.marked`] found of one file.
   record Judged
     --- The refusals, listed: each finding that has no marker, with its place, message and fix, then a line that says how many
@@ -109,6 +112,11 @@ function Ceilings.counted(count: Ceilings.Count, at?: string): string
   end
   return count.file .. ": " .. String.counted(count.count, "error") .. " of " .. count.code .. " in its " .. count.what ..
     " " .. (at or ("on line " .. tostring(count.line))) .. tail
+end
+
+function Ceilings.stale_said(spot: Ceilings.Spot): string
+  return "its marker holds " .. String.counted(spot.count, "finding") .. " of " .. spot.code ..
+    " that the line no longer has; `cosmic fix` removes the marker"
 end
 
 function Ceilings.holds(stage: Ceilings.Stage, file: string, text: string, codes: {string}): {integer: {string: integer}}
