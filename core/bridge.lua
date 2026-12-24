@@ -34,8 +34,8 @@
 -- theirs: owned by this user and writable by no one else, as is its directory, and the file never a link. A row whose
 -- digest fails is a miss and is deleted. Every other failure to read or write the file is a miss too, and says nothing.
 --
--- One row holds every module, so an edit to one file of `reads` compiles them all again: about 9 s of a boot that takes
--- 30 s. An edit to any other file, a test or a module of the library that no build loads, compiles none.
+-- One row holds every module, so an edit to one file of `reads` compiles them all again: about 12 s of a boot that takes
+-- 45 s. An edit to any other file, a test or a module of the library that no build loads, compiles none.
 local root = ...
 local sys = require('cosmic.sys')
 
