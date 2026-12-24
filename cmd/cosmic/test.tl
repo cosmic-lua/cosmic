@@ -14,6 +14,7 @@ local plural = require("internal.build.plural")
 local test = require("internal.build.test")
 local TestSelection = require("internal.build.test_selection")
 local test_against = require("internal.build.test_against")
+local test_checked = require("internal.build.test_checked")
 local test_key = require("internal.build.test_key")
 local test_report = require("internal.build.test_report")
 local test_sandbox = require("internal.build.test_sandbox")
@@ -245,6 +246,10 @@ local function options_of(read: verb_spec.Read): Read
       log:complain("test: an empty word names no test; name a file, a directory, a module or a test (test_x)")
       return { code = 2 }
     end
+  end
+  -- The checked tool runs the line itself; one that is it already has nothing to build.
+  if parsed.set["--checked"] == true and testing.configuration ~= "sanitized" then
+    return { code = test_checked.all(root, argv) }
   end
   local mutated = parsed.values["--mutate"]
   if mutated == "" then

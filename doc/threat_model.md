@@ -252,7 +252,7 @@ cosmic test --list internal/build/declared_key_test.tl internal/build/shared_ver
 the tests that apply a Seatbelt profile run only on macOS, which no
 train tests. CI's daily run holds main to them, on the verdicts that
 stand. a change to the sandbox asks for a macOS run before it lands
-([`doc/contributing.md`]).
+([`doc/landing.md`]).
 
 [`.github/workflows/fuzz.yml`]: ../.github/workflows/fuzz.yml
 [`bin/zig.pin`]: ../bin/zig.pin
@@ -266,9 +266,9 @@ stand. a change to the sandbox asks for a macOS run before it lands
 [`cosmic.sandbox`]: ../cosmic/sandbox/init.tl
 [`cosmic.tailnet`]: ../cosmic/tailnet/init.tl
 [`cosmic/sandbox/policy.tl`]: ../cosmic/sandbox/policy.tl
-[`doc/contributing.md`]: contributing.md
 [`doc/crypto.md`]: crypto.md
 [`doc/design.md`]: design.md
+[`doc/landing.md`]: landing.md
 [`HeldRun.run`]: ../cosmic/sandbox/held_run.tl
 [`Http.minimal_roots`]: ../cosmic/http/init.tl
 [`internal/build/declared_key.tl`]: ../internal/build/declared_key.tl

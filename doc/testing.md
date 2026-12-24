@@ -819,8 +819,8 @@ Every other core finds it not applicable. The checked leg promises it.
 (`bin/zig build sanitized`) and runs the file's tests on it, after the
 rest of the run passed. It does so for files named on the command line,
 not for a directory or a whole run, and not with `--quiet`, a deadline or
-`COSMIC_AUTO_BOOT=0`. The line that such a run ends its n/a tests with
-gives the command to run them by hand.
+`COSMIC_AUTO_BOOT=0`. `cosmic test --checked FILE` builds the checked core
+and runs every test it selects on it, whatever they require.
 
 ### CI legs
 
