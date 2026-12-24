@@ -700,6 +700,99 @@ local function test_each_filter_is_picked_where_it_is_smallest()
   assert(filters(3, 2, "\10\10\10\255\90\90\90\255\90\90\90\255" .. "\100\100\100\255\100\100\100\255\90\90\90\255"):sub(2) ~= "0")
 end
 
+--- A picture of one colour.
+local function plain(width: integer, height: integer, rgba: string): Image.Pixels
+  return { width = width, height = height, rgba = string.rep(rgba, width * height) }
+end
+
+local function test_a_resized_picture_keeps_its_colours()
+  for _, colour in ipairs({ "\0\0\0\255", "\255\255\255\255", "\7\128\200\255", "\200\3\99\5", "\0\0\0\0" }) do
+    for _, size in ipairs({ { 1, 1 }, { 5, 3 }, { 13, 7 }, { 40, 1 }, { 2, 90 }, { 64, 64 } }) do
+      local wide, high = assert(size[1]), assert(size[2])
+      local made = assert(Image.resize(plain(13, 7, colour), wide, high))
+      assert(made.width == wide and made.height == high and made.rgba == string.rep(colour, wide * high),
+        ("%s at %d x %d"):format(Codec.hex(colour), wide, high))
+    end
+  end
+  -- At its own size it is the same picture.
+  local photo = decoded(BASELINE)
+  assert(assert(Image.resize(photo, 17, 9)).rgba == photo.rgba)
+end
+
+--- One line of millions of pixels, either way: no sum loses the small part
+--- each has. A line read once for each row made of it takes 20 s, which is
+--- over a test's time.
+local function test_a_long_line_resizes_to_its_colour()
+  local long = 8000000
+  for _, size in ipairs({ { long, 1 }, { 1, long } }) do
+    local line = plain(assert(size[1]), assert(size[2]), "\255\20\30\255")
+    for _, side in ipairs({ 1, 200 }) do
+      local made = assert(Image.resize(line, side, side))
+      assert(made.rgba == string.rep("\255\20\30\255", side * side), ("%d x %d to %d"):format(line.width, line.height, side))
+    end
+  end
+  -- And it is the same picture on its side.
+  local wide: Image.Pixels = { width = 300, height = 2, rgba = decoded(BASELINE).rgba:sub(1, 600):rep(4) }
+  local parts: mut {string} = {}
+  for x = 0, 299 do
+    for y = 0, 1 do
+      local at = (y * 300 + x) * 4
+      parts[#parts + 1] = wide.rgba:sub(at + 1, at + 4)
+    end
+  end
+  local tall: Image.Pixels = { width = 2, height = 300, rgba = table.concat(parts) }
+  local across, down = assert(Image.resize(wide, 3, 5)), assert(Image.resize(tall, 5, 3))
+  for x = 0, 2 do
+    for y = 0, 4 do
+      local a, b = pixel(across, x, y), pixel(down, y, x)
+      for c = 1, 4 do
+        assert(math.abs(assert(a[c]) - assert(b[c])) <= 1, ("%d, %d"):format(x, y))
+      end
+    end
+  end
+end
+
+local function test_a_resized_picture_is_its_own_average()
+  -- Black and white in turn shrink to one grey.
+  local both = string.rep("\0\0\0\255\255\255\255\255", 32)
+  local row: Image.Pixels = { width = 64, height = 1, rgba = both }
+  local small = assert(Image.resize(row, 8, 1))
+  for x = 2, 5 do
+    local grey = assert(pixel(small, x, 0)[1])
+    assert(grey == 127 or grey == 128, tostring(grey))
+  end
+  -- A transparent pixel gives no colour, and one no one sees has none.
+  local edge: Image.Pixels = { width = 2, height = 1, rgba = "\255\0\0\255\0\255\0\0" }
+  local one = pixel(assert(Image.resize(edge, 1, 1)), 0, 0)
+  assert(one[1] == 255 and one[2] == 0 and one[3] == 0 and one[4] == 128, tostring(one[4]))
+  -- The four corners stay where they are.
+  local corners: Image.Pixels = { width = 2, height = 2, rgba = "\255\0\0\255\0\255\0\255\0\0\255\255\9\9\9\255" }
+  local large = assert(Image.resize(corners, 20, 30))
+  assert(large.rgba:sub(1, 4) == corners.rgba:sub(1, 4) and pixel(large, 19, 0)[2] == 255 and pixel(large, 0, 29)[3] == 255)
+end
+
+--- The picture was within half a step of the exact sum of the filter when
+--- its hash was taken.
+local function test_a_resize_is_the_same_on_every_platform()
+  local small = assert(Image.resize(decoded(WEBP_LOSSLESS_ALPHA), 11, 14))
+  assert(Codec.hex(Hash.sha256(small.rgba)) == "5ef96e4dccfdb7e6440efd63f0d3402a23bf75b826cc6dc7618f6c5f9bf3059a", Codec.hex(Hash.sha256(small.rgba)))
+end
+
+local function test_a_size_that_is_none_raises()
+  local dot = plain(1, 1, "\1\2\3\255")
+  for _, size in ipairs({ { 0, 1 }, { 1, 0 }, { -1, 1 }, { 1 << 31, 1 } }) do
+    assert(Test.raises(function()
+      local _, _ = Image.resize(dot, assert(size[1]), assert(size[2]))
+    end))
+  end
+  assert(Test.raises(function()
+    local _, _ = Image.resize({ width = 2, height = 1, rgba = "\1\2\3\255" }, 1, 1)
+  end))
+  -- More pixels than memory holds.
+  local huge, why = Image.resize(dot, 0x7fffffff, 0x7fffffff)
+  assert(huge == nil and tostring(why) == "image: out of memory", tostring(why))
+end
+
 local function test_pixels_that_are_not_an_image_raise()
   assert(Test.raises(function() local _, _ = Image.encode({ width = 0, height = 1, rgba = "" }) end))
   assert(Test.raises(function() local _, _ = Image.encode({ width = 1, height = -1, rgba = "" }) end))
