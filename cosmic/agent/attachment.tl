@@ -8,12 +8,13 @@
 ---     local shot = assert(Attachment.from_file("screenshot.png"))
 ---     assert(agent:prompt("what is wrong with this page?", { shot }))
 ---
---- The kind is found by the bytes ([`Mime.sniff`]), not by the name. An image is PNG, JPEG, GIF or WebP, and at most 3.75 MiB (5 MiB
---- in base64, the most the Messages API takes for one); a prompt takes at
---- most 20 images and 20 MiB of them. A sound is WAV, MP3, M4A,
---- Ogg (Opus or Vorbis) or FLAC, and at most 10 MiB; it is sent as it is,
---- and some models refuse a format. A prompt takes at most 5 sounds and 20 MiB of them
---- ([`Attachment.LIMITS`]).
+--- The kind is found by the bytes ([`Mime.sniff`]), not by the name. An
+--- image is PNG, JPEG, GIF or WebP, and at most 3.75 MiB (5 MiB in
+--- base64, the most the Messages API takes for one); a prompt takes at
+--- most 20 images and 20 MiB of them. A sound is WAV, MP3, M4A, Ogg (Opus
+--- or Vorbis) or FLAC, and at most 10 MiB; it is sent as it is, and some
+--- models refuse a format. A prompt takes at most 5 sounds and 20 MiB of
+--- them ([`Attachment.LIMITS`]).
 ---
 --- The conversation keeps an image as the Messages API writes it, a
 --- block of type `image` with its bytes in base64, and a sound as a block

@@ -100,7 +100,8 @@ end
 --- The media type the bytes of `data` say it is, whatever its name: `image/png`, `image/jpeg`, `image/gif`,
 --- `image/webp`, `audio/wav`, `audio/mpeg` (MP3, with an ID3 tag or from its first frame), `audio/flac`, `audio/ogg`
 --- (Opus or Vorbis) or `audio/mp4` (M4A: an MP4 file of sound alone); nil for anything else. The first bytes are
---- enough, but for an MP4 file whose brand is not M4A's: its tracks may be described at its end, so pass it whole.
+--- enough but for two: an MP4 file of another brand than M4A's, whose tracks may be described at its end, and FLAC
+--- behind an ID3 tag, which is MP3 where the tag is cut. So pass a sound whole.
 ---
 ---     assert(Mime.sniff("\137PNG\r\n\26\n...") == "image/png")
 function Mime.sniff(data: string): string?
