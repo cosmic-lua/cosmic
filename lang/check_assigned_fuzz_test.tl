@@ -13,7 +13,6 @@
 ---
 --- The statements are drawn towards what the rule decides: a branch that assigns on one edge and a read after it is a
 --- statement of its own, so that a join that forgets an unassigned local is found within a few draws.
-local Env = require("cosmic.env")
 local Fuzz = require("cosmic.fuzz")
 local Programs = require("lang.check_programs")
 local Test = require("cosmic.test")
@@ -393,16 +392,9 @@ local function draw_bytes(src: Fuzz.Source): string
   return table.concat(chars)
 end
 
---- How many programs to draw: `FUZZ_ITERS` where it is set, else 24, which a test of a few seconds under coverage
---- allows.
-local function iterations(): integer
-  return math.tointeger(tonumber(Env.get("FUZZ_ITERS") or "")) or 24
-end
-
 local function fuzz_the_checker_refuses_exactly_the_programs_that_read_before_they_assign(): Fuzz.Target
   return Fuzz.target({
     name = "checker definite assignment",
-    iters = iterations(),
     gen = draw_bytes,
     check = check,
     requires = { "refused", "accepted", "jumps", "endless", "closures", "loop locals" },

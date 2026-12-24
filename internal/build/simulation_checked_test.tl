@@ -565,7 +565,7 @@ end
 local function fuzz_rows_kept_over_a_tailnet_with_faults(tmp: string): Fuzz.Target
   local function property(name: string, open: Sqlite.OpenOptions): Fuzz.Property
     return {
-      name = name, requires = { "restarted" },
+      cost = 5, name = name, requires = { "restarted" },
       gen = function(src: Fuzz.Source): string return Fuzz.bytes(src, 600) end,
       check = function(input: string): boolean, string
         local ok, why = simulate(tmp, input, open)

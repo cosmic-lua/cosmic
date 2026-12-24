@@ -458,6 +458,7 @@ local function fuzz_every_call_is_total_over_a_damaged_repository(tmp: string): 
   local case = 0
   return Fuzz.target({
     name = "git damaged",
+    cost = 5,
     gen = function(src: Fuzz.Source): string
       -- A quarter of the inputs add a config line that open must refuse
       -- or read past, so the refusals are reached and not left to the
@@ -553,6 +554,7 @@ local function fuzz_what_is_committed_reads_back(tmp: string): Fuzz.Target
   local case = 0
   return Fuzz.target({
     name = "git commit",
+    cost = 3,
     gen = gen_files,
     requires = { "nested", "several" },
     max_iters = 1000,

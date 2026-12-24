@@ -163,11 +163,11 @@ local function fuzz_a_database_after_a_loss_of_power(tmp: string): Fuzz.Target
   local properties: mut {Fuzz.Property} = {}
   for _, way in ipairs(WAYS) do
     properties[#properties + 1] = {
-      name = "database power loss, " .. way.name, gen = gen, requires = { "kept" },
+      name = "database power loss, " .. way.name, cost = 4, gen = gen, requires = { "kept" },
       check = function(input: string): boolean, string return run(tmp, input, way, false) end,
     }
     properties[#properties + 1] = {
-      name = "database on a broken disk, " .. way.name, gen = gen, requires = { "kept", "refused" },
+      name = "database on a broken disk, " .. way.name, cost = 4, gen = gen, requires = { "kept", "refused" },
       check = function(input: string): boolean, string return run(tmp, input, way, true) end,
     }
   end

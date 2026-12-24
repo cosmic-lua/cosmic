@@ -156,6 +156,7 @@ end
 local function fuzz_encode_is_total_and_keeps_to_its_options(): Fuzz.Target
   return Fuzz.target({
     name = "qr encode",
+    cost = 3,
     gen = gen,
     check = check,
     -- A check encodes a text up to three times, the first trying all 8
