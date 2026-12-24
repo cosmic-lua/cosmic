@@ -90,14 +90,17 @@ local Failure = require("cosmic.failure")
 --- function whose time shows its value without a [`Bigint.reveal`] that
 --- says so. [`Bigint.hide`] makes one of bytes a protocol holds.
 local class Secret
-  --- Internal: the number's bytes, big-endian, at their width. Read them
-  --- through [`Bigint.reveal`].
-  bytes: string
+  --- Internal: returns the number's bytes, big-endian, at their width.
+  --- Read them through [`Bigint.reveal`]. A function and not the bytes,
+  --- because `print` and [`Json.encode_any`] show the fields of a table's
+  --- values: neither shows or encodes a function.
+  bytes: function(): string
 
   --- Its length and not its value, so a secret printed or logged by
-  --- mistake shows nothing: `Bigint.Secret (32 bytes)`.
+  --- mistake shows nothing: `Bigint.Secret (32 bytes)`. A table that
+  --- holds one is printed as its address, and is refused as JSON.
   function __tostring(self): string
-    return "Bigint.Secret (" .. String.counted(#self.bytes, "byte") .. ")"
+    return "Bigint.Secret (" .. String.counted(#self.bytes(), "byte") .. ")"
   end
 end
 
@@ -121,7 +124,7 @@ Bigint.operand_bytes = raw.operand_max
 
 --- The bytes of `n`, a secret's or the string itself.
 local function bytes(n: Bigint.Number): string
-  if n is Secret then return n.bytes end
+  if n is Secret then return n.bytes() end
   return n
 end
 
@@ -132,7 +135,7 @@ end
 ---
 ---     local exponent = Bigint.hide((assert(Rand.entropy(64))))
 function Bigint.hide(number: string): Bigint.Secret
-  return { bytes = number }
+  return { bytes = function(): string return number end }
 end
 
 --- The bytes of `secret`, at the width the function that made it gave:
@@ -142,7 +145,7 @@ end
 ---
 ---     local sent = Bigint.reveal(Bigint.secret_powmod(generator, exponent, prime))
 function Bigint.reveal(secret: Bigint.Secret): string
-  return secret.bytes
+  return secret.bytes()
 end
 
 --- `base` to the power `exponent`, modulo `modulus`, which is odd: every
@@ -199,7 +202,7 @@ end
 ---
 ---     local shared = Bigint.secret_powmod(their_public, my_secret, prime)
 function Bigint.secret_powmod(base: Bigint.Number, exponent: Bigint.Number, modulus: string): Bigint.Secret
-  return { bytes = raw.secret_powmod(bytes(base), bytes(exponent), modulus) }
+  return Bigint.hide(raw.secret_powmod(bytes(base), bytes(exponent), modulus))
 end
 
 --- `a` modulo `modulus`, for a secret `a`: the remainder in exactly as
@@ -212,7 +215,7 @@ end
 ---
 ---     local digit = Bigint.secret_mod(hashed, order)
 function Bigint.secret_mod(a: Bigint.Number, modulus: string): Bigint.Secret
-  return { bytes = raw.secret_mod(bytes(a), modulus) }
+  return Bigint.hide(raw.secret_mod(bytes(a), modulus))
 end
 
 --- `a` plus `b`, modulo `modulus`, for secret operands: the sum in
@@ -222,7 +225,7 @@ end
 --- their values. Raises on a zero modulus and on a number over its
 --- limit.
 function Bigint.secret_addmod(a: Bigint.Number, b: Bigint.Number, modulus: string): Bigint.Secret
-  return { bytes = raw.secret_addmod(bytes(a), bytes(b), modulus) }
+  return Bigint.hide(raw.secret_addmod(bytes(a), bytes(b), modulus))
 end
 
 --- `a` minus `b`, modulo `modulus`, for secret operands: the difference
@@ -232,7 +235,7 @@ end
 ---
 ---     local base = Bigint.secret_submod(their_public, masked, prime)
 function Bigint.secret_submod(a: Bigint.Number, b: Bigint.Number, modulus: string): Bigint.Secret
-  return { bytes = raw.secret_submod(bytes(a), bytes(b), modulus) }
+  return Bigint.hide(raw.secret_submod(bytes(a), bytes(b), modulus))
 end
 
 --- `a` times `b`, modulo `modulus`, which is odd, for secret operands:
@@ -242,7 +245,7 @@ end
 ---
 ---     local masked = Bigint.secret_mulmod(multiplier, verifier, prime)
 function Bigint.secret_mulmod(a: Bigint.Number, b: Bigint.Number, modulus: string): Bigint.Secret
-  return { bytes = raw.secret_mulmod(bytes(a), bytes(b), modulus) }
+  return Bigint.hide(raw.secret_mulmod(bytes(a), bytes(b), modulus))
 end
 
 --- `a` times `b`, for secret operands, where no modulus applies: the
@@ -252,7 +255,7 @@ end
 --- long operands is longer than [`Bigint.operand_bytes`], and then no
 --- function here takes it. Raises on a number over its limit.
 function Bigint.secret_mul(a: Bigint.Number, b: Bigint.Number): Bigint.Secret
-  return { bytes = raw.secret_mul(bytes(a), bytes(b)) }
+  return Bigint.hide(raw.secret_mul(bytes(a), bytes(b)))
 end
 
 --- `a` plus `b`, for secret operands, where no modulus applies: the sum
@@ -262,7 +265,7 @@ end
 ---
 ---     local exponent = Bigint.secret_add(a, Bigint.secret_mul(u, x))
 function Bigint.secret_add(a: Bigint.Number, b: Bigint.Number): Bigint.Secret
-  return { bytes = raw.secret_add(bytes(a), bytes(b)) }
+  return Bigint.hide(raw.secret_add(bytes(a), bytes(b)))
 end
 
 --- -1, 0 or 1 as `a` is less than, equal to or greater than `b`, as

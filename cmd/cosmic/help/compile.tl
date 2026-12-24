@@ -16,11 +16,10 @@
 --- `file:line:column: message`. Only a syntax error refuses: each is
 --- named as `file:line:column: message`, no file is written, and the
 --- exit is 4.
---- With a `.d.tl` file named, the files named are the whole program, the
---- globals are those the `.d.tl` files declare, and a `cosmic.*` module
---- no file named is the module of is typed `invalid` and reported. With
---- none named, each file is checked as `cosmic --standalone` checks it:
---- the binary's own globals and `cosmic.*` modules, and what a standalone
+--- A `cosmic.*` module no file named is the module of is the binary's
+--- own. With a `.d.tl` file named, the globals are those the `.d.tl`
+--- files declare. With none named, each file is checked as `cosmic
+--- --standalone` checks it: the binary's own globals, and what a standalone
 --- run refuses besides type errors, its warnings and the project
 --- refusals (`package`, `_G`); all are listed and
 --- counted as type errors, and none stops the Lua. After a

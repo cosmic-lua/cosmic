@@ -39,6 +39,7 @@
 --- the first snippet that requires it, the worker asks the agent for the server's tools, and the checker reads the
 --- module's types from then on. A server whose tools cannot be listed refuses the snippet.
 
+local Defer = require("cosmic.defer")
 local Driver = require("internal.build.driver")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
@@ -86,8 +87,41 @@ local SNIPPET <const> = "run.tl"
 --- The most rounds of the checker's rewrites a refused snippet is given ([`lang.rewrite`]).
 local ROUNDS <const> = 4
 
+--- The most bytes of an error, or of the checker's lines, a response line holds: more tells a reader nothing, and the
+--- agent ends a worker whose line is over the 1MB it reads.
+local MAX_TOLD <const> = 16 * 1024
+
+--- `text`, or its start and how long it was where it is over MAX_TOLD.
+local function told_within(text: string): string
+  if #text <= MAX_TOLD then return text end
+  return String.cut(text, MAX_TOLD) .. "... (cut: " .. String.counted(#text, "byte") .. " in all)"
+end
+
+--- `lines` as a response line holds them: as many as MAX_TOLD has room for, the first of them at least, and how many
+--- more there were.
+local function lines_within(lines: {string}): Json.Value
+  local out: mut {Json.Value} = {}
+  local spent = 0
+  for i, line in ipairs(lines) do
+    if i > 1 and spent + #line > MAX_TOLD then
+      out[#out + 1] = "(" .. String.counted(#lines - i + 1, "more line") .. ")"
+      break
+    end
+    spent = spent + #line
+    out[#out + 1] = told_within(line)
+  end
+  return Json.array(out)
+end
+
 local function failed(id: Json.Value, why: string): Answer
-  return { id = id, error = why }
+  return { id = id, error = told_within(why) }
+end
+
+--- What `value`, of a snippet, prints as. Its `__tostring` is the snippet's own code: one that raises ends no worker.
+local function text_of(value: any): string
+  local ok, text = pcall(tostring, value)
+  if not ok then return "(a " .. type(value) .. " whose __tostring raised an error)" end
+  return String.as_utf8(text)
 end
 
 --- What a snippet returned, as a response line holds it: its JSON where that is within MAX_OUTPUT, else its text, cut.
@@ -97,11 +131,10 @@ local function value_of(value: any): Json.Value
     local decoded, _ = Json.decode(text, { null_value = Json.null })
     if decoded ~= nil then return decoded end
   end
-  local shown = String.as_utf8(tostring(value))
   if text ~= nil and #text > MAX_OUTPUT then
     return "(" .. String.counted(#text, "byte") .. " of JSON, more than an answer holds: write it to a file)"
   end
-  return Worker.tail(shown)
+  return Worker.tail(text_of(value))
 end
 
 --- The lines between the worker and the agent: the requests and the replies to calls come in on `input`, a line each,
@@ -123,8 +156,7 @@ local record Channel
   --- Why the input can be read no more, once it cannot.
   mut ended?: string
   --- What the calls that wait wait on, in tasks of a run ([`Poll.notifier`]): nil once none waits, so that each run
-  --- makes its own. A task closed as it waits (another task of its run raised) leaves it, and `reading`, as they are,
-  --- until the next request starts them anew.
+  --- makes its own.
   mut arrived?: Poll.Notifier
   --- How many calls wait for their replies.
   mut waiting: integer
@@ -238,23 +270,22 @@ local function reply_of(channel: Channel, call: integer): ({string: Json.Value})
       if not woken then return nil, tostring(why) end
     else
       channel.reading = true
+      -- However the read ends, a task closed as it waits included, the next that waits reads.
+      local _ <close> = Defer.new(function()
+        channel.reading = false
+        if arrived ~= nil then arrived:notify_all() end
+      end)
       -- In a task, each read waits for the input as a task, so that a long reply stalls no other task.
       if Poll.in_task() then
         while channel.pending:find("\n", 1, true) == nil do
           local ready, why = Poll.readable(channel.input)
-          if not ready then
-            -- A cancelled reader hands the reading on.
-            channel.reading = false
-            if arrived ~= nil then arrived:notify_all() end
-            return nil, tostring(why)
-          end
+          if not ready then return nil, tostring(why) end
           local chunk, _ = Fs.from_fd(channel.input):read(65536)
           if chunk == nil or chunk == false then break end
           channel.pending = channel.pending .. chunk
         end
       end
       local line = line_of(channel)
-      channel.reading = false
       if line == nil then
         channel.ended = "the agent ended"
       else
@@ -266,7 +297,6 @@ local function reply_of(channel: Channel, call: integer): ({string: Json.Value})
           channel.replies[id] = reply
         end
       end
-      if arrived ~= nil then arrived:notify_all() end
     end
   end
 end
@@ -278,7 +308,6 @@ local function transport_of(channel: Channel): Host.Transport
   return function(name: string, args: Json.Value): (Json.Value) | (nil, Failure)
     local call = channel.next_call
     channel.next_call = call + 1
-    if Poll.in_task() and channel.arrived == nil then channel.arrived = Poll.notifier() end
     local text, why = Json.encode({ id = channel.id, call = name, call_id = call, args = args })
     if text == nil then return nil, Failure.new("host: " .. name .. ": " .. tostring(why)) end
     if #text > MAX_CALL then
@@ -289,10 +318,14 @@ local function transport_of(channel: Channel): Host.Transport
     if not sent then
       return nil, Failure.new("host: " .. name .. ": the agent cannot be reached")
     end
+    if Poll.in_task() and channel.arrived == nil then channel.arrived = Poll.notifier() end
     channel.waiting = channel.waiting + 1
+    -- Run too where the call's task is closed as it waits (another task of its run raised), so the next run finds none.
+    local _ <close> = Defer.new(function()
+      channel.waiting = channel.waiting - 1
+      if channel.waiting == 0 then channel.arrived = nil end
+    end)
     local reply, reply_why = reply_of(channel, call)
-    channel.waiting = channel.waiting - 1
-    if channel.waiting == 0 then channel.arrived = nil end
     if reply == nil then return nil, Failure.new("host: " .. name .. ": " .. reply_why) end
     local trouble = reply["failed"]
     if trouble ~= nil then
@@ -375,9 +408,20 @@ end
 --- the server lists now, so the snippet's `require` returns it. Returns nil, or the line of why a server's could not be made, which
 --- refuses the snippet.
 local function provide(modules: Modules, code: string): string?
-  for server in code:gmatch("require%s*%(?%s*[\"']mcp%.([%w_]+)[\"']") do
-    local module = "mcp." .. server
-    if modules.teal[module] == nil then
+  if code:find("mcp.", 1, true) == nil then return nil end
+  local read, _ = Pipeline.requires(SNIPPET, code)
+  local required = read
+  if required == nil then
+    -- The parser refuses the text, which a rewrite may mend ([`checked_fixed`]): what looks like a require is one.
+    local found: mut {string} = {}
+    for module in code:gmatch("require%s*%(?%s*[\"'](mcp%.[%w_]+)[\"']") do
+      found[#found + 1] = module
+    end
+    required = found
+  end
+  for _, module in ipairs(required) do
+    local server = module:match("^mcp%.([%w_]+)$")
+    if server ~= nil and modules.teal[module] == nil then
       local tools: {{string: Json.Value}} = {}
       local listed, why = pcall(function() tools = Host.tools(server) end)
       if not listed then
@@ -701,7 +745,7 @@ local REFUSED <const> = if Sandbox.on_macos() then sys.EPERM else 30 end
 --- what a mount holds fails as one between two file systems does, and still does under a grant of that name alone, so
 --- what to do instead is said of each such rename.
 local function raised(value: any, held: {string}): string
-  local said = String.as_utf8(tostring(value))
+  local said = text_of(value)
   local why = Failure.system(REFUSED)
   local before, crosses: string?, boolean = nil, false
   for _, errno in ipairs({ REFUSED, sys.EXDEV }) do
@@ -768,14 +812,14 @@ local function answer_to(loading: Loading, modules: Modules, capture: Capture, c
     channel.changes[#channel.changes + 1] = change
   end, checks_of(loading), held)
   local trouble = provide(modules, code)
-  if trouble ~= nil then return { id = id, refused = Json.array({ trouble }) } end
+  if trouble ~= nil then return { id = id, refused = lines_within({ trouble }) } end
   local refusals = unloadable(loading, code)
-  if #refusals > 0 then return { id = id, refused = Json.array(refusals) } end
+  if #refusals > 0 then return { id = id, refused = lines_within(refusals) } end
   refresh(loading, code)
   local made, fixed = checked_fixed(loading.kept, code, loading.cosmic)
   local lua = made.code
   if lua == nil then
-    local lines: mut {Json.Value} = {}
+    local lines: mut {string} = {}
     for _, said in ipairs(made.lines) do
       lines[#lines + 1] = said
     end
@@ -785,8 +829,8 @@ local function answer_to(loading: Loading, modules: Modules, capture: Capture, c
     for _, said in ipairs(read_before(made, code)) do
       lines[#lines + 1] = said
     end
-    local refusal: mut {string: Json.Value} = { id = id, refused = Json.array(lines) }
-    if #fixed > 0 then refusal["fixed"] = Json.array(fixed) end
+    local refusal: mut {string: Json.Value} = { id = id, refused = lines_within(lines) }
+    if #fixed > 0 then refusal["fixed"] = lines_within(fixed) end
     return refusal
   end
   -- Each snippet gets tables of its own, so one that sets a function changes it for none after.
@@ -811,7 +855,7 @@ local function answer_to(loading: Loading, modules: Modules, capture: Capture, c
   -- The agent sends each request an integer id, which marks its output.
   local answer = capture:run(if id is integer then id else 0 end, function(): Answer
     local done, value = pcall(function(): any return (chunk()) end)
-    if not done then return { ok = false, error = raised(value, held) } end
+    if not done then return { ok = false, error = told_within(raised(value, held)) } end
     if value == nil then return { ok = true } end
     return { ok = true, value = value_of(value) }
   end)
@@ -819,7 +863,7 @@ local function answer_to(loading: Loading, modules: Modules, capture: Capture, c
     ran[k] = v
   end
   ran["id"] = id
-  if #fixed > 0 then ran["fixed"] = Json.array(fixed) end
+  if #fixed > 0 then ran["fixed"] = lines_within(fixed) end
   if #channel.changes > 0 then ran["changes"] = changes_of(channel.changes) end
   return ran
 end

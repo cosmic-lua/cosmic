@@ -68,27 +68,25 @@ local function test_a_tree_without_the_prelude_has_the_library_alone_and_nothing
   assert(#texts.sources == 1 and Driver.globals(texts.sources, texts.adjust)["Seen"] ~= nil)
 end
 
-local function test_a_binding_of_c_is_typed_where_the_tree_declares_it_and_untyped_where_nothing_does()
+local function test_a_global_with_no_declaration_is_reported_where_it_is_read()
+  local index = TreeProgram.index({ { "m.tl", "local g = _G\nlocal n: integer = g.n\nreturn n\n" } }, {})
+  local result = assert(TreeProgram.build(index, TreeProgram.tree_globals(".")):result("m", true))
+  local found = support.nth(result.errors, 1)
+  assert(#result.errors == 1 and found.code == "unchecked_binding" and found.y == 1, found.msg)
+  assert(found.msg == "the global `_G` has no declaration the checker can read, so no use of its type is checked", found.msg)
+end
+
+local function test_a_binding_of_c_is_typed_by_the_declaration_its_header_gives()
   local globals = TreeProgram.tree_globals(".")
-  local none = TreeProgram.build(TreeProgram.index({}, {}), globals)
-  for _, name in ipairs({ "cosmic.sys", "internal.cosmic.process", "internal.cosmic.socket" }) do
-    assert(none.program.external[name] == true, name)
-  end
   local bindings = TreeProgram.bindings_of(".")
   assert(#bindings == 3)
   local typed = TreeProgram.build(TreeProgram.index(bindings, {}), globals)
   local names: mut {string} = {}
   for _, entry in ipairs(bindings) do
     names[#names + 1] = assert(entry[3])
-    assert(typed.program.external[assert(entry[3])] ~= true)
     -- the file they stand for, the module, and the header the ceilings are kept under
     assert(support.nth(entry, 1):find("%.d%.tl$") ~= nil and support.nth(entry, 4):find("^core/%w+%.h$") ~= nil, support.nth(entry, 1) .. " " .. support.nth(entry, 4))
   end
-  -- a provider that returns one is a declaration too
-  local provided = TreeProgram.build(TreeProgram.index({}, {}), globals, false, nil, function(module: string): Driver.Source?
-    return if module == "cosmic.sys" then Driver.declarations(module, "cosmic/sys.d.tl", "local record S\nend\nreturn S\n", {}) else nil end
-  end)
-  assert(provided.program.external["cosmic.sys"] ~= true and provided.program.external["internal.cosmic.process"] == true)
   -- the declarations the headers give have no error of their own: no ceiling holds them
   typed:lower(names)
   for _, name in ipairs(names) do
@@ -98,7 +96,7 @@ local function test_a_binding_of_c_is_typed_where_the_tree_declares_it_and_untyp
 end
 
 local function test_a_module_without_a_call_to_resolve_is_left_as_it_is_and_one_the_build_lacks_is_refused()
-  local build = Driver.new({ globals = {}, adjust = nil, external = {}, types = false })
+  local build = Driver.new({ globals = {}, adjust = nil, types = false })
   build:provide(Driver.files(TreeProgram.index({
     { "a.tl", "local record R\n  n: integer\nend\nreturn R\n" },
     { "b.tl", "return 2\n" },
@@ -110,7 +108,7 @@ local function test_a_module_without_a_call_to_resolve_is_left_as_it_is_and_one_
 end
 
 local function test_the_modules_a_module_requires_are_lowered_and_retired_but_those_yet_to_be_written()
-  local build = Driver.new({ globals = {}, adjust = nil, external = {}, types = false })
+  local build = Driver.new({ globals = {}, adjust = nil, types = false })
   build:provide(Driver.files(TreeProgram.index({
     { "main.tl", "local b = require(\"lib.b\")\nlocal c = require(\"lib.c\")\nreturn { b, c }\n" },
     { "lib/a.tl", "return 1\n" },
@@ -126,7 +124,7 @@ local function test_the_modules_a_module_requires_are_lowered_and_retired_but_th
 end
 
 local function test_a_splice_lowers_what_the_module_requires_once()
-  local build = Driver.new({ globals = {}, adjust = nil, external = {}, types = false })
+  local build = Driver.new({ globals = {}, adjust = nil, types = false })
   build:provide(Driver.files(TreeProgram.index({
     { "cosmic/shape.tl", "local record Shape\n  record_of: function(name: string, check?: string, node?: string): string\nend\n" ..
         "function Shape.record_of(name: string, _check?: string, _node?: string): string\n  return name\nend\nreturn Shape\n" },

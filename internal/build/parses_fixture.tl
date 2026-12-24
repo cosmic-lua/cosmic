@@ -2,7 +2,7 @@
 --- parse fills ([`internal.build.analysis_schema`]'s `tables`), and the rows a
 --- query finds in a database on disk, a line each. Test support for
 --- internal/build/shared_parses_test.tl and internal/build/shared_parses_tool_test.tl,
---- which compare what one build or boot parsed with another's.
+--- which compare what one build or boot parsed with another's, and for internal/build/shared_compiles_tool_test.tl.
 ---
 --- The rows are written with [`cosmic.csv.encode`], a tab between fields
 --- and a line between rows, so a field that holds a tab, a quote or a line

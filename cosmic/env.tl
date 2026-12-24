@@ -132,9 +132,6 @@ local record Env
   end
 end
 
--- TODO: type the table of [`Env.all`] by [`Env.Name`] once a child's environment is built from declared
--- names; its keys are any variable a child is handed, so its literal key reads stay strings.
-
 --- One variable, or nil when it is not set; this is the os.getenv
 --- operation, C's `getenv`. Any name is read: a program of its own
 --- reads its own variables here, and the tree reads its own through

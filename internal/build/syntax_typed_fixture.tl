@@ -142,7 +142,7 @@ function Fixture.subject(source: string, modules?: {string: string}): Report.Sub
   local held = sessions[kept]
   local given_modules: {string: string} = all
   if held == nil then
-    held = { run = Programs.session(standard.prelude, standard.stdlib, {}) }
+    held = { run = Programs.session(standard.prelude, standard.stdlib) }
     sessions[kept] = held
   else
     given_modules = {}

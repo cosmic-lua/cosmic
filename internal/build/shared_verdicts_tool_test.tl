@@ -10,7 +10,6 @@
 --- They declare `tool` because they start this program.
 
 local Array = require("cosmic.array")
-local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local Sqlite = require("cosmic.sqlite")
@@ -20,6 +19,7 @@ local sys = require("cosmic.sys")
 local Test = require("cosmic.test")
 local build_paths = require("internal.build.paths")
 local support = require("internal.build.test_support_fixture")
+local nested = require("internal.build.nested_test_fixture")
 
 --- The program itself, which its tests start, roots of their own for
 --- the sandboxed workers of the runs they start (`nests`), and the
@@ -34,20 +34,9 @@ Test.policy{
 --- it printed.
 local function run(root: string, output: string, env: {string:string},
                    words?: {string}, fails?: boolean): string
-  local out = assert(Fs.open_write(output))
-  local args: mut {string} = { "test" }
-  for _, word in ipairs(words or {}) do
-    args[#args + 1] = word
-  end
-  local started = Test.cosmic(args, {
-    cwd = root, env = env, stdout = out.fd, stderr = out.fd,
-    process_group = true, timeout_ns = Clock.seconds(60),
-  })
-  local result, trouble = Child.run(started.argv, started.options)
-  assert(out:close())
-  local text = assert(Fs.read(output))
-  assert(result ~= nil and (result.ok == fails) ~= true, tostring(trouble) .. text)
-  return text
+  local ran = nested.run(words or {}, { cwd = root, env = env, output = output, timeout_ns = Clock.seconds(60) })
+  assert((ran.result.ok == fails) ~= true, ran.text)
+  return ran.text
 end
 
 --- Ends the running test as skipped ([`Test.skip`]) where the run that

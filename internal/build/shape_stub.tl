@@ -4,7 +4,7 @@ local record ShapeStub
 end
 
 --- The text of the stub, by the name of the module it stands for.
-function ShapeStub.standard(): {string: string}
+function ShapeStub.standard(): mut {string: string}
   return {
     ["cosmic.shape"] = [[
 local record Shape
