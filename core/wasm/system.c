@@ -1,6 +1,5 @@
 /* What stands in the wasm core for the files it leaves out: core/syscalls.c,
- * core/spawn.c, core/socket.c, core/tls.c, core/profile.c, core/vector.c and
- * the sandbox. WASI has no processes, users, terminals or signals, and its
+ * core/spawn.c, core/socket.c, core/tls.c, core/profile.c and the sandbox. WASI has no processes, users, terminals or signals, and its
  * first preview no sockets. A call that is absent is in its table all the
  * same, and raises by its own name. */
 
@@ -28,7 +27,6 @@
 #include "sqlite3.h"
 #include "testing.h"
 #include "tls.h"
-#include "vector.h"
 
 _Atomic pid_t cosmic_own_pid;
 
@@ -93,7 +91,6 @@ static int open_absent (lua_State *L) {
   return 1;
 }
 
-int cosmic_open_vector (lua_State *L) { return open_absent(L); }
 int cosmic_open_tls (lua_State *L) { return open_absent(L); }
 int cosmic_open_socket (lua_State *L) { return open_absent(L); }
 
@@ -112,23 +109,7 @@ int64_t cosmic_profile_span_open (const char *prefix, const char *name) { (void)
 bool cosmic_profile_span_close (int64_t token) { (void)token; return true; }
 void cosmic_profile_report (void) {}
 
-/* SQL's vector functions are not there: a query that names one is refused. */
-int cosmic_vector_functions (sqlite3 *db) { (void)db; return SQLITE_OK; }
-
-/* core/tls.c reads these parts of a certificate for core/trust.c. */
-bool cosmic_tls_push_certificate (lua_State *L, X509 *crt) {
-  (void)crt;
-  luaL_error(L, "certificate: a wasm program has no TLS");
-  return false;
-}
-bool cosmic_tls_push_public_key (lua_State *L, X509_PUBKEY *key) {
-  (void)key;
-  luaL_error(L, "public key: a wasm program has no TLS");
-  return false;
-}
-
 /* Only a test of the core uses these. */
-void cosmic_add_vector_kernel (lua_State *L) { (void)L; }
 void cosmic_add_test_thread (lua_State *L) { (void)L; }
 void cosmic_add_namespace_calls (lua_State *L) { (void)L; }
 void cosmic_add_start_memory (lua_State *L) { (void)L; }
