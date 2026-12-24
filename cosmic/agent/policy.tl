@@ -1263,7 +1263,7 @@ function Policy.foreign(repo: Git.Repo): string?
           root .. ": run git worktree repair in " .. root
       end
     else
-      -- git reads one of the values here, which [`Git.open`] has held to the worktree.
+      -- [`Git.open`] has held the value git reads to the worktree; either file is the repository's own.
       local config, _ = Git.config_paths({ gitdir .. "/config", gitdir .. "/config.worktree" })
       local trees: {string} = if config ~= nil then config.worktrees else {} end
       local named = false
