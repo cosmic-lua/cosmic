@@ -1182,13 +1182,15 @@ local function test_a_stage_records_the_code_that_staged_it(tmp: string)
 end
 
 --- The seed's files are in the image: a boot compiles the compiler the tool carries from them alone, so an edit to one of
---- them is a tool a rebuild by the running tool cannot make. A file of the tool the seed does not list moves only `boot`.
+--- them is a tool a rebuild by the running tool cannot make. A file of the tool the seed does not list moves only `boot`,
+--- and so does one of the standard library that it does: a rebuild makes the tool a boot would.
 local function test_an_edit_to_a_file_the_seed_lists_moves_the_image(tmp: string)
   assert(Fs.mkdirs(tmp .. "/internal/build"))
   assert(Fs.mkdirs(tmp .. "/lang"))
   assert(Fs.mkdirs(tmp .. "/cosmic"))
-  assert(Fs.write(tmp .. "/internal/build/seed.txt", "lang/check.tl\n"))
+  assert(Fs.write(tmp .. "/internal/build/seed.txt", "cosmic/seeded.tl\nlang/check.tl\n"))
   assert(Fs.write(tmp .. "/lang/check.tl", "return 1\n"))
+  assert(Fs.write(tmp .. "/cosmic/seeded.tl", "return 1\n"))
   assert(Fs.write(tmp .. "/cosmic/other.tl", "return 1\n"))
   local handle = assert(work.open(tmp))
   stage_settled(handle, true)
@@ -1197,6 +1199,10 @@ local function test_an_edit_to_a_file_the_seed_lists_moves_the_image(tmp: string
   stage_settled(handle, true)
   local unlisted = assert(identity.record_fingerprint(handle.db, handle.root))
   assert(unlisted.boot ~= before.boot and unlisted.image == before.image, "a file the seed does not list moved the image")
+  assert(Fs.write(tmp .. "/cosmic/seeded.tl", "return 2\n"))
+  stage_settled(handle, true)
+  local library = assert(identity.record_fingerprint(handle.db, handle.root))
+  assert(library.boot ~= unlisted.boot and library.image == before.image, "a file of the standard library moved the image")
   assert(Fs.write(tmp .. "/lang/check.tl", "return 2\n"))
   stage_settled(handle, true)
   local listed = assert(identity.record_fingerprint(handle.db, handle.root))

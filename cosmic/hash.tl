@@ -27,6 +27,7 @@
 --- `sha1` are refused, the error naming the unsafe one.
 
 local Codec = require("cosmic.codec")
+local Digests = require("internal.cosmic.digests")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
 
@@ -144,7 +145,7 @@ end
 --- The hexadecimal SHA-256 of some bytes, as `sha256sum` prints it,
 --- which is the form the build writes into keys.
 function Hash.hex_sha256(data: string): string
-  return Codec.hex(raw.digest("sha256", data))
+  return Digests.hex_sha256(data)
 end
 
 --- How many bytes [`Hash.file`] feeds in one call to the core, which reads
