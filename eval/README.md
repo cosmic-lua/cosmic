@@ -490,8 +490,8 @@ unfit, not graded.
 A task named `search-<x>` is not in [`Agent.tasks`] but is a directory, `eval/testdata/files/search-<x>`: the prompt,
 what the program that the model writes must print, and the files it starts from. These tasks look for what in cosmic
 makes a model fail or lose turns, so `all` leaves them out, and each run keeps its whole conversation. A new one needs
-no code. Each run has a limit in dollars, and a round is refused where its search runs could spend more than $2
-together. On GitHub, name them in the `tasks` of agent-eval.yml once they are on main, with `reps` 1: its two arms are
+no code. A pass says only that the program checks and prints what it must: read the run to see how. Each run has a limit of 5
+cents, which it can pass by its last request, and a round is refused where those limits come to more than $2. On GitHub, name them in the `tasks` of agent-eval.yml once they are on main, with `reps` 1: its two arms are
 one binary, so they are two runs of each task.
 
 Each tool has its own `HOME` and `XDG_DATA_HOME`, so each keeps its own sessions.db. The report reads from it, for

@@ -1,1 +1,17 @@
-The cosmic program (Teal, checked) of config.tl and main.tl in this directory, run as `cosmic main.tl`, is refused by `cosmic check .`. Repair both files so that they pass, keeping what each line is meant to do and the names of the functions of config.tl. A slot may be null, as the JSON in main.tl has it. Do not change the JSON texts. The program prints the good configuration, the slots, one line for the first fault of the bad one, the listeners, every fault of the bad one as `path: message` with the path a JSON Pointer, and the number of faults of the good one, whose `extra` key is one. It must pass `cosmic check .` with no use of the type `any`.
+The cosmic program (Teal, checked) of config.tl and main.tl in this directory, run as `cosmic main.tl`, is refused by `cosmic check .`. Repair both files so that they pass, keeping what each line is meant to do and the names of the functions of config.tl. A slot may be null, as the JSON in main.tl has it. Do not change the JSON texts. The program prints the good configuration, the slots, one line for the first fault of the bad one, the listeners, every fault of the bad one as `path: message` with the path a JSON Pointer, and the number of faults of the good one, whose `extra` key is one. Its output, with a tab between the values of one print, is:
+```
+web	info	2	3.5
+a:80
+b:443
+1	x
+2	empty
+3	z
+Config: $.level: want one of "debug", "error", "info", got "loud"
+1	c
+/level: want one of "debug", "error", "info", got "loud"
+/limits/cpu: want number, got string
+/listeners/0/port: missing
+/name: want string, got integer
+1
+```
+It must pass `cosmic check .` with no use of the type `any`.

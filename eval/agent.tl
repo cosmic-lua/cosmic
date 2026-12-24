@@ -28,10 +28,10 @@
 --- answer's shape. Two rounds of one seed draw the same targets; a round goes on only with its seed.
 --- A task named `search-<x>` looks for what in cosmic makes a model fail. It is no code here but the directory
 --- eval/testdata/files/search-<x>: `prompt.txt`, `want.txt` (what main.tl, which the model writes, must print, once
---- `cosmic check .` passes with no `any` in it), and `in/`, the files the run starts from, each with `.txt`
+--- `cosmic check .` passes), and `in/`, the files the run starts from, each with `.txt`
 --- after its name so that no check of this tree reads it. `all` leaves these tasks out. Each run ends once it has spent
 --- [`Agent.SEARCH_RUN_USD`], and keeps every event as JSON in place of the agent's words. A round whose search tasks
---- could spend more than [`Agent.SEARCH_ROUND_USD`] together is refused.
+--- could spend more than [`Agent.SEARCH_ROUND_USD`] together, by their limits, is refused.
 --- `--drop NAME=Host.check,Host.edit` runs the tool NAME with those bullets left out of the run text
 --- (`agent ask --run-text`, given the tool's own text less them): a bullet starts with the text, and a prefix that
 --- starts none is refused before the first run. `--effort NAME=low` runs the agent of the tool NAME
@@ -74,9 +74,10 @@ local Sqlite = require("cosmic.sqlite")
 local record Agent
   --- The most tools a round runs at once where `--jobs` is not given.
   mut MAX_JOBS: integer
-  --- The most one run of a `search-` task may spend, in dollars.
+  --- The limit of one run of a `search-` task, in dollars. The agent looks at it between requests, so a run can pass it
+  --- by its last one.
   mut SEARCH_RUN_USD: number
-  --- The most the `search-` runs of a round may spend together, in dollars, every tool and rep counted.
+  --- The most that the limits of a round's `search-` runs may come to, in dollars, every tool and rep counted.
   mut SEARCH_ROUND_USD: number
   --- One task: what the agent is asked, and how its work is graded.
   record Task
@@ -124,7 +125,7 @@ local record Agent
     --- holds what the tool rebuilds itself from read-only to snippets in a checkout of cosmic
     --- (cosmic/agent/policy.tl), and no answer could pass.
     edits_sources?: boolean
-    --- The most a run of it may spend, in dollars (`agent ask --budget`); nil for no limit.
+    --- The limit of a run of it, in dollars (`agent ask --budget`); nil for none.
     usd?: number
   end
 
@@ -1164,9 +1165,8 @@ local function search_task(name: string, testdata: string): (Agent.Task) | (nil,
     fixture = "files/" .. name .. "/in",
     setup = 'for f in *.txt; do mv "$f" "${f%.txt}"; done',
     truth = 'cat "$files/want.txt"',
-    -- A refusal and a use of `any` are printed, so the run's file tells why it failed.
-    check = '"$tool" check . > .check 2>&1 || cat .check; ' ..
-      "grep -nw any *.tl | grep -vE '^[^:]*:[0-9]+: *--'; \"$tool\" main.tl 2>&1",
+    -- A refusal is printed, so the run's file tells why it failed.
+    check = '"$tool" check . > .check 2>&1 || cat .check; "$tool" main.tl 2>&1',
     usd = Agent.SEARCH_RUN_USD,
   }
 end

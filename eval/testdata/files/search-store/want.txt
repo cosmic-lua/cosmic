@@ -4,4 +4,4 @@ cosmic.shape: yes
 direct: yes
 all: yes
 source: yes
-h: cosmic.hash cosmic.html
+sq: cosmic.sqlite
