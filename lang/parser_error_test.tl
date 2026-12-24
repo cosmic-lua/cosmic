@@ -31,7 +31,7 @@ local function parse(source: string, dialect: Ast.Dialect): Parser.Parsed
 end
 
 local CASES <const>: {Case} = {
-  { code = "reserved_word", source = "local match = 1", y = 1, x = 7, says = "`match` is a reserved word", fix = "`matched`" },
+  { code = "reserved_word", source = "local mut = 1", y = 1, x = 7, says = "`mut` is a reserved word", fix = "`mutable`" },
   { code = "nil_union", source = "local x: T | nil", y = 1, x = 14, says = "`T | nil`", fix = "write `T?`" },
   { code = "nil_union", source = "local x: nil | A | B", y = 1, x = 10, says = "`nil | A | B`", fix = "write `(A | B)?`" },
   { code = "method_in_record", source = "local record R\n  function m(self) end\nend", y = 2, x = 3,
@@ -71,8 +71,8 @@ local CASES <const>: {Case} = {
   { code = "expected_name", source = "local a = t:\nthen()", y = 2, x = 1, says = "after `:`, found `then`", fix = "`[\"name\"]`" },
   { code = "trailing_comma", source = "local f = function(a: integer,) end", y = 1, x = 30, says = "list of parameters", fix = "delete the `,`" },
   { code = "trailing_comma", source = "local x: function(a: integer,)", y = 1, x = 29, says = "list of parameters", fix = "delete the `,`" },
-  { code = "unreachable_arm", source = "match f() do\n  | _ then g()\n  | A e then error(e)\nend", y = 3, x = 5,
-    says = "can never run", fix = "move the arm that matches every value" },
+  { code = "match_statement", source = "match f() do\n  | A a then g(a)\n  | _ then h()\nend", y = 1, x = 1,
+    says = "`match` is not in the grammar", fix = "write `if v is T then ... elseif v is U then ... end`" },
   { code = "reserved_method", source = "local a = t:goto()", y = 1, x = 13, says = "`goto` is a reserved word in Lua 5.5",
     fix = "`obj[\"goto\"](obj, ...)`" },
   { code = "reserved_method", source = "t:global(1)", y = 1, x = 3, says = "`global` is a reserved word in Lua 5.5",
@@ -195,12 +195,6 @@ local CASES <const>: {Case} = {
     says = "a function literal takes no type parameters", fix = "`local function f<T>(...)`" },
   { code = "bad_attribute", source = "local d <foo> = 1", y = 1, x = 10, says = "`<foo>` is not an attribute", fix = "`<const>`" },
   { code = "if_needs_else", source = "local x = if a then b end", y = 1, x = 23, says = "an `if` expression has no `else`", fix = "write `else <value>`" },
-  { code = "match_value_list", source = "match f(1) do\n  | (nil, why) then\nend", y = 2, x = 5, says = "`(nil, why)` is a list of values",
-    fix = "`local v, why = f(1)`, then `if v == nil then" },
-  { code = "match_value_list", source = "match f() do\n  | (n, s) then\nend", y = 2, x = 5, says = "`(n, s)` is a list of values",
-    fix = "`local ok, v = pcall(f)`" },
-  { code = "unexpected_token", source = "match v do\n  | A a then f(a) | B b then g(b)\nend", y = 2, x = 19, says = "`|`",
-    fix = "begin each arm of a `match` on a line of its own" },
   { code = "close_repeated", source = "local a <close>, b <close> = nil, nil", y = 1, x = 18, says = "`b` is a second `<close>` local", fix = "statement of its own" },
   { code = "close_repeated", source = "local a, b <close>, c <close> = nil, nil, nil", y = 1, x = 21, says = "`c` is a second `<close>` local", fix = "statement of its own" },
   { code = "method_needs_self", source = "local class C\n  function m(a) end\nend", y = 2, x = 13, says = "first parameter of a method is `self`", fix = "`function m(self, ...)`" },

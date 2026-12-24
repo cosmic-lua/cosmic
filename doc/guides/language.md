@@ -67,8 +67,8 @@ Every word Lua reserves names a field: after `.`, as a key of a table literal, a
 function of a record (`function M.end()`). Data from JSON or a protocol often has a field named `end`, `function` or `not`.
 The Lua that the compiler makes writes such a field as a string index (`t["end"]`). A method call of a Lua keyword
 (`t:end()`) cannot be written that way, so the parser refuses it (`reserved_method`), and a method of a class
-cannot have one as its name. A word that only cosmic reserves (`match`, `continue`, `mut`, `is`, `as`, `asserts`,
-`userdata`) is a name to Lua, so it may name a method: `function match(self, p: string)` is called as `r:match(p)`. A keyword after `.` or `:` is a field only on the line of the dot: on the next line it
+cannot have one as its name. A word that only cosmic reserves (`continue`, `mut`, `is`, `as`, `asserts`,
+`userdata`) is a name to Lua, so it may name a method: `function is(self, p: string)` is called as `r:is(p)`. A keyword after `.` or `:` is a field only on the line of the dot: on the next line it
 begins a statement.
 
 ```teal
@@ -227,11 +227,9 @@ print(weight("high"))
 10
 ```
 
-`match v do ... end` takes a value apart by its type. Each arm `| T name then` tests the value as `v is T` does and binds
-`name` to it, of the type the arm takes: what the arms before it leave of `T`. The arms must take every type the value
-may have (`match_missing`), and an arm that takes nothing the arms before it left never runs (`match_redundant`).
-`| _ then` takes all the rest. So a `match` over a tagged union, an enum or a union of plain types ends the function
-when each arm returns, and a member added to the union later is refused at each `match` that does not take it.
+A union is taken apart the same way, by a test of its tag or of its type (`v is T`): each branch sees what the tests
+before it leave. An `else` takes all the rest. With no `else`, a member added to the union later is refused at each such
+`if` that ends its function (`missing_return`).
 
 ```teal
 local record Circle
@@ -245,21 +243,19 @@ local record Square
 end
 
 local function area(s: Circle | Square): number
-  match s do
-  | Circle c then
-    return 3 * c.r * c.r
-  | Square q then
-    return q.side * q.side
+  if s.kind == "circle" then
+    return 3 * s.r * s.r
+  elseif s.kind == "square" then
+    return s.side * s.side
   end
 end
 
 local function describe(v: string | integer | boolean): string
-  match v do
-  | string text then
-    return "text " .. text
-  | integer n then
-    return "number " .. tostring(n + 1)
-  | _ then
+  if v is string then
+    return "text " .. v
+  elseif v is integer then
+    return "number " .. tostring(v + 1)
+  else
     return "other"
   end
 end
@@ -270,10 +266,6 @@ print(area({ kind = "circle", r = 1 }), describe(41), describe(true))
 ```output
 3	number 42	other
 ```
-
-In an arm, a `|` that begins a line begins the next arm, so an expression that goes on to the next line keeps its
-operator at the end of the line before. An arm tests a type, so a call that returns one of several lists, as `pcall`
-does, is not matched: bind its values and test the first (`local ok, v = pcall(f)`).
 
 ## an array with named fields
 

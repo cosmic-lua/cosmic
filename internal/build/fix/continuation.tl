@@ -4,7 +4,7 @@
 ---
 --- A line that continues a statement is indented from the brackets open where it starts:
 --- - a line inside a bracket begins two columns past the line that opened the bracket (four in a block header: the
----   condition of an `if`, `elseif`, `while`, `until` or `match`, the head of a `for`, and the signature of a
+---   condition of an `if`, `elseif`, `while` or `until`, the head of a `for`, and the signature of a
 ---   function), and a line that continues an entry rather than begins the next goes two further;
 --- - a bracket that holds one expression, not a list of entries (a parenthesized expression, an index, a key),
 ---   gives its lines the one indentation;
@@ -302,11 +302,6 @@ function Continuation.of(listed: Nodes.Listed): Continuation.Plan
       if body ~= nil then
         mark(base.first, body.first - 1, true)
       end
-    elseif kind == "MatchArm" then
-      local body = body_of(kids)
-      if body ~= nil then
-        mark(base.first, body.first - 1, true)
-      end
     elseif kind == "IfExp" then
       -- The arms after the first begin with an `elseif`, and the value after them with an `else`.
       local last = kids[#kids]
@@ -354,8 +349,6 @@ function Continuation.of(listed: Nodes.Listed): Continuation.Plan
       if body ~= nil then
         mark(body.last + 1, base.last, true)
       end
-    elseif kind == "Match" and head ~= nil then
-      mark(base.first + 1, head.last + 1, true)
     elseif (kind == "LocalFunction" or kind == "Function") and head ~= nil then
       local fn = kids[#kids]
       if fn ~= nil then

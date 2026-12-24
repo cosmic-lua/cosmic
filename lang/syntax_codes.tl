@@ -78,16 +78,16 @@ local record SyntaxCodes
     "generic_function_literal" "bad_attribute"
     -- `f<T>(x)`, a call with a type argument; a record type in braces whose key is no name, or names a field twice
     "type_argument" "inline_record"
-    -- an `if` expression with no `else`; a `match` arm that is a list of values
-    "if_needs_else" "match_value_list"
+    -- an `if` expression with no `else`
+    "if_needs_else"
     -- a method whose first parameter is not `self`, and a method named as if outside its class
     "method_needs_self" "method_path"
     -- a second `<close>` local in one declaration
     "close_repeated"
     -- a comma with nothing after it in a list of parameters
     "trailing_comma"
-    -- a `match` arm after one that every value matches
-    "unreachable_arm"
+    -- `match v do | T x then ... end`, a statement that was in the grammar
+    "match_statement"
     -- `obj:goto()`, a method call by a word Lua 5.5 reserves
     "reserved_method"
     -- a suffix on what is not a name or a parenthesis
@@ -443,13 +443,6 @@ SyntaxCodes.parser = {
     fix = "write `else <value>` before `end`; to run statements on a condition, write an `if` statement",
   },
   {
-    code = "match_value_list", rule = GRAMMAR,
-    why = "a `match` takes a value apart by its type; the lists of values a call may answer are told apart by a test of " ..
-      "the first, which narrows the others",
-    fix = "bind the values and test the first: `local ok, v = pcall(f)`, then `if ok then ... else ... end`, or `local v, why = f()`, " ..
-      "then `if v == nil then ... end`",
-  },
-  {
     code = "method_needs_self", rule = GRAMMAR,
     why = "a method of a class takes its receiver as `self`, without a type, so a caller reads it as `obj:name()`",
     fix = "write `function <name>(self, ...)`",
@@ -470,9 +463,10 @@ SyntaxCodes.parser = {
     fix = "delete the `,` before the closer",
   },
   {
-    code = "unreachable_arm", rule = GRAMMAR,
-    why = "an arm after one that matches every value never runs",
-    fix = "delete the arm, or move the arm that matches every value (`| _ then`) to the end",
+    code = "match_statement", rule = LEFT_OUT,
+    why = "an `if` says the same: `v is T` narrows `v` in its branch, and a function whose every branch returns is refused " ..
+      "where a type or an enum member has none",
+    fix = "write `if v is T then ... elseif v is U then ... end`, or test the tag (`v.kind == \"a\"`)",
   },
   {
     code = "reserved_method", rule = GRAMMAR,

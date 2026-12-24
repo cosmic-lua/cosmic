@@ -55,7 +55,7 @@ local RESERVED <const>: {string: boolean} = {
   ["false"] = true, ["for"] = true, ["function"] = true, ["global"] = true, ["goto"] = true, ["if"] = true,
   ["in"] = true, ["local"] = true, ["nil"] = true, ["not"] = true, ["or"] = true, ["repeat"] = true,
   ["return"] = true, ["then"] = true, ["true"] = true, ["until"] = true, ["while"] = true,
-  ["match"] = true, ["continue"] = true, ["mut"] = true, ["is"] = true, ["asserts"] = true, ["userdata"] = true,
+  ["continue"] = true, ["mut"] = true, ["is"] = true, ["asserts"] = true, ["userdata"] = true,
   ["as"] = true,
 }
 

@@ -18,16 +18,13 @@
 --- of overloads; table literals against the expected type (records included); assignments, writes to fields (fixed
 --- unless `mut`) and indexes (views are never written, and an array grows by an append); returns against the declared
 --- list; conditions (booleans or optionals) and the honest `or` and `and`; numeric keys, views and `mut` collections,
---- records and maps; `match` over the types a value may have.
+--- records and maps.
 ---
 --- **Generic calls.** A call of a generic function, an overload among them, instantiates it: each type parameter is
 --- solved from the receiver and the arguments, then from the type the call is expected to return ([`lang.generics`]),
 --- and met against its bound, and the instance is applied as any function is. `pcall`, `xpcall`, `ipairs`, `assert` and
 --- `table.insert` are declarations of this ([`lang/stdlib.d.tl`]); a generic
 --- function is a value of the function types its parameters can be taken from ([`lang.relation`]).
----
---- **`match`.** Each arm tests the value for a type, as `is` does, and takes what the arms before it leave of it: a type no
---- arm takes is `match_missing`, and an arm that takes nothing `match_redundant`.
 ---
 --- **Calls.** A method called through a union of declarations is typed when every member declares it alike once the
 --- receiver is the union, and reported (`not_callable`) otherwise. The last argument of a call may add values (a call
@@ -48,8 +45,8 @@
 --- a record, class or interface from one; it is narrowed by `x ~= nil`, `x == nil` and the truthiness of an optional,
 --- `v is T`, `type(v) == "..."`, a tag compared with a literal (`v.kind == "a"`), a call of a function declared `v is T`,
 --- `not`, `and` and `or` of these, `assert(c)` and a call of a function declared `asserts v is T`, and by a branch
---- that ends its block (`return`, `break`, `continue`, a call of a function declared `never`). `if` and `match` meet
---- the ends of their arms; the locals of `local ok, r = f()` where `f` returns one of several lists (`pcall`, `xpcall`,
+--- that ends its block (`return`, `break`, `continue`, a call of a function declared `never`). an `if` meets
+--- the ends of its arms; the locals of `local ok, r = f()` where `f` returns one of several lists (`pcall`, `xpcall`,
 --- a function declared `(T) | (nil, E)`) are tied, and a test of one (`ok`, `not ok`, `ok == true`, `ok == nil`) narrows the
 --- others to the lists it leaves until a local of the statement is assigned ([`Context.Tie`]); a loop is walked to a fixed point, its head
 --- being where the entry and the back edge meet.
@@ -100,7 +97,6 @@ local type Span = Context.Span
 local base_of = Context.base_of
 local below = Context.below
 local id_key = Context.id_key
-local members_of = Context.members_of
 local nilable = Context.nilable
 local path_key = Context.path_key
 local peel = Ast.peel
@@ -2822,76 +2818,6 @@ local function jump_statement(ctx: Ctx, leaves: boolean)
   ctx.flow = Flow.dead(ctx.flow)
 end
 
---- A `match`: each arm tests the value for a type, as `is` does, and takes what the arms before it leave of the
---- value of that type. An arm that takes nothing is `match_redundant`; the types no arm takes are `match_missing`,
---- unless an arm `| _` takes them. In an arm the name, and the value where it is a place, have the type the arm takes.
-local function match_statement(ctx: Ctx, s: Ast.Match)
-  local value = expr(ctx, s.scrutinee, nil)
-  local p = place_of(ctx, ctx.flow, s.scrutinee)
-  local start = ctx.flow
-  local rest = value
-  local ends: mut {Flow.State} = {}
-  local caught = false
-  for _, arm in ipairs(s.arms) do
-    local pat = arm.pat
-    local kept = rest
-    local leaves = ctx.store.never
-    if pat ~= nil then
-      local tested = ctx.lowered.types[pat.type.id] or ctx.invalid
-      if tested.tag == "invalid" or value.tag == "invalid" then
-        kept, leaves = ctx.invalid, rest
-      elseif rest.tag == "never" or not Operators.testable(ctx, rest, tested) then
-        local had = Operators.testable(ctx, value, tested)
-        kept, leaves = ctx.store.never, rest
-        report(ctx, "match_redundant", pat, if had then "this arm never runs: the arms before it take every " ..
-            tq(ctx, tested) .. " " .. subject(ctx, s.scrutinee) .. " may be" else "this arm never runs: " ..
-            subject(ctx, s.scrutinee) .. " is " .. tq(ctx, value) .. ", and no value of it is " .. tq(ctx, tested) end,
-          "delete the arm, or test a type the arms before it leave" .. (if rest.tag == "never" then "" else " (" ..
-              tq(ctx, rest) .. ")" end), { show(ctx, tested) })
-      else
-        Operators.tested(ctx, pat, pat.type, s.scrutinee, rest, tested, true)
-        kept, leaves = Tests.keep_is(ctx, rest, tested), Tests.drop_is(ctx, rest, tested)
-        if tested.tag == "any" then
-          -- `| any v` takes every value the arms before it leave, as `| _` does.
-          kept, leaves = rest, ctx.store.never
-        end
-      end
-      local name = pat.name
-      if name ~= nil then
-        ctx.vars[name.id] = kept
-        declare_local(ctx, name.id, false)
-      end
-    else
-      -- `| _`: every value the arms before it leave.
-      caught = true
-      if rest.tag == "never" then
-        report(ctx, "match_redundant", arm, "this arm never runs: the arms before it take every value " ..
-            subject(ctx, s.scrutinee) .. " may be", "delete the arm", {})
-      end
-    end
-    ctx.flow = start
-    if p ~= nil and kept.tag ~= "invalid" then
-      ctx.flow = Narrowing.narrowed_flow(start, p, kept)
-    end
-    ctx.walk.block(ctx, arm.body)
-    ends[#ends + 1] = ctx.flow
-    rest = leaves
-  end
-  if not caught and rest.tag ~= "never" and rest.tag ~= "invalid" and value.tag ~= "invalid" then
-    local arms: mut {string} = {}
-    for _, m in ipairs(members_of(ctx.store, rest)) do
-      arms[#arms + 1] = Narrowing.type_arm(ctx, m)
-    end
-    report(ctx, "match_missing", s, "this `match` takes no arm for " .. tq(ctx, rest) .. ", which " ..
-        subject(ctx, s.scrutinee) .. " may be", "add " .. (if #arms == 1 then "the arm " else "the arms " end) ..
-        table.concat(arms, ", ") .. ", or `| _ then ...` for every value the arms leave", { show(ctx, rest) })
-    ends[#ends + 1] = if p ~= nil then Narrowing.narrowed_flow(start, p, rest) else start end
-  end
-  if #ends > 0 then
-    ctx.flow = merge_all(ctx, ends)
-  end
-end
-
 local function stat(ctx: Ctx, s: Ast.Stat)
   if (s.kind == "Local") then
     local_statement(ctx, s)
@@ -2940,8 +2866,6 @@ local function stat(ctx: Ctx, s: Ast.Stat)
     for_numeric(ctx, s)
   elseif (s.kind == "ForIn") then
     for_generic(ctx, s)
-  elseif (s.kind == "Match") then
-    match_statement(ctx, s)
   elseif (s.kind == "Record") or (s.kind == "Interface") or (s.kind == "Class") then
     local decl = ctx.lowered.decls[s.id]
     if decl ~= nil then

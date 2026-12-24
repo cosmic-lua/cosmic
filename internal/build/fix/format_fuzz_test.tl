@@ -74,7 +74,7 @@ local function reached(input: string)
   if input:find("#!", 1, true) == 1 then
     Fuzz.label("shebang")
   end
-  for _, word in ipairs({ "match", "class", "record", "function", "if" }) do
+  for _, word in ipairs({ "class", "record", "function", "if" }) do
     if input:find(word .. " ", 1, true) ~= nil then
       Fuzz.label(word)
     end
@@ -190,7 +190,7 @@ local function fuzz_format_of_a_program_written_with_comments_and_blank_lines_is
     check = function(input: string): boolean, string
       return holds(input, "f.tl")
     end,
-    requires = { "laid", "comment", "blank line", "doc comment", "carriage return", "shebang", "match", "class", "record" },
+    requires = { "laid", "comment", "blank line", "doc comment", "carriage return", "shebang", "class", "record" },
     shares = { laid = 0.5, comment = 0.5 },
   })
 end

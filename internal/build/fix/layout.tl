@@ -17,8 +17,8 @@
 --- it had in the source, moved as the declaration moved. (A record that holds a method is laid out as any code.)
 ---
 --- A line that begins a statement or a member is indented two columns for each body it is in, as
---- [`internal.build.fix.blocks`] counts them, and a word that closes a body (`end`, `else`, `elseif`, `until`, the `|` of a
---- `match` arm) stands level with the construct. Any other line is a continuation, which [`internal.build.fix.continuation`]
+--- [`internal.build.fix.blocks`] counts them, and a word that closes a body (`end`, `else`, `elseif`, `until`)
+--- stands level with the construct. Any other line is a continuation, which [`internal.build.fix.continuation`]
 --- indents from the brackets open where it starts. A type that spans lines keeps the author's spacing: each line
 --- after the first begins at the column it began at in the source, moved as the statement that holds the type
 --- moved (so a type that begins on a continuation line does not move with that line).
@@ -555,7 +555,7 @@ local function laid_out(source: string, placed: Placed, shebang: string?, tokens
     if is_token then
       local block = breaks.constructs[t]
       if block ~= nil and block.shares and not breaks_held(block) then
-        local end_col = if block.bounded and block.inline and block.flat then flat_end(index, block.last) else 0 end
+        local end_col = if block.inline and block.flat then flat_end(index, block.last) else 0 end
         if Breaks.opens(block, end_col) then
           for _, piece in ipairs(block.pieces) do
             forced[piece] = true
