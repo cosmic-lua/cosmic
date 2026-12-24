@@ -346,6 +346,8 @@ local function test_a_webp_that_makes_no_sense_is_refused()
   assert(refusal(empty) == "image: corrupt WebP (its first frame holds no image)")
   -- Nor does a frame take the image or the alpha that stands beside it.
   assert(refusal(webp(vp8x(2, 17, 9) .. anmf(0, 0, 17, 9, "") .. lossless)) == "image: corrupt WebP (its first frame holds no image)")
+  local over = webp(vp8x(2, 17, 9) .. anmf(0, 0, 17, 9, lossless:sub(1, 8)) .. lossless:sub(9))
+  assert(refusal(over) == "image: truncated WebP")
   local alpha = image_fixture.riff("ALPH", "\0" .. string.rep("\7", 153))
   local lossy = WEBP_LOSSY:sub(13)
   assert_gradient(decoded(webp(vp8x(2, 17, 9) .. alpha .. anmf(0, 0, 17, 9, lossy))), 40, false)

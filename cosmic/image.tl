@@ -75,7 +75,8 @@ local record Image
     --- for it. While it is read, a PNG takes 4 to 12 bytes a pixel (8
     --- for 8-bit RGBA), a progressive JPEG up to 16 (1 GiB at the
     --- default), a GIF 4, and a WebP 6 to 9 and 3 MiB more, or up to 14
-    --- where its first frame is smaller than the whole. Not positive raises.
+    --- where its first frame is smaller than the whole, and up to three
+    --- copies of the file. Not positive raises.
     max_pixels?: integer
   end
 
@@ -213,7 +214,7 @@ local function webp_frame(bytes: string, width: integer, height: integer): (Fram
     local length = string.unpack("<I4", bytes, at + 4)
     local body = at + 8
     local after = body + length
-    if after - 1 > #bytes then return refuse("truncated WebP") end
+    if after - 1 > last then return refuse("truncated WebP") end
     if kind == "ANMF" then
       if animated or length < 16 then break end
       animated = true
