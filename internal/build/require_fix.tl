@@ -65,7 +65,7 @@ end
 
 --- The rewrite that adds [`RequireFix.line`] to `chunk`, whose text is `text`: under the requires it begins with, or
 --- before its first statement and the comment that stands on that. Nil for a chunk that has no statement, and where the
---- place lies in a comment or before the `---` lines that begin the file, which are its own.
+--- place lies in a comment or before the comment that begins the file, where that has a `---` line: it is the file's own.
 function RequireFix.rewrite(chunk: Ast.Chunk, text: string, name: string, module: string): Codes.Rewrite?
   local tokens = chunk.tokens
   local line = RequireFix.line(name, module)
@@ -96,7 +96,9 @@ function RequireFix.rewrite(chunk: Ast.Chunk, text: string, name: string, module
     if text:find("^[ \t]*%-%-", before + 1) == nil then break end
     at, y = before + 1, y - 1
   end
-  if in_comment(tokens, first.first, at) or (at == 1 and text:find("^%-%-%-") ~= nil) then
+  local begins = at == 1 or text:sub(1, at - 1):find("^#![^\n]*\n$") ~= nil
+  local own = ("\n" .. text:sub(at, place.offset - 1)):find("\n[ \t]*%-%-%-") ~= nil
+  if in_comment(tokens, first.first, at) or (begins and own) then
     return nil
   end
   return { before = "", after = "", text = line .. "\n\n", place = { y = y, x = 1, offset = at, length = 0 } }

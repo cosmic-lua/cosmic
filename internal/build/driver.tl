@@ -833,18 +833,23 @@ function Driver.new(options: Driver.Options): Driver.Build
   --- The fix of a name that no declaration gives and `module` has: the name the file requires it under, or the require
   --- to add.
   local function required_fix(result: Driver.Outcome, name: string, module: string, e: Scopes.Error): string, Check.Rewrite?
+    -- How many bindings of the file have the name `text`.
+    local function bound(text: string): integer
+      local n = 0
+      for _, var in ipairs(result.scoped.list) do
+        if var.name == text then n = n + 1 end
+      end
+      return n
+    end
     local held = RequireFix.name_of(result.chunk, module, e.offset, e.code == "unknown_type")
     if held ~= nil then
-      local given = 0
-      for _, var in ipairs(result.scoped.list) do
-        if var.name == held then given = given + 1 end
-      end
       -- Where another binding has the name too, it may be the one in scope here.
-      local rewrite: Check.Rewrite? = if given == 1 then { before = "", after = "", text = held } else nil end
+      local rewrite: Check.Rewrite? = if bound(held) == 1 then { before = "", after = "", text = held } else nil end
       return "this file has `" .. module .. "` as `" .. held .. "`: write `" .. held .. "`", rewrite
     end
+    -- A binding of the name further in would hide the new one, which the scopes refuse.
     return "require its module above this use: `" .. RequireFix.line(name, module) .. "`",
-      RequireFix.rewrite(result.chunk, result.source.text, name, module)
+      if bound(name) == 0 then RequireFix.rewrite(result.chunk, result.source.text, name, module) else nil end
   end
 
   --- Tells the program of the bindings of C that `chunk` requires, which is to be lowered.
