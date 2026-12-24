@@ -1,4 +1,5 @@
 local Clock = require("cosmic.clock")
+local Descriptor = require("ci.descriptor")
 local Fs = require("cosmic.fs")
 local sys = require("cosmic.sys")
 local Fixture = require("ci.fixture")
@@ -362,6 +363,6 @@ local function test_the_first_exec_of_a_staged_stub_is_timed_on_macos(tmp: strin
   local line = "launcher cold start: first exec of a new stub " .. table.concat(firsts, ", ") ..
     " ms; second exec " .. table.concat(seconds, ", ") .. " ms"
   if not Fixture.figure("launcher-cold-start", line) then
-    local _, _ = Fs.put(Fs.stderr, line .. "\n")
+    local _, _ = Descriptor.put(Descriptor.stderr, line .. "\n")
   end
 end

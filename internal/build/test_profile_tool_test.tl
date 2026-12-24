@@ -37,7 +37,7 @@ end
 --- Runs `cosmic <words>` in `root`, unsandboxed whatever this run's switch, and returns its exit code and what it
 --- said.
 local function invoke(root: string, output: string, words: {string}): (integer, string)
-  local fd = assert(Fs.open_write(output)):release()
+  local out = assert(Fs.open_write(output))
   local env = Test.environment()
   env["COSMIC_TEST_SANDBOX"] = "0"
   env["COSMIC_VERDICT_CACHE"] = "0"
@@ -48,11 +48,11 @@ local function invoke(root: string, output: string, words: {string}): (integer, 
   env["COSMIC_TEST_TIMEOUT"] = "90"
   env["TMPDIR"] = Fs.dirname(output)
   local started = Test.cosmic(words, {
-    cwd = root, env = env, stdout = fd, stderr = fd,
+    cwd = root, env = env, stdout = out.fd, stderr = out.fd,
     process_group = true, timeout_ns = Clock.seconds(100),
   })
   local result, trouble = Child.run(started.argv, started.options)
-  assert(Fs.close(fd))
+  assert(out:close())
   assert(result ~= nil, trouble)
   return result.code or -1, (assert(Fs.read(output)))
 end

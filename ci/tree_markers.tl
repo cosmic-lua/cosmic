@@ -84,11 +84,11 @@ local docs_marker: Markers.Edit = {
 }
 local fix_marker: Markers.Edit = {
   path = fix_run.path,
-  inserts = { { marker = fix_run, lines = { "  local _, _ = Fs.put(Fs.stdout, \"step8-fix-marker\\n\")" } } },
+  inserts = { { marker = fix_run, lines = { "  local _, _ = Fs.stdout:write(\"step8-fix-marker\\n\")" } } },
 }
 local test_marker: Markers.Edit = {
   path = test_run.path,
-  inserts = { { marker = test_run, lines = { "  local _, _ = Fs.put(Fs.stdout, \"step8-test-marker\\n\")" } } },
+  inserts = { { marker = test_run, lines = { "  local _, _ = Fs.stdout:write(\"step8-test-marker\\n\")" } } },
 }
 
 local function applied(text: string, edit: Markers.Edit): string?, string

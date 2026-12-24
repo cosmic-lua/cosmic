@@ -5,6 +5,7 @@
 --- test stands a call in for takes that call from [`Seams.calls`], and
 --- nothing else is routed through it.
 local Child = require("cosmic.child")
+local Descriptor = require("ci.descriptor")
 local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
 local Fs = require("cosmic.fs")
@@ -55,7 +56,7 @@ local current: Seams.Calls = {
   end,
   fs_status = Fs.status,
   fs_put = function(fd: integer, data: string): boolean, string
-    local wrote, why = Fs.put(fd, data)
+    local wrote, why = Descriptor.put(fd, data)
     if not wrote then return false, tostring(why) end
     return true, ""
   end,

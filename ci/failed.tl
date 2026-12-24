@@ -8,8 +8,8 @@
 ---
 --- For a person, with gh: `export GH_TOKEN=$(gh auth token)`. It reads
 --- GITHUB_REPOSITORY (else cosmic-lua/cosmic) and GITHUB_API_URL too.
+local Descriptor = require("ci.descriptor")
 local Env = require("cosmic.env")
-local Fs = require("cosmic.fs")
 local GithubApi = require("ci.github_api")
 local MainBranch = require("ci.main_branch")
 local FailedJobs = require("ci.failed_jobs")
@@ -213,7 +213,7 @@ function Failed.command(words: {string}, client?: GithubApi.Client): integer
   if repository == "" then repository = "cosmic-lua/cosmic" end
   local id = if #words == 1 then Failed.run_id(words[1]!, repository) else nil end
   if id == nil then
-    local _, _ = Fs.put(Fs.stderr, "driver.tl failed: takes one run of " .. repository ..
+    local _, _ = Descriptor.put(Descriptor.stderr, "driver.tl failed: takes one run of " .. repository ..
         ", by its id or its page's address; it reads the latest attempt\n")
     return 2
   end
@@ -223,10 +223,10 @@ function Failed.command(words: {string}, client?: GithubApi.Client): integer
   if not called then
     -- An assert puts its module and line before what GitHub refused.
     local why = tostring(answer):gsub("^[%w_.]+:%d+: ", "")
-    local _, _ = Fs.put(Fs.stderr, "driver.tl failed: " .. why .. "\n")
+    local _, _ = Descriptor.put(Descriptor.stderr, "driver.tl failed: " .. why .. "\n")
     return 1
   end
-  assert(Fs.put(Fs.stdout, answer))
+  assert(Descriptor.put(Descriptor.stdout, answer))
   return 0
 end
 

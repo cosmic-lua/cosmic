@@ -16,6 +16,7 @@
 --- Without it main's suites stand only on what main saved before, as they do
 --- where no train tested the commit. So a lookup that fails names no run, and
 --- fails no job.
+local Descriptor = require("ci.descriptor")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local GithubApi = require("ci.github_api")
@@ -229,7 +230,7 @@ end
 function Carry.join_step(argv: {string}, step: StepEnv.Step): integer
   local leg, sha, dir = argv[1], argv[2], argv[3]
   if leg == nil or sha == nil or dir == nil or #argv ~= 3 then
-    local _, _ = Fs.put(Fs.stderr, "carry-join: name the leg, the commit and the directory its artifacts are in\n")
+    local _, _ = Descriptor.put(Descriptor.stderr, "carry-join: name the leg, the commit and the directory its artifacts are in\n")
     return 2
   end
   local joined, why = Carry.join(leg, sha, dir)

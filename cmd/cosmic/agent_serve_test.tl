@@ -441,14 +441,14 @@ end
 --- A session that tells a prompt back as a message, as rpc does, and ends with 40 at a command after it, 41 where the
 --- prompt did not come whole.
 test_child.register("echo", function(args: {string}): integer
-  local lines = Stream.lines(Stream.from_fd(Fs.stdin), 2 * Serve.MAX_COMMAND)
-  assert(Fs.put(Fs.stdout, '{"type":"session","id":1}\n'))
+  local lines = Stream.lines(Stream.from_fd(Fs.stdin.fd), 2 * Serve.MAX_COMMAND)
+  assert(Fs.stdout:write('{"type":"session","id":1}\n'))
   local line = lines:next()
   if not line is string then return 41 end
   local files = Json.array_of(assert(Json.decode_object(line))["attachments"]) or {}
   local file = files[1]
   if not file is string or #file ~= tonumber(args[1]) then return 41 end
-  assert(Fs.put(Fs.stdout, '{"type":"message","message":{"role":"user","content":[{"type":"image","source":{"data":"' ..
+  assert(Fs.stdout:write('{"type":"message","message":{"role":"user","content":[{"type":"image","source":{"data":"' ..
       file .. '"}}]}}\n'))
   return if lines:next() is string then 40 else 41 end
 end)

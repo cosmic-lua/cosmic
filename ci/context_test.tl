@@ -1,4 +1,5 @@
 local Context = require("ci.context")
+local Descriptor = require("ci.descriptor")
 local Fs = require("cosmic.fs")
 local Seams = require("ci.seams")
 
@@ -63,7 +64,7 @@ local function test_summary_without_a_file_writes_stdout()
   local calls: Count = { value = 0 }
   seams.fs_put = function(fd: integer, text: string): boolean, string
     calls.value = calls.value + 1
-    assert(fd == Fs.stdout and text == "summary\n")
+    assert(fd == Descriptor.stdout and text == "summary\n")
     return true, ""
   end
   local ok, why = summarize("", "summary\n")

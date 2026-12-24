@@ -328,12 +328,12 @@ local function test_second(tmp: string) hold(tmp) end
     return count
   end
   local output = tmp .. "/interrupted.out"
-  local fd = assert(Fs.open_write(output)):release()
+  local opened = assert(Fs.open_write(output))
   local interrupted = Test.cosmic(
     { "test", "--jobs", "2", "--timeout", "60", "suite/held_test.tl" },
-    { timeout_ns = Child.FOREVER, cwd = root, env = env, stdout = fd, stderr = fd, process_group = true })
+    { timeout_ns = Child.FOREVER, cwd = root, env = env, stdout = opened.fd, stderr = opened.fd, process_group = true })
   local runner, trouble = Child.start(interrupted.argv, interrupted.options)
-  assert(Fs.close(fd))
+  assert(opened:close())
   local handle <close> = assert(runner, trouble)
   local deadline = Clock.monotonic_ns() + Clock.seconds(30)
   while held() < 2 do

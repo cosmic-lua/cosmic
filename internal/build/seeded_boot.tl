@@ -51,6 +51,7 @@
 local Child = require("cosmic.child")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
+local Log = require("cosmic.log")
 local Proc = require("cosmic.proc")
 local sys = require("cosmic.sys")
 
@@ -96,7 +97,7 @@ SeededBoot.records = "1\t1\trelease\tx86_64-linux-musl\tLinux\tx86_64\n" ..
 local repository <const> = "cosmic-lua/cosmic"
 
 local function say(text: string)
-  local _, _ = Fs.put(Fs.stderr, "seeded boot: " .. text .. "\n")
+  Log.new("seeded boot"):complain(text)
 end
 
 --- The target of this host among `records`, or nil.

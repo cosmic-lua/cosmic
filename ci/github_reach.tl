@@ -1,7 +1,7 @@
 --- `driver.tl github-reach`: whether the pinned driver reaches GitHub's API
 --- at all. ci.yml runs it on a pull request that moves the driver's pin.
+local Descriptor = require("ci.descriptor")
 local Env = require("cosmic.env")
-local Fs = require("cosmic.fs")
 local GithubApi = require("ci.github_api")
 local StepEnv = require("ci.step_env")
 
@@ -28,7 +28,7 @@ function GithubReach.command(_argv: {string}): integer
   local env = Env.all()
   local client, why = GithubApi.live(env)
   if client == nil then
-    local _, _ = Fs.put(Fs.stderr, "github-reach: " .. why .. "\n")
+    local _, _ = Descriptor.put(Descriptor.stderr, "github-reach: " .. why .. "\n")
     return 1
   end
   return GithubReach.reach(client, StepEnv.live(env))

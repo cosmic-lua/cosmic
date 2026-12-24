@@ -175,7 +175,7 @@ local function test_the_harness_holds_what_a_worker_runs_and_what_keys_it()
     "internal.build.test_report", "internal.build.schema", "internal.build.importer", "internal.build.syntax_analyzer", "cosmic.removed",
     "cosmic.sqlite", "cosmic.sys", "internal.build.test", "internal.build.test_state" }
   -- Each module's bytecode names what it requires, as a require by
-  -- value leaves the name among its constants ([`test_key.value_imports`]).
+  -- value leaves the name among its constants ([`test_key.type_only_imports`]).
   local named_in: mut {string:string} = {}
   for _, row in ipairs(imports) do
     named_in[support.nth(row, 1)] = (named_in[support.nth(row, 1)] or "") .. " " .. support.nth(row, 2)
@@ -355,8 +355,8 @@ local function test_coverage_is_kept_for_the_newest_ten_runs_only()
   end
   for run = 1, 13 do
     assert(db:exec("INSERT INTO test_runs (ran_at_ns) VALUES (" .. tostring(run) .. ")"))
-    assert(db:exec("INSERT INTO coverage (ran_at_ns, path, line, hit) VALUES (" .. tostring(run) ..
-        ", 'a', 1, 1), (" .. tostring(run) .. ", 'a', 2, 0)"))
+    assert(db:exec("INSERT INTO coverage_modules (ran_at_ns, path, lines, hit) VALUES (" .. tostring(run) ..
+        ", 'a', '1 2', CAST('10' AS BLOB))"))
   end
   assert(test.prune_history(db, 100))
   local kept = assert(assert(db:rows(
