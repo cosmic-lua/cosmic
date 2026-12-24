@@ -908,10 +908,10 @@ local function test_a_fix_shows_the_whole_of_what_to_write()
   local other = first_error("local function f(s: string?)\n  table.insert(s, 1)\nend\nprint(f)\n", "overload_none").fix
   assert(not has(other, "may be nil"), other)
   -- What no test narrows is bound first, and a value with no type from its place gets one.
-  local count = "local function count(): integer?\n  return nil\nend\n"
-  local bound = first_error(count .. "local n: integer | boolean = count() or \"none\"\nprint(n)\n", "or_mix").fix
-  assert(has(bound, "(`local v = count()`) and write the test: `if v ~= nil then v else \"none\" end`"), bound)
-  assert(Programs.codes(Programs.run(count .. "local v = count()\nlocal n: integer | string = if v ~= nil then v else \"none\" end\nprint(n)\n")) == "")
+  local count = "local function count(): integer?\n  return nil\nend\nlocal enum Color \"red\" \"blue\" end\n"
+  local bound = first_error(count .. "local n: integer | Color = count() or \"red\"\nprint(n)\n", "or_mix").fix
+  assert(has(bound, "(`local v = count()`) and write the test: `if v ~= nil then v else \"red\" end`"), bound)
+  assert(Programs.codes(Programs.run(count .. "local v = count()\nlocal n: integer | Color = if v ~= nil then v else \"red\" end\nprint(n)\n")) == "")
   local printed = first_error(count .. "local n = count()\nprint(n or \"none\")\n", "or_mix").fix
   local typed = printed:match("write the test: `(.*)`$") or ""
   assert(has(typed, "local w: ") and Programs.codes(Programs.run(count .. "local n = count()\n" .. typed .. "\nprint(w)\n")) == "", printed)
@@ -3996,15 +3996,21 @@ end
 local function test_a_default_of_another_type_stands_where_both_are_wanted()
   local head = "local record Null end\nlocal NULL: Null = {}\nlocal type Value = string | integer | Null\n" ..
     "local function take(v: Value, ...: Value) print(v, ...) end\nlocal function list(vs: {Value}) print(#vs) end\n" ..
-    "local function find(): integer?\n  return nil\nend\n"
+    "local function find(): integer?\n  return nil\nend\nlocal function numbers(): {integer} return { 7 } end\n" ..
+    "local function counts(): {string: integer} return { a = 1 } end\nlocal function one(n: integer): integer return n end\n"
+  local given = "s: string?, xs: {string}?, m: {string: string}?, named: (function(integer): string)?"
   for _, body in ipairs({
       "local v: Value = s or NULL\n  print(v)", "take(s or NULL)", "take(1, 2, s or NULL)", "list({ s or NULL, 2 })",
       "local v: Value\n  v = s or NULL\n  print(v)", "local m: {string: Value} = { a = s or NULL }\n  print(m)",
       "local r: {v: Value} = { v = (s or NULL) }\n  print(r)", "take(find() or \"none\")",
       "local v: string | integer | nil = s or find()\n  print(v)",
       "local g = function(): Value\n    return s or NULL\n  end\n  print(g)",
+      -- What is wanted is what is then read: a list of either, not a list of one or of the other.
+      "local v: {string | integer} = xs or numbers()\n  print(v[1], #v)\n  for _, x in ipairs(v) do print(x) end",
+      "local v: {string: string | integer} = m or counts()\n  print(v[\"a\"])\n  for k, x in pairs(v) do print(k, x) end",
+      "local v: function(integer): integer | string = named or one\n  print(v(2))",
   }) do
-    local taken = Programs.codes(Programs.run(head .. "local function f(s: string?)\n  " .. body .. "\nend\nprint(f)\n"))
+    local taken = Programs.codes(Programs.run(head .. "local function f(" .. given .. ")\n  " .. body .. "\nend\nprint(f)\n"))
     assert(taken == "", taken .. " of " .. body)
   end
   -- With no type wanted, with one that takes one side alone, or where the left may be false, it is refused.
@@ -4025,7 +4031,7 @@ local function test_a_default_of_another_type_stands_where_both_are_wanted()
         case.body .. "\nend\nprint(f)\n", case.code)
   end
   -- The value is what the place is then narrowed to: no nil, where the default has none.
-  assert(Programs.codes(Programs.run(head .. "local function f(s: string?): string | Null\n  local v: Value? = s or NULL\n" ..
+  assert(Programs.codes(Programs.run(head .. "local function f(s: string?): Value\n  local v: Value? = s or NULL\n" ..
       "  return v\nend\nprint(f)\n")) == "")
 end
 

@@ -335,7 +335,8 @@ function Operators.disjunction(ctx: Ctx, node: Ast.Binary, left: Type, expected:
     -- No common type, but the position may take each: the left is never false, so the `or` replaces nil alone.
     if expected ~= nil and expected.tag ~= "any" and not Types.may_be_false(kept) and
         Context.accepts(ctx, kept, expected) and Context.accepts(ctx, right, expected) then
-      return store:union({ kept, right })
+      -- The type wanted, as an `if` answers: a `{string | integer}` is read where a `{string} | {integer}` is not.
+      return if nilable(right) then expected else store:non_nil(expected) end
     end
     -- The test narrows a place alone, and the value of an `if` whose arms differ needs a type from where it stands.
     local text, bind = text_of(ctx, node.left), ""
