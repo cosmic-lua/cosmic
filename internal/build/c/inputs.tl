@@ -155,6 +155,14 @@ local function resolved(reader: inputs.Reader, from: string, name: string, quote
   return nil
 end
 
+--- Whether the `#` at `at` of `text` is in a line that is a `//` comment, and so is no directive. A line with a `*/` ahead
+--- of the `#` is not taken for one: it can end a block comment, with a directive after it. A lone carriage return ends a line, as it does for clang.
+local function commented(text: string, at: integer): boolean
+  local start = at
+  while start > 1 and text:find("^[\r\n]", start - 1) == nil do start = start - 1 end
+  return text:find("^[ \t]*//", start) ~= nil and text:sub(start, at):find("*/", 1, true) == nil
+end
+
 --- How many times `text` holds `word` as written.
 local function count_of(text: string, word: string): integer
   local n, from = 0, 1
@@ -189,7 +197,8 @@ local function read_header(reader: inputs.Reader, path: string): inputs.Header
   if text:find("\\\n", 1, true) ~= nil or text:find("\\\r", 1, true) ~= nil then
     joined = text:gsub("\\\r?\n", "")
   end
-  -- Each `#` of the text, wherever it is: a directive, or a word of a comment or a string, which can only add to what is read.
+  -- Each `#` of the text, but one of a `//` line: a directive, or a word of a comment or a string, which can only add to
+  -- what is read, or leave the file with no key.
   local from = 1
   while true do
     local hash = joined:find("#", from, true)
@@ -198,7 +207,9 @@ local function read_header(reader: inputs.Reader, path: string): inputs.Header
     end
     from = hash + 1
     local word, after = joined:match("^[ \t]*([%a_]*)()", from)
-    if word == "" then
+    if commented(joined, hash) then
+      -- What a comment says of an include or a define is no input of the compile.
+    elseif word == "" then
       if joined:find("^[ \t]*/[/*]", from) ~= nil then
         return unreadable_header()
       end
