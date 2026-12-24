@@ -96,6 +96,8 @@ int cosmic_sys_getgid (lua_State *L) { lua_pushinteger(L, (lua_Integer)getgid())
 int cosmic_sys_getegid (lua_State *L) { lua_pushinteger(L, (lua_Integer)getegid()); return 1; }
 int cosmic_sys_profile_span_open (lua_State *L) { lua_pushinteger(L, 0); return 1; }
 int cosmic_sys_profile_span_close (lua_State *L) { lua_pushboolean(L, 1); return 1; }
+int cosmic_sys_memory_available (lua_State *L) { return cosmic_fail(L, ENOSYS); }
+int cosmic_sys_flock_kind (lua_State *L) { lua_pushliteral(L, "apart"); return 1; }
 int cosmic_sys_cpu_count (lua_State *L) { lua_pushinteger(L, 1); return 1; }
 
 /* A raw module of a file left out: a table whose every field is a function

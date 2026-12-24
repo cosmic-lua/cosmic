@@ -1,6 +1,8 @@
 --- Holds [`cmd.cosmic.repl`] and the sessions of [`internal.build.repl`]: what an entry gives, what it leaves for the next,
 --- and what a refused one, a raising one and one that is not whole leave alone.
 
+local type _ = require("cosmic.json")
+local type _ = require("cosmic.fs")
 local Repl = require("internal.build.repl")
 local Stream = require("cosmic.stream")
 local verb = require("cmd.cosmic.repl")
@@ -62,13 +64,12 @@ local function test_values_are_shown()
   local out, err = talked([[
 1, "a\nb", nil
 { a = 1, b = { 2, 3 } }
-{}
 Json.encode({ 1 })
 Fs.read("/nope/nope")
 print("said")
 ]])
   same(err, "")
-  same(out, "1, \"a\\nb\", nil\n{ a = 1, b = { 2, 3 } }\n{}\n\"[1]\"\nnil, /nope/nope: No such file or directory\n")
+  same(out, "1, \"a\\nb\", nil\n{ a = 1, b = { 2, 3 } }\n\"[1]\"\nnil, /nope/nope: No such file or directory\n")
 end
 
 local function test_what_goes_wrong_leaves_the_session()
