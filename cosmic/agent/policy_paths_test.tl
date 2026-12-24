@@ -507,7 +507,8 @@ local function test_the_session_holds_what_its_tools_and_servers_have()
   local note = kept .. "/note.md"
   assert(Fs.write(note, "rules"))
   local tools = assert(Policy.of(work, { mode = "write", network = false, grants = {} }))
-  local server: Sandbox.Policy = { grants = { { path = served, letters = "r" }, { connect = "mcp.test:443" } } }
+  local server: Sandbox.Policy = { grants = { { path = served, letters = "r" }, { connect = "mcp.test:443" },
+    { credential = "SERVER_TOKEN", host = "held.test" } } }
   local p = assert(Policy.session(tools, { work = work, keeps = { kept }, reads = { note }, connect = { "api.test:443" },
     env = { "HOME" }, servers = { server } }))
   assert(allows(p, work .. "/a.txt", "rwc"))
@@ -516,7 +517,9 @@ local function test_the_session_holds_what_its_tools_and_servers_have()
   assert(allows(p, served .. "/x", "r"))
   assert(not allows(p, served .. "/x", "w"), "a server's read grant stays a read")
   local connect = table.concat(Sandbox.connects(p), " ")
-  assert(connect:find("api.test:443", 1, true) and connect:find("mcp.test:443", 1, true), connect)
+  assert(connect:find("api.test:443", 1, true) and connect:find("mcp.test:443", 1, true) and
+      connect:find("held.test:443", 1, true), connect)
+  assert(#Sandbox.credentials(p) == 0, "the session is given the value, which the server is not")
   local calls = table.concat(Sandbox.calls(p), " ")
   for _, promise in ipairs({ "fork", "nest", "jit", "fattr" }) do
     assert(calls:find(promise, 1, true), promise .. " is not in " .. calls)
