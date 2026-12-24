@@ -1134,10 +1134,22 @@ local KNOWN_EXTENSIONS: {string:boolean} = {
 -- ignore rules
 ------------------------------------------------------------------
 
+--- At most `most` bytes of the file at `path`, a link followed: nil where no regular file is there or it cannot be read.
+--- A worktree holds what others put there: a FIFO is not waited for, as [`Fs.read`] would.
+local function file_text(path: string, most: integer): string?
+  local real, _ = sys.realpath(path)
+  if real == nil then return nil end
+  local dir, _ = Fs.dir(Fs.dirname(real))
+  if dir == nil then return nil end
+  local text, _ = dir:read(Fs.basename(real), most)
+  dir:close()
+  return text
+end
+
 --- The text of the small file at `path` that a repository keeps one line in, with no space at its end: nil for one
 --- that cannot be read, that is empty, or that is longer than a path or a ref with its words can be.
 local function small_line(path: string): string?
-  local text, _ = Fs.read(path, 8193)
+  local text = file_text(path, 8193)
   if text == nil or #text > 8192 then return nil end
   return text:match("^.*%S")
 end
@@ -1160,7 +1172,7 @@ end
 
 --- What the packed-refs file in `common` gives the ref `ref`, or nil.
 local function packed_oid(common: string, ref: string): string?
-  local packed, _ = Fs.read(common .. "/packed-refs", MAX_OBJECT + 1)
+  local packed = file_text(common .. "/packed-refs", MAX_OBJECT + 1)
   if packed == nil or #packed > MAX_OBJECT then return nil end
   for line in packed:gmatch("[^\n]+") do
     local oid, name = line:match("^(%x+) (.+)$")
@@ -7825,6 +7837,7 @@ local function gitdir_of(dot_git: string): (string | false) | (nil, Failure)
     if head == nil and (herrno == sys.ENOENT or herrno == sys.ENOTDIR) then return false end
     return dot_git
   end
+  if st.kind ~= "file" then return refuse("neither a directory nor a file", dot_git) end
   local text, trouble = Fs.read(dot_git)
   if text == nil then return nil, trouble end
   local target = text:match("^gitdir: (.-)%s*$")
