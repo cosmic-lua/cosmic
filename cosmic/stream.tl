@@ -450,9 +450,8 @@ end
 ---
 ---     local r = Stream.from_string("abcdef", 4)
 ---     assert(r:read() == "abcd" and r:read() == "ef" and r:read() == false)
---- @param s the bytes it reads
---- @param chunk the most bytes a read returns, at least 1; none for no limit
---- @return the reader
+---
+--- `chunk` is the most bytes a read returns, at least 1; none for no limit.
 function Stream.from_string(s: string, chunk?: integer): Stream.Reader
   if chunk ~= nil and chunk < 1 then
     error("stream: from_string's chunk is " .. tostring(chunk) .. ", not at least 1", 2)
@@ -495,7 +494,7 @@ end
 local function release(self: FdReader): (true) | (nil, Failure)
   if self.released or not self.owned then return true end
   self.released = true
-  return Fs.close(self.fd)
+  return Fs.from_fd(self.fd):close()
 end
 
 local class FdReader is Stream.Reader

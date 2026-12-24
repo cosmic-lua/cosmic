@@ -548,7 +548,7 @@ local standard: sql.Output = {
     return true, ""
   end,
   err = function(line: string)
-    local _, _ = Fs.put(Fs.stderr, line .. "\n")
+    local _, _ = Fs.stderr:write(line .. "\n")
   end,
   summary = function(detail: string)
     local _, _ = logger.summary("sql", detail)
@@ -880,7 +880,7 @@ local function is_database(path: string): boolean
   local opened, _ = Fs.open_read(path)
   if opened == nil then return false end
   local file <close> = opened
-  local head, _ = Fs.take(file.fd, #SQLITE_HEADER)
+  local head, _ = file:read(#SQLITE_HEADER)
   return head == SQLITE_HEADER
 end
 
@@ -1102,13 +1102,11 @@ end
 --- statement read-only against the files, or the database [`sql.source`]
 --- names where there is none, prints its rows, and returns the exit code: 0
 --- when it ran (no rows is not a failure), 5 when a file, the database or
---- the statement failed, 2 for a command line it cannot read.
---- @param argv the command line, `sql` at slot 1
---- @param root the directory whose build directory holds the databases; the working
----   directory when nil
---- @param output where rows, complaints and the summary go; stdout and
----   stderr when nil
---- @param stdin standard input for a file `-`; the process's own ([`bare.stdin`]) when nil
+--- the statement failed, 2 for a command line it cannot read. `argv` is the command line,
+--- `sql` at slot 1. `root` is the directory whose build directory holds the databases; the
+--- working directory when nil. `output` is where rows, complaints and the summary go;
+--- stdout and stderr when nil. `stdin`: standard input for a file `-`; the process's own
+--- ([`bare.stdin`]) when nil.
 function sql.run(argv: {string}, root?: string, output?: sql.Output, stdin?: bare.Stdin): integer
   local started = Clock.monotonic_ns()
   local to = output or standard

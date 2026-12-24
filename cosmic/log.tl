@@ -25,9 +25,9 @@ local record Log
   end
 end
 
---- Writes `text` to `fd`, and returns as a Logger's calls do.
-local function put(fd: integer, text: string): Failure?
-  local wrote, why = Fs.put(fd, text)
+--- Writes `text` to `file`, and returns as a Logger's calls do.
+local function put(file: Fs.File, text: string): Failure?
+  local wrote, why = file:write(text)
   if not wrote then return why end
   return nil
 end
@@ -42,8 +42,6 @@ end
 
 --- A logger whose complaints carry `name`, as a program's own name.
 --- Raises when the name is empty: a complaint must say whose it is.
---- @param name string The program's name
---- @return Logger The logger
 function Log.new(name: string): Log.Logger
   if name == "" then
     error("log: the logger's name is empty", 2)

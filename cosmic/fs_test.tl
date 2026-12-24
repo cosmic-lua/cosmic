@@ -254,16 +254,16 @@ local function test_create_failures_name_the_path_and_stay(tmp: string)
   assert(made == nil and make_trouble.path == missing and make_trouble.errno ~= 0, tostring(make_trouble))
 end
 
-local function test_put_rejects_zero_progress(tmp: string)
+local function test_write_rejects_zero_progress(tmp: string)
   local path = tmp .. "/stream"
-  local fd = assert(Fs.open_write(path)):release()
+  local out = assert(Fs.open_write(path))
   local real_write = sys.write
   sys.write = function(_fd: integer, _data: string): (integer) | (nil, string, integer) -- checked: field_fixed
     return 0
   end
-  local ok, trouble = Fs.put(fd, "data")
+  local ok, trouble = out:write("data")
   sys.write = real_write -- checked: field_fixed
-  assert(Fs.close(fd))
+  assert(out:close())
   assert(not ok and tostring(trouble) == "fs: write made no progress" and trouble.errno == 0)
 end
 
@@ -421,15 +421,15 @@ local function test_symlink_and_set_mtime_answer_a_failure_with_the_path_and_the
   assert(not set and set_why.path == missing and set_why.errno == sys.ENOENT)
 end
 
-local function test_open_and_take_answer_a_failure_with_the_errno(tmp: string)
+local function test_open_and_read_return_a_failure_with_the_errno(tmp: string)
   local missing = tmp .. "/missing"
   local fd, why = Fs.open_read(missing)
   assert(fd == nil and why.errno == sys.ENOENT and why.path == missing, tostring(why))
   local wfd, wwhy = Fs.open_write(tmp .. "/none/file")
   assert(wfd == nil and wwhy.errno == sys.ENOENT and wwhy.path == tmp .. "/none/file", tostring(wwhy))
-  local closed = assert(Fs.open_write(tmp .. "/file")):release()
-  assert(Fs.close(closed))
-  local data, twhy = Fs.take(closed, 1)
+  local closed = assert(Fs.open_write(tmp .. "/file"))
+  assert(closed:close())
+  local data, twhy = closed:read(1)
   assert(data == nil and twhy.errno == sys.EBADF and twhy.path == nil, tostring(twhy))
   assert(tostring(twhy) == twhy.message)
 end
@@ -509,13 +509,13 @@ local function test_chmod_sets_the_bits_stat_reads_back(tmp: string)
   assert(not missing and missing_trouble.path == tmp .. "/missing" and missing_trouble.errno == sys.ENOENT)
 end
 
-local function test_fsync_reports_bad_descriptor(tmp: string)
+local function test_sync_reports_bad_descriptor(tmp: string)
   local path = tmp .. "/file"
-  local fd = assert(Fs.open_write(path)):release()
-  assert(Fs.fsync(fd))
-  assert(Fs.close(fd))
+  local opened = assert(Fs.open_write(path))
+  assert(opened:sync())
+  assert(opened:close())
 
-  local failed, failed_why = Fs.fsync(fd)
+  local failed, failed_why = opened:sync()
   assert(not failed and failed_why.errno == sys.EBADF and failed_why.path == nil, tostring(failed_why))
 end
 
@@ -736,6 +736,49 @@ local function test_read_takes_a_file_in_the_one_read_its_size_asks_for(tmp: str
   sys.read = real_read -- checked: field_fixed
   assert(read == data, trouble)
   assert(file_reads == 2, "one read for the bytes and one for the end, not " .. tostring(file_reads))
+end
+
+--- A name of 255 bytes, the most a file system takes, is written, though no longer name can stand beside it; the
+--- temporary file is gone after it. One byte more is refused before anything is written.
+local function test_a_name_of_the_most_bytes_is_written(tmp: string)
+  local dir = tmp .. "/long"
+  assert(Fs.mkdirs(dir))
+  local longest = ("n"):rep(255)
+  for _, text in ipairs({ "first", "second" }) do
+    assert(Fs.write(dir .. "/" .. longest, text))
+    assert(assert(Fs.read(dir .. "/" .. longest)) == text)
+  end
+  local staged = assert(Fs.create(dir .. "/" .. longest))
+  assert(staged:write("third"))
+  assert(staged:close())
+  assert(Fs.write_new(dir .. "/" .. ("m"):rep(255), "new"))
+  local kept, held = Fs.write_new(dir .. "/" .. longest, "new")
+  assert(kept == nil and held.errno == sys.EEXIST, tostring(held))
+  assert(Fs.read(dir .. "/" .. longest) == "third")
+  local long, why = Fs.create(dir .. "/" .. ("o"):rep(256))
+  assert(long == nil and tostring(why):find("name too long", 1, true) ~= nil, tostring(why))
+  local names = assert(Fs.list(dir))
+  assert(#names == 2 and names[1] == ("m"):rep(255) and names[2] == longest, table.concat(names, " "))
+end
+
+--- A path near the most bytes the system takes is written where its own bytes fit and those of a longer name do not,
+--- and one whose last name is too long is refused before anything is written.
+local function test_a_path_near_the_most_bytes_is_written(tmp: string)
+  local most = if assert(sys.uname()).sysname == "Darwin" then 1023 else 4095 end
+  local dir = assert(sys.realpath(tmp))
+  -- Room for a name of 256 bytes and its slash is left, 10 bytes short of the most.
+  local wanted = most - 10 - 257
+  while #dir < wanted do
+    local left = wanted - #dir
+    dir = dir .. "/" .. ("d"):rep(if left <= 201 then left - 1 else math.min(200, left - 3) end)
+  end
+  assert(#dir == wanted, tostring(#dir))
+  assert(Fs.mkdirs(dir))
+  local path = dir .. "/" .. ("n"):rep(255)
+  assert(Fs.write(path, "text"))
+  assert(Fs.read(path) == "text")
+  local long, why = Fs.create(path .. "n")
+  assert(long == nil and tostring(why):find("name too long", 1, true) ~= nil, tostring(why))
 end
 
 --- `write_new` writes through a temporary neighbor and a move that never replaces: the bytes and
@@ -1278,6 +1321,46 @@ local function test_a_scratch_sweep_removes_a_link_not_its_target(tmp: string)
   assert(table.concat(assert(Fs.list(tmp .. "/parent")), " ") == ".scratch-gate")
 end
 
+--- A File's `read` returns what one read gave, then `false` at the end
+--- as a [`Stream.Reader`] does, and refuses a count that would read as
+--- the end; `write` and `sync` return true.
+local function test_a_file_is_written_synced_and_read_in_pieces(tmp: string)
+  local path = tmp .. "/file"
+  local out <close> = assert(Fs.open_write(path))
+  assert(out:write("abc") == true and out:write("") == true and out:write("de") == true)
+  assert(out:sync() == true)
+  local file <close> = assert(Fs.open_read(path))
+  assert(file:read(4) == "abcd" and file:read(4) == "e")
+  assert(file:read(4) == false and file:read(4) == false, "the end of the file is not false")
+  local ok, why = pcall(function(): boolean
+    local _, _ = file:read(0)
+    return true
+  end)
+  assert(not ok and tostring(why):find("count must be at least 1, got 0", 1, true) ~= nil, tostring(why))
+  local wrote, trouble = file:write("x")
+  assert(wrote == nil and trouble.errno == sys.EBADF, "a file opened to read was written")
+end
+
+--- A read, a write and a sync of a closed File fail, and touch no
+--- descriptor; a File made from a descriptor owns it.
+local function test_a_closed_file_answers_a_failure(tmp: string)
+  local ends = assert(sys.pipe())
+  local reader, writer = Fs.from_fd(ends.reader), Fs.from_fd(ends.writer)
+  assert(writer:write("through") and writer:close())
+  assert(reader:read(64) == "through" and reader:read(64) == false)
+  assert(reader:close() and reader:close())
+  assert(sys.fstat(ends.reader) == nil, "the File left its descriptor open")
+  local file = assert(Fs.open_write(tmp .. "/file"))
+  assert(file:close())
+  local data, read_why = file:read(1)
+  assert(data == nil and read_why.errno == sys.EBADF, tostring(read_why))
+  local wrote, write_why = file:write("x")
+  assert(wrote == nil and write_why.errno == sys.EBADF, tostring(write_why))
+  local synced, sync_why = file:sync()
+  assert(synced == nil and sync_why.errno == sys.EBADF, tostring(sync_why))
+  assert(Fs.stdin.fd == 0 and Fs.stdout.fd == 1 and Fs.stderr.fd == 2)
+end
+
 --- A file Fs.open_read or Fs.open_write opens is closed at the end of a
 --- `<close>` variable's block, and closes once: a second close, or the
 --- block's end after an explicit close, closes no descriptor that
@@ -1288,19 +1371,19 @@ local function test_an_opened_file_closes_once_at_the_end_of_its_block(tmp: stri
   do
     local f <close> = assert(Fs.open_write(path))
     seen = f.fd
-    assert(Fs.put(f.fd, "abc"))
+    assert(f:write("abc"))
   end
-  local _, why = Fs.take(seen, 1)
+  local _, why = Fs.from_fd(seen):read(1)
   assert(why ~= nil and why.errno == sys.EBADF, "the block's end left the descriptor open")
   local r = assert(Fs.open_read(path))
-  assert(Fs.take(r.fd, 3) == "abc")
+  assert(r:read(3) == "abc")
   assert(r:close())
   assert(r.fd == -1)
   -- The number is free again: another open may take it, and a second
   -- close must not close that.
   local other <close> = assert(Fs.open_read(path))
   assert(r:close())
-  assert(Fs.take(other.fd, 3) == "abc", "a second close closed another file's descriptor")
+  assert(other:read(3) == "abc", "a second close closed another file's descriptor")
   -- Nor does a block's end after an explicit close.
   local kept: Fs.File
   do
@@ -1308,15 +1391,15 @@ local function test_an_opened_file_closes_once_at_the_end_of_its_block(tmp: stri
     assert(g:close())
     kept = assert(Fs.open_read(path))
   end
-  assert(Fs.take(kept.fd, 3) == "abc", "the block's end closed another file's descriptor")
+  assert(kept:read(3) == "abc", "the block's end closed another file's descriptor")
   assert(kept:close())
   -- A released descriptor is the caller's: closing the File closes nothing.
   local handed = assert(Fs.open_read(path))
   local fd = handed:release()
   assert(handed.fd == -1)
   assert(handed:close())
-  assert(Fs.take(fd, 3) == "abc", "closing a released File closed its descriptor")
-  assert(Fs.close(fd))
+  assert(Fs.from_fd(fd):read(3) == "abc", "closing a released File closed its descriptor")
+  assert(sys.close(fd))
 end
 
 --- A string read by position gives what `string.sub` gives, and `read_at` counts from 0 and ends at "".

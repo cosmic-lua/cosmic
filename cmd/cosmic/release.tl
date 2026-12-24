@@ -805,8 +805,8 @@ local function run_read(read: verb_spec.Read, to: verb.Io): integer
 end
 
 --- `cosmic release [list | get | pin | launcher] [options]`: returns the exit code, as [`run_read`] says.
---- @param argv the command line, `release` at slot 1
---- @param io where output, complaints and requests go; the process's own when nil
+--- `argv` is the command line, `release` at slot 1. `io` is where output, complaints and requests go; the
+--- process's own when nil.
 function verb.run(argv: {string}, io?: verb.Io): integer
   local to = io or standard
   return verb_spec.run("release", Verb, argv, function(read: verb_spec.Read): integer

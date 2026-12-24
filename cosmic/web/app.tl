@@ -193,8 +193,6 @@ end
 
 --- Compiles `spec` into an app. Raises, naming it, for a route that cannot
 --- be registered ([`Web.router`]).
---- @param spec Types.AppSpec What the app is made of
---- @return Types.App The app
 function App.new(spec: Types.AppSpec): Types.App
   local sink: Types.Sink = spec.sink or Middleware.stderr_sink()
   local hubs: {Types.Closable} = spec.hubs or {}
@@ -349,11 +347,8 @@ local DEV_OFF <const> = "unset COSMIC_WEB_DEV (1 turns development mode on), " .
 --- It raises for more than one of `acme`, `tls` and `tailnet`, for an
 --- option of the wrong shape, and when called in a task of a [`Poll.run`], as
 --- [`Server.serve`] does. What the lifespan, `on_ready` or `on_listen` raises,
---- it raises, once the server has closed.
---- @param app Types.App The app
---- @param opts Types.ServeOptions Where and how
---- @return boolean True once the server has stopped cleanly
---- @return Failure Why it did not serve, or did not stop cleanly
+--- it raises, once the server has closed. Returns true once the server has
+--- stopped cleanly, or nil and why it did not serve, or did not stop cleanly.
 function App.serve(app: Types.App, opts: Types.ServeOptions): (true) | (nil, Failure)
   local given: Server.Options = opts.server or {}
   local sink = assert(app.spec.sink)

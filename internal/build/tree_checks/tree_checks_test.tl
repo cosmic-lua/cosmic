@@ -103,6 +103,9 @@ local function test_a_type_the_api_names_but_does_not_export_is_refused(dir: str
       "to Thing, so a caller can write Thing%.Gone") ~= nil, text)
   assert(support.nth(found, 2):find("^cosmic/thing%.tl:5: cosmic%.thing: Made is named") ~= nil, text)
   assert(support.nth(found, 3):find("^cosmic/thing%.tl:1: cosmic%.thing: Where is named") ~= nil, text)
+  -- A run over some paths asks of those files alone.
+  assert(#tree_docs.unnamed_types(tree(false), { ["cosmic/thing.tl"] = true }) == 3)
+  assert(#tree_docs.unnamed_types(tree(false), { ["cosmic/other.tl"] = true }) == 0)
   found = tree_docs.unnamed_types(tree(true))
   assert(#found == 0, table.concat(found, "\n"))
   local tail = " -- the module\n-- a probe\n\n-- more\n"
@@ -729,6 +732,32 @@ local function test_a_module_building_a_chunk_from_text_outside_the_list_is_refu
       "internal/build/globals_index.tl internal/build/globals_rawget.tl internal/build/globals_spaced.tl " ..
       "internal/build/passed.tl",
     table.concat(found, "\n"))
+end
+
+--- A comment's `@param` or `@return` line is found in a doc comment, a field's and a plain comment, with a space before
+--- the `@` or none; a word of prose, another tag and a line of a string are not.
+local function test_a_doc_tag_line_is_found_in_comments_alone()
+  local written = table.concat({
+    "--- Adds one. An `@param` line is refused.",
+    "--- @param n the number",
+    "---@return the sum",
+    "--- @computes",
+    "local record Box",
+    "  --- @param at the place",
+    "  get: function(at: integer): integer",
+    "end",
+    "-- @return nothing",
+    "local text = [[",
+    "--- @param inside a string",
+    "]]",
+    "return text",
+    "",
+  }, "\n")
+  local lines: mut {string} = {}
+  for _, found in ipairs(tree_readers.doc_tags("one.tl", written)) do
+    lines[#lines + 1] = found:match("^one%.tl:(%d+): .*`@%a+` line") or found
+  end
+  assert(table.concat(lines, " ") == "2 3 6 9", table.concat(lines, "\n"))
 end
 
 --- A file that sends a descriptor is refused unless the list names it: the call and the function taken as a value, by

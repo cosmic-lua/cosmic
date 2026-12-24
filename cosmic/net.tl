@@ -1086,9 +1086,6 @@ end
 ---
 ---     local servers = assert(Net.nameservers())
 ---     local found = assert(Net.resolve("localhost", { servers = servers }))
----
---- @return {Net.Endpoint}|nil The servers
---- @return Failure|nil Why there are none
 function Net.nameservers(): ({Net.Endpoint}) | (nil, Failure)
   local value, why = nameservers_text()
   if value == nil then return nil, Failure.new(why) end
@@ -1432,10 +1429,9 @@ local function receive_listeners_text(channel: integer, opts?: Net.ListenOptions
   return listeners, ""
 end
 
---- @param channel integer The descriptor of the channel's receiving end
---- @param opts? Net.ListenOptions The listeners' options
---- @return {Net.Listener}|nil The listeners
---- @return Failure|nil Why there are none
+--- `channel` is the descriptor of the channel's receiving end. `opts`
+--- are the listeners' options. Returns the listeners, or nil and why
+--- there are none.
 function Net.receive_listeners(channel: integer, opts?: Net.ListenOptions): ({Net.Listener}) | (nil, Failure)
   local value, why = receive_listeners_text(channel, opts)
   if value == nil then return nil, Failure.new(why) end
@@ -1994,11 +1990,6 @@ end
 ---
 ---     local conn = assert(Net.dial("example.com", 443,
 ---       { tls = assert(Tls.client()), timeout_ns = Clock.seconds(10) }))
---- @param host string A host name or a numeric IPv4 or IPv6 address
---- @param port integer The TCP port, 1 to 65535
---- @param opts? Net.DialOptions How to look up, connect and secure
---- @return Net.Conn|nil The connection
---- @return Failure|nil Why there is none
 function Net.dial(host: string, port: integer, opts?: Net.DialOptions): (Net.Conn) | (nil, Failure)
   local o = opts or {}
   local trouble = dial_trouble(host, port, o)
@@ -2150,7 +2141,7 @@ local function report(s: Serving, trouble: string)
     on_error(trouble)
     return
   end
-  local _, _ = Fs.put(Fs.stderr, "net: " .. trouble .. "\n")
+  local _, _ = Fs.stderr:write("net: " .. trouble .. "\n")
 end
 
 --- What a protocol raised, with the stack it raised from, which is gone

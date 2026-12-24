@@ -937,9 +937,9 @@ local spec: {string:boolean | Flags.Option} = {
 --- Runs [`bin/vendor`]'s command line: the words are names, or a tree and
 --- an archive. It takes no options but `--help`, so a word that begins
 --- with "-" is refused (exit 2) rather than read as a name; one that must
---- begin with "-", such as an archive's path, goes after "--".
---- @param argv the words after the script's path
---- @param program this script's own path, to find the repository from
+--- begin with "-", such as an archive's path, goes after "--". `argv` is
+--- the words after the script's path. `program` is this script's own
+--- path, to find the repository from.
 function Vendor.run(argv: {string}, program: string): integer
   local parsed, parse_trouble = Flags.parse(argv, 1, spec)
   if parsed == nil then

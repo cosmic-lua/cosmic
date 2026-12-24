@@ -59,9 +59,8 @@ end
 --- `text` as an origin in one spelling: it must be exactly an origin, with
 --- no userinfo, path, query or fragment. Nil for anything else, for "null"
 --- and for a value a client repeated (the server joins repeated headers with
---- ", ").
---- @param text string An Origin header, or an origin an app lists
---- @return string | nil The origin, "http://example.com:8080"
+--- ", "). `text` is an Origin header, or an origin an app lists. Returns the
+--- origin, "http://example.com:8080".
 function Origin.normalize(text: string): string?
   if #text > MAX_LENGTH then return nil end
   local scheme, authority = text:match("^(%a[%w+.-]*)://([^/?#@%s,]*)$")
@@ -76,10 +75,6 @@ end
 ---
 ---     local set = Origin.set({ "HTTPS://App.example.com:443" }, "allow_origins")
 ---     assert(set["https://app.example.com"] == true)
---- @param list {string} | nil The origins, nil for none
---- @param what string The option's name, for a refusal
---- @param opts SetOptions | nil What it takes besides origins
---- @return {string:boolean} The set
 function Origin.set(list: {string}?, what: string, opts?: Origin.SetOptions): mut {string:boolean}
   local take_any = opts ~= nil and opts.any == true
   local take_null = opts ~= nil and opts.null == true
@@ -104,8 +99,7 @@ end
 
 --- The origin of the URL `text`, which may have a path, a query and a
 --- fragment (a `Referer`); nil where it names none, or carries userinfo.
---- @param text string The URL
---- @return string | nil The origin, in [`Origin.normalize`]'s spelling
+--- Returns the origin, in [`Origin.normalize`]'s spelling.
 function Origin.of_url(text: string): string?
   if #text > 8192 then return nil end
   local scheme, authority = text:match("^(%a[%w+.-]*)://([^/?#]*)")
@@ -115,8 +109,6 @@ end
 
 --- The origin the request was made to: its scheme and `Host` (or the
 --- proxy's, with `trusted_proxy`). Nil where the request named no host.
---- @param req Types.Request The request
---- @return string | nil The origin
 function Origin.of_request(req: Types.Request): string?
   local host = req.host
   if host == nil then return nil end

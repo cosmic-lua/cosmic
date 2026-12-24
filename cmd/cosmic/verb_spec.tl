@@ -115,13 +115,8 @@ end
 --- The line `argv` of the verb `verb` (its name at slot 1), whose options and subcommands `command` names, as
 --- Flags.dispatch reads it. Why it refuses the line is the one wording every verb refuses an option or a
 --- subcommand with ("time: no such command: tme; usage: cosmic time <add|between|convert|now> ..."). Nothing is
---- run.
---- @param verb the verb's name
---- @param command the verb's options and subcommands
---- @param argv the line, the verb's name at slot 1
---- @return why the line is refused, or ""
---- @return what was read; nil where the line is refused or asks for help
---- @return the help the line asks for, or ""
+--- run. Returns why the line is refused, or "", then what was read; nil where the line is refused or asks for
+--- help, then the help the line asks for, or "".
 function verb_spec.read(verb: string, command: Flags.Command, argv: {string}): string, verb_spec.Read?, string
   local read: mut {verb_spec.Read} = {}
   local ran, why = Flags.dispatch(argv, 1, { [verb] = described_only(command, read, {}, argv) }, "cosmic")
@@ -131,14 +126,8 @@ end
 
 --- Runs the line `argv` of the verb `verb` as cmd/cosmic/dispatch.tl does: read by [`verb_spec.read`], then run
 --- by `parsed`; for a verb's `run`, which its tests call with a line of their own. A refused line goes to `err`
---- after "cosmic: " and returns 2; help asked for goes to `out` and returns 0.
---- @param verb the verb's name
---- @param command the verb's options and subcommands
---- @param argv the line, the verb's name at slot 1
---- @param parsed runs what was read
---- @param out where help goes
---- @param err where a refusal goes
---- @return the exit status
+--- after "cosmic: " and returns 2; help asked for goes to `out` and returns 0. `command` is the verb's options
+--- and subcommands. `argv` is the line, the verb's name at slot 1.
 function verb_spec.run(verb: string, command: Flags.Command, argv: {string}, parsed: function(read: verb_spec.Read): integer,
                        out: function(text: string), err: function(line: string)): integer
   local refusal, read, help = verb_spec.read(verb, command, argv)

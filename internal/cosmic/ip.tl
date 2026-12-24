@@ -162,9 +162,8 @@ end
 
 --- The 16 `bytes` of an IPv6 address in RFC 5952's form: lower-case hex
 --- groups without leading zeros, the longest run of two or more zero groups
---- (the first, on a tie) as "::".
---- @param bytes {integer} The sixteen bytes
---- @return string The address text, without brackets
+--- (the first, on a tie) as "::". Returns the address text, without
+--- brackets.
 function Ip.ipv6_text(bytes: {integer}): string
   local all: mut {integer} = {}
   for i = 1, 16, 2 do

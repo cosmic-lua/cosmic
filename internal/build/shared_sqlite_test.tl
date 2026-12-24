@@ -161,6 +161,40 @@ local function test_a_captured_cancellation_stops_the_wal_retry(tmp: string)
   assert(opened:close())
 end
 
+--- The steps of a transaction are kept together, or undone together with the words of the one that failed; one that
+--- does not begin says so, with SQLite's code.
+local function test_a_transaction_keeps_all_its_steps_or_none(tmp: string)
+  local path = tmp .. "/cache.db"
+  local db = assert(shared_sqlite.open(path, prepare, Clock.ms(20)))
+  local function keep(key: string, trouble: string): boolean, string
+    return shared_sqlite.transact(db, function(): boolean, string
+      assert(db:run("INSERT INTO kept (key) VALUES (?1)", { key }))
+      return trouble == "", trouble
+    end)
+  end
+  local function count(): integer return assert(db:one("SELECT count(*) FROM kept")):integer(1) end
+  local kept, why = keep("a", "no room")
+  assert(not kept and why == "no room" and count() == 0, why)
+  assert(keep("a", ""))
+  assert(count() == 1)
+  local holder = assert(Sqlite.open(path, { writable = true }))
+  assert(holder:exec("BEGIN IMMEDIATE"))
+  local begun, held = keep("b", "")
+  assert(not begun and held:find("^begin: .* %(SQLite 5%)$") ~= nil, held)
+  assert(holder:exec("COMMIT"))
+  -- A step that raises undoes the ones before it, and the next transaction can begin.
+  local ran, raised = pcall(function()
+    local _, _ = shared_sqlite.transact(db, function(): boolean, string
+      assert(db:run("INSERT INTO kept (key) VALUES ('c')"))
+      error("broke off", 0)
+    end)
+  end)
+  assert(not ran and tostring(raised):find("broke off", 1, true) ~= nil, tostring(raised))
+  assert(count() == 1 and keep("d", "") and count() == 2)
+  assert(holder:close())
+  assert(db:close())
+end
+
 --- A cache is where its variable names, off where it holds `0`, refused where it names no absolute path, and else
 --- its file in the cache directory; a process the cache is turned off for in its environment finds none.
 local function test_a_caches_variable_moves_it_or_turns_it_off(tmp: string)

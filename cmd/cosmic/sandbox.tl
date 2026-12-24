@@ -150,9 +150,8 @@ end
 --- after the options that is not one, or the word after a `--`; nil when
 --- there is none. An option that takes a value takes the next word, whatever
 --- it is, unless the value is attached (`--grant=x`); [`Flags.parse`] judges
---- the rest. Everything from the program on is the program's own.
---- @param argv the command line, the verb at slot 1
---- @return the program's slot, or nil
+--- the rest. Everything from the program on is the program's own. `argv` is
+--- the command line, the verb at slot 1.
 function verb.program_slot(argv: {string}): integer?
   local slot = 2
   while true do
@@ -192,6 +191,8 @@ local limits <const>: {Limit} = {
   { flag = "--cpu-seconds", field = "cpu_seconds" },
   { flag = "--processes", field = "processes" },
   { flag = "--tmp-bytes", field = "tmp_bytes" },
+  { flag = "--memory-bytes", field = "memory_bytes" },
+  { flag = "--cpu-percent", field = "cpu_percent" },
 }
 
 --- The fields of a policy's `setup` the flags give.
@@ -793,6 +794,14 @@ local function explained(argv: {string}, opts: Child.Options): string?, string
     held[#held + 1] = name .. "=" .. tostring(layers.rlimits[name])
   end
   lines[#lines + 1] = "rlimits: " .. listing(held)
+  local together: mut {string} = {}
+  if layers.memory_bytes ~= nil then
+    together[#together + 1] = "memory_bytes=" .. tostring(layers.memory_bytes)
+  end
+  if layers.cpu_percent ~= nil then
+    together[#together + 1] = "cpu_percent=" .. tostring(layers.cpu_percent)
+  end
+  lines[#lines + 1] = "cgroup: " .. listing(together)
   return table.concat(lines, "\n") .. "\n", ""
 end
 
@@ -1000,9 +1009,7 @@ end
 
 --- Runs the command line `argv`, the verb at slot 1, and returns the
 --- exit status ([`cmd/cosmic/sandbox.tl`]'s head says what each means).
---- @param argv the command line
---- @param io where it complains and starts, or the process's own
---- @return the exit status
+--- `io` is where it complains and starts, or the process's own.
 function verb.run(argv: {string}, io?: verb.Io): integer
   -- The directory a sealed database was written in, removed whatever the
   -- run's end.

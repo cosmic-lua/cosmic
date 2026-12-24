@@ -112,7 +112,7 @@ of [`doc/c.md`]. Read it before writing C.
 
 ## bootstrap
 
-[`bin/zig`], [`bin/vendor`] and [`bin/verify-codesign`] run on the release
+[`bin/zig`], [`bin/vendor`], [`bin/verify-codesign`] and [`bin/wuffs-parsers`] run on the release
 [`ci/cosmic-driver.pin`] names, not on the tree, so a change reaches them
 only once the pin moves (`COSMIC_BOOTSTRAP=<path>` runs another cosmic). A
 change that moves the pin takes up the TODOs it unblocks: `bin/cosmic todos list
@@ -121,6 +121,7 @@ change that moves the pin takes up the TODOs it unblocks: `bin/cosmic todos list
 [`bin/cosmic`]: bin/cosmic
 [`bin/vendor`]: bin/vendor
 [`bin/verify-codesign`]: bin/verify-codesign
+[`bin/wuffs-parsers`]: bin/wuffs-parsers
 [`bin/zig`]: bin/zig
 [`ci/cosmic-driver.pin`]: ci/cosmic-driver.pin
 [`ci/README.md`]: ci/README.md

@@ -47,7 +47,7 @@
 --- run. `--min PCT` and `--min-file PCT` hold a whole run to a floor, for
 --- the tree and for each file. A run below the floor fails (status 1) and
 --- names what fell short. Each run writes its line coverage to the
---- `coverage` table of build.db, which `cosmic sql --build` reads.
+--- `coverage` view of build.db, which `cosmic sql --build` reads.
 ---
 --- A test function is given a fresh directory, `<scratch>/tmp`. TMPDIR is
 --- its scratch directory, `<scratch>`, so [`Fs.mkdtemp`] makes a sibling of
@@ -135,7 +135,7 @@ local command: Flags.Command = {
         "at FUZZ_ITERS 10000 and FUZZ_SECONDS 120 unless the " ..
         "environment says (cosmic docs cosmic.fuzz)" },
     ["--rounds"] = { value = "n", integer = { min = 1, max = 1000 }, about = "with --bench: the batches timed of " ..
-        "each bench (default 6, the fewest a stored round needs for --against); with --against: its rounds (default 20)" },
+        "each bench (default 6); with --against: its rounds (default 20)" },
     ["--target-ms"] = { value = "ms", integer = { min = 1, max = 60000 }, default = "50", about = "with --bench: " ..
         "the least length of one batch; its n grows until a batch takes it" },
     ["--json"] = { about = "with --bench: print one JSON object per bench, a line each, in place of the table; " ..
@@ -146,8 +146,7 @@ local command: Flags.Command = {
         "alternating, and say of each whether the new is faster, slower or the same (20 rounds unless --rounds " ..
         "says, at least 6). The old side is a checkout of cosmic or a commit of this checkout's repository " ..
         "(written into the build directory's against/), which runs in its own checkout with its own tool as this " ..
-        "one runs here; a round the results store keeps (bench-<ns>, or bench-<ns>:<arm>), against which only " ..
-        "this cosmic runs, timed as the round was, its samples setting the rounds; or, for a project, a " ..
+        "one runs here; or, for a project, a " ..
         "binary, each binary running its own copy of the chosen test " ..
         "files outside the checkout" },
     ["--binary"] = { moved = "the new side is the cosmic that runs the command: run that one" },

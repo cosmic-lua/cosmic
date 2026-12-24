@@ -36,9 +36,8 @@ local function handler(): Types.Handler
   return built
 end
 
---- The response to `req` where it is under `/_web/`, else nil.
---- @param req Types.Request The request
---- @return Types.Response | nil The reply, or nil for a path that is not ours
+--- The response to `req` where it is under `/_web/`, else nil. Returns the
+--- reply, or nil for a path that is not ours.
 function Builtin.handle(req: Types.Request): Types.Response?
   if req.segments[1] ~= PREFIX then return nil end
   req.mount_path = "/" .. PREFIX

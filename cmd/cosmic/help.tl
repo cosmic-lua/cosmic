@@ -91,8 +91,6 @@ end
 --- Falls back to naming the lookup that failed, rather than silently
 --- dropping a verb from its own help, if a verb module's database row
 --- is ever missing.
---- @param verbs the verbs to print
---- @return each verb's text, by verb
 local function verb_help(verbs: {string}): {string: string}
   local link_text = require("internal.cosmic.link_text")
   local out: mut {string: string} = {}
@@ -175,10 +173,9 @@ those up is the author's judgement, not the tool's.]]
 
 --- What each verb's own text says of its command line, after its
 --- options: how it ends, from the verb's spec
---- (cmd/cosmic/verb_spec.tl) and wrapped here.
---- @param verb the verb's name
---- @param spec the verb's spec, or nil for a verb that has none (a file
----   run, `--standalone`, `-e`, `--version`)
+--- (cmd/cosmic/verb_spec.tl) and wrapped here. `spec` is the verb's
+--- spec, or nil for a verb that has none (a file run, `--standalone`,
+--- `-e`, `--version`).
 local function spec_notes(verb: string, spec: verb_spec.Spec?): string
   if spec == nil then
     return reflow.wrapped("Prints only what its program prints, and exits with what it returns, " ..
@@ -216,9 +213,9 @@ local function spec_for(verb: string): verb_spec.Spec?
 end
 
 --- The text of `cosmic help <verb>`: the verb's docs, its options, then
---- what its spec says of its command line.
---- @param spec the verb's spec ([`spec_for`])
---- @param docs the verb's own text if already read ([`verb_help`])
+--- what its spec says of its command line. `spec` is the verb's spec
+--- ([`spec_for`]). `docs` is the verb's own text if already read
+--- ([`verb_help`]).
 local function verb_text(verb: string, spec: verb_spec.Spec?, docs?: string): string
   local text = docs or verb_help({ verb })[verb]
   assert(text, "verb_help answers each verb it is asked")
@@ -293,10 +290,9 @@ end
 local help_usage <const> = "; usage: cosmic help [verb | exit | <verb> <subcommand>...]"
 
 --- `cosmic help [verb | exit]`: the index, or one verb's full text, or the
---- exit codes, with no summary after it.
---- @param asked the verb `cosmic <verb> --help` asked about, or nil to
----   read the words after `help` itself
---- @param asked_subs the words of the verb's subcommand `cosmic <verb> <sub>... --help` asked about, if any
+--- exit codes, with no summary after it. `asked` is the verb `cosmic <verb> --help` asked about, or nil to
+--- read the words after `help` itself. `asked_subs` are the words of the verb's subcommand `cosmic <verb>
+--- <sub>... --help` asked about, if any.
 function help.page(argv: {string}, asked: string?, asked_subs?: {string}): integer
   local verb_list = require("cmd.cosmic.verb_list")
   -- Cache maintenance must remain usable when this directory's candidate

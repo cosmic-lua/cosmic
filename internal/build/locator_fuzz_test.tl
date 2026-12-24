@@ -124,10 +124,10 @@ local function fuzz_a_corrupt_host_program_is_refused_by_name(tmp: string): Fuzz
     local fd = opened()
     local called, failure = pcall(function(): boolean
       assert(sys.lseek(fd, #tail.prefix, sys.SEEK_SET))
-      assert(Fs.put(fd, rest))
+      assert(Fs.from_fd(fd):write(rest))
       return (assert(sys.ftruncate(fd, #tail.prefix + #rest)))
     end)
-    assert(Fs.close(fd))
+    assert(sys.close(fd))
     if not called then error(failure) end
   end
   return Fuzz.target({

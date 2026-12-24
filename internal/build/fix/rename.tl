@@ -27,6 +27,7 @@ local Fs = require("cosmic.fs")
 local Lexer = require("lang.lexer")
 local Parser = require("lang.parser")
 local Pipeline = require("internal.build.pipeline")
+local Put = require("internal.build.fix.put")
 local Rewrite = require("lang.rewrite")
 local Types = require("lang.types")
 local Sqlite = require("cosmic.sqlite")
@@ -92,7 +93,7 @@ function Rename.binds(source: string, module: string): boolean
 end
 
 --- The splices of the code on line `y` of `tokens`: each `.old` or `:old` there, by the rule of the module's header.
---- @return string | nil Why the line was left, when it was
+--- Returns why the line was left, when it was.
 local function code_splices(tokens: Lexer.Tokens, y: integer, old: string, new: string, owners: {string: boolean},
                             out: mut {Splice}): string?
   local found: mut {integer} = {}
@@ -632,6 +633,20 @@ local function link_names(entry: Doc.Entry, last: string, bound: {string: boolea
   return names
 end
 
+--- The forms of the member `entry`, its module aside, that name a member the file `file` declares too: written there, such
+--- a form is that member's.
+local function declared_forms(view: Doc.View, entry: Doc.Entry, file: string): ({string: boolean}) | (nil, string)
+  local out: mut {string: boolean} = {}
+  for _, form in ipairs({ entry.symbol, entry.source_symbol }) do
+    local others, trouble = Doc.exact(view, form)
+    if others == nil then return nil, tostring(trouble) end
+    for _, other in ipairs(others) do
+      if other.file == file then out[form] = true end
+    end
+  end
+  return out
+end
+
 --- The member of a type below the renamed one's interface.
 local record Below
   member: Doc.Entry
@@ -807,7 +822,13 @@ function Rename.run(root: string, own: boolean, old: string, new: string): (Rena
       linked[#linked + 1] = y
     end
     table.sort(linked)
-    local names = link_names(entry, last, owners, {})
+    local own_forms: {string: boolean} = {}
+    if file ~= entry.file then
+      local forms, forms_trouble = declared_forms(view, entry, file)
+      if forms == nil then return nil, forms_trouble end
+      own_forms = forms
+    end
+    local names = link_names(entry, last, owners, own_forms)
     for _, one in ipairs(below) do
       local member = one.member
       -- In its own file a shared form names this member.
@@ -821,8 +842,8 @@ function Rename.run(root: string, own: boolean, old: string, new: string): (Rena
     end
     if #splices > 0 then
       count = count + #splices
-      local ok, write_trouble = Fs.write(path, spliced(source, splices))
-      if not ok then return nil, tostring(write_trouble) end
+      local why = Put.over(path, source, spliced(source, splices))
+      if why ~= "" then return nil, why end
       written[#written + 1] = file
     end
   end
@@ -853,8 +874,11 @@ function Rename.run(root: string, own: boolean, old: string, new: string): (Rena
       end
       table.sort(more_files)
       for _, file in ipairs(more_files) do
-        local ok, write_trouble = Fs.write(root .. "/" .. file, more.texts[file]!)
-        if not ok then return nil, tostring(write_trouble) end
+        local path = root .. "/" .. file
+        local was, read_trouble = Fs.read(path)
+        if was == nil then return nil, tostring(read_trouble) end
+        local why = Put.over(path, was, more.texts[file]!)
+        if why ~= "" then return nil, why end
         local seen = false
         for _, w in ipairs(written) do
           if w == file then seen = true end

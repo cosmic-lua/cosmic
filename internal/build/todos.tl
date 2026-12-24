@@ -782,10 +782,9 @@ end
 --- reads what is committed, where another run holds the working
 --- database), blames the files that moved, and searches for `query`
 --- when it is not empty. Returns nil and the exit status when it
---- cannot, having said why.
---- @param root the tree
---- @param query the words to search the TODOs' text for, "" for none
---- @param seen how a test has the check see the running tool ([`reboot.Seen`])
+--- cannot, having said why. `query` is the words to search the TODOs' text
+--- for, "" for none. `seen` is how a test has the check see the running tool
+--- ([`reboot.Seen`]).
 function todos.index(root: string, query: string, seen?: reboot.Seen): (todos.Indexed) | (nil, integer)
   local standing, standing_trouble = reboot.standing(root, seen)
   if standing == nil then

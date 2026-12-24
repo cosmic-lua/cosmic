@@ -1056,7 +1056,7 @@ local function test_a_link_is_not_written(tmp: string)
   local source = assert(Fs.read(link))
   local chunk = assert(SyntaxNode.parse(source, link))
   local done = fix.lay_out_source(link, source, chunk, false, nil)
-  assert(done.state == "linked" and done.why == "not written: " .. link .. " is a link; fix its target", done.why)
+  assert(done.state == "unwritten" and done.why == "not written: " .. link .. " is a link; fix its target", done.why)
   assert(assert(Fs.readlink(link)) == "real.tl", "the link was replaced")
   assert(assert(Fs.read(target)) == "local   x=1\n")
   -- A check says only that it is not laid out.
@@ -1074,7 +1074,7 @@ local function test_a_file_changed_while_being_laid_out_is_not_written(tmp: stri
   local chunk = assert(SyntaxNode.parse(source, file))
   assert(Fs.write(file, "local   x=2\n"))
   local done = fix.lay_out_source(file, source, chunk, false, nil)
-  assert(done.state == "changed" and done.why == "not written: " .. file .. " changed while being laid out", done.why)
+  assert(done.state == "unwritten" and done.why == "not written: " .. file .. " changed since it was read", done.why)
   assert(assert(Fs.read(file)) == "local   x=2\n", "the edit was overwritten")
 end
 

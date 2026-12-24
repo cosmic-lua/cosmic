@@ -612,7 +612,7 @@ local function report(s: Serving, trouble: string)
     on_error(trouble)
     return
   end
-  local _, _ = Fs.put(Fs.stderr, trouble .. "\n")
+  local _, _ = Fs.stderr:write(trouble .. "\n")
 end
 
 --- What a handler raised, with the stack it raised from.
@@ -761,9 +761,8 @@ end
 ---     assert(Server.check({ status = 200, body = "hi" }))
 ---     local ok, why = Server.check({ status = 200, body = "hi", length = 5 })
 ---     assert(not ok and tostring(why):find("Content-Length", 1, true) ~= nil)
---- @param reply Server.Reply The handler's result
---- @param method string | nil The request's method
---- @return true | false True, or nil and a Failure saying why it cannot be sent
+---
+--- Returns true, or nil and a Failure saying why it cannot be sent.
 function Server.check(reply: Server.Reply, method?: string): (true) | (nil, Failure)
   local checked, trouble = checked_reply(reply, method)
   if checked == nil then return nil, trouble end
@@ -772,8 +771,6 @@ end
 
 --- The reason phrase of `status` as the server writes it ("Not Found"),
 --- or "" for a status it does not name.
---- @param status integer An HTTP status
---- @return string Its phrase
 function Server.reason(status: integer): string
   return wire.reason(status)
 end
@@ -808,9 +805,7 @@ local CODINGS <const>: {string} = { "zstd", "gzip" }
 --- client naming `identity` with a weight above every coding's is
 --- given "identity"; one that leaves it unnamed is given a
 --- coding it accepts before it. An empty header accepts identity alone.
---- @param header string | nil The request's Accept-Encoding
---- @param offered {string} | nil The codings the caller can write
---- @return string | nil The coding, "identity", or nil for none
+--- `offered` is the codings the caller can write.
 function Server.encoding(header: string?, offered?: {string}): string?
   local choices = offered or CODINGS
   if header == nil then return "identity" end
@@ -1803,9 +1798,9 @@ end
 ---       assert(got.body == "hi")
 ---     end))
 ---     assert(#said == 0)
---- @param spec the server, as [`Server.serve`] takes it but for those three fields
---- @param fn what runs, in a task of the server's run, once it listens
---- @return what the server passed to `on_error`, in order; nil and a failure where it could not serve
+---
+--- `spec` is the server, as [`Server.serve`] takes it but for those three fields. Returns what the server passed to
+--- `on_error`, in order; nil and a failure where it could not serve.
 function Server.serving(spec: Server.ServeSpec, fn: function(address: Net.Address)): ({string}) | (nil, Failure)
   checked_spec(spec, true)
   local troubles: mut {string} = {}

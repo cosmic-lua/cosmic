@@ -41,7 +41,7 @@ local function test_a_directory_is_prepared_only_once_no_pass_sets_one_aside(tmp
   assert(sys.mkdir(home, 0x1c0))
   local done = home .. "/done"
   local gate = assert(paths.gate(home, "exclusive"))
-  local letting = "local sys, Fs = require('cosmic.sys'), require('cosmic.fs') local _, _ = Fs.put(Fs.stdout, 'up\\n') " ..
+  local letting = "local sys, Fs = require('cosmic.sys'), require('cosmic.fs') local _, _ = Fs.stdout:write('up\\n') " ..
     "local ends = require('cosmic.clock').sleep(200000000) " ..
     "assert(ends and Fs.write('" .. done .. "', '')) " .. "local let_go, _ = sys.flock(0, 'unlock') assert(let_go)"
   -- The lock is of the open file, which the child has for its standard input: its unlock is this process's too.

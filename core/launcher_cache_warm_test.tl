@@ -276,7 +276,7 @@ return function(): integer
   for key, value in pairs(again.env) do by_path[key] = value end
   by_path["COSMIC_PORTABLE_ARTIFACT_FD"] = nil
   by_path["COSMIC_PORTABLE_CORE_FD"] = nil
-  local _, _ = Fs.put(Fs.stdout, start(by_path, {}, "1") .. "\n--\n" .. start(again.env, again.fds, "2"))
+  local _, _ = Fs.stdout:write(start(by_path, {}, "1") .. "\n--\n" .. start(again.env, again.fds, "2"))
   return 0
 end
 ]]))

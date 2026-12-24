@@ -8,8 +8,6 @@ local record test_inputs_fixture
 end
 
 --- An `Effective` holding `files` of the tree and nothing else declared.
---- @param files the files it holds
---- @return the declared inputs
 function test_inputs_fixture.effective(files: {string}): test_inputs.Effective
   local out: test_inputs.Effective = { files = {}, reads = {}, host = {}, env = {}, network = {},
     tool = false, store = false }

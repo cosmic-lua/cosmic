@@ -35,9 +35,6 @@ end
 --- and heads the message, `text` if none or empty. The call counts as a call to `assert`.
 ---
 ---     Equal.equal("a\nb\n", rendered, "the rendered table")
---- @param want the text the test expects
---- @param got the text the code made
---- @param what names what is compared, `text` if none
 function Equal.equal(want: string, got: string, what?: string)
   if want == got then
     assert(true)

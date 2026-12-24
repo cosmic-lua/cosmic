@@ -178,8 +178,8 @@ embed.portable = {
 
 --- The core of the system `name` (`--arch`) that this tool carries, for a host program of that system:
 --- from the prefix a portable program is made of ([`artifact.core_of`]). A tool with no such prefix (a host
---- program, which carries its own core alone) has none to give.
---- @param name a system as [`artifact.systems`] names them, such as linux-aarch64
+--- program, which carries its own core alone) has none to give. `name` is a system as [`artifact.systems`]
+--- names them, such as linux-aarch64.
 function embed.arch_core(name: string): raw_store.Core?, string
   local prefix, trouble = embed.portable.prefix()
   if prefix == nil then
@@ -218,9 +218,9 @@ end
 --- such prefix to give: a program made of it would run on this host only, and
 --- say nothing of it, so it refuses and names the boot that renews it, which
 --- the `build` verb then runs itself where the tool is one that boots
---- ([`reboot.every_core_into`]). `--host` needs no other core.
---- @param prefix what [`artifact.portable_prefix`] returned, or nil
---- @param trouble and why not, where it returned none
+--- ([`reboot.every_core_into`]). `--host` needs no other core. `prefix` is
+--- what [`artifact.portable_prefix`] returned, or nil. `trouble`: and why
+--- not, where it returned none.
 function embed.portable_prefix(prefix: string?, trouble: string): string?, string
   if prefix == nil then return nil, trouble end
   if artifact.host_only(prefix) then
@@ -1196,20 +1196,14 @@ end
 --- (the tool lacks a core, the build directory cannot be made, the tree cannot
 --- be staged) removes nothing, for it says nothing of the programs. Where a
 --- refusal and such a failure meet, the result is the failure, with the refusal
---- named in its text.
---- @param under paths relative to `root` that narrow it to the programs
----   whose `main.tl` is under one; each must hold one. None, or nil, is
----   every program
---- @param roots the roots its executables trust by default, as
----   `cosmic build --roots` names them ([`embed.database`]); nil records
----   none, which is "minimal"
---- @param carried the `built_from` the tool carries, as [`tree.standing`] takes it
---- @param outcome set to `refused` where the whole tree is refused and nothing was written
---- @param out a directory, made when the first executable is written to it, to which each executable is also
----   written under its name
---- @param report filled with the refusals, the programs not made and the executables removed
---- @param arch with `host`, the system whose core the host programs carry ([`embed.arch_core`]) instead of this one's
---- @param stamp what each program's database records as its `commit_stamp` ([`internal.build.commit_stamp`]); nil records none
+--- named in its text. `under`: paths relative to `root` that narrow it to the programs whose `main.tl` is under one;
+--- each must hold one. None, or nil, is every program. `roots` are the roots its executables trust by default, as
+--- `cosmic build --roots` names them ([`embed.database`]); nil records none, which is "minimal". `carried` is the
+--- `built_from` the tool carries, as [`tree.standing`] takes it. `outcome`: set to `refused` where the whole tree is
+--- refused and nothing was written. `out` is a directory, made when the first executable is written to it, to which
+--- each executable is also written under its name. `arch`: with `host`, the system whose core the host programs carry
+--- ([`embed.arch_core`]) instead of this one's. `stamp` is what each program's database records as its `commit_stamp`
+--- ([`internal.build.commit_stamp`]); nil records none.
 function embed.tree(root: string, host?: boolean, under?: {string},
                     roots?: string, carried?: string, outcome?: importer.Outcome, out?: string,
                     report?: embed.Report, arch?: string, stamp?: string): {string}?, string
@@ -1226,8 +1220,8 @@ end
 --- The tool of cosmic's own tree at `root`, as a boot or a rebuild last wrote it in the tree's build directory
 --- ([`internal.build.paths`]): its path, once it is also written to `out/cosmic` where `out` is given. That copy is in no
 --- checkout's build directory, so it is held to no tree ([`tree.own_tool`]): it runs a project as a release does,
---- with the cores the tool carries. Nil and why where there is no tool or the copy cannot be written.
---- @param out a directory, made if missing, to write the copy to
+--- with the cores the tool carries. Nil and why where there is no tool or the copy cannot be written. `out` is a
+--- directory, made if missing, to write the copy to.
 function embed.tree_tool(root: string, out?: string): string?, string
   local tool = build_paths.resolve(root).tool
   local st, stat_trouble = Fs.stat(tool)

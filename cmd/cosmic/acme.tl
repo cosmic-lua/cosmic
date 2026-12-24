@@ -337,9 +337,8 @@ end
 
 --- `cosmic acme <key|issue> ...`: makes a key, or a certificate, and
 --- returns the exit code: 0 ok, 2 a command line it refuses, 5 an
---- issue, a file or a write that failed.
---- @param argv the command line, `acme` at slot 1
---- @param io where files are read and written and requests sent; the process's own when nil
+--- issue, a file or a write that failed. `argv` is the command line, `acme` at slot 1. `io`
+--- is where files are read and written and requests sent; the process's own when nil.
 function verb.run(argv: {string}, io?: verb.Io): integer
   local to = io or standard
   return verb_spec.run("acme", Verb, argv, function(read: verb_spec.Read): integer

@@ -46,10 +46,8 @@ values.
   values. Limits, and what a failure means, stay in Teal.
 
 After an edit of a `.wuffs` file, run
-`bin/cosmic internal/build/write_wuffs_parsers.tl` with Go on `PATH`, and
-commit both files. A build needs no Go. For a new parser, do this before
-`core/NAME.c` and its row in [`core/store.c`] are there: that script runs on
-the core, which does not build until the header is written.
+[`bin/wuffs-parsers`] with Go on `PATH`, and
+commit both files. A build needs no Go.
 [`internal/build/wuffs_parsers_test.tl`] fails where the header was made
 from another text, and CI where it is not what the
 compiler makes ([`.github/scripts/wuffs-parsers.sh`]).
@@ -135,3 +133,5 @@ file on it. [`doc/contributing.md`] lists the rest of the checks.
 [`internal/build/c_functions.tl`]: ../internal/build/c_functions.tl
 [`core/protobuf.wuffs`]: ../core/protobuf.wuffs
 [Wuffs]: https://github.com/google/wuffs
+
+[`bin/wuffs-parsers`]: ../bin/wuffs-parsers

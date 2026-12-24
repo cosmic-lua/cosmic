@@ -84,9 +84,8 @@ local function escape_name(name: string): string, boolean
   return escaped, true
 end
 
---- One sums line for `digest` and `name`.
---- @param digest the hex digest
---- @param name the file's name; `-` for standard input
+--- One sums line for `digest` and `name`. `name` is the file's name;
+--- `-` for standard input.
 function verb.format_line(digest: string, name: string): string
   local escaped, changed = escape_name(name)
   return (if changed then "\\" else "" end) .. digest .. "  " .. escaped
@@ -123,8 +122,6 @@ end
 --- that are not one. Blank lines and lines beginning `#` are skipped. A
 --- digest must be `digest_size` bytes in hex, of either case. Total: any
 --- bytes are a sums file, and a bad line is listed, never raised.
---- @param text the sums file
---- @param digest_size the algorithm's digest size in bytes
 function verb.parse_sums(text: string, digest_size: integer): verb.Sums
   local sums: verb.Sums = { entries = {}, bad = {} }
   local width = digest_size * 2
@@ -409,9 +406,8 @@ end
 --- `cosmic hash [options] [<file>|-]...` and `cosmic hash check [options] <sums>`:
 --- returns the exit code: 0 all well, 1 a check failed, 2 a command line
 --- it refused, 5 a file to hash, a listed file, a sums file, or a write it
---- cannot use.
---- @param argv the command line, `hash` at slot 1
---- @param io where the text is read and written; the process's own when nil
+--- cannot use. `argv` is the command line, `hash` at slot 1. `io` is where the
+--- text is read and written; the process's own when nil.
 function verb.run(argv: {string}, io?: verb.Io): integer
   local to = io or standard
   return verb_spec.run("hash", Verb, argv, function(read: verb_spec.Read): integer
