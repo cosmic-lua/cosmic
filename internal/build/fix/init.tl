@@ -1543,9 +1543,8 @@ local function rename_first(ctx: Fix): integer?
 end
 
 --- Hands the rest of a `--rename` line over to a tool built from the renamed tree, as the next line after an edit by hand
---- does, with `paths` for it to check: this tool's own documentation and code hold the old name. Nil where the tool is no
---- part of what was renamed, as in a project.
---- @return integer | nil The exit code to stop with, else nil
+--- does, with `paths` for it to check: this tool's own documentation and code hold the old name. It returns the exit code to
+--- stop with, or nil to go on: the tool is no part of what was renamed, as in a project.
 local function go_on_rebuilt(ctx: Fix, paths: {string}): integer?
   if not assert(ctx.standing).own or #(ctx.renamed or {}) == 0 then return nil end
   -- This run may have been entered by a rebuild itself, and the tree has moved since.
