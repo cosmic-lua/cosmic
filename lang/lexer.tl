@@ -247,18 +247,17 @@ local record Lexer
   --- `s` as a Lua string literal on one line: `%q`, with a newline written `\n`.
   lua_string: function(s: string): string
 
-  --- Every reserved word, as `keyword` tokens.
+  --- Every reserved word, as `keyword` tokens: those of Lua, so each name of a Lua program is a name here.
   reserved: {string: boolean}
 
   --- Every [`Code`], in the order of its rows: the codes of [`SyntaxCodes.lexer`].
   codes: {Code}
 
-  --- The words the grammar reserves that Lua does not.
-  added: {string}
-
   --- The words that stay names and are read as keywords by the parser where
   --- a declaration begins: `type` is a Lua function and `record` binds 49
-  --- times in the tree, so the lexer gives each an `identifier`.
+  --- times in the tree, so the lexer gives each an `identifier`. So it does
+  --- the other words the grammar adds to Lua's (`continue`, `mut`, `is`,
+  --- `as`, `asserts`, `userdata`), which the parser reads by their place.
   declaration_words: {string}
   --- The words Lua 5.5 reserves, which Lua reads as no name.
   lua_words: {string}
@@ -273,13 +272,8 @@ local lua_words: {string} = {
   "return", "then", "true", "until", "while",
 }
 
-local added_words: {string} = { "continue", "mut", "is", "asserts", "userdata", "as" }
-
 local reserved_set: mut {string: boolean} = {}
 for _, w in ipairs(lua_words) do
-  reserved_set[w] = true
-end
-for _, w in ipairs(added_words) do
   reserved_set[w] = true
 end
 
@@ -978,7 +972,6 @@ for i, r in ipairs(SyntaxCodes.lexer) do
   codes[i] = r.code
 end
 Lexer.codes = codes
-Lexer.added = added_words
 Lexer.lua_words = lua_words
 Lexer.declaration_words = { "record", "interface", "class", "enum", "type" }
 
