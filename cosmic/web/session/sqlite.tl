@@ -473,8 +473,8 @@ end
 --- Revokes the session whose public id is `id` (from [`SessionSqlite.list`]):
 --- "forget this device". Returns how many, 0 or 1. An app checks that the
 --- user may end that session first, as the id is shown, not secret, or
---- passes `subject`, which ends it only where it is that user's. `subject` is
---- only a session of this user ([`Info.subjects`]).
+--- passes `subject`, any of that user's [`Info.subjects`], which ends it
+--- only where it is that user's.
 function SessionSqlite.destroy_id(store: Session.Store, id: string, subject?: string): (integer) | (nil, Failure)
   local b = backing(store)
   local sql, params = scoped(("DELETE FROM %s WHERE public_id = ?1"):format(b.table), { { text = id } }, subject)
@@ -485,9 +485,8 @@ end
 
 --- Gives the session whose public id is `id` the label `text`, or removes
 --- it with "": renaming a device from a list. Returns how many, 0 or 1.
---- Raises for a label [`Handle:label`] refuses. With `subject`, only a
---- session of that user. `subject` is only a session of this user
---- ([`Info.subjects`]).
+--- Raises for a label [`Handle:label`] refuses. With `subject`, any of a
+--- user's [`Info.subjects`], only a session of that user.
 function SessionSqlite.label(store: Session.Store, id: string, text: string, subject?: string): (integer) | (nil, Failure)
   local b = backing(store)
   if type(text) ~= "string" or #text > Session.MAX_LABEL or not utf8.len(text) then

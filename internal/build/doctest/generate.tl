@@ -107,7 +107,7 @@ local shell_special <const> = "|&;<>()$`*?[]{}~"
 --- `"`, `\`, `$` or a backquote, and `\` before any one character
 --- outside quotes. A `#` that begins a word ends the line. Returns nil
 --- for an unclosed quote or a character from `shell_special` outside
---- quotes.
+--- quotes; the second value is why.
 local function words_of(line: string): Split?, string
   local words: mut {string} = {}
   local word: string? = nil

@@ -303,15 +303,13 @@ local function grants(granted: string, path: string): boolean
   return granted == path or (in_proc(granted) and path:sub(1, #granted + 1) == granted .. "/")
 end
 
---- Whether the requirements a policy asks of its host break a rule, and
---- the rule it breaks: a name is one the table does not have (`parse`),
---- is written twice, a `path:` has no `host` grant of the same path (the worker sees
---- what its module grants, not what the runner found), or a `program:` has
---- not the profile "system" and the variable PATH in `env` (the worker runs
---- what its own search list finds), or an `env:` names a variable `env`
---- does not pass (the worker would not see it) or one the runner gives
---- every worker itself (`runner_given`), which no run lacks. `declared` is the names
---- a policy's `requires` holds.
+--- Whether the requirements a policy asks of its host keep the rules, or false and the rule one breaks: a name is one
+--- the table does not have (`parse`), is written twice, a `path:` has no `host` grant of the same path (the worker
+--- sees what its module grants, not what the runner found), or a `program:` has not the profile "system" and the
+--- variable PATH in `env` (the worker runs what its own search list finds), or an `env:` names a variable `env` does
+--- not pass (the worker would not see it) or one the runner gives every worker itself (`runner_given`), which no run
+--- lacks. `declared` is the names a policy's `requires` holds, and
+--- `inputs` the rest of the policy.
 function host_names.check(declared: {string}, inputs: host_names.Inputs): boolean, string
   local seen: mut {string:boolean} = {}
   for _, name in ipairs(declared) do

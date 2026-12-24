@@ -353,7 +353,8 @@ local REASONS <const>: {integer:string} = {
   [503] = "Service Unavailable", [504] = "Gateway Timeout", [505] = "HTTP Version Not Supported",
 }
 
---- The words a status line gives after `status`, "" for one it leaves bare.
+--- The reason phrase a status line gives after `status`, "" for one it
+--- leaves bare.
 function wire.reason(status: integer): string
   return REASONS[status] or ""
 end
