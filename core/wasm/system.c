@@ -8,6 +8,7 @@
 
 #include <fcntl.h>
 #include <poll.h>
+#include <stdarg.h>
 #include <stdatomic.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -147,6 +148,22 @@ pid_t waitpid (pid_t pid, int *status, int options) {
   (void)options;
   errno = ECHILD;
   return -1;
+}
+
+/* SQLite's fcntl. No other process has the files this one was given, and
+ * SQLite keeps the locks of its own connections apart itself, so every
+ * lock on a file is granted. The numbers are the ones SQLite makes up where
+ * WASI's headers have none. */
+enum { SQLITE_GETLK = 12, SQLITE_SETLK = 13, SQLITE_SETLKW = 14 };
+int cosmic_wasm_fcntl (int fd, int operation, ...);
+int cosmic_wasm_fcntl (int fd, int operation, ...) {
+  va_list rest;
+  va_start(rest, operation);
+  int result = 0;
+  if (operation == SQLITE_GETLK) va_arg(rest, struct flock *)->l_type = F_UNLCK;
+  else if (operation != SQLITE_SETLK && operation != SQLITE_SETLKW) result = fcntl(fd, operation, va_arg(rest, int));
+  va_end(rest);
+  return result;
 }
 
 int flock (int fd, int operation) {
