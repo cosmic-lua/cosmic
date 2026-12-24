@@ -49,6 +49,12 @@ local OWN <const>: {string: boolean} = {
   ["set-cookie"] = true, ["te"] = true, ["trailer"] = true, ["transfer-encoding"] = true, ["upgrade"] = true, ["via"] = true,
 }
 
+--- The origin of `parts` as a browser writes it, with no port where it is the scheme's own.
+local function origin_of(parts: Url.Parts): string
+  local usual = if parts.scheme == "https" then 443 else 80 end
+  return Url.origin(parts.scheme, parts.host:lower(), if parts.port ~= usual then parts.port else nil end)
+end
+
 --- `url` with the whole name of the machine or Service it names by its first label, which is the name in its certificate.
 local function whole(node: Tailnet.Node, url: string): (Url.Parts, string) | (nil, Failure)
   local parts, bad = Url.parse(url)
@@ -167,7 +173,7 @@ local class Sites
       local parts, full = whole(node, url)
       if parts == nil then return nil, full end
       url = full
-      local site = Url.origin(parts.scheme, parts.host, parts.port)
+      local site = origin_of(parts)
       local same = from == "" or from == site
       -- Before anything is sent: a page's scripts reach their own site alone, and so does a form.
       if not same and (not ask.page or (method ~= "GET" and method ~= "HEAD")) then
