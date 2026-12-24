@@ -43,7 +43,7 @@ if not begun then
 end
 print("held")
 local hold_ns = %d
-if hold_ns < 0 then local _, _ = Fs.take(Fs.stdin, 1) else local _, _ = Clock.sleep(hold_ns) end
+if hold_ns < 0 then local _, _ = Fs.stdin:read(1) else local _, _ = Clock.sleep(hold_ns) end
 assert(Fs.write(dir .. "/let-go", ""))
 ]]
 
@@ -57,7 +57,7 @@ local taken = require("internal.build.rebuild_lock").take(root, 0)
 print(taken)
 if taken ~= "held" then return end
 local hold_ns = %d
-if hold_ns < 0 then local _, _ = Fs.take(Fs.stdin, 1) else local _, _ = Clock.sleep(hold_ns) end
+if hold_ns < 0 then local _, _ = Fs.stdin:read(1) else local _, _ = Clock.sleep(hold_ns) end
 assert(Fs.write(dir .. "/let-go", ""))
 ]]
 
@@ -69,7 +69,7 @@ local root = %q
 local lock = require("internal.build.rebuild_lock")
 print("asking")
 print((lock.take(root, Clock.seconds(20))))
-local _, _ = Fs.take(Fs.stdin, 1)
+local _, _ = Fs.stdin:read(1)
 ]]
 
 --- Takes the lock of the tree at `%q`, sets its build directory aside once another run has had time to wait, as
@@ -202,13 +202,13 @@ print(tostring(held) .. " " .. trouble)
 --- A process asking for the lock by `hold` as `role`, with the lock of
 --- `root` handed to it, its stdout and stderr to `output`.
 local function start_handed(root: string, role: string, output: string): Child.Handle
-  local fd = assert(Fs.open_write(output)):release()
+  local file = assert(Fs.open_write(output))
   local env = Test.environment()
   env.COSMIC_REBUILD_LOCK_HANDED = support.build_dir(root) .. "/./rebuild.lock" -- checked: map_field
   local started = Test.cosmic({ "-e", holding:format(root, role) },
-    { timeout_ns = Child.FOREVER, env = env, stdout = fd, stderr = fd, process_group = true })
+    { timeout_ns = Child.FOREVER, env = env, stdout = file.fd, stderr = file.fd, process_group = true })
   local h = assert(Child.start(started.argv, started.options))
-  assert(Fs.close(fd))
+  assert(file:close())
   return h
 end
 

@@ -2150,7 +2150,7 @@ local function report(s: Serving, trouble: string)
     on_error(trouble)
     return
   end
-  local _, _ = Fs.put(Fs.stderr, "net: " .. trouble .. "\n")
+  local _, _ = Fs.stderr:write("net: " .. trouble .. "\n")
 end
 
 --- What a protocol raised, with the stack it raised from, which is gone

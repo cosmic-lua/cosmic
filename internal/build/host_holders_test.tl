@@ -32,7 +32,7 @@ end
 local function test_a_running_child_is_a_holder(tmp: string)
   assert(Fs.mkdirs(tmp .. "/held"))
   local started = Test.cosmic({ "-e", "local Fs = require('cosmic.fs') " ..
-      "local _, _ = Fs.put(Fs.stdout, 'up\\n') assert(require('cosmic.clock').sleep(600000000000))" },
+      "local _, _ = Fs.stdout:write('up\\n') assert(require('cosmic.clock').sleep(600000000000))" },
     { cwd = tmp .. "/held", stdout = "stream", timeout_ns = Child.FOREVER })
   local child = assert(Child.start(started.argv, started.options))
   assert(Test.line(Stream.lines(assert(child.stdout_stream))) == "up")

@@ -63,15 +63,15 @@ function Process.start(label: string, argv: {string}, cwd: string,
   local out_fd = assert(Descriptor.open_write(out))
   local err_fd, err_trouble = Descriptor.open_write(err)
   if err_fd == nil then
-    local _, _ = Fs.close(out_fd)
+    local _, _ = Descriptor.close(out_fd)
     error(label .. ": " .. tostring(err_trouble))
   end
   local input_fd: integer? = nil
   if input then
     local opened, input_trouble = Descriptor.open_read(input)
     if opened == nil then
-      local _, _ = Fs.close(out_fd)
-      local _, _ = Fs.close(err_fd)
+      local _, _ = Descriptor.close(out_fd)
+      local _, _ = Descriptor.close(err_fd)
       error(label .. ": " .. tostring(input_trouble))
     end
     input_fd = opened
@@ -81,10 +81,10 @@ function Process.start(label: string, argv: {string}, cwd: string,
   local handle, trouble = Child.start(argv, options)
   if handle == nil then
     if input_fd then
-      local _, _ = Fs.close(input_fd)
+      local _, _ = Descriptor.close(input_fd)
     end
-    local _, _ = Fs.close(out_fd)
-    local _, _ = Fs.close(err_fd)
+    local _, _ = Descriptor.close(out_fd)
+    local _, _ = Descriptor.close(err_fd)
     error(label .. ": " .. tostring(trouble))
   end
   return { label = label, handle = handle, out_fd = out_fd, err_fd = err_fd,
@@ -97,11 +97,11 @@ local function close_descriptors(running: Process.Running)
     local input_closed, input_trouble = true, ""
     local input_fd = running.input_fd
     if input_fd then
-      local close_ok, close_why = Fs.close(input_fd)
+      local close_ok, close_why = Descriptor.close(input_fd)
       input_closed, input_trouble = close_ok == true, if close_ok then "" else tostring(close_why) end
     end
-    local out_closed, out_trouble = Fs.close(running.out_fd)
-    local err_closed, err_trouble = Fs.close(running.err_fd)
+    local out_closed, out_trouble = Descriptor.close(running.out_fd)
+    local err_closed, err_trouble = Descriptor.close(running.err_fd)
     assert(input_closed, input_trouble)
     assert(out_closed, tostring(out_trouble))
     assert(err_closed, tostring(err_trouble))
@@ -188,7 +188,7 @@ function Process.await_ready(work: string, diagnostics: string, label: string,
     local done = not early.exited
     while not done and Clock.monotonic_ns() < deadline do
       local fd, _ = sys.open(path, sys.O_WRONLY | sys.O_NONBLOCK)
-      if fd then assert(Fs.close(fd)) end
+      if fd then assert(Descriptor.close(fd)) end
       local waited, _ = Child.wait_any({ reader.handle }, Clock.ms(10))
       done = waited ~= nil
     end

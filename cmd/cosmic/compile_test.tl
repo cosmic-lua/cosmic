@@ -275,7 +275,7 @@ end
 
 --- A clean script has nothing to list.
 local function test_a_clean_standalone_script_lists_no_errors(tmp: string)
-  local path = file(tmp, "clean.tl", "local Fs = require(\"cosmic.fs\")\nreturn function(): integer\n  return Fs.stdout\nend\n")
+  local path = file(tmp, "clean.tl", "local Fs = require(\"cosmic.fs\")\nreturn function(): integer\n  return Fs.stdout.fd\nend\n")
   local ran = run({ "--errors", path })
   assert(ran.code == 0 and ran.err == "", ran.err)
 end

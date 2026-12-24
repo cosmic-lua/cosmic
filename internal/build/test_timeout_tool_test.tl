@@ -207,11 +207,11 @@ end
   env["COSMIC_TEST_ALL"], env["COSMIC_TEST_TIMEOUT"] = nil, nil
   env["COSMIC_VERDICT_CACHE"], env["COSMIC_TEST_SLOWDOWN"] = "0", "1"
   env["COSMIC_TEST_SANDBOX"], env["TMPDIR"] = sandbox, temp
-  local fd = assert(Fs.open_write(output)):release()
+  local opened = assert(Fs.open_write(output))
   local started = Test.cosmic({ "test", "--timeout", "4", "--jobs", "1" },
-    { cwd = root, env = env, stdout = fd, stderr = fd, process_group = true, timeout_ns = Clock.seconds(60) })
+    { cwd = root, env = env, stdout = opened.fd, stderr = opened.fd, process_group = true, timeout_ns = Clock.seconds(60) })
   local runner <close> = assert(Child.start(started.argv, started.options))
-  assert(Fs.close(fd))
+  assert(opened:close())
   local begun: string? = nil
   local limit = Clock.monotonic_ns() + Clock.seconds(50)
   while begun == nil do

@@ -96,13 +96,6 @@ local record shared_verdicts
     rows: integer
   end
 
-  --- The identity and rest of a host a row's `parts` name ([`host_of`]);
-  --- nil for each a row does not name.
-  record NamedHost
-    identity?: string
-    rest?: string
-  end
-
   --- What a run owes the cache when it ends.
   record Owed
     --- The key parts the run's keys hold (`named`): those every key
@@ -255,9 +248,7 @@ local function prepare(db: Sqlite.Handle): boolean, string
     if named == nil then return false, named_trouble end
     if named then return true, "" end
   end
-  local begun, begin_trouble = db:exec("BEGIN IMMEDIATE")
-  if not begun then return false, shared_sqlite.unsettled("begin", begin_trouble) end
-  local function steps(): boolean, string
+  return shared_sqlite.transact(db, function(): boolean, string
     for _, statement in ipairs(schema) do
       local ok, statement_trouble = db:exec(statement)
       if not ok then return false, shared_sqlite.unsettled("make the tables", statement_trouble) end
@@ -269,15 +260,7 @@ local function prepare(db: Sqlite.Handle): boolean, string
     local done, done_why = db:exec("ALTER TABLE " .. declared .. " ADD COLUMN parts TEXT NOT NULL DEFAULT ''")
     if not done then return false, shared_sqlite.unsettled("add the parts column", done_why) end
     return true, ""
-  end
-  local ok, step_trouble = steps()
-  if not ok then
-    local _, _ = db:exec("ROLLBACK")
-    return false, step_trouble
-  end
-  local done, done_why = db:exec("COMMIT")
-  if not done then return false, shared_sqlite.unsettled("commit", done_why) end
-  return true, ""
+  end)
 end
 
 --- Opens the cache at `path`, making it and its directory when missing,
@@ -393,46 +376,6 @@ function shared_verdicts.held(cache: shared_verdicts.Cache): {shared_verdicts.He
   return out, ""
 end
 
---- The identity ([`declared_key.host_split`]) and rest of the host a row
---- was reached on, as its `parts` name them ("host identity X, host
---- rest Y"); nil for either a row that names none, as one a run before
---- they were named kept.
-function shared_verdicts.host_of(parts: string): shared_verdicts.NamedHost
-  local identity, rest: string?, string? = nil, nil
-  for item in (parts .. ", "):gmatch("(.-), ") do
-    identity = identity or item:match("^host identity (%x+)$")
-    rest = rest or item:match("^host rest (%x+)$")
-  end
-  return { identity = identity, rest = rest }
-end
-
---- The identities of the hosts, other than `own`, whose rows the cache
---- holds and whose rest but for their kernel is `rest`: hosts that
---- differ from the one of identity `own` in its kernel's series and
---- Landlock ABI alone ([`declared_key.host_split`]), sorted. A gathering run looks a test up
---- under each one's key (internal/build/test_key.tl's `lookup`), in this order, and
---- the first row found settles it: a pass on any like host stands though
---- another like host failed the same key, since a failing run deletes its
---- row rather than leaving a mark (the failing share's own job fails CI).
-function shared_verdicts.hosts_like(cache: shared_verdicts.Cache, rest: string,
-                                    own: string): {string}?, string
-  local rows, trouble = cache.db:rows("SELECT DISTINCT parts FROM " .. declared ..
-      " WHERE parts LIKE '%host identity %'")
-  if rows == nil then return nil, tostring(trouble) end
-  local seen: mut {string:boolean} = {}
-  local out: mut {string} = {}
-  for _, row in ipairs(rows) do
-    local named = shared_verdicts.host_of(row:text(1))
-    local identity, there = named.identity, named.rest
-    if identity ~= nil and there == rest and identity ~= own and seen[identity] ~= true then
-      seen[identity] = true
-      out[#out + 1] = identity
-    end
-  end
-  table.sort(out)
-  return out, ""
-end
-
 --- The line a run asked for its census (`cosmic test --census`) says of
 --- what the cache held (`held`): each set of key parts and how many
 --- rows it keys, "; " between them, or that it held none, so a report
@@ -497,15 +440,10 @@ function shared_verdicts.settle(cache: shared_verdicts.Cache, origin: string,
                                 owed: shared_verdicts.Owed, now_ns: integer): boolean, string
   local db = cache.db
   local parts = owed.parts or ""
-  local begun, begin_trouble = db:exec("BEGIN IMMEDIATE")
-  if not begun then return false, shared_sqlite.unsettled("begin", begin_trouble) end
-  local function steps(): boolean, string
-    local tables: {string} = { declared }
+  return shared_sqlite.transact(db, function(): boolean, string
     for _, key in ipairs(owed.failed) do
-      for _, name in ipairs(tables) do
-        local ok, trouble = db:run("DELETE FROM " .. name .. " WHERE key = ?1", { text(key) })
-        if not ok then return false, shared_sqlite.unsettled("forget a failure", trouble) end
-      end
+      local ok, trouble = db:run("DELETE FROM " .. declared .. " WHERE key = ?1", { text(key) })
+      if not ok then return false, shared_sqlite.unsettled("forget a failure", trouble) end
     end
     for _, kept in ipairs(owed.kept) do
       local deflated, deflate_trouble = deflate(table.concat(kept.packed))
@@ -518,15 +456,15 @@ function shared_verdicts.settle(cache: shared_verdicts.Cache, origin: string,
       if not ok then return false, shared_sqlite.unsettled("keep a verdict", trouble) end
     end
     for _, key in ipairs(owed.used) do
-      for _, name in ipairs(tables) do
-        local ok, trouble = db:run("UPDATE " .. name .. " SET used_ns = ?1, " ..
-            "parts = CASE WHEN parts = '' THEN ?3 ELSE parts END WHERE key = ?2",
-          { { integer = now_ns }, text(key), text(parts) })
-        if not ok then return false, shared_sqlite.unsettled("date a verdict", trouble) end
-      end
-      local ok, trouble = db:run("UPDATE " .. observed .. " SET used_ns = ?1 WHERE verdict = ?2",
+      local ok, trouble = db:run("UPDATE " .. declared .. " SET used_ns = ?1, " ..
+          "parts = CASE WHEN parts = '' THEN ?3 ELSE parts END WHERE key = ?2",
+        { { integer = now_ns }, text(key), text(parts) })
+      if not ok then return false, shared_sqlite.unsettled("date a verdict", trouble) end
+      local dated, date_trouble = db:run("UPDATE " .. observed .. " SET used_ns = ?1 WHERE verdict = ?2",
         { { integer = now_ns }, text(key) })
-      if not ok then return false, shared_sqlite.unsettled("date a verdict's reads", trouble) end
+      if not dated then
+        return false, shared_sqlite.unsettled("date a verdict's reads", date_trouble)
+      end
     end
     for _, rest_key in ipairs(owed.unread or {}) do
       local ok, trouble = db:run("DELETE FROM " .. observed .. " WHERE rest_key = ?1", { text(rest_key) })
@@ -572,15 +510,7 @@ function shared_verdicts.settle(cache: shared_verdicts.Cache, origin: string,
       if not bounded then return false, shared_sqlite.unsettled("bound " .. name, bound_trouble) end
     end
     return true, ""
-  end
-  local ok, trouble = steps()
-  if not ok then
-    local _, _ = db:exec("ROLLBACK")
-    return false, trouble
-  end
-  local done, done_why = db:exec("COMMIT")
-  if not done then return false, shared_sqlite.unsettled("commit", done_why) end
-  return true, ""
+  end)
 end
 
 return shared_verdicts

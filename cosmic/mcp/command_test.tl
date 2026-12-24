@@ -27,16 +27,16 @@ local Fs = require("cosmic.fs")
 local Json = require("cosmic.json")
 local Stream = require("cosmic.stream")
 return function(_: {string}): integer
-  local text = assert(Stream.read_all(Stream.from_fd(Fs.stdin)))
+  local text = assert(Stream.read_all(Stream.from_fd(Fs.stdin.fd)))
   local args = assert(Json.decode_object(text))
   local path = args["path"]
   if not path is string then return 2 end
   local got, _ = Fs.read(path)
   if got == nil then
-    local _, _ = Fs.put(Fs.stderr, "cannot read " .. path)
+    local _, _ = Fs.stderr:write("cannot read " .. path)
     return 3
   end
-  local _, _ = Fs.put(Fs.stdout, got)
+  local _, _ = Fs.stdout:write(got)
   return 0
 end
 ]]
@@ -168,17 +168,17 @@ local function test_what_a_tool_prints_is_held_to_text_and_a_limit(tmp: string)
 local Fs = require("cosmic.fs")
 local Stream = require("cosmic.stream")
 return function(_: {string}): integer
-  local text = assert(Stream.read_all(Stream.from_fd(Fs.stdin)))
+  local text = assert(Stream.read_all(Stream.from_fd(Fs.stdin.fd)))
   if text:find("binary", 1, true) ~= nil then
-    local _, _ = Fs.put(Fs.stdout, "ok")
-    local _, _ = Fs.put(Fs.stderr, "\xff\xfe")
+    local _, _ = Fs.stdout:write("ok")
+    local _, _ = Fs.stderr:write("\xff\xfe")
     return 0
   end
   if text:find("long", 1, true) ~= nil then
-    local _, _ = Fs.put(Fs.stderr, string.rep("x", 40000))
+    local _, _ = Fs.stderr:write(string.rep("x", 40000))
     return 1
   end
-  local _, _ = Fs.put(Fs.stdout, string.rep("y", 300))
+  local _, _ = Fs.stdout:write(string.rep("y", 300))
   return 0
 end
 ]]))
@@ -204,7 +204,7 @@ return function(_: {string}): integer
   local names: mut {string} = {}
   for k in pairs(Env.all()) do names[#names + 1] = k end
   table.sort(names)
-  local _, _ = Fs.put(Fs.stdout, table.concat(names, " "))
+  local _, _ = Fs.stdout:write(table.concat(names, " "))
   return 0
 end
 ]]))

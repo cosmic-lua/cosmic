@@ -491,7 +491,7 @@ end
 
 --- Writes `line` to standard error.
 local function to_stderr(line: string)
-  local _, _ = Fs.put(Fs.stderr, "tailnet: " .. line .. "\n")
+  local _, _ = Fs.stderr:write("tailnet: " .. line .. "\n")
 end
 
 --- The socket of a node that gives none: magicsock's.

@@ -822,7 +822,7 @@ local function report(self: State, what: string, trouble: string)
   if on_error ~= nil then
     on_error(what .. ": " .. trouble)
   else
-    local _, _ = Fs.put(Fs.stderr, "mcp: " .. what .. ": " .. trouble .. "\n")
+    local _, _ = Fs.stderr:write("mcp: " .. what .. ": " .. trouble .. "\n")
   end
 end
 
@@ -2209,7 +2209,7 @@ end
 
 --- Says `line` on stderr.
 local function say(line: string)
-  local _, _ = Fs.put(Fs.stderr, line .. "\n")
+  local _, _ = Fs.stderr:write(line .. "\n")
 end
 
 --- `text` (`host:port`, `[v6]:port`) as a TCP address, or nil and why.
@@ -2266,7 +2266,7 @@ local function main(self: McpServer.Instance, called: string, argv: {string}, fr
   if Flags.asks_help(argv, from or 1, MAIN_OPTIONS) then
     local help = Flags.help({ about = "an MCP server, over stdio with no options", usage = "[options]", spec = MAIN_OPTIONS },
       called, 100)
-    local written, why = Fs.put(Fs.stdout, help .. "\n")
+    local written, why = Fs.stdout:write(help .. "\n")
     if written == nil then
       say("mcp: " .. tostring(why))
       return 1

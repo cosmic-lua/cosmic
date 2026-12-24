@@ -17,7 +17,7 @@ local sys = require("cosmic.sys")
 local fd = assert(sys.open(%q, sys.O_RDWR | sys.O_CREAT, 0x180))
 assert(sys.flock(fd, "exclusive", 0))
 print("held")
-local _, _ = Fs.take(Fs.stdin, 1)
+local _, _ = Fs.stdin:read(1)
 ]]
   local command = Test.cosmic({ "-e", script:format(path) },
     { timeout_ns = Child.FOREVER, stdin = "stream", stdout = "stream", stderr = "capture" })

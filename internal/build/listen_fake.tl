@@ -9,7 +9,7 @@ local Net = require("cosmic.net")
 return function(argv: {string}): integer
   local tcp <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
   local unix <close> = assert(Net.listen(Net.unix(argv[1]!)))
-  assert(Fs.put(Fs.stdout, tostring(tcp.address.port) .. "\n"))
+  assert(Fs.stdout:write(tostring(tcp.address.port) .. "\n"))
   for _, listener in ipairs({ tcp, unix }) do
     local conn <close> = assert(listener:accept())
     local sent = 0
@@ -18,7 +18,7 @@ return function(argv: {string}): integer
       if data == nil or data == false then break end
       sent = sent + #data
     end
-    assert(Fs.put(Fs.stdout, "sent " .. tostring(sent) .. "\n"))
+    assert(Fs.stdout:write("sent " .. tostring(sent) .. "\n"))
   end
   return 0
 end
