@@ -1225,7 +1225,7 @@ local function project(handle: work.Handle,
   local apart = result.apart
   if apart ~= nil then
     answered, answer_why = db:run("INSERT INTO out.meta (key, value) VALUES ('" .. writer.part_key .. "', ?1)",
-      { text(tostring(apart)) })
+      { text(tostring(#apart)) })
     if not answered then return false, tostring(answer_why) end
   end
   return answered, ""
@@ -1466,7 +1466,7 @@ function writer.write_result(handle: work.Handle, out: string,
   local is_projection = out == layout.projection
   local apart = result.apart
   if is_projection and apart ~= nil then
-    return false, "a build that left out " .. tostring(apart) .. " modules is no projection of the tree"
+    return false, "a build that left out " .. tostring(#apart) .. " modules is no projection of the tree"
   end
   if not handle.inside then
     local begun, begin_trouble = work.begin(handle)

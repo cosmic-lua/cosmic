@@ -322,13 +322,14 @@ local function test_assemble_refuses_without_a_stamp(tmp: string)
 end
 
 --- A boot told to leave the tests out writes the carried database of a boot of the whole tree, byte for byte, a guide's
---- page and an example among what it holds, though it compiled no test. It leaves the projection where it was, and the
---- file it carried from nowhere. COSMIC_BOOT_WHOLE overrides it.
+--- page and an example among what it holds, though it compiled no test but the one that a comment links to. It leaves the projection where it was, and
+--- writes what it carried from beside it. COSMIC_BOOT_WHOLE overrides it.
 local function test_a_boot_that_leaves_the_tests_out_writes_the_same_tool(tmp: string)
   local root = small_tree(tmp, {
     ["internal/build/thing.tl"] = "local record Thing end\nreturn Thing\n",
     ["internal/build/thing_test.tl"] = "local function test_it()\n  local _ = require(\"internal.build.thing\")\nend\n",
-    ["cosmic/kept.tl"] = "--- A kept module.\n\nlocal record Kept\n  --- Three.\n  three: function(): integer\nend\n\n" ..
+    ["internal/build/left_test.tl"] = "local function test_it()\n  print(1)\nend\n",
+    ["cosmic/kept.tl"] = "--- A kept module, which [`internal.build.thing_test`] names.\n\nlocal record Kept\n  --- Three.\n  three: function(): integer\nend\n\n" ..
       "function Kept.three(): integer\n  return 3\nend\n\nreturn Kept\n",
     ["cosmic/kept_example.tl"] = "local Kept = require(\"cosmic.kept\")\n\nlocal record Example end\n\n" ..
       "--- Counts to three.\nfunction Example.three()\n  print(Kept.three())\n  -- Output: 3\nend\n\nreturn Example\n",
@@ -361,6 +362,6 @@ local function test_a_boot_that_leaves_the_tests_out_writes_the_same_tool(tmp: s
   assert(all - rest == 1, tostring(all) .. " and " .. tostring(rest))
   assert(carried_whole == carried_apart, "the tool of a boot without the tests is another")
   assert(not assert(Fs.status(apart.projection)).exists, "a part of the tree stands as its projection")
-  assert(not assert(Fs.status(apart.carried .. ".part")).exists)
+  assert(assert(Fs.status(apart.part)).exists)
   assert(told == all and carried_told == carried_whole and assert(Fs.status(forced.projection)).exists)
 end

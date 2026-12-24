@@ -159,6 +159,8 @@ local record test_key
     --- Every module of the tree, and those the run selected.
     modules: {Module}
     selected: {Module}
+    --- The tests of the tree the build left out, by path ([`importer.Result`]'s `apart`).
+    apart: {string}
     --- Whether it selected every test of the tree: no selector, no shard, and neither benchmarks nor deep fuzzing alone.
     whole: boolean
     --- The projection the closure stores are derived from, the tree's root
@@ -2986,6 +2988,9 @@ function test_key.gather(rec: Recording, from: Gather): string?
   for path in pairs(by_path) do
     rec.tree_names[#rec.tree_names + 1] = path
   end
+  for _, path in ipairs(from.apart) do
+    rec.tree_names[#rec.tree_names + 1] = path
+  end
   table.sort(rec.tree_names)
   rec.tree_declarations = declarations
   if not from.own_tree then
@@ -3074,7 +3079,8 @@ function test_key.gather(rec: Recording, from: Gather): string?
   end
   if from.whole then
     sweep_stores(rec, rec.stores)
-  else
+  elseif #from.apart == 0 then
+    -- A run that left tests out cannot address their stores, and takes out none.
     rec.others = { modules = from.modules, by_path = by_path, declarations = declarations }
   end
   -- The compiler a checked run's modules were compiled by

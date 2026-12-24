@@ -835,27 +835,31 @@ local function test_a_tree_that_does_not_compile_exits_4_and_a_failing_test_exit
   end
 end
 
---- Where most of a large tree waits for its compiler, a run of one named file compiles the modules its tests load and
---- says how many more there are. What it built is written beside the projection of the tree and not as it, so the run
---- after it that needs the whole tree compiles the rest, and finds the test that fails there.
-local function test_a_run_of_one_file_compiles_what_its_tests_need_and_leaves_no_projection(tmp: string)
+--- Where most of a large tree waits for its compiler, a run of one named file leaves the other tests out and says
+--- how many. What it built is written beside the projection of the tree and not as it, so a run after it that needs
+--- the whole tree compiles the rest. The verdict the first reached stands there: what was left out is in no key.
+local function test_a_run_of_one_file_leaves_the_other_tests_out_and_leaves_no_projection(tmp: string)
   local root = project(tmp)
   for index = 1, 257 do
-    assert(Fs.write(root .. "/suite/other" .. tostring(index) .. ".tl", "local record Other end\nreturn Other\n"))
+    assert(Fs.write(root .. "/suite/other" .. tostring(index) .. "_test.tl", "local function test_it()\n  print(1)\nend\n"))
   end
+  assert(Fs.write(root .. "/suite/unused.tl", "local record Unused end\nreturn Unused\n"))
   local output = tmp .. "/out"
   local one = invoke(root, output, "suite/selected_test.tl")
   local text = assert(Fs.read(output))
   assert(one.ok and text:find("1 ran, 0 stood", 1, true) ~= nil, text)
-  assert(text:find("build: 2 modules, all these tests need (258 more left out; cosmic check . compiles them)" ..
-      " (2 compiled, 0 cached", 1, true) ~= nil, text)
+  assert(text:find("build: 3 modules, without 258 other test modules, which cosmic check . compiles (3 compiled, 0 cached", 1, true) ~= nil, text)
   local layout = build_paths.under(support.build_dir(root))
   assert(assert(Fs.status(layout.part)).exists)
   assert(not assert(Fs.status(layout.projection)).exists, "a part of the tree stands as its projection")
 
-  local whole = invoke_words(root, output, {})
+  local listed = invoke_words(root, output, { "--list" })
   text = assert(Fs.read(output))
-  assert(not whole.ok and text:find("unrelated test executed", 1, true) ~= nil, text)
-  assert(text:find("build: 260 modules (258 compiled, 2 cached", 1, true) ~= nil, text)
+  assert(listed.ok and text:find("suite/other257_test.tl", 1, true) ~= nil, text)
   assert(assert(Fs.status(layout.projection)).exists)
+
+  local again = invoke(root, output, "suite/selected_test.tl")
+  text = assert(Fs.read(output))
+  assert(again.ok and text:find("build: 261 modules (0 compiled", 1, true) ~= nil, text)
+  assert(text:find("0 ran, 1 stood", 1, true) ~= nil, text)
 end

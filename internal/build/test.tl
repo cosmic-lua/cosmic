@@ -2176,8 +2176,10 @@ local function testable(ctx: Run, modules: {Module}): {Module}
 end
 
 --- What says which modules the run needs: those the tests its selectors choose may load
---- ([`internal.build.checked_reach`]). A checked run compiles them with its checks; any other compiles no more than them
---- where the rest of the tree waits for a compiler that moved ([`importer.compile`]). Nil, for every module, where no
+--- ([`internal.build.checked_reach`]). A checked run compiles them with its checks; any other compiles them and every
+--- module that is no test, and leaves out the other tests where they wait for a compiler that moved
+--- ([`importer.compile`]). No less: the program carries the rest of cosmic's own tree, and what it carries that the tree
+--- lacks is taken for a library's ([`internal.build.test_key`]). Nil, for every module, where no
 --- selector narrows the run, and answered so for a selector that no test meets, which a run over the whole tree tells.
 local function modules_wanted(ctx: Run): importer.Wanted?
   local asked = assert(ctx.selectors)
@@ -2198,7 +2200,18 @@ local function modules_wanted(ctx: Run): importer.Wanted?
     for _, selector in ipairs(selectors) do
       if ctx.checks ~= true and met[selector] ~= true then return nil, "" end
     end
-    return checked_reach.of(db, modules, chosen)
+    local reached, reach_trouble = checked_reach.of(db, modules, chosen)
+    if reached == nil then return nil, reach_trouble end
+    if ctx.checks == true then return reached, "" end
+    local others, others_trouble = importer.but_tests(db, modules)
+    if others == nil then return nil, others_trouble end
+    local needed: mut {string:boolean} = {}
+    for _, set in ipairs({ reached, others }) do
+      for path in pairs(set) do
+        needed[path] = true
+      end
+    end
+    return needed, ""
   end
 end
 
@@ -2261,9 +2274,9 @@ local function build_tree(ctx: Run): integer?
     result = compiled
   end
   ctx.result = result
-  local parses = result.parses
-  log:say(test_report.build({ modules = #result.modules, apart = result.apart, compiled = result.compiled,
-    cached = result.cached, shared = result.shared, parsed = parses.parsed,
+  local parses, apart = result.parses, result.apart
+  log:say(test_report.build({ modules = #result.modules, apart = if apart ~= nil then #apart else nil end,
+    compiled = result.compiled, cached = result.cached, shared = result.shared, parsed = parses.parsed,
     shared_parses = parses.shared, files = staged.files, read = staged.read },
     clock.took(started)))
   return nil
@@ -2570,8 +2583,8 @@ local function gather_key_inputs(ctx: Run): integer?
   local rec = assert(ctx.rec)
   local trouble = test_key.gather(rec, {
     records = assert(ctx.records), records_path = assert(ctx.records_path),
-    modules = assert(ctx.result).modules, selected = assert(ctx.selected_modules),
-    whole = ctx.whole == true,
+    modules = assert(ctx.result).modules, apart = assert(ctx.result).apart or {},
+    selected = assert(ctx.selected_modules), whole = ctx.whole == true,
     database = assert(ctx.database), root = assert(ctx.root), own_tree = ctx.own_tree == true,
     identity = assert(ctx.identity), tool = assert(ctx.tool),
     compiled_by = assert(ctx.compiled_by),
@@ -3229,7 +3242,8 @@ local function settle(ctx: Run)
   -- holds each module's text, from the core, whose C lines are among them, and from the tool that says which lines are
   -- executable: the newest, where it is of the same, stands for this run's.
   local by_test = assert(ctx.by_test)
-  local snapshot_key = if credit ~= "" and tally.ran == 0 and next(by_test) == nil then
+  -- That of a part of the tree lacks the lines of the tests it left out, so it stands for no other run's.
+  local snapshot_key = if credit ~= "" and result.apart == nil and tally.ran == 0 and next(by_test) == nil then
     hex_sha256("snapshot-v2\n" .. credit .. "\n" .. assert(ctx.runtime) .. "\n" .. (rec.compiler or "")) else "" end
   local snapshot = if snapshot_key ~= "" then TestCoverage.standing_snapshot(records, snapshot_key) else nil end
   local cov_trouble = ""

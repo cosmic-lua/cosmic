@@ -3139,7 +3139,8 @@ local function test_a_part_of_the_tree_is_compiled_and_never_taken_for_the_whole
   assert(work.rollback(handle))
   importer.few = 3
   local part = compiled(one)
-  assert(part.apart == 4 and part.compiled == 3, tostring(part.apart) .. ", " .. tostring(part.compiled))
+  assert(table.concat(part.apart or {}, " ") == "other1_test other2_test other3_test other4_test" and part.compiled == 3,
+    table.concat(part.apart or {}, " ") .. ", " .. tostring(part.compiled))
   local names: mut {string} = {}
   for _, m in ipairs(part.modules) do
     names[#names + 1] = m.path

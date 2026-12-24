@@ -49,8 +49,8 @@ local record paths
     directory: string
     --- The projection, `cosmic.db`: a pure function of the tree.
     projection: string
-    --- What a `cosmic test` of named files wrote of the modules they need, `cosmic.part.db`, where the rest of the tree
-    --- has yet to be compiled ([`internal.build.importer`]'s `apart`). Only that run reads it.
+    --- What a `cosmic test` of named files, or the boot it started, wrote of the tree without the other tests,
+    --- `cosmic.part.db`, where those have yet to be compiled ([`internal.build.importer`]'s `apart`). Only they read it.
     part: string
     --- The last good documentation of the modules the projection has no rows of ([`internal.build.left_rows`]),
     --- `cosmic.db.left`; none where it lacks none.

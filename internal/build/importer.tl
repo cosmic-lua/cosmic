@@ -105,10 +105,10 @@ local record importer
     --- The modules a checked compile wrote no checks in, by path ([`Wanted`]): nil where every module has them, as in
     --- one that writes none.
     mut unchecked?: {string:boolean}
-    --- How many modules the compile left out for its caller needing none of them ([`importer.compile`]'s `wanted`): nil
-    --- where it made the whole tree. They are not in `modules`, so what is written of such a result is a part of the
+    --- The modules the compile left out for its caller needing none of them ([`importer.compile`]'s `wanted`), by path,
+    --- sorted: nil where it made the whole tree. They are not in `modules`, so what is written of such a result is a part of the
     --- tree, which never stands where the projection does ([`internal.build.writer`]'s `write_result`).
-    mut apart?: integer
+    mut apart?: {string}
     --- How many of those `cached` came from the compiles every
     --- checkout shares ([`Shared`]) rather than this one's own.
     mut shared: integer
@@ -1734,14 +1734,17 @@ local function leave_apart(c: Compiling): boolean, string
   end
   if spared <= importer.few then return true, "" end
   local order: mut {Module} = {}
+  local apart: mut {string} = {}
   for _, m in ipairs(c.order) do
     if needed[m.path] == true then
       order[#order + 1] = m
     else
+      apart[#apart + 1] = m.path
       c.awaited[m.path] = nil
     end
   end
-  c.result.apart = #c.order - #order
+  table.sort(apart)
+  c.result.apart = apart
   c.order = order
   return true, ""
 end
@@ -2109,7 +2112,7 @@ end
 --- ([`lang.boundary_checks`]). It keys every compile by [`importer.checked_tool`], so no cache shares an entry
 --- between the two. `wanted`: with `checks`, what says which modules need them; every module has them without it.
 --- Without `checks`, what says which modules the caller needs: where more than [`importer.few`] of the others would have
---- to be compiled, as after an edit of the compiler, they are left out of the result, which counts them (`apart`), and
+--- to be compiled, as after an edit of the compiler, they are left out of the result, which names them (`apart`), and
 --- of the plan. They stay staged and parsed, so the next compile of the whole tree makes them.
 function importer.compile(handle: work.Handle, tool: string, unjudged?: boolean,
                           shared?: importer.Shared, checks?: boolean, again?: boolean,
@@ -2205,6 +2208,37 @@ end
 --- complete identities, keyed by the code that compiles: the tree's for a
 --- boot, the running tool's for a rebuild ([`internal.build.code_identity`]), on
 --- the tree's runtime basis.
+--- What a caller that runs no test but those it names itself needs of the tree staged in `db` ([`importer.Wanted`]):
+--- every module but the tests, none of which the tool carries. A guide's module is a test that `cosmic docs` shows, so
+--- the tool carries its page. And a test that a link of the tree may name is kept, since a link to a module that is not
+--- there is written as one to its file, in what the tool carries of the docs too.
+function importer.but_tests(db: Sqlite.Handle, modules: {Module}): {string:boolean}?, string
+  local needed: mut {string:boolean} = {}
+  local tests: mut {string:boolean} = {}
+  for _, m in ipairs(modules) do
+    if m.kind == "test" and m.generated ~= true then
+      tests[m.path] = true
+    else
+      needed[m.path] = true
+    end
+  end
+  local links, trouble = db:rows("SELECT text, target FROM links UNION SELECT text, target FROM linked_found")
+  if links == nil then return nil, tostring(trouble) end
+  for _, row in ipairs(links) do
+    for column = 1, 2 do
+      for word in row:text(column):gmatch("[%w_.]+") do
+        -- The module, or a symbol of it: `x_test.test_it`.
+        local name: string? = word
+        while name ~= nil and tests[name] ~= true do
+          name = name:match("^(.+)%.[^.]*$")
+        end
+        if name ~= nil then needed[name] = true end
+      end
+    end
+  end
+  return needed, ""
+end
+
 --- Like [`importer.compile`], consumes `shared`, finishing
 --- it exactly once on success or failure. The working database and its
 --- transaction remain the caller's, as does publishing the completed

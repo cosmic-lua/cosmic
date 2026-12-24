@@ -961,16 +961,19 @@ under `COSMIC_BOOT_WHOLE=1`, as each CI job's is, writes no tool from a
 tree with any refused file.
 
 a run of named test files (`cosmic test x_test.tl`) compiles less of a
-tree whose compiler moved, since half of the tree is its tests. the
-boot leaves the tests out (`COSMIC_BOOT_TESTS=0`), and writes the tool a
-boot of the whole tree writes, byte for byte, since the tool carries no
-test. the run then compiles the modules the named tests may load, where
-more than [`internal.build.importer.few`] others wait. nothing takes
-either for the whole tree. a part is written to `cosmic.part.db`, whose
-`meta` row `part` counts what it lacks, and the writer refuses it as
-`cosmic.db`. it leaves no run stamp. so the next run that needs the
-whole tree compiles the rest. `check` and `fix` always compile the
-whole tree, since they say which files the new checker refuses.
+tree whose compiler moved, since half of the tree is its tests. the boot
+leaves the tests out (`COSMIC_BOOT_TESTS=0`), and writes the tool a boot
+of the whole tree writes, byte for byte, since the tool carries no test.
+the run then compiles the tests it was named, and leaves the others out
+where more than [`internal.build.importer.few`] of them wait. it has
+every module that is no test, since what the tool carries and the tree
+lacks counts as a library's. both keep a test that a link names, so that
+the link is written as in the whole tree. nothing takes either for the
+whole tree. a part is written to `cosmic.part.db`, whose `meta` row
+`part` counts what it lacks, and the writer refuses it as `cosmic.db`.
+it leaves no run stamp. so the next run that needs the whole tree
+compiles the rest. `check` and `fix` always compile the whole tree,
+since they say which files the new checker refuses.
 
 semantic identities keep different kinds of reuse separate:
 
