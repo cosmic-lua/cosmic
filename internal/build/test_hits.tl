@@ -439,7 +439,9 @@ end
 --- each past [`lua_tail.ordinal_base`]. They are folded at the source lines `lines_of` says those instructions are
 --- on: those of this run's text, whose bytecode the store was numbered from. Its row keeps the ordinals, named by the
 --- bytecode `code` says the module is: the test's key holds that bytecode, so [`TestHits.decode_hits`] places each at
---- the line of the text of the run that stands on it, where a line placed here could have moved. With no `code` the
+--- the line of the text of the run that stands on it, where a line placed here could have moved. Source lines the
+--- worker reported beside the ordinals, the module having run from its text too, are a line of the row of their own,
+--- named by the text. With no `code` the
 --- row names the lines placed. An ordinal that has no line is dropped, never put on a wrong one: the module is named
 --- in the run's `unplaced`, with why, and the lines are not `whole`. Only a module of the run is placed: a chunk a
 --- test numbers itself names none, and its lines are kept as no module's are.
@@ -482,8 +484,8 @@ end
 
 --- Takes one half of a finished worker's hits, those its load made or those its test did (`reported`, as
 --- [`worker.decode`] read them, never changed here), into `run`'s, but for the modules its `unowned` names (the
---- core's), and returns that half of the test's own `hits_by_test` row, a [`row_line`] a module in the order of
---- their paths, each naming the text its lines are numbered in. A test's row is its load's half, then its test's: a
+--- core's), and returns that half of the test's own `hits_by_test` row, a [`row_line`] a module (two for one
+--- with source lines beside ordinals) in the order of their paths, each naming the text its lines are numbered in. A test's row is its load's half, then its test's: a
 --- module the load and the test both hit has a line in each.
 ---
 --- The workers of a module report the same lines of most modules, which [`worker.decode`] returns as one table, so
