@@ -140,7 +140,7 @@ Join your tailnet, and open its sites here:
 cosmic tailscale up
 ```
 
-Set a key, then ask a model with cosmic as its tool: `cosmic agent ask`:
+Set a key of OpenRouter, or `anthropic` or `openai` in its place, then ask a model with cosmic as its tool: `cosmic agent ask`:
 
 ```sh
 cosmic key openrouter

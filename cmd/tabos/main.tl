@@ -395,9 +395,14 @@ local class Desk
     local what = ask["do"]
     if what == "hello" then
       local control, name, key = self.keys:read("tab.control"), self.keys:read("tab.name"), self.keys:read("tab.key")
-      local down, router = self.keys:read("tab.down"), self.keys:read("secret.openrouter")
+      local down = self.keys:read("tab.down")
+      -- The companies whose models this tab holds a key for.
+      local models: mut {Json.Value} = {}
+      for _, company in ipairs({ "anthropic", "openai", "openrouter" }) do
+        if words((self.keys:read("secret." .. company))) ~= "" then models[#models + 1] = company end
+      end
       return { control = words(control), name = words(name), control_key = words(key), up = self.up, down = words(down) ~= "",
-        openrouter = words(router) ~= "" }
+        models = Json.array(models) }
     elseif what == "down" then
       return self:down()
     elseif what == "dial" then
