@@ -113,6 +113,8 @@ local record World
   socks: mut {string: FakeSock}
   --- Updates of endpoints control was sent.
   mut updates: integer
+  --- The node key and the tags asked for of each update control took.
+  reports: mut {string}
   --- Updates control answers with a failure, before it takes one.
   mut failed_updates: integer
   --- Node keys control holds expired.
@@ -296,7 +298,7 @@ end
 
 local function new_world(): World
   return {
-    known = {}, pollers = {}, registers = {}, socks = {}, updates = 0, failed_updates = 0, expired = {}, refuse_renewals = 0, gone_followups = 0, lost_followups = 0, repeated_followups = 0, failed_asks = 0, refused_followups = 0, expired_links = 0, fresh_followups = 0, login_url = LOGIN_URL, links_handed = 0, register_keys = {}, failed_connects = 0, unnamed = 0, hang = false, silent_followups = 0,
+    known = {}, pollers = {}, registers = {}, socks = {}, updates = 0, reports = {}, failed_updates = 0, expired = {}, refuse_renewals = 0, gone_followups = 0, lost_followups = 0, repeated_followups = 0, failed_asks = 0, refused_followups = 0, expired_links = 0, fresh_followups = 0, login_url = LOGIN_URL, links_handed = 0, register_keys = {}, failed_connects = 0, unnamed = 0, hang = false, silent_followups = 0,
     caps = {}, attributes = {}, no_hybrid = {}, initiations = {}, rate_limited = 0, rate_wait_ns = 0, rate_limited_asks = 0,
     limits = {}, silent = false, withheld = {}, homes_reported = false, home_delay_ns = 0, own_home_hidden = false, own_expiry_hidden = false, renewals_wait = false, names = {}, vip_answers = {}, certs = false, no_dns = false, cut_dns = {}, txt = {},
     derp_json = '{"Regions":{"1":{"RegionID":1,"RegionCode":"one","RegionName":"One","Nodes":[]}}}',
@@ -656,6 +658,7 @@ local class FakeClient is Control.Client
       -- of a node whose own tags may not give those (Go's testcontrol,
       -- handleTagTransitionLocked); here none may.
       local asked = asked_tags(opts.hostinfo or {})
+      world.reports[#world.reports + 1] = n.key .. asked
       if asked ~= asked_tags(n.hostinfo) and asked ~= asked_tags({ RequestTags = Json.array(n.tags) }) then
         n.key_expiry = Time.format_rfc3339(Clock.now_ns() - Clock.seconds(60))
         world.expired[n.key] = true
@@ -2955,8 +2958,40 @@ local function test_a_running_node_asks_for_the_tags_it_has_now()
     world.expired[old_key] = true
     local text = map_of(world, old_key):gsub("tag:app", "tag:db")
     changed(world, text)
+    eventually(function(): boolean return node.expired_why ~= "" end, "the key expires")
+    -- What changes between the new login and its first map waits for the map.
+    world.silent = true
+    eventually(function(): boolean return known.key ~= old_key and node.client ~= nil end, "the new login")
+    node:report()
+    local _, _ = Clock.sleep(Clock.ms(100))
+    world.silent = false
+    changed(world)
     eventually(function(): boolean return asked_tags(known.hostinfo) == "tag:app" end, "the tag of the new login asked for")
-    assert(known.key ~= old_key and world.expired[known.key] == nil, "the new key is kept")
+    assert(world.expired[known.key] == nil, "the new key is kept")
+    for _, report in ipairs(world.reports) do
+      assert(report ~= known.key .. "tag:db", "a report before the new login's map")
+    end
+    node:close()
+  end)
+end
+
+--- A report control fails is tried again with backoff, however many maps
+--- come meanwhile.
+local function test_maps_do_not_hasten_a_failed_report()
+  local _time <close> = HeldClock.hold()
+  local world = new_world()
+  Poll.run(function()
+    local node = assert(Tailnet.start(options(world, "a", 1), WAIT))
+    eventually(function(): boolean return world.updates > 0 end, "the first report")
+    world.failed_updates = 1000
+    local before = world.updates
+    node:report()
+    for _ = 1, 40 do
+      changed(world)
+      local _, _ = Clock.sleep(Clock.ms(10))
+    end
+    local tried = world.updates - before
+    assert(tried >= 1 and tried <= 3, tostring(tried))
     node:close()
   end)
 end

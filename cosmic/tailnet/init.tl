@@ -1172,9 +1172,9 @@ local class Node is WebTailnet.Node
       if self.expiry_armed ~= armed then return end
       self.expiry_task = nil
       self.expiry_text = ""
+      self.expired_why = self:why_expired()
       local client = self.client
       if client ~= nil and not self.closed then
-        self.expired_why = self:why_expired()
         self.log(self.expired_why)
         local _, _ = client:close()
       end
@@ -1338,8 +1338,8 @@ local class Node is WebTailnet.Node
   --- Internal: the task that sends control each report owed, one update
   --- at a time. One that fails is tried again with backoff, or at once
   --- where what it reports changes. With no connection to control, the
-  --- report stays owed until [`polling`] has connected and a map has come. Control reads
-  --- none of these from the poll itself.
+  --- report stays owed until [`polling`] has connected and a map has
+  --- come. Control reads none of these from the poll itself.
   function reporter(self)
     local notifier = Poll.notifier()
     self.report_notifier = notifier
@@ -1752,8 +1752,14 @@ local class Node is WebTailnet.Node
     -- Before the first report to control, which asks for them.
     local before = table.concat(self.tags, ",")
     self.tags = map.self.tags
+    local first = not self.mapped
     self.mapped = true
-    if table.concat(self.tags, ",") ~= before then self:report() else self:wake_reporter() end
+    if table.concat(self.tags, ",") ~= before then
+      self:report()
+    elseif first then
+      -- Not for each map: a wake ends the wait after a report that failed.
+      self:wake_reporter()
+    end
     if self.stack == nil then
       local addresses = map.self.ips
       -- A map before control has numbered the node (awaiting approval) waits.
