@@ -19,7 +19,12 @@ local GROUPS <const>: {{string}} = {
 --- `help`: every command, or how to use one.
 function Help.run(shell: Shells.Shell, command: Commands.Command): integer
   local name = command.args[1]
-  if name == nil then
+  local short = command.host:get("COSMIC_SHELL_HELP")
+  if name == nil and short ~= nil and short ~= "" then
+    command.out:write(short)
+    return 0
+  end
+  if name == nil or name == "all" then
     local width = math.min(command:columns() or 80, 100)
     local function list(title: string, names: {string})
       if #names == 0 then return end
@@ -55,7 +60,7 @@ function Help.run(shell: Shells.Shell, command: Commands.Command): integer
       end
       list("This desktop", names)
     end
-    command.out:write("`help NAME` says how to use one, `cosmic help` what cosmic does, and `cosmic docs` finds its library.\n")
+    command.out:write("`help COMMAND` says how to use one, `cosmic help` what cosmic does, and `cosmic docs` finds its library.\n")
     return 0
   end
   local applet = Applets.find(name)

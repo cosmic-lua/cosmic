@@ -450,7 +450,8 @@ local function id(command: Command): integer
     uid, gid = user.uid, user.gid
   end
   local groups: mut {integer} = { gid }
-  if name == nil then
+  local machine, _ = sys.uname()
+  if name == nil and machine ~= nil and machine.sysname ~= "wasi" then
     local more, _ = sys.getgroups()
     for _, one in ipairs(more or {}) do
       if one ~= gid then groups[#groups + 1] = one end

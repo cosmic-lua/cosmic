@@ -1091,7 +1091,9 @@ local class Shell
       end
       return quit.status
     end
-    error(trouble, 0)
+    -- A fault of one command is no end of the shell.
+    self:say(name .. ": " .. tostring(trouble))
+    return 1
   end
 
   function call(self, body: Syntax.Node, argv: {string}): integer

@@ -30,20 +30,22 @@ end
 Programs.foreground = 0
 
 local machine, _ = sys.uname()
-local in_page <const> = machine ~= nil and machine.sysname == "wasi"
+local in_wasm <const> = machine ~= nil and machine.sysname == "wasi"
+--- Whether the page itself runs this shell. One that a program there started has the programs of `cosmic` alone.
+local in_page <const> = in_wasm and (Env.get("COSMIC_SHELL_PAGE") or "") ~= ""
 
 --- The machine's name.
 function Programs.host(): string
   local named = Env.get("HOSTNAME")
   if named ~= nil and named ~= "" then return named end
-  if in_page then return "cosmic" end
+  if in_wasm then return "cosmic" end
   local kept, _ = Fs.read("/proc/sys/kernel/hostname")
   if kept ~= nil then return (kept:gsub("%s+$", "")) end
   local said, _ = Child.run({ "/bin/hostname" }, { timeout_ns = 5000000000 })
   return if said ~= nil and said.stdout ~= "" then (said.stdout!:gsub("%s+$", "")) else "localhost" end
 end
 
---- Whether this shell runs in a web page.
+--- Whether this shell is that of a terminal in a web page.
 function Programs.in_page(): boolean
   return in_page
 end
@@ -160,6 +162,8 @@ local function start_in_page(launch: Shells.Launch): integer?
     end)
     local _, _ = into:close()
   end)
+  -- What is typed after a program is stopped is the shell's again.
+  local _ <close> = Defer.new(function() feeding:cancel() end)
   join({
     task(function()
       pump(function(): (string | false) | (nil, Failure) return Page.read(out) end, launch.streams[1], function()
@@ -179,7 +183,6 @@ local function start_in_page(launch: Shells.Launch): integer?
     if text == false then break end
     status = status .. text
   end
-  feeding:cancel()
   return math.tointeger(tonumber(status)) or 1
 end
 
@@ -287,16 +290,32 @@ local function start(launch: Shells.Launch): integer?
   return Child.shell_status(result)
 end
 
+--- The names of programs that `cosmic` stands in for, by a verb of the same name, where there is none on `PATH`.
+local STANDS_IN <const>: {string: boolean} = { git = true }
+
 --- Runs a program to its end and gives its status, or nil where there is none of that name.
 function Programs.launch(launch: Shells.Launch): integer?
-  if in_page then return start_in_page(launch) end
-  return start(launch)
+  local name = launch.argv[1] or ""
+  local asked = launch
+  if STANDS_IN[name] == true and Proc.find(name, launch.env["PATH"] or "") == nil then
+    local argv: mut {string} = { "cosmic" }
+    for _, word in ipairs(launch.argv) do
+      argv[#argv + 1] = word
+    end
+    asked = { argv = argv, cwd = launch.cwd, env = launch.env, streams = launch.streams }
+  end
+  if in_page then return start_in_page(asked) end
+  if in_wasm then
+    Flow.quit(126, name .. ": a shell that a program started here starts no programs; type it at the prompt")
+  end
+  return start(asked)
 end
 
 --- Where the program `name` is, or nil.
 function Programs.find(name: string, path: string): string?
   if in_page then
     local served = " " .. (Env.get("COSMIC_SHELL_PAGE") or "") .. " "
+    if STANDS_IN[name] == true then return "cosmic " .. name end
     return if String.contains(served, " " .. name .. " ") then name else nil end
   end
   if name == "cosmic" then
@@ -304,7 +323,7 @@ function Programs.find(name: string, path: string): string?
     return own
   end
   local at, _ = Proc.find(name, path)
-  return at
+  return if at == nil and STANDS_IN[name] == true then "cosmic " .. name else at end
 end
 
 --- Opens the stream `url` of the page: what reads it and what writes to it; nil where there is no page, or it has none.

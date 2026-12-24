@@ -25,6 +25,12 @@ local OPTIONS <const>: {string: string} = {
   pipefail = "pipefail",
 }
 
+--- The time this process has used of a processor, or 0 on a host that does not count it.
+local function cpu_ns(): integer
+  local ok, ns = pcall(Clock.cpu_ns)
+  return if ok then ns else 0 end
+end
+
 --- A path without `.`, `..` and doubled slashes.
 local function normal(path: string): string
   local out: mut {string} = {}
@@ -677,7 +683,7 @@ local BUILTINS: {string: Shells.Builtin} = {
     return 0
   end,
   times = function(_: Shell, command: Command): integer
-    local spent = Clock.cpu_ns() / 1e9
+    local spent = cpu_ns() / 1e9
     command.out:write(string.format("0m%.3fs 0m0.000s\n0m0.000s 0m0.000s\n", spent))
     return 0
   end,
@@ -688,11 +694,11 @@ local BUILTINS: {string: Shells.Builtin} = {
     return 0
   end,
   time = function(shell: Shell, command: Command): integer
-    local wall, cpu = Clock.monotonic_ns(), Clock.cpu_ns()
+    local wall, cpu = Clock.monotonic_ns(), cpu_ns()
     local options = command:options("p", nil, true)
     local status = if #options.words > 0 then shell:invoke(options.words) else 0 end
     command.out:flush()
-    command.err:write(string.format("real\t%.3fs\nuser\t%.3fs\n", (Clock.monotonic_ns() - wall) / 1e9, (Clock.cpu_ns() - cpu) / 1e9))
+    command.err:write(string.format("real\t%.3fs\nuser\t%.3fs\n", (Clock.monotonic_ns() - wall) / 1e9, (cpu_ns() - cpu) / 1e9))
     command.err:flush()
     return status
   end,

@@ -38,7 +38,11 @@ function Owners.user(uid: integer): string
 end
 
 function Owners.group(gid: integer): string
-  return names("/etc/group")[gid] or tostring(gid)
+  local name = names("/etc/group")[gid]
+  if name == nil and gid == sys.getgid() and names("/etc/group")[0] == nil then
+    name = Env.get("USER")
+  end
+  return name or tostring(gid)
 end
 
 --- The number of the user `name`, or nil where there is none.

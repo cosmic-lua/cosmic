@@ -4,6 +4,7 @@ local Applets = require("internal.shell.applets")
 local Builtins = require("internal.shell.builtins")
 local Clock = require("cosmic.clock")
 local Complete = require("internal.shell.complete")
+local Defer = require("cosmic.defer")
 local Env = require("cosmic.env")
 local Failure = require("cosmic.failure")
 local Flow = require("internal.shell.flow")
@@ -39,13 +40,38 @@ end
 
 --- One of the process's own streams.
 local function standard(fd: integer): Flow.Open
+  -- A page takes what it is sent and never says stop, so after each 64 KB this waits until the page has drawn it.
+  local drawn = if fd > 0 then Programs.page("drawn:" .. tostring(fd)) else nil end
+  local ahead = 0
+  local asking = false
+  local function paced(sent: integer)
+    ahead = ahead + sent
+    if drawn == nil or asking or ahead < 65536 then return end
+    ahead, asking = 0, true
+    local _ <close> = Defer.new(function() asking = false end)
+    drawn.output:write("\n")
+    drawn.output:flush()
+    drawn.input:read()
+  end
+  -- A page's Ctrl-D is the byte 4, and it ends one command's input, as a terminal's does.
+  local held = ""
+  local function part(text: string): string | false
+    local stop = if Programs.in_page() then text:find("\4", 1, true) else nil end
+    if stop == nil then
+      held = ""
+      return text
+    end
+    held = text:sub(if stop == 1 then 2 else stop end)
+    return if stop == 1 then false else text:sub(1, stop - 1) end
+  end
   local function fill(): (string | false) | (nil, Failure)
     while true do
+      if held ~= "" then return part(held) end
       local ready, late = Poll.readable(fd)
       if ready == nil then return nil, late end
       local text, _, errno = sys.read(fd, 65536)
       if text == "" then return false end
-      if text ~= nil then return text end
+      if text ~= nil then return part(text) end
       if errno ~= sys.EAGAIN and errno ~= sys.EINTR then return nil, Failure.system(errno) end
     end
   end
@@ -55,6 +81,7 @@ local function standard(fd: integer): Flow.Open
       local sent, _, errno = sys.write(fd, text, at)
       if sent ~= nil then
         at = at + sent
+        paced(sent)
       elseif errno == sys.EAGAIN then
         local ready, late = Poll.writable(fd)
         if ready == nil then return nil, late end
@@ -149,6 +176,13 @@ local function interrupt(shell: Shell)
   end
 end
 
+--- Goes on below the `^C` that a terminal shows; a page has done so itself.
+local function newline(shell: Shell)
+  if Programs.in_page() then return end
+  shell:writes(2):write("\n")
+  shell:writes(2):flush()
+end
+
 --- Reads commands and runs each once it is whole, until the input ends: the status of the last, or of what ended the shell.
 local function converse(shell: Shell, input: Flow.Input): integer
   local entry = ""
@@ -165,9 +199,16 @@ local function converse(shell: Shell, input: Flow.Input): integer
     local stopped, quit = attended(shell, function()
       if interactive then
         shell:writes(1):flush()
-        shell:writes(2):write(prompt(shell, entry ~= ""))
+        local text = prompt(shell, entry ~= "")
+        -- A page is told where a prompt begins and ends, in the marks that terminals know (OSC 133).
+        if Programs.in_page() then
+          text = "\27]133;A;" .. tostring(shell.status) .. "\7" .. text .. "\27]133;B\7"
+        end
+        shell:writes(2):write(text)
         shell:writes(2):flush()
       end
+      -- What ended a command's input did not end the shell's.
+      if interactive then input.ended = false end
       local typed = input:line()
       line = typed
       if typed == false then
@@ -189,8 +230,7 @@ local function converse(shell: Shell, input: Flow.Input): integer
     end)
     if stopped or (quit ~= nil and quit.status == 130) then
       if not interactive then return 130 end
-      shell:writes(2):write("\n")
-      shell:writes(2):flush()
+      newline(shell)
       entry = ""
       shell.status = 130
     elseif quit ~= nil then
@@ -220,10 +260,7 @@ local function converse(shell: Shell, input: Flow.Input): integer
         if not interactive or (left.whole and left.why == nil and left.status ~= 130) or shell.session.ended then
           return left.status
         end
-        if left.status == 130 then
-          shell:writes(2):write("\n")
-          shell:writes(2):flush()
-        end
+        if left.status == 130 then newline(shell) end
         shell.status = left.status
         shell.leaving, shell.loops, shell.calls, shell.tested, shell.locals = nil, 0, 0, 0, nil
       end
