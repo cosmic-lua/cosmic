@@ -441,6 +441,11 @@ exists.
   small steps, took 715 us in Teal and takes 42 us; a pack of 25 MB with
   4,100 deltas took 2.5 s to index and takes 1.7 s. Teal keeps the limit
   on a result's size and the walk from a delta to its base.
+- DNS messages are read in Wuffs ([`core/dns.wuffs`]): a name server, or
+  anyone on the network with multicast DNS, writes them. a response of
+  157 bytes with four addresses took 50 us to read in Teal and takes
+  11 us; one of 2,784 bytes with 60 took 870 us and takes 114 us. C makes
+  the tables, and Teal writes messages.
 
 the benchmark harness, not taste, moves a module across the line in
 either direction.
@@ -2238,6 +2243,7 @@ with the status `proposed`.
 [`Child.start`]: ../cosmic/child/init.tl
 [`core/chunks.wuffs`]: ../core/chunks.wuffs
 [`core/delta.wuffs`]: ../core/delta.wuffs
+[`core/dns.wuffs`]: ../core/dns.wuffs
 [`core/fields.wuffs`]: ../core/fields.wuffs
 [`core/hpack.wuffs`]: ../core/hpack.wuffs
 [`core/jsontape.wuffs`]: ../core/jsontape.wuffs
