@@ -628,8 +628,10 @@
         {
           name: "run the wasm core and a program of it",
           if: "matrix.leg == 'linux-x86_64' && (matrix.part == 'all' || matrix.part == 'product')",
+          shell: "sh",
+          "working-directory": ".",
           env: {PRODUCT: "${{ runner.temp }}/cosmic-ci/platform/product"},
-          run: "cp -R ci/testdata/wasm \"$RUNNER_TEMP/wasm\" && cd \"$RUNNER_TEMP/wasm\" && \"$PRODUCT/cosmic\" build --arch wasi-wasm32 -o out cmd/page && node \"$GITHUB_WORKSPACE/core/wasm/host_check.mjs\" out/page 10 out/page",
+          run: "cp -R ci/testdata/wasm \"$RUNNER_TEMP/wasm\" && cd \"$RUNNER_TEMP/wasm\" && \"$PRODUCT/cosmic\" build --arch wasi-wasm32 -o out cmd/page && node \"$GITHUB_WORKSPACE/core/wasm/host_check.mjs\" out/page 200 out/page",
         },
         # The tests of the checked core that load what a pull request changed
         # (ci/changed_tests.tl), on the one the boot built: the native suite
