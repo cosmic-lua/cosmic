@@ -27,13 +27,10 @@ function Example.ms()
   assert(not ok)
 end
 
---- Seconds as nanoseconds: a deadline five seconds from the monotonic
---- clock.
+--- Seconds as nanoseconds: whole ones and a quarter of one.
 function Example.seconds()
-  local deadline = Clock.monotonic_ns() + Clock.seconds(5)
   print(Clock.seconds(5), Clock.seconds(0.25))
   assert(Clock.seconds(5) == 5000000000 and Clock.seconds(0.25) == 250000000)
-  assert(deadline > Clock.monotonic_ns())
 end
 
 --- Minutes as nanoseconds: ninety seconds, written two ways.
