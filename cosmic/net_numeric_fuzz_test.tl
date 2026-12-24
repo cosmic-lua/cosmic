@@ -22,8 +22,8 @@ end
 --- is in 127/8, so binding needs only the worker's own loopback.
 local function dotted_quad(host: string): boolean
   local a, b, c, d = host:match("^(%d+)%.(%d+)%.(%d+)%.(%d+)$")
-  if a == nil then return false end
-  for _, part in ipairs({ a, b, c, d }) do -- checked: array_of_optional
+  if a == nil or b == nil or c == nil or d == nil then return false end
+  for _, part in ipairs({ a, b, c, d }) do
     local value = tonumber(part)
     if (#part > 1 and part:sub(1, 1) == "0") or value == nil or value > 255 then return false end
   end

@@ -260,6 +260,24 @@ local function test_an_error_in_a_callback_leaves_the_locals_tied()
   refused(run .. "local n, why = run(function(): string\n  local x: integer = \"s\"\n  return tostring(x)\nend)\nif n == nil then\n  print(why .. \"!\")\nend\n", "not_assignable")
 end
 
+--- A plain function returns the lists it declares whatever is wrong in its arguments, so the error is told alone.
+local function test_an_error_in_an_argument_of_a_plain_function_leaves_the_locals_tied()
+  local wait = "local function wait(n: integer): (true) | (nil, string)\n  if n > 9 then return nil, \"long\" end\n  return true\nend\n" ..
+    "local function twice(n: integer): (true) | (nil, string)\n  "
+  local rest = "\n  if ok == nil then return nil, why end\n  return true\nend\nprint(twice(1))\n"
+  refused(wait .. "local ok, why = wait(n // 10 * 9)" .. rest, "mixed_operators")
+  refused(wait .. "local ok, why = wait(1)\n  ok, why = wait(n // 10 * 9)" .. rest, "mixed_operators")
+  refused(wait .. "local ok, why = wait(\"a\")" .. rest, "not_assignable")
+  local waiter = "local class P\n  k: integer\n  function wait(self, n: integer): (true, nil) | (nil, string)\n" ..
+    "    if n > self.k then return nil, \"long\" end\n    return true, nil\n  end\nend\n" ..
+    "function P.new(k: integer): P\n  return { k = k }\nend\n"
+  refused(waiter .. "local ok, why = P.new(1):wait(7 // 10 * 9)\nif not ok then print(#why) end\n", "mixed_operators")
+  -- The type of a method's receiver may itself come of the argument refused: its lists are not known then.
+  local box = "local class Box<T>\n  v: T\n  function get(self): (true, T) | (nil, nil)\n    return true, self.v\n  end\nend\n" ..
+    "function Box.new<T>(v: T, w: T): Box<T>\n  print(w)\n  return { v = v }\nend\n"
+  refused(box .. "local ok, v = Box.new(\"a\", 1):get()\nif ok then\n  if v ~= nil then print(v) end\nend\n", "not_assignable")
+end
+
 local function test_a_loop_keeps_the_tie_only_if_its_body_assigns_none_of_the_locals()
   stands(TIED .. "local good, v = either(true)\nfor i = 1, 2 do\n  if good then\n    print(v + i)\n  end\nend\n", "2,3")
   refused(TIED .. "local good, v = either(true)\nfor i = 1, 2 do\n  if good then\n    print(v + i)\n  end\n  v = w\nend\n", "operand_type")

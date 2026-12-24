@@ -625,7 +625,7 @@ local function test_no_connect_means_no_relay_and_no_extra_descriptors(tmp: stri
     assert(ChildPolicy.unsandboxable(tostring(why)), "the start was refused: " .. tostring(why))
     Test.skip(tostring(why), ChildPolicy.need(tostring(why)))
   end
-  assert(plain ~= nil and plain.ok, tostring(plain ~= nil and plain.stderr)) -- checked: or_mix
+  assert(plain ~= nil and plain.ok, if plain ~= nil then tostring(plain.stderr) else "not started" end)
   for name, value in pairs(fixture.fields(assert(plain.stdout))) do
     assert(value == "nil", name .. " is set without connect: " .. value)
   end

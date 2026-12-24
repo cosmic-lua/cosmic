@@ -243,13 +243,13 @@ local function run(insns: {Insn}, arch: integer, number: integer, args: {integer
     elseif code == 0x05 then
       pc = pc + k
     elseif code == 0x15 then
-      pc = pc + (a == k and insn.jt or insn.jf) -- checked: and_ternary
+      pc = pc + (if a == k then insn.jt else insn.jf end)
     elseif code == 0x25 then
-      pc = pc + (a > k and insn.jt or insn.jf) -- checked: and_ternary
+      pc = pc + (if a > k then insn.jt else insn.jf end)
     elseif code == 0x35 then
-      pc = pc + (a >= k and insn.jt or insn.jf) -- checked: and_ternary
+      pc = pc + (if a >= k then insn.jt else insn.jf end)
     elseif code == 0x45 then
-      pc = pc + ((a & k) ~= 0 and insn.jt or insn.jf) -- checked: and_ternary
+      pc = pc + (if (a & k) ~= 0 then insn.jt else insn.jf end)
     elseif code == 0x06 then
       return k
     else
@@ -293,7 +293,7 @@ local function holds(promises: {string}, arch: string, cases: {Case},
   for _, case in ipairs(cases) do
     local both = numbers[case.name]
     assert(both ~= nil, case.name .. " is in no table of this test")
-    local number = arch == "x86_64" and both[1] or both[2] -- checked: and_ternary
+    local number = if arch == "x86_64" then both[1] else both[2] end
     if number ~= nil then
       local got = verdict(run(insns, audit_of(arch), number, case.args))
       local shown: mut {string} = {}

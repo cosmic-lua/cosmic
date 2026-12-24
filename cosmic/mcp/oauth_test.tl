@@ -13,6 +13,7 @@ local Mcp = require("cosmic.mcp")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Server = require("cosmic.mcp.server")
+local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 
 Test.policy{ loopback = { "127.0.0.1" } }
@@ -117,6 +118,35 @@ local function test_a_resource_server_points_at_its_metadata_and_takes_only_its_
     assert(Clock.monotonic_ns() - started < Clock.seconds(10))
   end))
   assert(#troubles == 0, table.concat(troubles, "\n"))
+end
+
+--- What `handle` replies to a `tools/call` of `write` whose params are `params`, a JSON object's members, made with
+--- no server between.
+local function ask(handle: function(HttpServer.Request): HttpServer.Reply, params: string): HttpServer.Reply
+  local body = '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{' .. params .. ',"_meta":{' ..
+    '"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}'
+  return handle({ gone = function(): boolean return false end,
+    wait_gone = function(_?: integer): boolean return false end, method = "POST", target = "/mcp", path = "/mcp",
+    query = "", version = "HTTP/1.1", headers = { ["content-type"] = "application/json", authorization = "Bearer t",
+      accept = "application/json, text/event-stream", ["mcp-protocol-version"] = Mcp.VERSION,
+      ["mcp-method"] = "tools/call", ["mcp-name"] = "write" },
+    body = Stream.from_string(body), length = #body })
+end
+
+--- The handler of `server` for a caller whose token grants `files:read` alone.
+local function reader_of(server: Server.Instance): function(HttpServer.Request): HttpServer.Reply
+  return server:handler{ oauth = { resource = "http://127.0.0.1/mcp", authorization_servers = { ISSUER },
+    verify = function(_: string, _: string): (Server.Grant) | (nil, Failure)
+      return { subject = "ada", issuer = ISSUER, scopes = { "files:read" } }
+    end } }
+end
+
+local function test_a_call_whose_name_is_no_string_is_refused()
+  local handle = reader_of(instance())
+  assert(ask(handle, '"name":"write"').status == 403)
+  for _, name in ipairs({ "1", "true", "null", "[]", '["write"]', "{}" }) do
+    assert(ask(handle, '"name":' .. name).status == 400, name)
+  end
 end
 
 local function test_a_resource_server_that_does_not_hold_raises()

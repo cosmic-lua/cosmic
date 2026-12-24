@@ -43,6 +43,10 @@ local record Sql
     --- Whether its table is `STRICT`, so that every cell is of the declared type or NULL; a
     --- table that is not may hold any cell in any column, as a text it cannot convert.
     strict: boolean
+    --- Whether its cells may be NULL as far as its table and the SQL say: the table declares it neither `NOT NULL` nor a
+    --- key, and the SQL is one plain `SELECT` with no `WHERE`, `ON`, `USING` or `HAVING` that names it, which may leave the
+    --- rows of a NULL out. False for what has no kind.
+    nullable: boolean
   end
 
   --- The methods of a handle that take SQL first, each with whether a values list follows it.
@@ -143,6 +147,41 @@ local function is_strict(handle: sqlite.Handle, name: string): boolean
   return strict
 end
 
+--- Whether the column `column` of the table `name` of `handle`'s main database may hold NULL: it is neither `NOT NULL` nor
+--- part of the primary key nor generated. A key that is no `INTEGER` may, in a table that is not `STRICT`, but no program
+--- means it to. No program declares the columns of a virtual table or of a
+--- table of SQLite's own.
+local function may_hold_null(handle: sqlite.Handle, name: string, column: string): boolean
+  if name:sub(1, 7) == "sqlite_" then return false end
+  local statement, _ = handle:prepare("SELECT \"notnull\" = 0 AND pk = 0 AND hidden = 0 AND EXISTS (SELECT 1 FROM pragma_table_list " ..
+      "WHERE schema = 'main' AND name = ?1 AND type = 'table') FROM pragma_table_xinfo(?1, 'main') WHERE name = ?2")
+  if statement == nil then return false end
+  local may = false
+  if statement:bind_all({ name, column }) == nil then
+    local step, _ = statement:step()
+    may = step == "row" and statement:integer(0) == 1
+  end
+  statement:finalize()
+  return may
+end
+
+--- Whether `upper`, SQL in capitals, is more than one plain `SELECT`, whose rows may lack a NULL its table holds in ways
+--- not read here: a second `SELECT` (a subquery, a `WITH`), a `NATURAL` join, or what a write gives back (`RETURNING`).
+local function beyond_plain(upper: string): boolean
+  local _, selects = upper:gsub("%f[%w_]SELECT%f[^%w_]", "")
+  return selects ~= 1 or upper:find("RETURNING", 1, true) ~= nil or upper:find("NATURAL", 1, true) ~= nil
+end
+
+--- Whether `upper`, SQL in capitals, names `name` after a word that may leave rows out, so that no NULL of it may be left.
+--- It errs to yes: any place after the first such word counts, an `ORDER BY` or a longer name too.
+local function filters_on(upper: string, name: string): boolean
+  local from = #upper + 1
+  for _, word in ipairs({ "WHERE", "ON", "USING", "HAVING" }) do
+    from = math.min(from, upper:find("%f[%w_]" .. word .. "%f[^%w_]") or from)
+  end
+  return upper:find(name:upper(), from, true) ~= nil
+end
+
 local COMPOUND <const> = { "UNION", "INTERSECT", "EXCEPT" }
 
 --- Whether `upper`, SQL in capitals, holds a compound select's word.
@@ -153,23 +192,25 @@ local function holds_compound(upper: string): boolean
   return false
 end
 
---- Whether `upper`, SQL in capitals, names a view of `handle` that is a compound select: SQLite gives a column of
---- such a view the origin of its first arm, whose type the later arms need not keep.
-local function reads_compound_view(handle: sqlite.Handle, upper: string): boolean
-  local statement, _ = handle:prepare("SELECT name, sql FROM sqlite_schema WHERE type = 'view'")
-  if statement == nil then return false end
-  local found = false
-  while not found do
+--- Whether `upper`, SQL in capitals, names a view of `handle`, then whether it names one that is a compound select:
+--- SQLite gives a column of such a view the origin of its first arm, whose type the later arms need not keep. A longer
+--- name that holds the view's counts too.
+local function reads_view(handle: sqlite.Handle, upper: string): boolean, boolean
+  local statement, _ = handle:prepare("SELECT name, sql FROM sqlite_schema WHERE type = 'view' " ..
+      "UNION ALL SELECT name, sql FROM sqlite_temp_schema WHERE type = 'view'")
+  if statement == nil then return false, false end
+  local named, compound = false, false
+  while not compound do
     local step, _ = statement:step()
     if step ~= "row" then break end
     local name = statement:bytes(0):upper()
-    if holds_compound(statement:bytes(1):upper()) and
-        upper:find("%f[%w_]" .. (name:gsub("%p", "%%%0")) .. "%f[^%w_]") ~= nil then
-      found = true
+    if upper:find(name, 1, true) ~= nil then
+      named = true
+      compound = holds_compound(statement:bytes(1):upper())
     end
   end
   statement:finalize()
-  return found
+  return named, compound
 end
 
 --- What `handle:prepare(sql)` gave: the statement, or SQLite's refusal; or the text of what the
@@ -221,14 +262,18 @@ function Sql.read(ddl: string, sql: string): Sql.Read?
   end
   local count = statement:parameters()
   local upper = sql:upper()
-  local compound = holds_compound(upper) or reads_compound_view(handle, upper)
+  local view, compound_view = reads_view(handle, upper)
+  local compound = holds_compound(upper) or compound_view
+  local plain = not view and not beyond_plain(upper)
   local columns: mut {Sql.Column} = {}
   for index = 0, statement:columns() - 1 do
     local table_name, column_name, declared = statement:origin(index)
     local origin = if table_name ~= nil and column_name ~= nil then table_name .. "." .. column_name else nil end
     local strict = table_name ~= nil and is_strict(handle, table_name)
     local kind = if origin ~= nil and declared ~= nil and not compound then Sql.kind(declared, strict) else nil end
-    columns[#columns + 1] = { origin = origin, declared = declared, kind = kind, strict = strict }
+    local nullable = plain and kind ~= nil and table_name ~= nil and column_name ~= nil and not filters_on(upper, column_name) and
+      not filters_on(upper, statement:name(index)) and may_hold_null(handle, table_name, column_name)
+    columns[#columns + 1] = { origin = origin, declared = declared, kind = kind, strict = strict, nullable = nullable }
   end
   statement:finalize()
   return { parameters = count, columns = columns }

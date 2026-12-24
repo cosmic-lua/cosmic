@@ -1,4 +1,4 @@
---- Small v2 artifact reader shared by portable fixture generators.
+--- Small artifact reader shared by portable fixture generators.
 
 local Compress = require("cosmic.compress")
 local Fs = require("cosmic.fs")
@@ -46,8 +46,8 @@ function fixture.read(path: string): fixture.Artifact?, string
   local version, trailer_length, manifest_offset, manifest_length,
     prefix_length, database_length = string.unpack(">I4I4I8I8I8I8", bytes,
       #bytes - 39)
-  if version ~= 2 or trailer_length ~= 48 or manifest_length ~= 4096 or
-      prefix_length + database_length + trailer_length ~= #bytes or
+  if version ~= 3 or trailer_length ~= 48 or manifest_length ~= 4096 or
+      prefix_length + database_length + 32 + trailer_length ~= #bytes or
       manifest_offset + manifest_length ~= prefix_length then
     return nil, path .. ": portable trailer fields differ"
   end
@@ -57,7 +57,7 @@ function fixture.read(path: string): fixture.Artifact?, string
   end
   local manifest_version, encoded_length, encoded_prefix, count, entry_length,
     at = string.unpack(">I4I4I8I4I4", bytes, manifest_at + 8)
-  if manifest_version ~= 2 or encoded_length ~= manifest_length or
+  if manifest_version ~= 3 or encoded_length ~= manifest_length or
       encoded_prefix ~= prefix_length or entry_length ~= 104 or count < 1 or
       32 + count * entry_length > manifest_length then
     return nil, path .. ": portable manifest fields differ"

@@ -371,9 +371,13 @@ file that `--mcp` gives:
 
 A program calls the server `notes` by `require("mcp.notes")`. A server
 with a `command` runs in a sandbox of its own, which reaches only what a
-`policy` beside the command grants. A server with a `url` is asked with
-no credential: the config takes no token and no OAuth sign-in, so a
-server that wants one refuses the call with HTTP 401.
+`policy` beside the command grants. It starts in `/`, so write each path
+in its command and its policy as an absolute path. A program is not run
+where it lies in a directory that the sandbox lets the agent's tools
+write. Name no script or package
+there either: the agent does not check the arguments. A server with a
+`url` is asked with no credential: the config takes no token and no OAuth
+sign-in, so a server that wants one refuses the call with HTTP 401.
 `cosmic docs cosmic.agent.mcp` has the whole form.
 
 ## the sandbox
