@@ -491,13 +491,13 @@ local function test_an_example_whose_key_stands_is_taken_from_the_memo(dir: stri
 end
 
 --- The rows of the memo `memo`, but the one that says that copies ran under the salt "one".
-local function rows_of(memo: Sqlite.Handle): string
+local function rows_of(memo: Sqlite.Handle): string, integer
   local out: mut {string} = {}
   for _, row in ipairs(assert(memo:rows("SELECT key, value FROM check_memo WHERE kind = 'example' AND key <> ?1 ORDER BY key",
       { { text = check_memo.key("one", "ran", "") } }))) do
     out[#out + 1] = row:text(1) .. " " .. row:text(2)
   end
-  return table.concat(out, "\n")
+  return table.concat(out, "\n"), #out
 end
 
 --- Copies of the process keep the rows that one run keeps, and the run after them tells the same findings; under one salt
@@ -537,7 +537,10 @@ local function test_copies_keep_what_one_run_keeps(dir: string)
   local again = fanned()
   fanout.meminfo = meminfo
   if not forked then Test.skip("no copy of the process can be forked here", "processors") end
-  assert(made > 0 and again == 0 and fanout.ended_well == ended, "copies were made again under one salt")
+  -- Each row by one copy: copies that each made every row would make more.
+  local _, count = rows_of(alone)
+  assert(made == count, tostring(made) .. " rows made for " .. tostring(count))
+  assert(again == 0 and fanout.ended_well == ended, "copies were made again under one salt")
   assert(rows_of(shared) == rows_of(alone), rows_of(shared) .. "\nalone:\n" .. rows_of(alone))
   local told = example_checks.run(db, dir, guides, kept)
   assert(table.concat(told, "\n") == table.concat(first, "\n"), table.concat(told, "\n"))
