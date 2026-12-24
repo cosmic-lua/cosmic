@@ -79,16 +79,6 @@ local function test_a_held_session_says_why_it_cannot_go_on(tmp: string)
   assert(not assert(Fs.status(ran.work .. "/.git")).exists, "the run takes its empty .git away")
 end
 
---- A session with a server at a socket runs unheld and says why. Port 9 of loopback answers no request, so the turn
---- fails after that.
-local function test_a_session_with_a_server_at_a_socket_runs_unheld(tmp: string)
-  local config = assert(Fs.absolute(searchable.open(tmp))) .. "/servers.json"
-  assert(Fs.write(config, '{"servers": {"player": {"socket": "/run/player.sock"}}}'))
-  local ran = agent(tmp, { "ask", "--mcp", config, "hi" }, { ANTHROPIC_API_KEY = "k", ANTHROPIC_BASE_URL = "http://127.0.0.1:9" })
-  assert(ran.code == 5, tostring(ran.code) .. ": " .. ran.err)
-  assert(ran.err:find("runs unheld: the MCP server player is reached at a socket", 1, true) ~= nil, ran.err)
-end
-
 --- A held session's prompt holds the instructions of a directory above it that are a link to an .md file there, and
 --- not those that link to another file, which the run says once. Port 9 of loopback answers no request, so the turn
 --- fails once the prompt is kept.
@@ -233,6 +223,16 @@ local function test_a_session_with_an_unsandboxed_server_runs_unheld(tmp: string
   local ran = agent(tmp, { "ask", "--mcp", config, "hi" })
   assert(ran.code == 5 and ran.err:find("no credential", 1, true) ~= nil, tostring(ran.code) .. ": " .. ran.err)
   assert(ran.err:find("the session runs unheld: the MCP server mine runs unsandboxed", 1, true), ran.err)
+end
+
+--- A session with a server at a socket runs unheld and says why. Port 9 of loopback answers no request, so the turn
+--- fails after that.
+local function test_a_session_with_a_server_at_a_socket_runs_unheld(tmp: string)
+  local config = assert(Fs.absolute(searchable.open(tmp))) .. "/servers.json"
+  assert(Fs.write(config, '{"servers": {"player": {"socket": "/run/player.sock"}}}'))
+  local ran = agent(tmp, { "ask", "--mcp", config, "hi" }, { ANTHROPIC_API_KEY = "k", ANTHROPIC_BASE_URL = "http://127.0.0.1:9" })
+  assert(ran.code == 5, tostring(ran.code) .. ": " .. ran.err)
+  assert(ran.err:find("runs unheld: the MCP server player is reached at a socket", 1, true) ~= nil, ran.err)
 end
 
 --- A policy or an MCP config that cannot be read refuses the session before it starts, rather than let it go on
