@@ -1,0 +1,9 @@
+version 0.31.2
+url https://github.com/commonmark/commonmark-spec/archive/refs/tags/0.31.2.tar.gz
+sha256 33b3b9d141e25f294d23b3962d310880a74a6b3aad3d61895e65bb2390d799d0
+strip commonmark-spec-0.31.2/
+keep LICENSE
+keep spec.txt
+kind test
+license CC-BY-SA-4.0
+notice LICENSE
