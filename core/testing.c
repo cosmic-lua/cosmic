@@ -22,7 +22,8 @@
 static const char *const instruments[] = {
   "fail_allocations", "allow_allocations", "open_statements", "open_descriptors", "socket_sigpipe", "socket_send_rights", "drop_capabilities",
   "c_heap",           "fail_at",           "heap_peak",
-  "executable_path",  "mountinfo_local_flock", "chosen_reads", "chosen_store", NULL,
+  "executable_path",  "mountinfo_local_flock", "chosen_reads", "chosen_store",
+  "record_databases", "database_changes", NULL,
 };
 
 /* Stands in for the instrument its upvalue names, which only the

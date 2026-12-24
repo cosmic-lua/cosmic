@@ -17,8 +17,12 @@
 ---   write may be kept in some of its 512-byte sectors alone. Lost bytes read as what was there, or as zeros, or the
 ---   file ends before them. So a file that was moved into place with no sync may be there and empty.
 ---
+--- - A sync that failed keeps nothing, and no later sync keeps what it was to: the system takes those bytes for
+---   written.
+---
 --- A file's mode is taken to be kept at once. It sees the calls of [`cosmic.sys`] alone, made through that table, and
---- raises for a call that changes the directory in a way it does not follow.
+--- raises for a call that changes the directory in a way it does not follow. On the checked core it also sees what
+--- SQLite does to the databases opened while it records, and to their journals (core/database_record.c).
 
 local Fs = require("cosmic.fs")
 local sys = require("cosmic.sys")
@@ -40,12 +44,13 @@ local record Node
   bytes: string
 end
 
---- A change, in the order they were made.
+--- A change, in the order they were made. A "lost" is a sync that failed.
 local enum What
   "name"
   "write"
   "size"
   "sync"
+  "lost"
 end
 
 local record Change
@@ -118,6 +123,9 @@ local function bytes_of(file: Sectors): string
   return table.concat(out):sub(1, file.size)
 end
 
+--- What each kind of change that [`testing.database_changes`] tells of a file already there is here.
+local KINDS <const>: {string: What} = { w = "write", t = "size", s = "sync", l = "lost" }
+
 local class Record
   --- The directory recorded, by its real path.
   root: string
@@ -131,11 +139,43 @@ local class Record
   real: mut {string: any}
   --- What took their place.
   ours: mut {string: any}
+  --- Whether SQLite's changes are noted too.
+  databases: boolean
   mut closed: boolean
 
   --- How many changes there are so far.
   function count(self): integer
+    self:take_databases()
     return #self.changes
+  end
+
+  --- Internal: notes what SQLite changed since the last look, which comes before any change made from here.
+  function take_databases(self)
+    if not self.databases then return end
+    local text = testing.database_changes()
+    local at = 1
+    while at <= #text do
+      local kind, device, inode, number, data: string, integer, integer, integer, string
+      kind, device, inode, number, data, at = string.unpack("<c1 i8 i8 i8 s4", text, at)
+      local key = ("%d:%d"):format(device, inode)
+      if kind == "c" or kind == "d" then
+        -- The number is a new file's now, or free for one.
+        self.now[key] = nil
+        local dir = self:place(data)
+        if dir ~= nil and kind == "c" then
+          self.nodes[#self.nodes + 1] = { kind = "file", mode = number, target = "", bytes = "" }
+          self.now[key] = #self.nodes
+          self:name(dir, Fs.basename(data), #self.nodes, 0, "")
+        elseif dir ~= nil then
+          self:name(dir, Fs.basename(data), 0, 0, "")
+          if number ~= 0 then self:note("sync", dir, 0, "") end
+        end
+      else
+        local node = self.now[key]
+        local what = KINDS[kind]!
+        if node ~= nil then self:note(what, node, number, data) end
+      end
+    end
   end
 
   --- Internal: a node for `st`, which `path` names.
@@ -183,6 +223,7 @@ local class Record
   --- Internal: the node of `st`, nil where it is not beneath the root.
   function node_of(self, st: sys.Stat?): integer?
     if st == nil then return nil end
+    self:take_databases()
     return self.now[("%d:%d"):format(st.dev, st.ino)]
   end
 
@@ -231,7 +272,9 @@ local class Record
   function after_power_loss(self, into: string, last: integer, source: Fuzz.Source)
     -- The changes of names that are sure to be there: up to the last a sync made sure of.
     local touched: mut {integer: integer} = {}
-    local synced: mut {integer: integer} = {}
+    -- The writes since each file's last sync, and the writes a sync made sure of.
+    local pending: mut {integer: mut {integer}} = {}
+    local sure: mut {integer: boolean} = {}
     local names: mut {integer} = {}
     local floor = 0
     for i = 1, last do
@@ -241,9 +284,18 @@ local class Record
         if c.old_dir ~= 0 then touched[c.old_dir] = #names end
         touched[c.node] = #names
         if c.child ~= 0 then touched[c.child] = #names end
-      elseif c.what == "sync" then
-        floor = math.max(floor, touched[c.node] or 0)
-        synced[c.node] = i
+      elseif c.what == "write" or c.what == "size" then
+        local waiting = pending[c.node] or {}
+        waiting[#waiting + 1] = i
+        pending[c.node] = waiting
+      else
+        if c.what == "sync" then
+          floor = math.max(floor, touched[c.node] or 0)
+          for _, at in ipairs(pending[c.node] or {}) do
+            sure[at] = true
+          end
+        end
+        pending[c.node] = nil
       end
     end
     local kept_names = #names - source:int(0, #names - floor)
@@ -281,12 +333,11 @@ local class Record
           file = sectors_of(self.nodes[c.node]!.bytes)
           files[c.node] = file
         end
-        local sure = i <= (synced[c.node] or 0)
         if c.what == "size" then
-          if sure or draw() then resize(file, c.at) end
+          if sure[i] == true or draw() then resize(file, c.at) end
         else
-          local torn = not sure and fate == 3 and source:int(0, 3) == 3
-          local whole = sure or torn or draw()
+          local torn = sure[i] ~= true and fate == 3 and source:int(0, 3) == 3
+          local whole = sure[i] == true or torn or draw()
           write_sectors(file, c.at, c.data, function(): boolean
             if torn then return source:int(0, 1) == 0 end
             return whole
@@ -345,6 +396,7 @@ local class Record
   function close(self)
     if self.closed then return end
     self.closed = true
+    if self.databases then testing.record_databases(false) end
     for name, call in pairs(self.real) do
       local _ = testing.swap_call(name, call)
     end
@@ -367,9 +419,11 @@ end
 --- Begins a record of `root`, a directory, until what it returns closes: keep it in a `<close>` variable.
 function Disk.record(root: string): Record
   local disk: Record = {
-    root = root, nodes = {}, names = {}, changes = {}, now = {}, real = {}, ours = {}, closed = false,
+    root = root, nodes = {}, names = {}, changes = {}, now = {}, real = {}, ours = {},
+    databases = testing.configuration == "sanitized", closed = false,
   }
   local _ = disk:read_tree(root)
+  if disk.databases then testing.record_databases(true) end
 
   local open, openat, open_temporary = sys.open, sys.openat, sys.open_temporary
   local function opened(path: string, flags: integer, was: boolean, fd: integer)
