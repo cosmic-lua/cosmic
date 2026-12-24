@@ -20,7 +20,7 @@ local function result_of(text: string, stubs?: {string: string}): Driver.Outcome
   local index = Driver.index({ { "m.tl", text } }, nothing)
   local build = Driver.new({
     globals = { Driver.declarations("std", "std.d.tl", Programs.library .. "\n", {}) },
-    adjust = nil, external = {}, types = false,
+    adjust = nil, types = false,
   })
   build:provide(Driver.files(index))
   build:provide(Driver.stubs(stubs or {}))
@@ -202,7 +202,7 @@ local function test_a_name_after_pieces_put_in_the_text_points_at_what_cosmic_do
   local index = Driver.index({ { "m.tl", text } }, nothing)
   local build = Driver.new({
     globals = { Driver.declarations("std", "std.d.tl", Programs.library .. "\n", {}) },
-    adjust = nil, external = {}, types = false,
+    adjust = nil, types = false,
   })
   build:provide(Driver.files(index))
   local put = ", 2, 3, 4, 5, 6, 7"

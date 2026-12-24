@@ -65,6 +65,39 @@ local function test_a_lookup_of_records_answers_only_once_done()
   Test.raises(function() local _, _, _ = socket.lookup("a.test", 1000, nil, nil, nil, 65536) end, "1 to 65535")
 end
 
+--- One step takes in a bounded part of what is sent from the name server's address, and the next
+--- step goes on from there. A step that read until nothing was left would run for as long as the
+--- sender is the faster of the two, past the lookup's time and every other task's turn.
+local function test_a_step_reads_a_bounded_part_of_a_flood()
+  local server <close> = assert(socket.datagram({ kind = "udp", host = "127.0.0.1", port = 0 }))
+  local port = assert(assert(socket.bound(server:fd())).port)
+  local lookup <close> = assert(socket.lookup("flooded.example.test", 5000, "127.0.0.1:" .. tostring(port), nil, nil, 16))
+  local done, fds = lookup:step(nil, nil)
+  assert(not done and #fds == 1)
+  local asked: socket.Packet? = nil
+  while asked == nil do
+    asked = socket.recvfrom(server:fd(), 512)
+  end
+  local query = asked.data
+  local id = string.unpack(">I2", query)
+  local response = "\x85\x83" .. query:sub(5)
+  -- Each has the id of another query, and the most bytes that every system sends in a datagram:
+  -- more in all than one step takes. The response comes last.
+  for _ = 1, 9 do
+    assert(socket.sendto(server:fd(), string.pack(">I2", id ~ 1) .. response .. ("\0"):rep(9000 - #query), asked.address))
+  end
+  assert(socket.sendto(server:fd(), string.pack(">I2", id) .. response, asked.address))
+  done = lookup:step(fds, { 1 })
+  assert(not done, "one step read the whole flood")
+  local steps = 1
+  while not done do
+    assert(lookup:wait(1000))
+    steps = steps + 1
+    assert(steps < 20, "the response was never read")
+    done = lookup:step(fds, { 1 })
+  end
+end
+
 --- A lookup apart asks the families in two queries only where the name is
 --- asked as written first, and says when search domains are left unasked.
 local function test_a_lookup_apart_says_whether_domains_are_left(tmp: string)

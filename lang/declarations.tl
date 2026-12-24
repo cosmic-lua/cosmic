@@ -312,12 +312,6 @@ local record Declarations
     entries: mut {string: Entry}
     globals: {string: Entry}
     mut waiting: mut {Waiting}
-    --- Modules whose types are not written in the program (the bindings of C): a type name of one is
-    --- `invalid` and no error.
-    --
-    -- TODO: declare the generated bindings ([`cosmic.sys`], [`internal.cosmic.process`],
-    -- [`internal.cosmic.socket`]) as files of the tree, once the checker reads them from declaration files, and drop this.
-    external: {string: boolean}
     --- The names of the language's own modules: a `require` of one resolves to the binary's own module, which no module
     --- of the program can stand for, and a `require` of one the program lacks is a global to use directly.
     library: {string: boolean}
@@ -1122,9 +1116,6 @@ local function resolve_entry(ctx: Ctx, t: Ast.TypeName): Entry?
       return follow(ctx, t, base, rest)
     end
     if v.module ~= "" then
-      if ctx.program.external[v.module] == true then
-        return nil
-      end
       local info = known_module(ctx, v.module)
       if info == nil then
         assert(head, "the scope builder resolves a type name by its first name, so one it resolved has one")
@@ -2004,7 +1995,7 @@ local function find_export(ctx: Ctx): Entry?
         local vid = ctx.scoped.resolved[annotation.id]
         local v = if vid ~= nil then ctx.scoped.vars[vid] else nil end
         local base = if v ~= nil then ctx.by_binding[v.id] else nil end
-        if base == nil and v ~= nil and v.module ~= "" and ctx.program.external[v.module] ~= true then
+        if base == nil and v ~= nil and v.module ~= "" then
           -- A type of an imported module: `local x: Mod.Type = ... return x`.
           local imported = known_module(ctx, v.module)
           base = if imported ~= nil then imported.export else nil end
@@ -2219,9 +2210,6 @@ local function check_metamethod(ctx: Ctx, build: Build, m: Ast.Method, made: Typ
 end
 
 --- The method `m` of a class: its function type, the class its first parameter.
---
--- TODO: refuse `any` outside a parameter in an annotation,
--- once the checker for expressions lands: it is checked with the types the bodies are checked with.
 local function lower_method(ctx: Ctx, build: Build, m: Ast.Method)
   local before = #ctx.errors
   local store = ctx.store
@@ -3991,7 +3979,7 @@ end
 function Declarations.new(store?: Store, library?: {string: boolean}): Program
   local s = store or Types.new()
   local program: Made = {
-    store = s, judge = Relation.new(s), modules = {}, entries = {}, globals = {}, waiting = {}, requires = {}, external = {}, library = library or {}, values = {}, statics = {}, absent = {}, params = {}, value_params = {}, provider = nil,
+    store = s, judge = Relation.new(s), modules = {}, entries = {}, globals = {}, waiting = {}, requires = {}, library = library or {}, values = {}, statics = {}, absent = {}, params = {}, value_params = {}, provider = nil,
   }
   return program
 end
@@ -4034,18 +4022,13 @@ function Declarations.layer(base: Program): Program
   for k, v in pairs(base.params) do
     params[k] = v
   end
-  -- A program layered on the base may be told of a binding of C the base's files do not require.
-  local external: mut {string: boolean} = {}
-  for k, v in pairs(base.external) do
-    external[k] = v
-  end
   local value_params: mut {string: {string}} = {}
   for k, v in pairs(base.value_params) do
     value_params[k] = v
   end
   local program: Made = {
     store = s, judge = Relation.new(s), modules = modules, entries = entries, globals = globals, waiting = {},
-    requires = requires, external = external, library = base.library, values = values, statics = statics,
+    requires = requires, library = base.library, values = values, statics = statics,
     absent = absent, params = params, value_params = value_params, provider = nil,
   }
   return program

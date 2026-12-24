@@ -82,32 +82,10 @@ print(42)
 --- A checkout of the project at `root`, with `changed` written over it
 --- (a file to "" is left out).
 local function checkout(root: string, changed?: {string:string})
-  local files: mut {string:string} = {}
-  for name, source in pairs(project) do
-    files[name] = source
-  end
-  for name, source in pairs(changed or {}) do
-    files[name] = source
-  end
-  for name, source in pairs(files) do
-    if source ~= "" then
-      assert(Fs.mkdirs(Fs.dirname(root .. "/" .. name)))
-      assert(Fs.write(root .. "/" .. name, source))
-    end
-  end
+  SharedCacheFixture.checkout(project, root, changed)
 end
 
---- The environment the builds of a case run in, sharing through a
---- cache in `tmp`, and where that cache is.
-local function environment(tmp: string): mut {string:string}, string
-  local env = Test.environment()
-  local path = tmp .. "/cache/cache.db"
-  env.COSMIC_BUILD_CACHE = path -- checked: map_field
-  env.COSMIC_TEST_ALL = nil -- checked: map_field
-  -- It runs no test, so it sandboxes none: the same on every host.
-  env.COSMIC_TEST_SANDBOX = "0" -- checked: map_field
-  return env, path
-end
+local environment = SharedCacheFixture.environment
 
 local built_as = SharedCacheFixture.built
 
@@ -173,7 +151,7 @@ end
 --- a doc's lines are mapped to the doc, a tree file's are its own.
 local function test_a_mapped_parse_stands_only_for_a_mapped_one(tmp: string)
   tmp = assert(Fs.absolute(tmp))
-  local env, path = environment(tmp)
+  local env, path = environment(tmp), tmp .. "/cache/cache.db"
   checkout(tmp .. "/doc")
   built_as(tmp .. "/doc", env, "4 sources parsed;")
   -- The source itself, not a dump of it, which quotes a text with a line break.
@@ -211,7 +189,7 @@ end
 --- source is parsed, the rest are still taken, and the row is replaced.
 local function test_a_damaged_parse_is_parsed_again_and_replaced(tmp: string)
   tmp = assert(Fs.absolute(tmp))
-  local env, path = environment(tmp)
+  local env, path = environment(tmp), tmp .. "/cache/cache.db"
   checkout(tmp .. "/first")
   built_as(tmp .. "/first", env, "4 sources parsed;")
   local c_hash = dump(support.build_dir(tmp .. "/first") .. "/build.db", "SELECT source_hash FROM inputs WHERE path = 'c'")

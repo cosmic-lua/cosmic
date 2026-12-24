@@ -1,0 +1,455 @@
+// A DNS message (RFC 1035 4), read one piece after the other for core/dns.c.
+// core/dns_wuffs.h is the C made of this file: doc/c.md says how to make it again.
+//
+// What each type of record holds is the C's to know. It asks here for each number, name and string
+// in turn. A piece starts where the one before it ended, and a piece of a record's data ends
+// inside that data.
+
+pub status "#the message is shorter than a header"
+
+pub status "#the header counts more questions and records than the message holds"
+
+pub status "#the message ends inside a name"
+
+pub status "#a compression pointer does not lead back"
+
+pub status "#a compression pointer leads into the header"
+
+pub status "#a name follows more than 127 compression pointers"
+
+pub status "#a name is longer than 255 bytes"
+
+pub status "#a label starts with reserved bits"
+
+pub status "#the message ends inside a question"
+
+pub status "#the message ends inside a record"
+
+pub status "#the message ends inside the data of a record"
+
+pub status "#the data of a record is not the length the record gives"
+
+pub status "#a param runs past the end of its SVCB or HTTPS record"
+
+pub status "#a param of an SVCB or HTTPS record is not of its shape"
+
+pub status "#the params of an SVCB or HTTPS record are not in the order of their keys"
+
+// The text of a name has no room in dst.
+pub status "#short output"
+
+pub struct reader?(
+        // Where the next byte to read is, and where the piece that is open ends: the message, the
+        // data of a record, or the value of a param.
+        f_at    : base.u64,
+        f_limit : base.u64,
+        // Where the data of the record that is open ends.
+        f_stop  : base.u64,
+
+        f_counts : array[4] base.u32[..= 0xFFFF],
+        f_id     : base.u32[..= 0xFFFF],
+        f_flags  : base.u32[..= 0xFFFF],
+        f_type   : base.u32[..= 0xFFFF],
+        f_class  : base.u32[..= 0xFFFF],
+        f_ttl    : base.u32,
+        f_value  : base.u32,
+
+        // One over the key of the param read last, or 0 for none.
+        f_key : base.u32[..= 0x1_0000],
+
+        // The name read last, as name says.
+        f_text  : base.u64,
+        f_first : base.u64,
+
+        // The bytes found last, as end and length say.
+        f_end    : base.u64,
+        f_length : base.u64,
+)
+
+// id is the message's identifier.
+pub func reader.id() base.u32 {
+    return this.f_id
+}
+
+// flags is the header's second pair of bytes.
+pub func reader.flags() base.u32 {
+    return this.f_flags
+}
+
+// count is how many entries the header says a section has, from 0 (the questions) to 3.
+pub func reader.count(section: base.u32) base.u32 {
+    return this.f_counts[args.section & 3]
+}
+
+// type is that of the question or record read last.
+pub func reader.type() base.u32 {
+    return this.f_type
+}
+
+// class is that of the question or record read last, with its top bit.
+pub func reader.class() base.u32 {
+    return this.f_class
+}
+
+// ttl is that of the record read last.
+pub func reader.ttl() base.u32 {
+    return this.f_ttl
+}
+
+// value is the number read last, or the key of the param read last.
+pub func reader.value() base.u32 {
+    return this.f_value
+}
+
+// text is how many bytes of dst the text of the name read last has: 0 for the root.
+pub func reader.text() base.u64 {
+    return this.f_text
+}
+
+// first is where the first label of the name read last is, or the root's byte: two names of one
+// first label have one text.
+pub func reader.first() base.u64 {
+    return this.f_first
+}
+
+// end is where in the message the bytes found last end.
+pub func reader.end() base.u64 {
+    return this.f_end
+}
+
+// length is how many bytes ahead of end they begin: at most end.
+pub func reader.length() base.u64 {
+    return this.f_length
+}
+
+// left is how many bytes of the open piece are not read, or 0 where a name led past its end.
+pub func reader.left() base.u64 {
+    return this.f_limit ~sat- this.f_at
+}
+
+// find! says that the bytes found last are the length of them at at. The two numbers are the lengths
+// of slices, so that the compiler demands the checks of them.
+pri func reader.find!(src: roslice base.u8, at: base.u64, length: base.u64) {
+    var rest : roslice base.u8
+    var size : base.u64
+
+    this.f_end = 0
+    this.f_length = 0
+    if args.at > args.src.length() {
+        return nothing
+    }
+    rest = args.src[args.at ..]
+    if args.length > rest.length() {
+        return nothing
+    }
+    rest = rest[.. args.length]
+    size = args.at ~sat+ rest.length()
+    if size > args.src.length() {
+        return nothing
+    }
+    this.f_end = args.src[.. size].length()
+    this.f_length = rest.length()
+}
+
+// header! reads the header, and holds what it counts to what the bytes after it could hold.
+pub func reader.header!(src: roslice base.u8) base.status {
+    var need : base.u64
+
+    if args.src.length() < 12 {
+        return "#the message is shorter than a header"
+    }
+    this.f_id = args.src[0 .. 2].peek_u16be() as base.u32
+    this.f_flags = args.src[2 .. 4].peek_u16be() as base.u32
+    this.f_counts[0] = args.src[4 .. 6].peek_u16be() as base.u32
+    this.f_counts[1] = args.src[6 .. 8].peek_u16be() as base.u32
+    this.f_counts[2] = args.src[8 .. 10].peek_u16be() as base.u32
+    this.f_counts[3] = args.src[10 .. 12].peek_u16be() as base.u32
+    // A question takes 5 bytes at least, the root's name, a type and a class. A record takes 11: a time
+    // and the length of no data too.
+    need = ((this.f_counts[0] as base.u64) * 5) +
+            ((this.f_counts[1] as base.u64) * 11) +
+            ((this.f_counts[2] as base.u64) * 11) +
+            ((this.f_counts[3] as base.u64) * 11)
+    if (need + 12) > args.src.length() {
+        return "#the header counts more questions and records than the message holds"
+    }
+    this.f_at = 12
+    this.f_limit = args.src.length()
+    this.f_stop = args.src.length()
+    return ok
+}
+
+// name! reads a name, and writes its text to dst: its labels joined by dots, where \ stands before a
+// dot or a \ inside a label, and before the three digits of a control byte. A name may lead out of the
+// open piece, and what reads on after it refuses then.
+//
+// A pointer leads before the labels it follows, so that each jump goes further back and none loops.
+pub func reader.name!(dst: slice base.u8, src: roslice base.u8) base.status {
+    var at     : base.u64
+    var began  : base.u64
+    var target : base.u64
+    var out    : base.u64
+    var jumps  : base.u32[..= 127]
+    var size   : base.u32[..= 255]
+    var length : base.u32[..= 0xFF]
+    var c      : base.u8
+    var jumped : base.bool
+    var named  : base.bool
+    var room   : slice base.u8
+
+    this.f_text = 0
+    at = this.f_at
+    began = at
+    size = 1
+    while true {
+        if at >= args.src.length() {
+            return "#the message ends inside a name"
+        }
+        assert at < args.src.length() via "a < b: b > a"()
+        c = args.src[at]
+        length = c as base.u32
+        if c >= 0xC0 {
+            at ~mod+= 1
+            if at >= args.src.length() {
+                return "#the message ends inside a name"
+            }
+            assert at < args.src.length() via "a < b: b > a"()
+            target = (((length & 0x3F) << 8) | (args.src[at] as base.u32)) as base.u64
+            if target >= began {
+                return "#a compression pointer does not lead back"
+            }
+            if target < 12 {
+                return "#a compression pointer leads into the header"
+            }
+            if jumps >= 127 {
+                return "#a name follows more than 127 compression pointers"
+            }
+            jumps += 1
+            if not jumped {
+                jumped = true
+                this.f_at = at ~mod+ 1
+            }
+            at = target
+            began = target
+            continue
+        } else if c > 63 {
+            return "#a label starts with reserved bits"
+        }
+        if not named {
+            named = true
+            this.f_first = at
+        }
+        at ~mod+= 1
+        if c == 0 {
+            break
+        }
+        if (size + 1 + length) > 255 {
+            return "#a name is longer than 255 bytes"
+        }
+        size = (size + 1 + length) & 0xFF
+        if out > 0 {
+            if out >= args.dst.length() {
+                return "#short output"
+            }
+            assert out < args.dst.length() via "a < b: b > a"()
+            args.dst[out] = '.'
+            out ~mod+= 1
+        }
+        while length > 0 {
+            if at >= args.src.length() {
+                return "#the message ends inside a name"
+            }
+            assert at < args.src.length() via "a < b: b > a"()
+            c = args.src[at]
+            at ~mod+= 1
+            length -= 1
+            if out > args.dst.length() {
+                return "#short output"
+            }
+            room = args.dst[out ..]
+            if room.length() < 4 {
+                return "#short output"
+            }
+            if (c < 0x20) or (c == 0x7F) {
+                room[0] = '\\'
+                room[1] = '0' + (c / 100)
+                room[2] = '0' + ((c / 10) % 10)
+                room[3] = '0' + (c % 10)
+                out ~mod+= 4
+            } else if (c == '.') or (c == '\\') {
+                room[0] = '\\'
+                room[1] = c
+                out ~mod+= 2
+            } else {
+                room[0] = c
+                out ~mod+= 1
+            }
+        }
+    }
+    if not jumped {
+        this.f_at = at
+    }
+    if out <= args.dst.length() {
+        this.f_text = args.dst[.. out].length()
+    }
+    return ok
+}
+
+// question! reads what follows a question's name.
+pub func reader.question!(src: roslice base.u8) base.status {
+    var rest : roslice base.u8
+
+    if this.f_at <= args.src.length() {
+        rest = args.src[this.f_at ..]
+    }
+    if rest.length() < 4 {
+        return "#the message ends inside a question"
+    }
+    this.f_type = rest[0 .. 2].peek_u16be() as base.u32
+    this.f_class = rest[2 .. 4].peek_u16be() as base.u32
+    this.f_at ~mod+= 4
+    return ok
+}
+
+// record! reads what follows a record's name, and opens its data, which are the bytes found last.
+pub func reader.record!(src: roslice base.u8) base.status {
+    var rest   : roslice base.u8
+    var length : base.u64
+
+    if this.f_at <= args.src.length() {
+        rest = args.src[this.f_at ..]
+    }
+    if rest.length() < 10 {
+        return "#the message ends inside a record"
+    }
+    this.f_type = rest[0 .. 2].peek_u16be() as base.u32
+    this.f_class = rest[2 .. 4].peek_u16be() as base.u32
+    this.f_ttl = rest[4 .. 8].peek_u32be()
+    length = rest[8 .. 10].peek_u16be() as base.u64
+    if length > rest[10 ..].length() {
+        return "#the message ends inside the data of a record"
+    }
+    this.f_at ~mod+= 10
+    this.f_stop = this.f_at ~mod+ length
+    this.f_limit = this.f_stop
+    this.f_key = 0
+    this.find!(src: args.src, at: this.f_at, length: length)
+    return ok
+}
+
+// skip! passes over what is left of the open piece.
+pub func reader.skip!() {
+    this.f_at = this.f_limit
+}
+
+// close_record! ends the data of a record, which must have been read to its end and no further.
+pub func reader.close_record!(src: roslice base.u8) base.status {
+    if this.f_at <> this.f_stop {
+        return "#the data of a record is not the length the record gives"
+    }
+    this.f_limit = args.src.length()
+    return ok
+}
+
+// close_param! ends the value of a param in the same way: what is left open is the record's data.
+pub func reader.close_param!() base.status {
+    if this.f_at <> this.f_limit {
+        return "#a param of an SVCB or HTTPS record is not of its shape"
+    }
+    this.f_limit = this.f_stop
+    return ok
+}
+
+// bytes! finds the next length bytes of the open piece.
+pub func reader.bytes!(src: roslice base.u8, length: base.u64) base.status {
+    if args.length > this.left() {
+        return "#the data of a record is not the length the record gives"
+    }
+    this.find!(src: args.src, at: this.f_at, length: args.length)
+    this.f_at ~mod+= args.length
+    return ok
+}
+
+// byte! reads a number of one byte.
+pub func reader.byte!(src: roslice base.u8) base.status {
+    var rest : roslice base.u8
+
+    if this.f_at <= args.src.length() {
+        rest = args.src[this.f_at ..]
+    }
+    if (this.left() < 1) or (rest.length() < 1) {
+        return "#the data of a record is not the length the record gives"
+    }
+    this.f_value = rest[0] as base.u32
+    this.f_at ~mod+= 1
+    return ok
+}
+
+// short! reads a number of two bytes.
+pub func reader.short!(src: roslice base.u8) base.status {
+    var rest : roslice base.u8
+
+    if this.f_at <= args.src.length() {
+        rest = args.src[this.f_at ..]
+    }
+    if (this.left() < 2) or (rest.length() < 2) {
+        return "#the data of a record is not the length the record gives"
+    }
+    this.f_value = rest.peek_u16be() as base.u32
+    this.f_at ~mod+= 2
+    return ok
+}
+
+// long! reads a number of four bytes.
+pub func reader.long!(src: roslice base.u8) base.status {
+    var rest : roslice base.u8
+
+    if this.f_at <= args.src.length() {
+        rest = args.src[this.f_at ..]
+    }
+    if (this.left() < 4) or (rest.length() < 4) {
+        return "#the data of a record is not the length the record gives"
+    }
+    this.f_value = rest.peek_u32be()
+    this.f_at ~mod+= 4
+    return ok
+}
+
+// string! finds a string, whose first byte is its length.
+pub func reader.string!(src: roslice base.u8) base.status {
+    var status : base.status
+
+    status = this.byte!(src: args.src)
+    if not status.is_ok() {
+        return status
+    }
+    status = this.bytes!(src: args.src, length: this.f_value as base.u64)
+    return status
+}
+
+// param! reads the key of a param of an SVCB record, which value then says, and opens its value.
+pub func reader.param!(src: roslice base.u8) base.status {
+    var rest   : roslice base.u8
+    var length : base.u64
+    var key    : base.u32[..= 0xFFFF]
+
+    if this.f_at <= args.src.length() {
+        rest = args.src[this.f_at ..]
+    }
+    if (this.left() < 4) or (rest.length() < 4) {
+        return "#a param runs past the end of its SVCB or HTTPS record"
+    }
+    key = rest[0 .. 2].peek_u16be() as base.u32
+    length = rest[2 .. 4].peek_u16be() as base.u64
+    if length > (this.left() ~sat- 4) {
+        return "#a param runs past the end of its SVCB or HTTPS record"
+    }
+    if key < this.f_key {
+        return "#the params of an SVCB or HTTPS record are not in the order of their keys"
+    }
+    this.f_key = key + 1
+    this.f_value = key
+    this.f_at ~mod+= 4
+    this.f_limit = this.f_at ~mod+ length
+    return ok
+}

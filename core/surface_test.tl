@@ -3,6 +3,7 @@
 --- removed saying what took its place.
 
 local Bench = require("cosmic.bench")
+local Bigint = require("cosmic.bigint")
 local Fs = require("cosmic.fs")
 local Removed = require("cosmic.removed")
 local sys = require("cosmic.sys")
@@ -43,6 +44,15 @@ end
 
 local function test_print_with_nothing_writes_an_empty_line(tmp: string)
   assert(printed(tmp, function() print() end) == "\n")
+end
+
+--- `print` shows a table's fields, those of the values in it too, so a
+--- secret must hold nothing a field shows.
+local function test_print_shows_no_secret_a_table_holds(tmp: string)
+  local secret = Bigint.hide("hunter2")
+  local text = printed(tmp, function() print({ key = secret }, { secret }, secret) end)
+  assert(text:find("hunter2", 1, true) == nil, text)
+  assert(text:find("\tBigint.Secret (7 bytes)\n", 1, true) ~= nil, text)
 end
 
 --- The error a chunk of plain Lua raises, compiled past the checker by
@@ -223,6 +233,24 @@ local function test_sort_gives_a_comparator_the_elements_alone()
       end)
     end, "enough")
     assert(list[1] == -1 and list[n] == -n)
+  end
+  -- an `__lt` is given the elements alone too, wherever in the list the first with one stands
+  for _, n in ipairs({ 8, 50 }) do
+    local seen = Test.raises(function()
+      assert(load(([[
+        local list = {}
+        local metatable = { __lt = function(a, b)
+          assert(a ~= nil and b ~= nil)
+          for i = #list, 1, -1 do list[i] = nil end
+          return false
+        end }
+        list[1] = 1
+        for i = 2, %d do list[i] = setmetatable({}, metatable) end
+        table.sort(list)
+        error("sorted " .. #list, 0)
+      ]]):format(n)))()
+    end)
+    assert(seen == "sorted " .. tostring(n), seen)
   end
   -- an order that says each is before the other ends, whatever it leaves
   for _, n in ipairs({ 16, 17 }) do

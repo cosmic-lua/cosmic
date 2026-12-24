@@ -39,8 +39,7 @@
 --- **Bindings of C.** [`cosmic.sys`] and the raw process and socket tables are typed from the declarations the build derives
 --- from their headers ([`internal.build.gen_syscalls`], whose `targets` are the tables the contract holds), so their
 --- calls are judged by rules 1 and 6, rule 11 reads them, and a function stored into a field of one is a stand-in for a
---- binding (rule 5's exception), by the type of the field's owner. A program checked without them (`external` in
---- [`lang.declarations`]) has their calls untyped, and so unjudged.
+--- binding (rule 5's exception), by the type of the field's owner.
 ---
 --- **Declaring a binding.** A declaration file (`.d.tl`) opts in with the line `--- @kind binding` on a line of its own
 --- (LF or CR LF), as the generator writes it into what it derives. Its kind is then `binding` in the build's `inputs`
@@ -1120,8 +1119,8 @@ local function binding_tables(run: Run): {Types.Decl: string}
     if root ~= nil then
       out[root] = name
     elseif run.subject.program.modules[name] ~= nil then
-      -- A program without the module (it requires none, or `external` leaves it untyped) has no calls to judge; one
-      -- that holds it as something that is no table has lost it from the contract, which must be told.
+      -- A program without the module (it requires none) has no calls to judge; one that holds
+      -- it as something that is no table has lost it from the contract, which must be told.
       table.insert(run.unplaced, string.format("%s: %s is a table of C bindings, but the program holds a module of " ..
           "that name that declares no table: its calls are no longer held to the contract", run.subject.file, name))
     end

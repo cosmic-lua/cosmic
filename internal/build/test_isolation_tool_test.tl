@@ -5,13 +5,12 @@
 --- it. What a test prints is shown only when it fails. They declare
 --- `tool` because they start this program.
 
-local Child = require("cosmic.child")
 local Fs = require("cosmic.fs")
-local Clock = require("cosmic.clock")
 local sys = require("cosmic.sys")
 local test_key = require("internal.build.test_key")
 local Fake = require("cosmic.fake")
 local Test = require("cosmic.test")
+local nested = require("internal.build.nested_test_fixture")
 
 --- A worker a test starts, to hang or exit, and /proc, where what a
 --- hung one left running would be found; the program itself, which the
@@ -22,10 +21,22 @@ Test.policy{
   profiles = { "cosmic", "proc" },
   grants = { { path = "o/bin", letters = "rx" }, { calls = "nest" } },
   env = { "COSMIC_TEST_SANDBOX" },
+  timeout = 120,
 }
 
 local fixture = require("internal.build.test_isolation_fixture")
 local environment, invoke, project = fixture.environment, fixture.invoke, fixture.project
+
+--- The directories of tests that a run left in `temp`.
+local function directories(temp: string): {string}
+  local left: mut {string} = {}
+  for _, name in ipairs((assert(Fs.list(temp)))) do
+    if name:sub(1, 12) == "cosmic-test-" and name:sub(1, 21) ~= "cosmic-test-children-" then
+      left[#left + 1] = name
+    end
+  end
+  return left
+end
 
 --- A hung or exiting worker fails alone while the other worker finishes.
 local function test_a_hung_or_exiting_test_fails_alone(tmp: string)
@@ -175,12 +186,7 @@ end
   assert(text:find("1 of 2 tests failed", 1, true), text)
   assert(text:find("its directory is kept: " .. assert(Fs.absolute(temp)) .. "/cosmic-test-",
     1, true), text)
-  local left: mut {string} = {}
-  for _, name in ipairs((assert(Fs.list(temp)))) do
-    if name:sub(1, 12) == "cosmic-test-" and name:sub(1, 21) ~= "cosmic-test-children-" then
-      left[#left + 1] = name
-    end
-  end
+  local left = directories(temp)
   assert(#left == 1, table.concat(left, ", "))
   local scratch = temp .. "/" .. left[1]
   assert(assert(Fs.read(scratch .. "/real/kept")) == "x")
@@ -214,31 +220,12 @@ local function test_second(tmp: string) hold(tmp, "second") end
   env["TMPDIR"] = temp
   env["MARKS"] = marks
   local output = tmp .. "/cancelled.out"
-  local file = assert(Fs.open_write(output))
-  local held = Test.cosmic(
-    { "test", "--jobs", "2", "--timeout", "60", "suite/held_test.tl" },
-    { timeout_ns = Child.FOREVER, cwd = root, env = env, stdout = file.fd, stderr = file.fd })
-  local runner, trouble = Child.start(held.argv, held.options)
-  assert(file:close())
-  local handle <close> = assert(runner, trouble)
-  local deadline = Clock.monotonic_ns() + Clock.seconds(30)
-  while not (assert(Fs.status(marks .. "/first")).exists and assert(Fs.status(marks .. "/second")).exists) do
-    assert(Clock.monotonic_ns() < deadline, assert(Fs.read(output)))
-    -- Leaves the runner running, as a timed `wait` would not.
-    local done, _ = Child.wait_any({ handle }, Clock.ms(50))
-    assert(done == nil, "the runner ended before its tests started\n" .. assert(Fs.read(output)))
-  end
-  assert(handle:stop(sys.SIGTERM))
-  local result = assert(handle:wait(Clock.seconds(30)))
-  local text = assert(Fs.read(output))
-  assert(not result.timed_out and result.signal == sys.SIGTERM, text)
-  assert(text:find("test: cancelled; every running test was ended", 1, true), text)
-  local left: mut {string} = {}
-  for _, name in ipairs((assert(Fs.list(temp)))) do
-    if name:sub(1, 12) == "cosmic-test-" and name:sub(1, 21) ~= "cosmic-test-children-" then
-      left[#left + 1] = name
-    end
-  end
+  local handle <close> = nested.start({ "--jobs", "2", "--timeout", "60", "suite/held_test.tl" }, root, env, output)
+  nested.await(handle, output, function(): boolean
+    return assert(Fs.status(marks .. "/first")).exists and assert(Fs.status(marks .. "/second")).exists
+  end)
+  local text = nested.cancel(handle, output, sys.SIGTERM)
+  local left = directories(temp)
   assert(#left == 0, table.concat(left, ", ") .. "\n" .. text)
 end
 
@@ -271,24 +258,11 @@ end
   env["TMPDIR"] = temp
   env["MARKS"] = marks
   local output = tmp .. "/cancelled.out"
-  local opened = assert(Fs.open_write(output))
-  local failed = Test.cosmic(
-    { "test", "--jobs", "1", "--timeout", "60", "suite/failed_test.tl" },
-    { timeout_ns = Child.FOREVER, cwd = root, env = env, stdout = opened.fd, stderr = opened.fd })
-  local runner, trouble = Child.start(failed.argv, failed.options)
-  assert(opened:close())
-  local handle <close> = assert(runner, trouble)
-  local deadline = Clock.monotonic_ns() + Clock.seconds(20)
-  while not assert(Fs.status(marks .. "/held")).exists do
-    assert(Clock.monotonic_ns() < deadline, assert(Fs.read(output)))
-    local done, _ = Child.wait_any({ handle }, Clock.ms(50))
-    assert(done == nil, "the runner ended before its tests started\n" .. assert(Fs.read(output)))
-  end
-  assert(handle:stop(sys.SIGTERM))
-  local result = assert(handle:wait(Clock.seconds(5)))
-  local text = assert(Fs.read(output))
-  assert(not result.timed_out and result.signal == sys.SIGTERM, text)
-  assert(text:find("test: cancelled; every running test was ended", 1, true), text)
+  local handle <close> = nested.start({ "--jobs", "1", "--timeout", "60", "suite/failed_test.tl" }, root, env, output)
+  nested.await(handle, output, function(): boolean
+    return assert(Fs.status(marks .. "/held")).exists
+  end)
+  local text = nested.cancel(handle, output, sys.SIGTERM)
   assert(text:find("test: FAIL  suite.failed_test test_a_fails: ", 1, true), text)
   local named = text:match("its directory is kept: ([^\n]+)/real")
   assert(named ~= nil and named:find(assert(Fs.absolute(temp)) .. "/cosmic-test-", 1, true) == 1,

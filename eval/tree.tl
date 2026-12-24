@@ -458,11 +458,12 @@ function Tree.solve(world: Tree.World, options: Tree.Options, job: Tree.Job, slo
     why = Agent.first_line(if asked.stderr ~= "" then asked.stderr else asked.stdout end) or "no output"
   else
     local ran = graded(world, slot, dir, tests, Tree.environment(world.env, user_home(slot)))
-    assert(Fs.write(kept .. "/grade.txt", ran.stdout .. ran.stderr))
     grade = if ran.code == 0 then "pass" else "fail" end
     if spent.printed[Printed.PINNED] ~= nil then
       grade, why = "fail", "it called the pinned release, whose docs may tell the fix"
     end
+    -- Its first line is what agent-eval.sh finds the failed runs by.
+    assert(Fs.write(kept .. "/grade.txt", "grade: " .. grade .. "\n" .. (if why ~= nil then why .. "\n" else "" end) .. ran.stdout .. ran.stderr))
   end
   cleared(world, slot)
   return { tool = job.arm.name, task = job.task.name, rep = job.rep, grade = grade, why = why, spent = spent,

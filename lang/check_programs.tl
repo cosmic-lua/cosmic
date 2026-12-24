@@ -54,9 +54,8 @@ local record Programs
 
   --- The declarations of [`Programs.standard`] lowered once: a function that checks a source as the module `module`
   --- (`t` by default), after the `modules` it requires, against them. Each source is a module of its own, so name them
-  --- apart; a program that declares a global would show it to the next, and the translated programs do not. `external` names
-  --- the modules that are bindings of C whose types the program does not read ([`cosmic.sys`] by default).
-  session: function(prelude: string, stdlib: string, external?: {string}): function(source: string, module?: string, modules?: {string: string}): Run
+  --- apart; a program that declares a global would show it to the next, and the translated programs do not.
+  session: function(prelude: string, stdlib: string): function(source: string, module?: string, modules?: {string: string}): Run
 
   --- The codes of the errors the declaration files themselves have, `prelude` first and then `stdlib`, each as `<file>: <code>`:
   --- of the parser, the scope builder and the lowering. None for declarations that are whole, which a program checked against
@@ -81,7 +80,7 @@ local record Programs
   --- What running a checked program did.
   record Execution
     run: Run
-    --- Whether the checker took the program (no error but the `unchecked_*` of forms a later piece types) and it ran.
+    --- Whether the checker took the program (no error but the `unchecked_*` of values it has no type for) and it ran.
     ran: boolean
     --- The Lua that ran, or "".
     lua: string
@@ -348,7 +347,6 @@ end
 --- A program with the library lowered, and the globals the library declares.
 local function library_program(): Declarations.Program, {string: Scopes.Global}
   local program = Declarations.new()
-  program.external["cosmic.sys"] = true -- checked: view_written
   local library = read_library()
   local globals = Scopes.declared(library.chunk)
   local _ = lower(program, "std", Programs.library, "decl", {}, nil, library)
@@ -429,12 +427,9 @@ function Programs.run(source: string, modules?: {string: string}, declared?: {st
 end
 
 --- The program the declarations `prelude` and `stdlib` make, with the globals they declare and what lowering each gave.
-local function standard_program(prelude: string, stdlib: string, external?: {string}):
+local function standard_program(prelude: string, stdlib: string):
     Declarations.Program, {string: Scopes.Global}, Programs.Run, Programs.Run
   local program = Declarations.new()
-  for _, name in ipairs(external or { "cosmic.sys" }) do
-    program.external[name] = true -- checked: view_written
-  end
   local globals: {string: Scopes.Global} = {}
   local function add(file: string, text: string)
     for name, g in pairs(Scopes.declared(Parser.parse(Lexer.lex(text, file), file, "decl").chunk)) do
@@ -448,8 +443,8 @@ local function standard_program(prelude: string, stdlib: string, external?: {str
   return program, globals, first, second
 end
 
-function Programs.session(prelude: string, stdlib: string, external?: {string}): function(source: string, module?: string, modules?: {string: string}): Programs.Run
-  local program, globals, _, _ = standard_program(prelude, stdlib, external)
+function Programs.session(prelude: string, stdlib: string): function(source: string, module?: string, modules?: {string: string}): Programs.Run
+  local program, globals, _, _ = standard_program(prelude, stdlib)
   return function(source: string, module?: string, modules?: {string: string}): Programs.Run
     local sources = modules or {}
     for _, name in ipairs(sorted_names(sources)) do
@@ -503,7 +498,7 @@ function Programs.standard(prelude: string, stdlib: string, source: string, modu
   return Programs.session(prelude, stdlib)(source, "t", modules)
 end
 
---- The checker took the program: it has no error but the forms a later piece types.
+--- The checker took the program: it has no error but of values it has no type for.
 local function taken(run: Programs.Run): boolean
   if #run.before > 0 then
     return false
