@@ -13,13 +13,23 @@ end
 local MONTHS <const> = { "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December" }
 local DAYS <const> = { "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday" }
 
+--- The zone that POSIX writes out, as `EST5EDT,M3.2.0,M11.1.0` or `<+03>-3`; nil where `name` is none. It is the last line of
+--- a file of zones, so this makes the shortest file that has it.
+local function written(name: string): Time.Zone?
+  if name:find("^<?[%w+-]+>?[+-]?%d") == nil then return nil end
+  local block = "TZif2" .. ("\0"):rep(15) .. string.pack(">I4I4I4I4I4I4", 0, 0, 0, 0, 1, 4) .. string.pack(">i4BB", 0, 0, 0) .. "UTC\0"
+  local zone, _ = Time.zone_from_tzif(block .. block .. "\n" .. name .. "\n", name)
+  return zone
+end
+
 --- The zone that the variable `TZ` names, or the system's.
 function When.zone(name?: string): Time.Zone?
   local named = name or Env.get("TZ")
   if named == "" or named == "UTC" or named == "UTC0" then return nil end
   if named ~= nil then
-    local zone, _ = Time.zone((named:gsub("^:", "")))
-    return zone
+    local spelled = named:gsub("^:", "")
+    local zone, _ = Time.zone(spelled)
+    return if zone ~= nil then zone else written(spelled) end
   end
   local zone, _ = Time.local_zone()
   return zone
@@ -144,7 +154,18 @@ function When.format(ns: integer, format: string, zone?: Time.Zone): string
   end):gsub("%%([-_^]?)(.)", letter))
 end
 
-local UNITS <const>: {string: integer} = { sec = 1, second = 1, min = 60, minute = 60, hour = 3600, day = 86400, week = 604800, fortnight = 1209600 }
+local UNITS <const>: {string: integer} = { sec = 1, second = 1, min = 60, minute = 60, hour = 3600 }
+
+--- Units of whole days, which are 23 or 25 hours long where the clocks change.
+local DAYS_IN <const>: {string: integer} = { day = 1, week = 7, fortnight = 14 }
+
+--- The number of the day of the week that `text` names, from 1 for Monday, or nil.
+local function day_named(text: string): integer?
+  for i, day in ipairs(DAYS) do
+    if #text >= 3 and day:lower():sub(1, #text) == text then return i end
+  end
+  return nil
+end
 
 local function month_named(text: string): integer?
   for i, name in ipairs(MONTHS) do
@@ -153,19 +174,30 @@ local function month_named(text: string): integer?
   return nil
 end
 
+local function no_time(text: string): nil, Failure
+  return nil, Failure.new("`" .. text .. "` is no time; write 2024-02-29 13:45, @0, or `2 days ago`")
+end
+
+--- When a day of UTC begins.
+local function midnight(year: integer, month: integer, day: integer): (integer) | (nil, Failure)
+  return Time.parse_date(string.format("%04d-%02d-%02d", year, month, day))
+end
+
 --- The time that `text` names, in nanoseconds, with `zone` for what says none.
 function When.parse(text: string, zone?: Time.Zone): (integer) | (nil, Failure)
-  local bad = Failure.new("`" .. text .. "` is no time; write 2024-02-29 13:45, @0, or `2 days ago`")
   local now = Clock.now_ns()
   local at = Time.civil(now, zone)
   local moved = 0
-  local months = 0
+  local months, days = 0, 0
+  -- A day of the week, and which of them: 0 for today or the next there is.
+  local weekday: integer? = nil
+  local which = 0
   local rest = text:gsub("^%s+", ""):gsub("%s+$", "")
   local whole, part = rest:match("^@(-?%d+)%.?(%d*)$")
   if whole ~= nil then
     local seconds = math.tointeger(tonumber(whole))
     local ns = math.tointeger(tonumber(((part or "") .. "000000000"):sub(1, 9))) or 0
-    if seconds == nil or math.abs(seconds) > 9000000000 then return nil, bad end
+    if seconds == nil or math.abs(seconds) > 9000000000 then return no_time(text) end
     return seconds * 1000000000 + ns
   end
   local utc = false
@@ -175,7 +207,7 @@ function When.parse(text: string, zone?: Time.Zone): (integer) | (nil, Failure)
   if mo ~= nil and dd ~= nil and hh ~= nil and mi ~= nil and tail ~= nil then
     local year, second = tail:match("^(%d*)%.?(%d*)$")
     if year == nil or second == nil or (#year ~= 0 and #year ~= 2 and #year ~= 4) then
-      return nil, bad
+      return no_time(text)
     end
     if year ~= "" then
       local n = math.tointeger(tonumber(year)) or 0
@@ -232,11 +264,16 @@ function When.parse(text: string, zone?: Time.Zone): (integer) | (nil, Failure)
     if found ~= nil then
       local unit = (found[2] or ""):lower():gsub("s$", "")
       local n = number(found, 1)
-      if math.abs(n) > 1000000000 then return nil, bad end
+      if math.abs(n) > 1000000000 then return no_time(text) end
       if takes("ago") ~= nil then n = -n end
       local by = UNITS[unit]
       if by ~= nil then
         moved = moved + n * by
+      elseif DAYS_IN[unit] ~= nil then
+        days = days + n * (DAYS_IN[unit] or 1)
+      elseif day_named(unit) ~= nil then
+        weekday, which = day_named(unit), n
+        dated = true
       elseif unit == "month" then
         months = months + n
       elseif unit == "year" then
@@ -245,7 +282,7 @@ function When.parse(text: string, zone?: Time.Zone): (integer) | (nil, Failure)
         at.day, at.month = n, month_named(unit)!
         dated = true
       else
-        return nil, bad
+        return no_time(text)
       end
       continue
     end
@@ -253,9 +290,9 @@ function When.parse(text: string, zone?: Time.Zone): (integer) | (nil, Failure)
     if found ~= nil then
       local word = (found[1] or ""):lower()
       if word == "yesterday" then
-        moved = moved - 86400
+        days = days - 1
       elseif word == "tomorrow" then
-        moved = moved + 86400
+        days = days + 1
       elseif word == "utc" or word == "gmt" or word == "z" then
         utc = true
       elseif word == "next" or word == "last" then
@@ -266,16 +303,14 @@ function When.parse(text: string, zone?: Time.Zone): (integer) | (nil, Failure)
         if day ~= nil then at.day = number(day, 1) end
         dated = true
       elseif word ~= "now" and word ~= "today" then
-        local known = false
-        for _, day in ipairs(DAYS) do
-          if #word >= 3 and day:lower():sub(1, #word) == word then known = true end
-        end
-        if not known then return nil, bad end
+        weekday = day_named(word)
+        if weekday == nil then return no_time(text) end
+        dated = true
       end
       continue
     end
     found = takes("(%d%d%d%d)")
-    if found == nil then return nil, bad end
+    if found == nil then return no_time(text) end
     at.year = number(found, 1)
   end
   if dated and not clock then
@@ -283,6 +318,19 @@ function When.parse(text: string, zone?: Time.Zone): (integer) | (nil, Failure)
   end
   local month = at.year * 12 + at.month - 1 + months
   at.year, at.month = month // 12, month % 12 + 1
+  if weekday ~= nil then
+    local first, why = midnight(at.year, at.month, at.day)
+    if first == nil then return nil, Failure.new("`" .. text .. "`: " .. why.message) end
+    local ahead = (weekday - Time.civil(first).weekday) % 7
+    days = days + ahead + 7 * (if which > 0 and ahead ~= 0 then which - 1 else which end)
+  end
+  if months ~= 0 or days ~= 0 then
+    -- 31 January and a month is 2 or 3 March.
+    local first, why = midnight(at.year, at.month, 1)
+    if first == nil then return nil, Failure.new("`" .. text .. "`: " .. why.message) end
+    local moved_to = Time.civil(first + (at.day - 1 + days) * 86400000000000)
+    at.year, at.month, at.day = moved_to.year, moved_to.month, moved_to.day
+  end
   local ns, why = Time.from_civil(at, if utc or offset ~= nil then nil else zone end)
   if ns == nil then return nil, Failure.new("`" .. text .. "`: " .. why.message) end
   return ns + (moved - (offset or 0)) * 1000000000

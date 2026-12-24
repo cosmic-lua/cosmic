@@ -158,6 +158,10 @@ function Format.printf(format: string, args: {string}): Printed
   end
   local function whole_number(text: string): integer
     local n = number_of(text)
+    if n ~= nil and math.abs(n) >= 2.0 ^ 63 then
+      faults[#faults + 1] = "`" .. text .. "` is out of range"
+      return if n < 0 then math.mininteger else math.maxinteger end
+    end
     local value = if n ~= nil then math.tointeger(n) or math.tointeger(if n < 0 then math.ceil(n) else math.floor(n) end) else nil end
     if value == nil then
       faults[#faults + 1] = "`" .. text .. "` is no number"

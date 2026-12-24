@@ -11,6 +11,7 @@ local Flow = require("internal.shell.flow")
 local Fs = require("cosmic.fs")
 local Help = require("internal.shell.help")
 local Json = require("cosmic.json")
+local Machine = require("internal.shell.machine")
 local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
 local Programs = require("internal.shell.programs")
@@ -22,6 +23,11 @@ local sys = require("cosmic.sys")
 local type Shell = Shells.Shell
 
 local record Session
+  record Apart
+    cwd: string
+    vars: {string: string}
+    fds: {integer: Flow.Open}
+  end
   --- What a line of `cosmic sh` asks for.
   record Request
     --- The commands to run, or nil to read them.
@@ -33,8 +39,10 @@ local record Session
     args: {string}
     --- Whether to prompt, and go on after an error.
     interactive: boolean
-    --- Letters of `set` that begin on.
-    options: string
+    --- The options of `set` that begin on, by their letters.
+    options: {string: boolean}
+    --- What a shell apart from the process has in place of the process's own: its directory, variables and streams.
+    apart?: Apart
   end
 end
 
@@ -56,7 +64,7 @@ local function standard(fd: integer): Flow.Open
   -- A page's Ctrl-D is the byte 4, and it ends one command's input, as a terminal's does.
   local held = ""
   local function part(text: string): string | false
-    local stop = if Programs.in_page() then text:find("\4", 1, true) else nil end
+    local stop = if Machine.in_page() then text:find("\4", 1, true) else nil end
     if stop == nil then
       held = ""
       return text
@@ -109,12 +117,17 @@ local function here(): string
   return at or "/"
 end
 
-local function new(request: Session.Request): Shell
+--- The shell that `request` asks for, which has run nothing yet.
+function Session.new(request: Session.Request): Shell
+  Machine.outlive_readers()
+  local apart = request.apart
   local vars: mut {string: Shells.Variable} = {}
-  for name, value in pairs(Env.all()) do
+  for name, value in pairs(if apart ~= nil then apart.vars else Env.all() end) do
+    -- What the page tells its shell is no variable of the person's.
+    if name:find("^COSMIC_SHELL_") ~= nil then continue end
     vars[name] = { value = value, exported = true, fixed = false }
   end
-  local cwd = here()
+  local cwd = if apart ~= nil then apart.cwd else here() end
   vars["PWD"] = { value = cwd, exported = true, fixed = false }
   vars["IFS"] = { value = " \t\n", exported = false, fixed = false }
   vars["OPTIND"] = { value = "1", exported = false, fixed = false }
@@ -122,17 +135,18 @@ local function new(request: Session.Request): Shell
     vars["PATH"] = { value = "/usr/local/bin:/usr/bin:/bin", exported = true, fixed = false }
   end
   local options: mut {string: boolean} = {}
-  for letter in request.options:gmatch(".") do
-    options[letter] = true
+  for letter, on in pairs(request.options) do
+    options[letter] = on
   end
   local builtins: mut {string: Shells.Builtin} = { help = Help.run }
   for name, builtin in pairs(Builtins.table) do
     builtins[name] = builtin
   end
-  return Shells.new({ launch = Programs.launch, find = Programs.find, alone = Programs.served, marked = not Programs.in_page(), pid = Proc.pid(), jobs = {}, last_job = 0, made = 0,
-    began = Clock.monotonic_ns(), history = {}, caught = {}, ended = false }, {
+  local mask = Machine.umask()
+  return Shells.new({ launch = Programs.launch, find = Programs.find, alone = Programs.served, marked = not Machine.in_page(), shells = 0, mask = mask, jobs = {}, last_job = 0, made = 0,
+    began = Clock.monotonic_ns(), history = {}, over = 0, ends = {}, base = {}, limits = {}, ended = false }, {
       builtins = builtins, applet = Applets.find, vars = vars, options = options, args = request.args, name = request.name, cwd = cwd,
-      fds = { [0] = standard(0), [1] = standard(1), [2] = standard(2) }, interactive = request.interactive,
+      fds = if apart ~= nil then apart.fds else { [0] = standard(0), [1] = standard(1), [2] = standard(2) } end, interactive = request.interactive, pid = Proc.pid(), parent = Machine.parent(), mask = mask,
     })
 end
 
@@ -178,7 +192,7 @@ end
 
 --- Goes on below the `^C` that a terminal shows; a page has done so itself.
 local function newline(shell: Shell)
-  if Programs.in_page() then return end
+  if Machine.in_page() then return end
   shell:writes(2):write("\n")
   shell:writes(2):flush()
 end
@@ -186,8 +200,11 @@ end
 --- Reads commands and runs each once it is whole, until the input ends: the status of the last, or of what ended the shell.
 local function converse(shell: Shell, input: Flow.Input): integer
   local entry = ""
+  -- The line that a here-document of `entry` waits for, and those it has had; joined once it is there.
+  local until_line: string? = nil
+  local waits: mut {string} = {}
   local interactive = shell.interactive
-  if interactive and Programs.in_page() then
+  if interactive and Machine.in_page() then
     -- A page logs nobody in, so its shell greets as a login does.
     local text, _ = Fs.read("/etc/motd")
     if text ~= nil then shell:writes(1):write(text) end
@@ -201,7 +218,7 @@ local function converse(shell: Shell, input: Flow.Input): integer
         shell:writes(1):flush()
         local text = prompt(shell, entry ~= "")
         -- A page is told where a prompt begins and ends, in the marks that terminals know (OSC 133).
-        if Programs.in_page() then
+        if Machine.in_page() then
           text = "\27]133;A;" .. tostring(shell.status) .. "\7" .. text .. "\27]133;B\7"
         end
         shell:writes(2):write(text)
@@ -212,15 +229,23 @@ local function converse(shell: Shell, input: Flow.Input): integer
       local typed = input:line()
       line = typed
       if typed == false then
+        entry = entry .. table.concat(waits)
+        waits, until_line = {}, nil
         if entry ~= "" then wrong = Syntax.read(entry, shell.aliases).why end
         return
       end
       if interactive and typed:find("%S") ~= nil then
         shell.session.history[#shell.session.history + 1] = typed
       end
-      entry = entry .. typed .. "\n"
+      waits[#waits + 1] = typed .. "\n"
+      if until_line ~= nil and typed:gsub("^\t+", "") ~= until_line then return end
+      entry = entry .. table.concat(waits)
+      waits, until_line = {}, nil
       local read = Syntax.read(entry, shell.aliases)
-      if read.more then return end
+      if read.more then
+        until_line = read.until_line
+        return
+      end
       entry = ""
       if read.list == nil then
         wrong = read.why
@@ -231,7 +256,7 @@ local function converse(shell: Shell, input: Flow.Input): integer
     if stopped or (quit ~= nil and quit.status == 130) then
       if not interactive then return 130 end
       newline(shell)
-      entry = ""
+      entry, waits, until_line = "", {}, nil
       shell.status = 130
     elseif quit ~= nil then
       return quit.status
@@ -307,9 +332,9 @@ end
 function Session.run(request: Session.Request): integer
   local status = 0
   local ending = 0
-  local guard = if Programs.in_page() then nil else Signal.guard() end
+  local guard = if Machine.in_page() then nil else Signal.guard() end
   Poll.run(function()
-    local shell = new(request)
+    local shell = Session.new(request)
     local tasks: mut {Poll.Task} = {}
     if guard ~= nil then
       tasks[1] = Poll.spawn(function()
@@ -318,7 +343,7 @@ function Session.run(request: Session.Request): integer
           if signal == nil then return end
           local name = if signal == sys.SIGINT then "INT" elseif signal == sys.SIGTERM then "TERM" else "HUP" end
           if shell.traps[name] ~= nil then
-            shell.session.caught[#shell.session.caught + 1] = name
+            shell.caught[#shell.caught + 1] = name
           elseif signal ~= sys.SIGINT then
             ending = signal
             shell.session.ended = true
@@ -352,7 +377,10 @@ function Session.run(request: Session.Request): integer
       return if stopped then 130 else result end
     end)
     for _, job in pairs(shell.session.jobs) do
-      if job.status == nil then
+      -- A script's jobs go on after it, and this process is where they run.
+      if not request.interactive and not shell.session.ended and status ~= 130 then
+        local _, _ = job.task:join()
+      elseif job.status == nil then
         for _, task in ipairs(job.tasks) do
           task:cancel()
         end

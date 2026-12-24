@@ -6,11 +6,13 @@ local Clock = require("cosmic.clock")
 local Commands = require("internal.shell.command")
 local Flow = require("internal.shell.flow")
 local Fs = require("cosmic.fs")
+local Machine = require("internal.shell.machine")
 local Owners = require("internal.shell.owners")
 local Pattern = require("internal.shell.pattern")
 local Proc = require("cosmic.proc")
 local Programs = require("internal.shell.programs")
 local Time = require("cosmic.time")
+local Store = require("cosmic.store")
 local When = require("internal.shell.when")
 local sys = require("cosmic.sys")
 
@@ -23,6 +25,10 @@ local function env(command: Command): integer
     vars[name] = nil
   end
   local words: mut {string} = Commands.after(options.words, 0)
+  if words[1] == "-" then
+    vars = {}
+    table.remove(words, 1)
+  end
   while true do
     local name, value = (words[1] or ""):match("^([^=]+)=(.*)$")
     if name == nil or value == nil then break end
@@ -43,6 +49,8 @@ end
 
 --- `2`, `1.5m` or `3h` in nanoseconds.
 local function length(command: Command, text: string): integer
+  -- A hundred million seconds are more than three years.
+  if text == "infinity" or text == "inf" then return 100000000000000000 end
   local digits, unit = text:match("^([%d.]+)([smhd]?)$")
   local n = tonumber(digits or "")
   local by: {string: integer} = { [""] = 1, s = 1, m = 60, h = 3600, d = 86400 }
@@ -53,7 +61,7 @@ local function length(command: Command, text: string): integer
 end
 
 local function date(command: Command): integer
-  local options = command:options("uRIr:d:s:D:", { utc = "u", universal = "u", date = "d", reference = "r", set = "s", ["rfc-email"] = "R", ["rfc-2822"] = "R" })
+  local options = command:options("uRI::r:d:s:D:", { ["iso-8601"] = "I", utc = "u", universal = "u", date = "d", reference = "r", set = "s", ["rfc-email"] = "R", ["rfc-2822"] = "R" })
   if options:has("s") then command:stop("the clock is the system's to set") end
   local zone = if options:has("u") then nil else When.zone(command.host:get("TZ")) end
   local ns = Clock.now_ns()
@@ -67,11 +75,18 @@ local function date(command: Command): integer
     if at == nil then command:stop(file .. ": No such file or directory") end
     ns = at.mtime * 1000000000 + at.mtime_ns
   end
+  local iso = options.values["I"]
+  local exact: {string: string} = {
+    [""] = "%F", date = "%F", hours = "%FT%H%:z", minutes = "%FT%H:%M%:z", seconds = "%FT%T%:z", ns = "%FT%T,%N%:z",
+  }
+  if iso ~= nil and exact[iso] == nil then
+    command:misused("-I takes date, hours, minutes, seconds or ns")
+  end
   local format = options.words[1]
   if format ~= nil and format:sub(1, 1) ~= "+" then
     command:misused("a format begins with +, as +%Y-%m-%d")
   end
-  local wanted = if format ~= nil then format:sub(2) elseif options:has("R") then "%a, %d %b %Y %H:%M:%S %z" elseif options:has("I") then "%F" else "%a %b %e %H:%M:%S %Z %Y" end
+  local wanted = if format ~= nil then format:sub(2) elseif options:has("R") then "%a, %d %b %Y %H:%M:%S %z" elseif iso ~= nil then exact[iso] or "%F" else "%a %b %e %H:%M:%S %Z %Y" end
   command.out:write(When.format(ns, wanted, zone) .. "\n")
   return 0
 end
@@ -268,15 +283,68 @@ local function expr(command: Command): integer
   return if value == "" or value == "0" then 1 else 0 end
 end
 
+--- The words of `text`, in which quotes and backslashes keep blanks, as `xargs` reads them.
+local function quoted_words(command: Command, text: string): mut {string}
+  local items: mut {string} = {}
+  local part: mut {string}? = nil
+  local at = 1
+  while at <= #text do
+    local ch = text:sub(at, at)
+    if ch:find("%s") ~= nil then
+      if part ~= nil then items[#items + 1] = table.concat(part) end
+      part = nil
+      at = at + 1
+    else
+      local piece = part or {}
+      part = piece
+      if ch == "'" or ch == "\"" then
+        local stop = text:find(ch, at + 1, true)
+        if stop == nil then
+          command:stop("a " .. ch .. " is not closed; -0 takes names as they are")
+        end
+        piece[#piece + 1] = text:sub(at + 1, stop - 1)
+        at = stop + 1
+      elseif ch == "\\" then
+        piece[#piece + 1] = text:sub(at + 1, at + 1)
+        at = at + 2
+      else
+        local run = text:match("^[^%s'\"\\]+", at) or ch
+        piece[#piece + 1] = run
+        at = at + #run
+      end
+    end
+  end
+  if part ~= nil then items[#items + 1] = table.concat(part) end
+  return items
+end
+
 local function xargs(command: Command): integer
   local options = command:options("0rtn:I:i:L:P:d:s:E:x", { null = "0", ["no-run-if-empty"] = "r", ["max-args"] = "n", replace = "I", delimiter = "d", ["max-procs"] = "P" }, true)
   local words = options.words
   if #words == 0 then words = { "echo" } end
   local items: mut {string} = {}
+  local groups: mut {{string}} = {}
   local replace = options.values["I"]
   local mark = if options:has("0") then "\0" else options.values["d"] end
   local by_line = command:count(options, "L", 0)
-  if mark ~= nil or replace ~= nil or by_line > 0 then
+  if by_line > 0 and mark == nil and replace == nil then
+    local group: mut {string} = {}
+    local lines = 0
+    for line in command.input:all():gmatch("[^\n]+") do
+      local found = quoted_words(command, line)
+      if #found == 0 then continue end
+      for _, item in ipairs(found) do
+        group[#group + 1] = item
+      end
+      -- A line that ends in a blank goes on in the next.
+      if line:find("[ \t]$") == nil then lines = lines + 1 end
+      if lines == by_line then
+        groups[#groups + 1] = group
+        group, lines = {}, 0
+      end
+    end
+    if #group > 0 then groups[#groups + 1] = group end
+  elseif mark ~= nil or replace ~= nil then
     if mark == "\\n" then
       mark = "\n"
     elseif mark == "\\0" then
@@ -291,36 +359,7 @@ local function xargs(command: Command): integer
       if mark ~= nil or item ~= "" then items[#items + 1] = item end
     end
   else
-    local text = command.input:all()
-    local part: mut {string}? = nil
-    local at = 1
-    while at <= #text do
-      local ch = text:sub(at, at)
-      if ch:find("%s") ~= nil then
-        if part ~= nil then items[#items + 1] = table.concat(part) end
-        part = nil
-        at = at + 1
-      else
-        local piece = part or {}
-        part = piece
-        if ch == "'" or ch == "\"" then
-          local stop = text:find(ch, at + 1, true)
-          if stop == nil then
-            command:stop("a " .. ch .. " is not closed; -0 takes names as they are")
-          end
-          piece[#piece + 1] = text:sub(at + 1, stop - 1)
-          at = stop + 1
-        elseif ch == "\\" then
-          piece[#piece + 1] = text:sub(at + 1, at + 1)
-          at = at + 2
-        else
-          local run = text:match("^[^%s'\"\\]+", at) or ch
-          piece[#piece + 1] = run
-          at = at + #run
-        end
-      end
-    end
-    if part ~= nil then items[#items + 1] = table.concat(part) end
+    items = quoted_words(command, command.input:all())
   end
   local lines: mut {{string}} = {}
   if replace ~= nil then
@@ -328,6 +367,14 @@ local function xargs(command: Command): integer
       local line: mut {string} = {}
       for _, word in ipairs(words) do
         line[#line + 1] = (word:gsub(replace:gsub("%W", "%%%0"), (item:gsub("%%", "%%%%"))))
+      end
+      lines[#lines + 1] = line
+    end
+  elseif #groups > 0 then
+    for _, group in ipairs(groups) do
+      local line: mut {string} = Commands.after(words, 0)
+      for _, item in ipairs(group) do
+        line[#line + 1] = item
       end
       lines[#lines + 1] = line
     end
@@ -351,6 +398,7 @@ local function xargs(command: Command): integer
     end
   end
   local worst = 0
+  local stopped = false
   local nothing = Flow.reader(Flow.text(""))
   local function run(line: {string})
     if options:has("t") then
@@ -360,6 +408,9 @@ local function xargs(command: Command): integer
     local status = command.host:start(line, { [0] = nothing })
     if status == 126 or status == 127 then
       worst = status
+    elseif status == 255 then
+      -- The command says that no other is to run.
+      worst, stopped = 124, true
     elseif status ~= 0 then
       worst = math.max(worst, 123)
     end
@@ -369,7 +420,7 @@ local function xargs(command: Command): integer
   if beside == 1 then
     for _, line in ipairs(lines) do
       run(line)
-      if worst == 126 or worst == 127 then break end
+      if stopped or worst == 126 or worst == 127 then break end
     end
     return worst
   end
@@ -378,7 +429,7 @@ local function xargs(command: Command): integer
     while true do
       at = at + 1
       local line = lines[at]
-      if line == nil then return end
+      if line == nil or stopped then return end
       run(line)
     end
   end)
@@ -386,14 +437,19 @@ local function xargs(command: Command): integer
 end
 
 local function timeout(command: Command): integer
-  local options = command:options("s:k:", { signal = "s", ["kill-after"] = "k", ["preserve-status"] = "k" }, true)
+  local options = command:options("s:k:p", { signal = "s", ["kill-after"] = "k", ["preserve-status"] = "p" }, true)
   local words: mut {string} = Commands.after(options.words, 0)
   local text = table.remove(words, 1)
   if text == nil or #words == 0 then command:misused("give a time and a command") end
-  local status = command:limited(length(command, text), function(): integer
-    return command.host:start(words, {})
-  end)
-  return status or 124
+  local time = length(command, text)
+  local function start(): integer return command.host:start(words, {}) end
+  if time == 0 then return start() end
+  local status = command:limited(time, start)
+  if status ~= nil then return status end
+  local signal = (options.values["s"] or "TERM"):upper():gsub("^SIG", "")
+  local killed = signal == "KILL" or signal == "9"
+  if options:has("p") then return if killed then 137 else 143 end end
+  return if killed then 137 else 124 end
 end
 
 local function watch(command: Command): integer
@@ -416,6 +472,11 @@ local function uname(command: Command): integer
   local options = command:options("asnrvmpio", { all = "a", ["kernel-name"] = "s", nodename = "n", machine = "m", ["kernel-release"] = "r", ["kernel-version"] = "v", ["operating-system"] = "o" })
   local at, _ = sys.uname()
   if at == nil then command:stop("the system does not say") end
+  local system, release, version = at.sysname, at.release, at.version
+  if Machine.in_wasm() then
+    -- WebAssembly has no system to name: `cosmic` is what the programs here run on.
+    system, release, version = "cosmic", Store.meta("released_as") or "0", "WebAssembly"
+  end
   local out: mut {string} = {}
   local function add(letters: string, text: string)
     for letter in letters:gmatch(".") do
@@ -425,19 +486,19 @@ local function uname(command: Command): integer
       end
     end
   end
-  if #options.order == 0 then out[1] = at.sysname end
-  add("as", at.sysname)
+  if #options.order == 0 then out[1] = system end
+  add("as", system)
   add("an", Programs.host())
-  add("ar", at.release)
-  add("av", at.version)
+  add("ar", release)
+  add("av", version)
   add("ampi", at.machine)
-  add("ao", if at.sysname == "Linux" then "GNU/Linux" else at.sysname end)
+  add("ao", if system == "Linux" then "GNU/Linux" else system end)
   command.out:write(table.concat(out, " ") .. "\n")
   return 0
 end
 
 local function me(command: Command): string
-  return if sys.getuid() == 0 and command.host:get("USER") ~= nil then command.host:get("USER")! else Owners.user(sys.geteuid()) end
+  return if Machine.in_wasm() and command.host:get("USER") ~= nil then command.host:get("USER")! else Owners.user(sys.geteuid()) end
 end
 
 local function id(command: Command): integer
@@ -450,8 +511,7 @@ local function id(command: Command): integer
     uid, gid = user.uid, user.gid
   end
   local groups: mut {integer} = { gid }
-  local machine, _ = sys.uname()
-  if name == nil and machine ~= nil and machine.sysname ~= "wasi" then
+  if name == nil and not Machine.in_wasm() then
     local more, _ = sys.getgroups()
     for _, one in ipairs(more or {}) do
       if one ~= gid then groups[#groups + 1] = one end
@@ -487,7 +547,7 @@ end
 
 local function ps(command: Command): integer
   local names, _ = Fs.list("/proc")
-  local jobs = command.host:get("COSMIC_SHELL_PAGE") ~= nil
+  local jobs = Machine.in_page()
   if names == nil or jobs then
     command:stop("this system does not list its processes; `jobs` lists this shell's")
   end
@@ -601,7 +661,7 @@ local System: Commands.Applets = {
   tty = { usage = "[-s]", about = "the terminal's name", run = function(command: Command): integer
     local open = command.host:descriptor(0)
     local name: string? = nil
-    if open ~= nil and open.fd ~= nil then
+    if open ~= nil and open.fd ~= nil and not Machine.in_wasm() then
       local found, _ = sys.ttyname(open.fd)
       name = found
     end

@@ -6,14 +6,11 @@
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local type Home = require("cmd.tabos.home")
-local Json = require("cosmic.json")
 local type Net = require("cosmic.net")
 local type Netstack = require("cosmic.netstack")
 local Packet = require("cosmic.netstack.packet")
 local type Tailnet = require("cosmic.tailnet")
 local Wireguard = require("cosmic.wireguard")
-
-local type Ask = {string: Json.Value}
 
 local WAIT <const> = Clock.seconds(20)
 --- The most bytes of a config file.
@@ -123,6 +120,51 @@ local function received(tunnel: Wireguard.Tunnel): integer
   return bytes
 end
 
+--- What an `up` is given: a config file's text, the relay's URL and its token. Nil for what was kept.
+local record Offer
+  config?: string
+  relay?: string
+  token?: string
+end
+
+--- An [`Offer`] with nothing left out.
+local record Whole
+  config: string
+  relay: string
+  token: string
+end
+
+--- What an `up` did.
+local record Risen
+  --- Whether another config was there before.
+  other: boolean
+end
+
+--- How a peer stands.
+local record Peer
+  --- Its public key.
+  key: string
+  endpoint: string
+  allowed: {string}
+  received_bytes: integer
+  sent_bytes: integer
+  --- How long ago its last handshake was; nil for none yet.
+  seen_seconds?: integer
+end
+
+--- How the tunnel stands.
+local record Status
+  wanted: boolean
+  up: boolean
+  --- Why it is not up where it is wanted, "" for nothing said.
+  why: string
+  --- Whether a config is kept.
+  kept: boolean
+  relay: string
+  addresses: {string}
+  peers: {Peer}
+end
+
 --- The tab's tunnel.
 local class Tunnel
   keys: Home.Keys
@@ -224,37 +266,43 @@ local class Tunnel
     end
   end
 
-  --- Brings the tunnel up as `ask` says, with its config, relay and token, or as it was kept. Where that fails, all
-  --- stays as it was, and nothing of `ask` is kept.
-  function up(self, ask: Ask): (Ask) | (nil, Failure)
-    local config, relay, token = ask["config"], ask["relay"], ask["token"]
-    local was = self:kept("config")
-    if not (config is string) then
-      if was == "" then
-        return nil, Failure.new("this tab has no tunnel yet: `cosmic wireguard up FILE --relay=wss://…`")
-      end
-      config = was
-    elseif #config > CONFIG_MOST then
-      return nil, Failure.new("a config of more than 64 KB")
+  --- `offer`, with what is kept in place of what it leaves out: nil and why where no tunnel can be started by it.
+  function ready(self, offer: Offer): (Whole) | (nil, Failure)
+    local text, relay, token = offer.config or self:kept("config"), offer.relay or self:kept("relay"), offer.token or self:kept("token")
+    if text == "" then
+      return nil, Failure.new("this tab has no tunnel yet: `cosmic wireguard up FILE --relay=wss://…`")
     end
-    if not (relay is string) then relay = self:kept("relay") end
-    if not (token is string) then token = self:kept("token") end
+    if #text > CONFIG_MOST then return nil, Failure.new("a config of more than 64 KB") end
     if relay == "" or token == "" then
       return nil, Failure.new("a browser sends no UDP, so a tunnel here needs a relay: --relay=wss://…")
     end
+    local config, bad = Wireguard.decode(text)
+    if config == nil then return nil, bad end
+    local made, why = Wireguard.new(config, { relay = { url = relay, token = token } })
+    if made == nil then return nil, why end
+    made:close()
+    return { config = text, relay = relay, token = token }
+  end
+
+  --- Brings the tunnel up by `offer`, or as it was kept: whether it replaced one with another config, whose network may
+  --- have the same addresses. Where that fails, all stays as it was, and nothing of `offer` is kept.
+  function up(self, offer: Offer): (Risen) | (nil, Failure)
+    local whole, bad = self:ready(offer)
+    if whole == nil then return nil, bad end
+    local was = self:kept("config")
     -- The latest one wins: over one before it, and over [`resume`].
     self.turn = self.turn + 1
-    local begun, lost = self:begin(config, relay, token, function(): (true) | (nil, Failure)
-      return self.keys:write_all({ ["wireguard.config"] = config, ["wireguard.relay"] = relay, ["wireguard.token"] = token, ["wireguard.on"] = "yes" })
+    local begun, lost = self:begin(whole.config, whole.relay, whole.token, function(): (true) | (nil, Failure)
+      return self.keys:write_all({ ["wireguard.config"] = whole.config, ["wireguard.relay"] = whole.relay,
+        ["wireguard.token"] = whole.token, ["wireguard.on"] = "yes" })
     end)
     if begun == nil then return nil, lost end
     self.on_up()
-    -- Another network may have the addresses of the one before.
-    return self:status(was ~= "" and was ~= config)
+    return { other = was ~= "" and was ~= whole.config }
   end
 
   --- Ends the tunnel. With `forget`, its config and token go too.
-  function down(self, forget?: boolean): (Ask) | (nil, Failure)
+  function down(self, forget?: boolean): (true) | (nil, Failure)
     self:stop()
     local gone: mut {string: string} = { ["wireguard.on"] = "" }
     if forget == true then
@@ -265,25 +313,23 @@ local class Tunnel
     end
     local ok, why = self.keys:write_all(gone)
     if ok == nil then return nil, why end
-    return {}
+    return true
   end
 
   --- How the tunnel stands. It says no key but the peers' public ones.
-  --- `other` says that an `up` replaced another config.
-  function status(self, other?: boolean): Ask
+  function status(self): Status
     local tunnel, read = self.tunnel, self.read
-    local peers: mut {Json.Value} = {}
+    local peers: mut {Peer} = {}
     if tunnel ~= nil then
       for i, peer in ipairs(tunnel:status()) do
         local seen = peer.last_handshake_ns
-        peers[#peers + 1] = { key = peer.public_key, endpoint = peer.endpoint or "",
-          allowed = table.concat(tunnel.config.peers[i]!.allowed_ips, ", "), rx = peer.received_bytes, tx = peer.sent_bytes,
-          seen = if seen ~= nil then seen // 1000000 else 0 end }
+        peers[#peers + 1] = { key = peer.public_key, endpoint = peer.endpoint or "", allowed = tunnel.config.peers[i]!.allowed_ips,
+          received_bytes = peer.received_bytes, sent_bytes = peer.sent_bytes,
+          seen_seconds = if seen ~= nil then (Clock.now_ns() - seen) // Clock.seconds(1) else nil end }
       end
     end
-    return { other = other == true, wanted = self:wanted(), up = tunnel ~= nil, why = self.why, kept = self:kept("config") ~= "",
-      relay = self:kept("relay"), addresses = if read ~= nil then table.concat(read.config.addresses, ", ") else "" end,
-      all = self:carries_all(), peers = Json.array(peers) }
+    return { wanted = self:wanted(), up = tunnel ~= nil, why = self.why, kept = self:kept("config") ~= "", relay = self:kept("relay"),
+      addresses = if read ~= nil then read.config.addresses else {} end, peers = peers }
   end
 
   --- Whether `host` is the tunnel's own, up or not, so that no one else is asked for it: a name in a domain of the
@@ -394,7 +440,21 @@ local class Ways
   end
 end
 
+--- What [`Tunnels.ways`] takes.
+local record Around
+  node?: Tailnet.Node
+  tailnet: string
+  away?: Failure
+  exits: boolean
+end
+
 local record Tunnels
+  type Around = Around
+  type Offer = Offer
+  type Whole = Whole
+  type Risen = Risen
+  type Peer = Peer
+  type Status = Status
   type Tunnel = Tunnel
   type Ways = Ways
 end
@@ -404,14 +464,6 @@ function Tunnels.open(keys: Home.Keys, log: function(line: string), on_up: funct
   local tunnel: Tunnel = { keys = keys, log = log, on_up = on_up, web_socket = web_socket, why = "", turn = 0, tunnel = nil,
     read = nil, quiet_until = 0 }
   return tunnel
-end
-
---- What [`Tunnels.ways`] takes.
-local record Around
-  node?: Tailnet.Node
-  tailnet: string
-  away?: Failure
-  exits: boolean
 end
 
 --- The ways by `tunnel` and by what is `around` it, each as in [`Ways`].

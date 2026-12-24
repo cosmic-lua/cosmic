@@ -20,10 +20,12 @@ local Markdown = require("cosmic.markdown")
 local Stream = require("cosmic.stream")
 local type Key = require("cosmic.key")
 local Tls = require("cosmic.tls")
+local TunnelCommand = require("cmd.tabos.tunnel_command")
 local Tunnels = require("cmd.tabos.tunnel")
 local TailKey = require("cosmic.tailnet.key")
 local Tailnet = require("cosmic.tailnet")
 local Url = require("cosmic.url")
+local Ways = require("cmd.tabos.ways")
 
 local type Ask = {string: Json.Value}
 
@@ -132,6 +134,76 @@ local class Desk
       away = if node == nil and on then why else nil end, exits = self:way_out() ~= "" })
   end
 
+  --- Tells the page that the node is up, and keeps what its tailnet's names end in, which a start with no network knows by.
+  function risen(self, node: Tailnet.Node)
+    local status = node:status()
+    local me = if status ~= nil then status.self else nil end
+    if me ~= nil then local _, _ = self.keys:write("secret.suffix", Ways.suffix(me.dns_name)) end
+    self:event("up", {})
+  end
+
+  --- Which way leads to `host`: `node`, the tailnet, the WireGuard tunnel and what an exit node carries, or `browser`, a public site. What a
+  --- model's `agent` runs has the browser's way alone, exit node or not; so have the companies whose keys go there, and
+  --- `git` with a token for GitHub. It fails where the store cannot be read, as the host may be a private one.
+  function way(self, host: string, agent: boolean, git: boolean): (string) | (nil, Failure)
+    if Ways.company(host) then return "browser" end
+    if git and host == "api.github.com" and words((self.keys:read("secret.github"))) ~= "" then
+      return "browser"
+    end
+    local held: mut {string: string} = {}
+    for _, name in ipairs({ "tab.control", "secret.suffix", "tab.down", "tab.exit", "wireguard.on", "wireguard.config" }) do
+      local got, why = self.keys:read(name)
+      if got == nil then return nil, why end
+      held[name] = words(got)
+    end
+    if Ways.own(host, if held["tab.control"] ~= "" then held["secret.suffix"] or "" else "" end) then
+      return "node"
+    end
+    -- The tunnel's own hosts, up or not, are no one else's: an agent is refused them, and the public is not asked.
+    if self.tunnel:claims(host) or self:address(host) ~= "" then return "node" end
+    -- The names that an agent asks for do not go into the tunnel, whose DNS would hear and answer them.
+    if agent then return "browser" end
+    if held["tab.down"] == "" and held["tab.exit"] ~= "" then return "node" end
+    return if self.tunnel:carries_all() or self.tunnel:lookup(host) ~= "" then "node" else "browser" end
+  end
+
+  --- The address of `host` in the tailnet, "" for none.
+  function address(self, host: string): string
+    local ways, _ = self:ways()
+    return if ways ~= nil then ways:lookup(host) or "" else "" end
+  end
+
+  --- Does the words of a `cosmic wireguard` of the terminal, typed in the folder `cwd`.
+  function wireguard(self, ask: Ask): (Ask) | (nil, Failure)
+    local typed: mut {string} = {}
+    for _, word in ipairs(Json.array_of(ask["words"]) or {}) do
+      typed[#typed + 1] = Json.string_of(word) or ""
+    end
+    local token, cwd = ask["token"], Json.string_of(ask["cwd"]) or ""
+    local got, why = TunnelCommand.run(self.tunnel, { words = typed, origin = Json.string_of(ask["origin"]) or "",
+      token = if token is string then token else nil end,
+      file = function(name: string): (string) | (nil, Failure)
+        local body, _ = self.files:read(TunnelCommand.path(name, cwd))
+        if body == nil then return nil, Failure.new("no such file: " .. name) end
+        return body
+      end })
+    if got == nil then return nil, why end
+    if got.other then self.sites:clear() end
+    return { text = got.text, asks = got.question ~= nil, question = got.question or "", other = got.other }
+  end
+
+  --- The variables that a program is started with: the words that stand for the keys kept here.
+  function env(self, git: boolean): Ask
+    local out: mut {string: Json.Value} = {}
+    for _, one in ipairs(Ways.COMPANIES) do
+      if words((self.keys:read("secret." .. one.id))) ~= "" then out[one.env] = one.stands end
+    end
+    if git and words((self.keys:read("secret.github"))) ~= "" then
+      out["GITHUB_TOKEN"] = Ways.GITHUB
+    end
+    return out
+  end
+
   --- Joins the tailnet as `ask` says, or as it was joined before.
   function join(self, ask: Ask): (Ask) | (nil, Failure)
     if self.node ~= nil then return nil, Failure.new("this tab has a node already") end
@@ -174,7 +246,7 @@ local class Desk
       if key is string then local _, _ = self.keys:write("tab.key", key) end
       local serve, _ = self.keys:read("tab.serve")
       if serve == "on" then local _, _ = self:serve(true) end
-      self:event("up", {})
+      self:risen(node)
     end)
     return {}
   end
@@ -215,7 +287,7 @@ local class Desk
         if node == nil then return end
         local status = node:status()
         if status ~= nil and status.backend_state == "Running" then
-          self:event("up", {})
+          self:risen(node)
           return
         end
       end
@@ -230,6 +302,8 @@ local class Desk
     if node ~= nil then node:close() end
     self.sites:clear()
     local ok, why = self.keys:forget()
+    -- The next tailnet has its own names.
+    if ok ~= nil then ok, why = self.keys:write("secret.suffix", "") end
     self.sites = Sites.open(self.keys, self.sites.ca)
     if ok == nil then return nil, why end
     return {}
@@ -462,13 +536,11 @@ local class Desk
       local down = self.keys:read("tab.down")
       -- The companies whose models this tab holds a key for.
       local models: mut {Json.Value} = {}
-      for _, company in ipairs({ "anthropic", "openai", "openrouter" }) do
-        if words((self.keys:read("secret." .. company))) ~= "" then
-          models[#models + 1] = company
-        end
+      for _, one in ipairs(Ways.COMPANIES) do
+        if words((self.keys:read("secret." .. one.id))) ~= "" then models[#models + 1] = one.id end
       end
       return { control = words(control), name = words(name), control_key = words(key), up = self.up, down = words(down) ~= "", exit = self:way_out(),
-        models = Json.array(models) }
+        models = Json.array(models), tunnel = { wanted = self.tunnel:wanted(), up = self.tunnel.tunnel ~= nil, all = self.tunnel:carries_all() } }
     elseif what == "down" then
       return self:down(ask["again"] == true)
     elseif what == "dial" then
@@ -558,27 +630,41 @@ local class Desk
     elseif what == "lookup" then
       local host = ask["host"]
       if not (host is string) then return nil, Failure.new("lookup takes a host") end
-      local ways, _ = self:ways()
-      local address = if ways ~= nil then ways:lookup(host) or "" else "" end
-      if address ~= "" then return { address = address, out = self:way_out() ~= "" } end
-      -- What a tunnel for everything takes is no host of its own: an agent may go to it, by the browser.
-      local own = self.tunnel:claims(host)
-      if own or self.tunnel:carries_all() then return { address = "", out = true, own = own } end
-      -- The names that an agent asks for do not go into the tunnel, whose DNS would hear and answer them.
-      return { address = if ask["agent"] == true then "" else self.tunnel:lookup(host) end, out = self:way_out() ~= "" }
-    elseif what == "wireguard up" then
-      local up, why = self.tunnel:up(ask)
-      if up == nil then return nil, why end
-      if up["other"] == true then self.sites:clear() end
-      return up
+      -- `own` for one that the public is never asked for: it may have no https.
+      return { address = self:address(host), own = Ways.own(host, words((self.keys:read("secret.suffix")))) or self.tunnel:claims(host) or
+          (not self.tunnel:carries_all() and self.tunnel:lookup(host) ~= "") }
+    elseif what == "wireguard" then
+      return self:wireguard(ask)
     elseif what == "wireguard cancel" then
       self.tunnel:cancel()
       return {}
-    elseif what == "wireguard down" then
-      if ask["forget"] == true then self.sites:clear() end
-      return self.tunnel:down(ask["forget"] == true)
-    elseif what == "wireguard status" then
-      return self.tunnel:status()
+    elseif what == "way" then
+      local host = ask["host"]
+      if not (host is string) then return nil, Failure.new("way takes a host") end
+      local way, why = self:way(host, ask["agent"] == true, ask["git"] == true)
+      if way == nil then return nil, why end
+      return { way = way }
+    elseif what == "env" then
+      return { env = self:env(ask["git"] == true) }
+    elseif what == "request" then
+      -- What the browser is to send for a program, a key put in where the program holds the word for it.
+      local origin, method, path = ask["origin"], ask["method"], ask["path"]
+      if not (origin is string) or not (method is string) or not (path is string) then
+        return nil, Failure.new("request takes an origin, a method and a path")
+      end
+      local headers: mut {{string}} = {}
+      for _, pair in ipairs(Json.array_of(ask["headers"]) or {}) do
+        local both = Json.array_of(pair) or {}
+        headers[#headers + 1] = { Json.string_of(both[1]) or "", Json.string_of(both[2]) or "" }
+      end
+      local got, why = Ways.send({ origin = origin, method = method, path = path, headers = headers, git = ask["git"] == true },
+        function(name: string): string return words((self.keys:read("secret." .. name))) end)
+      if got == nil then return nil, why end
+      local out: mut {Json.Value} = {}
+      for _, pair in ipairs(got.headers) do
+        out[#out + 1] = Json.array({ pair[1] or "", pair[2] or "" })
+      end
+      return { headers = Json.array(out), secret = got.secret }
     elseif what == "exit" then
       local name = ask["name"]
       if not (name is string) then return nil, Failure.new("exit takes a name") end

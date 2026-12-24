@@ -16,13 +16,14 @@ function options(words, takes) {
   return [got, rest];
 }
 
+const TOKEN = /^(github_pat_|gh[pous]_)\w{20,250}$/;
 export class Verbs {
   /** `tab` is what the page does for it. `stop`, where there is one, ends what runs now. */
   constructor(terminal, kernel, tab) { Object.assign(this, {terminal, kernel, tab, stop: null}); }
   /** Waits for `promise`, or fails once Ctrl-C is pressed. */
   held(promise, undo) {
     return new Promise((done, fail) => {
-      this.stop = () => { undo?.(); fail(new Error('stopped')); };
+      this.stop = () => { undo?.(); fail(Object.assign(new Error('stopped'), {stopped: true})); };
       promise.then(done, fail);
     }).finally(() => { this.stop = null; });
   }
@@ -33,7 +34,7 @@ export class Verbs {
     const {tab} = this, [verb, ...rest] = words;
     if (verb === 'tailscale' && ['up', 'down', 'logout', 'status', 'ping', 'serve'].includes(rest[0])) return this.tailscale(rest, io);
     if (verb === 'wireguard' && ['up', 'down', 'status'].includes(rest[0]) && !rest.includes('--help')) return this.wireguard(rest, io);
-    if (verb === 'lock') { tab.busy(); io.out('Your browser asks twice: to make a passkey, then to use it.\n'); await tab.lock(); io.out('Locked. The keys and files of this tab are encrypted now, and your passkey opens them the next time you load the page.\n'); return; }
+    if (verb === 'lock') { tab.busy(); io.out('Your browser asks twice: to make a passkey, then to use it.\n'); await this.held(tab.lock(), tab.unask); io.out('Locked. The keys and files of this tab are encrypted now, and your passkey opens them the next time you load the page.\n'); return; }
     if (verb === 'unlock') { await tab.unlock(); io.out('The lock is off: the keys and files are kept as they are.\n'); return; }
     if (verb === 'erase') {
       const sure = await this.held(this.terminal.ask('Erase the keys and files of this tab? Type yes: '));
@@ -65,10 +66,11 @@ export class Verbs {
     if (verb === 'up') {
       const [got, left] = options(rest, {hostname: '', 'login-server': '', 'auth-key': '', 'control-key': '', 'exit-node': ''});
       if (left.length) throw new Error('up takes options alone: --hostname, --login-server, --auth-key, --exit-node');
+      if (!(await tab.hello()).control) await this.seal(io);
       const me = await this.held(tab.up({name: got.hostname, control: got['login-server'], key: got['control-key'], auth: got['auth-key'], exit: got['exit-node'],
-        login: url => { io.out('To add this tab to your tailnet, sign in and approve it:\n\n  '); this.terminal.link(url); io.out('\n\nWaiting for the approval. Ctrl-C gives up.\n'); }}), () => tab.down().catch(() => {}));
-      const {all} = await tab.wireguard('status');
-      io.out(`This tab is ${me.dns.replace(/\.$/, '') || me.name}, ${me.address}.\n${got['exit-node'] && all ? `The WireGuard tunnel carries every site, so ${me.exit} carries none until \`cosmic wireguard down\`.\n` : got['exit-node'] ? `Every site is now reached through ${me.exit}, which sees each one you visit; an agent's programs, and \`git\` with a GitHub token, still use this browser. \`cosmic tailscale up --exit-node=\` ends that.\n` : ''}`);
+        login: url => { this.terminal.print('To add this tab to your tailnet, sign in and approve it:\n\n  '); this.terminal.link(url); this.terminal.print('\n\nWaiting for the approval. Ctrl-C gives up.\n'); }}), () => tab.down().catch(() => {}));
+      const {tunnel} = await tab.hello();
+      io.out(`This tab is ${me.dns.replace(/\.$/, '') || me.name}, ${me.address}.\n${got['exit-node'] && tunnel.all ? `The WireGuard tunnel carries every site, so ${me.exit} carries none until \`cosmic wireguard down\`.\n` : got['exit-node'] ? `Every site is now reached through ${me.exit}, which sees each one you visit; an agent's programs, and \`git\` with a GitHub token, still use this browser. \`cosmic tailscale up --exit-node=\` ends that.\n` : ''}`);
     } else if (verb === 'down') { await tab.down(); io.out('The tab is off the tailnet. `cosmic tailscale up` brings the same machine back.\n'); }
     else if (verb === 'logout') { await tab.logout(); io.out("The machine's key is erased here. Remove the machine from the tailnet's own list too.\n"); }
     else if (verb === 'status') {
@@ -86,46 +88,45 @@ export class Verbs {
     }
   }
 
-  /** The tab's own WireGuard tunnel. A browser sends no UDP, so it goes through a relay, `cosmic wireguard relay` on a machine. */
-  async wireguard([verb, ...rest], io) {
-    const {tab} = this, tell = s => {
-      const state = !s.wanted ? 'down' : s.up ? 'up' : `not up${s.why ? ': ' + s.why : ' yet'}`;
-      io.out(s.kept ? `The tunnel is ${state}.\n` : 'This tab has no tunnel: `cosmic wireguard up FILE --relay=wss://…` makes one.\n');
-      if (!s.up) return;
-      io.out(`This tab is ${s.addresses}, by ${s.relay}\n`);
-      for (const p of s.peers) io.out(`${p.key}  ${p.endpoint}  ${p.seen ? `last handshake ${new Date(p.seen).toLocaleTimeString()}` : 'no handshake yet'}  ${p.rx} bytes in, ${p.tx} out\n  takes ${p.allowed}\n`);
-    };
-    if (verb === 'up') {
-      const [got, [file, ...more]] = options(rest, {relay: ''}), ask = {relay: got.relay};
-      if (more.length) throw new Error('cosmic wireguard up [FILE] [--relay=wss://…]');
-      if (got.relay !== undefined && !/^(wss:\/\/|ws:\/\/(127\.0\.0\.1|localhost)[:/])[^\s?#]+$/.test(got.relay)) throw new Error('--relay takes an address such as wss://relay.example.com/');
-      if (file) {
-        ask.config = await this.kernel.text(io.path(file));
-        if (ask.config === undefined) throw new Error(`no such file: ${file}`);
-      }
-      if (got.relay) ask.token = (await this.held(this.terminal.ask("The relay's token: ", true))).trim();
-      const s = await this.held(tab.wireguard('up', ask), () => tab.wireguard('cancel').catch(() => {})).catch(error => {
-        // A browser tells a page nothing of why.
-        throw new Error(/relay at/.test(error.message) ? `${error.message}\nThe relay's own lines say why. It has to run with --origin=${location.origin}, the token you gave, and the config's Endpoint.` : error.message);
-      });
-      tell(s);
-      if (s.all) io.out("Its AllowedIPs take every address, so every site is now reached through it, and nothing goes another way while it is down. What goes to the companies of agents' models, what an agent's programs fetch, and `git` with a GitHub token still go by this browser. `cosmic wireguard down` ends that.\n");
-      if (file) io.out(`The config is kept with this tab's keys, where no program reads it. ${file} still holds your private key, and every program and agent here can read that: rm ${file}\n`);
-    } else if (verb === 'down') {
-      const [got, left] = options(rest, {forget: false});
-      if (left.length) throw new Error('cosmic wireguard down [--forget]');
-      await tab.wireguard('down', {forget: !!got.forget});
-      io.out(got.forget ? 'The tunnel is down, and its config and token are erased here.\n' : 'The tunnel is down. `cosmic wireguard up` brings it back.\n');
-    } else tell(await tab.wireguard('status'));
+  /** The tab's own WireGuard tunnel, whose words the tab's own program reads and says. */
+  async wireguard(words, io) {
+    const {tab} = this, ask = {words, cwd: io.cwd};
+    let got = await tab.wireguard(ask);
+    if (got.asks) {
+      await this.seal(io);
+      if (got.question) ask.token = (await this.held(this.terminal.ask(got.question, true))).trim();
+      got = await this.held(tab.wireguard({token: '', ...ask}), tab.cancel);
+    }
+    io.out(got.text);
   }
 
+  /** Offers a passkey before the first secret is kept, so that it is written open only for whoever says so, once. `key` is the
+   *  form of the key that is asked for next. */
+  async seal(io, key) {
+    // Drawn at once, as the questions are: what goes by the shell would come after them.
+    const {tab} = this, say = text => this.terminal.print(text);
+    if (!io.terminal) return;
+    let ask = 'What you keep here can be sealed, so that only your passkey opens it. A lost passkey means lost files.\n\nEnter makes one, n goes on without: ', early = null;
+    while (tab.unsealed()) {
+      const said = (await this.held(this.terminal.ask(ask, true))).trim();
+      if (/^no?$/i.test(said)) { await tab.leave_open(); say('`cosmic lock` does it later.\n\n'); break; }
+      ask = 'Enter makes a passkey, n goes on without: ';
+      // Anything else is no answer. A key that came already is for the next question.
+      if (!/^(y|yes)?$/i.test(said)) { if (key?.test(said)) early = said; continue; }
+      if (!tab.unsealed()) break;
+      say('Your browser asks twice: to make a passkey, then to use it.\n');
+      try { await this.held(tab.lock(), tab.unask); say('Sealed. Your passkey opens this tab the next time you load the page.\n\n'); } catch (error) { if (error.stopped) throw error; say(`It is not sealed: ${error.message}\n\n`); }
+    }
+    if (early !== null) this.terminal.queue.unshift(early);
+  }
   /** Keeps the token that `git push` and `git pr` need, or forgets it. */
   async token(clear, io) {
     const {tab} = this;
     if (clear) { await tab.secret('github', ''); io.out('Forgotten.\n'); return; }
-    io.out('Make a token for the repositories you choose, with "Contents" and "Pull requests", read and write:\n\n  '); this.terminal.link('https://github.com/settings/personal-access-tokens/new'); io.out('\n\n');
+    await this.seal(io, TOKEN);
+    this.terminal.print('Make a token for the repositories you choose, with "Contents" and "Pull requests", read and write:\n\n  '); this.terminal.link('https://github.com/settings/personal-access-tokens/new'); this.terminal.print('\n\n');
     const token = (await this.held(this.terminal.ask('GitHub token (github_pat_…): ', true))).trim();
-    if (!/^(github_pat_|gh[pous]_)\w{20,250}$/.test(token)) throw new Error('that is no GitHub token');
+    if (!TOKEN.test(token)) throw new Error('that is no GitHub token');
     await tab.secret('github', token);
     io.out(`Kept in this tab${tab.locked() ? ', encrypted under your passkey' : '; `cosmic lock` encrypts it'}. Only git in your terminal uses it, scripts you run there too, and with GitHub alone. Programs and agents never see it.\n`);
   }
@@ -140,6 +141,7 @@ export class Verbs {
     if (id === 'github' && !more.length) return this.token(got.clear, io);
     if (!model || more.length) throw new Error('cosmic key anthropic|openai|openrouter|github [--clear]; the key is asked for, so that no history holds it');
     if (got.clear) { await tab.secret(id, ''); io.out('Forgotten.\n'); return; }
+    await this.seal(io, model.key);
     const key = (await this.held(this.terminal.ask(`${model.name} key (${model.begins}): `, true))).trim();
     if (!model.key.test(key)) throw new Error(`that is no ${model.name} key; make one at ${model.keys}`);
     await tab.secret(id, key);

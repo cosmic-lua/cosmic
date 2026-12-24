@@ -6,7 +6,10 @@ local Commands = require("internal.shell.command")
 local Flow = require("internal.shell.flow")
 local Format = require("internal.shell.format")
 local Fs = require("cosmic.fs")
+local Line = require("internal.shell.line")
+local Machine = require("internal.shell.machine")
 local Number = require("internal.shell.arithmetic")
+local Jobs = require("internal.shell.job")
 local type Shells = require("internal.shell.shell")
 local String = require("cosmic.string")
 local Syntax = require("internal.shell.syntax")
@@ -16,13 +19,34 @@ local sys = require("cosmic.sys")
 local type Command = Commands.Command
 local type Shell = Shells.Shell
 
+-- Linux and macOS number some of them differently.
+local linux <const> = sys.SIGUSR1 == 10
 local SIGNALS <const>: {string: integer} = {
-  HUP = 1, INT = 2, QUIT = 3, ILL = 4, TRAP = 5, ABRT = 6, KILL = 9, SEGV = 11, PIPE = 13, ALRM = 14, TERM = 15,
+  HUP = 1, INT = 2, QUIT = 3, ILL = 4, TRAP = 5, ABRT = 6, FPE = 8, KILL = 9, SEGV = 11, PIPE = 13, ALRM = 14, TERM = 15,
+  USR1 = sys.SIGUSR1, USR2 = sys.SIGUSR2, CHLD = if linux then 17 else 20 end, CONT = if linux then 18 else 19 end,
+  STOP = if linux then 19 else 17 end, TSTP = if linux then 20 else 18 end, TTIN = 21, TTOU = 22, WINCH = 28,
 }
 
-local OPTIONS <const>: {string: string} = {
-  allexport = "a", errexit = "e", noglob = "f", noexec = "n", nounset = "u", verbose = "v", xtrace = "x", noclobber = "C",
-  pipefail = "pipefail",
+--- What `trap` cannot do anything on, and says so.
+local UNCAUGHT <const>: {string: boolean} = {
+  KILL = true, STOP = true, USR1 = true, USR2 = true, CHLD = true, CONT = true, ALRM = true, WINCH = true,
+}
+
+--- What ends the shell where it has no `trap`.
+local ENDS <const>: {string: boolean} = { HUP = true, INT = true, TERM = true }
+
+--- What a job does with these is not to end.
+local HARMLESS <const>: {string: boolean} = { STOP = true, CONT = true, CHLD = true, WINCH = true, TSTP = true, TTIN = true, TTOU = true }
+
+local OPTIONS <const> = Line.names
+
+--- The limits of `ulimit` that this system says: the letter, the unit in bytes or 1, and what it is of.
+local LIMITS <const>: {{letter: string, of: string, resource: integer, unit: integer}} = {
+  { letter = "c", of = "core file size (512-byte blocks)", resource = sys.RLIMIT_CORE, unit = 512 },
+  { letter = "f", of = "file size (512-byte blocks)", resource = sys.RLIMIT_FSIZE, unit = 512 },
+  { letter = "n", of = "open files", resource = sys.RLIMIT_NOFILE, unit = 1 },
+  { letter = "t", of = "processor time (seconds)", resource = sys.RLIMIT_CPU, unit = 1 },
+  { letter = "u", of = "processes", resource = sys.RLIMIT_NPROC, unit = 1 },
 }
 
 --- The time this process has used of a processor, or 0 on a host that does not count it.
@@ -46,9 +70,33 @@ end
 
 --- The whole number that `text` is, or the command ends.
 local function whole(command: Command, text: string): integer
-  local n = Number.number(text)
+  local n = Number.decimal(text)
   if n == nil then command:stop("`" .. text .. "` is no number", 2) end
   return n
+end
+
+--- The signal that `name` is, by its name or number, or nil. It has no name where this shell knows none for it.
+local function signal_of(name: string): {number: integer, name?: string}?
+  local upper = name:upper():gsub("^SIG", "")
+  local named = SIGNALS[upper]
+  if named ~= nil then return { number = named, name = upper } end
+  local number = math.tointeger(tonumber(name))
+  if number == nil then return nil end
+  for known, one in pairs(SIGNALS) do
+    if one == number then return { number = number, name = known } end
+  end
+  return { number = number, name = nil }
+end
+
+--- The file of commands that `name` is for `.`: one on `PATH`, or in the shell's directory.
+local function sourced(shell: Shell, name: string): string
+  if name:find("/", 1, true) ~= nil then return shell:place(name) end
+  for _, dir in ipairs(String.split(shell:get("PATH") or "", ":")) do
+    local path = shell:place((if dir == "" then "." else dir end) .. "/" .. name)
+    local there, _ = Fs.stat(path)
+    if there ~= nil and there.kind == "file" then return path end
+  end
+  return shell:place(name)
 end
 
 --- Splits `name=value`.
@@ -83,7 +131,7 @@ local function nothing(_: Shell, _: Command): integer return 0 end
 local function source(shell: Shell, command: Command): integer
   local name = command.args[1]
   if name == nil then command:misused("name a file of commands") end
-  local text, why = Fs.read(command:path(name))
+  local text, why = Fs.read(sourced(shell, name))
   if text == nil then command:stop(name .. ": " .. why.message) end
   local args = shell.args
   if #command.args > 1 then shell.args = Commands.after(command.args, 1) end
@@ -147,7 +195,7 @@ local function kind_of(shell: Shell, name: string): {what: string, path: string}
     local there, _ = Fs.stat(shell:place(name))
     if there ~= nil and there.kind == "file" then found = name end
   else
-    found = shell.session.find(name, shell:get("PATH") or "")
+    found = shell.session.find(name, shell:get("PATH") or "", shell.cwd)
   end
   if found == nil then return nil end
   return { what = name .. " is " .. found, path = found }
@@ -155,6 +203,7 @@ end
 
 local function job_of(shell: Shell, command: Command, word: string): Shells.Job?
   local id = math.tointeger(tonumber((word:gsub("^%%", "")))) or shell.session.last_job
+  if id > Jobs.above then id = id - Jobs.above end
   if word:find("^%%?%d+$") == nil and word ~= "%%" and word ~= "%+" then
     command:stop("`" .. word .. "` is no job", 2)
   end
@@ -167,7 +216,8 @@ local function wait_for(shell: Shell, job: Shells.Job): integer
     if job.task:has_ended() then return 130 end
     Flow.give_up(why)
   end
-  return job.status or 130
+  local signal = job.signal
+  return if signal ~= nil then 128 + signal else job.status or 130 end
 end
 
 --- The words of `line`, cut for `count` variables as `read` cuts them: `\` takes away the meaning of what follows it.
@@ -323,7 +373,10 @@ local function getopts(shell: Shell, command: Command): integer
     if shell.letter > #word then next_word() end
     shell:set(name, letter)
   end
+  -- To set it begins a word again, and this is in the midst of one.
+  local letter_next = shell.letter
   shell:set("OPTIND", tostring(index))
+  shell.letter = letter_next
   return 0
 end
 
@@ -363,7 +416,8 @@ local function set(shell: Shell, command: Command): integer
         if option == nil then command:stop("no option " .. name, 2) end
         shell.options[option] = sign == "-"
       else
-        if not String.contains("aefnuvxCbmh", letter) then
+        -- `b`, `m` and `h` change nothing here; `v` would, and is not made.
+        if Line.letters[letter] ~= true and not String.contains("bmh", letter) then
           command:stop("no option " .. sign .. letter, 2)
         end
         shell.options[letter] = sign == "-"
@@ -386,21 +440,39 @@ local function trap(shell: Shell, command: Command): integer
   local from = 2
   if #args == 1 then action, from = "-", 1 end
   for i = from, #args do
-    local name = Array.at(args, i):upper():gsub("^SIG", "")
-    if name == "0" then name = "EXIT" end
-    for known, number in pairs(SIGNALS) do
-      if tostring(number) == name then name = known end
+    local word = Array.at(args, i)
+    local signal = signal_of(word)
+    local name = if word == "0" or word:upper() == "EXIT" then "EXIT" elseif signal ~= nil then signal.name else nil end
+    if name == nil then
+      command:stop("no signal " .. word)
+    elseif UNCAUGHT[name] == true and action ~= "-" and action ~= "" then
+      command:fail("a shell of cosmic's cannot catch SIG" .. name .. "; it catches HUP, INT and TERM")
+      continue
     end
-    if name ~= "EXIT" and SIGNALS[name] == nil then command:stop("no signal " .. name) end
     if action == "-" then shell.traps[name] = nil else shell.traps[name] = action end
   end
-  return 0
+  return command.status
 end
 
 local function kill(shell: Shell, command: Command): integer
   local args: mut {string} = Commands.after(command.args, 0)
-  local signal = 15
+  local signal, called = 15, "TERM"
   local first = args[1]
+  if first == "-l" and args[2] ~= nil then
+    for i = 2, #args do
+      local word = Array.at(args, i)
+      -- A status over 128 is that of a program which a signal ended.
+      local asked = math.tointeger(tonumber(word))
+      local one = signal_of(if asked ~= nil and asked > 128 then tostring(asked - 128) else word end)
+      local name = if one ~= nil then one.name else nil end
+      if one == nil or name == nil then
+        command:fail("no signal " .. word)
+      else
+        command.out:write((if asked ~= nil then name else tostring(one.number) end) .. "\n")
+      end
+    end
+    return command.status
+  end
   if first == "-l" then
     for _, name in ipairs(sorted(SIGNALS)) do
       command.out:write(tostring(SIGNALS[name]) .. ") SIG" .. name .. "\n")
@@ -411,20 +483,25 @@ local function kill(shell: Shell, command: Command): integer
     table.remove(args, 1)
     local name = first:sub(2)
     if name == "s" or name == "n" then name = table.remove(args, 1) or "" end
-    local number = SIGNALS[(name:upper():gsub("^SIG", ""))] or math.tointeger(tonumber(name))
-    if number == nil then command:stop("no signal " .. name) end
-    signal = number
+    local one = signal_of(name)
+    if one == nil then command:stop("no signal " .. name) end
+    signal, called = one.number, one.name or name
   end
   if #args == 0 then command:misused("kill [-SIGNAL] JOB|PID...") end
   for _, word in ipairs(args) do
     local id = math.tointeger(tonumber((word:gsub("^%%", ""))))
-    local job = if id ~= nil then shell.session.jobs[id] else nil end
+    -- `%2` is a job, and so is the number that `$!` gave. In a page every number is.
+    local place = if id == nil then nil elseif id > Jobs.above then id - Jobs.above elseif word:sub(1, 1) == "%" or Machine.in_wasm() then id else nil end
+    local job = if place ~= nil then shell.session.jobs[place] else nil end
     if id == nil then
       command:fail("`" .. word .. "` is no job and no process")
     elseif job ~= nil then
       if job.status ~= nil then
         command:fail(word .. ": No such process")
+      elseif HARMLESS[called] == true then
+        command:fail(word .. ": a job here takes only the signals that end it, not SIG" .. called)
       elseif signal ~= 0 then
+        job.signal = signal
         for _, task in ipairs(job.tasks) do
           task:cancel()
         end
@@ -432,12 +509,34 @@ local function kill(shell: Shell, command: Command): integer
       end
     elseif word:sub(1, 1) == "%" then
       command:fail(word .. ": no such job")
+    elseif id == shell.pid and (id > Jobs.above or Machine.in_wasm()) and signal ~= 0 then
+      -- A shell in this process, which a signal cannot be sent to: it does what the signal would.
+      local target = shell.origin or shell
+      if target.traps[called] == nil then
+        target.killed = 128 + signal
+        Flow.leave(128 + signal)
+      end
+      target.caught[#target.caught + 1] = called
+    elseif id > Jobs.above or Machine.in_wasm() then
+      if id ~= shell.pid then command:fail(word .. ": No such process") end
     else
       local ok, _, errno = sys.kill(id, signal)
       if not ok then command:fail(word .. ": " .. sys.errno_message(errno)) end
+      if ok and id == shell.pid and signal ~= 0 then
+        -- What a signal does to a process is done by when `kill` returns. One that ends it ends this wait.
+        local ends = ENDS[called] == true and (shell.origin or shell).traps[called] == nil
+        local slept, late = Clock.sleep(if ends then 1000000000 else 10000000 end)
+        if slept == nil then Flow.give_up(late) end
+      end
     end
   end
   return command.status
+end
+
+--- `path` with no link in it, or as it is where it cannot be known.
+local function real(path: string): string
+  local at, _ = sys.realpath(path)
+  return at or path
 end
 
 local function cd(shell: Shell, command: Command): integer
@@ -450,6 +549,7 @@ local function cd(shell: Shell, command: Command): integer
     shown = true
   end
   local path = normal(shell:place(to))
+  if options:has("P") then path = real(shell:place(to)) end
   local there, why = Fs.stat(path)
   if there == nil then command:stop(to .. ": " .. why.message) end
   if there.kind ~= "dir" then command:stop(to .. ": Not a directory") end
@@ -460,16 +560,57 @@ local function cd(shell: Shell, command: Command): integer
   return 0
 end
 
+local function limits(shell: Shell, command: Command): integer
+  if Machine.in_wasm() then command:stop("this system has no limits to set") end
+  local options = command:options("HSacfntu")
+  local asked = 0
+  for _, one in ipairs(LIMITS) do
+    local all = options:has("a")
+    -- With no letter it is the size of files, as it always was.
+    if not all and not options:has(one.letter) and not (one.letter == "f" and #command.args == #options.words) then
+      continue
+    end
+    asked = asked + 1
+    local given, why = sys.getrlimit(one.resource)
+    if given == nil then command:stop(why) end
+    local now = shell:limit(one.resource) or given
+    local word = options.words[1]
+    if word == nil or all then
+      local value = if options:has("H") then now.hard else now.soft end
+      local text = if value < 0 or value == math.maxinteger then "unlimited" else tostring(value // one.unit) end
+      command.out:write((if all then String.cut(one.of .. string.rep(" ", 36), 36) else "" end) .. text .. "\n")
+      continue
+    end
+    local wanted = if word == "unlimited" then math.maxinteger elseif word == "hard" then now.hard elseif word == "soft" then now.soft else whole(command, word) * one.unit end
+    -- With neither letter it sets both.
+    local soft = if options:has("H") and not options:has("S") then now.soft else wanted end
+    local hard = if options:has("S") and not options:has("H") then now.hard else wanted end
+    if shell.main then
+      local ok, trouble = sys.setrlimit(one.resource, soft, hard)
+      if not ok then command:stop(trouble) end
+    elseif soft > hard then
+      command:stop("the soft limit cannot be above the hard one")
+    elseif hard > now.hard and sys.geteuid() ~= 0 then
+      command:stop("only root raises a hard limit")
+    end
+    shell:hold(one.resource, soft, hard, given)
+    shell:ready()
+  end
+  if asked == 0 then command:misused("ulimit [-H|-S] [-a|-c|-f|-n|-t|-u] [LIMIT]") end
+  return 0
+end
+
 local BUILTINS: {string: Shells.Builtin} = {
   [":"] = nothing, ["true"] = nothing,
   ["false"] = function(_: Shell, _: Command): integer return 1 end,
   ["."] = source, source = source,
-  ["["] = test, ["[["] = test, test = test,
+  ["["] = test, test = test,
   ["break"] = leave_loop("break"), continue = leave_loop("continue"),
   export = declares(false), readonly = declares(true),
   read = read, getopts = getopts, set = set, trap = trap, kill = kill, cd = cd,
   pwd = function(shell: Shell, command: Command): integer
-    command.out:write(shell.cwd .. "\n")
+    local options = command:options("LP")
+    command.out:write((if options:has("P") then real(shell.cwd) else shell.cwd end) .. "\n")
     return 0
   end,
   echo = function(_: Shell, command: Command): integer
@@ -625,17 +766,18 @@ local BUILTINS: {string: Shells.Builtin} = {
     if #command.args == 0 then return 0 end
     return shell:invoke(command.args, true)
   end,
-  umask = function(_: Shell, command: Command): integer
+  umask = function(shell: Shell, command: Command): integer
     local word = command.args[1]
     if word == nil then
-      local now = sys.umask(0)
-      local _ = sys.umask(now)
-      command.out:write(string.format("%04o\n", now))
+      command.out:write(string.format("%04o\n", shell.mask))
       return 0
     end
     local mask = math.tointeger(tonumber(word, 8))
-    if mask == nil then command:stop("`" .. word .. "` is no mask; write one in octal, as 022") end
-    local _ = sys.umask(mask)
+    if mask == nil or mask < 0 or mask > 511 then
+      command:stop("`" .. word .. "` is no mask; write one in octal, as 022")
+    end
+    if Machine.in_wasm() then command:stop("files have no modes on this system") end
+    shell.mask = mask
     return 0
   end,
   jobs = function(shell: Shell, command: Command): integer
@@ -678,10 +820,7 @@ local BUILTINS: {string: Shells.Builtin} = {
     command:stop("nothing is stopped here: jobs run until they end")
   end,
   hash = nothing,
-  ulimit = function(_: Shell, command: Command): integer
-    command.out:write("unlimited\n")
-    return 0
-  end,
+  ulimit = limits,
   times = function(_: Shell, command: Command): integer
     local spent = cpu_ns() / 1e9
     command.out:write(string.format("0m%.3fs 0m0.000s\n0m0.000s 0m0.000s\n", spent))

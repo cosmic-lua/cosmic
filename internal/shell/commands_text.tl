@@ -7,6 +7,7 @@ local Flow = require("internal.shell.flow")
 local Pattern = require("internal.shell.pattern")
 local Rand = require("cosmic.rand")
 local Syntax = require("internal.shell.syntax")
+local type sys = require("cosmic.sys")
 
 local type Command = Commands.Command
 local type Input = Commands.Input
@@ -39,7 +40,8 @@ local function cat(command: Command): integer
   local marks = options:has("A") or options:has("e") or options:has("t") or options:has("v")
   local plain = #options.order == 0 or (options:has("u") and #options.order == 1)
   local n, blank = 0, false
-  command:each(options.words, function(input: Input, _: string)
+  command:each(options.words, function(input: Input, name: string)
+    if command:feeds_itself(name) then return end
     if plain then
       while true do
         local text = input:read()
@@ -152,9 +154,8 @@ local function tail(given: Command): integer
   local count = math.abs(command:size(text))
   local bytes = options:has("c")
   local inputs: mut {Input} = {}
-  command:each(options.words, function(input: Input, name: string)
+  local function show(input: Input, name: string)
     title(name)
-    inputs[#inputs + 1] = input
     if from then
       if bytes then
         input:take(math.max(0, count - 1))
@@ -188,7 +189,14 @@ local function tail(given: Command): integer
     for i = math.max(1, #held - count + 1), #held do
       command.out:write(Array.at(held, i))
     end
-  end)
+  end
+  for _, name in ipairs(if #options.words == 0 then { "-" } else options.words end) do
+    local input = command:open(name)
+    if input ~= nil then
+      inputs[#inputs + 1] = input
+      show(input, name)
+    end
+  end
   if options:has("f") or options:has("F") then
     while #inputs > 0 do
       command.out:flush()
@@ -285,6 +293,9 @@ local function ranges(command: Command, text: string): {{integer}}
     if one ~= nil and one > 0 then
       out[#out + 1] = { one, one }
     elseif from ~= nil and to ~= nil and part ~= "-" then
+      if to ~= "" and (math.tointeger(tonumber(to)) or 0) < (math.tointeger(tonumber(from)) or 1) then
+        command:stop("the range " .. part .. " goes down")
+      end
       out[#out + 1] = { math.tointeger(tonumber(from)) or 1, math.tointeger(tonumber(to)) or math.maxinteger }
     else
       command:stop("`" .. text .. "` is no list; write 1,3-5")
@@ -321,6 +332,7 @@ local function cut(command: Command): integer
   if text == nil then command:misused("give -f, -c or -b with a list") end
   local list = ranges(command, text)
   local mark = options.values["d"] or "\t"
+  if (utf8.len(mark) or #mark) ~= 1 then command:stop("-d takes one character") end
   local between = options.values["o"] or mark
   local out = command.out
   command:each(options.words, function(input: Input, _: string)
@@ -355,8 +367,7 @@ local CLASSES <const>: {string: string} = {
 }
 
 --- The characters of a set of `tr`. One of UTF-8 is one character.
-local function set_of(command: Command, given: string, fill: integer): {string}
-  local text = Syntax.unescape(given, false).text
+local function set_of(command: Command, text: string, fill: integer, bytes: boolean): {string}
   local out: mut {string} = {}
   local at = 1
   while at <= #text do
@@ -378,11 +389,12 @@ local function set_of(command: Command, given: string, fill: integer): {string}
       at = at + #count + 4
       continue
     end
-    local ch = text:match("^[^\x80-\xbf][\x80-\xbf]*", at) or text:sub(at, at)
+    local one = if bytes then "(.)" else "([^\x80-\xbf][\x80-\xbf]*)" end
+    local ch = text:match("^" .. one, at) or text:sub(at, at)
     at = at + #ch
-    local last = text:match("^%-([^\x80-\xbf][\x80-\xbf]*)", at)
+    local last = text:match("^%-" .. one, at)
     if last ~= nil then
-      local first_code, last_code = utf8.codepoint(ch, 1, 1, true), utf8.codepoint(last, 1, 1, true)
+      local first_code, last_code = if bytes then ch:byte() else utf8.codepoint(ch) end, if bytes then last:byte() else utf8.codepoint(last) end
       if last_code! < first_code! then
         command:stop("the range " .. ch .. "-" .. last .. " goes down")
       end
@@ -407,9 +419,12 @@ local function tr(command: Command): integer
   if first == nil or (second == nil and not deletes and not squeezes) then
     command:misused("give two sets")
   end
-  local from = set_of(command, first, 0)
+  local one, two = Syntax.unescape(first, false).text, Syntax.unescape(second or "", false).text
+  -- Sets that are no UTF-8, as `\200-\377`, are of bytes.
+  local bytes = utf8.len(one) == nil or utf8.len(two) == nil
+  local from = set_of(command, one, 0, bytes)
   local to: {string} = {}
-  if second ~= nil then to = set_of(command, second, #from) end
+  if second ~= nil then to = set_of(command, two, #from, bytes) end
   local inside: mut {string: boolean} = {}
   for _, ch in ipairs(from) do
     inside[ch] = true
@@ -439,10 +454,12 @@ local function tr(command: Command): integer
   for _, ch in ipairs(to) do
     wide = wide or #ch > 1
   end
-  local each = if wide or other then "[^\x80-\xbf][\x80-\xbf]*" else "." end
+  local each = if wide then "[^\x80-\xbf][\x80-\xbf]*" else "." end
   local rest = ""
-  local function change(text: string)
-    command.out:write((text:gsub(each, function(ch: string): string
+  local function changed(text: string, by: string): string
+    return (text:gsub(by, function(ch: string): string
+      -- What is no character is so many bytes.
+      if #ch > 1 and utf8.len(ch) == nil then return changed(ch, ".") end
       local hit = (inside[ch] == true) ~= other
       local new = ch
       if hit then
@@ -454,7 +471,11 @@ local function tr(command: Command): integer
       end
       before = new
       return new
-    end)))
+    end))
+  end
+  local function change(text: string)
+    local loose = if wide then text:match("^[\x80-\xbf]*") or "" else "" end
+    command.out:write(changed(loose, ".") .. changed(text:sub(#loose + 1), each))
   end
   while true do
     local text = command.input:read()
@@ -606,7 +627,8 @@ local function sort(command: Command): integer
     return out
   end
 
-  local whole = all_lines(command, options.words, if options:has("z") then "\0" else "\n" end)
+  local whole <const> = all_lines(command, options.words, if options:has("z") then "\0" else "\n" end)
+  if command.status ~= 0 then return 2 end
   local record Row
     line: string
     values: {string | number}
@@ -728,14 +750,20 @@ end
 local record Grep
 end
 
+--- Whether `grep` with `options` prints nothing of its input, which may then be where it prints to.
+local function quiet_of(options: Commands.Options): boolean
+  return options:has("q") or options:has("l") or options:has("L") or options:has("c")
+end
+
 --- `grep`; `kind` is "" for basic expressions, "E" for extended ones, "F" for plain text.
 function Grep.of(kind: string): function(Command): integer
   return function(command: Command): integer
-    local options = command:options("EFGPivwxclLnqhHorsRzbaIe:f:m:A:B:C:k:", {
+    local options = command:options("EFGPivwxclLnqhHorsRzbaIe:f:m:A:B:C:\1:\2:\3:\4::", {
       ["extended-regexp"] = "E", ["fixed-strings"] = "F", ["ignore-case"] = "i", ["invert-match"] = "v", ["word-regexp"] = "w", ["line-regexp"] = "x", count = "c",
       ["files-with-matches"] = "l", ["files-without-match"] = "L", ["line-number"] = "n", quiet = "q", silent = "q", ["no-filename"] = "h", ["with-filename"] = "H",
       ["only-matching"] = "o", recursive = "r", ["no-messages"] = "s", regexp = "e", file = "f", ["max-count"] = "m", ["after-context"] = "A", ["before-context"] = "B",
-      context = "C", color = "k", colour = "k", include = "k", text = "a",
+      context = "C", color = "\4", colour = "\4", include = "\1", exclude = "\2", ["exclude-dir"] = "\3", text = "a",
+      ["byte-offset"] = "b", ["null-data"] = "z", ["dereference-recursive"] = "R", ["perl-regexp"] = "P",
     })
     local names: mut {string} = Commands.after(options.words, 0)
     local patterns: mut {string} = {}
@@ -772,11 +800,13 @@ function Grep.of(kind: string): function(Command): integer
         sources[#sources + 1] = source
       end
     end
+    local words = options:has("w") and not options:has("x")
     local source = if #sources == 0 then "[^\\x00-\\x{10FFFF}]" else "(?:" .. table.concat(sources, "|") .. ")" end
     if options:has("x") then
       source = "^" .. source .. "$"
-    elseif options:has("w") then
-      source = "(?:^|\\b)" .. source .. "(?:\\b|$)"
+    elseif words then
+      -- A word has the end of the line or no letter of a word on each side.
+      source = "(?:^|\\W)(" .. source .. ")(?:\\W|$)"
     end
     local pattern, why = Pattern.raw(source, if options:has("i") then "i" else "" end)
     if pattern == nil then
@@ -789,23 +819,56 @@ function Grep.of(kind: string): function(Command): integer
     local most = command:count(options, "m", math.maxinteger)
     local after = command:count(options, "A", command:count(options, "C", 0))
     local earlier = command:count(options, "B", command:count(options, "C", 0))
-    local colored = command:columns() ~= nil and command.host:get("NO_COLOR") == nil
+    local color = options.values["\4"] or "auto"
+    local colored = if color == "auto" or color == "" then command:columns() ~= nil and command.host:get("NO_COLOR") == nil else color == "always" end
+    --- Whether `name` is one of the patterns of the option `letter`.
+    local function among(letter: string, name: string): boolean
+      for _, glob in ipairs(options.every[letter] or {}) do
+        if Pattern.matches(glob, name) then return true end
+      end
+      return false
+    end
+    --- Where the matches in `line` begin and end.
+    local function places(line: string): {{integer}}
+      local list: mut {{integer}} = {}
+      if not words then
+        for match in pattern:find_all(line) do
+          if match.stop >= match.start then list[#list + 1] = { match.start, match.stop } end
+        end
+        return list
+      end
+      local at = 1
+      while at <= #line do
+        local match = pattern:find(line, at)
+        local span = if match ~= nil then match:span(1) else nil end
+        if match == nil or span == nil then break end
+        if span.stop >= span.start then list[#list + 1] = { span.start, span.stop } end
+        -- What ends one word begins the next.
+        at = math.max(at + 1, span.stop + 1)
+      end
+      return list
+    end
     local found, wrong = false, false
     local lister = options:has("l") or options:has("L")
     local out = command.out
 
     local function search(input: Input, name: string)
       local n, hits, last, more = 0, 0, 0, 0
+      -- How many bytes come before the line.
+      local offset = 0
       local held: mut {string} = {}
       local shown = if name == "-" then "(standard input)" else name end
       local binary = false
-      local function put(line: string, at: integer, mark: string)
+      local function put(line: string, at: integer, mark: string, place: integer)
         local before = ""
         if named then
           before = (if colored then "\27[35m" .. shown .. "\27[36m" .. mark .. "\27[0m" else shown .. mark end)
         end
         if options:has("n") then
           before = before .. (if colored then "\27[32m" .. tostring(at) .. "\27[36m" .. mark .. "\27[0m" else tostring(at) .. mark end)
+        end
+        if options:has("b") then
+          before = before .. (if colored then "\27[32m" .. tostring(place) .. "\27[36m" .. mark .. "\27[0m" else tostring(place) .. mark end)
         end
         out:write(before .. line .. "\n")
       end
@@ -814,7 +877,13 @@ function Grep.of(kind: string): function(Command): integer
         local line = input:upto(if options:has("z") then "\0" else "\n" end)
         if line == false then break end
         n = n + 1
+        local here = offset
+        offset = offset + #line + 1
         if n % 512 == 0 then Flow.breathe() end
+        if options:has("I") and line:find("\0", 1, true) ~= nil then
+          hits = 0
+          break
+        end
         if not binary and not options:has("a") and line:find("\0", 1, true) ~= nil then
           binary = true
         end
@@ -832,32 +901,38 @@ function Grep.of(kind: string): function(Command): integer
           if (after > 0 or earlier > 0) and last > 0 and n - #held > last + 1 then
             out:write("--\n")
           end
+          local begins = here
+          for _, text in ipairs(held) do
+            begins = begins - #text - 1
+          end
           for i, text in ipairs(held) do
-            put(text, n - #held + i - 1, "-")
+            put(text, n - #held + i - 1, "-", begins)
+            begins = begins + #text + 1
           end
           held = {}
           if options:has("o") then
             if not options:has("v") then
-              for match in pattern:find_all(line) do
-                local text = line:sub(match.start, match.stop)
-                if text ~= "" then
-                  put(if colored then "\27[1;31m" .. text .. "\27[0m" else text end, n, ":")
-                end
+              for _, place in ipairs(places(line)) do
+                local text = line:sub(Array.at(place, 1), Array.at(place, 2))
+                put(if colored then "\27[1;31m" .. text .. "\27[0m" else text end, n, ":", here + Array.at(place, 1) - 1)
               end
             end
           elseif colored and not options:has("v") then
-            local text = pattern:replace_with(line, function(match: Pattern.Match): string
-              local piece = line:sub(match.start, match.stop)
-              return if piece == "" then "" else "\27[1;31m" .. piece .. "\27[0m" end
-            end)
-            put(text, n, ":")
+            local text: mut {string} = {}
+            local at = 1
+            for _, place in ipairs(places(line)) do
+              local from, to = Array.at(place, 1), Array.at(place, 2)
+              text[#text + 1] = line:sub(at, from - 1) .. "\27[1;31m" .. line:sub(from, to) .. "\27[0m"
+              at = to + 1
+            end
+            put(table.concat(text) .. line:sub(at), n, ":", here)
           else
-            put(line, n, ":")
+            put(line, n, ":", here)
           end
           last = n
           more = after
         elseif more > 0 then
-          put(line, n, "-")
+          put(line, n, "-", here)
           last = n
           more = more - 1
         elseif earlier > 0 and not quiet then
@@ -872,22 +947,32 @@ function Grep.of(kind: string): function(Command): integer
       end
     end
 
-    local function visit(name: string, top: boolean)
+    local function visit(name: string, above: {sys.Stat})
       if options:has("q") and found then return end
-      if name ~= "-" and command:is_dir(name) then
+      local there = if name ~= "-" then command:stat(name) else nil end
+      if there ~= nil and there.kind == "dir" then
         if not tree then
           if not options:has("s") then command:say(name .. ": Is a directory") end
           return
         end
+        local inner: mut {sys.Stat} = { there }
+        for _, one in ipairs(above) do
+          -- A link that leads back above itself has no end.
+          if one.dev == there.dev and one.ino == there.ino and one.ino ~= 0 then return end
+          inner[#inner + 1] = one
+        end
         for _, one in ipairs(command:names(name) or {}) do
-          local at = command:stat(command:join(name, one), true)
-          if at ~= nil and (at.kind == "dir" or at.kind == "file" or (options:has("R") and at.kind == "link")) then
-            visit(command:join(name, one), false)
+          local at = command:stat(command:join(name, one), not options:has("R"))
+          if at == nil then continue end
+          if at.kind == "dir" then
+            if not among("\3", one) then visit(command:join(name, one), inner) end
+          elseif at.kind == "file" and not among("\2", one) and (options.every["\1"] == nil or among("\1", one)) then
+            visit(command:join(name, one), inner)
           end
         end
         return
       end
-      if options:has("s") and name ~= "-" and command:stat(name) == nil then
+      if (options:has("s") and name ~= "-" and there == nil) or (not quiet_of(options) and command:feeds_itself(name)) then
         wrong = true
         return
       end
@@ -898,11 +983,10 @@ function Grep.of(kind: string): function(Command): integer
       end
       search(open.input or command.input, name)
       open:drop()
-      local _ = top
     end
     if #names == 0 then names = { "-" } end
     for _, name in ipairs(names) do
-      visit(name, true)
+      visit(name, {})
     end
     if options:has("q") and found then return 0 end
     return if wrong then 2 elseif found then 0 else 1 end
@@ -911,25 +995,36 @@ end
 
 local function tee(command: Command): integer
   local options = command:options("ai", { append = "a" })
-  local files: mut {Flow.Open} = {}
+  local record Copy
+    name: string
+    open: Flow.Open
+    --- Whether a write to it failed.
+    mut broken: boolean
+  end
+  local files: mut {Copy} = {}
   for _, name in ipairs(options.words) do
-    local open = command:create(name, options:has("a"))
-    files[#files + 1] = open
+    local open = command:try_create(name, options:has("a"))
+    if open ~= nil then files[#files + 1] = { name = name, open = open, broken = false } end
   end
   while true do
     local text = command.input:read()
     if text == false then break end
     command.out:write(text)
     command.out:flush()
-    for _, open in ipairs(files) do
-      if open.output ~= nil then
-        open.output:write(text)
-        open.output:flush()
-      end
+    for _, file in ipairs(files) do
+      local output = file.open.output
+      if output == nil or file.broken then continue end
+      local ok, trouble = pcall(function()
+        output:write(text)
+        output:flush()
+      end)
+      if ok then continue end
+      -- One that can take no more does not keep the text from the rest.
+      local quit = Flow.quit_of(trouble)
+      if quit == nil or quit.status == 130 then error(trouble, 0) end
+      command:fail(file.name .. ": " .. (quit.why or "nothing reads it"))
+      file.broken = true
     end
-  end
-  for _, open in ipairs(files) do
-    open:drop()
   end
   return command.status
 end
@@ -1001,8 +1096,7 @@ local function paste(command: Command): integer
     marks[#marks + 1] = if ch == "\1" then "" else ch end
   end
   if #marks == 0 then marks[1] = "" end
-  local inputs: mut {Input} = {}
-  command:each(options.words, function(input: Input, _: string) inputs[#inputs + 1] = input end)
+  local inputs = command:inputs(options.words)
   if options:has("s") then
     for _, input in ipairs(inputs) do
       local n = 0
@@ -1071,6 +1165,7 @@ local function join_files(command: Command): integer
   local empty = options.values["e"] or ""
   local one, two = pair(command, options.words)
   local function cut_line(line: string): {string}
+    if mark == "" then return { line } end
     if mark ~= nil then return fields(line, mark) end
     local out: mut {string} = {}
     for word in line:gmatch("%S+") do
@@ -1176,17 +1271,19 @@ local function fold(command: Command): integer
   if width < 1 then command:stop("the width is below 1") end
   command:each(options.words, function(input: Input, _: string)
     lines(input, function(line: string, ended: boolean)
-      local rest = line
-      while (utf8.len(rest) or #rest) > width do
-        local stop = if utf8.len(rest) ~= nil then (utf8.offset(rest, width + 1) or (#rest + 1)) - 1 else width end
+      local wide = utf8.len(line) ~= nil
+      local at = 1
+      while true do
+        local stop = if wide then (utf8.offset(line, width + 1, at) or (#line + 1)) - 1 else at + width - 1 end
+        if stop >= #line then break end
         if options:has("s") then
-          local gap = rest:sub(1, stop):match("^.*[ \t]()")
-          stop = if gap ~= nil then (math.tointeger(gap) or 1) - 1 else stop end
+          local gap = line:sub(at, stop):match("^.*[ \t]()")
+          stop = if gap ~= nil then at + (math.tointeger(gap) or 1) - 2 else stop end
         end
-        command.out:write(rest:sub(1, stop) .. "\n")
-        rest = rest:sub(stop + 1)
+        command.out:write(line:sub(at, stop) .. "\n")
+        at = stop + 1
       end
-      command.out:write(rest .. (if ended then "\n" else "" end))
+      command.out:write(line:sub(at) .. (if ended then "\n" else "" end))
     end)
   end)
   return command.status
@@ -1291,9 +1388,8 @@ local function based(five: boolean): function(Command): integer
     local options = command:options("diw:", { decode = "d", ["ignore-garbage"] = "i", wrap = "w" })
     local width = command:count(options, "w", 76)
     command:each({ options.words[1] or "-" }, function(input: Input, _: string)
-      local text = input:all()
-      if options:has("d") then
-        text = text:gsub(if options:has("i") then "[^%w+/=]" else "%s" end, "")
+      local held = ""
+      local function decode(text: string)
         local data: string? = nil
         if five then
           data = of_base32(text)
@@ -1303,15 +1399,41 @@ local function based(five: boolean): function(Command): integer
         end
         if data == nil then command:stop("the input is no " .. command.name) end
         command.out:write(data)
-        return
       end
-      local coded = if five then to_base32(text) else Codec.base64(text) end
-      if width <= 0 then
-        command.out:write(coded)
-        return
+      while true do
+        if options:has("d") then
+          local text = input:read()
+          if text == false then break end
+          held = held .. text:gsub(if options:has("i") then "[^%w+/=]" else "%s" end, "")
+          -- Eight letters are whole bytes in both.
+          local whole = (#held // 8) * 8
+          -- What is after an `=` is the end's to judge.
+          if held:find("=", 1, true) == nil and whole > 0 then
+            decode(held:sub(1, whole))
+            held = held:sub(whole + 1)
+          end
+        else
+          -- Fifteen bytes are whole letters in both.
+          local text = input:take(15 * 1024)
+          if text == "" then break end
+          held = held .. (if five then to_base32(text) else Codec.base64(text) end)
+          if width <= 0 then
+            command.out:write(held)
+            held = ""
+          end
+          local at = 1
+          while #held - at + 1 > width and width > 0 do
+            command.out:write(held:sub(at, at + width - 1) .. "\n")
+            at = at + width
+          end
+          held = held:sub(at)
+        end
+        Flow.breathe()
       end
-      for at = 1, #coded, width do
-        command.out:write(coded:sub(at, at + width - 1) .. "\n")
+      if options:has("d") then
+        decode(held)
+      elseif held ~= "" then
+        command.out:write(held .. "\n")
       end
     end)
     return command.status
@@ -1323,20 +1445,36 @@ local function strings(command: Command): integer
   local least = command:count(options, "n", 4)
   local base = options.values["t"] or (if options:has("o") then "o" else nil end)
   command:each(options.words, function(input: Input, name: string)
-    local data = input:all()
-    local at = 1
-    while true do
-      local from, to = data:find("[\t\32-\126]+", at)
-      if from == nil or to == nil then return end
-      if to - from + 1 >= least then
-        local before = if options:has("f") then name .. ": " else "" end
-        if base ~= nil then
-          before = before .. string.format(if base == "x" then "%7x " elseif base == "o" then "%7o " else "%7d " end, from - 1)
-        end
-        command.out:write(before .. data:sub(from, to) .. "\n")
+    -- The pieces of the text that is being read, and the place it began.
+    local pieces: mut {string} = {}
+    local began, place = 0, 0
+    local function finish()
+      local text = table.concat(pieces)
+      pieces = {}
+      if #text < least or text == "" then return end
+      local before = if options:has("f") then name .. ": " else "" end
+      if base ~= nil then
+        before = before .. string.format(if base == "x" then "%7x " elseif base == "o" then "%7o " else "%7d " end, began)
       end
-      at = to + 1
+      command.out:write(before .. text .. "\n")
     end
+    while true do
+      local data = input:read()
+      if data == false then break end
+      local at = 1
+      while at <= #data do
+        local from, to = data:find("[\t\32-\126]+", at)
+        if #pieces > 0 and from ~= at then finish() end
+        if from == nil or to == nil then break end
+        if #pieces == 0 then began = place + from - 1 end
+        pieces[#pieces + 1] = data:sub(from, to)
+        if to < #data then finish() end
+        at = to + 1
+      end
+      place = place + #data
+      Flow.breathe()
+    end
+    finish()
   end)
   return command.status
 end
@@ -1430,18 +1568,16 @@ local Text: Commands.Applets = {
   rev = { usage = "[FILE]...", about = "print each line backwards", run = function(command: Command): integer
     command:each(command:options("").words, function(input: Input, _: string)
       lines(input, function(line: string, ended: boolean)
-        local list: mut {string} = {}
-        for ch in line:gmatch("[^\x80-\xbf][\x80-\xbf]*") do
-          table.insert(list, 1, ch)
-        end
-        command.out:write(table.concat(list) .. (if ended then "\n" else "" end))
+        -- The bytes of each character are turned round, and then with the whole line round again.
+        local text = if utf8.len(line) ~= nil then line:gsub("[\xc0-\xff][\x80-\xbf]*", string.reverse) else line end
+        command.out:write(text:reverse() .. (if ended then "\n" else "" end))
       end)
     end)
     return command.status
   end },
   shuf = { usage = "[-e] [-i LOW-HIGH] [-n COUNT] [FILE|WORD]...", about = "put lines in a random order", run = function(command: Command): integer
     local options = command:options("ei:n:rz", { ["input-range"] = "i", ["head-count"] = "n", echo = "e" })
-    local list: mut {string} = {}
+    local list: {string} = {}
     local span = options.values["i"]
     if span ~= nil then
       local low, high = span:match("^(%d+)%-(%d+)$")
@@ -1449,27 +1585,34 @@ local Text: Commands.Applets = {
       if from == nil or to == nil or to - from > 10000000 then
         command:stop("`" .. span .. "` is no range")
       end
+      local numbers: mut {string} = {}
       for n = from, to do
-        list[#list + 1] = tostring(n)
+        numbers[#numbers + 1] = tostring(n)
       end
+      list = numbers
     elseif options:has("e") then
       list = Commands.after(options.words, 0)
     else
-      list = all_lines(command, options.words)
+      list = all_lines(command, options.words, if options:has("z") then "\0" else "\n" end)
     end
+    local ending = if options:has("z") then "\0" else "\n" end
     local draw = Rand.new(math.tointeger(tonumber((string.unpack("<i8", Rand.entropy(8)!)))) or 0)
-    local count = math.min(command:count(options, "n", #list), #list)
-    local left: mut {string} = list
-    for _ = 1, count do
-      local at = draw:int(1, #left)
-      -- The last takes the place of the one drawn.
-      local text = Array.at(left, at)
-      local last = table.remove(left)!
-      if at <= #left then
-        table.remove(left, at)
-        table.insert(left, last)
+    if options:has("r") then
+      if #list == 0 then return 0 end
+      local left = command:count(options, "n", math.maxinteger)
+      while left > 0 do
+        command.out:write(Array.at(list, draw:int(1, #list)) .. ending)
+        left = left - 1
+        if left % 1024 == 0 then Flow.breathe() end
       end
-      command.out:write(text .. "\n")
+      return command.status
+    end
+    -- What was put in the place of one drawn before.
+    local moved: mut {integer: string} = {}
+    for left = #list, #list - math.min(command:count(options, "n", #list), #list) + 1, -1 do
+      local at = draw:int(1, left)
+      command.out:write((moved[at] or Array.at(list, at)) .. ending)
+      moved[at] = moved[left] or Array.at(list, left)
     end
     return command.status
   end },

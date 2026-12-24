@@ -9,6 +9,8 @@ local Commands = require("internal.shell.command")
 local Failure = require("cosmic.failure")
 local Flow = require("internal.shell.flow")
 local Fs = require("cosmic.fs")
+local Jobs = require("internal.shell.job")
+local Line = require("internal.shell.line")
 local Pattern = require("internal.shell.pattern")
 local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
@@ -16,6 +18,8 @@ local Rand = require("cosmic.rand")
 local Regex = require("cosmic.regex")
 local String = require("cosmic.string")
 local Syntax = require("internal.shell.syntax")
+local Test = require("internal.shell.test")
+local sys = require("cosmic.sys")
 
 local record Variable
   mut value?: string
@@ -30,6 +34,8 @@ local record Job
   task: Poll.Task
   tasks: mut {Poll.Task}
   mut status?: integer
+  --- The signal that `kill` ended it with.
+  mut signal?: integer
 end
 
 --- A program to start.
@@ -38,6 +44,8 @@ local record Launch
   cwd: string
   env: {string: string}
   streams: {integer: Flow.Open}
+  --- Whether it is a job's, which is beside the terminal.
+  beside: boolean
 end
 
 --- What the shells of one session share.
@@ -45,13 +53,18 @@ local record Session
   --- Starts a program and waits for it: its status, or nil where there is none of that name.
   launch: function(Launch): integer?
   --- Where a program of that name is, or nil.
-  find: function(name: string, path: string): string?
+  find: function(name: string, path: string, cwd: string): string?
   --- Whether files are marked as programs.
   marked: boolean
   --- Whether `name`, typed with no words after it, is the page's: its `install` keeps the page, and a file's needs words.
   alone: function(name: string): boolean
-  --- The process's id, for `$$`.
-  pid: integer
+  --- How many shells of their own there have been in this process.
+  mut shells: integer
+  --- The limits that the process had for its first shell, and the soft ones that it has now, of those that one was set of.
+  base: mut {integer: sys.Limits}
+  limits: mut {integer: integer}
+  --- The process's `umask`, as it was last set.
+  mut mask: integer
   jobs: mut {integer: Job}
   mut last_job: integer
   --- How many jobs there have been.
@@ -59,17 +72,32 @@ local record Session
   began: integer
   --- What was typed.
   history: mut {string}
-  --- The names of signals that came and have a `trap`, which runs once the command under way has ended.
-  caught: mut {string}
+  --- How many jobs have ended, and the number of each of the last ones by its turn.
+  mut over: integer
+  ends: mut {integer: integer}
   --- Whether a signal ends the shell.
   mut ended: boolean
 end
 
---- One word being made: its text, and the pattern it is where it names files.
+--- The commands whose words `name=value` are assignments, whose values are not cut.
+local DECLARES <const>: {string: boolean} = { export = true, readonly = true, ["local"] = true }
+
+--- One word being made: its pieces, and which of them were quoted.
 local record Field
-  mut text: mut {string}
-  mut pattern: mut {string}
+  text: mut {string}
+  quoted: mut {boolean}
   mut wild: boolean
+end
+
+--- The text of `field` with its quoted pieces as `escape` gives them.
+local function escaped(field: Field?, escape: function(string): string): string
+  if field == nil then return "" end
+  local out: mut {string} = {}
+  for i, text in ipairs(field.text) do
+    local piece = if field.quoted[i] == true then escape(text) else text end
+    out[#out + 1] = piece
+  end
+  return table.concat(out)
 end
 
 local class Fields
@@ -81,17 +109,12 @@ local class Fields
     local now = self.now
     if now == nil then
       if text == "" and not quoted then return end
-      now = { text = {}, pattern = {}, wild = false }
+      now = { text = {}, quoted = {}, wild = false }
       self.now = now
     end
     now.text[#now.text + 1] = text
-    if quoted then
-      local literal = Pattern.literal(text)
-      now.pattern[#now.pattern + 1] = literal
-    else
-      now.pattern[#now.pattern + 1] = text
-      if text:find("[*?%[]") ~= nil then now.wild = true end
-    end
+    now.quoted[#now.quoted + 1] = quoted
+    if not quoted and text:find("[*?%[]") ~= nil then now.wild = true end
   end
 
   function cut(self)
@@ -133,6 +156,10 @@ local class Fields
   end
 end
 
+local function closed_descriptor(): nil, Failure
+  return nil, Failure.new("Bad file descriptor")
+end
+
 --- What a command was, for `jobs`.
 local function shown(node: Syntax.Node): string
   local words: mut {string} = {}
@@ -169,7 +196,25 @@ local class Shell
   mut name: string
   mut cwd: string
   mut status: integer
-  mut fds: {integer: Flow.Open}
+  --- What each descriptor is open to, held once for each.
+  mut fds: mut {integer: Flow.Open}
+  --- `$$` and `$PPID`.
+  pid: integer
+  parent: integer
+  --- Its `umask`.
+  mut mask: integer
+  --- The limits that `ulimit` set in it, by the system's number of each.
+  limits: mut {integer: sys.Limits}
+  --- The shell that this is a part of, as `( )` is; nil for one that is whole.
+  origin?: Shell
+  --- The status of a whole shell of this process that `kill $$` ended.
+  mut killed?: integer
+  --- The names of signals that came and have a `trap`, which runs once the command under way has ended.
+  caught: mut {string}
+  --- Whether it is the first of the session, which signals are for.
+  main: boolean
+  --- Whether it runs beside the terminal, as a job or in one.
+  beside_terminal: boolean
   traps: mut {string: string}
   --- The tasks that Ctrl-C ends with this one.
   tasks: mut {Poll.Task}
@@ -203,10 +248,13 @@ local class Shell
       return tostring((Clock.monotonic_ns() - self.session.began) // 1000000000)
     end
     if name == "LINENO" then return tostring(self.line) end
+    if name == "PPID" then return tostring(self.parent) end
     return nil
   end
 
   function set(self, name: string, value: string)
+    -- `getopts` begins a word again where its place is set.
+    if name == "OPTIND" then self.letter = 2 end
     local held = self.vars[name]
     if held == nil then
       self.vars[name] = { value = value, exported = self.options["a"] == true, fixed = false }
@@ -245,7 +293,7 @@ local class Shell
     local output = if open ~= nil then open.output else nil end
     if output ~= nil then return output end
     return Flow.output(function(_: string): (true) | (nil, Failure)
-      return nil, Failure.new("Bad file descriptor")
+      return closed_descriptor()
     end)
   end
 
@@ -253,7 +301,7 @@ local class Shell
     local open = self.fds[0]
     local input = if open ~= nil then open.input else nil end
     return input or Flow.input(function(): (string | false) | (nil, Failure)
-      return nil, Failure.new("Bad file descriptor")
+      return closed_descriptor()
     end)
   end
 
@@ -272,9 +320,9 @@ local class Shell
     end
     if name == "?" then return tostring(self.status) end
     if name == "#" then return tostring(#self.args) end
-    if name == "$" then return tostring(self.session.pid) end
+    if name == "$" then return tostring(self.pid) end
     if name == "!" then
-      return if self.session.last_job == 0 then nil else tostring(self.session.last_job) end
+      return if self.session.last_job == 0 then nil else tostring(Jobs.above + self.session.last_job) end
     end
     if name == "@" or name == "*" then
       if #self.args == 0 then return nil end
@@ -349,39 +397,44 @@ local class Shell
     return (table.concat(parts):gsub("\n+$", ""))
   end
 
+  --- Where `${name:from:count}` begins and ends in what has `all` characters or words.
+  function range(self, operand: Syntax.Word, all: integer): integer, integer
+    local text = self:text(operand)
+    local depth = 0
+    local cut = #text + 1
+    for i = 1, #text do
+      local ch = text:sub(i, i)
+      if ch == "(" or ch == "?" then
+        depth = depth + 1
+      elseif ch == ")" then
+        depth = depth - 1
+      elseif ch == ":" then
+        if depth == 0 then
+          cut = i
+          break
+        end
+        depth = depth - 1
+      end
+    end
+    local from = self:sum(text:sub(1, cut - 1))
+    if from < 0 then from = math.max(0, all + from) end
+    from = math.min(from, all)
+    local to = all
+    if cut <= #text then
+      local count = self:sum(text:sub(cut + 1))
+      to = if count < 0 then all + count else math.min(all, from + count) end
+    end
+    return from, to
+  end
+
   --- What `name` with `op` gives, for the operators that cut or change a value.
   function changed(self, part: Syntax.Param, value: string): string
     local op = part.op
     local operand = part.arg or {}
     if op == "#" and part.arg == nil then return tostring(utf8.len(value) or #value) end
     if op == ":" then
-      local text = self:text(operand)
-      local depth = 0
-      local cut = #text + 1
-      for i = 1, #text do
-        local ch = text:sub(i, i)
-        if ch == "(" or ch == "?" then
-          depth = depth + 1
-        elseif ch == ")" then
-          depth = depth - 1
-        elseif ch == ":" then
-          if depth == 0 then
-            cut = i
-            break
-          end
-          depth = depth - 1
-        end
-      end
       local size = utf8.len(value)
-      local all = size or #value
-      local from = self:sum(text:sub(1, cut - 1))
-      if from < 0 then from = math.max(0, all + from) end
-      from = math.min(from, all)
-      local to = all
-      if cut <= #text then
-        local count = self:sum(text:sub(cut + 1))
-        to = if count < 0 then all + count else math.min(all, from + count) end
-      end
+      local from, to = self:range(operand, size or #value)
       if to <= from then return "" end
       if size == nil then return value:sub(from + 1, to) end
       return value:sub(utf8.offset(value, from + 1) or 1, (utf8.offset(value, to + 1) or (#value + 1)) - 1)
@@ -444,9 +497,22 @@ local class Shell
       return
     end
     local plain = op == "" or bare == "-" or bare == "=" or bare == "?"
+    local args = self.args
+    if many and op == ":" then
+      -- `${@:2}` takes the words from the second, and `${@:0}` the shell's name before them.
+      local from, to = self:range(part.arg or {}, #args + 1)
+      local some: mut {string} = {}
+      for i = from, to - 1 do
+        local one = if i == 0 then self.name else args[i] end
+        if one ~= nil then some[#some + 1] = one end
+      end
+      args = some
+      value = table.concat(some, self:separators():sub(1, 1))
+      plain = true
+    end
     if many and (into.split or name == "@") and (name == "@" or not quoted) then
       -- Each parameter is a word of its own.
-      for i, one in ipairs(self.args) do
+      for i, one in ipairs(args) do
         if i > 1 then
           if into.split then into:cut() else into:add(" ", true) end
         end
@@ -464,24 +530,50 @@ local class Shell
     return self:get("IFS") or " \t\n"
   end
 
+  --- The directory that a `~` or `~user` at the start of `text` names, and what follows it, or nil. `last` says that the
+  --- word ends with `text`.
+  function home(self, text: string, last: boolean): {dir: string, rest: string}?
+    local name = text:match("^~([%w_.-]*)")
+    if name == nil then return nil end
+    local rest = text:sub(#name + 2)
+    if (rest == "" and not last) or (rest ~= "" and rest:sub(1, 1) ~= "/") then return nil end
+    local dir = self:get("HOME")
+    if name ~= "" then
+      local user, _ = Proc.user(name)
+      dir = if user ~= nil then user.home else nil end
+    end
+    return if dir ~= nil then { dir = dir, rest = rest } else nil end
+  end
+
+  --- `word` as the value of a variable: not cut, and with a `~` also after each `:`.
+  function value(self, word: Syntax.Word): string
+    local out: mut {string} = {}
+    for i, part in ipairs(word) do
+      if part.kind == "text" and not part.quoted and part.text:find("~", 1, true) ~= nil then
+        local pieces = String.split(part.text, ":")
+        for j, piece in ipairs(pieces) do
+          if j > 1 then out[#out + 1] = ":" end
+          local home = if i == 1 or j > 1 then self:home(piece, j < #pieces or i == #word) else nil end
+          out[#out + 1] = if home ~= nil then home.dir .. home.rest else piece end
+        end
+      else
+        local text = self:text({ { kind = "text", text = "", quoted = true }, part })
+        out[#out + 1] = text
+      end
+    end
+    return table.concat(out)
+  end
+
   --- Adds `word`, expanded, to `into`. Where `cut` is true, its own text is cut into words too.
   function walk(self, word: Syntax.Word, into: Fields, cut?: boolean)
     for i, part in ipairs(word) do
       if part.kind == "text" then
         local text = part.text
-        if i == 1 and not part.quoted and text:sub(1, 1) == "~" then
-          local rest = text:sub(2)
-          if (rest == "" and #word == 1) or rest:sub(1, 1) == "/" then
-            into:add(self:get("HOME") or "~", true)
-            text = rest
-          else
-            local name = rest:match("^[%w_.-]*")!
-            local user, _ = Proc.user(if name == "" then "?" else name end)
-            local home = if user ~= nil then user.home else nil end
-            if home ~= nil and (#name < #rest or #word == 1) then
-              into:add(home, true)
-              text = rest:sub(#name + 1)
-            end
+        if i == 1 and not part.quoted then
+          local home = self:home(text, #word == 1)
+          if home ~= nil then
+            into:add(home.dir, true)
+            text = home.rest
           end
         end
         if cut == true and not part.quoted then
@@ -513,14 +605,36 @@ local class Shell
   function pattern(self, word: Syntax.Word): string
     local into: Fields = { done = {}, now = nil, split = false }
     self:walk(word, into)
-    local now = into.now
-    return if now ~= nil then table.concat(now.pattern) else "" end
+    return escaped(into.now, Pattern.literal)
   end
 
-  --- The words that `words` give: expanded, cut, and with the files that patterns name.
+  --- `word` as a regular expression, in which what was quoted stands for itself.
+  function expression(self, word: Syntax.Word): string
+    local into: Fields = { done = {}, now = nil, split = false }
+    self:walk(word, into)
+    return escaped(into.now, function(text: string): string
+      return (text:gsub("[%^%$%.%[%]%*%+%?%(%)%{%}%|\\]", "\\%0"))
+    end)
+  end
+
+  --- The words that `words` give: expanded, cut, and with the files that patterns name. Where they are a command that
+  --- declares variables, its `name=value` are assignments.
   function words(self, words: {Syntax.Word}): mut {string}
     local out: mut {string} = {}
-    for _, word in ipairs(words) do
+    for i, word in ipairs(words) do
+      local first = word[1]
+      if i > 1 and DECLARES[out[1] or ""] == true and first ~= nil and first.kind == "text" and not first.quoted then
+        local name, rest = first.text:match("^([%a_][%w_]*=)(.*)$")
+        if name ~= nil and rest ~= nil then
+          local value: mut {Syntax.Part} = { { kind = "text", text = rest, quoted = false } }
+          for j, part in ipairs(word) do
+            if j > 1 then value[#value + 1] = part end
+          end
+          local text = self:value(value)
+          out[#out + 1] = name .. text
+          continue
+        end
+      end
       local into: Fields = { done = {}, now = nil, split = true }
       self:walk(word, into)
       into:cut()
@@ -528,7 +642,11 @@ local class Shell
         local text = table.concat(field.text)
         local found: {string} = {}
         if field.wild and self.options["f"] ~= true then
-          found = self:files(table.concat(field.pattern))
+          local glob = escaped(field, Pattern.literal)
+          -- A `[` that no `]` closes is only itself, as in `[ -f x ]`.
+          if glob:find("[*?]") ~= nil or glob:find("%[.+%]") ~= nil then
+            found = self:files(glob)
+          end
         end
         if #found == 0 then out[#out + 1] = text end
         for _, name in ipairs(found) do
@@ -594,7 +712,8 @@ local class Shell
   end
 
   --- A shell with a copy of this one's state, whose changes are its own, and `streams` in place of its descriptors.
-  function fork(self, streams: {integer: Flow.Open}, tasks?: mut {Poll.Task}): Shell
+  function fork(self, streams: {integer: Flow.Open}, tasks?: mut {Poll.Task}, own?: boolean): Shell
+    if own == true then self.session.shells = self.session.shells + 1 end
     local vars: mut {string: Variable} = {}
     for name, held in pairs(self.vars) do
       vars[name] = { value = held.value, exported = held.exported, fixed = held.fixed }
@@ -618,17 +737,69 @@ local class Shell
     for fd, open in pairs(streams) do
       fds[fd] = open
     end
+    -- What a shell ignores its parts ignore too; no other `trap` is theirs.
+    local traps: mut {string: string} = {}
+    for name, action in pairs(self.traps) do
+      if action == "" then traps[name] = "" end
+    end
+    local limits: mut {integer: sys.Limits} = {}
+    for resource, one in pairs(self.limits) do
+      limits[resource] = one
+    end
     return {
       session = self.session, builtins = self.builtins, applet = self.applet, vars = vars, functions = functions, aliases = aliases,
-      options = options, args = self.args, name = self.name, cwd = self.cwd, status = self.status, fds = fds, traps = {},
+      options = options, args = self.args, name = self.name, cwd = self.cwd, status = self.status, fds = fds, traps = traps,
       tasks = tasks or self.tasks, leaving = nil, levels = 0, loops = 0, calls = self.calls, tested = self.tested, captured = nil,
       line = self.line, letter = self.letter, interactive = false, locals = nil,
+      pid = if own == true then Jobs.shells + self.session.shells else self.pid end, parent = if own == true then self.pid else self.parent end,
+      mask = self.mask, limits = limits, origin = if own == true then nil else self.origin or self end, killed = nil, caught = {}, main = false, beside_terminal = self.beside_terminal or tasks ~= nil,
     }
+  end
+
+  --- What `ulimit` set of `resource`, or nil where nobody set it.
+  function limit(self, resource: integer): sys.Limits?
+    return self.limits[resource] or self.session.base[resource]
+  end
+
+  --- Keeps what `ulimit` sets, where the process has `real`.
+  function hold(self, resource: integer, soft: integer, hard: integer, real: sys.Limits)
+    local session = self.session
+    if self.main then
+      session.base[resource] = { soft = soft, hard = hard }
+      session.limits[resource] = soft
+      return
+    end
+    if session.base[resource] == nil then
+      session.base[resource] = { soft = real.soft, hard = real.hard }
+      session.limits[resource] = real.soft
+    end
+    self.limits[resource] = { soft = soft, hard = hard }
+  end
+
+  --- Sets the process's `umask` and limits to this shell's, before it makes a file or starts a program.
+  function ready(self)
+    for resource, soft in pairs(self.session.limits) do
+      local wanted = self:limit(resource)
+      if wanted ~= nil and wanted.soft ~= soft then
+        local real, _ = sys.getrlimit(resource)
+        if real ~= nil then
+          local ok, _, _ = sys.setrlimit(resource, wanted.soft, real.hard)
+          if ok then self.session.limits[resource] = wanted.soft end
+        end
+      end
+    end
+    if self.session.mask == self.mask then return end
+    local _ = sys.umask(self.mask)
+    self.session.mask = self.mask
   end
 
   --- Runs `body` as the whole of this shell's life: then its `trap ... EXIT`, and it lets go of its descriptors.
   function finish(self, body: function(): integer): integer
-    local status = self:guarded(body)
+    local status = self:guarded(function(): integer
+      local got = body()
+      if #self.caught > 0 then self:trapped() end
+      return got
+    end)
     local last = self.traps["EXIT"]
     if last ~= nil then
       self.traps["EXIT"] = nil
@@ -677,7 +848,8 @@ local class Shell
       local read = lines()
       if read.why ~= nil then Flow.leave(2, "syntax: " .. read.why) end
       if read.list == nil then break end
-      status = self:run(read.list)
+      -- `set -n` reads and runs nothing.
+      if self.options["n"] ~= true or self.interactive then status = self:run(read.list) end
     end
     return status
   end
@@ -687,7 +859,10 @@ local class Shell
     Flow.breathe()
     local status = self:step(node)
     self.status = status
-    if #self.session.caught > 0 and next(self.traps) ~= nil then self:trapped() end
+    if #self.caught > 0 then self:trapped() end
+    local killed = (self.origin or self).killed
+    if killed ~= nil then Flow.leave(killed) end
+    if self.session.ended then Flow.leave(130) end
     return status
   end
 
@@ -695,7 +870,7 @@ local class Shell
   function trapped(self)
     local status = self.status
     while true do
-      local name = table.remove(self.session.caught, 1)
+      local name = table.remove(self.caught, 1)
       if name == nil then break end
       local action = self.traps[name]
       if action ~= nil then self:source(action) end
@@ -879,8 +1054,8 @@ local class Shell
     self:writes(1):flush()
     local session = self.session
     local tasks: mut {Poll.Task} = {}
-    local nothing = Flow.reader(Flow.text(""))
-    local inner = self:fork(if self.interactive or self.fds[0] == nil then { [0] = nothing } else {} end, tasks)
+    -- A job has no input of the shell's.
+    local inner = self:fork({ [0] = Flow.reader(Flow.text("")) }, tasks)
     session.made = session.made + 1
     local id = session.made
     local done: mut {integer} = {}
@@ -888,12 +1063,20 @@ local class Shell
       local status = inner:finish(function(): integer return inner:run(node) end)
       done[1] = status
       local job = session.jobs[id]
-      if job ~= nil then job.status = status end
+      if job ~= nil then
+        job.status = if job.signal ~= nil then 128 + job.signal! else status end
+      end
+      -- What waits for a job asks soon: a script that starts them for ever keeps the last.
+      session.over = session.over + 1
+      session.ends[session.over] = id
+      local old = session.ends[session.over - 1000]
+      if old ~= nil and not self.interactive then session.jobs[old] = nil end
+      session.ends[session.over - 1000] = nil
     end)
     session.jobs[id] = { id = id, text = shown(node), task = task, tasks = tasks, status = done[1] }
     session.last_job = id
     if self.interactive then
-      self:writes(2):write("[" .. tostring(id) .. "]\n")
+      self:writes(2):write("[" .. tostring(id) .. "] " .. tostring(Jobs.above + id) .. "\n")
       self:writes(2):flush()
     end
   end
@@ -901,41 +1084,52 @@ local class Shell
   --- Runs `body` with descriptors changed as `redirects` say.
   function redirected(self, redirects: {Syntax.Redirect}, body: function(): integer): integer
     if #redirects == 0 then return body() end
-    local was = self.fds
-    local opened: mut {Flow.Open} = {}
+    local was: mut {integer: Flow.Open | false} = {}
     local status = 1
+    local able = false
     local ok, trouble = pcall(function()
-      if not self:redirect(redirects, opened) then return end
+      able = self:redirect(redirects, was)
+      if not able then return end
       status = body()
-      for _, open in ipairs(opened) do
-        if open.output ~= nil then open.output:flush() end
+      for fd in pairs(was) do
+        local open = self.fds[fd]
+        if open ~= nil and open.output ~= nil then open.output:flush() end
       end
     end)
-    self.fds = was
-    for _, open in ipairs(opened) do
-      open:drop()
+    for fd, before in pairs(was) do
+      self:put(fd, if before == false then nil else before end)
     end
     if not ok then error(trouble, 0) end
-    return status
+    return if able then status else self:checked(1) end
   end
 
-  --- Changes the descriptors as `redirects` say, and adds each that it opened to `opened`. It says why it cannot.
-  function redirect(self, redirects: {Syntax.Redirect}, opened: mut {Flow.Open}): boolean
-    local fds: mut {integer: Flow.Open} = {}
-    for fd, open in pairs(self.fds) do
-      fds[fd] = open
+  --- Has the descriptor `fd` stand for `open`, and lets go of what it stood for.
+  function put(self, fd: integer, open?: Flow.Open)
+    local before = self.fds[fd]
+    if open == nil then self.fds[fd] = nil else self.fds[fd] = open end
+    if before ~= nil then before:drop() end
+  end
+
+  --- Changes the descriptors as `redirects` say, and keeps what each stood for in `was`, false for nothing. It says why it
+  --- cannot.
+  function redirect(self, redirects: {Syntax.Redirect}, was: mut {integer: Flow.Open | false}): boolean
+    local fds = self.fds
+    local function change(fd: integer, open?: Flow.Open)
+      if was[fd] == nil then
+        local before = fds[fd]
+        if before == nil then was[fd] = false else was[fd] = before end
+        -- What `was` holds now is let go of there.
+        fds[fd] = nil
+      end
+      self:put(fd, open)
     end
     for _, one in ipairs(redirects) do
       local op = one.op
       local fd = one.fd or (if op:sub(1, 1) == "<" then 0 else 1 end)
       if op == "<<" or op == "<<-" then
-        local open = Flow.reader(Flow.text(self:text(one.target)))
-        opened[#opened + 1] = open
-        fds[fd] = open
+        change(fd, Flow.reader(Flow.text(self:text(one.target))))
       elseif op == "<<<" then
-        local open = Flow.reader(Flow.text(self:text(one.target) .. "\n"))
-        opened[#opened + 1] = open
-        fds[fd] = open
+        change(fd, Flow.reader(Flow.text(self:text(one.target) .. "\n")))
       else
         local names = self:words({ one.target })
         local name = names[1]
@@ -946,23 +1140,21 @@ local class Shell
         local both = op == "&>" or op == "&>>" or (op == ">&" and name:find("^[%d-]+$") == nil)
         if (op == ">&" or op == "<&") and not both then
           if name == "-" then
-            fds[fd] = nil
+            change(fd)
           else
             local from = fds[math.tointeger(tonumber(name)) or -1]
             if from == nil then
               self:say(name .. ": Bad file descriptor")
               return false
             end
-            fds[fd] = from
+            change(fd, from:hold())
           end
         else
-          local how = if op == "&>" or op == ">&" then ">" elseif op == "&>>" then ">>" else op end
-          if how == ">" and self.options["C"] == true and one.op == ">" then
+          local how = if op == "&>" or op == ">&" or op == ">|" then ">" elseif op == "&>>" then ">>" else op end
+          if how == ">" and self.options["C"] == true and op ~= ">|" then
+            -- `set -C` makes a new file, or writes to what is no file, as /dev/null.
             local there, _ = Fs.stat(self:place(name))
-            if there ~= nil and there.kind == "file" then
-              self:say(name .. ": File exists")
-              return false
-            end
+            if there == nil or there.kind == "file" then how = ">!" end
           end
           self:writes(1):flush()
           local open, why = Commands.open_file(self, name, if name == "" then "" else self:place(name) end, how)
@@ -970,37 +1162,33 @@ local class Shell
             self:say(name .. ": " .. why.message)
             return false
           end
-          opened[#opened + 1] = open
-          fds[fd] = open
-          if both then fds[2] = open end
+          change(fd, open)
+          if both then change(2, open:hold()) end
         end
       end
     end
-    self.fds = fds
     return true
   end
 
   function assign(self, one: Syntax.Assign)
-    local value = self:text(one.value)
+    local value = self:value(one.value)
     if one.more then value = (self:get(one.name) or "") .. value end
     self:set(one.name, value)
   end
 
-  --- The words of `[[`, none of which is cut or names files. The one after `=` is a pattern.
-  function tested_words(self, words: {Syntax.Word}): mut {string}
-    local out: mut {string} = {}
-    for _, word in ipairs(words) do
-      local before = out[#out]
-      local text = if before == "=" or before == "==" or before == "!=" then self:pattern(word) else self:text(word) end
-      out[#out + 1] = text
-    end
-    return out
+  --- Runs `[[`: each word is expanded where it is tested, and none is cut or names files.
+  function double(self, node: Syntax.Simple): integer
+    if self.options["x"] == true then self:trace(node, { shown(node) }) end
+    return self:attempt("[[", nil, function(command: Commands.Command): integer
+      return Test.double(command, node.words, self)
+    end)
   end
 
   function simple(self, node: Syntax.Simple): integer
     self.line = node.line
     self.captured = nil
-    local argv = if node.test then self:tested_words(node.words) else self:words(node.words) end
+    if node.test then return self:double(node) end
+    local argv = self:words(node.words)
     local name = argv[1]
     if self.options["x"] == true then self:trace(node, argv) end
     if name == nil then
@@ -1011,13 +1199,25 @@ local class Shell
         return self.captured or 0
       end)
     end
-    if name == "exec" and #node.assigns == 0 then
+    if name == "exec" then
       -- What it opens stays open.
-      local opened: mut {Flow.Open} = {}
+      local was: mut {integer: Flow.Open | false} = {}
       self:writes(1):flush()
-      if not self:redirect(node.redirects, opened) then Flow.leave(1) end
+      if not self:redirect(node.redirects, was) then Flow.leave(1) end
+      for _, before in pairs(was) do
+        if before ~= false then before:drop() end
+      end
+      for _, one in ipairs(node.assigns) do
+        self:assign(one)
+        self:export(one.name)
+      end
       if #argv == 1 then return 0 end
-      Flow.leave(self:invoke(Commands.after(argv, 1), true))
+      -- The program stands in the shell's place, and so no `trap` is left, unless there is no such program.
+      local last = self.traps["EXIT"]
+      self.traps["EXIT"] = nil
+      local status = self:invoke(Commands.after(argv, 1), true)
+      if last ~= nil and (status == 126 or status == 127) then self.traps["EXIT"] = last end
+      Flow.leave(status)
     end
     return self:redirected(node.redirects, function(): integer
       if #node.assigns == 0 then return self:invoke(argv) end
@@ -1069,13 +1269,22 @@ local class Shell
     end
     local builtin = self.builtins[name]
     local applet = if builtin == nil and not (#argv == 1 and self.session.alone(name)) then self.applet(name) else nil end
-    local command = Commands.new(name, Commands.after(argv, 1), { input = self:reads(), out = self:writes(1), err = self:writes(2) },
+    self:ready()
+    return self:attempt(name, applet, function(command: Commands.Command): integer
+      return if builtin ~= nil then builtin(self, command) elseif applet ~= nil then applet.run(command) else self:program(argv) end
+    end, Commands.after(argv, 1))
+  end
+
+  --- What `run` returns for the command `name`, or the status it was ended with, having said why.
+  function attempt(self, name: string, applet: Commands.Applet?, run: function(Commands.Command): integer, args?: {string}): integer
+    local command = Commands.new(name, args or {}, { input = self:reads(), out = self:writes(1), err = self:writes(2) },
       self, if applet ~= nil then applet.usage else "" end)
     local status = 0
     local ok, trouble = pcall(function()
-      status = if builtin ~= nil then builtin(self, command) elseif applet ~= nil then applet.run(command) else self:program(argv) end
+      status = run(command)
       command.out:flush()
     end)
+    command:close()
     if ok then return status end
     local quit = Flow.quit_of(trouble)
     if quit ~= nil then
@@ -1085,6 +1294,12 @@ local class Shell
         -- Its reader has gone, so what it still holds goes nowhere.
         command.out.held = {}
         command.out.size = 0
+        if self.traps["PIPE"] == "" then
+          self:say(name .. ": write error: Broken pipe")
+          return 1
+        end
+        -- The signal goes to what writes: the shell for its own `echo`, and for others a program of their own.
+        if applet == nil then Flow.leave(141) end
       elseif why ~= nil then
         self:say(name .. ": " .. why)
       else
@@ -1120,10 +1335,14 @@ local class Shell
   --- Runs a program, or a file of commands.
   function program(self, argv: {string}): integer
     local name = argv[1] or ""
+    if name == "" then
+      self:say("`` names no command")
+      return 127
+    end
     for _, fd in ipairs({ 1, 2 }) do
       self:writes(fd):flush()
     end
-    local status = self.session.launch({ argv = argv, cwd = self.cwd, env = self:environment(), streams = self.fds })
+    local status = self.session.launch({ argv = argv, cwd = self.cwd, env = self:environment(), streams = self.fds, beside = self.beside_terminal })
     if status ~= nil then return status end
     if name:find("/", 1, true) ~= nil then
       local there, why = Fs.stat(self:place(name))
@@ -1160,7 +1379,7 @@ local class Shell
       self:say(name .. ": " .. why.message)
       return 127
     end
-    local inner = self:fork({})
+    local inner = self:fork({}, nil, true)
     inner.args = args
     inner.name = name
     inner.functions = {}
@@ -1179,48 +1398,25 @@ local class Shell
 
   --- Runs a shell of its own as the line of `sh` says.
   function shell(self, args: {string}): integer
-    local options: mut {string: boolean} = {}
-    local text: string? = nil
-    local i = 1
-    while i <= #args do
-      local word = Array.at(args, i)
-      if word == "--" then
-        i = i + 1
-        break
-      end
-      if word:find("^%-%a") == nil then break end
-      i = i + 1
-      for letter in word:sub(2):gmatch(".") do
-        if letter == "c" then
-          text = args[i]
-          i = i + 1
-          if text == nil then Flow.quit(2, "-c takes commands") end
-        elseif letter == "s" or letter == "l" then
-          -- It reads its input anyway.
-        elseif String.contains("eufxCnv", letter) then
-          options[letter] = true
-        else
-          Flow.quit(2, "no option -" .. letter)
-        end
-      end
-    end
-    local words = Commands.after(args, i - 1)
-    local inner = self:fork({})
+    local line, wrong = Line.read(args)
+    if line == nil then Flow.quit(2, wrong) end
+    local inner = self:fork({}, nil, true)
     inner.functions = {}
     for var, held in pairs(inner.vars) do
       if not held.exported then inner.vars[var] = nil end
     end
     inner.vars["IFS"] = { value = " \t\n", exported = false, fixed = false }
-    inner.options = options
-    inner.name = if #words > 0 then Array.at(words, 1) else "sh" end
-    inner.args = Commands.after(words, 1)
+    inner.options = line.options
+    inner.name = line.name
+    inner.args = line.args
     inner.tested = 0
     local status = 0
     self:deeper(function()
       status = inner:finish(function(): integer
+        local text, file = line.text, line.file
         if text ~= nil then return inner:source(text) end
-        if #words == 0 then return inner:source(inner:reads():all()) end
-        local read, why = Fs.read(inner:place(Array.at(words, 1)))
+        if file == nil then return inner:source(inner:reads():all()) end
+        local read, why = Fs.read(inner:place(file))
         if read == nil then Flow.leave(127, why.message) end
         return inner:source(read)
       end)
@@ -1229,7 +1425,7 @@ local class Shell
   end
 
   --- Runs `argv` for a command such as `xargs`.
-  function start(self, argv: {string}, streams: {integer: Flow.Open}, env?: {string: string}): integer
+  function start(self, argv: {string}, streams: {integer: Flow.Open}, env?: {string: string}, directory?: string): integer
     local held: mut {integer: Flow.Open} = {}
     for fd, open in pairs(streams) do
       held[fd] = open:hold()
@@ -1238,6 +1434,7 @@ local class Shell
       self:writes(fd):flush()
     end
     local inner = self:fork(held)
+    if directory ~= nil then inner.cwd = directory end
     if env ~= nil then
       for var, was in pairs(inner.vars) do
         if was.exported then inner.vars[var] = nil end
@@ -1268,16 +1465,23 @@ local record Shells
     cwd: string
     fds: {integer: Flow.Open}
     interactive: boolean
+    pid: integer
+    parent: integer
+    mask: integer
   end
 end
 
 --- The first shell of `session`.
 function Shells.new(session: Shells.Session, start: Shells.Start): Shells.Shell
+  local fds: mut {integer: Flow.Open} = {}
+  for fd, open in pairs(start.fds) do
+    fds[fd] = open
+  end
   return {
     session = session, builtins = start.builtins, applet = start.applet, vars = start.vars, functions = {}, aliases = {},
-    options = start.options, args = start.args, name = start.name, cwd = start.cwd, status = 0, fds = start.fds, traps = {}, tasks = {},
+    options = start.options, args = start.args, name = start.name, cwd = start.cwd, status = 0, fds = fds, traps = {}, caught = {}, limits = {}, origin = nil, killed = nil, tasks = {},
     leaving = nil, levels = 0, loops = 0, calls = 0, tested = 0, captured = nil, line = 0, letter = 2, interactive = start.interactive,
-    locals = nil,
+    locals = nil, pid = start.pid, parent = start.parent, mask = start.mask, main = true, beside_terminal = false,
   }
 end
 

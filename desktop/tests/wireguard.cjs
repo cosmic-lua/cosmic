@@ -11,7 +11,10 @@ const start=(...words)=>{const kid=spawn(cosmic,words,{cwd:tree});kid.said='';fo
  let r=relay(origin,'127.0.0.1:51899');await until(()=>/1099/.test(r.said),60000);console.log(r.said);
  const URL_=`--relay=ws://127.0.0.1:1099/`,t=await L.open(d+'/browser'),{p}=t;await p.route('**/a-wireguard-client',r=>r.fulfill({path:tree+'/desktop/web/index.html',contentType:'text/html'}));await p.goto(base+'a-wireguard-client');await t.idle();assert.match(await t.text(),/no program to install/);
  const put=name=>p.evaluate(([n,s])=>tab.kernel.write(n,new TextEncoder().encode(s)),[name,fs.readFileSync(`${d}/${name}`,'utf8')]);
- const up=async(words,typed=token)=>{const was=(await t.text()).length;await t.type('cosmic wireguard up '+words);if(typed!==null){await p.waitForFunction(()=>/relay's token/.test(document.querySelector('.term').innerText.slice(-200)));await p.keyboard.type(typed);await p.keyboard.press('Enter');}await t.idle(90000);const said=(await t.text()).slice(was);console.log(said);return said};
+ const count=()=>p.evaluate(()=>document.querySelector('.term').innerText.split("relay's token: ").length);
+ // Types `line`, goes on without a passkey where that is asked, and waits for the question of the token.
+ const asks=async line=>{const n=await count();await t.type(line);await p.waitForFunction(n=>document.querySelector('.term').innerText.split("relay's token: ").length>n||/goes on without: $/.test(document.querySelector('.term').innerText.trimEnd()+' '),n);if(await count()===n){await p.keyboard.type('n');await p.keyboard.press('Enter');await p.waitForFunction(n=>document.querySelector('.term').innerText.split("relay's token: ").length>n,n);}};
+ const up=async(words,typed=token)=>{const was=(await t.text()).length;if(typed===null)await t.type('cosmic wireguard up '+words);else{await asks('cosmic wireguard up '+words);await p.keyboard.type(typed);await p.keyboard.press('Enter');}await t.idle(90000);const said=(await t.text()).slice(was);console.log(said);return said};
  const ways=(...asks)=>p.evaluate(async asks=>{const r=[];for(const [h,a] of asks)r.push(await tab.kernel.route(h,a).catch(e=>e.message));return r.join()},asks);
  assert.match(await t.run('cosmic wireguard status'),/has no tunnel/);assert.match(await t.run('cosmic wireguard up'),/has no tunnel yet/);
  await put('home.conf');await put('full.conf');
@@ -34,13 +37,13 @@ const start=(...words)=>{const kid=spawn(cosmic,words,{cwd:tree});kid.said='';fo
  assert.match(await up(URL_,'wrong-token-0123456789abcdef01234567'),/took no WebSocket/);assert.match(await t.run('cosmic fetch http://10.77.0.1/kept'),/at \/kept/);
  // One that Ctrl-C gave up does not end, or replace, the next: port 1098 takes a connection and says nothing.
  const mute=require('net').createServer(()=>{}).listen(1098,'127.0.0.1');
- await t.type('cosmic wireguard up full.conf --relay=ws://127.0.0.1:1098/');await p.waitForFunction(()=>/relay's token/.test(document.querySelector('.term').innerText.slice(-200)));await p.keyboard.type(token);await p.keyboard.press('Enter');await p.waitForTimeout(1000);await p.keyboard.press('Control+c');await t.idle();
+ await asks('cosmic wireguard up full.conf --relay=ws://127.0.0.1:1098/');await p.keyboard.type(token);await p.keyboard.press('Enter');await p.waitForTimeout(1000);await p.keyboard.press('Control+c');await t.idle();
  assert.match(await up('home.conf '+URL_),/tunnel is up/);await p.waitForTimeout(16000);mute.close();assert.match(await t.run('cosmic wireguard status'),/tunnel is up/);assert.match(await t.run('cosmic fetch http://10.77.0.1/still'),/at \/still/);
  // No program reads the config or the token.
  const token_=token,key=/PrivateKey = (\S+)/.exec(fs.readFileSync(d+'/home.conf','utf8'))[1];await t.run('rm home.conf');
- assert(!JSON.stringify(await p.evaluate(async()=>[await tab.cosmic('wireguard status'),await tab.cosmic('files'),document.documentElement.outerHTML,{...localStorage}])).match(new RegExp([token_,key.replace(/[+/=]/g,'\\$&')].join('|'))));
+ assert(!JSON.stringify(await p.evaluate(async()=>[await tab.cosmic('hello'),await tab.cosmic('files'),document.documentElement.outerHTML,{...localStorage}])).match(new RegExp([token_,key.replace(/[+/=]/g,'\\$&')].join('|'))));
  // It comes up again with the page, and after the relay went away and came back.
- await p.reload();await t.idle();await until(()=>p.evaluate(async()=>(await tab.cosmic('wireguard status')).up));assert.match(await t.run('cosmic fetch http://nas.home.test/four'),/at \/four/);
+ await p.reload();await t.idle();await until(()=>p.evaluate(async()=>(await tab.cosmic('hello')).tunnel.up));assert.match(await t.run('cosmic fetch http://nas.home.test/four'),/at \/four/);
  await until(()=>p.frames().some(f=>f.parentFrame()));assert.equal(await ways(['nas.home.test.',true]),'node');
  r.kill();await p.waitForTimeout(1500);r=relay(origin,'127.0.0.1:51899');await until(()=>/1099/.test(r.said),60000);
  await until(async()=>/at \/five/.test(await t.run('cosmic fetch http://10.77.0.1/five')),60000);

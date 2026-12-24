@@ -57,6 +57,6 @@ const L=require('./lib.cjs'),fs=require('fs'),assert=require('assert');
  await p.reload();await t.idle();for(let i=0;i<5;i++)assert.equal(await p.evaluate(()=>tab.kernel.route('example.com')),'node');await p.waitForFunction(()=>who.classList.contains('up'),null,{timeout:40000});assert.match(await t.run('cosmic fetch '+site),/the public page of example\.com\/one/);
  await t.run('cosmic tailscale up --exit-node=');assert.match(await t.run('cosmic fetch '+site),/did not reach it/);
  // What was open on this tailnet is not asked of the next.
- await p.evaluate(()=>{tab.browse('http://gopeer/secret-path')});await p.waitForTimeout(1500);await t.run('cosmic tailscale logout');
- assert.equal(await p.evaluate(async()=>[document.querySelectorAll('.window iframe').length,tab.kernel.suffix,(await tab.cosmic('secret',{name:'suffix'})).value,(await tab.cosmic('secret',{name:'desk'})).value.includes('gopeer/secret')].join()),'0,,,false');
+ const old=await p.evaluate(async()=>(await tab.cosmic('secret',{name:'suffix'})).value);assert(old); await p.evaluate(()=>{tab.browse('http://gopeer/secret-path')});await p.waitForTimeout(1500);await t.run('cosmic tailscale logout');
+ assert.equal(await p.evaluate(async old=>[document.querySelectorAll('.window iframe').length,await tab.kernel.route('x.'+old),(await tab.cosmic('secret',{name:'suffix'})).value,(await tab.cosmic('secret',{name:'desk'})).value.includes('gopeer/secret')].join(),old),'0,browser,,false');
  await t.ctx.close();console.log('all well')})().catch(e=>{console.log(e);process.exit(1)});

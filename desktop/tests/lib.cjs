@@ -1,10 +1,11 @@
 const {chromium}=require('playwright'); const {execFileSync,execSync}=require('child_process');
 exports.HS=(...a)=>execFileSync('/tmp/w/headscale',['-c','/tmp/w/n/hs/config.yaml',...a],{encoding:'utf8'});
 exports.key=()=>JSON.parse(execSync('curl -s "http://127.0.0.1:8080/key?v=151"')).publicKey;
-exports.open=async(prof,opt={})=>{
+exports.open=async(prof,{offer,...opt}={})=>{
  const ctx=await chromium.launchPersistentContext(prof,{viewport:{width:1200,height:760},deviceScaleFactor:1,ignoreHTTPSErrors:true,...opt});
  const p=ctx.pages()[0]??await ctx.newPage(); p.on('console',m=>console.log('console',m.text().slice(0,300))); p.on('pageerror',e=>console.log('pageerror',e.message));
  p.on('dialog',d=>d.accept());await p.goto(process.env.URL??'http://localhost:8090/');
+ if(!offer){await p.waitForFunction(()=>document.querySelector('.term')||!gate.hidden,null,{timeout:60000}).catch(()=>{});await p.evaluate(()=>self.tab?.leave_open?.()).catch(()=>{});}
  const text=()=>p.evaluate(()=>[...document.querySelectorAll('.term')].at(-1)?.innerText??'');
  const idle=(ms=60000)=>p.waitForFunction(()=>document.querySelector('.term')&&tab.front().idle,null,{timeout:ms});
  const type=async l=>{await p.locator('.live input').last().fill(l);await p.keyboard.press('Enter');};

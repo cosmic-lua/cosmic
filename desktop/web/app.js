@@ -38,6 +38,7 @@ function cosmic(what, more = {}) {
 /** Ends the tab's own program, and what waits for it. */
 function halt() {
   worker?.terminate(); TAB.stop(worker); worker = null; joining = up = false;
+  waiting?.fail(new Error('the tab started again')); waiting = null;
   for (const [, fail] of asked.values()) fail(new Error('the tab started again'));
   asked.clear(); kernel.cut();
 }
@@ -70,8 +71,6 @@ const on = {
   async up() {
     joining = false; up = true; link = null;
     const s = await cosmic('status');
-    const suffix = wide((s.dns ?? '').replace(/\.$/, '').toLowerCase().split('.').slice(1).join('.'));
-    if (suffix !== kernel.suffix) { kernel.suffix = suffix; tab.secret('suffix', suffix).catch(() => {}); }
     who(`${(s.dns || s.name).replace(/\.$/, '')}  ${s.address}`, true);
     waiting?.done(s); waiting = null; refresh('machines');
     reopen();
@@ -80,7 +79,7 @@ const on = {
   async tunnel() { if (await free()) reopen(); },
   down({why}) {
     joining = up = false; link = null; who(''); refresh('machines');
-    cosmic('wireguard status').then(s => { if (s.up) reopen(); }).catch(() => {});
+    cosmic('hello').then(({tunnel}) => { if (tunnel.up) reopen(); }).catch(() => {});
     if (waiting) { waiting.fail(new Error(why || 'given up')); waiting = null; } else if (why) note(why);
   },
   conn(event) { kernel.conn(event); },
@@ -98,8 +97,6 @@ function giveUp() {
   given++;
   if (waiting && !joining) { waiting.fail(new Error('given up')); waiting = null; who(''); }
 }
-/** What a tailnet's own names end in. One label alone would be a whole part of the public's names, such as com. */
-const wide = suffix => suffix.includes('.') ? suffix : '';
 async function join(control, key, name, auth_key, mine = given) {
   if (!key && control === TAILSCALE) key = TAILSCALE_KEY;
   if (!key) {
@@ -147,17 +144,22 @@ const tab = {
   async logout() {
     giveUp();
     await cosmic('leave'); on.down({why: ''});
-    // The next tailnet has its own names.
-    kernel.suffix = ''; await cosmic('secret', {name: 'suffix', value: ''});
+    // The next tailnet may be another's.
     await leaveSites();
   },
-  async wireguard(what, more) {
-    const got = await cosmic('wireguard ' + what, more);
-    if (got.other || (what === 'down' && more?.forget)) await leaveSites();
+  /** `cosmic wireguard`, whose words the tab's own program reads: what it says, and may ask first. */
+  async wireguard(more) {
+    const got = await cosmic('wireguard', {...more, origin: location.origin});
+    if (got.other) await leaveSites();
     return got;
   },
+  cancel: () => cosmic('wireguard cancel').catch(() => {}),
   ping: host => cosmic('ping', {host}), serve: on => cosmic('serve', {on}),
   locked: () => !!keep.lock,
+  /** Whether to offer a passkey before a secret is kept: there is none, and nobody has said to go on without. */
+  unsealed: () => !!self.PublicKeyCredential && !keep.lock && !hints.seen.has('open'),
+  async leave_open() { hints.seen.add('open'); await told(); },
+  unask() { Lock.over.abort(new Error('stopped')); Lock.over = new AbortController(); },
   lock: () => change(async () => {
     if (keep.lock) throw new Error('this tab is locked with a passkey already');
     if (!self.PublicKeyCredential) throw new Error('this browser has no passkeys for this page');
@@ -210,13 +212,15 @@ const FORM = {
   },
 };
 const Lock = {
+  /** Ends what the browser asks now. */
+  over: new AbortController(),
   salt: encoder.encode('tab: the key of the store, 1'),
   async wrap(secret, use) {
     const base = await crypto.subtle.importKey('raw', secret, 'HKDF', false, ['deriveKey']);
     return crypto.subtle.deriveKey({name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(32), info: encoder.encode('tab wrap 1')}, base, {name: 'AES-GCM', length: 256}, false, [use]);
   },
   async secret(id) {
-    const got = await navigator.credentials.get({publicKey: {challenge: crypto.getRandomValues(new Uint8Array(32)), rpId: location.hostname,
+    const got = await navigator.credentials.get({signal: this.over.signal, publicKey: {challenge: crypto.getRandomValues(new Uint8Array(32)), rpId: location.hostname,
       allowCredentials: [{type: 'public-key', id}], userVerification: 'required', extensions: {prf: {eval: {first: this.salt}}}}});
     const found = got.getClientExtensionResults().prf?.results?.first;
     if (!found) throw new Error('This passkey cannot make a key (no PRF). Another browser or passkey may.');
@@ -225,7 +229,7 @@ const Lock = {
     return secret;
   },
   async make() {
-    const made = await navigator.credentials.create({publicKey: {challenge: crypto.getRandomValues(new Uint8Array(32)),
+    const made = await navigator.credentials.create({signal: this.over.signal, publicKey: {challenge: crypto.getRandomValues(new Uint8Array(32)),
       rp: {id: location.hostname, name: 'cosmic'}, user: {id: crypto.getRandomValues(new Uint8Array(16)), name: 'cosmic', displayName: 'cosmic'},
       pubKeyCredParams: [{type: 'public-key', alg: -7}, {type: 'public-key', alg: -8}, {type: 'public-key', alg: -257}],
       authenticatorSelection: {residentKey: 'preferred', userVerification: 'required'}, extensions: {prf: {}}}});
@@ -349,8 +353,6 @@ async function desktop(key) {
   // A fast start says nothing.
   const slow = setTimeout(() => who('loading'), 3000);
   try { await start(key); } finally { clearTimeout(slow); if ($('who').textContent === 'loading') who(''); }
-  // Known before the tailnet is: its names are never asked of the public.
-  kernel.suffix = (await cosmic('hello')).control ? wide((await tab.secret('suffix').catch(() => ({value: ''}))).value) : '';
   $('gate').hidden = true;
   const all = rest();
   all.catch(() => {});
@@ -386,31 +388,41 @@ async function invite() {
   say(`The link that opened this page wants to add this tab to the tailnet, a private network, that ${host} controls.`,
     ...(link.server && link.server !== TAILSCALE ? [] : ['That is Tailscale itself. The link does not say whose tailnet it is.']),
     'Its owner and its machines will see this tab as a machine named "cosmic", and the names you open there lead where its owner says. They do not see your files unless you serve them.',
-    'Join only if you know who gave you the link.');
+    'Join only if you know who gave you the link.', ...(tab.unsealed() ? ['A passkey seals what this tab keeps, the key of its machine first. A lost passkey means lost files.'] : []));
   const no = el('button', 'Do not join', {className: 'main', onclick: () => { w.node.querySelector('.close').click(); }});
   // Not at once: a click that was on its way when the page came to the front is no answer.
-  const yes = el('button', `Join ${host}`, {disabled: true}), tools = el('div', null, {className: 'answers'});
+  const bare = !tab.unsealed(), yes = el('button', bare ? `Join ${host}` : 'Join, sealed by a passkey', {disabled: true}), without = bare ? [] : [el('button', 'Join without one', {disabled: true})], tools = el('div', null, {className: 'answers'});
   const over = new AbortController(), {signal} = over;
   let timer;
-  const settle = () => { clearTimeout(timer); yes.disabled = true; if (!document.hidden && document.hasFocus()) timer = setTimeout(() => { yes.disabled = false; }, 1000); };
+  const settle = () => { clearTimeout(timer); const both = [yes, ...without], set = off => { for (const one of both) one.disabled = off; }; set(true); if (!document.hidden && document.hasFocus()) timer = setTimeout(set, 1000, false); };
   addEventListener('focus', settle, {signal}); addEventListener('blur', settle, {signal}); document.addEventListener('visibilitychange', settle, {signal});
   asking = true; settle();
-  yes.onclick = async () => {
+  const go = async seal => {
+    // Without the passkey that was asked for, nobody joins.
+    if (seal && !tab.locked()) {
+      say('Your browser asks twice: to make a passkey, then to use it.');
+      try { await tab.lock(); } catch (error) {
+        if (link) { say(`This tab is not sealed, and has not joined: ${error.message}`); yes.textContent = 'Try the passkey again'; w.body.append(tools); settle(); }
+        return;
+      }
+    } else if (!bare && !seal) await tab.leave_open();
+    if (!link) return;
     const {key, server = TAILSCALE, control} = link; link = null;
     const clean = error => String(error.message).replaceAll(key, 'the key');
     over.abort(); clearTimeout(timer);
     let gone = false;
     const close = 'To close this window gives it up.';
-    say(`Joining ${host}… ${close}`);
     w.gone = () => { gone = true; asking = false; tab.down().catch(() => {}); };
+    say(`Joining ${host}… ${close}`);
     try {
       const me = await tab.up({control: server, key: server === TAILSCALE ? undefined : control, auth: key, login: url => { say(`${host} wants more than the key: sign in and approve this tab. ${close}`); w.body.append(el('a', url, {href: url, target: '_blank', rel: 'noopener noreferrer', className: 'empty'})); }});
       say(`This tab is ${me.dns.replace(/\.$/, '') || me.name}, ${me.address}.`, '`cosmic tailscale logout` takes it off again.'); if (windows.get('invitation') === w) open('machines');
     } catch (error) { say(`The tab did not join: ${clean(error)}`); }
     if (!gone) { asking = false; w.gone = undefined; }
   };
-  w.gone = () => { link = null; asking = false; over.abort(); clearTimeout(timer); };
-  tools.append(no, yes); w.body.append(tools); no.focus();
+  w.gone = () => { link = null; asking = false; over.abort(); clearTimeout(timer); if (!bare) tab.unask(); };
+  yes.onclick = () => go(!bare); for (const one of without) one.onclick = () => go(false);
+  tools.append(no, yes, ...without); w.body.append(tools); no.focus();
 }
 $('over').onclick = () => {
   if ($('over').dataset.sure) return erase().catch(error => { $('note').textContent = error.message; });
@@ -521,11 +533,11 @@ async function back() {
     await trying().catch(error => note(error.message));
   } catch (error) { note(error.message); was = {all: []}; }
   was.all = was.all.filter(one => !one.key.startsWith('terminal ') || (Array.isArray(one.past) && Array.isArray(one.text) && one.text.every(Array.isArray)));
-  const main = was.all.find(({key}) => key === 'terminal 1'), control = (await cosmic('hello')).control || (await cosmic('wireguard status')).wanted;
+  const main = was.all.find(({key}) => key === 'terminal 1'), {control, tunnel} = await cosmic('hello');
   if (main) { top = again(main); if (SCENE.title && was.name !== NAME) windows.get('terminal 1').terminal.say('\n' + SCENE.motd, 'hello'); } else open('terminal');
-  for (const one of was.all) if (one === main) top = windows.get('terminal 1'); else try { if (one.page && !one.page.url.startsWith('tab:')) { if (control) later.push(one); } else top = again(one) ?? top; } catch (error) { note(error.message); }
+  for (const one of was.all) if (one === main) top = windows.get('terminal 1'); else try { if (one.page && !one.page.url.startsWith('tab:')) { if (control || tunnel.wanted) later.push(one); } else top = again(one) ?? top; } catch (error) { note(error.message); }
   // The tunnel may have come up meanwhile, and told so before there was a window that waits.
-  if (later.length && (await cosmic('wireguard status')).up && await free()) reopen();
+  if (later.length && (await cosmic('hello')).tunnel.up && await free()) reopen();
   top ??= windows.get('terminal 1');
   front(top); (top.terminal ?? windows.get('terminal 1').terminal).input.focus();
 }
@@ -735,7 +747,7 @@ async function sampled(names = []) {
 }
 /** `text`, which is Markdown, as cosmic renders it: HTML that holds no script. */
 const rendered = async text => (await cosmic('markdown', {text})).html;
-/** The guide, guide.md: its shell blocks are buttons that type them in a terminal, and its other blocks are copied. */
+/** The guide, guide.md: its shell blocks are buttons that type them in a terminal, and its other blocks are copied: `console`, to finish and run here, and `text`, for a computer. */
 async function guide() {
   const w = show('guide', 'Guide', 420, 640, true);
   if (w.body.firstChild) return;
@@ -747,14 +759,14 @@ async function guide() {
   if (!got.ok) throw new Error(`the guide did not load (${got.status})`);
   page.append(...new DOMParser().parseFromString(await rendered(await got.text()), 'text/html').body.childNodes);
   for (const block of page.querySelectorAll('pre')) {
-    const line = block.textContent.trim(), runs = !!block.querySelector('.language-sh'), does = block.previousElementSibling;
+    const line = block.textContent.trim(), runs = !!block.querySelector('.language-sh'), here = !!block.querySelector('.language-console'), does = block.previousElementSibling, says = does.textContent.replace(/:$/, '');
     const button = el('button', null, {onclick: async () => {
       try {
-        if (!runs) { await navigator.clipboard.writeText(line); button.firstChild.textContent = 'Copied. Paste it in a terminal of your computer'; return; }
+        if (!runs) { await navigator.clipboard.writeText(line); button.firstChild.textContent = here ? 'Copied. Paste it here, with your own words in it' : 'Copied. Paste it in a terminal of your computer'; setTimeout(() => { button.firstChild.textContent = says; }, 4000); return; }
         await sampled(Object.keys(SAMPLES).filter(name => line.includes(name) || (line.includes('.tl') && name === 'stars.csv'))); type(line); button.classList.add('done');
       } catch (error) { note(error.message); }
     }});
-    button.append(el('span', does.textContent.replace(/:$/, '')), el('code', line));
+    button.append(el('span', says), el('code', line));
     does.remove(); block.replaceWith(button);
   }
 }
@@ -780,11 +792,11 @@ async function read(url, {method, headers, body, from, page, at} = {}) {
 async function typed(text, init) {
   if (/^(\w+:\/\/|tab:)/.test(text)) return read(text, init);
   // As the browser reads it: an international name in its ASCII form, and no user.
-  const host = plain(new URL('http://' + text.trim()).hostname), tunnel = await cosmic('wireguard status');
+  const host = plain(new URL('http://' + text.trim()).hostname), {tunnel} = await cosmic('hello');
   // With a tunnel and no tailnet, there are no machines to know.
   const {services, exit} = await cosmic('status').catch(error => { if (tunnel.wanted) return {services: []}; throw error; });
   // A public site, which an exit node or the tunnel carries: https, and never less because it was not reached there.
-  const {address, own} = (exit || tunnel.all) && host.includes('.') && !kernel.own(host) ? await cosmic('lookup', {host}) : {own: true};
+  const {address, own} = (exit || tunnel.all) && host.includes('.') ? await cosmic('lookup', {host}) : {own: true};
   if (!address && !own) return read((/^[^/?#]*:(?!443(?!\d))\d/.test(text.trim()) ? 'http://' : 'https://') + text.trim(), init);
   const first = services.some(one => one.name === host || one.dns === host) || /\.ts\.net$/.test(host) ? 'https://' : 'http://';
   try { return await read(first + text.trim(), init); } catch (error) {
@@ -929,4 +941,4 @@ dropping({
 });
 
 // A test drives the page through this, on the loopback alone.
-if (LOCAL) self.tab = {exit_word: exitWord, cosmic, browse, open, kernel, front: () => shellWindow().terminal};
+if (LOCAL) self.tab = {leave_open: tab.leave_open, exit_word: exitWord, cosmic, browse, open, kernel, front: () => shellWindow().terminal};
