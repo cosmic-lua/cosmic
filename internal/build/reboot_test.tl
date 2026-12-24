@@ -22,6 +22,7 @@ local work = require("internal.build.work")
 local writer = require("internal.build.writer")
 local sys = require("cosmic.sys")
 local identity = require("internal.build.identity")
+local importer = require("internal.build.importer")
 local code_identity = require("internal.build.code_identity")
 
 --- A core change boots unless COSMIC_AUTO_BOOT is "0".
@@ -449,6 +450,56 @@ local function test_own_tool_is_a_binary_under_the_trees_outputs(tmp: string)
   assert(Fs.write(layout.bin .. "/odd (deleted)", "binary", 0x1ed))
   local named, named_why = tree.own_tool(root, layout.bin .. "/odd (deleted)")
   assert(named == true, tostring(named) .. " " .. named_why)
+end
+
+--- A refusal of a file of the checker or the compiler that HEAD holds otherwise, or not at all, is taken for a fault of
+--- the edit: not one of a file as HEAD has it, whose tool may be of before a merge, nor of a module the checker does not
+--- run, which it may take by a rule the running tool lacks. Without a git checkout nothing is told of an edit.
+local function test_an_edited_file_of_the_checker_is_told_from_one_as_head_has_it(tmp: string)
+  local files: {string:string} = {
+    ["internal/build/pipeline.tl"] = "local held = require(\"internal.build.held\")\nlocal edited = require(\"internal.build.edited\")\n" ..
+      "return { held, edited }\n",
+    ["internal/build/held.tl"] = "return {}\n",
+    ["internal/build/edited.tl"] = "return {}\n",
+    ["internal/build/plans.tl"] = "return {}\n",
+    ["cmd/cosmic/docs.tl"] = "return {}\n",
+  }
+  for name, text in pairs(files) do
+    assert(Fs.mkdirs(tmp .. "/" .. Fs.dirname(name)))
+    assert(Fs.write(tmp .. "/" .. name, text))
+  end
+  local function edited(names: {string}): string?
+    local handle = assert(work.open(tmp))
+    assert(work.stage(handle, { own = true }))
+    assert(importer.derive(handle))
+    local answer = reboot.edited_reader(handle, names)
+    assert(work.close(handle))
+    return answer
+  end
+  local every: {string} = { "cmd/cosmic/docs.tl", "internal/build/held.tl", "internal/build/edited.tl" }
+  assert(edited(every) == nil, "a tree with no git checkout told of an edit")
+  assert(Fs.mkdirs(tmp .. "/.git/objects"))
+  assert(Fs.mkdirs(tmp .. "/.git/refs/heads"))
+  assert(Fs.write(tmp .. "/.git/HEAD", "ref: refs/heads/main\n"))
+  assert(Fs.write(tmp .. "/.git/config", "[core]\n\trepositoryformatversion = 0\n\tbare = false\n"))
+  local repo = assert(Git.open(tmp, { plain = true }))
+  local who: Git.Person = { name = "Test", email = "test@example.com", time = 1767225900, tz = "+0000" }
+  local named: mut {string} = {}
+  for name in pairs(files) do
+    named[#named + 1] = name
+  end
+  assert(repo:add(named))
+  assert(repo:commit({ message = "base", author = who, committer = who }))
+  assert(edited(every) == nil, "a file as HEAD has it was told of")
+  assert(Fs.write(tmp .. "/cmd/cosmic/docs.tl", "return { 1 }\n"))
+  assert(edited(every) == nil, "a module the checker does not run was told of")
+  assert(Fs.write(tmp .. "/internal/build/edited.tl", "return { 1 }\n"))
+  assert(edited(every) == "internal/build/edited.tl", tostring(edited(every)))
+  assert(Fs.write(tmp .. "/internal/build/plans.tl", "return { 1 }\n"))
+  assert(edited({ "internal/build/plans.tl" }) == "internal/build/plans.tl", "a module of the compiler was not told of")
+  assert(Fs.write(tmp .. "/internal/build/held.tl", "return require(\"internal.build.added\")\n"))
+  assert(Fs.write(tmp .. "/internal/build/added.tl", "return {}\n"))
+  assert(edited({ "internal/build/added.tl" }) == "internal/build/added.tl", "a module HEAD lacks was not told of")
 end
 
 --- A tool carries a tree's code when every module and main of the tree
