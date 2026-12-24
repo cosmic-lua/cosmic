@@ -21,7 +21,6 @@ local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
 local RelayConfig = require("internal.cosmic.relay_config")
 local Resolv = require("internal.cosmic.relay_resolv")
-local Store = require("cosmic.store")
 local Tailscale = require("cosmic.tailscale")
 local Sandbox = require("cosmic.sandbox")
 local Test = require("cosmic.test")
@@ -193,15 +192,9 @@ return function(args)
 end
 ]==]
 
---- The program's database, sealed in `tmp`, and its SHA-256 in hex:
---- this program's core runs it.
-local function sealed_client(tmp: string): string, string
-  local chunk = assert(load(CLIENT, "=relay_client"))
-  local requires = { "cosmic.clock", "cosmic.fs", "cosmic.http", "cosmic.net", "cosmic.net.passage" }
-  local path = tmp .. "/client.db"
-  local digest = assert(Store.seal(Store.closure(requires), path, { unchecked_bytecode = true, extra = { name = "relay_client",
-    bytecode = string.dump(chunk), source = CLIENT, requires = requires } })) -- checked: not_assignable
-  return path, digest
+--- The program's database, sealed in `tmp`: this program's core runs it.
+local function sealed_client(tmp: string): string
+  return fixture.seal_client(tmp, "relay_client", CLIENT, { "cosmic.clock", "cosmic.fs", "cosmic.http", "cosmic.net", "cosmic.net.passage" })
 end
 
 --- An echo server for `listener`, replying "echo:" and the four bytes each

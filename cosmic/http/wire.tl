@@ -11,6 +11,7 @@
 --- ends it, so a head sent a byte at a time costs what one sent whole
 --- does; the bytes read past one request stay in the [`Input`] for the
 --- next, which is how a pipelined request is kept.
+--- @tree
 
 local Failure = require("cosmic.failure")
 local Fields = require("cosmic.http.fields")
