@@ -235,7 +235,8 @@ local record Endpoint
   --- connection, checked before anything is sent; nil for no check. An
   --- app's proof port and a socket under /tmp, which
   --- [`Tailscale.connect`] found itself, are checked: another local user
-  --- could listen there first.
+  --- could listen there first. For the standalone app's port on macOS 27,
+  --- which names no owner, `app` answers instead.
   owners?: {integer}
   --- True for the port of macOS's standalone app, whose system extension
   --- answers for it, if it still runs, where the kernel names no owner.
@@ -254,7 +255,7 @@ local function dialed(endpoint: Endpoint, timeout_ns: integer?): (Net.Conn) | (n
   local owner, unknown = conn:peer_user()
   if owner == nil and unknown.errno == sys.ESRCH and endpoint.app == true then
     -- macOS 27 names no other process's end. Required here: it loads a child.
-    local holds, doubt = require("internal.cosmic.tailscale_app").holds_its_port()
+    local holds, doubt = require("internal.cosmic.tailscale_app").holds(endpoint.via.port or 0, timeout_ns)
     if holds then return conn end
     unknown = Failure.within(unknown, doubt)
   end
@@ -1765,6 +1766,8 @@ local function app_store_proof(): Proof?
         local port_text, token = file:match("^sameuserproof%-(%d+)%-(%w+)$")
         local port = math.tointeger(tonumber(port_text or ""))
         -- The App Store app's network extension runs as its user.
+        -- TODO: macOS 27 names no owner, so this refuses the App Store app there. It needs its own check, as the
+        -- standalone app has, tried on a Mac that runs the App Store app.
         local found = if port ~= nil and token ~= nil then listening(port, token, sys.geteuid(), false) else nil end
         if found ~= nil and found.held then return found end
         refused = refused or found
@@ -1864,7 +1867,9 @@ end
 --- first (this user for the App Store app, root for the standalone one);
 --- each call checks that again, as it does for a socket under /tmp, and
 --- refuses another user's listener before it sends anything
---- ([`Tailscale.Daemon.owned`]). So under sudo the App Store app's proof
+--- ([`Tailscale.Daemon.owned`]). macOS 27 does not say who holds a port:
+--- there the standalone app's is taken while the system extension that
+--- wrote it runs, and any other is refused. So under sudo the App Store app's proof
 --- is refused. `opts.socket` names the socket instead, and `opts.port`
 --- a port of 127.0.0.1, with `opts.token` its proof. No connection is
 --- kept open: a daemon that is not there fails the first call.
