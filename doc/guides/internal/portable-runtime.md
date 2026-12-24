@@ -193,7 +193,8 @@ it, into a private `.stub.*` file; checks its digest; sets mode 0500
 and runs it as `stub <descriptor> <offset> <stored length> <length>`, its
 output going to the staging file of the core. The stub ([`core/unzstd.c`])
 reads the range with `pread`, accepts one zstd frame that names its size and
-checksum, and never writes more than the length it is given. The launcher
+checksum, and writes nothing until the whole frame has been decoded and
+verified. The launcher
 reads its exit status (no pipeline hides it), removes the stub, and checks the
 staged core's digest as for a raw one. A stub that fails, writes
 the wrong bytes or cannot run (a `noexec` cache, which it names) stops the

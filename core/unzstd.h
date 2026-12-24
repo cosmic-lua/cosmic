@@ -7,9 +7,8 @@
 #define cosmic_unzstd_h
 
 /* The largest window, as a power of two, a stream may declare: 8 MiB,
-** which holds a core written at level 19. The decoder refuses a larger
-** one before it allocates, so its memory is this window and the fixed
-** state and buffers of core/unzstd.c. core/compress.c sets the
+** which holds a core written at level 19. core/unzstd.c refuses a larger
+** one before it decodes. core/compress.c sets the
 ** encoder's window to it for a frame of declared size (Compress.encode). */
 #define COSMIC_UNZSTD_WINDOW_LOG 23
 

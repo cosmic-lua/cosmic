@@ -147,12 +147,12 @@ local function run(tmp: string, label: string, stored: string, length: integer,
 end
 
 --- Asserts the stub refused with `code` and a one-line message holding
---- `text`, having written no more than `length` bytes.
-local function refused(r: Run, code: integer, text: string, length: integer, what: string)
+--- `text`, having written nothing.
+local function refused(r: Run, code: integer, text: string, what: string)
   assert(not r.ok and r.code == code, what .. ": exit " .. tostring(r.code) .. ": " .. r.message)
   assert(r.message:find(text, 1, true) ~= nil and r.message:match("^unzstd: [^\n]*\n$") ~= nil,
     what .. ": message " .. r.message)
-  assert(#r.output <= length, what .. ": wrote " .. tostring(#r.output) .. " bytes")
+  assert(r.output == "", what .. ": wrote " .. tostring(#r.output) .. " bytes")
 end
 
 local function test_a_frame_round_trips(tmp: string)
@@ -178,43 +178,43 @@ end
 local function test_the_content_size_must_be_declared_and_equal(tmp: string)
   local raw = sentence(5000)
   local frame = streamed(raw)
-  refused(run(tmp, "no-size", frame, #raw), 1, "content size", #raw, "no content size")
+  refused(run(tmp, "no-size", frame, #raw), 1, "content size", "no content size")
   local good = frame_of(raw)
-  refused(run(tmp, "long-arg", good, #raw + 1), 1, "content size", #raw + 1, "length past the declared")
-  refused(run(tmp, "short-arg", good, #raw - 1), 1, "content size", #raw - 1, "length short of the declared")
-  refused(run(tmp, "lying", declared(frame, #raw + 1), #raw + 1), 1, "", #raw + 1, "a declared size the blocks do not fill")
+  refused(run(tmp, "long-arg", good, #raw + 1), 1, "content size", "length past the declared")
+  refused(run(tmp, "short-arg", good, #raw - 1), 1, "content size", "length short of the declared")
+  refused(run(tmp, "lying", declared(frame, #raw + 1), #raw + 1), 1, "", "a declared size the blocks do not fill")
 end
 
 local function test_the_checksum_must_be_present_and_right(tmp: string)
   local raw = sentence(5000)
   local good = frame_of(raw)
   local unchecked = good:sub(1, 4) .. string.char(byte_at(good, 5) & ~0x04) .. good:sub(6, -5)
-  refused(run(tmp, "no-checksum", unchecked, #raw), 1, "no checksum", #raw, "no checksum")
+  refused(run(tmp, "no-checksum", unchecked, #raw), 1, "no checksum", "no checksum")
   local flipped = good:sub(1, -2) .. string.char(byte_at(good, #good) ~ 1)
-  refused(run(tmp, "bad-checksum", flipped, #raw), 1, "checksum", #raw, "a wrong checksum")
+  refused(run(tmp, "bad-checksum", flipped, #raw), 1, "checksum", "a wrong checksum")
 end
 
 local function test_exactly_one_frame_and_nothing_after_it(tmp: string)
   local first, second = sentence(3000), noise(2000)
   local one = frame_of(first)
   local skippable = "\80\42\77\24" .. le32(4) .. "abcd"
-  refused(run(tmp, "two", one .. frame_of(second), #first), 1, "after the frame", #first, "a second frame")
-  refused(run(tmp, "trailing", one .. "\0", #first), 1, "after the frame", #first, "a trailing byte")
-  refused(run(tmp, "skippable-after", one .. skippable, #first), 1, "after the frame", #first, "a skippable frame after")
-  refused(run(tmp, "skippable-first", skippable .. one, #first), 1, "skippable", #first, "a skippable frame first")
-  refused(run(tmp, "garbage", "not a frame at all, not at all", 10), 1, "bad frame header", 10, "no frame")
+  refused(run(tmp, "two", one .. frame_of(second), #first), 1, "after the frame", "a second frame")
+  refused(run(tmp, "trailing", one .. "\0", #first), 1, "after the frame", "a trailing byte")
+  refused(run(tmp, "skippable-after", one .. skippable, #first), 1, "after the frame", "a skippable frame after")
+  refused(run(tmp, "skippable-first", skippable .. one, #first), 1, "skippable", "a skippable frame first")
+  refused(run(tmp, "garbage", "not a frame at all, not at all", 10), 1, "bad frame header", "no frame")
 end
 
 local function test_a_short_or_cut_range_fails(tmp: string)
   local raw = sentence(20000)
   local good = frame_of(raw)
-  refused(run(tmp, "past-eof", good, #raw, nil, #good + 5, false), 1, "ends inside", #raw, "a range past the end of the file")
-  refused(run(tmp, "cut", good:sub(1, -5), #raw), 1, "truncated", #raw, "a frame cut before its checksum")
-  refused(run(tmp, "cut-header", good:sub(1, 6), #raw), 1, "truncated", #raw, "a cut header")
-  refused(run(tmp, "empty-range", good, #raw, nil, 0), 1, "empty", #raw, "an empty range")
+  refused(run(tmp, "past-eof", good, #raw, nil, #good + 5, false), 1, "ends inside", "a range past the end of the file")
+  refused(run(tmp, "cut", good:sub(1, -5), #raw), 1, "truncated", "a frame cut before its checksum")
+  refused(run(tmp, "cut-header", good:sub(1, 6), #raw), 1, "truncated", "a cut header")
+  refused(run(tmp, "empty-range", good, #raw, nil, 0), 1, "empty", "an empty range")
   local hit = good:sub(1, 40) .. string.char(byte_at(good, 41) ~ 0xff) .. good:sub(42)
   local r = run(tmp, "corrupt", hit, #raw)
-  assert(not r.ok and r.code == 1 and #r.output <= #raw, "a corrupt block: " .. r.message)
+  assert(not r.ok and r.code == 1 and r.output == "", "a corrupt block: " .. r.message)
 end
 
 local function test_a_window_past_the_limit_is_refused_before_decoding(tmp: string)
@@ -225,8 +225,8 @@ local function test_a_window_past_the_limit_is_refused_before_decoding(tmp: stri
   local limit = (log - 10) << 3
   assert(byte_at(frame, 6) <= limit, "the encoder's window is within the stub's limit")
   assert(run(tmp, "window-at", declared(frame, #raw, limit), #raw).ok, "a window at the limit")
-  refused(run(tmp, "window-over", declared(frame, #raw, limit + 8), #raw), 1, "window", #raw, "a window past the limit")
-  refused(run(tmp, "window-huge", declared(frame, #raw, 0xf8), #raw), 1, "memory", #raw, "a window of 2^41")
+  refused(run(tmp, "window-over", declared(frame, #raw, limit + 8), #raw), 1, "window", "a window past the limit")
+  refused(run(tmp, "window-huge", declared(frame, #raw, 0xf8), #raw), 1, "memory", "a window of 2^41")
 end
 
 local function test_bad_arguments_are_refused(tmp: string)
@@ -250,11 +250,10 @@ local function test_bad_arguments_are_refused(tmp: string)
       over_the_ceiling = { "3", at, size, "268435457" },
   }) do
     local r = run(tmp, "args-" .. name, good, #raw, words)
-    refused(r, 2, "", 0, "arguments " .. name)
-    assert(#r.output == 0, name .. ": wrote output")
+    refused(r, 2, "", "arguments " .. name)
   end
   -- A descriptor nothing opened is a failed read, not a usage error.
-  refused(run(tmp, "args-closed", good, #raw, { "5", at, size, length }), 3, "cannot examine", 0, "a closed descriptor")
+  refused(run(tmp, "args-closed", good, #raw, { "5", at, size, length }), 3, "cannot examine", "a closed descriptor")
 end
 
 --- A damaged copy of a good frame decodes to the original or fails: it
@@ -266,8 +265,8 @@ local function test_a_damaged_frame_never_decodes_to_other_bytes(tmp: string)
   local function holds(label: string, stored: string)
     local r = run(tmp, label, stored, #raw)
     assert(not r.ok or r.output == raw, label .. ": accepted other bytes")
-    assert(#r.output <= #raw, label .. ": wrote past the length")
     if not r.ok then
+      assert(r.output == "", label .. ": wrote what it refused")
       assert(r.code == 1, label .. ": exit " .. tostring(r.code) .. ": " .. r.message)
     end
   end
@@ -325,13 +324,9 @@ local function test_the_descriptors_offset_neither_matters_nor_moves(tmp: string
   assert(r.output == raw .. raw, "two runs on one descriptor differ")
 end
 
---- The decode fits the workspace of the stub's window and no more: a
---- virtual memory limit far under zstd's default window (128 MiB), which
---- a decoder that allocated for a hostile header would fail. The limit is 24
---- MB and not a fraction of the core: the stub's static workspace for its
---- 8 MiB window alone is larger than the core, so a limit well under the
---- core's size cannot be met. It holds the stub to the workspace plus the
---- core, and to nothing sized by the frame header.
+--- The decode fits the frame, the core and a little more: a virtual memory
+--- limit far under zstd's default window (128 MiB), which a decoder that
+--- allocated for a hostile header would fail.
 local function test_the_decode_fits_a_small_memory_limit(tmp: string)
   if not on_linux() then
     Test.skip("ulimit -v is not enforced on macOS")
