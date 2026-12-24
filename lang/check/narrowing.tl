@@ -478,8 +478,9 @@ end
 
 --- `f` where the call of `tie` returned one of the lists numbered in `kept`, of those numbered in `open` that it might have:
 --- the locals other than the tested `at` are what those lists give them, and the lists left out are noted, for the test of
---- another local after this one. A test no list can pass says nothing here.
-local function kept_lists(ctx: Ctx, f: Flow.State, tie: Context.Tie, at: integer, open: {integer}, kept: {integer}): Flow.State
+--- another local after this one, with the `line` of this one. A test no list can pass says nothing here.
+local function kept_lists(ctx: Ctx, f: Flow.State, tie: Context.Tie, at: integer, open: {integer}, kept: {integer},
+                          line: integer): Flow.State
   if #kept == 0 or #kept == #open then
     return f
   end
@@ -502,6 +503,7 @@ local function kept_lists(ctx: Ctx, f: Flow.State, tie: Context.Tie, at: integer
   end
   for _, n in ipairs(open) do
     if stays[n] ~= true then
+      tie.ruled_out[n] = line
       out = Flow.narrow(out, left_out(ctx, tie, n), ctx.store.boolean, ctx.store.integer)
     end
   end
@@ -551,7 +553,27 @@ function Narrowing.tie_edges(ctx: Ctx, f: Flow.State, e: Ast.Node, asked: Asked,
       end
     end
   end
-  return kept_lists(ctx, yes, tie, id, open, passed), kept_lists(ctx, no, tie, id, open, failed)
+  local line = Lexer.place(ctx.tokens, at.first).y
+  return kept_lists(ctx, yes, tie, id, open, passed, line), kept_lists(ctx, no, tie, id, open, failed, line)
+end
+
+--- The line of the last test that left out a list of the call that gave the local `e` its value, in the state `f`: what `e`
+--- holds there is what the lists left give it. Nil where no test did.
+function Narrowing.settled_at(ctx: Ctx, f: Flow.State, e: Ast.Node): integer?
+  local at = peel(e)
+  local id = if at.kind == "Name" then at.binding else nil end
+  local found: integer? = nil
+  local ties = if id ~= nil then ctx.ties[id] else nil end
+  if id == nil or ties == nil then return nil end
+  for _, tie in ipairs(ties) do
+    if Flow.fact(f, tie_key(ctx, tie, id)) ~= nil then
+      for n in ipairs(tie.lists) do
+        local line = if Flow.fact(f, left_out(ctx, tie, n)) ~= nil then tie.ruled_out[n] else nil end
+        if line ~= nil and (found == nil or line > found) then found = line end
+      end
+    end
+  end
+  return found
 end
 
 --- The edges of a name or a field used as a condition: an optional is not nil when true, and nil when false unless

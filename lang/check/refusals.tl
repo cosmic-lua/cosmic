@@ -291,6 +291,22 @@ function Refusals.optional_local(ctx: Ctx, e: Ast.Node): string?
     "? = ...`), so it may be nil"
 end
 
+--- The one field of the record `got` whose type is made by the declaration `want` is: `JOB.spec` is a [`Shape.Spec`] where
+--- `JOB` is a [`Shape.Typed`]. Nil where there is none, or several.
+local function held_field(got: Type, want: Type): string?
+  local body = if got.tag == "named" and want.tag == "named" and not got.value then got.decl.body else nil end
+  if body == nil then return nil end
+  local found: string? = nil
+  for _, field in ipairs(body.fields) do
+    local t = field.type
+    if t.tag == "named" and want.tag == "named" and t.decl == want.decl and not t.value then
+      if found ~= nil then return nil end
+      found = field.name
+    end
+  end
+  return found
+end
+
 --- Reports that the value of `node`, of type `got`, is not below `want`, and `r` says why. `where` is a phrase that
 --- says what wants it, with a space before it, or "". `named` is how to write `want` where the program spells it
 --- otherwise than the type is (a parameter of a generic function that a failed inference made `invalid`).
@@ -500,6 +516,11 @@ function Refusals.refused(ctx: Ctx, node: Ast.Node, got: Type, want: Type, r: Re
     end
     local change = if library then "" else ", or change the declaration to " .. quoted(g) end
     local fix = "pass a value of type " .. quoted(w) .. change
+    local inner = if code == "nominal" then held_field(got, want) else nil end
+    if inner ~= nil and (e.kind == "Name" or e.kind == "Field") then
+      fix = "pass `" .. text_of(ctx, e) .. "." .. inner .. "`, which is a " ..
+        quoted(if want.tag == "named" then Types.decl_name(want.decl) else gm end) .. change
+    end
     local inferred = if (r.sub.tag == "named") and not r.sub.value then Types.inferred_record(r.sub.decl) else false end
     if inferred and code == "nominal" then
       -- A record inferred for a literal is below a record of the same fields, and no class: a class's values are made

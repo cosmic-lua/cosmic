@@ -227,6 +227,8 @@ local record Tie
   ids: {integer}
   --- The lists the call may return.
   lists: {Alt}
+  --- The line of the last test seen that left each list out, by the list's number.
+  ruled_out: mut {integer: integer}
 end
 
 --- What the body of a function gives the locals of the code around it that have no type yet, and what it was asked with.

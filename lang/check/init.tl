@@ -1262,7 +1262,7 @@ local function tie_locals(ctx: Ctx, ids: {integer}, value: Ast.Exp, alts: {Alt})
     end
   end
   if tie == nil then
-    tie = { mark = tostring(first) .. "_" .. tostring(#(ctx.ties[first] or {})), ids = ids, lists = alts }
+    tie = { mark = tostring(first) .. "_" .. tostring(#(ctx.ties[first] or {})), ids = ids, lists = alts, ruled_out = {} }
     for _, id in ipairs(ids) do
       local made = ctx.ties[id] or {}
       made[#made + 1] = tie
@@ -1278,6 +1278,13 @@ end
 --- type as it is written.
 local function untrusted(ctx: Ctx): integer
   return #ctx.errors - ctx.body_errors
+end
+
+--- Whether the lists the call `value` returns are what its function declares, where `reported` errors had been told before
+--- it was checked: an error in an argument (`sleep(n // 10 * 9)`) leaves a plain function's lists as they are, and no local
+--- that takes them may be told a second error for it.
+local function lists_stand(ctx: Ctx, value: Ast.Exp?, reported: integer): boolean
+  return untrusted(ctx) == reported or (value ~= nil and ctx.plain_calls[peel(value).id] == true)
 end
 
 --- Ties the locals the assignment `s` gives the values `vals` of one call ([`tie_locals`]). Each keeps the type it is
@@ -1490,7 +1497,7 @@ local function local_statement(ctx: Ctx, s: Ast.Local, after: Ast.Stat?)
   end
   local alts, only = vals.lists, s.values[1]
   if counted and next(wants) == nil and alts ~= nil and #alts > 1 and only ~= nil and #s.values == 1 and #s.bindings > 1 and
-      untrusted(ctx) == reported then
+      lists_stand(ctx, only, reported) then
     local ids: mut {integer} = {}
     for i, b in ipairs(s.bindings) do
       ids[i] = b.id
@@ -1891,7 +1898,8 @@ local function check_assignment(ctx: Ctx, s: Ast.Assign): Values?
       local destination = "mut " .. show(ctx, base)
       local plain = destination
       local element = if base.tag == "array" then base.element else nil end
-      if element ~= nil and not leaves_no_hole(p) then
+      if element ~= nil and not Writes.is_append(p.target) and not leaves_no_hole(p) then
+        -- An append is told apart below, where its value may run code: a map has no length to append at.
         destination = "mut {integer: " .. show(ctx, element) .. "}"
       end
       report(ctx, "view_written", p.target, owner .. " is a view " .. tq(ctx, base) .. ", so " .. subject(ctx, p.target) ..
@@ -2007,7 +2015,7 @@ local function assign_statement(ctx: Ctx, s: Ast.Assign)
       end
     end
   end
-  if vals ~= nil and untrusted(ctx) == reported then
+  if vals ~= nil and lists_stand(ctx, s.values[1], reported) then
     tie_assigned(ctx, s, vals)
   end
 end
