@@ -492,6 +492,10 @@ local record Ctx
   --- The schemas whose handles' SQL the rest of the module no longer reads: a handle of one was sent SQL that may
   --- make a table or attach a database, or was migrated ([`Calls.sql_arguments`]).
   mut unread_schemas: mut {Decl: boolean}
+  --- The locals given `nil` and no type, by id, until the first store of another value in each gives it one, and how many
+  --- there are ([`Unfilled.start_nil`]).
+  nil_starts: mut {integer: boolean}
+  mut nil_starts_n: integer
   --- The locals made from an empty literal with no type, by id, until the first store in each gives it one ([`lang.check.unfilled`]).
   unfilled: mut {integer: Ast.Table}
   --- The literals of the locals in `unfilled`, by id: they take no type of their own.

@@ -1138,11 +1138,13 @@ local function test_a_write_through_a_view_read_out_of_a_collection_names_the_in
 end
 
 local function test_a_local_given_nil_alone_is_told_to_be_declared_optional()
-  local e = first_error("local function f(xs: {integer}): integer\n  local x = nil\n  for _, v in ipairs(xs) do\n    x = v\n  end\n" ..
-      "  return x or 0\nend\n", "not_assignable")
+  -- A function that may run before the last store reads it.
+  local e = first_error("local function f(xs: {integer}): integer\n  local x = nil\n  local get = function(): integer? return x end\n" ..
+      "  for _, v in ipairs(xs) do\n    x = v\n  end\n  return get() or 0\nend\n", "not_assignable")
   assert(has(e.fix, "`local x: integer? = nil`"), e.fix)
   assert(not has(e.fix, "pass a value of type `nil`"), e.fix)
-  local optional = first_error("local function f(xs: {string}): string\n  local x = nil\n  x = xs[1]\n  return x or \"\"\nend\n",
+  local optional = first_error("local function f(xs: {string}): string\n  local x = nil\n  local get = function(): string? return x end\n" ..
+      "  x = xs[1]\n  return get() or \"\"\nend\n",
     "not_assignable")
   assert(has(optional.fix, "`local x: string? = nil`"), optional.fix)
   -- What is declared `nil` and is no local keeps the plain fix.

@@ -783,6 +783,10 @@ The record made for a literal has its fields and no others, so it is also a valu
 are maps of strings, such as [`Json.Value`]: `local warm = { id = "x", usage = { n = 1 } }` is passed to [`Json.encode`]
 as it is. A declared record is not, since a value of it may hold other fields.
 
+A local that starts as nil (`local best = nil`) takes its type from the first value stored in it: `best = x`, where `x` is an
+`integer`, makes it an `integer?`. Where a function reads it before the last store, or stores in it, declare it: `local best:
+integer? = nil`.
+
 An empty literal with no type (`local rows = {}`, or one of several locals: `local total, rows = 0, {}`) takes its
 type from the first thing stored in it: `rows[#rows + 1] = row` or `table.insert(rows, row)` makes an array of the
 row, and `seen[name] = true` a map of the key. A field written first makes a map of string. The local's fields are
