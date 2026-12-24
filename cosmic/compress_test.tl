@@ -15,7 +15,7 @@ local raw_compress = require("internal.cosmic.compress")
 
 Test.policy{ cpu_features = true }
 
-local formats: {Compress.EncodeFormat} = { "raw", "zlib", "gzip" }
+local formats: {Compress.Format} = { "raw", "zlib", "gzip" }
 
 -- Feeds `data` through `stream` in pieces of `size` bytes (the whole of
 -- it in one piece when `size` is nil), draining each piece's held
@@ -47,7 +47,7 @@ local function drive(stream: Compress.Stream, data: string, size?: integer): str
   return table.concat(parts), ""
 end
 
-local function roundtrip(format: Compress.EncodeFormat, plain: string, chunk_size?: integer)
+local function roundtrip(format: Compress.Format, plain: string, chunk_size?: integer)
   local enc = assert(Compress.encoder(format))
   local packed, enc_trouble = drive(enc, plain, chunk_size)
   assert(enc_trouble == "", enc_trouble)
@@ -160,7 +160,7 @@ local function test_a_gzip_header_with_reserved_flags_is_refused()
 end
 
 local function test_zlib_and_raw_truncated_input_errors_on_finish()
-  local both: {Compress.EncodeFormat} = { "raw", "zlib" }
+  local both: {Compress.Format} = { "raw", "zlib" }
   for _, format in ipairs(both) do
     local enc = assert(Compress.encoder(format))
     local packed = assert(drive(enc, string.rep("abcdefgh", 200)))
@@ -379,7 +379,7 @@ local NO_CODES_GZIP <const> = "\31\139\8\0\0\0\0\0\0\255\237\211" .. string.rep(
 local EOB_ONLY <const> = "\5\224\129\8\0\0\0\0\32\248\91"
 
 local function test_a_block_with_no_codes_is_refused_rather_than_decoded_forever()
-  local both: {Compress.EncodeFormat} = { "gzip", "raw" }
+  local both: {Compress.Format} = { "gzip", "raw" }
   for _, format in ipairs(both) do
     local bytes = if format == "gzip" then NO_CODES_GZIP else NO_CODES_GZIP:sub(11) end
     local dec = assert(Compress.decoder(format))
@@ -502,7 +502,7 @@ local function test_deflates_most_compressible_stream_decodes()
   -- Zeros at level 9 come near deflate's largest ratio (1032 to 1), so
   -- one byte of input gives many matches; whole and a byte at a time.
   local size = 100 << 20
-  local both: {Compress.EncodeFormat} = { "raw", "gzip" }
+  local both: {Compress.Format} = { "raw", "gzip" }
   for _, format in ipairs(both) do
     local enc = assert(Compress.encoder(format, { level = 9 }))
     local parts: mut {string} = {}
@@ -1013,7 +1013,7 @@ local function test_xz_memory_limit_is_enforced()
 end
 
 local function test_raw_and_zlib_truncation_is_reported_as_truncation()
-  local stream_formats: {Compress.EncodeFormat} = { "raw", "zlib" }
+  local stream_formats: {Compress.Format} = { "raw", "zlib" }
   for _, format in ipairs(stream_formats) do
     local enc = assert(Compress.encoder(format))
     local packed = assert(enc:update(string.rep("abcdefgh", 200))) .. assert(enc:finish())
@@ -1053,7 +1053,7 @@ end
 
 local function test_argument_shape_errors_raise()
   Test.raises(function() local _, _ = Compress.decoder("brotli" as Compress.Format) end) -- checked: cast_refused
-  Test.raises(function() local _, _ = Compress.encoder("brotli" as Compress.EncodeFormat) end) -- checked: cast_refused
+  Test.raises(function() local _, _ = Compress.encoder("brotli" as Compress.Format) end) -- checked: cast_refused
   Test.raises(function() local _, _ = Compress.encoder("raw", { level = 10 }) end)
   Test.raises(function() local _, _ = Compress.encoder("raw", { level = 0 }) end)
   Test.raises(function() local _, _ = Compress.decoder("xz", { max_memory = 0 }) end)
@@ -1122,7 +1122,7 @@ local function test_one_shot_deflate_frames_as_its_format_says()
   assert(as_raw == nil)
   local as_gzip, _ = Compress.decode("gzip", zl)
   assert(as_gzip == nil)
-  Test.raises(function() local _, _ = Compress.encode("lz4" as Compress.EncodeFormat, plain) end) -- checked: cast_refused
+  Test.raises(function() local _, _ = Compress.encode("lz4" as Compress.Format, plain) end) -- checked: cast_refused
 end
 
 --- Without a level, a one-shot zlib encode compresses as a streaming
@@ -1699,16 +1699,112 @@ local function raised_here(f: function()): string
   return text
 end
 
---- The two formats that are read and not written say so, and what to
---- write.
-local function test_a_format_that_is_only_read_is_refused_by_the_encoders()
-  for _, format in ipairs({ "xz", "bz2" } as {Compress.EncodeFormat}) do -- checked: cast_refused
-    local want = "compress: cosmic reads " .. format .. " and does not write it; write zstd or gzip"
-    local text = raised_here(function() local _, _ = Compress.encode(format, "x") end)
-    assert(text:find(want, 1, true) ~= nil, text)
-    text = raised_here(function() local _, _ = Compress.encoder(format) end)
-    assert(text:find(want, 1, true) ~= nil, text)
+--- Texts at the edges of what the xz and bzip2 encoders do: bzip2's runs of 4 to 255 and its blocks,
+--- xz's chunks of 64 KiB, one stored among packed ones, its window and its repeated distances.
+local function edges(): {string: string}
+  local runs: mut {string} = {}
+  for _, n in ipairs({ 1, 2, 3, 4, 5, 254, 255, 256, 258, 259, 260, 600 }) do
+    runs[#runs + 1] = ("a"):rep(n) .. ("b"):rep(n)
   end
+  local noise = random_like(150000)
+  local rows: mut {string} = {}
+  for i = 1, 6000 do
+    rows[i] = ("row %d is %d;\0\1"):format(i, (i * 7919) % 1000)
+  end
+  local table_of = table.concat(rows)
+  return {
+    nothing = "", ["one byte"] = "a", runs = table.concat(runs), ["one long run"] = ("\0"):rep(300001),
+    period = period(), rows = table_of, ["noise in rows"] = table_of .. noise .. table_of,
+    -- Runs that end a bzip2 block of level 1 on its last byte, and that must open the next one instead.
+    ["a full block"] = random_like(99995) .. ("\0"):rep(4) .. "tail",
+    ["a block too full"] = random_like(99996) .. ("\0"):rep(4) .. "tail",
+    ["every byte"] = assert(Codec.unhex("000102030405060708ff")):rep(3),
+  }
+end
+
+local own: {Compress.Format} = { "xz", "bz2" }
+local every_format: {Compress.Format} = { "raw", "zlib", "gzip", "zstd", "xz", "bz2" }
+
+--- What the xz and bzip2 encoders write, at any level and however the input is split, is the same stream, and it decodes.
+local function test_xz_and_bz2_encoders_round_trip_and_do_not_follow_the_split()
+  for name, plain in pairs(edges()) do
+    for _, format in ipairs(own) do
+      for _, level in ipairs({ 1, 4, 9 }) do
+        local packed = assert(Compress.encode(format, plain, { level = level }))
+        assert(assert(Compress.decode(format, packed)) == plain, format .. ": " .. name)
+        if format == "bz2" and level < 9 then
+          for _, size in ipairs({ 997, 70001 }) do
+            local split = drive(assert(Compress.encoder(format, { level = level })), plain, size)
+            assert(split == packed, ("%s of %s in pieces of %d"):format(format, name, size))
+          end
+        end
+      end
+    end
+    local whole = drive(assert(Compress.encoder("xz", { level = 1 })), plain)
+    assert(assert(Compress.decode("xz", whole)) == plain, name)
+    for _, size in ipairs({ 997, 70001 }) do
+      assert(drive(assert(Compress.encoder("xz", { level = 1 })), plain, size) == whole, name)
+    end
+  end
+end
+
+--- An update of nothing, before the input or in it, changes nothing.
+local function test_an_empty_update_changes_no_encoders_stream()
+  for _, format in ipairs(every_format) do
+    local enc = assert(Compress.encoder(format))
+    local parts: mut {string} = {}
+    for _, piece in ipairs({ "", "hello, ", "", "cosmic!", "" }) do
+      parts[#parts + 1] = assert(enc:update(piece))
+    end
+    parts[#parts + 1] = assert(enc:finish())
+    local packed = table.concat(parts)
+    assert(packed == drive(assert(Compress.encoder(format)), "hello, cosmic!"), format)
+    assert(assert(Compress.decode(format, packed)) == "hello, cosmic!", format)
+  end
+end
+
+--- An xz encoder whose input is longer than its window (1 MiB at level 1) moves it along, and finds what is still in it.
+local function test_an_xz_encoder_moves_its_window()
+  local far = random_like(700000)
+  local plain = far:rep(5) .. ("cosmic "):rep(1000)
+  local packed = drive(assert(Compress.encoder("xz", { level = 1 })), plain, 300007)
+  assert(#packed < 720000, tostring(#packed))
+  assert(assert(Compress.decode("xz", packed)) == plain)
+end
+
+--- They pack about as well as the `xz -6` and `bzip2 -9` commands do.
+local function test_xz_and_bz2_encoders_pack_as_the_commands_do()
+  local texts = edges()
+  local record Bound
+    text: string
+    format: Compress.Format
+    most: integer
+  end
+  local bounds: {Bound} = {
+    { text = "runs", format = "xz", most = 128 }, -- the command: 124
+    { text = "runs", format = "bz2", most = 80 }, -- the command: 78
+    { text = "period", format = "xz", most = 1180 }, -- the command: 1112
+    { text = "period", format = "bz2", most = 2960 }, -- the command: 2923
+    { text = "rows", format = "xz", most = 6200 }, -- the command: 5592
+    { text = "rows", format = "bz2", most = 12200 }, -- the command: 11750
+    { text = "noise in rows", format = "xz", most = 159000 }, -- the command: 156944
+    { text = "noise in rows", format = "bz2", most = 174000 }, -- the command: 170921
+  }
+  for _, bound in ipairs(bounds) do
+    local packed = assert(Compress.encode(bound.format, texts[bound.text]!))
+    assert(#packed <= bound.most, ("%s of %s: %d bytes"):format(bound.format, bound.text, #packed))
+  end
+end
+
+--- An xz encoder told how much input follows refuses more.
+local function test_an_xz_encoder_refuses_input_past_its_size()
+  local enc = assert(raw_compress.xz_encoder(6, 5))
+  assert(enc:update("hel"))
+  local out, why = enc:update("lo!")
+  assert(out == nil and tostring(why) == "compress: the input is longer than its size", tostring(why))
+  Test.raises(function() local _, _ = raw_compress.xz_encoder(6, -1) end)
+  Test.raises(function() local _, _ = raw_compress.xz_encoder(0) end)
+  Test.raises(function() local _, _ = raw_compress.bz2_encoder(10) end)
 end
 
 local record Case
@@ -1747,6 +1843,12 @@ local function test_a_value_out_of_range_raises_from_the_caller()
     { words = "zstd level must be 1 to 19, not 0", call = function()
       local _, _ = Compress.encoder("zstd", { level = 0 })
     end },
+    { words = "xz level must be 1 to 9, not 0", call = function()
+      local _, _ = Compress.encode("xz", "x", { level = 0 })
+    end },
+    { words = "bz2 level must be 1 to 9, not 10", call = function()
+      local _, _ = Compress.encoder("bz2", { level = 10 })
+    end },
     { words = "max_memory must be positive", call = function()
       local _, _ = Compress.decoder("xz", { max_memory = 0 })
     end },
@@ -1763,16 +1865,10 @@ local function test_a_value_out_of_range_raises_from_the_caller()
   end
 end
 
--- `printf a | xz -c` and `printf a | bzip2 -c`.
-local a_xz = assert(Codec.unbase64("/Td6WFoAAATm1rRGAgAhARYAAAB0L+WjAQAAYQAAAAAFK2Uud4QCMwABGQGlLIHMH7bzfQEAAAAABFla"))
-local a_bz2 = assert(Codec.unbase64("QlpoOTFBWSZTWRmTm2sAAAABACAAIAAhGEaC7kinChIDMnNtYA=="))
-
 --- Bytes after the end of the compressed data fail, in every format.
 local function test_decode_refuses_trailing_bytes_in_every_format()
-  local every_format: {Compress.Format} = { "raw", "zlib", "gzip", "zstd", "xz", "bz2" }
   for _, format in ipairs(every_format) do
-    local packed = if format == "xz" then a_xz elseif format == "bz2" then a_bz2 else
-      assert(Compress.encode(format, "a")) end
+    local packed = assert(Compress.encode(format, "a"))
     assert(assert(Compress.decode(format, packed)) == "a", format)
     local out, why = Compress.decode(format, packed .. "zz")
     assert(out == nil, format)
@@ -1793,7 +1889,7 @@ local function repeating_mib(): string
   return string.rep(one, 1 + MIB // #one):sub(1, MIB)
 end
 
-local function encoding(b: Bench.B, format: Compress.EncodeFormat)
+local function encoding(b: Bench.B, format: Compress.Format)
   local text = repeating_mib()
   b.bytes = MIB
   b.reset()
@@ -1810,7 +1906,7 @@ local function expanding(b: Bench.B, format: Compress.Format, packed: string)
   end
 end
 
-local function decoding(b: Bench.B, format: Compress.EncodeFormat)
+local function decoding(b: Bench.B, format: Compress.Format)
   expanding(b, format, assert(Compress.encode(format, repeating_mib())))
 end
 
@@ -1818,5 +1914,7 @@ local function bench_encode_gzip_1_mib(b: Bench.B) encoding(b, "gzip") end
 local function bench_decode_gzip_1_mib(b: Bench.B) decoding(b, "gzip") end
 local function bench_encode_zstd_1_mib(b: Bench.B) encoding(b, "zstd") end
 local function bench_decode_zstd_1_mib(b: Bench.B) decoding(b, "zstd") end
+local function bench_encode_xz_1_mib(b: Bench.B) encoding(b, "xz") end
+local function bench_encode_bz2_1_mib(b: Bench.B) encoding(b, "bz2") end
 local function bench_decode_xz_1_mb(b: Bench.B) expanding(b, "xz", period_xz:rep(5)) end
 local function bench_decode_bz2_1_mb(b: Bench.B) expanding(b, "bz2", period_bz2:rep(5)) end

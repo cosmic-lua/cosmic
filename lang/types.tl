@@ -77,7 +77,7 @@
 --- body. A refused decode leaves the store as it was, and says why in a message that begins
 --- `types:`.
 
-local Hash = require("cosmic.hash")
+local Digests = require("internal.cosmic.digests")
 local Lexer = require("lang.lexer")
 
 local record Types
@@ -782,7 +782,7 @@ local function digest_text(t: Type): string
   if cached ~= "" then
     return cached
   end
-  local d = Hash.hex_sha256(render(t, digest_text)):sub(1, DIGEST_LENGTH)
+  local d = Digests.hex_sha256(render(t, digest_text)):sub(1, DIGEST_LENGTH)
   t.digest = d
   return d
 end

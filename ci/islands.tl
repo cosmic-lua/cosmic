@@ -140,7 +140,7 @@ function Islands.files(root: string): {string}?, string
   return listed, ""
 end
 
---- What the running driver answers to `cosmic check <words>` in `cwd`. The driver is the pinned release in CI, and the
+--- What the running driver answers to `cosmic <words>` in `cwd`. The driver is the pinned release in CI, and the
 --- tree's own tool in the tests of a checkout.
 local function asked(words: {string}, cwd: string, env: {string:string}, timeout_ns: integer): (Child.Result) | (nil, Failure)
   -- BuildPaths.driver refuses a line that runs a file alone; this one only checks it.
@@ -149,7 +149,6 @@ local function asked(words: {string}, cwd: string, env: {string:string}, timeout
   for _, word in ipairs(driver.argv) do
     argv[#argv + 1] = word
   end
-  argv[#argv + 1] = "check"
   for _, word in ipairs(words) do
     argv[#argv + 1] = word
   end
@@ -161,7 +160,7 @@ end
 --- where its check of the file alone says no `file:line:column:` of a finding or a syntax error and exits 0, else what
 --- it said or why it did not run.
 function Islands.complaint(root: string, path: string, env: {string:string}): string?
-  local answer, why = asked({ "--standalone", path }, root, env, Clock.seconds(60))
+  local answer, why = asked({ "check", "--standalone", path }, root, env, Clock.seconds(60))
   if answer == nil then return "could not run the driver: " .. tostring(why) end
   if answer.timed_out then return "the driver's standalone check did not finish in 60 s" end
   local output = ((answer.stdout or "") .. (answer.stderr or "")):gsub("check: FAIL  ", "")
@@ -197,12 +196,41 @@ function Islands.check(root: string, paths: {string}, env: {string:string}): Isl
   return { complaints = complaints, checked = checked }
 end
 
+--- What the running release says of the standard library's files among those a boot has it compile
+--- (internal/build/seed.txt of `root`), or nil where it compiles each: an edit to one starts no boot
+--- (internal/build/identity.tl's `is_library`), so new syntax in one would else be refused first in CI. An edit to any
+--- other file of that list boots the tool. This asks only that they compile: that the release writes the same Lua for one
+--- as the tree's own generator does (`lang/SEED_DIFFERS`) is asked by a boot, so by CI's.
+function Islands.library(root: string, env: {string:string}): string?
+  local text, trouble = Fs.read(root .. "/internal/build/seed.txt")
+  if text == nil then return "internal/build/seed.txt: " .. tostring(trouble) end
+  local made, made_why = Fs.mkdtemp("cosmic-islands-")
+  if made == nil then return "no directory to compile to: " .. tostring(made_why) end
+  local words: mut {string} = { "compile", "-o", made }
+  for _, path in ipairs(Islands.paths(text)) do
+    if String.starts_with(path, "cosmic/") or String.starts_with(path, "internal/cosmic/") then
+      words[#words + 1] = path
+    end
+  end
+  local answer, why: Child.Result?, Failure? = nil, nil
+  if #words > 3 then answer, why = asked(words, root, env, Clock.seconds(60)) end
+  local _, _ = Fs.remove_tree(made)
+  if #words == 3 or (answer ~= nil and answer.ok) then return nil end
+  if answer == nil then return "could not run the driver: " .. tostring(why) end
+  if answer.timed_out then
+    return "the driver's compile of the standard library's seed files did not finish in 60 s"
+  end
+  return "the pinned release does not compile the standard library's files of internal/build/seed.txt, which a boot " ..
+    "starts from: write them in the syntax it has, or move the pin (doc/contributing.md, \"moving the driver pin\")\n" ..
+    String.trim((answer.stdout or "") .. (answer.stderr or ""))
+end
+
 --- What the running release's check says about `ci/` of `project` (the stage the driver runs in: a directory
 --- that holds a copy of `ci/` and nothing of cosmic's own tree, which the release refuses), as that release lays out and
 --- checks it, or nil where it finds nothing. The driver's tests compile what they require, so a file nothing requires
 --- is reached only here.
 function Islands.project(project: string, env: {string:string}): string?
-  local answer, why = asked({}, project, env, Clock.seconds(120))
+  local answer, why = asked({ "check" }, project, env, Clock.seconds(120))
   if answer == nil then return "could not run the driver: " .. tostring(why) end
   if answer.timed_out then return "the driver's check of ci/ did not finish in 120 s" end
   if answer.code ~= 0 then
@@ -213,6 +241,7 @@ function Islands.project(project: string, env: {string:string}): string?
 end
 
 --- `driver.tl check-islands [ROOT]`: the files ci/bootstrap-files.txt lists under ROOT (default GITHUB_WORKSPACE), the
+--- standard library's files a boot starts from ([`Islands.library`]), the
 --- staged ci/ of the working directory as a whole, and that ci/islands.txt lists none, since the pinned release would
 --- read a file it lists as Teal.
 function Islands.command(argv: {string}): integer
@@ -223,7 +252,7 @@ function Islands.command(argv: {string}): integer
   end
   local code = Islands.verdict(root)
   if code ~= 0 then return code end
-  local refusal = Islands.project(".", Env.all())
+  local refusal = Islands.library(root, Env.all()) or Islands.project(".", Env.all())
   if refusal ~= nil then
     local _, _ = Descriptor.put(Descriptor.stderr, "check-islands: " .. refusal .. "\n")
     return 1

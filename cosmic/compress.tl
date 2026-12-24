@@ -1,6 +1,6 @@
---- Compression in four formats -- the raw, zlib and gzip framings of
---- deflate, and zstd -- and expansion of these and of xz and bzip2,
---- through four functions, each taking the format first:
+--- Compression and expansion in six formats -- the raw, zlib and gzip
+--- framings of deflate, zstd, xz and bzip2 -- through four functions,
+--- each taking the format first:
 --- [`Compress.encode`] and [`Compress.decode`] for data whole,
 --- [`Compress.encoder`] and [`Compress.decoder`] for a stream of it.
 ---
@@ -62,19 +62,10 @@ local function coder(raw_stream: raw_compress.Stream): Coder
 end
 
 local record Compress
-  --- The formats [`Compress.encode`] and [`Compress.encoder`] write:
-  --- bare "raw" deflate (RFC 1951, as zip stores it), "zlib" (RFC
-  --- 1950), "gzip" (RFC 1952) and "zstd" (RFC 8878).
-  enum EncodeFormat
-    "raw"
-    "zlib"
-    "gzip"
-    "zstd"
-  end
-
-  --- The formats [`Compress.decode`] and [`Compress.decoder`] read:
-  --- those of [`Compress.EncodeFormat`], "xz" (the .xz container) and
-  --- "bz2" (bzip2).
+  --- The formats: bare "raw" deflate (RFC 1951, as zip stores it),
+  --- "zlib" (RFC 1950), "gzip" (RFC 1952), "zstd" (RFC 8878), "xz" (the
+  --- .xz container) and "bz2" (bzip2). Use "zstd" where the reader may be
+  --- chosen: it is the fastest both ways. "xz" is the smallest.
   enum Format
     "raw"
     "zlib"
@@ -141,9 +132,12 @@ local record Compress
   --- How [`Compress.encode`] and [`Compress.encoder`] compress.
   record EncodeOptions
     --- How hard to compress, by the format's own scale: 1 to 9 for
-    --- "raw", "zlib" and "gzip" (default 6, as the `gzip` command's);
-    --- 1 to 19 for "zstd" (default 3, the `zstd` command's). A level out of range
-    --- raises.
+    --- all but "zstd" (default 6, and 9 for "bz2", as the `gzip`, `xz` and
+    --- `bzip2` commands'); 1 to 19 for "zstd" (default 3, the `zstd`
+    --- command's). A level out of range raises. An "xz" encoder of level 6
+    --- takes about 100 MB of memory, and one of level 9 about 800 MB, unless
+    --- [`Compress.encode`] has less data than that window; a "bz2" one takes
+    --- about 1 MB for each level.
     level?: integer
   end
 
@@ -174,23 +168,17 @@ end
 -- Each format's lowest and highest level.
 local levels <const>: {string: Range} = {
   raw = { low = 1, high = 9 }, zlib = { low = 1, high = 9 }, gzip = { low = 1, high = 9 },
-  zstd = { low = 1, high = 19 },
+  zstd = { low = 1, high = 19 }, xz = { low = 1, high = 9 }, bz2 = { low = 1, high = 9 },
 }
 
--- The formats read and not written.
-local read_only <const>: {string: boolean} = { xz = true, bz2 = true }
-
 --- Raises, blaming the caller of the public function that calls it, on
---- a format that is not one of [`Compress.EncodeFormat`]'s, which a
+--- a format that is not one of [`Compress.Format`]'s, which a
 --- caller past the checker can pass, or a level out of its range. The
 --- level 3 counts the frames from here to that caller, so each public
 --- function calls this directly.
-local function check_encode(format: Compress.EncodeFormat, opts?: Compress.EncodeOptions)
+local function check_encode(format: Compress.Format, opts?: Compress.EncodeOptions)
   local range = levels[format]
   if range == nil then
-    if read_only[format] == true then
-      error("compress: cosmic reads " .. format .. " and does not write it; write zstd or gzip", 3)
-    end
     error("compress: unknown format " .. string.format("%q", format), 3)
   end
   if opts == nil then return end
@@ -206,7 +194,7 @@ end
 --- As [`check_encode`], for decoding, and on an option `format` does
 --- not read.
 local function check_decode(format: Compress.Format, opts?: Compress.DecodeOptions)
-  if levels[format] == nil and read_only[format] == nil then
+  if levels[format] == nil then
     error("compress: unknown format " .. string.format("%q", format), 3)
   end
   if opts == nil then return end
@@ -229,10 +217,13 @@ local function deflate_family(format: Compress.Format): boolean
 end
 
 -- The core's encoder for `format`. `size`, when given, is the whole
--- input's length, which a zstd frame then declares.
-local function raw_encoder(format: Compress.EncodeFormat, opts?: Compress.EncodeOptions, size?: integer): (raw_compress.Stream) | (nil, Failure)
+-- input's length, which a zstd frame then declares, and which spares an xz
+-- encoder the memory of a larger window.
+local function raw_encoder(format: Compress.Format, opts?: Compress.EncodeOptions, size?: integer): (raw_compress.Stream) | (nil, Failure)
   local level = if opts ~= nil then opts.level else nil end
   if format == "zstd" then return raw.zstd_encoder(level, size) end
+  if format == "xz" then return raw.xz_encoder(level, size) end
+  if format == "bz2" then return raw.bz2_encoder(level) end
   return raw.deflater(format, level)
 end
 
@@ -253,9 +244,12 @@ end
 --- - "gzip": a ten-byte header (mtime 0, OS 255, no extra fields) and
 ---   the CRC-32/ISIZE trailer.
 --- - "zstd": one frame with a checksum of its content.
+--- - "xz": one stream of one block, LZMA2 with no other filter, and its
+---   CRC-64.
+--- - "bz2": one stream.
 ---
 ---     local gz <close> = assert(Compress.encoder("gzip", { level = 9 }))
-function Compress.encoder(format: Compress.EncodeFormat, opts?: Compress.EncodeOptions): (Compress.Stream) | (nil, Failure)
+function Compress.encoder(format: Compress.Format, opts?: Compress.EncodeOptions): (Compress.Stream) | (nil, Failure)
   check_encode(format, opts)
   local value, why = raw_encoder(format, opts)
   if value == nil then return nil, why end
@@ -288,13 +282,14 @@ function Compress.decoder(format: Compress.Format, opts?: Compress.DecodeOptions
 end
 
 --- `data` compressed whole in `format`, as [`Compress.encoder`] writes
---- it. A "zstd" frame made here also declares `#data` as its content
+--- it; an "xz" stream made here names a dictionary no larger than `data`
+--- needs. A "zstd" frame made here also declares `#data` as its content
 --- size and keeps its window to 8 MiB (2^23): the frame that a decoder
 --- which refuses any other, such as the portable artifact's decode
 --- stub, takes.
 ---
 ---     local packed = assert(Compress.encode("gzip", page))
-function Compress.encode(format: Compress.EncodeFormat, data: string, opts?: Compress.EncodeOptions): (string) | (nil, Failure)
+function Compress.encode(format: Compress.Format, data: string, opts?: Compress.EncodeOptions): (string) | (nil, Failure)
   check_encode(format, opts)
   local encoder, why = raw_encoder(format, opts, #data)
   if encoder == nil then return nil, why end

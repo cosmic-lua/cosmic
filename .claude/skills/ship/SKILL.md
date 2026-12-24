@@ -42,7 +42,7 @@ default and is dropped from what to change.
 
 Removing code can leave a marker stale (the `-- checked: ...` comment
 that holds a finding of the checker on its line, see "markers only fall"
-in [`doc/contributing.md`]); `bin/cosmic fix .` removes it, and the
+in [`doc/markers.md`]); `bin/cosmic fix .` removes it, and the
 whole-tree check refuses it until then. Changing a harness module needs
 nothing recorded (every key holds its code); a change the modules' code
 does not show bumps `epoch` in [`internal/build/harness_epoch.tl`], as
@@ -141,5 +141,6 @@ is correct. Keep the report under 40 lines.
 [`AGENTS.md`]: ../../../AGENTS.md
 [`ci/failed.tl`]: ../../../ci/failed.tl
 [`doc/contributing.md`]: ../../../doc/contributing.md
+[`doc/markers.md`]: ../../../doc/markers.md
 [`doc/testing.md`]: ../../../doc/testing.md
 [`internal/build/harness_epoch.tl`]: ../../../internal/build/harness_epoch.tl

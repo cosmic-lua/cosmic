@@ -61,8 +61,8 @@ harness_epoch.library = {
     "offline spawn holds it to; held alone, what it requires is not walked",
   ["cosmic.child.hold"] = "the half of cosmic.child's `start` that makes a worker's hold of its policy: " ..
     "the unveils, the user it runs as and the cores it shares; held alone, as cosmic.child is",
-  ["cosmic.codec"] = "cosmic.hash's hex encoding of the digest `internal.build.paths` names a " ..
-    "project's build directory by",
+  ["cosmic.codec"] = "cosmic.hash requires it to spell a file's digest (`hex_file`), which no " ..
+    "module of the harness asks for",
   ["cosmic.coverage"] = "the worker starts and stops the coverage a test's lines are " ..
     "counted by, whose session a test that imports it shares",
   ["cosmic.env"] = "the worker's environment, which its key holds, is read and built " ..
@@ -76,6 +76,8 @@ harness_epoch.library = {
     "its root (`hex_sha256`), where the worker finds its tree's and builds its own",
   ["internal.cosmic.artifact_layout"] = "internal.build.artifact lays out a program by its fixed terms, which " ..
     "cosmic.store's `host_program` shares; it holds constants and pure layout code, and requires nothing",
+  ["internal.cosmic.digests"] = "cosmic.hash's `hex_sha256`, which `internal.build.paths` names a project's build " ..
+    "directory by; it requires raw bindings alone",
   ["internal.cosmic.interpreter"] = "internal.build.confine names the `#!` or ELF interpreter a start " ..
     "in a sandboxed worker found missing; it reads the file with raw bindings and requires nothing else",
   ["internal.cosmic.source_run"] = "cosmic.proc requires it for the file a source run runs, which " ..

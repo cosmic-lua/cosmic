@@ -1,6 +1,7 @@
-/* Streaming compression codecs: deflate, zlib and gzip (written by core/deflate.c,
- * read by Wuffs), zstd's encoder and decoder, and Wuffs' xz and bzip2
- * decoders, as userdata "stream" objects a caller feeds chunks into. */
+/* Streaming compression codecs: deflate, zlib, gzip, xz and bzip2 (written by
+ * core/deflate.c, core/xz.c and core/bzip2.c, read by Wuffs), and zstd's
+ * encoder and decoder, as userdata "stream" objects a caller feeds chunks
+ * into. */
 
 #ifndef COSMIC_COMPRESS_H
 #define COSMIC_COMPRESS_H

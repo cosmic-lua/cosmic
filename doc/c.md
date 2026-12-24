@@ -111,10 +111,12 @@ When writing or reviewing C, check for:
   can. Allocation-failure paths are walked on the checked core in
   [`core/allocation_test.tl`].
 
-A change to C also runs [`ci/run-local`] ([`doc/contributing.md`]).
+Run the tests that reach a change to C on the checked core too, whose C
+stops at undefined behavior and failed assertions:
+`bin/cosmic test --checked cosmic/string_test.tl` builds it and runs the
+file on it. [`doc/contributing.md`] lists the rest of the checks.
 
 [`.github/scripts/wuffs-parsers.sh`]: ../.github/scripts/wuffs-parsers.sh
-[`ci/run-local`]: ../ci/run-local
 [`core/allocation_test.tl`]: ../core/allocation_test.tl
 [`core/check.h`]: ../core/check.h
 [`core/delta.wuffs`]: ../core/delta.wuffs

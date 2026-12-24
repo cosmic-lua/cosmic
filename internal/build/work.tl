@@ -30,6 +30,7 @@ local type tree = require("internal.build.tree")
 local analysis_schema = require("internal.build.analysis_schema")
 local work_schema = require("internal.build.work_schema")
 local type Database = work_schema.Database
+local TodoRecord = require("internal.build.todo_record")
 local todo_scan = require("internal.build.todo_scan")
 local file_time = require("internal.build.file_time")
 local gen_syscalls = require("internal.build.gen_syscalls")
@@ -131,7 +132,7 @@ end
 
 --- The shape of the schema. A file of another shape holds nothing the
 --- tree cannot produce again, so it is thrown away.
-local version <const> = "40"
+local version <const> = "41"
 
 work.schema = work_schema.statements
 
@@ -1161,7 +1162,7 @@ end
 
 --- Whether a file holds TODOs of the tree's own: a vendored tree and
 --- its pin are upstream's, and so is everything under `patch/` but a
---- record, whose find blocks are too ([`internal.build.todo_scan.scan_record`]).
+--- record, whose find blocks are too ([`internal.build.todo_record`]).
 local function holds_own_todos(file: string): boolean
   local first = identity.first_of(file)
   return first ~= "vendor" and (first ~= "patch" or is_record(file)) and
@@ -1180,7 +1181,7 @@ local function put_todos(put: Sqlite.Statement, miss: Sqlite.Statement, data: st
       data:find("\0", 1, true) ~= nil then
     return true, ""
   end
-  local record = todo_scan.scan_record(data)
+  local record = TodoRecord.scan(data)
   if record == nil then
     for _, near in ipairs(todo_scan.misses(data)) do
       local ok, trouble = miss:run({ sha256, near.line, near.spelling })

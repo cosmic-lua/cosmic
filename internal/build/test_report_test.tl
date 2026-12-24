@@ -75,8 +75,7 @@ local function test_what_requires_the_checked_core_is_told_the_command(tmp: stri
   assert(table.concat(test_report.nas(checked, tool), "\n") == line)
   assert(Fs.write(tmp .. "/build.db", ""))
   local told = table.concat(test_report.nas(checked, tool), "\n")
-  assert(told == line .. "\n  hint: the checked core runs what requires checked: bin/zig build sanitized, then " ..
-      tmp .. "/sanitized/bin/cosmic test FILE", told)
+  assert(told == line .. "\n  hint: the checked core runs what requires checked: cosmic test --checked FILE", told)
   assert(#test_report.nas({ "core.z test_a: requires proc: none" }, tool) == 1)
 end
 
