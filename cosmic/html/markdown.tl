@@ -1,0 +1,955 @@
+--- A web page written as Markdown: its words, with the links, headings, lists, tables and code that plain text loses.
+---
+---     local HtmlMarkdown = require("cosmic.html.markdown")
+---     local HtmlTree = require("cosmic.html.tree")
+---     local page = assert(HtmlTree.read('<h1>Tea</h1><p>Ask <a href="/shop">the <b>shop</b></a>.'))
+---     print(HtmlMarkdown.write(page, { base = "https://example.com/" }))
+---     -- # Tea
+---     --
+---     -- Ask [the **shop**](https://example.com/shop).
+---
+--- It is for a program or a model that reads pages. The whole page is written, menus and all: for its main part alone,
+--- hand it `HtmlTree.elements(page, "main")[1]` where there is one.
+---
+--- What the page shows is what [`HtmlTree.text`] gives, and the words are as safe: one that looks like Markdown is
+--- escaped, so a page cannot write a heading, a link or raw HTML that it does not have. A link is written only to
+--- `http`, `https`, `mailto` or a relative URL; any other is its words alone, as is one to a place in the page (`#notes`).
+--- The words themselves are still a stranger's.
+---
+--- What Markdown cannot say is left simpler:
+---
+--- - A heading or a cell is one line, so the blocks in it run together with a space between.
+--- - A table with a table, a list, a heading, a `<pre>`, a quote or a second paragraph in a cell is there for layout: its
+---   rows are written one under another. So is one with a single column, or a single row and no header. A table whose
+---   first row is no header gets an empty one. A cell over several columns or rows is written once.
+--- - Quotes and lists nest at most 10 deep, and what is deeper stands at that depth.
+--- - A link around several blocks goes on the first. Emphasis is left out where Markdown could not read it back.
+---
+--- The dialect is CommonMark with the tables and `~~` of GFM, which [`cosmic.markdown`] reads too.
+--- @public
+--- @computes
+
+local HtmlTree = require("cosmic.html.tree")
+local ShownElements = require("cosmic.html.shown")
+local Url = require("cosmic.url")
+
+local record HtmlMarkdown
+  record Options
+    --- The page's own URL, so that relative links and images are written whole. Without it they stay as the page has
+    --- them. A `<base>` of the page counts either way.
+    base?: string
+  end
+end
+
+local type Element = HtmlTree.Element
+local type Node = HtmlTree.Node
+
+--- The deepest nesting of quotes and lists. Each line of a nested block repeats what opens them.
+local MAX_DEPTH <const> = 10
+--- The longest URL written; a longer one is left out, and a link's words stay.
+local MAX_URL <const> = 2000
+--- The most bytes of URLs written. A `<base>`, or a link a browser makes again in each paragraph, is written many times
+--- for a few bytes of the page.
+local MAX_URLS <const> = 10000000
+--- The most empty cells written, over all tables: `colspan` makes many of a few bytes.
+local MAX_PADDING <const> = 20000
+
+--- What a page as a whole may still have written.
+local record Limits
+  mut urls: integer
+  mut padding: integer
+end
+
+--- A link's target. A link is written once, on the first block that has words of it.
+local record Link
+  url: string
+  mut written: boolean
+end
+
+--- How words are shown.
+local record Style
+  strong: boolean
+  em: boolean
+  strike: boolean
+  --- They are code.
+  code: boolean
+  link?: Link
+end
+
+--- Words of one style, and what is ahead of them: "", " ", or a line feed for a `<br>`.
+local record Run
+  gap: string
+  style: Style
+  parts: mut {string}
+  --- An image's URL: the words are what stands in for it.
+  image?: string
+end
+
+-- Text -------------------------------------------------------------------------------------------------------------------
+
+--- `text` with a `\` ahead of each character that Markdown would read. What matters only where a line begins is left to
+--- [`guarded`]. In a `cell` a `|` is one of them.
+local function escaped(text: string, cell: boolean): string
+  return (text:gsub("()([\\`*_%[%]<&~|!])", function(at: integer, c: string): string
+    local bare = false
+    if c == "_" then
+      -- Between two letters it opens and closes nothing.
+      bare = text:find("^%w_%w", at - 1) ~= nil
+    elseif c == "<" then
+      bare = text:find("^[^%a/!?]", at + 1) ~= nil
+    elseif c == "&" then
+      bare = text:find("^[#%w]*[^#%w;]", at + 1) ~= nil
+    elseif c == "!" then
+      -- Only ahead of a link, which would be an image.
+      bare = at < #text
+    elseif c == "|" then
+      bare = not cell
+    end
+    return if bare then c else "\\" .. c end
+  end))
+end
+
+--- `line`, the first of a block or one after a line break, with a `\` ahead of what would make it another block.
+local function guarded(line: string): string
+  if line:find("^[-+*#>=|:]") ~= nil then
+    if line:find("^[-+*]%f[%s%z]") ~= nil or line:find("^#+%f[%s%z]") ~= nil or line:find("^>") ~= nil or
+        line:find("^=+%s*$") ~= nil or line:find("^[%s|:-]+$") ~= nil then
+      return "\\" .. line
+    end
+    return line
+  end
+  local digits, rest = line:match("^(%d+)([.)]%f[%s%z].*)$")
+  if digits ~= nil and rest ~= nil then return digits .. "\\" .. rest end
+  return line
+end
+
+--- `text` as a code span, or nil where a `cell` could not hold it: a `|` there is written `\|`, which a `\` ahead of it
+--- would undo. Nor may one `in_link` hold `]:`, since `[a]: b` at the start of a line names a link and shows nothing,
+--- whatever its `]` stands in.
+local function code_span(text: string, cell: boolean, in_link: boolean): string?
+  if in_link and text:find("]:", 1, true) ~= nil then return nil end
+  if cell then
+    if text:find("\\|", 1, true) ~= nil then return nil end
+    text = text:gsub("|", "\\|")
+  end
+  local longest = 0
+  for ticks in text:gmatch("`+") do
+    longest = math.max(longest, #ticks)
+  end
+  local fence = ("`"):rep(longest + 1)
+  local pad = if text:sub(1, 1) == "`" or text:sub(-1) == "`" then " " else "" end
+  return fence .. pad .. text .. pad .. fence
+end
+
+--- What a character is where emphasis opens or closes by it. Readers do not agree on which characters outside ASCII are
+--- punctuation: "other" is one that may be.
+local enum Class "space" "mark" "letter" "other" end
+
+--- The class of the character that is `bytes`.
+local function class_of(bytes: string): Class
+  local first = bytes:byte()
+  if first == nil or first == 32 or first == 10 then return "space" end
+  if first < 128 then return if bytes:find("^%w") ~= nil then "letter" else "mark" end end
+  -- Letters of Latin, Greek, Cyrillic, Hebrew, Arabic, India, kana, Han and Hangul.
+  if (first >= 0xC3 and first <= 0xE1) or (first >= 0xE3 and first <= 0xED and bytes:sub(1, 2) ~= "\xE3\x80") then
+    return "letter"
+  end
+  return "other"
+end
+
+local function first_class(text: string): Class
+  return class_of(text:match("^[%z\1-\127\192-\255][\128-\191]*") or "\xFF")
+end
+
+local function last_class(text: string): Class
+  return class_of(text:match("[%z\1-\127\192-\255][\128-\191]*$", math.max(1, #text - 3)) or "\xFF")
+end
+
+--- An emphasis that is open: its marks, and where in the output they stand.
+local record Mark
+  marks: string
+  at: integer
+end
+
+--- Writes one line of runs, or one of each line break, and puts emphasis only where it is read as such: a mark opens
+--- where a letter follows it, or where it follows a space or a mark, and closes the other way round.
+local class Line
+  out: mut {string}
+  open: mut {Mark}
+  --- The class of the character written last.
+  mut behind: Class
+  --- Whether a code span was written last: another would run into it.
+  mut code: boolean
+
+  function put(self, text: string)
+    self.out[#self.out + 1] = text
+  end
+
+  --- Closes each emphasis that `style` does not have, and each in it, where `ahead` is the class of the next character.
+  --- True where a mark was written.
+  function close(self, style: Style?, ahead: Class): boolean
+    local keep = 0
+    for _, mark in ipairs(self.open) do
+      local has = style ~= nil and
+        (if mark.marks == "**" then style.strong elseif mark.marks == "*" then style.em else style.strike end)
+      if not has then break end
+      keep = keep + 1
+    end
+    if keep == #self.open then return false end
+    local mixed = false
+    for i = keep + 1, #self.open do
+      if self.open[i]!.marks:byte() ~= self.open[#self.open]!.marks:byte() then mixed = true end
+    end
+    local closes = ahead == "space" or ahead == "mark" or (self.behind == "letter" and not mixed)
+    while #self.open > keep do
+      local mark = table.remove(self.open)
+      if mark == nil then break end
+      if closes then
+        self:put(mark.marks)
+      else
+        local out, at = self.out, mark.at
+        if out[at] ~= nil then out[at] = "" end
+      end
+    end
+    if closes then self.behind = "mark" end
+    return closes
+  end
+
+  --- Opens what `style` has and is not open, where `ahead` is the class of the next character.
+  function start(self, style: Style, ahead: Class)
+    local wanted: mut {string} = {}
+    local has: mut {string: boolean} = {}
+    for _, mark in ipairs(self.open) do
+      has[mark.marks] = true
+    end
+    if style.strike and has["~~"] == nil then wanted[#wanted + 1] = "~~" end
+    if style.strong and has["**"] == nil then wanted[#wanted + 1] = "**" end
+    if style.em and has["*"] == nil then wanted[#wanted + 1] = "*" end
+    if #wanted == 0 or ahead == "space" then return end
+    -- Inside `**`, a `*` in the middle of a word may be read as the end of it.
+    if (has["**"] ~= nil or has["*"] ~= nil) and self.behind ~= "space" then return end
+    local mixed = wanted[1] == "~~" and #wanted > 1
+    if self.behind ~= "space" and self.behind ~= "mark" and (mixed or ahead ~= "letter") then
+      return
+    end
+    for _, marks in ipairs(wanted) do
+      self:put(marks)
+      self.open[#self.open + 1] = { marks = marks, at = #self.out }
+    end
+  end
+
+  --- Writes `written`, which shows in `style`, after `gap`; `plain` stands for it where it is a code span and would run
+  --- into another.
+  function add(self, gap: string, written: string, style: Style, plain?: string)
+    local ahead = first_class(written)
+    local closed = self:close(style, if gap ~= "" then "space" else ahead end)
+    if gap ~= "" then
+      self:put(if gap == "\n" then "\\\n" else gap end)
+      self.behind = "space"
+      self.code = false
+    end
+    -- Marks that close and marks that open, with nothing between, would be read as one.
+    if gap ~= "" or not closed then
+      local before = #self.out
+      self:start(style, ahead)
+      if #self.out > before then self.code = false end
+    else
+      self.code = false
+    end
+    local text = if plain ~= nil and self.code then plain else written end
+    self:put(text)
+    self.behind = last_class(text)
+    self.code = plain ~= nil and text == written
+  end
+end
+
+--- `runs` in Markdown. In a `cell` it is for a table.
+local function spelled(runs: {Run}, limits: Limits, cell: boolean, in_link: boolean): string
+  local line: Line = { out = {}, open = {}, behind = "space", code = false }
+  local at = 1
+  while true do
+    local run = runs[at]
+    if run == nil then break end
+    local link = run.style.link
+    if link ~= nil and not in_link and not link.written and #link.url <= limits.urls then
+      -- The runs of one link, which open the emphasis they all have outside it.
+      link.written = true
+      limits.urls = limits.urls - #link.url
+      local held: mut {Run} = {}
+      local strong, em, strike = true, true, true
+      while true do
+        local next_run = runs[at]
+        if next_run == nil or next_run.style.link ~= link then break end
+        held[#held + 1] = next_run
+        strong = strong and next_run.style.strong
+        em = em and next_run.style.em
+        strike = strike and next_run.style.strike
+        at = at + 1
+      end
+      local inner: mut {Run} = {}
+      for i, one in ipairs(held) do
+        local style = one.style
+        inner[#inner + 1] = { gap = if i == 1 then "" else one.gap end, parts = one.parts, image = one.image,
+          style = { strong = style.strong and not strong, em = style.em and not em,
+            strike = style.strike and not strike, code = style.code } }
+      end
+      line:add(run.gap, "[" .. spelled(inner, limits, cell, true) .. "](" .. link.url .. ")",
+        { strong = strong, em = em, strike = strike, code = false })
+    else
+      local text = table.concat(run.parts)
+      local words = escaped(text, cell)
+      local image = run.image
+      if image ~= nil and #image <= limits.urls then
+        limits.urls = limits.urls - #image
+        line:add(run.gap, "![" .. words .. "](" .. image .. ")", run.style)
+      else
+        local span = if run.style.code then code_span(text, cell, in_link) else nil end
+        if span ~= nil then
+          line:add(run.gap, span, run.style, words)
+        else
+          line:add(run.gap, words, run.style)
+        end
+      end
+      at = at + 1
+    end
+  end
+  line:close(nil, "space")
+  return table.concat(line.out)
+end
+
+-- URLs -------------------------------------------------------------------------------------------------------------------
+
+--- The schemes a link may have.
+local SCHEMES <const>: {string: boolean} = { http = true, https = true, mailto = true }
+
+--- `url`, of the page at `base`, as it is written between a link's parentheses; nil where it is not one to follow.
+local function target(url: string?, base: string?): string?
+  if url == nil or #url > 2 * MAX_URL then return nil end
+  -- As a browser reads it: line breaks go wherever they are, and spaces and control characters at the ends.
+  local whole = url:gsub("[\t\n\r]", ""):gsub("^[%z\1-\32]+", "")
+  local stop = #whole
+  while stop > 0 and whole:byte(stop)! <= 32 do stop = stop - 1 end
+  whole = whole:sub(1, stop)
+  if whole == "" or whole:sub(1, 1) == "#" then return nil end
+  local scheme = whole:match("^(%a[%w+.-]*):")
+  if scheme ~= nil and SCHEMES[scheme:lower()] ~= true then return nil end
+  if base ~= nil and scheme == nil then whole = Url.resolve(base, whole) end
+  whole = whole:gsub('[%z\1-\32\127"<>\\^`{|}]', function(c: string): string
+    return ("%%%02X"):format(c:byte()!)
+  end)
+  -- Parentheses in pairs may stay.
+  local depth, paired = 0, true
+  for paren in whole:gmatch("[()]") do
+    depth = depth + (if paren == "(" then 1 else -1 end)
+    if depth < 0 or depth > 8 then paired = false end
+  end
+  if depth ~= 0 or not paired then whole = whole:gsub("%(", "%%28"):gsub("%)", "%%29") end
+  -- A `&copy;` would be read as the character.
+  whole = whole:gsub("&(#?%w+;)", "\\&%1")
+  if #whole > MAX_URL then return nil end
+  return whole
+end
+
+-- Blocks -----------------------------------------------------------------------------------------------------------------
+
+--- A list of the page.
+local record List
+  ordered: boolean
+  --- The number of the next item.
+  mut number: integer
+  --- What ends an item's marker, or is one: another than that of a list just ahead, which would take this one's items.
+  mut mark: string
+  --- The items written, and whether an empty line stands between two.
+  mut count: integer
+  mut loose: boolean
+  --- The last block written in it.
+  mut last: integer
+  --- How far its last item's text stands in.
+  mut width: integer
+end
+
+--- An open quote (of no list) or an item of a list.
+local record Container
+  list?: List
+  --- What goes ahead of its first line, and of the rest.
+  first: string
+  rest: string
+  --- Nothing is written in it yet.
+  mut fresh: boolean
+  --- The last list that stood in it.
+  mut listed?: List
+end
+
+--- What sort of block was written last.
+local enum Block "paragraph" "other" end
+
+--- Writes blocks, each apart from the last by an empty line, or by none in a list whose items are one line.
+local class Page
+  lines: mut {string}
+  containers: mut {Container}
+  root: Container
+  --- How many blocks are written, and the sort of the last.
+  mut blocks: integer
+  mut last: Block
+
+  --- The innermost container.
+  function inside(self): Container
+    return self.containers[#self.containers] or self.root
+  end
+
+  --- Whether the first item to be written, of container `at`, may follow the last block with no empty line between.
+  function joins(self, at: integer): boolean
+    local list = self.containers[at]!.list
+    if list == nil then return false end
+    if list.count > 0 then return not list.loose and list.last == self.blocks end
+    -- A list under its item's words. One that does not begin at 1 would be more of them.
+    local outer = if at > 1 then self.containers[at - 1]!.list else nil end
+    return outer ~= nil and outer.last == self.blocks and self.last == "paragraph" and
+      (not list.ordered or list.number == 2)
+  end
+
+  --- Writes a block of `lines`.
+  function block(self, lines: {string}, sort: Block)
+    local new = #self.containers + 1
+    for i, container in ipairs(self.containers) do
+      if container.fresh then
+        new = i
+        break
+      end
+    end
+    if self.blocks > 0 and not (new <= #self.containers and self:joins(new)) then
+      local empty: mut {string} = {}
+      for i = 1, new - 1 do
+        empty[#empty + 1] = self.containers[i]!.rest
+      end
+      self.lines[#self.lines + 1] = (table.concat(empty):gsub(" +$", ""))
+      local outer = if new > 1 then self.containers[new - 1]!.list else nil end
+      if outer ~= nil then outer.loose = true end
+    end
+    self.blocks = self.blocks + 1
+    self.last = sort
+    local first: mut {string} = {}
+    local rest: mut {string} = {}
+    for _, container in ipairs(self.containers) do
+      first[#first + 1] = if container.fresh then container.first else container.rest end
+      rest[#rest + 1] = container.rest
+      local list = container.list
+      if list ~= nil then
+        if container.fresh then list.count = list.count + 1 end
+        list.last = self.blocks
+      end
+      container.fresh = false
+    end
+    local ahead, after = table.concat(first), table.concat(rest)
+    local bare = after:gsub(" +$", "")
+    for i, line in ipairs(lines) do
+      self.lines[#self.lines + 1] = if i == 1 then ahead .. line elseif line == "" then bare else after .. line end
+    end
+  end
+
+  --- Opens an item of `list`; false where it would stand too deep.
+  function item(self, list: List): boolean
+    if #self.containers >= MAX_DEPTH then return false end
+    if list.mark == "" then
+      local ahead = self:inside().listed
+      local taken = if ahead ~= nil and ahead.ordered == list.ordered and ahead.last == self.blocks then ahead.mark
+        else "" end
+      if list.ordered then
+        list.mark = if taken == "." then ")" else "." end
+      else
+        list.mark = if taken == "-" then "*" else "-" end
+      end
+      self:inside().listed = list
+    end
+    local marker = if list.ordered then ("%d%s "):format(list.number, list.mark) else list.mark .. " " end
+    list.number = if list.number < 999999999 then list.number + 1 else 0 end
+    list.width = #marker
+    self.containers[#self.containers + 1] =
+      { list = list, first = marker, rest = (" "):rep(#marker), fresh = true }
+    return true
+  end
+end
+
+-- Tables -----------------------------------------------------------------------------------------------------------------
+
+--- What makes a table one for layout, where a cell holds it.
+local LAYOUT <const>: {string: boolean} = { table = true, ul = true, ol = true, menu = true, dir = true, dl = true,
+  pre = true, listing = true, plaintext = true, xmp = true, blockquote = true, hr = true,
+  h1 = true, h2 = true, h3 = true, h4 = true, h5 = true, h6 = true }
+
+--- Whether `node` shows nothing.
+local function is_hidden(node: Element): boolean
+  return ShownElements.HIDDEN[node.name] == true or node.attributes["hidden"] ~= nil
+end
+
+--- A table as rows of cells; false stands for a place with none of its own.
+local record Grid
+  caption: mut {Element}
+  rows: mut {{Element | false}}
+  width: integer
+  --- Whether the first row is a header.
+  header: boolean
+end
+
+--- The elements in `node` that a page shows.
+local function shown_in(node: Element): {Element}
+  local out: mut {Element} = {}
+  for _, child in ipairs(node.children) do
+    if child.kind == "element" and not is_hidden(child) then out[#out + 1] = child end
+  end
+  return out
+end
+
+--- Whether `cell` holds no more than a line of a table can.
+local function is_plain(cell: Element): boolean
+  local paragraphs = 0
+  local rest: mut {Element} = { cell }
+  while true do
+    local element = table.remove(rest)
+    if element == nil then return true end
+    for _, child in ipairs(element.children) do
+      if child.kind == "element" and not is_hidden(child) then
+        if LAYOUT[child.name] == true then return false end
+        if child.name == "p" then paragraphs = paragraphs + 1 end
+        if paragraphs > 1 then return false end
+        rest[#rest + 1] = child
+      end
+    end
+  end
+end
+
+--- The value of a `colspan` or a `rowspan`.
+local function span(value: string?): integer
+  local digits = (value or ""):match("^%s*(%d+)")
+  if digits == nil then return 1 end
+  return math.max(1, math.min(1000, if #digits < 5 then math.tointeger(tonumber(digits)) or 1 else 1000 end))
+end
+
+--- `element`, a `<table>`, as a grid; nil where it is for layout, or needs more empty cells than `limits` allow.
+local function grid_of(element: Element, limits: Limits): Grid?
+  local role = (element.attributes["role"] or ""):lower()
+  if role == "presentation" or role == "none" then return nil end
+  local caption: mut {Element} = {}
+  local lines: mut {Element} = {}
+  local in_head = false
+  for _, part in ipairs(shown_in(element)) do
+    if part.name == "caption" then
+      caption[#caption + 1] = part
+    elseif part.name == "thead" or part.name == "tbody" or part.name == "tfoot" then
+      if part.name == "thead" and #lines == 0 then in_head = true end
+      for _, line in ipairs(shown_in(part)) do
+        lines[#lines + 1] = line
+      end
+    end
+  end
+  local rows: mut {{Element | false}} = {}
+  local width = 0
+  local header = in_head
+  local spent = 0
+  -- For each column, how many more rows a cell above reaches down.
+  local reach: mut {integer: integer} = {}
+  for _, line in ipairs(lines) do
+    local cells = shown_in(line)
+    if #cells > 0 then
+      local row: mut {Element | false} = {}
+      local heads = true
+      -- Fills the next place where it has no cell of its own: a cell above reaches it, or `always`.
+      local function skip(always: boolean): boolean
+        local down = reach[#row + 1] or 0
+        if down <= 0 and not always then return false end
+        reach[#row + 1] = math.max(0, down - 1)
+        row[#row + 1] = false
+        spent = spent + 1
+        return spent <= limits.padding
+      end
+      for _, cell in ipairs(cells) do
+        if not is_plain(cell) then return nil end
+        if cell.name ~= "th" then heads = false end
+        while skip(false) do end
+        local down = span(cell.attributes["rowspan"]) - 1
+        reach[#row + 1] = down
+        row[#row + 1] = cell
+        for _ = 2, span(cell.attributes["colspan"]) do
+          reach[#row + 1] = down
+          row[#row + 1] = false
+          spent = spent + 1
+        end
+        if spent > limits.padding then return nil end
+      end
+      while skip(false) do end
+      while #row < width and skip(true) do end
+      if spent > limits.padding then return nil end
+      if #rows == 0 and heads then header = true end
+      rows[#rows + 1] = row
+      width = math.max(width, #row)
+    end
+  end
+  if width < 2 or #rows == 0 or (#rows == 1 and not header) then return nil end
+  for _, row in ipairs(rows) do
+    spent = spent + width - #row
+  end
+  if not header then spent = spent + width end
+  if spent > limits.padding then return nil end
+  limits.padding = limits.padding - spent
+  return { caption = caption, rows = rows, width = width, header = header }
+end
+
+-- The page ---------------------------------------------------------------------------------------------------------------
+
+local HEADINGS <const>: {string: integer} = { h1 = 1, h2 = 2, h3 = 3, h4 = 4, h5 = 5, h6 = 6 }
+local STRONG <const>: {string: boolean} = { b = true, strong = true }
+local EM <const>: {string: boolean} = { i = true, em = true }
+local STRIKE <const>: {string: boolean} = { s = true, strike = true, del = true }
+local CODE <const>: {string: boolean} = { code = true, kbd = true, samp = true, tt = true }
+
+--- The spaces outside ASCII. Readers do not agree on which are spaces, so they are written as plain ones.
+local SPACES <const>: {string} = { "\xC2\xA0", "\xE1\x9A\x80", "\xE2\x80[\x80-\x8A\xAF]", "\xE2\x81\x9F", "\xE3\x80\x80" }
+
+--- The words of `text` run together, and whether a space is at each end; "" where it has no words.
+local function words_of(text: string): string, boolean, boolean
+  if text:find("[\xC2\xE1-\xE3]") ~= nil then
+    for _, space in ipairs(SPACES) do
+      text = text:gsub(space, " ")
+    end
+  end
+  local from = text:find("[^ \t-\r]")
+  if from == nil then return "", text ~= "", false end
+  local words = text:sub(from):gsub("[ \t-\r]+", " ")
+  local ends = words:sub(-1) == " "
+  return if ends then words:sub(1, -2) else words end, from > 1, ends
+end
+
+--- The language that a `class` names, as highlighters write it: `language-lua`.
+local function language(class_: string?): string?
+  for word in (class_ or ""):gmatch("%S+") do
+    local name = word:match("^language%-([%w_+#.-]+)$") or word:match("^lang%-([%w_+#.-]+)$")
+    if name ~= nil and #name <= 32 then return name end
+  end
+  return nil
+end
+
+--- An element in a `<pre>`, whose nodes are being written.
+local record Kept
+  children: {Node}
+  --- Whether it begins and ends a line.
+  block: boolean
+  mut at: integer
+end
+
+--- The lines of `element`, a `<pre>`, in a fence.
+local function fenced(element: Element): {string}?
+  local parts: mut {string} = {}
+  local lang = language(element.attributes["class"])
+  local broken = true
+  local open: mut {Kept} = { { children = element.children, block = false, at = 0 } }
+  local function edge()
+    if not broken then parts[#parts + 1] = "\n" end
+    broken = true
+  end
+  while true do
+    local top = open[#open]
+    if top == nil then break end
+    top.at = top.at + 1
+    local child = top.children[top.at]
+    if child == nil then
+      table.remove(open)
+      if top.block then edge() end
+    elseif child.kind == "text" then
+      if child.text ~= "" then
+        parts[#parts + 1] = child.text
+        broken = child.text:find("[\r\n]$") ~= nil
+      end
+    elseif child.kind == "element" and child.name == "br" then
+      parts[#parts + 1] = "\n"
+      broken = true
+    elseif child.kind == "element" and not is_hidden(child) then
+      if #parts == 0 then lang = lang or language(child.attributes["class"]) end
+      local block = child.name == "p" or ShownElements.BLOCKS[child.name] == true
+      if block then edge() end
+      open[#open + 1] = { children = child.children, block = block, at = 0 }
+    end
+  end
+  local text = table.concat(parts):gsub("\r\n?", "\n")
+  local stop = #text
+  while stop > 0 and text:byte(stop) == 10 do stop = stop - 1 end
+  text = text:sub(1, stop)
+  if text:find("%S") == nil then return nil end
+  local longest = 2
+  for ticks in text:gmatch("`+") do
+    longest = math.max(longest, #ticks)
+  end
+  local fence = ("`"):rep(longest + 1)
+  local lines: mut {string} = { fence .. (lang or "") }
+  for line in (text .. "\n"):gmatch("([^\n]*)\n") do
+    lines[#lines + 1] = line
+  end
+  lines[#lines + 1] = fence
+  return lines
+end
+
+--- An element whose nodes are being written, and what stood before it.
+local record Open
+  children: {Node}
+  name: string
+  mut at: integer
+  style: Style
+  --- The list whose items it holds.
+  mut list?: List
+  --- Whether a container was opened for it, and whether it is a heading.
+  contained: boolean
+  heading: integer
+end
+
+--- Reads nodes into runs of words, and hands a page each block they make.
+local class Reader
+  page: Page
+  limits: Limits
+  base?: string
+  runs: mut {Run}
+  mut gap: string
+  --- How many elements are open whose words are one line: a heading, or a cell read by itself.
+  mut flat: integer
+  --- Whether it reads a cell.
+  cell: boolean
+
+  function add(self, text: string, style: Style)
+    local words, before, after = words_of(text)
+    if before and self.gap == "" then self.gap = " " end
+    if words == "" then return end
+    local last = self.runs[#self.runs]
+    if last ~= nil and self.gap ~= "\n" and last.image == nil and last.style == style then
+      if self.gap ~= "" then last.parts[#last.parts + 1] = " " end
+      last.parts[#last.parts + 1] = words
+    else
+      self.runs[#self.runs + 1] = { gap = if last == nil then "" else self.gap end, style = style, parts = { words } }
+    end
+    self.gap = if after then " " else "" end
+  end
+
+  --- The words read since the last block, as Markdown.
+  function line(self): string
+    local text = spelled(self.runs, self.limits, self.cell, false)
+    while #self.runs > 0 do table.remove(self.runs) end
+    self.gap = ""
+    return text
+  end
+
+  --- The edge of a block: the words ahead of it are a paragraph, or a heading.
+  function edge(self, heading: integer)
+    if self.flat > 0 then
+      if self.gap == "" then self.gap = " " end
+      return
+    end
+    if #self.runs == 0 then
+      self.gap = ""
+      return
+    end
+    local text = self:line()
+    if heading > 0 then
+      -- A `#` at the end would be read as part of the heading's marks.
+      if text:sub(-1) == "#" then text = text:sub(1, -2) .. "\\#" end
+      self.page:block({ ("#"):rep(heading) .. " " .. text }, "other")
+    else
+      local lines: mut {string} = {}
+      for one in (text .. "\n"):gmatch("([^\n]*)\n") do
+        lines[#lines + 1] = guarded(one)
+      end
+      self.page:block(lines, "paragraph")
+    end
+  end
+
+  --- A table's lines.
+  function rows(self, grid: Grid)
+    for _, caption in ipairs(grid.caption) do
+      self:read(caption.children)
+      self:edge(0)
+    end
+    local lines: mut {string} = {}
+    local filled = false
+    local function add(row: {Element | false})
+      local cells: mut {string} = {}
+      for i = 1, grid.width do
+        local cell = row[i]
+        local text = ""
+        if cell ~= nil and cell ~= false then
+          local reader: Reader = { page = self.page, limits = self.limits, base = self.base, runs = {}, gap = "", flat = 1,
+            cell = true }
+          reader:read(cell.children)
+          text = reader:line()
+          if text ~= "" then filled = true end
+        end
+        cells[#cells + 1] = if text == "" then " " else " " .. text .. " " end
+      end
+      lines[#lines + 1] = "|" .. table.concat(cells, "|") .. "|"
+      if #lines == 1 then lines[#lines + 1] = "|" .. (" --- |"):rep(grid.width) end
+    end
+    if not grid.header then add({}) end
+    for _, row in ipairs(grid.rows) do
+      add(row)
+    end
+    if filled then self.page:block(lines, "other") end
+  end
+
+  --- Reads `nodes`.
+  function read(self, nodes: {Node})
+    local plain: Style = { strong = false, em = false, strike = false, code = false }
+    self:read_from({ children = nodes, name = "", at = 0, style = plain, contained = false, heading = 0 })
+  end
+
+  --- Reads what `first` holds, and ends it.
+  function read_from(self, first: Open)
+    local open: mut {Open} = { first }
+    while true do
+      local top = open[#open]
+      if top == nil then break end
+      top.at = top.at + 1
+      local child = top.children[top.at]
+      if child == nil then
+        table.remove(open)
+        if top.heading > 0 then self.flat = self.flat - 1 end
+        if top.name == "td" or top.name == "th" then
+          if self.gap == "" then self.gap = " " end
+        elseif top.name == "p" or ShownElements.BLOCKS[top.name] == true then
+          self:edge(top.heading)
+        end
+        if top.contained then table.remove(self.page.containers) end
+      elseif child.kind == "text" then
+        self:add(child.text, top.style)
+      elseif child.kind == "element" and not is_hidden(child) then
+        local opened = self:enter(child, top)
+        if opened ~= nil then open[#open + 1] = opened end
+      end
+    end
+  end
+
+  --- Begins `element`, which stands in `outer`: what is to be read of it, or nil where that is done.
+  function enter(self, element: Element, outer: Open): Open?
+    local name = element.name
+    local style = outer.style
+    local list = outer.list
+    local contained = false
+    local heading = 0
+    local page = self.page
+    if element.namespace ~= "html" then
+      return { children = element.children, name = "", at = 0, style = style, list = list, contained = false,
+        heading = 0 }
+    end
+    if name == "br" then
+      if self.gap == "\n" and self.flat == 0 then
+        -- Two are the end of a paragraph.
+        self:edge(0)
+      elseif #self.runs > 0 then
+        self.gap = if self.flat > 0 then " " else "\n" end
+      end
+      return nil
+    elseif name == "hr" then
+      self:edge(0)
+      if self.flat == 0 then page:block({ "___" }, "other") end
+      return nil
+    elseif name == "img" then
+      local words = words_of(element.attributes["alt"] or "")
+      if words == "" then return nil end
+      local source = target(element.attributes["src"], self.base)
+      if source == nil then
+        self:add(words, style)
+      else
+        self.runs[#self.runs + 1] = { gap = if #self.runs == 0 then "" else self.gap end, parts = { words },
+          image = source, style = { strong = style.strong, em = style.em, strike = style.strike, code = false,
+            link = style.link } }
+        self.gap = ""
+      end
+      return nil
+    elseif STRONG[name] == true then
+      style = { strong = true, em = style.em, strike = style.strike, code = style.code, link = style.link }
+    elseif EM[name] == true then
+      style = { strong = style.strong, em = true, strike = style.strike, code = style.code, link = style.link }
+    elseif STRIKE[name] == true then
+      style = { strong = style.strong, em = style.em, strike = true, code = style.code, link = style.link }
+    elseif CODE[name] == true then
+      style = { strong = style.strong, em = style.em, strike = style.strike, code = true, link = style.link }
+    elseif name == "a" then
+      local url = target(element.attributes["href"], self.base)
+      if url ~= nil then
+        style = { strong = style.strong, em = style.em, strike = style.strike, code = style.code,
+          link = { url = url, written = false } }
+      end
+    elseif name == "td" or name == "th" then
+      if self.gap == "" then self.gap = " " end
+    elseif name == "p" or ShownElements.BLOCKS[name] == true then
+      self:edge(outer.heading)
+      if self.flat == 0 then
+        if ShownElements.KEEPS_SPACES[name] == true then
+          local lines = fenced(element)
+          if lines ~= nil then page:block(lines, "other") end
+          return nil
+        elseif name == "table" then
+          local grid = grid_of(element, self.limits)
+          if grid ~= nil then
+            self:rows(grid)
+            return nil
+          end
+        elseif name == "p" then
+          local items = page:inside().list
+          if outer.name == "li" and items ~= nil then items.loose = true end
+        elseif name == "blockquote" then
+          if #page.containers < MAX_DEPTH then
+            page.containers[#page.containers + 1] = { first = "> ", rest = "> ", fresh = true }
+            contained = true
+          end
+          list = nil
+        elseif name == "ul" or name == "ol" or name == "menu" or name == "dir" then
+          -- A list in a list, and not in an item of it: a page shows it under the last item.
+          if list ~= nil and list.count > 0 and list.last == page.blocks and #page.containers < MAX_DEPTH then
+            local ahead = (" "):rep(list.width)
+            page.containers[#page.containers + 1] = { list = list, first = ahead, rest = ahead, fresh = false }
+            contained = true
+          end
+          local start = (element.attributes["start"] or ""):match("^%s*(%d+)")
+          list = { ordered = name == "ol", number = if start ~= nil and #start < 10 then math.tointeger(tonumber(start)) or
+              1 else 1 end, mark = "", count = 0, loose = false, last = 0, width = 0 }
+        elseif name == "li" then
+          local items: List = list or { ordered = false, number = 1, mark = "", count = 0, loose = false, last = 0,
+            width = 0 }
+          outer.list = items
+          local value = (element.attributes["value"] or ""):match("^%s*(%d+)")
+          if value ~= nil and #value < 10 then
+            items.number = math.tointeger(tonumber(value)) or 1
+          end
+          contained = page:item(items)
+          list = nil
+        elseif HEADINGS[name] ~= nil then
+          heading = HEADINGS[name] or 0
+          self.flat = self.flat + 1
+        end
+      end
+    end
+    return { children = element.children, name = name, at = 0, style = style, list = list, contained = contained,
+      heading = heading }
+  end
+end
+
+--- What a page shows of `node`, a page or an element of one, in Markdown, with no line feed at its end.
+---
+--- `node` itself is never left out, as with [`HtmlTree.text`].
+function HtmlMarkdown.write(node: HtmlTree.Element | HtmlTree.Document, opts?: HtmlMarkdown.Options): string
+  local base = if opts ~= nil then opts.base else nil end
+  local own = HtmlTree.elements(node, "base")[1]
+  local href = if own ~= nil then target(own.attributes["href"], base) else nil end
+  if href ~= nil and (base ~= nil or href:find("^%a[%w+.-]*:") ~= nil) then base = href end
+  local page: Page = { lines = {}, containers = {}, root = { first = "", rest = "", fresh = false }, blocks = 0,
+    last = "other" }
+  local reader: Reader = { page = page, limits = { urls = MAX_URLS, padding = MAX_PADDING }, base = base, runs = {},
+    gap = "", flat = 0, cell = false }
+  if node.kind == "document" then
+    reader:read(node.children)
+  else
+    local outer: Open = { children = {}, name = "", at = 0, contained = false, heading = 0,
+      style = { strong = false, em = false, strike = false, code = false } }
+    local opened = reader:enter(node, outer)
+    if opened ~= nil then reader:read_from(opened) end
+  end
+  reader:edge(0)
+  return table.concat(page.lines, "\n")
+end
+
+return HtmlMarkdown

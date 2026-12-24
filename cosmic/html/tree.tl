@@ -22,13 +22,14 @@
 --- look through thousands of open elements at each tag. Work past a limit that grows with the text is a failure.
 ---
 --- A tree may be as deep as the text is long. So walk a page from outside with [`HtmlTree.elements`] and
---- [`HtmlTree.text`], which do not recurse. The tree is the caller's own, to change as it likes. A page's text is not safe
+--- [`HtmlTree.text`], which do not recurse. [`cosmic.html.markdown`] writes a page as Markdown. The tree is the caller's own, to change as it likes. A page's text is not safe
 --- to put in another page: escape it with [`cosmic.html`].
 --- @public
 --- @computes
 
 local raw = require("internal.cosmic.tags")
 local Failure = require("cosmic.failure")
+local ShownElements = require("cosmic.html.shown")
 
 local record HtmlTree
   --- What an element's name belongs to: HTML itself, or the SVG and MathML inside `<svg>` and `<math>`.
@@ -1848,17 +1849,6 @@ function HtmlTree.elements(node: HtmlTree.Element | HtmlTree.Document, name?: st
   end
 end
 
---- The elements that show nothing of what they hold.
-local HIDDEN <const> = set(
-  "head title script style template iframe noembed noframes datalist video audio desc annotation annotation-xml")
---- The elements that begin and end a line.
-local BLOCKS <const> = set(
-  "address article aside blockquote caption center dd details dialog dir div dl dt fieldset figcaption figure footer " ..
-    "form h1 h2 h3 h4 h5 h6 header hgroup hr legend li listing main menu nav ol optgroup option plaintext pre search " ..
-    "section summary table tbody tfoot thead tr ul xmp")
---- The elements that keep their spaces.
-local KEEPS_SPACES <const> = set("listing plaintext pre textarea xmp")
-
 --- Writes text as a page shows it: spaces run together, and lines broken where a block begins or ends.
 local class Writer
   out: mut {string}
@@ -1934,7 +1924,7 @@ function HtmlTree.text(node: HtmlTree.Element | HtmlTree.Document): string
     return table.concat(parts)
   end
   local writer: Writer = { out = {}, lines = 0, tabs = 0, space = false }
-  local kept = if node.kind == "element" and KEEPS_SPACES[node.name] == true then 1 else 0 end
+  local kept = if node.kind == "element" and ShownElements.KEEPS_SPACES[node.name] == true then 1 else 0 end
   local open: mut {Shown} = { { children = node.children, name = "", at = 0 } }
   while true do
     local shown = open[#open]
@@ -1944,10 +1934,10 @@ function HtmlTree.text(node: HtmlTree.Element | HtmlTree.Document): string
     local name = shown.name
     if child == nil then
       table.remove(open)
-      if KEEPS_SPACES[name] == true then kept = kept - 1 end
+      if ShownElements.KEEPS_SPACES[name] == true then kept = kept - 1 end
       if name == "td" or name == "th" then
         writer.tabs = writer.tabs + 1
-      elseif name == "p" or BLOCKS[name] == true then
+      elseif name == "p" or ShownElements.BLOCKS[name] == true then
         writer:edge(if name == "p" then 2 else 1 end)
       end
     elseif child.kind == "text" then
@@ -1956,11 +1946,11 @@ function HtmlTree.text(node: HtmlTree.Element | HtmlTree.Document): string
       if child.name == "br" then
         writer.lines = writer.lines + 1
         writer.space = false
-      elseif HIDDEN[child.name] ~= true and child.attributes["hidden"] == nil then
-        if child.name == "p" or BLOCKS[child.name] == true then
+      elseif ShownElements.HIDDEN[child.name] ~= true and child.attributes["hidden"] == nil then
+        if child.name == "p" or ShownElements.BLOCKS[child.name] == true then
           writer:edge(if child.name == "p" then 2 else 1 end)
         end
-        if KEEPS_SPACES[child.name] == true then kept = kept + 1 end
+        if ShownElements.KEEPS_SPACES[child.name] == true then kept = kept + 1 end
         open[#open + 1] = { children = child.children, name = child.name, at = 0 }
       end
     end
