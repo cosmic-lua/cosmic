@@ -7,7 +7,7 @@
 --- The process that asks is the one nearest the terminal that holds the session. On Linux that is the agent's starter,
 --- outside the session's own sandbox, so the session cannot answer for the person: the starter's relay asks, and
 --- [`cosmic.sandbox.term_relay`] shows the question and reads the answer. The session's relay for the commands then asks the
---- starter's ([`Ask.through`]). Where the session runs unheld (macOS, an MCP server that runs unsandboxed), the chat
+--- starter's ([`Ask.through`]). Where the session runs unheld (macOS, an MCP server that runs unsandboxed or at a socket), the chat
 --- itself asks, and reads the answer among the lines typed while the model works.
 
 local type Child = require("cosmic.child")
