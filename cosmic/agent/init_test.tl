@@ -367,6 +367,18 @@ local function test_warm_sends_the_last_request_again_asking_for_nothing()
   assert(#bodies == 2)
 end
 
+--- The server compacts Haiku 5.5's conversations before its prices rise, and the rest at its default.
+local function test_haiku_compacts_before_its_long_prompt_prices()
+  local s, a = kept({ text_reply("hi") }, nil, "claude-haiku-5-5")
+  assert(s:prompt("go"))
+  local asked = assert(Json.encode(sent(a, 1)["context_management"]!))
+  assert(asked == '{"edits":[{"trigger":{"type":"input_tokens","value":90000},"type":"compact_20260112"}]}', asked)
+  local function cost(read: integer): number
+    return assert(Agent.cost("claude-haiku-5-5", { input_tokens = read }))
+  end
+  assert(math.abs(cost(100000) - 0.01) < 1e-9 and math.abs(cost(100001) - 0.0500005) < 1e-9)
+end
+
 --- A reply that compacts is not kept warm: the next request reads from
 --- its compaction block on, which a warm request would not send.
 local function test_a_compacting_reply_is_not_kept_warm()

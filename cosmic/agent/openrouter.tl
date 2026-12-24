@@ -24,8 +24,9 @@
 --- since a message of role tool holds words.
 ---
 --- There is no server-side compaction. Before a request that would
---- read more than three fifths of the model's context, and at most
---- 150k tokens ([`OpenRouter.compact_at`]), the model sums up the
+--- read more than three fifths of the model's context, at most 150k
+--- tokens, or come near a size from which each token costs more
+--- ([`OpenRouter.compact_at`]), the model sums up the
 --- conversation by a request of its own (no tool called). The summary
 --- is kept as a message of its own, a compaction block, as the
 --- Messages API's server makes them, and each request after it sends
@@ -74,11 +75,12 @@ local record OpenRouter
   COMPACT_AT: integer
   --- How many tokens a request may read before the model sums up the conversation, where it takes `context` tokens:
   --- three fifths of them, which leaves room for a large tool result and the reply, and at most 150k, where the
-  --- Messages API compacts too; [`OpenRouter.COMPACT_AT`] where `context` is nil.
-  compact_at: function(context?: integer): integer
-  --- How many tokens `model` takes, input and output together, as the largest of its endpoints that `get` reads says
-  --- ([`Provider.context`]); nil where that cannot be told.
-  context: function(model: string, get: function(path: string): string?): integer?
+  --- Messages API compacts too; [`OpenRouter.COMPACT_AT`] where `context` is nil. Fewer where a request of `step` tokens
+  --- is one of higher prices: nine tenths of it.
+  compact_at: function(context?: integer, step?: integer): integer
+  --- What prompts `model` takes ([`Provider.context`]): as many tokens as the largest of its endpoints that `get` reads
+  --- says, and the least prompt that one of them has higher prices for; nil where that cannot be told.
+  context: function(model: string, get: function(path: string): string?): Provider.Context?
   --- What a request for a summary asks the model, after the conversation.
   SUMMARY_ASK: string
   --- What comes before a summary, where a request sends it in place of what came before.
@@ -96,17 +98,23 @@ OpenRouter.SUMMED_UP = "The conversation before this point was replaced by this 
 --- The most tokens a request reads before the conversation is summed up, however many the model takes.
 local COMPACT_MOST <const> = 150000
 
---- How many tokens a request may read before the model sums up the conversation, where it takes `context` tokens.
-function OpenRouter.compact_at(context?: integer): integer
-  if context == nil then return OpenRouter.COMPACT_AT end
-  return math.min((context * 3) // 5, COMPACT_MOST)
+--- How many tokens a request may read before the model sums up the conversation, where it takes `context` tokens and a
+--- prompt of `step` has higher prices.
+function OpenRouter.compact_at(context?: integer, step?: integer): integer
+  local most = if context ~= nil then math.min((context * 3) // 5, COMPACT_MOST) else OpenRouter.COMPACT_AT end
+  -- Nine tenths: what the next request reads is known only about.
+  return if step ~= nil then math.min(most, (step * 9) // 10) else most end
 end
+
+--- The least step in prices worth a summary: before a lower one (Qwen has some at 32000), what the system prompt, the
+--- tools and the newest step read leaves little to sum up, and a summary would be asked for over and over.
+local LEAST_STEP <const> = 64000
 
 --- What follows a model's name to say how it is routed, and names no model of its own.
 local ROUTED <const>: {string: boolean} = { nitro = true, floor = true, online = true, exacto = true }
 
---- How many tokens `model` takes, input and output together; nil where that cannot be told.
-function OpenRouter.context(model: string, get: function(path: string): string?): integer?
+--- What prompts `model` takes; nil where that cannot be told.
+function OpenRouter.context(model: string, get: function(path: string): string?): Provider.Context?
   local name = model
   local plain, variant = model:match("^(.*):([%w%-]+)$")
   if plain ~= nil and variant ~= nil and ROUTED[variant] == true then name = plain end
@@ -118,12 +126,21 @@ function OpenRouter.context(model: string, get: function(path: string): string?)
   local decoded, _ = Json.decode_object(text or "")
   local data = Json.object_of(decoded and decoded["data"])
   local most: integer? = nil
+  local step: integer? = nil
   for _, item in ipairs(Json.array_of(data and data["endpoints"]) or {}) do
     local endpoint = Json.object_of(item)
     local takes = Json.integer_of(endpoint and endpoint["context_length"])
     if takes ~= nil and takes > 0 and (most == nil or takes > most) then most = takes end
+    -- `"pricing":{"prompt":"0.0000001","overrides":[{"min_prompt_tokens":100000,"prompt":"0.0000005"}]}`
+    local pricing = Json.object_of(endpoint and endpoint["pricing"])
+    for _, each in ipairs(Json.array_of(pricing and pricing["overrides"]) or {}) do
+      local override = Json.object_of(each)
+      local from = Json.integer_of(override and override["min_prompt_tokens"])
+      if from ~= nil and from >= LEAST_STEP and (step == nil or from < step) then step = from end
+    end
   end
-  return most
+  if most == nil then return nil end
+  return { tokens = most, price_step = step }
 end
 
 local ROOT <const> = "https://openrouter.ai/api/v1"

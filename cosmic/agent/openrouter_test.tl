@@ -993,15 +993,65 @@ local function test_a_models_context_is_its_largest_endpoints()
     asked[#asked + 1] = path
     return endpoints(64000)
   end
-  assert(OpenRouter.context("x/y:free", get) == 64000 and asked[1] == "/models/x/y:free/endpoints")
+  assert(assert(OpenRouter.context("x/y:free", get)).tokens == 64000 and asked[1] == "/models/x/y:free/endpoints")
   -- A suffix that says how a model is routed is no part of its name.
-  assert(OpenRouter.context("x/y:nitro", get) == 64000 and asked[2] == "/models/x/y/endpoints")
+  assert(assert(OpenRouter.context("x/y:nitro", get)).tokens == 64000 and asked[2] == "/models/x/y/endpoints")
   -- A name that is none is asked of no one, and a reply that says nothing gives nothing.
   assert(OpenRouter.context("x/../y?z", get) == nil and OpenRouter.context("openrouter/auto", get) == nil and #asked == 2)
   for _, said in ipairs({ "", "[]", "not json", '{"data":{"endpoints":[]}}', '{"data":{"endpoints":[{"context_length":0}]}}' }) do
     assert(OpenRouter.context("x/y", function(_: string): string? return said end) == nil, said)
   end
   assert(OpenRouter.context("x/y", function(_: string): string? return nil end) == nil)
+end
+
+--- What the API gives of a model of 1M tokens whose prices rise from each of `steps` on.
+local function priced(steps: {integer}): string
+  local overrides: mut {Json.Value} = { { utc_start = 1, prompt = "0.1" } }
+  for _, step in ipairs(steps) do
+    overrides[#overrides + 1] = { min_prompt_tokens = step, prompt = "0.5" }
+  end
+  return (assert(Json.encode({ data = { endpoints = Json.array({ { context_length = 1000000, pricing = { prompt = "0.1" } },
+    { context_length = 200000, pricing = { prompt = "0.1", overrides = Json.array(overrides) } } }) } })))
+end
+
+local function test_a_conversation_is_summed_up_before_its_model_costs_more()
+  local function step_of(steps: {integer}): integer?
+    local takes = assert(OpenRouter.context("x/y", function(_: string): string?
+      return priced(steps)
+    end))
+    assert(takes.tokens == 1000000)
+    return takes.price_step
+  end
+  local none: {integer} = {}
+  assert(step_of({ 100000 }) == 100000 and step_of({ 272000, 128000 }) == 128000 and step_of(none) == nil)
+  -- One too low to be worth a summary is passed over.
+  assert(step_of({ 32000, 256000 }) == 256000 and step_of({ 32000 }) == nil)
+  assert(OpenRouter.compact_at(1000000, 100000) == 90000 and OpenRouter.compact_at(1000000, 272000) == 150000)
+  assert(OpenRouter.compact_at(1000000) == 150000 and OpenRouter.compact_at(nil, 100000) == 90000)
+  assert(OpenRouter.compact_at(100000, 100000) == 60000)
+
+  -- 92000 tokens read, of a model that takes 1M: summed up where the prices rise at 100000, and not otherwise.
+  local function requests(steps: {integer}, replies: {string}): {string}
+    local bodies: mut {string} = {}
+    local s = Agent.new({ provider = OpenRouter.provider, model = "x/y", effort = "low", base_url = "https://or.test",
+      sign = function(): {string: string}?, string return { authorization = "Bearer k" }, "" end, system = "sys",
+      cwd = "/", tools = {}, send = function(url: string, opts: Http.OpenOptions): (Agent.Reply) | (nil, Failure)
+        if url:sub(-10) == "/endpoints" then
+          return { status = 200, headers = {}, body = Stream.from_string(priced(steps)) }
+        end
+        local text = tostring(opts.body)
+        bodies[#bodies + 1] = text
+        return { status = 200, headers = {}, body = Stream.from_string(assert(replies[#bodies])) }
+      end })
+    assert(s:prompt(string.rep("word ", 72000)))
+    assert(s:prompt("and then?"))
+    return bodies
+  end
+  local first, second = streamed_text("first", 92000), streamed_text("second", 10)
+  local summed = requests({ 100000 }, { first, streamed_text("the summary", 900), second })
+  assert(#summed == 3 and has(summed[2]!, "replaced by your summary") and has(summed[3]!, "the summary"))
+  local whole = requests(none, { first, second })
+  assert(#whole == 2 and not has(whole[2]!, "replaced by your summary"))
 end
 
 local function test_a_summary_that_fails_or_is_cut_off_leaves_the_conversation_whole()

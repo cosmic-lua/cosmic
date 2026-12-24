@@ -11,7 +11,12 @@ local Stream = require("cosmic.agent.stream")
 local record Anthropic
   --- The Messages API.
   provider: Provider
+  --- The most tokens a prompt may hold before a model's higher prices apply to all of it, by the model as the API names
+  --- it; none where one price holds ([`cosmic.agent.Price`]).
+  SHORT_PROMPT: {string: integer}
 end
+
+Anthropic.SHORT_PROMPT = { ["claude-haiku-5-5"] = 100000 }
 
 local VERSION <const> = "2026-10-21"
 local BETAS <const> = "server-side-fallback-2026-07-01,cache-diagnosis-2026-04-07,compact-2026-01-12"
@@ -35,6 +40,15 @@ local function messages_of(messages: {Json.Value}): {Json.Value}
   return out
 end
 
+--- What has the server sum up what came before in a compaction block, from which on later requests are read: past 150k
+--- tokens of input, its default, or before the model's higher prices.
+local function compacts(model: string): Json.Value
+  local short = Anthropic.SHORT_PROMPT[model]
+  if short == nil then return { type = "compact_20260112" } end
+  -- Nine tenths: the server compares what a request reads before the reply and its tool calls add to it.
+  return { type = "compact_20260112", trigger = { type = "input_tokens", value = (short * 9) // 10 } }
+end
+
 local function body(input: Provider.Input): {string: Json.Value}
   local out: mut {string: Json.Value} = {
     model = input.model,
@@ -50,9 +64,7 @@ local function body(input: Provider.Input): {string: Json.Value}
     -- Each model falls back to another on the server where it refuses
     -- and the server has one for it.
     fallbacks = "default",
-    -- Past 150k tokens of input, the server sums up what came before (a
-    -- compaction block), and later requests are read from there on.
-    context_management = { edits = Json.array({ { type = "compact_20260112" } }) },
+    context_management = { edits = Json.array({ compacts(input.model) }) },
   }
   -- The system prompt has a cache mark of its own, as the tools have:
   -- both are read by each session whose project has the same
