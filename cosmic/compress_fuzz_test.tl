@@ -1,8 +1,8 @@
 --- Fuzz properties for [`cosmic.compress`]: decoding any bytes in any
 --- format is total, gives no update more than it was asked for, and
---- comes out the same however the input is split; and what the zstd
---- encoder writes, at any level and in any chunks, decodes to what went
---- in.
+--- comes out the same however the input is split; and what the zstd,
+--- xz and bzip2 encoders write, at any level and in any chunks, decodes to
+--- what went in.
 --- `FUZZ_SEED` and `FUZZ_ITERS` pick the inputs (cosmic/fuzz.tl).
 
 local Codec = require("cosmic.codec")
@@ -10,7 +10,7 @@ local Compress = require("cosmic.compress")
 local Fuzz = require("cosmic.fuzz")
 
 --- `the quick brown fox jumps over the lazy dog. ` 20 times over, by
---- `xz -0` and by `bzip2`, the formats cosmic only reads.
+--- `xz -0` and by `bzip2`: what those commands write, not our own encoders.
 local FOX_XZ <const> = assert(Codec.unbase64("/Td6WFoAAATm1rRGAgAhAQwAAACPmEGc4AODADddADoaCM52x+Xp1gc0w9EOv85V4aq94OSPmAHdjeUHVJ5lJV8nOmp+tNNJA4nO1H08/5reGd4PJgAAAPqMHOWwlGRlAAFThAcAAABvgP6QscRn+wIAAAAABFla"))
 local FOX_BZ2 <const> = assert(Codec.unbase64("QlpoOTFBWSZTWX8/3DwAAXuRgEABP///8DAAuAo0NAAAAUaGgAAAClUmppgmCM1NtR+EwTsTBOJNCZE0JvJ0J+k4k7kyJ3E1JsJ5J6E1JmT+JkTYTBPJMycyaE9EzJ2J/k1JmJgmCdCr2T2T4LuSKcKEg/n+4eA="))
 
@@ -18,6 +18,9 @@ local FOX_BZ2 <const> = assert(Codec.unbase64("QlpoOTFBWSZTWX8/3DwAAXuRgEABP///8
 local FILTERED_XZ <const> = assert(Codec.unbase64("/Td6WFoAAAD/EtlBAgEEACEBAADaM60D4APvAItdADKdiM7hh3QabKuZmRYAk6iIOIX+PrJLDnBsYXH1nWAtkMz5XzYlJZizBzgHIXVXob3DkMiSGRQFlaoe3WF68cobqSufAi7J3d5xG/AtKbMoD66XCRj4OstLL2SUAxz8j6ARFsii+ckyP20IEUWmCJ8aAicktUENm8mhJY/xpv17MyBOEvwbM0au7QAAAAIBBAAhAQAA2jOtA+AD7wCLXQAynYjO4Yd0GmyrmZkWAJOoiDiF/j6ySw5wbGFx9Z1gLZDM+V82JSWYswc4ByF1V6G9w5DIkhkUBZWqHt1hevHKG6krnwIuyd3ecRvwLSmzKA+ulwkY+DrLSy9klAMc/I+gERbIovnJMj9tCBFFpgifGgInJLVBDZvJoSWP8ab9ezMgThL8GzNGru0AAAACAQQAIQEAANozrQPgA+8Ai10AMp2IzuGHdBpsq5mZFgCTqIg4hf4+sksOcGxhcfWdYC2QzPlfNiUlmLMHOAchdVehvcOQyJIZFAWVqh7dYXrxyhupK58CLsnd3nEb8C0psygPrpcJGPg6y0svZJQDHPyPoBEWyKL5yTI/bQgRRaYInxoCJyS1QQ2byaElj/Gm/XszIE4S/BszRq7tAAAAAAOfAfAHnwHwB58B8AcAAKEE3bG141MqBAAAAAAAWVo="))
 
 local FORMATS <const>: {Compress.Format} = { "raw", "zlib", "gzip", "zstd", "xz", "bz2" }
+
+--- The formats the round trip below writes.
+local WRITERS <const>: {Compress.Format} = { "zstd", "xz", "bz2" }
 
 --- Decodes `input` in pieces of `step` bytes, at most `max_bytes` an
 --- update, draining each piece: the output and "", or what came out
@@ -62,7 +65,7 @@ local record Frame
 end
 
 --- A few dozen drawn bytes in a drawn format and level, or one of the
---- fixtures for a format cosmic does not write, edited a few times or not
+--- fixtures for xz and bzip2, edited a few times or not
 --- at all, and how to split and bound its decoding: [`Fuzz.pack`] fields of
 --- the format, the bytes, the step and the output limit.
 local function gen_frame(src: Fuzz.Source): string
@@ -128,27 +131,33 @@ end
 
 local function fuzz_what_the_encoder_writes_decodes_to_what_went_in(): Fuzz.Target
   return Fuzz.target({
-    name = "zstd round trip",
+    name = "round trip",
     gen = function(src: Fuzz.Source): string
-      local fields: mut {string} = { tostring(src:int(1, 19)) }
+      local fields: mut {string} = { Fuzz.pick(src, WRITERS), tostring(src:int(1, 9)) }
       repeat
         fields[#fields + 1] = Fuzz.bytes(src, 32) .. string.rep(Fuzz.bytes(src, 3), src:int(0, 30))
-      until not Fuzz.more(src, #fields - 1, 6)
+      until not Fuzz.more(src, #fields - 2, 6)
       return Fuzz.pack(fields)
     end,
     requires = { "round-tripped" },
     check = function(input: string): boolean, string
       local fields = Fuzz.unpack(input)
-      local level = math.tointeger(tonumber(fields[1] or "3")) or 3
-      if level < 1 or level > 19 then level = 3 end
-      local enc = assert(Compress.encoder("zstd", { level = level }))
+      local format: Compress.Format = "zstd"
+      for _, known in ipairs(WRITERS) do
+        if fields[1] == known then format = known end
+      end
+      local level = math.tointeger(tonumber(fields[2] or "3")) or 3
+      if level < 1 or level > 9 then level = 3 end
+      -- An xz encoder of a high level clears far more memory than these few bytes are worth.
+      if format == "xz" then level = 1 end
+      local enc = assert(Compress.encoder(format, { level = level }))
       local parts: mut {string} = {}
       for i, field in ipairs(fields) do
-        if i > 1 then parts[#parts + 1] = assert(enc:update(field)) end
+        if i > 2 then parts[#parts + 1] = assert(enc:update(field)) end
       end
       parts[#parts + 1] = assert(enc:finish())
-      local plain = table.concat(fields, "", 2)
-      local out, trouble = decode("zstd", table.concat(parts), 7, 100)
+      local plain = table.concat(fields, "", math.min(3, #fields + 1))
+      local out, trouble = decode(format, table.concat(parts), 7, 100)
       if trouble ~= "" then return false, trouble end
       if out ~= plain then return false, ("%d bytes in, %d out"):format(#plain, #out) end
       Fuzz.label("round-tripped")

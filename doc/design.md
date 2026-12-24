@@ -269,10 +269,10 @@ native, per target:
 - sha1dc for SHA-1 with collision detection, as git names objects.
 - Wuffs to read deflate, zlib, xz, bzip2, PNG and JPEG and to hash
   CRC-32. its C is generated from a language whose compiler proves that
-  no index leaves its bounds. it has no encoders, so nothing writes xz
-  or bzip2.
-- the core's own deflate compressor ([`core/deflate.c`]), which writes
-  zlib, gzip, zip and PNG.
+  no index leaves its bounds. it has no encoders.
+- the core's own compressors: deflate ([`core/deflate.c`]), which writes
+  zlib, gzip, zip and PNG, xz ([`core/xz.c`]) and bzip2
+  ([`core/bzip2.c`]).
 - zstd both ways, and yyjson for JSON.
 - mimalloc as the Linux cores' malloc: zig's libc malloc keeps every
   page it has used, and mimalloc returns freed pages to the kernel.
@@ -395,11 +395,16 @@ exists.
   core's own Wuffs ([`core/tags.wuffs`]), on both halves: a page comes
   from anywhere, and it is read a byte at a time by rules with some 80
   states and 2,125 named characters. every text has tokens, so nothing
+<<<<<<< HEAD
   is refused. the tree they make is Teal's to build
   ([`cosmic.html.tree`]), by the HTML standard's own steps, and Teal
   says how the text after a tag is read. its limit is on work, not on
   size or depth: those steps can take time that grows with the square
   of the text, and a real page takes under one step a byte.
+=======
+  is refused. what the tokens make, a tree, is Teal's to build, and
+  Teal says how the text after a tag is read.
+>>>>>>> origin/main
 - JSON's fractured layout ([`Json.TextLayout`]) is the core's own C
   on the first half alone, a pass over every byte of a large text.
   written in Teal, the layout took 3.1 s on a 10 MB document, and a
@@ -1444,9 +1449,13 @@ generator writes what the release's does. it fails, naming the files,
 unless `lang/SEED_DIFFERS` lists them (one path a line) as declared to
 differ: a generator change ahead of the pin. a file listed that does
 not differ fails too, unless `COSMIC_BOOTSTRAP` names the seed instead
-of the pin. the sources are in the compiler's identity, and so in
-every compile's key. they are also in the tool's boot hash, so an edit
-to one boots the tool.
+of the pin. the sources that are not the standard library's (but the entry,
+[`internal/build/seed.tl`]) are in the compiler's identity, and so in
+every compile's key. they are also in the tool's image hash, so an
+edit to one boots the tool. a file of the standard library that the
+seed lists is not, so an edit to its code only rebuilds the tool: the
+running tool compiles the file, and the new tool writes itself once
+more.
 
 the grammar is Teal's, made smaller and explicit.
 
@@ -1821,7 +1830,11 @@ Landlock's port rule has no address. so "only the proxy's port"
 reaches any host on that port, and no Landlock ABI or seccomp filter
 can close it. a policy's `{ connect = "host:port" }` grants hold
 per-host rules instead, on both OSes. a child's start runs a network
-relay that connects only to the hosts they grant ([`Child.start`]). a caller who needs
+relay that connects only to the hosts they grant ([`Child.start`]). a
+`{ credential = "NAME", host = "host" }` grant has the relay make a
+program's plain requests to one host itself, over TLS, with a secret the
+program does not hold. the relay does not end the program's own TLS, so
+a program that sends only `https://`, as gh does, cannot use one. a caller who needs
 more takes the Linux extension below, or a container.
 
 on Linux, a grant covers every file beneath its path, and Landlock
@@ -2130,7 +2143,9 @@ with the status `proposed`.
 [`ci/place_tree.tl`]: ../ci/place_tree.tl
 [`core/bigint.c`]: ../core/bigint.c
 [`core/bridge.lua`]: ../core/bridge.lua
+[`core/bzip2.c`]: ../core/bzip2.c
 [`core/deflate.c`]: ../core/deflate.c
+[`core/xz.c`]: ../core/xz.c
 [`core/trust.c`]: ../core/trust.c
 [`core/unzstd.c`]: ../core/unzstd.c
 [`core/process.h`]: ../core/process.h
@@ -2265,6 +2280,7 @@ with the status `proposed`.
 [`internal/build/embed.tl`]: ../internal/build/embed.tl
 [`internal/build/markers.tl`]: ../internal/build/markers.tl
 [`internal/build/positions.tl`]: ../internal/build/positions.tl
+[`internal/build/seed.tl`]: ../internal/build/seed.tl
 [`internal/build/vendor_libs.zig`]: ../internal/build/vendor_libs.zig
 [`Json.TextLayout`]: ../cosmic/json.tl
 [`lang.boundary_checks`]: ../lang/boundary_checks.tl

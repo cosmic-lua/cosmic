@@ -300,6 +300,8 @@ local record Wait
   joined?: State
   --- The notifier a wait for a notice is in the waiters of, until it ends.
   mut gate?: NotifierState
+  --- Its slot in those waiters.
+  mut slot?: integer
   --- Set once a poll, or a descriptor closing, has ended it.
   mut hit?: boolean
   --- What the wait returns once `at` is reached: a delay's success, or
@@ -561,16 +563,13 @@ local function unjoin(w: Wait)
   end
 end
 
---- Takes a notifier wait from its waiters, the rest left in their order.
---- Linear in the waiters, as is the removal in [`notify_one`]: a list is
---- the tasks parked on one condition, and a wake costs more than the shift.
+--- Takes a notifier wait from its waiters, the rest left in their order
+--- and their slots, so many waits that end cost each the same.
 local function ungate(w: Wait)
-  local waiters = assert(w.gate).waiters
-  for i = 1, #waiters do
-    if waiters[i] == w then
-      table.remove(waiters, i)
-      return
-    end
+  local gate, slot = assert(w.gate), w.slot
+  if slot ~= nil and gate.waiters[slot] == w then
+    gate.waiters[slot] = nil
+    gate.count = gate.count - 1
   end
 end
 
@@ -800,11 +799,33 @@ local function notice(w: Wait, one?: NotifierState)
   wake(w.task.loop, w, "", one)
 end
 
+--- Moves the waits of `notifier` down to the slots from 1, in their order.
+local function pack(notifier: NotifierState)
+  local packed: mut {integer: Wait} = {}
+  local count = 0
+  for slot = notifier.first, notifier.last do
+    local w = notifier.waiters[slot]
+    if w ~= nil then
+      count = count + 1
+      packed[count] = w
+    end
+  end
+  -- Told once the new list is whole: a table that grows may be refused memory, and the old list still stands then.
+  for slot = 1, count do
+    assert(packed[slot]).slot = slot
+  end
+  notifier.waiters, notifier.first, notifier.last = packed, 1, count
+end
+
 --- What a run keeps of a notifier, which [`Poll.notifier`] returns.
 local class NotifierState is Poll.Notifier
   loop: Loop
-  --- The waits in it, longest first.
-  mut waiters: mut {Wait}
+  --- The waits in it by slot, longest first, `count` of them from `first`
+  --- to `last`: one that ends leaves its slot empty.
+  mut waiters: mut {integer: Wait}
+  mut first: integer
+  mut last: integer
+  mut count: integer
 
   function wait(self, timeout_ns?: integer): (true) | (nil, Failure)
     local task = current("Notifier:wait", 2)
@@ -812,33 +833,45 @@ local class NotifierState is Poll.Notifier
     if self.loop ~= ongoing.loop then
       error("poll: Notifier:wait on a notifier of another run", 2)
     end
-    local w: Wait = { task = task, seq = 0, gate = self }
-    self.waiters[#self.waiters + 1] = w
+    -- Once most slots are empty the waits move down, so the slots stay within a few times the most that wait at once.
+    if self.last - self.first >= 2 * self.count + 16 then pack(self) end
+    local slot = self.last + 1
+    local w: Wait = { task = task, seq = 0, gate = self, slot = slot }
+    self.waiters[slot] = w
+    self.last, self.count = slot, self.count + 1
     local ok, why = park(task, w, timeout_ns)
     return answered(ok, why)
   end
 
   function notify_one(self)
     -- First, as most notices find none: a channel's `send` gives one for each item.
-    if #self.waiters == 0 then return end
+    if self.count == 0 then return end
     local loop = self.loop
     if loop ~= ongoing.loop or loop.closing == true then return end
-    local first = table.remove(self.waiters, 1)
-    if first ~= nil then notice(first, self) end
+    for slot = self.first, self.last do
+      local longest = self.waiters[slot]
+      if longest ~= nil then
+        self.waiters[slot] = nil
+        self.first, self.count = slot + 1, self.count - 1
+        notice(longest, self)
+        return
+      end
+    end
   end
 
   function notify_all(self)
     if self.loop ~= ongoing.loop or running().closing == true then return end
-    local woken = self.waiters
-    self.waiters = {}
-    for _, w in ipairs(woken) do
-      notice(w)
+    local woken, first, last = self.waiters, self.first, self.last
+    self.waiters, self.first, self.last, self.count = {}, 1, 0, 0
+    for slot = first, last do
+      local w = woken[slot]
+      if w ~= nil then notice(w) end
     end
   end
 
   function waiting(self): integer
     if self.loop ~= ongoing.loop then return 0 end
-    return #self.waiters
+    return self.count
   end
 end
 
@@ -1212,7 +1245,7 @@ end
 function Poll.notifier(): Poll.Notifier
   local ongoing_loop = ongoing.loop
   if ongoing_loop == nil then error("poll: Poll.notifier outside Poll.run" .. OUTSIDE, 2) end
-  local notifier: NotifierState = { loop = ongoing_loop, waiters = {} }
+  local notifier: NotifierState = { loop = ongoing_loop, waiters = {}, first = 1, last = 0, count = 0 }
   return notifier
 end
 

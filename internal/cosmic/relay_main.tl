@@ -33,6 +33,7 @@
 --- upstream proxy never: it is told the addresses its starter resolved.
 
 local Config = require("internal.cosmic.relay_config")
+local type Credential = require("internal.cosmic.relay_credential")
 local Connection = require("internal.cosmic.connection")
 local Log = require("cosmic.log")
 local Net = require("cosmic.net")
@@ -99,6 +100,9 @@ local function started(spec: Relay.Spec): Relay.Serving?, string
   return server, ""
 end
 
+--- What makes a request that carries a secret ([`Relay.Spec`]'s `exchange`).
+local type Exchange = function(client: Net.Conn, first: string, to: Credential.To): string
+
 --- What serving a relay leaves: the status to end with, the relay once it
 --- is serving, and whether standard input ended.
 local record Run
@@ -108,7 +112,7 @@ local record Run
 end
 
 --- Serves the relay `config` describes until standard input ends.
-local function serve(config: Config.Config): integer
+local function serve(config: Config.Config, exchange: Exchange?): integer
   -- A listener on the host's loopback is one every user of the host reaches.
   if config.listeners ~= nil and config.token == nil then
     return failed("a relay on the host's loopback needs its token")
@@ -182,6 +186,7 @@ local function serve(config: Config.Config): integer
     end
     local running, start_why = started({
       http = http, socks = socks, mixed = mixed, token = config.token, grants = config.grants, connect = Relay.dial,
+      credentials = config.credentials, trust = config.trust, exchange = exchange,
       routed = config.routed, route = route, ask = ask,
       own_addresses = config.own_addresses, upstream = config.upstream, log = log,
       resolve = { servers = name_servers },
@@ -205,9 +210,10 @@ local function serve(config: Config.Config): integer
 end
 
 --- Reads the config and serves the relay. The sealed database's main.
---- `_args` is the command line, which carries nothing. Returns the exit
---- status.
-local function main(_args: {string}): integer
+--- `_args` is the command line, which carries nothing. `exchange` makes a
+--- request that carries a secret; it is nil for a relay that has none.
+--- Returns the exit status.
+local function main(_args: {string}, exchange?: Exchange): integer
   -- The core has opened the database this runs on, which its starter now
   -- removes, so that no program can swap it; this process never reads its
   -- path again.
@@ -216,7 +222,7 @@ local function main(_args: {string}): integer
   if line == nil then return failed(why) end
   local config, config_why = Config.decode(line)
   if config == nil then return failed("config: " .. config_why) end
-  return serve(config)
+  return serve(config, exchange)
 end
 
 return main

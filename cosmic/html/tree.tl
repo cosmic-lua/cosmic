@@ -1918,8 +1918,8 @@ local record Shown
 end
 
 --- The text a person sees in `node`: spaces and line feeds run together as on a page, each block on lines of its own, an
---- empty line between paragraphs, a tab ahead of each cell of a row but the first (none where it begins with a block), and a `<pre>` as it
---- is. Ask for the text of the `<pre>`, not of a `<code>` in it, whose lines would be run together.
+--- empty line between paragraphs, a tab ahead of each cell of a row but the first (none where it begins with a block),
+--- and a `<pre>` as it is. Ask for the text of the `<pre>`, not of a `<code>` in it, whose lines would be run together.
 ---
 --- Left out is what a page does not show: its head, scripts, styles, templates, what stands in for a film, and an
 --- element with the attribute `hidden`. An element that is `node` itself is never left out, so that a `<title>` gives its

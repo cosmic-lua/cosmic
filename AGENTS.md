@@ -2,7 +2,8 @@
 
 The operating guide every agent session loads, cosmic agent's too, on every
 request: keep it short. Detail lives in [`doc/contributing.md`] (the pull
-request, the checks a change needs, the pin), [`doc/testing.md`] (tests),
+request, the checks a change needs), [`doc/landing.md`] (trains, the pins),
+[`doc/markers.md`] (held findings, layout), [`doc/testing.md`] (tests),
 [`doc/writing.md`] (prose, comments, TODOs), [`doc/c.md`] (the core's C),
 [`doc/design.md`] (the build) and [`doc/decisions/`] (decisions, including
 [`doc/decisions/0001-friction-triage.md`]).
@@ -62,9 +63,9 @@ directory with the worktree.
    minutes fresh; [`doc/testing.md`] has timings).
    A change to `internal/build/reboot`, `internal/build/identity`, the seed or the
    startup handshake also needs `ci/run-local boot self-rebuild` (about
-   2 minutes after the boot; [`ci/README.md`]): CI's self-rebuild
-   fixtures run on the new tool. Only the full [`ci/run-local`] run them
-   otherwise, in 55 minutes, or 20 on what the last run left.
+   2 minutes after the boot; [`ci/README.md`]). A change to C also runs its
+   tests on the checked core: `bin/cosmic test --checked FILE`. The full
+   [`ci/run-local`] (55 minutes) is asked of no change.
 5. Commit, push and open the pull request as [`doc/contributing.md`] says.
 
 One `cosmic test`, rebuild or boot runs per checkout at a time; another
@@ -74,12 +75,14 @@ held, they read the last build.
 
 Look things up with the tool, not grep: `bin/cosmic docs <symbol or
 words>`, `uses <symbol>`, `sql '<statement>'`, `todos list <paths>`.
+Rename a member, field or method with `bin/cosmic fix --rename
+String.trim=strip`, not a script: it edits the uses and links, and names each
+line it leaves to you, such as those that run on the pinned release.
 
 ## held findings
 
 Each checker finding not yet removed is held where it occurs by a trailing
-marker such as `-- checked: map_field` ([`doc/contributing.md`], "markers
-only fall"). A finding with no marker fails, and a new marker is refused.
+marker such as `-- checked: map_field` ([`doc/markers.md`]). A finding with no marker fails, and a new marker is refused.
 `bin/cosmic fix` removes the stale markers of the files it is given: commit what it wrote. A guide's
 code block and `ci/testdata` hold no markers, so a finding there fails.
 
@@ -116,7 +119,7 @@ of [`doc/c.md`]. Read it before writing C.
 [`ci/cosmic-driver.pin`] names, not on the tree, so a change reaches them
 only once the pin moves (`COSMIC_BOOTSTRAP=<path>` runs another cosmic). A
 change that moves the pin takes up the TODOs it unblocks: `bin/cosmic todos list
-'"cosmic-driver.pin"'` ([`doc/contributing.md`]).
+'"cosmic-driver.pin"'` ([`doc/landing.md`]).
 
 [`bin/cosmic`]: bin/cosmic
 [`bin/vendor`]: bin/vendor
@@ -131,6 +134,8 @@ change that moves the pin takes up the TODOs it unblocks: `bin/cosmic todos list
 [`doc/decisions/0001-friction-triage.md`]: doc/decisions/0001-friction-triage.md
 [`doc/decisions/`]: doc/decisions/README.md
 [`doc/design.md`]: doc/design.md
+[`doc/landing.md`]: doc/landing.md
+[`doc/markers.md`]: doc/markers.md
 [`doc/testing.md`]: doc/testing.md
 [`doc/writing.md`]: doc/writing.md
 [`internal/build/fix/pinned_ci.tl`]: internal/build/fix/pinned_ci.tl

@@ -275,6 +275,13 @@ local function table_of(parsed: Flags.Parsed): PolicyFields?, string
   for _, target in ipairs(list("--connect")) do
     grants[#grants + 1] = { connect = target }
   end
+  for _, text in ipairs(list("--credential")) do
+    local name, host = text:match("^(.-)@(.*)$")
+    if name == nil or host == nil then
+      return nil, "--credential takes NAME@HOST, as GH_TOKEN@api.github.com, not " .. bare.shown(text)
+    end
+    grants[#grants + 1] = { credential = name, host = host }
+  end
   for _, address in ipairs(list("--loopback")) do
     grants[#grants + 1] = { loopback = address }
   end
@@ -777,7 +784,8 @@ local function explained(argv: {string}, opts: Child.Options): string?, string
   lines[#lines + 1] = "sockets: " .. listing(layers.sockets)
   lines[#lines + 1] = "namespaces: " .. listing(layers.namespaces)
   lines[#lines + 1] = "root: " .. (if layers.root then "its own (isolate file)" else "the host's" end)
-  lines[#lines + 1] = "relay: " .. listing(layers.relay)
+  lines[#lines + 1] = "relay: " .. (if #layers.relay == 0 and #layers.credentials > 0 then "for the credentials alone" else listing(layers.relay) end)
+  lines[#lines + 1] = "credentials: " .. listing(layers.credentials)
   lines[#lines + 1] = "loopback: " .. listing(layers.loopback)
   local caps: mut {string} = {}
   for _, cap in ipairs(Sandbox.caps(opts.policy or {})) do

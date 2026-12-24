@@ -30,9 +30,12 @@ local rows_of = CsvFixture.rows
 local FIELDS <const> = { "", "a", "1", " ", "a b", ",", "\t", ";", '"', '""', 'a"b', "\n", "\r\n", "\r", "a\nb",
   ',"', "\xEF\xBB\xBF", "\xEF\xBB\xBFx", "\0", "\xff", "\xc3\xa9", "007", "-1.5e3", "|" }
 
---- One field of a drawn record.
+--- One field of a drawn record: now and then one longer than the 64 bytes
+--- the core's scans read at once.
 local function field(src: Fuzz.Source): string
-  if src:int(0, 3) == 0 then return Fuzz.bytes(src, 6) end
+  local kind = src:int(0, 31)
+  if kind < 8 then return Fuzz.bytes(src, 6) end
+  if kind == 31 then return Fuzz.bytes(src, 160) end
   return Fuzz.pick(src, FIELDS)
 end
 
