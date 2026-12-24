@@ -29,3 +29,4 @@ the record rests on one.
 - [0004 host language and toolchain](0004-host-language-and-toolchain.md) (proposed)
 - [0005 a memory-safety lane](0005-memory-safety-lane.md)
 - [0006 what a module tier promises](0006-module-tiers.md) (proposed)
+- [0007 a relay that carries WireGuard](0007-wireguard-relay.md)
