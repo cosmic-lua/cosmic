@@ -2722,7 +2722,7 @@ end
 
 --- A name that only ends in the symbol's is no call of it, and a method
 --- is a call through any value: `MyFs.read` does not lead [`Fs.read`]'s
---- page, and `db:exec` counts for [`Handle.exec`].
+--- page, and `db:exec` counts for [`Sqlite.Handle.exec`].
 local function test_example_ranking_reads_whole_names_and_method_calls(dir: string)
   local db = built(dir, fs_tree({
     ["cosmic/fs_example.tl"] = source(

@@ -268,7 +268,7 @@ end
 
 --- What a dotted query names through a type alias or an inherited
 --- record: [`Child.Options.fds`], [`Sqlite.Handle.exec`], a method by its
---- class alone where the class is the module's own ([`Handle.exec`]), or a
+--- class alone where the class is the module's own ([`Handle.close`]), or a
 --- member of a type nested in the one an alias stands for
 --- (`Shop.Item.Tag.name`).
 function Members.through_alias(view: View, query: string): ({Entry}) | (nil, Failure)
