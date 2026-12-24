@@ -189,6 +189,11 @@ local function test_lists_come_a_page_at_a_time()
   assert(object(decoded(bad.body)["error"])["code"] == Mcp.INVALID_PARAMS)
 end
 
+local function test_a_cursor_that_is_no_string_is_refused()
+  local said = adder():answer(request(1, "tools/list", '"cursor":2'))
+  assert(said.status == 400 and (said.body or ""):find("-32602", 1, true) ~= nil, said.body)
+end
+
 local function test_a_tool_failure_is_a_result_and_a_raise_is_withheld()
   local troubles: mut {string} = {}
   local server = adder(troubles)

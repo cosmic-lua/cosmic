@@ -401,7 +401,8 @@ local record McpServer
     --- [`Mcp.MAX_MESSAGE_BYTES`], 400 for a body
     --- that is no JSON-RPC message, and 400 for headers that disagree with the body
     --- (`MCP-Protocol-Version`, `Mcp-Method`, `Mcp-Name`, and each
-    --- `Mcp-Param-` a tool's schema names). With `spec.oauth`, a `tools/call` whose token lacks a
+    --- `Mcp-Param-` a tool's schema names) or for params that cannot be read to compare them.
+    --- With `spec.oauth`, a `tools/call` whose token lacks a
     --- scope the tool needs gets 403 `insufficient_scope`, naming every scope to ask for. A
     --- notification gets 202.
     --- A `spec` that gives neither or both of `authorize` and `oauth` raises.
@@ -500,16 +501,22 @@ local record Hub
   listeners: mut {Listener}
 end
 
+--- A tool, with what its schemas make, so a request that found it is checked and run by one entry, whatever an update
+--- puts in its place meanwhile.
+local record Tool
+  spec: McpServer.ToolSpec
+  --- The headers that mirror its arguments.
+  mirrors: {Mcp.Mirror}
+  --- Its `inputSchema`, compiled.
+  input: JsonSchema.Schema
+  --- Its `outputSchema`, compiled, where it has one.
+  output?: JsonSchema.Schema
+end
+
 local record State
   mut spec: McpServer.Spec
   mut tools: {McpServer.ToolSpec}
-  mut by_tool: {string: McpServer.ToolSpec}
-  --- The header mirrors of each tool, by its name.
-  mut mirrors: {string: {Mcp.Mirror}}
-  --- Each tool's `inputSchema`, compiled, by its name.
-  mut inputs: {string: JsonSchema.Schema}
-  --- Each tool's `outputSchema`, compiled, by its name: only the tools that have one.
-  mut outputs: {string: JsonSchema.Schema}
+  mut by_tool: {string: Tool}
   mut resources: {McpServer.ResourceSpec}
   mut by_uri: {string: McpServer.ResourceSpec}
   mut templates: {Mcp.ResourceTemplate}
@@ -552,10 +559,7 @@ local function is_scope(scope: string): boolean
 end
 
 local function state_of(spec: McpServer.Spec): State
-  local by_tool: mut {string: McpServer.ToolSpec} = {}
-  local mirrors: mut {string: {Mcp.Mirror}} = {}
-  local inputs: mut {string: JsonSchema.Schema} = {}
-  local outputs: mut {string: JsonSchema.Schema} = {}
+  local by_tool: mut {string: Tool} = {}
   for _, t in ipairs(spec.tools or {}) do
     local name = t.tool.name
     if #name < 1 or #name > 128 or name:find(TOOL_NAME) == nil then
@@ -574,18 +578,17 @@ local function state_of(spec: McpServer.Spec): State
     if found == nil then refuse("tool " .. name .. ": " .. tostring(why)) end
     local input, iwhy = JsonSchema.compile(t.tool.inputSchema)
     if input == nil then refuse("tool " .. name .. ": inputSchema: " .. tostring(iwhy)) end
+    local output: JsonSchema.Schema? = nil
     local out = t.tool.outputSchema
     if out ~= nil then
       if out["type"] ~= "object" then
         refuse("tool " .. name .. ": outputSchema must have \"type\": \"object\"")
       end
-      local output, owhy = JsonSchema.compile(out)
-      if output == nil then refuse("tool " .. name .. ": outputSchema: " .. tostring(owhy)) end
-      outputs[name] = output
+      local compiled, owhy = JsonSchema.compile(out)
+      if compiled == nil then refuse("tool " .. name .. ": outputSchema: " .. tostring(owhy)) end
+      output = compiled
     end
-    by_tool[name] = t
-    mirrors[name] = found
-    inputs[name] = input
+    by_tool[name] = { spec = t, mirrors = found, input = input, output = output }
   end
   local by_uri: mut {string: McpServer.ResourceSpec} = {}
   for _, r in ipairs(spec.resources or {}) do
@@ -621,7 +624,7 @@ local function state_of(spec: McpServer.Spec): State
   local state_ttl_ns = spec.state_ttl_ns or Clock.minutes(10)
   if state_ttl_ns < Clock.ms(1) then refuse("state_ttl_ns must be at least a millisecond") end
   return {
-    spec = spec, tools = spec.tools or {}, by_tool = by_tool, mirrors = mirrors, inputs = inputs, outputs = outputs,
+    spec = spec, tools = spec.tools or {}, by_tool = by_tool,
     resources = spec.resources or {}, by_uri = by_uri, templates = spec.templates or {}, offered = offered,
     prompts = spec.prompts or {}, by_prompt = by_prompt, page_size = page_size, ttl_ms = ttl_ns // Clock.ms(1),
     cache_scope = spec.cache_scope or "private", hub = { listeners = {} },
@@ -672,6 +675,40 @@ end
 
 local function refusal(code: integer, message: string, data?: Json.Value): Refusal
   return { code = code, message = message, data = data }
+end
+
+--- What a request of `method` names by its `params`: a tool, a prompt or a resource's URI, read by the shape that the
+--- method itself is run by, so a check of the name never reads another request than the one that runs. False for a
+--- method that names nothing; nil and the refusal for params that do not fit.
+local function named_of(method: string, params: any): (string | false) | (nil, Refusal)
+  local name: string? = nil
+  local why: Failure? = nil
+  if method == "tools/call" then
+    local p, bad = CALL_PARAMS:into(params)
+    if p ~= nil then name = p.name else why = bad end
+  elseif method == "prompts/get" then
+    local p, bad = PROMPT_PARAMS:into(params)
+    if p ~= nil then name = p.name else why = bad end
+  elseif method == "resources/read" then
+    local p, bad = READ_PARAMS:into(params)
+    if p ~= nil then name = p.uri else why = bad end
+  else
+    return false
+  end
+  if name == nil then return nil, refusal(Mcp.INVALID_PARAMS, method .. ": " .. tostring(why)) end
+  return name
+end
+
+--- The arguments of the `tools/call` of `params`, none where it holds none, or why it is refused.
+local function arguments_of(params: any): ({string: Json.Value}) | (nil, Refusal)
+  local p, why = CALL_PARAMS:into(params)
+  if p == nil then return nil, refusal(Mcp.INVALID_PARAMS, "tools/call: " .. tostring(why)) end
+  if p.arguments == nil then return {} end
+  local a, awhy = Json.to_object(p.arguments)
+  if a == nil or Json.is_array(p.arguments) then
+    return nil, refusal(Mcp.INVALID_PARAMS, "tools/call: arguments must be an object" .. (if a == nil then ": " .. tostring(awhy) else "" end))
+  end
+  return a
 end
 
 --- The HTTP status a response of `code` goes with.
@@ -764,9 +801,10 @@ local record Window
 end
 
 local function window(self: State, params: any, count: integer): (Window) | (nil, Refusal)
-  local p, _ = PAGE_PARAMS:into(params)
+  local p, why = PAGE_PARAMS:into(params)
+  if p == nil then return nil, refusal(Mcp.INVALID_PARAMS, "the cursor: " .. tostring(why)) end
   local first = 1
-  local cursor = if p ~= nil then p.cursor else nil end
+  local cursor = p.cursor
   if cursor ~= nil then
     local n = if cursor:find("^%d+$") ~= nil and #cursor <= 12 then math.tointeger(tonumber(cursor)) else nil end
     if n == nil or n < 1 or n > count + 1 then
@@ -856,8 +894,6 @@ end
 local record RetryParams
   inputResponses?: any
   requestState?: any
-  name?: string
-  uri?: string
   arguments?: any
 end
 
@@ -997,29 +1033,32 @@ local function list_tools(self: State, params: any): (Json.Value) | (nil, Refusa
   return cacheable(self, fields)
 end
 
-local function call_tool(self: State, params: any, call: McpServer.Call, inputs: Inputs): (Json.Value) | (nil, Refusal)
+--- The tool `name`, false where there is none.
+local function tool_named(self: State, name: string): Tool | false
+  local t = self.by_tool[name]
+  return if t ~= nil then t else false end
+end
+
+--- Runs the tool that `params` name: `found`, where the transport has looked it up for its checks (false: there was
+--- none), so the tool that runs is the one they were made of.
+local function call_tool(self: State, params: any, call: McpServer.Call, inputs: Inputs,
+                         found?: Tool | false): (Json.Value) | (nil, Refusal)
   local p, why = CALL_PARAMS:into(params)
   if p == nil then return nil, refusal(Mcp.INVALID_PARAMS, "tools/call: " .. tostring(why)) end
-  local t = self.by_tool[p.name]
-  if t == nil then
+  local t = if found ~= nil then found else tool_named(self, p.name) end
+  if t == false then
     return nil, refusal(Mcp.INVALID_PARAMS, "no such tool: " .. Json.quote(p.name))
   end
-  local arguments: {string: Json.Value} = {}
-  if p.arguments ~= nil then
-    local a, awhy = Json.to_object(p.arguments)
-    if a == nil or Json.is_array(p.arguments) then
-      return nil, refusal(Mcp.INVALID_PARAMS, "tools/call: arguments must be an object" .. (if a == nil then ": " .. tostring(awhy) else "" end))
-    end
-    arguments = a
-  end
-  local held, unheld = assert(self.inputs[p.name]):check(arguments)
+  local arguments, misfit = arguments_of(params)
+  if arguments == nil then return nil, misfit end
+  local held, unheld = t.input:check(arguments)
   if not held then
     return result(self, McpJson.tool_result(Mcp.result({ "the arguments do not hold to the tool's inputSchema: " .. tostring(unheld) }, { failed = true })))
   end
   local answered: Mcp.ToolResult? = nil
   local failure: Failure? = nil
   local ok, trouble = traced(function()
-    local value, failed = t.call(arguments, call)
+    local value, failed = t.spec.call(arguments, call)
     answered, failure = value, failed
   end)
   if not ok then
@@ -1035,7 +1074,7 @@ local function call_tool(self: State, params: any, call: McpServer.Call, inputs:
   if done == nil then
     done = Mcp.result({ if failure ~= nil then tostring(failure) else "the tool failed" end }, { failed = true })
   end
-  local output = self.outputs[p.name]
+  local output = t.output
   if output ~= nil and done.isError ~= true then
     local structured = done.structuredContent
     if structured == nil then
@@ -1257,6 +1296,9 @@ local record Flight
   principal?: string
   --- What the request's access token grants, over a resource server.
   grant?: McpServer.Grant
+  --- The tool a `tools/call` runs, as the transport found it for its checks, or false where there is none; nil over
+  --- a transport that checks nothing of a tool.
+  tool?: Tool | false
 end
 
 --- Whether `n` is a number JSON can hold: not NaN, not infinite.
@@ -1416,32 +1458,31 @@ local function dispatch(self: State, method: string, params: any, flight: Flight
   local meta, wrong = meta_of(params)
   if meta == nil then return nil, wrong end
   flight.token = meta.progress_token
-  local retry, _ = RETRY_PARAMS:into(params)
+  local retry, unread = RETRY_PARAMS:into(params)
+  if retry == nil then
+    return nil, refusal(Mcp.INVALID_PARAMS, method .. ": " .. tostring(unread))
+  end
+  local name, unnamed = named_of(method, params)
+  if name == nil then return nil, unnamed end
   local given: {string: Json.Value} = {}
   local state: string? = nil
   local may_ask = method == "tools/call" or method == "prompts/get" or method == "resources/read"
-  -- The state is bound to the request it was kept for: its method, what it names (by the field the method reads),
-  -- its arguments, and who asks.
-  local named = ""
+  -- The state is bound to the request it was kept for: its method, what it names, its arguments, and who asks.
   local digest = ""
-  if retry ~= nil then
-    local field = if method == "resources/read" then retry.uri else retry.name end
-    named = field or ""
-    if retry.arguments ~= nil then
-      local value, _ = Json.to_value(retry.arguments)
-      local text: string? = nil
-      if value ~= nil then
-        local encoded, _ = Json.encode(value)
-        if encoded ~= nil then
-          local canonical, _ = Json.canonical(encoded)
-          text = canonical
-        end
+  if retry.arguments ~= nil then
+    local value, _ = Json.to_value(retry.arguments)
+    local text: string? = nil
+    if value ~= nil then
+      local encoded, _ = Json.encode(value)
+      if encoded ~= nil then
+        local canonical, _ = Json.canonical(encoded)
+        text = canonical
       end
-      digest = Hash.sha256(text or "")
     end
+    digest = Hash.sha256(text or "")
   end
-  local context = method .. "\0" .. Hash.sha256(named) .. Hash.sha256(flight.principal or "") .. digest
-  if may_ask and retry ~= nil then
+  local context = method .. "\0" .. Hash.sha256(if name ~= false then name else "" end) .. Hash.sha256(flight.principal or "") .. digest
+  if may_ask then
     local raw = retry.inputResponses
     if raw ~= nil then
       local answers, _ = Json.to_object(raw)
@@ -1481,7 +1522,7 @@ local function dispatch(self: State, method: string, params: any, flight: Flight
   if method == "server/discover" then return discover(self) end
   if method == "tools/list" and has_tools(self) then return list_tools(self, params) end
   if method == "tools/call" and has_tools(self) then
-    return call_tool(self, params, call, inputs)
+    return call_tool(self, params, call, inputs, flight.tool)
   end
   local resources = has_resources(self)
   if method == "resources/list" and resources then return list_resources(self, params) end
@@ -1791,72 +1832,62 @@ local function accepts(accept: string?, want: string): boolean
   return taken
 end
 
---- What the body of a request names that a header must agree with.
-local record Named
-  name?: string
-  uri?: string
-  _meta: any
-  arguments: any
+--- The refusal of a request whose headers disagree with its body, for `why`.
+local function disagrees(why: string): Refusal
+  return refusal(Mcp.HEADER_MISMATCH, why)
 end
 
-local NAMED <const>: Shape.Typed<Named> = Shape.record_of("Named")
-
---- Why the headers of `req` disagree with `message`, its body, or "".
-local function mismatch(self: State, req: HttpServer.Request, message: wire.Message): string
+--- The refusal of the request `req` where its headers disagree with `message`, its body, or where the body cannot be
+--- read to compare them; nil where they agree. `tool` is the tool a `tools/call` runs, false where there is none.
+local function mismatch(req: HttpServer.Request, message: wire.Message, tool: Tool | false): Refusal?
   local method = message.method or ""
   local header_method = req.headers["mcp-method"]
-  if header_method == nil then return "the request has no Mcp-Method header" end
+  if header_method == nil then return disagrees("the request has no Mcp-Method header") end
   if header_method ~= method then
-    return "Header mismatch: Mcp-Method header value " .. Json.quote(header_method) .. " does not match body value " .. Json.quote(method)
+    return disagrees("Header mismatch: Mcp-Method header value " .. Json.quote(header_method) .. " does not match body value " .. Json.quote(method))
   end
-  local named, _ = NAMED:into(message.params)
+  local params, _ = PARAMS:into(message.params)
   local version = req.headers["mcp-protocol-version"]
   local said: string? = nil
-  if named ~= nil and named._meta ~= nil then
-    local meta, _ = Json.to_object(named._meta)
+  if params ~= nil and params._meta ~= nil then
+    local meta, _ = Json.to_object(params._meta)
     if meta ~= nil then
       local v = meta[META_VERSION]
       if v is string then said = v end
     end
   end
   if said ~= nil and version ~= said then
-    return "Header mismatch: MCP-Protocol-Version header value " .. Json.quote(version or "") .. " does not match body value " .. Json.quote(said)
+    return disagrees("Header mismatch: MCP-Protocol-Version header value " .. Json.quote(version or "") .. " does not match body value " .. Json.quote(said))
   end
-  local body_name: string? = nil
-  if method == "tools/call" or method == "prompts/get" then
-    body_name = if named ~= nil then named.name else nil end
-  elseif method == "resources/read" then
-    body_name = if named ~= nil then named.uri else nil end
-  end
-  if body_name ~= nil then
+  local body_name, unnamed = named_of(method, message.params)
+  if body_name == nil then return unnamed end
+  if body_name ~= false then
     local header_name = req.headers["mcp-name"]
-    if header_name == nil then return "the request has no Mcp-Name header" end
+    if header_name == nil then return disagrees("the request has no Mcp-Name header") end
     local decoded = Mcp.header_read(header_name)
     if decoded ~= body_name then
-      return "Header mismatch: Mcp-Name header value does not match body value " .. Json.quote(body_name)
+      return disagrees("Header mismatch: Mcp-Name header value does not match body value " .. Json.quote(body_name))
     end
   end
-  if method == "tools/call" and body_name ~= nil and named ~= nil then
-    local tool_mirrors = self.mirrors[body_name]
-    local arguments: {string: Json.Value} = {}
-    if named.arguments ~= nil then
-      local a, _ = Json.to_object(named.arguments)
-      if a ~= nil then arguments = a end
-    end
-    for _, m in ipairs(tool_mirrors or {}) do
+  if tool ~= false then
+    local arguments, misfit = arguments_of(message.params)
+    if arguments == nil then return misfit end
+    for _, m in ipairs(tool.mirrors) do
       local field = "mcp-param-" .. m.header:lower()
       local value, bad = Mcp.mirror_value(arguments, m.path)
       if value == nil then
-        return "argument " .. table.concat(m.path, ".") .. ": " .. tostring(bad)
+        return disagrees("argument " .. table.concat(m.path, ".") .. ": " .. tostring(bad))
       end
       local header = req.headers[field]
       if value == false and header ~= nil then
         -- Stricter than the protocol asks: a header the server acts on no
         -- value of is one an intermediary may route by all the same.
-        return "Header mismatch: Mcp-Param-" .. m.header .. " is sent for an argument the body does not hold"
+        return disagrees("Header mismatch: Mcp-Param-" .. m.header .. " is sent for an argument the body does not hold")
       end
       if value is string then
-        if header == nil then return "the request has no Mcp-Param-" .. m.header .. " header" end
+        if header == nil then
+          return disagrees("the request has no Mcp-Param-" .. m.header .. " header")
+        end
         local decoded = Mcp.header_read(header)
         local same = decoded == value
         if not same and decoded ~= nil and value:find("^%-?%d+$") ~= nil then
@@ -1866,12 +1897,12 @@ local function mismatch(self: State, req: HttpServer.Request, message: wire.Mess
           same = whole ~= nil and math.tointeger(tonumber(whole)) == math.tointeger(tonumber(value))
         end
         if not same then
-          return "Header mismatch: Mcp-Param-" .. m.header .. " header value does not match body value"
+          return disagrees("Header mismatch: Mcp-Param-" .. m.header .. " header value does not match body value")
         end
       end
     end
   end
-  return ""
+  return nil
 end
 
 --- Whether `origin`, an `Origin` header, is in `allowed`, a set of origins
@@ -1966,10 +1997,9 @@ local class EventReader is Stream.Reader
 end
 
 --- `message` with its response sent as an event stream, its handler in a task of its own.
-local function streamed(self: State, message: wire.Message, req: HttpServer.Request, principal: string,
-                        grant?: McpServer.Grant): HttpServer.Reply
+local function streamed(self: State, message: wire.Message, req: HttpServer.Request, flight: Flight): HttpServer.Reply
   local notifier = Poll.notifier()
-  local flight: Flight = { done = false, cancelled = false, principal = principal, grant = grant }
+  local grant = flight.grant
   local expires = if grant ~= nil then grant.expires else nil end
   local body: EventReader = { notifier = notifier, flight = flight, queue = {}, head = 1, tail = 1, finished = false,
     latest = nil, answer = nil, task = nil, skip = nil,
@@ -2092,6 +2122,12 @@ local function holds(oauth: McpServer.OAuth, granted: {string}, needed: string):
   return false
 end
 
+--- The reply that refuses the request `message` with `why`.
+local function refused_request(message: wire.Message, why: Refusal): HttpServer.Reply
+  return { status = status_of(why.code), headers = { ["Content-Type"] = "application/json" },
+    body = wire.error(message.id, why.code, why.message, why.data) }
+end
+
 --- The handler [`McpServer.Instance.handler`] returns.
 local function handler(self: State, spec: McpServer.HttpSpec): function(HttpServer.Request): HttpServer.Reply
   local path = spec.path or "/mcp"
@@ -2153,34 +2189,36 @@ local function handler(self: State, spec: McpServer.HttpSpec): function(HttpServ
     end
     local message, bad = wire.message(text)
     if message == nil then return refused(400, bad.code or Mcp.INVALID_REQUEST, bad.message) end
+    -- Looked up once: no other tool than the one checked here runs, whatever an update does meanwhile.
+    local tool: Tool | false = false
     if message.method ~= nil and message.id ~= nil and message.method ~= "initialize" then
       if req.headers["mcp-protocol-version"] == nil then
         return { status = 400, headers = { ["Content-Type"] = "application/json" },
           body = wire.error(message.id, Mcp.HEADER_MISMATCH, "the request has no MCP-Protocol-Version header") }
       end
+      if message.method == "tools/call" then
+        local name, unnamed = named_of("tools/call", message.params)
+        if name == nil then return refused_request(message, unnamed) end
+        if name ~= false then tool = tool_named(self, name) end
+      end
       -- The headers are checked before the _meta's version is, so a version the server does not speak, named
       -- otherwise in the header, is a mismatch.
       local p, _ = PARAMS:into(message.params)
       if p ~= nil and p._meta ~= nil then
-        local wrong = mismatch(self, req, message)
-        if wrong ~= "" then
-          return { status = 400, headers = { ["Content-Type"] = "application/json" },
-            body = wire.error(message.id, Mcp.HEADER_MISMATCH, wrong) }
-        end
+        local wrong = mismatch(req, message, tool)
+        if wrong ~= nil then return refused_request(message, wrong) end
       end
     end
-    if resource ~= nil and grant ~= nil and message.method == "tools/call" then
-      -- Every scope the tool needs, named at once, so one authorization gets them all.
-      local named, _ = NAMED:into(message.params)
-      local tool = if named ~= nil and named.name ~= nil then self.by_tool[named.name] else nil end
-      local none: {string} = {}
-      local needs = if tool ~= nil then tool.scopes or none else none end
+    if resource ~= nil and tool ~= false then
+      local granted = assert(grant).scopes
+      local needs = tool.spec.scopes or {}
       for _, needed in ipairs(needs) do
-        if not holds(resource.oauth, grant.scopes, needed) then
-          -- Asked for with those granted, so the token that comes back does not lose them.
+        if not holds(resource.oauth, granted, needed) then
+          -- Every scope the tool needs, named at once, so one authorization gets them all; asked for with those
+          -- granted, so the token that comes back does not lose them.
           local wanted: mut {string} = {}
           local seen: mut {string: boolean} = {}
-          for _, list in ipairs({ grant.scopes, needs }) do
+          for _, list in ipairs({ granted, needs }) do
             for _, each in ipairs(list) do
               if seen[each] == nil and is_scope(each) then
                 seen[each] = true
@@ -2189,19 +2227,20 @@ local function handler(self: State, spec: McpServer.HttpSpec): function(HttpServ
             end
           end
           return challenge(resource, 403, "insufficient_scope", wanted,
-            "Forbidden: the tool " .. tostring(assert(named).name) .. " needs the scopes " .. table.concat(needs, " "))
+            "Forbidden: the tool " .. tool.spec.tool.name .. " needs the scopes " .. table.concat(needs, " "))
         end
       end
     end
-    local principal = principal_of(req, grant)
+    local flight: Flight = { done = false, cancelled = false, principal = principal_of(req, grant), grant = grant,
+      tool = tool }
     if message.method ~= nil and message.id ~= nil and names(req.headers["accept"], "text/event-stream") and
         Poll.in_task() then
       local meta, _ = meta_of(message.params)
       if meta ~= nil and (meta.progress_token ~= nil or message.method == "subscriptions/listen") then
-        return streamed(self, message, req, principal, grant)
+        return streamed(self, message, req, flight)
       end
     end
-    local said = answer_message(self, message, req, { done = false, cancelled = false, principal = principal, grant = grant })
+    local said = answer_message(self, message, req, flight)
     if said.body == nil then return { status = said.status } end
     return { status = said.status, headers = { ["Content-Type"] = "application/json" }, body = said.body }
   end
@@ -2366,8 +2405,7 @@ local class Running is McpServer.Instance
       state_ttl_ns = spec.state_ttl_ns,
     }
     local fresh = state_of(next_spec)
-    old.spec, old.tools, old.by_tool, old.mirrors = fresh.spec, fresh.tools, fresh.by_tool, fresh.mirrors
-    old.inputs, old.outputs = fresh.inputs, fresh.outputs
+    old.spec, old.tools, old.by_tool = fresh.spec, fresh.tools, fresh.by_tool
     old.resources, old.by_uri, old.templates = fresh.resources, fresh.by_uri, fresh.templates
     old.prompts, old.by_prompt = fresh.prompts, fresh.by_prompt
     if changes.tools ~= nil then
