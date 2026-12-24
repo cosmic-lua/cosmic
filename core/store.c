@@ -948,16 +948,14 @@ static int store_bytecode (lua_State *L) {
       if (cosmic_stored_chunk(stored, stored_len)) return cosmic_succeeded(L);
       const char *why = inflate_top(L, db);
       if (why != NULL) {
-        lua_pushnil(L);
         lua_pushfstring(L, "the bytecode of '%s': %s", name, why);
-        return 2;
+        return cosmic_refused_from_top(L);
       }
       return cosmic_succeeded(L);
     }
   }
-  lua_pushnil(L);
   lua_pushfstring(L, "no module '%s' in the store", name);
-  return 2;
+  return cosmic_refused_from_top(L);
 }
 
 /* One module's Teal source, or a declaration's, from the database
@@ -980,24 +978,21 @@ static int store_source (lua_State *L) {
        * the store carries without its text (a pure test store). */
       if (lua_rawlen(L, -1) == 0) {
         lua_pop(L, 1);
-        lua_pushnil(L);
         lua_pushfstring(L, "the source of '%s' is withheld: the store carries "
                         "the module without its source; a test that reads it "
                         "declares `Test.policy { store_text = true }`", name);
-        return 2;
+        return cosmic_refused_from_top(L);
       }
       const char *why = inflate_top(L, db);
       if (why != NULL) {
-        lua_pushnil(L);
         lua_pushfstring(L, "the source of '%s' in the binary: %s", name, why);
-        return 2;
+        return cosmic_refused_from_top(L);
       }
       return cosmic_succeeded(L);
     }
   }
-  lua_pushnil(L);
   lua_pushfstring(L, "no module '%s' in the binary", name);
-  return 2;
+  return cosmic_refused_from_top(L);
 }
 
 /* Pushes one database's meta value and returns 1, or pushes nothing and
@@ -1234,9 +1229,8 @@ static int zones_failed (lua_State *L, sqlite3 *db, int rc) {
   if (out_of_memory(rc)) {
     return luaL_error(L, "not enough memory");
   }
-  lua_pushnil(L);
   lua_pushfstring(L, "the binary's zones: %s", sqlite3_errmsg(db));
-  return 2;
+  return cosmic_refused_from_top(L);
 }
 
 /* The names the binary's own `imports` table records the module `name`
@@ -1247,11 +1241,7 @@ static int zones_failed (lua_State *L, sqlite3 *db, int rc) {
 static int store_requires (lua_State *L) {
   const char *name = luaL_checkstring(L, 1);
   sqlite3 *db = binary_database(L, lua_upvalueindex(1));
-  if (db == NULL) {
-    lua_pushnil(L);
-    lua_pushliteral(L, "the running binary has no database");
-    return 2;
-  }
+  if (db == NULL) return cosmic_refused(L, "the running binary has no database");
   /* What a module requires follows from its source: a read of it. */
   observe(name);
   struct cosmic_guard *guard = cosmic_guard_push(L, release_statement);
@@ -1296,11 +1286,7 @@ static int store_requires (lua_State *L) {
 static int store_zoneinfo (lua_State *L) {
   const char *name = luaL_checkstring(L, 1);
   sqlite3 *db = binary_database(L, lua_upvalueindex(1));
-  if (db == NULL) {
-    lua_pushnil(L);
-    lua_pushliteral(L, "the running binary has no database");
-    return 2;
-  }
+  if (db == NULL) return cosmic_refused(L, "the running binary has no database");
   struct cosmic_guard *guard = cosmic_guard_push(L, release_statement);
   sqlite3_stmt *stmt = NULL;
   int rc = sqlite3_prepare_v2(db, "SELECT data FROM main.zoneinfo WHERE name = ?1",
@@ -1311,9 +1297,8 @@ static int store_zoneinfo (lua_State *L) {
     rc = sqlite3_step(stmt);
   }
   if (rc == SQLITE_DONE) {
-    lua_pushnil(L);
     lua_pushfstring(L, "the binary carries no zone %s", name);
-    return 2;
+    return cosmic_refused_from_top(L);
   }
   if (rc != SQLITE_ROW) {
     return zones_failed(L, db, rc);
@@ -1331,11 +1316,7 @@ static int store_zoneinfo (lua_State *L) {
  * nil and why when the query failed: as [`store_zoneinfo`], no handle. */
 static int store_zone_names (lua_State *L) {
   sqlite3 *db = binary_database(L, lua_upvalueindex(1));
-  if (db == NULL) {
-    lua_pushnil(L);
-    lua_pushliteral(L, "the running binary has no database");
-    return 2;
-  }
+  if (db == NULL) return cosmic_refused(L, "the running binary has no database");
   struct cosmic_guard *guard = cosmic_guard_push(L, release_statement);
   sqlite3_stmt *stmt = NULL;
   int rc = sqlite3_prepare_v2(db, "SELECT name FROM main.zoneinfo", -1, &stmt,
@@ -1368,27 +1349,18 @@ static int store_zone_names (lua_State *L) {
 static int store_trusted_prefix (lua_State *L) {
   const struct cosmic_artifact *artifact =
       lua_touserdata(L, lua_upvalueindex(1));
-  if (artifact == NULL || artifact->fd < 0) {
-    lua_pushnil(L);
-    lua_pushliteral(L, "no retained portable artifact");
-    return 2;
-  }
-  if (artifact->host) {
-    lua_pushnil(L);
-    lua_pushliteral(L, "a host program or a core run against a database "
-                       "carries only its own core, not the portable prefix "
-                       "a portable program is made from: build with --host "
-                       "for a program of this host, or with a portable cosmic "
-                       "(a release, or bin/cosmic in cosmic's checkout) for "
-                       "one that runs on every system");
-    return 2;
-  }
+  if (artifact == NULL || artifact->fd < 0)
+    return cosmic_refused(L, "no retained portable artifact");
+  if (artifact->host)
+    return cosmic_refused(L, "a host program or a core run against a database "
+                             "carries only its own core, not the portable prefix "
+                             "a portable program is made from: build with --host "
+                             "for a program of this host, or with a portable cosmic "
+                             "(a release, or bin/cosmic in cosmic's checkout) for "
+                             "one that runs on every system");
   uint64_t length = artifact->portable.prefix_length;
-  if (length > (uint64_t)SIZE_MAX) {
-    lua_pushnil(L);
-    lua_pushliteral(L, "retained portable prefix is too large");
-    return 2;
-  }
+  if (length > (uint64_t)SIZE_MAX)
+    return cosmic_refused(L, "retained portable prefix is too large");
   /* Startup binds the executing cached core to its manifest identity. Prefix
    * reuse has a stronger requirement: every stored range (core or decoder
    * stub, raw or compressed) will be copied into a future artifact, so verify
@@ -1400,11 +1372,9 @@ static int store_trusted_prefix (lua_State *L) {
     if (!cosmic_sha256_range_matches(artifact->fd, entry->offset,
                                      entry->stored_length,
                                      entry->stored_sha256)) {
-      lua_pushnil(L);
-      lua_pushfstring(L,
-                      "retained portable range %d digest differs from manifest",
+      lua_pushfstring(L, "retained portable range %d digest differs from manifest",
                       (int)i + 1);
-      return 2;
+      return cosmic_refused_from_top(L);
     }
   }
   luaL_Buffer buffer;
@@ -1412,9 +1382,7 @@ static int store_trusted_prefix (lua_State *L) {
   if (!cosmic_artifact_read(artifact, bytes, (size_t)length, 0)) {
     luaL_pushresultsize(&buffer, 0);
     lua_pop(L, 1);
-    lua_pushnil(L);
-    lua_pushliteral(L, "retained portable prefix cannot be read");
-    return 2;
+    return cosmic_refused(L, "retained portable prefix cannot be read");
   }
   luaL_pushresultsize(&buffer, (size_t)length);
   return cosmic_succeeded(L);
@@ -1448,22 +1416,12 @@ static bool read_running_core (const struct cosmic_portable_entry *entry,
 static int store_trusted_core (lua_State *L) {
   struct cosmic_artifact *artifact =
       lua_touserdata(L, lua_upvalueindex(1));
-  if (artifact == NULL || artifact->fd < 0) {
-    lua_pushnil(L);
-    lua_pushliteral(L, "no retained artifact to take a core from");
-    return 2;
-  }
+  if (artifact == NULL || artifact->fd < 0)
+    return cosmic_refused(L, "no retained artifact to take a core from");
   const struct cosmic_portable_entry *entry = &artifact->portable.selected;
-  if (entry->length > (uint64_t)SIZE_MAX) {
-    lua_pushnil(L);
-    lua_pushliteral(L, "running core is too large");
-    return 2;
-  }
-  if (!cosmic_artifact_core_matches(artifact)) {
-    lua_pushnil(L);
-    lua_pushliteral(L, "running core's digest differs from its manifest");
-    return 2;
-  }
+  if (entry->length > (uint64_t)SIZE_MAX) return cosmic_refused(L, "running core is too large");
+  if (!cosmic_artifact_core_matches(artifact))
+    return cosmic_refused(L, "running core's digest differs from its manifest");
   bool stored_raw = entry->codec == COSMIC_PORTABLE_CODEC_RAW;
   lua_createtable(L, 0, 4);
   luaL_Buffer buffer;
@@ -1473,9 +1431,7 @@ static int store_trusted_core (lua_State *L) {
                  : !read_running_core(entry, bytes)) {
     luaL_pushresultsize(&buffer, 0);
     lua_pop(L, 2);
-    lua_pushnil(L);
-    lua_pushliteral(L, "running core cannot be read");
-    return 2;
+    return cosmic_refused(L, "running core cannot be read");
   }
   if (!stored_raw) {
     unsigned char digest[COSMIC_DIGEST_MAX];
@@ -1486,9 +1442,7 @@ static int store_trusted_core (lua_State *L) {
         memcmp(digest, entry->sha256, COSMIC_PORTABLE_SHA256_LENGTH) != 0) {
       luaL_pushresultsize(&buffer, 0);
       lua_pop(L, 2);
-      lua_pushnil(L);
-      lua_pushliteral(L, "running core's digest differs from its manifest");
-      return 2;
+      return cosmic_refused(L, "running core's digest differs from its manifest");
     }
   }
   luaL_pushresultsize(&buffer, (size_t)entry->length);
@@ -1515,27 +1469,19 @@ static int store_trusted_core (lua_State *L) {
 static int store_trusted_database (lua_State *L) {
   const struct cosmic_artifact *artifact =
       lua_touserdata(L, lua_upvalueindex(1));
-  if (artifact == NULL || artifact->fd < 0 || artifact->split) {
-    lua_pushnil(L);
-    lua_pushliteral(L, "no retained artifact to take a database from");
-    return 2;
-  }
+  if (artifact == NULL || artifact->fd < 0 || artifact->split)
+    return cosmic_refused(L, "no retained artifact to take a database from");
   cosmic_store_observe_all("the program's database read whole");
   uint64_t length = artifact->portable.database_length;
-  if (length == 0 || length > (uint64_t)SIZE_MAX) {
-    lua_pushnil(L);
-    lua_pushliteral(L, "the retained artifact's database is empty or too large");
-    return 2;
-  }
+  if (length == 0 || length > (uint64_t)SIZE_MAX)
+    return cosmic_refused(L, "the retained artifact's database is empty or too large");
   luaL_Buffer buffer;
   char *bytes = luaL_buffinitsize(L, &buffer, (size_t)length);
   if (!cosmic_artifact_read(artifact, bytes, (size_t)length,
                             artifact->portable.database_offset)) {
     luaL_pushresultsize(&buffer, 0);
     lua_pop(L, 1);
-    lua_pushnil(L);
-    lua_pushliteral(L, "the retained artifact's database cannot be read");
-    return 2;
+    return cosmic_refused(L, "the retained artifact's database cannot be read");
   }
   luaL_pushresultsize(&buffer, (size_t)length);
   return cosmic_succeeded(L);
@@ -1572,15 +1518,10 @@ static int store_trusted_file (lua_State *L) {
   struct stat st;
   if (artifact == NULL || artifact->fd < 0 || artifact->split || fstat(artifact->fd, &st) != 0 ||
       !S_ISREG(st.st_mode)) {
-    lua_pushnil(L);
-    lua_pushliteral(L, "no retained artifact to read the file of");
-    return 2;
+    return cosmic_refused(L, "no retained artifact to read the file of");
   }
-  if (st.st_size < 0 || (uint64_t)st.st_size > (uint64_t)SIZE_MAX) {
-    lua_pushnil(L);
-    lua_pushliteral(L, "the retained artifact is too large");
-    return 2;
-  }
+  if (st.st_size < 0 || (uint64_t)st.st_size > (uint64_t)SIZE_MAX)
+    return cosmic_refused(L, "the retained artifact is too large");
   /* As `stat` shows the file, from the descriptor itself, so a file
    * renamed over the program's path since startup is not what is
    * described. */
@@ -1592,9 +1533,7 @@ static int store_trusted_file (lua_State *L) {
     if (!cosmic_read_at(artifact->fd, bytes, (size_t)st.st_size, 0)) {
       luaL_pushresultsize(&buffer, 0);
       lua_pop(L, 2);
-      lua_pushnil(L);
-      lua_pushliteral(L, "the retained artifact cannot be read");
-      return 2;
+      return cosmic_refused(L, "the retained artifact cannot be read");
     }
     luaL_pushresultsize(&buffer, (size_t)st.st_size);
     lua_setfield(L, -2, "bytes");
@@ -1607,9 +1546,7 @@ static int store_trusted_file (lua_State *L) {
     char hex[2 * COSMIC_SHA256_LENGTH + 1];
     if (!cosmic_sha256_range(artifact->fd, 0, (uint64_t)st.st_size, digest)) {
       lua_pop(L, 1);
-      lua_pushnil(L);
-      lua_pushliteral(L, "the retained artifact cannot be hashed");
-      return 2;
+      return cosmic_refused(L, "the retained artifact cannot be hashed");
     }
     /* A file written while it was hashed may hash to a mix of old and
      * new bytes: it is no digest of the file this describes. */
@@ -1622,9 +1559,7 @@ static int store_trusted_file (lua_State *L) {
     }
     if (!unchanged) {
       lua_pop(L, 1);
-      lua_pushnil(L);
-      lua_pushliteral(L, "the retained artifact changed while it was hashed");
-      return 2;
+      return cosmic_refused(L, "the retained artifact changed while it was hashed");
     }
     cosmic_hex(hex, digest, COSMIC_SHA256_LENGTH);
     lua_pushstring(L, hex);

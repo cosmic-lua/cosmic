@@ -16,6 +16,7 @@
 
 #include "bytes.h"
 #include "errnos.h"
+#include "fail.h"
 #include "lauxlib.h"
 #include "retry.h"
 #include "sqlite.h"
@@ -418,21 +419,18 @@ static int csv_encode (lua_State *L) {
   lua_settop(L, 3);
   for (lua_Integer i = 1; lua_rawgeti(L, 1, i) != LUA_TNIL; i++) {
     if (!lua_istable(L, 4)) {
-      lua_pushnil(L);
       lua_pushfstring(L, "record %I is a %s, not a list of fields", i, luaL_typename(L, 4));
-      return 2;
+      return cosmic_refused_from_top(L);
     }
     lua_Integer count = (lua_Integer)lua_rawlen(L, 4);
     if (count == 0) {
-      lua_pushnil(L);
       lua_pushfstring(L, "record %I has no fields, which CSV cannot hold", i);
-      return 2;
+      return cosmic_refused_from_top(L);
     }
     for (lua_Integer k = 1; k <= count; k++) {
       if (lua_rawgeti(L, 4, k) != LUA_TSTRING) {
-        lua_pushnil(L);
         lua_pushfstring(L, "record %I, field %I is a %s, not a string", i, k, luaL_typename(L, 5));
-        return 2;
+        return cosmic_refused_from_top(L);
       }
       size_t size = 0;
       const char *field = lua_tolstring(L, 5, &size);
