@@ -21,6 +21,15 @@ function fuzz_fixture.draws(src: Fuzz.Source): string
   return table.concat(out, " ")
 end
 
+--- `count` arbitrary bytes, for a field of a fixed size.
+function fuzz_fixture.exactly(src: Fuzz.Source, count: integer): string
+  local out: mut {string} = {}
+  for i = 1, count do
+    out[i] = string.char(src:int(0, 255))
+  end
+  return table.concat(out)
+end
+
 --- The report [`Fuzz.run`] raises for `p`, which must fail.
 function fuzz_fixture.report(p: Fuzz.Property): string
   local ok, err = pcall(Fuzz.run, p)
