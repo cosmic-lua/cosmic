@@ -1,5 +1,4 @@
 local Env = require("cosmic.env")
-local Fs = require("cosmic.fs")
 local Proc = require("cosmic.proc")
 local Store = require("cosmic.store")
 local sys = require("cosmic.sys")
@@ -24,6 +23,6 @@ return function(argv: {string}): integer
     end
     error(tostring(Proc.exec({ artifact, script, first, second, "reenter" }, { env = environment })))
   end
-  assert(Fs.put(Fs.stdout, "script " .. first .. " " .. second .. "\n"))
+  print("script " .. first .. " " .. second)
   return 0
 end

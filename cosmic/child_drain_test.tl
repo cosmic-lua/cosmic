@@ -60,7 +60,7 @@ local function finish(h: Child.Handle, opts: Child.DrainOptions): integer
 end
 
 local function test_prefix_reader_and_repeated_drain_do_not_replay()
-  local h <close> = start('assert(require("cosmic.fs").put(1, "abcdefghij"))')
+  local h <close> = start('assert(require("cosmic.fs").stdout:write("abcdefghij"))')
   assert(Test.chunk(assert(h.stdout_stream), 3) == "abc")
   local out = Stream.collect()
   assert(finish(h, options(out, 2)) == 7)
@@ -72,7 +72,7 @@ end
 local function test_both_streams_are_fair_under_small_repeated_budgets()
   local h <close> = start([[
 local Fs = require("cosmic.fs")
-for _ = 1, 256 do assert(Fs.put(1, "abcd")) assert(Fs.put(2, "WXYZ")) end]],
+for _ = 1, 256 do assert(Fs.stdout:write("abcd")) assert(Fs.stderr:write("WXYZ")) end]],
     { timeout_ns = Child.FOREVER, stdout = "stream", stderr = "stream", capture_limit = 17 })
   local out, err = Stream.collect(), Stream.collect()
   local opts = { ...options(out, 3), stderr = err }
@@ -83,7 +83,7 @@ for _ = 1, 256 do assert(Fs.put(1, "abcd")) assert(Fs.put(2, "WXYZ")) end]],
 end
 
 local function test_wait_then_drain_prefers_known_eof_to_exact_limit()
-  local h <close> = start('assert(require("cosmic.fs").put(1, "abcd"))')
+  local h <close> = start('assert(require("cosmic.fs").stdout:write("abcd"))')
   assert(assert(h:wait()).ok)
   local out = Stream.collect()
   local got = h:drain(options(out, 4))
@@ -92,7 +92,7 @@ local function test_wait_then_drain_prefers_known_eof_to_exact_limit()
 end
 
 local function test_zero_timeout_copies_one_round_without_waiting()
-  local h <close> = start('assert(require("cosmic.fs").put(1, string.rep("x", 131072)))',
+  local h <close> = start('assert(require("cosmic.fs").stdout:write(string.rep("x", 131072)))',
     { timeout_ns = Child.FOREVER, stdout = "stream", capture_limit = 262144 })
   assert(assert(h:wait()).ok)
   local out = Stream.collect()
@@ -103,7 +103,7 @@ local function test_zero_timeout_copies_one_round_without_waiting()
 end
 
 local function test_deadline_keeps_the_child_running()
-  local h <close> = start('assert(require("cosmic.fs").take(0, 1))',
+  local h <close> = start('local _ = require("cosmic.fs").stdin:read(1)!',
     { timeout_ns = Child.FOREVER, stdin = "stream", stdout = "stream" })
   local got = h:drain(options(Stream.collect(), nil, Clock.ms(10)))
   assert(got ~= nil and got.kind == "timeout" and got.bytes == 0) -- checked: compare_disjoint
@@ -120,9 +120,9 @@ local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local Signal = require("cosmic.signal")
 local guard = assert(Signal.guard())
-assert(Fs.put(1, "ready"))
+assert(Fs.stdout:write("ready"))
 while guard:cancelled() == 0 do local _, _ = Clock.sleep(Clock.ms(1)) end
-assert(Fs.put(1, "last"))
+assert(Fs.stdout:write("last"))
 local released, _ = guard:release()
 assert(released ~= 0)]])
   assert(Test.chunk(assert(h.stdout_stream)) == "ready")
@@ -205,7 +205,7 @@ end
 local function test_a_write_killed_with_nothing_written_leaves_the_stdin_stream()
   local h <close> = start('assert(require("cosmic.clock").sleep(require("cosmic.clock").ms(300))) ' ..
       'local Fs, all = require("cosmic.fs"), "" ' ..
-      'while true do local got = assert(Fs.take(0, 65536)) if got == "" then break end all = all .. got end ' ..
+      'while true do local got = Fs.stdin:read(65536)! if got == false then break end all = all .. got end ' ..
       'assert(all:find("^x+y$"))',
     { timeout_ns = Clock.seconds(20), stdin = "stream" })
   local stdin = assert(h.stdin_stream)
@@ -229,7 +229,7 @@ local function test_a_write_killed_with_nothing_written_leaves_the_stdin_stream(
 end
 
 local function test_invalid_bounds_and_sink_mapping_consume_nothing()
-  local h <close> = start('assert(require("cosmic.fs").put(1, "safe"))')
+  local h <close> = start('assert(require("cosmic.fs").stdout:write("safe"))')
   local out = Stream.collect()
   for _, bad in ipairs({
       { stdout = out, max_bytes = 0, timeout_ns = 0 },
@@ -252,7 +252,7 @@ local function test_explicit_reader_and_handle_close_refuse_drain()
 end
 
 local function test_sink_failure_is_not_replayed_and_borrowed_sink_stays_open()
-  local h <close> = start('assert(require("cosmic.fs").put(1, "abcdef"))')
+  local h <close> = start('assert(require("cosmic.fs").stdout:write("abcdef"))')
   local writes: integer = 0
   local sink = sink_of(function(self: Sink, bytes: string): (true) | (nil, Failure)
     writes = writes + 1
@@ -268,7 +268,7 @@ local function test_sink_failure_is_not_replayed_and_borrowed_sink_stays_open()
 end
 
 local function test_a_parked_reader_refuses_drain_until_its_task_is_killed()
-  local h <close> = start('assert(require("cosmic.fs").take(0, 1))',
+  local h <close> = start('local _ = require("cosmic.fs").stdin:read(1)!',
     { timeout_ns = Child.FOREVER, stdin = "stream", stdout = "stream" })
   Poll.run(function()
     local reader = Poll.spawn(function() local _, _ = assert(h.stdout_stream):read() end)
@@ -280,7 +280,7 @@ local function test_a_parked_reader_refuses_drain_until_its_task_is_killed()
 end
 
 local function test_cooperative_cancel_releases_drain_ownership()
-  local h <close> = start('assert(require("cosmic.fs").take(0, 1))',
+  local h <close> = start('local _ = require("cosmic.fs").stdin:read(1)!',
     { timeout_ns = Child.FOREVER, stdin = "stream", stdout = "stream" })
   Poll.run(function()
     local got: Child.DrainResult? = nil
@@ -295,7 +295,7 @@ local function test_cooperative_cancel_releases_drain_ownership()
 end
 
 local function test_a_new_signal_wakes_a_parked_drain_without_taking_it()
-  local h <close> = start('assert(require("cosmic.fs").take(0, 1))',
+  local h <close> = start('local _ = require("cosmic.fs").stdin:read(1)!',
     { timeout_ns = Child.FOREVER, stdin = "stream", stdout = "stream" })
   local guard = assert(Signal.guard())
   Poll.run(function()
@@ -315,7 +315,7 @@ local function test_a_new_signal_wakes_a_parked_drain_without_taking_it()
 end
 
 local function test_closing_the_captured_guard_under_another_ends_the_wait()
-  local h <close> = start('assert(require("cosmic.fs").take(0, 1))',
+  local h <close> = start('local _ = require("cosmic.fs").stdin:read(1)!',
     { timeout_ns = Child.FOREVER, stdin = "stream", stdout = "stream" })
   local outer = assert(Signal.guard())
   Poll.run(function()
@@ -339,7 +339,7 @@ local function test_closing_the_captured_guard_under_another_ends_the_wait()
 end
 
 local function test_an_explicit_handle_close_wakes_drain_before_cleanup_finishes()
-  local h <close> = start('assert(require("cosmic.fs").take(0, 1))',
+  local h <close> = start('local _ = require("cosmic.fs").stdin:read(1)!',
     { timeout_ns = Child.FOREVER, stdin = "stream", stdout = "stream" })
   Poll.run(function()
     local got: Child.DrainResult? = nil
@@ -353,7 +353,7 @@ local function test_an_explicit_handle_close_wakes_drain_before_cleanup_finishes
 end
 
 local function test_a_parked_drain_refuses_another_read_and_drain()
-  local h <close> = start('assert(require("cosmic.fs").take(0, 1))',
+  local h <close> = start('local _ = require("cosmic.fs").stdin:read(1)!',
     { timeout_ns = Child.FOREVER, stdin = "stream", stdout = "stream" })
   Poll.run(function()
     local task = Poll.spawn(function() h:drain(options(Stream.collect())) end)
@@ -368,7 +368,7 @@ local function test_a_parked_drain_refuses_another_read_and_drain()
 end
 
 local function test_a_raising_sink_closes_inputs_and_releases_ownership()
-  local h <close> = start('assert(require("cosmic.fs").put(1, "abcdef"))')
+  local h <close> = start('assert(require("cosmic.fs").stdout:write("abcdef"))')
   local sink = sink_of(function(_self: Sink, _data: string): (true) | (nil, Failure)
     error("writer raised")
   end)
@@ -379,7 +379,7 @@ local function test_a_raising_sink_closes_inputs_and_releases_ownership()
 end
 
 local function test_killing_a_task_in_a_yielding_sink_releases_ownership()
-  local h <close> = start('assert(require("cosmic.fs").put(1, "abcdef"))')
+  local h <close> = start('assert(require("cosmic.fs").stdout:write("abcdef"))')
   local writing: boolean = false
   local sink = sink_of(function(_self: Sink, _data: string): (true) | (nil, Failure)
     writing = true
@@ -398,7 +398,7 @@ local function test_killing_a_task_in_a_yielding_sink_releases_ownership()
 end
 
 local function test_saved_source_failure_follows_prefix_and_wins_at_exact_limit()
-  local h <close> = start('assert(require("cosmic.fs").put(1, "abcdef"))')
+  local h <close> = start('assert(require("cosmic.fs").stdout:write("abcdef"))')
   local fd = Array.at(assert(h._streams), 1).fd
   local read = sys.read
   local seen: boolean = false
@@ -427,7 +427,7 @@ end
 local function test_merged_stderr_uses_only_stdout_sink()
   local h <close> = start([[
 local Fs = require("cosmic.fs")
-assert(Fs.put(1, "first")) assert(Fs.put(2, "second"))]],
+assert(Fs.stdout:write("first")) assert(Fs.stderr:write("second"))]],
     { timeout_ns = Child.FOREVER, stdout = "stream", stderr = "stdout" })
   local out = Stream.collect()
   assert(finish(h, options(out, 2)) == 11 and out:result() == "firstsecond")
@@ -436,7 +436,7 @@ end
 local function test_eof_does_not_claim_a_still_running_child_finished()
   local h <close> = start([[
 local Fs = require("cosmic.fs")
-assert(Fs.close(1)) assert(Fs.take(0, 1))]],
+assert(Fs.stdout:close()) local _ = Fs.stdin:read(1)!]],
     { timeout_ns = Child.FOREVER, stdin = "stream", stdout = "stream" })
   local got = h:drain(options(Stream.collect()))
   assert(got ~= nil and got.kind == "eof") -- checked: compare_disjoint
@@ -480,7 +480,7 @@ local function test_escaped_writer_is_drained_after_the_leader_exits(tmp: string
   local h <close> = escaped(tmp, [[
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
-local _, _ = Clock.sleep(Clock.ms(50)) assert(Fs.put(1, "late"))]])
+local _, _ = Clock.sleep(Clock.ms(50)) assert(Fs.stdout:write("late"))]])
   local out = Stream.collect()
   assert(finish(h, options(out)) == 4 and out:result() == "late")
   assert(assert(h:wait()).ok)
@@ -496,7 +496,7 @@ local function test_silent_escaped_writer_obeys_deadline_without_ending_child(tm
 end
 
 local function test_a_single_write_never_exceeds_the_chunk_bound()
-  local h <close> = start('assert(require("cosmic.fs").put(1, string.rep("x", 262144)))')
+  local h <close> = start('assert(require("cosmic.fs").stdout:write(string.rep("x", 262144)))')
   local biggest: integer = 0
   local sink = sink_of(function(self: Sink, bytes: string): (true) | (nil, Failure)
     biggest = math.max(biggest, #bytes)
@@ -510,7 +510,7 @@ local function test_shielded_drain_continues_after_task_cancel()
   local h <close> = start([[
 local Fs = require("cosmic.fs")
 
-assert(Fs.take(0, 1)) assert(Fs.put(1, "finished"))]],
+local _ = Fs.stdin:read(1)! assert(Fs.stdout:write("finished"))]],
     { timeout_ns = Child.FOREVER, stdin = "stream", stdout = "stream" })
   Poll.run(function()
     local got: Child.DrainResult? = nil
@@ -529,7 +529,7 @@ end
 
 local function test_tiny_budgets_alternate_when_both_queues_are_ready()
   local h <close> = start([[local Fs = require("cosmic.fs")
-assert(Fs.put(1, "abcd")) assert(Fs.put(2, "WXYZ"))]],
+assert(Fs.stdout:write("abcd")) assert(Fs.stderr:write("WXYZ"))]],
     { timeout_ns = Child.FOREVER, stdout = "stream", stderr = "stream" })
   assert(assert(h:wait()).ok)
   local out, err = Stream.collect(), Stream.collect()
@@ -545,7 +545,7 @@ end
 
 local function test_missing_stdout_sink_cannot_fall_back_to_stderr_sink()
   local h <close> = start([[local Fs = require("cosmic.fs")
-assert(Fs.put(1, "output")) assert(Fs.put(2, "error"))]],
+assert(Fs.stdout:write("output")) assert(Fs.stderr:write("error"))]],
     { timeout_ns = Child.FOREVER, stdout = "stream", stderr = "stream" })
   assert(assert(h:wait()).ok)
   local out, err = Stream.collect(), Stream.collect()
@@ -571,7 +571,7 @@ local function test_reader_abandonment_of_escaped_writer_is_not_drain_eof(tmp: s
 end
 
 local function test_sink_cannot_change_the_calls_validated_bounds()
-  local h <close> = start('assert(require("cosmic.fs").put(1, "abcdefghi"))')
+  local h <close> = start('assert(require("cosmic.fs").stdout:write("abcdefghi"))')
   local sink = sink_of()
   local opts = options(sink, 3)
   sink.on_write = function(self: Sink, bytes: string): (true) | (nil, Failure)

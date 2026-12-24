@@ -15,6 +15,6 @@ return function(argv: {string}): integer
     end
     counter:add(word)
   end
-  local _, _ = Fs.put(Fs.stdout, counter:line() .. "\n")
+  local _, _ = Fs.stdout:write(counter:line() .. "\n")
   return counter.count
 end

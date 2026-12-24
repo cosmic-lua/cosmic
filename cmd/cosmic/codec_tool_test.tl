@@ -53,12 +53,12 @@ local function test_a_failed_standard_output_write_exits_5(tmp: string)
       { "check", "--standalone", "b.tl" },
       { "help" }, { "--version" }, { "agent", "rpc", "--sandbox", "off" },
       { "-e", "return { 1 }" } }) do
-    local full = assert(Fs.open_write("/dev/full")):release()
+    local full = assert(Fs.open_write("/dev/full"))
     local started = Test.cosmic(words, {
-      cwd = tmp, stdout = full, stderr = "capture", input = "abc\n", env = env, timeout_ns = Clock.seconds(30),
+      cwd = tmp, stdout = full.fd, stderr = "capture", input = "abc\n", env = env, timeout_ns = Clock.seconds(30),
     })
     local result = assert(Child.run(started.argv, started.options))
-    assert(Fs.close(full))
+    assert(full:close())
     local line = table.concat(words, " ")
     -- A run that did not pass keeps its code, and says what was lost all the same.
     assert(result.code == (if words[1] == "check" then 1 else 5 end), line .. ": " .. tostring(result.code))

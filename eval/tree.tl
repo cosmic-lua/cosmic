@@ -444,7 +444,7 @@ end
 --- The world as it is.
 function Tree.real(): Tree.World
   local function say(line: string)
-    local _, _ = Fs.put(Fs.stderr, "eval/tree: " .. line .. "\n")
+    local _, _ = Fs.stderr:write("eval/tree: " .. line .. "\n")
   end
   return { env = Env.all(), say = say, claude = Solve.installed, run = function(argv: {string}, cwd: string, env: {string: string}, seconds: integer,
                                                                                 policy?: Sandbox.Policy): Agent.Output

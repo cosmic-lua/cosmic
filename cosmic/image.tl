@@ -13,7 +13,8 @@
 --- held to a limit before memory is taken for it.
 ---
 --- A decoded image is the picture as stored. Colour profiles, gamma, and
---- the orientation a camera writes beside its photo (EXIF) are not applied.
+--- the orientation a camera writes beside its photo (EXIF) are not applied:
+--- [`Image.info`] gives a JPEG's as `orientation`, to turn the pixels by.
 --- Of an animated PNG, the first frame is given, with nothing around it
 --- where it is smaller than the whole.
 
@@ -43,6 +44,15 @@ local record Image
     width: integer
     --- As the width.
     height: integer
+    --- How a viewer turns the stored picture to show it, from a JPEG's
+    --- EXIF: 1 as it is, 2 mirrored left to right, 3 turned by 180 degrees,
+    --- 4 mirrored top to bottom, 5 mirrored left to right, then turned by
+    --- 270 degrees clockwise, 6 turned by 90 degrees clockwise, 7 mirrored
+    --- left to right, then turned by 90 degrees clockwise, 8 turned by 270
+    --- degrees clockwise. From 5 on, the picture shown is `height` wide and
+    --- `width` high. Nil where a JPEG names none of these, and for every
+    --- other format, whose EXIF is not read.
+    orientation?: integer
   end
 
   --- An image as pixels.
@@ -95,31 +105,66 @@ local function format_of(bytes: string): Image.Format?
   return nil
 end
 
---- The size in a JPEG's first frame header, found by walking its segments.
---- Nil where there is none before the image's data or the end. As the
+--- The orientation that `segment`, the data of a JPEG's APP1, names: 1 to 8,
+--- or nil where it is no EXIF, is cut short or names none. EXIF is a TIFF
+--- file's header and its first directory, whose entries take 12 bytes each.
+local function orientation_of(segment: string): integer?
+  if segment:sub(1, 6) ~= "Exif\0\0" then return nil end
+  local tiff = segment:sub(7)
+  local big = tiff:sub(1, 4) == "MM\0\42"
+  if #tiff < 8 or not (big or tiff:sub(1, 4) == "II\42\0") then return nil end
+  local function short(at: integer): integer
+    return (if big then string.unpack(">I2", tiff, at) else string.unpack("<I2", tiff, at) end)
+  end
+  local function long(at: integer): integer
+    return (if big then string.unpack(">I4", tiff, at) else string.unpack("<I4", tiff, at) end)
+  end
+  local directory = long(5) + 1
+  if directory + 1 > #tiff then return nil end
+  for index = 0, short(directory) - 1 do
+    local entry = directory + 2 + index * 12
+    if entry + 11 > #tiff then return nil end
+    if short(entry) == 0x112 then
+      -- One 16-bit number (kind 3), which the entry itself holds.
+      local value = short(entry + 8)
+      local fits = short(entry + 2) == 3 and long(entry + 4) == 1 and value >= 1 and value <= 8
+      return if fits then value else nil end
+    end
+  end
+  return nil
+end
+
+--- The size in a JPEG's first frame header, found by walking its segments,
+--- and the orientation that the EXIF before it names, or nil.
+--- No size where there is none before the image's data or the end. As the
 --- decoder does, it passes over stray bytes between two segments.
-local function jpeg_size(bytes: string): integer?, integer?
+local function jpeg_size(bytes: string): integer?, integer?, integer?
   local at = 3
+  local orientation: integer? = nil
   while true do
     -- A marker is a byte after one or more 255s, and no 0.
     local _, last = bytes:find("\255+", at)
-    if last == nil then return nil, nil end
+    if last == nil then return nil, nil, nil end
     local marker = bytes:byte(last + 1)
-    if marker == nil then return nil, nil end
+    if marker == nil then return nil, nil, nil end
     at = last + 2
     -- SOF0 to SOF15, but for the three among them that are no frame: DHT,
     -- JPG and DAC. The length and the precision come before the size.
     if marker >= 0xc0 and marker <= 0xcf and marker ~= 0xc4 and marker ~= 0xc8 and marker ~= 0xcc then
-      if at + 6 > #bytes then return nil, nil end
+      if at + 6 > #bytes then return nil, nil, nil end
       local height, width = string.unpack(">I2I2", bytes, at + 3)
-      return width, height
+      return width, height, orientation
     end
     -- The image's data or its end.
-    if marker == 0xd9 or marker == 0xda then return nil, nil end
+    if marker == 0xd9 or marker == 0xda then return nil, nil, nil end
     -- Neither a 0 nor a restart marker has a length.
     if marker ~= 0 and (marker < 0xd0 or marker > 0xd7) then
-      if at + 1 > #bytes then return nil, nil end
-      at = at + math.max(2, (string.unpack(">I2", bytes, at)))
+      if at + 1 > #bytes then return nil, nil, nil end
+      local length = math.max(2, (string.unpack(">I2", bytes, at)))
+      if marker == 0xe1 and orientation == nil then
+        orientation = orientation_of(bytes:sub(at + 2, at + length - 1))
+      end
+      at = at + length
     end
   end
 end
@@ -142,7 +187,8 @@ local function webp_size(bytes: string): integer?, integer?
   return nil, nil
 end
 
---- The format and the size that the header of the image in `bytes` names.
+--- The format and the size that the header of the image in `bytes` names,
+--- and a JPEG's orientation.
 --- Only the header is read, so the first part of a file is enough: 30
 --- bytes, but for a JPEG, whose size comes after its metadata. Nil and a
 --- Failure for bytes that begin as none of [`Image.Format`]'s, or that end
@@ -150,13 +196,13 @@ end
 function Image.info(bytes: string): (Image.Info) | (nil, Failure)
   local format = format_of(bytes)
   if format == nil then return refuse("not a PNG, JPEG, GIF or WebP image") end
-  local width, height: integer?, integer?
+  local width, height, orientation: integer?, integer?, integer?
   if format == "png" then
     if #bytes >= 24 and bytes:sub(13, 16) == "IHDR" then
       width, height = string.unpack(">I4I4", bytes, 17)
     end
   elseif format == "jpeg" then
-    width, height = jpeg_size(bytes)
+    width, height, orientation = jpeg_size(bytes)
   elseif format == "gif" then
     if #bytes >= 10 then width, height = string.unpack("<I2I2", bytes, 7) end
   else
@@ -165,7 +211,7 @@ function Image.info(bytes: string): (Image.Info) | (nil, Failure)
   if width == nil or height == nil or width == 0 or height == 0 then
     return refuse("the " .. format .. " header is cut short or names no size")
   end
-  return { format = format, width = width, height = height }
+  return { format = format, width = width, height = height, orientation = orientation }
 end
 
 --- The pixels of the PNG or JPEG in `bytes`, whole: every depth, palette

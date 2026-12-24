@@ -7,10 +7,10 @@ local Proc = require("cosmic.proc")
 
 local Example = {} -- checked: literal_needs_type
 
---- Standard input is a descriptor like any other: [`Fs.take`] reads it,
---- and [`Proc.tty`] says whether a person is typing into it.
+--- Standard input is an [`Fs.File`] like any other: `Fs.stdin:read(count)`
+--- reads it, and [`Proc.tty`] says whether a person is typing into it.
 function Example.stdin()
-  if Proc.tty(Fs.stdin) then
+  if Proc.tty(Fs.stdin.fd) then
     print("standard input is a terminal")
   else
     print("standard input is a pipe, a file or nothing")
@@ -26,6 +26,30 @@ function Example.read()
   local data = assert(Fs.read(path))
   print(data)
   assert(data == "hello", data)
+  assert(Fs.remove_tree(dir))
+end
+
+--- A file too large to hold is read in pieces: `read` gives the next
+--- bytes, and `false` at the end.
+function Example.open_read()
+  local dir = assert(Fs.mkdtemp("cosmic-fs-example-"))
+  local path = dir .. "/note"
+  do
+    local out <close> = assert(Fs.open_write(path))
+    assert(out:write("hello "))
+    assert(out:write("world"))
+  end
+  local size = 0
+  do
+    local file <close> = assert(Fs.open_read(path))
+    while true do
+      local piece = file:read(4)!
+      if piece == false then break end
+      size = size + #piece
+    end
+  end
+  print(size)
+  assert(size == 11)
   assert(Fs.remove_tree(dir))
 end
 

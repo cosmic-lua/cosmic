@@ -578,7 +578,7 @@ end
 local function checkouts_own_tool(tmp: string): boolean
   local started = Test.cosmic({ "-e",
     'local Fs = require("cosmic.fs") local own = require("internal.build.tree").checkout(require("cosmic.store").meta(' ..
-      '"built_from")) local _, _ = Fs.put(Fs.stdout, tostring(own ~= nil))' },
+      '"built_from")) local _, _ = Fs.stdout:write(tostring(own ~= nil))' },
     { env = Test.environment(), cwd = tmp, stdout = "capture", stderr = "capture",
       timeout_ns = Clock.seconds(30) })
   local r = assert(Child.run(started.argv, started.options))

@@ -118,10 +118,10 @@ end
 
 local function listening(tmp: string, words: {string}): Listening
   local err = tmp .. "/lsp.err"
-  local fd = assert(Fs.open_write(err)):release()
-  local start = Test.cosmic(words, { timeout_ns = Child.FOREVER, cwd = tmp, stdout = fd, stderr = fd })
+  local opened = assert(Fs.open_write(err))
+  local start = Test.cosmic(words, { timeout_ns = Child.FOREVER, cwd = tmp, stdout = opened.fd, stderr = opened.fd })
   local handle = assert(Child.start(start.argv, start.options))
-  assert(Fs.close(fd))
+  assert(opened:close())
   local deadline = Clock.monotonic_ns() + Clock.seconds(30)
   while true do
     local got, _ = Fs.read(err)
@@ -221,10 +221,10 @@ end
 
 local function test_a_listener_beyond_the_loopback_is_warned_of(tmp: string)
   local err = tmp .. "/lsp.err"
-  local fd = assert(Fs.open_write(err)):release()
-  local start = Test.cosmic({ "lsp", "--listen", "0.0.0.0:0" }, { timeout_ns = Child.FOREVER, cwd = tmp, stdout = fd, stderr = fd })
+  local out = assert(Fs.open_write(err))
+  local start = Test.cosmic({ "lsp", "--listen", "0.0.0.0:0" }, { timeout_ns = Child.FOREVER, cwd = tmp, stdout = out.fd, stderr = out.fd })
   local handle = assert(Child.start(start.argv, start.options))
-  assert(Fs.close(fd))
+  assert(out:close())
   local deadline = Clock.monotonic_ns() + Clock.seconds(30)
   local said = ""
   while said:find("warning: ", 1, true) == nil do

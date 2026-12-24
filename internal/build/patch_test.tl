@@ -330,7 +330,7 @@ local function darwin_flush_case(tmp: string, empty: boolean, fail: boolean)
     checkout(root, { ["src/a.h"] = "payload\n" })
   end
   local real_uname, real_flush = sys.uname, sys.full_fsync
-  local real_sync, real_rename = Fs.fsync, Fs.rename
+  local real_sync, real_rename = sys.fsync, Fs.rename
   local raw, fs = sys as mut {string:any}, Fs as mut {string:any} -- checked: cast_refused*2
   local syncs = 0
   local flushes = 0
@@ -339,7 +339,7 @@ local function darwin_flush_case(tmp: string, empty: boolean, fail: boolean)
   Untyped.put(raw, "uname", function(): sys.Uname
     return { ...assert(real_uname()), sysname = "Darwin" }
   end)
-  Untyped.put(fs, "fsync", function(fd: integer): (true) | (nil, Failure)
+  Untyped.put(raw, "fsync", function(fd: integer): (true) | (false, string, integer)
     assert(flushes == 0 or renamed == true, "payload fsync followed the device flush")
     syncs = syncs + 1
     return real_sync(fd)
@@ -386,7 +386,7 @@ local function darwin_flush_case(tmp: string, empty: boolean, fail: boolean)
   end)
   Untyped.put(raw, "uname", real_uname)
   Untyped.put(raw, "full_fsync", real_flush)
-  Untyped.put(fs, "fsync", real_sync)
+  Untyped.put(raw, "fsync", real_sync)
   Untyped.put(fs, "rename", real_rename)
   assert(ok, problem)
 end

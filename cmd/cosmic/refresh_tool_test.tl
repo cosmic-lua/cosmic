@@ -74,12 +74,12 @@ end
   env.COSMIC_TEST_SANDBOX = "0" -- checked: map_field
   local function run(binary: string, name: string): boolean, string
     local output = tmp .. "/" .. name .. ".out"
-    local fd = assert(Fs.open_write(output)):release()
+    local file = assert(Fs.open_write(output))
     local result, trouble = Child.run({ binary, "test" }, {
-      cwd = tree, env = env, stdout = fd, stderr = fd,
+      cwd = tree, env = env, stdout = file.fd, stderr = file.fd,
       process_group = true, timeout_ns = Clock.seconds(60),
     })
-    assert(Fs.close(fd))
+    assert(file:close())
     local text = assert(Fs.read(output))
     assert(result ~= nil, tostring(trouble) .. text)
     return result.ok, text

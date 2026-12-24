@@ -33,6 +33,7 @@
 --- cannot read it never fails the leg (ci/cache_trim.tl).
 
 local CacheTrim = require("ci.cache_trim")
+local Descriptor = require("ci.descriptor")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 
@@ -77,8 +78,8 @@ end
 
 --- Writes what a command said, and returns its status.
 local function said(command: CacheTrim.Command): integer
-  if command.out ~= "" then local _, _ = Fs.put(Fs.stdout, command.out) end
-  if command.err ~= "" then local _, _ = Fs.put(Fs.stderr, command.err) end
+  if command.out ~= "" then local _, _ = Descriptor.put(Descriptor.stdout, command.out) end
+  if command.err ~= "" then local _, _ = Descriptor.put(Descriptor.stderr, command.err) end
   return command.code
 end
 
