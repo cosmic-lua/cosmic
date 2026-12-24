@@ -1208,6 +1208,15 @@ The checked core also records what SQLite writes, and can fail its writes and
 syncs. [`internal/build/power_loss_checked_test.tl`] holds a database to the
 same two things on such a disk.
 
+[`internal/build/simulation_checked_test.tl`] puts it all together: a program
+that keeps rows in SQLite and serves HTTP over a tailnet, and its clients, with
+the held clock, that disk and a network that loses, repeats, delays and damages
+datagrams. One input decides every fault, so `FUZZ_CASE` repeats a failure to the
+datagram. The power goes as a datagram leaves: then what the program did since
+the one before has been seen by no one, and the disk may hold any part of it. A
+row a client was told is kept must be there at the end, and a client with no
+more faults to come must finish.
+
 ## a change to the checker's verdicts
 
 A change to the type checker must move no verdict, or must move only the
@@ -1777,6 +1786,7 @@ Other rules:
 [`internal/build/power_loss_checked_test.tl`]: ../internal/build/power_loss_checked_test.tl
 [`internal/build/power_loss_test.tl`]: ../internal/build/power_loss_test.tl
 [`internal/build/rebuild_lock_tool_test.tl`]: ../internal/build/rebuild_lock_tool_test.tl
+[`internal/build/simulation_checked_test.tl`]: ../internal/build/simulation_checked_test.tl
 [`internal/build/stamp.tl`]: ../internal/build/stamp.tl
 [`internal/build/test.tl`]: ../internal/build/test.tl
 [`internal/build/test_key.tl`]: ../internal/build/test_key.tl
