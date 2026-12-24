@@ -135,5 +135,9 @@ COSMIC_SYSCALL(poll, 3) {
   block->given = given;
   if (cosmic_wait_parks(L, fds, given, timeout < 0 ? -1 : (int64_t)timeout * 1000000))
     return lua_yieldk(L, 0, 0, poll_resumed);
+#if defined(__wasm__)
+  /* Nothing can end this wait, and WASI's poll refuses it by another name. */
+  if (given == 0 && timeout < 0) return cosmic_fail(L, EDEADLK);
+#endif
   return poll_answered(L, (int)timeout);
 }
