@@ -82,8 +82,10 @@ parts of a policy that a running process can take on. `cosmic run` and
   whole hello at such a place.
 - **a credential's host is trusted with it.** a program may do at that
   host all that the secret allows, such as make a new token there. a
-  host that sends the secret back in another form (base64 or JSON
-  escapes, or a part of it) gives it to the program. other programs of
+  host that itself shows a part of the secret, or another form of it than
+  its text or base64 (JSON escapes, hex), gives it to the program. so
+  grant one to a host that shows no credential it is sent, as a debug
+  page or a log does. other programs of
   the caller's user may read it from the caller's own environment.
 - **an upstream proxy resolves names itself.** where the caller sets
   `https_proxy`, the relay connects to that proxy, and cannot check the
