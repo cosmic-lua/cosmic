@@ -77,8 +77,8 @@ local function test_every_reserved_word_names_a_field_and_a_lua_keyword_is_calle
   clean("x = t.match + t.continue + t.mut + t.is + t.as + t.asserts + t.userdata + t.goto + t.global")
   clean("t:match(p)\nt.goto()\nx = { match = 1, goto = 2, global = 3, as = 4 }")
   clean("local record R\n  match: integer\n  goto?: string\n  mut global: T\nend")
-  -- A word only this grammar reserves is a name to Lua, so it names a method, which `t:match(p)` calls.
-  clean("local class C\n  function match(self, p: string): boolean\n    return p == \"\"\n  end\nend")
+  -- A word the grammar adds to Lua's names a method, which `t:is(p)` calls.
+  clean("local class C\n  function is(self, p: string): boolean\n    return p == \"\"\n  end\nend")
   assert(codes(parse("local class C\n  function goto(self)\n  end\nend")) == "reserved_word")
 end
 
@@ -337,11 +337,16 @@ local function test_the_words_the_grammar_adds_name_variables_parameters_functio
         "local function W(W: integer): integer return W end", "function W.f() end", "for W = 1, 2 do f(W) end",
         "for W, x in pairs(t) do f(W) end", "local f = function(W, x) return W.x end", "local t = { W = W, W }",
         "x = y\nW = 1", "x = y\nW(1)", "f()\nW.x = 2", "x = -W + W", "x = W is T", "x = W as T", "x = (W)", "x.W = s:W()",
-        "local record R\n  W: integer\n  mut W2: integer\nend", "local x: function(W: integer): boolean" }) do
+        "local record R\n  W: integer\n  mut W2: integer\nend", "local x: function(W: integer): boolean",
+        "x = y is T\nW(1)", "x = y as T\nW = 1", "local h: function(): integer\nW(2)", "local function g(): T\n  W(1)\n  return 2\nend",
+        "local record R\n  f: function(): T\n  W: integer\n  W2?: T\nend", "local record R\n  W?: integer\nend",
+        "local t = { ...W }", "local t = { ...W.x, k = 1 }", "local t: {W: T, b: T}", "local t: {b: T, W: T}" }) do
       clean((form:gsub("W", word)))
     end
   end
   has(clean("x = y\nis = 1"), "(Assign [(Name \"x\")] [(Name \"y\")]) (Assign [(Name \"is\")] [(Integer 1)])", "two statements")
+  assert(codes(parse("local type mut = {T}")) == "reserved_word")
+  has(clean("local t = { ...is T }"), "(IsTest", "a test of the vararg")
 end
 
 --- A `;` ends a statement, as in Lua, and is no statement; one between a table's items is refused, and the rest of

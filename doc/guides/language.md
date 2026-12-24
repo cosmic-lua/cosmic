@@ -68,7 +68,9 @@ function of a record (`function M.end()`). Data from JSON or a protocol often ha
 The Lua that the compiler makes writes such a field as a string index (`t["end"]`). A method call of a Lua keyword
 (`t:end()`) cannot be written that way, so the parser refuses it (`reserved_method`), and a method of a class
 cannot have one as its name. The words cosmic adds to those of Lua (`continue`, `mut`, `is`, `as`, `asserts`,
-`userdata`) are read as keywords only where one stands, so each names a variable, a parameter, a function or a field as in Lua.
+`userdata`) are read as keywords only where one stands, so each names a variable, a parameter, a function or a field as in Lua. No
+type is named `mut`. A line that begins `is` or `as` and goes on with `=`, `,`, `.`, `:`, `[` or `(` begins a statement,
+and is no operator of the expression on the line before.
 A keyword after `.` or `:` is a field only on the line of the dot: on the next line it
 begins a statement.
 
