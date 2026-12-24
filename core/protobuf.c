@@ -14,6 +14,7 @@
 
 #include "chars.h"
 #include "crypto.h"
+#include "fail.h"
 #include "lauxlib.h"
 #include "meta.h"
 #include "protobuf_wuffs.h"
@@ -258,19 +259,6 @@ static struct message *push_message (lua_State *L, int bytes, size_t count,
   return m;
 }
 
-/* A value's failure: nil and why. */
-static int refuse (lua_State *L, const char *why) {
-  lua_pushnil(L);
-  lua_pushstring(L, why);
-  return 2;
-}
-
-/* A value and the "" that says it is one. */
-static int answer (lua_State *L) {
-  lua_pushliteral(L, "");
-  return 2;
-}
-
 /* decode(data, max_depth, max_fields): the message and "", or nil and
  * why the bytes are none. */
 static int protobuf_decode (lua_State *L) {
@@ -281,12 +269,12 @@ static int protobuf_decode (lua_State *L) {
   char why[why_size];
   size_t count = 0;
   if (!read_fields(L, data, 0, size, NULL, &count, max_fields, why)) {
-    return refuse(L, why);
+    return cosmic_refused(L, why);
   }
   struct message *m = push_message(L, 1, count, 1, max_depth, max_fields);
   size_t at = 0;
   read_fields(L, data, 0, size, m, &at, max_fields, why);
-  return answer(L);
+  return cosmic_succeeded(L);
 }
 
 /* decode_varint(data, at): a table of the varint at byte `at` and the
@@ -302,14 +290,14 @@ static int protobuf_decode_varint (lua_State *L) {
   open_reader(L, &in, &src, data + offset, size - offset);
   wuffs_base__status status = wuffs_protobuf__reader__varint(&in, src);
   if (!wuffs_base__status__is_ok(&status)) {
-    return refuse(L, wuffs_base__status__message(&status));
+    return cosmic_refused(L, wuffs_base__status__message(&status));
   }
   lua_createtable(L, 0, 2);
   lua_pushinteger(L, (lua_Integer)wuffs_protobuf__reader__value(&in));
   lua_setfield(L, -2, "value");
   lua_pushinteger(L, (lua_Integer)(offset + wuffs_protobuf__reader__at(&in)) + 1);
   lua_setfield(L, -2, "next");
-  return answer(L);
+  return cosmic_succeeded(L);
 }
 
 /* The field number at argument 2, or 0, which no field has, where it is
@@ -491,7 +479,7 @@ static int push_embedded (lua_State *L, struct message *m, lua_Integer number,
     counted(messages, sizeof messages, m->max_depth, "message");
     snprintf(why, why_size, "protobuf: field %" PRId64 " nests deeper than %s",
              (int64_t)number, messages);
-    return refuse(L, why);
+    return cosmic_refused(L, why);
   }
   struct entry *entries = entries_of(m);
   int32_t last = only != no_entry ? only : last_of(m, number);
@@ -517,16 +505,15 @@ static int push_embedded (lua_State *L, struct message *m, lua_Integer number,
       }
       if (!read_fields(L, m->data, (size_t)e->value, e->length, child, &at,
                        m->max_fields, why)) {
-        lua_pushnil(L);
         lua_pushfstring(L, "%s (in field %I)", why, number);
-        return 2;
+        return cosmic_refused_from_top(L);
       }
     }
     if (pass == 0) {
       lua_pushinteger(L, (lua_Integer)at);
     }
   }
-  return answer(L);
+  return cosmic_succeeded(L);
 }
 
 static int message_message (lua_State *L) {
@@ -558,7 +545,7 @@ static int message_repeated_message (lua_State *L) {
      * with no field too. */
     return push_embedded(L, m, number, no_entry);
   }
-  return answer(L);
+  return cosmic_succeeded(L);
 }
 
 /* What a repeated read makes of each number it finds. */
@@ -621,7 +608,7 @@ static int repeated (lua_State *L, enum kind kind, uint8_t wire, size_t width) {
         snprintf(why, why_size,
                  "protobuf: packed field %" PRId64 " is %s, no multiple of %d",
                  (int64_t)number, bytes, (int)width);
-        return refuse(L, why);
+        return cosmic_refused(L, why);
       }
       wuffs_protobuf__reader in;
       wuffs_base__slice_u8 src;
@@ -634,14 +621,14 @@ static int repeated (lua_State *L, enum kind kind, uint8_t wire, size_t width) {
         if (trouble != NULL) {
           snprintf(why, why_size, "protobuf: packed field %" PRId64 ": %s",
                    (int64_t)number, trouble);
-          return refuse(L, why);
+          return cosmic_refused(L, why);
         }
         push_one(L, kind, wuffs_protobuf__reader__value(&in));
         lua_rawseti(L, -2, ++found);
       }
     }
   }
-  return answer(L);
+  return cosmic_succeeded(L);
 }
 
 static int message_repeated_int (lua_State *L) {
@@ -1260,12 +1247,10 @@ static int writer_encode (lua_State *L) {
     return 2;
   }
   if (w->open != no_open) {
-    lua_pushnil(L);
-    lua_pushstring(L, unclosed);
-    return 2;
+    return cosmic_refused(L, unclosed);
   }
   lua_pushlstring(L, w->data, w->size);
-  return answer(L);
+  return cosmic_succeeded(L);
 }
 
 /* writer(): a writer of a message with no fields yet. */
