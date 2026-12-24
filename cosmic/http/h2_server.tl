@@ -240,98 +240,8 @@ local record Exchange is h2_connection.Exchange
   mut body?: h2_server.Body
 end
 
---- The connection's steps, defined after [`Link`], whose methods call them.
-local record Steps end
-
---- One connection's state.
-local class Link is h2_connection.Role<Exchange>
-  --- What the server shares with the client.
-  core: h2_connection.Core<Exchange>
-  --- What the client is sent.
-  writer: Stream.Writer
-  o: h2_server.Options
-  --- The handlers running: what `max_streams` bounds.
-  mut active: integer
-  --- The largest stream identifier the client opened.
-  mut last_id: integer
-  --- How many bytes of replies the client's windows have taken.
-  mut sent: integer
-  --- What `sent` was when the client last made its [`PACE`].
-  mut paced: integer
-  --- How many replies wait for the client's window; what their waits come
-  --- to against `timeout_ns` (see [`set_short`]), up to `short_at`; and
-  --- when that was last counted from 0.
-  mut short: integer
-  mut short_ns: integer
-  mut short_at: integer
-  mut fresh_at: integer
-  --- The replies waiting to queue what they send, longest first.
-  waiting: mut {Exchange}
-  --- Woken when a stream opens or ends, or the connection ends or drains.
-  busy: Poll.Notifier
-  --- GOAWAY went: no stream opens.
-  mut draining: boolean
-  --- The handlers' tasks.
-  tasks: mut {Poll.Task: boolean}
-  --- The header list bytes of the streams whose handlers run, each
-  --- field its name and value plus 32: held to HEADS_HELD header lists.
-  mut head_bytes: integer
-
-  function idle(self, id: integer): boolean
-    return id % 2 == 0 or id > self.last_id
-  end
-
-  function on_block(self, id: integer, fields: {Hpack.Field}?, why: Failure?, ends: boolean): h2_connection.Fault?
-    return Steps.on_block(self, id, fields, why, ends)
-  end
-
-  function on_body(self, id: integer, data: string, length: integer, ends: boolean): h2_connection.Fault?
-    Steps.on_body(self, id, data, length, ends)
-    return nil
-  end
-
-  function on_reset(self, x: Exchange, _: integer)
-    Steps.gone(self, x)
-  end
-
-  --- The server sends no PING.
-  function on_pong(self, _: string): boolean
-    return false
-  end
-
-  --- The client opens no stream after it: the connection ends with its
-  --- last stream.
-  function on_goaway(self, _: integer, _: integer, _: string)
-    Steps.goaway(self, H2.NO_ERROR, "")
-  end
-
-  function on_room(self)
-    Steps.pass_turn(self)
-  end
-
-  --- The connection's own task ends one idle too long.
-  function on_quiet(self, _: boolean) end
-
-  function on_end(self)
-    Steps.finish(self, Failure.new("h2: the client closed the connection"))
-  end
-
-  function abort(self, x: Exchange, code: integer, _: string)
-    Steps.reset(self, x, code)
-  end
-
-  function break_off(self, code: integer, words: string)
-    Steps.goaway(self, code, words)
-    Steps.finish(self, Failure.coded("h2: " .. words .. " (" .. error_name(code) .. ")", code))
-  end
-
-  function fail(self, why: Failure)
-    Steps.finish(self, why)
-  end
-end
-
 --- Sends GOAWAY once: no stream above the last opened opens after it.
-function Steps.goaway(c: Link, code: integer, words: string)
+local function goaway(c: Link, code: integer, words: string)
   if c.draining then return end
   c.draining = true
   enqueue(c.core, frame_bytes(H2.GOAWAY, 0, 0, string.pack(">I4I4", c.last_id, code) .. words))
@@ -357,7 +267,7 @@ local function release(c: Link, x: Exchange)
 end
 
 --- Marks `x` gone: its body fails, its reply stops, its handler sees it.
-function Steps.gone(c: Link, x: Exchange)
+local function gone(c: Link, x: Exchange)
   x.reset = true
   local body = x.body
   if body ~= nil and body.state == "open" then
@@ -367,28 +277,12 @@ function Steps.gone(c: Link, x: Exchange)
 end
 
 --- Resets `x` with `code`, once.
-function Steps.reset(c: Link, x: Exchange, code: integer)
+local function reset(c: Link, x: Exchange, code: integer)
   if x.reset then return end
   if c.core.failed == nil then
     send_reset(c.core, x.id, code)
   end
-  Steps.gone(c, x)
-end
-
---- Ends the connection: every stream gone, the writer finishing.
-function Steps.finish(c: Link, why: Failure)
-  if c.core.failed ~= nil then return end
-  c.core.failed = why
-  local open: mut {Exchange} = {}
-  for _, x in pairs(c.core.streams) do
-    open[#open + 1] = x
-  end
-  for _, x in ipairs(open) do
-    Steps.gone(c, x)
-  end
-  c.core.room:notify_all()
-  c.busy:notify_all()
-  c.core.wake_writer:notify_all()
+  gone(c, x)
 end
 
 --- The client's side of `x` is over: its body is all there.
@@ -401,7 +295,7 @@ local function remote_end(c: Link, x: Exchange)
       body.failure = Failure.coded("http: the body is " .. String.counted(x.received, "byte") ..
           ", not its content-length, " .. tostring(length), 400)
     end
-    Steps.reset(c, x, H2.PROTOCOL_ERROR)
+    reset(c, x, H2.PROTOCOL_ERROR)
     return
   end
   x.remote_ended = true
@@ -650,15 +544,15 @@ local function end_short(c: Link)
     if short_for(c, x, now) >= c.o.timeout_ns // 2 then short[#short + 1] = x end
   end
   for _, x in ipairs(short) do
-    Steps.reset(c, x, H2.CANCEL)
+    reset(c, x, H2.CANCEL)
   end
   short_afresh(c)
-  Steps.goaway(c, H2.NO_ERROR, "replies waited too long for the client's window")
+  goaway(c, H2.NO_ERROR, "replies waited too long for the client's window")
 end
 
 --- Gives the turn to the reply that has waited longest of those the
 --- client's windows let go on, where the queue has room.
-function Steps.pass_turn(c: Link)
+local function pass_turn(c: Link)
   local next_up: Exchange? = nil
   for _, x in ipairs(c.waiting) do
     if window_of(c, x) > 0 then
@@ -692,7 +586,7 @@ local function room_for(c: Link, x: Exchange, want: integer): integer
   x.turn = false
   waiting[#waiting + 1] = x
   -- Those ahead may all wait for their windows.
-  Steps.pass_turn(c)
+  pass_turn(c)
   while not x.reset and c.core.failed == nil do
     local window = window_of(c, x)
     if x.turn and window > 0 and c.core.queued < QUEUED_MOST then
@@ -718,7 +612,7 @@ local function room_for(c: Link, x: Exchange, want: integer): integer
       break
     end
   end
-  if room == 0 then Steps.pass_turn(c) end
+  if room == 0 then pass_turn(c) end
   return room
 end
 
@@ -817,7 +711,7 @@ local function send_reply(c: Link, x: Exchange, method: string, reply: h2_server
     if piece == nil then
       if not x.reset and c.core.failed == nil then
         c.o.report("http: " .. where .. ": the reply's body: " .. tostring(why))
-        Steps.reset(c, x, H2.INTERNAL_ERROR)
+        reset(c, x, H2.INTERNAL_ERROR)
       end
       return
     end
@@ -825,7 +719,7 @@ local function send_reply(c: Link, x: Exchange, method: string, reply: h2_server
       if left ~= nil and left > 0 then
         c.o.report("http: " .. where .. ": the reply's body: the reply body ended " ..
             String.counted(left, "byte") .. " short of its length")
-        Steps.reset(c, x, H2.INTERNAL_ERROR)
+        reset(c, x, H2.INTERNAL_ERROR)
         return
       end
       local _ = send_data(c, x, "", true)
@@ -833,7 +727,7 @@ local function send_reply(c: Link, x: Exchange, method: string, reply: h2_server
     end
     if left ~= nil and #piece > left then
       c.o.report("http: " .. where .. ": the reply's body: the reply body's Reader gave more bytes than asked for")
-      Steps.reset(c, x, H2.INTERNAL_ERROR)
+      reset(c, x, H2.INTERNAL_ERROR)
       return
     end
     if left ~= nil then left = left - #piece end
@@ -860,7 +754,7 @@ local function run_stream(c: Link, x: Exchange, head?: h2_server.Head, status?: 
     x.done = true
     if not x.released then
       -- The client may still be sending a body no one reads: it stops.
-      if x.remote_ended then release(c, x) else Steps.reset(c, x, H2.NO_ERROR) end
+      if x.remote_ended then release(c, x) else reset(c, x, H2.NO_ERROR) end
     end
     c.active = c.active - 1
     c.head_bytes = c.head_bytes - x.head_size
@@ -896,14 +790,14 @@ local function run_stream(c: Link, x: Exchange, head?: h2_server.Head, status?: 
     end
   end
   if reply == nil then
-    Steps.reset(c, x, H2.CANCEL)
+    reset(c, x, H2.CANCEL)
     return
   end
   local where = method .. " " .. (if head ~= nil then head.target else "" end)
   local ok, trouble = pcall(send_reply, c, x, method, reply, where)
   if not ok then
     c.o.report("http: " .. where .. ": the reply's body: " .. tostring(trouble))
-    Steps.reset(c, x, H2.INTERNAL_ERROR)
+    reset(c, x, H2.INTERNAL_ERROR)
   end
 end
 
@@ -963,78 +857,169 @@ local function open_stream(c: Link, id: integer, fields: {Hpack.Field}?, why: Fa
   return nil
 end
 
-function Steps.on_block(c: Link, id: integer, fields: {Hpack.Field}?, why: Failure?, ends: boolean): h2_connection.Fault?
-  if id > c.last_id then return open_stream(c, id, fields, why, ends) end
-  -- Trailers, or a block on a stream already closed: dropped, as frames
-  -- that cross a reset are (RFC 9113 5.1), at a cost to the budget.
-  local x = c.core.streams[id]
-  if x == nil then return spend(c.core) end
-  if x.remote_ended then
-    Steps.reset(c, x, H2.STREAM_CLOSED)
-    return nil
-  end
-  if not ends or fields == nil then
-    Steps.reset(c, x, H2.PROTOCOL_ERROR)
-    return nil
-  end
-  local map, _ = h2_rules.field_map(fields, 1, "trailers", "a pseudo-header in trailers")
-  if map == nil then
-    Steps.reset(c, x, H2.PROTOCOL_ERROR)
-    return nil
-  end
-  remote_end(c, x)
-  return nil
-end
+--- One connection's state.
+local class Link is h2_connection.Role<Exchange>
+  --- What the server shares with the client.
+  core: h2_connection.Core<Exchange>
+  --- What the client is sent.
+  writer: Stream.Writer
+  o: h2_server.Options
+  --- The handlers running: what `max_streams` bounds.
+  mut active: integer
+  --- The largest stream identifier the client opened.
+  mut last_id: integer
+  --- How many bytes of replies the client's windows have taken.
+  mut sent: integer
+  --- What `sent` was when the client last made its [`PACE`].
+  mut paced: integer
+  --- How many replies wait for the client's window; what their waits come
+  --- to against `timeout_ns` (see [`set_short`]), up to `short_at`; and
+  --- when that was last counted from 0.
+  mut short: integer
+  mut short_ns: integer
+  mut short_at: integer
+  mut fresh_at: integer
+  --- The replies waiting to queue what they send, longest first.
+  waiting: mut {Exchange}
+  --- Woken when a stream opens or ends, or the connection ends or drains.
+  busy: Poll.Notifier
+  --- GOAWAY went: no stream opens.
+  mut draining: boolean
+  --- The handlers' tasks.
+  tasks: mut {Poll.Task: boolean}
+  --- The header list bytes of the streams whose handlers run, each
+  --- field its name and value plus 32: held to HEADS_HELD header lists.
+  mut head_bytes: integer
 
-function Steps.on_body(c: Link, id: integer, data: string, length: integer, ending: boolean)
-  local x = c.core.streams[id]
-  if x == nil then
-    give_back_connection(c, length)
-    return
+  function idle(self, id: integer): boolean
+    return id % 2 == 0 or id > self.last_id
   end
-  if x.remote_ended then
-    give_back_connection(c, length)
-    Steps.reset(c, x, H2.STREAM_CLOSED)
-    return
-  end
-  if length > x.flow.receive_window then
-    give_back_connection(c, length)
-    Steps.reset(c, x, H2.FLOW_CONTROL_ERROR)
-    return
-  end
-  x.flow.receive_window = x.flow.receive_window - length
-  -- Padding is read by no one: given back now.
-  give_back_connection(c, length - #data)
-  give_back_stream(c, x, length - #data)
-  x.received = x.received + #data
-  local body = assert(x.body)
-  local declared = x.content_length
-  if declared ~= nil and x.received > declared then
-    give_back_connection(c, #data)
-    if body.state == "open" then
-      body.state = "bad"
-      body.failure = Failure.coded(("http: the body is longer than its content-length, %d"):format(declared), 400)
+
+  function on_block(self, id: integer, fields: {Hpack.Field}?, why: Failure?, ends: boolean): h2_connection.Fault?
+    if id > self.last_id then return open_stream(self, id, fields, why, ends) end
+    -- Trailers, or a block on a stream already closed: dropped, as frames
+    -- that cross a reset are (RFC 9113 5.1), at a cost to the budget.
+    local x = self.core.streams[id]
+    if x == nil then return spend(self.core) end
+    if x.remote_ended then
+      reset(self, x, H2.STREAM_CLOSED)
+      return nil
     end
-    Steps.reset(c, x, H2.PROTOCOL_ERROR)
-    return
-  end
-  local limit = x.limit
-  if limit ~= nil and x.received > limit then
-    -- Past the handler's limit: the body is over, and what comes is dropped.
-    give_back_connection(c, #data)
-    if body.state == "open" then
-      body.state = "over"
-      body.failure = past(limit)
+    if not ends or fields == nil then
+      reset(self, x, H2.PROTOCOL_ERROR)
+      return nil
     end
-  elseif #data > 0 and body.state == "open" and not x.discard then
-    x.last = x.last + 1
-    x.chunks[x.last] = data
-    x.held = x.held + #data
-  else
-    give_back_connection(c, #data)
+    local map, _ = h2_rules.field_map(fields, 1, "trailers", "a pseudo-header in trailers")
+    if map == nil then
+      reset(self, x, H2.PROTOCOL_ERROR)
+      return nil
+    end
+    remote_end(self, x)
+    return nil
   end
-  x.notifier:notify_all()
-  if ending then remote_end(c, x) end
+
+  function on_body(self, id: integer, data: string, length: integer, ends: boolean): h2_connection.Fault?
+    local x = self.core.streams[id]
+    if x == nil then
+      give_back_connection(self, length)
+      return nil
+    end
+    if x.remote_ended then
+      give_back_connection(self, length)
+      reset(self, x, H2.STREAM_CLOSED)
+      return nil
+    end
+    if length > x.flow.receive_window then
+      give_back_connection(self, length)
+      reset(self, x, H2.FLOW_CONTROL_ERROR)
+      return nil
+    end
+    x.flow.receive_window = x.flow.receive_window - length
+    -- Padding is read by no one: given back now.
+    give_back_connection(self, length - #data)
+    give_back_stream(self, x, length - #data)
+    x.received = x.received + #data
+    local body = assert(x.body)
+    local declared = x.content_length
+    if declared ~= nil and x.received > declared then
+      give_back_connection(self, #data)
+      if body.state == "open" then
+        body.state = "bad"
+        body.failure = Failure.coded(("http: the body is longer than its content-length, %d"):format(declared), 400)
+      end
+      reset(self, x, H2.PROTOCOL_ERROR)
+      return nil
+    end
+    local limit = x.limit
+    if limit ~= nil and x.received > limit then
+      -- Past the handler's limit: the body is over, and what comes is dropped.
+      give_back_connection(self, #data)
+      if body.state == "open" then
+        body.state = "over"
+        body.failure = past(limit)
+      end
+    elseif #data > 0 and body.state == "open" and not x.discard then
+      x.last = x.last + 1
+      x.chunks[x.last] = data
+      x.held = x.held + #data
+    else
+      give_back_connection(self, #data)
+    end
+    x.notifier:notify_all()
+    if ends then remote_end(self, x) end
+    return nil
+  end
+
+  function on_reset(self, x: Exchange, _: integer)
+    gone(self, x)
+  end
+
+  --- The server sends no PING.
+  function on_pong(self, _: string): boolean
+    return false
+  end
+
+  --- The client opens no stream after it: the connection ends with its
+  --- last stream.
+  function on_goaway(self, _: integer, _: integer, _: string)
+    goaway(self, H2.NO_ERROR, "")
+  end
+
+  function on_room(self)
+    pass_turn(self)
+  end
+
+  --- The connection's own task ends one idle too long.
+  function on_quiet(self, _: boolean) end
+
+  function on_end(self)
+    self:fail(Failure.new("h2: the client closed the connection"))
+  end
+
+  function abort(self, x: Exchange, code: integer, _: string)
+    reset(self, x, code)
+  end
+
+  function break_off(self, code: integer, words: string)
+    goaway(self, code, words)
+    self:fail(Failure.coded("h2: " .. words .. " (" .. error_name(code) .. ")", code))
+  end
+
+  --- Every stream is gone, and the writer finishes.
+  function fail(self, why: Failure)
+    if self.core.failed ~= nil then return end
+    self.core.failed = why
+    local open: mut {Exchange} = {}
+    for _, x in pairs(self.core.streams) do
+      open[#open + 1] = x
+    end
+    for _, x in ipairs(open) do
+      gone(self, x)
+    end
+    self.core.room:notify_all()
+    self.busy:notify_all()
+    self.core.wake_writer:notify_all()
+  end
 end
 
 --- Writes what is queued each time it wakes, until the connection has
@@ -1061,9 +1046,9 @@ local function run_writer(c: Link)
         first = last + 1
       end
       c.core.room:notify_all()
-      Steps.pass_turn(c)
+      pass_turn(c)
       if not ok then
-        Steps.finish(c, why!)
+        c:fail(why!)
         return
       end
     end
@@ -1140,7 +1125,7 @@ function h2_server.serve(source: Stream.Reader, writer: Stream.Writer, first: st
     end_all()
   end)
   local _ending <close> = Defer.new(function()
-    Steps.finish(c, Failure.new("h2: the connection is closed"))
+    c:fail(Failure.new("h2: the connection is closed"))
     local parks = Waits.parks
     if parks ~= nil and not parks() then
       over:notify_all()
@@ -1158,19 +1143,19 @@ function h2_server.serve(source: Stream.Reader, writer: Stream.Writer, first: st
   local leaving = false
   o.started(function()
     leaving = true
-    if fresh() == 0 then Steps.goaway(c, H2.NO_ERROR, "") end
+    if fresh() == 0 then goaway(c, H2.NO_ERROR, "") end
   end)
   -- The connection's own task: ends one idle past `idle_ns`, and one
   -- draining once its last stream is done.
   while c.core.failed == nil do
     local unsettled = fresh()
-    if leaving and unsettled == 0 then Steps.goaway(c, H2.NO_ERROR, "") end
+    if leaving and unsettled == 0 then goaway(c, H2.NO_ERROR, "") end
     if c.active == 0 and unsettled > 0 then
       local ok, why = c.busy:wait(unsettled)
       if not ok and why.kind ~= "timeout" then break end
     elseif c.active == 0 then
       if c.draining then
-        Steps.finish(c, Failure.coded("h2: the connection ended with GOAWAY", H2.NO_ERROR))
+        c:fail(Failure.coded("h2: the connection ended with GOAWAY", H2.NO_ERROR))
         break
       end
       o.idle(true)
@@ -1184,7 +1169,7 @@ function h2_server.serve(source: Stream.Reader, writer: Stream.Writer, first: st
             o.idle(false)
             break
           end
-          if c.active == 0 and c.core.failed == nil then Steps.goaway(c, H2.NO_ERROR, "") end
+          if c.active == 0 and c.core.failed == nil then goaway(c, H2.NO_ERROR, "") end
         end
       end
       o.idle(false)
@@ -1193,7 +1178,7 @@ function h2_server.serve(source: Stream.Reader, writer: Stream.Writer, first: st
       if not ok then break end
     end
   end
-  Steps.finish(c, Failure.new("h2: the connection ended"))
+  c:fail(Failure.new("h2: the connection ended"))
   -- Handlers see the stream gone, and return.
   local running: mut {Poll.Task} = {}
   for task in pairs(c.tasks) do
