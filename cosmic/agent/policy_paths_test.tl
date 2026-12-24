@@ -432,7 +432,68 @@ local function test_the_session_writes_the_working_directorys_repository_alone()
   -- A submodule's own directory, whose .git names where its repository is.
   local module = assert(Fs.absolute(scratch()))
   assert(Fs.write(module .. "/.git", "gitdir: " .. away .. "/module\n"))
+  assert(Fs.write(away .. "/module/config", "[core]\n\tworktree = " .. module .. "\n"))
   assert(allows(session(module), away .. "/module/HEAD", "rwc"))
+end
+
+--- The agent's own process writes the repository git set up for a directory, and no other.
+local function test_the_agent_writes_a_directorys_own_repository()
+  local function repository(gitdir: string, config: string)
+    assert(Fs.mkdirs(gitdir .. "/objects/ab"))
+    assert(Fs.mkdirs(gitdir .. "/refs/heads/x"))
+    assert(Fs.mkdirs(gitdir .. "/logs"))
+    assert(Fs.write(gitdir .. "/HEAD", "ref: refs/heads/main\n"))
+    assert(Fs.write(gitdir .. "/config", config))
+  end
+  local other = assert(Fs.absolute(scratch()))
+  repository(other .. "/.git", "[core]\n\tbare = false\n")
+  local function held(work: string): Sandbox.Policy
+    local tools = assert(Policy.of(work, { mode = "write", network = false, grants = {} }))
+    return (assert(Policy.session(tools, { work = work, keeps = {}, reads = {}, connect = {}, env = {}, servers = {} })))
+  end
+  local function refused(work: string, says: string)
+    local why = Policy.foreign(work)
+    assert(why ~= nil and why:find(says, 1, true) ~= nil, says .. ": " .. tostring(why))
+  end
+  local plain = assert(Fs.absolute(scratch()))
+  assert(Policy.foreign(plain) == nil, "no repository")
+  repository(plain .. "/.git", "[core]\n\tbare = false\n")
+  assert(Fs.symlink(other, plain .. "/.git/hooks"))
+  assert(Policy.foreign(plain) == nil, "a link of hooks alone")
+  for _, name in ipairs({ "/index", "/objects/cd", "/refs/heads/x/y", "/logs/refs" }) do
+    assert(Fs.symlink(other, plain .. "/.git" .. name))
+    refused(plain, "/.git" .. name .. " is a symbolic link")
+    assert(Fs.remove(plain .. "/.git" .. name))
+  end
+  assert(Fs.write(plain .. "/.git/commondir", other .. "/.git\n"))
+  refused(plain, "/.git/commondir names another repository")
+  assert(not allows(held(plain), other .. "/.git/HEAD", "w"))
+  -- A .git file: core.worktree must name the directory back, as a submodule's does.
+  local apart = assert(Fs.absolute(scratch()))
+  assert(Fs.write(apart .. "/.git", "gitdir: " .. other .. "/.git\n"))
+  refused(apart, "run git config core.worktree " .. apart)
+  assert(not allows(held(apart), other .. "/.git/HEAD", "w"))
+  assert(Fs.write(other .. "/.git/config", "[core]\n\tworktree = " .. plain .. "\n"))
+  refused(apart, "core.worktree does not name")
+  assert(Fs.write(other .. "/.git/config", "[core]\n\tworktree = ../../" .. Fs.basename(apart) .. "\n"))
+  assert(Policy.foreign(apart) == nil, "a relative core.worktree")
+  assert(allows(held(apart), other .. "/.git/HEAD", "rwc"))
+  assert(Fs.symlink(plain, other .. "/.git/refs/heads/z"))
+  refused(apart, "/refs/heads/z is a symbolic link")
+  assert(Fs.remove(other .. "/.git/refs/heads/z"))
+  -- A linked worktree's gitdir names it back.
+  local gitdir = other .. "/.git/worktrees/wt"
+  assert(Fs.mkdirs(gitdir))
+  assert(Fs.write(gitdir .. "/HEAD", "ref: refs/heads/wt\n"))
+  assert(Fs.write(gitdir .. "/commondir", "../..\n"))
+  assert(Fs.write(gitdir .. "/gitdir", apart .. "/.git\n"))
+  assert(Fs.write(apart .. "/.git", "gitdir: " .. gitdir .. "\n"))
+  assert(Policy.foreign(apart) == nil, "a linked worktree")
+  assert(Fs.write(gitdir .. "/gitdir", plain .. "/.git\n"))
+  refused(apart, "git worktree repair")
+  assert(Fs.remove(apart .. "/.git"))
+  assert(Fs.symlink(other .. "/.git", apart .. "/.git"))
+  refused(apart, "/.git is a symbolic link")
 end
 
 --- A grant that reaches what is kept out, or holds it, is refused: no tool may change the sessions or the MCP config.
