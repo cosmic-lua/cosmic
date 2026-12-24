@@ -1,5 +1,4 @@
-/* 32-bit words as little-endian bytes, and their rotates: for the core's own
- * BLAKE2s, Salsa20, deflate and xz. */
+/* 32-bit words as little-endian bytes, and their rotates. */
 
 #ifndef COSMIC_WORDS_H
 #define COSMIC_WORDS_H
