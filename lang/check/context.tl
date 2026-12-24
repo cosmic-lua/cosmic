@@ -309,6 +309,8 @@ local record Ctx
   --- The `and` or `or` whose right operand is being checked, so that a test there that the left one decided (`k ~= "a" or k ~=
   --- "b"`) is told the other operator.
   mut joining?: Ast.Binary
+  --- What is known before `joining`: the types that its operands may find.
+  mut joining_from?: Flow.State
   --- Set while the arguments of a generic call are checked: a function there is held to the parameters of the type it is
   --- instantiated to, which no declaration spells, so it never drops a trailing parameter.
   mut no_drop: boolean

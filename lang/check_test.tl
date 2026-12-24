@@ -4004,6 +4004,9 @@ local function test_two_tests_of_a_place_that_one_operator_decides_are_told_the_
   assert(has(other.fix, "write `\"a\"` or `\"b\"`"), other.fix)
   local never = first_error("local function f(k: \"a\" | \"b\"): boolean\n  return k ~= \"a\" or k ~= \"c\"\nend\nprint(f(\"a\"))\n", "enum_member")
   assert(not has(never.fix, "in place"), never.fix)
+  local gone = first_error("local function f(k: \"a\" | \"b\" | \"c\"): boolean\n  if k == \"c\" then return true end\n" ..
+      "  return k ~= \"a\" or k ~= \"c\"\nend\nprint(f(\"a\"))\n", "enum_member")
+  assert(not has(gone.fix, "in place"), gone.fix)
 end
 
 local function test_a_generic_call_that_lacks_an_argument_is_one_error_that_names_the_type_parameter()

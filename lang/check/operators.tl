@@ -417,21 +417,22 @@ end
 function Operators.logical(ctx: Ctx, node: Ast.Binary, left: Type, expected: Type?): Type
   local is_and = node.op == "and"
   ctx.refused_logic[node.id] = nil
-  local ly, ln = ctx.walk.edges(ctx, ctx.flow, node.left)
+  local from = ctx.flow
+  local ly, ln = ctx.walk.edges(ctx, from, node.left)
   local into, short = ly, ln
   if not is_and then
     into, short = ln, ly
   end
   ctx.flow = into
   local result: Type
-  local outer = ctx.joining
-  ctx.joining = node
+  local outer, outer_from = ctx.joining, ctx.joining_from
+  ctx.joining, ctx.joining_from = node, from
   if is_and then
     result = Operators.conjunction(ctx, node, left, expected)
   else
     result = Operators.disjunction(ctx, node, left, expected)
   end
-  ctx.joining = outer
+  ctx.joining, ctx.joining_from = outer, outer_from
   local after = ctx.flow
   local ry, rn = ctx.walk.edges(ctx, after, node.right)
   local yes, no = ry, merge(ctx, ln, rn)

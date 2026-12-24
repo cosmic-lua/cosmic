@@ -209,7 +209,7 @@ end
 
 --- The fix for the test `test` of a place against the text `node`, where the left operand of the `and` or `or` it stands in tests
 --- the same place against another text: `k ~= "a" or k ~= "b"` is always true, and `and` is meant. Nil for any other test, and
---- where the place, as declared, never holds the text `value` of `node`.
+--- where the place never holds the text `value` of `node`.
 function Names.other_operator(ctx: Ctx, test: Ast.Binary, node: Ast.Node, value: string): string?
   local joining = ctx.joining
   if joining == nil or peel(joining.right) ~= test or (joining.op == "or") ~= (test.op == "~=") then
@@ -226,7 +226,13 @@ function Names.other_operator(ctx: Ctx, test: Ast.Binary, node: Ast.Node, value:
   if peel(against).kind ~= "String" or Context.full_text(ctx, tested) ~= text then return nil end
   local key = Context.path_key(ctx, place)
   local fact = if key ~= nil then Flow.fact(ctx.flow, key) else nil end
-  if fact == nil or not Names.holds_text(ctx, fact.declared, value) then return nil end
+  local from = ctx.joining_from
+  if key == nil or fact == nil or from == nil then return nil end
+  -- What the place may be before the first of the two tests.
+  local before = Flow.fact(from, key)
+  if not Names.holds_text(ctx, if before ~= nil then before.type else fact.declared end, value) then
+    return nil
+  end
   local other = if joining.op == "or" then "and" else "or" end
   return "write " .. quoted(other) .. " in place of this " .. quoted(joining.op) .. ": " .. quoted(text) .. " is " ..
     (if joining.op == "or" then "never both texts, so one of the two tests is always true" else "one text, so the two tests are " ..
