@@ -416,6 +416,7 @@ function files() {
 }
 async function edit(path) {
   const w = show('edit ' + path, path, 480, 340);
+  if (w.unsaved) return;
   const got = await tab.read(path).catch(() => new Uint8Array()), text = el('textarea', null, {value: decoder.decode(got), spellcheck: false});
   const save = el('button', 'Save'), tools = el('div', null, {className: 'tools'});
   save.onclick = async () => { const {value} = text; try { await tab.write(path, encoder.encode(value)); if (text.value === value) { save.textContent = 'Saved'; w.unsaved = false; w.sure = false; w.title(path); } } catch (error) { w.title(error.message); } };
@@ -531,9 +532,10 @@ const known = async host => await kernel.route(plain(host)) === 'node';
 const pieces = new Map();
 const BODY_MOST = 4 << 20;
 let sites = 0;
-/** What one page may have at a time, what all may ask for at a time, and up to how many windows a page may open more. */
+/** What one page may have at a time, and up to how many windows a page may open more. */
 const STREAMS_MOST = 6, ASKING_MOST = 64, APART_MOST = 8;
-let beginning = 0;
+/** How many streams each site has not begun yet. */
+const beginning = new Map();
 /** The headers that a frame's page asked for, as text. */
 const heads = given => Object.fromEntries(Object.entries(given ?? {}).slice(0, 40).map(([name, value]) => [name, String(value).slice(0, 8192)]));
 const open_out = url => { window.open(url, '_blank', 'noopener,noreferrer'); };
@@ -549,7 +551,8 @@ function browse(url, from) {
     let page;
     try { page = await typed(next, {...init, page: true}); } catch (error) { page = {type: 'text/plain', bytes: encoder.encode(error.message), url: next, failed: true}; }
     if (mine !== turn) return;
-    if (going) past.push({url: page.url, from: page.from ?? init.from});
+    if (!going) past.pop();
+    past.push({url: page.url, from: page.from ?? init.from});
     now = page; where.value = page.url; w.title(page.url);
     const site = !page.failed && URL.canParse(page.url) && /^https?:$/.test(new URL(page.url).protocol) ? new URL(page.url).origin : null;
     // No allow-same-origin: the page gets an origin that is no one's, not this one, which holds the keys.
@@ -557,7 +560,7 @@ function browse(url, from) {
     fresh.setAttribute('sandbox', 'allow-scripts allow-forms'); fresh.src = beside('frame.html');
     // The streams of the page, by its own number: `{stream}` with the node's, once it has begun.
     const opened = new Map();
-    let asking = 0, begun = 0;
+    let asking = 0;
     fresh.over = () => { for (const {stream} of opened.values()) if (stream !== undefined) { pieces.delete(stream); cosmic('unstream', {stream}).catch(() => {}); } opened.clear(); };
     fresh.onload = () => {
       fresh.onload = null;
@@ -586,10 +589,10 @@ function browse(url, from) {
         } else if (data.stream) {
           const id = Number(data.stream), end = () => { opened.delete(id); port.postMessage({stream: id, end: true}); };
           if (opened.has(id)) return;
-          if (site === null || opened.size + begun >= STREAMS_MOST || beginning >= STREAMS_MOST * 4) return end();
+          if (site === null || opened.size >= STREAMS_MOST || (beginning.get(site) ?? 0) >= STREAMS_MOST) return end();
           // One that was given up is still asked for until the site answers, and counts as long.
-          const mine = {}; opened.set(id, mine); begun++; beginning++;
-          const settled = () => { begun--; beginning--; };
+          const mine = {}; opened.set(id, mine); beginning.set(site, (beginning.get(site) ?? 0) + 1);
+          const settled = () => { const left = beginning.get(site) - 1; if (left) beginning.set(site, left); else beginning.delete(site); };
           try {
             const got = await cosmic('stream', {url: String(data.url), headers: heads(data.headers), from: site}).finally(settled);
             if (fresh !== frame || opened.get(id) !== mine) return void cosmic('unstream', {stream: got.stream}).catch(() => {});

@@ -228,6 +228,7 @@ export function plain(host) {
   host = host.replace(/^\[|\]$/g, '');
   if (!/^([\da-f:.]*:[\da-f:.]*|[\w.-]+)$/i.test(host)) throw new Error('not the name of a host: ' + host);
   const read = new URL(`https://${host.includes(':') ? `[${host}]` : host}`).hostname.replace(/^\[|\]$/g, '').replace(/\.$/, '');
+  if (/^$|\.\.|\.$/.test(read)) throw new Error('not the name of a host: ' + host);
   const [, high, low] = /^::ffff:([\da-f]+):([\da-f]+)$/.exec(read) ?? [];
   return high ? [high, low].flatMap(part => [parseInt(part, 16) >> 8, parseInt(part, 16) & 255]).join('.') : read;
 }
