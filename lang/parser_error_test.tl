@@ -99,6 +99,8 @@ local CASES <const>: {Case} = {
     says = "ends at the `]=]` on line 2", fix = "write `[===[` here and `]===]` on line 5" },
   { code = "long_string_ended", source = "f([[\nx = [[ a ]]\n-- a ]=] here\n]])", y = 1, x = 3, count = 1, says = "to line 4",
     fix = "write `[==[` here and `]==]` on line 4" },
+  { code = "expected_expression", source = "f(t[g()[ [[a [[ b ]]]])\nlocal c = = 2", y = 2, x = 11, count = 1, says = "expected an expression",
+    fix = "write a value" },
   -- A whole long string that holds an opening bracket is no part of an error after it.
   { code = "expected_expression", source = "f([[ a [[ b ]])\nlocal x = \nlocal y = a[b[1]]", y = 3, x = 1, count = 1, says = "expected an expression",
     fix = "write a value" },
