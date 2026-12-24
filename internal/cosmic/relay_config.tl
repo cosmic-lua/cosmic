@@ -21,7 +21,7 @@ local Fs = require("cosmic.fs")
 local Address = require("cosmic.relay.address")
 local Grant = require("cosmic.relay.grant")
 local Ip = require("internal.cosmic.ip")
-local Resolv = require("internal.cosmic.relay_resolv")
+local ResolverConfig = require("internal.cosmic.resolver_config")
 local Wire = require("internal.cosmic.relay_wire")
 local String = require("cosmic.string")
 local Url = require("cosmic.url")
@@ -78,8 +78,8 @@ local record relay_config
     --- ([`cosmic.relay.address`]'s `own_addresses`).
     own_addresses: {string}
     --- The name servers the relay asks, which its starter read once from
-    --- the system's configuration: each one entry of c-ares's server
-    --- list, as [`internal.cosmic.relay_resolv`]'s `server_entry` writes
+    --- the system's configuration: each one entry of the resolver's server
+    --- list, as [`ResolverConfig.server_entry`] writes
     --- one (`[::1]:53`, `[fe80::1]:53%en0`). The relay reads no resolver
     --- configuration of its own, and its policy grants it none.
     name_servers: {string}
@@ -549,11 +549,8 @@ function relay_config.decode(text: string): relay_config.Config?, string
   for i, entry in ipairs(servers) do
     -- Only what [`Net.resolve`] takes, written as the starter writes it:
     -- a link-local server with its interface, no other with one.
-    local server = Resolv.nameserver_of(entry)
-    local interface = server and server.interface
-    if server == nil or Resolv.server_entry(server) ~= entry or
-        Resolv.link_local(server.host) ~= (interface ~= nil) or
-        (interface ~= nil and not Resolv.interface_name(interface)) then
+    local server = ResolverConfig.nameserver_of(entry)
+    if server == nil or ResolverConfig.server_entry(server) ~= entry then
       return nil, "name_servers[" .. tostring(i) .. "] is not a server entry such as [::1]:53 or [fe80::1]:53%en0"
     end
   end

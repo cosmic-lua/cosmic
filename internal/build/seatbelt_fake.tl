@@ -53,7 +53,7 @@ local function terminal(_: {string}): integer
 end
 
 --- Asks the name server `words[1]`:`words[2]` for the address of `words[3]`
---- by c-ares, whose query is one datagram on a socket it binds nowhere, as a
+--- through [`Net.lookup`], whose query is one datagram on a socket it binds nowhere, as a
 --- program's own lookup is, and does not wait long for an answer: the test
 --- reads the query at the port. Says `asked`.
 local function query(words: {string}): integer
@@ -88,7 +88,7 @@ local function listen(words: {string}): integer
 end
 
 --- Asks each name server /etc/resolv.conf names for example.com's address by
---- c-ares, which is given the server and so reads no configuration itself, and
+--- [`Net.lookup`], which is given the server and so reads no configuration itself, and
 --- says `answer from <server>` for the first that answers.
 local function resolve(_: {string}): integer
   local text, trouble = Fs.read("/etc/resolv.conf")

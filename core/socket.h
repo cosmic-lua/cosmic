@@ -73,6 +73,7 @@ int cosmic_send_rights (int channel, const int *fds, size_t count, void *room);
  * ---@field path string|nil the socket file's path, for "unix": never empty in an address given to `listen` or `start`, and "" in one a socket bound nowhere is named by (an unbound client's own address, or its peer as an accepted end sees it); of any length a path may have, but the file's own name, past its last "/", at most `SOCKET_NAME_MAX` bytes (107 on Linux, 103 on macOS), which a longer one fails with ENAMETOOLONG rather than being cut short. A path past that bound whole is reached from its directory, so the kernel names that socket by the file's own name alone
  * ---@field host string|nil the host's numeric IPv4 or IPv6 address, for "tcp" and "udp": IPv4 is four decimal octets without leading zeroes, including an IPv6 dotted tail; a name is not looked up, nor an IPv6 scope read, and either fails with EINVAL, as a NUL in it does
  * ---@field port integer|nil the port, for "tcp" and "udp", from 0 to 65535: 0 to listen at a port the kernel chooses, which the listener's `address` then names
+ * ---@field interface string|nil the interface an IPv6 address is reached on, by name or index, which `start` alone reads: a link-local address (fe80::/10) needs one. An address of another family fails with EINVAL, and an interface the system does not name with ENXIO
  */
 
 /*
@@ -250,7 +251,7 @@ COSMIC_SYSCALL(adopt_unix, 1);
 COSMIC_SYSCALL(pair, 0);
 
 /*
- * --- Starts connecting a new stream socket to an address, waiting for nothing: a caller waits until the socket is writable ([`Poll.writable`]) and then asks `connected`. It returns the socket once connected or while a TCP connection is being made. A unix one connects or fails at once: ECONNREFUSED where nothing listens at a socket file, ENOENT where there is no file, and, where its listener's backlog is full, EAGAIN on Linux and ECONNREFUSED on macOS, which cannot tell a busy listener from none; a caller that would wait for room asks again. Any other failure of the connect itself is returned at once, EAGAIN included (Linux's where it has no local port or other resource for the connection). A unix path too long to connect to whole is connected to from its directory, and raises where the process cannot return to its working directory after.
+ * --- Starts connecting a new stream socket to an address, waiting for nothing: a caller waits until the socket is writable ([`Poll.writable`]) and then asks `connected`. It returns the socket once connected or while a TCP connection is being made. A unix one connects or fails at once: ECONNREFUSED where nothing listens at a socket file, ENOENT where there is no file, and, where its listener's backlog is full, EAGAIN on Linux and ECONNREFUSED on macOS, which cannot tell a busy listener from none; a caller that would wait for room asks again. Any other failure of the connect itself is returned at once, EAGAIN included (Linux's where it has no local port or other resource for the connection). A unix path too long to connect to whole is connected to from its directory, and raises where the process cannot return to its working directory after. A "udp" address makes a datagram socket, connected at once: `send` sends its peer one datagram, and `recv` takes one of its peer's alone, cut to max_bytes.
  * ---@param address Address where to connect
  * ---@return Socket|nil socket the socket, connected or connecting, closed on exec and nonblocking, or nil on failure
  * ---@return string error what went wrong, when socket is nil
@@ -401,56 +402,11 @@ COSMIC_SYSCALL(keepalive_settings, 1);
 COSMIC_SYSCALL(shutdown, 2);
 
 /*
- * --- One address a name resolves to.
- * ---@class Resolved
- * ---@field address string the address in numeric form: an IPv4 address in four decimal octets, an IPv6 one as `inet_ntop` writes it
- * ---@field family string "ipv4" or "ipv6"
- */
-
-/*
- * --- A host name lookup in progress, which owns its c-ares channel and every socket c-ares holds for it: `close`, `<close>` or the collector ends the lookup and closes them, a query still pending among them. It never blocks by itself: the caller runs it with `step`, which reports the descriptors c-ares watches and when it next needs a call, and waits for them as it likes (a task of [`Poll.run`], or its own `wait`).
- * ---@class Lookup: userdata
- * ---@field step fun(self:Lookup,fds:{integer}|nil,events:{integer}|nil):boolean,{integer},{integer},integer hands c-ares what the caller found (`fds` and `events` pair, each event word poll's bits, a hang-up or an error reading as readable), runs its timers, and returns whether the lookup is done, the descriptors c-ares watches, the events it wants of each (poll's `POLLIN` and `POLLOUT` bits), how many milliseconds it may wait before it needs a call again (-1 for no timer, and once done). Raises for fds and events that do not pair.
- * ---@field wait fun(self:Lookup,timeout_ms:integer):boolean,string,integer waits at most `timeout_ms` (-1 for no limit beyond a tenth of a second) for a descriptor c-ares watches or its timer, then hands it what happened: true, or false, what went wrong and the error number: EINTR where a `Signal.guard` caught a signal. It returns after one slice, done or not, and listing nothing; `step` reports where the lookup is
- * ---@field result fun(self:Lookup):{Resolved}|nil,string,integer what a lookup of addresses found once a step said it is done, as `lookup` lists the errors; a lookup not done is ETIMEDOUT. Raises for a lookup of records
- * ---@field answer fun(self:Lookup):string|nil,string,integer the response a lookup of records ended with once a step said it is done, a whole DNS message as c-ares writes it again from what it read, or nil, why and the error number as `result` lists them: "name has no record of that type" (RESOLVE_NODATA) where the name has none, "name server failed" (RESOLVE_FAILED) for a response c-ares could not read; a lookup not done is ETIMEDOUT. Raises for a lookup of addresses
- * ---@field incomplete fun(self:Lookup):(string,string,integer)|(nil) the family, "ipv4" or "ipv6", whose query failed (other than by having no such name or no address) while the other's did not, then why and the error number as `result` lists them; nil where none or both did, for a lookup neither `complete` nor `apart`, a name the hosts file holds, a numeric address, or before the lookup is done
- * ---@field partial fun(self:Lookup):{Resolved},boolean,boolean the addresses found so far, of the families whose query is done, then whether the IPv4 one is done and whether the IPv6 one is: at different times only for a lookup `complete` or `apart`. Raises for a lookup of records
- * ---@field searches fun(self:Lookup):boolean whether a lookup `apart` left search domains unasked, under which a name it did not find may be
- * ---@field close fun(self:Lookup) ends the lookup; nothing once closed
- * ---@field __close fun(self:Lookup) ends it as `close` does
- */
-
-/*
- * --- Starts a lookup of a host name with c-ares and returns it as a `Lookup`, to be run to the end by `step`. Its `result` lists every address the system's resolver returns, IPv4 and IPv6, in the order c-ares gives them, with none dropped and none filtered. The system's configuration is read as c-ares reads it: resolv.conf and hosts (and, on macOS, the system's DNS configuration), HOSTALIASES ignored. A numeric IPv4 or IPv6 address, written as a "tcp" address's host is, resolves to itself and asks no one; a name, and a literal that is not numeric in that grammar, is looked up. A hosts file entry counts as a server's record does. The result is every address RECEIVED: one family's lookup failing while the other's succeeds leaves the addresses of the one that succeeded, as c-ares does, and nothing says that one failed, unless the lookup is `complete`, whose `incomplete` names it. A caller that checks addresses must connect only to the ones returned and never look the name up again. A name with fewer dots than the system's ndots may be tried under its search domains first (resolv.conf's `search`), so a single-label name may resolve under one. A lookup given `servers` reads none of the system's resolver configuration (no resolv.conf, nsswitch.conf, LOCALDOMAIN, RES_OPTIONS or, on macOS, the system's DNS configuration; patch/cares/) and asks the name as written, under no search domain; the hosts file is still read. `servers` and `hosts` are for tests and trusted callers, never for values a sandboxed program chose. Nothing is cached between calls. The lookup's `timeout_ms` bounds c-ares's own clocks, and the caller ends the lookup at its deadline. A degenerate argument raises; a name that is empty, over 254 bytes (253 and a trailing dot), holds a NUL or a "%" fails EINVAL, as a name may come from bytes the caller did not write.
- * ---@param name string the host name or numeric address
- * ---@param timeout_ms integer how long c-ares waits at most, from 0, -1 for no limit beyond its own retries and timeouts
- * ---@param servers? string name servers to ask in place of the system's, as c-ares writes them: `host[:port]`, an IPv6 host in brackets before its port, comma-separated; a malformed list fails EINVAL
- * ---@param hosts? string a hosts file to read in place of the system's
- * ---@param complete? boolean ask each family in a query of its own, so that `incomplete` can name one that failed, and the name as written, under no search domain (each family would walk them on its own, and could answer under another); its addresses are listed IPv4 first
- * ---@param record_type? integer ask the name's records of this type, 1 to 65535, of the internet class, in one query, in place of its addresses: the lookup has an `answer`, not a `result`. Its name is asked under the search domains as an address's is; the hosts file, `complete` and a numeric address's shortcut do not apply. A type out of range raises
- * ---@param apart? boolean ask each family in a query of its own, so that `partial` can say what one found while the other is still asked, where the name is asked as written before any search domain; it is then asked so alone, and `searches` says whether domains are left. Any other name is looked up as with no `apart`
- * ---@return Lookup|nil lookup the lookup, or nil on failure
- * ---@return string error what went wrong, when lookup is nil
- * ---@return integer errno the error number, when lookup is nil: `RESOLVE_` codes and errnos as `Lookup.result` lists them, ENOMEM, or EINVAL for a name or server list c-ares refuses
- */
-COSMIC_SYSCALL(lookup, 7);
-
-/*
- * --- The name servers the system's configuration names, as c-ares reads it for `resolve` (resolv.conf; on macOS, the system's DNS configuration first), in its order: c-ares's own list, `host:port` comma-separated, an IPv6 host in brackets, a link-local one followed by `%` and its interface, and a server whose TCP port differs from its UDP one written as a `dns://` URI with a `tcpport` query. With none configured, c-ares's default, 127.0.0.1:53.
- * ---@param resolv_conf? string a resolv.conf to read in place of the system's, for tests; an empty path fails EINVAL
- * ---@return string|nil servers the list, or nil on failure
- * ---@return string error what went wrong, when servers is nil
- * ---@return integer errno the error number, when servers is nil: EACCES where the configuration could not be read, ENOMEM, or EINVAL for a path that holds a NUL
- */
-COSMIC_SYSCALL(nameservers, 1);
-
-/*
  * --- The error numbers a caller acts on from the calls above, and the bound on a socket file's name, from this libc.
  * ---@class Constants
  * ---@field EAGAIN integer nothing to take or send now, or, on Linux, a unix listener's backlog full to `start`: wait, then ask again
- * ---@field EINTR integer a guard caught a signal while a `Lookup`'s `wait` waited
- * ---@field ETIMEDOUT integer a `Lookup`'s `result` was asked before the lookup finished
+ * ---@field EINTR integer a signal was caught while a call waited
+ * ---@field ETIMEDOUT integer the far side did not answer in the time a call allows
  * ---@field EADDRINUSE integer an address taken: a socket file or port another has
  * ---@field ECONNREFUSED integer nothing listens at an address
  * ---@field ENOTSOCK integer `listen` with `replace`: the file at a unix path is no socket file
@@ -460,9 +416,6 @@ COSMIC_SYSCALL(nameservers, 1);
  * ---@field EINVAL integer a "tcp" host is no numeric address
  * ---@field ENAMETOOLONG integer a unix path's file name is past `SOCKET_NAME_MAX`, or its directory past the platform's bound on a path
  * ---@field SOCKET_NAME_MAX integer the most bytes a socket file's own name may take: 107 on Linux, 103 on macOS
- * ---@field RESOLVE_NOTFOUND integer `Lookup.result`: the name does not exist (NXDOMAIN), -2 on every OS
- * ---@field RESOLVE_NODATA integer `Lookup.result`: the name exists and has no IPv4 or IPv6 address, -5 on every OS
- * ---@field RESOLVE_FAILED integer `Lookup.result`: the servers responded with a failure or a malformed response, -4 on every OS
  */
 COSMIC_CONSTANT(EAGAIN)
 COSMIC_CONSTANT(EINTR)
@@ -476,6 +429,3 @@ COSMIC_CONSTANT(ENOTCONN)
 COSMIC_CONSTANT(EINVAL)
 COSMIC_CONSTANT(ENAMETOOLONG)
 COSMIC_CONSTANT(SOCKET_NAME_MAX)
-COSMIC_CONSTANT(RESOLVE_NOTFOUND)
-COSMIC_CONSTANT(RESOLVE_NODATA)
-COSMIC_CONSTANT(RESOLVE_FAILED)

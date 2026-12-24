@@ -63,7 +63,7 @@ local function response(query: string, reply: Reply, question_end: integer): str
     offset = offset + 12 + #record.data
   end
   if chain then
-    -- The pointers sit in the data of a record of a type c-ares keeps raw,
+    -- The pointers sit in the data of a record of a type [`cosmic.dns`] keeps raw,
     -- after its 12 bytes of header, so that none is read as a record.
     local first = offset + 12
     local pointers: mut {string} = {}
@@ -190,7 +190,7 @@ local function test_one_family_alone_is_answered_when_the_other_has_no_records(t
 end
 
 --- A lookup that names its servers reads none of the system's resolver
---- configuration: not resolv.conf, and not the variables c-ares would read
+--- configuration: not resolv.conf, and not the variables the resolver would read
 --- beside it -- `use-vc` would send the query over TCP, where this server
 --- does not listen -- and the name is asked as written, under no search
 --- domain, the host's own name's included. The sandbox's relay, granted
@@ -280,9 +280,8 @@ local function test_a_caught_signal_ends_a_lookup_that_waits(tmp: string)
 end
 
 --- CVE-2026-69184: a name of nothing but compression pointers never adds a
---- label, so only a bound on the jumps stops c-ares from walking a chain of
---- any length. 1.34.6 follows 200 of them and returns the address; the
---- reply is refused from 1.34.7 (at most 128 jumps) and the lookup fails.
+--- label, so only a bound on the jumps stops a parser from walking a chain of
+--- any length. The reply is refused, and the lookup fails.
 local function test_a_name_of_two_hundred_compression_pointers_is_refused(tmp: string)
   local started = Clock.now_ns()
   local lines = lookup(tmp, "chain.example.test", 20000, function(_: string, qtype: integer): Reply

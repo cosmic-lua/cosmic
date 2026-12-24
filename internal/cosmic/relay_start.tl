@@ -34,7 +34,8 @@ local Clock = require("cosmic.clock")
 local Config = require("internal.cosmic.relay_config")
 local Address = require("cosmic.relay.address")
 local Ip = require("internal.cosmic.ip")
-local Resolv = require("internal.cosmic.relay_resolv")
+local Resolver = require("internal.cosmic.resolver")
+local ResolverConfig = require("internal.cosmic.resolver_config")
 local type rules = require("cosmic.sandbox")
 local rules_of = require("cosmic.sandbox")
 local Codec = require("cosmic.codec")
@@ -89,11 +90,11 @@ end
 local RESOLVE_NS <const> = Clock.seconds(5)
 
 --- The files the relay's resolver reads, each granted to the relay's
---- process where the host has it: the hosts file alone, which c-ares
---- reads as a lookup starts. The relay is handed the name servers its
+--- process where the host has it: the hosts file alone, which
+--- is read as a lookup starts. The relay is handed the name servers its
 --- starter read once ([`relay.handover`]'s `name_servers`), and a lookup
 --- that names its servers reads no other resolver configuration
---- (resolv.conf, nsswitch.conf, the environment's, or on macOS configd's),
+--- (resolv.conf, nsswitch.conf or the environment's),
 --- so none of it is granted. The servers are fixed for the relay's life:
 --- a host that changes networks (Wi-Fi, a VPN) keeps asking the ones it
 --- had when the relay started.
@@ -316,17 +317,17 @@ function relay.secured(policy: rules.Policy): relay.Secured?, string
 end
 
 --- The addresses of `up`'s host, resolved now and once, as the system's
---- resolver gives them to this process, or `servers` (c-ares's server
---- list, for tests) where given: what the start tells its relay. A numeric
+--- resolver gives them to this process, or `servers`
+--- (for tests) where given: what the start tells its relay. A numeric
 --- host is its own address. Nil and why where it does not resolve. Returns
 --- the addresses, numeric text, or nil and why there are none, ""
 --- otherwise.
-function relay.resolved_upstream(up: Config.Upstream, servers?: string): {string}?, string
+function relay.resolved_upstream(up: Config.Upstream, servers?: {ResolverConfig.Endpoint}): {string}?, string
   local bytes = Address.parse(up.host)
   if bytes ~= nil then
     return { if #bytes == 4 then table.concat(bytes, ".") else Ip.ipv6_text(bytes) end }, ""
   end
-  local found, trouble = Resolv.lookup(up.host, { timeout_ns = RESOLVE_NS, servers = servers })
+  local found, trouble = Resolver.addresses(up.host, { timeout_ns = RESOLVE_NS, servers = servers })
   if found == nil then
     return nil, "https_proxy's host " .. up.host .. " does not resolve: " .. tostring(trouble)
   end
@@ -360,11 +361,11 @@ function relay.handover(connect: {string}, own: {string}): Config.Handover?, str
   end
   local up, up_why = Config.upstream(env)
   if up == nil and up_why ~= "" then return nil, up_why end
-  local servers, servers_why = Resolv.nameservers()
+  local servers, servers_why = Resolver.nameservers()
   if servers == nil then return nil, "the relay's name servers: " .. tostring(servers_why) end
   local entries: mut {string} = {}
   for i, server in ipairs(servers) do
-    entries[i] = Resolv.server_entry(server)
+    entries[i] = ResolverConfig.server_entry(server)
   end
   local config: Config.Config = { grants = connect, own_addresses = own, name_servers = entries, log = "null" }
   if up ~= nil then
