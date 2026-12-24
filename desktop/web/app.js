@@ -72,7 +72,7 @@ const on = {
     waiting?.done(s); waiting = null; refresh('machines');
     // They come back behind what is in use.
     const top = [...windows.values()].find(({node}) => node.classList.contains('front'));
-    if (later.length) { tab.secret('trying', 'yes').catch(() => {}); setTimeout(() => tab.secret('trying', '').catch(() => {}), 6000); }
+    if (later.length) trying().catch(() => {});
     for (const one of later.splice(0)) again(one).node.style.zIndex = 0;
     if (top) front(top);
   },
@@ -401,19 +401,27 @@ function again(one) {
   else if (['machines', 'files', 'log', 'guide'].includes(one.key)) open(one.key); else return null;
   return placedAs(windows.get(one.key), one);
 }
+/** Counts the starts that did not last. */
+let tries = 0;
+async function trying() {
+  clearTimeout(trying.timer);
+  trying.timer = setTimeout(() => tab.secret('trying', '').catch(() => {}), 6000);
+  tries ||= 1 + Number((await tab.secret('trying')).value);
+  await tab.secret('trying', String(tries));
+}
 /** Opens the windows as they were, or a terminal alone. */
 async function back() {
   let was = {all: []}, top;
   try {
     was = JSON.parse((await tab.secret('desk')).value || '{"all": []}');
-    was.all = was.all.filter(one => typeof one.key === 'string' && one.at.length === 4);
-    // A page or a picture that stops the tab would do so at every start: where the last one did not end its first
+    was.all = was.all.filter(one => typeof one?.key === 'string' && Array.isArray(one.at) && one.at.length === 4);
+    // A page or a picture that stops the tab would do so at every start: where the last two did not end their first
     // seconds, only terminals and what was not saved come back.
-    if ((await tab.secret('trying')).value) was.all = was.all.filter(one => one.text || one.draft);
-    await tab.secret('trying', 'yes');
-    setTimeout(() => tab.secret('trying', '').catch(() => {}), 6000);
+    if (Number((await tab.secret('trying')).value) >= 2) was.all = was.all.filter(one => one.text || one.draft);
+    await trying().catch(error => note(error.message));
   } catch (error) { note(error.message); was = {all: []}; }
-  const main = was.all.find(({key, text, past}) => key === 'terminal 1' && Array.isArray(text) && Array.isArray(past));
+  was.all = was.all.filter(one => !one.key.startsWith('terminal ') || (Array.isArray(one.past) && Array.isArray(one.text) && one.text.every(Array.isArray)));
+  const main = was.all.find(({key}) => key === 'terminal 1');
   if (main) { top = again(main); if (SCENE.title && was.name !== NAME) windows.get('terminal 1').terminal.say('\n' + SCENE.motd, 'hello'); } else open('terminal');
   for (const one of was.all) if (one === main) top = windows.get('terminal 1'); else try { if (one.page && !one.page.url.startsWith('tab:')) later.push(one); else top = again(one) ?? top; } catch (error) { note(error.message); }
   top ??= windows.get('terminal 1');
@@ -533,7 +541,7 @@ async function view(path) {
     const to = event.target.closest('a')?.getAttribute('href');
     if (to == null) return;
     event.preventDefault();
-    if (/^https?:/.test(to)) browseOut(to); else if (!/^(\w+:|#)/.test(to)) view(decodeURIComponent(to.replace(/#.*/, '')).replace(/^\.\//, '')).catch(error => w.title(error.message));
+    if (/^https?:/.test(to)) browseOut(to); else if (!/^(\w+:|#)/.test(to)) view(decodeURIComponent(new URL(to, 'tab://-/' + path.split('/').map(encodeURIComponent).join('/')).pathname.slice(1))).catch(error => w.title(error.message));
   };
   w.body.replaceChildren(page);
 }
@@ -542,7 +550,7 @@ async function browseOut(to) { if (await known(new URL(to).hostname).catch(() =>
 async function edit(path, draft) {
   const w = show('edit ' + path, path, 480, 340);
   if (w.unsaved) return;
-  const got = (await tab.files()).some(file => file.path === path) ? await tab.read(path) : new Uint8Array(), text = el('textarea', null, {value: decoder.decode(got), spellcheck: false});
+  const got = (await cosmic('files')).files.some(file => file.path === path) ? await tab.read(path) : new Uint8Array(), text = el('textarea', null, {value: decoder.decode(got), spellcheck: false});
   const save = el('button', 'Save'), tools = el('div', null, {className: 'tools'});
   save.onclick = async () => { const {value} = text; try { await tab.write(path, encoder.encode(value)); if (text.value === value) { save.textContent = 'Saved'; w.unsaved = false; w.sure = false; w.title(path); } } catch (error) { w.title(error.message); } };
   text.oninput = () => { save.textContent = 'Save'; w.unsaved = true; };

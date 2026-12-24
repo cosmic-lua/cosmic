@@ -5,7 +5,8 @@ set -e
 web=$(cd "$(dirname "$0")/web" && pwd); cd "$1"
 version=$(cat "$web"/*.js "$web"/*.mjs "$web"/*.html "$web"/*.css "$web"/*.md "$web"/*.wasm "$web"/fonts/* | sha256sum | cut -c1-10)
 before=$(sed -n 's/.*src="\([0-9a-f]\{10\}\)\/app.js".*/\1/p' index.html 2>/dev/null || true)
-for old in ??????????; do [ -d "$old" ] && [ "$old" != "$before" ] && [ "$old" != "$version" ] && [ -f "$old/app.js" ] && rm -r "$old"; done
+# The same version again leaves the one before as it is.
+[ "$before" = "$version" ] || for old in ??????????; do [ -d "$old" ] && [ "$old" != "$before" ] && [ "$old" != "$version" ] && [ -f "$old/app.js" ] && rm -r "$old"; done
 if [ ! -d "$version" ]; then
   # Whole, or not there: a run that is cut off leaves nothing that the next one takes for a version.
   rm -rf making; mkdir making; cp -r "$web/fonts" making/
