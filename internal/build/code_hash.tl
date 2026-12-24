@@ -84,63 +84,78 @@ function code_hash.carried(source: function(name: string): (string) | (nil, Fail
   }
 end
 
---- A module the working database stages: what it requires, a line each, where `lexed_code` keeps it.
+--- A module the working database stages: its file, and what it requires, a line each, where `lexed_code` keeps it.
 local record Staged
+  file: string
   requires: string?
 end
 
 function code_hash.staged(db: Sqlite.Handle): code_hash.Reader
-  -- A walk asks of each module it reaches: one query names every module, where a query a module would read `inputs` as
-  -- many times. An edge to a declaration is none: the binary's `imports` holds an edge between planned modules alone.
-  local modules: {string: Staged}? = nil
-  local function requires_of(name: string, kept: string?): ({string}) | (nil, Failure)
+  -- A walk asks of each module it reaches: one query names every module's file, where a query a module by its path
+  -- would read `inputs` as many times. An edge to a declaration is none: the binary's `imports` holds an edge between
+  -- planned modules alone.
+  local modules: mut {string: Staged} = {}
+  local declarations: mut {string: string} = {}
+  local listed = false
+  local function list(): Failure?
+    if listed then return nil end
+    local rows, trouble = db:rows("SELECT i.path, l.requires, i.file, " .. AnalysisSchema.declaration("i.kind") ..
+        " FROM inputs i LEFT JOIN lexed_code l ON l.source_hash = i.source_hash AND l.by = ?1 ORDER BY i.file DESC",
+      { { text = code_hash.lexed_by() or "" } })
+    if rows == nil then return trouble end
+    for _, row in ipairs(rows) do
+      if row:integer(4) == 1 then
+        declarations[row:text(1)] = row:text(3)
+      else
+        modules[row:text(1)] = { file = row:text(3), requires = row:as_text(2) }
+      end
+    end
+    listed = true
+    return nil
+  end
+  local function source_of(file: string): string?, Failure?
+    local rows, trouble = db:rows("SELECT source FROM inputs WHERE file = ?1", { { text = file } })
+    if rows == nil then return nil, trouble end
+    local row = rows[1]
+    if row == nil then return nil, nil end
+    return row:text(1), nil
+  end
+  local function requires_of(name: string, module: Staged): ({string}) | (nil, Failure)
     local names: mut {string} = {}
+    local kept = module.requires
     if kept ~= nil then
       for required in kept:gmatch("[^\n]+") do
         names[#names + 1] = required
       end
       return names
     end
-    local rows, trouble = db:rows("SELECT source FROM inputs WHERE path = ?1 AND " ..
-        AnalysisSchema.not_declaration("kind") .. " ORDER BY file LIMIT 1", { { text = name } })
-    if rows == nil then return nil, trouble end
-    local row = rows[1]
-    if row == nil then return names end
-    return require("internal.build.code_text").requires(row:text(1), name) or names
+    local text, trouble = source_of(module.file)
+    if trouble ~= nil then return nil, trouble end
+    if text == nil then return names end
+    return require("internal.build.code_text").requires(text, name) or names
   end
   return {
     source = function(name: string): string?, string
-      local rows, trouble = db:rows("SELECT source FROM inputs WHERE path = ?1 ORDER BY " ..
-          AnalysisSchema.declaration("kind") .. " DESC, file LIMIT 1",
-        { { text = name } })
-      if rows == nil then return nil, tostring(trouble) end
-      local row = rows[1]
-      if row == nil then return nil, "" end
-      return row:text(1), ""
+      local list_trouble = list()
+      if list_trouble ~= nil then return nil, tostring(list_trouble) end
+      local module = modules[name]
+      local file = declarations[name] or (if module ~= nil then module.file else nil end)
+      if file == nil then return nil, "" end
+      local text, trouble = source_of(file)
+      if trouble ~= nil then return nil, tostring(trouble) end
+      return text, ""
     end,
     requires = function(name: string): ({string}) | (nil, Failure)
-      local read = modules
-      if read == nil then
-        local rows, trouble = db:rows("SELECT i.path, l.requires FROM inputs i LEFT JOIN lexed_code l " ..
-            "ON l.source_hash = i.source_hash AND l.by = ?1 WHERE " .. AnalysisSchema.not_declaration("i.kind") ..
-            " ORDER BY i.file DESC",
-          { { text = code_hash.lexed_by() or "" } })
-        if rows == nil then return nil, trouble end
-        local made: mut {string: Staged} = {}
-        for _, row in ipairs(rows) do
-          made[row:text(1)] = { requires = row:as_text(2) }
-        end
-        modules = made
-        read = made
-      end
+      local list_trouble = list()
+      if list_trouble ~= nil then return nil, list_trouble end
       local out: mut {string} = {}
-      local module = read[name]
+      local module = modules[name]
       if module == nil then return out end
-      local names, trouble = requires_of(name, module.requires)
+      local names, trouble = requires_of(name, module)
       if names == nil then return nil, trouble end
       local seen: mut {string: boolean} = {}
       for _, required in ipairs(names) do
-        if read[required] ~= nil and seen[required] ~= true then
+        if modules[required] ~= nil and seen[required] ~= true then
           seen[required] = true
           out[#out + 1] = required
         end
