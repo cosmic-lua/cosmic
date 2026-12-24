@@ -15,8 +15,9 @@
 ---
 --- Each round runs one `cosmic test --bench --json` child of each side, the two alternating which goes first, and
 --- keeps each bench's fastest batch of the child as the round's sample; [`Bench.compare`] pairs the rounds. Each
---- side sizes its own batches. The old side must know `--bench`. A SIGHUP, SIGINT or SIGTERM ends the child that runs, removes the copies (of a binary's side) and then ends this process as the
---- signal would have; a commit's checkout written in part is written again by the next compare.
+--- side sizes its own batches. The old side must know `--bench`. A SIGHUP, SIGINT or SIGTERM ends
+--- the child that runs, removes the copies (of a binary's side) and then ends this process as the signal would have; a
+--- commit's checkout written in part is written again by the next compare.
 local Bench = require("cosmic.bench")
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
