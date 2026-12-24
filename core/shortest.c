@@ -1,4 +1,5 @@
-/* The shortest digits of a float (core/shortest.h), by Schubfach: Raffaello
+/* A float read from its digits, by Wuffs (cosmic_read_double), and the
+ * shortest digits of a float (core/shortest.h), by Schubfach: Raffaello
  * Giulietti, "The Schubfach way to render doubles", 2020. A double stands for
  * each number of an interval about it. The largest power of ten that is no
  * longer than the interval has a multiple in it, and ten times that power
@@ -11,11 +12,9 @@
 
 #include "shortest.h"
 
-#include <stdbool.h>
-#include <stdint.h>
 #include <string.h>
 
-/* Only for the table of the reader of floats in Wuffs' base library. */
+/* Only for the reader of floats in Wuffs' base library, and its table. */
 #define WUFFS_IMPLEMENTATION
 #define WUFFS_CONFIG__AVOID_CPU_ARCH
 #define WUFFS_CONFIG__STATIC_FUNCTIONS
@@ -196,4 +195,16 @@ int cosmic_shortest_digits (double f, char digits[COSMIC_SHORTEST_DIGITS],
   }
   *point = count + tens;
   return count;
+}
+
+bool cosmic_read_double (uint64_t whole, int tens, double *f) {
+  if (whole == 0) {
+    *f = 0;
+    return true;
+  }
+  if (tens < POWER_LEAST || tens > POWER_MOST) return false;
+  int64_t bits = wuffs_private_impl__parse_number_f64_eisel_lemire(whole, tens);
+  if (bits < 0) return false;
+  memcpy(f, &bits, sizeof *f);
+  return true;
 }
