@@ -211,7 +211,7 @@ end
 --- push: a file the config includes may be one a snippet can write. Where there is no origin on GitHub now, each push
 --- and pull request is refused.
 function AgentGithub.fixed(forge: AgentGithub.Forge, cwd: string): AgentGithub.Forge
-  local repo, why = Git.open(cwd)
+  local repo, why = Git.open(cwd, { plain = true })
   local found: Github.Repository? = nil
   if repo ~= nil then
     found, why = origin(repo)
