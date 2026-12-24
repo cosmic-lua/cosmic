@@ -706,7 +706,7 @@ end
 
 --- A call the checker gave no function is held by an `untyped` marker, and a type error by its own.
 local function test_a_call_the_checker_could_not_type_is_held_by_its_untyped_marker()
-  local source = "local sys = require(\"cosmic.sys\") -- checked: unchecked_binding\nlocal v = sys.unlink(\"x\")\n" ..
+  local source = "local sys = _G -- checked: unchecked_binding\nlocal v = sys.unlink(\"x\")\n" ..
     "return v -- checked: export_not_declared\n"
   local made, why = generated(source)
   assert(made == nil and why:find("1 error of call in its calls on line 2, marked 0", 1, true) ~= nil, tostring(why))
@@ -738,7 +738,7 @@ local function test_a_review_gives_each_line_the_problem_or_the_count_it_tells()
   assert(bad == "checked not_assignable 1, 1 of not_assignable on 1, warning unused_variable 2", bad)
   local broken = shape_of("local a = = 1\n")
   assert(broken:find("^syntax [%l_]+ 1") ~= nil, broken)
-  local untyped = shape_of("local sys = require(\"cosmic.sys\") -- checked: unchecked_binding\n" ..
+  local untyped = shape_of("local sys = _G -- checked: unchecked_binding\n" ..
       "local v = sys.unlink(\"x\")\nreturn v -- checked: export_not_declared\n")
   assert(untyped == "build call 2, 1 of call on 2", untyped)
   -- The build's own refusals: a breach of the discipline, and what a project may not say.

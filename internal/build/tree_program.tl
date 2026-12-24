@@ -58,8 +58,7 @@ local record TreeProgram
   bindings_of: function(root: string): {{string}}
 
   --- A build over `index` with the global sources and adjustment [`TreeProgram.tree_globals`] returned: the modules of `stubs`,
-  --- whose stub is read in place of their source, are resolved ahead of the index, and `standard` after it. The bindings of C
-  --- that neither declares are left untyped (`external`). With `types` the checker keeps the type of each node. A `require`
+  --- whose stub is read in place of their source, are resolved ahead of the index, and `standard` after it. With `types` the checker keeps the type of each node. A `require`
   --- that names no module is told what it may have meant by `meant`, which is [`TreeProgram.meant`] of `index` where none is given.
   build: function(index: Driver.Index, globals: Globals, types?: boolean, stubs?: {string: Driver.Source},
     standard?: Driver.Provider, meant?: function(name: string, file: string): {string}, project?: boolean): Driver.Build
@@ -318,16 +317,8 @@ end
 function TreeProgram.build(index: Driver.Index, globals: TreeProgram.Globals, types?: boolean,
                            stubs?: {string: Driver.Source}, standard?: Driver.Provider,
                            meant?: function(name: string, file: string): {string}, project?: boolean): Driver.Build
-  -- A binding of C is typed when the tree has the header its declaration is derived from, and is left untyped (`external`)
-  -- where it does not.
-  local external: mut {string} = {}
-  for _, derivation in ipairs(gen_syscalls.targets) do
-    if index.by_module[derivation.path] == nil and (standard == nil or standard(derivation.path) == nil) then
-      external[#external + 1] = derivation.path
-    end
-  end
   local build = Driver.new({
-    globals = globals.sources, adjust = globals.adjust, external = external, types = types == true, project = project,
+    globals = globals.sources, adjust = globals.adjust, types = types == true, project = project,
     library = TreeProgram.library_modules(globals),
     meant = meant or TreeProgram.meant(index, true),
   })

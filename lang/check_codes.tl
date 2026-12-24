@@ -182,8 +182,7 @@ local record Codes
     "sql_column"
     -- `is` on a parenthesized place, which narrows nothing
     "paren_is"
-    -- not yet checked: a form a later piece of the checker types
-    -- a binding of C, or a global the declarations lack
+    -- a global the declarations lack, or a module that returns nothing with a written type
     "unchecked_binding"
   end
 
@@ -270,11 +269,6 @@ local function shared(code: Codes.Code): Codes.Row
   end
   error("lang.declarations has no row of " .. name)
 end
-
---- The text every `unchecked_*` row shares: the form is typed `invalid` and reported until its piece lands.
-local WAITING <const> = "the checker types this form when it reads the declarations of the bindings of C; " ..
-  "until then its result is `invalid`, which " ..
-  "relates to every type, so the form is reported where it stands and a silent `invalid` is never made"
 
 Codes.catalog = {
   {
@@ -815,8 +809,11 @@ Codes.catalog = {
       "nothing: the branch that relies on it sees `x` as wide as before",
     fix = "write the test without the parentheses: `<place> is <type>`",
   },
-  { code = "unchecked_binding", rule = "declarations are the trust boundary", why = WAITING,
-    fix = "call the library function that wraps the binding (`cosmic docs <name>` names it) in place of the raw binding; the bindings of C are typed once the checker reads them from declaration files" },
+  { code = "unchecked_binding", rule = "declarations are the trust boundary",
+    why = "a global with no declaration, and a module that returns nothing of a written type, give a value no rule can " ..
+      "judge: it is typed `invalid`, which relates to every type, so it is reported where it stands",
+    fix = "read the value from a module that declares it (`cosmic docs <name>` finds one), or write the type of what the " ..
+      "required module returns" },
 }
 
 local codes: mut {Codes.Code} = {}
