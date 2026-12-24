@@ -38,14 +38,14 @@ local record image_fixture
   vp8x: function(flags: integer, width: integer, height: integer): string
   --- The chunk of an animation's frame, `width` by `height`, at column
   --- `left` and row `top`, which are even, that `chunks` hold.
-  anmf: function(left: integer, top: integer, width: integer, height: integer, chunks: string): string
+  anmf: function(left: integer, top: integer, width: integer, height: integer, chunks: string, flags?: integer): string
   --- A GIF's header for a canvas of `width` by `height`, with a palette of
   --- 128 colours, of which colour n is (n, 2 * n, 255 - n).
   gif_header: function(width: integer, height: integer): string
   --- A GIF's frame at column `left` and row `top`, whose `indexes`, a byte
   --- of 0 to 127 for each pixel in the order of the file, are stored with
   --- no compression. A pixel of the index `clear` is transparent.
-  gif_frame: function(left: integer, top: integer, width: integer, height: integer, indexes: string, clear?: integer, interlaced?: boolean): string
+  gif_frame: function(left: integer, top: integer, width: integer, height: integer, indexes: string, clear?: integer, interlaced?: boolean, disposal?: integer): string
 end
 
 image_fixture.PNG_MAGIC = "\137PNG\r\n\26\n"
@@ -77,9 +77,9 @@ function image_fixture.vp8x(flags: integer, width: integer, height: integer): st
   return image_fixture.riff("VP8X", string.pack("<I4I3I3", flags, width - 1, height - 1))
 end
 
-function image_fixture.anmf(left: integer, top: integer, width: integer, height: integer, chunks: string): string
+function image_fixture.anmf(left: integer, top: integer, width: integer, height: integer, chunks: string, flags?: integer): string
   local place = string.pack("<I3I3I3I3", left // 2, top // 2, width - 1, height - 1)
-  return image_fixture.riff("ANMF", place .. "\100\0\0\0" .. chunks)
+  return image_fixture.riff("ANMF", place .. "\100\0\0" .. string.char(flags or 0) .. chunks)
 end
 
 function image_fixture.gif_header(width: integer, height: integer): string
@@ -90,8 +90,8 @@ function image_fixture.gif_header(width: integer, height: integer): string
   return "GIF89a" .. string.pack("<I2I2BBB", width, height, 0xf6, 0, 0) .. table.concat(colours)
 end
 
-function image_fixture.gif_frame(left: integer, top: integer, width: integer, height: integer, indexes: string, clear?: integer, interlaced?: boolean): string
-  local control = "!\249\4" .. string.pack("<BI2BB", if clear ~= nil then 1 else 0 end, 10, clear or 0, 0)
+function image_fixture.gif_frame(left: integer, top: integer, width: integer, height: integer, indexes: string, clear?: integer, interlaced?: boolean, disposal?: integer): string
+  local control = "!\249\4" .. string.pack("<BI2BB", (disposal or 0) * 4 + (if clear ~= nil then 1 else 0 end), 10, clear or 0, 0)
   local place = "," .. string.pack("<I2I2I2I2B", left, top, width, height, if interlaced == true then 0x40 else 0 end)
   -- A code takes 8 bits until the table has grown by 126 of them, so a clear
   -- code (128) before each 100 keeps a code a byte. 129 ends them.
