@@ -177,13 +177,6 @@ stands on another checkout's pass.
   no worker is sandboxed.
 - `COSMIC_TEST_ON_CHECKED=0` keeps a run off the checked core (see `checked`
   below). `--mutate` sets it for the runs it starts.
-- `COSMIC_TEST_FOREIGN_KERNEL=1` is set only by CI's checked gathering
-  run. It also looks a test up in the shared cache under the key of
-  another host. That key differs from this host's in its kernel alone
-  ([`declared_key.host_split`]). Every other input is as this host keys
-  it. Such a row is a share that ran on an image with another kernel. It
-  never reaches a row of another processor's features (below). Unset, a
-  run reuses only the rows of its own host's keys.
 - The new checker is the tool's only one. [`internal.build.pipeline`] reads the
   tree, checks it against its markers and writes the Lua.
 
@@ -1735,7 +1728,6 @@ Other rules:
 [`Coverage.native_functions`]: ../cosmic/coverage.tl
 [`declared_key.dispatched`]: ../internal/build/declared_key.tl
 [`declared_key.host_cpu`]: ../internal/build/declared_key.tl
-[`declared_key.host_split`]: ../internal/build/declared_key.tl
 [`doc/performance.md`]: performance.md
 [`FactWraps.once`]: ../lang/fact_wraps.tl
 [`Fake.given`]: ../cosmic/fake/init.tl

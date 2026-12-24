@@ -1253,7 +1253,7 @@ local program_of = test_key.program_of
 --- it does not hold, nor `statfs`, nor what a process the test starts
 --- reads. The hold is by place: the tree it holds is read-only to the
 --- worker, so no file written there takes an older one's times.
-local function declared_of(rec: Recording, m: Module, id: string, host?: string, -- checked: not_assigned
+local function declared_of(rec: Recording, m: Module, id: string, -- checked: not_assigned
                            program?: string): string?
   local effective = assert(rec.effective[m.path])
   local runs_tool = tool_use(rec, m) == "allowed"
@@ -1275,7 +1275,7 @@ local function declared_of(rec: Recording, m: Module, id: string, host?: string,
     -- store's is: it holds the writer's salt, which a store of the same bytes does not.
     module_key = if effective.pure == true then "pure" else assert(m.graph_key) end,
     compiler = (if reads_compiler(rec, m) then rec.compiler else nil end) or "",
-    host = host or rec.host, -- checked: nil_not_allowed
+    host = rec.host, -- checked: nil_not_allowed
     cpu = if effective.cpu_features == true then rec.cpu else nil end,
     system = rec.system,
     epoch = rec.epoch, timeout_ns = timeout_ns_of(rec, m),
@@ -1423,7 +1423,7 @@ end
 --- The key of a test `m`'s `id` that runs the program, with the program's modules left out: `parts` is the program's.
 local function rest_key_of(rec: Recording, m: Module, id: string, parts: declared_key.ProgramParts): string?
   -- The program's other paths (a core it relaunches) whole, as its key holds them.
-  return declared_of(rec, m, id, nil, declared_key.program_identity(digests_of(rec), tool_of(rec), parts.rest))
+  return declared_of(rec, m, id, declared_key.program_identity(digests_of(rec), tool_of(rec), parts.rest))
 end
 
 --- For a test `m`'s `id` that is to run: where it runs the program, its key with the program's modules left out,
@@ -1608,7 +1608,7 @@ local launch_only: {string:boolean} = {
 ---   pause one startup of a fixture runtime for a handshake and belong to
 ---   this process's own launch, not to every worker it starts;
 --- - what `launch_only` names; and
---- - COSMIC_TEST_NO_SHARED, COSMIC_TEST_FOREIGN_KERNEL, COSMIC_TEST_ON_CHECKED and COSMIC_TEST_BAIL;
+--- - COSMIC_TEST_NO_SHARED, COSMIC_TEST_ON_CHECKED and COSMIC_TEST_BAIL;
 --- - COSMIC_TEST_CHECK_TYPES and COSMIC_TEST_TYPES, which ask for a checked
 ---   run and tell its workers to report one;
 --- - COSMIC_TEST_BENCH, which tells a bench run's workers to time each bench, and COSMIC_TEST_BENCH_KEEP;
@@ -1634,7 +1634,6 @@ function test_key.worker_environment(environment: {string:string}): {string:stri
   -- Nor does it take this run's choice not to stand on them: a test
   -- that runs `cosmic test` says for itself what that run does.
   out.COSMIC_TEST_NO_SHARED = nil -- checked: map_field
-  out["COSMIC_TEST_FOREIGN_KERNEL"] = nil
   out["COSMIC_TEST_ON_CHECKED"] = nil
   out.COSMIC_TEST_BAIL = nil -- checked: map_field
   -- Nor whether this run compiles its tree with run-time checks, and its
@@ -3169,8 +3168,7 @@ function test_key.gather(rec: Recording, from: Gather): string?
     compiled_with = importer.checked_tool(compiled_with)
   end
   rec.compiler = compiled_with .. " " .. from.compiled_by
-  local split = declared_key.host_split(digests_of(rec))
-  rec.host, rec.host_rest = split.identity, split.rest
+  rec.host = declared_key.host_identity(digests_of(rec))
   local cpu = declared_key.host_cpu()
   -- A run in a tree of a project stands in for a processor of other features, as COSMIC_TEST_COMPILER_SALT does
   -- for a compiler (internal/build/sandboxed_verdicts_test.tl).
@@ -3323,24 +3321,6 @@ function test_key.begin(rec: Recording, from: Begin)
   end
 end
 
---- The identities of the other hosts, of this host's rest but for its
---- features (`rec.host_rest`), whose verdicts the shared cache holds
---- ([`shared_verdicts.hosts_like`]), looked up once a run. A cache that
---- cannot say names none.
-local function foreign_hosts(rec: Recording): {string}
-  local hosts = rec.foreign_hosts
-  if hosts == nil then
-    hosts = {}
-    local shared = rec.shared
-    if shared ~= nil then
-      local found, trouble = shared_verdicts.hosts_like(shared, assert(rec.host_rest), assert(rec.host))
-      if found == nil then drop_shared(rec, trouble) else hosts = found end
-    end
-    rec.foreign_hosts = hosts
-  end
-  return hosts
-end
-
 --- Keys the test `id` of `m` and looks its verdict up. A test is keyed by
 --- what it is given, and runs unless a verdict under that key passed, here
 --- (`verdicts`, by key) or in another checkout -- or it is `forced`, by
@@ -3350,20 +3330,6 @@ end
 --- it runs again and reports it again ([`test_key.keep`]). None is assumed. The shared
 --- verdicts are asked only where the run `consult`s them and nothing here
 --- settles the test.
----
---- Where the run `accept_foreign`s, a test no verdict covers under
---- this host's key is looked up under the key it would have had on each
---- other host the cache names of this host's rest but for its kernel,
---- the identity that host stamped its rows with: the same key in every
---- other input, as this host works each out, so the row is the test's
---- verdict of this tree, closure, epoch and runtime, reached on a host
---- of another kernel. The key found is then the lookup's, and the row
---- stays under it: no row is made under this host's key, so a run that
---- does not accept them finds none. The hosts are tried in sorted
---- order and the first row found settles it: a pass on any like host
---- stands even if another like host failed the same key, as a failing
---- row is deleted, not kept as a mark. That failure is its own run's,
---- which fails CI there.
 function test_key.lookup(rec: Recording, m: Module, id: string,
                          verdicts: {string:Verdict}, forced: boolean?,
                          consult: boolean?): Lookup
@@ -3378,23 +3344,6 @@ function test_key.lookup(rec: Recording, m: Module, id: string,
     if answer == nil and trouble ~= "" then drop_shared(rec, trouble) end
     elsewhere = answer
     asked = true
-    if answer == nil and rec.accept_foreign then
-      -- Under another host's key, every other input as this host keys it.
-      for _, other in ipairs(foreign_hosts(rec)) do
-        local foreign = declared_of(rec, m, id, other)
-        local seen: shared_verdicts.Found? = nil
-        local seen_trouble = ""
-        local shared = rec.shared
-        if foreign ~= nil and shared ~= nil then
-          seen, seen_trouble = shared_verdicts.declared(shared, foreign)
-          if seen == nil and seen_trouble ~= "" then drop_shared(rec, seen_trouble) end
-        end
-        if seen ~= nil then
-          key, elsewhere = foreign, seen
-          break
-        end
-      end
-    end
   end
   local outcome: Outcome = "share"
   if key == nil or force or (own ~= nil and not own.passed) or
