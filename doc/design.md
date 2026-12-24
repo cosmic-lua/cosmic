@@ -675,7 +675,8 @@ input to the build, never to the runtime. one database holds:
   with its SHA-256 and its SHA-384 as base64 (the value of an
   `integrity` attribute), hashed at boot. A boot reads them from the
   tree, and a Teal-only rebuild carries the running binary's rows
-  over. `cosmic build` copies them into every executable it writes.
+  over. `cosmic build` copies them into each executable whose modules
+  require [`cosmic.web.htmx`].
   [`Store.web_asset`] reads one.
 - **the compiler**: no row of its own. the modules of `lang/` are
   modules of the tree like the rest. the `compiler` meta row is the
@@ -2295,6 +2296,7 @@ with the status `proposed`.
 [`cosmic.test`]: ../cosmic/test.tl
 [`cosmic.tls`]: ../cosmic/tls.tl
 [`cosmic.url`]: ../cosmic/url.tl
+[`cosmic.web.htmx`]: ../cosmic/web/htmx.tl
 [`cosmic.web.sse`]: ../cosmic/web/sse.tl
 [`cosmic.web.static`]: ../cosmic/web/static.tl
 [`cosmic.zip`]: ../cosmic/zip.tl
