@@ -9,6 +9,9 @@ const el = (name, className) => Object.assign(document.createElement(name), {cla
 const masked = text => text.replace(/(--[\w-]+-(?:key|token)[= ]+|--(?:token|secret|password)[= ]+|\b\w*(?:KEY|TOKEN|SECRET|PASSWORD)[ \t]*=[ \t]*)(?:'[^']*'?|"[^"]*"?|[^\s;&|]+)/g, '$1…')
   .replace(/\b(tskey-|sk-|gh[pousr]_|github_pat_|xox[a-z]-|AKIA)[\w-]{8,}/g, '$1…');
 
+/** The one that turns while the page loads (index.html), for a smaller wait. */
+const GALAXY = document.querySelector('.galaxy')?.cloneNode(true);
+
 export class Terminal {
   constructor(body, {close}) {
     Object.assign(this, {close, past: [], at: 0, size: 0, tail: '', decoders: {}, held: {}, drawing: null, queue: [], colors: [], program: null, asking: null, quiet: false, rests: [], readies: []});
@@ -24,7 +27,9 @@ export class Terminal {
     this.node.onclick = event => {
       const line = event.target.closest('.types')?.textContent;
       if (line === undefined || !this.idle || !getSelection().isCollapsed) return;
-      this.input.value = line; this.hues.draw(); this.input.focus({preventScroll: true}); this.down();
+      // What is being typed stays.
+      if (this.input.value && this.input.value !== this.offered) return;
+      this.input.value = this.offered = line; this.hues.draw(); this.input.focus({preventScroll: true}); this.down();
     };
     this.node.onmouseup = () => { if (getSelection().isCollapsed) this.input.focus({preventScroll: true}); };
     this.open.onkeydown = this.secret.onkeydown = event => { const was = this.input.value; this.key(event); if (this.input.value !== was) this.hues.draw(); };
@@ -38,6 +43,13 @@ export class Terminal {
     };
   }
 
+  /** Shows `text` beside a small galaxy that turns, until what this answers is removed. */
+  wait(text) {
+    const node = el('span', 'wait'), galaxy = GALAXY?.cloneNode(true);
+    if (galaxy) node.append(galaxy);
+    node.append(text); this.out.after(node); this.down();
+    return node;
+  }
   /** Shows `bytes`, or text, in the color `kind` says. */
   print(data, kind = '') {
     const decoder = this.decoders[kind] ??= new TextDecoder();
@@ -101,8 +113,11 @@ export class Terminal {
   /** Puts `text` before the line being typed, in the colors its own escapes ask for. */
   put(text, kind) {
     // A link to `type:` is a line that a click writes at the prompt, as it is read here. To enter it is up to who reads it.
-    const [before, line, ...after] = text.split(/\x1b\]8;;type:\x07([^\x1b\n]*)\x1b\]8;;\x07/);
-    if (line !== undefined) { if (before) this.put(before, kind); this.add(Object.assign(el('span', 'types'), {textContent: line}), line.length); for (const [i, part] of after.entries()) if (i % 2) this.add(Object.assign(el('span', 'types'), {textContent: part}), part.length); else if (part) this.put(part, kind); return; }
+    const parts = text.split(/\x1b\]8;;type:\x07([^\x1b\n]*)\x1b\]8;;\x07/);
+    if (parts.length > 1) {
+      for (const [i, part] of parts.entries()) if (i % 2 && part.length < 300 && !/[\p{Cc}\p{Cf}]/u.test(part)) this.add(Object.assign(el('span', 'types'), {textContent: part}), part.length); else if (part) this.put(part, kind);
+      return;
+    }
     for (const [i, part] of text.split(/\x1b\[([\d;]*)m/).entries()) {
       if (i % 2) { this.colored(part); continue; }
       if (!part) continue;

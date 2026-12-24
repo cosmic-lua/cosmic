@@ -22,12 +22,13 @@ export class Shell {
       this.runs.clear(); this.break = this.words = null; this.prompted = false;
       const program = this.program = this.kernel.start(['sh', '-i'], {
         out: (bytes, fd) => terminal.print(bytes, ''), serve: (...stream) => this.serve(...stream), agent: this.agent, inside: !!this.agent,
-        env: {COSMIC_SHELL_PAGE: (this.agent ? PAGE.filter(name => !/^(hint|install|mesg|terminal)$/.test(name)) : PAGE).join(' '), COSMIC_SHELL_HELP: help(this.tab.help(), columns), COLUMNS: String(columns), LINES: String(terminal.cells().rows), TERM: 'xterm-256color', HOSTNAME: 'cosmic', USER: 'you', HOME: HERE,
+        env: {COSMIC_SHELL_PAGE: (this.agent ? PAGE.filter(name => !/^(hint|install|mesg|terminal)$/.test(name)) : PAGE).join(' '), COSMIC_SHELL_HELP: help(this.agent ? this.tab.help().replace(/^hint.*\n/, '') : this.tab.help(), columns), COLUMNS: String(columns), LINES: String(terminal.cells().rows), TERM: 'xterm-256color', HOSTNAME: 'cosmic', USER: 'you', HOME: HERE,
           TZ: Intl.DateTimeFormat().resolvedOptions().timeZone ?? 'UTC'},
       });
       terminal.attach(program);
-      const late = setTimeout(() => terminal.print('Loading cosmic, once…\n', 'soft'), 1000);
-      Promise.race([this.kernel.command.ready(), program.done]).catch(() => {}).then(() => clearTimeout(late));
+      const late = setTimeout(() => { waits = terminal.wait('Loading cosmic, once…'); }, 1000);
+      let waits;
+      Promise.race([this.kernel.command.ready(), program.done]).catch(() => {}).then(() => { clearTimeout(late); waits?.remove(); });
       const status = await program.done;
       for (const run of this.runs.values()) run.stop();
       for (const answer of this.answers.values()) answer(null);

@@ -358,6 +358,7 @@ async function resume() {
 }
 /** What stands before the desktop: a lock, or a stop. */
 function splash(title, text, act, does, more = false) {
+  heaven.open();
   $('gate').hidden = false; $('title').textContent = title; $('note').textContent = text;
   $('act').textContent = act; $('act').onclick = does; $('act').hidden = !act; $('over').hidden = !more;
 }
@@ -369,10 +370,10 @@ async function desktop(key) {
   const all = rest();
   all.catch(() => {});
   scene = await cosmic('story', {about: 'arrive', name: NAME}); open_said = await word('open');
-  document.title = scene.title; heaven.light(scene.lit);
+  document.title = scene.title; if (scene.why) note(scene.why); heaven.light(scene.lit);
   navigator.storage.persist?.().catch(() => {});
   setInterval(() => wall().catch(error => note(error.message)), 5000);
-  await back();
+  await back(); heaven.open();
   painted().catch(error => note(error.message));
   setInterval(() => keepShape().catch(error => note(error.message)), 2000);
   addEventListener('visibilitychange', () => { if (document.hidden) keepShape().catch(() => {}); });
@@ -726,12 +727,12 @@ async function edit(path, draft) {
   const save = el('button', 'Save'), run = el('button', 'Run'), tools = el('div', null, {className: 'tools'});
   const saved = save.onclick = async () => { const {value} = text; try { await tab.write(path, encoder.encode(value)); if (text.value === value) { save.textContent = 'Saved'; w.unsaved = false; w.sure = false; w.title(path); } return true; } catch (error) { w.title(error.message); return false; } };
   // Saves it, and types the line that runs it, so that its words have a terminal to go to.
-  run.onclick = async () => { if (await saved()) type(`cosmic ${/^[\w./-]+$/.test(path) ? path : `'${path.replaceAll("'", `'\\''`)}'`}`); };
+  run.onclick = async () => { if (await saved()) run_here(`cosmic ${/^[\w./-]+$/.test(path) ? path : `'${path.replaceAll("'", `'\\''`)}'`}`); };
   text.addEventListener('keydown', event => { if ((event.metaKey || event.ctrlKey) && event.key === 's') { event.preventDefault(); saved(); } });
   text.oninput = () => { save.textContent = 'Save'; w.unsaved = true; };
   if (draft !== undefined) w.unsaved = true;
   // What another window or a program writes shows here, unless it would drop a change.
-  w.fresh = async () => { const now = decoder.decode(await tab.read(path).catch(() => encoder.encode(text.value))); if (!w.unsaved && now !== text.value) { text.value = now; draw(); } };
+  w.fresh = async () => { const now = decoder.decode(await tab.read(path).catch(() => encoder.encode(text.value))); if (!w.unsaved && now !== text.value) { const {selectionStart, selectionEnd, scrollTop} = text; text.value = now; text.setSelectionRange(selectionStart, selectionEnd); text.scrollTop = scrollTop; draw(); } };
   w.says = async () => ({text: text.value});
   tools.append(save, ...(/\.tl$/.test(path) ? [run] : [])); w.body.replaceChildren(tools, node); draw();
 }
@@ -763,7 +764,7 @@ function shellWindow(another = false, was, agent = null) {
 let scene, open_said = false;
 /** Asks for the next words: `about` a line that ran, a `hint`, or a `rest` of the hands. The stars that this lit shine. */
 async function story(about, more) {
-  const {models} = await cosmic('hello'), got = await cosmic('story', {about, model: models.length > 0, up, locked: !!keep.lock || !self.PublicKeyCredential, offered: !!offer || (IOS && !alone()), ...more});
+  const {models} = await cosmic('hello'), got = await cosmic('story', {about, model: models.length > 0, up, locked: !!keep.lock || !self.PublicKeyCredential, offered: !!offer || (IOS && !alone()), fresh: FRESH, ...more});
   if (got.lit) heaven.light(got.lit, true);
   return got;
 }
@@ -783,24 +784,32 @@ async function wall() {
   const {say} = await story('rest', {time: new Date().toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})});
   if (say) for (const w of all) if (free(w)) w.terminal.say(say, 'hint');
 }
-const heaven = sky($('sky'));
+const heaven = sky($('sky'), $('loading'));
 let painting = Promise.resolve(), drawn = 0;
-/** Shows the file sky.svg behind the windows, as an image, in which nothing runs; without one, there are the page's own few stars. */
+/** Shows the file sky.svg behind the windows, as an image, in which nothing runs; without one, there are the page's own few stars.
+ *  A small one can take for ever to draw, and would stop the page at each start: one that did so twice waits until it is another. */
 function painted() {
   return painting = painting.catch(() => {}).then(async () => {
     const file = (await cosmic('files')).files.find(({path}) => path === 'sky.svg'), at = file?.at ?? 0;
-    // One that stops the tab would do so at each start.
-    if (at === drawn || tries > 2) return;
+    if (at === drawn) return;
     const fresh = drawn !== 0 || performance.now() > 10_000; drawn = at;
     if (!file || file.size > 4 << 20) return heaven.paint(null);
+    const [last, times] = (await tab.secret('painting')).value.split(' ').map(Number), before = last === at ? times : 0;
+    if (before > 1) return shellWindow().terminal.say('\nsky.svg stopped this page, so it is not shown. Draw it again, or: rm sky.svg\n\n', 'hint');
+    await tab.secret('painting', `${at} ${before + 1}`);
     await heaven.paint(`data:image/svg+xml;base64,${(await cosmic('read', {path: 'sky.svg'})).body}`, fresh);
+    // It is on the screen once the page has drawn two frames, and still answers.
+    await new Promise(done => { const late = setTimeout(done, 3000); requestAnimationFrame(() => requestAnimationFrame(() => { clearTimeout(late); setTimeout(done, 500); })); });
+    await tab.secret('painting', '');
   });
 }
+/** Types `line`, which speaks of the files as this page names them: in a terminal that has gone elsewhere, for the home directory. */
+const run_here = line => type(line, true);
 /** Types `line` in a terminal where nothing runs, and enters it. */
-function type(line) {
+function type(line, home = false) {
   const idle = [...windows.values()].filter(w => w.terminal?.idle && !w.agent).sort((a, b) => b.node.style.zIndex - a.node.style.zIndex)[0];
   const w = idle ?? shellWindow(true);
-  front(w); w.terminal.input.focus(); w.terminal.enter(line);
+  front(w); w.terminal.input.focus(); w.terminal.enter(home && idle && w.terminal.prompt.textContent.trim() !== '~ $' ? `(cd ~ && ${line})` : line);
 }
 /** `text`, which is Markdown, as cosmic renders it: HTML that holds no script. */
 const rendered = async text => (await cosmic('markdown', {text})).html;

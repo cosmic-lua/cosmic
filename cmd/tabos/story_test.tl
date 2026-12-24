@@ -40,9 +40,9 @@ local function test_the_story_goes_on_as_it_is_followed()
   -- The same picture again is no change.
   assert(after(story, "cosmic sky.tl") == "")
   assert(files:write("sky.tl", (Samples["sky.tl"]!:gsub("dodgerblue", "orange")), "text/plain"))
-  has(after(story, "cosmic sky.tl", 1), "The sky is as it was")
+  has(after(story, "cosmic sky.tl", 4), "The sky is as it was")
   has(after(story, "cosmic sky.tl"), "cosmic lost.tl")
-  has(after(story, "cosmic lost.tl", 1), "It never began")
+  has(after(story, "cosmic lost.tl", 4), "It never began")
   has(after(story, 'cosmic sql "SELECT hours FROM stars WHERE constellation IS NULL" stars.csv'), "edit stars.csv")
   assert(files:write("stars.csv", (Samples["stars.csv"]!:gsub("\n,,", "\nAda,,")), "text/csv"))
   local named = after(story, "cosmic sky.tl && ls")
@@ -81,11 +81,43 @@ local function test_a_message_comes_once()
   assert(first ~= second and not tostring(second):find("mesg n", 1, true))
 end
 
-local function test_a_store_of_an_older_version_gets_no_files_and_keeps_its_words()
-  local story, files = fresh("here lock edit sql open at-a-database")
+local function test_who_mends_the_program_goes_on_too()
+  local story = fresh()
+  assert(story:act({ about = "arrive", name = "" }))
+  assert(after(story, "cosmic lost.tl", 5) == "", "one that is not there taught nothing")
+  has(after(story, "cosmic lost.tl", 4), "It never began")
+  local mended = after(story, "cosmic lost.tl")
+  has(mended, "You finished what they began.")
+  has(mended, "edit stars.csv")
+end
+
+local function test_a_lock_that_starts_the_program_again_loses_no_step()
+  local dir = Fs.mkdtemp("story")!
+  local keys, files = Home.open(dir)
+  if keys == nil then error(files.message) end
+  assert(Story.open(keys, files):act({ about = "arrive", name = "" }))
+  has(after(Story.open(keys, files), "cosmic lock"), "cosmic repl")
+  has(after(Story.open(keys, files), "cosmic repl"), "cosmic docs")
+end
+
+local function test_a_store_of_an_older_version_gets_no_files_and_no_stars()
+  local story, files = fresh("here lock edit sql open mute")
+  assert(files:write("sky.tl", "print(1)\n", "text/plain"))
   local got = assert(story:act({ about = "arrive", name = "" }))
-  assert(#assert(files:list()) == 0)
-  assert(#assert(Json.array_of(got["lit"])) == 3)
+  assert(#assert(files:list()) == 1)
+  assert(#assert(Json.array_of(got["lit"])) == 0, "what was told of is not done")
   assert(assert(story:act({ about = "word", name = "open" }))["is"] == true)
-  assert(not hint(story):find("cosmic sky.tl", 1, true), "a program that is not there")
+  assert(assert(story:act({ about = "word", name = "mute", on = false }))["is"] == false)
+  local drawn = after(story, "cosmic sky.tl")
+  assert(not drawn:find("Nobody else", 1, true) and drawn:find("edit sky.tl", 1, true) ~= nil, drawn)
+  -- Another address speaks of files, and brings those that are missing.
+  assert(story:act({ about = "arrive", name = "a-database" }))
+  assert(#assert(files:list()) == 4 and files:read("sky.tl") == "print(1)\n")
+end
+
+local function test_a_place_that_goes_with_the_tab_says_so()
+  local story = fresh()
+  has(tostring(assert(story:act({ about = "arrive", name = "a-fresh-start" }))["motd"]), "never there")
+  story.offered = 7
+  has(tostring(assert(story:act({ about = "hint", fresh = true }))["say"]), "goes with the tab")
 end
