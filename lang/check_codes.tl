@@ -103,6 +103,8 @@ local record Codes
     "operand_type"
     -- `==` of two types that cannot be equal
     "compare_disjoint"
+    -- a condition that a test before it, in the same words, decided
+    "condition_repeated"
     -- an operator on a type variable
     "generic_op"
     -- `e as T`
@@ -552,6 +554,12 @@ Codes.catalog = {
     why = "`==` of two types that share no value, or of a literal `s:sub(i, j)` range shorter than the string it is " ..
       "tested against, is never true, which finds the dead test",
     fix = "compare values of one type, or remove the test",
+  },
+  {
+    code = "condition_repeated", rule = "a condition is asked once",
+    why = "a test that calls nothing answers the same the second time, so in one `if` chain, `and` or `or` it decides nothing and " ..
+      "most often stands where another test was meant",
+    fix = "write the test you mean, or remove the second one",
   },
   {
     code = "generic_op", rule = "generic bodies compare, pass and store",

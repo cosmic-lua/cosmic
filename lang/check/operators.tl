@@ -492,6 +492,105 @@ local function mixed(ctx: Ctx, op: string, outer: string?, inner: Ast.Exp)
     { before = "(", after = ")" })
 end
 
+--- Whether `t` is a boolean and nothing else.
+local function plain_boolean(t: Type): boolean
+  return t.tag == "boolean" or t.tag == "true" or t.tag == "false"
+end
+
+--- Whether evaluating `e` runs a function or makes a table, so that a second evaluation may answer otherwise.
+local function runs(e: Ast.Exp): boolean
+  return Ast.any(e, function(n: Ast.Node): boolean
+    return n.kind == "Call" or n.kind == "MethodCall" or n.kind == "Table" or n.kind == "FunctionLit"
+  end)
+end
+
+--- Adds to `out` the operands of the chain of `op` that `e` is, in order: `e` itself where it is no `op`.
+local function operands_of(e: Ast.Exp, op: string, out: mut {Ast.Exp})
+  local at = peel(e)
+  if at.kind == "Binary" and at.op == op then
+    operands_of(at.left, op, out)
+    operands_of(at.right, op, out)
+  else
+    out[#out + 1] = e
+  end
+end
+
+--- Empties `said`: what follows a call may answer otherwise than before it.
+local function clear(said: mut {string: boolean})
+  for text in pairs(said) do
+    said[text] = nil
+  end
+end
+
+--- Reports each operand of the chain of `op` that `added` is which `said` has: the same words, with nothing run since.
+--- Then `said` has those of `added` too.
+local function repeated(ctx: Ctx, op: string, added: Ast.Exp, said: mut {string: boolean}, told: boolean)
+  local operands: mut {Ast.Exp} = {}
+  operands_of(added, op, operands)
+  for _, e in ipairs(operands) do
+    if runs(e) then
+      clear(said)
+    else
+      local text = full_text(ctx, peel(e))
+      if said[text] == true and not told then
+        report(ctx, "condition_repeated", e, quoted(text_of(ctx, e)) .. " is an operand of this " .. quoted(op) .. " already, so here " ..
+            "it is always " .. (if op == "and" then "true" else "false" end), "remove it, or write the test you mean in its place")
+      end
+      said[text] = true
+    end
+  end
+end
+
+--- Reports an operand of `node`, an `and` or an `or`, that its chain has already. A chain is read from its first operator
+--- on, and each hands what it read to the next. `told` says that the right operand has an error of its own, such as a test
+--- against nil of what the operand before it showed not to be nil: one mistake is one error. It says too that the operand is the
+--- value of the chain.
+function Operators.repeats(ctx: Ctx, node: Ast.Binary, told: boolean)
+  if ctx.quiet > 0 then return end
+  local left = peel(node.left)
+  local goes_on = left.kind == "Binary" and left.op == node.op
+  local said: mut {string: boolean} = if goes_on then ctx.said_operands[left.id] or {} else {} end
+  ctx.said_operands[left.id] = nil
+  if not goes_on then repeated(ctx, node.op, node.left, said, false) end
+  repeated(ctx, node.op, node.right, said, told)
+  ctx.said_operands[node.id] = said
+end
+
+--- Reports a condition of an `if` chain that a condition before it ruled out: `failed` has the operands of the `or` that
+--- each was, which are false where `cond` is asked. Then `failed` has those of `cond` too. `reached` says whether control
+--- reaches `cond`: it does not where the branches before it took every member of a value. `told` says that `cond` has an
+--- error of its own already.
+function Operators.arm_repeats(ctx: Ctx, cond: Ast.Exp, failed: mut {string: boolean}, reached: boolean, told: boolean)
+  if ctx.quiet > 0 then return end
+  local tests: mut {Ast.Exp} = {}
+  if runs(cond) then
+    clear(failed)
+  else
+    operands_of(cond, "or", tests)
+  end
+  local found: mut {string} = {}
+  local said = told
+  for _, test in ipairs(tests) do
+    local parts: mut {Ast.Exp} = {}
+    operands_of(test, "and", parts)
+    for _, part in ipairs(parts) do
+      if failed[full_text(ctx, peel(part))] == true and not told then
+        said = true
+        report(ctx, "condition_repeated", part, quoted(text_of(ctx, part)) .. " is a condition of this `if` already, and this one " ..
+            "is asked only where that is false", "remove this branch, or write the test you mean in its place")
+      end
+    end
+    found[#found + 1] = full_text(ctx, peel(test))
+  end
+  if not reached and not said then
+    report(ctx, "condition_repeated", cond, "the branches before this one take every value there is, so " .. subject(ctx, cond) ..
+        " is never asked", "remove this branch, or write the test you mean in its place")
+  end
+  for _, text in ipairs(found) do
+    failed[text] = true
+  end
+end
+
 --- A binary expression whose left operand has type `left`.
 function Operators.binary(ctx: Ctx, node: Ast.Binary, left: Type, expected: Type?): Type
   local store = ctx.store
@@ -503,7 +602,11 @@ function Operators.binary(ctx: Ctx, node: Ast.Binary, left: Type, expected: Type
   end
   mixed(ctx, op, family, node.right)
   if op == "or" or op == "and" then
-    return Operators.logical(ctx, node, left, expected)
+    local before = #ctx.errors
+    local t = Operators.logical(ctx, node, left, expected)
+    -- An `and` gives its last operand as its value, so `s and n and s` is `s`: only one of plain booleans is judged.
+    Operators.repeats(ctx, node, #ctx.errors > before or (op == "and" and not (plain_boolean(left) and plain_boolean(t))))
+    return t
   end
   local outer = ctx.comparing
   if op == "==" or op == "~=" then ctx.comparing = node end
@@ -731,8 +834,12 @@ end
 function Operators.if_expression(ctx: Ctx, node: Ast.IfExp, expected: Type?): Type
   local types: mut {Type} = {}
   local ends: mut {Flow.State} = {}
+  local failed: mut {string: boolean} = {}
+  local live = ctx.flow.live
   for _, arm in ipairs(node.arms) do
+    local before, reached = #ctx.errors, ctx.flow.live or not live
     local _ = condition(ctx, arm.cond)
+    Operators.arm_repeats(ctx, arm.cond, failed, reached, #ctx.errors > before)
     local yes, no = ctx.walk.edges(ctx, ctx.flow, arm.cond)
     ctx.flow = yes
     types[#types + 1] = ctx.walk.expr(ctx, arm.value, expected)

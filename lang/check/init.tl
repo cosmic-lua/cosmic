@@ -2927,8 +2927,12 @@ end
 --- where the ends of the arms, and of the path that took none, meet.
 local function if_statement(ctx: Ctx, s: Ast.If)
   local ends: mut {Flow.State} = {}
+  local failed: mut {string: boolean} = {}
+  local live = ctx.flow.live
   for _, arm in ipairs(s.arms) do
+    local told, reached = #ctx.errors, ctx.flow.live or not live
     local _ = condition(ctx, arm.cond)
+    Operators.arm_repeats(ctx, arm.cond, failed, reached, #ctx.errors > told)
     local yes, no = edges(ctx, ctx.flow, arm.cond)
     ctx.flow = yes
     local waiting: mut {Ast.Node} = {}
@@ -3185,6 +3189,7 @@ function Check.check(program: Declarations.Program, input: Declarations.Input, l
       return false
     end, function(_node: Ast.Node, _spelled: string, _found: LoadOrder.Found) end),
     literals = {}, spreads = {}, tags = {}, receivers = {}, declared = {}, union_fields = {}, spine = {},
+    said_operands = {},
     ternaries = {}, refused_logic = {}, right_types = {}, spare = {}, plain_calls = {}, invalid = store.invalid, nil_type = store:atom("nil"), flow = Flow.start(), unfixed_now = {}, string_subs = {}, annotated = {}, assigning = {}, quiet = 0, muted = 0, proving = 0, closers = 0, callee_module = "", member_module = "", given_by = {}, wanted_by = "", moves = {},
     loops = {}, ranges = {}, lost_ranges = {}, map_reads = {}, positive = {}, ranged = {}, keys = {}, edges = {}, guards = {}, ties = {}, top = tops, module_table = module_table(input, lowered), initialized = {}, given = {}, handed = false, reads = {}, unfixed = {}, narrowed = {}, inert = {}, runs = {}, inferred = {}, boundaries = {}, types = {}, callees = {}, consts = {}, unread_schemas = {}, unfilled = {}, unfilled_literals = {}, united_literals = {}, unfilled_n = 0, body_fills = {}, asking = false, field_maps = {}, discards = {}, written_functions = {}, call_columns = {}, row_lists = {}, row_columns = {}, null_tests = nil, starts = {}, library = {}, typed = typed ~= false, warnings = {},
     unite = function(a: Type, b: Type): Type
