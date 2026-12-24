@@ -363,6 +363,19 @@ local function test_encode_query_writes_plus_for_space_and_round_trips()
   end
 end
 
+local function test_with_query_adds_to_the_query_a_url_has_before_its_fragment()
+  local cases: {{string}} = {
+    { "https://a/b", "https://a/b?x=1" }, { "https://a/b?", "https://a/b?&x=1" }, { "https://a/b?c=d", "https://a/b?c=d&x=1" },
+    { "/b#f", "/b?x=1#f" }, { "/b?c#f", "/b?c&x=1#f" }, { "/b#f?g", "/b?x=1#f?g" }, { "", "?x=1" },
+  }
+  for _, case in ipairs(cases) do
+    local url = Array.at(case, 1)
+    local got = Url.with_query(url, "x=1")
+    assert(got == case[2], got)
+    assert(Url.with_query(url, "") == url)
+  end
+end
+
 --- RFC 3986's own examples (section 5.4), normal and abnormal, against
 --- its base.
 local function test_resolve_answers_rfc_3986_examples()

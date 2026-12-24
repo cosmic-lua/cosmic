@@ -241,7 +241,7 @@ local function test_publish_joins_and_reports_the_digest(tmp: string)
   local out = assert(Descriptor.open_write(tmp .. "/out"))
   local outcome = Images.publish(env, out)
   local code, trouble = outcome.code, outcome.trouble
-  assert(Fs.close(out))
+  assert(Descriptor.close(out))
   assert(code == 0, trouble)
   local name = "ghcr.io/owner/repo-ci-ubuntu"
   local cwd = "cwd " .. assert(Fs.absolute(assert(env["GITHUB_WORKSPACE"]))) .. "\n"
@@ -262,7 +262,7 @@ local function test_publish_refuses_an_index_without_a_digest(tmp: string)
   local out = assert(Descriptor.open_write(tmp .. "/out"))
   local outcome = Images.publish(env, out)
   local code, trouble = outcome.code, outcome.trouble
-  assert(Fs.close(out))
+  assert(Descriptor.close(out))
   assert(code == 1 and trouble == "no digest for ghcr.io/owner/repo-ci-ubuntu:abc123",
     trouble)
   assert(read(tmp .. "/out") == "")
@@ -278,7 +278,7 @@ local function test_publish_stops_at_a_docker_failure(tmp: string)
     local out = assert(Descriptor.open_write(dir .. "/out"))
     local outcome = Images.publish(env, out)
     local code, trouble = outcome.code, outcome.trouble
-    assert(Fs.close(out))
+    assert(Descriptor.close(out))
     local label = if command == "login" then "login ghcr.io" else command end
     assert(code == 5 and trouble == "docker " .. label .. ": exit 5", trouble)
     local _, ran = read(assert(env["FAKE_LOG"])):gsub("argv ", "")
@@ -309,7 +309,7 @@ local function ran(command: function({string}): integer, env: {string:string},
                    argv?: {string}): Ran
   local seams = Seams.calls()
   local all, put = seams.env_all, seams.fs_put
-  local streams: mut {integer:string} = { [Fs.stdout] = "", [Fs.stderr] = "" }
+  local streams: mut {integer:string} = { [Descriptor.stdout] = "", [Descriptor.stderr] = "" }
   seams.env_all = function(): {string:string} return env end
   seams.fs_put = function(fd: integer, text: string): boolean, string
     streams[fd] = (streams[fd] or "") .. text
@@ -318,8 +318,8 @@ local function ran(command: function({string}): integer, env: {string:string},
   local ok, code = pcall(command, argv or {})
   seams.env_all, seams.fs_put = all, put
   assert(ok and math.type(code) == "integer", code)
-  return { code = code, stdout = streams[Fs.stdout] or "",
-    stderr = streams[Fs.stderr] or "" }
+  return { code = code, stdout = streams[Descriptor.stdout] or "",
+    stderr = streams[Descriptor.stderr] or "" }
 end
 
 local function test_commands_run_from_the_environment(tmp: string)
@@ -355,7 +355,7 @@ local function test_publish_appends_to_the_summary_link_in_place(tmp: string)
   local out = assert(Descriptor.open_write(tmp .. "/out"))
   local outcome = Images.publish(env, out)
   local code, trouble = outcome.code, outcome.trouble
-  assert(Fs.close(out))
+  assert(Descriptor.close(out))
   assert(code == 0, trouble)
   local after = assert(Fs.stat(target))
   assert(before.ino == after.ino and before.mode == after.mode)
@@ -380,7 +380,7 @@ local function test_publish_reports_output_before_one_failed_summary_append(tmp:
   end
   local outcome = joined(env, out)
   seams.fs_append = append
-  assert(Fs.close(out))
+  assert(Descriptor.close(out))
   assert(outcome.code == 1 and calls.value == 1, outcome.trouble)
   assert(outcome.trouble == assert(path) .. ": injected append failure", outcome.trouble)
   assert(read(assert(path)) == "earlier\nUb")
@@ -402,7 +402,7 @@ local function test_failed_image_output_does_not_append_the_summary(tmp: string)
   end
   local outcome = joined(env, output)
   seams.fs_put, seams.fs_append = put, append
-  assert(Fs.close(output))
+  assert(Descriptor.close(output))
   assert(outcome.code == 1 and outcome.trouble == "injected output failure", outcome.trouble)
   assert(calls.value == 0 and assert(Fs.status(assert(env["GITHUB_STEP_SUMMARY"]))).exists == false)
 end
@@ -456,7 +456,7 @@ local function test_a_variant_publish_joins_its_own_tags(tmp: string)
   local env = Maps.with(publish_env(tmp), { VARIANT = "fresh-42" })
   local out = assert(Descriptor.open_write(tmp .. "/out"))
   local outcome = Images.publish(env, out)
-  assert(Fs.close(out))
+  assert(Descriptor.close(out))
   assert(outcome.code == 0, outcome.trouble)
   local name = "ghcr.io/owner/repo-ci-ubuntu"
   assert(read(assert(env["FAKE_LOG"])):find("[--tag] [" .. name .. ":abc123-fresh-42] [" .. name ..

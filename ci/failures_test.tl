@@ -1,3 +1,4 @@
+local Descriptor = require("ci.descriptor")
 local Failures = require("ci.failures")
 local Fs = require("cosmic.fs")
 local Seams = require("ci.seams")
@@ -67,7 +68,7 @@ local function in_a_job(tmp: string, body: function(), actions?: boolean): strin
     return get(name)
   end
   seams.fs_put = function(fd: integer, bytes: string): boolean, string
-    if fd == Fs.stdout then
+    if fd == Descriptor.stdout then
       said[#said + 1] = bytes
       return true, ""
     end

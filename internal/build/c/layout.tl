@@ -23,6 +23,8 @@
 --- Only whitespace ever changes, so what comes out is checked against
 --- what went in token for token (`same`), and a file that fails is left
 --- as it was.
+---
+--- @public
 
 local String = require("cosmic.string")
 local c_tokens = require("internal.build.c_tokens")

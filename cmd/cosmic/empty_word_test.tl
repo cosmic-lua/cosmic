@@ -48,7 +48,7 @@ local function test_a_refusal_says_that_the_word_is_empty(tmp: string)
     { words = { "sql", "a.csv", "--as=" }, says = "no format \"\" (known: " },
     { words = { "sql", "a.csv", "--at=" }, says = "sql: --at \"\": " },
     { words = { "test", "--timeout=" }, says = "--timeout must be a positive whole number, not \"\"\n" },
-    { words = { "test", "--bench", "--against=" }, says = "test: --against: an empty name of a cosmic, a round or a commit\n" },
+    { words = { "test", "--bench", "--against=" }, says = "test: --against: an empty name of a cosmic or a commit\n" },
     { words = { "test", "--mutate=" }, says = "test: --mutate: an empty file name\n" },
     { words = { "test", "" }, says = "test: an empty word names no test; name a file" },
     { words = { "fetch", "--roots=", "https://example.com/" }, says = "joined by commas, not \"\"; usage: " },

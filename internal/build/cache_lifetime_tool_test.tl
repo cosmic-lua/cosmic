@@ -37,15 +37,15 @@ local function test_a_test_run_prunes_a_stale_build_directory(tmp: string)
     { cwd = held, env = Test.environment(), timeout_ns = Child.FOREVER })
   local holding = assert(Child.start(holder.argv, holder.options))
   local output = tmp .. "/run.out"
-  local fd = assert(Fs.open_write(output)):release()
+  local opened = assert(Fs.open_write(output))
   local env = Test.environment()
   env.COSMIC_TEST_SANDBOX = "0" -- checked: map_field
   env.COSMIC_VERDICT_CACHE = "0" -- checked: map_field
   local started = Test.cosmic({ "test" }, { timeout_ns = Child.FOREVER,
-    cwd = root, env = env, stdout = fd, stderr = fd, process_group = true,
+    cwd = root, env = env, stdout = opened.fd, stderr = opened.fd, process_group = true,
   })
   local h = assert(Child.start(started.argv, started.options))
-  assert(Fs.close(fd))
+  assert(opened:close())
   local result = assert(h:wait(Clock.seconds(60)))
   local text = assert(Fs.read(output))
   assert(holding:stop(sys.SIGKILL))

@@ -191,6 +191,8 @@ local limits <const>: {Limit} = {
   { flag = "--cpu-seconds", field = "cpu_seconds" },
   { flag = "--processes", field = "processes" },
   { flag = "--tmp-bytes", field = "tmp_bytes" },
+  { flag = "--memory-bytes", field = "memory_bytes" },
+  { flag = "--cpu-percent", field = "cpu_percent" },
 }
 
 --- The fields of a policy's `setup` the flags give.
@@ -792,6 +794,14 @@ local function explained(argv: {string}, opts: Child.Options): string?, string
     held[#held + 1] = name .. "=" .. tostring(layers.rlimits[name])
   end
   lines[#lines + 1] = "rlimits: " .. listing(held)
+  local together: mut {string} = {}
+  if layers.memory_bytes ~= nil then
+    together[#together + 1] = "memory_bytes=" .. tostring(layers.memory_bytes)
+  end
+  if layers.cpu_percent ~= nil then
+    together[#together + 1] = "cpu_percent=" .. tostring(layers.cpu_percent)
+  end
+  lines[#lines + 1] = "cgroup: " .. listing(together)
   return table.concat(lines, "\n") .. "\n", ""
 end
 

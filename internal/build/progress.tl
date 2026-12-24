@@ -81,7 +81,7 @@ end
 function progress.phase(verb: string, what: string, unit: string,
                         options?: progress.Options): progress.Phase
   local say = say_to_stderr
-  local terminal = Proc.tty(Fs.stderr)
+  local terminal = Proc.tty(Fs.stderr.fd)
   local now = Clock.monotonic_ns
   if options ~= nil then
     say, terminal, now = options.say, options.terminal, options.now

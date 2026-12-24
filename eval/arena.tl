@@ -10,6 +10,8 @@
 --- eval/ from this script's own path.
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
+local Log = require("cosmic.log")
+local Stream = require("cosmic.stream")
 local sys = require("cosmic.sys")
 
 local record Arena
@@ -180,7 +182,7 @@ function Arena.lay(eval: string, task: string, binary: string, dir: string): str
 end
 
 local function complain(message: string)
-  local _, _ = Fs.put(Fs.stderr, "arena: " .. message .. "\n")
+  Log.new("arena"):complain(message)
 end
 
 --- `argv` is the words after the script's path. `program` is this
@@ -188,7 +190,7 @@ end
 local function run(argv: {string}, program: string): integer
   local task, binary, dir = argv[1], argv[2], argv[3]
   if task == nil or binary == nil or dir == nil or argv[4] ~= nil then
-    local _, _ = Fs.put(Fs.stderr, "usage: eval/arena <task> <cosmic-binary> <dir>\n")
+    Log.new("usage"):complain("eval/arena <task> <cosmic-binary> <dir>")
     return 2
   end
   local script, strouble = Fs.absolute(program)
@@ -206,7 +208,9 @@ local function run(argv: {string}, program: string): integer
     complain(trouble)
     return 2
   end
-  local _, _ = Fs.put(Fs.stdout, "arena: " .. laid .. " (task " .. task .. ")\n")
+  -- TODO: write to Fs.stdout once ci/cosmic-driver.pin names a release
+  -- whose Fs.File has write: this file runs on the pinned release.
+  local _, _ = Stream.to_fd(1):write("arena: " .. laid .. " (task " .. task .. ")\n")
   return 0
 end
 

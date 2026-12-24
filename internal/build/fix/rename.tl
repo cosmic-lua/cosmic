@@ -632,6 +632,20 @@ local function link_names(entry: Doc.Entry, last: string, bound: {string: boolea
   return names
 end
 
+--- The forms of the member `entry`, its module aside, that name a member the file `file` declares too: written there, such
+--- a form is that member's.
+local function declared_forms(view: Doc.View, entry: Doc.Entry, file: string): ({string: boolean}) | (nil, string)
+  local out: mut {string: boolean} = {}
+  for _, form in ipairs({ entry.symbol, entry.source_symbol }) do
+    local others, trouble = Doc.exact(view, form)
+    if others == nil then return nil, tostring(trouble) end
+    for _, other in ipairs(others) do
+      if other.file == file then out[form] = true end
+    end
+  end
+  return out
+end
+
 --- The member of a type below the renamed one's interface.
 local record Below
   member: Doc.Entry
@@ -807,7 +821,13 @@ function Rename.run(root: string, own: boolean, old: string, new: string): (Rena
       linked[#linked + 1] = y
     end
     table.sort(linked)
-    local names = link_names(entry, last, owners, {})
+    local own_forms: {string: boolean} = {}
+    if file ~= entry.file then
+      local forms, forms_trouble = declared_forms(view, entry, file)
+      if forms == nil then return nil, forms_trouble end
+      own_forms = forms
+    end
+    local names = link_names(entry, last, owners, own_forms)
     for _, one in ipairs(below) do
       local member = one.member
       -- In its own file a shared form names this member.

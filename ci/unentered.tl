@@ -17,6 +17,7 @@
 --- share's file, one each of 1 to N; a missing or second one fails the
 --- join, since it cannot tell then. What one suite enters says nothing of
 --- another's core.
+local Descriptor = require("ci.descriptor")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local String = require("cosmic.string")
@@ -84,11 +85,11 @@ function Unentered.join(shares: {Unentered.Share}): {string}?, string
 end
 
 local function say(text: string)
-  local _, _ = Fs.put(Fs.stdout, text .. "\n")
+  local _, _ = Descriptor.put(Descriptor.stdout, text .. "\n")
 end
 
 local function complain(text: string)
-  local _, _ = Fs.put(Fs.stderr, "unentered-join: " .. text .. "\n")
+  local _, _ = Descriptor.put(Descriptor.stderr, "unentered-join: " .. text .. "\n")
 end
 
 --- What says that no test in `count` shares enters `key`: in a job of GitHub

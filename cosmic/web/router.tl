@@ -402,8 +402,7 @@ local class Built is Types.Router
         local value = query[key]
         if value ~= nil then entries[#entries + 1] = { name = key, value = value } end
       end
-      local part = Html.url_query(entries)
-      path = path .. (if path:find("?", 1, true) then "&" else "?" end) .. Html.raw_url_part(part)
+      path = Url.with_query(path, Html.raw_url_part(Html.url_query(entries)))
     end
     return path
   end

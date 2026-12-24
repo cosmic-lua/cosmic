@@ -481,7 +481,7 @@ function Assets.default(opts?: Assets.DefaultOptions): Assets.Source
   if opts ~= nil and opts.dev == true then return from_disk(given) end
   if is_built() then return Assets.embedded() end
   local log = (opts and opts.log) or function(text: string)
-    local _, _ = Fs.put(Fs.stderr, text .. "\n")
+    local _, _ = Fs.stderr:write(text .. "\n")
   end
   local own = if given == nil then Assets.own_static() else nil end
   local said = ("%q"):format(given or "static")

@@ -558,7 +558,7 @@ end
 -- The supervisor.
 
 local function say(text: string)
-  local _, _ = Fs.put(Fs.stderr, text .. "\n")
+  local _, _ = Fs.stderr:write(text .. "\n")
 end
 
 --- How an exited program ended, for a line.

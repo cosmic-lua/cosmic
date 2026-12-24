@@ -36,7 +36,7 @@ for source in core/*.wuffs; do
   done
   if ! diff -u -w -B "$work/kept" "$work/made" || ! diff -u "$work/kept-strings" "$work/made-strings"; then
     echo "core/${name}_wuffs.h is not what the compiler makes of $source:" \
-      "run bin/cosmic internal/build/write_wuffs_parsers.tl" >&2
+      "run bin/wuffs-parsers" >&2
     exit 1
   fi
   echo "core/${name}_wuffs.h is what wuffs-c $version makes of $source"

@@ -20,7 +20,7 @@ local REPLIES <const> = Shape.map(Shape.record_of("Reply"):strict().spec)
 --- Says `why` on stderr and ends with status 127, as a shell does for a
 --- command it cannot run.
 local function refused(why: string): integer
-  local _, _ = Fs.put(2, "fake: " .. why .. "\n")
+  local _, _ = Fs.stderr:write("fake: " .. why .. "\n")
   return 127
 end
 
@@ -39,8 +39,8 @@ local function main(argv: {string}): integer
   local key = if #argv == 0 then "" else argv[1] end
   local reply = replies[key] or replies["*"]
   if reply == nil then return refused("no reply for " .. string.format("%q", key)) end
-  if reply.stdout ~= nil then local _, _ = Fs.put(1, reply.stdout) end
-  if reply.stderr ~= nil then local _, _ = Fs.put(2, reply.stderr) end
+  if reply.stdout ~= nil then local _, _ = Fs.stdout:write(reply.stdout) end
+  if reply.stderr ~= nil then local _, _ = Fs.stderr:write(reply.stderr) end
   local code = reply.code or 0
   if code < 0 or code > 255 then
     return refused("the reply's code " .. tostring(code) .. " is no exit status (0 to 255)")

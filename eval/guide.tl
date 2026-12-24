@@ -123,7 +123,7 @@ function Guide.runs(): {Guide.Run}
 end
 
 local function complain(message: string)
-  local _, _ = Fs.put(Fs.stderr, "guide: " .. message .. "\n")
+  local _, _ = Fs.stderr:write("guide: " .. message .. "\n")
 end
 
 --- One run of `binary` with `words` in `tidy`, its stdout and stderr written to `out`/`name`.out and .err; the line
@@ -149,7 +149,7 @@ end
 local function run(argv: {string}, program: string): integer
   local given, out_given = argv[1], argv[2]
   if given == nil or out_given == nil or argv[3] ~= nil then
-    local _, _ = Fs.put(Fs.stderr, "usage: bin/cosmic eval/guide.tl <cosmic-binary> <out-dir>\n")
+    local _, _ = Fs.stderr:write("usage: bin/cosmic eval/guide.tl <cosmic-binary> <out-dir>\n")
     return 2
   end
   local host = sys.environ()
@@ -217,7 +217,7 @@ local function run(argv: {string}, program: string): integer
     local budgeted = table.concat(words, " "):find(" --budget ", 1, true) ~= nil
     if name ~= "nokey" and not budgeted and line:sub(1, 7) ~= "exit 0 " then status = 1 end
     log[#log + 1] = line
-    local _, _ = Fs.put(Fs.stdout, line .. "\n")
+    local _, _ = Fs.stdout:write(line .. "\n")
   end
   local _, _ = Fs.write(out .. "/log", table.concat(log, "\n") .. "\n")
   return status

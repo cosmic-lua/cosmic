@@ -522,7 +522,7 @@ function standalone.run(argv: {string}, by_environment?: boolean, name?: string)
       local text, _ = Fs.read(named)
       return text
     end)
-    local _, _ = Fs.put(Fs.stderr, require("internal.build.terminal_text").lines(shown) .. "\n")
+    local _, _ = Fs.stderr:write(require("internal.build.terminal_text").lines(shown) .. "\n")
     if unfound and by_environment == true and requires_other(file, source) then
       log:complain("this file ran alone, where only cosmic.* modules are found, because COSMIC_STANDALONE=1 " ..
           "(as under `cosmic sandbox`): COSMIC_STANDALONE=0 builds the tree around it, which finds its own")

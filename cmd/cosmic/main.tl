@@ -26,13 +26,13 @@ local function main(argv: {string}): integer
     local hold = argv[3]
     local Fs = require("cosmic.fs")
     if hold == nil or argv[4] ~= nil then
-      local _, _ = Fs.put(Fs.stderr, "usage: cosmic test --sandbox-probe <restriction>\n")
+      local _, _ = Fs.stderr:write("usage: cosmic test --sandbox-probe <restriction>\n")
       return 2
     end
     -- As a worker whose test does not declare `tool` holds itself.
     local ok, why = require("internal.build.test_hold").restrict(hold, {})
     if not ok then
-      local _, _ = Fs.put(Fs.stderr, why .. "\n")
+      local _, _ = Fs.stderr:write(why .. "\n")
       return 1
     end
     return 0

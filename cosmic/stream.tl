@@ -494,7 +494,7 @@ end
 local function release(self: FdReader): (true) | (nil, Failure)
   if self.released or not self.owned then return true end
   self.released = true
-  return Fs.close(self.fd)
+  return Fs.from_fd(self.fd):close()
 end
 
 local class FdReader is Stream.Reader

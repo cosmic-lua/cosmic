@@ -205,7 +205,7 @@ function invoke.run(args: {string}, opts: invoke.Options): invoke.Result
         local function beneath(ask: function(): string?)
           local asked, said = pcall(ask)
           if asked and said ~= nil then
-            local _, _ = Fs.put(Fs.stderr, said)
+            local _, _ = Fs.stderr:write(said)
           end
         end
         beneath(function(): string? return Errors.position(message, raised) end)

@@ -278,36 +278,29 @@ local function prepare(db: Sqlite.Handle): boolean, string
   local stale: mut {string} = {}
   local current = 0
   for _, row in ipairs(rows) do
+    local name = row:text(1)
     for _, format in ipairs(formats) do
       local prefix, number = format.prefix, format.number
-      local found = math.tointeger(tonumber(row:text(1):match("^" .. prefix .. "(%d+)$")))
+      local found = math.tointeger(tonumber(name:match("^" .. prefix .. "(%d+)$")))
       if found == number then
         current = current + 1
       elseif found ~= nil and found < number then
-        stale[#stale + 1] = row:text(1)
+        stale[#stale + 1] = name
       end
     end
   end
   if current == #formats and #stale == 0 then return true, "" end
-  local begun, begin_trouble = db:exec("BEGIN IMMEDIATE")
-  if not begun then return false, tostring(begin_trouble) end
-  local statements: mut {string} = {}
-  for _, name in ipairs(stale) do
-    statements[#statements + 1] = "DROP TABLE IF EXISTS " .. name
-  end
-  for _, statement in ipairs(schema) do
-    statements[#statements + 1] = statement
-  end
-  for _, statement in ipairs(statements) do
-    local ok, statement_trouble = db:exec(statement)
-    if not ok then
-      local _, _ = db:exec("ROLLBACK")
-      return false, tostring(statement_trouble)
+  return shared_sqlite.transact(db, function(): boolean, string
+    for _, name in ipairs(stale) do
+      local ok, drop_trouble = db:exec("DROP TABLE IF EXISTS " .. name)
+      if not ok then return false, tostring(drop_trouble) end
     end
-  end
-  local done, done_why = db:exec("COMMIT")
-  if not done then return false, tostring(done_why) end
-  return true, ""
+    for _, statement in ipairs(schema) do
+      local ok, statement_trouble = db:exec(statement)
+      if not ok then return false, tostring(statement_trouble) end
+    end
+    return true, ""
+  end)
 end
 
 --- Opens the cache at `path`, making it and its directory when missing.
@@ -449,43 +442,19 @@ local function evict(db: Sqlite.Handle, now_ns: integer, bound_bytes: integer): 
       { { integer = now_ns - kept_ns } })
     if not aged then return false, tostring(age_trouble) end
   end
+  local function sizes(name: string): string
+    return "SELECT '" .. name .. "' AS tab, rowid AS id, size, used_ns FROM " .. name
+  end
   local over, trouble = db:rows(
-    "SELECT tab, id FROM (SELECT tab, id, SUM(size) OVER (ORDER BY used_ns DESC, tab, id) " ..
-      "AS total FROM (SELECT 'c' AS tab, rowid AS id, size, used_ns FROM " .. compiled ..
-      " UNION ALL SELECT 'p', rowid, size, used_ns FROM " .. parsed ..
-      " UNION ALL SELECT 'z', rowid, size, used_ns FROM " .. compressed .. ")) WHERE total > ?1",
-    { { integer = bound_bytes } })
+    "SELECT tab, json_group_array(id) FROM (SELECT tab, id, SUM(size) OVER (ORDER BY used_ns DESC, tab, id) AS total " ..
+      "FROM (" .. sizes(compiled) .. " UNION ALL " .. sizes(parsed) .. " UNION ALL " .. sizes(compressed) ..
+      ")) WHERE total > ?1 GROUP BY tab", { { integer = bound_bytes } })
   if over == nil then return false, tostring(trouble) end
-  local compiled_ids: mut {string} = {}
-  local parsed_ids: mut {string} = {}
-  local compressed_ids: mut {string} = {}
   for _, row in ipairs(over) do
-    local tab = row:text(1)
-    local second = tostring(row:integer(2))
-    if tab == "c" then
-      compiled_ids[#compiled_ids + 1] = second
-    elseif tab == "p" then
-      parsed_ids[#parsed_ids + 1] = second
-    elseif tab == "z" then
-      compressed_ids[#compressed_ids + 1] = second
-    else
-      error("the eviction query answered the table tag " .. tab .. ", not 'c', 'p' or 'z'")
-    end
+    local dropped, drop_trouble = db:run("DELETE FROM " .. row:text(1) ..
+        " WHERE rowid IN (SELECT value FROM json_each(?1))", { text(row:text(2)) })
+    if not dropped then return false, tostring(drop_trouble) end
   end
-  local function drop(name: string, list: {string}): boolean, string
-    if #list == 0 then return true, "" end
-    local answered, answer_why = db:run("DELETE FROM " .. name ..
-        " WHERE rowid IN (SELECT value FROM json_each(?1))",
-      { text("[" .. table.concat(list, ",") .. "]") })
-    if not answered then return false, tostring(answer_why) end
-    return answered, ""
-  end
-  local dropped, drop_trouble = drop(compiled, compiled_ids)
-  if not dropped then return false, drop_trouble end
-  dropped, drop_trouble = drop(parsed, parsed_ids)
-  if not dropped then return false, drop_trouble end
-  dropped, drop_trouble = drop(compressed, compressed_ids)
-  if not dropped then return false, drop_trouble end
   return true, ""
 end
 
@@ -531,9 +500,7 @@ function shared_compiles.keep_compressed(cache: shared_compiles.Cache, made: {im
                                          bound_bytes?: integer): boolean, string
   if #made == 0 and #used == 0 then return true, "" end
   local db = cache.db
-  local begun, begin_trouble = db:exec("BEGIN IMMEDIATE")
-  if not begun then return false, tostring(begin_trouble) end
-  local function steps(): boolean, string
+  return shared_sqlite.transact(db, function(): boolean, string
     local null: Sqlite.Value = {}
     for _, row in ipairs(made) do
       local gzip, zstd = row.gzip, row.zstd
@@ -554,15 +521,7 @@ function shared_compiles.keep_compressed(cache: shared_compiles.Cache, made: {im
     end
     if #made == 0 then return true, "" end
     return evict(db, now_ns, bound_bytes or kept_bytes)
-  end
-  local ok, trouble = steps()
-  if not ok then
-    local _, _ = db:exec("ROLLBACK")
-    return false, trouble
-  end
-  local done, done_why = db:exec("COMMIT")
-  if not done then return false, tostring(done_why) end
-  return true, ""
+  end)
 end
 
 --- Writes what a build owes the cache, at `now_ns`, in one transaction:
@@ -579,9 +538,7 @@ function shared_compiles.settle(cache: shared_compiles.Cache, owed: shared_compi
     return true, ""
   end
   local db = cache.db
-  local begun, begin_trouble = db:exec("BEGIN IMMEDIATE")
-  if not begun then return false, tostring(begin_trouble) end
-  local function steps(): boolean, string
+  return shared_sqlite.transact(db, function(): boolean, string
     for _, kept in ipairs(owed.kept) do
       local refs = packed(kept.references, kept.fact_wraps, kept.parameter_checks, kept.stale)
       local ok, trouble = db:run(
@@ -627,15 +584,7 @@ function shared_compiles.settle(cache: shared_compiles.Cache, owed: shared_compi
     end
     if #owed.kept == 0 and #parses == 0 then return true, "" end
     return evict(db, now_ns, bound_bytes or kept_bytes)
-  end
-  local ok, trouble = steps()
-  if not ok then
-    local _, _ = db:exec("ROLLBACK")
-    return false, trouble
-  end
-  local done, done_why = db:exec("COMMIT")
-  if not done then return false, tostring(done_why) end
-  return true, ""
+  end)
 end
 
 --- What a copy that compiles cosmic's own tree holds at its most, with room to spare: 450 MB measured, of a cold

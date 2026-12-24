@@ -1617,7 +1617,7 @@ end
 --- documentation, so it declares `Test.policy { store_text = true }`.
 ---
 ---     local ran, why = Flags.dispatch(argv, 1, commands, "prog")
----     if ran == nil then local _, _ = Fs.put(Fs.stderr, "prog: " .. tostring(why) .. "\n") return 2 end
+---     if ran == nil then local _, _ = Fs.stderr:write("prog: " .. tostring(why) .. "\n") return 2 end
 ---     if ran.help ~= "" then print(ran.help) end
 ---     return ran.code
 ---
@@ -1929,11 +1929,11 @@ end
 function Flags.std_io(said?: function(line: string): string): Flags.Io
   return {
     out = function(line: string)
-      local _, _ = Fs.put(Fs.stdout, line .. "\n")
+      local _, _ = Fs.stdout:write(line .. "\n")
     end,
     err = function(line: string)
       local worded = if said ~= nil then said(line) else line end
-      local _, _ = Fs.put(Fs.stderr, worded .. "\n")
+      local _, _ = Fs.stderr:write(worded .. "\n")
     end,
   }
 end
@@ -1997,10 +1997,10 @@ end
 function Flags.reader(path: string): (Stream.Reader) | (nil, Failure)
   local streams = require("cosmic.stream")
   if path ~= "-" then return streams.open(path) end
-  if require("cosmic.proc").tty(Fs.stdin) then
+  if require("cosmic.proc").tty(Fs.stdin.fd) then
     return nil, Failure.new("standard input is a terminal; pipe the input in, or name a file")
   end
-  return streams.from_fd(Fs.stdin)
+  return streams.from_fd(Fs.stdin.fd)
 end
 
 --- The bytes of the file `path` names, read whole, or of all of standard input for "-", which
@@ -2024,7 +2024,7 @@ end
 --- [`Fs.write_output`] takes it: nil keeps a replaced file's, less the umask. Returns true when they all went.
 function Flags.write(path: string, data: string, mode?: integer): (true) | (nil, Failure)
   if path ~= "-" then return Fs.write_output(path, data, mode) end
-  local wrote, why = Fs.put(Fs.stdout, data)
+  local wrote, why = Fs.stdout:write(data)
   if not wrote then return nil, Failure.within(why, "standard output") end
   return true
 end

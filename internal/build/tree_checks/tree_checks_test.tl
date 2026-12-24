@@ -103,6 +103,9 @@ local function test_a_type_the_api_names_but_does_not_export_is_refused(dir: str
       "to Thing, so a caller can write Thing%.Gone") ~= nil, text)
   assert(support.nth(found, 2):find("^cosmic/thing%.tl:5: cosmic%.thing: Made is named") ~= nil, text)
   assert(support.nth(found, 3):find("^cosmic/thing%.tl:1: cosmic%.thing: Where is named") ~= nil, text)
+  -- A run over some paths asks of those files alone.
+  assert(#tree_docs.unnamed_types(tree(false), { ["cosmic/thing.tl"] = true }) == 3)
+  assert(#tree_docs.unnamed_types(tree(false), { ["cosmic/other.tl"] = true }) == 0)
   found = tree_docs.unnamed_types(tree(true))
   assert(#found == 0, table.concat(found, "\n"))
   local tail = " -- the module\n-- a probe\n\n-- more\n"

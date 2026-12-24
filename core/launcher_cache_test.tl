@@ -158,7 +158,7 @@ return function(): integer
   local started = Test.cosmic({ "-e", "print('ran')" }, { env = {}, stdout = "capture", stderr = "capture",
     timeout_ns = Clock.seconds(30) })
   local r = assert(Child.run(started.argv, started.options))
-  local _, _ = Fs.put(Fs.stdout, tostring(r.code) .. "\n" .. (r.stdout or "") .. (r.stderr or ""))
+  local _, _ = Fs.stdout:write(tostring(r.code) .. "\n" .. (r.stdout or "") .. (r.stderr or ""))
   return 0
 end
 ]]))

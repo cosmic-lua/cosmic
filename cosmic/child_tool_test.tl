@@ -66,7 +66,7 @@ local function this(chunk: string, opts: Child.Options, word?: string): Test.Sta
   return Test.cosmic(words, opts)
 end
 return function(argv: {string}): integer
-  local _, _ = Fs.close(11)
+  local _, _ = Fs.from_fd(11):close()
   local invalid_start = this("", { timeout_ns = Child.FOREVER, stdout = 11, env = {} })
   local invalid, _ = Child.start(invalid_start.argv, invalid_start.options)
   if invalid ~= nil then
@@ -75,11 +75,11 @@ return function(argv: {string}): integer
   end
   -- A file of its own, not /dev/null: a child whose fd 0 exec closed
   -- starts with /dev/null there, and would read nothing.
-  assert(Fs.close(0))
+  assert(Fs.stdin:close())
   local fd = assert(Fs.open_read((argv[1] or ""))):release()
   assert(fd == 0)
   local started = this("local Fs = require('cosmic.fs') " ..
-    "local expected = ... local got, _ = Fs.take(0, 64) if got == expected then return 0 end return 1",
+    "local expected = ... local got, _ = Fs.stdin:read(64) if got == expected then return 0 end return 1",
     { timeout_ns = Child.FOREVER, stdin = fd, process_group = false, env = {} }, "stdin's own")
   local result = assert(Child.run(started.argv, started.options))
   return if result.ok then 0 else 21 end
@@ -139,7 +139,7 @@ end
   -- Generous, as the start was: a driver that ignored the signal is
   -- told apart by the signal its Result names, not by the time.
   local stopped = assert(driver:wait(Clock.seconds(8)))
-  assert(Fs.close(fd))
+  assert(sys.close(fd))
   local stopped_log, _ = Fs.read(diagnostic)
   assert(stopped.signal == sys.SIGTERM,
     "driver cancellation result code=" .. tostring(stopped.code) ..
@@ -189,7 +189,7 @@ end
     local _, _ = Clock.sleep(Clock.ms(10))
     said, _ = Fs.read(ready)
   end
-  assert(Fs.close(fd))
+  assert(sys.close(fd))
   local log, _ = Fs.read(diagnostic)
   assert(said == "ready", "driver did not report readiness; log=" .. (log or "<none>"))
   local descendant = assert(child_lua_fixture.host_pid(driver.pid, assert(math.tointeger((assert(tonumber(

@@ -507,7 +507,7 @@ local function boot(root: string, argv: {string}): integer
       log:complain("boot: " .. tostring(stamp_trouble))
       return 1
     end
-    local _, _ = Fs.put(Fs.stderr, "stage: " .. describe(made) .. ", " .. clock.took(started) .. "\n")
+    local _, _ = Fs.stderr:write("stage: " .. describe(made) .. ", " .. clock.took(started) .. "\n")
     return 0
   end
   local text, text_trouble = Fs.read(stamp_path(working))
@@ -533,7 +533,7 @@ local function boot(root: string, argv: {string}): integer
 
   -- The stage's time, which may have run while other cores linked, and this run's.
   local total_ms = staged.elapsed_ms + clock.elapsed_ms(started)
-  local _, _ = Fs.put(Fs.stderr, "boot: " .. plural.count(#targets, "target") ..
+  local _, _ = Fs.stderr:write("boot: " .. plural.count(#targets, "target") ..
       (if host_only then " (the host's core only)" else "" end) .. ", " ..
       describe(staged) .. ", " ..
       plural.count(database_length, "database byte") .. ", " .. tostring(total_ms) .. " ms\n")

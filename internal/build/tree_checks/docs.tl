@@ -21,6 +21,18 @@ local nth = tree_common.nth
 local record tree_docs
 end
 
+--- The SQL that holds `column` to `files`, "" for every file, and the values it binds.
+local function among(column: string, files?: {string: boolean}): string, {Sqlite.Value}
+  local values: mut {Sqlite.Value} = {}
+  if files == nil then return "", values end
+  local marks: mut {string} = {}
+  for file in pairs(files) do
+    values[#values + 1] = { text = file }
+    marks[#marks + 1] = "?"
+  end
+  return " AND " .. column .. " IN (" .. table.concat(marks, ", ") .. ")", values
+end
+
 --- `source` without the line comments and blank lines at its end, nor a
 --- comment after the code of its last line. (The grammar has no long
 --- comments, so none is looked for.)
@@ -100,16 +112,20 @@ end
 --- A member is found by text, not by resolving the name: `type Any = Name`
 --- in the returned record's body, a nested declaration there, or
 --- `Record.Name = ...`.
-function tree_docs.unnamed_types(db: Build): {string}
+--- @param files where given, the files (paths from the tree's root) whose modules are checked
+function tree_docs.unnamed_types(db: Build, files?: {string: boolean}): {string}
+  local named, values = among("d.file", files)
   local rows, trouble = db:rows(
     "SELECT d.module, d.symbol, d.kind, d.signature, d.file, d.line, d.exported " ..
       "FROM docs d WHERE d.file GLOB 'cosmic/*.tl' AND d.file NOT GLOB '*_test.tl' " ..
-      "AND d.file NOT GLOB '*.d.tl' ORDER BY d.module, d.line")
+      "AND d.file NOT GLOB '*.d.tl'" .. named .. " ORDER BY d.module, d.line", values)
   if rows == nil then
     return { "reading the docs: " .. tostring(trouble) }
   end
+  if #rows == 0 then return {} end
+  local of_files, paths = among("file", files)
   local sources, why = db:rows(
-    "SELECT path, CAST(inflate(source) AS TEXT) FROM modules")
+    "SELECT path, CAST(inflate(source) AS TEXT) FROM modules WHERE 1" .. of_files, paths)
   if sources == nil then
     return { "reading the modules: " .. tostring(why) }
   end
@@ -455,16 +471,7 @@ local doc_rules: {DocRule} = {
 --- said of an exemption, since the files not named may match it.
 function tree_docs.public_docs(db: Build, excused?: {string: string}, files?: {string: boolean}): {string}
   excused = excused or doc_exempt
-  local named = ""
-  local values: mut {Sqlite.Value} = {}
-  if files ~= nil then
-    local marks: mut {string} = {}
-    for file in pairs(files) do
-      values[#values + 1] = { text = file }
-      marks[#marks + 1] = "?"
-    end
-    named = " AND d.file IN (" .. table.concat(marks, ", ") .. ")"
-  end
+  local named, values = among("d.file", files)
   local rows, trouble = db:rows(
     "SELECT d.module, d.symbol, d.text, d.file, d.line FROM docs d WHERE " ..
       symbols.shown_docs("d", true) .. " AND d.text <> ''" .. named .. " ORDER BY d.file, d.line, d.id", values)

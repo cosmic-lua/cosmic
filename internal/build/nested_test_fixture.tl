@@ -67,12 +67,12 @@ function nested_test_fixture.run(words: {string}, opts: nested_test_fixture.Opti
     if result == nil then error("nested cosmic test: " .. tostring(trouble), 2) end
     return { result = result, text = result.stdout or "" }
   end
-  local fd = assert(Fs.open_write(output)):release()
+  local out = assert(Fs.open_write(output))
   local started = Test.cosmic(argv, {
-    cwd = opts.cwd, env = env, stdout = fd, stderr = fd, process_group = true, timeout_ns = timeout_ns,
+    cwd = opts.cwd, env = env, stdout = out.fd, stderr = out.fd, process_group = true, timeout_ns = timeout_ns,
   })
   local result, trouble = Child.run(started.argv, started.options)
-  assert(Fs.close(fd))
+  assert(out:close())
   local text = assert(Fs.read(output))
   if result == nil then error("nested cosmic test: " .. tostring(trouble) .. "\n" .. text, 2) end
   return { result = result, text = text }
