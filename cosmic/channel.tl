@@ -34,6 +34,9 @@ local Waits = require("internal.cosmic.waits")
 --- otherwise seen, and one woken may be cancelled before it goes on.
 local task_cancelled = assert(Waits.cancelled, "channel: cosmic.poll sets cancelled as it loads")
 
+--- Asked of a task just woken, before `task_cancelled`: most are not cancelled.
+local is_cancelled = assert(Waits.is_cancelled, "channel: cosmic.poll sets is_cancelled as it loads")
+
 --- Called before a send or receive, so that a loop that never waits lets another task run, to cancel it.
 local give_way = assert(Waits.give_way, "channel: cosmic.poll sets give_way as it loads")
 
@@ -209,6 +212,7 @@ end
 --- Whether the task that `turn` just woke is cancelled. The item or room it was woken for is the next waiter's then,
 --- and also where the task is killed as this asks, which lets others run.
 local function cancelled_as_woken(turn: Poll.Notifier): boolean
+  if not is_cancelled() then return false end
   local goes_on = false
   local _hand_on <close> = Defer.new(function()
     if not goes_on then turn:notify_one() end

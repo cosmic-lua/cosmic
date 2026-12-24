@@ -1,3 +1,4 @@
+local Bench = require("cosmic.bench")
 local Channel = require("cosmic.channel")
 local Clock = require("cosmic.clock")
 local Testing = require("cosmic.clock.testing")
@@ -564,4 +565,22 @@ local function test_a_queue_of_another_run_is_refused_when_it_waits()
   Poll.run(function()
     Test.raises(function() local _, _ = other:receive() end, "another run")
   end)
+end
+
+local function bench_pass_1000_items_one_by_one(b: Bench.B)
+  for _ = 1, b.n do
+    Poll.run(function()
+      local queue: Channel.Queue<integer> = Channel.new({ capacity = 1 })
+      local _ = Poll.spawn(function()
+        for i = 1, 1000 do
+          assert(queue:send(i))
+        end
+        queue:close()
+      end)
+      while true do
+        local item, _ = queue:receive()
+        if item == nil or item == false then break end
+      end
+    end)
+  end
 end

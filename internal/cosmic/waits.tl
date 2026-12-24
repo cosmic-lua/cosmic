@@ -29,6 +29,10 @@ local record Waits
   --- at once anywhere [`parks`] is false, and fails for nothing: a cancel
   --- is for a wait to report, or for what asks [`cancelled`].
   mut give_way?: function()
+  --- Whether the calling task is cancelled, and nothing more: it gives no
+  --- turn, and counts a [`Poll.shielded`] call's cancel too, so a true
+  --- answer is for [`cancelled`] to settle.
+  mut is_cancelled?: function(): boolean
   --- Whether the calling task is cancelled, outside a [`Poll.shielded`] call:
   --- asked by what may never wait, and so never fail as a wait does. One
   --- that is gives the others a turn first, as its next wait would, so a
