@@ -1,0 +1,654 @@
+--- `cosmic git`: the round from a clone to a pull request, with no git
+--- installed. [`cosmic.git`] reads and writes the repository,
+--- [`cosmic.github`] opens the pull request; this reads the command line
+--- and prints what came of it. The commands and their words are git's.
+---
+--- A repository on github.com is reached over git's own protocol, but in a
+--- browser (the wasm build), where [`cosmic.github_carrier`] goes by the
+--- API. The token (`GITHUB_TOKEN`, else `GH_TOKEN`) goes to GitHub alone, and
+--- no message holds it.
+---
+--- Names, messages and changes are other people's text: on a terminal
+--- what it would act on in them is escaped, and to a pipe a diff goes as it is.
+---
+--- Exit 0 is ok, 2 a command line it refuses, 5 what could not be done.
+--- Complaints go to standard error as `cosmic: git: ...`. Its `spec`
+--- (cmd/cosmic/verb_spec.tl) is `bare`.
+
+local Verb = require("cmd.cosmic.help.git")
+local Clock = require("cosmic.clock")
+local Env = require("cosmic.env")
+local type Failure = require("cosmic.failure")
+local Flags = require("cosmic.flags")
+local Fs = require("cosmic.fs")
+local Git = require("cosmic.git")
+local Github = require("cosmic.github")
+local GithubCarrier = require("cosmic.github_carrier")
+local Http = require("cosmic.http")
+local Proc = require("cosmic.proc")
+local TerminalText = require("internal.build.terminal_text")
+local Time = require("cosmic.time")
+local bare = require("internal.build.bare")
+local sys = require("cosmic.sys")
+local verb_spec = require("cmd.cosmic.verb_spec")
+
+--- The `cosmic git` verb: `run` is what [`cmd/cosmic/dispatch.tl`] calls.
+local record verb
+  --- The verb's registration: see cmd/cosmic/verb_spec.tl.
+  mut spec: verb_spec.Spec
+  --- Where `run` reads, writes and sends: what a test stands in for.
+  record Io is bare.Io
+    --- The directory it runs in.
+    cwd: string
+    --- The token for GitHub, "" for none.
+    token: string
+    --- Whether github.com is reached by its API alone, as from a browser.
+    api: boolean
+    --- Whether standard output is a terminal.
+    terminal: boolean
+    --- Shows how many of a clone's files have come.
+    progress: function(done: integer, of: integer)
+    --- Sends a request to GitHub's API: [`Http.request`].
+    request: Github.Request
+    --- The file `config --global` writes: `~/.gitconfig`.
+    global_config: string
+  end
+end
+
+--- How long one request may take.
+local TIMEOUT <const> = Clock.minutes(5)
+
+local type Say = function(line: string)
+
+--- One run: where it writes, and what it complains and refuses through.
+local record Run
+  to: verb.Io
+  complain: Say
+  --- Refuses the line of the command named.
+  misused: function(line: string): integer
+  line: Flags.Parsed
+end
+
+--- `text` on one line, safe on a terminal.
+local function plain(text: string): string
+  return TerminalText.escape(text, { strict_utf8 = true })
+end
+
+--- `path`, taken from the run's directory where it is relative.
+local function from(to: verb.Io, path: string): string
+  return if path:sub(1, 1) == "/" then path else to.cwd .. "/" .. path end
+end
+
+--- Complains of `why` and answers the exit code.
+local function undone(run: Run, why: Failure): integer
+  run.complain((why.message:gsub("^git: ", ""):gsub("^github: ", "")))
+  return bare.undone
+end
+
+local function say(run: Run, line: string): integer
+  return bare.written(run.complain, run.to.out(line .. "\n"))
+end
+
+--- The repository the run's directory is in, or nil after a complaint.
+local function here(run: Run): Git.Repo?
+  local repo, why = Git.open(run.to.cwd)
+  if repo ~= nil then return repo end
+  local _ = undone(run, why)
+  return nil
+end
+
+--- The branch HEAD is on, or nil after a complaint.
+local function branch_of(run: Run, repo: Git.Repo): string?
+  local ref, why = repo:head_ref()
+  if ref == nil then
+    local _ = undone(run, why)
+    return nil
+  end
+  local name = if ref ~= false then ref:match("^refs/heads/(.+)$") else nil end
+  if name == nil then
+    run.complain("HEAD is on no branch: `git switch -c <branch>` makes one here")
+  end
+  return name
+end
+
+--- A remote and the way to it.
+local record Remote
+  --- The URL to ask.
+  url: string
+  --- Where it is on GitHub, nil for another host.
+  github?: Github.Repository
+  headers?: {string:string}
+  carrier?: Git.Carrier
+end
+
+--- The way to `url`: by the API where this program can reach github.com by nothing else, and with the token there alone.
+local function remote_at(to: verb.Io, url: string): Remote
+  local github, _ = Github.repository(url)
+  if github == nil then return { url = url } end
+  if not to.api then
+    return { url = github.url, github = github,
+      headers = if to.token ~= "" then Github.push_headers(to.token) else nil end }
+  end
+  return { url = github.url, github = github, carrier = GithubCarrier.new(to.token, github, {
+    timeout_ns = TIMEOUT, request = to.request, progress = function(done: integer, of: integer)
+      if done % 16 == 0 or done == of then to.progress(done, of) end
+    end,
+  }) }
+end
+
+--- The way to `origin` of `repo`, for a push where `pushes`, or nil after a complaint.
+local function origin(run: Run, repo: Git.Repo, pushes: boolean): Remote?
+  local url = if pushes then repo:remote_url("origin") else repo:fetch_url("origin") end
+  if url == nil then
+    run.complain("the repository has no remote named origin")
+    return nil
+  end
+  local remote = remote_at(run.to, url)
+  if pushes and remote.github ~= nil and run.to.token == "" then
+    run.complain("GitHub takes a push only with a token: set GITHUB_TOKEN (`cosmic help git` says which token)")
+    return nil
+  end
+  return remote
+end
+
+local function push_options(remote: Remote): Git.PushOptions
+  return { headers = remote.headers, timeout_ns = TIMEOUT, carrier = remote.carrier, classical = remote.github ~= nil }
+end
+
+--- The words after `[origin [branch...]]`'s `origin`, or nil after a refusal: no other remote is known.
+local function after_origin(run: Run): {string}?
+  local words = run.line.words
+  if #words == 0 then return {} end
+  if words[1] ~= "origin" then
+    local _ = run.misused("the remote is origin, not " .. bare.shown(assert(words[1])))
+    return nil
+  end
+  return { table.unpack(words, 2) }
+end
+
+local function clone(run: Run): integer
+  local words = run.line.words
+  if #words < 1 or #words > 2 then
+    return run.misused("clone takes a URL and at most one directory")
+  end
+  local remote = remote_at(run.to, assert(words[1]))
+  local name = words[2] or remote.url:gsub("/+$", ""):gsub("%.git$", ""):match("([^/:]+)$") or ""
+  if name == "" or name == "." or name == ".." then
+    return run.misused("name the directory to clone into")
+  end
+  local depth = run.line.integers["--depth"]
+  -- By the API each commit is a request, and GitHub answers 60 an hour without a token.
+  if depth == nil and remote.carrier ~= nil then depth = 1 end
+  local repo, why = Git.clone(remote.url, from(run.to, name), {
+    headers = remote.headers, timeout_ns = TIMEOUT, carrier = remote.carrier, classical = remote.github ~= nil,
+    branch = run.line.values["--branch"], depth = depth,
+  })
+  if repo == nil then return undone(run, why) end
+  local cut = if repo:shallow() then ", with its newest " ..
+      (if depth == 1 then "commit" else tostring(depth) .. " commits" end) .. " only" else "" end
+  return say(run, "cloned " .. plain(remote.url) .. " into " .. plain(name) .. cut)
+end
+
+local function init(run: Run): integer
+  if #run.line.words > 1 then return run.misused("init takes one directory at most") end
+  local repo, why = Git.init(from(run.to, run.line.words[1] or "."), run.line.values["--initial-branch"])
+  if repo == nil then return undone(run, why) end
+  return say(run, "made an empty repository in " .. plain(repo.worktree))
+end
+
+--- Where HEAD stands beside the commit last seen on origin's `branch`, "" where none was.
+local function beside(repo: Git.Repo, branch: string, head: string): string
+  local seen, _ = repo:ref_value("refs/remotes/origin/" .. branch)
+  if seen == nil or seen == false then return "" end
+  local where = "origin/" .. branch
+  if seen == head then return ", level with " .. where end
+  local base, _ = repo:merge_base(seen, head)
+  if base == seen then return ", ahead of " .. where .. " (`git push` sends it)" end
+  if base == head then return ", behind " .. where .. " (`git pull` brings it)" end
+  return ", apart from " .. where .. " (`git pull` merges it)"
+end
+
+local WORDS <const>: {Git.ChangeKind: string} = { added = "new", modified = "changed", deleted = "deleted",
+  typechange = "other kind" }
+
+local function status(run: Run): integer
+  if #run.line.words > 0 then return run.misused("status takes no words") end
+  local repo = here(run)
+  if repo == nil then return bare.undone end
+  local now, why = repo:status()
+  if now == nil then return undone(run, why) end
+  local branch, head = now.branch, now.head
+  local lines: mut {string} = { (if branch ~= nil then "on branch " .. plain(branch) else "on no branch" end) ..
+      (if head == nil then ", with no commit yet" elseif branch ~= nil then plain(beside(repo, branch, head)) else "" end) }
+  local function list(title: string, changes: {Git.Change})
+    if #changes == 0 then return end
+    lines[#lines + 1] = title
+    for _, change in ipairs(changes) do
+      local line = ("  %-10s %s"):format(WORDS[change.kind] or change.kind, plain(change.path))
+      lines[#lines + 1] = line
+    end
+  end
+  list("to be committed:", now.staged)
+  list("changed, not staged (`git add`):", now.unstaged)
+  if #now.unmerged > 0 then lines[#lines + 1] = "in conflict:" end
+  for _, path in ipairs(now.unmerged) do
+    local line = "  " .. plain(path)
+    lines[#lines + 1] = line
+  end
+  if #now.untracked > 0 then lines[#lines + 1] = "not tracked (`git add`):" end
+  for _, path in ipairs(now.untracked) do
+    local line = "  " .. plain(path)
+    lines[#lines + 1] = line
+  end
+  if #lines == 1 then lines[#lines + 1] = "nothing changed" end
+  return say(run, table.concat(lines, "\n"))
+end
+
+--- The words of the line as paths from the top of `repo`'s worktree, `""` for the top itself, or nil after a complaint.
+local function paths_of(run: Run, repo: Git.Repo): {string}?
+  local top, why = Fs.absolute(repo.worktree)
+  if top == nil then
+    local _ = undone(run, why)
+    return nil
+  end
+  local cwd, cwhy = Fs.absolute(run.to.cwd)
+  if cwd == nil then
+    local _ = undone(run, cwhy)
+    return nil
+  end
+  local out: mut {string} = {}
+  for _, word in ipairs(run.line.words) do
+    if word == "" then
+      local _ = run.misused(bare.empty_file)
+      return nil
+    end
+    local parts: mut {string} = {}
+    for part in (if word:sub(1, 1) == "/" then word else cwd .. "/" .. word end):gmatch("[^/]+") do
+      if part == ".." then
+        parts[#parts] = nil
+      elseif part ~= "." then
+        parts[#parts + 1] = part
+      end
+    end
+    local full = "/" .. table.concat(parts, "/")
+    local path, _ = Fs.relative(full, top)
+    if path == nil then
+      run.complain(word .. " is outside the repository")
+      return nil
+    end
+    out[#out + 1] = if path == "." then "" else path end
+  end
+  return out
+end
+
+local function diff(run: Run): integer
+  local repo = here(run)
+  if repo == nil then return bare.undone end
+  local paths = paths_of(run, repo)
+  if paths == nil then return bare.undone end
+  for _, path in ipairs(paths) do
+    if path == "" then paths = {} end
+  end
+  local text, why = repo:diff(if #paths > 0 then paths else nil end)
+  if text == nil then return undone(run, why) end
+  if not run.to.terminal then return bare.written(run.complain, run.to.out(text)) end
+  local shown = TerminalText.lines(text):gsub("([^\n]*)(\n?)", function(line: string, ending: string): string
+    local first = line:sub(1, 1)
+    local color = if line:sub(1, 2) == "@@" then "36" elseif line:find("^%+%+%+ ") ~= nil or line:find("^%-%-%- ") ~= nil or
+        line:sub(1, 5) == "diff " then "1" elseif first == "+" then "32" elseif first == "-" then "31" else nil end
+    return if color ~= nil then "\27[" .. color .. "m" .. line .. "\27[0m" .. ending else line .. ending end
+  end)
+  return bare.written(run.complain, run.to.out(shown))
+end
+
+local function log(run: Run): integer
+  if #run.line.words > 0 then return run.misused("log takes no words") end
+  local repo = here(run)
+  if repo == nil then return bare.undone end
+  local head, hwhy = repo:head()
+  if head == nil then return undone(run, hwhy) end
+  if head == false then
+    run.complain("there is no commit yet")
+    return bare.undone
+  end
+  local commits, why = repo:log({ limit = run.line.integers["-n"] })
+  if commits == nil then return undone(run, why) end
+  local out: mut {string} = {}
+  for _, c in ipairs(commits) do
+    if run.line.set["--oneline"] == true then
+      out[#out + 1] = c.oid:sub(1, 8) .. " " .. plain(c.message:match("^[^\n]*") or "")
+    else
+      if #out > 0 then out[#out + 1] = "" end
+      out[#out + 1] = "commit " .. c.oid
+      out[#out + 1] = "Author: " .. plain(c.author.name .. " <" .. c.author.email .. ">")
+      out[#out + 1] = "Date:   " .. Time.format_rfc3339(c.author.time * Clock.seconds(1))
+      out[#out + 1] = ""
+      out[#out + 1] = TerminalText.lines("    " .. c.message:gsub("\n+$", ""):gsub("\n", "\n    "))
+    end
+  end
+  return say(run, table.concat(out, "\n"))
+end
+
+--- Stages each change `takes` takes: how many, or nil after a complaint.
+local function stage(run: Run, repo: Git.Repo, takes: function(path: string, tracked: boolean): boolean): integer?
+  local now, why = repo:status()
+  if now == nil then
+    local _ = undone(run, why)
+    return nil
+  end
+  local paths: mut {string} = {}
+  for _, change in ipairs(now.unstaged) do
+    if takes(change.path, true) then paths[#paths + 1] = change.path end
+  end
+  for _, path in ipairs(now.untracked) do
+    if takes(path, false) then paths[#paths + 1] = path end
+  end
+  if #paths == 0 then return 0 end
+  local added, awhy = repo:add(paths)
+  if not added then
+    local _ = undone(run, awhy)
+    return nil
+  end
+  return #paths
+end
+
+local function add(run: Run): integer
+  if #run.line.words == 0 then
+    return run.misused("add takes the paths to stage, `.` for all that changed here")
+  end
+  local repo = here(run)
+  if repo == nil then return bare.undone end
+  local paths = paths_of(run, repo)
+  if paths == nil then return bare.undone end
+  for i, path in ipairs(paths) do
+    -- A path that names nothing at all is a slip; one that names only what is staged already is done.
+    local there, _ = sys.lstat(repo.worktree .. "/" .. path)
+    local known, why = repo:status()
+    if known == nil then return undone(run, why) end
+    local gone = false
+    for _, change in ipairs(known.unstaged) do
+      gone = gone or path == "" or Fs.within(change.path, path)
+    end
+    if there == nil and not gone then
+      run.complain(assert(run.line.words[i]) .. ": no such file")
+      return bare.undone
+    end
+  end
+  local count = stage(run, repo, function(changed: string, _: boolean): boolean
+    for _, path in ipairs(paths) do
+      if path == "" or Fs.within(changed, path) then return true end
+    end
+    return false
+  end)
+  return if count ~= nil then bare.ok else bare.undone end
+end
+
+local function commit(run: Run): integer
+  if #run.line.words > 0 then
+    return run.misused("commit takes no words: `git add` stages the files")
+  end
+  local message = table.concat(run.line.all["-m"] or {}, "\n\n")
+  if message:match("%S") == nil then return run.misused("commit takes the message as -m <text>") end
+  local repo = here(run)
+  if repo == nil then return bare.undone end
+  if run.line.set["-a"] == true and stage(run, repo, function(_: string, tracked: boolean): boolean
+    return tracked
+  end) == nil then
+    return bare.undone
+  end
+  local now, swhy = repo:status()
+  if now == nil then return undone(run, swhy) end
+  if #now.staged == 0 then
+    run.complain("nothing is staged: `git add <path>` stages a file, and `git commit -a` every tracked one that changed")
+    return bare.undone
+  end
+  local oid, why = repo:commit({ message = message })
+  if oid == nil then return undone(run, why) end
+  return say(run, "committed " .. oid:sub(1, 8) .. " " .. plain(message:match("^[^\n]*") or ""))
+end
+
+local function switch(run: Run): integer
+  local name = run.line.words[1]
+  if name == nil or #run.line.words > 1 then return run.misused("switch takes one branch") end
+  local repo = here(run)
+  if repo == nil then return bare.undone end
+  if run.line.set["-c"] == true then
+    local made, why = repo:branch(name)
+    if not made then return undone(run, why) end
+    return say(run, "on the new branch " .. plain(name))
+  end
+  if repo:ref_value("refs/heads/" .. name) == false and repo:ref_value("refs/remotes/origin/" .. name) == false then
+    run.complain("no branch " .. name .. ": `git switch -c` makes one, and `git fetch origin <branch>` brings one of the remote's")
+    return bare.undone
+  end
+  local moved, why = repo:switch(name)
+  if not moved then return undone(run, why) end
+  return say(run, "on branch " .. plain(name))
+end
+
+--- Fetches `refs` of origin (none: the branch HEAD is on for a cut history, else every branch), or nil after a complaint.
+local function bring(run: Run, repo: Git.Repo, refs: {string}, depth?: integer): Git.Fetched?
+  local remote = origin(run, repo, false)
+  if remote == nil then return nil end
+  if #refs == 0 then
+    local ref, _ = repo:head_ref()
+    refs = { if repo:shallow() and ref ~= nil and ref ~= false then ref else "refs/heads/*" end }
+  end
+  local got, why = repo:fetch(remote.url, refs, { headers = remote.headers, timeout_ns = TIMEOUT, remote = "origin",
+    carrier = remote.carrier, classical = remote.github ~= nil, depth = depth })
+  if got == nil then
+    local _ = undone(run, why)
+    return nil
+  end
+  return got
+end
+
+local function fetch(run: Run): integer
+  local names = after_origin(run)
+  if names == nil then return bare.refused end
+  local repo = here(run)
+  if repo == nil then return bare.undone end
+  local refs: mut {string} = {}
+  for _, name in ipairs(names) do
+    refs[#refs + 1] = "refs/heads/" .. name
+  end
+  local got = bring(run, repo, refs, run.line.integers["--depth"])
+  if got == nil then return bare.undone end
+  local lines: mut {string} = {}
+  for ref, oid in pairs(got.refs) do
+    lines[#lines + 1] = "origin/" .. plain((ref:gsub("^refs/heads/", ""))) .. " is at " .. oid:sub(1, 8)
+  end
+  table.sort(lines)
+  return say(run, table.concat(lines, "\n"))
+end
+
+local function pull(run: Run): integer
+  local names = after_origin(run)
+  if names == nil then return bare.refused end
+  if #names > 1 then return run.misused("pull takes one branch") end
+  local repo = here(run)
+  if repo == nil then return bare.undone end
+  local branch = names[1] or branch_of(run, repo)
+  if branch == nil then return bare.undone end
+  if bring(run, repo, { "refs/heads/" .. branch }) == nil then return bare.undone end
+  local rev = "refs/remotes/origin/" .. branch
+  local function done(oid: string, how: string): integer
+    return say(run, how .. ": " .. plain(branch) .. " is at " .. oid:sub(1, 8))
+  end
+  if run.line.set["--rebase"] == true then
+    local oid, how = repo:rebase(rev)
+    if oid == nil then return undone(run, how) end
+    return done(oid, how)
+  end
+  local oid, how = repo:merge(rev)
+  if oid == nil then return undone(run, how) end
+  return done(oid, how)
+end
+
+--- Sends the branch `branch` to origin's of the same name, or nil after a complaint; true where the remote had it already.
+local function send(run: Run, repo: Git.Repo, remote: Remote, branch: string): boolean?
+  local ref = "refs/heads/" .. branch
+  local new, nwhy = repo:rev(ref)
+  if new == nil then
+    local _ = undone(run, nwhy)
+    return nil
+  end
+  local opts = push_options(remote)
+  local there, twhy = repo:remote_refs(remote.url, opts)
+  if there == nil then
+    local _ = undone(run, twhy)
+    return nil
+  end
+  local old = there[ref]
+  if old ~= nil and old ~= new and (not repo:has(old) or repo:merge_base(old, new) ~= old) then
+    run.complain("origin's " .. branch .. " has commits yours lacks: `git pull` brings them, then push again")
+    return nil
+  end
+  if old ~= new then
+    local sent, why = repo:push(remote.url, { { ref = ref, new = new, old = old } }, opts)
+    if not sent then
+      local _ = undone(run, why)
+      return nil
+    end
+  end
+  -- The tracking ref, as git moves it once the remote took the push.
+  local kept, kwhy = repo:fetch(remote.url, { ref }, { headers = remote.headers, timeout_ns = TIMEOUT, remote = "origin",
+    carrier = remote.carrier, classical = remote.github ~= nil })
+  if kept == nil then
+    run.complain("pushed, but origin/" .. branch .. " was not updated here: " .. kwhy.message)
+  end
+  return old == new
+end
+
+local function push(run: Run): integer
+  local names = after_origin(run)
+  if names == nil then return bare.refused end
+  if #names > 1 then return run.misused("push takes one branch") end
+  local repo = here(run)
+  if repo == nil then return bare.undone end
+  local branch = if names[1] == nil or names[1] == "HEAD" then branch_of(run, repo) else names[1] end
+  if branch == nil then return bare.undone end
+  local remote = origin(run, repo, true)
+  if remote == nil then return bare.undone end
+  local had = send(run, repo, remote, branch)
+  if had == nil then return bare.undone end
+  return say(run, if had then "origin has all of " .. plain(branch) .. " already" else
+    "pushed " .. plain(branch) .. " to " .. plain(remote.url) end)
+end
+
+local function pr(run: Run): integer
+  if #run.line.words > 0 then
+    return run.misused("pr takes no words: --title and --body say what it is")
+  end
+  local repo = here(run)
+  if repo == nil then return bare.undone end
+  local branch = branch_of(run, repo)
+  if branch == nil then return bare.undone end
+  local remote = origin(run, repo, true)
+  if remote == nil then return bare.undone end
+  local github = remote.github
+  if github == nil then
+    run.complain("a pull request is opened on github.com, and origin is " .. remote.url)
+    return bare.undone
+  end
+  local default, _ = repo:ref_value("refs/remotes/origin/HEAD")
+  local base = run.line.values["--base"] or
+    (if default ~= nil and default ~= false then default:match("^ref: refs/remotes/origin/(.+)$") else nil end)
+  if base == nil then
+    return run.misused("the clone does not say the remote's default branch: name one with --base")
+  end
+  if base == branch then
+    run.complain("you are on " .. branch .. ", the branch to merge into: `git switch -c <branch>` takes your commits to a new one")
+    return bare.undone
+  end
+  local tip, twhy = repo:rev("HEAD")
+  if tip == nil then return undone(run, twhy) end
+  local head, hwhy = repo:commit_info(tip)
+  if head == nil then return undone(run, hwhy) end
+  local subject, rest = head.message:match("^([^\n]*)\n*(.-)%s*$")
+  if send(run, repo, remote, branch) == nil then return bare.undone end
+  local made, why = Github.create_pull(run.to.token, github, { title = run.line.values["--title"] or subject or branch,
+    body = run.line.values["--body"] or rest or "", head = branch, base = base, draft = run.line.set["--draft"] == true },
+    { timeout_ns = TIMEOUT, request = run.to.request })
+  if made == nil then return undone(run, why) end
+  return say(run, plain(made.url))
+end
+
+local function config(run: Run): integer
+  local name, value = run.line.words[1], run.line.words[2]
+  if name == nil or value == nil or #run.line.words > 2 then
+    return run.misused("config takes a name and a value")
+  end
+  if name ~= "user.name" and name ~= "user.email" then
+    return run.misused("config sets user.name and user.email, not " .. bare.shown(name))
+  end
+  local file = run.to.global_config
+  if run.line.set["--global"] ~= true then
+    local repo = here(run)
+    if repo == nil then return bare.undone end
+    file = repo.commondir .. "/config"
+  elseif file == "" then
+    run.complain("HOME names no directory for the global config")
+    return bare.undone
+  end
+  local set, why = Git.set_config(file, name, value)
+  if not set then return undone(run, why) end
+  return bare.ok
+end
+
+local COMMANDS <const>: {string: function(run: Run): integer} = {
+  clone = clone, init = init, status = status, diff = diff, log = log, add = add, commit = commit, switch = switch,
+  fetch = fetch, pull = pull, push = push, pr = pr, config = config,
+}
+
+--- Runs the command Flags.dispatch read (`read`), reading and writing through `to`, as [`verb.run`] says.
+local function run_read(read: verb_spec.Read, to: verb.Io): integer
+  local complain = bare.complainer("git", to.err)
+  local name = assert(read.path[1], "git runs a command")
+  local refuser = Flags.refuser(Verb, "cosmic git", complain)
+  return assert(COMMANDS[name])({ to = to, complain = complain, line = read.line,
+    misused = function(line: string): integer return refuser(line, name) end })
+end
+
+--- What this process gives a run.
+local function standard(): verb.Io
+  local host, _ = sys.uname()
+  local home = Env.get("HOME")
+  local noisy = Proc.tty(2)
+  local cwd, _ = Fs.absolute(".")
+  return {
+    out = bare.out, err = bare.err, cwd = cwd or ".",
+    token = Env.get("GITHUB_TOKEN") or Env.get("GH_TOKEN") or "",
+    api = host ~= nil and host.sysname == "wasi", terminal = Proc.tty(1),
+    progress = function(done: integer, of: integer)
+      if noisy then
+        local _, _ = Fs.stderr:write(("\r%d of %d files"):format(done, of) .. (if done == of then "\n" else "" end))
+      end
+    end,
+    request = Http.request, global_config = if home ~= nil and home ~= "" then home .. "/.gitconfig" else "" end,
+  }
+end
+
+--- `cosmic git <command> ...`: does what git's command of the name does, and returns the exit code: 0 ok, 2 a command
+--- line it refuses, 5 what could not be done. `argv` is the command line, `git` at slot 1. `io` is where it reads,
+--- writes and sends; the process's own when nil.
+function verb.run(argv: {string}, io?: verb.Io): integer
+  local to = io or standard()
+  return verb_spec.run("git", Verb, argv, function(read: verb_spec.Read): integer
+    return run_read(read, to)
+  end,
+    function(text: string) local _, _ = to.out(text) end, to.err)
+end
+
+--- The `git` verb as [`cmd/cosmic/verb_list.tl`] lists it. It reads no tree of cosmic's, so it is never stale-checked.
+verb.spec = {
+  name = "git",
+  guide = "change a repository",
+  tests = { "cmd.cosmic.git_test" },
+  parsed = function(read: verb_spec.Read): integer return run_read(read, standard()) end,
+  bare = true,
+  exits = "`git` prints what its command did or found; it exits 0 when it did, 2 when it refuses its command line, 5 when the repository, the remote or a file stopped it.",
+  passthrough = "each command needs a repository of its own (cmd/cosmic/git_test.tl)",
+}
+
+return verb

@@ -4942,7 +4942,7 @@ local class Repository is Git.Repo
     local name = Env.get("GIT_" .. upper .. "_NAME") or config_get(self.config, "user.name")
     local email = Env.get("GIT_" .. upper .. "_EMAIL") or config_get(self.config, "user.email")
     if name == nil or email == nil or name == "" then
-      return refuse("no " .. role .. " identity: set user.name and user.email in the config")
+      return refuse("no " .. role .. " identity: git config --global user.name \"Your Name\" says who commits, and user.email the same way")
     end
     local time = Clock.now_ns() // NS
     local tz = local_offset(time)
@@ -5034,12 +5034,7 @@ local class Repository is Git.Repo
     local present, ptrouble = self:ref_value(ref)
     if present == nil then return nil, ptrouble end
     if present ~= false then return refuse("the branch " .. name .. " exists") end
-    local who = given
-    if who == nil then
-      local found, wtrouble = self:identity("committer")
-      if found == nil then return nil, wtrouble end
-      who = found
-    end
+    local who = self:actor(given)
     local head_path = self:ref_path("HEAD")
     local lock, ltrouble = take_lock(self.config, head_path, "ref: " .. ref .. "\n")
     if lock == nil then return nil, ltrouble end
@@ -8551,15 +8546,8 @@ function Git.clone(url: string, path: string, opts: Git.CloneOptions): (Git.Repo
     end
     return nil, why
   end
-  local config, ctrouble = Fs.read(empty.gitdir .. "/config")
-  if config == nil then return undo(nil, ctrouble) end
-  local wrote, wtrouble = Fs.write(empty.gitdir .. "/config", config .. '[remote "origin"]\n\turl = ' .. quoted ..
-      "\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n", FILE_MODE)
-  if not wrote then return undo(nil, wtrouble) end
-  local repo, otrouble = Late.open(top, { plain = true })
-  if repo == nil then return undo(nil, otrouble) end
   local one = if branch ~= nil then "refs/heads/" .. branch else "HEAD" end
-  local got, ftrouble = repo:fetch(url, if opts.depth ~= nil then { one } else { one, "refs/heads/*" } end, {
+  local got, ftrouble = empty:fetch(url, if opts.depth ~= nil then { one } else { one, "refs/heads/*" } end, {
     headers = opts.headers, timeout_ns = opts.timeout_ns, classical = opts.classical, carrier = opts.carrier,
     limits = opts.limits, remote = "origin", depth = opts.depth, script = opts.script, sent = opts.sent,
   })
@@ -8568,16 +8556,40 @@ function Git.clone(url: string, path: string, opts: Git.CloneOptions): (Git.Repo
   if ref == nil then
     return undo(refuse(url .. " says no branch of its HEAD; name one with opts.branch"))
   end
+  local short = ref:gsub("^refs/heads/", "")
+  local brought = if opts.depth ~= nil then short else "*" end
+  local file = empty.gitdir .. "/config"
+  local set, strouble = Fs.append(file, '[remote "origin"]\n\turl = ' .. quoted .. "\n\tfetch = +refs/heads/" .. brought ..
+      ":refs/remotes/origin/" .. brought .. "\n[branch " .. config_quoted(short)! .. "]\n\tremote = origin\n\tmerge = " ..
+      config_quoted(ref)! .. "\n")
+  if not set then return undo(nil, strouble) end
   if got.head ~= nil then
-    local marked, mtrouble = Fs.write(repo.commondir .. "/refs/remotes/origin/HEAD",
+    local marked, mtrouble = Fs.write(empty.gitdir .. "/refs/remotes/origin/HEAD",
       "ref: refs/remotes/origin/" .. got.head:sub(#"refs/heads/" + 1) .. "\n", FILE_MODE)
     if not marked then return undo(nil, mtrouble) end
   end
-  wrote, wtrouble = Fs.write(repo.gitdir .. "/HEAD", "ref: " .. ref .. "\n", FILE_MODE)
-  if not wrote then return undo(nil, wtrouble!) end
+  local wrote, wtrouble = Fs.write(empty.gitdir .. "/HEAD", "ref: " .. ref .. "\n", FILE_MODE)
+  if not wrote then return undo(nil, wtrouble) end
+  local repo, otrouble = Late.open(top, { plain = true })
+  if repo == nil then return undo(nil, otrouble) end
   local moved, mvtrouble = repo:fast_forward(got.refs[one]!)
   if moved == nil then return undo(nil, mvtrouble) end
   return repo
+end
+
+--- Adds `name` (`user.email`), set to `value`, to the config file at
+--- `path`, which is made where it is missing: git takes the last value a
+--- file gives. An open [`Git.Repo`] keeps the config it was opened with.
+function Git.set_config(path: string, name: string, value: string): (true) | (nil, Failure)
+  local section, key = name:match("^(%a[%w-]*)%.(%a[%w-]*)$")
+  local quoted = config_quoted(value)
+  if section == nil or key == nil then
+    return refuse("not a name with a section and a key: " .. name)
+  end
+  if quoted == nil then
+    return refuse("a value with a control character does not fit in a config file")
+  end
+  return Fs.append(path, "[" .. section .. "]\n\t" .. key .. " = " .. quoted .. "\n")
 end
 
 --- What the config `files` name on the file system that git obeys, with

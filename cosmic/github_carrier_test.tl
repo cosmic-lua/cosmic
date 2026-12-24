@@ -104,7 +104,7 @@ end
 --- A push makes the commits on GitHub under the hashes they have here, moves the branch, and makes a new one.
 local function test_push_makes_the_same_commits(tmp: string)
   local host = hosted(tmp, true)
-  local repo = clone(host, "secret", tmp .. "/clone")
+  local repo = clone(host, "secret", tmp .. "/clone", 1)
   commit(repo, "new/dir/a.txt", "one\n", "One\n")
   local tip = commit(repo, "b.bin", "\0\255two", "Two, ünicode\n")
   for _, name in ipairs({ "main", "topic" }) do

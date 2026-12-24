@@ -157,3 +157,19 @@ local function test_switch_between_branches(tmp: string)
   assert(repo:switch("topic", ANN) == nil)
   assert(repo:head_ref() == before)
 end
+
+--- A value set in a config file is read back as it was, quotes and all, and takes the place of the one before it.
+local function test_set_config(tmp: string)
+  local repo = assert(Git.init(tmp .. "/repo"))
+  local file = repo.gitdir .. "/config"
+  assert(Git.set_config(file, "user.name", "First"))
+  assert(Git.set_config(file, "user.name", 'A "B" \\ #c'))
+  assert(Git.set_config(file, "user.email", "a@example.com"))
+  GitFixture.put(tmp .. "/repo", "a.txt", "a\n")
+  repo = assert(Git.open(tmp .. "/repo"))
+  assert(repo:add({ "a.txt" }))
+  local made = assert(repo:commit({ message = "m\n" }))
+  local author = assert(repo:commit_info(made)).author
+  assert(author.name == 'A "B" \\ #c' and author.email == "a@example.com", author.name)
+  assert(Git.set_config(file, "name", "x") == nil and Git.set_config(file, "user.name", "a\nb") == nil)
+end
