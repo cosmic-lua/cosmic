@@ -1,0 +1,22 @@
+file: src/lobject.c
+note: The text of an integer is written digit by digit, not by snprintf, whose musl reads a format for about 550 instructions: `tostring`, `..`, luaL_tolstring and lua_pushfstring's "%d" all write it here (patch/lua/76-integer-text-used.txt).
+--- find
+static int tostringbuffFloat (lua_Number n, char *buff) {
+--- replace
+static int tostringbuffInteger (lua_Integer n, char *buff) {
+  char digits[LUA_N2SBUFFSZ];
+  char *end = digits + sizeof(digits), *first = end;
+  /* unsigned, so that the least integer has an absolute value */
+  lua_Unsigned rest = (n < 0) ? 0u - l_castS2U(n) : l_castS2U(n);
+  do {
+    *--first = cast_char('0' + cast_int(rest % 10));
+    rest /= 10;
+  } while (rest != 0);
+  if (n < 0) *--first = '-';
+  memcpy(buff, first, cast_sizet(end - first));
+  return cast_int(end - first);
+}
+
+
+static int tostringbuffFloat (lua_Number n, char *buff) {
+--- end
