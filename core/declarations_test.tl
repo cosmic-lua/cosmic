@@ -457,15 +457,14 @@ local makers: {string: function(raw: {string: any}): Made} = {
     return { instances = { Corpus = call(raw["corpus"], 4) }, release = nothing }
   end,
   sqlite = function(raw: {string: any}): Made
-    local handle = assert(call(raw["open"], ":memory:", true))
-    local statement = assert(call(members(handle)["prepare"], handle, "SELECT 1"))
     local opened = call(raw["open_result"], ":memory:", true)
+    local handle = assert(members(opened)["handle"])
+    local statement = call(members(handle)["prepare_result"], handle, "SELECT 1")
     return { instances = { Handle = handle, Statement = statement, OpenResult = opened,
       ExecResult = call(members(handle)["exec_result"], handle, "SELECT 1"),
       WalResult = call(members(handle)["wal_result"], handle),
       PrepareResult = call(members(handle)["prepare_result"], handle, "not SQL") },
       release = function()
-        call(members(members(opened)["handle"])["close"], members(opened)["handle"])
         call(members(statement)["finalize"], statement)
         call(members(handle)["close"], handle)
       end }

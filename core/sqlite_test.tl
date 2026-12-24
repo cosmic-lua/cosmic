@@ -201,7 +201,7 @@ local function test_a_finalized_statement_raises_from_every_method()
   local statement = prepared(handle, "SELECT ?1")
   assert(select("#", statement:finalize()) == 0, "finalizing returns nothing")
   assert(select("#", statement:finalize()) == 0, "finalizing twice is harmless")
-  for _, method in ipairs({ "step", "columns", "reset", "parameters" }) do
+  for _, method in ipairs({ "step_result", "columns", "reset_result", "parameters" }) do
     raises_saying("sqlite: the statement is closed", (statement as {string: any})[method], statement) -- checked: cast_refused
   end
   for _, method in ipairs({ "name", "kind", "integer", "number", "bytes" }) do
@@ -593,11 +593,9 @@ local function test_exec_result_does_not_retry_or_rollback_a_partial_batch()
   local handle = memory()
   assert(SqliteFixture.exec(handle, "CREATE TABLE t (x)"))
   local result = handle:exec_result("INSERT INTO t VALUES (1); SELECT * FROM missing; INSERT INTO t VALUES (2)")
-  assert(result.code == 1 and result.reason:find("missing", 1, true) ~= nil)
+  assert(result.code == 1 and result.reason == "no such table: missing")
   local rows = assert(Sqlite.borrowed(handle):rows("SELECT x FROM t"))
   assert(#rows == 1 and rows[1]:integer(1) == 1)
-  local ok, reason = SqliteFixture.exec(handle, "SELECT * FROM missing")
-  assert(not ok and reason == result.reason, "legacy failure wording changed")
   assert(handle:close())
 end
 

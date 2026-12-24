@@ -38,9 +38,11 @@ end
 local function test_typed_steps_allocate_no_result_per_successful_row()
   local script = [[
 local Sqlite = require("cosmic.sqlite")
+local type raw_sqlite = require("internal.cosmic.sqlite")
 
 local db = assert(Sqlite.memory())
 local statement = db.connection:prepare_result("WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<10000) SELECT x FROM n")
+if statement is raw_sqlite.PrepareResult then error("it does not prepare") end
 collectgarbage("collect")
 collectgarbage("stop")
 assert(statement:step_result() == "row")
