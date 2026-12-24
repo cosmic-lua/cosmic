@@ -13,7 +13,7 @@ export class Terminal {
   constructor(body, {close}) {
     Object.assign(this, {close, past: [], at: 0, size: 0, tail: '', decoders: {}, held: {}, drawing: null, queue: [], colors: [], program: null, asking: null});
     this.node = el('div', 'term'); this.out = el('span'); this.live = el('span', 'live'); this.prompt = el('span');
-    this.input = Object.assign(el('input'), {ariaLabel: 'Command line', autocapitalize: 'off', autocomplete: 'off', spellcheck: false, placeholder: ' ', enterKeyHint: 'go'});
+    this.input = Object.assign(el('input'), {ariaLabel: 'Command line', autocapitalize: 'off', autocomplete: 'off', spellcheck: false, placeholder: ' '});
     this.input.setAttribute('autocorrect', 'off');
     const line = el('span', 'line'), back = el('span', 'colors');
     line.append(back, this.input); this.hues = new Colors(this.input, back, null);

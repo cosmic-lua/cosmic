@@ -11,6 +11,7 @@ terminal                        another one of these
 guide                           a way through, one line at a time
 
 cosmic help                     all that cosmic does
+git clone URL                   someone's code, to change       (cosmic key github)
 cosmic repl                     try Teal, a line at a time
 cosmic docs "what you want"     find how
 cosmic agent                    someone who writes programs   (cosmic key openrouter)
