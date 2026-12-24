@@ -8,6 +8,10 @@ version=$(cat "$web"/*.js "$web"/*.mjs "$web"/*.html "$web"/*.css "$web"/*.md "$
 before=$(sed -n 's/.*src="\([0-9a-f]\{10\}\)\/app.js".*/\1/p' index.html 2>/dev/null || true)
 for old in ??????????; do [ -d "$old" ] && [ "$old" != "$before" ] && [ -f "$old/app.js" ] && rm -r "$old"; done
 mkdir "$version"; cp -r "$web/fonts" "$version/"; cp "$web"/*.js "$web"/*.mjs "$web"/frame.html "$web"/*.md "$web"/style.css "$web"/*.wasm "$version"; chmod 644 "$version"/*.*
+rm "$version/sw.js" "$version/sw-off.js"
+(cd "$version" && find . -type f | sed 's|^\./||' | sort | sed 's/.*/"&"/' | paste -sd, | sed 's/.*/[&]/') > files.json && mv files.json "$version/"
+# What browsers ask for at the root alone. To end the service worker everywhere, publish sw-off.js as sw.js.
+cp "$web/sw.js" "$web/app.webmanifest" "$web"/icon-*.png .
 sed "s|href=\"style.css\"|href=\"$version/style.css\"|; s|src=\"app.js\"|src=\"$version/app.js\"|" "$web/index.html" > index.html
 # The addresses of web/scenes.js: use.cosmic.as/a-database is a-database.html, the same page.
 for scene in $(sed -n "s/^  '\([a-z-]*\)': {title.*/\1/p" "$web/scenes.js"); do cp index.html "$scene.html"; done
