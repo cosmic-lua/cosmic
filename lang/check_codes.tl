@@ -1,4 +1,4 @@
---- The codes of the new checker's expression errors ([`lang.check`]), and
+--- The codes of the checker's expression errors ([`lang.check`]), and
 --- the rule behind each. An error has a [`Codes.Code`], the place at fault,
 --- what is wrong in one line, and the change that fixes it written against
 --- the program's own names. A [`Codes.Row`] is the rule a code stands for,

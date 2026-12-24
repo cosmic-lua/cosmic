@@ -116,9 +116,8 @@ local tool_files: {string:boolean} = {
   ["lang/stdlib.d.tl"] = true,
 }
 
---- The files of cosmic's own tree that the tool carries as text for the new checker's globals ([`internal.build.checker_declarations`])
---- and that no module is: they declare globals, and the fork, which compiles every declaration file of the tree, reads
---- Teal and not the new grammar they are written in.
+--- The files of cosmic's own tree that the tool carries as text for the checker's globals ([`internal.build.checker_declarations`])
+--- and that no module is.
 local global_declarations: {string:boolean} = {
   ["lang/prelude.d.tl"] = true,
   ["lang/stdlib.d.tl"] = true,
@@ -274,7 +273,7 @@ end
 --- Whether a file the walk found is one the build consumes: Teal
 --- source and declarations, a template, a doc guide or a static asset. Generated header
 --- inputs are added by [`internal.build.work`]. Never anything under the trees the tool alone
---- is made of, nor the declarations of the new checker's globals (`global_declarations`).
+--- is made of, nor the declarations of the checker's globals (`global_declarations`).
 function identity.is_input(file: string, own_tree: boolean): boolean
   local first = identity.first_of(file)
   if not_input[first] == true or (own_tree and global_declarations[file] == true) then
@@ -548,7 +547,7 @@ function identity.recorded_boot_hash(db: Sqlite.Handle): string?, string
 end
 
 --- The pins and declarations of the compiler's basis, as one text: the pin
---- of Lua, the declarations the new checker types a program against ([`lang/prelude.d.tl`], [`lang/stdlib.d.tl`]),
+--- of Lua, the declarations the checker types a program against ([`lang/prelude.d.tl`], [`lang/stdlib.d.tl`]),
 --- and Lua's patches: the whole of `runtime_basis`, which the identity of the
 --- code that compiles holds ([`internal.build.code_identity`]). [`ci/cosmic-driver.pin`], which names the release that
 --- seeds a boot, is not in it: a boot loads
@@ -772,7 +771,7 @@ end
 
 --- The runtime basis ([`Identities.runtime_basis`]) over what the working
 --- database holds now, recorded nowhere: the hash of Lua's pin and patches
---- and the declarations the new checker types a program with.
+--- and the declarations the checker types a program with.
 function identity.runtime_basis(db: Database): string?, string
   local rows, trouble = db:rows("SELECT lower(hex(sha256(" .. pins .. ")))")
   if rows == nil then

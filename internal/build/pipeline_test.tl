@@ -51,7 +51,7 @@ local function options(): Pipeline.Options
   }
 end
 
---- The marker of a module that returns a value no declaration describes, which the new checker refuses and the programs
+--- The marker of a module that returns a value no declaration describes, which the checker refuses and the programs
 --- below, written to be run as Lua as well, do.
 local EXPORT <const> = "checked: export_not_declared"
 
@@ -219,7 +219,7 @@ end
 local function test_a_module_the_build_lacks_is_refused_by_name()
   local pipeline = Pipeline.over({ { "m.tl", "return 1\n" } }, {}, options())
   local made, why = Pipeline.generate(module_of("gone", "gone.tl", "module", "return 1\n", {}), pipeline)
-  assert(made == nil and why == "gone.tl: the new checker's build has no module gone", tostring(why))
+  assert(made == nil and why == "gone.tl: the checker's build has no module gone", tostring(why))
 end
 
 --- Files of the tree with no class and no test of an enum, whose Lua the pipeline writes as the generator alone does.

@@ -228,7 +228,7 @@ local function run_new_in(root: string, file: string): Child.Result
   return (assert(Child.run(started.argv, started.options)))
 end
 
---- The file run with the new checker: a broken sibling it does not reach is left out in the checker's words, one it reaches
+--- The file run with the checker: a broken sibling it does not reach is left out in the checker's words, one it reaches
 --- stops the run with them, and a file that is whole runs.
 local function test_a_file_run_with_the_new_checker_is_told_a_refusal_in_its_words(tmp: string)
   local root = tree_of(tmp, "new", { ["good.tl"] = 'print("ok")\n', ["bad.tl"] = TYPE_ERROR,

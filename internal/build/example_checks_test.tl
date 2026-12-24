@@ -13,7 +13,7 @@ local Test = require("cosmic.test")
 local example_checks = require("internal.build.example_checks")
 local fixture = require("internal.build.docs_fixture")
 
--- The new checker types an example against the declarations the tool carries, which only a worker that holds the tool's
+-- The checker types an example against the declarations the tool carries, which only a worker that holds the tool's
 -- database ("cosmic") has.
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } } }
 
