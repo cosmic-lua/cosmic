@@ -48,8 +48,12 @@ class Stream {
   }
   readable() { return this.unread > 0 || this.marks > 0 || this.ended; }
   writable() { return this.ended || (this.open && (this.handler?.unsent?.() ?? 0) < UNSENT_MOST); }
-  read(into) {
-    if (this.chunks[0]?.length === 0) { this.chunks.shift(); this.marks--; return 0; }
+  /** Reads into `into`, `done` bytes after what the same call has read: an end is told to the call that finds it first. */
+  read(into, done = 0) {
+    if (this.chunks[0]?.length === 0) {
+      if (done === 0) { this.chunks.shift(); this.marks--; }
+      return 0;
+    }
     if (this.unread === 0) return this.failed ? refuse(this.failed) : this.ended ? 0 : refuse(E.AGAIN);
     let at = 0;
     while (at < into.length && this.chunks[0]?.length > 0) {
@@ -849,7 +853,7 @@ export class Host {
       fd_read: (fd, list, count, at) => {
         const open = this.descriptors.get(fd) ?? refuse(E.BADF);
         if (open.kind === 'device') return u32(at, 0);
-        if (open.kind === 'stream') return u32(at, this.parts(list, count, part => open.read(part)));
+        if (open.kind === 'stream') return u32(at, this.parts(list, count, (part, done) => open.read(part, done)));
         const {node} = this.file(fd), total = this.parts(list, count, (part, done) => node.bytes.read(part, open.at + done));
         open.at += total;
         u32(at, total);

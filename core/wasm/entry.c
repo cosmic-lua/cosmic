@@ -169,9 +169,11 @@ int main (int argc, char **argv) {
     if (running.L == NULL) return complain("no memory for a Lua state", NULL);
     return complain(closed && path != NULL ? "cannot read it" : "it is not a cosmic database", path);
   }
-  /* A host has no working directory to hand over but by name. */
+  /* A host has no working directory to hand over but by name. One that hands
+   * over its own environment may name a directory the program has not: it
+   * then works in "/", as without a name. */
   const char *here = getenv("PWD");
-  if (here != NULL && chdir(here) != 0) return complain("cannot work in the directory PWD names", here);
+  if (here != NULL && chdir(here) != 0) errno = 0;
   cosmic_store_install(running.L, running.db, NULL);
   if (!hosted) return finish(cosmic_run_main(running.L, argc, argv));
   if (!cosmic_prepare_main(running.L, argc, argv)) return finish(cosmic_main_status());
