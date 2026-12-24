@@ -3144,62 +3144,76 @@ local function open_brackets(text: string): integer
   return opened - closed
 end
 
+--- The `=` signs of the long bracket that the `]` token `i` begins to close (`]]` or `]=]`), or nil where it begins none.
+local function closes_long(tokens: Lexer.Tokens, i: integer): string?
+  local equals = ""
+  for j = i + 1, Lexer.count(tokens) - 1 do
+    local token = Lexer.text(tokens, j)
+    -- A space or a comment between them ends it.
+    if Lexer.offset(tokens, j) ~= Lexer.offset(tokens, i) + 1 + #equals then return nil end
+    if token == "]" then return equals end
+    if token:find("^=+$") == nil then return nil end
+    equals = equals .. token
+  end
+  return nil
+end
+
 --- The error of a long string that ended at a closing bracket within the text it was to hold, where `errors`, those of
 --- the text `tokens` are of, in source order, come after one: what follows the string is then read as code, and each
 --- error in it says nothing of the cause. Such a string holds an opening bracket that it does not close, and a closing
---- bracket like its own, which closes nothing, stands after it. Nil where there is none.
+--- bracket like its own, which closes nothing after the string, stands after it. Nil where there is none.
 local function ended_early(tokens: Lexer.Tokens, name: string, errors: {Parser.Error}): Parser.Error?
   local latest = errors[#errors]
   if latest == nil then return nil end
+  -- The strings that may have ended early and have met no bracket that was to end them, by their `=` signs, and the `[`
+  -- tokens that are open. Each string and each `[` is put in and taken out once, so the time grows with the text alone.
+  local waiting: mut {string: mut {integer}} = {}
+  local open: mut {integer} = {}
+  local first, stray = 0, 0
   for i, kind in ipairs(tokens.kind) do
-    if Lexer.offset(tokens, i) > latest.offset then return nil end
-    if kind == "string" and Lexer.long(tokens, i) and open_brackets(Lexer.text(tokens, i)) >= 2 then
-      local text = Lexer.text(tokens, i)
-      local equals = text:match("^%[(=*)%[") or ""
-      local closer = "]" .. equals .. "]"
-      -- The bracket that was to end the string: the first after it that closes nothing.
-      local depth = 0
-      local stray = 0
-      for j = i + 1, Lexer.count(tokens) - 1 do
-        local token = Lexer.text(tokens, j)
-        if token == "[" then
-          depth = depth + 1
-        elseif token == "]" and depth > 0 then
-          depth = depth - 1
-        elseif token == "]" then
-          local written = token
-          local last = j
-          while #written < #closer and last + 1 < Lexer.count(tokens) do
-            last = last + 1
-            written = written .. Lexer.text(tokens, last)
-          end
-          -- As long as its tokens are, so nothing stands between them.
-          if written == closer and Lexer.span(tokens, j, last).length == #closer then
-            stray = j
-            break
-          end
+    local token = tokens.text[i] or ""
+    if kind == "string" and Lexer.offset(tokens, i) <= latest.offset and Lexer.long(tokens, i) and open_brackets(token) >= 2 then
+      local equals = token:match("^%[(=*)%[") or ""
+      local list = waiting[equals] or {}
+      list[#list + 1] = i
+      waiting[equals] = list
+    elseif token == "[" then
+      open[#open + 1] = i
+    elseif token == "]" then
+      -- It closes nothing after a string that stands after the `[` it closes.
+      local opened = table.remove(open) or 0
+      local equals = closes_long(tokens, i)
+      local list = if equals ~= nil then waiting[equals] else nil end
+      while list ~= nil and (list[#list] or 0) > opened do
+        local at = table.remove(list) or 0
+        if first == 0 or at < first then
+          first, stray = at, i
         end
-      end
-      if stray > 0 then
-        local place = Lexer.place(tokens, i)
-        -- The shortest bracket that the text does not hold.
-        local more = equals .. "="
-        local held = table.concat(tokens.text, "", i, stray)
-        while held:find("]" .. more .. "]", 1, true) ~= nil do
-          more = more .. "="
-        end
-        return {
-          filename = name, code = "long_string_ended",
-          msg = "the string that begins here ends at the `" .. closer .. "` on line " .. tostring(Lexer.yend(tokens, i)) ..
-            ", within the text it was to hold, and the rest of that text, to line " ..
-            tostring(Lexer.y(tokens, stray)) .. ", is read as code",
-          fix = "write `[" .. more .. "[` here and `]" .. more .. "]` on line " .. tostring(Lexer.y(tokens, stray)),
-          y = place.y, x = place.x, offset = place.offset, length = #closer, other = Lexer.place(tokens, stray),
-        }
       end
     end
   end
-  return nil
+  if first == 0 then return nil end
+  local equals = Lexer.text(tokens, first):match("^%[(=*)%[") or ""
+  local place, last = Lexer.place(tokens, first), tostring(Lexer.y(tokens, stray))
+  -- The shortest bracket that the text does not hold.
+  local held: mut {string} = { table.concat(tokens.text, "", first, stray) }
+  for i = first + 1, stray do
+    for _, comment in ipairs(tokens.comments[i] or {}) do
+      held[#held + 1] = comment.text
+    end
+  end
+  local text = table.concat(held, "\n")
+  local more = equals .. "="
+  while text:find("]" .. more .. "]", 1, true) ~= nil do
+    more = more .. "="
+  end
+  return {
+    filename = name, code = "long_string_ended",
+    msg = "the string that begins here ends at the `]" .. equals .. "]` on line " .. tostring(Lexer.yend(tokens, first)) ..
+      ", within the text it was to hold, and the rest of that text, to line " .. last .. ", is read as code",
+    fix = "write `[" .. more .. "[` here and `]" .. more .. "]` on line " .. last,
+    y = place.y, x = place.x, offset = place.offset, length = #equals + 2, other = Lexer.place(tokens, stray),
+  }
 end
 
 function Parser.parse(lexed: Lexer.Lexed, name: string, dialect: Ast.Dialect): Parser.Parsed
