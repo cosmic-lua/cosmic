@@ -481,7 +481,7 @@ local record Scratch
   mut fd?: integer
   mut file?: integer
   --- Holds the signals that end this process from before the directory is made until it is removed ([`verb.run`]), or,
-  --- where [`HeldRun.run`] runs the program, until that starts ([`run_here`]).
+  --- where the program was given each to decide on, until that ends ([`run_here`]).
   mut guard?: Signal.Guard
 end
 
@@ -536,16 +536,17 @@ end
 
 --- The module a sealed script is, named `main`: Lua that runs `code`, the
 --- Lua of `file`, as `cosmic --standalone` does -- its `arg` the
---- program's, its entry (a function, or a record's `main`) called with
---- them -- and returns its status. The script's own text is on the
---- first line, so an error's line is the file's.
---- TODO: give the script's top level its words in `...`, and call it so an `error(e, 2)` there names no line, as
---- [`standalone.call`] does for a file run. It waits on a way to make that call from C in a sealed program, which holds no
---- [`internal.cosmic.compiled`] of its own. The script's main has both already.
+--- program's, its top level given the program's words, its entry (a function,
+--- or a record's `main`) called with them -- and returns its status. The
+--- script's own text is on the first line, so an error's line is the file's.
+--- The top level runs as a module that `require` loads, in a tail call, and
+--- the entry is one too: C is then what called each, so an `error(e, 2)` in it
+--- names no line, as [`standalone.call`] has it for a file run.
 local function script_chunk(file: string, code: string): string
   return string.format("local file = %q return function(args) args[0] = file rawset(_G, 'arg', " ..
-      "args) local produced = (function(...) %s\nend)() local main = produced " ..
-      "if type(produced) == 'table' then main = produced.main end " ..
+      "args) local name = 'the sealed script' package.preload[name] = function() package.preload[name] = nil " ..
+      "return (function(...) %s\nend)(table.unpack(args)) end local main = require(name) package.loaded[name] = nil " ..
+      "if type(main) == 'table' then main = main.main end " ..
       "if type(main) ~= 'function' then return 0 end return main(args) end", file, code)
 end
 
@@ -705,8 +706,8 @@ local function run_child(argv: {string}, opts: Child.Options, guard?: Signal.Gua
 end
 
 --- [`HeldRun.run`], its failure in words, as [`verb.Io`]'s `run` gives it, without its own prefix.
-local function held_run(argv: {string}, opts: Child.Options, guard?: Signal.Guard): Child.Result?, string
-  local result, why = HeldRun.run(argv, opts, nil, guard)
+local function held_run(argv: {string}, opts: Child.Options, guard?: Signal.Guard, passes?: boolean): Child.Result?, string
+  local result, why = HeldRun.run(argv, opts, nil, guard, passes)
   if result == nil then return nil, (tostring(why):gsub("^held run: start: ", "", 1)) end
   return result, ""
 end
@@ -721,7 +722,8 @@ local function run_here(argv: {string}, opts: Child.Options, guard?: Signal.Guar
   if policy == nil or policy == false or not HeldRun.relays(policy) then
     return run_child(argv, opts, guard)
   end
-  if not Sandbox.nests(policy) and not (sys.isatty(0) or sys.isatty(1) or sys.isatty(2)) then
+  local terminal = sys.isatty(0) or sys.isatty(1) or sys.isatty(2)
+  if not Sandbox.nests(policy) and not terminal then
     -- A signal ends the run, and then this process, by the guard given or this one, as it does under Child.run.
     local own: Signal.Guard? = nil
     if guard == nil then
@@ -733,14 +735,12 @@ local function run_here(argv: {string}, opts: Child.Options, guard?: Signal.Guar
     end)
     return held_run(argv, opts, guard or own)
   end
-  if guard ~= nil then
-    -- HeldRun passes signals on to the program by a guard of its own, and its waits would read this one's.
-    -- TODO: remove the directory where a signal ends a run on a terminal, whose guard ends this process as it closes, or
-    -- a nested program's start; waits on a HeldRun that leaves the signal to its caller's guard.
-    local _, _ = guard:release()
-    if guard:cancelled() ~= 0 then return nil, "cancelled by a signal" end
-  end
-  return held_run(argv, opts)
+  local result, why = held_run(argv, opts, guard, true)
+  if result == nil then return nil, why end
+  -- A nested program with no terminal decided what each signal meant, so none ends this process. One on a terminal
+  -- does, as [`TermRelay.run`] has it.
+  if guard ~= nil and not terminal then local _, _ = guard:release() end
+  return result, ""
 end
 
 --- The words of a list, or "none".
@@ -974,7 +974,8 @@ local function execute(argv: {string}, io: verb.Io?, held: Scratch): integer
       late = sys.isatty(2), ended = function(): integer return ending(held) end,
     })
   end
-  local signal = ending(held)
+  -- With a result, the program's status is told, and the guard ends this process as it closes ([`verb.run`]).
+  local signal = if result == nil then ending(held) else 0 end
   if signal ~= 0 then return 128 + signal end
   if result == nil and not started_here then
     -- The node's own refusal, whatever the program is.

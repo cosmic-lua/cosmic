@@ -129,6 +129,77 @@ local function test_a_signal_leaves_no_directory_of_a_sealed_program(tmp: string
   end
 end
 
+--- So it is where the program is given the signal: on a terminal, after which this process ends by it too, and under a
+--- nest with no terminal, where the program's status is the run's.
+local function test_a_signal_passed_on_leaves_no_directory(tmp: string)
+  local top = assert(sys.realpath(tmp)) .. "/top"
+  assert(Fs.mkdirs(top))
+  assert(Fs.write(tmp .. "/run.tl", WAITS))
+  searchable.share(tmp .. "/run.tl")
+  searchable.open(tmp)
+  local env: mut {string:string} = {}
+  for name, value in pairs(Test.environment()) do
+    env[name] = value
+  end
+  env["TMPDIR"] = top
+  for _, terminal in ipairs({ true, false }) do
+    for _, signal in ipairs({ sys.SIGHUP, sys.SIGTERM, sys.SIGINT }) do
+      local words: mut {string} = { "sandbox", "--closure", "--", assert(Proc.executable()), "run.tl" }
+      local pty: sys.Pty? = nil
+      if terminal then
+        local opened, why = sys.openpty()
+        if opened == nil then Test.skip("no pty: " .. why) end
+        pty = opened
+      else
+        table.insert(words, 2, "--promise=nest")
+        table.insert(words, 2, "--isolate=file")
+      end
+      local started = Test.cosmic(words, { cwd = tmp, env = env, stdin = if pty ~= nil then pty.slave else "null" end,
+        stdout = "stream", stderr = "capture", timeout_ns = Clock.seconds(60) })
+      local run <close> = assert(Child.start(started.argv, started.options))
+      local said, _ = assert(run.stdout_stream):read(3)
+      if said == "up\n" then assert(sys.kill(run.pid, signal)) end
+      local ended = assert(run:wait())
+      if pty ~= nil then
+        local _, _ = sys.close(pty.slave)
+        local _, _ = sys.close(pty.master)
+      end
+      local err = ended.stderr or ""
+      if said ~= "up\n" and ChildPolicy.unsandboxable(err) then
+        Test.skip(err, ChildPolicy.need(err))
+      end
+      local told = "signal " .. tostring(signal) .. ": " .. tostring(ended.code) .. ", " .. tostring(ended.signal) .. ": " .. err
+      assert(if terminal then ended.signal == signal else ended.code == 128 + signal end, told)
+      local left = assert(Fs.list(top))
+      assert(#left == 0, told .. table.concat(left, " "))
+    end
+  end
+end
+
+--- A script's top level is given the program's words, and an error blamed on its caller, there or in its main, names no
+--- line, as no line of the script called it.
+local function test_a_sealed_script_is_called_as_a_file_run_is(tmp: string)
+  assert(Fs.write(tmp .. "/run.tl", [[
+local first, second = ...
+local count = select("#", ...)
+if first == "top" then error("blamed", 2) end
+if first == "here" then error("blamed") end
+return function(args: {string}): integer
+  if first == "main" then error("blamed", 2) end
+  print(count, first, second, arg[0], arg[1], args[2])
+  return 3
+end
+]]))
+  searchable.share(tmp .. "/run.tl")
+  local program = (assert(Proc.executable()))
+  local ran = cosmic(tmp, { "sandbox", "--closure", "--", program, "run.tl", "x", "y" })
+  assert(ran.code == 3 and ran.out == "2\tx\ty\trun.tl\tx\ty\n", tostring(ran.code) .. ": " .. ran.out .. ran.err)
+  for where, says in pairs({ top = "cosmic: blamed\n", main = "cosmic: blamed\n", here = "cosmic: run.tl:4: blamed\n" }) do
+    local raised = cosmic(tmp, { "sandbox", "--closure", "--", program, "run.tl", where })
+    assert(raised.code == 1 and raised.err:sub(1, #says) == says, where .. ": " .. tostring(raised.code) .. raised.err)
+  end
+end
+
 --- A script in the new grammar (`mut`) is compiled by the new checker, and the modules it requires are read from its syntax
 --- tree: the closure is sealed from them.
 local NEW_SCRIPT <const> = [[

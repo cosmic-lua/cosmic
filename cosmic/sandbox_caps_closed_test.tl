@@ -85,14 +85,16 @@ local function test_a_grant_that_may_hold_a_name_of_a_file_in_a_closed_capped_di
 end
 
 --- In a mount namespace of its own, mounts at `at` an overlay whose upper
---- directory is `up`, both beneath `base`: "" or why it could not.
---- CLONE_NEWNS 0x20000; MS_REC|MS_PRIVATE 0x44000.
-local function overlaid(base: string, up: string, at: string): string
+--- directory is `up`, over `low` or the one given, all beneath `base`: "" or why
+--- it could not. CLONE_NEWNS 0x20000; MS_REC|MS_PRIVATE 0x44000.
+local function overlaid(base: string, up: string, at: string, low?: string): string
   local apart, why = testing.unshare(0x20000)
   if apart then apart, why = testing.mount(nil, "/", nil, 0x44000) end
   if apart then
-    apart, why = testing.mount("overlay", base .. "/" .. at, "overlay", 0,
-      "lowerdir=" .. base .. "/low,upperdir=" .. base .. "/" .. up .. ",workdir=" .. base .. "/work")
+    -- Each has a work directory of its own.
+    local work = if low == nil then "work" else "work2" end
+    apart, why = testing.mount("overlay", if at == "" then base else base .. "/" .. at end, "overlay", 0,
+      "lowerdir=" .. base .. "/" .. (low or "low") .. ",upperdir=" .. base .. "/" .. up .. ",workdir=" .. base .. "/" .. work)
   end
   return if apart then "" else tostring(why) end
 end
@@ -116,7 +118,7 @@ end)
 --- The files the cases of `hidden` are about, beneath `base`.
 local function lay_out(base: string)
   for _, dir in ipairs({ "up/at/deep", "up/clear", "low/at", "work", "shown", "linked", "alone", "apart",
-      "up/kept", "up/tied", "up/pair", "up/plain", "up/far", "free" }) do
+      "up/kept", "up/tied", "up/pair", "up/plain", "up/far", "free", "up2/at", "work2" }) do
     assert(Fs.mkdirs(base .. "/" .. dir))
     searchable.open(base .. "/" .. dir)
   end
@@ -136,8 +138,13 @@ end
 --- shows the empty directory beneath it, and mounts an overlay of `own/up` there. What hides a part of that upper directory goes
 --- by the name in `args[3]`: the overlay itself, mounted within it
 --- (`within`), on it (`on`) or above it (`above`, where `up/at` is the upper
---- directory); a file system beneath it (`beneath`), or two (`two`); or a
---- bind of a directory on itself, which hides nothing (`same`). Prints what
+--- directory; `deep`, where it is `up/at/deep`, which the overlay has no
+--- directory of the name of), or on the whole file system (`whole`, and `named` where the
+--- overlay has a directory of the upper one's name), which `args[1]/beside`
+--- shows as well; a file system beneath it (`beneath`), or two (`two`); an
+--- overlay on it, which one at `own/shown` is over (`over`), or one at the
+--- same place (`same point`); or a bind of a
+--- directory on itself, which hides nothing (`same`). Prints what
 --- the fake says of a grant of the path `args[5]` with a cap of each of
 --- `args[4]`, or `skip=<why>`. CLONE_NEWNS 0x20000; MS_REC|MS_PRIVATE
 --- 0x44000; MS_BIND 0x1000.
@@ -156,9 +163,21 @@ test_child.register("hidden", function(args: {string}): integer
   searchable.open(base)
   lay_out(base)
   -- Only where it is asked of: a name not found is told in each other case too.
-  if args[4] == "up/far" then assert(sys.link(base .. "/up/far/file", base .. "/free/file")) end
-  local at = if case == "within" then "up/at" elseif case == "on" or case == "above" then "up" else "shown" end
-  local why = overlaid(base, if case == "above" then "up/at" else "up" end, at)
+  if case == "named" then assert(Fs.mkdirs(base .. "/low/up/far")) end
+  if args[4]!:find("far", 1, true) ~= nil then
+    assert(sys.link(base .. "/up/far/file", base .. "/free/file"))
+  end
+  local whole = case == "whole" or case == "named"
+  if whole then assert(testing.mount(base, args[1]! .. "/beside", nil, 0x1000)) end
+  local at = "shown"
+  if case == "within" then at = "up/at" end
+  if case == "on" or case == "above" or case == "over" or case == "same point" or case == "deep" then
+    at = "up"
+  end
+  if whole then at = "" end
+  local why = overlaid(base, if case == "above" then "up/at" elseif case == "deep" then "up/at/deep" else "up" end, at)
+  if why == "" and case == "same point" then why = overlaid(base, "up2", "up", "up") end
+  if why == "" and case == "over" then why = overlaid(base, "up2", "shown", "up") end
   local over: mut {string} = {}
   if why == "" and (case == "beneath" or case == "same" or case == "two") then
     over[#over + 1] = base .. "/up/at"
@@ -174,12 +193,17 @@ test_child.register("hidden", function(args: {string}): integer
     print("skip=" .. why)
     return 0
   end
+  local function named(path: string): string
+    return if path:sub(1, 7) == "beside/" then args[1]! .. "/" .. path else base .. "/" .. path end
+  end
   local words: mut {string} = {}
   for cap in args[4]!:gmatch("%S+") do
-    words[#words + 1] = base .. "/" .. cap
+    local path = named(cap)
+    words[#words + 1] = path
   end
   words[#words + 1] = "--"
-  words[#words + 1] = base .. "/" .. args[5]!
+  local granted = named(args[5]!)
+  words[#words + 1] = granted
   print(asked(fake, words))
   return 0
 end)
@@ -193,6 +217,7 @@ local function test_a_grant_that_writes_what_a_mount_hides_of_its_source_is_refu
   local fake = assert(Fake.build(base .. "/fake", "internal.build.caps_closed_fake"))
   assert(Fs.mkdirs(base .. "/own"))
   assert(Fs.mkdirs(base .. "/again"))
+  assert(Fs.mkdirs(base .. "/beside"))
   -- A case, its caps, its grant, and what is said: "" that the cap is held.
   local own = base .. "/own"
   local hides = ", which the mount at " .. own .. "/up"
@@ -209,12 +234,24 @@ local function test_a_grant_that_writes_what_a_mount_hides_of_its_source_is_refu
     { "on", "up/far", "free", "free/file, a file with 2 names" },
     { "above", "linked", "up", hides .. " hides" },
     { "above", "linked", "up/deep", hides .. " hides" },
+    { "deep", "up", "linked", "linked/file, a file with 2 names" },
+    { "deep", "up", "free", "" },
     { "beneath", "linked", "shown", hides .. "/at hides" },
     { "beneath", "linked", "shown/at/deep", hides .. "/at hides" },
     { "beneath", "linked", "shown/clear", "" },
     { "same", "linked", "shown", "another name of " .. own .. "/linked/file" },
     { "same", "linked", "shown/at/deep", "another name of " .. own .. "/linked/file" },
     { "same", "alone", "shown", "" },
+    { "over", "shown/far", "free", "free/file, a file with 2 names" },
+    { "over", "shown/far", "up2/at", "" },
+    { "same point", "up/far", "free", "free/file, a file with 2 names" },
+    { "whole", "far", "beside/free", "another name of " .. base .. "/beside/up/far/file" },
+    { "named", "far", "beside/free", "another name of " .. base .. "/beside/up/far/file" },
+    { "whole", "far", "beside/alone", "" },
+    { "whole", "beside/up/kept", "kept", " which a mount makes another name of cap" },
+    { "whole", "beside/linked", "at", ", which the mount at " .. own .. " hides" },
+    { "named", "beside/linked", "at", ", which the mount at " .. own .. " hides" },
+    { "whole", "beside/up/plain", "at", "" },
     { "two", "linked shown/clear", "shown", hides .. "/at hides" },
     { "two", "linked shown/at", "shown", hides .. "/clear hides" },
     { "two", "linked shown/at shown/clear", "shown", "" },
