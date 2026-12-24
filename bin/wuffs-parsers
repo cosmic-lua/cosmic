@@ -1,0 +1,27 @@
+#!/bin/sh
+# Writes the C of each parser of the core that is written in Wuffs
+# (core/*.wuffs), as internal/build/wuffs_parsers.tl says. Run it after an
+# edit of one, or a version bump of vendor/wuffs. It needs Go on PATH.
+#
+# It runs on bin/cosmic-bootstrap's cosmic, not the tree's tool: that one is
+# rebuilt with the core first, which includes the C a new parser does not
+# have yet. The release takes no file of the checkout as a project's, so the
+# modules it runs are copied to a project of their own, and the C it writes is copied back.
+set -eu
+
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+stage=$(mktemp -d)
+trap 'rm -rf "$stage"' EXIT
+trap 'exit 1' HUP INT TERM
+tree=$stage/tree
+mkdir -p "$tree/internal/build/c" "$tree/vendor/wuffs" "$tree/core"
+cp "$root"/core/*.wuffs "$tree/core/"
+cp "$root/vendor/wuffs/PIN" "$tree/vendor/wuffs/PIN"
+for file in write_wuffs_parsers wuffs_parsers c_tokens c/layout; do
+  cp "$root/internal/build/$file.tl" "$tree/internal/build/$file.tl"
+done
+# Asked from the caller's directory, where a relative COSMIC_BOOTSTRAP is.
+release=$("$root/bin/cosmic-bootstrap")
+cd "$tree"
+COSMIC_STANDALONE=0 COSMIC_BUILD_HOME="$stage/build" "$release" internal/build/write_wuffs_parsers.tl
+cp "$tree"/core/*_wuffs.h "$root/core/"

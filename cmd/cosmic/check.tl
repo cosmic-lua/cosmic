@@ -10,6 +10,8 @@ local Clock = require("cosmic.clock")
 local docs = require("internal.build.docs")
 local docs_verb = require("cmd.cosmic.docs")
 local fix = require("internal.build.fix")
+local identity = require("internal.build.identity")
+local String = require("cosmic.string")
 local log = require("internal.build.logger").log
 local narrow = require("internal.build.narrow")
 local plural = require("internal.build.plural")
@@ -37,6 +39,10 @@ local function stand_alone(files: {string}): boolean
     local path, _ = Fs.absolute(file)
     local status, _ = Fs.status(file)
     if path == nil or status == nil or not status.exists or status.is_dir then return false end
+    -- A static asset is no source of the project, and `cosmic fix` writes none.
+    if String.starts_with(path, here .. "/") and identity.is_static(path:sub(#here + 2)) then
+      return false
+    end
     local source, _ = Fs.read(file)
     if source == nil or not standalone.runs_alone(path, source) then return false end
   end
@@ -54,11 +60,18 @@ local function check_alone(files: {string}, layout: boolean): integer
     return text
   end
   local refused, unlaid = 0, 0
-  local unread = false
+  local unread, mendable = false, false
   for _, file in ipairs(files) do
     local source, trouble = Fs.read(file)
-    local why = if source == nil then tostring(trouble) else standalone.refusal(file, source) end
-    if source == nil then unread = true end
+    local why = ""
+    if source == nil then
+      why = tostring(trouble)
+      unread = true
+    else
+      local refusal = standalone.refusal(file, source)
+      why = refusal.why
+      if refusal.mendable or (why ~= "" and fix.mends_syntax(file, source)) then mendable = true end
+    end
     if why ~= "" then
       refused = refused + 1
       voice.say("FAIL  " .. ErrorRender.annotated(why, read))
@@ -80,6 +93,7 @@ local function check_alone(files: {string}, layout: boolean): integer
   if refused > 0 then
     said[#said + 1] = tostring(refused) .. " of " .. plural.count(#files, "file") .. " refused"
   end
+  if mendable then said[#said + 1] = fix.MENDS end
   if unlaid > 0 then
     said[#said + 1] = plural.count(unlaid, "Teal file") .. (if unlaid == 1 then " is" else " are" end) ..
       " not laid out (`cosmic fix <paths>` lays them out)"
