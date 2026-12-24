@@ -1145,20 +1145,6 @@ local function request_headers(opts: Http.Options, sent?: Sent): {string:string}
   return headers, ""
 end
 
---- Every byte a URL never holds literally, to its escape: a space, a
---- control byte, a byte past ASCII, and `"` `<` `>` `\` `^` `` ` `` `{`
---- `|` `}` -- the bytes Python requests' requote_uri escapes. Every
---- reserved byte and `%` are left out: what they mean is the caller's.
-local escape_unsafe: mut {string:string} = {}
-do
-  for byte = 0, 255 do
-    local ch = string.char(byte)
-    if byte <= 32 or byte >= 127 or ('"<>\\^`{|}'):find(ch, 1, true) ~= nil then
-      escape_unsafe[ch] = ("%%%02X"):format(byte)
-    end
-  end
-end
-
 --- `url` as it is sent, or nil and why: past its scheme and
 --- authority, each `%` not followed by two hex digits is written `%25`
 --- (requests, finding one, writes every `%` so; this keeps the escapes
@@ -1185,12 +1171,7 @@ local function sendable(url: string): string?, string
     end
     return nil, ("http: the URL holds %s at byte %d, in its host, which holds none"):format(what, at)
   end
-  local tail = url:sub(rest)
-  local percents = tail:gsub("()%%", function(percent: integer): string
-    return if tail:find("^%x%x", percent + 1) then "%" else "%25" end
-  end)
-  local escaped = percents:gsub('[\0-\32\127-\255"<>\\^`{|}]', escape_unsafe)
-  return url:sub(1, rest - 1) .. escaped, ""
+  return url:sub(1, rest - 1) .. Fields.escaped(url:sub(rest)), ""
 end
 
 --- How long a `Retry-After` header value asks to wait, in nanoseconds, or
