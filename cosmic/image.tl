@@ -13,9 +13,9 @@
 --- proves that no index leaves its bounds, and the size a header names is
 --- held to a limit before memory is taken for it.
 ---
---- A decoded image is the picture as stored. Colour profiles, gamma, and
---- the orientation a camera writes beside its photo (EXIF) are not applied:
---- [`Image.info`] gives a JPEG's as `orientation`, to turn the pixels by.
+--- A decoded JPEG is turned as a viewer shows it, by the orientation a
+--- camera writes beside its photo (EXIF). A PNG's or a WebP's EXIF is not
+--- read. Colour profiles and gamma are not applied.
 --- Of an animated PNG, GIF or WebP, [`Image.decode`] gives the first
 --- frame, with nothing around it where it is smaller than the whole.
 
@@ -166,7 +166,18 @@ end
 
 --- The next frame's canvas and time, or false after the last.
 local function step(self: Frames): (string | false, integer) | (nil, Failure)
-  if not self.webp then return self.raw:next(self.bytes) end
+  if not self.webp then
+    local rgba, duration_ns = self.raw:next(self.bytes)
+    if rgba == nil then return nil, duration_ns end
+    local orientation = self.orientation
+    if rgba == false or orientation == 1 then return rgba, duration_ns end
+    -- The size is that of the picture as shown, which lies aside from 5 on.
+    local across, down = self.width, self.height
+    if orientation >= 5 then across, down = down, across end
+    local turned, trouble = raw.turn(rgba, across, down, orientation)
+    if turned == nil then return nil, trouble end
+    return turned, duration_ns
+  end
   local frame, why = webp_frame(self.bytes, self.at, self.width, self.height)
   if frame == nil then return nil, why end
   if frame == false then return false, 0 end
@@ -191,6 +202,8 @@ local class Frames
   bytes: string
   --- Internal: whether [`webp_frame`] finds the frames, or the core's decoder.
   webp: boolean
+  --- Internal: how a JPEG's stored picture is turned, by EXIF's number.
+  orientation: integer
   --- Internal: the most pixels one frame may have.
   max_pixels: integer
   --- Internal: where the walk for the next frame begins.
@@ -242,19 +255,11 @@ local record Image
   record Info
     --- What its first bytes say it is.
     format: Image.Format
-    --- In pixels, as stored. For an animation, those of its whole canvas.
+    --- In pixels, as [`Image.decode`] gives it: that of a photo turned
+    --- upright. For an animation, that of its whole canvas.
     width: integer
     --- As the width.
     height: integer
-    --- How a viewer turns the stored picture to show it, from a JPEG's
-    --- EXIF: 1 as it is, 2 mirrored left to right, 3 turned by 180 degrees,
-    --- 4 mirrored top to bottom, 5 mirrored left to right, then turned by
-    --- 270 degrees clockwise, 6 turned by 90 degrees clockwise, 7 mirrored
-    --- left to right, then turned by 90 degrees clockwise, 8 turned by 270
-    --- degrees clockwise. From 5 on, the picture shown is `height` wide and
-    --- `width` high. Nil where a JPEG names none of these, and for every
-    --- other format, whose EXIF is not read.
-    orientation?: integer
   end
 
   type Pixels = Pixels
@@ -267,7 +272,7 @@ local record Image
     --- (2^26) by default. A larger one fails before any memory is taken
     --- for it. While it is read, a PNG takes 4 to 12 bytes a pixel (8
     --- for 8-bit RGBA), a progressive JPEG up to 16 (1 GiB at the
-    --- default), a GIF 4, and a WebP 6 to 9 and 3 MiB more, or up to 14
+    --- default), a JPEG that is turned at least 8, a GIF 4, and a WebP 6 to 9 and 3 MiB more, or up to 14
     --- where its first frame is smaller than the whole, and up to three
     --- copies of the file. [`Image.frames`] takes up to 8 more, and 4 for
     --- each frame that is held or not yet collected. Not positive raises.
@@ -300,9 +305,13 @@ local function format_of(bytes: string): Image.Format?
   return nil
 end
 
---- The orientation that `segment`, the data of a JPEG's APP1, names: 1 to 8,
---- or nil where it is no EXIF, is cut short or names none. EXIF is a TIFF
+--- The orientation that `segment`, the data of a JPEG's APP1, names, or nil where it is no EXIF, is cut short or names none. EXIF is a TIFF
 --- file's header and its first directory, whose entries take 12 bytes each.
+--- It is how a viewer turns the stored picture to show it: 1 as it is, 2
+--- mirrored left to right, 3 turned by 180 degrees, 4 mirrored top to
+--- bottom, 5 mirrored left to right, then turned by 270 degrees clockwise,
+--- 6 turned by 90 degrees clockwise, 7 mirrored left to right, then turned
+--- by 90 degrees clockwise, 8 turned by 270 degrees clockwise.
 local function orientation_of(segment: string): integer?
   if segment:sub(1, 6) ~= "Exif\0\0" then return nil end
   local tiff = segment:sub(7)
@@ -330,38 +339,46 @@ local function orientation_of(segment: string): integer?
 end
 
 --- The size in a JPEG's first frame header, found by walking its segments,
---- and the orientation that the EXIF before it names, or nil.
+--- and the orientation that the EXIF before it names, or 1.
 --- No size where there is none before the image's data or the end. As the
 --- decoder does, it passes over stray bytes between two segments.
-local function jpeg_size(bytes: string): integer?, integer?, integer?
+local function jpeg_size(bytes: string): integer?, integer?, integer
   local at = 3
-  local orientation: integer? = nil
+  local named: integer? = nil
   while true do
     -- A marker is a byte after one or more 255s, and no 0.
     local _, last = bytes:find("\255+", at)
-    if last == nil then return nil, nil, nil end
+    if last == nil then return nil, nil, named or 1 end
     local marker = bytes:byte(last + 1)
-    if marker == nil then return nil, nil, nil end
+    if marker == nil then return nil, nil, named or 1 end
     at = last + 2
     -- SOF0 to SOF15, but for the three among them that are no frame: DHT,
     -- JPG and DAC. The length and the precision come before the size.
     if marker >= 0xc0 and marker <= 0xcf and marker ~= 0xc4 and marker ~= 0xc8 and marker ~= 0xcc then
-      if at + 6 > #bytes then return nil, nil, nil end
+      if at + 6 > #bytes then return nil, nil, named or 1 end
       local height, width = string.unpack(">I2I2", bytes, at + 3)
-      return width, height, orientation
+      return width, height, named or 1
     end
     -- The image's data or its end.
-    if marker == 0xd9 or marker == 0xda then return nil, nil, nil end
+    if marker == 0xd9 or marker == 0xda then return nil, nil, named or 1 end
     -- Neither a 0 nor a restart marker has a length.
     if marker ~= 0 and (marker < 0xd0 or marker > 0xd7) then
-      if at + 1 > #bytes then return nil, nil, nil end
+      if at + 1 > #bytes then return nil, nil, named or 1 end
       local length = math.max(2, (string.unpack(">I2", bytes, at)))
-      if marker == 0xe1 and orientation == nil then
-        orientation = orientation_of(bytes:sub(at + 2, at + length - 1))
+      if marker == 0xe1 and named == nil then
+        named = orientation_of(bytes:sub(at + 2, at + length - 1))
       end
       at = at + length
     end
   end
+end
+
+--- How the picture in `bytes`, of `format`, is turned to show it, by EXIF's
+--- number: 1 where it is not, or is no JPEG.
+local function orientation_in(format: Image.Format, bytes: string): integer
+  if format ~= "jpeg" then return 1 end
+  local _, _, orientation = jpeg_size(bytes)
+  return orientation
 end
 
 --- The size in a WebP's first chunk, which one of its three kinds holds.
@@ -422,8 +439,7 @@ local function webp_pixels(bytes: string, max_pixels: integer): (Image.Pixels) |
   return { width = width, height = height, rgba = on_canvas(rgba, frame, width, height) }
 end
 
---- The format and the size that the header of the image in `bytes` names,
---- and a JPEG's orientation.
+--- The format and the size that the header of the image in `bytes` names.
 --- Only the header is read, so the first part of a file is enough: 30
 --- bytes, but for a JPEG, whose size comes after its metadata. Nil and a
 --- Failure for bytes that begin as none of [`Image.Format`]'s, or that end
@@ -431,13 +447,15 @@ end
 function Image.info(bytes: string): (Image.Info) | (nil, Failure)
   local format = format_of(bytes)
   if format == nil then return refuse("not a PNG, JPEG, GIF or WebP image") end
-  local width, height, orientation: integer?, integer?, integer?
+  local width, height: integer?, integer?
   if format == "png" then
     if #bytes >= 24 and bytes:sub(13, 16) == "IHDR" then
       width, height = string.unpack(">I4I4", bytes, 17)
     end
   elseif format == "jpeg" then
+    local orientation: integer
     width, height, orientation = jpeg_size(bytes)
+    if orientation >= 5 then width, height = height, width end
   elseif format == "gif" then
     if #bytes >= 10 then width, height = string.unpack("<I2I2", bytes, 7) end
   else
@@ -446,7 +464,7 @@ function Image.info(bytes: string): (Image.Info) | (nil, Failure)
   if width == nil or height == nil or width == 0 or height == 0 then
     return refuse("the " .. format .. " header is cut short or names no size")
   end
-  return { format = format, width = width, height = height, orientation = orientation }
+  return { format = format, width = width, height = height }
 end
 
 --- The pixels of the PNG, JPEG, GIF or WebP in `bytes`, whole: every depth,
@@ -470,7 +488,12 @@ function Image.decode(bytes: string, opts?: Image.DecodeOptions): (Image.Pixels)
   if format == "webp" then return webp_pixels(bytes, max_pixels) end
   local rgba, width, height = raw.decode(format, bytes, max_pixels)
   if rgba == nil then return nil, width end
-  return { width = width, height = height, rgba = rgba }
+  local orientation = orientation_in(format, bytes)
+  if orientation == 1 then return { width = width, height = height, rgba = rgba } end
+  local turned, why = raw.turn(rgba, width, height, orientation)
+  if turned == nil then return nil, why end
+  if orientation >= 5 then width, height = height, width end
+  return { width = width, height = height, rgba = turned }
 end
 
 --- The frames of the animated PNG, GIF or WebP in `bytes`, one at a time,
@@ -509,9 +532,11 @@ function Image.frames(bytes: string, opts?: Image.DecodeOptions): (Image.Frames)
     if made == nil then return nil, wide end
     held, width, height = made, wide, high
   end
+  local orientation = orientation_in(format, bytes)
+  if orientation >= 5 then width, height = height, width end
   local frames: Frames = {
     width = width, height = height, raw = held, bytes = bytes, webp = format == "webp",
-    max_pixels = max_pixels, at = WEBP_CHUNKS,
+    orientation = orientation, max_pixels = max_pixels, at = WEBP_CHUNKS,
     ended = false, failed = nil,
   }
   return frames
