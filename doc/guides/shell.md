@@ -1,13 +1,13 @@
 # a shell in cosmic
 
-`cosmic sh` is a shell with its commands in it. `cat`, `grep`, `sort`,
-`date`, `xargs` and about 60 others are part of cosmic, so a script that
+`cosmic sh` is a shell with its commands in it. `ls`, `grep`, `sort`,
+`find`, `xargs` and about 80 others are part of cosmic, so a script that
 uses them runs the same on every machine, also where none of them is
 installed.
 
 ```text
 cosmic sh                       a prompt
-cosmic sh -c 'cat a | wc -l'     one line
+cosmic sh -c 'ls | wc -l'       one line
 cosmic sh build.sh all          a file, with a word for it
 ```
 
@@ -19,10 +19,10 @@ A name is looked up in this order:
 
 1. a function or an alias of the script;
 2. a command of the shell itself, such as `cd`, `read` or `test`;
-3. one of cosmic's own commands, such as `cat`;
+3. one of cosmic's own commands, such as `ls`;
 4. a program on `PATH`.
 
-So `cat` is always cosmic's. A path runs the machine's: `/bin/cat`.
+So `ls` is always cosmic's. A path runs the machine's: `/bin/ls`.
 `type NAME` says which one a name is. `cosmic` in a script is the
 binary that runs the shell. `git` is the machine's, or `cosmic git` where
 there is none.
@@ -65,7 +65,11 @@ commands. In the first shell they hold for those too, and a command that goes pa
 ## what a command does not do
 
 A command refuses an option that it does not have, and `help NAME` lists
-those that it has. `read` has no time limit.
+those that it has. Some faces differ from the GNU ones:
+
+- `find -execdir` takes one file at a time, not `+`;
+- `read` has no time limit;
+- `touch -h` does not reach a link.
 
 ## in a web page
 
