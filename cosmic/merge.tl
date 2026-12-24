@@ -7,7 +7,6 @@
 ---     local at = Merge.compare("same\nfile\n", "same\nfine\n")
 ---     -- at.offset == 8, at.line == 2
 
-local Array = require("cosmic.array")
 local Diff = require("cosmic.diff")
 
 local record Merge
@@ -104,84 +103,104 @@ local function raw(line: Diff.Line): string
   return line.text .. "\n"
 end
 
---- `run` begun at the line after its first `by`, those `by` last.
-local function turned(run: {string}, by: integer): mut {string}
-  local out: mut {string} = {}
-  for i = 1, #run do
-    out[i] = Array.at(run, (i - 1 + by) % #run + 1)
-  end
-  return out
+--- A change that may still move: its lines are those of `lines` from `first` to `last`, so that a move of one line takes
+--- one off an end and puts it at the other, however many there are.
+local record Moving
+  mut from: integer
+  mut to: integer
+  lines: mut {integer: string}
+  mut first: integer
+  mut last: integer
 end
 
---- `c` moved up over the lines of `base` that are the same as those at its end, to the line `least` at most: where it only
+--- Moves `c` up over the lines of `base` that are the same as those at its end, to the line `least` at most: where it only
 --- adds lines or only removes some, that does not change what it makes of the text. Any other change stays.
-local function raised(base: {string}, c: Change, least: integer): Change
-  local from, n = c.from, #c.lines
-  if n == 0 then
-    local to = c.to
-    while from > least and base[from - 1] == base[to - 1] do
-      from, to = from - 1, to - 1
+local function raise(base: {string}, c: Moving, least: integer)
+  local adds, removes = c.last >= c.first, c.to > c.from
+  if adds and removes then return end
+  while c.from > least do
+    local line = assert(base[c.from - 1])
+    if line ~= (if adds then c.lines[c.last] else base[c.to - 1] end) then return end
+    if adds then
+      c.first, c.last = c.first - 1, c.last - 1
+      c.lines[c.first] = line
     end
-    return { from = from, to = to, lines = c.lines }
-  elseif from ~= c.to then
-    return c
+    c.from, c.to = c.from - 1, c.to - 1
   end
-  while from > least and base[from - 1] == c.lines[(from - 1 - c.from) % n + 1] do
-    from = from - 1
-  end
-  return { from = from, to = from, lines = turned(c.lines, from - c.from) }
 end
 
---- `c` moved down as [`raised`] moves it up, to before the line `most` at most.
-local function lowered(base: {string}, c: Change, most: integer): Change
-  local from, to, n = c.from, c.to, #c.lines
-  if n == 0 then
-    while to < most and base[from] == base[to] do
-      from, to = from + 1, to + 1
+--- Moves `c` down as [`raise`] moves it up, to before the line `most` at most.
+local function lower(base: {string}, c: Moving, most: integer)
+  local adds, removes = c.last >= c.first, c.to > c.from
+  if adds and removes then return end
+  while c.to < most do
+    local line = assert(base[c.to])
+    if line ~= (if adds then c.lines[c.first] else base[c.from] end) then return end
+    if adds then
+      c.first, c.last = c.first + 1, c.last + 1
+      c.lines[c.last] = line
     end
-    return { from = from, to = to, lines = c.lines }
-  elseif from ~= to then
-    return c
+    c.from, c.to = c.from + 1, c.to + 1
   end
-  while from < most and base[from] == c.lines[(from - c.from) % n + 1] do
-    from = from + 1
-  end
-  return { from = from, to = from, lines = turned(c.lines, from - c.from) }
 end
 
---- Adds the lines of `after`, which begins where `before` ends, to `before`: the two are one change.
-local function joined(before: Change, after: Change): Change
-  for _, line in ipairs(after.lines) do
-    before.lines[#before.lines + 1] = line
+--- `before` and `after`, which begins where `before` ends, as one change. The shorter is copied to the longer.
+local function joined(before: Moving, after: Moving): Moving
+  if before.last - before.first < after.last - after.first then
+    for i = before.last, before.first, -1 do
+      after.first = after.first - 1
+      after.lines[after.first] = assert(before.lines[i])
+    end
+    after.from = before.from
+    return after
   end
-  return { from = before.from, to = after.to, lines = before.lines }
+  for i = after.first, after.last do
+    before.last = before.last + 1
+    before.lines[before.last] = assert(after.lines[i])
+  end
+  before.to = after.to
+  return before
 end
 
 --- The changes that turn `base` into `side`, in order. Where a change could stand at several places (one more of two equal
 --- lines, one less), a diff picks one by what is around it. So each is moved up as far as it goes, where it joins the
---- change it meets, and then down as far as it goes, as git does it: the same edit is at the same place on both sides.
+--- change it meets, and then down as far as it goes, as git does it: an edit that both sides make is then at one place on
+--- both, unless the changes around it hold it at two.
 local function changes(base: string, lines: {string}, side: string): {Change}
-  local found: mut {Change} = {}
+  local found: mut {Moving} = {}
   for _, h in ipairs(Diff.lines(base, side, { context = 0 })) do
-    local added: mut {string} = {}
+    local added: mut {integer: string} = {}
+    local count = 0
     for _, l in ipairs(h.lines) do
-      if l.op == "add" then added[#added + 1] = raw(l) end
+      if l.op == "add" then
+        count = count + 1
+        added[count] = raw(l)
+      end
     end
     local from = if h.old_count == 0 then h.old_start + 1 else h.old_start end
-    found[#found + 1] = { from = from, to = from + h.old_count, lines = added }
+    found[#found + 1] = { from = from, to = from + h.old_count, lines = added, first = 1, last = count }
   end
-  local out: mut {Change} = {}
+  local moved: mut {Moving} = {}
   for i, change in ipairs(found) do
     local c = change
     while true do
-      local before = out[#out]
-      c = raised(lines, c, if before == nil then 1 else before.to end)
+      local before = moved[#moved]
+      raise(lines, c, if before == nil then 1 else before.to end)
       if before == nil or c.from > before.to then break end
-      table.remove(out)
+      table.remove(moved)
       c = joined(before, c)
     end
     local after = found[i + 1]
-    out[#out + 1] = lowered(lines, c, if after == nil then #lines + 1 else after.from end)
+    lower(lines, c, if after == nil then #lines + 1 else after.from end)
+    moved[#moved + 1] = c
+  end
+  local out: mut {Change} = {}
+  for _, c in ipairs(moved) do
+    local kept: mut {string} = {}
+    for i = c.first, c.last do
+      kept[#kept + 1] = assert(c.lines[i])
+    end
+    out[#out + 1] = { from = c.from, to = c.to, lines = kept }
   end
   return out
 end
