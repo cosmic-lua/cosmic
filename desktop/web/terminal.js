@@ -146,7 +146,7 @@ export class Terminal {
   name(files) {
     const {input} = this, at = input.selectionStart ?? input.value.length, before = input.value.slice(0, at);
     const text = (/\S$/.test(before) ? ' ' : '') + files.map(file => file.replace(/^-/, './-').replace(/[^\w.\/@%+=:,\u0080-\uffff-]|\s/g, '\\$&')).join(' ') + ' ';
-    input.setRangeText(text, at, input.selectionEnd ?? at, 'end'); input.focus();
+    input.setRangeText(text, at, input.selectionEnd ?? at, 'end'); input.focus(); this.hues.draw();
   }
   /** How many columns and rows show: a letter of the font is 0.6 of its size wide. */
   cells() {
@@ -168,7 +168,8 @@ export class Terminal {
   next() { while (this.queue.length && (this.asking || this.program || this.idle)) this.enter(this.queue.shift()); }
   enter(line) {
     const hidden = this.asking?.hidden;
-    const parts = !hidden && this.typed?.line === line ? this.typed.parts : null;
+    // A line that holds a key is one text, which `kept` can mask.
+    const parts = !hidden && this.typed?.line === line && masked(line) === line ? this.typed.parts : null;
     this.typed = null;
     if (parts) { this.put(this.tail, 'typed'); for (const [part, kind] of parts) this.add(Object.assign(el('span', kind ? 'h-' + kind : 'typed'), {textContent: part}), part.length); this.put('\n', ''); }
     else this.put(`${this.tail}${hidden ? '' : line}\n`, 'typed');
@@ -184,7 +185,7 @@ export class Terminal {
     if (event.key === 'Enter' && !event.isComposing) {
       take();
       const line = input.value; input.value = '';
-      this.typed = {line, parts: this.hues.off ? null : this.hues.shown[0]};
+      this.typed = {line, parts: this.hues.parts(line)};
       this.queue.push(line); this.next();
       if (this.queue.length) this.down();
     } else if (event.ctrlKey && event.key === 'c' && getSelection().isCollapsed && input.selectionStart === input.selectionEnd) {

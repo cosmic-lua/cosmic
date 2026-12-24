@@ -11,7 +11,7 @@
 --- `file` is a Teal file to begin with: what its top level declares is in scope at the first prompt.
 ---
 --- On a terminal the line is colored as it is typed, and so are the values. The arrows move in the line and bring back
---- the lines before it, and Ctrl-C gives an entry up. `NO_COLOR=1` leaves the colors out.
+--- the lines before it, and Ctrl-C gives an entry up. Ctrl-Z does nothing there. `NO_COLOR=1` leaves the colors out.
 ---
 --- The prompt is printed where the input is a terminal, or with `--prompt`. Without one, the entries are read
 --- from a pipe and only the values are printed: `echo '1 + 1' | cosmic repl`.

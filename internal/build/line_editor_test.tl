@@ -29,6 +29,12 @@ local function test_keys_change_the_line()
   check("abc\27[D\21", "|c")
   check("a\tb\0\7", "a  b|")
   check("a\27xb\27[200~c", "abc|")
+  -- What a terminal answers of itself, and Escape before an arrow and before a key of control.
+  check("a\27[?1;2cb", "ab|")
+  check("ab\27\27[Dc", "ac|b")
+  check("ab\27\1c", "c|ab")
+  -- A control character of eight bits and one that turns the text around.
+  check("a\xc2\x9b31m\xe2\x80\xaeb", "a31mb|")
 end
 
 local function test_lines_before_come_back()
@@ -46,6 +52,8 @@ local function test_a_line_ends()
   ends("a\rb\r", "line", "b\r")
   ends("a\r\nb", "line", "b")
   ends("a\3b", "interrupted", "b")
+  ends("a\27\3b", "interrupted", "b")
+  ends("a\27\rb", "line", "b")
   ends("\4", "end", "")
   ends("a\4", "more", "")
 end
@@ -72,4 +80,8 @@ local function test_a_long_line_is_drawn_over_rows()
   local _ = wide:take("日本")
   local shown = wide:drawn(5)
   assert(shown == "\r\27[J> 日本\r\27[2C", ("%q"):format(shown))
+  local emoji = new()
+  local _ = emoji:take("✅👍🏽e\u{301}")
+  shown = emoji:drawn(80)
+  assert(shown:find("\r\27[7C", 1, true) ~= nil, ("%q"):format(shown))
 end

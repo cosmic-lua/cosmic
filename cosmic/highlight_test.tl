@@ -83,6 +83,7 @@ local function test_sql()
   check("create table t (id integer not null, x=-- y\n1)", "sql", {
     "keyword:create", "keyword:table", "type:integer", "keyword:not", "constant:null", "operator:=", "comment:-- y",
     "number:1" })
+  check("select 1e-5, 0xFF, [select]", "sql", { "keyword:select", "number:1e-5", "number:0xFF" })
 end
 
 local function test_shell()
@@ -90,11 +91,21 @@ local function test_shell()
     "keyword:if", "function:grep", "string:'a b'", "keyword:then", "comment:# yes", "property:A", "operator:=",
     "function:echo", "string:\"$A\n\"", "operator:>", "function:wc", "keyword:fi" })
   check("echo ${HOME}/x $1 $", "shell", { "function:echo", "property:${HOME}", "property:$1" })
+  check("ls &>out x && rm {a,b} \\\r\n c", "shell", { "function:ls", "operator:&>", "function:rm" })
+  check("echo $((1+2)) in; { pwd; }", "shell", { "function:echo", "function:pwd" })
+  check("for in in in; do ls; done", "shell", { "keyword:for", "keyword:in", "keyword:do", "function:ls", "keyword:done" })
 end
 
 local function test_markdown()
   check("# Tea\n\n- a **b** and `c` in snake_case_x\n> [d](e) *f* 2 * 3", "markdown", {
     "heading:# Tea", "operator:-", "strong:**b**", "string:`c`", "operator:>", "link:[d](e)", "emphasis:*f*" })
+end
+
+--- Marks beside each other are apart, and only a run as long as the one that opens closes.
+local function test_markdown_marks_that_touch()
+  check(">`a` >\n> > [a](b)", "markdown", { "operator:>", "string:`a`", "operator:> >", "link:[a](b)" })
+  check(">quoted\n-x", "markdown", { "operator:>" })
+  check("`a``b` *a **b** c* [x](y", "markdown", { "string:`a``b`", "emphasis:*a **b** c*" })
 end
 
 --- A code block is read as its own language, to its fence or to the end of the text.

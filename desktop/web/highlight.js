@@ -119,6 +119,8 @@ export class Colors {
     });
     this.field.classList.add('colored'); this.follow();
   }
+  /** The colors of `line`, all of the field's text, or null where it has none. */
+  parts(line) { const {shown} = this; return !this.off && shown.length === 1 && words(shown[0]) === line ? shown[0] : null; }
   /** Reads the text by `read` from now on, or shows the field's own where it is null. */
   by(read) { this.read = read; this.off = !read; this.draw(); }
   /** Lets the field show its own text. */

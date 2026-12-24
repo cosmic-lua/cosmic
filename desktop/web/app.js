@@ -139,9 +139,9 @@ const tab = {
     await move(await Lock.open(), undefined, null);
   }),
   erase: () => erase(), secret: (name, value) => cosmic('secret', {name, value}),
-  // The programs' own home, of names with a dot, is not shown.
   /** What each part of `text`, a file of that name, is: see highlight.js. */
   colors: async (text, name) => (await cosmic('highlight', {text, name})).spans,
+  // The programs' own home, of names with a dot, is not shown.
   files: async () => (await cosmic('files')).files.filter(({path}) => !path.startsWith('.')),
   read: async path => from64((await cosmic('read', {path})).body),
   busy, write: (path, bytes) => kernel.write(path, bytes), remove: path => kernel.remove(path),

@@ -34,7 +34,7 @@ export class Shell {
       this.runs.clear(); this.break = this.words = null; this.prompted = false;
       const program = this.program = this.kernel.start(['sh', '-i'], {
         out: (bytes, fd) => terminal.print(bytes, ''), serve: (...stream) => this.serve(...stream),
-        env: {COSMIC_SHELL_PAGE: PAGE.join(' '), COSMIC_SHELL_HELP: HELP, COLUMNS: String(columns), HOSTNAME: 'cosmic', USER: 'you', HOME: HERE,
+        env: {COSMIC_SHELL_PAGE: PAGE.join(' '), COSMIC_SHELL_HELP: HELP, COLUMNS: String(columns), TERM: 'xterm-256color', HOSTNAME: 'cosmic', USER: 'you', HOME: HERE,
           TZ: Intl.DateTimeFormat().resolvedOptions().timeZone ?? 'UTC'},
       });
       terminal.attach(program);

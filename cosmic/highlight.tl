@@ -319,10 +319,12 @@ local function sql(text: string, spans: Spans)
     elseif c == "'" then
       -- A quote in the text is written twice, which reads as two strings side by side.
       last, kind = through(text, "'", first + 1), "string"
-    elseif c == '"' or c == "`" then
-      last = through(text, c, first + 1)
+    elseif c == '"' or c == "`" or c == "[" then
+      -- A name in quotes.
+      last = through(text, if c == "[" then "]" else c end, first + 1)
     elseif c:find("%d") ~= nil then
-      last, kind = match_end(text, "^[%w.]+", first) or first, "number"
+      last = match_end(text, "^[%d_.]+[eE][+-]%d+", first) or match_end(text, "^[%w_.]+", first) or first
+      kind = "number"
     elseif c:find("[%a_\128-\255]") ~= nil then
       last = match_end(text, "^[%w_$\128-\255]+", first) or first
       local word = text:sub(first, last):lower()
@@ -357,6 +359,8 @@ local function shell(text: string, spans: Spans)
   -- Whether the next word is the name of a command, and whether what comes is still the value of `NAME=`, which leaves
   -- that as it is.
   local command, value = true, false
+  -- Whether the `in` of a `for` or a `case` is still to come.
+  local before_in = false
   while true do
     local first = text:find("[^ \t]", at)
     if first == nil then return end
@@ -364,8 +368,13 @@ local function shell(text: string, spans: Spans)
     local last = first
     local kind: Kind? = nil
     if first > at then value = false end
-    if c == "\n" or c == "\r" or c == ";" or c == "|" or c == "&" or c == "(" or c == "{" or c == "!" then
-      command, value = true, false
+    if text:find("^&?[<>]", first) ~= nil then
+      last, kind = match_end(text, "^&?[<>&|]+", first) or first, "operator"
+    elseif c == "{" and text:find("^%s", first + 1) == nil then
+      -- `{a,b}` is a part of a word.
+      command = command and value
+    elseif c == "\n" or c == "\r" or c == ";" or c == "|" or c == "&" or c == "(" or c == "{" or c == "!" then
+      command, value, before_in = true, false, false
     elseif c == "#" and (first == 1 or text:find("^[%s;|&()]", first - 1) ~= nil) then
       last, kind = match_end(text, "^[^\r\n]*", first) or first, "comment"
     elseif c == "'" then
@@ -375,14 +384,14 @@ local function shell(text: string, spans: Spans)
       last, kind = quoted(text, first, true), "string"
       command = command and value
     elseif c == "\\" then
-      last = math.min(first + 1, #text)
+      last = math.min(if text:find("^\r\n", first + 1) ~= nil then first + 2 else first + 1 end, #text)
+    elseif text:find("^%$%(%(", first) ~= nil then
+      last, command = first + 2, false
     elseif c == "$" then
       last = match_end(text, "^%${[^}\r\n]*}?", first) or match_end(text, "^%$[%w_]+", first) or
         match_end(text, "^%$[?#@*!$-]", first) or first
       if last > first then kind = "property" end
       command = command and value
-    elseif c:find("[<>]") ~= nil then
-      last, kind = match_end(text, "^[<>&|]+", first) or first, "operator"
     elseif c:find("[)}`]") ~= nil then
       command = command and value
     else
@@ -399,6 +408,9 @@ local function shell(text: string, spans: Spans)
       elseif command and SHELL_WORDS[word] ~= nil then
         kind = "keyword"
         command = SHELL_BEFORE_COMMAND[word] ~= nil
+        before_in = word == "for" or word == "case"
+      elseif before_in and word == "in" then
+        kind, before_in = "keyword", false
       elseif command then
         kind = "function"
         command = false
@@ -423,6 +435,21 @@ local function inline(line: string, base: integer, at: integer, spans: Spans)
     if last == nil then missing[close] = true end
     return last
   end
+  --- The last byte of the next run of `mark`'s character that is as long as it.
+  local function closing(mark: string, from: integer): integer?
+    if missing[mark] ~= nil then return nil end
+    local runs = "%" .. mark:sub(1, 1) .. "+"
+    local next_at = from
+    while true do
+      local first, last = line:find(runs, next_at)
+      if first == nil or last == nil then
+        missing[mark] = true
+        return nil
+      end
+      if last - first + 1 == #mark then return last end
+      next_at = last + 1
+    end
+  end
   while true do
     local first = line:find("[`*_%[<\\]", at)
     if first == nil then return end
@@ -434,15 +461,16 @@ local function inline(line: string, base: integer, at: integer, spans: Spans)
     if c == "\\" then
       run = first + 1
     elseif c == "`" then
-      last = closed(mark, run + 1)
+      last = closing(mark, run + 1)
     elseif c == "[" then
-      local words_end = closed("](", first + 1)
+      -- Where no `)` is left there is no link, whatever `](` there is.
+      local words_end = if missing[")"] == nil then closed("](", first + 1) else nil end
       if words_end ~= nil then last, kind = closed(")", words_end + 1), "link" end
     elseif c == "<" then
       if line:find("^<https?://", first) ~= nil then last, kind = closed(">", first + 1), "link" end
     elseif line:find("^%S", run + 1) ~= nil and (c == "*" or first == 1 or line:find("^%w", first - 1) == nil) then
       -- An underscore in a word is a part of it.
-      last, kind = closed(mark, run + 1), if #mark == 1 then "emphasis" else "strong" end
+      last, kind = closing(mark, run + 1), if #mark == 1 then "emphasis" else "strong" end
     end
     if last ~= nil then
       add(spans, base + first, base + last, kind)
@@ -475,7 +503,9 @@ local function markdown(text: string, spans: Spans)
         close = ends + 2
       end
       local code = text:sub(body, close - 1)
-      local reader = READERS[LANGUAGES[(info:match("^[%w]+") or ""):lower()] or ""]
+      local language = LANGUAGES[(info:match("^[%w]+") or ""):lower()]
+      -- Markdown in Markdown is not read: a block that holds the next to any depth would be read once for each.
+      local reader = if language ~= "markdown" then READERS[language or ""] else nil end
       if reader ~= nil then
         local inside: Spans = {}
         reader(code, inside)
@@ -498,7 +528,9 @@ local function markdown(text: string, spans: Spans)
         match_end(line, "^[ \t]*>[> \t]*", 1)
       if begins ~= nil then
         local mark_first = line:find("%S") or 1
-        add(spans, at + mark_first - 1, at + (match_end(line, "^%S+", mark_first) or mark_first) - 1, "operator")
+        -- The bullet or the number, or the `>` of each quote.
+        local mark_last = match_end(line, "^[> \t]*>", 1) or match_end(line, "^%S+", mark_first) or mark_first
+        add(spans, at + mark_first - 1, at + mark_last - 1, "operator")
       end
       inline(line, at - 1, (begins or 0) + 1, spans)
     end

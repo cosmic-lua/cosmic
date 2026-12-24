@@ -31,7 +31,18 @@ local function test_shell_is_read_in_linear_work()
 end
 
 local function test_markdown_is_read_in_linear_work()
-  check("markdown", { "[", "[a](", "*a ", "_a `", "``a`", "```\n", "~~~~\n```\n" })
+  check("markdown", { "[", "[a](", "*a ", "_a `", "``a`", "```\n", "~~~~\n```\n", "```md\n", "`a``" })
+end
+
+local function test_a_link_that_never_closes_is_read_in_linear_work()
+  local function brackets(count: integer): string return ("["):rep(count) .. "](" end
+  local small, large = brackets(16000), brackets(64000)
+  local ok, why = CpuTime.within(function()
+    local _ = Highlight.spans(small, "markdown")
+  end, function()
+    local _ = Highlight.spans(large, "markdown")
+  end, 9)
+  assert(ok, why)
 end
 
 local function test_teal_is_read_in_linear_work()
