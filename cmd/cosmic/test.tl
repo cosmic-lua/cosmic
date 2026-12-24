@@ -399,16 +399,15 @@ local function options_of(read: verb_spec.Read): Read
     local target_ms = assert(parsed.integers["--target-ms"], "--target-ms has a default")
     local old = parsed.values["--against"]
     if old == "" then
-      log:complain("test: --against: an empty name of a cosmic, a round or a commit")
+      log:complain("test: --against: an empty name of a cosmic or a commit")
       return { code = 2 }
     end
     if old ~= nil then
       return { code = test_against.run({ root = root, selectors = selectors, old = old,
         rounds = parsed.integers["--rounds"], target_ms = target_ms,
-        target_given = parsed.all["--target-ms"] ~= nil, json = parsed.set["--json"] == true }) }
+        json = parsed.set["--json"] == true }) }
     end
-    -- At least the rounds a band needs, so the round this run keeps can be an `--against bench-<ns>` baseline.
-    local rounds = parsed.integers["--rounds"] or test_against.MIN_ROUNDS
+    local rounds = parsed.integers["--rounds"] or 6
     bench = { target_ns = target_ms * 1000000, rounds = rounds, json = parsed.set["--json"] == true }
     forced = true
     limits.jobs = 1

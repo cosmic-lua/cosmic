@@ -3,11 +3,9 @@
 --- that ended early goes on from it, as each run is committed alone, once graded.
 ---
 --- `runs` has a row for each round, arm, task and rep: its grade, its spending, and its refusal causes (as JSON
---- objects, which `json_each` reads: the `causes` view lists them a row each). `rounds` and `arms` are the tables any
---- kind of round shares, as [`internal.build.results`]'s `SHARED` declares them (internal/build/ is the tool's, so eval/ cannot require
---- it: eval/runs_test.tl holds the two the same): `arms` names the binary of each arm by its sha256, so two
---- rounds' arms compare by what they ran and not by the name they were given. What only an eval has is in tables of its
---- own: `eval_rounds` (model, reps, fixture) and `eval_arms` (effort, the bullets dropped, commands).
+--- objects, which `json_each` reads: the `causes` view lists them a row each). `rounds` and `eval_rounds`
+--- (model, reps, fixture) hold a round, `arms` and `eval_arms` (effort, the bullets dropped, commands) an arm: `arms`
+--- names its binary by its sha256, so two rounds' arms compare by what they ran and not by the name they were given.
 local Clock = require("cosmic.clock")
 local Failure = require("cosmic.failure")
 local Json = require("cosmic.json")
@@ -112,8 +110,9 @@ local record Runs
   type Store = Sqlite.Handle
 end
 
---- The tables any kind of round shares, as [`internal.build.results`]'s `SHARED` declares them, word for word.
-local SHARED <const> = [[
+--- The tables of a store. `agents_md` is 1 where the round's copies keep AGENTS.md and CLAUDE.md, 0 where they leave
+--- them out; `seed` drew the template tasks' targets.
+local DDL <const> = [[
 CREATE TABLE IF NOT EXISTS rounds (
   id TEXT PRIMARY KEY,
   started_ns INTEGER NOT NULL,
@@ -127,11 +126,6 @@ CREATE TABLE IF NOT EXISTS arms (
   path TEXT NOT NULL,
   PRIMARY KEY (round, name)
 );
-]]
-
---- The tables only an eval has, beside the shared `rounds` and `arms`. `agents_md` is 1 where the
---- round's copies keep AGENTS.md and CLAUDE.md, 0 where they leave them out; `seed` drew the template tasks' targets.
-local DDL <const> = [[
 CREATE TABLE IF NOT EXISTS eval_rounds (
   round TEXT PRIMARY KEY REFERENCES rounds (id),
   model TEXT NOT NULL,
@@ -225,7 +219,7 @@ function Runs.open(path: string): (Runs.Store) | (nil, string)
   local db, why = Sqlite.open(path, { writable = true, wal = true, synchronous = "normal" })
   if db == nil then return nil, "runs database " .. tostring(why) end
   local made, made_why = db:transact(function(): (true) | (nil, Failure)
-    return db:exec(SHARED .. DDL)
+    return db:exec(DDL)
   end)
   if not made then
     local _, _ = db:close()

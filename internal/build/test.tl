@@ -125,12 +125,10 @@ local Coverage = require("cosmic.coverage")
 local Env = require("cosmic.env")
 local Bench = require("cosmic.bench")
 local Fs = require("cosmic.fs")
-local Hash = require("cosmic.hash")
 local type test_inputs = require("internal.build.test_inputs")
 local build_paths = require("internal.build.paths")
 local cache_lifetime = require("internal.build.cache_lifetime")
 local scratch_sweep = require("internal.build.scratch_sweep")
-local Proc = require("cosmic.proc")
 local Sqlite = require("cosmic.sqlite")
 local lua_tail = require("internal.build.lua_tail")
 local sys = require("cosmic.sys")
@@ -170,7 +168,6 @@ local host_names = require("internal.build.host_names")
 local host_requires = require("internal.build.host_requires")
 local test_checked = require("internal.build.test_checked")
 local worker = require("internal.build.test_worker")
-local results = require("internal.build.results")
 local test_key = require("internal.build.test_key")
 local TestCoverage = require("internal.build.test_coverage")
 local TestReached = require("internal.build.test_reached")
@@ -873,11 +870,6 @@ local function finish(rec: Recording, job: Job, result: Child.Result?,
   local ran_at_ns, recorded_key = Clock.now_ns(), key or ""
   if job.unrun ~= true then
     rec.ran_ns[id] = elapsed
-    -- Only a test its worker reported on ran: one refused or that never started has no time to keep.
-    if reported ~= nil then
-      local outcome = if not passed then "fail" elseif skipped ~= "" then "skip" else "pass" end
-      rec.ran_times[#rec.ran_times + 1] = { path = job.m.file, test = job.name, ns = elapsed, outcome = outcome }
-    end
   end
   local saved, save_trouble = record_run(rec.records, job.m.path, job.name, kept_pass,
     message, ran_at_ns, recorded_key, rec.run_at_ns, elapsed)
@@ -2515,7 +2507,7 @@ local function make_recording(ctx: Run)
     checks = ctx.checks == true, files = {}, violations = {}, violation_order = {}, violation_tests = {},
     violations_dropped = 0, fact_wraps = assert(ctx.result).fact_wraps,
     parameter_checks = assert(ctx.result).parameter_checks, modules_unchecked = modules_unchecked, violation_met = {}, violators = {}, violator_ns = {},
-    ran_ns = {}, ran_times = {}, failures = failures, errors = errors, outputs = {}, reruns = {},
+    ran_ns = {}, failures = failures, errors = errors, outputs = {}, reruns = {},
     show_output = ctx.show_output == true, shown = {}, printed = 0,
     failed = {}, skips = {}, unchecked = {}, deliberate = {}, stopped = {}, cases_checked = 0, cases_skipped = {}, held = ctx.held == true, promises = ctx.promises or {}, leg = ctx.leg or "", nas = {}, unmet = {}, answered = {},
     taking = { hits = hits, unowned = unowned, identities = TestHits.identities(assert(ctx.result).modules), folded = {},
@@ -3350,58 +3342,11 @@ local function floor_clause(ctx: Run): string
   return "; " .. shortfall.clause
 end
 
---- The source files the modules of a round's benches load.
-local record BenchFiles
-  --- The sha256 of each, by its path from the root.
-  files: {string: string}
-  --- Those each test file loads, sorted.
-  loads: {string: {string}}
-end
-
---- The source files the modules of the benches `names` load: each bench's module's import closure
---- ([`State.Recording`]'s `closures`), a module made of another file (a guide's example, a template) by the file it is
---- made of. A file that cannot be read now is left out.
-local function bench_files(ctx: Run, names: {string}): BenchFiles
-  local by_path: mut {string: Module} = {}
-  local by_file: mut {string: Module} = {}
-  for _, m in ipairs(assert(ctx.result).modules) do
-    by_path[m.path] = m
-    by_file[m.file] = m
-  end
-  local root, closures = assert(ctx.root), assert(ctx.rec).closures
-  local files: mut {string: string} = {}
-  local loads: mut {string: {string}} = {}
-  for _, name in ipairs(names) do
-    local file = name:match("^(.+):[%w_]+$") or name
-    local m = by_file[file]
-    if m ~= nil and loads[file] == nil then
-      local paths: mut {string} = {}
-      for _, loaded in ipairs(closures[m.path] or { m.path }) do
-        local other = by_path[loaded]
-        if other ~= nil then
-          if files[other.file] == nil then
-            local whole = if other.file:sub(1, 1) == "/" then other.file else root .. "/" .. other.file end
-            local sha, _ = Hash.hex_file("sha256", whole)
-            if sha ~= nil then files[other.file] = sha end
-          end
-          if files[other.file] ~= nil then paths[#paths + 1] = other.file end
-        end
-      end
-      table.sort(paths)
-      loads[file] = paths
-    end
-  end
-  return { files = files, loads = loads }
-end
-
 --- A bench run's result, on stdout, in the order of the benches' names: a line of each bench's fastest and median
 --- ns per operation ([`Bench.line`]), or with `--json` a JSON object of each on a line of its own ([`Bench.record`]).
---- Each timed batch is kept in the results store ([`internal.build.results`]) as a round of one arm, "this", unless
---- COSMIC_TEST_BENCH_KEEP is "0": what failed to keep it, or "".
-local function say_timings(ctx: Run): string
+local function say_timings(ctx: Run)
   local ask, timings = ctx.bench, assert(ctx.rec).timings
-  if ask == nil or timings == nil then return "" end
-  local kept: mut {results.Sample} = {}
+  if ask == nil or timings == nil then return end
   local names: mut {string} = {}
   local width = 0
   for name in pairs(timings) do
@@ -3418,41 +3363,10 @@ local function say_timings(ctx: Run): string
     end
     local timing = Bench.timing(name, timed.n, samples, timed.bytes)
     lines[#lines + 1] = if ask.json then Bench.record(timing) else Bench.line(timing, width) end
-    for rep, ns in ipairs(samples) do
-      kept[#kept + 1] = { bench = name, rep = rep, ns_per_op = ns, n = timed.n, bytes = timed.bytes }
-    end
   end
   if #lines > 0 then
     local _, _ = logger.out(table.concat(lines, "\n") .. "\n")
   end
-  local handle = ctx.handle
-  -- A child `--against` times keeps no round: the compare keeps its own.
-  if #kept == 0 or handle == nil or Env.read("COSMIC_TEST_BENCH_KEEP") == "0" then return "" end
-  local binary, binary_trouble = Proc.executable()
-  if binary == nil then return "results: this cosmic's path: " .. tostring(binary_trouble) end
-  local loaded = bench_files(ctx, names)
-  local id, path = results.keep_in(handle.dir, results.keep_bench, { started_ns = ctx.run_at_ns,
-    timing = { target_ms = ask.target_ns // 1000000, best_of = 0 },
-    arms = { { name = "this", path = binary, samples = kept } }, files = loaded.files, loads = loaded.loads })
-  if id == nil then return path end
-  log:say("test: bench: kept round " .. id .. " in " .. path)
-  return ""
-end
-
---- Keeps the time of each test a run (not a bench run) ran in the results store ([`internal.build.results`]): a round
---- of one arm, "this", or "checked" for a checked run, so [`results.test_times`] finds a slow test across runs. A store
---- that cannot be written is said and is no failure of the run: the tests' verdicts stand without it.
-local function keep_test_times(ctx: Run)
-  local rec, handle = assert(ctx.rec), ctx.handle
-  if ctx.bench ~= nil or handle == nil or #rec.ran_times == 0 then return end
-  local binary, binary_trouble = Proc.executable()
-  if binary == nil then
-    log:complain("test: results: this cosmic's path: " .. tostring(binary_trouble))
-    return
-  end
-  local id, trouble = results.keep_in(handle.dir, results.keep_tests, { started_ns = ctx.run_at_ns,
-    arm = if ctx.checks == true then "checked" else "this" end, path = binary, times = rec.ran_times })
-  if id == nil then log:complain("test: " .. trouble) end
 end
 
 --- The run's summary said, last on stdout, with the skips, failures and
@@ -3462,9 +3376,7 @@ local function report(ctx: Run): integer
   local failures, errors = assert(ctx.failures), assert(ctx.errors)
   local total, started = assert(ctx.total), assert(ctx.started)
   local refused = assert(ctx.refusals)
-  local unkept = say_timings(ctx)
-  if unkept ~= "" then errors[#errors + 1] = unkept end
-  keep_test_times(ctx)
+  say_timings(ctx)
   if #failures == 0 and #errors == 0 and #refused == 0 then
     if total == 0 then
       log:say("test: nothing to run: a test is a top-level `local function " ..
