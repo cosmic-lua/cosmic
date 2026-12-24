@@ -653,6 +653,31 @@ local CASES <const>: {Case} = {
     msg = "`xs` is `{string}`, and a `for` calls what follows `in`", fix = "write `for _, s in ipairs(xs) do`, as `cosmic fix` does",
   },
   {
+    code = "loop_never_counts", at = { line = 2, column = 9 },
+    source = "local xs = { 1, 2 }\nfor i = #xs, 1 do\n  print(i)\nend\n",
+    msg = "this `for` counts up from `#xs` to `1`, so its body runs only where `#xs` is at most 1",
+    fix = "to count down write `for i = #xs, 1, -1 do`, or test the length with an `if`",
+  },
+  {
+    code = "loop_never_counts", at = { line = 2, column = 9 },
+    source = "local xs = { 1, 2 }\nfor i = #xs, 0, 2 do\n  print(i)\nend\n",
+    msg = "this `for` counts up from `#xs` to `0`, so its body runs only where `#xs` is at most 0",
+    fix = "to count down write `for i = #xs, 0, -2 do`, or test the length with an `if`",
+  },
+  {
+    code = "loop_never_counts", at = { line = 2, column = 9 },
+    source = "local xs = { 1, 2 }\nfor i = #xs, -3 do\n  print(i)\nend\n",
+    msg = "this `for` counts up from `#xs` to `-3`, so its body never runs", fix = "to count down write `for i = #xs, -3, -1 do`",
+  },
+  {
+    code = "loop_never_counts", at = { line = 1, column = 9 }, source = "for i = 3, 1 do\n  print(i)\nend\n",
+    msg = "this `for` counts up from `3` to `1`, so its body never runs", fix = "to count down write `for i = 3, 1, -1 do`",
+  },
+  {
+    code = "loop_never_counts", at = { line = 1, column = 15 }, source = "for i = 3, 1, 0 do\n  print(i)\nend\n",
+    msg = "the step of this `for` is 0, and Lua raises \"'for' step is zero\"", fix = "write the step the loop counts by",
+  },
+  {
     code = "not_callable", at = { line = 2, column = 10 },
     source = "local m: {string: integer} = {}\nfor k in m do\n  print(k)\nend\n",
     msg = "`m` is `{string: integer}`, which is no iterator function", fix = "iterate a list with `ipairs(...)`",
@@ -3115,13 +3140,25 @@ local function test_a_loop_that_counts_down_or_by_more_than_one_holds_the_keys_b
   for _, loop in ipairs({ "for i = #xs, 0, -1 do\n  total = xs[i]", "for i = #xs, 1, -1 do\n  total = xs[i - 1]",
       "for i = #xs, 1, -1 do\n  total = xs[i + 1]", "for i = #xs + 1, 1, -1 do\n  total = xs[i]",
       "for i = #ys, 1, -1 do\n  total = xs[i]",
-      -- it counts up from the length, or down to it, or by a step of no known sign
-      "for i = #xs, 1 do\n  total = xs[i]", "for i = #xs, 9, 1 do\n  total = xs[i]", "for i = 1, #xs, -1 do\n  total = xs[i]",
+      -- it counts up from the length, or by a step of no known sign
+      "for i = #xs, 9, 1 do\n  total = xs[i]",
       "for i = 1, #xs, total do\n  total = xs[i]", "for i = #xs, 1, -total do\n  total = xs[i]",
       -- the body shortens the array, whose later passes are at lower keys all the same
       "for i = #xs, 1, -1 do\n  table.remove(xs)\n  total = xs[i]", "for i = #xs, 1, -1 do\n  xs[#xs] = nil\n  total = xs[i]" }) do
     local got = counted(loop .. "\nend\n")
     assert(got == "index_may_be_nil", got .. " in\n" .. loop)
+  end
+end
+
+local function test_a_numeric_loop_that_never_counts_is_refused()
+  for _, loop in ipairs({ "1, 0", "1.5, 1", "-1, -2", "1, 3, -1", "-3, -1, -2", "0, 5, -0.5", "1, 2, 0", "1, 2, 0.0", "1, 2, -0",
+      "#xs, 1", "#xs, 0", "(#xs), 1, 1", "1, #xs, -1" }) do
+    Programs.refused("local xs = { 1, 2 }\nfor i = " .. loop .. " do print(i, #xs) end\n", "loop_never_counts")
+  end
+  -- One pass is a pass, and what is not written out is not judged.
+  for _, loop in ipairs({ "1, 1", "1, 3", "3, 1, -1", "3, 1, -2", "#xs, 1, -1", "#xs, 10", "#xs + 1, 3", "1, #xs", "0, #xs - 1", "1, n",
+      "n, 1", "3, 1, n", "#xs, n", "0, #xs, -1", "3, #xs, -1", "10, #xs, -1", "#xs, 2" }) do
+    Programs.accepted("local xs = { 1, 2 }\nlocal n = tonumber(\"3\") or 0\nfor i = " .. loop .. " do print(i, #xs, n) end\n")
   end
 end
 

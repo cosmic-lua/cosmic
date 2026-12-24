@@ -164,6 +164,8 @@ local record Codes
     "iterator_variables"
     -- `for x in list do`, with no `ipairs`
     "list_loop"
+    -- a numeric `for` whose bounds and step, as written, never count
+    "loop_never_counts"
     -- a literal pattern, replacement, format or key table of the string library that Lua raises on
     "pattern_malformed"
     "format_malformed"
@@ -728,6 +730,12 @@ Codes.catalog = {
     code = "list_loop", rule = "calls take the arguments the function declares",
     why = "a generic `for` calls the value after `in` for each step, and a list cannot be called: Lua raises there",
     fix = "write `for _, x in ipairs(<list>) do`, as `cosmic fix` does",
+  },
+  {
+    code = "loop_never_counts", rule = "a loop can run",
+    why = "a numeric `for` counts up unless it has a negative step, so `for i = #xs, 1 do` passes over a list of two items or " ..
+      "more in silence, and a step of 0 raises",
+    fix = "write the step: `for i = #xs, 1, -1 do` counts down",
   },
   {
     code = "pattern_malformed", rule = "literals of the string library are read",
