@@ -108,9 +108,6 @@ local record sql
 
 end
 
---- The options `cosmic sql` takes.
-local spec = Verb.spec or {}
-
 --- The database under `root`, the working directory, that a line with no
 --- file asks: its build directory's build.db where `build` is true, and
 --- else its cosmic.db. Nil and why where there is no cosmic.db; a
@@ -1098,18 +1095,9 @@ local function run_database(source: sql.Source, statement: string, root: string,
   return 0
 end
 
---- `cosmic sql ['<statement>'] [<file>...]`, or with `--build`: runs the
---- statement read-only against the files, or the database [`sql.source`]
---- names where there is none, prints its rows, and returns the exit code: 0
---- when it ran (no rows is not a failure), 5 when a file, the database or
---- the statement failed, 2 for a command line it cannot read. `argv` is the command line,
---- `sql` at slot 1. `root` is the directory whose build directory holds the databases; the
---- working directory when nil. `output` is where rows, complaints and the summary go;
---- stdout and stderr when nil. `stdin`: standard input for a file `-`; the process's own
---- ([`bare.stdin`]) when nil.
-function sql.run(argv: {string}, root?: string, output?: sql.Output, stdin?: bare.Stdin): integer
+--- Runs the line Flags.dispatch read (`read`), as [`sql.run`] says; `from` is its `root`.
+local function run_read(read: verb_spec.Read, from: string?, to: sql.Output, stdin: bare.Stdin): integer
   local started = Clock.monotonic_ns()
-  local to = output or standard
   local function complain(line: string)
     to.err("cosmic: sql: " .. TerminalText.lines(line))
   end
@@ -1117,10 +1105,7 @@ function sql.run(argv: {string}, root?: string, output?: sql.Output, stdin?: bar
     to.summary(detail .. ", " .. clock.took(started))
   end
   local refuse = Flags.refuser(Verb, "cosmic sql", complain)
-  local parsed, parse_trouble = Flags.parse(argv, 2, spec)
-  if parsed == nil then
-    return refuse(tostring(parse_trouble))
-  end
+  local parsed = read.line
   local statement, files, words_trouble = split_words(parsed.words)
   if statement == nil then
     return refuse(words_trouble)
@@ -1136,7 +1121,7 @@ function sql.run(argv: {string}, root?: string, output?: sql.Output, stdin?: bar
     if statement == "" then
       return refuse((if as_json then "--json" else "--to" end) .. " writes a statement's rows: give one")
     end
-    -- Flags.parse held --to to its choices, the writers' names.
+    -- Flags.dispatch held --to to its choices, the writers' names.
     make = assert(writers[format])
   end
   local build = parsed.set["--build"] == true
@@ -1153,6 +1138,7 @@ function sql.run(argv: {string}, root?: string, output?: sql.Output, stdin?: bar
       end
     end
   end
+  local root = from
   if root == nil then
     local here, trouble = Fs.absolute(".")
     if here == nil then
@@ -1174,7 +1160,7 @@ function sql.run(argv: {string}, root?: string, output?: sql.Output, stdin?: bar
   end
   for _, input in ipairs(inputs) do
     if input.path == nil then
-      local text, read_trouble = bare.read_all(stdin or bare.stdin)
+      local text, read_trouble = bare.read_all(stdin)
       if text == nil then
         complain(read_trouble)
         return 5
@@ -1211,6 +1197,23 @@ function sql.run(argv: {string}, root?: string, output?: sql.Output, stdin?: bar
   return run_database({ name = database.label, path = spool.path }, statement, root, false, to, summarize, complain, make)
 end
 
+--- `cosmic sql ['<statement>'] [<file>...]`, or with `--build`: runs the
+--- statement read-only against the files, or the database [`sql.source`]
+--- names where there is none, prints its rows, and returns the exit code: 0
+--- when it ran (no rows is not a failure), 5 when a file, the database or
+--- the statement failed, 2 for a command line it cannot read. `argv` is the command line,
+--- `sql` at slot 1. `root` is the directory whose build directory holds the databases; the
+--- working directory when nil. `output` is where rows, complaints and the summary go;
+--- stdout and stderr when nil. `stdin`: standard input for a file `-`; the process's own
+--- ([`bare.stdin`]) when nil.
+function sql.run(argv: {string}, root?: string, output?: sql.Output, stdin?: bare.Stdin): integer
+  local to = output or standard
+  return verb_spec.run("sql", Verb, argv, function(read: verb_spec.Read): integer
+    return run_read(read, root, to, stdin or bare.stdin)
+  end,
+    function(text: string) local _, _ = to.out(text) end, to.err)
+end
+
 --- The `sql` verb as [`cmd/cosmic/verb_list.tl`] lists it. Never stale-checked,
 --- not even after a refused command line: a staleness check
 --- stages the tree, and this verb reads the build directory's databases
@@ -1220,7 +1223,9 @@ sql.spec = {
   name = "sql",
   guide = "questions about a data file",
   tests = { "cmd.cosmic.sql_test", "cmd.cosmic.sql_tool_test" },
-  run = function(argv: {string}): integer return sql.run(argv) end,
+  parsed = function(read: verb_spec.Read): integer
+    return run_read(read, nil, standard, bare.stdin)
+  end,
   bare = false,
   reads = true,
   recheck_on_refusal = false,

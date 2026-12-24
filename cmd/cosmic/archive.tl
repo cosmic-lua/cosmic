@@ -1107,7 +1107,6 @@ verb.spec = {
   name = "archive",
   guide = "more quick tools",
   tests = { "cmd.cosmic.archive_test", "cmd.cosmic.archive_tool_test" },
-  run = function(argv: {string}): integer return verb.run(argv) end,
   parsed = function(read: verb_spec.Read): integer return run_read(read, standard) end,
   bare = true,
   exits = "`archive` prints its listing or the paths it wrote, and exits 0 when done, 1 for a member that is not there or files it would overwrite, 2 for a command line it refused, 5 for a file it could not read, pack or write, a name JSON cannot hold, or an archive it refused to unpack.",

@@ -624,12 +624,9 @@ function Dispatch.main(argv: {string}): integer
   local sys = require("cosmic.sys")
   local verb = if word == nil or word == "-h" or word == "--help" then "help" else word end
   local chosen = spec_of(verb)
-  -- TODO: give `json` and `sql` the line Flags.dispatch read (their spec's `parsed`, as the other verbs take it) and
-  -- delete each one's own parse of it: until then a line is parsed twice, to the same result. json reads its raw line
-  -- for where `--` fell. `sql`, which says more of its usage than one line (a line a subcommand), needs its
-  -- subcommands in cmd/cosmic/help/sql.tl first, as `time` has them. A line that names a program (`mcp`,
-  -- `tailscale run`) is read again too, whole: the words before the program are all that is read here.
-  -- `sandbox`, `bom` and `todos` keep reading their own lines whatever is done.
+  -- A verb runs the line Flags.dispatch read (its spec's `parsed`). `sandbox`, `bom` and `todos` read their own, and a
+  -- line that names a program (`mcp`, `tailscale run`) is read again, whole: the words before the program are all that
+  -- is read here.
   -- `-e`, `--standalone` and `--version` stay outside Flags.dispatch on purpose: they load neither cosmic.flags
   -- nor cmd.cosmic.cli (internal/build/dispatch_tool_test.tl holds `-e` to it), being what runs when the tree cannot build.
 
