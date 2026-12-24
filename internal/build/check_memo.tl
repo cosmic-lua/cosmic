@@ -39,7 +39,7 @@
 --- A key the checkout's own memo lacks is looked up in the shared file and
 --- kept here. What a run writes to the shared file, as its kind finishes and
 --- in one short transaction, is the rows it made itself (or took from what main's
---- checks passed with the same code: [`internal.build.landed`]) and the rows it took
+--- checks passed with the same code, or for the C analyzer with the same files that start it: [`internal.build.landed`]) and the rows it took
 --- from there: never a row its own memo supplied, which an earlier tool of
 --- other code may have made. The file is in write-ahead mode and a run reads
 --- it a row at a time, so runs of several checkouts never wait on each
