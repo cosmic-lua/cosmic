@@ -153,7 +153,7 @@ local record Peer
 end
 
 --- How the tunnel stands.
-local record Status
+local record Standing
   wanted: boolean
   up: boolean
   --- Why it is not up where it is wanted, "" for nothing said.
@@ -317,7 +317,7 @@ local class Tunnel
   end
 
   --- How the tunnel stands. It says no key but the peers' public ones.
-  function status(self): Status
+  function status(self): Standing
     local tunnel, read = self.tunnel, self.read
     local peers: mut {Peer} = {}
     if tunnel ~= nil then
@@ -454,7 +454,7 @@ local record Tunnels
   type Whole = Whole
   type Risen = Risen
   type Peer = Peer
-  type Status = Status
+  type Standing = Standing
   type Tunnel = Tunnel
   type Ways = Ways
 end
