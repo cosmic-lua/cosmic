@@ -966,26 +966,6 @@ function WebSocket.over(conn: Stream.Duplex, side: End, opts?: OverOptions): Soc
     if opts.compress ~= nil then { send_kept = kept, receive_kept = kept, send_bits = 15, answer = "" } else nil end)
 end
 
---- Whether the comma-separated `value` lists `token`, in any case.
-local function lists(value: string?, token: string): boolean
-  if value == nil then return false end
-  for member in value:gmatch("[^,]+") do
-    if Fields.trim(member):lower() == token then return true end
-  end
-  return false
-end
-
---- The comma-separated members of `value`, trimmed, none empty.
-local function members(value: string?): {string}
-  local out: mut {string} = {}
-  if value == nil then return out end
-  for member in value:gmatch("[^,]+") do
-    local trimmed = Fields.trim(member)
-    if trimmed ~= "" then out[#out + 1] = trimmed end
-  end
-  return out
-end
-
 --- The `Sec-WebSocket-Accept` value for `key`.
 local function accept_value(key: string): string
   return Codec.base64(Hash.digest("unsafe-sha1", key .. GUID))
@@ -1047,8 +1027,8 @@ function WebSocket.accept(req: Server.Request, serve: function(Socket), opts?: A
   if req.method ~= "GET" then
     return refusal(405, "a WebSocket handshake is a GET", { Allow = "GET" })
   end
-  if req.version ~= "HTTP/1.1" or not lists(headers["upgrade"], "websocket") or
-      not lists(headers["connection"], "upgrade") then
+  if req.version ~= "HTTP/1.1" or not Fields.lists(headers["upgrade"], "websocket") or
+      not Fields.lists(headers["connection"], "upgrade") then
     return refusal(400, "this is no WebSocket handshake: it needs HTTP/1.1, `Upgrade: websocket` and " ..
         "`Connection: Upgrade`")
   end
@@ -1072,7 +1052,7 @@ function WebSocket.accept(req: Server.Request, serve: function(Socket), opts?: A
     end
   end
   local protocol = ""
-  local offered = members(headers["sec-websocket-protocol"])
+  local offered = Fields.members(headers["sec-websocket-protocol"] or "")
   for _, served in ipairs(opts.protocols or {}) do
     for _, asked in ipairs(offered) do
       if protocol == "" and asked == served then protocol = served end
@@ -1219,7 +1199,7 @@ function WebSocket.client(conn: Stream.Duplex, host: string, target: string, opt
       response.reason), response.status))
   end
   local got = response.headers
-  if not lists(got["upgrade"], "websocket") or not lists(got["connection"], "upgrade") then
+  if not Fields.lists(got["upgrade"], "websocket") or not Fields.lists(got["connection"], "upgrade") then
     return fail(Failure.new("websocket: the server's 101 does not upgrade to websocket"))
   end
   if got["sec-websocket-accept"] ~= accept_value(key) then
