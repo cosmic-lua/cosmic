@@ -131,7 +131,7 @@ local function remote_at(to: verb.Io, url: string): Remote
   end
   return { url = github.url, github = github, carrier = GithubCarrier.new(to.token, github, {
     timeout_ns = TIMEOUT, request = to.request, progress = function(done: integer, of: integer)
-      if done % 16 == 0 or done == of then to.progress(done, of) end
+      if done % math.max(1, of // 20) == 0 or done == of then to.progress(done, of) end
     end,
   }) }
 end
