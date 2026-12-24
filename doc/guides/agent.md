@@ -74,8 +74,8 @@ cosmic agent ask --model anthropic/claude-haiku-4.5 'hi'
 A model name with a slash selects OpenRouter. `--provider
 anthropic|openrouter` or `COSMIC_AGENT_PROVIDER` sets it outright. The
 model must support tools. `cosmic docs cosmic.agent.openrouter` lists
-what differs: the model itself sums up a long conversation, the cache is
-not kept warm, and the cost is the one OpenRouter reports.
+what differs: the cache is not kept warm, and the cost is the one
+OpenRouter reports.
 
 To show the model a picture, pass `--image` (PNG, JPEG, GIF or WebP, up
 to 3.75 MiB; repeat it for more) to `ask`:

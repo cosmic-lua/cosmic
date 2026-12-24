@@ -1,8 +1,8 @@
 --- @public
 --- How `cosmic agent` keeps a long conversation within what its model
 --- takes: before a request that would read past [`Compaction.at`] tokens
---- (three fifths of the model's context, at most 150k, and fewer where
---- the model's prices rise before that), the model sums up the
+--- (three fifths of the model's context where the provider says it, at
+--- most 150k, and fewer where the model's prices rise before that), the model sums up the
 --- conversation, by a request of its own ([`Provider.summary`]). The
 --- summary covers all but the newest step (the last prompt, or the last
 --- calls and their results), is kept as a message of its own, a

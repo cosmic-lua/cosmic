@@ -54,7 +54,7 @@
 ---
 --- A conversation has no length limit either: before a request that
 --- would read past 150k tokens (90k of Haiku 5.5, whose prices rise at
---- 100k; less of a model that takes less), the model sums up what came
+--- 100k; less of a model known to take less), the model sums up what came
 --- before the newest step, by a request of its own, and from then on
 --- only that summary, that step and what came since are sent
 --- ([`cosmic.agent.compaction`]).
@@ -1695,7 +1695,8 @@ local function crowded(s: Agent.Session): integer?
   local little = at ~= nil and cut <= at + 1 and tokens_between(s, unsummed_from(s), cut - 1) < most // 4
   -- Where what a summary would cover is little of it (the system prompt and the tools, or the newest step, are the
   -- most), it would save little, and be asked for at each step: only a request that would not fit is worth one then.
-  if before >= most // 2 and not little then return cut end
+  -- After summaries that failed, one covers so much less, and is worth one so much sooner.
+  if before >= (most // 2) >> math.min(s.summary_failures, 16) and not little then return cut end
   return if overfull(s, reads, reply_tokens(s, MAX_TOKENS, 0)) then cut else nil end
 end
 

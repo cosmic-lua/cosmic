@@ -431,6 +431,23 @@ local function test_a_summary_the_api_declined_leaves_the_conversation_whole()
   assert(#a.sent == 4 and said(a, 4):find('"go"', 1, true) ~= nil and said(a, 4):find("compaction", 1, true) == nil)
 end
 
+--- One declined does not put off the next far past the limit: the next turn asks for one that covers half as much.
+local function test_a_declined_summary_is_asked_for_again_the_next_turn()
+  local none: Json.Value = { content = Json.array({}), stop_reason = "refusal" }
+  local s, a = kept({ none, reading_reply("", 160000), none, reading_reply("", 170000), summary_reply("one"),
+    text_reply("ok") }, agent_fixture.history(40, 10000), "claude-opus-5-6")
+  for _, words in ipairs({ "one", "two", "three" }) do
+    assert(s:prompt(words))
+  end
+  assert(#a.sent == 6)
+  local sizes: mut {integer} = {}
+  for _, i in ipairs({ 1, 3, 5 }) do
+    assert(sent(a, i)["compaction"] ~= nil, tostring(i))
+    sizes[#sizes + 1] = #said(a, i)
+  end
+  assert(sizes[2]! < sizes[1]! * 2 // 3 and sizes[3]! < sizes[2]! * 2 // 3, table.concat(sizes, " "))
+end
+
 --- A summary with no signature (OpenRouter's model wrote it, or the server of an older cosmic, at the head of a reply) goes
 --- as the user's words, and one that failed not at all; none may be sent as a block with a signed one asked for.
 local function test_a_summary_the_api_did_not_sign_goes_as_words()
