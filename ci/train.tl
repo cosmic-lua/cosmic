@@ -910,8 +910,6 @@ local function waits(c: Train.Context, pull: PullItem): string?, Standing
     return "its branch is not in this repository", none
   end
   local gate = verdict(c, pull.head.sha, "gate")
-  -- TODO: read `gate` alone once no open pull request's newest run is of a ci.yml that named it `ci`.
-  if gate == nil then gate = verdict(c, pull.head.sha, "ci") end
   if gate == nil and fetched(c, pull) then
     local tree, files = merge_of(c, MAIN, pull.head.sha)
     if tree == nil then
