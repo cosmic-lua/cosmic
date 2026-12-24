@@ -42,9 +42,9 @@ int cosmic_address_of (lua_State *L, int index, struct cosmic_address *out);
 /* The same of a "udp" table, and of no other kind. */
 int cosmic_address_of_datagram (lua_State *L, int index, struct cosmic_address *out);
 
-/* Whether `name`, `size` bytes and a NUL, is a numeric address as a
- * "tcp" address's host is, written to `out`, of 16 bytes, as the raw
- * bytes of the `*family` it names, AF_INET or AF_INET6. */
+/* Whether `name`, `size` bytes with a NUL after them, is a numeric
+ * address as a "tcp" address's host is, written to `out`, of 16 bytes,
+ * as the raw bytes of the `*family` it names, AF_INET or AF_INET6. */
 bool cosmic_address_numeric (const char *name, size_t size, int *family, unsigned char *out);
 
 /* Writes the numeric host of `address`, an IPv4 or IPv6 one, to `host`

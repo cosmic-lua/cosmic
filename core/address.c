@@ -13,7 +13,6 @@
 #include <string.h>
 
 #include "address.h"
-#include "check.h"
 #include "fail.h"
 #include "lauxlib.h"
 #include "syscalls.h"
