@@ -68,20 +68,19 @@ local function test_an_edit_among_equal_lines_is_at_one_place_on_both_sides()
   end
 end
 
---- An added run that slides down a line, meets the next change and joins it, at each of many lines: a slide that copied the
---- run would spend the square of the lines, and not end within a test's time.
+--- An added run of many lines that slides down a line, meets the next change and joins it, at each line of the base: a
+--- slide that copied the run would spend the square of the lines, and not end within a test's time.
 local function test_changes_that_join_one_after_another_are_merged_in_time_linear_in_them()
-  local base: mut {string} = { "g\n", "h\n" }
-  local ours: mut {string} = { "h\n", "g\n", "h\n" }
-  for i = 1, 60000 do
-    local line = ("u%d\n"):format(i)
-    base[#base + 1] = line
-    ours[#ours + 1] = line
-    ours[#ours + 1] = "x\n"
+  local run: mut {string} = {}
+  local spaced: mut {string} = {}
+  for i = 1, 40000 do
+    run[i] = ("u%d\n"):format(i)
+    spaced[i] = ("u%d\nx\n"):format(i)
   end
-  local before, after = table.concat(base), table.concat(ours)
-  local merged = Merge.three(before, after, before)
-  assert(merged.conflicts == 0 and merged.text == after)
+  local lines = table.concat(run)
+  local base, ours = "g\nh\n" .. lines, "h\ng\nh\n" .. lines .. table.concat(spaced)
+  local merged = Merge.three(base, ours, base)
+  assert(merged.conflicts == 0 and merged.text == ours)
 end
 
 local function test_a_change_inside_a_deleted_run_clashes()
