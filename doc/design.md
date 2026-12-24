@@ -398,8 +398,11 @@ exists.
   core's own Wuffs ([`core/tags.wuffs`]), on both halves: a page comes
   from anywhere, and it is read a byte at a time by rules with some 80
   states and 2,125 named characters. every text has tokens, so nothing
-  is refused. what the tokens make, a tree, is Teal's to build, and
-  Teal says how the text after a tag is read.
+  is refused. the tree they make is Teal's to build
+  ([`cosmic.html.tree`]), by the HTML standard's own steps, and Teal
+  says how the text after a tag is read. its limit is on work, not on
+  size or depth: those steps can take time that grows with the square
+  of the text, and a real page takes under one step a byte.
 - JSON's fractured layout ([`Json.TextLayout`]) is the core's own C
   on the first half alone, a pass over every byte of a large text.
   written in Teal, the layout took 3.1 s on a 10 MB document, and a
@@ -2227,6 +2230,7 @@ with the status `proposed`.
 [`cosmic.errno`]: ../cosmic/errno.tl
 [`cosmic.failure`]: ../cosmic/failure.tl
 [`cosmic.flags`]: ../cosmic/flags.tl
+[`cosmic.html.tree`]: ../cosmic/html/tree.tl
 [`cosmic.html`]: ../cosmic/html.tl
 [`cosmic.http.h1`]: ../cosmic/http/h1.tl
 [`cosmic.http.server`]: ../cosmic/http/server.tl
