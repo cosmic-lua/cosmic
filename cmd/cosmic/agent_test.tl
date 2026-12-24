@@ -10,6 +10,7 @@ local Codec = require("cosmic.codec")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Clock = require("cosmic.clock")
+local Image = require("cosmic.image")
 local Json = require("cosmic.json")
 local Test = require("cosmic.test")
 local agent = require("cmd.cosmic.agent")
@@ -550,8 +551,9 @@ local function test_a_chats_line_sends_the_pictures_it_names()
   home = scratch()
   local dir = scratch()
   local png, text = dir .. "/my shot.png", dir .. "/words.png"
-  assert(Fs.write(png, "\137PNG\r\n\26\nrest"))
-  assert(Fs.write(text, "words"))
+  assert(Fs.write(png, assert(Image.encode({ width = 1, height = 1, rgba = "\1\2\3\255" }))))
+  -- A PNG's first bytes alone, which the provider would refuse again with every later prompt.
+  assert(Fs.write(text, "\137PNG\r\n\26\nrest"))
   local function images(a: Api, i: integer): integer
     local _, count = assert(Json.encode(assert(Json.to_array(sent(a, i)["messages"])))):gsub('"type":"image"', "")
     return count
@@ -561,11 +563,18 @@ local function test_a_chats_line_sends_the_pictures_it_names()
   assert(r.code == 0 and #a.sent == 3, r.out .. r.err)
   assert(images(a, 1) == 0 and images(a, 2) == 1 and images(a, 3) == 1, r.err)
   assert(r.err:find("takes the picture " .. png, 1, true) ~= nil, r.err)
-  assert(r.err:find("goes without a picture: " .. text .. ": not an image", 1, true) ~= nil and
+  assert(r.err:find("goes without a picture: " .. text .. ": ", 1, true) ~= nil and
       r.err:find("logo.png", 1, true) == nil, r.err)
   r, a = cli({ "chat" }, KEYED, { { content = { run_call("t1", "local _ = 1") }, stop_reason = "tool_use" },
     text_reply("one"), text_reply("two") }, { "first" }, { "see '" .. png .. "'", "/exit" })
   assert(r.code == 0 and #a.sent == 3 and images(a, 2) == 0 and images(a, 3) == 1, r.out .. r.err)
+  assert(r.err:find("a line with a picture waits", 1, true) ~= nil, r.err)
+  -- A name with no file steers, and a picture that the model refuses is told of.
+  r, a = cli({ "chat" }, KEYED, { { content = { run_call("t1", "local _ = 1") }, stop_reason = "tool_use" },
+    text_reply("one") }, { "first" }, { "stop, keep logo.png", "/exit" })
+  assert(r.code == 0 and #a.sent == 2 and said(a, 2):find("stop, keep logo.png", 1, true) ~= nil, r.out .. r.err)
+  r = cli({ "chat" }, KEYED, { "400 no pictures" }, { "see '" .. png .. "'" })
+  assert(r.err:find("start another chat", 1, true) ~= nil, r.err)
 end
 
 --- `--run-text` gives the model the file's words for the run tool, and `prompt` shows them.
