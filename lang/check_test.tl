@@ -857,7 +857,7 @@ local function test_a_fix_shows_the_whole_of_what_to_write()
   local typed = printed:match("write the test: `(.*)`$") or ""
   assert(has(typed, "local w: ") and Programs.codes(Programs.run(count .. "local n = count()\n" .. typed .. "\nprint(w)\n")) == "", printed)
   -- A module and a call that never returns have no return list to write.
-  for _, body in ipairs({ "return string", "return error(\"x\")" }) do
+  for _, body in ipairs({ "return string", "return {string}", "return error(\"x\")" }) do
     local plain = first_error("print(pcall(function() " .. body .. " end))\n", "return_unexpected").fix
     assert(has(plain, "`function f(): T`"), plain)
   end

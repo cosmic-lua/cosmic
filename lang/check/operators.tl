@@ -332,8 +332,10 @@ function Operators.disjunction(ctx: Ctx, node: Ast.Binary, left: Type, expected:
       text = "v"
     end
     local choice = "if " .. text .. " ~= nil then " .. text .. " else " .. text_of(ctx, node.right) .. " end"
-    if expected == nil or expected.tag == "any" then
-      choice = "local w: " .. show(ctx, store:union({ kept, right })) .. " = " .. choice
+    local shown = show(ctx, store:union({ kept, right }))
+    -- A declaration used as a value has no type to write.
+    if (expected == nil or expected.tag == "any") and shown:find("(declaration)", 1, true) == nil then
+      choice = "local w: " .. shown .. " = " .. choice
     end
     report(ctx, "or_mix", node, subject(ctx, node.left) .. " is " .. tq(ctx, left) .. " and " .. subject(ctx, node.right) ..
         " is " .. tq(ctx, right) .. ", which have no common type for the default",

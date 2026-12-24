@@ -2060,13 +2060,13 @@ local function report_returned(ctx: Ctx, s: Ast.Return, vals: Values, lists: {Al
     local known = true
     for _, list in ipairs(lists) do
       for _, item in ipairs(list.items) do
-        -- A module or a declaration used as a value has no type to write.
-        known = known and item.tag ~= "invalid" and item.tag ~= "never" and not (item.tag == "named" and item.value)
+        known = known and item.tag ~= "invalid" and item.tag ~= "never"
       end
     end
     local text = if #lists == 1 and #lists[1]!.items == 1 and lists[1]!.tail == nil then show(ctx, lists[1]!.items[1]!) else
       lists_text(ctx, lists) end
-    fix = if known then "declare the return list after the parameters: `): " .. text .. "`, as in `function(): " .. text ..
+    -- A module or a declaration used as a value has no type to write.
+    fix = if known and text:find("(declaration)", 1, true) == nil then "declare the return list after the parameters: `): " .. text .. "`, as in `function(): " .. text ..
         " return ... end`" else UNDECLARED_RETURN_FIX end
     if returns_call(s) then
       fix = fix .. UNDECLARED_CALL_FIX

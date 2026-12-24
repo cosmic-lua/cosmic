@@ -1753,7 +1753,7 @@ local function apply_overloads(ctx: Ctx, node: Ast.Node, callee: string, cands: 
     local text = text_of(ctx, missing)
     fix = "argument " .. tostring(absent) .. ", " .. quoted(text) .. ", may be nil, and " .. quoted(callee) ..
       " takes it once it is not: " .. (if Places.place_of(ctx, ctx.flow, missing) ~= nil then "test it first (`if " .. text ..
-        " ~= nil then`)" else "bind it to a new local and test that (`local v = " .. text .. "`, then `if v ~= nil then`)" end)
+          " ~= nil then`)" else "bind it to a new local and test that (`local v = " .. text .. "`, then `if v ~= nil then`)" end)
   end
   report(ctx, "overload_none", node, "no overload of " .. quoted(callee) .. " takes the arguments (" ..
       table.concat(shown, ", ") .. ")", fix,
