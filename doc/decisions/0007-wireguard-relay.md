@@ -57,6 +57,9 @@ served over https opens only a `wss://` URL there.
 - A new endpoint needs a restart of the relay.
 - Who holds the token and is cut off cannot be told apart from others who
   hold it: to shut one out, the owner changes the token for all.
+- A stranger gets no WebSocket, but can still open connections until the
+  server takes no more. Each lasts seconds unless it asks for something. Off
+  the loopback, a firewall or the server in front has to stop such a flood.
 - An endpoint given as a name goes where its name points as the client
   connects, so the owner trusts that name's DNS.
 - A browser tells a page nothing about a refusal, so the relay's own log

@@ -3,6 +3,7 @@
 --- ([`cmd.cosmic.help.wireguard`]) says what it does, and
 --- doc/decisions/0007-wireguard-relay.md what it may never do.
 
+local Clock = require("cosmic.clock")
 local type Flags = require("cosmic.flags")
 local Net = require("cosmic.net")
 local ProxyLine = require("cmd.cosmic.proxy_line")
@@ -28,6 +29,9 @@ end
 local CLIENTS <const> = 64
 --- The most connections: the clients', and those that have not asked for anything yet.
 local CONNECTIONS <const> = 256
+--- What a request may take to come, and its most bytes: it is one small GET, and a stranger who is slow with it holds
+--- a connection.
+local HEAD_NS <const>, HEAD_BYTES <const> = Clock.seconds(5), 8 * 1024
 
 --- Serves the relay until a signal stops it: the exit code. `err` takes each line, and `on_ready` is given the address
 --- it listens at, and the server.
@@ -39,8 +43,10 @@ function WireguardRelay.serve(plan: WireguardRelay.Plan, err: function(line: str
   end
   local ok, why = Server.serve{
     listeners = { plan.at.address },
-    limits = { connections = CONNECTIONS, upgrades = CLIENTS },
-    handle = Relay.new({ endpoints = plan.endpoints, token = plan.token, origins = plan.origins, log = say }),
+    limits = { connections = CONNECTIONS, upgrades = CLIENTS, head_bytes = HEAD_BYTES, body_bytes = 1 },
+    head_ns = HEAD_NS,
+    handle = Relay.new({ endpoints = plan.endpoints, token = plan.token, clients = CLIENTS, origins = plan.origins,
+      log = say }),
     on_ready = function(addresses: {Net.Address}, server: Net.Server)
       local bound = addresses[1]!
       say(("relays to %s; clients connect to ws://%s/%s"):format(table.concat(plan.endpoints, " "), plan.at.shown,
