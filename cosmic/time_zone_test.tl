@@ -210,10 +210,13 @@ local function test_a_zone_is_read_only()
   assert(not utc_ok and Time.UTC.name == "UTC")
   assert(not getmetatable(ny), "the metatable is hidden")
   -- rawset can shadow the field, but what is written is the zone's own.
-  rawset(ny as mut {string:string}, "name", "X][!evil=1") -- checked: cast_refused
+  local function shadow(name: any)
+    rawset(ny as mut {string:any}, "name", name) -- checked: cast_refused
+  end
+  shadow("X][!evil=1")
   assert(Time.format_rfc3339(0, ny, { zone_name = true }) ==
       "1969-12-31T19:00:00-05:00[America/New_York]")
-  rawset(ny as {string:any}, "name", nil) -- checked: array_of_optional, cast_refused
+  shadow(nil)
   assert(ny.name == "America/New_York")
 end
 

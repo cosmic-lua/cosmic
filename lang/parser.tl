@@ -411,7 +411,7 @@ local function close(want: string, open: integer, desc: string): boolean
     return true
   end
   local open_line = S.ys[open]
-  local at = S.kind == "$EOF$" and begins_beside(open) or 0 -- checked: and_ternary
+  local at = if S.kind == "$EOF$" then begins_beside(open) else 0 end
   if at > 0 then
     local at_line = S.ys[at]
     report("unclosed", at,
