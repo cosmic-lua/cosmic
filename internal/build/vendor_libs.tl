@@ -99,10 +99,10 @@ local record VendorLibs
   pin: function(root: string, manifest: string, cache: string, base?: string, download?: Download): string?, string
 end
 
-VendorLibs.libraries = { "sqlite", "sqlite-ext", "simdutf", "lua", "miniz", "sha1dc",
+VendorLibs.libraries = { "sqlite", "sqlite-ext", "simdutf", "lua", "sha1dc",
   "wuffs", "zstd", "cares", "aws-lc-ssl", "aws-lc-crypto", "aws-lc-asm", "mimalloc" }
 
-VendorLibs.trees = { "aws-lc", "cares", "lua", "mimalloc", "miniz",
+VendorLibs.trees = { "aws-lc", "cares", "lua", "mimalloc",
   "sha1dc", "simdutf", "sqlite", "sqlite-ext", "wuffs", "zstd" }
 
 VendorLibs.core = { "core/ares_config.h", "core/bytes.h", "core/chars.h",
