@@ -37,7 +37,7 @@ static wuffs_base__status status_of (_Bool ok) {
 }
 
 static wuffs_base__status start_reader (wuffs_protobuf__reader *in, size_t size, uint64_t version, uint32_t options) {
-  /* The reader's getters answer 0 for one without it. */
+  /* The reader's getters return 0 for one without it. */
   in->private_impl.magic = WUFFS_BASE__MAGIC;
   in->private_impl.f_f_at = 0;
   field = 0;

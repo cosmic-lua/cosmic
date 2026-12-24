@@ -12,7 +12,7 @@ size_t nondet_size (void);
 uint32_t nondet_u32 (void);
 
 static wuffs_base__status start_scanner (wuffs_tags__scanner *s, size_t size, uint64_t version, uint32_t options) {
-  /* The scanner's getters answer 0 for one without it. */
+  /* The scanner's getters return 0 for one without it. */
   s->private_impl.magic = WUFFS_BASE__MAGIC;
   return wuffs_base__make_status(NULL);
 }

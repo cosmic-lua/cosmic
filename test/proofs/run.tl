@@ -3,12 +3,13 @@
 ---
 ---     bin/cosmic test/proofs/run.tl [name...]
 ---
---- Run it at the root of the checkout. With names it makes those proofs alone. It needs `cbmc` 5.95 or later on PATH
---- (`apt-get install cbmc`), and about 3 GB of memory. A proof is of the functions and the bounds that its row says, over
+--- Run it at the root of the checkout. With names it makes those proofs alone. It needs `cbmc` 5.95 on PATH
+--- (`apt-get install cbmc` on Ubuntu 24.04), and about 3 GB of memory. CBMC 6.4 makes most of the proofs too, but `fields` takes
+--- it more than 15 GB. A proof is of the functions and the bounds that its row says, over
 --- any bytes and any integer arguments. What the model of the Lua API leaves out is in `lua_model.h`.
 ---
 --- A proof can pass because it reaches nothing. So each is made again with a fault planted in a copy of the C, and must
---- fail then. It exits 1 where a proof fails, and where one passes with its fault.
+--- fail then. It exits 0 only where every proof asked for holds and finds its fault.
 ---
 --- The proofs of tags and of protobuf's C put a stand-in in place of the parser, which returns all that the parser may: so
 --- they hold for long inputs too. `protobuf_reader` proves what protobuf's stand-in takes for true.
@@ -71,9 +72,9 @@ local proofs: {Proof} = {
     checks = MEMORY, faulty = "hpack.c", fault = { { from = "luaL_buffinitsize(L, &out, size)", to = "luaL_buffinitsize(L, &out, size - 1)" } },
   },
   {
-    name = "hpack_decode", says = "hpack_decode, codes of up to 5 bytes", source = "hpack.c", starts = "hpack_decode",
-    most = "5", options = { "--unwind", "10", "--unwindset", "wuffs_hpack__coder__decode.1:27" },
-    checks = MEMORY, faulty = "hpack.c", fault = { { from = "luaL_buffinitsize(L, &out, room)", to = "luaL_buffinitsize(L, &out, 7)" } },
+    name = "hpack_decode", says = "hpack_decode, codes of up to 6 bytes", source = "hpack.c", starts = "hpack_decode",
+    most = "6", options = { "--unwind", "11", "--unwindset", "wuffs_hpack__coder__decode.1:27" },
+    checks = MEMORY, faulty = "hpack.c", fault = { { from = "luaL_buffinitsize(L, &out, room)", to = "luaL_buffinitsize(L, &out, 8)" } },
   },
   {
     name = "protobuf_reader", says = "the lengths of a protobuf field, messages of up to 2^50 bytes",
@@ -129,6 +130,7 @@ local function made(cbmc: string, proof: Proof, dir: string): (boolean?, {string
   local out = assert(ran.stdout)
   if ran.ok then return true, {} end
   -- CBMC exits 10 where a check fails, and otherwise where it could not try.
+  if ran.timed_out then return nil, { "it ran out of time" } end
   if ran.code ~= 10 then return nil, { out:sub(-2000) } end
   local faults: mut {string} = {}
   for line in out:gmatch("[^\n]+") do
@@ -137,8 +139,8 @@ local function made(cbmc: string, proof: Proof, dir: string): (boolean?, {string
   return false, faults
 end
 
---- Writes the file of core/ that the fault of `proof` goes in to `dir`, with the fault.
-local function plant(proof: Proof, dir: string)
+--- The file of core/ that the fault of `proof` goes in, with the fault.
+local function planted(proof: Proof): string
   local text = Fs.read("core/" .. proof.faulty)!
   for _, edit in ipairs(proof.fault) do
     local first, last = text:find(edit.from, 1, true)
@@ -146,7 +148,7 @@ local function plant(proof: Proof, dir: string)
       proof.name .. ": core/" .. proof.faulty .. " does not hold this once, so the fault to plant needs an update: " .. edit.from)
     text = text:sub(1, first - 1) .. edit.to .. text:sub(last + 1)
   end
-  Fs.write(dir .. "/" .. proof.faulty, text)!
+  return text
 end
 
 --- Whether `proof` holds, and fails with its fault.
@@ -156,7 +158,7 @@ local function judged(cbmc: string, proof: Proof): boolean
   local sound, faulty = dir .. "/sound", dir .. "/faulty"
   Fs.mkdirs(sound)!
   Fs.mkdirs(faulty)!
-  plant(proof, faulty)
+  Fs.write(faulty .. "/" .. proof.faulty, planted(proof))!
   local begun = Clock.monotonic_ns()
   local holds, faults = made(cbmc, proof, sound)
   if holds ~= true then
@@ -187,6 +189,10 @@ return function(names: {string}): integer
     wanted[name] = true
   end
   local cbmc = assert(Proc.find("cbmc"), "cbmc is not on PATH")
+  -- A fault that fits its file no more is found at once, not after the proofs ahead of it.
+  for _, proof in ipairs(proofs) do
+    planted(proof)
+  end
   local wrong = 0
   for _, proof in ipairs(proofs) do
     if #names == 0 or wanted[proof.name] == true then
