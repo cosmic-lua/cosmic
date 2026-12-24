@@ -103,6 +103,7 @@ const core_sources = [_][]const u8{
     "bigint.c",
     "boot.c",
     "cache_owner.c",
+    "certificate.c",
     "chunks.c",
     "cipher.c",
     "coverage.c",
