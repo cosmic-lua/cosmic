@@ -39,17 +39,21 @@ function lines.lines_of(text: string): Split
   end
 end
 
---- How many units of `encoding` the bytes of `line` before byte `x` (from
---- 1) take: the protocol's character of that column, from 0.
-local function character_of(line: string, x: integer, encoding: string): integer
-  local before = line:sub(1, x - 1)
-  if encoding == "utf-8" then return #before end
+--- How many units of `encoding` the bytes of `text` take. A byte that is not UTF-8 text raises.
+function lines.units(text: string, encoding: string): integer
+  if encoding == "utf-8" or text:find("[\128-\255]") == nil then return #text end
   local units = 0
-  for _, code in utf8.codes(before, true) do
+  for _, code in utf8.codes(text, true) do
     units = units + 1
     if code >= 0x10000 then units = units + 1 end
   end
   return units
+end
+
+--- How many units of `encoding` the bytes of `line` before byte `x` (from
+--- 1) take: the protocol's character of that column, from 0.
+local function character_of(line: string, x: integer, encoding: string): integer
+  return lines.units(line:sub(1, x - 1), encoding)
 end
 
 --- The byte (from 1) at the protocol's `character` of `line`, or one past

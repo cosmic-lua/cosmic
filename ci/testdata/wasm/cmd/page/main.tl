@@ -6,12 +6,18 @@ local Sqlite = require("cosmic.sqlite")
 local sys = require("cosmic.sys")
 
 local function main(): integer
-  -- More turns than the interpreter's loop takes before it renews itself on wasm.
+  -- More turns of each loop than the interpreter takes before it renews its own on wasm.
   local turns = 0
   for i = 1, 3000000 do
     turns = turns + (if i % 3 == 0 then 1 else 0 end)
   end
-  print("turns " .. tostring(turns))
+  local n = 0
+  while n < 200000 do n = n + 1 end
+  repeat n = n + 1 until n == 400000
+  for _ in string.gmatch(string.rep("a", 200000), "a") do
+    n = n + 1
+  end
+  print("turns " .. tostring(turns) .. " " .. tostring(n))
   Poll.run(function()
     for i = 1, 2 do
       Poll.spawn(function()

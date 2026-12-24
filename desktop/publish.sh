@@ -22,6 +22,6 @@ fi
 # What browsers ask for at the root alone. To end the service worker everywhere, publish sw-off.js as sw.js.
 cp "$web/sw.js" "$web/app.webmanifest" "$web"/icon-*.png .
 sed "s|href=\"style.css\"|href=\"$version/style.css\"|; s|src=\"app.js\"|src=\"$version/app.js\"|" "$web/index.html" > index.html
-# The addresses of web/scenes.js: use.cosmic.as/a-database is a-database.html, the same page.
-for scene in $(sed -n "s/^  '\([a-z-]*\)': {title.*/\1/p" "$web/scenes.js"); do cp index.html "$scene.html"; done
+# The addresses of web/scenes.js: use.cosmic.as/your-database is your-database.html, the same page with a preview of its own.
+node "$web/../cards.mjs" . index.html
 echo "$version"

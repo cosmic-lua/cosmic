@@ -43,7 +43,7 @@ local function test_a_key_is_asked_for_and_kept()
   assert(run(kept, { "key", "github" }, "ghp_0123456789abcdefghij"):find("encrypted under your passkey. Only git", 1, true) ~= nil)
   assert(run(kept, { "key" }) == "anthropic: kept in this tab\nopenai: kept in this tab\nopenrouter: kept in this tab\ngithub: kept in this tab\n")
   for _, wrong in ipairs({ { "openai", "sk-ant-0123456789" }, { "openai", "sk-or-0123456789" }, { "anthropic", "sk-0123456789" }, { "openrouter", "sk-or-01" },
-      { "github", "0123456789abcdefghij" }, { "openai", "sk-0123456789 0" }, { "openai", "" } }) do
+      { "github", "0123456789abcdefghij" }, { "github", "ghp_0123456789-abcdefghij" }, { "openai", "sk-0123456789 0" }, { "openai", "" } }) do
     assert(run(kept, { "key", wrong[1]! }, wrong[2]!):find("^that is no ") ~= nil, wrong[2]!)
   end
   assert(kept["secret.openai"] == right["openai"], "one that is no key leaves what was kept")

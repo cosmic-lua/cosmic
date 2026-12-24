@@ -14,6 +14,7 @@ is worked on, in a branch; `cosmic` itself is to serve it.
   opens a site, reaches a host, changes a file that no agent made or closes what would be lost. So a page that an agent
   drew may hold what it read; the frame lets nothing out but the name lookups that a browser makes for a page's hints. `../cmd/tabos/desktop.tl`
   offers that as an MCP server, whose description tells a new session where it runs, the windows and the files' names. What a page load knows of the files that agents made ends with it.
+- `cards.mjs` draws the previews that chat apps show for each address, from `web/scenes.js`; `publish.sh` runs it.
 - `serve.mjs` serves `web/` at http://127.0.0.1:8090. `publish.sh DIR` lays out the published branch.
 - `web/sw.js` keeps a whole version for a start with no network. To end it in every browser that has it, publish
   `web/sw-off.js` in place of `sw.js` at the root: each start with a network asks for it, and it drops what was kept.
