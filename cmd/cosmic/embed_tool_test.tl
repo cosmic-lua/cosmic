@@ -1380,7 +1380,7 @@ local function test_a_project_in_the_new_grammar_becomes_an_executable_with_the_
   assert(r.code == 3 and r.stdout == "b,a,c\n", tostring(r.code) .. ": " .. tostring(r.stdout) .. tostring(r.stderr))
 end
 
---- A project written in forms only the fork reads is refused in the new checker's words, and the words speak of no pin: a
+--- A project written in forms only the fork reads is refused in the checker's words, and the words speak of no pin: a
 --- project has none to raise. The fork builds it.
 local function test_a_project_the_new_checker_refuses_is_not_built(tmp: string)
   local root = tmp .. "/fork_only"
@@ -1388,7 +1388,7 @@ local function test_a_project_the_new_checker_refuses_is_not_built(tmp: string)
   assert(Fs.mkdirs(root .. "/cmd/x"))
   assert(Fs.write(root .. "/cmd/x/main.tl", "return function(): integer return 0 end\n"))
   local names, trouble = embed.tree(root, true)
-  assert(names == nil, "built a project the new checker refuses")
+  assert(names == nil, "built a project the checker refuses")
   assert(trouble:find("lookup.tl:10:12: nil is given as return value 1, where `Entry` is wanted (nil_not_allowed): give a value, " ..
       "or declare what takes it `Entry?`", 1, true) ~= nil, tostring(trouble))
   assert(trouble:find("pinned", 1, true) == nil and trouble:find("add a marker", 1, true) == nil, trouble)

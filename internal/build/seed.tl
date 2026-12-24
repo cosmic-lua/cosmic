@@ -3,7 +3,7 @@
 --- elsewhere. Every boot starts from it: the bridge ([`core/bridge.lua`]) loads the Lua the pinned release wrote for it, and
 --- then the Lua the tree's own generator writes.
 ---
---- It exposes the two things a boot needs of the new checker:
+--- It exposes the two things a boot needs of the checker:
 ---
 --- - [`Seed.compile`], the compile `cosmic compile` makes ([`internal.build.compile_grammar`]). The bridge's first stage runs
 ---   it over the seed's own files and compares the Lua with what the pinned release wrote, which holds the pin and the
@@ -11,12 +11,11 @@
 --- - [`Seed.program`], a [`internal.build.driver`] build over the modules of the tree on disk, from which the bridge's searcher resolves
 ---   `require` for the build's code up to [`internal.build.boot`].
 ---
---- THE FILES ARE READ AS WRITTEN. The tree holds the text the new checker reads, so a source is read here exactly as it is written,
+--- THE FILES ARE READ AS WRITTEN. The tree holds the text the checker reads, so a source is read here exactly as it is written,
 --- and the module a path names is the one [`lang.declarations`]'s `module_of` says.
 ---
 --- THE LUA IS THE BUILD'S. A module is written as the build's own compile writes it ([`internal.build.pipeline`]): a test of a record or
---- an interface is written as the test for a table (`counted`), as the fork writes it and as the pins of `[checked]` count,
---- and a type import that is never read as a value is not loaded (`served`). The type errors of a module are not
+--- an interface is written as the test for a table (`marked`), and a type import that is never read as a value is not loaded (`served`). The type errors of a module are not
 --- refused (the code of the tool is held to its ceilings by the checks of the tree, not by a boot); a syntax error is,
 --- and so is a construct the generator does not write. The seed keeps no type of a node, so an `if` expression is written by
 --- its syntax alone, where the build reads the type report too ([`Truthy.typed`]): the same values, in other Lua.
@@ -40,6 +39,9 @@ local record Seed
     --- The Lua of the module `name`, nil and "" where the tree has no source for it (a binding of C, a declaration
     --- file), nil and why where it has one the compiler refuses.
     module: function(name: string): Module?, string
+    --- The files below the root that decided the modules asked for so far: those read, and those looked for and not
+    --- there. The bridge (core/bridge.lua) keys the Lua it keeps by them.
+    reads: function(): {string}
   end
 
   --- Compiles `sources` together as `cosmic compile` does ([`CompileGrammar.compile`]).
@@ -94,6 +96,7 @@ function Seed.program(root: string, declared: {string: string}): Seed.Program
   --- Why the tree has no one module for a name: a declaration file and a source of it (the complaint of [`Driver.pairing`]),
   --- or a declaration file that names no kind ([`Driver.naming`]).
   local paired: mut {string: string} = {}
+  local looked_for: mut {string} = { PRELUDE, STDLIB }
   build:provide(function(name: string): Driver.Source?
     local held = sources[name]
     if held ~= nil then
@@ -113,6 +116,7 @@ function Seed.program(root: string, declared: {string: string}): Seed.Program
     -- A module is a declaration or a source, never both: one that has both is refused when it is asked for, as a build
     -- refuses it ([`internal.build.driver.declared`]); so is a declaration that says nothing of what it is ([`internal.build.driver.naming`]).
     for _, file in ipairs(Driver.candidates(name)) do
+      looked_for[#looked_for + 1] = file
       if first == nil then
         local read, _ = Fs.read(root .. "/" .. file)
         if read ~= nil then
@@ -192,7 +196,7 @@ function Seed.program(root: string, declared: {string: string}): Seed.Program
     end
     return { file = file, code = emitted.code }, ""
   end
-  return { module = module }
+  return { module = module, reads = function(): {string} return looked_for end }
 end
 
 return Seed

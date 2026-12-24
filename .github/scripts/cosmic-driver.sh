@@ -4,7 +4,7 @@
 # its cache and runs this from ci/, or, in ci.yml's `jobs` and
 # its gate on a train, alone, with no cache restored:
 #
-#     sh ../.github/scripts/cosmic-driver.sh [zig-cache]
+#     sh ../.github/scripts/cosmic-driver.sh [zig-cache | gate]
 #
 # bin/cosmic-bootstrap fetches and verifies the pinned release into
 # $XDG_CACHE_HOME/cosmic/bootstrap, where bin/zig finds it again, and
@@ -17,6 +17,9 @@
 # ci/driver.tl there (internal/build/fix/pinned_ci.tl checks the same copy locally).
 # `zig-cache` also points the job's later steps at the caches the platform
 # job restores.
+# `gate`, for the job that runs after every other, stages ci/gate.tl and the
+# modules of ci/ it requires alone, and `cosmic-ci <command>` runs that: the
+# pin compiles all that is staged, some 6 s for the whole of ci/.
 #
 # What it and the programs it starts read of the checkout, which
 # internal/build/workflows_test.tl holds each sparse checkout to:
@@ -24,8 +27,8 @@
 set -eu
 
 case "${1-}" in
-  "" | zig-cache) ;;
-  *) echo "usage: cosmic-driver.sh [zig-cache]" >&2; exit 2 ;;
+  "" | zig-cache | gate) ;;
+  *) echo "usage: cosmic-driver.sh [zig-cache | gate]" >&2; exit 2 ;;
 esac
 
 driver=$(COSMIC_BOOTSTRAP_VERIFY=1 XDG_CACHE_HOME="$RUNNER_TEMP/cache" \
@@ -43,11 +46,25 @@ done
 stage="$RUNNER_TEMP/ci-stage"
 rm -rf "$stage"
 mkdir -p "$stage/ci"
-for entry in ./* ./.[!.]*; do
-  [ -e "$entry" ] || [ -L "$entry" ] || continue
-  [ "$entry" = ./o ] && continue
-  cp -R "$entry" "$stage/ci/"
-done
+# Stages the module file $1 of ci/ and each one it requires, once.
+stage_module() {
+  [ ! -e "$stage/ci/$1" ] || return 0
+  cp "$1" "$stage/ci/$1"
+  for module in $(sed -n 's/.*require("ci\.\([a-z0-9_]*\)").*/\1/p' "$1"); do
+    stage_module "$module.tl"
+  done
+}
+if [ "${1-}" = gate ]; then
+  program=ci/gate.tl
+  stage_module gate.tl
+else
+  program=ci/driver.tl
+  for entry in ./* ./.[!.]*; do
+    [ -e "$entry" ] || [ -L "$entry" ] || continue
+    [ "$entry" = ./o ] && continue
+    cp -R "$entry" "$stage/ci/"
+  done
+fi
 # Wrappers, not links, so the path of the entry point is one a shell reads
 # once, quoted.
 # Each path is written single-quoted, with each ' in it closed, escaped and
@@ -56,7 +73,7 @@ done
 quoted=$(printf '%s' "$driver" | sed "s/'/'\\\\''/g")
 quoted_stage=$(printf '%s' "$stage" | sed "s/'/'\\\\''/g")
 printf '#!/bin/sh\nexec '"'%s'"' "$@"\n' "$quoted" > "$RUNNER_TEMP/bin/cosmic-driver"
-printf '#!/bin/sh\ncd '"'%s'"' && exec '"'%s'"' ci/driver.tl "$@"\n' "$quoted_stage" "$quoted" \
+printf '#!/bin/sh\ncd '"'%s'"' && exec '"'%s'"' %s "$@"\n' "$quoted_stage" "$quoted" "$program" \
   > "$RUNNER_TEMP/bin/cosmic-ci"
 chmod 755 "$RUNNER_TEMP/bin/cosmic-driver" "$RUNNER_TEMP/bin/cosmic-ci"
 echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"

@@ -1,0 +1,123 @@
+file: sqlite3.c
+note: cosmic_unix_holds() says whether a connection of this process holds a lock on a file, a database or a WAL database's -shm file, and cosmic_unix_keep_fd() takes a descriptor of such a file and closes it once the locks on the database end. POSIX record locks belong to a process, and a close of any descriptor of a file ends all of its locks there. SQLite keeps its own descriptors open for that reason, on pUnused, but it cannot see those the rest of the program opens. The core asks before it closes a file (core/syscalls_fs.c, core/csv.c). A kept descriptor has flags no open of SQLite's asks for, so SQLite never takes it for its own use; cosmic_unix_take_fd() hands one back for a next read of the file, so a program that reads a locked file again and again keeps one descriptor and not one for each read. Upstream offers no way to ask this as of 3.55.0.
+--- find
+/*
+** Shutdown the operating system interface.
+**
+** Some operating systems might need to do some cleanup in this routine,
+** to release dynamically allocated objects.  But not on unix.
+** This routine is a no-op for unix.
+*/
+--- replace
+/*
+** The inode this process holds a lock on that is the file pStat describes,
+** or whose -shm file that is.  0 if there is none.
+*/
+static unixInodeInfo *cosmicHeldInode(const struct stat *pStat){
+  unixInodeInfo *p;
+  for(p=inodeList; p; p=p->pNext){
+    struct stat sShm;
+    if( p->fileId.ino==0 ) continue;  /* Let go of: cosmic_unix_disown() */
+    if( p->nLock>0 && p->fileId.dev==pStat->st_dev
+     && p->fileId.ino==(u64)pStat->st_ino ){
+      break;
+    }
+    if( p->pShmNode && p->pShmNode->hShm>=0
+     && osFstat(p->pShmNode->hShm, &sShm)==0
+     && sShm.st_dev==pStat->st_dev && sShm.st_ino==pStat->st_ino ){
+      break;
+    }
+  }
+  return p;
+}
+
+/*
+** True if a connection of this process holds a lock on the file pStat
+** describes: a close of any descriptor of it would end the lock.  If pStat
+** is 0, true if the process has any database file open that could be locked.
+*/
+int cosmic_unix_holds(const struct stat *pStat){
+  return pStat ? cosmicHeldInode(pStat)!=0 : inodeList!=0;
+}
+
+/*
+** Take fd, to be closed once the locks this process holds on its file have
+** ended.  Return 1; or 0, and take nothing, if there are none; or -1 if fd
+** was taken before.  bAgain says that cosmic_unix_take_fd() may return it.
+*/
+int cosmic_unix_keep_fd(int fd, int bAgain){
+  struct stat sStat;
+  unixInodeInfo *pInode;
+  UnixUnusedFd *pKept;
+  if( inodeList==0 || osFstat(fd, &sStat) ) return 0;
+  pInode = cosmicHeldInode(&sStat);
+  if( pInode==0 ) return 0;
+  for(pKept=pInode->pUnused; pKept; pKept=pKept->pNext){
+    if( pKept->fd==fd ) return -1;
+  }
+  pKept = sqlite3_malloc64(sizeof(*pKept));
+  if( pKept ){
+    pKept->fd = fd;
+    pKept->flags = bAgain ? -2 : -1;
+    pKept->pNext = pInode->pUnused;
+    pInode->pUnused = pKept;
+  }
+  /* Without memory for the entry the descriptor stays open: a descriptor
+  ** lost is better than a lock lost. */
+  return 1;
+}
+
+/*
+** A descriptor kept with bAgain of the file pStat describes, no longer kept,
+** or -1.
+*/
+int cosmic_unix_take_fd(const struct stat *pStat){
+  unixInodeInfo *pInode = cosmicHeldInode(pStat);
+  UnixUnusedFd **pp;
+  if( pInode==0 ) return -1;
+  for(pp=&pInode->pUnused; *pp; pp=&(*pp)->pNext){
+    UnixUnusedFd *p = *pp;
+    struct stat sKept;
+    if( p->flags==-2 && osFstat(p->fd, &sKept)==0
+     && sKept.st_dev==pStat->st_dev && sKept.st_ino==pStat->st_ino ){
+      int fd = p->fd;
+      *pp = p->pNext;
+      sqlite3_free(p);
+      return fd;
+    }
+  }
+  return -1;
+}
+
+/*
+** Give out none of the descriptors kept so far: in a copy of a process
+** (fork), whose descriptors share their offsets with the process's own.
+*/
+void cosmic_unix_copied(void){
+  unixInodeInfo *p;
+  for(p=inodeList; p; p=p->pNext){
+    UnixUnusedFd *pKept;
+    for(pKept=p->pUnused; pKept; pKept=pKept->pNext){
+      if( pKept->flags==-2 ) pKept->flags = -1;
+    }
+  }
+}
+
+/*
+** Let go of every inode: in a copy of a process (fork), which has none of
+** the locks the process it is a copy of holds.  No file is inode 0, so a
+** file opened next gets an inode, and locks, of its own.
+*/
+void cosmic_unix_disown(void){
+  unixInodeInfo *p;
+  for(p=inodeList; p; p=p->pNext) memset(&p->fileId, 0, sizeof(p->fileId));
+}
+
+/*
+** Shutdown the operating system interface.
+**
+** Some operating systems might need to do some cleanup in this routine,
+** to release dynamically allocated objects.  But not on unix.
+** This routine is a no-op for unix.
+*/
+--- end

@@ -21,8 +21,8 @@
 ---   `--image path` sends an image (PNG, JPEG, GIF or WebP, up to 3.75 MiB)
 ---   with it; repeat it for more, up to 20
 ---   (`cosmic agent ask --image shot.png 'what is wrong here?'`).
----   `--audio path` sends a sound (WAV or MP3, up to 10 MiB) the same way,
----   to a model that hears it, with `--provider openrouter`: the Claude
+---   `--audio path` sends a sound (WAV, MP3, M4A, Ogg or FLAC, up to
+---   10 MiB) the same way, to a model that hears it, with `--provider openrouter`: the Claude
 ---   API takes no audio.
 --- - `chat` takes one prompt a line until `/exit`. A line typed at a
 ---   terminal while the model works steers it. `/later <prompt>` waits
@@ -39,12 +39,11 @@
 ---   each as a request event, with `"warm": true`.
 --- - `serve` runs one session, as `rpc` does, and shows it as a web page on
 ---   this machine (`--port`, default 8765). It prints a URL with a secret
----   token: open it once, and the browser keeps a cookie. The page sends
----   prompts, with images and sounds, steers and stops a turn. The server
----   signs no request, and runs no
----   tool; the session behind it does, held to the sandbox as every
----   session is. Close the page and the session goes on; reopen it and the
----   page shows what happened.
+---   token, which the page keeps for its own tab. The page sends prompts,
+---   with images and sounds, steers and stops a turn. The server signs no
+---   request, and runs no tool; the session behind it does, held to the
+---   sandbox as every session is. Close the page and the session goes on;
+---   open the URL again and the page shows what happened.
 --- - `sessions` lists the newest sessions in this directory.
 --- - `show` prints a kept session as Markdown: the newest in this
 ---   directory, or `--session`'s. `--full` prints every line of it.
@@ -251,7 +250,7 @@ end
 local ask_spec = session_spec()
 ask_spec["--image"] = { value = "path", dash = "input", about = "send this image (PNG, JPEG, GIF or WebP, up to 3.75 MiB) with the prompt; " ..
     "may be repeated, up to 20" }
-ask_spec["--audio"] = { value = "path", dash = "input", about = "send this sound (WAV or MP3, up to 10 MiB) with the prompt, to a model that hears; " ..
+ask_spec["--audio"] = { value = "path", dash = "input", about = "send this sound (WAV, MP3, M4A, Ogg or FLAC, up to 10 MiB) with the prompt, to a model that hears; " ..
     "needs --provider openrouter; may be repeated, up to 5" }
 ask_spec["--run-text"] = run_text
 ask_spec["--json"] = { about = "print each event as a line of JSON, not the model's words" }

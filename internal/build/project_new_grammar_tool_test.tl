@@ -63,7 +63,7 @@ end
 local function test_a_project_in_the_new_grammar_is_tested_and_its_coverage_counted(tmp: string)
   local result, text = tested(copy_of(tmp, "new"), tmp)
   assert(result.ok and text:find("test: 4 tests passed in 3 modules", 1, true) ~= nil, text)
-  -- the coverage step read every module through the new checker's tree: it names lines, and fails on none
+  -- the coverage step read every module through the checker's tree: it names lines, and fails on none
   local hit, total = text:match("test: coverage [%d.]+%% %((%d+)/(%d+) lines")
   local hits, lines = tonumber(hit), tonumber(total)
   assert(hits ~= nil and lines ~= nil and hits > 40 and lines > hits, text)

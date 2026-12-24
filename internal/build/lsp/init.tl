@@ -37,6 +37,7 @@
 
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
+local Ip = require("internal.cosmic.ip")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Stream = require("cosmic.stream")
@@ -71,9 +72,7 @@ end
 --- Where `address` listens, as a person reads it.
 local function named(address: Net.Address): string
   if address.kind == "unix" then return address.path or "" end
-  local host = address.host or ""
-  if host:find(":", 1, true) ~= nil then host = "[" .. host .. "]" end
-  return host .. ":" .. tostring(address.port)
+  return Ip.authority(address.host or "", address.port)
 end
 
 --- What has arrived on standard input, read through `reader`

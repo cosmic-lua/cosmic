@@ -45,9 +45,9 @@ local sys = require("cosmic.sys")
 
 local record Auth
   --- Sends one request: Http.request's shape, so a test can stand in.
-  type Send = function(method: string, url: string, opts: Http.RequestOptions): Http.Reply?, string
+  type Send = function(method: string, url: string, opts: Http.RequestOptions): (Http.Reply) | (nil, Failure)
   --- The headers that sign the next request, or nil and why.
-  type Sign = function(): {string: string}?, string
+  type Sign = function(): ({string: string}) | (nil, Failure)
   --- The clock, in nanoseconds. A test stands in for it.
   mut now_ns: function(): integer
   --- The variables that hold a secret of the agent's: the API's
@@ -87,13 +87,13 @@ local record Held
 end
 
 --- Exchanges the identity token for an access token, or nil and why.
-local function exchange(env: function(string): string?, base: string, send: Auth.Send): Held?, string
+local function exchange(env: function(string): string?, base: string, send: Auth.Send): (Held) | (nil, Failure)
   local jwt = env("ANTHROPIC_IDENTITY_TOKEN")
   local file = env("ANTHROPIC_IDENTITY_TOKEN_FILE")
   if file ~= nil and file ~= "" then
     -- Read again at each exchange: a projected token turns over on disk.
     local read, why = Fs.read(file)
-    if read == nil then return nil, "ANTHROPIC_IDENTITY_TOKEN_FILE: " .. tostring(why) end
+    if read == nil then return nil, Failure.within(why, "ANTHROPIC_IDENTITY_TOKEN_FILE") end
     jwt = read:match("^%s*(.-)%s*$")
   end
   local body: mut {string: Json.Value} = {
@@ -106,59 +106,54 @@ local function exchange(env: function(string): string?, base: string, send: Auth
   if account ~= nil and account ~= "" then body["service_account_id"] = account end
   if workspace ~= nil and workspace ~= "" then body["workspace_id"] = workspace end
   local text, why = Json.encode(body)
-  if text == nil then return nil, tostring(why) end
+  if text == nil then return nil, why end
   local started = Auth.now_ns()
   local got, send_why = send("POST", base .. "/v1/oauth/token", { headers = { ["content-type"] = "application/json" },
     body = text, timeout_ns = Clock.seconds(60), retry = { attempts = 3, statuses = { 429, 500, 502, 503, 529 } } })
-  if got == nil then return nil, "federation: " .. send_why end
+  if got == nil then return nil, Failure.within(send_why, "federation") end
   if got.status ~= 200 then
-    return nil, "federation: HTTP " .. tostring(got.status) .. ": " .. got.body
+    return nil, Failure.new("federation: HTTP " .. tostring(got.status) .. ": " .. got.body)
   end
   local made, bad = Oauth.tokens(got)
-  if made == nil then return nil, "federation: " .. bad.message end
-  return { token = made.access_token, until_ns = started + Clock.seconds(made.expires_in_seconds or 3600) }, ""
+  if made == nil then return nil, Failure.within(bad, "federation") end
+  return { token = made.access_token, until_ns = started + Clock.seconds(made.expires_in_seconds or 3600) }
 end
 
 --- What signs every request with `headers`.
-local function fixed(headers?: {string: string}): Auth.Sign
-  return function(): {string: string}?, string
-    if headers == nil then return nil, "no credential" end
-    return headers, ""
+local function fixed(headers: {string: string}): Auth.Sign
+  return function(): ({string: string}) | (nil, Failure)
+    return headers
   end
 end
 
 --- What signs requests, from the environment `env` reads: nil and why
 --- where it holds no credential. `send` makes federation's exchange.
-function Auth.from(env: function(string): string?, base: string, send?: Auth.Send): Auth.Sign?, string
+function Auth.from(env: function(string): string?, base: string, send?: Auth.Send): (Auth.Sign) | (nil, Failure)
   local key = env("ANTHROPIC_API_KEY")
   if key ~= nil and key ~= "" then
-    return fixed({ ["x-api-key"] = key }), ""
+    return fixed({ ["x-api-key"] = key })
   end
   local token = env("ANTHROPIC_AUTH_TOKEN")
   if token ~= nil and token ~= "" then
-    return fixed({ authorization = "Bearer " .. token, ["anthropic-beta"] = "oauth-2025-04-20" }), ""
+    return fixed({ authorization = "Bearer " .. token, ["anthropic-beta"] = "oauth-2025-04-20" })
   end
   local rule, org = env("ANTHROPIC_FEDERATION_RULE_ID"), env("ANTHROPIC_ORGANIZATION_ID")
   local jwt, file = env("ANTHROPIC_IDENTITY_TOKEN"), env("ANTHROPIC_IDENTITY_TOKEN_FILE")
   if rule == nil or rule == "" or org == nil or org == "" or ((jwt == nil or jwt == "") and (file == nil or file == "")) then
-    return nil, "no credential: set ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, or federation's variables " ..
-      "(cosmic docs cosmic.agent.auth)"
+    return nil, Failure.new("no credential: set ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, or federation's variables " ..
+        "(cosmic docs cosmic.agent.auth)")
   end
-  local go: Auth.Send = send or function(method: string, url: string, opts: Http.RequestOptions): Http.Reply?, string
-    local body, why = Http.request(method, url, opts)
-    if body == nil then return nil, tostring(why) end
-    return body, ""
-  end
+  local go: Auth.Send = send or Http.request
   local held: Held? = nil
-  return function(): {string: string}?, string
+  return function(): ({string: string}) | (nil, Failure)
     local now = held
     if now == nil or Auth.now_ns() >= now.until_ns - MARGIN_NS then
       local got, why = exchange(env, base, go)
       if got == nil then return nil, why end
       held, now = got, got
     end
-    return { authorization = "Bearer " .. now.token }, ""
-  end, ""
+    return { authorization = "Bearer " .. now.token }
+  end
 end
 
 --- Moves each of [`Auth.SECRETS`] that is set out of the memory this

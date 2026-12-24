@@ -1,7 +1,7 @@
 --- A project outside cosmic's tree, built and tested as the tool runs it: its
 --- globals are the declarations of the standard library the tool carries ([`internal.build.checker_declarations`]), since the project has
 --- no `checker/` to read them from. The project of testdata/projects/project is written in the grammar and passes; the one of
---- testdata/projects/fork_only is written in forms the new grammar refuses, and is refused with the new checker's words and fix.
+--- testdata/projects/fork_only is written in forms the new grammar refuses, and is refused with the checker's words and fix.
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")

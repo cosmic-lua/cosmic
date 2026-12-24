@@ -1,4 +1,4 @@
---- The memory of the new checker's pipeline ([`internal.build.pipeline`]): what a build still holds after it has checked and written
+--- The memory of the checker's pipeline ([`internal.build.pipeline`]): what a build still holds after it has checked and written
 --- a module is the declarations the next module reads, and not the module's tokens, syntax tree and scopes, which are most
 --- of what a build holds while it is read. A tree of a thousand modules is checked in a few of them at a time.
 local ShapeStub = require("internal.build.shape_stub")

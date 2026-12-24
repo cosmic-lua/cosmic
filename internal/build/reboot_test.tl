@@ -779,12 +779,21 @@ local function test_a_line_about_another_schema_names_the_project_and_the_remedy
   end)
   assert(said:find("`cd /some/project && cosmic test` writes it again", 1, true), said)
   assert(said:find("a `cosmic test` of this tool", 1, true) == nil, said)
-  -- A newer tool's file is not one to advise making again.
+  -- A newer tool's file is that tool's first.
   local _, newer = complaints(function(): string
     work.tell_other_schema("docs", tmp .. "/newer.db", "99999", "/some/project")
     return ""
   end)
-  assert(newer:find("a newer tool wrote it; use that tool in /some/project", 1, true) ~= nil and newer:find("cosmic test", 1, true) == nil, newer)
+  assert(newer:find("a newer tool wrote it; use that tool in /some/project, or, for this one, `cd /some/project && cosmic test`", 1, true) ~= nil, newer)
+  -- A checkout's file is its own tool's, and no other runs its tests.
+  assert(Fs.mkdirs(tmp .. "/checkout/bin"))
+  assert(Fs.write(tmp .. "/checkout/bin/cosmic", ""))
+  local _, checkout = complaints(function(): string
+    work.tell_other_schema("docs", tmp .. "/checkout.db", "99999", tmp .. "/checkout")
+    return ""
+  end)
+  assert(checkout:find("run bin/cosmic in " .. tmp .. "/checkout", 1, true) ~= nil and
+      checkout:find("cosmic test", 1, true) == nil, checkout)
 end
 
 --- Whether the working database of `root` has staged `path`.

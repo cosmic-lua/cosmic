@@ -24,15 +24,16 @@
 --- since a message of role tool holds words.
 ---
 --- There is no server-side compaction. Before a request that would
---- read more than three fifths of the model's context, and at most
---- 150k tokens ([`OpenRouter.compact_at`]), the model sums up the
+--- read more than three fifths of the model's context, at most 150k
+--- tokens, or come near a size from which each token costs more
+--- ([`OpenRouter.compact_at`]), the model sums up the
 --- conversation by a request of its own (no tool called). The summary
 --- is kept as a message of its own, a compaction block, as the
 --- Messages API's server makes them, and each request after it sends
 --- it, as a user message, in place of all but the newest step (the
 --- last prompt, or the last calls and their results) and what came
 --- since. Where the conversation leaves no room in the context for a
---- summary of 8000 tokens, or a summary was refused or cut off, it
+--- summary of 16000 tokens (8000 of a small one), or a summary was refused or cut off, it
 --- covers fewer of the oldest steps, and the next request sends the
 --- rest whole. Where that does not fit either, by the count here or
 --- as the provider says, further summaries each cover the one before
@@ -48,12 +49,12 @@
 ---
 --- There is no cache warming. The cache is the provider's: OpenAI's,
 --- DeepSeek's and the like cache on their own. Anthropic's models cache
---- what is marked: the system prompt is, and so is the end of each
---- request but one for a summary, so the next reads the conversation
---- from the cache. Google's Gemini models have the system prompt marked,
---- and cache the rest on their own. Each request names its session
---- (`session_id`), so OpenRouter sends a conversation to the server that
---- holds its cache.
+--- what is marked: the system prompt is, and so is the end of the
+--- conversation in each request, so the next one, and (from Claude
+--- 4.6 on) a request for a summary, read it from the cache. Google's Gemini models have the
+--- system prompt marked, and cache the rest on their own. Each request
+--- names its session (`session_id`), so OpenRouter sends a conversation
+--- to the server that holds its cache.
 
 local Auth = require("cosmic.agent.auth")
 local Failure = require("cosmic.failure")
@@ -68,17 +69,18 @@ local record OpenRouter
   --- The API's root, from OPENROUTER_BASE_URL in the environment `env` reads, else the default.
   base_url: function(env: function(string): string?): string
   --- What signs requests, from the environment `env` reads: nil and why where it has no key.
-  sign: function(env: function(string): string?): Auth.Sign?, string
+  sign: function(env: function(string): string?): (Auth.Sign) | (nil, Failure)
   --- How many tokens a request may read before the model sums up the conversation, where the model's context is not
   --- known: under the 128k many models have.
   COMPACT_AT: integer
   --- How many tokens a request may read before the model sums up the conversation, where it takes `context` tokens:
   --- three fifths of them, which leaves room for a large tool result and the reply, and at most 150k, where the
-  --- Messages API compacts too; [`OpenRouter.COMPACT_AT`] where `context` is nil.
-  compact_at: function(context?: integer): integer
-  --- How many tokens `model` takes, input and output together, as the largest of its endpoints that `get` reads says
-  --- ([`Provider.context`]); nil where that cannot be told.
-  context: function(model: string, get: function(path: string): string?): integer?
+  --- Messages API compacts too; [`OpenRouter.COMPACT_AT`] where `context` is nil. Fewer where a request of `step` tokens
+  --- is one of higher prices: nine tenths of it.
+  compact_at: function(context?: integer, step?: integer): integer
+  --- What prompts `model` takes ([`Provider.context`]): as many tokens as the largest of its endpoints that `get` reads
+  --- says, and the least prompt that one of them has higher prices for; nil where that cannot be told.
+  context: function(model: string, get: function(path: string): string?): Provider.Context?
   --- What a request for a summary asks the model, after the conversation.
   SUMMARY_ASK: string
   --- What comes before a summary, where a request sends it in place of what came before.
@@ -96,17 +98,23 @@ OpenRouter.SUMMED_UP = "The conversation before this point was replaced by this 
 --- The most tokens a request reads before the conversation is summed up, however many the model takes.
 local COMPACT_MOST <const> = 150000
 
---- How many tokens a request may read before the model sums up the conversation, where it takes `context` tokens.
-function OpenRouter.compact_at(context?: integer): integer
-  if context == nil then return OpenRouter.COMPACT_AT end
-  return math.min((context * 3) // 5, COMPACT_MOST)
+--- How many tokens a request may read before the model sums up the conversation, where it takes `context` tokens and a
+--- prompt of `step` has higher prices.
+function OpenRouter.compact_at(context?: integer, step?: integer): integer
+  local most = if context ~= nil then math.min((context * 3) // 5, COMPACT_MOST) else OpenRouter.COMPACT_AT end
+  -- Nine tenths: what the next request reads is known only about.
+  return if step ~= nil then math.min(most, (step * 9) // 10) else most end
 end
+
+--- The least step in prices worth a summary: before a lower one (Qwen has some at 32000), what the system prompt, the
+--- tools and the newest step read leaves little to sum up, and a summary would be asked for over and over.
+local LEAST_STEP <const> = 64000
 
 --- What follows a model's name to say how it is routed, and names no model of its own.
 local ROUTED <const>: {string: boolean} = { nitro = true, floor = true, online = true, exacto = true }
 
---- How many tokens `model` takes, input and output together; nil where that cannot be told.
-function OpenRouter.context(model: string, get: function(path: string): string?): integer?
+--- What prompts `model` takes; nil where that cannot be told.
+function OpenRouter.context(model: string, get: function(path: string): string?): Provider.Context?
   local name = model
   local plain, variant = model:match("^(.*):([%w%-]+)$")
   if plain ~= nil and variant ~= nil and ROUTED[variant] == true then name = plain end
@@ -118,12 +126,22 @@ function OpenRouter.context(model: string, get: function(path: string): string?)
   local decoded, _ = Json.decode_object(text or "")
   local data = Json.object_of(decoded and decoded["data"])
   local most: integer? = nil
+  local step: integer? = nil
   for _, item in ipairs(Json.array_of(data and data["endpoints"]) or {}) do
     local endpoint = Json.object_of(item)
     local takes = Json.integer_of(endpoint and endpoint["context_length"])
     if takes ~= nil and takes > 0 and (most == nil or takes > most) then most = takes end
+    -- The least of any endpoint: which one serves a request is not known before it.
+    -- `"pricing":{"prompt":"0.0000001","overrides":[{"min_prompt_tokens":100000,"prompt":"0.0000005"}]}`
+    local pricing = Json.object_of(endpoint and endpoint["pricing"])
+    for _, each in ipairs(Json.array_of(pricing and pricing["overrides"]) or {}) do
+      local override = Json.object_of(each)
+      local from = Json.integer_of(override and override["min_prompt_tokens"])
+      if from ~= nil and from >= LEAST_STEP and (step == nil or from < step) then step = from end
+    end
   end
-  return most
+  if most == nil then return nil end
+  return { tokens = most, price_step = step }
 end
 
 local ROOT <const> = "https://openrouter.ai/api/v1"
@@ -137,20 +155,19 @@ function OpenRouter.base_url(env: function(string): string?): string
 end
 
 --- What signs every request with `headers`.
-local function fixed(headers?: {string: string}): Auth.Sign
-  return function(): {string: string}?, string
-    if headers == nil then return nil, "no credential" end
-    return headers, ""
+local function fixed(headers: {string: string}): Auth.Sign
+  return function(): ({string: string}) | (nil, Failure)
+    return headers
   end
 end
 
 --- What signs requests, from the environment `env` reads: nil and why where it has no key.
-function OpenRouter.sign(env: function(string): string?): Auth.Sign?, string
+function OpenRouter.sign(env: function(string): string?): (Auth.Sign) | (nil, Failure)
   local key = env("OPENROUTER_API_KEY")
   if key == nil or key == "" then
-    return nil, "no credential: set OPENROUTER_API_KEY (cosmic docs cosmic.agent.openrouter)"
+    return nil, Failure.new("no credential: set OPENROUTER_API_KEY (cosmic docs cosmic.agent.openrouter)")
   end
-  return fixed({ authorization = "Bearer " .. key }), ""
+  return fixed({ authorization = "Bearer " .. key })
 end
 
 --- The text of a message's content, which is a string or blocks.
@@ -381,19 +398,42 @@ local function marked(messages: {Json.Value}): {Json.Value}
   return out
 end
 
---- The body of a request for `input`; `reads_on` is whether a later request goes on from this one's end.
-local function body_of(input: Provider.Input, reads_on: boolean): {string: Json.Value}
+--- Whether `model` is one of Anthropic's that keeps its earlier thinking when the user speaks: Opus from 4.5 on, the rest
+--- from 4.6 on (platform.claude.com, prompt-caching). An older one drops it, and with it the cache from there on.
+local function keeps_thinking(model: string): boolean
+  local family, version = model:match("^anthropic/claude%-(%a+)%-(%d+%.?%d*)")
+  return (tonumber(version or "") or 0) >= (if family == "opus" then 4.5 else 4.6 end)
+end
+
+--- The body of a request for `input`, with `ask`, where one is given, as the user's words after the conversation.
+local function body_of(input: Provider.Input, ask?: string): {string: Json.Value}
   local messages = chat_messages(input)
   -- Anthropic's models cache up to a mark: with one at the end, the next request reads the conversation so far from
   -- the cache.
-  if reads_on and input.model:sub(1, 10) == "anthropic/" then messages = marked(messages) end
+  -- A request for a summary reads it too, of a model that keeps its earlier thinking.
+  local reads = ask == nil or keeps_thinking(input.model)
+  if reads and input.model:sub(1, 10) == "anthropic/" then messages = marked(messages) end
+  -- Anthropic's models keep a cache for each effort, so a summary that reads it has the conversation's. The rest are
+  -- written at a low one, which leaves the most of their tokens for the summary.
+  local effort = if ask ~= nil and not reads then "low"
+    elseif input.effort == "xhigh" or input.effort == "max" then "high"
+    else input.effort end
+  if ask ~= nil then
+    -- After the mark, which is then where the last request's was: the conversation is read from the cache.
+    local with: mut {Json.Value} = {}
+    for _, m in ipairs(messages) do
+      with[#with + 1] = m
+    end
+    with[#with + 1] = { role = "user", content = ask }
+    messages = with
+  end
   local out: mut {string: Json.Value} = {
     model = input.model,
     messages = Json.array(messages),
     max_tokens = input.max_tokens,
     stream = input.stream,
     -- A model with no reasoning ignores it.
-    reasoning = { effort = if input.effort == "xhigh" or input.effort == "max" then "high" else input.effort end },
+    reasoning = { effort = effort },
     -- The cost of each request is in its usage.
     usage = { include = true },
   }
@@ -403,32 +443,20 @@ local function body_of(input: Provider.Input, reads_on: boolean): {string: Json.
   if session ~= nil then out["session_id"] = session end
   local fns = functions(input.tools)
   if #fns > 0 then out["tools"] = Json.array(fns) end
+  -- Measured with Haiku 5.5, 2026-12-24: the conversation is read from the cache all the same, from Anthropic, Bedrock and
+  -- Azure; from Vertex nothing was.
+  if #fns > 0 and ask ~= nil then out["tool_choice"] = "none" end
   return out
 end
 
 local function body(input: Provider.Input): {string: Json.Value}
-  return body_of(input, true)
+  return body_of(input)
 end
 
 --- The body of a request that asks the model to sum up the conversation of `input`: its messages, then the ask, with
 --- the tools named (the conversation holds calls of them) but none to be called.
 local function summary(input: Provider.Input): {string: Json.Value}
-  local asked: mut {Json.Value} = {}
-  for _, m in ipairs(input.messages) do
-    asked[#asked + 1] = m
-  end
-  asked[#asked + 1] = { role = "user", content = Json.array({ { type = "text", text = OpenRouter.SUMMARY_ASK } }) }
-  local out: mut {string: Json.Value} = {}
-  -- Low effort: a model whose reasoning counts against max_tokens keeps the most of them for the summary.
-  -- No request reads on from this one, so its end is not worth a cache write; and the conversation is not read from
-  -- the cache either, as Anthropic's holds it by the effort and the tool choice, which differ here.
-  for k, v in pairs(body_of({ model = input.model, effort = "low", system = input.system, where = input.where,
-      tools = input.tools, messages = asked, max_tokens = input.max_tokens, stream = input.stream,
-      session = input.session }, false)) do
-    out[k] = v
-  end
-  if out["tools"] ~= nil then out["tool_choice"] = "none" end
-  return out
+  return body_of(input, OpenRouter.SUMMARY_ASK)
 end
 
 local function headers(signed: {string: string}): {string: string}
@@ -465,7 +493,7 @@ local function said(e?: Json.Value): string
   return text
 end
 
-local function message(read: Stream.Read, delta?: function(piece: Stream.Piece)): {string: Json.Value}?, string
+local function message(read: Stream.Read, delta?: function(piece: Stream.Piece)): ({string: Json.Value}) | (nil, Failure)
   local id, model: string?, string? = nil, nil
   local words: mut {string} = {}
   local calls: mut {integer: Call} = {}
@@ -487,15 +515,17 @@ local function message(read: Stream.Read, delta?: function(piece: Stream.Piece))
     return 0
   end
 
-  local function act(data: string): boolean, string
+  local function act(data: string): (true) | (nil, Failure)
     if data:match("^%s*%[DONE%]%s*$") then
       done = true
-      return true, ""
+      return true
     end
     local chunk, bad = Json.decode_object(data, { null_value = Json.null })
-    if chunk == nil then return false, "a streamed chunk is not JSON: " .. tostring(bad) end
+    if chunk == nil then return nil, Failure.within(bad, "a streamed chunk is not JSON") end
     started = true
-    if chunk["error"] ~= nil then return false, "the stream failed: " .. said(chunk["error"]) end
+    if chunk["error"] ~= nil then
+      return nil, Failure.new("the stream failed: " .. said(chunk["error"]))
+    end
     local got_id, got_model = chunk["id"], chunk["model"]
     if got_id is string then id = got_id end
     if got_model is string then model = got_model end
@@ -585,17 +615,19 @@ local function message(read: Stream.Read, delta?: function(piece: Stream.Piece))
       local cost = u["cost"]
       if cost is number then usage["cost"] = cost end
     end
-    return true, ""
+    return true
   end
 
-  local ok, why = Sse.read(read, function(data: string): (boolean) | (nil, Failure)
-    local fine, act_why = act(data)
-    if not fine then return nil, Failure.new(act_why) end
+  local ok, why = Sse.read(read, function(event: Sse.Received): (boolean) | (nil, Failure)
+    local fine, act_why = act(event.data)
+    if not fine then return nil, act_why end
     return not done
   end, { partial = true, max_bytes = 64 * 1024 * 1024 })
-  if ok == nil then return nil, why.message end
-  if not started then return nil, "the stream ended before its message began" end
-  if not done and finish == nil then return nil, "the stream ended before its message did" end
+  if ok == nil then return nil, why end
+  if not started then return nil, Failure.new("the stream ended before its message began") end
+  if not done and finish == nil then
+    return nil, Failure.new("the stream ended before its message did")
+  end
   local content: mut {Json.Value} = {}
   -- The calls whose arguments came broken, by id: why. Each goes to the model as one not run, so it can send it again.
   local bad: mut {string: Json.Value} = {}
@@ -604,8 +636,8 @@ local function message(read: Stream.Read, delta?: function(piece: Stream.Piece))
     local why_failed = "the stream failed: the model stopped with an error" ..
       (if reason ~= nil and reason ~= "error" then " (" .. reason .. ")" else "" end)
     -- With no word of what it used, it is a plain failure: a usage of nothing would be kept as a count of 0.
-    if next(usage) == nil then return nil, why_failed end
-    return { failed = why_failed, usage = usage }, ""
+    if next(usage) == nil then return nil, Failure.new(why_failed) end
+    return { failed = why_failed, usage = usage }
   end
   local text = table.concat(words)
   if text ~= "" then content[#content + 1] = { type = "text", text = text } end
@@ -614,7 +646,7 @@ local function message(read: Stream.Read, delta?: function(piece: Stream.Piece))
     local raw = table.concat(call.args)
     local input: Json.Value = NO_INPUT
     local call_id = if call.id ~= "" then call.id else "call_" .. tostring(at) end
-    if call.name == "" then return nil, "a tool call came with no name" end
+    if call.name == "" then return nil, Failure.new("a tool call came with no name") end
     if not raw:match("^%s*$") then
       local decoded, input_bad = Json.decode_object(raw, { null_value = Json.null })
       if decoded == nil then
@@ -642,7 +674,7 @@ local function message(read: Stream.Read, delta?: function(piece: Stream.Piece))
   local made, used = id, model
   if made is string then out["id"] = made end
   if used is string then out["model"] = used end
-  return out, ""
+  return out
 end
 
 local function explain(status: integer, text: string): string

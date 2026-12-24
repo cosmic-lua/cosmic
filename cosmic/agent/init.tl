@@ -52,19 +52,20 @@
 --- the next request continues them. There is no limit on turns, no
 --- approval of tool calls.
 ---
---- A conversation has no length limit either: past 150k tokens of
---- input, the server sums up what came before into a compaction block
---- at the head of its reply (server-side compaction). cosmic agent keeps
---- and sends the whole conversation still, and the server reads it
---- from the last compaction block on, so a request after one costs
---- what the summary and the turns since cost. A provider whose server
---- compacts none (OpenRouter) asks the model for that summary itself,
---- by a request of its own before a request that would read past its `compact_at`,
---- sends the summary in place of what came before the newest step (the
---- last prompt, or the last calls and their results), keeps it at
---- the head of the reply the same way, and from then on sends only
---- the summary, that step and what came since. What the summary leaves
---- out is still in sessions.db, where Host.history in run finds it.
+--- A conversation has no length limit either: past 150k tokens of input
+--- (90k of Haiku 5.5, whose prices rise at 100k), the server sums up
+--- what came before into a compaction block at the head of its reply
+--- (server-side compaction). cosmic agent keeps and sends the whole
+--- conversation still, and the server reads it from the last compaction
+--- block on, so a request after one costs what the summary and the
+--- turns since cost. A provider whose server compacts none (OpenRouter)
+--- asks the model for that summary itself, by a request of its own
+--- before a request that would read past its `compact_at`, sends the
+--- summary in place of what came before the newest step (the last
+--- prompt, or the last calls and their results), keeps it at the head
+--- of the reply the same way, and from then on sends only the summary,
+--- that step and what came since. What the summary leaves out is still
+--- in sessions.db, where Host.history in run finds it.
 ---
 --- Each request asks the API (beta headers): to fall back to another
 --- model where one refuses (server-side-fallback-2026-07-01); to say
@@ -483,9 +484,11 @@ local record Agent
     mut read?: integer
     --- How many messages `read` counts: what came after them is new to the next request.
     mut read_to?: integer
-    --- How many tokens the model takes, input and output together ([`Provider.context`]); nil where that is not known,
+    --- How many tokens the model takes, input and output together ([`Provider.Context`]); nil where that is not known,
     --- or the provider does not say; less than it says once a request was refused as too long.
     mut context?: integer
+    --- The least prompt the model has higher prices for ([`Provider.Context`]); nil where none is known.
+    mut price_step?: integer
     --- The provider and model `context` is of; nil until it was asked, and where `context` is a guess.
     mut context_of?: string
     --- The last of `messages` that a compaction block heads: a summary of what came before. Nil where none is. Where
@@ -510,7 +513,7 @@ local record Agent
     mut budget?: Budget
 
     --- Adds `text` as the user's, and runs the loop until the model ends
-    --- its turn: true, or false and why. Why is the API's trouble, the
+    --- its turn: true, or nil and why. Why is the API's trouble, the
     --- model's refusal, or that the user stopped it; the conversation
     --- keeps what was said before it. A blank prompt is refused, as the
     --- API refuses it. With `attachments` ([`cosmic.agent.attachment`]:
@@ -519,12 +522,12 @@ local record Agent
     --- no image is refused by its provider, and the error says so; a
     --- provider that takes no audio (the Messages API) refuses a sound
     --- before anything is kept.
-    prompt: function(Session, text: string, attachments?: {Attachment.Item}): boolean, string
+    prompt: function(Session, text: string, attachments?: {Attachment.Item}): (true) | (nil, Failure)
     --- Takes the unfinished turn up again, as `prompt` runs one: a
     --- request the run ended in the middle of is sent again. At most 5
-    --- times a turn: false and why after that, or where no turn is
+    --- times a turn: nil and why after that, or where no turn is
     --- unfinished.
-    resume: function(Session): boolean, string
+    resume: function(Session): (true) | (nil, Failure)
     --- Whether the last turn is unfinished: it did not end (the model
     --- ended it, refused, ran out, or the user stopped it), and the
     --- user's (a prompt or tool results) is the last word.
@@ -534,14 +537,14 @@ local record Agent
     --- middle of its calls), so the API takes the conversation again. A
     --- call whose output was kept gets that output. One that never ended
     --- gets interrupted, and is not run again.
-    settle: function(Session): boolean, string
+    settle: function(Session): (true) | (nil, Failure)
     --- Sends the conversation as the last request sent it, to the user's
     --- last word, asking for no reply: the cache keeps it 5 minutes more,
     --- for 0.05x of its input price (0.1x on Haiku), where writing it again costs 1.25x.
     --- Call it while the user is idle, before 5 minutes pass from
-    --- `sent_ns`: true, or false and why. Nothing is sent, and true
+    --- `sent_ns`: true, or nil and why. Nothing is sent, and true
     --- comes back, where `sent_ns` is nil.
-    warm: function(Session): boolean, string
+    warm: function(Session): (true) | (nil, Failure)
     --- Ends the worker and the MCP servers. The database is the caller's to
     --- close. Safe to call more than once; the agent is not to be
     --- prompted after.
@@ -603,12 +606,10 @@ local PRICES <const>: {string: Agent.Price} = {
   ["claude-haiku-5-5"] = { input = 0.1, output = 0.5, cache_read = 0.01,
     long = { input = 0.5, output = 2.5, cache_read = 0.05 } },
 }
---- The most tokens a prompt may hold before [`Agent.Price`]'s `long` prices apply.
-local SHORT_PROMPT <const> = 100000
-
 local MAX_TOKENS <const> = 32000
---- The most a summary of the conversation may be, where the provider's server compacts none.
-local SUMMARY_TOKENS <const> = 8000
+--- The most a summary of the conversation may be, where the provider's server compacts none: with the
+--- thinking before it, for which Anthropic asks for 16000 at least of Opus 5.6.
+local SUMMARY_TOKENS <const> = 16000
 
 --- What an error says, where even its tostring raises.
 local function told(err: any): string
@@ -675,13 +676,13 @@ end
 
 --- The paths a call by code of `name` with `input` touches: its tool's, where it is one code may call
 --- ([`Tools.for_code`]) and says; none for a host call of the agent (history, git, github, mcp). Nil and why where they fail.
-local function code_paths(s: Agent.Session, name: string, input: Tools.Object): {Tools.Touch}?, string
+local function code_paths(s: Agent.Session, name: string, input: Tools.Object): ({Tools.Touch}) | (nil, Failure)
   local t = Tools.find(s.tools, name)
   local paths = if t ~= nil and Tools.for_code(t) then t.paths else nil end
-  if paths == nil then return {}, "" end
+  if paths == nil then return {} end
   local ran, found = pcall(paths, input, s.cwd)
-  if not ran then return nil, "the tool's paths failed: " .. tostring(found) end
-  return found, ""
+  if not ran then return nil, Failure.new("the tool's paths failed: " .. tostring(found)) end
+  return found
 end
 
 --- What `before` of `s` says of `call`: nil to run it, or why not.
@@ -721,13 +722,13 @@ local function begins_anew(message: {string: Json.Value}): boolean
   return false
 end
 
---- Adds `message` to `s`, and keeps it where `s` is kept: false and
+--- Adds `message` to `s`, and keeps it where `s` is kept: nil and
 --- why, and `s` as it was, where it cannot be kept.
-local function add(s: Agent.Session, message: Json.Value): boolean, string
+local function add(s: Agent.Session, message: Json.Value): (true) | (nil, Failure)
   local db, id = s.db, s.id
   if db ~= nil and id ~= nil then
     local kept, why = Sessions.add(db, id, message, s.model)
-    if not kept then return false, why end
+    if not kept then return nil, why end
   end
   local messages = s.messages
   messages[#messages + 1] = message
@@ -735,19 +736,19 @@ local function add(s: Agent.Session, message: Json.Value): boolean, string
   local object = Json.object_of(message)
   if object ~= nil and begins_anew(object) then s.compacted_at = #messages end
   tell(s, { kind = "message", message = message })
-  return true, ""
+  return true
 end
 
 --- Keeps the state of `s`'s last turn: how often it was started again,
 --- and whether it ended for good.
-local function mark(s: Agent.Session, restarts: integer, ended: boolean): boolean, string
+local function mark(s: Agent.Session, restarts: integer, ended: boolean): (true) | (nil, Failure)
   local db, id = s.db, s.id
   if db ~= nil and id ~= nil then
     local kept, why = Sessions.mark(db, id, restarts, ended)
-    if not kept then return false, why end
+    if not kept then return nil, why end
   end
   s.restarts, s.ended = restarts, ended
-  return true, ""
+  return true
 end
 
 --- The tool results for the tool calls of `s`'s last message,
@@ -755,9 +756,9 @@ end
 --- the middle of its calls): so the API takes the conversation again.
 --- A call whose output was kept gets it as its result; one that never
 --- ended gets a result of interrupted, not run again.
-local function settle(s: Agent.Session): boolean, string
+local function settle(s: Agent.Session): (true) | (nil, Failure)
   local last, _ = Json.to_object(s.messages[#s.messages])
-  if last == nil or last["role"] ~= "assistant" then return true, "" end
+  if last == nil or last["role"] ~= "assistant" then return true end
   local content, _ = Json.to_array(last["content"])
   local results: mut {Json.Value} = {}
   for _, item in ipairs(content or {}) do
@@ -768,8 +769,8 @@ local function settle(s: Agent.Session): boolean, string
       local kept: Sessions.Answer? = nil
       if db ~= nil and session ~= nil then
         local found, why = Sessions.answer(db, session, id)
-        if found == nil and why ~= "" then return false, why end
-        kept = found
+        if found == nil then return nil, why end
+        if found ~= false then kept = found end
       end
       results[#results + 1] = if kept ~= nil then
         { type = "tool_result", tool_use_id = id, content = kept.text, is_error = kept.is_error }
@@ -778,23 +779,23 @@ local function settle(s: Agent.Session): boolean, string
         end
     end
   end
-  if #results == 0 then return true, "" end
+  if #results == 0 then return true end
   return add(s, { role = "user", content = Json.array(results) })
 end
 
 --- Keeps `result` of the call `call` of `tool` with `input` where `s`
 --- is kept: the result as the model reads it, or nil and why.
 local function record(s: Agent.Session, call: string, tool: string, input: Tools.Object,
-                      result: Tools.Result): string?, string
+                      result: Tools.Result): (string) | (nil, Failure)
   local db, id = s.db, s.id
-  if db == nil or id == nil then return result.text, "" end
+  if db == nil or id == nil then return result.text end
   local given, _ = Json.encode(input)
   local output, why = Sessions.output(db, id, { tool = tool, input = given or "{}", text = result.raw or result.text,
     is_error = result.is_error, call = call })
   if output == nil then return nil, why end
-  if result.raw == nil then return result.text, "" end
+  if result.raw == nil then return result.text end
   local run = Tools.find(s.tools, "run")
-  if run == nil or not Tools.for_model(run) then return result.text, "" end
+  if run == nil or not Tools.for_model(run) then return result.text end
   -- The way to the whole comes first: a model that reads only the top fetches it again where it was served once.
   -- Printed whole, it is cut again, so the note says to work on it in the snippet.
   local shown = "[The whole output is kept as output " .. tostring(output) .. ": in run, Host.output(" ..
@@ -802,7 +803,7 @@ local function record(s: Agent.Session, call: string, tool: string, input: Tools
     "it is cut again.]\n" .. result.text
   local kept, shown_why = Sessions.shown(db, output, shown)
   if not kept then return nil, shown_why end
-  return shown, ""
+  return shown
 end
 
 --- About how many tokens `bytes` of text are to a model: more than most count, so what is new to a request is not
@@ -813,9 +814,10 @@ end
 
 --- About how many tokens an image is to a model, whatever its bytes.
 local IMAGE_TOKENS <const> = 1600
---- How many bytes of base64 of a sound are about a token, by its format, at 32 tokens a second: MP3 speech of 32
---- kbit/s, and WAV of 16 kHz, one channel (a WAV of a higher rate counts for more than it is).
-local SOUND_BYTES <const>: {string: integer} = { mp3 = 167, wav = 1333 }
+--- How many bytes of base64 of a sound are about a token, by its format, at 32 tokens a second: speech of 32 kbit/s
+--- as MP3 (M4A and Ogg count as it does), and WAV and FLAC of 16 kHz, one channel (a higher rate counts for more than
+--- it is).
+local SOUND_BYTES <const>: {string: integer} = { mp3 = 167, flac = 667, wav = 1333 }
 
 --- About how many tokens a message's content is to a model (its thinking left out).
 local function tokens_in(content?: Json.Value): integer
@@ -972,17 +974,22 @@ end
 --- The least a reply may be: with less room by the count here, which is more than most text is, the provider says
 --- whether the request fits.
 local LEAST_TOKENS <const> = 4000
+--- The most a summary may be in a context of which this is an eighth or more, and what it covers at the least.
+local SMALL_SUMMARY <const> = 8000
 --- The least a summary may be.
 local LEAST_SUMMARY <const> = 1000
 
 --- The most tokens a reply of `s` may be, of `most`, to a request that reads `reads`: a quarter of what the model takes
 --- or what is left of it, where those are less, since a request whose input and `max_tokens` pass the model's context
---- is refused.
+--- is refused. A summary is no more than an eighth either, past [`SMALL_SUMMARY`]: of a small context, the room is worth
+--- more to the conversation.
 local function reply_tokens(s: Agent.Session, most: integer, reads: integer): integer
   local context = s.context
   if context == nil then return most end
-  local least = if most == SUMMARY_TOKENS then LEAST_SUMMARY else LEAST_TOKENS end
-  return math.min(most, context // 4, math.max(context - reads, least))
+  local summary = most == SUMMARY_TOKENS
+  local least = if summary then LEAST_SUMMARY else LEAST_TOKENS end
+  local share = if summary then math.min(context // 4, math.max(context // 8, SMALL_SUMMARY)) else context // 4 end
+  return math.min(most, share, math.max(context - reads, least))
 end
 
 --- The last message of `s` that is not a summary alone: the user's, or the model's.
@@ -1076,13 +1083,15 @@ end
 --- Where a summary of `s` stops, whose next request reads `reads` tokens: the first message it leaves out. That is the
 --- newest step, or an older one where the request for a whole summary of what came before would not fit the model's
 --- context, or the last summaries failed. Where no step leaves that room, the first that has a summary cover more than
---- a summary may be. Nil where there is none. `covers` is about how many tokens of messages it covers.
+--- a small one may be. Nil where there is none. `covers` is about how many tokens of messages it covers.
 local function cut_of(s: Agent.Session, reads: integer): {at: integer, covers: integer}?
   local from, newest, context = unsummed_from(s), newest_of(s), s.context
   if newest <= from then return nil end
   local summary = reply_tokens(s, SUMMARY_TOKENS, 0)
   local sizes, alone = sizes_of(s), standing(s)
   local most = math.max((context or math.maxinteger) - summary - ASK_TOKENS - alone, 0)
+  -- What it covers at the least: more than the last summary, which is no gain alone, and more than a small one may be.
+  local floor = math.max(math.min(summary, SMALL_SUMMARY), sizes.head - alone + LEAST_SUMMARY)
   local failures = s.summary_failures
   if failures > 0 then
     most = math.min(most, reads - alone) >> math.min(failures, 16)
@@ -1091,7 +1100,7 @@ local function cut_of(s: Agent.Session, reads: integer): {at: integer, covers: i
   for cut = newest, from + 1, -1 do
     if begins_step(s, cut) then
       local before = covered(s, sizes, cut) - alone
-      if before <= summary then break end
+      if before <= floor then break end
       if before <= most then return { at = cut, covers = before } end
       least = { at = cut, covers = before }
     end
@@ -1128,10 +1137,10 @@ local function input_of(s: Agent.Session, upto?: integer, cut?: integer): Provid
     session = if s.id ~= nil then session_key(s) else nil end }
 end
 
-local function headers(s: Agent.Session): {string: string}?, string
+local function headers(s: Agent.Session): ({string: string}) | (nil, Failure)
   local signed, why = s.sign()
   if signed == nil then return nil, why end
-  return s.provider.headers(signed, s.drops_thinking), ""
+  return s.provider.headers(signed, s.drops_thinking)
 end
 
 --- What `usage` costs on `model`, in USD: nil for a model with no price.
@@ -1146,7 +1155,8 @@ function Agent.cost(model: string, usage: {string: Json.Value}): number?
   if split ~= nil then
     five, hour = n(split["ephemeral_5m_input_tokens"]), n(split["ephemeral_1h_input_tokens"])
   end
-  local p = if input + read + five + hour > SHORT_PROMPT then listed.long or listed else listed end
+  local short = Anthropic.SHORT_PROMPT[model]
+  local p = if short ~= nil and input + read + five + hour > short then listed.long or listed else listed end
   return (input * p.input + output * p.output + read * p.cache_read + five * 1.25 * p.input + hour * 2 * p.input) / 1e6
 end
 
@@ -1233,11 +1243,15 @@ local function learn_context(s: Agent.Session)
   if s.context_of == of then return end
   local ask = s.provider.context
   local answered = true
-  s.context = if ask ~= nil then ask(s.model, function(path: string): string?
-    local text, came = get(s, path)
-    if not came then answered = false end
-    return text
-  end) else nil end
+  s.context, s.price_step = nil, nil
+  if ask ~= nil then
+    local takes = ask(s.model, function(path: string): string?
+      local text, came = get(s, path)
+      if not came then answered = false end
+      return text
+    end)
+    if takes ~= nil then s.context, s.price_step = takes.tokens, takes.price_step end
+  end
   if answered then s.context_of = of end
 end
 
@@ -1288,13 +1302,13 @@ end
 --- `warming` messages alone, asking for no reply, unstreamed: a warm
 --- request, whose reply the next request does not name. With `cut`, a
 --- request for a summary of the messages before that one.
-local function call(s: Agent.Session, r: Sessions.Request, warming?: integer, cut?: integer): {string: Json.Value}?,
-    string
+local function call(s: Agent.Session, r: Sessions.Request, warming?: integer, cut?: integer): ({string: Json.Value}) |
+    (nil, Failure)
   local started = Clock.now_ns()
   -- Kept warm only from a request that came back whole and did not compact.
   s.sent_ns = nil
-  local function failed(why: string): {string: Json.Value}?, string
-    r.error, r.ms = why, (Clock.now_ns() - started) // Clock.ms(1)
+  local function failed(why: Failure): (nil, Failure)
+    r.error, r.ms = tostring(why), (Clock.now_ns() - started) // Clock.ms(1)
     return nil, why
   end
   local db, id = s.db, s.id
@@ -1306,15 +1320,15 @@ local function call(s: Agent.Session, r: Sessions.Request, warming?: integer, cu
   local provider = s.provider
   -- Audio kept by another provider (a resumed session) would only fail at the API, every turn.
   if not provider.takes_audio and s.holds_audio then
-    return failed("this session holds audio, which the " .. provider.name .. " provider takes no audio of: " ..
-        "go on with --provider openrouter, or start a fresh session with cosmic agent ask")
+    return failed(Failure.new("this session holds audio, which the " .. provider.name .. " provider takes no audio of: " ..
+        "go on with --provider openrouter, or start a fresh session with cosmic agent ask"))
   end
   local input = input_of(s, warming, cut)
   local sum_up = provider.summary
   r.max_tokens = input.max_tokens
   local body = if cut ~= nil and sum_up ~= nil then sum_up(input) else provider.body(input) end
   local text, why = Json.encode(body)
-  if text == nil then return failed(tostring(why)) end
+  if text == nil then return failed(why) end
   -- The body less what is kept elsewhere: the messages, the system
   -- prompt, the diagnostics, which name the reply before (its row's), and the session's routing key, so the sessions
   -- of one shape share its row.
@@ -1338,7 +1352,7 @@ local function call(s: Agent.Session, r: Sessions.Request, warming?: integer, cu
     timeout_ns = Http.FOREVER, low_speed_bytes = 1, low_speed_ns = Clock.minutes(2),
     connect_timeout_ns = Clock.seconds(30),
     retry = { attempts = 4, statuses = { 429, 500, 502, 503, 504, 529 } } })
-  if got == nil then return failed(tostring(send_why)) end
+  if got == nil then return failed(send_why) end
   r.status, r.headers, r.request_id = got.status, kept_headers(got.headers), got.headers["request-id"]
   local reader = got.body
   if got.status ~= 200 then
@@ -1361,22 +1375,22 @@ local function call(s: Agent.Session, r: Sessions.Request, warming?: integer, cu
       return call(s, r, warming, cut)
     end
     r.reply = said
-    return failed(provider.explain(got.status, said))
+    return failed(Failure.new(provider.explain(got.status, said)))
   end
   if warming ~= nil then
     local said, read_why = Stream.read_all(reader)
     local _, _ = reader:close()
-    if said == nil then return failed("the reply could not be read: " .. tostring(read_why)) end
+    if said == nil then return failed(Failure.within(read_why, "the reply could not be read")) end
     r.reply = said
     local reply, bad = Json.decode_object(said)
-    if reply == nil then return failed("the reply is not a JSON object: " .. tostring(bad)) end
+    if reply == nil then return failed(Failure.within(bad, "the reply is not a JSON object")) end
     r.ms = (Clock.now_ns() - started) // Clock.ms(1)
     local served, stop = reply["model"], reply["stop_reason"]
     r.served = if served is string then served else nil end
     r.stop_reason = if stop is string then stop else nil end
     counted(s, r, reply)
     s.sent_ns = started
-    return reply, ""
+    return reply
   end
   -- What came, kept as it came where it cannot be put back together.
   local raw: mut {string} = {}
@@ -1403,7 +1417,7 @@ local function call(s: Agent.Session, r: Sessions.Request, warming?: integer, cu
   if broke is string then
     r.reply = table.concat(raw)
     counted(s, r, reply)
-    return failed(broke)
+    return failed(Failure.new(broke))
   end
   local assembled, _ = Json.encode(reply)
   r.reply = assembled
@@ -1415,24 +1429,24 @@ local function call(s: Agent.Session, r: Sessions.Request, warming?: integer, cu
   r.stop_reason = if stop is string then stop else nil end
   counted(s, r, reply)
   if provider.warms and not compacted(reply) then s.sent_ns = started end
-  return reply, ""
+  return reply
 end
 
 --- Keeps request `r` where `s` is kept, then tells `s.on` of it.
-local function keep_request(s: Agent.Session, r: Sessions.Request): boolean, string
+local function keep_request(s: Agent.Session, r: Sessions.Request): (true) | (nil, Failure)
   local db, id = s.db, s.id
   if db ~= nil and id ~= nil then
     local kept, why = Sessions.request(db, id, r)
-    if kept == nil then return false, why end
+    if kept == nil then return nil, why end
   end
   tell(s, { kind = "request", request = r })
-  return true, ""
+  return true
 end
 
 --- Sends `s`'s conversation as its last request sent it, asking for no
---- reply, and keeps that request: true, or false and why.
-local function warm(s: Agent.Session): boolean, string
-  if s.sent_ns == nil then return true, "" end
+--- reply, and keeps that request: true, or nil and why.
+local function warm(s: Agent.Session): (true) | (nil, Failure)
+  if s.sent_ns == nil then return true end
   -- The last request ended at the user's last word: the API takes no
   -- conversation that ends in the model's.
   local last = #s.messages
@@ -1441,13 +1455,13 @@ local function warm(s: Agent.Session): boolean, string
     if m ~= nil and m["role"] == "user" then break end
     last = last - 1
   end
-  if last == 0 then return true, "" end
+  if last == 0 then return true end
   local r = request_of(s)
   local reply, why = call(s, r, last)
   local kept, keep_why = keep_request(s, r)
-  if reply == nil then return false, why end
-  if not kept then return false, keep_why end
-  return true, ""
+  if reply == nil then return nil, why end
+  if not kept then return nil, keep_why end
+  return true
 end
 
 --- Whether the user stopped the turn, by `s.stopping`.
@@ -1468,17 +1482,22 @@ local function steering(s: Agent.Session): {string}
   return out
 end
 
---- Ends the turn for good, so it is not resumed: `ok` and `why`.
-local function finish(s: Agent.Session, ok: boolean, why: string): boolean, string
+--- Ends the turn for good, so it is not resumed.
+local function finish(s: Agent.Session): true
   local _, _ = mark(s, s.restarts, true)
-  if not ok then return false, why end
-  return true, ""
+  return true
+end
+
+--- Ends the turn for good, so it is not resumed, for what `why` says.
+local function fail(s: Agent.Session, why: string): (nil, Failure)
+  local _, _ = mark(s, s.restarts, true)
+  return nil, Failure.new(why)
 end
 
 --- Ends the turn as the user stopped it.
-local function stop(s: Agent.Session): boolean, string
+local function stop(s: Agent.Session): (nil, Failure)
   s.stopped = true
-  return finish(s, false, STOPPED)
+  return fail(s, STOPPED)
 end
 
 --- What a turn spent so far, against [`Agent.Budget`].
@@ -1670,7 +1689,7 @@ end
 --- place, in another process too. The request is kept, and spent from the budget (but is no turn). Where no summary
 --- came: what became of it, and why where it could not be kept.
 local function sum_up(s: Agent.Session, spent: Spent, cut: integer): "came" | "refused" | "cut off" | "failed" | "unkept",
-    string
+    Failure?
   local asked = request_of(s)
   asked.seq = #s.messages + 1
   asked.summary = true
@@ -1680,14 +1699,14 @@ local function sum_up(s: Agent.Session, spent: Spent, cut: integer): "came" | "r
   spent.cost = spent.cost + (asked.cost or 0)
   local _, _ = keep_request(s, asked)
   -- One not answered, or broken off, says nothing of how much it covered.
-  if reply == nil and asked.status ~= 400 then return "failed", "" end
+  if reply == nil and asked.status ~= 400 then return "failed", nil end
   s.summary_failures = s.summary_failures + 1
   if reply == nil then
     s.refused = too_long(s, asked)
     if s.refused then
       local _ = learn_refused(s, asked, covered(s, sizes_of(s), cut) + ASK_TOKENS)
     end
-    return "refused", ""
+    return "refused", nil
   end
   local words: mut {string} = {}
   for _, item in ipairs(Json.array_of(reply["content"]) or {}) do
@@ -1697,7 +1716,7 @@ local function sum_up(s: Agent.Session, spent: Spent, cut: integer): "came" | "r
   end
   local summed = table.concat(words, "\n")
   if reply["stop_reason"] == "max_tokens" or summed:match("^%s*$") ~= nil then
-    return "cut off", ""
+    return "cut off", nil
   end
   local added, why = add(s, { role = "assistant", carried = #s.messages - cut + 1,
     content = Json.array({ { type = "compaction", content = summed } }) })
@@ -1705,7 +1724,7 @@ local function sum_up(s: Agent.Session, spent: Spent, cut: integer): "came" | "r
   s.summary_failures, s.refused = 0, false
   -- A count from before a summary is no more what the next request reads.
   s.read, s.read_to = nil, nil
-  return "came", ""
+  return "came", nil
 end
 
 --- Whether the next request of `s`, which reads `reads` tokens, would leave its reply less than `room` of the model's
@@ -1722,7 +1741,7 @@ local function crowded(s: Agent.Session): integer?
   local compact_at = s.provider.compact_at
   -- One message is a prompt that nothing came before.
   if compact_at == nil or s.provider.summary == nil or #s.messages < 2 then return nil end
-  local most, reads, at = compact_at(s.context), to_read(s), s.compacted_at
+  local most, reads, at = compact_at(s.context, s.price_step), to_read(s), s.compacted_at
   if reads < most and not s.refused then return nil end
   -- Right after a summary, one more only where the request would not fit.
   if at == #s.messages and not overfull(s, reads, LEAST_TOKENS) then return nil end
@@ -1735,10 +1754,7 @@ local function crowded(s: Agent.Session): integer?
   -- Where what a summary would cover is little of it (the system prompt and the tools, or the newest step, are the
   -- most), it would save little, and be asked for at each step: only a request that would not fit is worth one then.
   if before >= most // 2 and not little then return cut end
-  if overfull(s, reads, reply_tokens(s, MAX_TOKENS, 0)) and before > reply_tokens(s, SUMMARY_TOKENS, 0) then
-    return cut
-  end
-  return nil
+  return if overfull(s, reads, reply_tokens(s, MAX_TOKENS, 0)) then cut else nil end
 end
 
 --- Has `s`, gone on with, know what its last request read, from where it is kept.
@@ -1752,7 +1768,7 @@ local function learn_read(s: Agent.Session)
   end
 end
 
-local function loop(s: Agent.Session): boolean, string
+local function loop(s: Agent.Session): (true) | (nil, Failure)
   local spent: Spent = { tokens = 0, cost = 0.0, turns = 0, started = Clock.monotonic_ns() }
   local budget = s.budget
   local most_seconds = if budget ~= nil then budget.seconds else nil end
@@ -1778,7 +1794,7 @@ local function loop(s: Agent.Session): boolean, string
     local over = spent_why(s, spent)
     if over ~= nil then
       s.spent = true
-      return finish(s, false, over)
+      return fail(s, over)
     end
     -- Why the budget is spent, where the summary to come spent it.
     local summary_over: string? = nil
@@ -1786,14 +1802,14 @@ local function loop(s: Agent.Session): boolean, string
     while cut ~= nil do
       local context = s.context
       local outcome, unkept = sum_up(s, spent, cut)
-      if outcome == "unkept" then return false, unkept end
+      if unkept ~= nil then return nil, unkept end
       if stopped(s) then return stop(s) end
       local next_cut = crowded(s)
       -- Where the summary spent the budget, one request still goes, unless it needs one more summary to fit.
       summary_over = spent_why(s, spent)
       if summary_over ~= nil and (outcome ~= "came" or next_cut ~= nil) then
         s.spent = true
-        return finish(s, false, summary_over .. (if outcome == "came" then "; the conversation needs one more summary"
+        return fail(s, summary_over .. (if outcome == "came" then "; the conversation needs one more summary"
           else "; the summary of the conversation failed" end))
       end
       if outcome ~= "came" then
@@ -1843,7 +1859,7 @@ local function loop(s: Agent.Session): boolean, string
       if summary_over ~= nil then
         -- The one request past the budget: none more goes this turn.
         s.spent = true
-        return finish(s, false, summary_over .. "; its last request failed: " .. why)
+        return fail(s, summary_over .. "; its last request failed: " .. tostring(why))
       end
       -- A reply that began (its status is 200) and failed before any piece of it was told (a word or a call; the
       -- Messages API's thinking too) showed and ran nothing: the same request often does the next time.
@@ -1851,7 +1867,7 @@ local function loop(s: Agent.Session): boolean, string
         sent_again = true
         continue
       end
-      return false, why
+      return nil, why
     end
     s.refused, sent_again, cheaper = false, false, 0
     local content, _ = Json.to_array(reply["content"])
@@ -1868,7 +1884,7 @@ local function loop(s: Agent.Session): boolean, string
       local added, add_why = add(s, answer)
       if not added then
         local _, _ = keep_request(s, request)
-        return false, add_why
+        return nil, add_why
       end
       request.seq = #s.messages
     end
@@ -1884,7 +1900,9 @@ local function loop(s: Agent.Session): boolean, string
     local _, _ = keep_request(s, request)
     local results: mut {Json.Value} = {}
     local sent: mut {string} = {}
-    local halted, failed = false, ""
+    local halted = false
+    -- Why a result could not be kept, which ends the turn.
+    local failed: Failure? = nil
     -- Why the budget halted the turn, where it did rather than the user.
     local spent_reason: string? = nil
     local calls = false
@@ -1908,7 +1926,7 @@ local function loop(s: Agent.Session): boolean, string
       elseif block ~= nil and kind == "tool_use" then
         local id = block["id"]
         local call_id = if id is string then id else "" end
-        if not halted and failed == "" then
+        if not halted and failed == nil then
           if stopped(s) then
             halted = true
           else
@@ -1916,15 +1934,15 @@ local function loop(s: Agent.Session): boolean, string
             halted = spent_reason ~= nil
           end
         end
-        if #sent == 0 and not halted and failed == "" then
+        if #sent == 0 and not halted and failed == nil then
           for _, t in ipairs(steering(s)) do
             sent[#sent + 1] = t
           end
         end
-        if halted or failed ~= "" or #sent > 0 or reply_given ~= nil then
+        if halted or failed ~= nil or #sent > 0 or reply_given ~= nil then
           -- Given results all the same: the API takes no tool call left without its result.
           local why_not = if halted and spent_reason ~= nil then "Stopped: " .. spent_reason .. "."
-            elseif halted then "Stopped: the user stopped the turn." elseif failed ~= "" then
+            elseif halted then "Stopped: the user stopped the turn." elseif failed ~= nil then
             "Not run: the agent could not keep what came before." elseif #sent > 0 then
             "Skipped: the user sent a message instead." else "Skipped: a snippet before it gave the answer." end
           results[#results + 1] = { type = "tool_result", tool_use_id = call_id, content = why_not, is_error = true }
@@ -1974,7 +1992,7 @@ local function loop(s: Agent.Session): boolean, string
                 local touches, touches_why = code_paths(s, host, args)
                 local by_code: Agent.Call = { name = host, input = args, caller = "code", cwd = s.cwd, id = s.id,
                   paths = touches or {}, stopped = asking }
-                local why_not = if touches == nil then touches_why else blocked(s, by_code) end
+                local why_not = if touches == nil then tostring(touches_why) else blocked(s, by_code) end
                 if why_not ~= nil then
                   tell(s, { kind = "blocked", name = host, caller = "code", input = args, reason = why_not })
                 end
@@ -2000,7 +2018,7 @@ local function loop(s: Agent.Session): boolean, string
         end
       end
     end
-    if #results > 0 and not halted and failed == "" then
+    if #results > 0 and not halted and failed == nil then
       for _, t in ipairs(steering(s)) do
         sent[#sent + 1] = t
       end
@@ -2018,32 +2036,32 @@ local function loop(s: Agent.Session): boolean, string
       if not added then
         -- Held here all the same, so this conversation stays one the API takes.
         s.messages[#s.messages + 1] = answers
-        return false, add_why
+        return nil, add_why
       end
     end
-    if failed ~= "" then return false, failed end
+    if failed ~= nil then return nil, failed end
     if broken_replies >= BROKEN_MOST then
-      return finish(s, false, "the model sent a broken tool call in " .. String.counted(broken_replies, "reply", "replies") .. " in a row" ..
+      return fail(s, "the model sent a broken tool call in " .. String.counted(broken_replies, "reply", "replies") .. " in a row" ..
           (if cut_off then ", each cut off by max_tokens" else "" end))
     end
     if halted and spent_reason ~= nil then
       s.spent = true
-      return finish(s, false, spent_reason)
+      return fail(s, spent_reason)
     end
     if halted then return stop(s) end
     -- A snippet gave the answer (Host.reply): it is the reply, kept as the model's, and no request asks for one. Not
     -- where the user wrote meanwhile: the model reads that next.
     if reply_given ~= nil and #sent == 0 then
       local added, add_why = add(s, { role = "assistant", content = Json.array({ { type = "text", text = reply_given } }) })
-      if not added then return false, add_why end
+      if not added then return nil, add_why end
       tell(s, { kind = "text", text = reply_given, calls = false })
-      return finish(s, true, "")
+      return finish(s)
     end
     local stop_reason = reply["stop_reason"]
-    if stop_reason == "refusal" then return finish(s, false, "the model refused") end
+    if stop_reason == "refusal" then return fail(s, "the model refused") end
     -- A call that max_tokens cut off is told to the model, which sends it again: the turn goes on.
     if stop_reason == "max_tokens" and next(bad_calls) == nil then
-      return finish(s, false, "the reply ran past max_tokens" ..
+      return fail(s, "the reply ran past max_tokens" ..
           (if s.affordable == request.max_tokens then ", which a refusal for the credit left lowered to " ..
               tostring(s.affordable) else "" end))
     end
@@ -2051,30 +2069,30 @@ local function loop(s: Agent.Session): boolean, string
       if stopped(s) then return stop(s) end
       -- What the user sent while the model wrote is the next of the turn.
       local more = steering(s)
-      if #more == 0 then return finish(s, true, "") end
+      if #more == 0 then return finish(s) end
       local added, add_why = add(s, { role = "user", content = table.concat(more, "\n\n") })
-      if not added then return false, add_why end
+      if not added then return nil, add_why end
     end
   end
 end
 
 --- Adds `text` to `s` as the user's, and runs the loop until the model ends its turn.
-local function prompt(s: Agent.Session, text: string, attachments?: {Attachment.Item}): boolean, string
-  if text:match("^%s*$") then return false, "the prompt is blank" end
+local function prompt(s: Agent.Session, text: string, attachments?: {Attachment.Item}): (true) | (nil, Failure)
+  if text:match("^%s*$") then return nil, Failure.new("the prompt is blank") end
   local items = attachments or {}
   for _, item in ipairs(items) do
     if item.kind == "audio" and not s.provider.takes_audio then
-      return false, "the " .. s.provider.name .. " provider takes no audio: use --provider openrouter " ..
-        "with a model that hears (https://openrouter.ai/models?input_modalities=audio), or send the prompt without audio"
+      return nil, Failure.new("the " .. s.provider.name .. " provider takes no audio: use --provider openrouter " ..
+          "with a model that hears (https://openrouter.ai/models?input_modalities=audio), or send the prompt without audio")
     end
   end
   local fits, fit_why = Attachment.check(items)
-  if not fits then return false, fit_why end
+  if not fits then return nil, fit_why end
   local room, room_why = Attachment.fits_session(s.messages, items)
-  if not room then return false, room_why end
+  if not room then return nil, room_why end
   s.stopped, s.spent = false, false
   local marked, mark_why = mark(s, 0, false)
-  if not marked then return false, mark_why end
+  if not marked then return nil, mark_why end
   local budget = s.budget
   -- The budget goes in the turn's message, not the system prompt, so the cache holds whatever the budget.
   -- The words come first, then the attachments, then the budget: a session's list shows the first block.
@@ -2088,7 +2106,7 @@ local function prompt(s: Agent.Session, text: string, attachments?: {Attachment.
     content = Json.array(blocks)
   end
   local kept, keep_why = add(s, { role = "user", content = content })
-  if not kept then return false, keep_why end
+  if not kept then return nil, keep_why end
   return loop(s)
 end
 
@@ -2099,14 +2117,14 @@ local function unfinished(s: Agent.Session): boolean
 end
 
 --- Takes `s`'s unfinished turn up again, at most `RESTARTS` times a turn.
-local function resume(s: Agent.Session): boolean, string
-  if not unfinished(s) then return false, "no unfinished turn" end
+local function resume(s: Agent.Session): (true) | (nil, Failure)
+  if not unfinished(s) then return nil, Failure.new("no unfinished turn") end
   if s.restarts >= RESTARTS then
-    return false, "the turn was started again " .. String.counted(s.restarts, "time") .. "; give a prompt to go on"
+    return nil, Failure.new("the turn was started again " .. String.counted(s.restarts, "time") .. "; give a prompt to go on")
   end
   s.stopped, s.spent = false, false
   local marked, mark_why = mark(s, s.restarts + 1, false)
-  if not marked then return false, mark_why end
+  if not marked then return nil, mark_why end
   return loop(s)
 end
 
@@ -2156,6 +2174,7 @@ local class AgentSession is Agent.Session
   mut read?: integer
   mut read_to?: integer
   mut context?: integer
+  mut price_step?: integer
   mut context_of?: string
   mut compacted_at?: integer
   mut holds_audio: boolean
@@ -2165,11 +2184,11 @@ local class AgentSession is Agent.Session
   mut drops_thinking: boolean
   mut budget?: Agent.Budget
 
-  function prompt(self, text: string, attachments?: {Attachment.Item}): boolean, string
+  function prompt(self, text: string, attachments?: {Attachment.Item}): (true) | (nil, Failure)
     return prompt(self, text, attachments)
   end
 
-  function resume(self): boolean, string
+  function resume(self): (true) | (nil, Failure)
     return resume(self)
   end
 
@@ -2177,11 +2196,11 @@ local class AgentSession is Agent.Session
     return unfinished(self)
   end
 
-  function settle(self): boolean, string
+  function settle(self): (true) | (nil, Failure)
     return settle(self)
   end
 
-  function warm(self): boolean, string
+  function warm(self): (true) | (nil, Failure)
     return warm(self)
   end
 
@@ -2238,7 +2257,7 @@ function Agent.new(options: Agent.Options): Agent.Session
     build = options.build, messages = held, db = options.db, id = options.id,
     restarts = options.restarts or 0, ended = options.ended == true, stopped = false, spent = false,
     on = nil, before = nil, after = nil, on_failed = nil, steering = nil, stopping = nil, last_reply = nil,
-    sent_ns = nil, read = nil, read_to = nil, context = nil, context_of = nil,
+    sent_ns = nil, read = nil, read_to = nil, context = nil, price_step = nil, context_of = nil,
     compacted_at = compacted_at, holds_audio = Attachment.holds_audio(held), summary_failures = 0, refused = false, affordable = nil, drops_thinking = false,
     budget = options.budget,
   }

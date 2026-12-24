@@ -1,5 +1,5 @@
 --- `cosmic docs`, `uses` and `sql` in a project written in the new grammar, as the tool runs them: a lookup builds the project as it stands before it prints ([`internal.build.rebuild`]), and that build reads the
---- sources with the new checker's syntax tree, so a symbol declared with `mut` or `name?: T` is found, and so is a call through
+--- sources with the checker's syntax tree, so a symbol declared with `mut` or `name?: T` is found, and so is a call through
 --- a method. The project is the project of testdata/projects/new_grammar.
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
@@ -173,7 +173,7 @@ local function ran(root: string, tmp: string, args: {string}): Child.Result, str
   return assert(result, trouble), (assert(Fs.read(out_path))), (assert(Fs.read(err_path)))
 end
 
---- The fixture's project under `tmp`, built by `cosmic test` with the new checker, which is what starts the build a lookup
+--- The fixture's project under `tmp`, built by `cosmic test` with the checker, which is what starts the build a lookup
 --- then keeps up to date, and the module `shapes` added after, so that only a lookup has seen it.
 local function started(tmp: string, name: string): string
   local root = tmp .. "/" .. name
@@ -185,7 +185,7 @@ local function started(tmp: string, name: string): string
   return root
 end
 
---- `cosmic <args>` in `root` with the new checker, which must exit 0: what it said on standard output, and on standard error.
+--- `cosmic <args>` in `root` with the checker, which must exit 0: what it said on standard output, and on standard error.
 local function looked_up(root: string, tmp: string, args: {string}): string, string
   local result, out, err = ran(root, tmp, args)
   assert(result.ok, table.concat(args, " ") .. ": " .. out .. err)
@@ -199,7 +199,7 @@ end
 
 local function test_docs_finds_a_symbol_declared_with_what_only_the_new_grammar_spells(tmp: string)
   local root = started(tmp, "docs")
-  -- `shapes` was added after the build: the lookup builds the project as it stands, with the new checker
+  -- `shapes` was added after the build: the lookup builds the project as it stands, with the checker
   local box, box_err = looked_up(root, tmp, { "docs", "Box" })
   holds(box, "shapes Shapes.Box (shapes.tl:4)")
   holds(box, "mut width: integer -- How wide it is, changed by `grow`.")
@@ -212,7 +212,7 @@ local function test_docs_finds_a_symbol_declared_with_what_only_the_new_grammar_
   holds(queue, "pop: function(self: Queue): string? -- Takes the word at the front, nil when none waits.")
   -- a class and its method, which `uses` is not asked of here ([`test_a_call_through_a_class_value_is_a_use_of_the_method_it_calls`])
   holds((looked_up(root, tmp, { "docs", "Counter.add" })), "counter Counter:add (counter.tl:11)")
-  -- the example a lookup shows is the one the new checker read
+  -- the example a lookup shows is the one the checker read
   holds(queue, "example order (queue_example.tl:7):")
 end
 

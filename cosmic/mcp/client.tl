@@ -155,7 +155,8 @@ local record McpClient
     --- `notifications/tools/list_changed` heard by [`Session.listen`]
     --- lets the kept list go at once. The session is one connection,
     --- so a list of either `cacheScope` is kept. The list kept is the
-    --- one each call returns: do not change it.
+    --- one each call returns: do not change it. This list and the ones
+    --- below fail past 10,000 items, 1,000 pages or 8 MiB.
     tools: function(Session): ({Mcp.Tool}) | (nil, Failure)
     --- Calls the tool `name` with `arguments`, as `opts` says. A tool that ran and
     --- failed is a result with `isError`; a call the server refused is
@@ -205,6 +206,10 @@ local MAX_PAGES <const> = 1000
 --- The most items of one list a client holds, so a server cannot have
 --- it hold what its pages add up to without end.
 local MAX_ITEMS <const> = 10000
+
+--- The most bytes the pages of one list add up to, twice the longest message: the pages held at once would
+--- otherwise be as large as [`MAX_PAGES`] of those.
+local MAX_LIST_BYTES <const> = 2 * Mcp.MAX_MESSAGE_BYTES
 
 local META_VERSION <const> = "io.modelcontextprotocol/protocolVersion"
 local META_CAPABILITIES <const> = "io.modelcontextprotocol/clientCapabilities"
@@ -377,11 +382,16 @@ end
 local function follow(self: State, method: string, each: function(result: any): Step): (true) | (nil, Failure)
   local cursor: string? = nil
   local seen: mut {string: boolean} = {}
+  local bytes = 0
   for _ = 1, MAX_PAGES do
     local fields: mut {string: Json.Value} = {}
     if cursor ~= nil then fields["cursor"] = cursor end
     local response, why = ask(self, method, fields)
     if response == nil then return nil, why end
+    bytes = bytes + response.bytes
+    if bytes > MAX_LIST_BYTES then
+      return nil, Failure.new("mcp: " .. method .. " answered more than " .. String.counted(MAX_LIST_BYTES, "byte"))
+    end
     local step = each(response.result)
     local failure, following = step.failure, step.next
     if failure ~= nil then return nil, failure end
@@ -1075,8 +1085,8 @@ local function streamed_response(response: Http.Response, req: Request): (wire.M
       return nil, why
     end
     return chunk
-  end, function(text: string): (boolean) | (nil, Failure)
-    local message, _ = wire.message(text)
+  end, function(event: Sse.Received): (boolean) | (nil, Failure)
+    local message, _ = wire.message(event.data)
     if message ~= nil then
       heard(req, message)
       if message.method == nil and message.id == req.id then
@@ -1097,9 +1107,11 @@ end
 --- The response message to `id` in `got`, or nil and why there is none.
 local function http_response(got: Http.Reply, id: string, method: string): (wire.Message) | (nil, Failure)
   local kind = Fields.media_type(got.headers["content-type"]).essence
-  local messages: {string} = {}
+  local messages: mut {string} = {}
   if kind == "text/event-stream" then
-    messages = Sse.events(got.body)
+    for _, event in ipairs(Sse.events(got.body)) do
+      messages[#messages + 1] = event.data
+    end
   elseif kind == "application/json" then
     messages = { got.body }
   end

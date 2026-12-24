@@ -1,4 +1,4 @@
---- The standard library's declarations as the new checker reads them ([`lang/stdlib.d.tl`] and [`lang/prelude.d.tl`]): a
+--- The standard library's declarations as the checker reads them ([`lang/stdlib.d.tl`] and [`lang/prelude.d.tl`]): a
 --- function that returns nil where Lua does is declared so, a use of its result is held to that, and a callback of
 --- `string.gsub` is typed by its arity. The fork's own reading is pinned by internal/build/stdlib_declarations_test.tl.
 local Env = require("cosmic.env")

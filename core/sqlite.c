@@ -42,7 +42,7 @@ static unsigned disowned_times;
 
 /* The most statements a handle keeps prepared for its SQL to run again
  * (`prepare_cached_result`, `release`). */
-#define CACHED_STATEMENTS 16
+#define CACHED_STATEMENTS 64
 
 /* A statement kept prepared, reset and with no bindings, under the SQL
  * it was prepared from, a copy the cache owns. */
@@ -50,6 +50,7 @@ struct cached {
   sqlite3_stmt *stmt;
   char *sql;
   size_t len;
+  uint64_t hash;
 };
 
 struct handle {
@@ -114,6 +115,7 @@ struct statement {
    * it until `release` hands it to the cache. */
   char *sql;
   size_t len;
+  uint64_t hash;
   /* Its handle's `rules` as it was prepared or taken from the cache. */
   unsigned rules;
   /* Whether a step of this run has yielded a row: a BUSY after one is
@@ -1186,38 +1188,29 @@ static void forget_cached (struct handle *h) {
   h->cached = 0;
 }
 
-/* Whether a statement of `sql` may be kept: not a PRAGMA, some of which
- * act as they are prepared (`busy_timeout`, `cache_size`), not as they
- * step. */
-static bool keepable (const char *sql, size_t len) {
-  size_t i = 0;
-  while (i < len && (sql[i] == ' ' || sql[i] == '\t' || sql[i] == '\n' || sql[i] == '\r')) i++;
-  return !(len - i >= 6 && sqlite3_strnicmp(sql + i, "pragma", 6) == 0);
+/* A hash of `sql`, which the search of the kept statements compares before
+ * the text: one that is not kept is then told without reading the others. */
+static uint64_t sql_hash (const char *sql, size_t len) {
+  uint64_t hash = len, word = 0;
+  for (; len >= sizeof word; sql += sizeof word, len -= sizeof word) {
+    memcpy(&word, sql, sizeof word);
+    hash = (hash ^ word) * 0x9e3779b97f4a7c15u;
+    hash ^= hash >> 32;
+  }
+  word = 0;
+  memcpy(&word, sql, len);
+  hash = (hash ^ word) * 0x9e3779b97f4a7c15u;
+  return hash ^ (hash >> 32);
 }
 
-/* The statement `h` keeps for `sql`, taken out of the cache with its copy
- * of the SQL (`*kept`); NULL when it keeps none. */
-static sqlite3_stmt *take_cached (struct handle *h, const char *sql, size_t len, char **kept) {
+/* Where `h` keeps a statement of `sql`, whose length and hash `s` holds,
+ * or -1. */
+static int kept_at (const struct handle *h, const struct statement *s, const char *sql) {
   for (int i = h->cached - 1; i >= 0; i--) {
-    struct cached *c = &h->cache[i];
-    if (c->len == len && memcmp(c->sql, sql, len) == 0) {
-      sqlite3_stmt *stmt = c->stmt;
-      *kept = c->sql;
-      memmove(c, c + 1, (size_t)(h->cached - i - 1) * sizeof *c);
-      h->cached--;
-      return stmt;
-    }
+    const struct cached *c = &h->cache[i];
+    if (c->hash == s->hash && c->len == s->len && memcmp(c->sql, sql, s->len) == 0) return i;
   }
-  return NULL;
-}
-
-/* Whether `h` keeps a statement of `sql` already: a second, from two
- * runs of the same SQL at once, would only take a slot. */
-static bool kept_already (const struct handle *h, const char *sql, size_t len) {
-  for (int i = 0; i < h->cached; i++) {
-    if (h->cache[i].len == len && memcmp(h->cache[i].sql, sql, len) == 0) return true;
-  }
-  return false;
+  return -1;
 }
 
 /* Whether `sql` begins with the keyword PRAGMA, past spaces and
@@ -1262,6 +1255,7 @@ static int prepare_statement (lua_State *L, bool result, bool cached) {
   s->owner = NULL;
   s->sql = NULL;
   s->len = 0;
+  s->hash = 0;
   s->rowed = false;
   s->parkable = !is_pragma(sql, len);
   luaL_setmetatable(L, STATEMENT_TYPE);
@@ -1273,11 +1267,18 @@ static int prepare_statement (lua_State *L, bool result, bool cached) {
   s->db = h->db;
   s->rules = h->rules;
   /* A cached prepare keeps its SQL for `release`; the copy is made before
-   * SQLite is asked, so a failure to make it leaves nothing prepared. */
-  if (cached && keeps_statements(h) && keepable(sql, len)) {
-    s->stmt = take_cached(h, sql, len, &s->sql);
+   * SQLite is asked, so a failure to make it leaves nothing prepared. A
+   * PRAGMA is not kept: some act as they are prepared (`busy_timeout`,
+   * `cache_size`), not as they step. */
+  if (cached && keeps_statements(h) && s->parkable) {
     s->len = len;
-    if (s->stmt != NULL) {
+    s->hash = sql_hash(sql, len);
+    int kept = kept_at(h, s, sql);
+    if (kept >= 0) {
+      s->stmt = h->cache[kept].stmt;
+      s->sql = h->cache[kept].sql;
+      h->cached--;
+      memmove(&h->cache[kept], &h->cache[kept + 1], (size_t)(h->cached - kept) * sizeof h->cache[0]);
       /* Prepared before from this SQL, which held one statement then. */
       lua_pushvalue(L, statement_index);
       return 1;
@@ -2005,12 +2006,13 @@ static int statement_finalize (lua_State *L) {
  * back to its handle, rewound and with its bindings cleared, for the
  * same SQL to take again, the oldest the handle keeps finalized to make
  * room; any other is finalized. Releasing one already released or
- * finalized does nothing. */
+ * finalized does nothing. A second statement of SQL the handle keeps, from
+ * two runs of it at once, would only take a slot, and is finalized. */
 static int statement_release (lua_State *L) {
   struct statement *s = luaL_checkudata(L, 1, STATEMENT_TYPE);
   struct handle *h = s->owner;
   if (s->stmt == NULL || s->sql == NULL || h == NULL || h->db != s->db ||
-      !keeps_statements(h) || s->rules != h->rules || kept_already(h, s->sql, s->len)) {
+      !keeps_statements(h) || s->rules != h->rules || kept_at(h, s, s->sql) >= 0) {
     return statement_finalize(L);
   }
   begin_wait(h);
@@ -2029,6 +2031,7 @@ static int statement_release (lua_State *L) {
   h->cache[h->cached].stmt = s->stmt;
   h->cache[h->cached].sql = s->sql;
   h->cache[h->cached].len = s->len;
+  h->cache[h->cached].hash = s->hash;
   h->cached++;
   s->stmt = NULL;
   s->sql = NULL;
@@ -2165,6 +2168,7 @@ static int statement_rows_result (lua_State *L) {
 static int sqlite_disown (lua_State *L) {
   (void)L;
   disowned_times++;
+  cosmic_unix_disown();
   return 0;
 }
 

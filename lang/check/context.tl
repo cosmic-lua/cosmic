@@ -227,6 +227,8 @@ local record Tie
   ids: {integer}
   --- The lists the call may return.
   lists: {Alt}
+  --- The line of the test that left each list out, by the list's number: 0 where tests of several lines did.
+  ruled_out: mut {integer: integer}
 end
 
 --- What the body of a function gives the locals of the code around it that have no type yet, and what it was asked with.
@@ -263,6 +265,24 @@ local record Frame
   owner: string
   --- Whether a `return` returned a value where no return list is written: the function's type is then not what was meant.
   mut unsure: boolean
+  --- What each `return` walked so far gives, and those that give another number of values than the function declares:
+  --- [`lang.check.returned`] tells of both at the function's end.
+  returned: mut {Returning}
+  miscounted: mut {Miscounted}
+end
+
+--- A `return` of a function, and the lists of values it may give.
+local record Returning
+  at: Ast.Return
+  lists: {Types.Alt}
+end
+
+--- A `return_arity` that waits for the end of its function: the fix, and what is added after the return list it offers.
+local record Miscounted
+  at: Ast.Node
+  msg: string
+  fix: string
+  cut: string
 end
 
 --- What one `check` holds.
@@ -365,8 +385,9 @@ local record Ctx
   --- The calls whose one value was taken where they may return more, by id: `or` after one cuts the rest.
   spare: mut {integer: boolean}
   --- The calls of one function that is neither overloaded nor generic, by id: their lists are the function's own, whatever
-  --- their arguments are ([`Calls.dispatch`]).
-  plain_calls: mut {integer: boolean}
+  --- their arguments are ([`Calls.dispatch`]). Each has the errors told that may say a type is wrong
+  --- ([`Context.untrusted`]) before its arguments were checked.
+  plain_calls: mut {integer: integer}
   --- The offsets of the names the scope builder reported unknown, once asked for.
   mut unknown: {integer: boolean}?
   invalid: Type
@@ -495,6 +516,9 @@ local record Ctx
   --- The result columns of the row each local holds, by id: one given `db:one(sql)`, a `for` variable
   --- over a list [`Ctx.row_lists`] holds, or the parameter of the function given `db:map`.
   row_columns: mut {integer: {Sql.Column}}
+  --- The columns that the module tests for NULL (`row:null(3)`, `row:kind(3)`), whatever the row: a helper may test it under
+  --- another name. 0 stands for a column that is no literal. Made at the first read of a column that may be NULL.
+  mut null_tests: {integer: boolean}?
   --- The integer literal as written (`0`) that starts each local declared without a type, by binding: an `integer` the
   --- program may mean as a `number`.
   starts: mut {integer: string}
@@ -541,6 +565,7 @@ local record Context
   type Ranged = Ranged
   type BodyFills = BodyFills
   type Frame = Frame
+  type Returning = Returning
   type Ctx = Ctx
 end
 
@@ -554,8 +579,26 @@ function Context.quoted(s: string): string
 end
 local quoted = Context.quoted
 
+--- Whether the type `t` names `invalid` anywhere.
+function Context.names_invalid(t: Type): boolean
+  if t.tag == "invalid" then
+    return true
+  end
+  for _, part in ipairs(Types.parts(t)) do
+    if Context.names_invalid(part) then
+      return true
+    end
+  end
+  return false
+end
+
+--- `t` as a program writes it. A part that was refused where it is written, and so has no type, is `...`.
 function Context.show(ctx: Ctx, t: Type): string
-  return Types.display(t, ctx.binders, ctx.fn_names)
+  local text = Types.display(t, ctx.binders, ctx.fn_names)
+  if text:find("invalid", 1, true) ~= nil and Context.names_invalid(t) then
+    return (text:gsub("%f[%w_]invalid%f[^%w_]", "..."))
+  end
+  return text
 end
 local show = Context.show
 
@@ -668,7 +711,7 @@ function Context.path_key(ctx: Ctx, e: Ast.Exp): string?
   local at = peel(e)
   if (at.kind == "Name") then
     local id = at.binding
-    return id ~= nil and id_key(ctx, id) or nil -- checked: and_ternary
+    return if id ~= nil then id_key(ctx, id) else nil end
   elseif (at.kind == "Field") then
     local base = Context.path_key(ctx, at.object)
     return if base ~= nil then base .. "." .. at.name else nil end
@@ -685,7 +728,7 @@ function Context.dropped_by(ctx: Ctx, node: Ast.Node): Scopes.Place?
   local at = peel(node)
   if (at.kind == "Name") or (at.kind == "Field") then
     local key = path_key(ctx, at)
-    return key ~= nil and ctx.flow.gone[key] or nil -- checked: and_ternary
+    return if key ~= nil then ctx.flow.gone[key] else nil end
   end
   return nil
 end
@@ -874,6 +917,12 @@ function Context.nearest(name: string, names: {string}): string
     end
   end
   return found
+end
+
+--- How many errors are reported that may say a type is not what the program meant: those in the body of a function leave its
+--- type as it is written.
+function Context.untrusted(ctx: Ctx): integer
+  return #ctx.errors - ctx.body_errors
 end
 
 return Context

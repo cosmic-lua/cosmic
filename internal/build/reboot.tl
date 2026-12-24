@@ -557,7 +557,7 @@ local function into(handle: work.Handle, argv: {string}, settle: boolean): strin
     local moved = code_moved(handle)
     return not_built(handle, compile_trouble), moved
   end
-  -- The new checker goes on past a module it refuses, to tell every refusal; a tool is not written from a tree it refused,
+  -- The checker goes on past a module it refuses, to tell every refusal; a tool is not written from a tree it refused,
   -- unless it refused only files the tool carries none of ([`refusals.uncarried_only`]): tests, a root script, another app.
   local breaches = result.refused
   if refusals.uncarried_only(breaches, result.refusal_roots) then
@@ -1279,6 +1279,14 @@ function reboot.guard(handle: work.Handle, root: string,
   return reboot.rebuild_failed(root, argv, trouble, moved)
 end
 
+--- Whether the running tool, as `seen` has it, is known to be the own tool of `root` ([`tree.own_tool`]).
+function reboot.runs_own(root: string, seen?: reboot.Seen): boolean
+  local tool: string? = nil
+  if seen ~= nil then tool = seen.tool end
+  local own, _ = tree.own_tool(root, tool)
+  return own == true
+end
+
 --- What says which files the running tool is older than, for a process that serves others until it is replaced (a `cosmic
 --- lsp` that listens): a digest of `home`, the checkout it was built from ([`fresh_tool.checkout`]), as it stands
 --- ([`staged_state`]), by which the caller knows the files a rebuild failed on. Nil where the tool is the checkout's, which
@@ -1295,7 +1303,7 @@ function reboot.outdated(home: string, seen?: reboot.Seen): string?
   local standing, _ = reboot.standing(home, seen)
   if standing == nil or not standing.own then return nil end
   unchecked_trees[directory] = true
-  local tried, _ = work.try_open_remaking(home)
+  local tried, _ = work.try_open_remaking(home, reboot.runs_own(home, seen))
   if tried == nil then return nil end
   local handle = tried.handle
   if handle == nil then return nil end
@@ -1466,8 +1474,9 @@ end
 --- stale or not, reading what that run last committed, which a newer
 --- tool may have written. A database of another schema that another run
 --- may be using, holding its write lock or the checkout's rebuild lock,
---- is skipped so too, said as [`work.tell_other_schema`] says. Where the
---- locks are free, the check is as for any verb, a database of another
+--- is skipped so too, said as [`work.tell_other_schema`] says, as is one
+--- of a newer schema where the tool is not the tree's own. Where the
+--- locks are free, the check is otherwise as for any verb, a database of another
 --- schema made again as a build makes it ([`work.try_open_remaking`]).
 --- Nor does it wait for another run that holds the checkout's rebuild
 --- lock, a whole `cosmic test` run above all: where the tool is stale,
@@ -1559,7 +1568,7 @@ function reboot.stale_exit(argv: {string}, reads?: boolean, root?: string,
   end
   local handle: work.Handle
   if waits_for_none then
-    local tried, try_trouble = work.try_open_remaking(at)
+    local tried, try_trouble = work.try_open_remaking(at, reboot.runs_own(at, seen))
     if tried == nil then
       -- The checkout's database is not the project's to fail on.
       if away ~= nil then return nil end

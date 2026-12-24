@@ -928,7 +928,7 @@ function test_sandbox.rebind(plan: test_sandbox.Plan, from: string, scratch: str
   end
   local at: mut {string:string} = {}
   for path, inside in pairs(plan.at) do
-    at[path == from and scratch or path] = inside -- checked: and_ternary
+    at[if path == from then scratch else path end] = inside
   end
   local env: mut {string:string} = {}
   for name, value in pairs(plan.env) do

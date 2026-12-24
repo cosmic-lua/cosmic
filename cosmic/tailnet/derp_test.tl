@@ -589,6 +589,12 @@ local function test_connect_to_a_node_in_the_clear()
     assert(server.head:find("GET /derp HTTP/1.1\r\nHost: derp.invalid:" .. tostring(port) .. "\r", 1, true) == 1, server.head)
     local none, why = Derp.connect(node("none"), CLIENT, { http = true })
     assert(none == nil and why.message:find("both IPv4 and IPv6", 1, true) ~= nil, tostring(why))
+    -- A map is control's to write: a node it names no host for fails, and raises nothing.
+    local map = assert(DerpMap.decode('{"Regions":{"900":{"Nodes":[{"Name":"900b","IPv4":"127.0.0.1"}]}}}'))
+    for _, http in ipairs({ true, false }) do
+      local unnamed, why2 = Derp.connect(map.regions![900]!.nodes[1]!, CLIENT, { http = http })
+      assert(unnamed == nil and why2.message == "derp: node 900b names no host", tostring(why2))
+    end
     Test.raises(function()
       local _, _ = Derp.connect("http://127.0.0.1", CLIENT, { http = true })
     end, "opts.http")
