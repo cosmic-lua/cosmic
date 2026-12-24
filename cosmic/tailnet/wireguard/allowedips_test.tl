@@ -30,6 +30,17 @@ local function test_the_longest_prefix_routes()
   assert(t:lookup(address("2001:db8::1")) == nil)
 end
 
+local function test_a_closed_prefix_is_kept_from_a_wider_one()
+  local t = AllowedIps.new({ prefix("10.0.0.0/8") })
+  t:set("exit", { prefix("0.0.0.0/0") })
+  t:set("b", { prefix("10.0.0.2/32") })
+  assert(t:lookup(address("192.0.2.1")) == "exit")
+  assert(t:lookup(address("10.0.0.1")) == nil)
+  assert(t:lookup(address("10.0.0.2")) == "b")
+  t:remove("b")
+  assert(t:lookup(address("10.0.0.2")) == nil)
+end
+
 local function test_the_last_peer_to_set_a_prefix_holds_it()
   local t = AllowedIps.new()
   t:set("a", { prefix("10.0.0.0/8") })

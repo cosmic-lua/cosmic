@@ -11,7 +11,8 @@
 ---   `--socks5-server`), through which the test has Go dial the node
 ---   this test brings up, `cosmicnode`; its `tailscale serve` passes
 ---   port 81 to the unix socket `web.sock` of a directory this test sees,
----   beside its LocalAPI socket, `tailscaled.sock`;
+---   beside its LocalAPI socket, `tailscaled.sock`; it is an exit node,
+---   through which the test reaches `http://example.com/`;
 --- - `derppeer`, tagged `tag:ci`, which sends only over DERP
 ---   (`TS_DEBUG_ALWAYS_USE_DERP`), serves `text:hello from derppeer` at
 ---   port 80 and runs a SOCKS5 server too.
@@ -184,6 +185,28 @@ local function test_a_node_meets_headscale_and_go_peers()
     assert(user ~= "", "whois names no user")
     assert(heard == "hi", heard)
     assert(read_n(conn, 7) == "echo hi")
+    node:close()
+  end)
+end
+
+--- A Go peer carries the node to the internet once it is chosen: it looks
+--- `example.com` up, whose page comes through it, and the address alone
+--- serves as well. The other peer, which offers no way out, is refused.
+local function test_a_go_peer_is_an_exit_node()
+  local at = setup()
+  Poll.run(function()
+    local node = new_node(at, "exituser")
+    assert(node:up(Clock.seconds(60)))
+    local refused, why = node:use_exit_node("derppeer")
+    assert(refused == nil and why.message:find("is no exit node", 1, true) ~= nil, tostring(why))
+    assert(node:dial("example.com", 80, { timeout_ns = WAIT }) == nil)
+    assert(node:use_exit_node("gopeer"))
+    assert(#assert(node:status()).health == 0)
+    assert(#get(node, "example.com") > 0)
+    local conn <close> = assert(node:dial("example.com", 80, { timeout_ns = WAIT }))
+    local address = assert(assert(conn:peer()).host)
+    local again <close> = assert(node:dial(address, 80, { timeout_ns = WAIT }))
+    assert(#get_over(again, "example.com") > 0)
     node:close()
   end)
 end
