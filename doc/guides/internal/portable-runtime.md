@@ -5,7 +5,7 @@
 Cosmic ships one file that starts on every supported host. An ordinary release
 artifact contains a POSIX shell launcher, three release cores stored zstd
 compressed, the decoder stub that restores each, a manifest, a SQLite database,
-and a fixed trailer. A checked artifact adds one configuration-2 core for its
+a digest and a fixed trailer. A checked artifact adds one configuration-2 core for its
 build host, stored raw. This guide follows those bytes from
 the build graph to a running program. [The design](../../design.md) defines the
 format and trust rules; this guide explains where the implementation enforces
@@ -99,8 +99,8 @@ core's length and digest are its identity everywhere else, the cache entry's
 name among them. Unused manifest space is zero. A host-only boot, the checked
 core and a `cosmic build --host` program store their cores raw.
 
-[`artifact.program`] appends a projected database and fixed trailer to the shared
-prefix:
+[`artifact.program`] appends a projected database, a digest and a fixed trailer to
+the shared prefix:
 
 The regions appear in this order; their sizes are not to scale:
 
@@ -110,16 +110,26 @@ The regions appear in this order; their sizes are not to scale:
 | Aligned stored ranges | Hold each core's stored bytes (a zstd frame, or the raw core) and its decoder stub. |
 | 4 KiB manifest | Bind identities to stored offsets, lengths and digests, and to the cores they decode to. |
 | SQLite database | Hold the host-neutral module projection. |
+| SHA-256 digest | Name every byte ahead of it, so that damage to any part is found. |
 | Fixed trailer | Locate the manifest and database and bind the file size. |
 
 Manifest and trailer offsets are relative to the whole file. Integer range
 checks happen before addition. Stored ranges cannot overlap. Identities (target,
 configuration and kind) must be unique, and a compressed core needs a stub of
-its target. Version 1 artifacts, written by a release before this format, are
-refused by name: `artifact format version 1; this release reads version 2`.
+its target. Artifacts of versions 1 and 2, written by releases before this
+format, are refused by name: `artifact format version 2; this release reads version 3`.
 The database must begin with the SQLite header.
 [`core/portable.c`](../../../core/portable.c) checks these rules again before the
 runtime trusts a range.
+
+No start reads the digest. A start checks the core it runs against the manifest,
+and a hash of the whole file would cost more than the start does. So a program
+runs with damage to its database or to another system's core, and nothing says so.
+[`artifact.intact`] checks the digest for the verbs that copy a file or list what it
+holds: `cosmic pack` and `cosmic bom <file>` refuse a damaged one, with its
+name and `the file is damaged: its bytes do not match the digest it carries`. The
+digest finds damage, not intent: whoever can change the file can write its
+digest too.
 
 The running build receives a private capability for its validated artifact.
 [`internal.build.artifact.trusted_prefix`] reads the reusable prefix through that
@@ -193,7 +203,8 @@ it, into a private `.stub.*` file; checks its digest; sets mode 0500
 and runs it as `stub <descriptor> <offset> <stored length> <length>`, its
 output going to the staging file of the core. The stub ([`core/unzstd.c`])
 reads the range with `pread`, accepts one zstd frame that names its size and
-checksum, and never writes more than the length it is given. The launcher
+checksum, and writes nothing until the whole frame has been decoded and
+verified. The launcher
 reads its exit status (no pipeline hides it), removes the stub, and checks the
 staged core's digest as for a raw one. A stub that fails, writes
 the wrong bytes or cannot run (a `noexec` cache, which it names) stops the
@@ -389,7 +400,7 @@ are written. A library tree with no `cmd/<name>/main.tl` produces no executable.
 
 `cosmic build --host` writes a host program instead: the running core's exact
 bytes at the start of the file, zero-filled to the core alignment, one manifest
-entry naming that core at offset 0, the database, and a trailer whose magic is
+entry naming that core at offset 0, the database, the digest, and a trailer whose magic is
 `CosmicH1`. The kernel executes it directly. At startup the core finds its own
 trailer through its executable, checks the same structure the portable decoder
 does, and opens the database range; no launcher, cache, or private environment
@@ -594,6 +605,7 @@ manifest: names the running core
 ```
 
 [`artifact.host_only`]: ../../../internal/build/artifact.tl
+[`artifact.intact`]: ../../../internal/build/artifact.tl
 [`artifact.placeholder`]: ../../../internal/build/artifact.tl
 [`artifact.portable_prefix`]: ../../../internal/build/artifact.tl
 [`artifact.program`]: ../../../internal/build/artifact.tl

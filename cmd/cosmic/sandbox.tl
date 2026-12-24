@@ -286,6 +286,11 @@ local function table_of(parsed: Flags.Parsed): PolicyFields?, string
     grants[#grants + 1] = { loopback = address }
   end
   for _, name in ipairs(list("--env")) do
+    local variable = name:match("^([^=]*)=")
+    if variable ~= nil then
+      return nil, "--env takes a NAME, and passes on the value it has here: to give " ..
+        (if variable == "" then "one" else bare.shown(variable) end) .. " a value, write --set-env NAME=VALUE"
+    end
     grants[#grants + 1] = { env = name }
   end
   if #grants > 0 then policy.grants = grants end
