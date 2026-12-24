@@ -41,6 +41,8 @@ local record Step
   mut until_line: integer
 end
 
+local MARKS <const>: {string: string} = { n = "\n", t = "\t", r = "\r", a = "\a", f = "\f", v = "\v" }
+
 local class Reader
   command: Command
   text: string
@@ -92,6 +94,11 @@ local class Reader
           local more = self.text:match("^%^?%]?", self.at) or ""
           self.at = self.at + #more
           ch = ch .. more
+        elseif bracket and ch == "[" and self.text:find("^:%a+:%]", self.at) ~= nil then
+          -- The `]` of `[:space:]` ends the class and not the bracket.
+          local class = self.text:match("^:%a+:%]", self.at) or ""
+          self.at = self.at + #class
+          ch = ch .. class
         elseif ch == "]" then
           bracket = false
         end
@@ -162,8 +169,12 @@ local class Reader
           out[#out + 1] = { kind = "group", text = after }
         elseif after:find("^[LUElu]") ~= nil then
           out[#out + 1] = { kind = "case", text = after }
-        elseif after == "n" or after == "t" then
-          out[#out + 1] = { kind = "text", text = if after == "n" then "\n" else "\t" end }
+        elseif after == "x" and text:find("^%x", at) ~= nil then
+          local digits = text:match("^%x%x?", at) or ""
+          at = at + #digits
+          out[#out + 1] = { kind = "text", text = string.char(math.tointeger(tonumber(digits, 16)) or 0) }
+        elseif MARKS[after] ~= nil then
+          out[#out + 1] = { kind = "text", text = MARKS[after] or "" }
         else
           out[#out + 1] = { kind = "text", text = after }
         end
@@ -354,6 +365,30 @@ local class Reader
   end
 end
 
+--- What lines are printed to. A line that had no end is given one only where another follows it, as in the file it is of.
+local class Lines
+  output: Flow.Output
+  mark: string
+  mut open: boolean
+
+  --- Prints `text`, which holds its own ends.
+  function write(self, text: string)
+    if self.open then self.output:write(self.mark) end
+    self.open = false
+    self.output:write(text)
+  end
+
+  --- Prints the line `text`, with an end where `ended`.
+  function line(self, text: string, ended: boolean)
+    self:write(if ended then text .. self.mark else text end)
+    self.open = not ended
+  end
+end
+
+local function lines_to(output: Flow.Output, mark: string): Lines
+  return { output = output, mark = mark, open = false }
+end
+
 --- The lines of the files in turn, each known to be the last or not.
 local class Source
   next_input: function(): Commands.Input?
@@ -406,8 +441,9 @@ local record Machine
 end
 
 --- Runs `steps` over `source`, printing to `out`: the status that `q` gives.
-function Machine.run(command: Command, steps: {Step}, source: Source, out: Flow.Output, quiet: boolean, files: mut {string: Flow.Open}, name: string): integer, boolean
-  local hold = ""
+function Machine.run(command: Command, steps: {Step}, source: Source, out: Lines, quiet: boolean, files: mut {string: Lines}, name: string): integer, boolean
+  -- Whether a text had an end goes with it.
+  local hold, hold_ended = "", true
   local result: integer? = nil
   local space, ended = "", true
   local mark = source.mark
@@ -424,15 +460,14 @@ function Machine.run(command: Command, steps: {Step}, source: Source, out: Flow.
     end
     after = {}
   end
-  local function file(called: string): Flow.Output
+  local function file(called: string): Lines
     if called == "/dev/stdout" then return out end
-    if called == "/dev/stderr" then return command.err end
     local open = files[called]
     if open == nil then
-      open = command:create(called)
+      open = lines_to(if called == "/dev/stderr" then command.err else command:create(called).output! end, mark)
       files[called] = open
     end
-    return open!.output or out
+    return open!
   end
   local function hits(address: Address): boolean
     local pattern = address.pattern
@@ -518,8 +553,8 @@ function Machine.run(command: Command, steps: {Step}, source: Source, out: Flow.
     if not changed then return false end
     parts[#parts + 1] = space:sub(at)
     space = table.concat(parts)
-    if flags.prints then out:write(space .. mark) end
-    if flags.file ~= "" then file(flags.file):write(space .. "\n") end
+    if flags.prints then out:line(space, ended) end
+    if flags.file ~= "" then file(flags.file):line(space, ended) end
     return true
   end
 
@@ -551,7 +586,7 @@ function Machine.run(command: Command, steps: {Step}, source: Source, out: Flow.
       if kind == "s" then
         if substitute(step) then changed = true end
       elseif kind == "p" then
-        out:write(space .. mark)
+        out:line(space, ended)
       elseif kind == "d" then
         deleted = true
         break
@@ -564,17 +599,18 @@ function Machine.run(command: Command, steps: {Step}, source: Source, out: Flow.
         end
         break
       elseif kind == "P" then
-        out:write((space:match("^[^\n]*") or "") .. mark)
+        local stop = space:find("\n", 1, true)
+        if stop ~= nil then out:line(space:sub(1, stop - 1), true) else out:line(space, ended) end
       elseif kind == "n" or kind == "N" then
         if source.held == false then
           if kind == "n" or not quiet then
-            if not quiet then out:write(space .. (if ended then mark else "" end)) end
+            if not quiet then out:line(space, ended) end
           end
           follow()
           return result or 0, false
         end
         if kind == "n" then
-          if not quiet then out:write(space .. mark) end
+          if not quiet then out:line(space, ended) end
           follow()
         end
         local line, whole = source:take()
@@ -582,15 +618,16 @@ function Machine.run(command: Command, steps: {Step}, source: Source, out: Flow.
         space = if kind == "n" then text else space .. "\n" .. text end
         ended = whole
       elseif kind == "h" then
-        hold = space
+        hold, hold_ended = space, ended
       elseif kind == "H" then
-        hold = hold .. "\n" .. space
+        hold, hold_ended = hold .. "\n" .. space, ended
       elseif kind == "g" then
-        space = hold
+        space, ended = hold, hold_ended
       elseif kind == "G" then
-        space = space .. "\n" .. hold
+        space, ended = space .. "\n" .. hold, hold_ended
       elseif kind == "x" then
         space, hold = hold, space
+        ended, hold_ended = hold_ended, ended
       elseif kind == "=" then
         out:write(tostring(source.line) .. "\n")
       elseif kind == "F" then
@@ -610,7 +647,7 @@ function Machine.run(command: Command, steps: {Step}, source: Source, out: Flow.
         deleted = true
         break
       elseif kind == "w" then
-        file(step.text):write(space .. "\n")
+        file(step.text):line(space, ended)
       elseif kind == "y" then
         local map = step.map
         if map ~= nil then space = space:gsub("[^\x80-\xbf][\x80-\xbf]*", map) end
@@ -632,7 +669,7 @@ function Machine.run(command: Command, steps: {Step}, source: Source, out: Flow.
         -- Its steps follow.
       end
     end
-    if not deleted and not quiet then out:write(space .. (if ended then mark else "" end)) end
+    if not deleted and not quiet then out:line(space, ended) end
     follow()
     if result ~= nil then return result, true end
   end
@@ -677,12 +714,12 @@ local function sed(command: Command): integer
     local reader: Reader = { command = command, text = text, extended = options:has("E") or options:has("r"), at = 1, last_pattern = nil }
     return reader:script()
   end
-  local files: mut {string: Flow.Open} = {}
+  local files: mut {string: Lines} = {}
   local status = 0
+  local printed = lines_to(command.out, mark)
   local function finish()
     for _, open in pairs(files) do
-      if open.output ~= nil then open.output:flush() end
-      open:drop()
+      open.output:flush()
     end
   end
   if options:has("i") or options:has("s") then
@@ -698,7 +735,7 @@ local function sed(command: Command): integer
       source:pull()
       if not options:has("i") then
         local stopped = false
-        status, stopped = Machine.run(command, script(), source, command.out, quiet, files, name)
+        status, stopped = Machine.run(command, script(), source, printed, quiet, files, name)
         open:drop()
         if stopped then break end
         continue
@@ -709,13 +746,7 @@ local function sed(command: Command): integer
         return true
       end)
       local stopped = false
-      status, stopped = Machine.run(command, script(), source, output, quiet, files, name)
-      -- What `q` left unread stays in the file.
-      while stopped do
-        local line_left, whole = source:take()
-        if line_left == false then break end
-        output:write(line_left .. (if whole then mark else "" end))
-      end
+      status, stopped = Machine.run(command, script(), source, lines_to(output, mark), quiet, files, name)
       output:flush()
       open:drop()
       local path = command:path(name)
@@ -727,7 +758,9 @@ local function sed(command: Command): integer
       end
       local at = command:stat(name)
       local ok, why = Fs.write(path, table.concat(out), if at ~= nil then at.mode & 0xfff else nil end)
-      command:did(name, ok, why)
+      if command:did(name, ok, why) and at ~= nil then command:give(name, at) end
+      -- `q` ends the file there, and leaves those after it.
+      if stopped then break end
     end
     finish()
     return if status ~= 0 then status else command.status end
@@ -744,7 +777,7 @@ local function sed(command: Command): integer
     end
   end, input = nil, held = false, held_ended = false, line = 0, mark = mark }
   source:pull()
-  local result, _ = Machine.run(command, script(), source, command.out, quiet, files, names[1] or "-")
+  local result, _ = Machine.run(command, script(), source, printed, quiet, files, names[1] or "-")
   finish()
   return if result ~= 0 then result else command.status end
 end

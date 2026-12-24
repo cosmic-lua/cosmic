@@ -1,0 +1,299 @@
+--- Holds commands for files, `find` too, beside those of busybox: each command prints what stands under it.
+
+local Transcript = require("internal.shell.transcript")
+
+local function test_commands_for_files()
+  Transcript.holds([==[
+$ ls; ls -1 d; ls -a d; ls -d d; ls d a; ls -R; ls nope; echo $?; ls -F; ls -r; ls -S s d/f a; ls -A; ls -p
+a
+c
+d
+n
+s
+f
+g.txt
+.
+..
+f
+g.txt
+d
+a
+
+d:
+f
+g.txt
+.:
+a
+c
+d
+n
+s
+
+./d:
+f
+g.txt
+ls: nope: No such file or directory
+1
+a
+c
+d/
+n
+s
+s
+n
+d
+c
+a
+s
+a
+d/f
+a
+c
+d
+n
+s
+a
+c
+d/
+n
+s
+$ cp a b; cat b | head -1; cp -r d e; ls e; cp a n d; ls d; cp nope x; echo $?; cp d q; echo $?; cp -v a z; cp a d/; cp -r d d2/ ; ls d2; cp a a; echo $?
+one two
+f
+g.txt
+a
+f
+g.txt
+n
+cp: nope: No such file or directory
+1
+cp: `d` is a directory; -r copies one
+1
+'a' -> 'z'
+a
+f
+g.txt
+n
+cp: `a` and `a` are one file
+1
+$ mv a b; ls; mv b d; ls d; mv d dd; ls; mv nope x; echo $?; mv s n dd; ls dd; echo 1 > p; echo 2 > q; mv p q; cat q
+b
+c
+d
+n
+s
+b
+f
+g.txt
+c
+dd
+n
+s
+mv: nope: No such file or directory
+1
+b
+f
+g.txt
+n
+s
+1
+$ rm a; ls; rm d; echo $?; rm -r d; ls; rm nope; echo $?; rm -f nope; echo $?; rm -rf nope s; ls; rm -f; echo $?
+c
+d
+n
+s
+rm: `d` is a directory; -r removes one
+1
+c
+n
+s
+rm: nope: No such file or directory
+1
+0
+c
+n
+0
+$ mkdir x y; mkdir -p p/q/r; mkdir x; echo $?; mkdir u/v; echo $?; mkdir -m 700 m; stat -c %a m; rmdir x y; rmdir p; echo $?; rmdir -p p/q/r; ls
+mkdir: x: File exists
+1
+mkdir: u/v: No such file or directory
+1
+700
+rmdir: p: Directory not empty
+1
+a
+c
+d
+m
+n
+s
+$ ln -s a l; readlink l; cat l | head -1; ls -l l | cut -c1-10; ln a h; stat -c %h a; ln -s nope bad; cat bad; echo $?; ln -s a l; echo $?; ln -sf n l; readlink l; ln -s ../a d/up; cat d/up | head -1; readlink -f d/up; realpath d/../a; ls -F l
+a
+one two
+lrwxrwxrwx
+2
+cat: bad: No such file or directory
+1
+ln: l: File exists
+1
+n
+one two
+DIR/a
+DIR/a
+l@
+$ touch t; ls t; wc -c t; touch -d '2020-01-02 03:04:05' t; stat -c %Y t; touch -r t u; stat -c %y u | cut -c1-19; touch -c none; ls none; date -r t +%F; touch -t 202001020304.05 t; stat -c %Y t
+t
+0 t
+1577934245
+2020-01-02 03:04:05
+ls: none: No such file or directory
+2020-01-02
+1577934245
+$ chmod 600 a; stat -c %a a; chmod u+x,g+r a; stat -c %a a; chmod go= a; stat -c %A a; chmod a+r a; stat -c %a a; chmod -R 700 d; stat -c '%a %n' d/f; chmod =r a; stat -c %a a; chmod zz a; echo $?; ls -l a | cut -c1-10
+600
+740
+-rwx------
+744
+700 d/f
+444
+chmod: `zz` is no mode; write 755, u+x or go-w
+1
+-r--r--r--
+$ basename /a/b.c; basename /a/b.c .c; basename a/; dirname /a/b/c; dirname a; dirname /a; dirname a/b/; basename /; dirname /
+b.c
+b
+a
+/a/b
+.
+/
+a
+/
+/
+$ stat -c '%n %s %F' a; du -s nope 2>/dev/null; echo $?; mktemp -u | wc -l; x=$(mktemp); test -f $x && echo f; rm $x; x=$(mktemp -d); test -d $x && echo d; rmdir $x; mktemp ab.XXXXXX | cut -c1-3
+a 36 regular file
+1
+1
+f
+d
+ab.
+$ truncate -s 5 a; wc -c a; truncate -s 1k z; wc -c z; install -m 644 n nn; stat -c %a nn; install -d i/j; ls i; install -D n k/l/m; cat k/l/m | wc -l
+5 a
+1024 z
+644
+j
+4
+$ find . | sort; find d -type f | sort; find . -name '*.txt'; find . -maxdepth 1 -type f | sort; find . -name d -prune -o -print | sort; find d -mindepth 1 | sort; find nope; echo $?
+.
+./a
+./c
+./d
+./d/f
+./d/g.txt
+./n
+./s
+d/f
+d/g.txt
+./d/g.txt
+./a
+./c
+./n
+./s
+.
+./a
+./c
+./n
+./s
+d/f
+d/g.txt
+find: nope: No such file or directory
+1
+$ find d -type f -exec echo got {} \; | sort; find d -type f -exec echo all {} + | wc -l; find . -empty; touch e; mkdir ee; find . -empty | sort; find . -size +30c -type f | sort; find . ! -type d -a \( -name a -o -name c \) | sort
+got d/f
+got d/g.txt
+1
+./e
+./ee
+./a
+./s
+./a
+./c
+$ touch -d '2001-01-01' old; find . -mtime +10; find . -newer old -type f | wc -l; find . -name old -delete; ls; find d -delete; ls -d d; find . -type f -print0 | tr '\0' '\n' | sort; find . -iname A; find . -path './a'; find a c; chmod 700 a; find . -perm 700 -type f; find . -perm -100 -type f
+./old
+6
+a
+c
+d
+n
+s
+ls: d: No such file or directory
+./a
+./c
+./n
+./s
+./a
+./a
+a
+c
+./a
+./a
+$ find . -type f -exec grep -l one {} \; ; find . -name '*' -type f | xargs wc -l | tail -1; find . -type f -exec false \; -print; find -name a; find . -type d -exec test -f {}/f \; -print; find . -name a -quit; find . -zzz; echo $?
+./a
+33 total
+./a
+./d
+find: no test `-zzz`
+1
+]==], Transcript.FILES)
+end
+
+local function test_edges_of_the_file_commands()
+  Transcript.holds([==[
+$ ln -f a a; cp -lf a a; cp -sf a a; head -1 a; ln -s a l; cp -P l a; head -1 a; cp l a; head -1 a; cp -a l m; readlink m
+ln: `a` and `a` are one file
+cp: `a` and `a` are one file
+cp: `a` and `a` are one file
+one two
+cp: `l` and `a` are one file
+one two
+cp: `l` and `a` are one file
+one two
+a
+$ mkdir e; echo old > e/f; mv -T d e; echo $?; mv a nope/x; mv a a; ls; mkdir g; mv -T d g; ls g
+mv: d to e: Directory not empty
+1
+mv: a to nope/x: No such file or directory
+mv: `a` and `a` are one file
+a
+c
+d
+e
+n
+s
+f
+g.txt
+$ install nope b; install a a; head -1 a; install -m 600 a b; stat -c %a b
+install: nope: No such file or directory
+install: `a` and `a` are one file
+one two
+600
+$ cp -r d d/x; ls d; cp -r d h; ls h; ln -s nope q; readlink -f q | wc -l; realpath q/x; echo $?
+cp: a directory cannot be copied into itself, `d/x`
+f
+g.txt
+f
+g.txt
+1
+realpath: q/x: No such file or directory
+1
+$ find d -xdev -type f | sort; cd d; find . -name f -execdir echo {} \;; find . -name f -execdir ls {} +; find . -name nope -o -name f -print; find . -type f -delete; ls
+d/f
+d/g.txt
+./f
+find: -execdir takes one file at a time; end it with \;
+./f
+$ touch -d 2001-01-01 d/f; cp -u a d/f; head -1 d/f; mktemp -u --suffix=.c aXXXX | wc -c; chmod -R u+x d; stat -c %a d/f
+one two
+8
+744
+]==], Transcript.FILES)
+end

@@ -83,6 +83,25 @@ local class Input
     return true
   end
 
+  --- Takes at least `count` bytes more from the source, and keeps them behind what is held; false once there is none.
+  function grow(self, count: integer): boolean
+    local parts: mut {string} = { self.held:sub(self.at) }
+    local size = 0
+    while size < count and not self.ended do
+      local text, why = self.fill()
+      if text == nil then give_up(why) end
+      if text == false then
+        self.ended = true
+      else
+        parts[#parts + 1] = text
+        size = size + #text
+      end
+    end
+    self.held = table.concat(parts)
+    self.at = 1
+    return size > 0
+  end
+
   --- Whatever comes next, or false at the end.
   function read(self): string | false
     while self.at > #self.held do
@@ -138,6 +157,13 @@ local class Input
     end
   end
 
+  --- Gives back `text`, which was taken last, to whoever reads next.
+  function back(self, text: string)
+    if text == "" then return end
+    self.held = text .. self.held:sub(self.at)
+    self.at = 1
+  end
+
   --- The next line without its end, and whether it had one; false at the end.
   function line(self): string | false, boolean
     return self:upto("\n")
@@ -169,7 +195,10 @@ local class Open
 
   function drop(self)
     self.users = self.users - 1
-    if self.users == 0 and self.release ~= nil then self.release() end
+    if self.users > 0 or self.release == nil then return end
+    self.release()
+    -- What was read ahead of it is of no use to anyone.
+    if self.input ~= nil then self.input.held, self.input.at = "", 1 end
   end
 end
 
@@ -241,6 +270,10 @@ function Flow.read_file(read: function(integer): (string | false) | (nil, Failur
   return Flow.reader(Flow.input(function(): (string | false) | (nil, Failure) return read(ROOM) end), fd, release)
 end
 
+local function unread_pipe(): nil, Failure
+  return nil, Failure.closed("nothing reads this pipe")
+end
+
 --- The two ends of a new pipe. One that writes waits while it is full, and one that reads while it is empty.
 function Flow.pipe(): Flow.Pipe
   local parts: mut {string} = {}
@@ -264,7 +297,7 @@ function Flow.pipe(): Flow.Pipe
       local ok, why = gone:wait()
       if ok == nil then return nil, why end
     end
-    if unread then return nil, Failure.closed("nothing reads this pipe") end
+    if unread then return unread_pipe() end
     parts[#parts + 1] = text
     size = size + #text
     come:notify_all()

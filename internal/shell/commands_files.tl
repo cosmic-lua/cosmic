@@ -6,6 +6,7 @@ local Commands = require("internal.shell.command")
 local Failure = require("cosmic.failure")
 local Flow = require("internal.shell.flow")
 local Fs = require("cosmic.fs")
+local Machine = require("internal.shell.machine")
 local Owners = require("internal.shell.owners")
 local Rand = require("cosmic.rand")
 local When = require("internal.shell.when")
@@ -20,11 +21,6 @@ local function told(ok: boolean, errno?: integer): (true) | (nil, Failure)
   return nil, Failure.system(errno or 0)
 end
 
-local function join(dir: string, name: string): string
-  if dir == "" then return name end
-  return if dir:sub(-1) == "/" then dir .. name else dir .. "/" .. name end
-end
-
 --- The name without the slashes at its end.
 local function bare(name: string): string
   local text = name:gsub("/+$", "")
@@ -37,32 +33,24 @@ local function parent(name: string): string
   return if dir == "" then "/" else bare(dir) end
 end
 
---- The names in the directory at `path`, in order, or nil, having said why.
-local function names_in(command: Command, name: string): {string}?
-  local names, why = Fs.list(command:path(name))
-  if names == nil then
-    command:fail(name .. ": " .. why.message)
-    return nil
-  end
-  return names
-end
-
 local function same(a: sys.Stat, b: sys.Stat): boolean
   return a.dev == b.dev and a.ino == b.ino and a.ino ~= 0
 end
 
 --- The permission bits that `text` gives a file whose bits are `was`; nil where it is no mode.
 local function mode_of(text: string, was: integer, dir: boolean): integer?
-  if text:find("^[0-7]+$") ~= nil then return (math.tointeger(tonumber(text, 8)) or 0) & 0xfff end
+  if text:find("^[0-7]+$") ~= nil then
+    local bits = (math.tointeger(tonumber(text, 8)) or 0) & 0xfff
+    -- A directory stays one whose files take its group, unless five digits say otherwise.
+    return if dir and #text <= 4 then bits | (was & 0xc00) else bits end
+  end
   local mode = was & 0xfff
   for clause in (text .. ","):gmatch("([^,]*),") do
     local who, rest = clause:match("^([ugoa]*)([-+=].*)$")
     if who == nil or rest == nil then return nil end
     local mask = 0
     if who == "" then
-      local now = sys.umask(0)
-      local _ = sys.umask(now)
-      mask = ~now & 0x1ff
+      mask = ~Machine.umask() & 0x1ff
       who = "ugo"
     else
       mask = 0x1ff
@@ -207,7 +195,7 @@ local function ls(command: Command): integer
     if width ~= nil then name = name:gsub("%c", "?") end
     local after = ""
     local color = COLORS[at.kind] or ""
-    local program = at.kind == "file" and (at.mode & 0x49) ~= 0 and command.host:get("COSMIC_SHELL_PAGE") == nil
+    local program = at.kind == "file" and (at.mode & 0x49) ~= 0 and not Machine.in_page()
     if program then color = COLORS["program"] or "" end
     if options:has("F") or options:has("p") then
       if at.kind == "dir" then
@@ -229,7 +217,7 @@ local function ls(command: Command): integer
       local near = math.abs(now - ns) < 15778476000000000
       before[#before + 1] = When.format(ns, if near then "%b %e %H:%M" else "%b %e  %Y" end, zone)
       if at.kind == "link" then
-        local to, _ = Fs.readlink(command:path(join(place, one.name)))
+        local to, _ = Fs.readlink(command:path(command:join(place, one.name)))
         after = " -> " .. (to or "?")
       end
     end
@@ -292,7 +280,7 @@ local function ls(command: Command): integer
 
   local first = true
   local function listed(name: string, header: boolean)
-    local names = names_in(command, name)
+    local names = command:names(name)
     if names == nil then return end
     if header then
       command.out:write((if first then "" else "\n" end) .. name .. ":\n")
@@ -301,14 +289,14 @@ local function ls(command: Command): integer
     local list: mut {Listed} = {}
     if options:has("a") then
       for _, one in ipairs({ ".", ".." }) do
-        local at = stat(join(name, one), false)
+        local at = stat(command:join(name, one), false)
         if at ~= nil then list[#list + 1] = { name = one, at = at } end
       end
     end
     local total = 0
     for _, one in ipairs(names) do
       if hidden or one:sub(1, 1) ~= "." then
-        local at = stat(join(name, one), false)
+        local at = stat(command:join(name, one), false)
         if at ~= nil then
           list[#list + 1] = { name = one, at = at }
           total = total + ((at.size + 4095) // 4096) * 4
@@ -322,7 +310,7 @@ local function ls(command: Command): integer
     if options:has("R") then
       for _, one in ipairs(list) do
         if one.at.kind == "dir" and one.name ~= "." and one.name ~= ".." then
-          listed(join(name, one.name), true)
+          listed(command:join(name, one.name), true)
         end
       end
     end
@@ -407,6 +395,12 @@ local function keep(command: Command, to: string, at: sys.Stat)
   local _, _, _ = sys.utimensat(path, at.atime, at.atime_ns, at.mtime, at.mtime_ns)
 end
 
+--- The directory above `path`, which is one, through links as the system goes.
+local function parent_of(path: string): string
+  local real, _ = sys.realpath(path)
+  return parent(real or path)
+end
+
 local function copy(command: Command, from: string, to: string, how: Copying, within: {sys.Stat}): boolean
   Flow.breathe()
   local at = command:stat(from, how.links)
@@ -415,7 +409,14 @@ local function copy(command: Command, from: string, to: string, how: Copying, wi
     return false
   end
   local there = command:stat(to)
-  if there ~= nil and same(at, there) and how.instead == "" then
+  if there ~= nil and same(at, there) and how.instead == "" and at.kind ~= "link" then
+    command:fail("`" .. from .. "` and `" .. to .. "` are one file")
+    return false
+  end
+  local entry = command:stat(to, true)
+  local source = command:stat(from)
+  if entry ~= nil and source ~= nil and same(source, entry) and (how.instead ~= "" or at.kind == "link") then
+    -- To put a link there would be to lose the only file.
     command:fail("`" .. from .. "` and `" .. to .. "` are one file")
     return false
   end
@@ -426,9 +427,22 @@ local function copy(command: Command, from: string, to: string, how: Copying, wi
       return false
     end
     for _, one in ipairs(within) do
-      if there ~= nil and same(one, there) then
-        command:fail("a directory cannot be copied into itself, `" .. to .. "`")
+      if same(one, at) then
+        command:fail("`" .. from .. "` leads back to a directory it is in")
         return false
+      end
+    end
+    if #within == 0 then
+      -- The nearest directory above the target that is there, and all above it.
+      local above = command:path(to)
+      while true do
+        local one, _ = Fs.stat(above)
+        if one ~= nil and same(one, at) then
+          command:fail("a directory cannot be copied into itself, `" .. to .. "`")
+          return false
+        end
+        if above == "/" or above == "" or above == "." then break end
+        above = if one ~= nil then parent_of(above) else parent(above) end
       end
     end
     local made = false
@@ -441,29 +455,23 @@ local function copy(command: Command, from: string, to: string, how: Copying, wi
       command:fail("`" .. to .. "` is no directory")
       return false
     end
-    local names = names_in(command, from)
+    local names = command:names(from)
     if names == nil then return false end
     local inner: mut {sys.Stat} = {}
     for _, one in ipairs(within) do
       inner[#inner + 1] = one
     end
-    local new = command:stat(to)
-    if made and new ~= nil then inner[#inner + 1] = new end
     inner[#inner + 1] = at
     local all = true
     for _, name in ipairs(names) do
-      -- A copy made in what is copied is no part of it.
-      local one = command:stat(join(from, name), true)
-      if not (made and one ~= nil and new ~= nil and same(one, new)) then
-        if not copy(command, join(from, name), join(to, name), how, inner) then all = false end
+      if not copy(command, command:join(from, name), command:join(to, name), how, inner) then
+        all = false
       end
     end
     if how.keeps then
       keep(command, to, at)
     elseif made then
-      local mask = sys.umask(0)
-      local _ = sys.umask(mask)
-      local _, _, _ = sys.chmod(command:path(to), at.mode & 0x1ff & ~mask)
+      local _, _, _ = sys.chmod(command:path(to), at.mode & 0x1ff & ~Machine.umask())
     end
     return all
   end
@@ -543,16 +551,35 @@ local function cp(command: Command): integer
     instead = if options:has("l") then "l" elseif options:has("s") then "s" else "" end,
   }
   for _, from in ipairs(froms) do
-    copy(command, from, if into then join(to, command:base(from)) else to end, how, {})
+    copy(command, from, if into then command:join(to, command:base(from)) else to end, how, {})
   end
   return command.status
+end
+
+--- Whether `a` was changed when `b` was or later.
+local function not_older(a: sys.Stat, b: sys.Stat): boolean
+  return a.mtime > b.mtime or (a.mtime == b.mtime and a.mtime_ns >= b.mtime_ns)
+end
+
+--- Makes room at `to`, where `there` is, for `at` from another file system, by the rules of `rename`.
+local function make_room(command: Command, to: string, there: sys.Stat, at: sys.Stat): (true) | (nil, Failure)
+  local path = command:path(to)
+  if there.kind == "dir" and at.kind ~= "dir" then return nil, Failure.system(sys.EISDIR) end
+  if there.kind ~= "dir" and at.kind == "dir" then return nil, Failure.system(sys.ENOTDIR) end
+  local done, _, errno: boolean, string?, integer? = false, nil, nil
+  if there.kind == "dir" then
+    done, _, errno = sys.rmdir(path)
+  else
+    done, _, errno = sys.unlink(path)
+  end
+  return told(done, errno)
 end
 
 local function mv(command: Command): integer
   local options = command:options("finuvTt:", { force = "f", interactive = "i", ["no-clobber"] = "n", update = "u", verbose = "v", ["target-directory"] = "t", ["no-target-directory"] = "T" })
   local froms, target, into = targets(command, options)
   for _, from in ipairs(froms) do
-    local to = if into then join(target, command:base(from)) else target end
+    local to = if into then command:join(target, command:base(from)) else target end
     local at = command:stat(from, true)
     local there = command:stat(to, true)
     if at == nil then
@@ -561,7 +588,7 @@ local function mv(command: Command): integer
       command:fail("`" .. from .. "` and `" .. to .. "` are one file")
     elseif there ~= nil and options:has("n") then
       -- It stays.
-    elseif there ~= nil and options:has("u") and there.mtime >= at.mtime then
+    elseif there ~= nil and options:has("u") and not_older(there, at) then
       -- It is as new.
     elseif there ~= nil and options:has("i") and not command:agreed("overwrite `" .. to .. "`?") then
       -- The person said no.
@@ -570,10 +597,9 @@ local function mv(command: Command): integer
       if not done and errno == sys.EXDEV then
         -- Another file system takes a copy.
         local how: Copying = { keeps = true, links = true, tree = true, force = true, asks = false, never = false, newer = false, says = false, instead = "" }
-        if there ~= nil and there.kind ~= "dir" then
-          local _, _, _ = sys.unlink(command:path(to))
-        end
-        done = copy(command, from, to, how, {})
+        local room, full: true?, Failure? = true, nil
+        if there ~= nil then room, full = make_room(command, to, there, at) end
+        done = command:did(to, room, full) and copy(command, from, to, how, {})
         if done then
           local gone, why = Fs.remove_tree(command:path(from))
           done = command:did(from, gone, why)
@@ -620,9 +646,9 @@ local function rm(command: Command): integer
     end
     if tree then
       if asks and not command:agreed("go into `" .. name .. "`?") then return end
-      for _, one in ipairs(names_in(command, name) or {}) do
-        local inner = command:stat(join(name, one), true)
-        if inner ~= nil then remove(join(name, one), inner) end
+      for _, one in ipairs(command:names(name) or {}) do
+        local inner = command:stat(command:join(name, one), true)
+        if inner ~= nil then remove(command:join(name, one), inner) end
       end
       if asks and not command:agreed("remove the directory `" .. name .. "`?") then return end
     end
@@ -700,7 +726,21 @@ local function touch(command: Command): integer
   local options = command:options("cahmd:r:t:", { ["no-create"] = "c", date = "d", reference = "r", ["no-dereference"] = "h" })
   if #options.words == 0 then command:misused("name a file") end
   local at = Clock.now_ns()
-  local text = options.values["d"] or options.values["t"]
+  local text = options.values["d"]
+  local stamp = options.values["t"]
+  if stamp ~= nil then
+    -- [[CC]YY]MMDDhhmm[.ss]
+    local head, rest, second = stamp:match("^(%d*)(%d%d%d%d%d%d%d%d)%.?(%d*)$")
+    if head == nil or rest == nil or (#head ~= 0 and #head ~= 2 and #head ~= 4) then
+      command:misused("`" .. stamp .. "` is no time for -t; write [[CC]YY]MMDDhhmm[.ss]")
+    end
+    local year = head
+    if #head == 2 then year = (if head >= "69" then "19" else "20" end) .. head end
+    if #head == 0 then
+      year = When.format(Clock.now_ns(), "%Y", When.zone(command.host:get("TZ")))
+    end
+    text = (year .. "-" .. rest):gsub("(%d%d)(%d%d)(%d%d)(%d%d)$", "%1-%2 %3:%4") .. (if second ~= nil and second ~= "" then ":" .. second else "" end)
+  end
   local like = options.values["r"]
   if text ~= nil then
     local parsed, why = When.parse(text, When.zone(command.host:get("TZ")))
@@ -717,6 +757,12 @@ local function touch(command: Command): integer
   local all = options:has("a") == options:has("m")
   for _, name in ipairs(options.words) do
     local path = command:path(name)
+    -- With -h it is the link that is touched, and it is never made.
+    local link = if options:has("h") then command:stat(name, true) else nil end
+    if link ~= nil and link.kind == "link" then
+      command:fail(name .. ": this system's cosmic sets no times of a link")
+      continue
+    end
     if command:stat(name) == nil then
       if options:has("c") then continue end
       local fd, _, errno = sys.open(path, sys.O_WRONLY | sys.O_CREAT, 0x1b6)
@@ -737,6 +783,7 @@ end
 
 local function ln(command: Command): integer
   local options = command:options("sfnviTrt:", { symbolic = "s", force = "f", ["no-dereference"] = "n", verbose = "v", ["target-directory"] = "t", ["no-target-directory"] = "T", relative = "r" })
+  if Machine.in_wasm() then command:stop("this system has no links; `cp` makes a copy") end
   local words = options.words
   local froms, target, into: {string}, string, boolean
   if #words == 1 and options.values["t"] == nil then
@@ -747,9 +794,14 @@ local function ln(command: Command): integer
     if options:has("n") and there ~= nil and there.kind == "link" then into = false end
   end
   for _, from in ipairs(froms) do
-    local to = if into then join(target, command:base(from)) else target end
+    local to = if into then command:join(target, command:base(from)) else target end
     local path = command:path(to)
-    if command:stat(to, true) ~= nil then
+    local there, source = command:stat(to, true), command:stat(from)
+    if there ~= nil then
+      if source ~= nil and same(there, source) then
+        command:fail("`" .. from .. "` and `" .. to .. "` are one file")
+        continue
+      end
       if options:has("f") or (options:has("i") and command:agreed("replace `" .. to .. "`?")) then
         local _, _, _ = sys.unlink(path)
       end
@@ -781,8 +833,8 @@ local function under(command: Command, name: string, each: function(string, sys.
     return
   end
   if at.kind == "dir" then
-    for _, one in ipairs(names_in(command, name) or {}) do
-      under(command, join(name, one), each)
+    for _, one in ipairs(command:names(name) or {}) do
+      under(command, command:join(name, one), each)
     end
   end
   Flow.breathe()
@@ -790,6 +842,9 @@ local function under(command: Command, name: string, each: function(string, sys.
 end
 
 local function chmod(command: Command): integer
+  if Machine.in_wasm() then
+    command:stop("files have no modes on this system; a script runs without one")
+  end
   local args: mut {string} = {}
   local tree, says = false, false
   for i, word in ipairs(command.args) do
@@ -833,6 +888,7 @@ end
 
 local function owner(only_group: boolean): function(Command): integer
   return function(command: Command): integer
+    if Machine.in_wasm() then command:stop("files have no owners on this system") end
     local options = command:options("Rhvcf", { recursive = "R", ["no-dereference"] = "h" })
     local words: mut {string} = Commands.after(options.words, 0)
     local text = table.remove(words, 1)
@@ -912,11 +968,11 @@ local function stat(command: Command): integer
 end
 
 local function mktemp(command: Command): integer
-  local options = command:options("dqup:t", { directory = "d", ["dry-run"] = "u", quiet = "q", tmpdir = "p", suffix = "t" })
+  local options = command:options("dqup:t\1:", { directory = "d", ["dry-run"] = "u", quiet = "q", tmpdir = "p", suffix = "\1" })
   local host = command.host
   local template = options.words[1]
   local dir = options.values["p"] or (if options:has("t") or template == nil then host:get("TMPDIR") or "/tmp" else nil end)
-  local name = template or "tmp.XXXXXX"
+  local name = (template or "tmp.XXXXXX") .. (options.values["\1"] or "")
   local head, marks, tail = name:match("^(.-)(XXX+)([^X/]*)$")
   if head == nil or marks == nil or tail == nil then
     command:stop("`" .. name .. "` needs XXXXXX in its last part")
@@ -928,7 +984,7 @@ local function mktemp(command: Command): integer
       return letters:sub(at, at)
     end)
     local file = head .. made .. tail
-    if dir ~= nil then file = join(dir, file) end
+    if dir ~= nil then file = command:join(dir, file) end
     local path = command:path(file)
     local ok, why: true?, Failure? = nil, nil
     if options:has("u") then
@@ -955,12 +1011,18 @@ local function mktemp(command: Command): integer
 end
 
 --- The path of `name` with no link in it; nil where a part of it is missing, but for the last where `last` is false.
-local function resolved(command: Command, name: string, last: boolean): string?
+local function resolved(command: Command, name: string, last: boolean, links?: integer): string?
   local path, _ = sys.realpath(command:path(name))
   if path ~= nil or last then return path end
+  -- A link to nothing leads to where that would be.
+  local to, _ = Fs.readlink(command:path(name))
+  if to ~= nil then
+    if (links or 0) >= 40 then return nil end
+    return resolved(command, if to:sub(1, 1) == "/" then to else command:join(parent(name), to) end, last, (links or 0) + 1)
+  end
   local dir, _ = sys.realpath(command:path(parent(name)))
   if dir == nil then return nil end
-  return join(dir, command:base(name))
+  return command:join(dir, command:base(name))
 end
 
 local function realpath(command: Command): integer
@@ -1030,6 +1092,8 @@ local function install(command: Command): integer
   local mode = mode_of(text, 0, options:has("d"))
   if mode == nil then command:stop("`" .. text .. "` is no mode") end
   local function finish(name: string)
+    -- Where files have no modes, `install` still puts them in their place.
+    if Machine.in_wasm() then return end
     local ok, why = Fs.chmod(command:path(name), mode)
     command:did(name, ok, why)
     local user, group = options.values["o"], options.values["g"]
@@ -1058,8 +1122,21 @@ local function install(command: Command): integer
   local froms, target, into = targets(command, options)
   local how: Copying = { keeps = options:has("p"), links = false, tree = false, force = true, asks = false, never = false, newer = false, says = options:has("v"), instead = "" }
   for _, from in ipairs(froms) do
-    local to = if into then join(target, command:base(from)) else target end
-    local _, _, _ = sys.unlink(command:path(to))
+    local to = if into then command:join(target, command:base(from)) else target end
+    local at, there = command:stat(from), command:stat(to, true)
+    -- What cannot be copied takes nothing's place.
+    if at ~= nil and at.kind == "file" and there ~= nil and there.kind ~= "dir" then
+      if same(at, there) then
+        command:fail("`" .. from .. "` and `" .. to .. "` are one file")
+        continue
+      end
+      local readable, _, errno = sys.access(command:path(from), sys.R_OK)
+      if not readable then
+        command:fail(from .. ": " .. sys.errno_message(errno))
+        continue
+      end
+      local _, _, _ = sys.unlink(command:path(to))
+    end
     if copy(command, from, to, how, {}) then finish(to) end
   end
   return command.status
@@ -1089,8 +1166,8 @@ local function du(command: Command): integer
     Flow.breathe()
     local size = if options:has("b") then at.size elseif at.kind == "file" then ((at.size + 4095) // 4096) * 4096 elseif at.kind == "dir" then 4096 else 0 end
     if at.kind == "dir" then
-      for _, one in ipairs(names_in(command, name) or {}) do
-        size = size + measure(join(name, one), depth + 1)
+      for _, one in ipairs(command:names(name) or {}) do
+        size = size + measure(command:join(name, one), depth + 1)
       end
     end
     if depth <= most and (at.kind == "dir" or depth == 0 or options:has("a")) then
@@ -1114,17 +1191,17 @@ local function tree(command: Command): integer
   local dirs, files = 0, 0
   local function walk(name: string, before: string, depth: integer)
     local names: mut {string} = {}
-    for _, one in ipairs(names_in(command, name) or {}) do
-      if (options:has("a") or one:sub(1, 1) ~= ".") and (not options:has("d") or command:is_dir(join(name, one))) then
+    for _, one in ipairs(command:names(name) or {}) do
+      if (options:has("a") or one:sub(1, 1) ~= ".") and (not options:has("d") or command:is_dir(command:join(name, one))) then
         names[#names + 1] = one
       end
     end
     for i, one in ipairs(names) do
       local last = i == #names
-      local at = command:stat(join(name, one), true)
+      local at = command:stat(command:join(name, one), true)
       local more = ""
       if at ~= nil and at.kind == "link" then
-        local to, _ = Fs.readlink(command:path(join(name, one)))
+        local to, _ = Fs.readlink(command:path(command:join(name, one)))
         more = " -> " .. (to or "?")
       end
       command.out:write(before .. (if last then "└── " else "├── " end) .. one .. more .. "\n")
@@ -1132,7 +1209,7 @@ local function tree(command: Command): integer
       if at ~= nil and at.kind == "dir" then
         dirs = dirs + 1
         if depth < most then
-          walk(join(name, one), before .. (if last then "    " else "│   " end), depth + 1)
+          walk(command:join(name, one), before .. (if last then "    " else "│   " end), depth + 1)
         end
       else
         files = files + 1
@@ -1197,6 +1274,9 @@ local Files: Commands.Applets = {
   du = { usage = "[-sahkmbc] [-d DEPTH] [FILE]...", about = "how much files take", run = du },
   tree = { usage = "[-ad] [-L DEPTH] [DIR]...", about = "show directories as a tree", run = tree },
   mkfifo = { usage = "NAME...", about = "make named pipes", run = function(command: Command): integer
+    if Machine.in_wasm() then
+      command:stop("this system has no named pipes; `|` joins two commands")
+    end
     for _, name in ipairs(command:options("").words) do
       local done, _, errno = sys.mkfifo(command:path(name), 0x1b6)
       local ok, why = told(done, errno)

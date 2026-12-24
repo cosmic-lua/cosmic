@@ -146,6 +146,10 @@ function Pattern.of_posix(text: string, extended: boolean): (string) | (nil, Fai
           out[#out + 1] = after
           fresh = after == "(" or after == "|"
         end
+      elseif after == "x" and text:find("^%x", i + 1) ~= nil then
+        local digits = text:match("^%x%x?", i + 1) or ""
+        i = i + #digits
+        out[#out + 1] = Regex.escape(string.char(math.tointeger(tonumber(digits, 16)) or 0))
       elseif after:find("^" .. SAME) ~= nil then
         out[#out + 1] = "\\" .. after
       else

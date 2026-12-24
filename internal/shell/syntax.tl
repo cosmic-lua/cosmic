@@ -157,6 +157,8 @@ local record Syntax
     why?: string
     --- Whether it ended too early, so that another line may make it whole.
     more: boolean
+    --- The line without which it stays so: the end of a here-document.
+    until_line?: string
   end
 end
 
@@ -164,6 +166,7 @@ end
 local class Trouble
   why: string
   more: boolean
+  until_line?: string
 end
 
 local ESCAPES <const>: {string: string} = {
@@ -235,13 +238,13 @@ local class Reader
   --- Whether nothing comes after the text, so that its end ends a here-document.
   final: boolean
 
-  function fail(self, why: string, more?: boolean): never
-    local trouble: Trouble = { why = why, more = more == true }
+  function fail(self, why: string, more?: boolean, until_line?: string): never
+    local trouble: Trouble = { why = why, more = more == true, until_line = until_line }
     error(trouble)
   end
 
-  function cut(self, what: string): never
-    self:fail("the end came before " .. what, true)
+  function cut(self, what: string, until_line?: string): never
+    self:fail("the end came before " .. what, true, until_line)
   end
 
   function peek(self, n?: integer): string
@@ -287,7 +290,7 @@ local class Reader
     while true do
       if self:ended() then
         if self.final then break end
-        self:cut("the line " .. one.ending .. " of a here-document")
+        self:cut("the line " .. one.ending .. " of a here-document", one.ending)
       end
       local stop = self.text:find("\n", self.at, true)
       local line = self.text:sub(self.at, (stop or (#self.text + 1)) - 1)
@@ -570,7 +573,7 @@ local class Reader
       end
       self:fail(op .. (if op == "<<<" then " needs a word" else " needs a file" end))
     end
-    local one: Syntax.Redirect = { fd = fd, op = if op == ">|" then ">" else op end, target = target }
+    local one: Syntax.Redirect = { fd = fd, op = op, target = target }
     if op == "<<" or op == "<<-" then
       local raw = self.text:sub(begins, self.at - 1)
       local ending, _ = raw:gsub("['\"\\]", "")
@@ -633,15 +636,16 @@ local class Reader
     while true do
       self:gap()
       if self:ended() then self:cut("]]") end
+      local before = words[#words]
+      local part = if before ~= nil then before[1] else nil end
+      local matches = part ~= nil and part.kind == "text" and not part.quoted and part.text == "=~"
       local mark = self.text:match("^&&", self.at) or self.text:match("^||", self.at) or self.text:match("^[()<>]", self.at)
-      if mark ~= nil then
+      if mark ~= nil and not matches then
         self.at = self.at + #mark
         words[#words + 1] = { { kind = "text", text = mark, quoted = false } }
       else
         local last = self:bare() == "]]"
-        local before = words[#words]
-        local part = if before ~= nil then before[1] else nil end
-        local word = if part ~= nil and part.kind == "text" and part.text == "=~" then self:expression() else self:word() end
+        local word = if matches then self:expression() else self:word() end
         if word == nil then self:fail(self:shown() .. " is not wanted here") end
         words[#words + 1] = word
         if last then break end
@@ -991,7 +995,7 @@ local function outcome(reader: Reader, read: function(): Syntax.List?): Syntax.O
   local ok, trouble = pcall(function() list = read() end)
   if ok then return { list = list, why = nil, more = false } end
   if trouble is Trouble then
-    return { list = nil, why = "line " .. tostring(reader.line) .. ": " .. trouble.why, more = trouble.more }
+    return { list = nil, why = "line " .. tostring(reader.line) .. ": " .. trouble.why, more = trouble.more, until_line = trouble.until_line }
   end
   error(trouble, 0)
 end

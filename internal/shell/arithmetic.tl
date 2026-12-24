@@ -263,6 +263,12 @@ end
 
 Arithmetic.number = number
 
+--- The integer that `text` writes in decimal, where a zero before it means nothing: what `test` and `exit` take.
+function Arithmetic.decimal(text: string): integer?
+  local digits = text:match("^%s*([-+]?%d+)%s*$")
+  return if digits ~= nil then math.tointeger(tonumber(digits)) else nil end
+end
+
 --- The value of `text`, or nil and why it has none.
 function Arithmetic.value(text: string, names: Names): (integer) | (nil, Failure)
   local value = 0

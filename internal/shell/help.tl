@@ -3,6 +3,8 @@
 local Applets = require("internal.shell.applets")
 local Array = require("cosmic.array")
 local Commands = require("internal.shell.command")
+local Env = require("cosmic.env")
+local Machine = require("internal.shell.machine")
 local type Shells = require("internal.shell.shell")
 
 local record Help
@@ -10,8 +12,8 @@ end
 
 local GROUPS <const>: {{string}} = {
   { "Files", "ls", "cp", "mv", "rm", "mkdir", "rmdir", "touch", "ln", "chmod", "chown", "chgrp", "stat", "du", "tree", "find", "mktemp", "install", "truncate", "basename", "dirname", "realpath", "readlink", "file", "cmp", "diff", "patch", "dd", "split", "mkfifo", "unlink" },
-  { "Text", "cat", "head", "tail", "less", "more", "grep", "egrep", "fgrep", "sed", "awk", "sort", "uniq", "cut", "tr", "wc", "tee", "paste", "join", "comm", "nl", "fold", "expand", "unexpand", "column", "tac", "rev", "shuf", "seq", "yes", "strings", "od", "hexdump", "xxd", "base64", "base32" },
-  { "Archives and digests", "tar", "gzip", "gunzip", "zcat", "bzip2", "bunzip2", "bzcat", "xz", "unxz", "xzcat", "zip", "unzip", "cksum", "md5sum", "sha1sum", "sha256sum", "sha512sum", "sha3sum" },
+  { "Text", "cat", "head", "tail", "less", "more", "grep", "egrep", "fgrep", "sed", "awk", "sort", "uniq", "cut", "tr", "wc", "tee", "paste", "join", "comm", "nl", "fold", "expand", "unexpand", "column", "tac", "rev", "shuf", "seq", "yes", "strings", "od", "hexdump", "hd", "xxd", "base64", "base32" },
+  { "Archives and digests", "tar", "gzip", "gunzip", "zcat", "bzip2", "bunzip2", "bzcat", "xz", "unxz", "xzcat", "zstd", "unzstd", "zstdcat", "zip", "unzip", "cksum", "md5sum", "sha1sum", "sha256sum", "sha384sum", "sha512sum", "sha3sum" },
   { "Running", "xargs", "env", "timeout", "watch", "sleep", "usleep", "nohup", "sh", "expr", "printenv", "date", "cal", "wget" },
   { "The machine", "uname", "hostname", "whoami", "id", "groups", "arch", "nproc", "uptime", "free", "ps", "tty", "sync", "clear", "reset", "help" },
 }
@@ -19,7 +21,7 @@ local GROUPS <const>: {{string}} = {
 --- `help`: every command, or how to use one.
 function Help.run(shell: Shells.Shell, command: Commands.Command): integer
   local name = command.args[1]
-  local short = command.host:get("COSMIC_SHELL_HELP")
+  local short = if Machine.in_page() then Env.get("COSMIC_SHELL_HELP") else nil end
   if name == nil and short ~= nil and short ~= "" then
     command.out:write(short)
     return 0
@@ -52,8 +54,8 @@ function Help.run(shell: Shells.Shell, command: Commands.Command): integer
     end
     table.sort(own)
     list("The shell itself", own)
-    local page = command.host:get("COSMIC_SHELL_PAGE")
-    if page ~= nil and page ~= "" then
+    local page = Machine.page_programs()
+    if page ~= "" then
       local names: mut {string} = {}
       for one in page:gmatch("%S+") do
         names[#names + 1] = one
