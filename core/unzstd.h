@@ -12,8 +12,8 @@
 ** encoder's window to it for a frame of declared size (Compress.encode). */
 #define COSMIC_UNZSTD_WINDOW_LOG 23
 
-/* The largest decoded length the program takes: far over any release
-** core. */
+/* The largest stored or decoded length the program takes: far over any
+** release core. */
 #define COSMIC_UNZSTD_MAX_LENGTH ((unsigned long long)1 << 28)
 
 #endif

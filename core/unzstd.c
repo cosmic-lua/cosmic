@@ -9,8 +9,8 @@
 ** descriptor's file offset, and writes the <length> bytes they decode to.
 ** All four are decimal and are held to their range: a descriptor outside 3
 ** to 9 or not on a regular file, a number that does not fit 63 bits, a
-** <length> of zero or over COSMIC_UNZSTD_MAX_LENGTH, and an offset and a
-** stored length whose sum does not fit are refused.
+** <length> of zero, a <length> or <stored> over COSMIC_UNZSTD_MAX_LENGTH, and
+** an offset and a stored length whose sum does not fit are refused.
 **
 ** The range must hold exactly one zstd frame, and nothing after it: not
 ** a second frame, a skippable frame or any other byte. The frame must
