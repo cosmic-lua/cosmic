@@ -7,6 +7,8 @@ const send = message => self.postMessage(message);
 let next = 0, host;
 
 function remote(url, stream) {
+  // What the shell starts reads the files as the shell left them.
+  if (/exec:/.test(url)) changes();
   const id = ++next;
   streams.set(id, stream);
   send({open: id, url});
@@ -68,7 +70,7 @@ self.onmessage = async ({data}) => {
     return;
   }
   const {module, args, env, files} = data, schemes = {};
-  for (const name of ['tcp', 'tls', 'unix', 'run', 'out', 'page']) schemes[name] = remote;
+  for (const name of ['tcp', 'tls', 'unix', 'run', 'out', 'page', 'exec', 'in', 'err', 'interrupt', 'complete', 'drawn']) schemes[name] = remote;
   const at = {};
   for (const [name, bytes] of files) { kept.set(name, bytes); if (!name.endsWith('/')) at[inside(name)] = bytes.slice(); }
   host = new Host({args, env, files: at, schemes, out: (fd, bytes) => send({out: bytes.slice(), fd})});

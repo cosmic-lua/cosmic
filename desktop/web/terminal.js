@@ -25,7 +25,17 @@ export class Terminal {
   /** Shows `bytes`, or text, in the color `kind` says. */
   print(data, kind = '') {
     const decoder = this.decoders[kind] ??= new TextDecoder();
-    const text = (typeof data === 'string' ? data : decoder.decode(data, {stream: true})).replace(/\x1b\[[0-9;?]*[A-Za-ln-z]/g, '').replace(/\r(?!\n)/g, '\n');
+    let text = typeof data === 'string' ? data : decoder.decode(data, {stream: true});
+    // The shell marks its prompt: `A` before it with the status of the last line, `B` after it.
+    for (let mark; (mark = /\x1b\]133;([AB]);?(\d*)\x07|\x1b\[H\x1b\[2J/.exec(text));) {
+      this.show_text(text.slice(0, mark.index), kind);
+      text = text.slice(mark.index + mark[0].length);
+      if (!mark[1]) this.clear(); else if (mark[1] === 'A') this.rest(Number(mark[2])); else this.ready();
+    }
+    this.show_text(text, kind);
+  }
+  show_text(raw, kind) {
+    const text = raw.replace(/\x1b\[[0-9;?]*[A-Za-ln-z]/g, '').replace(/\r(?!\n)/g, '\n');
     if (!text) return;
     // A line with no end is the prompt of what comes next.
     const cut = text.lastIndexOf('\n') + 1;
@@ -68,6 +78,18 @@ export class Terminal {
     for (const [name, part] of text) { this.out.append(Object.assign(el('span', String(name)), {textContent: part})); this.size += part.length; }
     this.past = past.map(String); this.at = this.past.length; this.down();
   }
+  /** The shell is to prompt, after a line that ended with `status`. */
+  rest(status) {
+    this.colors = []; this.named?.('');
+    if (this.tail) this.show_text('\n', '');
+    const line = this.ran_line;
+    this.ran_line = null;
+    if (line != null && status === 0) this.ran?.(line, this)?.catch?.(() => {});
+  }
+  /** The shell waits for a line. */
+  ready() { this.idle = true; this.shell.prompted = true; this.next(); }
+  /** How wide a character is, in pixels. */
+  wide() { const probe = el('span', ''); probe.textContent = '0'.repeat(50); this.out.append(probe); const wide = probe.getBoundingClientRect().width / 50; probe.remove(); return wide || 8; }
   link(url) {
     if (!/^https?:\/\//.test(url)) return;
     this.put(this.tail, ''); this.tail = ''; this.prompt.textContent = '';
@@ -92,19 +114,8 @@ export class Terminal {
     if (this.asking) { const {done} = this.asking; this.asking = null; this.input.type = 'text'; return done(line); }
     if (line.trim() && line !== this.past.at(-1)) this.past.push(line);
     this.at = this.past.length;
-    if (this.program) return this.program.input(encoder.encode(line + '\n'));
-    this.idle = false;
-    this.shell(line);
-  }
-  /** Runs `shell` for each line, with a prompt between them. */
-  async start(shell) {
-    const ready = () => { this.colors = []; this.named?.(''); if (this.tail) this.print('\n'); this.print('$ '); this.idle = true; this.next(); };
-    this.runs = shell;
-    this.shell = async line => {
-      try { if (await shell.run(line) === 0) { this.colors = []; if (this.tail) this.print('\n'); await this.ran?.(line, this).catch(() => {}); } } catch (error) { this.print(error.message + '\n', 'bad'); }
-      ready();
-    };
-    ready();
+    if (this.idle) { this.idle = false; this.ran_line = line; }
+    this.program?.input(encoder.encode(line + '\n'));
   }
   key(event) {
     const {input} = this, take = () => event.preventDefault();
@@ -117,7 +128,7 @@ export class Terminal {
       take();
       this.put(`${this.tail}${input.type === 'password' ? '' : input.value}^C\n`, 'typed'); this.tail = ''; this.prompt.textContent = ''; input.value = ''; this.queue = [];
       if (this.asking) { this.asking = null; input.type = 'text'; }
-      if (this.idle) this.print('$ '); else this.runs.interrupt();
+      this.idle = false; this.ran_line = null; this.shell.interrupt();
     } else if (event.ctrlKey && event.key === 'd' && !input.value) { take(); if (this.program) this.program.end(); else if (this.idle) { this.close(); if (this.idle && this.node.isConnected) this.print('$ '); } }
     else if (event.ctrlKey && event.key === 'l') { take(); const tail = this.tail; this.clear(); this.print(tail); }
     else if (event.ctrlKey && event.key === 'u') { take(); input.value = input.value.slice(input.selectionStart); input.setSelectionRange(0, 0); }
@@ -128,13 +139,12 @@ export class Terminal {
   show(at) { this.input.value = this.past[at] ?? ''; this.input.setSelectionRange(this.input.value.length, this.input.value.length); }
   /** Finishes the word before the end of the line: a command, or a file. */
   async complete() {
-    const line = this.input.value, word = /[^\s|<>;&]*$/.exec(line)[0], first = /(^|[|;&]\s*)$/.test(line.slice(0, line.length - word.length));
-    const before = line.slice(0, line.length - word.length).trimEnd().split(/\s+/).at(-1);
-    const all = (await this.words(first ? '' : before)).filter(one => one.startsWith(word));
-    if (!all.length || this.input.value !== line) return;
+    const line = this.input.value, got = await this.shell.complete(line);
+    if (!got?.words.length || this.input.value !== line) return;
+    const {from, words: all} = got, word = line.slice(from);
     let same = all[0];
     for (const one of all) while (!one.startsWith(same)) same = same.slice(0, -1);
-    if (same.length > word.length) this.input.value = line.slice(0, line.length - word.length) + same + (all.length === 1 ? ' ' : '');
+    if (same.length > word.length) this.input.value = line.slice(0, from) + same + (all.length === 1 && !same.endsWith('/') ? ' ' : '');
     else if (all.length > 1) { this.put(`${this.tail}${line}\n${all.join('  ')}\n`, ''); this.down(); }
   }
 }

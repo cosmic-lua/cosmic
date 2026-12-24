@@ -249,7 +249,11 @@ function start(key) {
   }).finally(() => { started = () => {}; failed = null; });
 }
 let changing = false;
-function busy() { for (const {words} of kernel.live) throw new Error(`\`cosmic ${words[0] ?? ''}\` runs in another terminal: end it first`); }
+function busy() {
+  for (const {words, shell} of kernel.live) if (!shell) throw new Error(`\`cosmic ${words[0] ?? ''}\` runs in another terminal: end it first`);
+  // The terminal that asks is one that is not at its prompt.
+  if ([...windows.values()].filter(w => w.terminal && !w.terminal.idle).length > 1) throw new Error('something runs in another terminal: end it first');
+}
 /** Does `work`, a change of the lock, alone. */
 async function change(work) {
   if (changing) throw new Error('another terminal changes the lock');
@@ -427,7 +431,7 @@ addEventListener('keydown', event => {
 document.addEventListener('fullscreenchange', () => { if (document.fullscreenElement) navigator.keyboard?.lock?.(['KeyW']).catch(() => {}); });
 // So the browser asks before the tab goes, where that would end or lose something.
 addEventListener('beforeunload', event => {
-  if (!leaving && (kernel.live.size || [...windows.values()].some(w => w.unsaved || (w.terminal ? !w.main : w.key.startsWith('site '))))) event.preventDefault();
+  if (!leaving && ([...kernel.live].some(program => !program.shell) || [...windows.values()].some(w => w.unsaved || (w.terminal ? !w.main : w.key.startsWith('site '))))) event.preventDefault();
 });
 const apps = {machines, files, log, guide, terminal: () => shellWindow(), another: () => shellWindow(true)};
 function open(name) { apps[name]()?.catch?.(error => note(error.message)); }
@@ -489,21 +493,18 @@ function shellWindow(another = false, was) {
   if (last && !another) { front(last); last.terminal.input.focus(); return last; }
   const w = show('terminal ' + ++terminals, terminals === 1 ? 'Terminal' : `Terminal ${terminals}`, 760, 480);
   const terminal = w.terminal = new Terminal(w.body, {close: () => w.node.querySelector('.close').click()}), shell = new Shell(terminal, kernel, tab);
-  terminal.words = async before => {
-    const names = (await tab.files().catch(() => [])).map(file => file.path);
-    return before === '' ? COMMANDS : before === 'cosmic' ? [...VERBS, ...names] : before === 'tailscale' ? ['up', 'down', 'status', 'ping', 'serve', 'logout'] : before === 'key' ? ['openrouter'] : names;
-  };
+  terminal.shell = shell;
   const name = w.name = terminals === 1 ? 'Terminal' : `Terminal ${terminals}`;
   terminal.named = running => w.title(running ? `${name}: ${running}` : name);
   terminal.ran = ran;
   if (w.key === 'terminal 1') {
     // The one that is always there: its shell may end, and another begins in it.
     w.node.querySelector('.close').remove(); w.main = true;
-    terminal.close = () => { shell.interrupt(); terminal.clear(); terminal.print(SCENE.motd, 'hello'); };
   }
-  w.gone = () => shell.interrupt();
   if (was) { terminal.back(was); if (was.ran) terminal.print('What ran here has ended.\n', 'hint'); } else if (w.main) terminal.print(SCENE.motd, 'hello');
-  terminal.start(shell); terminal.input.focus();
+  w.gone = () => shell.stop();
+  shell.start(status => { if (w.main) { if (status === 0) terminal.clear(); terminal.print(SCENE.motd, 'hello'); } else { shell.stop(); w.node.querySelector('.close')?.click(); } });
+  terminal.input.focus();
   return w;
 }
 let hints = new Hints(new Set());
@@ -527,8 +528,6 @@ async function wall() {
   for (const w of all) if (free(w)) w.terminal.say(words, 'hint');
   await told();
 }
-const COMMANDS = ['cosmic', 'guide', 'help', 'ls', 'cat', 'rm', 'mv', 'echo', 'clear', 'open', 'edit', 'machines', 'files', 'log', 'mesg', 'terminal', 'repl', 'exit'];
-const VERBS = ['agent', 'check', 'docs', 'erase', 'fetch', 'fix', 'help', 'key', 'lock', 'repl', 'sql', 'tailscale', 'unlock'];
 /** Types `line` in a terminal where nothing runs, and enters it. */
 function type(line) {
   const idle = [...windows.values()].filter(w => w.terminal?.idle).sort((a, b) => b.node.style.zIndex - a.node.style.zIndex)[0];
