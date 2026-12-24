@@ -15,10 +15,12 @@ local type Alt = Types.Alt
 local type Ctx = Context.Ctx
 local below = Context.below
 local id_key = Context.id_key
+local path_key = Context.path_key
 local quoted = Context.quoted
 local report = Naming.report
 local show = Context.show
 local subject = Context.subject
+local text_of = Context.text_of
 local tq = Context.tq
 local unknown_lists = Names.unknown_lists
 
@@ -136,6 +138,29 @@ function Functions.lists_text(ctx: Ctx, alts: {Alt}): string
   return table.concat(lists, " | ")
 end
 local lists_text = Functions.lists_text
+
+--- What `at`, the last statement of a function whose end control reaches, leaves of a value that each condition of it reads: the
+--- place and the members that no branch took (`v` and `C`, after `if v.kind == "a" then ... elseif v.kind == "b" then ... end`).
+--- Nil where it is no such `if`.
+local function left_out(ctx: Ctx, at: Ast.Node): string?, Type?
+  if at.kind ~= "If" or at.else_body ~= nil then return nil, nil end
+  local place, left: string?, Type? = nil, nil
+  local first = at.arms[1]
+  if first == nil then return nil, nil end
+  local _ = Ast.any(first.cond, function(n: Ast.Node): boolean
+    if n.kind ~= "Name" and n.kind ~= "Field" then return false end
+    local key = path_key(ctx, n)
+    local fact = if key ~= nil then Flow.fact(ctx.flow, key) else nil end
+    -- A value whose tests left one or more of its members, not one that a test showed to be nil or not.
+    if fact ~= nil and fact.type.tag ~= "never" and fact.type.tag ~= "nil" and
+        ctx.store:non_nil(fact.type) ~= ctx.store:non_nil(fact.declared) then
+      place, left = text_of(ctx, n), fact.type
+      return true
+    end
+    return false
+  end)
+  return place, left
+end
 
 --- Whether a function that returns `alts` may return no value: one of its lists is empty.
 local function may_end(alts: {Alt}): boolean
@@ -336,9 +361,11 @@ local function walk_body(ctx: Ctx, params: {Ast.Param}, body: Ast.Block, ft: Typ
             "function answers")
       else
         local lists = lists_text(ctx, alts)
+        local place, left = left_out(ctx, at)
         report(ctx, "missing_return", at, "control can reach the end of this function, which answers " .. lists .. ", with no " ..
-            "`return`",
-          "end every path with a `return` of " .. lists .. " (or `error(...)`), or declare the function without a return list",
+            "`return`" .. (if place ~= nil and left ~= nil then ": no branch of this `if` takes " .. quoted(place) .. " where it is " ..
+                tq(ctx, left) else "" end),
+          (if left ~= nil then "add a branch for " .. tq(ctx, left) .. ", or " else "" end) .. "end every path with a `return` of " .. lists .. " (or `error(...)`), or declare the function without a return list",
           { lists })
       end
     elseif narrows ~= nil then

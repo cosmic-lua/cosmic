@@ -192,6 +192,28 @@ function Names.name_value(ctx: Ctx, node: Ast.Name): Type
   return made
 end
 
+--- The fix for the test `test` of a place against the text `node`, where the left operand of the `and` or `or` it stands in tests
+--- the same place against another text: `k ~= "a" or k ~= "b"` is always true, and `and` is meant. Nil for any other test.
+function Names.other_operator(ctx: Ctx, test: Ast.Binary, node: Ast.Node): string?
+  local joining = ctx.joining
+  if joining == nil or peel(joining.right) ~= test or (joining.op == "or") ~= (test.op == "~=") then
+    return nil
+  end
+  local place = if peel(test.left) == node then test.right else test.left end
+  local left = peel(joining.left)
+  -- The last operand of a longer chain stands beside this one.
+  if left.kind == "Binary" and left.op == joining.op then left = peel(left.right) end
+  if left.kind ~= "Binary" or left.op ~= test.op then return nil end
+  local tested, against = left.left, left.right
+  if peel(tested).kind == "String" then tested, against = against, tested end
+  local text = Context.full_text(ctx, place)
+  if peel(against).kind ~= "String" or Context.full_text(ctx, tested) ~= text then return nil end
+  local other = if joining.op == "or" then "and" else "or" end
+  return "write " .. quoted(other) .. " in place of this " .. quoted(joining.op) .. ": " .. quoted(text) .. " is " ..
+    (if joining.op == "or" then "never both texts, so one of the two tests is always true" else "one text, so the two tests are " ..
+        "never both true" end)
+end
+
 --- A string whose contents are `value`, written as `node`: an enum member where an enum is expected and it is one.
 function Names.string_value(ctx: Ctx, node: Ast.Node, value: string, expected: Type?): Type
   local store = ctx.store
@@ -230,12 +252,14 @@ function Names.string_value(ctx: Ctx, node: Ast.Node, value: string, expected: T
   end
   local test = ctx.comparing
   local always = ""
+  local fix = "write " .. listed(shown)
   if test ~= nil and (peel(test.left) == node or peel(test.right) == node) then
     always = ", so the test is always " .. (if test.op == "==" then "false" else "true" end)
+    fix = Names.other_operator(ctx, test, node) or fix
   end
   report(ctx, "enum_member", node, quoted(string.format("%q", value)) .. " is not a member of " .. tq(ctx, expected) ..
       (if close ~= "" then ", nearest " .. quoted(string.format("%q", close)) else "" end) .. always,
-    "write " .. listed(shown), { show(ctx, expected) })
+    fix, { show(ctx, expected) })
   return ctx.invalid
 end
 local string_value = Names.string_value

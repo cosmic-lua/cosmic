@@ -824,11 +824,15 @@ function TableLiterals.literal_record(ctx: Ctx, e: Ast.Table, n: Named): Type
       if field == nil then
         local close = nearest(name, names_of(ctx, n))
         local advised = Refusals.advised(n.decl, name)
-        local told = if Naming.fixed(ctx, n.decl.module) then Naming.members_told(ctx, n, name, close) else nil end
+        local fixed = Naming.fixed(ctx, n.decl.module)
+        -- With no name near it, the fields it may mean are told: `timeout` for `timeout_ms`, `retry` for `retries`.
+        local told = if fixed or close == "" then Naming.members_told(ctx, n, name, close) else nil end
         local written = if close ~= "" then "write " .. quoted(close) .. (if told ~= nil then "; " else ", or " end) else "" end
+        local declare = "declare " .. quoted(name) .. " in " .. owner
         report(ctx, "literal_unknown", item, owner .. " has no field " .. quoted(name) ..
             (if close ~= "" then ", nearest " .. quoted(close) else "" end),
-          if advised ~= nil then advised else written .. (told or ("declare " .. quoted(name) .. " in " .. owner)) end)
+          if advised ~= nil then advised else written .. (if told == nil then declare elseif fixed then told else
+            told .. "; write one of them, or " .. declare end) end)
       elseif value ~= nil then
         given[name] = true
         local want = put_in(ctx, n, field.type)

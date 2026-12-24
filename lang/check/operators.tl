@@ -417,11 +417,14 @@ function Operators.logical(ctx: Ctx, node: Ast.Binary, left: Type, expected: Typ
   end
   ctx.flow = into
   local result: Type
+  local outer = ctx.joining
+  ctx.joining = node
   if is_and then
     result = Operators.conjunction(ctx, node, left, expected)
   else
     result = Operators.disjunction(ctx, node, left, expected)
   end
+  ctx.joining = outer
   local after = ctx.flow
   local ry, rn = ctx.walk.edges(ctx, after, node.right)
   local yes, no = ry, merge(ctx, ln, rn)

@@ -3905,3 +3905,48 @@ end
 local function test_a_literal_of_nil_alone_has_no_type()
   expect_codes("local a = { nil } -- checked: array_of_optional\nfor _, x in ipairs(a) do\n  print(x)\nend\n", "array_of_optional")
 end
+
+local function test_a_function_that_ends_after_an_if_is_told_the_member_no_branch_takes()
+  local tags = "local record A\n  kind: \"a\"\nend\nlocal record B\n  kind: \"b\"\nend\nlocal record C\n  kind: \"c\"\nend\n"
+  local e = first_error(tags .. "local function f(v: A | B | C): integer\n  if v.kind == \"a\" then\n    return 1\n  elseif v.kind == \"b\" then\n" ..
+      "    return 2\n  end\nend\n", "missing_return")
+  assert(has(e.msg, "no branch of this `if` takes `v` where it is `C`") and has(e.fix, "add a branch for `C`, or end every path"), e.msg .. e.fix)
+  local text = first_error("local function f(v: \"x\" | \"y\" | \"z\"): integer\n  if v == \"x\" then\n    return 1\n  end\nend\n", "missing_return")
+  assert(has(text.msg, "takes `v` where it is `\"y\" | \"z\"`"), text.msg)
+  -- Nothing is left out where the branch does not return, nor where the condition says nothing of a value.
+  local plain = first_error("local function f(v: \"x\" | \"y\"): integer\n  if v == \"x\" then\n    print(v)\n  end\nend\n", "missing_return")
+  assert(not has(plain.msg, "no branch"), plain.msg)
+  local number = first_error("local function f(n: integer): integer\n  if n > 1 then\n    return 1\n  end\nend\n", "missing_return")
+  assert(not has(number.msg, "no branch"), number.msg)
+end
+
+local function test_a_field_that_no_name_is_near_is_told_with_the_fields_there_are()
+  local opts = "local record Limits\n  timeout_ms?: integer\n  retries?: integer\nend\nlocal function take(o: Limits) print(o.retries) end\n"
+  local e = first_error(opts .. "take({ timeout = 3 })\n", "literal_unknown")
+  assert(has(e.fix, "`Limits` has `timeout_ms: integer?`; its other members: retries; write one of them, or declare `timeout` in `Limits`"), e.fix)
+  local near = first_error(opts .. "take({ retrys = 3 })\n", "literal_unknown")
+  assert(near.fix == "write `retries`, or declare `retrys` in `Limits`", near.fix)
+end
+
+local function test_two_tests_of_a_place_that_one_operator_decides_are_told_the_other_operator()
+  local head = "local function f(k: string, b: boolean, j: string): boolean\n  return "
+  local tail = "\nend\nprint(f(\"a\", true, \"b\"))\n"
+  local e = first_error(head .. "k ~= \"a\" or k ~= \"b\"" .. tail, "enum_member")
+  assert(e.fix == "write `and` in place of this `or`: `k` is never both texts, so one of the two tests is always true", e.fix)
+  local both = first_error(head .. "k == \"a\" and \"b\" == k" .. tail, "enum_member")
+  assert(both.fix == "write `or` in place of this `and`: `k` is one text, so the two tests are never both true", both.fix)
+  local long = first_error(head .. "b or k ~= \"a\" or k ~= \"b\"" .. tail, "enum_member")
+  assert(has(long.fix, "write `and` in place"), long.fix)
+  -- Where the place is of a type that lacks the text, the operator is not at fault.
+  local other = first_error("local function f(k: \"a\" | \"b\", b: boolean): boolean\n  return b or k ~= \"c\"\nend\nprint(f(\"a\", true))\n", "enum_member")
+  assert(has(other.fix, "write `\"a\"` or `\"b\"`"), other.fix)
+end
+
+local function test_a_generic_call_that_lacks_an_argument_is_one_error_that_names_the_type_parameter()
+  local twice = "local function twice<T is Numeric>(x: T): T\n  return x + x\nend\nprint(twice())\n"
+  Programs.refused(twice, "arity")
+  local e = first_error(twice, "arity")
+  assert(has(e.fix, "pass the missing argument 1, `T is Numeric`"), e.fix)
+  local second = first_error("local function pair<T>(n: integer, xs: {T}): T?\n  return xs[n]\nend\nlocal v = pair(1)\nprint(v)\n", "arity")
+  assert(has(second.fix, "pass the missing argument 2, `{T}`"), second.fix)
+end
