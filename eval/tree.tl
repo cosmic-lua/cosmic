@@ -3,7 +3,7 @@
 --- they are at a commit.
 ---
 ---     eval/tree --arm NAME=COMMIT [--arm NAME=COMMIT ...] --out DIR [--prepare]
----         [--runner [NAME=]agent|claude] [--model [NAME=]M] [--effort [NAME=]LEVEL] [--provider anthropic|openrouter] [--tasks T,...|all]
+---         [--runner [NAME=]agent|claude|pi] [--model [NAME=]M] [--effort [NAME=]LEVEL] [--provider anthropic|openrouter] [--tasks T,...|all]
 ---         [--reps N] [--part K/N] [--jobs N] [--timeout S] [--run-usd N] [--round-usd N]
 ---
 --- A task ([`tree_tasks.tl`]) is a landed fix, undone in each arm's own commit: the run gets the tree without it and
@@ -23,8 +23,9 @@
 --- `--part` K/N makes every Nth rep alone, from the Kth on, under the number that it has in the whole round. N rounds, one
 --- for each K, make what one round without it does, on as many machines. Each has its own `--round-usd`.
 ---
---- `--runner` says who works: `agent`, the arm's own `cosmic agent`, or `claude`, the host's Claude Code with the
---- checkout's instructions and its usual tools ([`claude.tl`]). The tasks and the grades are the same.
+--- `--runner` says who works: `agent`, the arm's own `cosmic agent`, or a program of the host with the checkout's
+--- instructions and its usual tools: `claude`, Claude Code ([`claude.tl`]), or `pi`, Pi ([`pi.tl`]), which asks the Claude
+--- API alone. The tasks and the grades are the same.
 ---
 --- Every run is a row of <out>/runs.db (eval/runs.tl), and the same command goes on where a round stopped.
 --- <out>/runs/<arm>/<task>-<rep> keeps the agent's words, its session, its change and the grade. `--run-usd` ends a run
@@ -39,6 +40,7 @@ local Env = require("cosmic.env")
 local Flags = require("cosmic.flags")
 local Fs = require("cosmic.fs")
 local Poll = require("cosmic.poll")
+local Pi = require("eval.pi")
 local Proc = require("cosmic.proc")
 local Printed = require("eval.printed")
 local Runs = require("eval.runs")
@@ -53,8 +55,8 @@ local record Tree
     name: string
     --- The commit, as given and then as its full hash.
     commit: string
-    --- Whether Claude Code works (`--runner claude`), and not `cosmic agent`.
-    claude: boolean
+    --- Who works (`--runner`): "agent", or a key of `GUESTS`.
+    runner: string
     model: string
     effort?: string
   end
@@ -83,8 +85,8 @@ local record Tree
     run: function(argv: {string}, cwd: string, env: {string: string}, seconds: integer, policy?: Sandbox.Policy): Agent.Output
     --- What the newest session of the database at `path` spent; nil where there is none.
     spent: function(path: string): Runs.Spent?
-    --- The host's Claude Code: its path, and what its sandbox gives for it.
-    claude: function(): (string, Solve.Program) | (nil, string)
+    --- The host's program of a runner, "claude" or "pi": its path, and what its sandbox gives for it.
+    installed: function(runner: string): (string, Solve.Program) | (nil, string)
     say: function(line: string)
   end
 
@@ -96,11 +98,14 @@ local record Tree
   end
 end
 
+--- The runners that are programs of the host, and what a report calls them.
+local GUESTS <const>: {string: string} = { claude = "Claude Code", pi = "Pi" }
+
 local SPEC <const>: {string: Flags.Option} = {
   ["--arm"] = { value = "NAME=COMMIT", required = true },
   ["--out"] = { value = "DIR", required = true },
   ["--prepare"] = {},
-  ["--runner"] = { value = "[NAME=]agent|claude" },
+  ["--runner"] = { value = "[NAME=]agent|claude|pi" },
   ["--model"] = { value = "[NAME=]M" },
   ["--effort"] = { value = "[NAME=]LEVEL" },
   ["--provider"] = { value = "anthropic|openrouter", default = "anthropic" },
@@ -114,7 +119,7 @@ local SPEC <const>: {string: Flags.Option} = {
 }
 
 local USAGE <const> = "usage: eval/tree --arm NAME=COMMIT [--arm NAME=COMMIT ...] --out DIR [--prepare] " ..
-  "[--runner [NAME=]agent|claude] [--model [NAME=]M] [--effort [NAME=]LEVEL] [--provider anthropic|openrouter] [--tasks T,...|all] [--reps N] " ..
+  "[--runner [NAME=]agent|claude|pi] [--model [NAME=]M] [--effort [NAME=]LEVEL] [--provider anthropic|openrouter] [--tasks T,...|all] [--reps N] " ..
   "[--part K/N] [--jobs N] [--timeout S] [--run-usd N] --round-usd N"
 
 --- The value `option` has for each arm: that of NAME=VALUE for the arm it names, a bare VALUE for every other.
@@ -164,10 +169,13 @@ function Tree.parse(argv: {string}): (Tree.Options) | (nil, string)
   for _, arm in ipairs(given) do
     local name = arm[1]!
     local who = runners[name] or runner or "agent"
-    if who ~= "agent" and who ~= "claude" then
-      return nil, "--runner takes agent or claude: " .. who
+    if who ~= "agent" and GUESTS[who] == nil then
+      return nil, "--runner takes agent, claude or pi: " .. who
     end
-    arms[#arms + 1] = { name = name, commit = arm[2]!, claude = who == "claude", model = models[name] or model or "sonnet", effort = efforts[name] or effort }
+    if who == "pi" and got.values["--provider"] == "openrouter" then
+      return nil, "--runner pi asks the Claude API alone: leave out --provider openrouter"
+    end
+    arms[#arms + 1] = { name = name, commit = arm[2]!, runner = who, model = models[name] or model or "sonnet", effort = efforts[name] or effort }
   end
   local tasks: mut {TreeTasks.Task} = {}
   local wanted: mut {string: boolean} = {}
@@ -413,8 +421,9 @@ end
 --- One run of `job`, prepared in the place `dir`, in `slot`: its result, whose evidence is left in `kept`.
 function Tree.solve(world: Tree.World, options: Tree.Options, job: Tree.Job, slot: string, dir: string, kept: string,
                     tests: {string}): Runs.Result
-  -- `cosmic agent` gives its commands the user's home in its own; Claude Code works in it.
-  local home = if job.arm.claude then user_home(slot) else slot .. "/home" end
+  -- `cosmic agent` gives its commands the user's home in its own; a program of the host works in it.
+  local runner = job.arm.runner
+  local home = if runner ~= "agent" then user_home(slot) else slot .. "/home" end
   assert(Fs.mkdirs(kept))
   local fresh = world.run(shell(FRESH, { slot, dir, user_home(slot) }), slot, Tree.environment(world.env, home), 300)
   assert(fresh.code == 0, "a run was not laid: " .. said(fresh))
@@ -431,20 +440,31 @@ function Tree.solve(world: Tree.World, options: Tree.Options, job: Tree.Job, slo
   local prompt = TreeTasks.prompt(job.task)
   local command = Tree.command(job.arm, options, prompt)
   local policy: Sandbox.Policy? = nil
-  if job.arm.claude then
-    local path, program = world.claude()
+  if runner ~= "agent" then
+    local path, program = world.installed(runner)
     assert(path ~= nil, program)
-    env = Claude.environment(env, job.arm.model, options.openrouter)
-    policy = assert(Claude.policy(slot, program, env, function(at: string): boolean
+    local held = program
+    if runner == "pi" then
+      -- Its release reads the files beside it.
+      held = { reads = { Fs.dirname(path) }, path = {} }
+      env = Pi.environment(env)
+      assert(Pi.settle(home, env, options.run_usd))
+      command = Pi.command(path, job.arm.model, job.arm.effort, prompt)
+    else
+      env = Claude.environment(env, job.arm.model, options.openrouter)
+      command = Claude.command(path, job.arm.model, job.arm.effort, options.run_usd, prompt)
+    end
+    policy = assert(Claude.policy(slot, held, env, function(at: string): boolean
       local there, _ = Fs.status(at)
       return there ~= nil and there.exists
     end))
-    command = Claude.command(path, job.arm.model, job.arm.effort, options.run_usd, prompt)
   end
   local asked = world.run(command, slot .. "/work", env, options.timeout, policy)
-  assert(Fs.write(kept .. "/words.txt", "exit: " .. tostring(asked.code) .. "\n" .. asked.stdout .. "\n--- stderr\n" .. asked.stderr))
+  assert(Fs.write(kept .. "/words.txt", "exit: " .. tostring(asked.code) .. "\n" ..
+      (if runner == "pi" then Pi.words(asked.stdout) else asked.stdout end) .. "\n--- stderr\n" .. asked.stderr))
   local sessions = home .. "/.local/share/cosmic/agent/sessions.db"
-  local spent = if job.arm.claude then Claude.spent(asked.stdout, options.run_usd) else world.spent(sessions) end
+  local spent = if runner == "claude" then Claude.spent(asked.stdout, options.run_usd) elseif runner == "pi" then Pi.spent(asked.stdout)
+    else world.spent(sessions) end
   if spent ~= nil and asked.code == 124 then
     -- The API may bill the request that was cut off, and no usage came of it.
     spent = { ...spent, cost = math.max(spent.cost, options.run_usd) }
@@ -475,8 +495,8 @@ function Tree.real(): Tree.World
   local function say(line: string)
     local _, _ = Fs.stderr:write("eval/tree: " .. line .. "\n")
   end
-  return { env = Env.all(), say = say, claude = Solve.installed, run = function(argv: {string}, cwd: string, env: {string: string}, seconds: integer,
-                                                                                policy?: Sandbox.Policy): Agent.Output
+  return { env = Env.all(), say = say, installed = Solve.installed, run = function(argv: {string}, cwd: string, env: {string: string}, seconds: integer,
+                                                                                   policy?: Sandbox.Policy): Agent.Output
     local first = argv[1]!
     local found, _ = Proc.find(first)
     local program = if first:sub(1, 1) == "/" then first elseif first:find("/", 1, true) ~= nil then cwd .. "/" .. first else found or first end
@@ -562,8 +582,8 @@ function Tree.main(argv: {string}, given?: Tree.World): integer
   end
   local arms: mut {Tree.Arm} = {}
   for _, arm in ipairs(options.arms) do
-    if arm.claude and not options.prepare then
-      local installed, not_installed = world.claude()
+    if arm.runner ~= "agent" and not options.prepare then
+      local installed, not_installed = world.installed(arm.runner)
       if installed == nil then
         world.say(tostring(not_installed))
         return 2
@@ -621,11 +641,12 @@ function Tree.main(argv: {string}, given?: Tree.World): integer
   local by_name: mut {string: Runs.Arm} = {}
   local models: mut {string} = {}
   for _, arm in ipairs(options.arms) do
-    local one: Runs.Arm = { name = arm.name, sha = arm.commit, path = arm.commit .. " " .. arm.model .. (if arm.claude then " claude" else "" end), effort = arm.effort,
+    local guest = GUESTS[arm.runner]
+    local one: Runs.Arm = { name = arm.name, sha = arm.commit, path = arm.commit .. " " .. arm.model .. (if guest ~= nil then " " .. arm.runner else "" end), effort = arm.effort,
       commands = true }
     noted[#noted + 1] = one
     by_name[arm.name] = one
-    models[#models + 1] = arm.name .. "=" .. arm.model .. (if arm.claude then " (Claude Code)" else "" end)
+    models[#models + 1] = arm.name .. "=" .. arm.model .. (if guest ~= nil then " (" .. guest .. ")" else "" end)
   end
   local model = table.concat(models, " ")
   local fixture = string.format("the arm's tree, by %s, at most $%s and %d s a run, part %d of %d of the reps", if options.openrouter then "OpenRouter"

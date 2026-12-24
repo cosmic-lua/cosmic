@@ -606,6 +606,10 @@ paid round elsewhere.
 A round spends money, so it needs `--round-usd`: no run starts unless `--run-usd` more still fits, and `--run-usd` ends
 each run. Both agents look at it between requests, so a run can pass it by its last request. It goes on where it stopped, as [`eval/agent`] does, and its report is the same.
 
+`--runner pi` has the host's Pi do them ([`eval/pi.tl`]), in the same sandbox, with the checkout's AGENTS.md, its four
+usual tools, and nothing that a user adds. It is the program of Pi's GitHub release, with the files beside it. Pi has
+no limit of dollars, so an extension of the run's own ends one at `--run-usd`. It asks the Claude API alone.
+
 `--runner claude` has the host's Claude Code do the tasks in place of the arm's `cosmic agent` ([`eval/claude.tl`]), as
 `--runner new=claude` for one arm. It has what the checkout gives it (AGENTS.md, `.claude/`), its usual tools and its
 subagents, in a sandbox that reaches the API's host alone. It has no web tools, as the fixes are public, and nothing
@@ -615,8 +619,8 @@ what of its cost its subagents spent. Its "refused" are tool calls that failed, 
 having spent `--run-usd` with either agent, as nobody says what the request that was cut off cost. `--provider openrouter` sends either agent to OpenRouter.
 
 On GitHub, agent-eval.yml runs such a round for `cosmic agent` with Haiku on two commits of main (`old`, `new`). With
-`runner` claude, Claude Code works in `new`, which may be the same commit. Each agent has its own default effort for
-Haiku: low for `cosmic agent`, medium for Claude Code. `effort` gives `new` another one, so with one commit it compares
+`runner` claude, Claude Code works in `new`, and with pi, Pi does; `new` may be the same commit. Each agent has its own default effort for
+Haiku: low for `cosmic agent`, medium for Claude Code and Pi. `effort` gives `new` another one, so with one commit it compares
 two efforts. Both commits must hold #6391, the last of the tasks to land.
 
 The round is 8 jobs of two tasks. The two slowest tasks rebuild cosmic in each run, so `--part` shares their reps among
@@ -625,6 +629,7 @@ expect to pay, and dispatch a new round in place of a re-run, which is refused. 
 API, and signs each request in with the token of that moment. The log of each job holds its runs.db.
 
 [`eval/claude.tl`]: claude.tl
+[`eval/pi.tl`]: pi.tl
 [`eval/signer.tl`]: signer.tl
 [`eval/tree`]: tree
 [`eval/tree_tasks.tl`]: tree_tasks.tl
