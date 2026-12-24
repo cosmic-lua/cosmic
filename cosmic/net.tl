@@ -197,7 +197,7 @@ local class SocketListener
       if connection ~= nil then return Connection.new(connection, self.limit) end
       if errno ~= raw.EAGAIN then return nil, refusal(errno, said(why, errno)) end
       local ready, waiting = waited(fd, false, timeout_ns)
-      if not ready then return nil, Failure.of_words(waiting) end
+      if not ready then return nil, waiting end
     end
   end
 
@@ -314,7 +314,7 @@ local class UdpSocket
       if ok then return true end
       if errno ~= raw.EAGAIN then return nil, refusal(errno, said(why, errno, to)) end
       local ready, waiting = waited(fd, true, self.limit)
-      if not ready then return nil, Failure.of_words(waiting) end
+      if not ready then return nil, waiting end
       if not self.open then return nil, Failure.closed("net: the socket is closed") end
     end
   end
@@ -343,7 +343,7 @@ local class UdpSocket
       if packet ~= nil then return packet end
       if errno ~= raw.EAGAIN then return nil, refusal(errno, said(why, errno)) end
       local ready, waiting = waited(fd, false, timeout_ns)
-      if not ready then return nil, Failure.of_words(waiting) end
+      if not ready then return nil, waiting end
     end
   end
 
@@ -1411,7 +1411,7 @@ local function connecting(address: Net.Address, opts?: Net.ConnectOptions): (Net
   local secured, why = conn:start_tls(client, name)
   if not secured then
     local _, _ = conn:close()
-    return nil, Failure.within(Failure.of_words(why), named(address))
+    return nil, Failure.within(why, named(address))
   end
   return conn
 end
@@ -1891,7 +1891,6 @@ local function dialing(host: string, port: integer, opts: Net.DialOptions): (Net
       return conn
     end
     local unanswered = conn.unanswered
-    local failure = Failure.of_words(why)
     if raced.trouble ~= "" then lost[#lost + 1] = raced.trouble end
     local reached = assert(raced.host)
     local context = where
@@ -1899,14 +1898,14 @@ local function dialing(host: string, port: integer, opts: Net.DialOptions): (Net
       local before = if #lost > 0 then table.concat(lost, "; ") .. "; " else "" end
       context = where .. ": " .. before .. reached
     end
-    unsecured = Failure.within(failure, context)
+    unsecured = Failure.within(why, context)
     -- What a peer said of itself, a certificate that does not verify
     -- above all, is the host's answer, and no other address is asked for a
     -- better one.
     if not unanswered or (left:count() == 0 and left.asking == nil) or Clock.left(deadline) == 0 then
       return nil, unsecured
     end
-    lost[#lost + 1] = reached .. ": " .. why
+    lost[#lost + 1] = reached .. ": " .. why.message
   end
 end
 
@@ -2124,9 +2123,9 @@ local function serve_conn(s: Serving, conn: Net.Conn) -- checked: not_assigned
     local stalled = false
     if s.spec.timeout_ns == nil and held.session ~= nil then
       held:set_timeout(s.spec.handshake_ns or HANDSHAKE_NS)
-      local _, why = held:handshake()
+      local shaken, why = held:handshake()
       held:set_timeout(nil)
-      stalled = why == Poll.TIMEOUT
+      stalled = not shaken and why.kind == "timeout"
     end
     if not stalled then ok, trouble = xpcall(s.spec.serve, traced, held) end
     local _, _ = held:close()
@@ -2167,7 +2166,7 @@ local function accepting(s: Serving, a: Accepting)
           conn.listener = a.listener.address
           serve_conn(s, conn)
         else
-          report(s, "accepting at " .. named(a.listener.address) .. ": " .. refused)
+          report(s, "accepting at " .. named(a.listener.address) .. ": " .. refused.message)
         end
       end
     elseif errno == raw.EAGAIN then
@@ -2225,7 +2224,7 @@ local function accepting_from(s: Serving, a: Accepting)
           refused = "no certificates are loaded; closed the connection"
         else
           local secured, trouble = Connection.serves(conn, config)
-          if not secured then refused = trouble end
+          if not secured then refused = trouble.message end
         end
       end
       if refused ~= nil then

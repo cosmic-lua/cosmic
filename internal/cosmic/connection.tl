@@ -44,6 +44,9 @@ local OUTGOING_MOST <const> = 64 * 1024
 --- The words of a wait for another call's flush outside a task.
 local OUTSIDE <const> = "net: a wait over a carrier runs only in a task of Poll.run"
 
+--- The words of a write after the peer ended its session.
+local ENDED <const> = "tls: the peer ended the session"
+
 --- How often [`SocketConn.wait_gone`] asks whether the peer has gone,
 --- where the system has no event that says it (macOS).
 local GONE_SLICE_NS <const> = Clock.ms(250)
@@ -52,10 +55,10 @@ local GONE_SLICE_NS <const> = Clock.ms(250)
 --- the caller has held to what a wait can last, as [`Poll.wait`] does: in a
 --- task of a run, through it; anywhere else, holding the thread, until a
 --- signal the innermost [`Signal.guard`] caught ends it ("interrupted").
-local function waited(fd: integer, writable: boolean, timeout_ns: integer?): boolean, string
+local function waited(fd: integer, writable: boolean, timeout_ns: integer?): (true) | (nil, Failure)
   local ready, why = owned_wait(fd, if writable then sys.POLLOUT else sys.POLLIN end, timeout_ns)
-  if not ready then return false, why end
-  return true, ""
+  if not ready then return nil, Failure.of_words(why) end
+  return true
 end
 
 local type Shutdown = Stream.Shutdown
@@ -104,11 +107,11 @@ local class SocketConn is Duplex
   --- Internal: set by [`set_timeout`], and read by each wait, so a change reaches a
   --- wait the next read or write starts. Nil for no limit. No caller reads or writes it.
   mut limit?: integer
-  --- Internal: each direction's sticky failure, "" until one: once a read or a
+  --- Internal: each direction's sticky failure, nil until one: once a read or a
   --- write fails for good, every later one of it says so. No caller reads or writes them.
-  mut read_failure: string
+  mut read_failure?: Failure
   --- Internal: see `read_failure`.
-  mut write_failure: string
+  mut write_failure?: Failure
   --- Never present: [`Stream.skip`] reads and discards a connection's bytes.
   skip?: function(SocketConn, n: integer): (true) | (nil, Failure)
   --- Internal: the TLS session every read and write goes through, on a
@@ -173,15 +176,15 @@ local class SocketConn is Duplex
   --- (a read's, which a key update's answer may come of) only while
   --- more than [`OUTGOING_MOST`] bytes wait, so a peer that does not
   --- read cannot make them grow without bound; but with no time to wait
-  --- over a socket's carrier it hands over what goes at once. False and why where the
+  --- over a socket's carrier it hands over what goes at once. Nil and why where the
   --- carrier's `write` failed, which is every write's after, or where
   --- a `whole` call's wait ended first.
-  function flush(self, deadline: integer?, whole: boolean): boolean, string
+  function flush(self, deadline: integer?, whole: boolean): (true) | (nil, Failure)
     local carrier, session = self.carrier, self.session
-    if carrier == nil or session == nil then return true, "" end
+    if carrier == nil or session == nil then return true end
     -- Another task may have closed the connection, and freed its session,
     -- while this one gave way or waited.
-    if not self.open then return false, "net: the connection is closed" end
+    if not self.open then return nil, Failure.of_words("net: the connection is closed") end
     local out = session:drain()
     if out ~= "" then
       local outgoing = self.outgoing
@@ -195,7 +198,8 @@ local class SocketConn is Duplex
     end
     local target = self.queued
     while self.sent < target do
-      if self.write_failure ~= "" then return false, self.write_failure end
+      local unwritten = self.write_failure
+      if unwritten ~= nil then return nil, unwritten end
       if not self.flushing then
         self.flushing = true
         local chunk = table.concat(self.outgoing)
@@ -206,43 +210,45 @@ local class SocketConn is Duplex
         local ok, why = carrier:write(chunk)
         self.flushing = false
         if ok == nil then
-          self.write_failure = why.message
+          self.write_failure = why
         else
           self.sent = self.sent + #chunk
         end
         self.flushed:wake()
       elseif not whole and self.queued - self.sent <= OUTGOING_MOST then
-        return true, ""
+        return true
       else
         -- With no time left it still gives the call that hands over one turn.
         local left = Clock.left(deadline)
         local ok, why = self.flushed:wait(if left == 0 then 1 else left end)
         if ok == nil then
-          if whole then self.write_failure = why.message end
-          return false, why.message
+          if whole then self.write_failure = why end
+          return nil, why
         end
       end
     end
-    if self.write_failure ~= "" then return false, self.write_failure end
-    return true, ""
+    local unwritten = self.write_failure
+    if unwritten ~= nil then return nil, unwritten end
+    return true
   end
 
   --- Internal: hands `carrier` what it takes at once of the records
-  --- waiting; false and why where it failed.
-  function handed(self, carrier: SocketConn): boolean, string
-    if self.write_failure ~= "" then return false, self.write_failure end
+  --- waiting; nil and why where it failed.
+  function handed(self, carrier: SocketConn): (true) | (nil, Failure)
+    local unwritten = self.write_failure
+    if unwritten ~= nil then return nil, unwritten end
     while self:unsent() do
       local chunk = table.concat(self.outgoing)
       local took, why = carrier:offer(chunk, 1, #chunk)
       if took == nil then
-        self.write_failure = why.message
-        return false, why.message
+        self.write_failure = why
+        return nil, why
       end
       self.sent = self.sent + took
       self.outgoing = if took < #chunk then { chunk:sub(took + 1) } else {} end
       if took == 0 then break end
     end
-    return true, ""
+    return true
   end
 
   --- Internal: whether records of this connection's wait for its carrier
@@ -256,7 +262,7 @@ local class SocketConn is Duplex
   --- why; the connection's failures are left as they were.
   function alert(self)
     local failure = self.write_failure
-    if failure ~= "" then return end
+    if failure ~= nil then return end
     local _, _ = self:flush(Clock.deadline(0), false)
     self.write_failure = failure
   end
@@ -265,11 +271,11 @@ local class SocketConn is Duplex
   --- `deadline`: over a socket, for it to be readable (or writable
   --- where `stop` is WRITE); over a carrier, the session's records
   --- handed to it, and then, where `stop` is READ, what the carrier
-  --- reads fed to the session. False and why otherwise.
+  --- reads fed to the session. Nil and why otherwise.
   -- Only after a session call stopped: the library reads ahead
   -- (core/tls.c), so a wait for the socket before a read could hold
   -- for ever on records it already has.
-  function pumped(self, stop: integer, deadline: integer?): boolean, string
+  function pumped(self, stop: integer, deadline: integer?): (true) | (nil, Failure)
     local carrier, session = self.carrier, self.session
     if carrier == nil or session == nil then
       return waited(self.fd, stop == tls.WRITE, Clock.left(deadline))
@@ -277,16 +283,16 @@ local class SocketConn is Duplex
     local flushed, why = self:flush(deadline, false)
     -- A peer that takes no more may have said why: a failed write leaves
     -- reading be.
-    if not flushed and (stop ~= tls.READ or not self.open or self.write_failure == "") then
-      return false, why
+    if not flushed and (stop ~= tls.READ or not self.open or self.write_failure == nil) then
+      return nil, why
     end
-    if stop ~= tls.READ then return true, "" end
+    if stop ~= tls.READ then return true end
     carrier:set_timeout(Clock.left(deadline))
     local data, failure = carrier:read()
-    if data == nil then return false, failure.message end
-    if not self.open then return false, "net: the connection is closed" end
+    if data == nil then return nil, failure end
+    if not self.open then return nil, Failure.of_words("net: the connection is closed") end
     if data == false then session:feed_end() else session:feed(data) end
-    return true, ""
+    return true
   end
 
   --- Internal: whether a call of this connection is the carrier's
@@ -304,39 +310,40 @@ local class SocketConn is Duplex
   --- bytes too. A failure is every write's after.
   function offer(self, data: string, from: integer, to: integer): (integer) | (nil, Failure)
     if not self.open then return nil, Failure.of_words("net: the connection is closed") end
-    if self.write_failure ~= "" then return nil, Failure.of_words(self.write_failure) end
-    local trouble: string
+    local unwritten = self.write_failure
+    if unwritten ~= nil then return nil, unwritten end
+    local trouble: Failure
     local session = self.session
     local carrier = self.carrier
     if carrier ~= nil then
       if not (carrier is SocketConn) then return nil, Failure.of_words(OUTSIDE) end
       if session == nil then return carrier:offer(data, from, to) end
       local ok, why = self:flush(Clock.deadline(0), false)
-      if not ok then return nil, Failure.of_words(why) end
+      if not ok then return nil, why end
       if self:unsent() then return 0 end
       to = math.min(to, from + WRITE_SLICE - 1)
     end
     if from > to then return 0 end
     if session ~= nil then
-      local took, why, stop = session:write(data, from, to - from + 1)
+      local took, why, stop, errno = session:write(data, from, to - from + 1)
       if took ~= nil then
         if carrier ~= nil then
           local ok, unhanded = self:flush(Clock.deadline(0), false)
-          if not ok then return nil, Failure.of_words(unhanded) end
+          if not ok then return nil, unhanded end
         end
         return took
       end
       if stop ~= tls.FAILED and stop ~= tls.ENDED then return 0 end
       if stop == tls.FAILED then self:alert() end
-      trouble = if stop == tls.ENDED then "tls: the peer ended the session" else why end
+      trouble = if stop == tls.ENDED then Failure.new(ENDED) else Failure.broken(errno, why) end
     else
       local sent, why, errno = raw.send(self.fd, data, from, to)
       if sent ~= nil then return sent end
       if errno == raw.EAGAIN then return 0 end
-      trouble = why
+      trouble = Failure.broken(errno, why)
     end
     self.write_failure = trouble
-    return nil, Failure.of_words(trouble)
+    return nil, trouble
   end
 
   --- Internal: waits, at most `timeout_ns`, for the socket to have room
@@ -359,7 +366,7 @@ local class SocketConn is Duplex
       local got, why = self:read(1)
       return got == nil and why.kind == "timeout"
     end
-    if not self.open or self.read_failure ~= "" or self.write_failure ~= "" then return false end
+    if not self.open or self.read_failure ~= nil or self.write_failure ~= nil then return false end
     local session = self.session
     if session ~= nil then
       local data, _, stop = session:read(1)
@@ -389,7 +396,8 @@ local class SocketConn is Duplex
   --- and a [`Failure`] of kind "timeout" or "cancelled" (a caught signal,
   --- or a cancel in a task of [`Poll.run`]) takes nothing, and a later
   --- read may still succeed; a cancelled task's read fails so even where
-  --- bytes are there to take. Nil and any other Failure is every read's after. A failed read leaves
+  --- bytes are there to take. Nil and any other Failure is every read's after, with the errno of the
+  --- system call that failed (ECONNRESET), in the clear and over TLS. A failed read leaves
   --- writing be. A `max_bytes` below 1 raises.
   function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
     if max_bytes ~= nil and max_bytes <= 0 then
@@ -399,7 +407,8 @@ local class SocketConn is Duplex
     if carrier ~= nil then
       -- A connection [`start_tls`] failed to secure carries nothing in
       -- the clear.
-      if self.read_failure ~= "" then return nil, Failure.of_words(self.read_failure) end
+      local unread = self.read_failure
+      if unread ~= nil then return nil, unread end
       if task_cancelled() then return nil, Failure.cancelled(Poll.CANCELLED) end
       local data, failure = carrier:read(max_bytes)
       if data == nil then return nil, failure end
@@ -407,7 +416,8 @@ local class SocketConn is Duplex
       return data
     end
     if not self.open then return nil, Failure.of_words("net: the connection is closed") end
-    if self.read_failure ~= "" then return nil, Failure.of_words(self.read_failure) end
+    local unread = self.read_failure
+    if unread ~= nil then return nil, unread end
     local fd = self.fd
     local session = self.session
     if session ~= nil then
@@ -417,7 +427,7 @@ local class SocketConn is Duplex
       local deadline = Clock.deadline(self.limit)
       while true do
         if task_cancelled() then return nil, Failure.cancelled(Poll.CANCELLED) end
-        local data, why, stop = session:read(max_bytes or DEFAULT_READ)
+        local data, why, stop, errno = session:read(max_bytes or DEFAULT_READ)
         if data ~= nil then
           -- A read may write too (a TLS 1.3 key update's answer): over a
           -- carrier that goes out now, and its failure is the next
@@ -432,11 +442,12 @@ local class SocketConn is Duplex
         if stop == tls.ENDED then return false end
         if stop == tls.FAILED then
           self:alert()
-          self.read_failure = why
-          return nil, Failure.of_words(why)
+          local trouble = Failure.broken(errno, why)
+          self.read_failure = trouble
+          return nil, trouble
         end
         local ready, waiting = self:pumped(stop, deadline)
-        if not ready then return nil, Failure.of_words(waiting) end
+        if not ready then return nil, waiting end
         if not self.open then return nil, Failure.of_words("net: the connection is closed") end
       end
     end
@@ -449,20 +460,21 @@ local class SocketConn is Duplex
         return data
       end
       if errno ~= raw.EAGAIN then
-        self.read_failure = why
-        return nil, Failure.of_words(why)
+        local trouble = Failure.broken(errno, why)
+        self.read_failure = trouble
+        return nil, trouble
       end
       -- Nothing was taken: a deadline or a signal leaves the next
       -- read to try again.
       local ready, waiting = waited(fd, false, self.limit)
-      if not ready then return nil, Failure.of_words(waiting) end
+      if not ready then return nil, waiting end
       -- Another task may have closed the connection while this one
       -- waited in a run, and its descriptor gone to another socket.
       if not self.open then return nil, Failure.of_words("net: the connection is closed") end
     end
   end
 
-  --- Sends all of `data`, waiting as the peer takes it. False and a
+  --- Sends all of `data`, waiting as the peer takes it. Nil and a
   --- [`Failure`] (kind "timeout" for a deadline, "cancelled" for
   --- "interrupted" or a task of [`Poll.run`] cancelled) may leave part of it sent,
   --- so it is every write's after; reading is left be.
@@ -481,14 +493,16 @@ local class SocketConn is Duplex
     end
     local carrier = self:carried()
     if carrier ~= nil then
-      if self.write_failure ~= "" then return nil, Failure.of_words(self.write_failure) end
+      local unwritten = self.write_failure
+      if unwritten ~= nil then return nil, unwritten end
       local ok, failure = carrier:write(if from == 1 and to == #data then data else data:sub(from, to) end)
       if not ok then return nil, failure end
       give_way()
       return true
     end
     if not self.open then return nil, Failure.of_words("net: the connection is closed") end
-    if self.write_failure ~= "" then return nil, Failure.of_words(self.write_failure) end
+    local unwritten = self.write_failure
+    if unwritten ~= nil then return nil, unwritten end
     local fd = self.fd
     local session = self.session
     if session ~= nil then
@@ -500,12 +514,12 @@ local class SocketConn is Duplex
       while from <= to do
         local most = to - from + 1
         if slice ~= nil and slice < most then most = slice end
-        local took, why, stop = session:write(data, from, most)
+        local took, why, stop, errno = session:write(data, from, most)
         if took ~= nil then
           from = from + took
           if slice ~= nil then
             local flushed, failure = self:flush(deadline, true)
-            if not flushed then return nil, Failure.of_words(failure) end
+            if not flushed then return nil, failure end
           end
           give_way()
           -- Another task may have closed the connection meanwhile.
@@ -514,20 +528,20 @@ local class SocketConn is Duplex
           end
         elseif stop == tls.FAILED or stop == tls.ENDED then
           if stop == tls.FAILED then self:alert() end
-          local trouble = if stop == tls.ENDED then "tls: the peer ended the session" else why end
+          local trouble = if stop == tls.ENDED then Failure.new(ENDED) else Failure.broken(errno, why) end
           self.write_failure = trouble
-          return nil, Failure.of_words(trouble)
+          return nil, trouble
         else
           local ready, waiting = self:pumped(stop, deadline)
           if not ready then
             self.write_failure = waiting
-            return nil, Failure.of_words(waiting)
+            return nil, waiting
           end
           if not self.open then return nil, Failure.of_words("net: the connection is closed") end
         end
       end
       local flushed, why = self:flush(deadline, true)
-      if not flushed then return nil, Failure.of_words(why) end
+      if not flushed then return nil, why end
       return true
     end
     -- One deadline for the call, as over TLS: a peer that takes a byte
@@ -542,13 +556,14 @@ local class SocketConn is Duplex
           return nil, Failure.of_words("net: the connection is closed")
         end
       elseif errno ~= raw.EAGAIN then
-        self.write_failure = why
-        return nil, Failure.of_words(why)
+        local trouble = Failure.broken(errno, why)
+        self.write_failure = trouble
+        return nil, trouble
       else
         local ready, waiting = waited(fd, true, Clock.left(deadline))
         if not ready then
           self.write_failure = waiting
-          return nil, Failure.of_words(waiting)
+          return nil, waiting
         end
         if not self.open then return nil, Failure.of_words("net: the connection is closed") end
       end
@@ -561,16 +576,17 @@ local class SocketConn is Duplex
   --- read does; true at once for one in the clear, and for one whose
   --- handshake is done. A read or a write
   --- handshakes first by itself: this is for a caller that would know
-  --- what [`tls`] says before it reads. False and why otherwise, which
+  --- what [`tls`] says before it reads. Nil and why otherwise, which
   --- is every read's and write's after.
-  function handshake(self): boolean, string
+  function handshake(self): (true) | (nil, Failure)
     local session = self.session
-    if session == nil then return true, "" end
-    if not self.open then return false, "net: the connection is closed" end
-    if self.read_failure ~= "" then return false, self.read_failure end
+    if session == nil then return true end
+    if not self.open then return nil, Failure.of_words("net: the connection is closed") end
+    local unread = self.read_failure
+    if unread ~= nil then return nil, unread end
     local deadline = Clock.deadline(self.limit)
     while true do
-      local done, why, stop, dropped = session:handshake()
+      local done, why, stop, errno, dropped = session:handshake()
       -- A client's last flight is written as its handshake ends.
       if done then
         self.shaken = true
@@ -578,18 +594,18 @@ local class SocketConn is Duplex
       end
       if stop == tls.FAILED or stop == tls.ENDED then
         if stop == tls.FAILED then self:alert() end
-        local trouble = if stop == tls.ENDED then "tls: the peer left during the handshake" else why end
+        local trouble = if stop == tls.ENDED then Failure.new("tls: the peer left during the handshake") else Failure.broken(errno, why) end
         self.read_failure = trouble
         self.write_failure = trouble
         self.unanswered = dropped
-        return false, trouble
+        return nil, trouble
       end
       local ready, waiting = self:pumped(stop, deadline)
       if not ready then
-        self.unanswered = waiting == Poll.TIMEOUT
-        return false, waiting
+        self.unanswered = waiting.kind == "timeout"
+        return nil, waiting
       end
-      if not self.open then return false, "net: the connection is closed" end
+      if not self.open then return nil, Failure.of_words("net: the connection is closed") end
     end
   end
 
@@ -623,36 +639,35 @@ local class SocketConn is Duplex
   --- session. Bytes the peer sent in the clear after the request to
   --- start TLS were never read here, so they are read as TLS: a buffer
   --- the caller read ahead into ([`Stream.lines`]) must hold none. True,
-  --- or false and why: the handshake failed, the chain or name did not
+  --- or nil and why: the handshake failed, the chain or name did not
   --- verify, or the key is not pinned. A connection that fails so is
   --- left of no further use but to close. Raises on one already over
   --- TLS.
-  function start_tls(self, client: Tls.Client, server_name?: string): boolean, string
+  function start_tls(self, client: Tls.Client, server_name?: string): (true) | (nil, Failure)
     if self.session ~= nil then error("net: the connection is already over TLS", 2) end
-    if not self.open then return false, "net: the connection is closed" end
+    if not self.open then return nil, Failure.of_words("net: the connection is closed") end
     local session, why = client:session(if self.carrier ~= nil then false else self.fd end, server_name)
     if session == nil then
-      local said = tostring(why)
-      self.read_failure = said
-      self.write_failure = said
-      return false, said
+      self.read_failure = why
+      self.write_failure = why
+      return nil, why
     end
     self.session = session
     local done, failed = self:handshake()
     if not done then
-      local trouble = client:explained(failed)
+      local advice = client:advice(failed.message)
+      local trouble = if advice ~= "" then Failure.new(failed.message .. "; " .. advice) else failed end
       self.write_failure = trouble
       self.read_failure = trouble
-      return false, trouble
+      return nil, trouble
     end
     local accepted, refused = client:accepts(Tls.info(session))
     if not accepted then
-      local said = tostring(refused)
-      self.read_failure = said
-      self.write_failure = said
-      return false, said
+      self.read_failure = refused
+      self.write_failure = refused
+      return nil, refused
     end
-    return true, ""
+    return true
   end
 
   --- Secures a connection in the clear as the server of a TLS session,
@@ -660,28 +675,28 @@ local class SocketConn is Duplex
   --- waiting as a read does: a server's side of STARTTLS. What
   --- [`start_tls`] says of bytes read ahead holds here too. `certs` is
   --- loaded where it is not yet ([`Tls.Certs.load`]), and not renewed
-  --- here: a server that holds it renews it. True, or false and why. A
+  --- here: a server that holds it renews it. True, or nil and why. A
   --- connection that fails so is of no further use but to close. Raises
   --- on one already over TLS.
-  function serve_tls(self, certs: Tls.Certs): boolean, string
+  function serve_tls(self, certs: Tls.Certs): (true) | (nil, Failure)
     if self.session ~= nil then error("net: the connection is already over TLS", 2) end
-    if not self.open then return false, "net: the connection is closed" end
+    if not self.open then return nil, Failure.of_words("net: the connection is closed") end
     local config = certs:config()
     if config == nil then
       local loaded, why = certs:load()
       if not loaded then
-        local said = tostring(why)
-        self.read_failure = said
-        self.write_failure = said
-        return false, said
+        self.read_failure = why
+        self.write_failure = why
+        return nil, why
       end
       config = assert(certs:config(), "tls: a load that succeeded left no configuration")
     end
     local session, why = tls.session(config, if self.carrier ~= nil then false else self.fd end)
     if session == nil then
-      self.read_failure = why
-      self.write_failure = why
-      return false, why
+      local trouble = Failure.new(why)
+      self.read_failure = trouble
+      self.write_failure = trouble
+      return nil, trouble
     end
     self.session = session
     return self:handshake()
@@ -846,7 +861,7 @@ local class SocketConn is Duplex
       -- The alert and what other calls queued go before the carrier's
       -- end, within the connection's timeout: a carrier's buffer may
       -- be full where a socket's would take them at once.
-      if self.write_failure == "" then
+      if self.write_failure == nil then
         local _, _ = session:close_notify()
         local _, _ = self:flush(Clock.deadline(self.limit), true)
       end
@@ -858,12 +873,12 @@ local class SocketConn is Duplex
     Poll.closing(self.fd)
     if session ~= nil then
       -- As in `shutdown`: sent if the socket takes it at once.
-      if self.write_failure == "" then local _, _ = session:close_notify() end
+      if self.write_failure == nil then local _, _ = session:close_notify() end
       session:free()
     end
     local socket = assert(self.socket, "a connection with no carrier has its socket")
-    local ok, why = socket:close()
-    if not ok then return nil, Failure.of_words(why) end
+    local ok, why, errno = socket:close()
+    if not ok then return nil, Failure.of_errno(errno, why) end
     return true
   end
 
@@ -956,23 +971,23 @@ local record Connection
   --- The connection over the accepted `socket`, as [`new`]'s, through
   --- a TLS session of `config`, the server's side; nil and why where
   --- the session cannot be set up, the socket closed.
-  secured: function(socket: raw_socket.Socket, timeout_ns: integer?, config: raw_tls.Config): Conn?, string
+  secured: function(socket: raw_socket.Socket, timeout_ns: integer?, config: raw_tls.Config): (Conn) | (nil, Failure)
 
   --- Puts `conn`, accepted at a listener of [`Net.ServeSpec.listening`]
   --- and in the clear, under a TLS session of `config`, the server's
   --- side, whose handshake waits for its first read or write as one
-  --- [`secured`] made does. False and why where the session cannot be
+  --- [`secured`] made does. Nil and why where the session cannot be
   --- set up, or the connection is already over TLS.
-  serves: function(conn: Conn, config: raw_tls.Config): boolean, string
+  serves: function(conn: Conn, config: raw_tls.Config): (true) | (nil, Failure)
 
   --- Waits for `fd` to be readable, or writable, at most `timeout_ns`.
-  waited: function(fd: integer, writable: boolean, timeout_ns: integer?): boolean, string
+  waited: function(fd: integer, writable: boolean, timeout_ns: integer?): (true) | (nil, Failure)
 end
 
 function Connection.new(socket: raw_socket.Socket, timeout_ns: integer?, dialed?: boolean): SocketConn
   local conn: SocketConn = {
     socket = socket, fd = socket:fd(), unanswered = false, dialed = dialed, open = true, limit = timeout_ns,
-    read_failure = "", write_failure = "", skip = nil, session = nil, secured_info = nil, shaken = false, listener = nil, carrier = nil,
+    read_failure = nil, write_failure = nil, skip = nil, session = nil, secured_info = nil, shaken = false, listener = nil, carrier = nil,
     outgoing = {}, flushing = false, queued = 0, sent = 0, flushed = Poll.waiters(OUTSIDE), named_peer = nil, named_at = nil, whois = nil }
   return conn
 end
@@ -981,7 +996,7 @@ function Connection.passed(socket: raw_socket.Socket, peer: raw_socket.Address?,
                            timeout_ns: integer?, whois?: string): SocketConn
   local conn: SocketConn = {
     socket = socket, fd = socket:fd(), unanswered = false, dialed = nil, open = true, limit = timeout_ns,
-    read_failure = "", write_failure = "", skip = nil, session = nil, secured_info = nil, shaken = false, listener = nil, carrier = nil,
+    read_failure = nil, write_failure = nil, skip = nil, session = nil, secured_info = nil, shaken = false, listener = nil, carrier = nil,
     outgoing = {}, flushing = false, queued = 0, sent = 0, flushed = Poll.waiters(OUTSIDE), named_peer = peer, named_at = at,
     whois = whois }
   return conn
@@ -990,32 +1005,32 @@ end
 function Connection.over(carrier: Carrier, listener?: raw_socket.Address, timeout_ns?: integer,
                          peer?: raw_socket.Address): SocketConn
   local conn: SocketConn = {
-    socket = nil, fd = -1, unanswered = false, dialed = nil, open = true, limit = timeout_ns, read_failure = "", write_failure = "", skip = nil, session = nil, secured_info = nil, shaken = false,
+    socket = nil, fd = -1, unanswered = false, dialed = nil, open = true, limit = timeout_ns, read_failure = nil, write_failure = nil, skip = nil, session = nil, secured_info = nil, shaken = false,
     listener = listener, carrier = carrier, outgoing = {}, flushing = false, queued = 0, sent = 0, flushed = Poll.waiters(OUTSIDE),
     named_peer = peer, named_at = nil, whois = nil }
   return conn
 end
 
-function Connection.secured(socket: raw_socket.Socket, timeout_ns: integer?, config: raw_tls.Config): SocketConn?, string
+function Connection.secured(socket: raw_socket.Socket, timeout_ns: integer?, config: raw_tls.Config): (SocketConn) | (nil, Failure)
   local conn = Connection.new(socket, timeout_ns)
   local session, why = tls.session(config, conn.fd)
   if session == nil then
     local _, _ = socket:close()
-    return nil, why
+    return nil, Failure.new(why)
   end
   conn.session = session
-  return conn, ""
+  return conn
 end
 
-function Connection.serves(conn: SocketConn, config: raw_tls.Config): boolean, string
-  if conn.session ~= nil then return false, "net: the connection is already over TLS" end
+function Connection.serves(conn: SocketConn, config: raw_tls.Config): (true) | (nil, Failure)
+  if conn.session ~= nil then return nil, Failure.new("net: the connection is already over TLS") end
   local session, why = tls.session(config, if conn.carrier ~= nil then false else conn.fd end)
-  if session == nil then return false, why end
+  if session == nil then return nil, Failure.new(why) end
   conn.session = session
-  return true, ""
+  return true
 end
 
-function Connection.waited(fd: integer, writable: boolean, timeout_ns: integer?): boolean, string
+function Connection.waited(fd: integer, writable: boolean, timeout_ns: integer?): (true) | (nil, Failure)
   return waited(fd, writable, timeout_ns)
 end
 

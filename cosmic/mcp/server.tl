@@ -1617,7 +1617,7 @@ local class WaitingReader is Stream.Reader
   function read(self, max_bytes?: integer): (string | false) | (nil, Failure)
     if Poll.in_task() then
       local ok, why = Poll.readable(self.fd)
-      if not ok then return nil, Failure.of_words(why.message) end
+      if not ok then return nil, why end
     end
     return self.inner:read(max_bytes)
   end
@@ -1998,7 +1998,7 @@ local class EventReader is Stream.Reader
         end
         local ok, why = self.notifier:wait(math.max(wait_ns, 0))
         if ok then break end
-        if why.kind ~= "timeout" then return nil, Failure.of_words(why.message) end
+        if why.kind ~= "timeout" then return nil, why end
         if Clock.monotonic_ns() >= quiet_ns then return ": working\n\n" end
       end
     end

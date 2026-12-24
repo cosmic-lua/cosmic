@@ -359,7 +359,7 @@ local function secured(client: Net.Conn, to: Credential.To): string
   end
   client:set_timeout(to.head_ns)
   local done, why = client:serve_tls(certs)
-  return if done then "" else why end
+  return if done then "" else why.message end
 end
 
 --- Reads one request from `client`, `first` being what was read of it

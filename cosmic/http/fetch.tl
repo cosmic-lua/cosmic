@@ -567,7 +567,7 @@ local function secured(conn: Net.Conn, client: Tls.Client, name: string, port: i
   conn:set_timeout(if left ~= nil then math.min(left, Poll.MOST_NS) else nil end)
   local done, why = conn:start_tls(client, name)
   if done then return true end
-  return nil, Failure.within(Failure.of_words(why), ("http: the connection to %s port %d failed"):format(name, port))
+  return nil, Failure.within(why, ("http: the connection to %s port %d failed"):format(name, port))
 end
 
 --- Has `call` hold a connection through `proxy` to `host` and `port`,

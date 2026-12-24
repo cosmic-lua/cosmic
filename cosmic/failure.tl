@@ -20,8 +20,8 @@
 local errnos = require("internal.cosmic.errnos")
 
 --- What went wrong, where, and why, returned by [`Failure.new`],
---- [`Failure.at`], [`Failure.system`], [`Failure.coded`],
---- [`Failure.timeout`], [`Failure.cancelled`], [`Failure.mismatch`] or
+--- [`Failure.at`], [`Failure.system`], [`Failure.broken`],
+--- [`Failure.coded`], [`Failure.timeout`], [`Failure.cancelled`], [`Failure.mismatch`] or
 --- [`Failure.closed`].
 local class Failure
   --- What kind of failure it is, for a caller that acts on the cause
@@ -31,7 +31,7 @@ local class Failure
     --- Nothing more is known than the words ([`Failure.new`]).
     "other"
     --- A system call failed; `errno` says why ([`Failure.system`], but
-    --- for `ETIMEDOUT`).
+    --- for `ETIMEDOUT`, and [`Failure.broken`]).
     "system"
     --- A text was refused at a place; `line` says where ([`Failure.at`]).
     "parse"
@@ -215,6 +215,20 @@ end
 function Failure.of_errno(errno: integer, why: string, path?: string): Failure
   if errno ~= 0 then return Failure.system(errno, path) end
   return Failure.of_words(why, path)
+end
+
+--- The failure of a read or a write that ended its stream, the system
+--- call having returned `why` and `errno`: its message is `why`, and its
+--- kind "system", or "other" where `errno` is 0. For `ETIMEDOUT` too,
+--- where [`Failure.system`]'s is "timeout": there the system gave up on
+--- a peer that answers no more, so the stream is over, where a "timeout"
+--- is the caller's own time limit, after which it may read again.
+---
+---     local data, why, errno = sys.read(fd, 4096)
+---     if data == nil then return nil, Failure.broken(errno, why) end
+function Failure.broken(errno: integer, why: string): Failure
+  return { kind = if errno ~= 0 then "system" else "other" end, message = why, path = nil, errno = errno, line = nil, column = nil,
+    code = nil, extended_code = nil }
 end
 
 --- A function that refuses for a module named `prefix`: it returns

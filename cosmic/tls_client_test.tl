@@ -14,6 +14,8 @@ local Stream = require("cosmic.stream")
 local Test = require("cosmic.test")
 local Tls = require("cosmic.tls")
 local TlsFixture = require("internal.build.tls_fixture")
+local raw = require("internal.cosmic.socket")
+local sys = require("cosmic.sys")
 
 Test.policy{ loopback = { "127.0.0.1" }, grants = { { path = "testdata/tls", letters = "r" }, { calls = "fork" } } }
 
@@ -313,11 +315,11 @@ local function test_a_failed_start_tls_leaves_the_connection_of_no_use()
   served(A, function(port: integer)
     local conn <close> = assert(Net.connect(Net.tcp("127.0.0.1", port)))
     local ok, why = conn:start_tls(trusting(), "elsewhere.test")
-    assert(not ok and why:find("is not trusted", 1, true) ~= nil, why)
+    assert(not ok and why.message:find("is not trusted", 1, true) ~= nil, why)
     local data, again = conn:read()
-    assert(data == nil and tostring(again) == why, again)
+    assert(data == nil and again == why, again)
     local wrote, still = conn:write("x")
-    assert(not wrote and tostring(still) == why, still)
+    assert(not wrote and still == why, still)
   end)
 end
 
@@ -325,7 +327,7 @@ local function test_a_client_that_verifies_needs_a_name()
   served(A, function(port: integer)
     local conn <close> = assert(Net.connect(Net.tcp("127.0.0.1", port)))
     local ok, why = conn:start_tls(trusting())
-    assert(not ok and why:find("needs a server name", 1, true) ~= nil, why)
+    assert(not ok and why.message:find("needs a server name", 1, true) ~= nil, why)
     local none, long = Net.connect(Net.tcp("127.0.0.1", port), { tls = trusting(), server_name = string.rep("a", 256) })
     assert(none == nil and tostring(long):find("1 to 255 bytes", 1, true) ~= nil, long)
   end)
@@ -469,4 +471,35 @@ local function test_a_task_whose_calls_never_wait_over_tls_lets_the_others_run()
     assert(done == size, tostring(done))
     assert(assert(done_when_other_ran) < size, "the other task ran only once every byte was read")
   end)
+end
+
+--- A connection reset under its TLS session fails its read with the
+--- errno, as one in the clear does; one reset in the handshake fails
+--- the dial with it.
+local function test_a_reset_under_tls_keeps_the_errno()
+  local certs = Tls.certs(Tls.static({ A }))
+  for _, shaken in ipairs({ true, false }) do
+    Net.with_loopback(function(conn: Net.Conn)
+      if shaken then
+        assert(conn:serve_tls(certs))
+      else
+        assert(Test.chunk(conn) ~= "")
+      end
+      assert(raw.reset_on_close(conn.fd))
+      -- The socket alone, as a crash ends it: no close_notify goes first.
+      assert(assert(conn.socket):close())
+    end, function(at: integer)
+      local conn, why = Net.dial("localhost", at, { addresses = { "127.0.0.1" }, tls = trusting(),
+        timeout_ns = Clock.seconds(20) })
+      local failed = why
+      if conn ~= nil then
+        local _held <close> = conn
+        local data, unread = conn:read()
+        assert(data == nil)
+        failed = unread
+      end
+      assert((conn ~= nil) == shaken and failed ~= nil, tostring(why))
+      assert(failed.kind == "system" and sys.errno_name(failed.errno) == "ECONNRESET", tostring(failed))
+    end)
+  end
 end
