@@ -92,6 +92,7 @@ end
 
 --- The root of the tree that the directory `from`, absolute, is in.
 --- `home` is the home directory, or nil for none, where the climb ends.
+--- `named`: `COSMIC_TREE`, or nil: the root, `.` for `from`.
 function project_root.of(from: string, home: string?, named?: string): project_root.Found
   if named ~= nil and named ~= "" then
     local root = narrow.lexical(if named:sub(1, 1) == "/" then named else from .. "/" .. named end)

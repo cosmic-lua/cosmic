@@ -609,7 +609,8 @@ end
 
 --- The query string of `req`, decoded. A query is not read leniently.
 --- Without `opts` the decode is kept on the request and shared with
---- [`Types.Request.query`]. Returns the query, or status 400.
+--- [`Types.Request.query`]. `opts` is what [`Url.decode_query`] takes.
+--- Returns the query, or status 400.
 function Input.query(req: Types.Request, opts?: Url.QueryOptions): Types.Parsed<Url.Query>
   local q, why: Url.Query?, Failure?
   if opts == nil then
@@ -680,7 +681,7 @@ end
 --- lower one that passed it (an [`Input.form`] before this, on a body with no
 --- Content-Length) is refused 413 naming the earlier limit. A body whose
 --- Content-Length is over a limit is refused without being read, so a later
---- reader with a higher limit still takes it.
+--- reader with a higher limit still takes it. `opts` are the limits and `dir`.
 function Input.multipart(req: Types.Request, opts?: Types.InputOptions): Types.Parsed<Input.Multipart>
   return read_multipart(req, (opts and opts.max_bytes) or DEFAULT_MULTIPART_MAX, opts)
 end

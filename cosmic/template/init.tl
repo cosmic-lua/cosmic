@@ -238,8 +238,8 @@ end
 --- `render`, requiring [`cosmic.html`] and [`cosmic.template.slots`] in an `html` template (in a `text` one the second alone, where
 --- it has an `{{if}}` or a `{{with}}`), the record's module (for its types alone, unless a stage reads it), and each
 --- stage's. `name` is the template's name (its file), which heads each reason. `opts`: dialects other than the
---- built-in ones. Returns the module source, with line N the template's line N, then the reason, as `name:line:col:
---- ...`, when the template is refused.
+--- built-in ones. Returns the module source, with line N the template's line N, or nil and the reason, as
+--- `name:line:col: ...`, when the template is refused.
 function Template.compile(src: string, name: string, opts?: Template.Options): (string) | (nil, Failure)
   local registry = if opts ~= nil and opts.dialects ~= nil then opts.dialects else dialect.registry end
   local template, why = parse.parse(src, name, registry)
@@ -287,7 +287,7 @@ end
 --- dot, with line N of the template on line N of the source. An `html` template is checked as a `.tmpl` is, its slots placed by the
 --- markup around them, with the attributes of htmx read. `name` is what its reasons are headed with: the file and the
 --- line of the call. `modules` are the modules a stage may name, where not any: those the call's file requires.
---- Returns the reason, as `name:line:col: ...`, when the template is refused.
+--- Returns the function literal, or nil and the reason, as `name:line:col: ...`, when the template is refused.
 function Template.inline(src: string, name: string, mode?: string, modules?: {string: boolean}): (string) | (nil, Failure)
   local template, why = parse.inline(src, name, mode, modules)
   if template == nil then

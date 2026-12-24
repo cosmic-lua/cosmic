@@ -80,9 +80,7 @@ end
 --- Runs the case `args` in `program` under `policy`, starting in `cwd`: its output
 --- (stderr beside stdout) and how it ended. Skips the test where the host
 --- gives no sandbox; fails it where the start is refused for another
---- reason, which `refused` is told. `program` is the program, which takes `args`
---- as its arguments. `fds` are the descriptors it is handed, as [`Child.start`]'s
---- `fds`.
+--- reason, which `refused` is told. `fds` are the descriptors it is handed, as [`Child.start`]'s `fds`.
 function child_policy_fixture.under(program: string, policy: Sandbox.Policy, cwd: string, args: {string},
                                     fds?: {integer:integer | string}): child_policy_fixture.Outcome
   local result, why = Child.run({ program, table.unpack(args) },

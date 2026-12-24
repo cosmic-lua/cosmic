@@ -176,7 +176,7 @@ end
 ---   inherited from a `internal.cosmic` type is shown without a
 ---   location, so no internal file is named for one.
 ---
---- `exempt` is what to let stand; defaults to the tree's own. `files` is where given, the files whose modules
+--- `exempt` is what to let stand; defaults to the tree's own. `files`, where given, is the files whose modules
 --- alone are judged, by their paths from the root (a narrowed `cosmic fix <paths>`): an exemption of another
 --- module's is not reported as stale.
 function docs_checks.rendered(db: Build, exempt?: docs_checks.Exempt, files?: {string: boolean}): {string}
@@ -461,7 +461,7 @@ end
 --- the verbs dispatch provides ([`internal.build.help_source`]' `verbs`).
 --- `allowed` is the references left dangling on purpose, by the text
 --- between the backticks, with the reason; defaults to the tree's own, and
---- one that now resolves is reported as stale. `files` is where given, the
+--- one that now resolves is reported as stale. `files`, where given, is the
 --- files (by their path under the tree's root) whose docs are read, and
 --- nothing else: no help text, and no stale reference left to dangle, which
 --- only every file can tell.

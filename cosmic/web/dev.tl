@@ -581,9 +581,9 @@ end
 --- standard streams and gets `COSMIC_WEB_DEV=1` and `COSMIC_WEB_BOOT=<n>`
 --- (1 for the first start) beside the supervisor's environment. A
 --- program that exits (a compile error exits at once) is left be until
---- the next change, not started again in a loop. Returns true | nil True
---- when stopped; nil where the watched directories cannot be read or the
---- signals cannot be held.
+--- the next change, not started again in a loop. Returns true when
+--- stopped, or nil and why where the watched directories cannot be read
+--- or the signals cannot be held.
 function Dev.supervise(opts?: Dev.SuperviseOptions): (true) | (nil, Failure)
   local given: Dev.SuperviseOptions = opts or {}
   counted(given.interval_ns, "dev.supervise: interval_ns", 1)

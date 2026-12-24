@@ -55,10 +55,10 @@ end
 
 --- The trimmed info string after an opening fence (e.g. `teal
 --- file=main.tl`) into its language and modifiers, or a reason it is
---- not a tag this grammar knows. Returns tag | nil the language and its
+--- not a tag this grammar knows. Returns the language and its
 --- modifiers, bundled: a fallible return admits at most two slots, and
---- there is no single value here to carry the other in, then why `info`
---- was refused.
+--- there is no single value here to carry the other in, or nil and why
+--- `info` was refused.
 local function parse_tag(info: string): Tag?, string
   local words: mut {string} = {}
   for word in info:gmatch("%S+") do
@@ -141,8 +141,8 @@ end
 
 --- Every fenced code block in `source`, in document order. Returns nil
 --- when a fence never closes, a tag is not one this grammar knows, or a
---- line looks like an indented fence this grammar does not support,
---- then why, naming the source line.
+--- line looks like an indented fence this grammar does not support; the
+--- second value is why, naming the source line.
 function markdown.parse_blocks(source: string): {Block}?, string
   local lines: mut {string} = {}
   for line in String.lines(source) do

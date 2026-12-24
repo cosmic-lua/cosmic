@@ -163,21 +163,18 @@ function Svg.rect(x: number, y: number, w: number, h: number, more?: {string: Sv
 end
 
 --- A `<circle>` about (cx, cy) of radius `r`, with `more` attributes.
---- `cx`: centre, across. `cy`: centre, down.
 function Svg.circle(cx: number, cy: number, r: number, more?: {string: Svg.Value}): Svg.Node
   return Svg.el("circle", merged({ cx = cx, cy = cy, r = r }, more))
 end
 
 --- An `<ellipse>`: a circle stretched, `rx` across and `ry` down from
---- its middle (cx, cy), with `more` attributes. `cx`: middle, left to
---- right. `cy`: middle, top to bottom.
+--- its middle (cx, cy), with `more` attributes.
 function Svg.ellipse(cx: number, cy: number, rx: number, ry: number, more?: {string: Svg.Value}): Svg.Node
   return Svg.el("ellipse", merged({ cx = cx, cy = cy, rx = rx, ry = ry }, more))
 end
 
 --- A `<line>` from (x1, y1) to (x2, y2), with `more` attributes
---- (`stroke`, ...). `x1`: start, across. `y1`: start, down. `x2`: end,
---- across. `y2`: end, down.
+--- (`stroke`, ...).
 function Svg.line(x1: number, y1: number, x2: number, y2: number, more?: {string: Svg.Value}): Svg.Node
   return Svg.el("line", merged({ x1 = x1, y1 = y1, x2 = x2, y2 = y2 }, more))
 end
@@ -188,8 +185,8 @@ function Svg.path(d: string, more?: {string: Svg.Value}): Svg.Node
   return Svg.el("path", merged({ d = d }, more))
 end
 
---- A `<text>` at (x, y) saying `words`, with `more` attributes. `y`:
---- down, to the baseline.
+--- A `<text>` at (x, y) saying `words`, with `more` attributes. `y` is
+--- that of the baseline.
 function Svg.text(x: number, y: number, words: string, more?: {string: Svg.Value}): Svg.Node
   local node = Svg.el("text", merged({ x = x, y = y }, more))
   node.text = words

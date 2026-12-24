@@ -97,7 +97,7 @@ end
 --- a Failure for a length that is not a multiple of four, a character
 --- outside the alphabet (whitespace and line breaks included), `=`
 --- anywhere but the last one or two places, or a last character whose
---- unused bits are not zero.
+--- unused bits are not zero. `s` is the base64 text.
 function Codec.unbase64(s: string): (string) | (nil, Failure)
   return decode(s, false, true, false, "base64")
 end
@@ -120,7 +120,8 @@ end
 --- The bytes unpadded base64url spells. Strict like [`Codec.unbase64`],
 --- and refuses `=` padding: returns nil and a Failure for a length
 --- that leaves one character over, a character outside the alphabet,
---- or a last character whose unused bits are not zero.
+--- or a last character whose unused bits are not zero. `s` is the
+--- base64url text.
 function Codec.unbase64url(s: string): (string) | (nil, Failure)
   return decode(s, true, false, false, "base64url")
 end

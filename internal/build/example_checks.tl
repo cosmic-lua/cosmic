@@ -581,7 +581,7 @@ end
 --- require the tree's own modules, which the reader these are shown to,
 --- one with the binary alone, does not have. The tree compiles and runs
 --- them as its tests. The findings are those the markers of an example do not hold, and the markers that hold
---- none. `kept` is where given, the memo of each example's and guide's findings: one whose key it holds is not
+--- none. `kept`, where given, is the memo of each example's and guide's findings: one whose key it holds is not
 --- compiled.
 function example_checks.run(db: Build, root: string, guides?: {string}, kept?: example_checks.Kept): {string}
   -- The standard library's declarations are read once, and only for an example no key holds.

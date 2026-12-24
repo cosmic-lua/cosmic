@@ -269,7 +269,8 @@ end
 
 --- Whether a leg that promises `promises` promises `name`: the same name,
 --- or, of Landlock, a version at least as high as the one asked for.
---- `name` is a requirement as a module writes it.
+--- `promises` are the names a leg promises ([`read_promises`]). `name` is
+--- a requirement as a module writes it.
 function host_names.promised(promises: {string}, name: string): boolean
   local asked, _ = host_names.parse(name)
   for _, given in ipairs(promises) do
@@ -310,7 +311,7 @@ end
 --- what its own search list finds), or an `env:` names a variable `env`
 --- does not pass (the worker would not see it) or one the runner gives
 --- every worker itself (`runner_given`), which no run lacks. `declared` is the names
---- a policy's `requires` holds. Returns true, or false and why.
+--- a policy's `requires` holds.
 function host_names.check(declared: {string}, inputs: host_names.Inputs): boolean, string
   local seen: mut {string:boolean} = {}
   for _, name in ipairs(declared) do

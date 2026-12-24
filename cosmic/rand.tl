@@ -297,8 +297,8 @@ end
 --- `count` bytes from the operating system's entropy source
 --- (`getentropy`, as `/dev/urandom` serves), fit for a key, token or
 --- nonce: unlike a [`Source`], never the same twice and never replayable.
---- Raises when `count` is negative or past 1 MiB. Returns why none were
---- drawn.
+--- Raises when `count` is negative or past 1 MiB. Returns the bytes, or
+--- nil and why none were drawn.
 function Rand.entropy(count: integer): (string) | (nil, Failure)
   local bytes, trouble = sys.entropy(count)
   if bytes == nil then

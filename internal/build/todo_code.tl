@@ -227,7 +227,8 @@ local function short(text: string, most: integer): string
 end
 
 --- One line for a TODO: `path:line date commit [item T] text {key}`.
---- `most` is the most bytes of text shown.
+--- `title` is the title of the item that tracks it, or nil. `most` is
+--- the most bytes of text shown.
 function Code.line(row: Code.Row, title: string?, most: integer): string
   local stamp = (if row.date ~= "" then " " .. row.date .. " " .. row.commit
     elseif row.commit ~= "" then " ? " .. row.commit else "" end)

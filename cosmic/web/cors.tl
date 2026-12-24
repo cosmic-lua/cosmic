@@ -101,8 +101,9 @@ function Cors.trusted(opts: Cors.Options): {string}
   return out
 end
 
---- Builds the middleware: see this module's description. Raises, naming the
---- field, for a config that cannot work.
+--- The middleware that answers preflights and lets the origins `opts` allows
+--- read a response: see this module's description. Raises, naming the field,
+--- for a config that cannot work.
 function Cors.middleware(opts: Cors.Options): Types.Middleware
   if type(opts) ~= "table" then error("cors: Cors.middleware takes the options", 2) end
   local origins = Origin.set(opts.allow_origins, "cors: allow_origins", { null = true, any = true })

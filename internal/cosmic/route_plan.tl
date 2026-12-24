@@ -163,7 +163,7 @@ end
 --- caller routes is no tailnet node's, whatever its address. Nil and why
 --- where a route names no target of `connect`, or a target is an address or
 --- a name of the tailnet's that no peer has. `given` is where connections
---- go. Returns why there is none, "" otherwise.
+--- go. Returns the plan, or nil and why there is none, "" otherwise.
 function RoutePlan.of(connect: {string}, given: RoutePlan.Given): RoutePlan.Plan?, string
   local own_list, own_trouble = own_routes(connect, given.routes)
   if own_list == nil then return nil, own_trouble end

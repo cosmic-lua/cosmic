@@ -28,7 +28,8 @@ end
 ---
 --- The lines are those of the new checker's syntax tree over the text it read
 --- ([`internal.build.coverage.syntax_lines`]). `db` is the working database ([`work.open`]'s `.db`). `hits` is every
---- line hit, by module import path.
+--- line hit, by module import path. Returns every executable line, hit (true) or not (false), or nil and what is
+--- wrong where the source does not parse.
 function coverage.lines_of(db: Sqlite.Handle, m: Module, hits: Coverage.Hits): coverage.LineHits?, string
   local executable, trouble = syntax_lines.executable_cached(db, m.source_hash, m.source, m.file)
   if executable == nil then

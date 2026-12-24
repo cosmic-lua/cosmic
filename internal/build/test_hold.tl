@@ -64,8 +64,8 @@ local rlimit_names <const>: {string} = { "core", "nofile", "fsize", "cpu" }
 --- (a worker that promises it is not held so: [`internal.build.test_key`]'s
 --- `hold_of`), and its limits, no core dump among them. What only a
 --- start can hold -- `isolate`, `loopback`, `setup` -- the start has
---- held already. Returns the hold, nil and why where the policy does not
---- merge, then why, where it does not.
+--- held already. Returns the hold, or nil and why where the policy does
+--- not merge.
 function test_hold.of(policy: Sandbox.Policy): test_hold.Hold?, string
   -- Required here: only the runner, never a worker, writes a hold.
   local Policies = require("cosmic.sandbox")
@@ -110,8 +110,8 @@ end
 --- `hold` as the text `--hold` carries: a line each, "path <letters>
 --- <path>", "promise <promise>", "limit <name> <value>", "runner
 --- <namespace>" for each of the runner's, and "sockets" where it leaves
---- them to the start. Returns the text, nil and why where a path holds
---- a newline, then why, where one does.
+--- them to the start. Returns the text, or nil and why where a path holds
+--- a newline.
 function test_hold.encode(hold: test_hold.Hold): string?, string
   local lines: mut {string} = {}
   if hold.sockets then lines[#lines + 1] = "sockets" end
@@ -142,7 +142,8 @@ function test_hold.encode(hold: test_hold.Hold): string?, string
   return table.concat(lines, "\n"), ""
 end
 
---- The hold `text` holds, as `encode` writes it, or nil and why.
+--- The hold `text` holds, as `encode` writes it, or nil and why. `text`
+--- is what `--hold` carries.
 function test_hold.decode(text: string): test_hold.Hold?, string
   local paths: mut {test_hold.Path} = {}
   local promises: mut {string} = {}
@@ -355,8 +356,8 @@ end
 --- reads, which only the start needed, and which the worker now reads
 --- through descriptors it holds. The process must be one a policy
 --- started, with a pid namespace of its own and, where the hold leaves
---- sockets to the start, a network namespace too. Returns true, or false
---- and why, then why, where it fails.
+--- sockets to the start, a network namespace too. `text` is the hold, as
+--- `--hold` carries it. Returns true, or false and why.
 -- TODO: hold a copy of the program as the program -- one a test copies
 -- or links elsewhere and runs, or a core it loads some other way than
 -- by exec -- once a ruleset can name a file by its contents: today a

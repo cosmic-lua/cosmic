@@ -114,7 +114,7 @@ local LOOPBACK_BACKLOG <const> = 128
 --- ::1 another is tried, at most 16 times. Where the host has no IPv6
 --- loopback (no port of ::1 can be bound) the 127.0.0.1 socket is alone:
 --- no process can listen on ::1 there either, so the program's connects to
---- it reach nothing. Nil and why where no port is free on both. Returns why there are none, "" otherwise.
+--- it reach nothing. Nil and why where no port is free on both.
 function relay.loopback_listeners(): relay.Loopback?, string
   local last = ""
   for _ = 1, LOOPBACK_TRIES do
@@ -149,7 +149,8 @@ end
 --- resolver gives them to this process, or `servers` (c-ares's server
 --- list, for tests) where given: what the start tells its relay. A numeric
 --- host is its own address. Nil and why where it does not resolve. Returns
---- why there are none, "" otherwise.
+--- the addresses, numeric text, or nil and why there are none, ""
+--- otherwise.
 function relay.resolved_upstream(up: Config.Upstream, servers?: string): {string}?, string
   local bytes = Address.parse(up.host)
   if bytes ~= nil then
@@ -179,7 +180,8 @@ end
 --- proxy the caller's `https_proxy` names, with its addresses resolved
 --- once, here. It is handed no descriptor yet. Nil and why where the name
 --- servers cannot be listed, or the upstream cannot be used or does not
---- resolve. Returns why the start cannot go on, "" otherwise.
+--- resolve. Returns what the relay is told and handed, or nil and why the
+--- start cannot go on, "" otherwise.
 function relay.handover(connect: {string}, own: {string}): Config.Handover?, string
   local env: mut {string: string} = {}
   for _, name in ipairs({ "https_proxy", "HTTPS_PROXY", "no_proxy", "NO_PROXY" }) do

@@ -105,9 +105,9 @@ local shell_special <const> = "|&;<>()$`*?[]{}~"
 --- The words of one command line of a `sh` block, as a POSIX shell
 --- splits them: spaces apart, `'...'` literal, `"..."` with `\` before
 --- `"`, `\`, `$` or a backquote, and `\` before any one character
---- outside quotes. A `#` that begins a word ends the line. Returns
---- split | nil nil for an unclosed quote or a character from
---- `shell_special` outside quotes.
+--- outside quotes. A `#` that begins a word ends the line. Returns nil
+--- for an unclosed quote or a character from `shell_special` outside
+--- quotes.
 local function words_of(line: string): Split?, string
   local words: mut {string} = {}
   local word: string? = nil
@@ -178,7 +178,7 @@ end
 --- and every other line runs `cosmic`. A comment `# exits <n>` after a
 --- command is the status it exits with, 0 where it has none. Returns
 --- nil for a line [`words_of`] refuses, or one that runs anything but
---- `cosmic`, then why, naming the doc line.
+--- `cosmic`; the second value is why, naming the doc line.
 local function commands_of(b: Block): {Command}?, string
   local commands: mut {Command} = {}
   local at = b.line
@@ -213,8 +213,8 @@ end
 --- entry per skip comment or per example, in the order examples become
 --- runnable functions. Returns nil on a grammar error -- an `output` or
 --- `continue` with nothing open to attach to, or a `file=` block no
---- entry block ever claims, then why, naming the source line the block
---- sits at.
+--- entry block ever claims; the second value is why, naming the source
+--- line the block sits at.
 local function to_items(blocks: {Block}): {Item}?, string
   local items: mut {Item} = {}
   local pending_files: mut {generate.FileWrite} = {}

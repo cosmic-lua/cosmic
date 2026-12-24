@@ -119,8 +119,8 @@ end
 
 --- Writes `value` to standard output as JSON and a newline, and returns what [`bare.written`] does. A value JSON
 --- cannot hold writes nothing: it is complained about, saying why, and returns [`bare.undone`] too. `out` is the
---- run's `out` ([`bare.Io`]). `complain` is the run's complaint function. `layout` is the text's layout, compact
---- when nil.
+--- run's `out` ([`bare.Io`]). `complain` is the run's complaint function. `value` is what to write: any value
+--- [`Json.encode_any`] takes. `layout` is the text's layout, compact when nil.
 function bare.print_json(out: function(text: string): boolean, string, complain: function(line: string), value: any, layout?: Json.TextLayout): integer
   local text, why = require("cosmic.json").encode_any(value, { layout = layout })
   if text == nil then

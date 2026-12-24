@@ -186,11 +186,11 @@ local run_copy_bytes <const> = 256 * 1024 * 1024
 --- prefixed with the check's name; none when the tree passes them all. `carried` is the database a release binary
 --- carries of `db` ([`internal.build.docs_checks`]' `carried`), which the checks of what `cosmic docs` shows read;
 --- `db` itself when not given. `help` is what `cosmic help` prints ([`internal.build.help_source`]' `texts`), whose
---- references are checked with the docs'; none when not given. `reopen` is where given, opens `db` and `carried`
---- again for a copy of the process ([`internal.build.compile_fanout`]), which cannot use the process's own
---- connections: the checks then run in copies, each its share, and a copy that does not end well leaves its checks to
---- the process. The lines are the same either way. `held` is where given, the lines of checks already known, which do
---- not run, and what is told the lines of each check that does.
+--- references are checked with the docs'; none when not given. `reopen`, where given, opens `db` and `carried` again
+--- for a copy of the process ([`internal.build.compile_fanout`]), which cannot use the process's own connections: the
+--- checks then run in copies, each its share, and a copy that does not end well leaves its checks to the process. The
+--- lines are the same either way. `held`, where given, is the lines of checks already known, which do not run, and
+--- what is told the lines of each check that does.
 function tree_checks.run(db: Build, carried?: Build, help?: {string: string},
                          reopen?: function(): Build?, Build?, held?: tree_checks.Held): {string}
   local given: Given = { help = help }

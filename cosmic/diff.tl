@@ -484,7 +484,8 @@ end
 ---     local back = Diff.reverse(Diff.lines("a\n", "b\n"))
 ---     -- one hunk: -1 +1, lines "-b", "+a"
 ---
---- Returns the reversed hunks, in the same order.
+--- `hunks` is what [`Diff.lines`] or [`Diff.parse`] returned. Returns the reversed hunks, in the
+--- same order.
 function Diff.reverse(hunks: {Diff.Hunk}): {Diff.Hunk}
   local out: mut {Diff.Hunk} = {}
   for _, h in ipairs(hunks) do

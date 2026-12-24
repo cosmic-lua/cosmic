@@ -91,8 +91,9 @@ end
 ---     local limit = assert(Number.integer("20")) -- 20
 ---     local none, why = Number.integer("1e2") -- nil, and why
 ---
---- Returns why there is none: kind "parse", at line 1 of the text and the
---- byte at fault where there is one.
+--- Returns the value, or nil; the second value is why there is none: kind
+--- "parse", at line 1 of the text and the byte at fault where there is
+--- one.
 function Number.integer(text: string, base?: integer): (integer) | (nil, Failure)
   return read(text, radix_of(base))
 end

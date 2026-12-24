@@ -731,6 +731,32 @@ local function test_a_module_building_a_chunk_from_text_outside_the_list_is_refu
     table.concat(found, "\n"))
 end
 
+--- A comment's `@param` or `@return` line is found in a doc comment, a field's and a plain comment, with a space before
+--- the `@` or none; a word of prose, another tag and a line of a string are not.
+local function test_a_doc_tag_line_is_found_in_comments_alone()
+  local written = table.concat({
+    "--- Adds one. An `@param` line is refused.",
+    "--- @param n the number",
+    "---@return the sum",
+    "--- @computes",
+    "local record Box",
+    "  --- @param at the place",
+    "  get: function(at: integer): integer",
+    "end",
+    "-- @return nothing",
+    "local text = [[",
+    "--- @param inside a string",
+    "]]",
+    "return text",
+    "",
+  }, "\n")
+  local lines: mut {string} = {}
+  for _, found in ipairs(tree_readers.doc_tags("one.tl", written)) do
+    lines[#lines + 1] = found:match("^one%.tl:(%d+): .*`@%a+` line") or found
+  end
+  assert(table.concat(lines, " ") == "2 3 6 9", table.concat(lines, "\n"))
+end
+
 --- A file that sends a descriptor is refused unless the list names it: the call and the function taken as a value, by
 --- a name or a string, are found; a comment, a string of its own, a name of its own and a test are not.
 local function test_a_module_sending_descriptors_outside_the_list_is_refused(dir: string)

@@ -115,8 +115,8 @@ end
 --- The line `argv` of the verb `verb` (its name at slot 1), whose options and subcommands `command` names, as
 --- Flags.dispatch reads it. Why it refuses the line is the one wording every verb refuses an option or a
 --- subcommand with ("time: no such command: tme; usage: cosmic time <add|between|convert|now> ..."). Nothing is
---- run. Returns what was read; nil where the line is refused or asks for help, then the help the line asks for,
---- or "".
+--- run. Returns why the line is refused, or "", then what was read; nil where the line is refused or asks for
+--- help, then the help the line asks for, or "".
 function verb_spec.read(verb: string, command: Flags.Command, argv: {string}): string, verb_spec.Read?, string
   local read: mut {verb_spec.Read} = {}
   local ran, why = Flags.dispatch(argv, 1, { [verb] = described_only(command, read, {}, argv) }, "cosmic")

@@ -1620,6 +1620,9 @@ end
 ---     if ran == nil then local _, _ = Fs.put(Fs.stderr, "prog: " .. tostring(why) .. "\n") return 2 end
 ---     if ran.help ~= "" then print(ran.help) end
 ---     return ran.code
+---
+--- `program` is what help calls the program ("prog" in `prog build --help`): not read from `argv`, which holds
+--- the words after the program's name.
 function Flags.dispatch(argv: {string}, from: integer,
                         commands: {string:Flags.Command}, program: string,
                         documented?: Flags.Documented): (Flags.Dispatched) | (nil, Failure)
@@ -2018,8 +2021,7 @@ end
 --- Writes `data` whole to the file `path` names, through [`Fs.write_output`] (a new file is renamed into
 --- place once complete, standard output or a device is written in place), or to standard output for
 --- "-". Nil and why, naming the file, when the bytes did not all go. `mode` is the file's mode, as
---- [`Fs.write_output`] takes it: nil keeps a replaced file's, less the umask. Returns true | nil True when they all
---- went.
+--- [`Fs.write_output`] takes it: nil keeps a replaced file's, less the umask. Returns true when they all went.
 function Flags.write(path: string, data: string, mode?: integer): (true) | (nil, Failure)
   if path ~= "-" then return Fs.write_output(path, data, mode) end
   local wrote, why = Fs.put(Fs.stdout, data)

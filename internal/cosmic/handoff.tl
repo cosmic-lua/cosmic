@@ -43,8 +43,8 @@ end
 --- waiting for a full one until `deadline`; both ends are closed where it
 --- is not sent. In a task of [`Poll.run`]. `channel` is the unix stream socket to
 --- send over, nonblocking. `deadline` is when to give up, on [`Clock.monotonic_ns`].
---- `stopped` is whether to give up now, asked after each wait. Returns why there are
---- none, "" otherwise.
+--- `stopped` is whether to give up now, asked after each wait. Returns both ends, or
+--- nil and why there are none, "" otherwise.
 function Handoff.pass(channel: integer, deadline: integer, stopped?: function(): boolean): Handoff.Passed?, string
   local pair, pair_why = raw.pair()
   if pair == nil then return nil, "a socket pair: " .. pair_why end

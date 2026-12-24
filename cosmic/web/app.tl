@@ -348,7 +348,7 @@ local DEV_OFF <const> = "unset COSMIC_WEB_DEV (1 turns development mode on), " .
 --- option of the wrong shape, and when called in a task of a [`Poll.run`], as
 --- [`Server.serve`] does. What the lifespan, `on_ready` or `on_listen` raises,
 --- it raises, once the server has closed. Returns true once the server has
---- stopped cleanly, then why it did not serve, or did not stop cleanly.
+--- stopped cleanly, or nil and why it did not serve, or did not stop cleanly.
 function App.serve(app: Types.App, opts: Types.ServeOptions): (true) | (nil, Failure)
   local sink = assert(app.spec.sink)
   local listeners: mut {Net.Address} = {}

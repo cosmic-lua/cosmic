@@ -158,7 +158,7 @@ end
 --- A `connect` target `text` read, or nil and a [`Failure`] that says
 --- why: the host a name, an IPv4 address, an IPv6 address in brackets or
 --- "*", then ":" and a port or "*" (see the module's header). The Failure names the first thing wrong,
---- without the target.
+--- without the target. `text` is the target, `host:port`.
 function Grant.parse(text: string): (Grant.Target) | (nil, Failure)
   if type(text) ~= "string" then return nil, Failure.new("a target is text") end
   local host, at = text:match("^(.+):([^:]+)$")

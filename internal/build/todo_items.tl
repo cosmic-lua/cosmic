@@ -1014,8 +1014,8 @@ function Todos.score(todo: Todos.Todo): number
   return (todo.impact * weight) / (EFFORT_COST[todo.effort] or 4)
 end
 
---- Open, triaged items, best score first (see [`Todos.score`]); ties go to the older item.
---- `limit` is the most items returned.
+--- Open, triaged items, best score first (see [`Todos.score`]); ties go to the older item. `group` names the only
+--- group to rank; nil ranks all. `limit` is the most items returned.
 function Todos.rank(db: Sqlite.Handle, group: string?, limit: integer): ({Todos.Todo}) | (nil, Failure)
   local rows, why = db:rows(SELECT .. " WHERE id IN (SELECT id FROM todo_state WHERE state = 'open') " ..
       "AND impact > 0 AND (?1 IS NULL OR group_name = ?1) ORDER BY created_at, id", { nullable(group) })

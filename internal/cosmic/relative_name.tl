@@ -67,7 +67,8 @@ end
 --- `part` as a case-folding file system reads it: without the code
 --- points HFS+ ignores, ASCII letters lowered, and, as NTFS reads it,
 --- cut at a `:` (an alternate data stream, ".git::$INDEX_ALLOCATION")
---- and without the trailing dots and spaces.
+--- and without the trailing dots and spaces. `part` is one part of a
+--- name, without `/`.
 function RelativeName.folded(part: string): string
   local bare = part:gsub(HFS_IGNORED, ""):gsub(HFS_IGNORED_2, ""):gsub(HFS_IGNORED_3, "")
   return (bare:lower():gsub(":.*$", ""):gsub("[%. ]+$", ""))
@@ -75,7 +76,8 @@ end
 
 --- Whether `part` names `.git` on some file system: `.git` once
 --- [`RelativeName.folded`], or `git~1`, its NTFS short name. A hook or a
---- config written there runs later, so no name may go through it.
+--- config written there runs later, so no name may go through it. `part`
+--- is one part of a name, without `/`.
 function RelativeName.is_git(part: string): boolean
   local folded = RelativeName.folded(part)
   return folded == ".git" or folded == "git~1"

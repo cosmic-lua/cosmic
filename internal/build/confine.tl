@@ -348,7 +348,8 @@ end
 --- too, but not under `own_namespace`. There, any failure but a refusal
 --- says nothing of a child's namespace, so loopback is taken as permitted.
 --- Elsewhere, such a failure cannot tell, so it raises. `kind` is the
---- socket's, "TCP" or "UDP".
+--- socket's, "TCP" or "UDP". `own_namespace`: as
+--- [`confine.loopback_available`]'s.
 function confine.loopback_refused(kind: string, why: string, errno: integer, own_namespace: boolean): boolean
   if errno == sys.EPERM or errno == sys.EACCES or errno == sys.EAFNOSUPPORT or
       errno == sys.EPROTONOSUPPORT or errno == sys.ENOSYS then

@@ -362,7 +362,8 @@ local function skip(entry: string): boolean
 end
 
 --- Every Teal source under `root`, as paths relative to it. Declaration files count: their links and notes are read like
---- any other source's. Returns error message on failure.
+--- any other source's. Returns nil and what went wrong where the tree
+--- cannot be read.
 local function sources(root: string): {string}?, string
   local files, trouble = Fs.walk(root, { skip = skip })
   if files == nil then

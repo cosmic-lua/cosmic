@@ -99,8 +99,8 @@ end
 --- one step: the bytes fed until it is no longer `more`. `relay` is its
 --- name, for what is said of it. `feed`: feeds the next bytes to a reader,
 --- and returns its status, how many bytes it took and why it refused.
---- Returns the bytes read beyond what the reader took, or nil, then why it
---- refused or the connection failed, when nil.
+--- Returns the bytes read beyond what the reader took, or nil; the second
+--- value is why it refused or the connection failed, when nil.
 local function answered(conn: Net.Conn, relay: string, feed: function(string): string, integer, string?): string?, string
   while true do
     local data, why = conn:read(CHUNK)

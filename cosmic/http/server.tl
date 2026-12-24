@@ -750,8 +750,7 @@ end
 ---     local ok, why = Server.check({ status = 200, body = "hi", length = 5 })
 ---     assert(not ok and tostring(why):find("Content-Length", 1, true) ~= nil)
 ---
---- Returns true | false True, or nil and a Failure saying why it cannot be
---- sent.
+--- Returns true, or nil and a Failure saying why it cannot be sent.
 function Server.check(reply: Server.Reply, method?: string): (true) | (nil, Failure)
   local checked, trouble = checked_reply(reply, method)
   if checked == nil then return nil, trouble end

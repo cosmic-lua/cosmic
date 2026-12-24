@@ -167,7 +167,7 @@ end
 --- a program generates. A path that is no valid relative path raises, as does a
 --- compression that fails. With `opts.gzip`, a file worth it is held gzipped
 --- too ([`Mime.gzip`]), and with `opts.zstd` zstd-compressed too
---- ([`Mime.zstd`]). `opts`: `gzip` and `zstd` store those variants.
+--- ([`Mime.zstd`]). `gzip` and `zstd` in `opts` store those variants.
 function Assets.memory(files: {string:string}, opts?: Assets.MemoryOptions): Assets.Source
   local held: mut {string:Assets.Asset} = {}
   local names: mut {string} = {}
@@ -395,9 +395,9 @@ end
 
 --- The files of `source` under `prefix` ("images/"), each named by the
 --- rest of its path: `get("a.png")` returns `source`'s "images/a.png",
---- with that rest as its `path`. `source` is the source Raises for a
---- `prefix` that is not "" and does not end in a slash. `prefix` is
---- what each path begins with, its slash included.
+--- with that rest as its `path`.
+--- Raises for a `prefix` that is not "" and does not end in a slash.
+--- `prefix` is what each path begins with, its slash included.
 function Assets.under(source: Assets.Source, prefix: string): Assets.Source
   if prefix ~= "" and prefix:sub(-1) ~= "/" then
     error(("assets: the prefix %q does not end in a slash"):format(prefix), 2)

@@ -205,8 +205,8 @@ end
 --- starts where a template starts and must end where it began, since what
 --- it writes is put in other places as markup. `template` is the tree, changed in
 --- place. `name` is the template's name, for messages. `attributes` is what the
---- template's dialects say of its attributes. Returns the reason, as `name:line:col:
---- ...`, on a refusal.
+--- template's dialects say of its attributes. Returns true when every slot has a
+--- place, or nil and the reason, as `name:line:col: ...`, on a refusal.
 function Context.annotate(template: types.Template, name: string, attributes: dialect.Table): (true) | (nil, Failure)
   if template.mode == "text" then
     return true

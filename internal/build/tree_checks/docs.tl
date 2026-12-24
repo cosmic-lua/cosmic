@@ -450,9 +450,9 @@ local doc_rules: {DocRule} = {
 --- what a caller can rely on. The paths refused are `internal/build/`, a
 --- `internal.build.<module>` the tree has, `core/`, `internal.cosmic`,
 --- `internal/cosmic/`, `vendor/` and a C file's name (`foo.c`, not a
---- header in angle brackets). `build.zig` is a file name, not a module. `files` is where given, the files (paths from
---- the tree's root) whose docs are checked, as a run of `cosmic fix` over some paths checks them: no word is said of
---- an exemption, since the files not named may match it.
+--- header in angle brackets). `build.zig` is a file name, not a module. `files`, where given, is the files (paths
+--- from the tree's root) whose docs are checked, as a run of `cosmic fix` over some paths checks them: no word is
+--- said of an exemption, since the files not named may match it.
 function tree_docs.public_docs(db: Build, excused?: {string: string}, files?: {string: boolean}): {string}
   excused = excused or doc_exempt
   local named = ""

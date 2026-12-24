@@ -16,6 +16,7 @@ end
 --- where the time passed first. A place whose descriptor is negative, or that
 --- asks for no events, is not waited on, and has 0. Nil and a Failure
 --- where the wait failed, of kind "cancelled" once the task is cancelled.
+--- `events` is the `sys.POLL*` events asked of each.
 function Turn.wait(fds: {integer}, events: {integer}, ms?: integer): ({integer}) | (nil, Failure)
   local had: mut {integer} = {}
   local watched: mut {integer} = {}

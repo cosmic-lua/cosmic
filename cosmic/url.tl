@@ -185,8 +185,9 @@ end
 --- it as a `%` instead), when a decoded name or value is not valid UTF-8
 --- (naming the pair; `utf8 = false` allows any bytes), or when the text
 --- is past `max_bytes` or holds more than `max_pairs` pairs (1000). A
---- decoded NUL is allowed through, as in [`Url.unescape`]. `opts`: limits
---- and leniency.
+--- decoded NUL is allowed through, as in [`Url.unescape`]. `text` is a
+--- query string, without its `?`, or a form body. `opts`: limits and
+--- leniency.
 function Url.decode_query(text: string, opts?: Url.QueryOptions): (Url.Query) | (nil, Failure)
   local max_pairs = (opts and opts.max_pairs) or 1000
   local max_bytes = opts and opts.max_bytes

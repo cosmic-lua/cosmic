@@ -219,7 +219,7 @@ end
 --- /proc/self/net/fib_trie (the IPv4 addresses its LOCAL /32 entries name) and
 --- /proc/self/net/if_inet6 (IPv6, one 32-digit hex address a line): sorted,
 --- each once, numeric text. A line either holds that is none of these is
---- passed over.
+--- passed over. `if_inet6` is the text of /proc/self/net/if_inet6.
 function relay_config.parse_addresses(fib_trie: string, if_inet6: string): {string}
   local seen: mut {string:boolean} = {}
   local found: mut {string} = {}
@@ -291,7 +291,8 @@ end
 ---
 ---     local upstream = assert(relay_config.upstream({ https_proxy = "http://proxy.example:3128" }))
 ---
---- Returns why the variable cannot be used, "" otherwise.
+--- Returns the upstream, nil for none; the second value is why the variable cannot be used, ""
+--- otherwise.
 function relay_config.upstream(env: {string:string}): relay_config.Upstream?, string
   local value = env.https_proxy or env["HTTPS_PROXY"] -- checked: map_field
   if value == nil or value == "" then return nil, "" end

@@ -908,10 +908,9 @@ end
 --- raising a report on the first that fails (after shrinking it), when
 --- no drawn input reached a label the property requires, or when fewer
 --- than a label's share in `p.shares` did. Raises at once on a share
---- outside (0, 1]. Returns how many drawn inputs were checked. `dir` is the directory the input under test is
---- kept in where `p.dir` names none Where that directory is under `FUZZ_DIR_GOES`, which goes when the test
---- ends (the test worker names its own tmpfs there), a report shows more of a failing input, as it is all that
---- is left of it.
+--- outside (0, 1]. Returns how many drawn inputs were checked. `dir` is the directory the input under test is kept in
+--- where `p.dir` names none. Where that directory is under `FUZZ_DIR_GOES`, which goes when the test ends (the test
+--- worker names its own tmpfs there), a report shows more of a failing input, as it is all that is left of it.
 function Fuzz.run(p: Fuzz.Property, dir?: string): integer
   -- A check may run a property of its own: its labels are its own, and
   -- the enclosing input's count again once it is done.
@@ -1000,8 +999,8 @@ end
 
 --- Checks one input directly, under the same budget as `run`: what
 --- reproducing a kept input needs. `p` is the property; its generator
---- is not used. Returns true when the property held, then what failed,
---- when it did not.
+--- is not used. Returns true when the property held, or false and what
+--- failed.
 function Fuzz.replay(p: Fuzz.Property, input: string): boolean, Fuzz.Reason
   return attempt(p.check, input, p.budget or DEFAULT_BUDGET)
 end

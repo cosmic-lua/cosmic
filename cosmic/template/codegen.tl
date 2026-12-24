@@ -671,9 +671,10 @@ end
 local record Codegen
 end
 
---- Teal source for `template`. `template` is the tree, its slots' places set The source is in the new checker's
---- grammar, which holds a project to what no ceiling excuses: `parts` is a `mut {string}`, and the module returns a
---- local declared with its record type, not a table literal that no declaration describes. Returns source that has as
+--- Teal source for `template`.
+--- The source is in the new checker's grammar, which holds a project to what no
+--- ceiling excuses: `parts` is a `mut {string}`, and the module returns a local declared with its record type, not a table
+--- literal that no declaration describes. `template` is the tree, its slots' places set. Returns source that has as
 --- many lines as the template.
 function Codegen.generate(template: types.Template): string
   local g: Gen = { pieces = {}, patched = {}, line = template.line, started = false, mode = template.mode,

@@ -270,8 +270,8 @@ end
 --- connection, which carries the target's bytes once the starter has
 --- answered, or nil and why. In a task of [`Poll.run`]. `host` is the target's
 --- host: a name or a numeric address. `timeout_ns` is the longest the whole ask
---- may take. Returns the relay's end, nonblocking, to make a connection of,
---- then why there is none, "" otherwise.
+--- may take. Returns the relay's end, nonblocking, to make a connection of, or
+--- nil and why there is none, "" otherwise.
 function Route.ask(channel: integer, host: string, port: integer, timeout_ns: integer): raw.Socket?, string
   local told, why = asked(channel, "", host, port, Clock.monotonic_ns() + timeout_ns)
   if told == nil then return nil, why end
@@ -287,7 +287,7 @@ end
 --- [`Route.Decide`] says. In a task of [`Poll.run`], whose cancel ends the
 --- wait. `host` is the target's host: a name or a numeric address. `timeout_ns` is the longest to wait for the
 --- answer; nil for the most a starter lets one take, five minutes. Returns what the yes opens, nil for a no and where
---- no answer came, then why there is none, "" otherwise.
+--- no answer came; the second value is why there is none, "" otherwise.
 function Route.approval(channel: integer, host: string, port: integer, timeout_ns?: integer): Route.Approval?, string
   local told, why = asked(channel, "ask ", host, port, Clock.monotonic_ns() + (timeout_ns or MOST_ASK_NS))
   if told == nil then return nil, why end
@@ -437,7 +437,8 @@ end
 --- failure is not told, and none is once the channel has ended. A question
 --- about a target no grant matches counts as a request while `decide` thinks,
 --- which is cancelled when the serving ends. In a task of [`Poll.run`]. `idle_ns` is how long a
---- connection may pass no byte either way; nil for five minutes.
+--- connection may pass no byte either way; nil for five minutes. `failed`: told why each dial that
+--- made no connection did not.
 function Route.serve(channel: integer, dial: Route.Dial, idle_ns?: integer, failed?: Route.Failed,
                      decide?: Route.Decide)
   local busy = 0

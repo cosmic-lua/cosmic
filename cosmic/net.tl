@@ -1430,7 +1430,8 @@ local function receive_listeners_text(channel: integer, opts?: Net.ListenOptions
 end
 
 --- `channel` is the descriptor of the channel's receiving end. `opts`
---- are the listeners' options.
+--- are the listeners' options. Returns the listeners, or nil and why
+--- there are none.
 function Net.receive_listeners(channel: integer, opts?: Net.ListenOptions): ({Net.Listener}) | (nil, Failure)
   local value, why = receive_listeners_text(channel, opts)
   if value == nil then return nil, Failure.new(why) end

@@ -26,8 +26,8 @@ end
 --- already prefixes with `file` the same way it does for every other input.
 --- Returns generated Teal source, or nil on a grammar error -- an
 --- unterminated fence, an unknown tag, or a block ordering the grammar in
---- doc/writing.md does not allow, then why, naming the source line the
---- trouble sits at.
+--- doc/writing.md does not allow; the second value is why, naming the source
+--- line the trouble sits at.
 function doctest.extract(source: string, file: string): string?, string
   local blocks, block_trouble = markdown.parse_blocks(source)
   if blocks == nil then

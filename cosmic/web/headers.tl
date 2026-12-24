@@ -145,8 +145,9 @@ local function privately(cache: string?): string
   return table.concat(kept, ", ")
 end
 
---- Builds the middleware: see this module's description. Raises, naming the
---- field, for an option that cannot work.
+--- The middleware that adds the security headers `opts` asks for to each
+--- response: see this module's description. Raises, naming the field, for an
+--- option that cannot work.
 function Headers.middleware(opts?: Headers.Options): Types.Middleware
   opts = opts or {}
   local fixed: mut {Header} = {}

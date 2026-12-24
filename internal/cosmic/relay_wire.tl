@@ -988,7 +988,7 @@ end
 
 --- The username and password message (RFC 1929) a client sends once the
 --- server has chosen method 2. Nil and a Failure for a username or a password
---- that is empty or over 255 bytes. Returns a Failure, when there is none.
+--- that is empty or over 255 bytes.
 function relay_wire.socks_client_auth(user: string, password: string): (string) | (nil, Failure)
   if user == "" then return nil, Failure.new("the username is empty") end
   if password == "" then return nil, Failure.new("the password is empty") end
@@ -1002,7 +1002,7 @@ end
 --- brackets), and otherwise 3, with `host` as the domain name for the
 --- relay to resolve and judge, which is sent as it is (the relay applies
 --- the name rules). Nil and a Failure for an empty host, a name over 255 bytes or
---- a port outside 1 to 65535. Returns a Failure, when there is none.
+--- a port outside 1 to 65535.
 function relay_wire.socks_client_request(host: string, port: integer): (string) | (nil, Failure)
   if math.type(port) ~= "integer" or port < 1 or port > 65535 then
     return nil, Failure.new("the port is not a number from 1 to 65535")
