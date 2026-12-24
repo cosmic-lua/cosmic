@@ -13,6 +13,7 @@
 #include "check.h"
 #include "fail.h"
 #include "image_change.h"
+#include "image_jpeg.h"
 #include "lauxlib.h"
 #include "memory.h"
 #include "meta.h"
@@ -591,11 +592,28 @@ static int resize (lua_State *L) {
   return 1;
 }
 
+/* jpeg(rgba, width, height, quality): the pixels as a JPEG; or nil and a
+ * Failure where memory runs out. */
+static int jpeg (lua_State *L) {
+  int width, height;
+  const unsigned char *rgba = check_pixels(L, &width, &height);
+  int quality = cosmic_checkint(L, 4);
+  luaL_argcheck(L, width <= COSMIC_JPEG_MAX_SIDE, 2, "the width must be at most 65535");
+  luaL_argcheck(L, height <= COSMIC_JPEG_MAX_SIDE, 3, "the height must be at most 65535");
+  luaL_argcheck(L, quality >= 1 && quality <= 100, 4, "the quality must be from 1 to 100");
+  size_t len;
+  unsigned char *bytes = cosmic_jpeg(rgba, (size_t)width, (size_t)height, quality, &len);
+  if (bytes == NULL) return cosmic_failure(L, "image: out of memory");
+  push_block(L, bytes, len);
+  return 1;
+}
+
 static const luaL_Reg module[] = {
   {"canvas", canvas},
   {"decode", decode},
   {"filter", filter},
   {"frames", frames},
+  {"jpeg", jpeg},
   {"resize", resize},
   {"turn", turn},
   {NULL, NULL},

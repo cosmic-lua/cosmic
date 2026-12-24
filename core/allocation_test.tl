@@ -714,6 +714,10 @@ local function test_one_byte_updates_do_not_allocate_a_slice_each()
   end
 end
 
+--- A JPEG's EXIF that names orientation 6.
+local EXIF_6 <const> = "\xff\xe1" .. string.pack(">I2", 34) .. "Exif\0\0MM\0\42" ..
+  string.pack(">I4I2I2I2I4I2I2I4", 8, 1, 0x112, 3, 1, 6, 0, 0)
+
 --- A decoded image is a block of the C heap that Lua is given as a string:
 --- a refusal at any step, that one's too, leaves none of it, and neither
 --- does an image that is refused half way.
@@ -727,6 +731,11 @@ local function test_an_image_leaves_nothing_whenever_an_allocation_fails()
     assert(image.rgba == "\255\0\0\255\0\0\255\128")
     local again = assert(Image.encode(image))
     assert(assert(Image.info(again)).width == 2)
+    assert(assert(Image.resize(image, 3, 2)).height == 2)
+    -- Turned as it is decoded: an orientation of 6 beside the picture.
+    local photo = assert(Image.encode(image, { format = "jpeg" }))
+    local turned = assert(Image.decode(photo:sub(1, 2) .. EXIF_6 .. photo:sub(3)))
+    assert(turned.width == 1 and turned.height == 2)
     local cut, why = Image.decode(png:sub(1, 45))
     assert(cut == nil and (tostring(why) == "image: truncated PNG" or tostring(why) == "image: out of memory"))
   end)
