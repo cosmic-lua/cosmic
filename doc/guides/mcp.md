@@ -17,6 +17,7 @@ from the shell, and then shows a sandboxed tool and a server behind OAuth.
 A server is a spec given to [`McpServer.new`]. [`McpServer.tool`] makes a tool
 from a record of its arguments. The record gives the tool's `inputSchema`, with
 each field's doc comment as its description, and the handler gets the record.
+So write that comment for the client's model: do not put a private note there.
 The server checks the arguments against the schema before the handler runs.
 `limits` adds what a type cannot say, such as `minLength`.
 [`McpServer.structured_tool`] takes a record of the result too, which gives the

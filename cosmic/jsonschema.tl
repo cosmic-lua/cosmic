@@ -1398,10 +1398,9 @@ end
 
 --- The JSON Schema of a record, from its declaration: each field's type, the field's doc comment as its `description`
 --- ([`Shape.Node`]'s `about` says which have one), the fields that may not be missing in `required`, and no other key
---- taken. The schema is the stricter of it and the record's own check ([`Shape.Typed`]'s `into`): it refuses a key the record
---- does not name, a [`Json.null`] for a field that may be missing, and a table not marked as an array for a list. Only a
---- [`Json.null`] inside a list or a map of `any` passes the schema and not the check, and an integer too large for one. So
---- check a value by both, the schema first.
+--- taken. It is not the record's own check ([`Shape.Typed`]'s `into`): the schema refuses a key the record does not name and,
+--- but for a field of `any`, a [`Json.null`]; the check refuses a [`Json.null`] inside a list or a map of `any`. So check a
+--- value by both, the schema first.
 ---
 --- `limits` adds the keywords a type cannot say, by field; inside a field's `items`, `properties` and
 --- `additionalProperties` too. Nil and a failure for a name that is no field, a keyword the record decides (`type`), and one

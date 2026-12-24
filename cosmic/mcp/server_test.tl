@@ -286,7 +286,7 @@ end
 
 local function test_a_tool_of_a_record_is_given_the_record()
   local server = Server.new{ info = { name = "x", version = "1" }, tools = { Server.tool(Shape.record_of("Page"), {
-    name = "page", title = "Page", description = "A page.", annotations = { readOnlyHint = true }, scopes = { "read" },
+    name = "page", title = "Page", description = "A page.", annotations = { readOnlyHint = true }, icons = { { src = "data:," } }, scopes = { "read" },
     limits = { size = { minimum = 1 } },
     call = function(args: Page, _: Server.Call): (Mcp.ToolResult) | (nil, Failure)
       if args.size == 9 then return nil, Failure.new("no page of 9") end
@@ -295,7 +295,7 @@ local function test_a_tool_of_a_record_is_given_the_record()
   }) } }
   local tools = list(object(decoded(server:answer(request(1, "tools/list")).body)["result"])["tools"])
   local listed = assert(Json.encode(object(tools[1])))
-  assert(listed == '{"annotations":{"readOnlyHint":true},"description":"A page.","inputSchema":{"additionalProperties":false,' ..
+  assert(listed == '{"annotations":{"readOnlyHint":true},"description":"A page.","icons":[{"src":"data:,"}],"inputSchema":{"additionalProperties":false,' ..
       '"properties":{"cursor":{"description":"the page before it, none for the first","type":"string"},' ..
       '"size":{"minimum":1,"type":"integer"}},"required":["size"],"type":"object"},"name":"page","title":"Page"}', listed)
   --- What a call with `arguments` is told, and whether it failed.
@@ -359,7 +359,7 @@ local function test_a_structured_tool_gives_its_record()
   -- A result that JSON cannot hold is the server's fault, and the client is not told how.
   local broken = object(decoded(server:answer(request(4, "tools/call", '"name":"page","arguments":{"size":8}')).body)["error"])
   assert(broken["code"] == Mcp.INTERNAL_ERROR)
-  assert(#troubles == 1 and troubles[1]:find("tool page: ", 1, true) ~= nil,
+  assert(#troubles == 1 and troubles[1]:find("tool page: its result: ", 1, true) == 1,
     table.concat(troubles, "\n"))
 end
 
