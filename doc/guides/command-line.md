@@ -58,6 +58,26 @@ cosmic words.tl a b
 A chunk prints only what it prints. It gets no summary, as a file run
 gets none.
 
+## a file and its exit code
+
+A file that returns a function is called with the words after its name,
+and the integer it returns is the exit code. One that returns nothing
+exits 0, and [`Proc.exit`] ends a run early with a code.
+
+```teal file=greet.tl
+return function(argv: {string}): integer
+  local name = argv[1]
+  if name == nil then return 2 end
+  print("hello, " .. name)
+  return 0
+end
+```
+
+```sh
+cosmic greet.tl world  # prints "hello, world", exits 0
+cosmic greet.tl        # exits 2
+```
+
 ## a script run by its name
 
 A file can be run by its own name, as a shell script is: mark it
@@ -181,4 +201,5 @@ words to search for, `sql` one statement, `bom` and `pack` a file,
 `cache clean` the names of caches, and `help` a verb.
 
 [`cosmic.child`]: ../../cosmic/child/init.tl
+[`Proc.exit`]: ../../cosmic/proc.tl
 [`Proc.relaunch`]: ../../cosmic/proc.tl
