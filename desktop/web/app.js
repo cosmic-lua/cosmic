@@ -5,6 +5,7 @@ import {Shell} from './shell.js';
 import {Terminal} from './terminal.js';
 import {GUIDE, SAMPLES} from './guide.js';
 import {Hints, MOTD} from './hints.js';
+import {SCENES} from './scenes.js';
 import {sky} from './stars.js';
 
 const $ = id => document.getElementById(id);
@@ -13,6 +14,8 @@ if (top !== self) { document.body.textContent = 'This page does not run in a fra
 const TAILSCALE = 'https://controlplane.tailscale.com';
 // Its public key, as https://controlplane.tailscale.com/key gave it on 2026-12-24.
 const TAILSCALE_KEY = 'mkey:7d2792f9c98d753d2042471536801949104c247f95eac770f8fb321595e2173b';
+/** What the page's address names: see scenes.js. */
+const NAME = location.pathname.replace(/\.html$/, '').split('/').at(-1), SCENE = Object.hasOwn(SCENES, NAME) ? SCENES[NAME] : {motd: MOTD, files: Object.keys(SAMPLES), next: []};
 /** A file of this version of the page, which lies beside this one: a cache then never mixes two versions. */
 const beside = name => new URL(name, import.meta.url).href;
 const decoder = new TextDecoder(), encoder = new TextEncoder();
@@ -309,11 +312,12 @@ async function desktop(key) {
   kernel.suffix = (await tab.secret('suffix').catch(() => ({value: ''}))).value;
   $('gate').hidden = true;
   loading().catch(() => {});
-  hints = new Hints(new Set((await tab.secret('seen').catch(() => ({value: ''}))).value.split(' ').filter(Boolean)));
-  const first = !hints.seen.size && !(await cosmic('files')).files.length;
+  hints = new Hints(new Set((await tab.secret('seen').catch(() => ({value: ''}))).value.split(' ').filter(Boolean)), SCENE.next);
+  // A scene brings its files once; the plain address does so on a first visit alone.
+  const scene = 'at-' + NAME, first = SCENE.title ? !hints.seen.has(scene) : !hints.seen.size && !(await cosmic('files')).files.length;
   navigator.storage.persist?.().catch(() => {});
-  if (first) await sampled(Object.keys(SAMPLES)).catch(error => note(error.message));
-  hints.seen.add('here'); told().catch(() => {});
+  if (first) await sampled(SCENE.files).catch(error => note(error.message));
+  hints.seen.add('here'); if (SCENE.title) { hints.seen.add(scene); document.title = SCENE.title; } told().catch(() => {});
   setInterval(() => wall().catch(error => note(error.message)), 5000);
   open('terminal');
   await resume();
@@ -440,17 +444,18 @@ function shellWindow(another = false) {
   if (w.key === 'terminal 1') {
     // The one that is always there: its shell may end, and another begins in it.
     w.node.querySelector('.close').remove(); w.main = true;
-    terminal.close = () => { shell.interrupt(); terminal.clear(); terminal.print(MOTD, 'hello'); };
+    terminal.close = () => { shell.interrupt(); terminal.clear(); terminal.print(SCENE.motd, 'hello'); };
   }
   w.gone = () => shell.interrupt();
-  if (w.main) terminal.print(MOTD, 'hello');
+  if (w.main) terminal.print(SCENE.motd, 'hello');
   terminal.start(shell); terminal.input.focus();
   return w;
 }
 let hints = new Hints(new Set());
 const told = () => tab.secret('seen', [...hints.seen].join(' '));
+const names = async () => new Set((await tab.files()).map(file => file.path));
 async function ran(line, terminal) {
-  const before = hints.seen.size, words = hints.after(line.trim());
+  const before = hints.seen.size, words = hints.after(line.trim(), {files: await names()});
   if (words) terminal.print(words, 'hint');
   if (hints.seen.size > before) await told();
 }
@@ -460,7 +465,7 @@ async function wall() {
   const free = w => w.terminal?.idle && !w.terminal.input.value && !w.terminal.queue.length;
   const all = [...windows.values()].filter(w => w.terminal).sort((a, b) => b.node.style.zIndex - a.node.style.zIndex);
   if (document.hidden || waiting || !all.length || !free(all[0]) || !hints.due()) return;
-  const {openrouter} = await cosmic('hello'), files = new Set((await tab.files()).map(file => file.path));
+  const {openrouter} = await cosmic('hello'), files = await names();
   if (!free(all[0]) || !hints.due()) return;
   const words = hints.message({router: openrouter, up, files, locked: !!keep.lock});
   if (!words) return;
