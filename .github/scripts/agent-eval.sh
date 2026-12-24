@@ -23,7 +23,8 @@
 # spends at most EVAL_USD: each job has a share of its own, and what one leaves goes to no other. EVAL_RUNNER claude has Claude Code work in the second arm, and
 # EVAL_EFFORT, where it is not empty, is that arm's effort. Its runs
 # last longer than an access token, so eval/signer.tl signs their requests in.
-# `tree-gather` prints runs.db in the log too, as base64 of gzip, so that the parts of a round can be put together.
+# `tree-gather` prints runs.db in the log too, as base64 of gzip, so that the parts of a round can be put together,
+# and of each run that failed its grade, its change and its words.
 set -eu
 # A runner's steps run with umask 0, which bin/cosmic refuses for its build directory.
 umask 022
@@ -254,6 +255,15 @@ tree-gather)
     [ -s "$results/$name" ] || continue
     printf '\n===== %s\n' "$name"
     gzip -9 < "$results/$name" | base64
+  done
+  for grade in "$results"/runs/*/*/grade.txt; do
+    [ -s "$grade" ] && [ "$(head -n 1 "$grade")" = "grade: fail" ] || continue
+    run=${grade%/grade.txt}
+    for name in grade.txt change.diff words.txt; do
+      [ -s "$run/$name" ] || continue
+      printf '\n===== failed %s/%s\n' "${run#"$results/runs/"}" "$name"
+      head -c 30000 "$run/$name"
+    done
   done
   printf '\n::%s::\n' "$stop"
   ;;
