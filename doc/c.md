@@ -62,6 +62,30 @@ what C makes of the numbers it answers: take a length for C from a slice
 (`rest = rest[.. length]`, then `rest.length()`), so that the compiler
 demands its check.
 
+## a proof of the C
+
+[`test/proofs/run.tl`] proves with [CBMC] that the C around some of these
+parsers keeps to its memory, for every input up to a bound. Run it after
+a change to a file it names, or to that file's parser. No CI job does. It
+needs `cbmc` on `PATH`, and all of it takes about five minutes:
+
+```sh
+bin/cosmic test/proofs/run.tl
+bin/cosmic test/proofs/run.tl tags delta
+```
+
+A new proof is a row there:
+
+- Where the parser and the C are proven together, the bound is a few
+  bytes: the solver's time grows fast. For long inputs, put a stand-in in
+  place of the parser, which answers all that the parser may, as
+  [`test/proofs/tags_parts.h`] does. Take what it answers only from what
+  the `.wuffs` proves, or prove it apart, as
+  [`test/proofs/protobuf_reader.h`] does.
+- A proof whose stand-in answers too little passes and proves nothing. So
+  each row names a fault to plant, and fails where the proof does not
+  find it.
+
 ## what `cosmic fix` checks
 
 `cosmic fix` writes each C file back in Lua's own layout
@@ -133,6 +157,10 @@ file on it. [`doc/contributing.md`] lists the rest of the checks.
 [`internal/build/wuffs_parsers_test.tl`]: ../internal/build/wuffs_parsers_test.tl
 [`internal/build/c_functions.tl`]: ../internal/build/c_functions.tl
 [`core/protobuf.wuffs`]: ../core/protobuf.wuffs
+[`test/proofs/protobuf_reader.h`]: ../test/proofs/protobuf_reader.h
+[`test/proofs/run.tl`]: ../test/proofs/run.tl
+[`test/proofs/tags_parts.h`]: ../test/proofs/tags_parts.h
+[CBMC]: https://github.com/diffblue/cbmc
 [Wuffs]: https://github.com/google/wuffs
 
 [`bin/wuffs-parsers`]: ../bin/wuffs-parsers
