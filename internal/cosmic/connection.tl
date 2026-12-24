@@ -685,9 +685,12 @@ local class SocketConn is Duplex
     if config == nil then
       local loaded, why = certs:load()
       if not loaded then
-        self.read_failure = why
-        self.write_failure = why
-        return nil, why
+        -- Not `why` itself, which may be a "timeout" of the source's: a
+        -- caller would take it for this connection's, and read again.
+        local trouble = Failure.broken(why.errno, tostring(why))
+        self.read_failure = trouble
+        self.write_failure = trouble
+        return nil, trouble
       end
       config = assert(certs:config(), "tls: a load that succeeded left no configuration")
     end

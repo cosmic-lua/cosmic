@@ -65,7 +65,7 @@ local record tls
   -- or WRITE, why "", where it waits for the socket to be ready so
   -- (over memory, READ: for more fed),
   -- before the same call is made again; ENDED, why "", where the peer
-  -- ended the session; FAILED and why otherwise. Last comes the errno its
+  -- ended the session; FAILED and why otherwise. Fourth comes the errno its
   -- socket failed with, 0 where that is not why it stopped. Every method but
   -- `free` raises once the session is freed.
   record Session

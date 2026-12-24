@@ -1051,7 +1051,7 @@ static int unfinished (lua_State *L, struct session *s, int ret, bool effect,
   }
   ERR_clear_error();
   lua_pushinteger(L, stop);
-  lua_pushinteger(L, stop == stop_failed ? failure : 0);
+  lua_pushinteger(L, failure);
   return 4;
 }
 

@@ -115,7 +115,8 @@ end
 --- is given: its message is `message` where given, else the errno's,
 --- the same words on every OS ([`sys.errno_message`]). Its kind is
 --- "timeout" for `ETIMEDOUT`, so a caller tells a timeout by its kind
---- wherever it came from, else "system". `errno` is not 0: a failure
+--- wherever it came from, else "system"; a read's or a write's of a
+--- stream is [`Failure.broken`]'s. `errno` is not 0: a failure
 --- no system call gave is [`Failure.new`]'s ([`Failure.of_errno`]).
 ---
 ---     local fd, _, errno = sys.open(path, sys.O_RDONLY)

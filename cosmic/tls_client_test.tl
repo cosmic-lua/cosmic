@@ -487,6 +487,7 @@ local function test_a_reset_under_tls_keeps_the_errno()
       end
       assert(raw.reset_on_close(conn.fd))
       -- The socket alone, as a crash ends it: no close_notify goes first.
+      conn.open = false
       assert(assert(conn.socket):close())
     end, function(at: integer)
       local conn, why = Net.dial("localhost", at, { addresses = { "127.0.0.1" }, tls = trusting(),

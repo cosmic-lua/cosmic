@@ -1430,9 +1430,9 @@ end
 --- With `opts.tls` the connection is returned once its TLS handshake is
 --- done and the server verified; one that fails is closed, and its why
 --- returned. The failure keeps the errno of the system call that refused
---- the connection ([`sys.ECONNREFUSED`]), and is of kind "timeout" once
---- `opts.timeout_ns` passes, or the system's own time to connect does
---- ([`sys.ETIMEDOUT`]).
+--- the connection ([`sys.ECONNREFUSED`]) or broke it in the handshake,
+--- and is of kind "timeout" once `opts.timeout_ns` passes, or the
+--- system's own time to connect does ([`sys.ETIMEDOUT`]).
 ---
 ---     local client = assert(Tls.client())
 ---     local conn = assert(Net.connect(Net.tcp("93.184.215.14", 443),
@@ -1938,7 +1938,8 @@ end
 --- [`Signal.guard`] catches a signal ("interrupted"), and otherwise
 --- naming why each address failed, in the order they were tried, its
 --- errno the last one's ([`sys.ECONNREFUSED`]; [`sys.ETIMEDOUT`], of kind
---- "timeout" too; 0 where no system call refused that one, and where
+--- "timeout" too where it was connecting; 0 where no system call
+--- refused that one or broke its handshake, and where
 --- the lookup failed, which reached no address). A
 --- `host` that is no string or empty, a port out of 1 to 65535, an
 --- `attempt_delay_ns` out of range or an address in `opts.addresses`
