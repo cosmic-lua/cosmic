@@ -134,6 +134,7 @@ Anthropic.provider = {
   betas = BETAS,
   warms = true,
   diagnoses = true,
+  refuses_thinking = "bound to a different conversation",
   reports_cost = false,
   takes_audio = false,
   context = context,
