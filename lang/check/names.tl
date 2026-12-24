@@ -118,7 +118,7 @@ function Names.module_value(ctx: Ctx, node: Ast.Node, name: string): Type
     return declaration_value(ctx, decl)
   end
   local alias = export.alias
-  local aliased = alias ~= nil and alias.type or nil -- checked: and_ternary
+  local aliased = if alias ~= nil then alias.type else nil end
   if aliased == nil then
     return ctx.invalid
   end
@@ -153,7 +153,7 @@ local function global_value(ctx: Ctx, node: Ast.Name): Type
     return values[1] -- checked: index_may_be_nil
   end
   local entry = program.globals[node.text]
-  local decl = entry ~= nil and entry.decl or nil -- checked: and_ternary
+  local decl = if entry ~= nil then entry.decl else nil end
   if decl ~= nil then
     return declaration_value(ctx, decl)
   end
@@ -180,7 +180,7 @@ function Names.name_value(ctx: Ctx, node: Ast.Name): Type
   local made = ctx.invalid
   if v.kind == "record" or v.kind == "class" or v.kind == "integer_enum" then
     local entry = ctx.lowered.entries[id]
-    local decl = entry ~= nil and entry.decl or nil -- checked: and_ternary
+    local decl = if entry ~= nil then entry.decl else nil end
     if decl ~= nil then
       made = declaration_value(ctx, decl)
     end

@@ -130,7 +130,7 @@ function Operands.arithmetic_operand(ctx: Ctx, node: Ast.Node, t: Type, op: stri
   elseif Operands.bounded_by(ctx, t, "Numeric") then
     return 3
   end
-  local inner = nilable(t) and ctx.store:non_nil(t) or t -- checked: and_ternary
+  local inner = if nilable(t) then ctx.store:non_nil(t) else t end
   local fix = if all_text(t) then "convert it with `tonumber(" .. text_of(ctx, node) .. ")`" else
     "use a number: " .. quoted(op) .. " converts nothing" end
   Operands.bad_operand(ctx, node, t, op, "numbers", fix)

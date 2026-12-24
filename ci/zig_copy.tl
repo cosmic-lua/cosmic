@@ -63,7 +63,6 @@ local record AssetItem
 end
 local record Release
   id: integer
-  upload_url: string
   assets: {AssetItem}
 end
 local RELEASE <const> = Shape.record_of("Release")
@@ -125,7 +124,7 @@ function ZigCopy.publish(c: ZigCopy.Context): string
   local release = releases .. "/" .. tostring(made.id)
   local ok, why = pcall(function()
     for _, tarball in ipairs(pin.tarballs) do
-      assert(GithubApi.upload(c.client, made.upload_url, tarball.name,
+      assert(GithubApi.upload(c.client, c.repository, made.id, tarball.name,
         assert(Fs.read(c.temp .. "/" .. tarball.name)), "application/x-xz"))
     end
     hold_to_pin(assert(GithubApi.get(c.client, release)), tag, pin)

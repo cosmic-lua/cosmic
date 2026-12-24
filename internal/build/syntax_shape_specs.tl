@@ -20,6 +20,8 @@
 --- field it alone declares ([`Declarations.presence_field`]), as the one whose field the value holds; and `T?` for a
 --- field that may be missing. Anything else (a function, another union of more than one type, a generic, an interface,
 --- a class, a record that holds itself) is refused where the call is, naming the field.
+local Analyzer = require("internal.build.syntax_analyzer")
+local Ast = require("lang.ast")
 local Declarations = require("lang.declarations")
 local Lexer = require("lang.lexer")
 local Driver = require("internal.build.driver")
@@ -84,6 +86,37 @@ local record Gen
   --- The local that holds the [`Shape.Mode`] of the record being written: whether it refuses a key it does not name, or
   --- passes over a value that does not fit where it can.
   mut mode: string
+  --- The doc comments of the fields of the records the calling module declares, by the record and the field's name.
+  docs: {Types.Decl: {string: string}}
+end
+
+--- What the doc comment `doc` says, on one line and with no link's brackets, or nil for none.
+local function said(doc: {Lexer.Comment}?): string?
+  local text = Analyzer.doc_text(doc):gsub("%s+", " "):gsub("^ ", ""):gsub(" $", ""):gsub("%[(`[^`]*`)%]", "%1")
+  return if text ~= "" then text else nil end
+end
+
+--- The doc comments of the fields of each record `outcome` declares. A record of another module has none here: a compile is
+--- kept under the tokens of the modules it requires, not their comments, so it would go stale.
+local function docs_of(outcome: Driver.Outcome): {Types.Decl: {string: string}}
+  local out: mut {Types.Decl: {string: string}} = {}
+  local lowered = outcome.lowered
+  if lowered == nil then return out end
+  Node.walk(outcome.chunk, function(node: Ast.Node)
+    if node.kind ~= "Record" then return end
+    local entry = lowered.entries[node.name.id]
+    local decl = if entry ~= nil then entry.decl else nil end
+    if decl == nil then return end
+    local fields: mut {string: string} = {}
+    for _, member in ipairs(node.members) do
+      if member.kind == "FieldDecl" then
+        local text = said(member.doc)
+        if text ~= nil then fields[member.name.name] = text end
+      end
+    end
+    out[decl] = fields
+  end)
+  return out
 end
 
 --- The next number for a local.
@@ -167,6 +200,8 @@ local function gen_record(g: Gen, t_of_decl: Type, decl: Types.Decl, path: strin
       inner = S .. ".build.optional(" .. own .. ", " .. inner .. ")"
       node = optional_node(node)
     end
+    local about = (g.docs[decl] or {})[field.name]
+    if about ~= nil then node = ("{ about = %q, "):format(about) .. node:sub(3) end
     checks[#checks + 1] = ("local sh_c%d = %s "):format(k, inner)
     reads[#reads + 1] = ("local sh_f%d, sh_v%d = sh_c%d.check(sh_get(sh_t, %q)) " ..
       "if not sh_f%d then return false, %s.build.under(sh_v%d, %q) end"):format(
@@ -382,6 +417,7 @@ function ShapeSpecs.splices(build: Driver.Build, module: string, file: string, s
       calls[#calls + 1] = hit
     end
   end
+  local docs: {Types.Decl: {string: string}} = if #calls > 0 then docs_of(outcome) else {} end
   local splices: mut {Splice} = {}
   --- The splice of the call `hit`, none for one that needs none, or its refusal.
   local function resolved(hit: Match.Hit): ShapeSpecs.Found
@@ -420,6 +456,7 @@ function ShapeSpecs.splices(build: Driver.Build, module: string, file: string, s
     end
     local g: Gen = {
       shape = shape, store = build.program.store, judge = build.program.judge, holding = {}, count = 0, mode = "",
+      docs = docs,
       names = {
         program = build.program, module = module, aliases = aliases, target = at.decl, spelled = target.spelled,
         visible = RecordCalls.visible(outcome, Node.base(hit.node).first),

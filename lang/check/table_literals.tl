@@ -153,7 +153,7 @@ function TableLiterals.join(ctx: Ctx, list: {Type}): Type?
     end
   end
   if best == nil then
-    return saw_nil and ctx.nil_type or store.never -- checked: and_ternary
+    return if saw_nil then ctx.nil_type else store.never end
   end
   for _, t in ipairs(list) do
     if t.tag ~= "nil" and t.tag ~= "never" and not below(ctx, t, best) then
@@ -173,7 +173,7 @@ function TableLiterals.join(ctx: Ctx, list: {Type}): Type?
       return if saw_nil then store:optional(merged) else merged end
     end
   end
-  return saw_nil and store:optional(best) or best -- checked: and_ternary
+  return if saw_nil then store:optional(best) else best end
 end
 local join = TableLiterals.join
 
