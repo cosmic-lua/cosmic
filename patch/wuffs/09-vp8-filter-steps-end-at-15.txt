@@ -1,0 +1,7 @@
+file: release/c/wuffs-v0.4.c
+note: The common adjustment of VP8's loop filter is a signed number of five bits, -16 to 15 (RFC 6386, 15.2); 16 was let through. Some pixels of a lossy WebP were one or two off libwebp's. Seen with 0.4.0-alpha.13; not reported upstream.
+--- find
+  if (((uint32_t)(a_a + 16u)) <= 32u) {
+--- replace
+  if (((uint32_t)(a_a + 16u)) <= 31u) {
+--- end

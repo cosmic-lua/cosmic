@@ -1,6 +1,6 @@
 --- Raster images: [`Image.info`] reads the format and the size out of a
---- PNG's, JPEG's, GIF's or WebP's header, [`Image.decode`] gives the
---- pixels of a PNG or a JPEG, and [`Image.encode`] writes pixels as a PNG.
+--- PNG's, JPEG's, GIF's or WebP's header, [`Image.decode`] gives its
+--- pixels, and [`Image.encode`] writes pixels as a PNG.
 ---
 ---     local bytes = assert(Fs.read("photo.jpg"))
 ---     local info = assert(Image.info(bytes))
@@ -15,8 +15,8 @@
 --- A decoded image is the picture as stored. Colour profiles, gamma, and
 --- the orientation a camera writes beside its photo (EXIF) are not applied:
 --- [`Image.info`] gives a JPEG's as `orientation`, to turn the pixels by.
---- Of an animated PNG, the first frame is given, with nothing around it
---- where it is smaller than the whole.
+--- Of an animated PNG, GIF or WebP, the first frame is given, with nothing
+--- around it where it is smaller than the whole.
 
 local Compress = require("cosmic.compress")
 local Failure = require("cosmic.failure")
@@ -27,8 +27,7 @@ local raw_compress = require("internal.cosmic.compress")
 local refuse <const> = Failure.refuser("image")
 
 local record Image
-  --- The formats [`Image.info`] knows. [`Image.decode`] reads the first
-  --- two.
+  --- The formats [`Image.info`] and [`Image.decode`] read.
   enum Format
     "png"
     "jpeg"
@@ -40,7 +39,7 @@ local record Image
   record Info
     --- What its first bytes say it is.
     format: Image.Format
-    --- In pixels, as stored. For a GIF, those of its whole canvas.
+    --- In pixels, as stored. For an animation, those of its whole canvas.
     width: integer
     --- As the width.
     height: integer
@@ -74,8 +73,10 @@ local record Image
     --- The most pixels, width times height, an image may have: 67108864
     --- (2^26) by default. A larger one fails before any memory is taken
     --- for it. While it is read, a PNG takes 4 to 12 bytes a pixel (8
-    --- for 8-bit RGBA) and a progressive JPEG up to 16: 1 GiB at the
-    --- default. Not positive raises.
+    --- for 8-bit RGBA), a progressive JPEG up to 16 (1 GiB at the
+    --- default), a GIF 4, and a WebP 6 to 9 and 3 MiB more, or up to 14
+    --- where its first frame is smaller than the whole, and up to three
+    --- copies of the file. Not positive raises.
     max_pixels?: integer
   end
 
@@ -187,6 +188,103 @@ local function webp_size(bytes: string): integer?, integer?
   return nil, nil
 end
 
+--- The first frame of a WebP, or its only one.
+local record Frame
+  --- It as a WebP of its own, with nothing beside it but its alpha.
+  bytes: string
+  width: integer
+  height: integer
+  --- Where it lies on the canvas.
+  left: integer
+  top: integer
+end
+
+--- The first frame of the WebP in `bytes`, whose canvas is `width` by
+--- `height`, found by walking its chunks. Wuffs reads a WebP of one frame,
+--- and refuses some whose header names what stands beside it (an alpha that
+--- the lossless form holds itself), so it is given the frame alone.
+local function webp_frame(bytes: string, width: integer, height: integer): (Frame) | (nil, Failure)
+  local left, top = 0, 0
+  local alpha = ""
+  local animated = false
+  -- The walk is over the file, and then over the frame.
+  local at, last = 13, #bytes
+  while at + 7 <= last do
+    local kind = bytes:sub(at, at + 3)
+    local length = string.unpack("<I4", bytes, at + 4)
+    local body = at + 8
+    local after = body + length
+    if after - 1 > last then return refuse("truncated WebP") end
+    if kind == "ANMF" then
+      if animated or length < 16 then break end
+      animated = true
+      last, alpha = after - 1, ""
+      left, top, width, height = string.unpack("<I3I3I3I3", bytes, body)
+      left, top, width, height = left * 2, top * 2, width + 1, height + 1
+      -- The frame's own chunks come after its place, its time and its flags.
+      at = body + 16
+    else
+      local wanted = kind == "ALPH" or kind == "VP8 " or kind == "VP8L"
+      -- A chunk of an odd length has a byte of padding.
+      local padded = if wanted then bytes:sub(at, after - 1) .. string.rep("\0", length & 1) else "" end
+      if kind == "ALPH" then
+        -- Wuffs takes the pixels that one with no compression lacks as clear.
+        if length < 1 or (((bytes:byte(body) or 0) & 3) == 0 and length < 1 + width * height) then
+          return refuse("truncated WebP")
+        end
+        alpha = padded
+      elseif wanted then
+        if kind == "VP8 " and alpha ~= "" then
+          padded = string.pack("<c4I4I4I3I3", "VP8X", 10, 0x10, width - 1, height - 1) .. alpha .. padded
+        end
+        local whole = "RIFF" .. string.pack("<I4", 4 + #padded) .. "WEBP" .. padded
+        return { bytes = whole, width = width, height = height, left = left, top = top }
+      end
+      at = after + (length & 1)
+    end
+  end
+  if not animated then return refuse("truncated WebP") end
+  return refuse("corrupt WebP (its first frame holds no image)")
+end
+
+--- `rgba`, the pixels of `frame`, on a canvas of `width` by `height` pixels
+--- that is transparent elsewhere.
+local function on_canvas(rgba: string, frame: Frame, width: integer, height: integer): string
+  if frame.width == width and frame.height == height then return rgba end
+  local row = frame.width * 4
+  local gap = string.rep("\0", (width - frame.width) * 4)
+  local parts: mut {string} = { string.rep("\0", (frame.top * width + frame.left) * 4) }
+  for y = 0, frame.height - 1 do
+    if y > 0 then parts[#parts + 1] = gap end
+    parts[#parts + 1] = rgba:sub(y * row + 1, (y + 1) * row)
+  end
+  local below = (height - frame.top - frame.height) * width + (width - frame.left - frame.width)
+  parts[#parts + 1] = string.rep("\0", below * 4)
+  return table.concat(parts)
+end
+
+--- The pixels of the WebP in `bytes`, on its whole canvas.
+local function webp_pixels(bytes: string, max_pixels: integer): (Image.Pixels) | (nil, Failure)
+  local width, height = webp_size(bytes)
+  if width == nil or height == nil then
+    return refuse("the webp header is cut short or names no size")
+  end
+  if width * height > max_pixels then
+    return refuse(("%d x %d is over the limit of %d pixels"):format(width, height, max_pixels))
+  end
+  local frame, why = webp_frame(bytes, width, height)
+  if frame == nil then return nil, why end
+  if frame.left + frame.width > width or frame.top + frame.height > height then
+    return refuse("corrupt WebP (a frame outside of its canvas)")
+  end
+  local rgba, got_width, got_height = raw.decode("webp", frame.bytes, max_pixels)
+  if rgba == nil then return nil, got_width end
+  if got_width ~= frame.width or got_height ~= frame.height then
+    return refuse("corrupt WebP (a frame of another size than its header names)")
+  end
+  return { width = width, height = height, rgba = on_canvas(rgba, frame, width, height) }
+end
+
 --- The format and the size that the header of the image in `bytes` names,
 --- and a JPEG's orientation.
 --- Only the header is read, so the first part of a file is enough: 30
@@ -214,13 +312,15 @@ function Image.info(bytes: string): (Image.Info) | (nil, Failure)
   return { format = format, width = width, height = height, orientation = orientation }
 end
 
---- The pixels of the PNG or JPEG in `bytes`, whole: every depth, palette
---- and interlacing of PNG, each sample brought to 8 bits, and baseline and
---- progressive JPEG, in grey or colour. What it is comes from its first
---- bytes, not from any name. Nil and a Failure for a GIF, a WebP or
---- anything else, for an image that is corrupt or cut short, and for one
---- of more than `opts.max_pixels` pixels. A PNG is not read past its
---- last pixel, so one that lacks only its end marker decodes.
+--- The pixels of the PNG, JPEG, GIF or WebP in `bytes`, whole: every depth,
+--- palette and interlacing of PNG, each sample brought to 8 bits; baseline
+--- and progressive JPEG, in grey or colour; and lossy and lossless WebP,
+--- with its alpha. What it is comes from its first bytes, not from any name.
+--- Nil and a Failure for anything else, for an image that is corrupt or cut
+--- short, for one of more than `opts.max_pixels` pixels, and for a lossless
+--- WebP of more than 256 groups of Huffman codes. A PNG is not read past
+--- its last pixel, so one that lacks only its end marker decodes; nor is an
+--- animation read past its first frame.
 ---
 ---     local icon = assert(Image.decode(bytes, { max_pixels = 1024 * 1024 }))
 ---     local red, green, blue, alpha = icon.rgba:byte(1, 4)
@@ -229,10 +329,8 @@ function Image.decode(bytes: string, opts?: Image.DecodeOptions): (Image.Pixels)
   local max_pixels = asked or MAX_PIXELS
   if max_pixels <= 0 then error("image: max_pixels must be positive", 2) end
   local format = format_of(bytes)
-  if format == nil then return refuse("not a PNG or JPEG image") end
-  if format ~= "png" and format ~= "jpeg" then
-    return refuse("cosmic reads the size of a " .. format .. " and not its pixels; it decodes png and jpeg")
-  end
+  if format == nil then return refuse("not a PNG, JPEG, GIF or WebP image") end
+  if format == "webp" then return webp_pixels(bytes, max_pixels) end
   local rgba, width, height = raw.decode(format, bytes, max_pixels)
   if rgba == nil then return nil, width end
   return { width = width, height = height, rgba = rgba }

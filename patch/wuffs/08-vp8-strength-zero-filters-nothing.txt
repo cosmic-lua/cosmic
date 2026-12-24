@@ -1,0 +1,9 @@
+file: release/c/wuffs-v0.4.c
+note: A segment whose loop filter strength is 0 is not filtered (RFC 6386, 9.6); it was, with the smallest limit. A lossy WebP with such a segment came out with other pixels than libwebp's. Seen with 0.4.0-alpha.13; not reported upstream.
+--- find
+      if (v_level >= 2147483648u) {
+        self->private_impl.f_loop_filters[
+--- replace
+      if ((v_level == 0u) || (v_level >= 2147483648u)) {
+        self->private_impl.f_loop_filters[
+--- end

@@ -1,0 +1,9 @@
+file: release/c/wuffs-v0.4.c
+note: The work buffer of a lossy WebP with an alpha holds the alpha, a byte a pixel, before the VP8 decoder's own part. Its length was asked before the alpha was met and left it out, so many small images were refused ("bad workbuf length"), as was any whose lossless need was the smaller. Seen with 0.4.0-alpha.13; not reported upstream.
+--- find
+    v_r = wuffs_base__utility__make_range_ii_u64(wuffs_base__u64__max(wuffs_private_impl__range_ii_u64__get_min_incl(&v_s), wuffs_private_impl__range_ii_u64__get_min_incl(&v_r)), wuffs_base__u64__max(wuffs_private_impl__range_ii_u64__get_max_incl(&v_s), wuffs_private_impl__range_ii_u64__get_max_incl(&v_r)));
+--- replace
+    // An alpha takes a byte a pixel before what the VP8 decoder asks for.
+    const uint64_t v_wh = ((uint64_t)(self->private_impl.f_width)) * ((uint64_t)(self->private_impl.f_height));
+    v_r = wuffs_base__utility__make_range_ii_u64(wuffs_base__u64__max(wuffs_private_impl__range_ii_u64__get_min_incl(&v_s) + v_wh, wuffs_private_impl__range_ii_u64__get_min_incl(&v_r)), wuffs_base__u64__max(wuffs_private_impl__range_ii_u64__get_max_incl(&v_s) + v_wh, wuffs_private_impl__range_ii_u64__get_max_incl(&v_r)));
+--- end
