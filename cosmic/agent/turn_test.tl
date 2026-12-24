@@ -58,7 +58,8 @@ local function test_each_output_is_kept_before_it_is_shown()
   local found, kept_messages = 0, 0
   s.on = function(e: Agent.Event)
     if e.kind == "result" then
-      local answer = assert(Sessions.answer(db, assert(s.id), "t1"))
+      local answer = Sessions.answer(db, assert(s.id), "t1")
+      assert(answer ~= nil and answer ~= false)
       assert(answer.text == "one", answer.text)
       found = found + 1
     elseif e.kind == "message" then
@@ -73,7 +74,8 @@ local function test_each_output_is_kept_before_it_is_shown()
   local _: Api
   s, _, db = kept({ { content = { say_call("t2", string.rep("line\n", 3000)) }, stop_reason = "tool_use" }, text_reply("ok") })
   assert(s:prompt("go"))
-  local answer = assert(Sessions.answer(db, assert(s.id), "t2"))
+  local answer = Sessions.answer(db, assert(s.id), "t2")
+  assert(answer ~= nil and answer ~= false)
   assert(#answer.text < 11000, answer.text:sub(-100))
   local whole = assert(db:rows("SELECT length(text), call FROM outputs WHERE call = 't2'"))
   assert(assert(whole[1]):integer(1) > 13000)
@@ -87,7 +89,8 @@ local function test_each_output_is_kept_before_it_is_shown()
   s, _, db = kept({ { content = { say_call("t3", string.rep("line\n", 3000)) }, stop_reason = "tool_use" }, text_reply("ok") })
   s.tools = { agent_fixture.SAY }
   assert(s:prompt("go"))
-  local bare = assert(Sessions.answer(db, assert(s.id), "t3"))
+  local bare = Sessions.answer(db, assert(s.id), "t3")
+  assert(bare ~= nil and bare ~= false)
   assert(bare.text:find("kept as output", 1, true) == nil, bare.text:sub(-100))
 end
 
@@ -104,7 +107,7 @@ local function test_the_user_stops_and_steers_a_turn()
   end
   s.stopping = function(): boolean return ran > 0 end
   local ok, why = s:prompt("go")
-  assert(not ok and why == "stopped by the user" and ran == 1 and #a.sent == 1, why)
+  assert(not ok and tostring(why) == "stopped by the user" and ran == 1 and #a.sent == 1, why)
   local third = s.messages[3]
   assert(third ~= nil)
   local answers = assert(Json.encode(third))
@@ -177,7 +180,7 @@ local function test_a_call_cut_off_by_max_tokens_is_told_to_the_model()
   -- A reply cut off with no broken call still ends the turn.
   local plain = kept({ text_reply("cut", "max_tokens") })
   local done, done_why = plain:prompt("go")
-  assert(not done and done_why:find("max_tokens", 1, true) ~= nil, done_why)
+  assert(not done and tostring(done_why):find("max_tokens", 1, true) ~= nil, done_why)
 end
 
 local function test_a_providers_reasoning_is_kept_on_the_message()
@@ -210,7 +213,7 @@ local function test_a_broken_call_beside_a_whole_one_and_again_and_again()
   local again = kept({ { content = { cut }, stop_reason = "max_tokens" }, { content = { cut }, stop_reason = "max_tokens" },
     { content = { cut }, stop_reason = "max_tokens" }, text_reply("never") })
   local ok, why = again:prompt("go")
-  assert(not ok and why:find("3 replies in a row", 1, true) ~= nil and why:find("max_tokens", 1, true) ~= nil, why)
+  assert(not ok and tostring(why):find("3 replies in a row", 1, true) ~= nil and tostring(why):find("max_tokens", 1, true) ~= nil, why)
 end
 
 local function test_each_request_names_its_session_alike_and_says_nothing_of_it()

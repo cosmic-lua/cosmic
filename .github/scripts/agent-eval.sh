@@ -19,7 +19,9 @@
 # runs, the guide's transcripts and main's other runs in the job's log.
 #
 # The `tree-` steps run eval/tree with `cosmic agent` on two commits of main, EVAL_OLD and EVAL_NEW: EVAL_TASKS,
-# EVAL_REPS, at most EVAL_USD. EVAL_RUNNER claude has Claude Code work in the second arm. Its runs last longer than an access token, so eval/signer.tl signs their requests in.
+# and of EVAL_REPS the part EVAL_PART (K/N). The round is EVAL_JOBS such jobs, which make EVAL_PAIRS pairs of tasks, and
+# spends at most EVAL_USD: each job has a share of its own, and what one leaves goes to no other. EVAL_RUNNER claude has Claude Code work in the second arm. Its runs
+# last longer than an access token, so eval/signer.tl signs their requests in.
 # `tree-gather` prints runs.db in the log too, as base64 of gzip, so that the parts of a round can be put together.
 set -eu
 # A runner's steps run with umask 0, which bin/cosmic refuses for its build directory.
@@ -47,6 +49,9 @@ refuse() {
 
 # The most one run may spend, in dollars.
 RUN_USD=0.25
+# What a run of eval/tree with Haiku is taken to cost where a round's dollars are too few for its runs: more than the
+# dearest job's mean, $0.026.
+EXPECT_USD=0.03
 
 # Claude Code, as npm serves it: its version, and the digest of its package for this platform.
 CLAUDE_VERSION=2.1.357
@@ -64,7 +69,20 @@ install_claude() {
 }
 
 tree() {
-  eval/tree --arm "old=$EVAL_OLD" --arm "new=$EVAL_NEW" --out "$EVAL_DIR/tree" --tasks "$EVAL_TASKS" "$@"
+  eval/tree --arm "old=$EVAL_OLD" --arm "new=$EVAL_NEW" --out "$EVAL_DIR/tree" --tasks "$EVAL_TASKS" --reps "$EVAL_REPS" \
+    --part "$EVAL_PART" "$@"
+}
+
+# The reps of this job: those of 1 to EVAL_REPS that are every Nth from the Kth.
+own_reps() {
+  echo $(((EVAL_REPS + ${EVAL_PART#*/} - ${EVAL_PART%/*}) / ${EVAL_PART#*/}))
+}
+
+# This job's share of the round's dollars, rounded down: RUN_USD twice, as its two runs under way hold it back, and of
+# what all jobs leave after that, as much as it has of the reps. With less, a job makes one run at a time.
+share() {
+  awk "BEGIN { all = $EVAL_USD - $EVAL_JOBS * 2 * $RUN_USD
+    printf \"%.4f\", int((2 * $RUN_USD + all * $(own_reps) / ($EVAL_PAIRS * $EVAL_REPS)) * 10000) / 10000 }"
 }
 
 case "${1-}" in
@@ -151,10 +169,19 @@ tree-prepare)
   case $EVAL_USD in
   *[!0-9.]* | "" | .* | *. | *.*.*) refuse "usd is dollars, such as 0.5" ;;
   esac
-  awk "BEGIN { exit !($EVAL_USD >= $RUN_USD) }" || refuse "usd is less than the $RUN_USD that one run may spend"
   case $EVAL_REPS in
   *[!0-9]* | "" | 0*) refuse "reps is a whole number above 0" ;;
   esac
+  # What an earlier attempt paid is not known here.
+  [ "$GITHUB_RUN_ATTEMPT" = 1 ] || refuse "a re-run could pass usd: dispatch a new round"
+  # A pair of tasks with two arms is 4 runs a rep.
+  need=$(awk "BEGIN { print $EVAL_JOBS * 2 * $RUN_USD + $EVAL_PAIRS * 4 * $EVAL_REPS * $EXPECT_USD }")
+  awk "BEGIN { exit !($EVAL_USD >= $need) }" || refuse "usd is too few for $EVAL_REPS reps: give $need or more"
+  if [ "$(own_reps)" -eq 0 ]; then
+    echo "agent-eval.sh: part $EVAL_PART of $EVAL_REPS reps is empty"
+    echo "idle=true" >> "$GITHUB_OUTPUT"
+    exit 0
+  fi
   for commit in "$EVAL_OLD" "$EVAL_NEW"; do
     # A model is asked in what these commits hold, so they are main's.
     git merge-base --is-ancestor "$commit" HEAD || refuse "not a commit of main: $commit"
@@ -170,6 +197,9 @@ tree-prepare)
     ;;
   *) refuse "runner is agent or claude" ;;
   esac
+  # The round does not name this store: its runs are to compile what they change.
+  mkdir -p -m 0700 "$RUNNER_TEMP/build-cache"
+  export COSMIC_BUILD_CACHE="$RUNNER_TEMP/build-cache/cache.db"
   # 1 is a task that is unfit, which no arm runs, and a crash's too: the round prepares what is missing.
   tree --prepare || [ $? -eq 1 ]
   ;;
@@ -179,7 +209,7 @@ tree-round)
   # Each agent's own default for Haiku, said so that the round notes it.
   effort=low
   [ "$EVAL_RUNNER" = agent ] || effort=medium
-  tree --runner "new=$EVAL_RUNNER" --effort old=low --effort "new=$effort" --model haiku --reps "$EVAL_REPS" --run-usd "$RUN_USD" --round-usd "$EVAL_USD" --timeout 1200 || status=$?
+  tree --runner "new=$EVAL_RUNNER" --effort old=low --effort "new=$effort" --model haiku --run-usd "$RUN_USD" --round-usd "$(share)" --timeout 1200 || status=$?
   # 1 is a crash's too, which leaves no report.
   if [ "$status" -gt 1 ] || ! [ -s "$EVAL_DIR/tree/report.md" ]; then
     echo "agent-eval.sh: the round is not whole (exit $status)" >&2

@@ -1,11 +1,11 @@
---- The narrowing programs of the fork's `test/narrowing_test.tl`, in the grammar, checked by the new checker against the real
+--- The narrowing programs of the fork's `test/narrowing_test.tl`, in the grammar, checked by the checker against the real
 --- standard library ([`lang/stdlib.d.tl`]): a guard narrows a variable below it when it ends the block (a `return`, a
 --- `break`, a `continue`, an `error` or a call of a function that never returns, a block that never falls through), `or`
 --- takes the left operand's nil away, `and` narrows its right operand, and `type(x) == "name"` narrows `x` as `x is T`
 --- does. Each program is checked, and the codes of its errors (the scope builder's and the parser's first) are the ones
 --- wanted: none for a program the rules take.
 ---
---- The fork narrowed a bare variable and nothing else; the new checker narrows a place (a variable or a field of one) until
+--- The fork narrowed a bare variable and nothing else; the checker narrows a place (a variable or a field of one) until
 --- something writes to it, so the programs that held "a field narrows nothing" are taken here, and the programs that
 --- write to the place after the test are refused ([`lang/check_flow_test.tl`] holds the rules). Where a program was changed
 --- or a result differs from the fork's, the comment of its test says why.
@@ -79,7 +79,7 @@ print(use())
 ]==], "")
 end
 
--- The fork narrowed a bare variable alone and refused a use of `h.field` after a test of it; the new checker narrows a
+-- The fork narrowed a bare variable alone and refused a use of `h.field` after a test of it; the checker narrows a
 -- place ([`lang.flow`]) until a write to it or its base, so the same program is taken. Deliberate.
 local function test_a_test_of_a_field_narrows_it_like_a_variable()
   checks("field-truthy", [==[local record R
@@ -283,7 +283,7 @@ print(use({ sub = { field = { x = 1 } } }))
 ]==], "")
 end
 
--- The fork told the write; the new checker refuses the read after it, with `nil_not_allowed`.
+-- The fork told the write; the checker refuses the read after it, with `nil_not_allowed`.
 local function test_a_write_to_a_field_drops_what_a_test_of_it_showed()
   checks("field-invalidate-field", [==[local record R
    x: number
@@ -302,7 +302,7 @@ end
 ]==], "nil_not_allowed")
 end
 
--- The new checker names the dropped narrowing (`narrowing_dropped`).
+-- The checker names the dropped narrowing (`narrowing_dropped`).
 local function test_a_write_to_the_base_drops_what_a_test_of_its_field_showed()
   checks("field-invalidate-base", [==[local record R
    x: number

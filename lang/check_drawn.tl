@@ -1,4 +1,4 @@
---- The programs the fork's narrowing fuzz test draws ([`internal.build.check_draws`]), put where the new checker can take
+--- The programs the fork's narrowing fuzz test draws ([`internal.build.check_draws`]), put where the checker can take
 --- them: its header and shapes are Teal, and the new grammar has no `goto` label, no `metamethod` keyword, no `T | nil` (it
 --- is `T?`), a record whose fields the programs change must declare them `mut`, and it has no record literal that leaves a
 --- field out. The properties that draw them ([`lang.check_flow_fuzz_test`], [`lang.check_total_fuzz_test`]) share this.

@@ -1,5 +1,5 @@
 --- What the tests of the readers that need the checker's types ([`internal.build.syntax_receivers`], [`internal.build.syntax_contracts`]) read
---- a program with: the program read by the new checker, with a small prelude of functions that fail and a stand-in
+--- a program with: the program read by the checker, with a small prelude of functions that fail and a stand-in
 --- [`cosmic.log`]. The checker reads it against the real standard library's declarations. A test that uses this module
 --- grants [`lang/prelude.d.tl`] and [`lang/stdlib.d.tl`] for reading.
 local ErrorRender = require("internal.build.error_render")
@@ -32,10 +32,10 @@ local record Fixture
     sites: {string: integer}
   end
 
-  --- The new checker's subject for a program: the tree, the names and the type report.
+  --- The checker's subject for a program: the tree, the names and the type report.
   subject: function(source: string, modules?: {string: string}): Report.Subject
 
-  --- The new checker's reader of a program.
+  --- The checker's reader of a program.
   port: function(source: string, modules?: {string: string}, given?: Rules.Exemptions): Said
 
   --- The functions the programs may call: `get` fails with a value, `put` with an effect, `name` cannot fail.
@@ -78,7 +78,7 @@ Fixture.LOG = table.concat({
   "return Log",
 }, "\n")
 
---- A session of the new checker with its standard library lowered, and the modules it was given.
+--- A session of the checker with its standard library lowered, and the modules it was given.
 local record Session
   run: function(source: string, module?: string, modules?: {string: string}): Programs.Run
 end

@@ -1445,7 +1445,9 @@ local class Handle
   --- `"ctes"`), and returns the value it had. A negative
   --- `value` changes nothing, so it reads the limit. A value above the
   --- library's own ceiling raises, naming the ceiling, as does an
-  --- unknown name. `"attached"` starts at 10 and may be raised to 125;
+  --- unknown name. `"attached"` starts at 10 and may be raised to 125; at
+  --- 0 the handle's SQL opens no file, neither by `ATTACH` nor as a `csv`
+  --- table's;
   --- parser_depth, schema, trigger_steps and ctes start at their ceilings.
   --- `"ctes"` (50000) bounds, roughly, the cursors a statement has made
   --- as each common table expression is expanded, so a value refuses a
@@ -1609,7 +1611,7 @@ local function run_ddl(schema: Schema): Handle
   local opened = sqlite.open_result(":memory:", true, nil, nil, true)
   if opened.code ~= OK then error("sqlite: schema: " .. tostring(failed(opened)), 0) end
   local handle = handle_of(opened.handle)
-  -- Nothing but this memory database is written: an `ATTACH` fails.
+  -- Nothing but this memory database is written and no file read: an `ATTACH` fails, and a `csv` table's file.
   local _ = handle:limit("attached", 0)
   local ran, why = handle:exec(schema.ddl)
   if not ran then

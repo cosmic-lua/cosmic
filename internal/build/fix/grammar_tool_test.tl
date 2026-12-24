@@ -1,4 +1,4 @@
---- What `cosmic fix` does on a project of its own: whether the tree builds is the new checker's to say, in its words;
+--- What `cosmic fix` does on a project of its own: whether the tree builds is the checker's to say, in its words;
 --- an `assert(...)` that spills is left alone; a Teal file is laid out by a fix and noted by a check. It declares `tool` because it starts this program.
 
 local Child = require("cosmic.child")
@@ -19,7 +19,7 @@ local function fix_new(root: string, check: boolean, named?: string): Child.Resu
   return result, result.stdout or ""
 end
 
---- A project the new checker refuses fails a check and a fix in the checker's words (a code and its fix); fixed,
+--- A project the checker refuses fails a check and a fix in the checker's words (a code and its fix); fixed,
 --- it passes.
 local function test_a_tree_the_new_checker_refuses_fails_in_its_words(tmp: string)
   local root = tmp .. "/project"
@@ -44,7 +44,7 @@ local function test_a_tree_the_new_checker_refuses_fails_in_its_words(tmp: strin
   assert(passed.ok, out)
 end
 
---- An `assert(...)` that passes on a second value is not wrapped in parentheses: the new checker refuses it, and the refusal
+--- An `assert(...)` that passes on a second value is not wrapped in parentheses: the checker refuses it, and the refusal
 --- is the run's failure, in its own words; `cosmic fix` writes nothing.
 local function test_a_spilling_assert_is_refused_by_the_new_checker_and_left_as_written(tmp: string)
   local root = tmp .. "/project"
