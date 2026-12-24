@@ -45,6 +45,7 @@ local Template = require("cosmic.template")
 local analysis_schema = require("internal.build.analysis_schema")
 local comment_blocks = require("internal.build.comment_blocks")
 local doctest = require("internal.build.doctest")
+local MemoFan = require("internal.build.memo_fan")
 local symbols = require("internal.cosmic.symbols")
 local type Driver = require("internal.build.driver")
 local type Module = require("internal.build.module")
@@ -53,12 +54,16 @@ local type Pipeline = require("internal.build.pipeline")
 local _ = require("internal.build.reads.all")
 
 local record example_checks
-  --- What a run keeps of each example's findings, so that an example whose key stands is not compiled again: the memo
-  --- ([`internal.build.check_memo`], kind `example`) and the salt of its keys ([`example_checks.salt`]).
+  --- What a run keeps of each example's findings, so that an example whose key stands is not compiled again: how it reads
+  --- and writes a row, and the salt of its keys ([`example_checks.salt`]).
   record Kept
-    memo: Sqlite.Handle
+    get: function(key: string): string?
+    put: function(key: string, value: string)
     salt: string
   end
+
+  --- The rows of the memo `db` ([`internal.build.check_memo`], kind `example`), its keys under `salt`.
+  kept_in: function(db: Sqlite.Handle, salt: string): Kept
 end
 
 --- The memo's kind.
@@ -93,7 +98,7 @@ end
 --- The findings kept under `key`, or nil.
 local function recalled(kept: example_checks.Kept?, key: string): {string}?
   if kept == nil then return nil end
-  local text = check_memo.get(kept.memo, KIND, key)
+  local text = kept.get(key)
   if text == nil then return nil end
   local lines: mut {string} = {}
   for _, row in ipairs(check_memo.decode(text)) do
@@ -109,7 +114,15 @@ local function keep(kept: example_checks.Kept?, key: string, lines: {string})
   for _, line in ipairs(lines) do
     rows[#rows + 1] = { "L", line }
   end
-  check_memo.put(kept.memo, KIND, key, check_memo.encode(rows))
+  kept.put(key, check_memo.encode(rows))
+end
+
+function example_checks.kept_in(db: Sqlite.Handle, salt: string): example_checks.Kept
+  return {
+    get = function(key: string): string? return check_memo.get(db, KIND, key) end,
+    put = function(key: string, value: string) check_memo.put(db, KIND, key, value) end,
+    salt = salt,
+  }
 end
 
 --- What the new checker says of each of `items`, `{ name, source }`, as that chunk alone: all in one build, so what they
@@ -626,6 +639,37 @@ function example_checks.run(db: Build, root: string, guides?: {string}, kept?: e
     end
   end
   return out
+end
+
+--- How many shares [`example_checks.fan`] splits the examples into, more than there are copies, so that each has near as many.
+local SHARES <const> = 16
+
+--- Compiles, in copies of this process ([`internal.build.memo_fan`]), the examples [`example_checks.run`] would, and keeps the
+--- findings of each in `kept`, so that a run after it compiles none but those with a finding that is never kept. It does so
+--- once for a salt: after that few are missing, and the run compiles them itself. `opened` runs in a copy, which can use no
+--- database this process opened, and opens the projection again. Returns how many rows the copies made.
+function example_checks.fan(opened: function(): Build?, root: string, guides: {string}?, kept: example_checks.Kept): integer
+  local ran = check_memo.key(kept.salt, "ran", "")
+  if kept.get(ran) ~= nil then return 0 end
+  local made = MemoFan.fan(SHARES, function(pieces: {integer}, keep_row: function(key: string, value: string))
+    local db = opened()
+    if db == nil then return end
+    local own: mut {integer: boolean} = {}
+    for _, piece in ipairs(pieces) do
+      own[piece - 1] = true
+    end
+    -- One of another copy's share is taken for passed here.
+    local _ = example_checks.run(db, root, guides, {
+      get = function(key: string): string?
+        local share = (tonumber(key:sub(1, 8), 16) or 0) % SHARES
+        return if own[math.tointeger(share) or 0] == true then nil else "" end
+      end,
+      put = keep_row,
+      salt = kept.salt,
+    })
+  end, kept.put, 1)
+  kept.put(ran, "")
+  return made
 end
 
 return example_checks
