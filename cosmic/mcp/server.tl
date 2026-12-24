@@ -1496,16 +1496,13 @@ local function dispatch(self: State, method: string, params: any, flight: Flight
   -- The state is bound to the request it was kept for: its method, what it names, its arguments, and who asks.
   local digest = ""
   if retry.arguments ~= nil then
-    local value, _ = Json.to_value(retry.arguments)
-    local text: string? = nil
-    if value ~= nil then
-      local encoded, _ = Json.encode(value)
-      if encoded ~= nil then
-        local canonical, _ = Json.canonical(encoded)
-        text = canonical
-      end
+    -- The one text of these arguments as the handler gets them: members sorted, each integer to its last digit
+    -- ([`Json.canonical`] reads one past 2^53 as a double). So 1.0 is not 1 here: a client sends them unchanged.
+    local text, untold = Json.encode_any(retry.arguments)
+    if text == nil then
+      return nil, refusal(Mcp.INVALID_PARAMS, method .. ": arguments cannot be read: " .. tostring(untold))
     end
-    digest = Hash.sha256(text or "")
+    digest = Hash.sha256(text)
   end
   local context = method .. "\0" .. Hash.sha256(if name ~= false then name else "" end) .. Hash.sha256(flight.principal or "") .. digest
   if may_ask then
