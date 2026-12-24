@@ -725,7 +725,7 @@ end
 --- Reports a value the checker has no type for, whose result is `invalid`.
 function Refusals.unchecked(ctx: Ctx, code: Code, node: Ast.Node, what: string)
   local row = Codes.row(code)
-  report(ctx, code, node, what .. ", so nothing done with it is checked", if row ~= nil then row.fix else "none yet" end)
+  report(ctx, code, node, what .. ", so no use of its type is checked", if row ~= nil then row.fix else "none yet" end)
 end
 
 return Refusals

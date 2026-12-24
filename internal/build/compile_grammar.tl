@@ -65,8 +65,8 @@ local record compile_grammar
     offset: integer
   end
 
-  --- What a compile checks against when it is given no declaration file: the globals of the standard library and the provider
-  --- of the `cosmic.*` modules, as [`internal.build.pipeline`] makes them for a standalone run.
+  --- What the binary carries for a compile: `standard` is the source of the `cosmic.*` modules, and the rest is what the
+  --- files are checked against where none is a declaration file, as [`internal.build.pipeline`] makes them for a standalone run.
   record Standalone
     globals: {Driver.Source}
     adjust: function(globals: mut {string: Scopes.Global})
