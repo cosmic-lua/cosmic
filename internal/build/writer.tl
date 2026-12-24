@@ -57,9 +57,13 @@ local record writer
   --- a tool that holds it holds none of what a reader asks for, and builds itself again before it answers one
   --- ([`internal.build.reboot`]), or prints help alone where it cannot.
   lean_key: string
+  --- The row of `meta` that marks what was written of a part of the tree ([`importer.Result`]'s `apart`), with how many
+  --- modules it lacks. No tool carries it: one is written from every module it carries.
+  part_key: string
 end
 
 writer.lean_key = "lean"
+writer.part_key = "part"
 
 local text = bind.text
 local blob = bind.blob
@@ -741,6 +745,11 @@ local carried_meta <const> =
   "('boot_hash', 'image_hash', 'built_from', 'runtime_basis', 'writer', 'stamper', 'linker')"
 local written_meta <const> = "('projected', 'written_by', 'compiled_by', 'projected_code')"
 
+--- The signature of what is written of a part of the tree ([`writer.part_key`]), of what `signature` signs.
+local function part_signature(signature: string): string
+  return Hash.hex_sha256("part\n" .. signature)
+end
+
 --- The digest of the files [`internal.build.roots`] and [`internal.build.onecrl`] parse in the
 --- tree at `root`, each by its bytes or `-` where it is not there: the
 --- tables they fill are a function of these and of those modules' code, which
@@ -1213,6 +1222,12 @@ local function project(handle: work.Handle,
     answered, answer_why = db:run("INSERT INTO out.meta (key, value) VALUES ('" .. writer.lean_key .. "', '1')", {})
     if not answered then return false, tostring(answer_why) end
   end
+  local apart = result.apart
+  if apart ~= nil then
+    answered, answer_why = db:run("INSERT INTO out.meta (key, value) VALUES ('" .. writer.part_key .. "', ?1)",
+      { text(tostring(apart)) })
+    if not answered then return false, tostring(answer_why) end
+  end
   return answered, ""
 end
 
@@ -1449,6 +1464,10 @@ function writer.write_result(handle: work.Handle, out: string,
   local partial = #result.left_out > 0 or #result.refused > 0
   local layout = build_paths.under(handle.dir)
   local is_projection = out == layout.projection
+  local apart = result.apart
+  if is_projection and apart ~= nil then
+    return false, "a build that left out " .. tostring(apart) .. " modules is no projection of the tree"
+  end
   if not handle.inside then
     local begun, begin_trouble = work.begin(handle)
     if not begun then return false, begin_trouble end
@@ -1471,6 +1490,9 @@ function writer.write_result(handle: work.Handle, out: string,
   end
   if lean == true then
     signature = lean_signature(signature)
+  end
+  if apart ~= nil then
+    signature = part_signature(signature)
   end
   local rows = run_inputs.digest(db) or ""
   if projected_signature(out) == signature then
@@ -1672,11 +1694,12 @@ local carried_internal_types =
 --- [`internal.build.schema`], so `*` names the same columns in the same order. A
 --- rowid table's `id` is assigned again, in the projection's order.
 local carry: {string} = {
-  -- Every row of the projection's `meta` but `projected` and `projected_code`, which sign
+  -- Every row of the projection's `meta` but the mark of a part of the tree ([`writer.part_key`]), which only leaves
+  -- out what no tool carries, and `projected` and `projected_code`, which sign
   -- the whole projection, tests and examples among it: carried, they would
   -- move the tool's bytes with an edit to a test, which the tool does not
   -- carry (see [`writer.carried`]).
-  "INSERT INTO main.meta SELECT * FROM whole.meta WHERE key NOT IN ('projected', 'projected_code') " ..
+  "INSERT INTO main.meta SELECT * FROM whole.meta WHERE key NOT IN ('projected', 'projected_code', '" .. writer.part_key .. "') " ..
     "ORDER BY key",
   -- The tool's main is cmd/cosmic's, which the projection's `main` need not name: that is the last main the tree
   -- compiled, and an app under cmd/ beside it ([`identity.apart_from_tool`]) compiles after it.

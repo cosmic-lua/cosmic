@@ -24,6 +24,7 @@ local artifact = require("internal.build.artifact")
 local build_paths = require("internal.build.paths")
 local exit_status = require("internal.build.exit_status")
 local plural = require("internal.build.plural")
+local type Sqlite = require("cosmic.sqlite")
 local tree = require("internal.build.tree")
 local Hash = require("cosmic.hash")
 local String = require("cosmic.string")
@@ -112,6 +113,17 @@ local function read_stamp(text: string, records: string): Stamp?, string
   } }, ""
 end
 
+--- What a boot for a `cosmic test` of named files needs of the tree (COSMIC_BOOT_TESTS): every module but the tests, none
+--- of which the tool carries. A guide's module is a test that `cosmic docs` shows, so the tool carries its page.
+local function but_tests(_: Sqlite.Handle, modules: {importer.Module}): {string:boolean}?, string
+  if #modules == 0 then return nil, "the tree holds no module" end
+  local needed: mut {string:boolean} = {}
+  for _, m in ipairs(modules) do
+    if m.kind ~= "test" or m.generated == true then needed[m.path] = true end
+  end
+  return needed, ""
+end
+
 --- Stages the tree into the build directory's working database, parses
 --- and compiles it, and writes the projection and the carried database
 --- beside the tool. Everything the Teal half of a boot does before the
@@ -180,7 +192,11 @@ local function stage(root: string, output: build_paths.Layout, started: integer)
   -- A source the compile refuses before it checks (one that does not parse, a reserved directory) is told through
   -- `outcome`, which says so: as much the tree's refusal as a checker's finding.
   local outcome = importer.telling()
-  local result, compile_trouble = importer.compile_tree(handle, false, shared_compiles.for_build(), outcome)
+  local needs: importer.Wanted? = nil
+  if Env.get("COSMIC_BOOT_TESTS") == "0" and Env.get("COSMIC_BOOT_WHOLE") ~= "1" then
+    needs = but_tests
+  end
+  local result, compile_trouble = importer.compile_tree(handle, false, shared_compiles.for_build(), outcome, needs)
   if result == nil then
     local _, _ = work.record(handle, clock.elapsed_ms(started), staged, 0, 0, "FAIL")
     local moved_paths, _ = work.moved_since_stage(handle)
@@ -220,7 +236,11 @@ local function stage(root: string, output: build_paths.Layout, started: integer)
     end
     return nil, true
   end
-  local database_path = output.projection
+  -- With the tests left out, what is written is no projection of the tree: the tool is carried from it, as it would be
+  -- from the projection, and it goes. The projection an earlier build left stays, as beside a tool a rebuild wrote, and
+  -- the run this boot is for, or the next that reads one, builds its own.
+  local whole = result.apart == nil
+  local database_path = if whole then output.projection else output.carried .. ".part" end
   local written, write_trouble =
     writer.write_result(handle, database_path, result)
   local _, _ = work.record(handle, clock.elapsed_ms(started), staged, result.compiled,
@@ -234,6 +254,9 @@ local function stage(root: string, output: build_paths.Layout, started: integer)
   -- The tool carries the projection without the tree's own tests and
   -- examples, which `cosmic test` reads from the projection itself.
   local carried, carry_trouble = writer.carried(database_path, output.carried, stamps.fill)
+  if not whole then
+    local _, _ = Fs.remove(database_path)
+  end
   if not carried then
     local _, _ = work.close(handle)
     log:complain("boot: " .. carry_trouble)

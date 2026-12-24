@@ -7,6 +7,7 @@ local Proc = require("cosmic.proc")
 local Sqlite = require("cosmic.sqlite")
 local Test = require("cosmic.test")
 local Clock = require("cosmic.clock")
+local build_paths = require("internal.build.paths")
 local support = require("internal.build.test_support_fixture")
 local nested = require("internal.build.nested_test_fixture")
 
@@ -832,4 +833,29 @@ local function test_a_tree_that_does_not_compile_exits_4_and_a_failing_test_exit
     local result = invoke_words(root, output, case.words)
     assert(result.code == case.code, case.name .. ": exit " .. tostring(result.code) .. ": " .. assert(Fs.read(output)))
   end
+end
+
+--- Where most of a large tree waits for its compiler, a run of one named file compiles the modules its tests load and
+--- says how many more there are. What it built is written beside the projection of the tree and not as it, so the run
+--- after it that needs the whole tree compiles the rest, and finds the test that fails there.
+local function test_a_run_of_one_file_compiles_what_its_tests_need_and_leaves_no_projection(tmp: string)
+  local root = project(tmp)
+  for index = 1, 257 do
+    assert(Fs.write(root .. "/suite/other" .. tostring(index) .. ".tl", "local record Other end\nreturn Other\n"))
+  end
+  local output = tmp .. "/out"
+  local one = invoke(root, output, "suite/selected_test.tl")
+  local text = assert(Fs.read(output))
+  assert(one.ok and text:find("1 ran, 0 stood", 1, true) ~= nil, text)
+  assert(text:find("build: 2 modules, all these tests need (258 more left out; cosmic check . compiles them)" ..
+      " (2 compiled, 0 cached", 1, true) ~= nil, text)
+  local layout = build_paths.under(support.build_dir(root))
+  assert(assert(Fs.status(layout.part)).exists)
+  assert(not assert(Fs.status(layout.projection)).exists, "a part of the tree stands as its projection")
+
+  local whole = invoke_words(root, output, {})
+  text = assert(Fs.read(output))
+  assert(not whole.ok and text:find("unrelated test executed", 1, true) ~= nil, text)
+  assert(text:find("build: 260 modules (258 compiled, 2 cached", 1, true) ~= nil, text)
+  assert(assert(Fs.status(layout.projection)).exists)
 end

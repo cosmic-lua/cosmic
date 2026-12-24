@@ -49,6 +49,9 @@ local record paths
     directory: string
     --- The projection, `cosmic.db`: a pure function of the tree.
     projection: string
+    --- What a `cosmic test` of named files wrote of the modules they need, `cosmic.part.db`, where the rest of the tree
+    --- has yet to be compiled ([`internal.build.importer`]'s `apart`). Only that run reads it.
+    part: string
     --- The last good documentation of the modules the projection has no rows of ([`internal.build.left_rows`]),
     --- `cosmic.db.left`; none where it lacks none.
     left: string
@@ -115,6 +118,7 @@ function paths.under(directory: string): paths.Layout
   return {
     directory = directory,
     projection = directory .. "/cosmic.db",
+    part = directory .. "/cosmic.part.db",
     left = directory .. "/cosmic.db.left",
     working = directory .. "/build.db",
     carried = directory .. "/carried.db",

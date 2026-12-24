@@ -54,6 +54,8 @@ local record test_report
 
   record Build
     modules: integer
+    --- How many more the tree has, where the run compiled only what its tests need ([`importer.Result`]'s `apart`).
+    apart?: integer
     compiled: integer
     cached: integer
     shared: integer
@@ -523,7 +525,10 @@ end
 
 --- Compilation and staging counts, including reuse from another checkout.
 function test_report.build(counts: test_report.Build, elapsed: string): string
-  return "build: " .. plural.count(counts.modules, "module") .. " (" .. tostring(counts.compiled) ..
+  local apart = counts.apart
+  return "build: " .. plural.count(counts.modules, "module") ..
+    (if apart ~= nil then ", all these tests need (" .. tostring(apart) ..
+        " more left out; cosmic check . compiles them)" else "" end) .. " (" .. tostring(counts.compiled) ..
     " compiled, " .. tostring(counts.cached) .. " cached" ..
     (if counts.shared > 0 then ", " .. tostring(counts.shared) .. " of them taken from another checkout" else "" end) ..
     (if (counts.parsed > 0 or counts.shared_parses > 0) then "; " ..

@@ -2175,18 +2175,28 @@ local function testable(ctx: Run, modules: {Module}): {Module}
   return testy
 end
 
---- What says which modules a checked run compiles with its checks: those the tests its selectors choose may load
---- ([`internal.build.checked_reach`]). Nil, for every module, where the run is not checked or no selector narrows it.
-local function checks_wanted(ctx: Run): importer.Wanted?
+--- What says which modules the run needs: those the tests its selectors choose may load
+--- ([`internal.build.checked_reach`]). A checked run compiles them with its checks; any other compiles no more than them
+--- where the rest of the tree waits for a compiler that moved ([`importer.compile`]). Nil, for every module, where no
+--- selector narrows the run, and answered so for a selector that no test meets, which a run over the whole tree tells.
+local function modules_wanted(ctx: Run): importer.Wanted?
   local asked = assert(ctx.selectors)
-  if ctx.checks ~= true or #asked == 0 then return nil end
+  if #asked == 0 then return nil end
   return function(db: Sqlite.Handle, modules: {Module}): {string:boolean}?, string
     local testy = testable(ctx, modules)
     local selectors = TestSelection.by_name(asked, modules, testy, {}, assert(ctx.root)) or asked
     local index = TestSelection.index(selectors)
     local chosen: mut {Module} = {}
+    local met: mut {string:boolean} = {}
     for _, m in ipairs(testy) do
-      if #TestSelection.matching(index, m.path, m.file) > 0 then chosen[#chosen + 1] = m end
+      local matching = TestSelection.matching(index, m.path, m.file)
+      if #matching > 0 then chosen[#chosen + 1] = m end
+      for _, one in ipairs(matching) do
+        met[one.selector] = true
+      end
+    end
+    for _, selector in ipairs(selectors) do
+      if ctx.checks ~= true and met[selector] ~= true then return nil, "" end
     end
     return checked_reach.of(db, modules, chosen)
   end
@@ -2196,7 +2206,8 @@ end
 --- Where nothing a build reads has moved since the last whole build
 --- ([`run_stamp.holds`]), the plan and the projection it left stand and
 --- nothing is derived, compiled or written. A checked run always builds:
---- the stamp is of the unchecked projection.
+--- the stamp is of the unchecked projection. A run that compiled only what its tests need writes them aside, in the
+--- layout's `part`, and leaves no stamp.
 --- The exit code to stop with, or nil to go on.
 local function build_tree(ctx: Run): integer?
   local handle, staged, started = assert(ctx.handle), assert(ctx.staged), assert(ctx.started)
@@ -2221,12 +2232,16 @@ local function build_tree(ctx: Run): integer?
   else
     local outcome = importer.telling()
     local compiled, compile_trouble = importer.compile(handle, tool, false, shared_compiles.for_build(), ctx.checks, nil,
-      outcome, checks_wanted(ctx))
+      outcome, modules_wanted(ctx))
     if compiled == nil then
       local _, _ = work.record(handle, clock.elapsed_ms(started), staged, 0, 0, "FAIL")
       local _, _ = work.close(handle)
       log:complain("test: " .. compile_trouble)
       return if outcome.refused then exit_status.uncompiled else 5 end
+    end
+    if compiled.apart ~= nil then
+      database = build_paths.under(handle.dir).part
+      ctx.database = database
     end
     local written, write_trouble = writer.write_result(handle, database, compiled)
     local _, _ = work.record(handle, clock.elapsed_ms(started), staged, compiled.compiled,
@@ -2238,7 +2253,8 @@ local function build_tree(ctx: Run): integer?
     end
     -- Keyed over the plan this build made, as a lookup's build keys its own ([`internal.build.rebuild`]).
     local signed = writer.signed()
-    if ctx.checks ~= true and signed.signature ~= "" and #compiled.left_out == 0 and #compiled.refused == 0 then
+    if ctx.checks ~= true and signed.signature ~= "" and #compiled.left_out == 0 and #compiled.refused == 0 and
+        compiled.apart == nil then
       local key = run_stamp.key_of(tool, run_stamp.whole, signed.rows, signed.links)
       if key ~= nil then run_stamp.mark(handle.dir, key, run_stamp.whole, signed.signature) end
     end
@@ -2246,7 +2262,7 @@ local function build_tree(ctx: Run): integer?
   end
   ctx.result = result
   local parses = result.parses
-  log:say(test_report.build({ modules = #result.modules, compiled = result.compiled,
+  log:say(test_report.build({ modules = #result.modules, apart = result.apart, compiled = result.compiled,
     cached = result.cached, shared = result.shared, parsed = parses.parsed,
     shared_parses = parses.shared, files = staged.files, read = staged.read },
     clock.took(started)))

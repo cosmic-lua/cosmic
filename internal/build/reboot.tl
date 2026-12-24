@@ -88,6 +88,9 @@ local marker_process = "COSMIC_REBOOTED_PROCESS"
 local start_checking = "COSMIC_START_CHECK"
 local every_core <const> = "cores"
 
+--- What tells a boot to leave the tests uncompiled ([`internal.build.boot`]).
+local boot_tests <const> = "COSMIC_BOOT_TESTS"
+
 --- Whether this process let go of the `marker` it was entered with
 --- ([`reboot.release_entry`]).
 local released = false
@@ -1021,6 +1024,7 @@ local function boot(root: string, argv: {string}, host_only: boolean, why: strin
   end
   local FixMend = require("internal.build.fix.mend")
   boot_environment[FixMend.handed] = FixMend.text(FixMend.words(root, argv))
+  boot_environment[boot_tests] = if reboot.names_tests(argv) then "0" else "" end
   -- The mark an earlier boot's stage left would say that this one's refused the tree where it never ran.
   local mark = build_paths.resolve(root).refused
   local _, _ = Fs.remove(mark)
@@ -1042,6 +1046,17 @@ local function boot(root: string, argv: {string}, host_only: boolean, why: strin
   run_in[marker] = entered
   run_in[marker_process] = tostring(sys.getpid())
   return enter(tool, argv, run_in), false
+end
+
+--- Whether `argv` is a `cosmic test` of named files, which compiles the tests it runs and no other
+--- ([`internal.build.test`]), so that a boot for it need compile none. A word of the line is taken for a file by its
+--- look: one that is the value of an option costs the run time and changes nothing it does.
+function reboot.names_tests(argv: {string}): boolean
+  if argv[1] ~= "test" then return false end
+  for slot = 2, #argv do
+    if argv[slot]!:find("%.tl$") ~= nil or argv[slot]!:find("%.tl:") ~= nil then return true end
+  end
+  return false
 end
 
 --- Rebuilds the core with `root/bin/zig build boot`, as the running tool's

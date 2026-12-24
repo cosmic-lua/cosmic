@@ -105,6 +105,10 @@ local record importer
     --- The modules a checked compile wrote no checks in, by path ([`Wanted`]): nil where every module has them, as in
     --- one that writes none.
     mut unchecked?: {string:boolean}
+    --- How many modules the compile left out for its caller needing none of them ([`importer.compile`]'s `wanted`): nil
+    --- where it made the whole tree. They are not in `modules`, so what is written of such a result is a part of the
+    --- tree, which never stands where the projection does ([`internal.build.writer`]'s `write_result`).
+    mut apart?: integer
     --- How many of those `cached` came from the compiles every
     --- checkout shares ([`Shared`]) rather than this one's own.
     mut shared: integer
@@ -157,7 +161,8 @@ local record importer
 
   --- Which of `modules`, every module of the tree staged in `db`, a checked compile writes its checks in, by path: the
   --- others are compiled as an unchecked compile does, so they stand on what one made before, unless this checkout holds
-  --- them compiled with checks already. Nil for every module, with why where the caller cannot say, which stops the compile.
+  --- them compiled with checks already. Of an unchecked compile, which modules its caller needs ([`importer.compile`]).
+  --- Nil for every module, with why where the caller cannot say, which stops the compile.
   type Wanted = function(db: Sqlite.Handle, modules: {Module}): {string:boolean}?, string
 
   --- What a checked compile is told: the compiler that writes no checks, and which modules want them.
@@ -275,11 +280,16 @@ local record importer
   --- The statement that drops the record-field uses of every compile
   --- `compiled` no longer holds, run at the end of each compile.
   mut prune_references: string
+  --- How many modules a run compiles though its caller needs none of them, before it leaves them out
+  --- ([`importer.compile`]'s `wanted`): an edit of a module that many require stays under it, one of the compiler does not.
+  mut few: integer
   --- The same of the stale markers.
   mut prune_stale: string
 end
 
 local type Hints = importer.Hints
+
+importer.few = 256
 
 -- `NOT IN (SELECT key FROM compiled)` leads SQLite to probe
 -- `compiled`'s primary key once per `typed_refs` row ("USING INDEX
@@ -1032,6 +1042,8 @@ local record Compiling
   held_out: mut {string:boolean}
   mut order: {Module}
   mut keys: {string:plans.Keys}
+  --- Which modules an unchecked run's caller needs, where it needs less than the tree ([`leave_apart`]).
+  needs?: importer.Wanted
   --- What the checker's compile is made over ([`internal.build.pipeline`]), read once the first module needs it. A module is
   --- keyed by its text, which holds its markers.
   reading: Reading
@@ -1687,6 +1699,53 @@ local function check_mended(c: Compiling)
   end
 end
 
+--- Leaves out of `c`'s order what its caller needs none of ([`importer.compile`]'s `wanted`), with what each needed
+--- module requires kept, where that spares the run more than [`importer.few`] compiles; `c.awaited` is every module no
+--- compile stands for. Fewer are not worth a tree built in part, which the next run of the whole tree completes.
+local function leave_apart(c: Compiling): boolean, string
+  local needs = c.needs
+  if needs == nil then return true, "" end
+  local waiting = 0
+  for _ in pairs(c.awaited) do
+    waiting = waiting + 1
+  end
+  if waiting <= importer.few then return true, "" end
+  local asked, trouble = needs(c.handle.db, c.order)
+  if asked == nil then
+    if trouble ~= "" then return false, trouble end
+    return true, ""
+  end
+  local needed: mut {string:boolean} = {}
+  for path in pairs(asked) do
+    needed[path] = true
+  end
+  -- The order has each module after what it requires, so one walk back over it closes the set.
+  for i = #c.order, 1, -1 do
+    local m = c.order[i]!
+    if needed[m.path] == true then
+      for _, name in ipairs(m.requires) do
+        needed[name] = true
+      end
+    end
+  end
+  local spared = 0
+  for path in pairs(c.awaited) do
+    if needed[path] ~= true then spared = spared + 1 end
+  end
+  if spared <= importer.few then return true, "" end
+  local order: mut {Module} = {}
+  for _, m in ipairs(c.order) do
+    if needed[m.path] == true then
+      order[#order + 1] = m
+    else
+      c.awaited[m.path] = nil
+    end
+  end
+  c.result.apart = #c.order - #order
+  c.order = order
+  return true, ""
+end
+
 --- Compiles every module of `c`'s order, in order, many at once in copies where it can ([`fan_out`]), until a module
 --- stops the run; checks the repaired texts ([`check_mended`]); then prunes the compiles and uses no later run reads.
 local function compile_all(c: Compiling): boolean, string
@@ -1703,6 +1762,11 @@ local function compile_all(c: Compiling): boolean, string
   for _, m in ipairs(c.order) do
     local stands, _ = cached_stands(cache, assert(c.keys[m.path], "every module of the order was keyed").key)
     if not stands then c.awaited[m.path] = true end
+  end
+  local parted, part_trouble = leave_apart(c)
+  if not parted then
+    finish_all(c, cache)
+    return false, part_trouble
   end
   -- [`check_mended`] puts the repaired text of each in the build's place for it.
   for _, one in ipairs(c.mended) do
@@ -1807,7 +1871,8 @@ local function compile_derived(handle: work.Handle, tool: string,
                                parses: importer.Parses,
                                unjudged: boolean?, shared: importer.Shared?,
                                checks: importer.Checked?, target: string?,
-                               broken: {derivation.Broken}?, outcome: importer.Outcome?): importer.Result?, string
+                               broken: {derivation.Broken}?, outcome: importer.Outcome?,
+                               needs: importer.Wanted?): importer.Result?, string
   local standing = work.standing(handle)
   local modules, trouble = plans.collect(handle.db)
   if modules == nil then
@@ -1830,7 +1895,7 @@ local function compile_derived(handle: work.Handle, tool: string,
     shared = shared, checks = checks ~= nil, unchecked = {}, judged = unjudged ~= true, outcome = outcome,
     standing = standing, needed = nil, failed = {}, left = left, lenient = lenient, refusals = refusals,
     own_refused = own_refused, roots_of = {}, roots_by_file = roots_by_file, mended = {}, tell = tell,
-    patience = patience, noted = {}, held_out = {}, order = {}, keys = {},
+    patience = patience, noted = {}, held_out = {}, order = {}, keys = {}, needs = needs,
     reading = { root = handle.root, own = standing.own, options = nil, built = nil },
     hinting = hinting, hints = hints_of(handle.dir, standing.own, hinting),
     result = {
@@ -1926,7 +1991,7 @@ end
 local function prepare_compile(handle: work.Handle, tool: string?,
                                unjudged: boolean?, shared: importer.Shared?,
                                checks: importer.Checked?, target: string?,
-                               outcome: importer.Outcome?): importer.Result?, string
+                               outcome: importer.Outcome?, needs: importer.Wanted?): importer.Result?, string
   local broken: {derivation.Broken} = {}
   local parses, derive_trouble = importer.derive(handle, shared, broken, outcome) -- checked: not_assignable
   if parses == nil then return nil, derive_trouble end
@@ -1946,7 +2011,7 @@ local function prepare_compile(handle: work.Handle, tool: string?,
       tool = code_identity.coded(recorded.runtime_basis)
     end
   end
-  local result, trouble = compile_derived(handle, tool, parses, unjudged, shared, checks, target, broken, outcome)
+  local result, trouble = compile_derived(handle, tool, parses, unjudged, shared, checks, target, broken, outcome, needs)
   if result == nil then return nil, trouble end
   result.identities = own
   return result, ""
@@ -1957,8 +2022,8 @@ end
 local function consuming_compile(handle: work.Handle, tool: string?,
                                  unjudged: boolean?, shared: importer.Shared?,
                                  checks?: importer.Checked, target?: string,
-                                 outcome?: importer.Outcome): importer.Result?, string
-  local result, trouble = prepare_compile(handle, tool, unjudged, shared, checks, target, outcome)
+                                 outcome?: importer.Outcome, needs?: importer.Wanted): importer.Result?, string
+  local result, trouble = prepare_compile(handle, tool, unjudged, shared, checks, target, outcome, needs)
   if shared ~= nil then shared.finish() end
   if result == nil then return nil, trouble end
   if shared ~= nil then result.statics = shared.statics end
@@ -2043,6 +2108,9 @@ end
 --- call of `__fact` ([`lang.fact_wraps`]), and each function with typed parameters checks them
 --- ([`lang.boundary_checks`]). It keys every compile by [`importer.checked_tool`], so no cache shares an entry
 --- between the two. `wanted`: with `checks`, what says which modules need them; every module has them without it.
+--- Without `checks`, what says which modules the caller needs: where more than [`importer.few`] of the others would have
+--- to be compiled, as after an edit of the compiler, they are left out of the result, which counts them (`apart`), and
+--- of the plan. They stay staged and parsed, so the next compile of the whole tree makes them.
 function importer.compile(handle: work.Handle, tool: string, unjudged?: boolean,
                           shared?: importer.Shared, checks?: boolean, again?: boolean,
                           outcome?: importer.Outcome, wanted?: importer.Wanted): importer.Result?, string
@@ -2052,7 +2120,8 @@ function importer.compile(handle: work.Handle, tool: string, unjudged?: boolean,
     tool = importer.checked_tool(tool)
   end
   if again ~= true or wanted ~= nil then
-    return consuming_compile(handle, tool, unjudged, shared, checked, nil, outcome)
+    return consuming_compile(handle, tool, unjudged, shared, checked, nil, outcome,
+      if checked == nil then wanted else nil end)
   end
   -- The caller built this tree already, in this process, and asks for that
   -- build where nothing it stands on has moved.
@@ -2139,10 +2208,10 @@ end
 --- Like [`importer.compile`], consumes `shared`, finishing
 --- it exactly once on success or failure. The working database and its
 --- transaction remain the caller's, as does publishing the completed
---- projection.
+--- projection. `needs`: what the caller needs of the tree, as an unchecked [`importer.compile`]'s `wanted`.
 function importer.compile_tree(handle: work.Handle, unjudged: boolean, shared?: importer.Shared,
-                               outcome?: importer.Outcome): importer.Result?, string
-  return consuming_compile(handle, nil, unjudged, shared, nil, nil, outcome)
+                               outcome?: importer.Outcome, needs?: importer.Wanted): importer.Result?, string
+  return consuming_compile(handle, nil, unjudged, shared, nil, nil, outcome, needs)
 end
 
 return importer
