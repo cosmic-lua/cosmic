@@ -367,7 +367,8 @@ file that `--mcp` gives:
 {"servers": {
   "notes": {"command": ["/usr/local/bin/notes-mcp"],
             "description": "the team's notes"},
-  "docs":  {"url": "https://docs.example.com/mcp"}
+  "docs":  {"url": "https://docs.example.com/mcp"},
+  "player": {"socket": "/run/user/1000/player.sock"}
 }}
 ```
 
@@ -379,7 +380,10 @@ where it lies in a directory that the sandbox lets the agent's tools
 write. Name no script or package
 there either: the agent does not check the arguments. A server with a
 `url` is asked with no credential: the config takes no token and no OAuth
-sign-in, so a server that wants one refuses the call with HTTP 401.
+sign-in, so a server that wants one refuses the call with HTTP 401. A
+`socket` is that of a program that runs already, and so can offer what it
+shows and does while you use it. A session with such a server runs without a
+sandbox around the agent itself, and says so; the agent's tools keep theirs.
 `cosmic docs cosmic.agent.mcp` has the whole form.
 
 ## the sandbox
