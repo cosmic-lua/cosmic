@@ -604,7 +604,7 @@ function Operators.binary(ctx: Ctx, node: Ast.Binary, left: Type, expected: Type
   if op == "or" or op == "and" then
     local before = #ctx.errors
     local t = Operators.logical(ctx, node, left, expected)
-    -- The last operand of an `and` whose tests are no plain booleans is the value it gives: `s and n and s` is `s`.
+    -- An `and` gives its last operand as its value, so `s and n and s` is `s`: only one of plain booleans is judged.
     Operators.repeats(ctx, node, #ctx.errors > before or (op == "and" and not (plain_boolean(left) and plain_boolean(t))))
     return t
   end
