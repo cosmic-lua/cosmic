@@ -1,0 +1,24 @@
+file: src/lvm.c
+note: V8, the engine of Chromium and Node, compiles a wasm function twice: first to code that runs slowly, and to optimized code once the function has run a while. It takes the optimized code at the function's next call, never in the middle of one. `luaV_execute` can run a whole program in one call, so on wasm its loop is a function of its own, `execute`, which returns to `luaV_execute` (patch/lua/88-wasm-renew-run.txt) once in 50,000 calls, jumps and turns of a `for`, to be called again where it left off. All it needs is in the CallInfo and the state at those places, as when a coroutine resumes. In Node 22 and Chromium, loops and calls take 0.5 to 0.7 of the time, and programs that are mostly Lua about 0.75. While a hook is set it does not return: `luaG_tracecall` would take a function called again at its first instruction for a new call. Off wasm, the code is Lua's own.
+--- find
+void luaV_execute (lua_State *L, CallInfo *ci) {
+--- replace
+#if defined(__wasm__)
+#define RENEWAL	50000
+/* 'save' puts in 'ci' what the next call of 'execute' starts from */
+#define vmrenew(save)	{ \
+  if (l_unlikely(--renewal == 0)) { \
+    renewal = RENEWAL; \
+    if (!L->hookmask) { save; return ci; } \
+  } \
+}
+#define vmfinish	return NULL
+/* Run 'ci' until it ends (NULL) or it is to be called again. */
+static __attribute__((noinline)) CallInfo *execute (lua_State *L, CallInfo *ci) {
+  int renewal = RENEWAL;
+#else
+#define vmrenew(save)	((void)0)
+#define vmfinish	return
+void luaV_execute (lua_State *L, CallInfo *ci) {
+#endif
+--- end

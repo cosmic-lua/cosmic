@@ -79,11 +79,11 @@ internal/build/host_features_test.tl
 # The launcher's Darwin shell: `stat -f` (portable_lstat), `ln -h`
 # (portable_link) and the $HOME/Library/Caches leaf (internal/build/launcher.tl).
 core/launcher_cache_test.tl
-# The system's resolver configuration through dnsinfo, where Linux reads
-# resolv.conf (vendor/cares's ares_sysconfig_mac.c): a lookup and a
-# listing that name no servers (core/socket.c's `lookup` and
-# `nameservers`).
+# The resolv.conf configd writes, held to what `scutil --dns` prints: a
+# lookup and a listing that name no servers.
 cosmic/net_resolve_test.tl
+# What a connected datagram socket says of a server that is not there.
+internal/cosmic/resolver_test.tl
 # The processor's features through sysctlbyname (core/syscalls.c's
 # `cpu_features`).
 core/cpu_features_test.tl

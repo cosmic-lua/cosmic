@@ -20,7 +20,7 @@ local Passage = require("cosmic.net.passage")
 local Poll = require("cosmic.poll")
 local Proc = require("cosmic.proc")
 local RelayConfig = require("internal.cosmic.relay_config")
-local Resolv = require("internal.cosmic.relay_resolv")
+local Resolver = require("internal.cosmic.resolver")
 local Tailscale = require("cosmic.tailscale")
 local Sandbox = require("cosmic.sandbox")
 local Test = require("cosmic.test")
@@ -813,14 +813,14 @@ end
 
 --- Calls `body` with `server` standing for the system's name servers in this process, which starts the relay. The
 --- member is fixed to checked code, so a chunk swaps it.
-local function with_name_server(server: Resolv.Endpoint, body: function())
+local function with_name_server(server: Resolver.Endpoint, body: function())
   local swap = assert(load("local module, member = ... local real = module.nameservers " ..
       "module.nameservers = member return real", "=swap"))
-  local real = swap(Resolv, function(_?: string): ({Resolv.Endpoint}) | (nil, Failure)
+  local real = swap(Resolver, function(_?: string): ({Resolver.Endpoint}) | (nil, Failure)
     return { server }
   end)
   local ok, trouble = pcall(body)
-  local _ = swap(Resolv, real)
+  local _ = swap(Resolver, real)
   if not ok then error(trouble, 0) end
 end
 

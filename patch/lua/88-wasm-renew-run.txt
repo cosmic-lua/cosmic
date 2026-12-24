@@ -1,0 +1,27 @@
+file: src/lvm.c
+note: Calls `execute` until the function it runs ends (patch/lua/87-wasm-renew-declared.txt).
+--- find
+      vmcase(OP_EXTRAARG) {
+        lua_assert(0);
+        vmbreak;
+      }
+    }
+  }
+}
+
+--- replace
+      vmcase(OP_EXTRAARG) {
+        lua_assert(0);
+        vmbreak;
+      }
+    }
+  }
+}
+
+#if defined(__wasm__)
+void luaV_execute (lua_State *L, CallInfo *ci) {
+  while ((ci = execute(L, ci)) != NULL) {}
+}
+#endif
+
+--- end
