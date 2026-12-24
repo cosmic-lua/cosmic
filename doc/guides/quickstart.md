@@ -289,6 +289,9 @@ its options.
 - `cosmic tailscale proxy` joins a tailnet as a node of its own, with no
   Tailscale installed, and serves an HTTP CONNECT and SOCKS5 proxy into
   it at 127.0.0.1:1080. A program uses [`Proxy.serve`].
+- `cosmic wireguard proxy home.conf` brings up a WireGuard tunnel from
+  its config file, with no root, and serves the same proxy into it. A
+  program uses [`Wireguard.start`].
 - `cosmic mcp tools -- server.tl` starts an MCP server and lists its
   tools, and `cosmic mcp call add '{"a":1}' -- server.tl` runs one.
   [`McpServer.Instance.main`] serves one from a program.
@@ -323,3 +326,4 @@ its options.
 [`Qr.text`]: ../../cosmic/qr.tl
 [`Rand.uuid`]: ../../cosmic/rand.tl
 [`Tailscale.connect`]: ../../cosmic/tailscale.tl
+[`Wireguard.start`]: ../../cosmic/wireguard/init.tl
