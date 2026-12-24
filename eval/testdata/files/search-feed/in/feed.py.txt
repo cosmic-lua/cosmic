@@ -1,0 +1,28 @@
+import json
+
+def read(item):
+    if not isinstance(item["id"], int):
+        raise ValueError(f"item {item['id']!r}: id is no integer")
+    author = item.get("author") or {}
+    return {
+        "id": item["id"],
+        "title": item["title"],
+        "login": author.get("login", "nobody"),
+        "name": author.get("name") or "-",
+        "labels": item.get("labels") or [],
+        "score": item.get("score"),
+        "closed": item.get("closed_at") is not None,
+    }
+
+page = json.load(open("feed.json"))
+print("page", page["page"], "last" if page["next"] is None else "more")
+total = 0
+for raw in page["items"]:
+    try:
+        i = read(raw)
+    except ValueError:
+        print("skipped a bad item")
+        continue
+    total += i["score"] or 0
+    print(i["id"], i["title"], i["login"], i["name"], ",".join(i["labels"]) or "none", "closed" if i["closed"] else "open")
+print("total %.1f" % total)

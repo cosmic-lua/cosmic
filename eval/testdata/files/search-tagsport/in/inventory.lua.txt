@@ -1,0 +1,47 @@
+-- An inventory kept in SQLite, as an untyped program keeps it.
+local sqlite = require("lsqlite3")
+local db = sqlite.open_memory()
+
+db:exec [[
+  CREATE TABLE item (sku TEXT PRIMARY KEY, name TEXT NOT NULL, qty INTEGER NOT NULL DEFAULT 0, price REAL, photo BLOB);
+  CREATE TABLE log (id INTEGER PRIMARY KEY, sku TEXT NOT NULL, delta INTEGER NOT NULL);
+]]
+
+local function put(item)
+  local st = db:prepare("INSERT INTO item VALUES (:sku, :name, :qty, :price, :photo) ON CONFLICT (sku) DO UPDATE SET name = excluded.name, qty = qty + excluded.qty, price = coalesce(excluded.price, price)")
+  st:bind_names(item)
+  st:step()
+  st:finalize()
+  return db:changes()
+end
+
+local function adjust(sku, delta)
+  db:exec("BEGIN")
+  local st = db:prepare("UPDATE item SET qty = qty + ? WHERE sku = ? RETURNING qty")
+  st:bind_values(delta, sku)
+  local left
+  for row in st:nrows() do left = row.qty end
+  st:finalize()
+  if not left then db:exec("ROLLBACK") return nil, "no such sku: " .. sku end
+  if left < 0 then db:exec("ROLLBACK") return nil, sku .. " would have " .. left end
+  local log = db:prepare("INSERT INTO log (sku, delta) VALUES (?, ?)")
+  log:bind_values(sku, delta)
+  log:step()
+  log:finalize()
+  db:exec("COMMIT")
+  return left
+end
+
+put({ sku = "p1", name = "pen", qty = 10, price = 1.25, photo = "\0\1\2" })
+put({ sku = "i1", name = "ink", qty = 2 })
+put({ sku = "p1", name = "fine pen", qty = 5 })
+print(adjust("p1", -4))
+print(adjust("i1", -3))
+print(adjust("zz", 1))
+print(adjust("i1", -2))
+for row in db:nrows("SELECT sku, name, qty, price, length(photo) AS size FROM item ORDER BY sku") do
+  print(row.sku, row.name, row.qty, row.price or "no price", row.size or 0)
+end
+for row in db:nrows("SELECT sku, sum(delta) AS moved, count(*) AS n FROM log GROUP BY sku ORDER BY sku") do
+  print(row.sku, row.moved, row.n)
+end
