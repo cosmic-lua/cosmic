@@ -126,6 +126,7 @@ local Env = require("cosmic.env")
 local Bench = require("cosmic.bench")
 local Fs = require("cosmic.fs")
 local type test_inputs = require("internal.build.test_inputs")
+local Findings = require("internal.build.findings")
 local build_paths = require("internal.build.paths")
 local cache_lifetime = require("internal.build.cache_lifetime")
 local scratch_sweep = require("internal.build.scratch_sweep")
@@ -1762,7 +1763,8 @@ local function say_skips(rec: Recording)
   end
 end
 
-local function say_failures(rec: Recording, failures: {string})
+--- Says each of `failures`; given `path`, as [`Findings.text`] prints them, all of them in that file where they are too long.
+local function say_failures(rec: Recording, failures: {string}, path?: string)
   local snapshots: mut {test_report.Failure} = {}
   for _, failure in ipairs(failures) do
     local id = rec.failed[failure]
@@ -1774,9 +1776,9 @@ local function say_failures(rec: Recording, failures: {string})
       printed = if id ~= nil then rec.outputs[id] else nil end,
     }
   end
-  for _, line in ipairs(test_report.failures(snapshots, rec.rerun_prefix)) do
-    log:say(line)
-  end
+  if #snapshots == 0 then return end
+  local told = table.concat(test_report.failures(snapshots, rec.rerun_prefix), "\n")
+  log:say(if path == nil then told else Findings.text(told, path) end)
 end
 
 --- Says what the tests that passed printed, each beneath its id, and that a
@@ -2338,8 +2340,8 @@ local function select_tests(ctx: Run): integer?
       if #absent > 0 then
         log:complain(TestSelection.unmatched(absent, assert(ctx.root), testy))
       end
-      for _, line in ipairs(explained.lines) do
-        log:complain(line)
+      if #explained.lines > 0 then
+        log:complain(Findings.text(table.concat(explained.lines, "\n"), build_paths.resolve(assert(ctx.root)).findings))
       end
       for _, selector in ipairs(unmatched) do
         if refused[selector] == true then
@@ -3402,7 +3404,7 @@ local function report(ctx: Run): integer
   local cascade = ctx.cascade
   local counted: string? = nil
   if cascade ~= nil then
-    say_failures(rec, cascade.roots)
+    say_failures(rec, cascade.roots, build_paths.resolve(assert(ctx.root)).findings)
     local collapsed = Refusals.collapsed(cascade)
     if collapsed ~= nil then log:say("test: FAIL  " .. collapsed) end
     counted = Refusals.counted(cascade)
@@ -3456,8 +3458,8 @@ local function list_tests(ctx: Run): integer
   end
   local _, _ = logger.out(table.concat(lines))
   local refused = TestSelection.refusals_of(assert(ctx.result).refused, assert(ctx.judged_by))
-  for _, line in ipairs(refused) do
-    log:complain(line)
+  if #refused > 0 then
+    log:complain(Findings.text(table.concat(refused, "\n"), build_paths.resolve(assert(ctx.root)).findings))
   end
   log:say("test: " .. plural.count(#lines, "test") .. " in " .. plural.count(#modules, "module") .. ", none run")
   return if #refused > 0 then exit_status.uncompiled else 0 end

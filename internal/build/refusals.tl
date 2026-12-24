@@ -8,6 +8,7 @@
 --- left out, which says that it was checked.
 
 local AnalysisSchema = require("internal.build.analysis_schema")
+local Findings = require("internal.build.findings")
 local identity = require("internal.build.identity")
 
 local record refusals
@@ -135,12 +136,14 @@ function refusals.counted(cascade: refusals.Cascade): string?
 end
 
 --- The refusals `lines` of a compile, with the positions `roots` ([`refusals.cascade`]), as one text: the roots, the
---- line of the dependents and the count, a line apart.
-function refusals.text(lines: {string}, roots: {string:{integer}}): string
+--- line of the dependents and the count, a line apart. Given `path`, the roots are as [`Findings.text`] prints them, all of
+--- them in that file where they are too long: for a text a run prints as it is, not one it reads the refusals of.
+function refusals.text(lines: {string}, roots: {string:{integer}}, path?: string): string
   local cascade = refusals.cascade(lines, roots)
   local out: mut {string} = {}
-  for _, line in ipairs(cascade.roots) do
-    out[#out + 1] = line
+  if #cascade.roots > 0 then
+    local told = table.concat(cascade.roots, "\n")
+    out[1] = if path == nil then told else Findings.text(told, path) end
   end
   local collapsed, counted = refusals.collapsed(cascade), refusals.counted(cascade)
   if collapsed ~= nil then out[#out + 1] = collapsed end

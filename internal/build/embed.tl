@@ -25,6 +25,7 @@
 --- builds the tool, and `cosmic build` there prints its path
 --- ([`embed.tree_tool`]).
 
+local Findings = require("internal.build.findings")
 local build_paths = require("internal.build.paths")
 local Clock = require("cosmic.clock")
 local Compress = require("cosmic.compress")
@@ -1027,7 +1028,7 @@ local function build_tree(root: string, host?: boolean, under?: {string},
   -- `docs` go on reading from the last tree that compiled whole.
   local source = project
   if #result.refused > 0 then
-    refusal = table.concat(result.refused, "\n")
+    refusal = Findings.text(table.concat(result.refused, "\n"), build_paths.resolve(root).findings)
     if report ~= nil then report.refusal = refusal end
     source = project .. ".partial"
     local _, _ = work.record(handle, clock.elapsed_ms(started), staged, result.compiled, result.cached, "FAIL")

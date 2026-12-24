@@ -12,6 +12,9 @@
 --- - It fails a link in a comment or a Markdown file that names nothing,
 ---   or more than one thing, and a plain code span that `cosmic fix`
 ---   would make a link.
+--- - It prints up to about 8,000 bytes of what it found, the first of each
+---   kind. It counts the rest by code and by file, and names the file that
+---   holds all of it.
 ---
 --- A file outside a tree is checked alone, for its types and its layout
 --- and not its links, and no tree is built: where no build of the working directory has

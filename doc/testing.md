@@ -212,7 +212,9 @@ stands on another checkout's pass.
   breaches of the error-slot rules too, those in the top-level statements
   the checker typed whole. A file refused only for a `global` is told what
   the checker says of it with `local` in its place. A pool is refused with
-  `--check-types`, which checks the facts alone (below).
+  `--check-types`, which checks the facts alone (below). Past 8,000 bytes,
+  refusals are counted, and all of them are in the file the run names
+  ([`internal/build/findings.tl`]).
 - `COSMIC_VERDICT_CACHE` names another cache file. `0` means none. It turns
   off the cache that checkouts share and nothing more. A verdict this
   checkout reached, kept in `build.db`, still stands. So the variable does
@@ -1739,6 +1741,7 @@ Other rules:
 [`internal/build/dispatch_sites.tl`]: ../internal/build/dispatch_sites.tl
 [`internal/build/dispatched_features_test.tl`]: ../internal/build/dispatched_features_test.tl
 [`internal/build/fact_hook_tool_test.tl`]: ../internal/build/fact_hook_tool_test.tl
+[`internal/build/findings.tl`]: ../internal/build/findings.tl
 [`internal/build/fix/format_speed_test.tl`]: ../internal/build/fix/format_speed_test.tl
 [`internal/build/harness_epoch_test.tl`]: ../internal/build/harness_epoch_test.tl
 [`internal/build/rebuild_lock_tool_test.tl`]: ../internal/build/rebuild_lock_tool_test.tl

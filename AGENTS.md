@@ -47,7 +47,7 @@ directory with the worktree.
 2. Edit, then `bin/cosmic fix <changed-paths>`: it checks and builds as
    `cosmic test` does and rewrites the layout of the files it is given, so
    commit what it wrote. It prints every checker finding of a file at once,
-   each with its fix, so run `bin/cosmic fix <file>` on a new file before
+   each with its fix (past 8,000 bytes, in the file it names), so run `bin/cosmic fix <file>` on a new file before
    any test or boot.
    Before pushing a change to what the tree checks
    read, run `bin/cosmic check .`: only the whole tree
