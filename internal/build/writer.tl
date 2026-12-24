@@ -651,6 +651,8 @@ local function fill_payload(db: Sqlite.Handle, statics?: function(): importer.Sh
       local null: Sqlite.Value = {}
       local packed: string? = nil
       local zstd: string? = nil
+      -- Whether this checkout's own table lacks the pair, and is to hold it.
+      local fresh = false
       -- A cached variant that is NULL is one not worth compressing: the file ships as it is.
       local key: importer.Shared.Compressed = { path = file, sha256 = sha256, rules = rules, core = shared_core }
       local taken: importer.Shared.Compressed? = nil
@@ -663,6 +665,26 @@ local function fill_payload(db: Sqlite.Handle, statics?: function(): importer.Sh
         zstd = if row:null(6) then nil else row:blob(6) end
       elseif taken ~= nil then
         packed, zstd = taken.gzip, taken.zstd
+        fresh = true
+      else
+        local gzipped, gzip_failure = Mime.gzip(path, data)
+        local squeezed, zstd_failure = Mime.zstd(path, data)
+        if gzipped ~= nil and gzipped ~= false then packed = gzipped end
+        if squeezed ~= nil and squeezed ~= false then zstd = squeezed end
+        -- A failed encoder ships the file as it is, as a file not worth
+        -- compressing does, but leaves no row: nil would be kept for good.
+        fresh = gzip_failure == nil and zstd_failure == nil
+        if fresh then
+          local open = shared_of()
+          if open ~= nil then
+            open.keep({ path = file, sha256 = sha256, rules = rules, core = shared_core, gzip = packed, zstd = zstd })
+          end
+        end
+      end
+      if fresh then
+        -- The rows are written inside the working transaction, so an
+        -- interrupted cold write keeps none of them; committing per file
+        -- would split the transaction the projection is built in.
         local kept, kept_trouble = db:run(
           "INSERT OR REPLACE INTO compressed (path, sha256, rules, core, gzip, zstd) " ..
             "VALUES (?1, ?2, ?3, " .. deflating_core .. ", ?4, ?5)",
@@ -671,31 +693,6 @@ local function fill_payload(db: Sqlite.Handle, statics?: function(): importer.Sh
             if zstd ~= nil then blob(zstd) else null end })
         if not kept then
           return false, file .. ": " .. tostring(kept_trouble)
-        end
-      else
-        local gzipped, gzip_failure = Mime.gzip(path, data)
-        local squeezed, zstd_failure = Mime.zstd(path, data)
-        if gzipped ~= nil and gzipped ~= false then packed = gzipped end
-        if squeezed ~= nil and squeezed ~= false then zstd = squeezed end
-        -- A failed encoder ships the file as it is, as a file not worth
-        -- compressing does, but leaves no row: nil would be kept for good.
-        -- The rows are written inside the working transaction, so an
-        -- interrupted cold write keeps none of them; committing per file
-        -- would split the transaction the projection is built in.
-        if gzip_failure == nil and zstd_failure == nil then
-          local open = shared_of()
-          if open ~= nil then
-            open.keep({ path = file, sha256 = sha256, rules = rules, core = shared_core, gzip = packed, zstd = zstd })
-          end
-          local kept, kept_trouble = db:run(
-            "INSERT OR REPLACE INTO compressed (path, sha256, rules, core, gzip, zstd) " ..
-              "VALUES (?1, ?2, ?3, " .. deflating_core .. ", ?4, ?5)",
-            { text(file), text(sha256), text(rules),
-              if packed ~= nil then blob(packed) else null end,
-              if zstd ~= nil then blob(zstd) else null end })
-          if not kept then
-            return false, file .. ": " .. tostring(kept_trouble)
-          end
         end
       end
       local ok, failure = db:run(
@@ -1858,21 +1855,7 @@ function writer.carried(whole: string, out: string,
     if not moved then return false, tostring(move_why) end
     return true, ""
   end
-  local opened, open_trouble = Sqlite.memory()
-  if opened == nil then
-    return false, tostring(open_trouble)
-  end
-  local db, hold_trouble = schema.hold(opened)
-  if db == nil then
-    local _, _ = opened:close()
-    return false, tostring(hold_trouble)
-  end
-  local ok, trouble = fill(db)
-  local _, _ = db:close()
-  if not ok then
-    return false, trouble
-  end
-  return true, ""
+  return schema.in_memory(fill)
 end
 
 --- Writes at `out` the tool's database `database` (its bytes, as [`writer.carried`] wrote it) with `finish` run on it
