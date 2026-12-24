@@ -58,6 +58,16 @@ export class Terminal {
     }
     this.colors = [...colors];
   }
+  /** What it shows, for `back`, but for a key that a line held: the last of the text with its colors, and of the lines typed. */
+  kept(most = 40_000) {
+    const text = [];
+    for (let node = this.out.lastChild, left = most; node && left > 0; node = node.previousSibling) { const part = node.textContent.slice(-left).replace(/(--auth-key[= ]+)\S+/g, '$1…'); left -= part.length; text.unshift([node.className, part]); }
+    return {text, past: this.past.slice(-200).map(line => line.replace(/(--auth-key[= ]+)\S+/g, '$1…'))};
+  }
+  back({text, past}) {
+    for (const [name, part] of text) { this.out.append(Object.assign(el('span', String(name)), {textContent: part})); this.size += part.length; }
+    this.past = past.map(String); this.at = this.past.length; this.down();
+  }
   link(url) {
     if (!/^https?:\/\//.test(url)) return;
     this.put(this.tail, ''); this.tail = ''; this.prompt.textContent = '';

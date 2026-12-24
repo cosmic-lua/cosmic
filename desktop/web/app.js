@@ -3,7 +3,7 @@
 import {Kernel, from64, plain, to64} from './kernel.js';
 import {Shell} from './shell.js';
 import {Terminal} from './terminal.js';
-import {GUIDE, SAMPLES} from './guide.js';
+import {SAMPLES} from './samples.js';
 import {Hints, MOTD} from './hints.js';
 import {SCENES} from './scenes.js';
 import {sky} from './stars.js';
@@ -69,6 +69,10 @@ const on = {
     if (suffix !== kernel.suffix) { kernel.suffix = suffix; tab.secret('suffix', suffix).catch(() => {}); }
     who(`${(s.dns || s.name).replace(/\.$/, '')}  ${s.address}`, true);
     waiting?.done(s); waiting = null; refresh('machines');
+    // They come back behind what is in use.
+    const top = [...windows.values()].find(({node}) => node.classList.contains('front'));
+    for (const one of later.splice(0)) again(one).node.style.zIndex = 0;
+    if (top) front(top);
   },
   down({why}) {
     joining = up = false; link = null; who(''); refresh('machines');
@@ -319,13 +323,63 @@ async function desktop(key) {
   if (first) await sampled(SCENE.files).catch(error => note(error.message));
   hints.seen.add('here'); if (SCENE.title) { hints.seen.add(scene); document.title = SCENE.title; } told().catch(() => {});
   setInterval(() => wall().catch(error => note(error.message)), 5000);
-  open('terminal');
+  await back();
+  setInterval(() => keepShape().catch(error => note(error.message)), 2000);
+  addEventListener('visibilitychange', () => { if (document.hidden) keepShape().catch(() => {}); });
   await resume();
 }
 $('over').onclick = () => {
   if ($('over').dataset.sure) return erase().catch(error => { $('note').textContent = error.message; });
   $('over').dataset.sure = 'yes'; $('over').textContent = 'Erase the keys and files?';
 };
+
+// --- what a reload brings back -----------------------------------------------------------------
+/** The windows as they stand, from the back to the front, with what their terminals show. */
+function shape() {
+  const all = [...windows.values()].sort((a, b) => a.node.style.zIndex - b.node.style.zIndex).map(w => {
+    const {left, top, width, height} = w.node.style, one = {key: w.key, at: [left, top, width, height], wide: w.node.classList.contains('wide')};
+    if (w.terminal) Object.assign(one, w.terminal.kept(), {ran: !w.terminal.idle});
+    if (w.past?.length) one.page = w.past.at(-1);
+    if (w.unsaved) one.draft = w.body.querySelector('textarea').value.slice(0, 1 << 20);
+    return one;
+  });
+  return JSON.stringify({name: NAME, all: [...later, ...all]});
+}
+let shaped = '';
+/** The sites of a tailnet that were open, until it is there. */
+const later = [];
+async function keepShape() {
+  const now = shape();
+  if (now === shaped || leaving || !worker) return;
+  shaped = now;
+  // Beside the keys, which a lock encrypts as well.
+  await tab.secret('desk', now);
+}
+function placedAs(w, {at, wide}) {
+  const desk = $('desk').getBoundingClientRect(), [left, top] = at.map(parseFloat);
+  Object.assign(w.node.style, {left: Math.max(8, Math.min(left, desk.width - 120)) + 'px', top: Math.max(0, Math.min(top, desk.height - 60)) + 'px', width: at[2], height: at[3]});
+  w.node.classList.toggle('wide', wide);
+  return w;
+}
+/** Opens one window as it was. */
+function again(one) {
+  if (one.page) return placedAs(browse(one.page.url, one.page.from), one);
+  if (one.key.startsWith('terminal ')) return placedAs(shellWindow(true, one), one);
+  if (one.key.startsWith('edit ')) { edit(one.key.slice(5), one.draft).catch(error => note(error.message)); }
+  else if (['machines', 'files', 'log', 'guide'].includes(one.key)) open(one.key); else return null;
+  return placedAs(windows.get(one.key), one);
+}
+/** Opens the windows as they were, or a terminal alone. */
+async function back() {
+  let was = {all: []};
+  try { was = JSON.parse((await tab.secret('desk')).value || '{"all": []}'); } catch (error) { note(error.message); }
+  const main = was.all.find(({key}) => key === 'terminal 1');
+  let top;
+  if (main) { top = again(main); if (SCENE.title && was.name !== NAME) windows.get('terminal 1').terminal.say('\n' + SCENE.motd, 'hello'); } else open('terminal');
+  for (const one of was.all) if (one === main) top = windows.get('terminal 1'); else try { if (one.page && !one.page.url.startsWith('tab:')) later.push(one); else top = again(one) ?? top; } catch (error) { note(error.message); }
+  top ??= windows.get('terminal 1');
+  front(top); (top.terminal ?? windows.get('terminal 1').terminal).input.focus();
+}
 
 // --- windows ----------------------------------------------------------------------------------
 const windows = new Map();
@@ -376,7 +430,7 @@ addEventListener('beforeunload', event => {
   if (!leaving && (kernel.live.size || [...windows.values()].some(w => w.unsaved || (w.terminal ? !w.main : w.key.startsWith('site '))))) event.preventDefault();
 });
 const apps = {machines, files, log, guide, terminal: () => shellWindow(), another: () => shellWindow(true)};
-function open(name) { apps[name](); }
+function open(name) { apps[name]()?.catch?.(error => note(error.message)); }
 function refresh(name) { const w = windows.get(name); if (w) w.draw?.(); }
 
 function table(body, rows, none) {
@@ -418,18 +472,19 @@ function files() {
   };
   w.draw();
 }
-async function edit(path) {
+async function edit(path, draft) {
   const w = show('edit ' + path, path, 480, 340);
   if (w.unsaved) return;
   const got = await tab.read(path).catch(() => new Uint8Array()), text = el('textarea', null, {value: decoder.decode(got), spellcheck: false});
   const save = el('button', 'Save'), tools = el('div', null, {className: 'tools'});
   save.onclick = async () => { const {value} = text; try { await tab.write(path, encoder.encode(value)); if (text.value === value) { save.textContent = 'Saved'; w.unsaved = false; w.sure = false; w.title(path); } } catch (error) { w.title(error.message); } };
   text.oninput = () => { save.textContent = 'Save'; w.unsaved = true; };
+  if (draft !== undefined) { text.value = draft; w.unsaved = true; }
   tools.append(save); w.body.replaceChildren(tools, text);
 }
 let terminals = 0;
 /** The terminal in front, or a new one where there is none, or where `another` is asked for. */
-function shellWindow(another = false) {
+function shellWindow(another = false, was) {
   const last = [...windows.values()].filter(w => w.terminal).sort((a, b) => b.node.style.zIndex - a.node.style.zIndex)[0];
   if (last && !another) { front(last); last.terminal.input.focus(); return last; }
   const w = show('terminal ' + ++terminals, terminals === 1 ? 'Terminal' : `Terminal ${terminals}`, 760, 480);
@@ -447,7 +502,7 @@ function shellWindow(another = false) {
     terminal.close = () => { shell.interrupt(); terminal.clear(); terminal.print(SCENE.motd, 'hello'); };
   }
   w.gone = () => shell.interrupt();
-  if (w.main) terminal.print(SCENE.motd, 'hello');
+  if (was) { terminal.back(was); if (was.ran) terminal.print('What ran here has ended.\n', 'hint'); } else if (w.main) terminal.print(SCENE.motd, 'hello');
   terminal.start(shell); terminal.input.focus();
   return w;
 }
@@ -485,23 +540,30 @@ async function sampled(names = []) {
   const here = new Set((await tab.files()).map(file => file.path));
   for (const name of names) if (!here.has(name)) await tab.write(name, encoder.encode(SAMPLES[name]));
 }
-function guide() {
+/** `text`, which is Markdown, as cosmic renders it: HTML that holds no script. */
+const rendered = async text => (await cosmic('markdown', {text})).html;
+/** The guide, guide.md: its shell blocks are buttons that type them in a terminal, and its other blocks are copied. */
+async function guide() {
   const w = show('guide', 'Guide', 420, 640, true);
   if (w.body.firstChild) return;
-  const page = el('div', null, {className: 'guide'}); let count = 0;
-  for (const [title, text, lines] of GUIDE) {
-    page.append(el('h3', `${++count}. ${title}`), el('p', text));
-    for (const [line, does, needs] of lines) {
-      const button = el('button', does, {onclick: async () => {
-        try {
-          if (needs === 'copy') { await navigator.clipboard.writeText(line); button.firstChild.textContent = 'Copied. Paste it in a terminal of your computer'; return; }
-          await sampled(needs); type(line); button.classList.add('done');
-        } catch (error) { note(error.message); }
-      }});
-      button.append(el('code', line)); page.append(button);
-    }
+  const page = el('div', null, {className: 'guide'}); w.body.append(page);
+  // The terminal makes room for it, where there is some.
+  const main = windows.get('terminal 1')?.node, left = w.node.offsetLeft - 16 - (main?.offsetWidth ?? 0);
+  if (main && left >= 16 && main.offsetLeft > left) main.style.left = left + 'px';
+  const got = await fetch(beside('guide.md'));
+  if (!got.ok) throw new Error(`the guide did not load (${got.status})`);
+  page.append(...new DOMParser().parseFromString(await rendered(await got.text()), 'text/html').body.childNodes);
+  for (const block of page.querySelectorAll('pre')) {
+    const line = block.textContent.trim(), runs = !!block.querySelector('.language-sh'), does = block.previousElementSibling;
+    const button = el('button', null, {onclick: async () => {
+      try {
+        if (!runs) { await navigator.clipboard.writeText(line); button.firstChild.textContent = 'Copied. Paste it in a terminal of your computer'; return; }
+        await sampled(Object.keys(SAMPLES).filter(name => line.includes(name) || (line.includes('.tl') && name === 'stars.csv'))); type(line); button.classList.add('done');
+      } catch (error) { note(error.message); }
+    }});
+    button.append(el('span', does.textContent.replace(/:$/, '')), el('code', line));
+    does.remove(); block.replaceWith(button);
   }
-  w.body.append(page);
 }
 function log() {
   const w = show('log', 'Log', 560, 260);
@@ -514,7 +576,7 @@ function log() {
  *  site whose page asks), `page` (it is to be shown). */
 async function read(url, {method, headers, body, from, page, at} = {}) {
   const to = new URL(url);
-  if (to.protocol === 'tab:') { const got = await cosmic('read', {path: decodeURIComponent(to.pathname.slice(1))}); return {status: 200, type: got.type, bytes: from64(got.body), url}; }
+  if (to.protocol === 'tab:') { const got = await cosmic('read', {path: decodeURIComponent(to.pathname.slice(1))}); return /\.md$/.test(to.pathname) ? {status: 200, type: 'text/markdown', bytes: encoder.encode(await rendered(decoder.decode(from64(got.body)))), url} : {status: 200, type: got.type, bytes: from64(got.body), url}; }
   if (!/^https?:$/.test(to.protocol)) throw new Error('Only http and https sites open here.');
   const got = await cosmic('fetch', {url: to.href, method: method === undefined ? undefined : String(method), headers, from, page, at, body: body == null ? undefined : to64(body)});
   // The node and the browser must read the address as the same site, or one could pass for another.
@@ -529,7 +591,7 @@ async function typed(text, init) {
   try { return await read(first + text.trim(), init); } catch (error) {
     // Nothing listens there. What else fails, such as a certificate, is not a reason to go on without TLS.
     if (!/cannot dial/.test(error.message)) throw error;
-    try { return await read((first === 'https://' ? 'http://' : 'https://') + text.trim(), init); } catch { throw error; }
+    try { return await read((first === 'https://' ? 'http://' : 'https://') + text.trim(), init); } catch (second) { throw /cannot dial/.test(second.message) ? error : second; }
   }
 }
 /** Whether the tailnet has a machine or a Service named `host`. */
@@ -545,7 +607,7 @@ const beginning = new Map();
 const heads = given => Object.fromEntries(Object.entries(given ?? {}).slice(0, 40).map(([name, value]) => [name, String(value).slice(0, 8192)]));
 const open_out = url => { window.open(url, '_blank', 'noopener,noreferrer'); };
 function browse(url, from) {
-  const w = show('site ' + ++sites, url, 780, 560), past = [];
+  const w = show('site ' + ++sites, url, 780, 560), past = w.past = [];
   const tools = el('div', null, {className: 'tools'}), back = el('button', '←', {ariaLabel: 'Back'}), again = el('button', '↻', {ariaLabel: 'Load again'});
   const where = el('input', null, {ariaLabel: 'Address', spellcheck: false, autocapitalize: 'off'}), keep = el('button', 'Keep');
   tools.append(back, again, where, keep);
@@ -633,6 +695,7 @@ function browse(url, from) {
   };
   w.gone = () => frame?.over();
   w.body.append(tools); go(url, {from});
+  return w;
 }
 
 async function land() {

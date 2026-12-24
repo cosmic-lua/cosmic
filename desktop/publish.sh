@@ -3,11 +3,11 @@
 # holds, so that a cache never mixes two versions. The version before stays, for a cached index.html.
 set -e
 web=$(cd "$(dirname "$0")/web" && pwd); cd "$1"
-version=$(cat "$web"/*.js "$web"/*.mjs "$web"/*.html "$web"/*.css "$web"/*.wasm "$web"/fonts/* | sha256sum | cut -c1-10)
+version=$(cat "$web"/*.js "$web"/*.mjs "$web"/*.html "$web"/*.css "$web"/*.md "$web"/*.wasm "$web"/fonts/* | sha256sum | cut -c1-10)
 [ -d "$version" ] && { echo "$version is there"; exit; }
 before=$(sed -n 's/.*src="\([0-9a-f]\{10\}\)\/app.js".*/\1/p' index.html 2>/dev/null || true)
 for old in ??????????; do [ -d "$old" ] && [ "$old" != "$before" ] && [ -f "$old/app.js" ] && rm -r "$old"; done
-mkdir "$version"; cp -r "$web/fonts" "$version/"; cp "$web"/*.js "$web"/*.mjs "$web"/frame.html "$web"/style.css "$web"/*.wasm "$version"; chmod 644 "$version"/*.*
+mkdir "$version"; cp -r "$web/fonts" "$version/"; cp "$web"/*.js "$web"/*.mjs "$web"/frame.html "$web"/*.md "$web"/style.css "$web"/*.wasm "$version"; chmod 644 "$version"/*.*
 sed "s|href=\"style.css\"|href=\"$version/style.css\"|; s|src=\"app.js\"|src=\"$version/app.js\"|" "$web/index.html" > index.html
 # The addresses of web/scenes.js: use.cosmic.as/a-database is a-database.html, the same page.
 for scene in $(sed -n "s/^  '\([a-z-]*\)': {title.*/\1/p" "$web/scenes.js"); do cp index.html "$scene.html"; done

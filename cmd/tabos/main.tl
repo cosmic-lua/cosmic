@@ -14,6 +14,8 @@ local type Net = require("cosmic.net")
 local Pipes = require("cmd.tabos.pipe")
 local Poll = require("cosmic.poll")
 local Sites = require("cmd.tabos.sites")
+local Html = require("cosmic.html")
+local Markdown = require("cosmic.markdown")
 local Stream = require("cosmic.stream")
 local type Key = require("cosmic.key")
 local Tls = require("cosmic.tls")
@@ -464,6 +466,10 @@ local class Desk
       if parts == nil then return nil, bad end
       self.sites:take(parts, (line:gsub("[\r\n]", "")), true)
       return {}
+    elseif what == "markdown" then
+      local text = ask["text"]
+      if not (text is string) then return nil, Failure.new("markdown takes a text") end
+      return { html = Html.raw(Markdown.html(text)) }
     elseif what == "lookup" then
       -- A numeric address is of the tailnet where a machine there has it.
       local host, node = ask["host"], self.node

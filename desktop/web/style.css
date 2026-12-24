@@ -56,11 +56,13 @@ iframe { flex: 1; width: 100%; border: 0; background: #fff; color-scheme: light;
 .empty { max-width: 34em; margin: 0; padding: 20px 22px 4px; } .empty + button { align-self: flex-start; margin: 14px 22px; }
 
 .guide { padding: 6px 24px 26px; }
-.guide h3 { margin: 24px 0 2px; font-size: 17px; }
+.window .guide h2 { color: var(--ink); white-space: normal; margin: 24px 0 2px; font-size: 17px; }
 .guide p { margin: 0 0 8px; color: var(--soft); max-width: 34em; }
 .guide button { display: block; width: calc(100% + 20px); margin: 0 -10px; padding: 6px 10px 7px; text-align: left; }
 .guide button.done::after { content: "✓"; float: right; margin-top: -1.4em; color: var(--blue); }
-.guide code { display: block; margin-top: 1px; font: 13px/1.4 var(--mono); color: var(--link); overflow-wrap: anywhere; }
+.guide button span { display: block; }
+.guide p code { font: 0.9em var(--mono); color: var(--link); }
+.guide button code { display: block; margin-top: 1px; font: 13px/1.4 var(--mono); color: var(--link); overflow-wrap: anywhere; }
 
 .term, .out, textarea { font: 14px/1.4 var(--mono); font-variant-ligatures: none; }
 .term { flex: 1; padding: 13px 16px 16px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; cursor: text; }
