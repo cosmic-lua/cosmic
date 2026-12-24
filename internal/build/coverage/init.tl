@@ -26,7 +26,7 @@ end
 --- should not happen since `m` holds only source that compiled earlier in
 --- the run, returns the parse failure rather than a made-up count.
 ---
---- The lines are those of the new checker's syntax tree over the text it read
+--- The lines are those of the checker's syntax tree over the text it read
 --- ([`internal.build.coverage.syntax_lines`]). `db` is the working database ([`work.open`]'s `.db`). `hits` is every
 --- line hit, by module import path. Returns every executable line, hit (true) or not (false), or nil and what is
 --- wrong where the source does not parse.

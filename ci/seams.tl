@@ -1,6 +1,6 @@
 --- The calls into the host that the driver's modules make through one
 --- record, so that a test can put another in their place for as long as
---- it needs and restore them: the new checker holds a library's functions
+--- it needs and restore them: the checker holds a library's functions
 --- fixed, and a test cannot assign [`Fs.append`] itself. A module that a
 --- test stands a call in for takes that call from [`Seams.calls`], and
 --- nothing else is routed through it.
