@@ -1,4 +1,4 @@
---- The second part of the new checker's expressions ([`lang.check`]): a method called through a union of declarations,
+--- The second part of the checker's expressions ([`lang.check`]): a method called through a union of declarations,
 --- an `is` of a type the value cannot have, and the arguments a call expands from its last one (the `T...` it ends in
 --- and the literals before it).
 local Programs = require("lang.check_programs")

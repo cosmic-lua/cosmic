@@ -38,7 +38,7 @@ local record ParseDerive
   --- of its input; a `test` has its functions called from outside.
   index: function(entries: {{string}}, kinds: {string: string}): SourceParse.Index
 
-  --- What `inputs` stages for the new checker: the files and their text (the tree's own, and what is written from it) as
+  --- What `inputs` stages for the checker: the files and their text (the tree's own, and what is written from it) as
   --- [`ParseDerive.index`] takes them, and the kind of each by its file.
   record Staged
     entries: {{string}}

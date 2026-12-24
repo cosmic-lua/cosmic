@@ -85,6 +85,7 @@ extern int clone (int (*)(void *), void *, int, void *, ...);
 #include "rand.h"
 #include "read.h"
 #include "retry.h"
+#include "sqlite.h"
 #include "startup.h"
 #include "store.h"
 
@@ -2136,6 +2137,7 @@ static bool close_range_works (void) {
 #endif
 
 COSMIC_SYSCALL(spawn, 1) {
+  cosmic_files_shared();
   unpack_options(L);
   const char *path = plain_string(L, 1, 1, "path");
   if (!lua_istable(L, 2)) return luaL_argerror(L, 1, "argv: must be a list of strings");
@@ -2973,6 +2975,7 @@ static int watches_open;
 _Atomic pid_t cosmic_own_pid;
 
 COSMIC_SYSCALL(fork, 1) {
+  cosmic_files_shared();
   int scoped = lua_toboolean(L, 1);
 #if defined(__APPLE__)
   /* Nothing here holds a child to its own signals, as Landlock's scope
@@ -3030,6 +3033,7 @@ COSMIC_SYSCALL(fork, 1) {
   cosmic_coverage_forked(pid);
   /* The child's id is not the one `getpid` kept. */
   if (pid == 0) atomic_store(&cosmic_own_pid, 0);
+  if (pid == 0) cosmic_unix_copied();
   /* Before a Landlock ruleset holds it, which could refuse the file. */
   cosmic_profile_forked(pid);
 #if defined(__linux__)

@@ -158,6 +158,10 @@ local function test_the_handler_refuses_what_the_transport_refuses()
     local wrong_name = post(url, call, { ["MCP-Protocol-Version"] = Mcp.VERSION, ["Mcp-Method"] = "tools/call", ["Mcp-Name"] = "echo",
       ["Mcp-Param-Region"] = "a" })
     assert(wrong_name.status == 400)
+    -- A field another method reads, of a type it does not take, turns no check off.
+    local stray = '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"where","uri":1,"arguments":{"region":"a"},' .. META .. "}}"
+    local unheld = post(url, stray, { ["MCP-Protocol-Version"] = Mcp.VERSION, ["Mcp-Method"] = "tools/call", ["Mcp-Name"] = "where" })
+    assert(unheld.status == 400 and unheld.body:find("Mcp-Param-Region", 1, true) ~= nil, unheld.body)
     local absent = post(url, '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"where","arguments":{},' .. META .. "}}",
       { ["MCP-Protocol-Version"] = Mcp.VERSION, ["Mcp-Method"] = "tools/call", ["Mcp-Name"] = "where", ["Mcp-Param-Region"] = "admin" })
     assert(absent.status == 400, "a header for an argument the body does not hold is refused")

@@ -1358,6 +1358,16 @@ local function test_getppid_names_the_parent_process()
   assert(status:match("\nPPid:%s+(%d+)") == tostring(parent), status)
 end
 
+--- A process's program has a whole path; a process that is gone has none,
+--- and a pid that is none raises.
+local function test_process_path_is_whole_and_of_a_process_that_runs()
+  local own, why = sys.process_path(sys.getpid())
+  assert(own ~= nil and own:sub(1, 1) == "/", tostring(why))
+  local none, _, errno = sys.process_path(2147483647)
+  assert(none == nil and (errno == sys.ESRCH or errno == sys.ENOENT), tostring(errno))
+  Test.raises(function() local _, _, _ = sys.process_path(0) end, "a pid is a positive integer")
+end
+
 --- The real group and the supplementary groups are those Linux's
 --- /proc/self/status lists (its Gid line's first, its Groups line, each
 --- in its own order); where there is no such file, each is at least an

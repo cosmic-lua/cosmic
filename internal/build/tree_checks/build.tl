@@ -369,7 +369,7 @@ end
 --- carry (its tests and examples among it). A module the build refuses
 --- is a failure: the checks would read a projection without it.
 ---
---- The tree is compiled with the new checker, as `cosmic test` compiles it.
+--- The tree is compiled with the checker, as `cosmic test` compiles it.
 ---
 --- `read`, where given, is called with the working database once the tree is built and before another run may write it:
 --- what a compile kept beside its module is read there, since a build by another run beside this one replaces the plan.

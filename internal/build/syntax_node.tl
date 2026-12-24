@@ -1,4 +1,4 @@
---- Reading source into the new checker's syntax tree for the `internal/build/` readers: [`lang.lexer`] and [`lang.parser`]
+--- Reading source into the checker's syntax tree for the `internal/build/` readers: [`lang.lexer`] and [`lang.parser`]
 --- ([`lang.ast`]), and [`lang.scopes`] for the readers that need to know which binding a name refers to; walking it,
 --- where a node is, its parent, and the modules a file requires. The tree is a range of tokens for each node, so a place
 --- is read from the tokens ([`Ast.span`]) and a node holds no parent: [`Node.parents`] makes the map for a reader that

@@ -191,7 +191,7 @@ local record Acme
 
   --- The transport [`Acme.ClientOptions.request`] names: what
   --- [`Http.request`] is.
-  type Request = function(method: string, url: string, opts: Http.RequestOptions): Http.Reply?, string
+  type Request = function(method: string, url: string, opts: Http.RequestOptions): (Http.Reply) | (nil, Failure)
 
   --- What [`Acme.client`] takes.
   record ClientOptions
@@ -701,12 +701,6 @@ end
 --- How long one request to the server may take.
 local REQUEST_TIMEOUT <const> = Clock.minutes(1)
 
-local function default_request(method: string, url: string, opts: Http.RequestOptions): Http.Reply?, string
-  local body, why = Http.request(method, url, opts)
-  if body == nil then return nil, tostring(why) end
-  return body, ""
-end
-
 --- A session with the ACME server whose directory is `opts.directory`,
 --- under the account key `opts.key`. It sends nothing until a method
 --- needs it. Raises on a directory that is not a string, or a key that
@@ -722,7 +716,7 @@ function Acme.client(opts: Acme.ClientOptions): Acme.Client
   if jws_alg == nil then
     error(("acme: opts.key is a P-256 or RSA key, not %s: Let's Encrypt takes no other"):format(key.alg), 2)
   end
-  local request: Acme.Request = opts.request or default_request
+  local request: Acme.Request = opts.request or Http.request
   local classical = opts.classical == true
   -- In a task of Poll.run the other tasks go on meanwhile.
   local pause_for = opts.pause or function(ns: integer): (true) | (nil, Failure)
@@ -770,7 +764,7 @@ function Acme.client(opts: Acme.ClientOptions): Acme.Client
     while true do
       -- No redirect is followed, here or anywhere: it could lead off https.
       local body, why = request(method, url, { timeout_ns = REQUEST_TIMEOUT, follow = false, classical = classical })
-      if body == nil then return nil, Failure.new(("acme: %s: %s"):format(doing, why)) end
+      if body == nil then return nil, Failure.within(why, "acme: " .. doing) end
       if body.status ~= 429 or (method == "HEAD" and (body.headers["replay-nonce"] or "") ~= "") then
         return body
       end
@@ -882,7 +876,7 @@ function Acme.client(opts: Acme.ClientOptions): Acme.Client
         headers = { ["Content-Type"] = "application/jose+json" },
         body = body_text,
       })
-      if body == nil then return nil, Failure.new(("acme: %s: %s"):format(doing, trouble)) end
+      if body == nil then return nil, Failure.within(trouble, "acme: " .. doing) end
       keep(body)
       if not nonce_retried and is_bad_nonce(body) then
         nonce_retried = true
@@ -1287,8 +1281,8 @@ function Acme.auto(opts: Acme.AutoOptions): Acme.Auto
   local passing = false
   -- The tokens of the challenges this issue has presented.
   local presented: mut {string: boolean} = {}
-  local send: Acme.Request = opts.request or default_request
-  local function request(method: string, url: string, o: Http.RequestOptions): Http.Reply?, string
+  local send: Acme.Request = opts.request or Http.request
+  local function request(method: string, url: string, o: Http.RequestOptions): (Http.Reply) | (nil, Failure)
     passing = false
     local body, why = send(method, url, o)
     if body == nil then
@@ -1296,7 +1290,7 @@ function Acme.auto(opts: Acme.AutoOptions): Acme.Auto
       return nil, why
     end
     passing = may_pass(body, presented)
-    return body, ""
+    return body
   end
 
   local function issued(): (Tls.Pair) | (nil, Failure)
