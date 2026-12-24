@@ -308,7 +308,6 @@ local function transport_of(channel: Channel): Host.Transport
   return function(name: string, args: Json.Value): (Json.Value) | (nil, Failure)
     local call = channel.next_call
     channel.next_call = call + 1
-    if Poll.in_task() and channel.arrived == nil then channel.arrived = Poll.notifier() end
     local text, why = Json.encode({ id = channel.id, call = name, call_id = call, args = args })
     if text == nil then return nil, Failure.new("host: " .. name .. ": " .. tostring(why)) end
     if #text > MAX_CALL then
@@ -319,6 +318,7 @@ local function transport_of(channel: Channel): Host.Transport
     if not sent then
       return nil, Failure.new("host: " .. name .. ": the agent cannot be reached")
     end
+    if Poll.in_task() and channel.arrived == nil then channel.arrived = Poll.notifier() end
     channel.waiting = channel.waiting + 1
     -- Run too where the call's task is closed as it waits (another task of its run raised), so the next run finds none.
     local _ <close> = Defer.new(function()

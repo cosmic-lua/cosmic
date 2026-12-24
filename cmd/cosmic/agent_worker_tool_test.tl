@@ -158,7 +158,7 @@ local function test_a_snippets_error_that_prints_badly_or_long_ends_no_worker()
   local escaped = run(w, "error((\"\\1\"):rep(2000000))\n")
   assert(escaped["ok"] == false, tostring(escaped["ok"]))
   -- So are the checker's lines, each of which may hold a name of any length.
-  local refused = run(w, "local x: integer = " .. ("y"):rep(600000) .. "\nlocal z: integer = " .. ("w"):rep(600000) .. "\n")
+  local refused = run(w, "-- two long names\nlocal x: integer = " .. ("y"):rep(600000) .. "\nlocal z: integer = " .. ("w"):rep(600000) .. "\n")
   local lines = assert(Json.to_array(refused["refused"]))
   assert(#lines >= 1 and #assert(Json.encode(refused)) < 100000, tostring(#lines))
   assert(run(w, "return 1\n")["value"] == 1 and w.started == 1, "one worker answered them all")
@@ -474,8 +474,8 @@ print(tostring(after))
       "napped 5\n", shown(answer))
   assert(served == 5, tostring(served))
   assert(most_held == 4, "the four calls were served at once: at most " .. tostring(most_held) .. " together")
-  -- A call a cancelled task left, and one a task closed as another raised, leave the next run and
-  -- the next snippet as they were.
+  -- A call a cancelled task left, one a task closed as another raised and one too long to send leave
+  -- the next run and the next snippet as they were.
   local left = [[
 local Clock = require("cosmic.clock")
 local Host = require("cosmic.agent.host")
@@ -491,13 +491,16 @@ local ok, _ = pcall(Poll.run, function()
 end)
 print(ok)
 Poll.run(function()
+  local _ = Poll.spawn(function() print(Host.call("nap", ("x"):rep(600000)) == nil) end)
+end)
+Poll.run(function()
   for i = 9, 10 do
     local _ = Poll.spawn(function() print(tostring(Host.call("nap", i)!)) end)
   end
 end)
 ]]
   local cut = assert(worker_run(w, left, { cwd = dir, seconds = 30, serve = serve }))
-  assert(cut["ok"] == true and cut["output"] == "false\nnapped 9\nnapped 10\n", shown(cut))
+  assert(cut["ok"] == true and cut["output"] == "false\ntrue\nnapped 9\nnapped 10\n", shown(cut))
   local after = assert(worker_run(w, "local Host = require(\"cosmic.agent.host\")\nlocal v, _ = Host.call(\"nap\", 8)\n" ..
       "print(tostring(v))\n", { cwd = dir, seconds = 30, serve = serve }))
   assert(after["ok"] == true and after["output"] == "napped 8\n" and w.started == 1, shown(after))
