@@ -55,9 +55,10 @@ function Der.oid(dotted: string): string
   for arc in dotted:gmatch("%d+") do
     arcs[#arcs + 1] = math.tointeger(tonumber(arc)) or 0
   end
-  local out: mut {string} = { string.char(40 * (arcs[1] or 0) + (arcs[2] or 0)) }
-  for i = 3, #arcs do
-    local arc = arcs[i]!
+  local out: mut {string} = {}
+  for i = 2, #arcs do
+    -- The first two arcs are one number.
+    local arc = if i == 2 then (40 * arcs[1]!) + arcs[2]! else arcs[i]! end
     local digits: mut {string} = { string.char(arc & 0x7f) }
     arc = arc >> 7
     while arc > 0 do

@@ -102,7 +102,8 @@ local NS <const> = 1000000000
 --- `opts.at_ns`: every signature verifies, every certificate is within
 --- its validity period, each issuer is a CA whose constraints allow the
 --- path, and the leaf holds `opts.host` and is for code signing where
---- asked. Nil and a [`Failure`] naming the first certificate (1 the
+--- asked. An anchor's own limit on the length of a path is not applied, as
+--- the caller chose it. Nil and a [`Failure`] naming the first certificate (1 the
 --- leaf) and what is wrong with it otherwise, a certificate AWS-LC
 --- cannot read included, and for a host with an empty label, such as
 --- ".example". What a certificate is for beyond that (a key
