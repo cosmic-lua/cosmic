@@ -100,6 +100,7 @@ local Ask = require("cmd.cosmic.agent_ask")
 local AgentMcp = require("cosmic.agent.mcp")
 local Anthropic = require("cosmic.agent.anthropic")
 local Auth = require("cosmic.agent.auth")
+local Named = require("cmd.cosmic.agent_named")
 local Attachment = require("cosmic.agent.attachment")
 local Ip = require("internal.cosmic.ip")
 local OpenRouter = require("cosmic.agent.openrouter")
@@ -1156,6 +1157,25 @@ local function ask(r: Run, got: Flags.Parsed): integer
   end, false, attachments)
 end
 
+--- The pictures that `line`, typed at a chat, names and that are there, each told of on standard error. A name with no
+--- file is a word of the prompt, but for a whole path, which a terminal writes for a file dropped on it: why that one
+--- can not be read is told too.
+local function pictures_in(r: Run, line: string): {Attachment.Item}
+  local items: mut {Attachment.Item} = {}
+  for _, path in ipairs(Named.pictures(line)) do
+    local status, _ = Fs.status(path)
+    if not (status ~= nil and status.exists) and path:sub(1, 1) ~= "/" then continue end
+    local item, why = Attachment.from_file(path, "image")
+    if item == nil then
+      r.complain("chat: the prompt goes without a picture: " .. tostring(why))
+    else
+      r.io.err("cosmic: agent: the prompt takes the picture " .. bare.escape(path))
+      items[#items + 1] = item
+    end
+  end
+  return items
+end
+
 local function chatting(r: Run, got: Flags.Parsed): integer
   if #got.words > 0 then
     r.complain("chat: takes no words; type the prompts; " .. Flags.usage(Verb, "cosmic agent", { "chat" }))
@@ -1183,6 +1203,9 @@ local function chatting(r: Run, got: Flags.Parsed): integer
           elseif line:sub(1, 7) == "/later " then
             local rest = line:sub(8)
             later[#later + 1] = rest
+          elseif #Named.pictures(line) > 0 then
+            -- What steers is words alone, so a line with a picture waits for the turn to end.
+            later[#later + 1] = line
           elseif not line:match("^%s*$") then
             steers[#steers + 1] = line
           end
@@ -1203,7 +1226,7 @@ local function chatting(r: Run, got: Flags.Parsed): integer
       end
       if line == nil or line == "/exit" then return bare.ok end
       if not line:match("^%s*$") then
-        local ok, trouble = turn(r, s, events, prompting(line), poll, steers)
+        local ok, trouble = turn(r, s, events, prompting(line, pictures_in(r, line)), poll, steers)
         if not ok then r.complain("chat: " .. tostring(trouble)) end
       end
     end
