@@ -214,7 +214,7 @@ static int progress (void *context) {
 /* The name a connection keeps its handle under, for a module's code. */
 #define HANDLE_KEY "cosmic.handle"
 
-bool cosmic_sqlite_stopped (sqlite3 *db) {
+bool cosmic_sqlite_stopped (void *db) {
   struct handle *h = sqlite3_get_clientdata(db, HANDLE_KEY);
   return h != NULL && progress(h) != 0;
 }
@@ -746,10 +746,6 @@ static const char *text_of (sqlite3_value *v, size_t *length) {
   return text;
 }
 
-static bool regexp_stopped (void *db) {
-  return cosmic_sqlite_stopped(db);
-}
-
 static void regexp_function (sqlite3_context *ctx, int argc,
                              sqlite3_value **argv) {
   if (cosmic_any_null(argc, argv)) {
@@ -796,7 +792,7 @@ static void regexp_function (sqlite3_context *ctx, int argc,
     sqlite3_result_error_nomem(ctx);
     return;
   }
-  int found = cosmic_regex_test(r, text, length, regexp_stopped, sqlite3_context_db_handle(ctx));
+  int found = cosmic_regex_test(r, text, length, cosmic_sqlite_stopped, sqlite3_context_db_handle(ctx));
   if (found < 0) {
     sqlite3_result_error_code(ctx, SQLITE_INTERRUPT);
     return;
