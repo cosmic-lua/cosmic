@@ -471,7 +471,7 @@ local function test_a_local_that_types_each_name_is_one_error_with_the_form_to_w
   }
   for _, source in ipairs({ "local c: integer, d: string, e = 1", "local n: integer, o: = 1", "local r: integer | nil, s: string = 1",
       "local h: function(integer): string, i: integer = tostring, 1" }) do
-    local errors = Parser.parse(Lexer.lex(source, "t.tl"), "t.tl", "tl").errors
+    local errors = parse(source, "tl").errors
     local general = false
     for _, e in ipairs(errors) do
       general = general or e.fix == "write a type for each name, after the last name: `local a, b: A, B`"
