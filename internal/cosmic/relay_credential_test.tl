@@ -288,25 +288,29 @@ local function test_a_secret_sent_back_is_the_placeholder(tmp: string)
 end
 
 --- A program that has the server send a guess at the secret's start learns
---- nothing from how the reply is cut: a right guess and a wrong one give the
---- same bytes, chunk borders and all.
-local function test_the_cut_of_a_reply_tells_nothing_of_the_secret(tmp: string)
-  for _, chunk in ipairs({ 1, 7, 4096 }) do
-    rigged(tmp, { answer = function(_: Server.Request, body: string): Server.Reply
-      return { status = 200, body = Stream.from_string(body, chunk) }
-    end }, function(rig: Rig)
-      for _, after in ipairs({ "", " more", "\nmore" }) do
-        for _, size in ipairs({ 1, 2, 9, #SECRET - 1 }) do
-          local right, wrong = SECRET:sub(1, size), string.rep("~", size)
-          local function shape(guess: string): string
-            local text = "a word " .. guess .. after
-            local reply = sent(rig.http, asking("POST http://api.a.test/path", { "Content-Length: " .. tostring(#text) }, text))
-            return (assert(reply:match("\r\n\r\n(.*)$")):gsub("[!-~]", "x"))
-          end
-          assert(shape(right) == shape(wrong), "the cut differs at " .. tostring(size) .. " of the secret's bytes")
-        end
+--- nothing from how the reply is cut: a right guess and a wrong one give
+--- pieces of the same sizes. It reads the body itself, since a network cuts
+--- one as it likes.
+local function test_the_cut_of_a_reply_tells_nothing_of_the_secret()
+  local held: {Config.Credential} = { { name = "TOKEN", host = "api.a.test", placeholder = HELD, value = SECRET } }
+  local function sizes(text: string, chunk: integer): string
+    local reader = Credential.hiding(Stream.from_string(text, chunk), held)
+    local out: mut {string} = {}
+    while true do
+      local piece, why = reader:read()
+      assert(piece ~= nil, tostring(why))
+      if piece == false then return table.concat(out, " ") end
+      out[#out + 1] = tostring(#piece)
+    end
+  end
+  for _, chunk in ipairs({ 1, 7, 40, 4096 }) do
+    for _, after in ipairs({ "", " more", "\nmore" }) do
+      for size = 1, #SECRET do
+        local right = sizes("a word " .. SECRET:sub(1, size) .. after, chunk)
+        local wrong = sizes("a word " .. string.rep("~", size) .. after, chunk)
+        assert(right == wrong, "at " .. tostring(size) .. " of the secret's bytes the pieces are " .. right .. ", not " .. wrong)
       end
-    end)
+    end
   end
 end
 

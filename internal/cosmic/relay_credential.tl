@@ -157,6 +157,18 @@ local class Hidden is Stream.Reader
   end
 end
 
+--- `source`, a reply's body, with each secret of `held` put as its
+--- placeholder. The size of each piece it gives depends on the pieces and
+--- the words of `source`, and on no secret.
+function Credential.hiding(source: Stream.Reader, held: {Config.Credential}): Stream.Reader
+  local most = 0
+  for _, one in ipairs(held) do
+    most = math.max(most, #one.value - 1)
+  end
+  local reader: Hidden = { source = source, held = held, most = most, ready = "", tail = "", ended = false, skip = nil }
+  return reader
+end
+
 --- A header's value with secrets put in it.
 local record Filled
   value: string
@@ -276,12 +288,8 @@ function Credential.exchange(client: Net.Conn, first: string, to: Credential.To)
     return refused(400, "a HEAD request has no body")
   end
   local headers, names, encoded = headers_to_send(head.headers, to.held)
-  local most = 0
   for _, form in ipairs(encoded) do
     secrets[#secrets + 1] = form
-  end
-  for _, one in ipairs(secrets) do
-    most = math.max(most, #one.value - 1)
   end
   local body: (string | Stream.Reader)? = nil
   local body_length: integer? = nil
@@ -320,11 +328,10 @@ function Credential.exchange(client: Net.Conn, first: string, to: Credential.To)
   end
   -- To a HEAD, wire.send gives the head this body would have, and no body.
   local bodiless = reply.status == 204 or reply.status == 304
-  local shown_body: Hidden = { source = reply, held = secrets, most = most, ready = "", tail = "", ended = false, skip = nil }
   local shown: wire.Reply = {
     status = reply.status, headers = out, close = true, method = method, version = version,
     date = Time.format_http(Clock.now_ns()),
-    body = if bodiless then nil else shown_body end,
+    body = if bodiless then nil else Credential.hiding(reply, secrets) end,
   }
   local fine, trouble = wire.check(shown)
   if not fine then return refused(502, "the server's reply: " .. tostring(trouble)) end
