@@ -1019,7 +1019,7 @@ end
 --- The rewrite of `local b <close>, why = f()` in the statement `s` where the statement `after` it is
 --- `if b == nil then ... end`, whose block control leaves: the value is bound to a name of its own (`b_opened`), the test asks
 --- that name, and `local b <close> = b_opened` stands after the test (`_b` where nothing else reads `b`). Nil where `after` is another statement, its block names
---- `b`, a comment stands in the text or after it on its line, the program has the new name, `b` is compared with nil again
+--- `b`, a comment stands in the text or after it on its line, the program has a new name already, `b` is compared with nil again
 --- (the new local is never nil), or the block may `continue` a `repeat` past the new local.
 local function opened_rewrite(ctx: Ctx, s: Ast.Local, b: Ast.Binding, after: Ast.Stat?): Codes.Rewrite?
   if after == nil or after.kind ~= "If" or #after.arms ~= 1 or after.else_body ~= nil then
@@ -1033,8 +1033,10 @@ local function opened_rewrite(ctx: Ctx, s: Ast.Local, b: Ast.Binding, after: Ast
   end
   local tokens = ctx.tokens
   local opened = b.name .. "_opened"
+  local held = ctx.scoped.vars[b.id]
+  local made = if held ~= nil and #held.reads == 1 then "_" .. b.name else b.name end
   for _, text in ipairs(tokens.text) do
-    if text == opened then return nil end
+    if text == opened or (made ~= b.name and text == made) then return nil end
   end
   local loop = ctx.loops[#ctx.loops]
   local scoped = loop ~= nil and loop.scoped == true
@@ -1042,7 +1044,6 @@ local function opened_rewrite(ctx: Ctx, s: Ast.Local, b: Ast.Binding, after: Ast
   if trailing ~= nil and trailing[1] ~= nil and trailing[1].y == Lexer.yend(tokens, after.last) then
     return nil
   end
-  local held = ctx.scoped.vars[b.id]
   for at = after.last + 1, if held ~= nil then held.to else after.last end do
     local compared = tokens.text[at + 1]
     if tokens.text[at] == b.name and (compared == "==" or compared == "~=") and tokens.text[at + 2] == "nil" then
@@ -1071,7 +1072,7 @@ local function opened_rewrite(ctx: Ctx, s: Ast.Local, b: Ast.Binding, after: Ast
     i = i + 1
   end
   parts[#parts + 1] = "\n" .. (" "):rep(Lexer.x(tokens, s.first) - 1) .. "local " ..
-    (if held ~= nil and #held.reads == 1 then "_" else "" end) .. b.name .. " <close> = " .. opened
+    made .. " <close> = " .. opened
   return { before = "", after = "", text = table.concat(parts), place = Lexer.span(tokens, s.first, after.last) }
 end
 

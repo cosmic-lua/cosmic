@@ -3266,6 +3266,9 @@ local function test_a_generic_for_holds_what_it_passes_its_iterator_to_the_param
   local wrapped = Array.at(Programs.run(scale .. "with(scale)\n").errors, 1).fix
   local wrapper = wrapped:match("`(function.*end)`")
   assert(wrapper ~= nil and wrapper:find("scale(a)", 1, true) ~= nil and codes_of(scale .. "with(" .. wrapper .. ")\n") == "", wrapped)
+  local inside = Array.at(Programs.run(texts .. "local function mk(): (function(_s?: string, _l?: string): integer?) return texts end\n" ..
+      "local function run(m: function(): (function(): integer?)) print(m()) end\nrun(mk)\n").errors, 1).fix
+  assert(inside:find("mk()", 1, true) == nil, inside)
   local literal = Array.at(Programs.run(each .. "each(function(_a?: string, _b?: string): integer? return nil end)\n").errors, 1).fix
   assert(literal == "leave out its second parameter", literal)
   local masked = Array.at(Programs.run("local function close(_a?: integer, _b?: string): boolean return true end\n" ..

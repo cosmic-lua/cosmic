@@ -635,13 +635,20 @@ function Refusals.refused(ctx: Ctx, node: Ast.Node, got: Type, want: Type, r: Re
         (if own then ", or declare `mut " .. r.field.name .. "` in " .. quoted(record) .. " and write the literal against it" ..
             example else ", or work the value out in a local and write the literal after it" end)
     elseif code == "loop_fills" then
-      -- The wrapper takes what the type wanted shows, and answers what it does.
-      local taken = if r.super.tag == "fn" then r.super.params[1] else nil end
-      local answers = disp(r.super):match("^function%b()(.*)$") or ""
-      local given = if taken == nil then "" elseif taken.omittable == true then "a?: " .. disp(ctx.store:non_nil(taken.type)) else "a: " .. disp(taken.type) end
-      fix = if e.kind == "FunctionLit" then "leave out its second parameter" else
-        "pass a function of your own that calls it (`function(" .. given .. ")" .. answers .. " return " .. text_of(ctx, e) ..
-          (if taken ~= nil then "(a)" else "()" end) .. " end`)" end
+      fix = "pass a function whose second parameter takes what it answers, or that has none"
+      if r.super == ctx.store:non_nil(want) and e.kind == "FunctionLit" then
+        fix = "leave out its second parameter"
+      elseif r.super == ctx.store:non_nil(want) and (e.kind == "Name" or e.kind == "Field") then
+        -- The wrapper takes what the type wanted shows, and answers what it does.
+        local taken = if r.super.tag == "fn" then r.super.params[1] else nil end
+        local answers = disp(r.super):match("^function%b()(.*)$") or ""
+        local called = text_of(ctx, e)
+        local name = if called:find("^a%f[^%w_]") ~= nil then "b" else "a" end
+        local given = if taken == nil then "" elseif taken.omittable == true then name .. "?: " .. disp(ctx.store:non_nil(taken.type)) else
+          name .. ": " .. disp(taken.type) end
+        fix = "pass a function of your own that calls it (`function(" .. given .. ")" .. answers .. " return " .. called .. "(" ..
+          (if taken ~= nil then name else "" end) .. ") end`)"
+      end
     elseif code == "may_return" then
       fix = "declare the function `: never` and end it with `error`, or pass a function that returns"
     end
