@@ -48,15 +48,13 @@ local record McpModule
   end
 end
 
---- The words Teal reserves, which a member or a function cannot be named: Lua's and the grammar's own
+--- The words Teal reserves, which a member or a function cannot be named: Lua's
 --- ([`lang.lexer`]'s `reserved`). The words that begin a declaration (`type`, `record`) stay names.
 local RESERVED <const>: {string: boolean} = {
   ["and"] = true, ["break"] = true, ["do"] = true, ["else"] = true, ["elseif"] = true, ["end"] = true,
   ["false"] = true, ["for"] = true, ["function"] = true, ["global"] = true, ["goto"] = true, ["if"] = true,
   ["in"] = true, ["local"] = true, ["nil"] = true, ["not"] = true, ["or"] = true, ["repeat"] = true,
   ["return"] = true, ["then"] = true, ["true"] = true, ["until"] = true, ["while"] = true,
-  ["continue"] = true, ["mut"] = true, ["is"] = true, ["asserts"] = true, ["userdata"] = true,
-  ["as"] = true,
 }
 
 --- How deep a schema is read: a value deeper is a [`Json.Value`].

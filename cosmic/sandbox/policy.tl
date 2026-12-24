@@ -183,6 +183,9 @@ local record rules
     --- by a cgroup, which this process must be allowed to make
     --- ([`Child.Options.policy`] says where it is); a start that cannot fails.
     --- While it starts, before the start returns, up to 256 MiB is allowed.
+    --- No sandbox maps the host's reserved huge pages, which a cgroup does
+    --- not count, but for a file of a hugetlbfs mount that a grant reaches,
+    --- or a descriptor of such pages it is handed.
     mut memory_bytes?: integer
     --- The most CPU time the whole sandbox may use, as a percentage of one
     --- processor's (from 1 to 1,000,000): 50 is half of one, 200 is two whole. Past

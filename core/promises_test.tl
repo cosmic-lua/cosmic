@@ -265,6 +265,7 @@ local function verdict(value: integer): string
   if (value & 0xffff0000) == ERRNO then
     local errno = value & 0xffff
     if errno == 1 then return "EPERM" end
+    if errno == 12 then return "ENOMEM" end
     if errno == 25 then return "ENOTTY" end
     if errno == 38 then return "ENOSYS" end
     if errno == 95 then return "EOPNOTSUPP" end
@@ -296,7 +297,9 @@ local function holds(promises: {string}, arch: string, cases: {Case},
     if number ~= nil then
       local got = verdict(run(insns, audit_of(arch), number, case.args))
       local shown: mut {string} = {}
-      for _, value in ipairs(case.args) do shown[#shown + 1] = tostring(value) end
+      for _, value in ipairs(case.args) do
+        shown[#shown + 1] = tostring(value)
+      end
       assert(got == case.want, string.format("%s: %s(%s) on %s with {%s} is %s, not %s",
         table.concat(promises, "+"), case.name, tostring(number), arch,
         table.concat(shown, ","), got, case.want))
@@ -307,7 +310,9 @@ end
 --- Every architecture's program for `promises` holds `cases`.
 local function holds_on_both(promises: {string}, cases: {Case},
                              options?: raw_process.PromiseOptions)
-  for _, arch in ipairs(ARCHES) do holds(promises, arch, cases, options) end
+  for _, arch in ipairs(ARCHES) do
+    holds(promises, arch, cases, options)
+  end
 end
 
 local PROT_READ <const> = 1
@@ -317,7 +322,9 @@ local MAP_PRIVATE <const> = 2
 local MAP_ANONYMOUS <const> = 0x20
 local O_CREAT <const> = 0x40
 local O_TRUNC <const> = 0x200
+local MAP_HUGETLB <const> = 0x40000
 local MFD_NOEXEC_SEAL <const> = 8
+local MFD_HUGETLB <const> = 4
 local SIGCHLD <const> = 17
 
 --- clone's flags: what a thread is made with, as musl's pthread_create
@@ -348,8 +355,12 @@ local NESTED: {string} = {
 
 local function never(): {Case}
   local cases: mut {Case} = {}
-  for _, name in ipairs(NEVER) do cases[#cases + 1] = call(name, "EPERM") end
-  for _, name in ipairs(NESTED) do cases[#cases + 1] = call(name, "EPERM") end
+  for _, name in ipairs(NEVER) do
+    cases[#cases + 1] = call(name, "EPERM")
+  end
+  for _, name in ipairs(NESTED) do
+    cases[#cases + 1] = call(name, "EPERM")
+  end
   return cases
 end
 
@@ -486,6 +497,21 @@ local function test_memory_is_never_anonymous_and_executable_without_jit()
     call("memfd_create", "allow", 0, MFD_NOEXEC_SEAL), call("memfd_create", "allow", 0, MFD_NOEXEC_SEAL | 1),
     call("memfd_create", "EPERM", 0, 0), call("memfd_create", "EPERM", 0, 1),
   })
+end
+
+--- Whatever is promised, and with a page size beside the flag (2 MiB is 21 << 26).
+local function test_reserved_huge_pages_are_never_mapped()
+  local rw = PROT_READ | PROT_WRITE
+  local promise_sets: {{string}} = { {}, { "jit" }, { "fork", "jit", "fattr", "nest" } }
+  for _, promises in ipairs(promise_sets) do
+    holds_on_both(promises, {
+      call("mmap", "ENOMEM", 0, 4096, rw, MAP_PRIVATE | MAP_ANONYMOUS | MAP_HUGETLB),
+      call("mmap", "ENOMEM", 0, 4096, PROT_READ, MAP_PRIVATE | MAP_HUGETLB | (21 << 26)),
+      call("mmap", "allow", 0, 4096, rw, MAP_PRIVATE | MAP_ANONYMOUS | 0x20000),
+      call("memfd_create", "ENOMEM", 0, MFD_NOEXEC_SEAL | MFD_HUGETLB),
+      call("memfd_create", "ENOMEM", 0, MFD_NOEXEC_SEAL | MFD_HUGETLB | (21 << 26)),
+    })
+  end
 end
 
 local function test_jit_grants_executable_memory()
@@ -655,7 +681,9 @@ local function test_nest_grants_the_calls_a_sandbox_is_built_with()
   cases[#cases + 1] = call("clone", "allow", THREAD)
   holds_on_both({ "nest" }, cases, { pid = pid })
   local still: mut {Case} = {}
-  for _, name in ipairs(NEVER) do still[#still + 1] = call(name, "EPERM") end
+  for _, name in ipairs(NEVER) do
+    still[#still + 1] = call(name, "EPERM")
+  end
   holds_on_both({ "nest" }, still)
   holds_on_both({ "nest", "fork" }, still)
 end
@@ -702,7 +730,9 @@ end
 
 local function test_the_namespace_calls_are_refused_without_nest()
   local cases: mut {Case} = {}
-  for _, name in ipairs(NESTED) do cases[#cases + 1] = call(name, "EPERM") end
+  for _, name in ipairs(NESTED) do
+    cases[#cases + 1] = call(name, "EPERM")
+  end
   cases[#cases + 1] = call("unshare", "EPERM", 0x10000000)
   cases[#cases + 1] = call("setrlimit", "EPERM")
   cases[#cases + 1] = call("kill", "EPERM", 4243, 9)
