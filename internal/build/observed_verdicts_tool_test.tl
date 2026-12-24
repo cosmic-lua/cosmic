@@ -32,11 +32,11 @@ local class Project
   --- fails where `fails` says so.
   function run(self, name: string, fails?: boolean, file?: string): string
     local output = self.root .. "/../" .. name .. ".out"
-    local fd = assert(Fs.open_write(output)):release()
+    local opened = assert(Fs.open_write(output))
     local start = Test.cosmic({ "test", "--jobs", "1", file or "reads_test.tl" },
-      { timeout_ns = Child.FOREVER, cwd = self.root, env = self.env, stdout = fd, stderr = fd })
+      { timeout_ns = Child.FOREVER, cwd = self.root, env = self.env, stdout = opened.fd, stderr = opened.fd })
     local result = assert(Child.run(start.argv, start.options))
-    assert(Fs.close(fd))
+    assert(opened:close())
     local text = assert(Fs.read(output))
     assert(result.ok == (fails ~= true), text)
     return text
@@ -134,6 +134,26 @@ local function test_a_pass_stands_only_with_the_lines_its_test_hit(tmp: string)
   change(project, "DELETE FROM verdicts; DELETE FROM hits_by_test")
   local third = project:run("third")
   assert(third:find("1 ran, 0 stood", 1, true), third)
+end
+
+--- What a run tells `cosmic test --mutate` of a test that starts the program ([`internal.build.test_reached`]): the lines
+--- it hit of a module the program carries and the test read nothing of, and that they are not known once it read every
+--- module, though the shared verdicts still hold what it read before.
+local function test_a_module_a_test_did_not_read_is_told_as_not_reached(tmp: string)
+  local flag, reached = assert(Fs.absolute(tmp)) .. "/flag", assert(Fs.absolute(tmp)) .. "/reached"
+  local project = project_in(tmp, (flagged_source(flag):gsub("  assert%(not assert%(Fs%.status%b()%)%.exists, \"flagged\"%)",
+    "  if assert(Fs.status(\"" .. flag .. "\")).exists then\n    assert(Fs.read(assert(require(\"cosmic.proc\").executable())))\n  end")))
+  assert(Fs.mkdirs(project.root .. "/internal/build"))
+  assert(Fs.write(project.root .. "/internal/build/flow.tl", "local record flow\nend\n\nreturn flow\n"))
+  project.env["COSMIC_TEST_REACHED_FILE"] = "internal/build/flow.tl"
+  project.env["COSMIC_TEST_REACHED"] = reached
+  local first = project:run("first")
+  assert(first:find("1 ran, 0 stood", 1, true), first)
+  assert(assert(Fs.read(reached)) == "reads_test.tl:test_starts_the_program\t\nend\n", assert(Fs.read(reached)))
+  project.env["COSMIC_TEST_ALL"] = "1"
+  assert(Fs.write(flag, ""))
+  local _ = project:run("second")
+  assert(assert(Fs.read(reached)) == "reads_test.tl:test_starts_the_program\t*\nend\n", assert(Fs.read(reached)))
 end
 
 local function test_a_test_runs_where_told_to_or_where_a_module_it_read_moved(tmp: string)
@@ -244,12 +264,12 @@ local function check_rolled_back(tmp: string, more: string, fail: function(proje
   assert(after:find("flagged", 1, true), after)
 end
 
---- A failing run whose records a trigger on `coverage` keeps out of the database, raising as `refusal` says.
+--- A failing run whose records a trigger on `coverage_modules` keeps out of the database, raising as `refusal` says.
 local function check_refused(tmp: string, refusal: string)
   check_rolled_back(tmp, "", function(project: Project, flag: string)
     assert(Fs.write(flag .. ".hang", ""))
     local records = support.build_dir(project.root) .. "/build.db"
-    edit(records, "CREATE TRIGGER refuse BEFORE INSERT ON coverage BEGIN SELECT RAISE(" .. refusal ..
+    edit(records, "CREATE TRIGGER refuse BEFORE INSERT ON coverage_modules BEGIN SELECT RAISE(" .. refusal ..
         ", 'no coverage today'); END")
     local failed = project:run("failed", true)
     assert(failed:find("flagged", 1, true) and failed:find("no coverage today", 1, true), failed)
@@ -273,11 +293,11 @@ local function test_a_cancelled_run_forgets_what_a_failure_read(tmp: string)
     "    assert(Fs.write(\"" .. hang .. "\", \"\"))\n    while true do end\n  end\nend\n"
   check_rolled_back(tmp, waits, function(project: Project, _: string)
     local output = project.root .. "/../cancelled.out"
-    local fd = assert(Fs.open_write(output)):release()
+    local file = assert(Fs.open_write(output))
     local start = Test.cosmic({ "test", "--jobs", "1", "reads_test.tl" },
-      { timeout_ns = Child.FOREVER, cwd = project.root, env = project.env, stdout = fd, stderr = fd })
+      { timeout_ns = Child.FOREVER, cwd = project.root, env = project.env, stdout = file.fd, stderr = file.fd })
     local handle <close> = assert(Child.start(start.argv, start.options))
-    assert(Fs.close(fd))
+    assert(file:close())
     local deadline = Clock.monotonic_ns() + Clock.seconds(20)
     while not assert(Fs.status(hang)).exists do
       assert(Clock.monotonic_ns() < deadline, assert(Fs.read(output)))

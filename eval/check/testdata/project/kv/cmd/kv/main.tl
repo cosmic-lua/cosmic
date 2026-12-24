@@ -60,7 +60,7 @@ local COMMANDS <const>: {string: Flags.Command} = {
   get = { about = "print a key's value", usage = "<url>", run = function(got: Flags.Parsed): integer
     local value = ask("GET", got)
     if value == nil then return Flags.FAILED end
-    return if Fs.put(Fs.stdout, value) then 0 else Flags.FAILED end
+    return if Fs.stdout:write(value) then 0 else Flags.FAILED end
   end },
   rm = { about = "remove a key", usage = "<url>", run = function(got: Flags.Parsed): integer
     return if ask("DELETE", got) ~= nil then 0 else Flags.FAILED end

@@ -28,7 +28,7 @@ local Project = require("cosmic.project")
 local sys = require("cosmic.sys")
 
 local cache_dir = Fs.cache_dir
-local dirname, mkdirs, put = Fs.dirname, Fs.mkdirs, Fs.put
+local dirname, mkdirs = Fs.dirname, Fs.mkdirs
 local stat, mkdir, getuid = sys.stat, sys.mkdir, sys.getuid
 local hex_sha256 = Hash.hex_sha256
 local project_directory = Project.directory
@@ -349,6 +349,17 @@ function paths.resolve(root: string, environment?: {string:string}): paths.Layou
   return under(required(root, environment))
 end
 
+--- Writes the line `text` to the descriptor `fd`: whether all of it went,
+--- and why not.
+-- TODO: write to Fs.stdout and Fs.stderr once ci/cosmic-driver.pin names
+-- a release whose Fs.File has write: this file runs on the pinned release.
+local function put(fd: integer, text: string): boolean, string
+  local wrote, why = sys.write(fd, text)
+  if wrote == nil then return false, why end
+  if wrote ~= #text then return false, "a write was cut short" end
+  return true, ""
+end
+
 --- Prints `root`'s build directory for the bootstrap scripts, which run
 --- this file standalone before the project's modules have been built:
 --- `[--prepare] <project-root>`, `--prepare` making it first ([`prepare`]).
@@ -357,19 +368,19 @@ function paths.main(argv: {string}): integer
   local at = if making then 2 else 1 end
   local project = argv[at]
   if project == nil or argv[at + 1] ~= nil then
-    local _, _ = put(Fs.stderr, "usage: internal/build/paths.tl [--prepare] <project-root>\n")
+    local _, _ = put(2, "usage: internal/build/paths.tl [--prepare] <project-root>\n")
     return 2
   end
   local resolve = directory_of
   if making then resolve = prepare end
   local directory, trouble = resolve(project)
   if directory == nil then
-    local _, _ = put(Fs.stderr, "internal/build/paths.tl: " .. trouble .. "\n")
+    local _, _ = put(2, "internal/build/paths.tl: " .. trouble .. "\n")
     return 1
   end
-  local printed, print_trouble = put(Fs.stdout, directory .. "\n")
+  local printed, print_trouble = put(1, directory .. "\n")
   if not printed then
-    local _, _ = put(Fs.stderr, tostring(print_trouble) .. "\n")
+    local _, _ = put(2, print_trouble .. "\n")
     return 1
   end
   return 0

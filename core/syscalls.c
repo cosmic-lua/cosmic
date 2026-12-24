@@ -1478,19 +1478,12 @@ static int64_t resident_bytes (void) {
   mach_msg_type_number_t count = MACH_TASK_BASIC_INFO_COUNT;
   if (task_info(mach_task_self(), MACH_TASK_BASIC_INFO, (task_info_t)&info, &count) != KERN_SUCCESS) return -1;
   return (int64_t)info.resident_size;
-#elif defined(__linux__)
-  int fd = open("/proc/self/statm", O_RDONLY | O_CLOEXEC);
-  if (fd < 0) return -1;
+#else
   char text[128];
-  ssize_t got = read(fd, text, sizeof text - 1);
-  close(fd);
-  if (got <= 0) return -1;
-  text[got] = '\0';
+  if (cosmic_read_small("/proc/self/statm", 0, text, sizeof text) <= 0) return -1;
   unsigned long long size = 0, resident = 0;
   if (sscanf(text, "%llu %llu", &size, &resident) != 2) return -1;
   return (int64_t)resident * (int64_t)sysconf(_SC_PAGESIZE);
-#else
-  return -1;
 #endif
 }
 
@@ -1514,7 +1507,7 @@ COSMIC_SYSCALL(memory_census, 0) {
   malloc_zone_statistics(NULL, &zones);
   committed = zones.size_allocated;
   in_use = zones.size_in_use;
-#elif defined(__linux__)
+#else
   mi_process_info(NULL, NULL, NULL, NULL, NULL, &committed, NULL, NULL);
   /* Page by page, not block by block: a page's count of blocks in use
    * and their size. (mimalloc's own statistics count a page's blocks
@@ -1522,8 +1515,6 @@ COSMIC_SYSCALL(memory_census, 0) {
    * holds while no other thread allocates or frees: no thread of the
    * core but the one running Lua does. */
   if (!mi_heap_visit_blocks(mi_heap_main(), false, count_in_use, &in_use)) return cosmic_fail(L, EIO);
-#else
-  return cosmic_fail(L, ENOSYS);
 #endif
   /* Read together, before the table is made: making it may run a step
    * of the collector, which would free between the two reads. */
@@ -1580,7 +1571,7 @@ COSMIC_SYSCALL(memory_available, 0) {
   available = available > speculative ? available - speculative : 0;
   lua_pushinteger(L, (lua_Integer)(available * (uint64_t)page));
   return 1;
-#elif defined(__linux__)
+#else
   struct sysinfo info;
   if (sysinfo(&info) != 0) return cosmic_fail(L, errno);
   uint64_t unit = info.mem_unit == 0 ? 1 : (uint64_t)info.mem_unit;
@@ -1590,8 +1581,6 @@ COSMIC_SYSCALL(memory_available, 0) {
     available = (uint64_t)LUA_MAXINTEGER;
   lua_pushinteger(L, (lua_Integer)available);
   return 1;
-#else
-  return cosmic_fail(L, ENOSYS);
 #endif
 }
 

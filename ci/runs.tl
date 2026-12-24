@@ -12,9 +12,9 @@
 --- GITHUB_REPOSITORY (else cosmic-lua/cosmic) and GITHUB_API_URL too.
 local Clock = require("cosmic.clock")
 local Csv = require("cosmic.csv")
+local Descriptor = require("ci.descriptor")
 local Env = require("cosmic.env")
 local Flags = require("cosmic.flags")
-local Fs = require("cosmic.fs")
 local GithubApi = require("ci.github_api")
 local Report = require("ci.report")
 local Shape = require("cosmic.shape")
@@ -218,8 +218,8 @@ end
 --- `driver.tl runs [options]`, in this process's environment.
 function Runs.command(got: Flags.Parsed): integer
   local answer = Runs.answer(got, Env.all(), Clock.now_ns())
-  assert(Fs.put(Fs.stdout, answer.out))
-  assert(Fs.put(Fs.stderr, answer.err))
+  assert(Descriptor.put(Descriptor.stdout, answer.out))
+  assert(Descriptor.put(Descriptor.stderr, answer.err))
   return answer.code
 end
 

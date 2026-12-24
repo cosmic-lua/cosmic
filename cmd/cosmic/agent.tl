@@ -200,8 +200,8 @@ local line_wait_ns = LINE_WAIT_NS
 
 --- Reads what standard input has, waiting for it: false at its end.
 local function take_chunk(): boolean
-  local chunk, _ = Fs.take(Fs.stdin, 64 * 1024)
-  if chunk == nil or chunk == "" then return false end
+  local chunk, _ = Fs.stdin:read(64 * 1024)
+  if chunk == nil or chunk == false then return false end
   unended[#unended + 1] = chunk
   line_wait_ns = math.min(LINE_WAIT_NS, line_wait_ns + #chunk * BYTE_EARNS_NS)
   if chunk:find("\n", 1, true) ~= nil then join_pending() end
@@ -219,12 +219,12 @@ local function take_line(): string?
 end
 
 local function read_line(prompt: string): string?
-  if Proc.tty(Fs.stdin) then local _, _ = Fs.put(Fs.stdout, prompt) end
+  if Proc.tty(Fs.stdin.fd) then local _, _ = Fs.stdout:write(prompt) end
   while true do
     local line = take_line()
     if line ~= nil then return line end
     -- The other tasks of a chat that asks go on meanwhile.
-    if Poll.in_task() then local _, _ = Poll.readable(Fs.stdin) end
+    if Poll.in_task() then local _, _ = Poll.readable(Fs.stdin.fd) end
     if not take_chunk() then
       join_pending()
       if pending == "" then return nil end
@@ -240,7 +240,7 @@ local function wait(ns: integer): boolean
   while pending:find("\n", 1, true) == nil do
     local left = deadline - Clock.now_ns()
     if left <= 0 then return false end
-    local ready, _ = Poll.readable(Fs.stdin, left)
+    local ready, _ = Poll.readable(Fs.stdin.fd, left)
     if not ready then return false end
     -- The end is for read_line to see.
     if not take_chunk() then return true end
@@ -261,7 +261,7 @@ local function typed(): string?
     local before = Clock.monotonic_ns()
     if before >= last then return nil end
     local most = if begun then math.max(0, math.min(line_wait_ns, last - before)) else 0 end
-    local ready, _ = sys.poll({ Fs.stdin }, { sys.POLLIN }, most // Clock.ms(1))
+    local ready, _ = sys.poll({ Fs.stdin.fd }, { sys.POLLIN }, most // Clock.ms(1))
     if begun then line_wait_ns = line_wait_ns - (Clock.monotonic_ns() - before) end
     if ready == nil or (ready[1] or 0) == 0 or not take_chunk() then return nil end
   end
@@ -298,7 +298,7 @@ local standard: verb.Io = {
   read_all = read_all,
   typed = typed,
   hold = hold,
-  tty = function(): boolean return Proc.tty(Fs.stdin) end,
+  tty = function(): boolean return Proc.tty(Fs.stdin.fd) end,
   env = Env.get,
 }
 

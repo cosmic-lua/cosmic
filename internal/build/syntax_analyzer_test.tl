@@ -402,6 +402,37 @@ local function test_a_catalog_message_is_read_through_a_format_and_a_refuse()
   assert(support.nth(found.catalog, 3).message == "\1 text ends early", support.nth(found.catalog, 3).message)
 end
 
+--- A message that a `local function` of the module builds, nested or not, is cataloged as the one value it returns, through
+--- one such function alone. One of two returns, one assigned after and a name of none contribute nothing.
+local function test_a_catalog_message_is_read_through_a_function_that_builds_it()
+  local found = analyzed(lines(
+    "local function shown(at: string): string return \"the shown \" .. at end",
+    "local function again(at: string): string return \"over again \" .. again(at) end",
+    "local function either(at: string): string",
+    "  if at == \"\" then return \"this one is empty\" end",
+    "  return \"another one\"",
+    "end",
+    "local function changed(at: string): string return \"the first words\" end",
+    "changed = other",
+    "local function f(at: string): nil, Failure",
+    "  local function unknown(word: string): string",
+    "    return \"no such option: \" .. word",
+    "  end",
+    "  if at == \"a\" then return nil, Failure.new(unknown(at)) end",
+    "  if at == \"b\" then return nil, \"in: \" .. shown(at) end",
+    "  if at == \"c\" then return nil, again(at) end",
+    "  if at == \"d\" then return nil, either(at) end",
+    "  if at == \"e\" then return nil, changed(at) end",
+    "  return nil, elsewhere(\"not cataloged here\")",
+    "end"))
+  local said: mut {string} = {}
+  for _, entry in ipairs(found.catalog) do
+    said[#said + 1] = entry.message
+  end
+  local all = table.concat(said, "|")
+  assert(all == "no such option: \1|in: the shown \1|over again \1", all)
+end
+
 --- A failure that a function returned by a top-level one gives is cataloged under the documented field of the type the
 --- top-level one declares, and else under that function. A nested function that is not returned has no entry, and nor has
 --- a fake that a test makes.

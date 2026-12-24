@@ -429,8 +429,8 @@ local root = ...
 if root == nil then return 2 end
 local handle = assert(work.open(root))
 assert(work.close(handle))
-local _, _ = Fs.put(Fs.stdout, handle.dir .. "\n")
-local _, _ = Fs.take(Fs.stdin, 1)
+local _, _ = Fs.stdout:write(handle.dir .. "\n")
+local _, _ = Fs.stdin:read(1)
 return 0
 ]]
   local command = Test.cosmic({ "-e", script, own },

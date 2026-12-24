@@ -28,7 +28,7 @@ local class Held
     local lines = holding.lines
     holding.lines = nil
     if lines ~= nil and #lines > 0 then
-      local _, _ = Fs.put(Fs.stderr, table.concat(lines, "\n") .. "\n")
+      local _, _ = Fs.stderr:write(table.concat(lines, "\n") .. "\n")
     end
   end
 
@@ -42,9 +42,9 @@ local record logger
   --- ([`TerminalText.lines`]): a complaint repeats what a file or its name said. `say` writes a line as it is, since a
   --- verb's stdout may be data; a caller whose line repeats hostile text escapes it first.
   mut log: Log.Logger
-  --- The descriptor `log:say` writes to: stdout, unless the verb sets it to stderr because its stdout is data
+  --- The stream `log:say` writes to: stdout, unless the verb sets it to stderr because its stdout is data
   --- another program reads (`cosmic test --list`), which it then writes itself.
-  mut said_to: integer
+  mut said_to: Fs.File
   type Held = Held
   out: function(text: string): boolean, string
   verdict: function(verb: string, code: integer): integer
@@ -57,7 +57,7 @@ logger.said_to = Fs.stdout
 
 --- Writes `text` to stdout, and keeps why the bytes did not all go, for [`logger.verdict`] to say.
 local function written(text: string): Failure?
-  local wrote, why = Fs.put(Fs.stdout, text)
+  local wrote, why = Fs.stdout:write(text)
   if wrote then return nil end
   losing.why = losing.why or tostring(why)
   return why
@@ -85,7 +85,7 @@ end
 --- `line` where the logger says: stdout, or stderr, where a lost line is no lost result.
 local function put(line: string): Failure?
   if logger.said_to == Fs.stdout then return written(line .. "\n") end
-  local wrote, why = Fs.put(logger.said_to, line .. "\n")
+  local wrote, why = logger.said_to:write(line .. "\n")
   if not wrote then return why end
   return nil
 end
@@ -128,7 +128,7 @@ end
 --- took (`fix: 3 Teal files, 0 fixed, 12 ms`), or why it found nothing.
 --- False and why when the write fails, as [`Log.Logger.say`] returns.
 function logger.summary(verb: string, detail: string): boolean, string
-  local wrote, why = Fs.put(Fs.stderr, verb .. ": " .. TerminalText.lines(detail) .. "\n")
+  local wrote, why = Fs.stderr:write(verb .. ": " .. TerminalText.lines(detail) .. "\n")
   if not wrote then return false, tostring(why) end
   return true, ""
 end

@@ -65,6 +65,7 @@ local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local Hash = require("cosmic.hash")
 local Log = require("cosmic.log")
+local Stream = require("cosmic.stream")
 local sys = require("cosmic.sys")
 local String = require("cosmic.string")
 
@@ -294,10 +295,9 @@ end
 
 --- `path` opened with `flags`, `mode` for a file it makes: its descriptor,
 --- or nil and why, naming the path.
--- TODO: open through Fs.open_read and Fs.open_write once
--- ci/cosmic-driver.pin names a release whose Fs.open_read returns an
--- Fs.File: bin/zig runs this module on the pinned release, whose
--- Fs.open_read returns an integer.
+-- TODO: read, write and sync through an Fs.File, here and in what calls
+-- this, once ci/cosmic-driver.pin names a release whose Fs.File has write:
+-- bin/zig runs this module on the pinned release.
 local function opened(path: string, flags: integer, mode: integer): integer?, string
   local fd, why = sys.open(path, flags, mode)
   if fd == nil then return nil, path .. ": " .. why end
@@ -315,21 +315,21 @@ local function write_synced(path: string, data: string,
   if fd == nil then
     return false, trouble
   end
-  local put, put_why = Fs.put(fd, data)
+  local put, put_why = Stream.to_fd(fd):write(data)
   local ok, failure = put == true, if put then "" else tostring(put_why) end
   if ok then
     -- Its failure names the path already; the rest are prefixed below.
     local moded, mode_trouble = Fs.chmod(path, mode)
     if not moded then
-      local _, _ = Fs.close(fd)
+      local _, _ = sys.close(fd)
       return false, tostring(mode_trouble)
     end
-    local fsync_ok, fsync_why = Fs.fsync(fd)
-    ok, failure = fsync_ok == true, if fsync_ok then "" else tostring(fsync_why) end
+    local fsync_ok, fsync_why = sys.fsync(fd)
+    ok, failure = fsync_ok == true, if fsync_ok then "" else fsync_why end
   end
-  local closed, close_trouble = Fs.close(fd)
+  local closed, close_trouble = sys.close(fd)
   if ok and not closed then
-    ok, failure = false, tostring(close_trouble)
+    ok, failure = false, close_trouble
   end
   if not ok then
     return false, path .. ": " .. failure
@@ -343,10 +343,10 @@ local function sync_dir(path: string): boolean, string
   if fd == nil then
     return false, trouble
   end
-  local synced, sync_why = Fs.fsync(fd)
-  local closed, close_why = Fs.close(fd)
-  if not synced then return false, path .. ": " .. tostring(sync_why) end
-  if not closed then return false, path .. ": " .. tostring(close_why) end
+  local synced, sync_why = sys.fsync(fd)
+  local closed, close_why = sys.close(fd)
+  if not synced then return false, path .. ": " .. sync_why end
+  if not closed then return false, path .. ": " .. close_why end
   return true, ""
 end
 
@@ -660,7 +660,7 @@ function Patch.main(argv: {string}): integer
     end
     lines[#lines + 1] = name .. "\t" .. dir .. "\n"
   end
-  local put, put_trouble = Fs.put(Fs.stdout, table.concat(lines))
+  local put, put_trouble = Stream.to_fd(1):write(table.concat(lines))
   if not put then
     log:complain(tostring(put_trouble))
     return 1

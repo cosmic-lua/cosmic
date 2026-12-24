@@ -11,6 +11,7 @@
 --- The review comes between the two: run the first form before it.
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
+local Descriptor = require("ci.descriptor")
 local Env = require("cosmic.env")
 local Failures = require("ci.failures")
 local Flags = require("cosmic.flags")
@@ -227,7 +228,7 @@ end
 function HandOver.command(got: Flags.Parsed, context?: HandOver.Context): integer
   local title, file = got.values["--title"], got.values["--body"]
   if #got.words > 0 or (title == nil) ~= (file == nil) or (title == nil and got.set["--draft"] == true) then
-    local _, _ = Fs.put(Fs.stderr, "driver.tl hand-over: takes --title and --body together, with or without --draft, or no option\n")
+    local _, _ = Descriptor.put(Descriptor.stderr, "driver.tl hand-over: takes --title and --body together, with or without --draft, or no option\n")
     return 2
   end
   local passed, said = pcall(function(): string
@@ -244,7 +245,7 @@ function HandOver.command(got: Flags.Parsed, context?: HandOver.Context): intege
       logs = assert(Fs.mkdtemp("hand-over")),
     }, request)
   end)
-  local _, _ = Fs.put(if passed then Fs.stdout else Fs.stderr end, "hand-over: " .. tostring(said) .. "\n")
+  local _, _ = Descriptor.put(if passed then Descriptor.stdout else Descriptor.stderr end, "hand-over: " .. tostring(said) .. "\n")
   return if passed then 0 else 1 end
 end
 

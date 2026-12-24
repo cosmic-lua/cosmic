@@ -55,8 +55,6 @@ local record Env
     "COSMIC_TEST_OBSERVED"
     --- "1" starts no test after the first failure.
     "COSMIC_TEST_BAIL"
-    --- "0" has a bench run keep no round in the results store: `--against` sets it for the children it times.
-    "COSMIC_TEST_BENCH_KEEP"
     --- Seconds from a run's start after which it starts no test (`--deadline`).
     "COSMIC_TEST_DEADLINE"
     --- "1" shows where the checker's conclusion from a test is false.
@@ -68,16 +66,12 @@ local record Env
     --- For a test of the runner alone: "1" holds a project that is not cosmic's own tree to the check
     --- that a test entering processor-selected code declares `cpu_features`.
     "COSMIC_TEST_DISPATCH_CHECK"
-    --- "1" accepts verdicts from a host with another kernel.
-    "COSMIC_TEST_FOREIGN_KERNEL"
     --- For a test of the runner alone: stands in for the harness epoch.
     "COSMIC_TEST_HARNESS_EPOCH"
     --- For a test of the runner alone: salts the harness's digest.
     "COSMIC_TEST_HARNESS_SALT"
     --- The module a held run was handed.
     "COSMIC_TEST_HELD"
-    --- For a test of the runner alone: stands in for an edit to a checked run's hooks.
-    "COSMIC_TEST_HOOKS_SALT"
     --- How the run that started this one keyed the program it runs, so this run need not read it again.
     "COSMIC_TEST_LAUNCHER"
     --- The CI leg's name.

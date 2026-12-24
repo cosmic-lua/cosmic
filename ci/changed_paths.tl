@@ -24,6 +24,7 @@
 --- again by its record.sh).
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
+local Descriptor = require("ci.descriptor")
 local Env = require("cosmic.env")
 local Fs = require("cosmic.fs")
 local String = require("cosmic.string")
@@ -84,7 +85,7 @@ end
 function ChangedPaths.changed_paths(env: {string:string}, step: StepEnv.Step, git: ChangedPaths.Git): integer
   local out = env["OUT"]
   if out == nil or out == "" then
-    local _, _ = Fs.put(Fs.stderr, "changed-paths: OUT names the file to write the paths to\n")
+    local _, _ = Descriptor.put(Descriptor.stderr, "changed-paths: OUT names the file to write the paths to\n")
     return 2
   end
   -- A stale list must not outlive a refusal: a later step reads OUT.
@@ -97,7 +98,7 @@ function ChangedPaths.changed_paths(env: {string:string}, step: StepEnv.Step, gi
   local wait: integer?
   if limit ~= nil then wait, why = whole(env, "FETCH_SECONDS", 60) end
   if limit == nil or wait == nil then
-    local _, _ = Fs.put(Fs.stderr, "changed-paths: " .. why .. "\n")
+    local _, _ = Descriptor.put(Descriptor.stderr, "changed-paths: " .. why .. "\n")
     return 2
   end
   local base = env["BASE"] or ""

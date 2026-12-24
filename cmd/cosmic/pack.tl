@@ -350,7 +350,7 @@ local function run_parsed(parsed: Flags.Parsed): integer
     -- Standard output holds the binary where -o is "-".
     for _, line in ipairs(lines) do
       if out == "-" then
-        local _, _ = Fs.put(Fs.stderr, line .. "\n")
+        local _, _ = Fs.stderr:write(line .. "\n")
       else
         log:say(line)
       end

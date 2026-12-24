@@ -117,19 +117,19 @@ local function test_each_edit_type_checks_in_its_file()
       table.concat(found, "; "))
 end
 
---- The check sees an edit that does not type-check: the fix marker's edit with a wrong argument to [`Fs.put`], and the
+--- The check sees an edit that does not type-check: the fix marker's edit with a wrong argument to `Fs.stdout:write`, and the
 --- same edit in a file that does not require [`cosmic.fs`].
 local function test_an_edit_that_does_not_type_check_is_seen()
   local path = TreeMarkers.fix_marker.path
   local text = assert(Fs.read(path))
   local wrong: TreeMarkers.Edit = {
     path = path,
-    inserts = { { marker = TreeMarkers.fix_run, lines = { "  local _, _ = Fs.put(Fs.stdout, 42)" } } },
+    inserts = { { marker = TreeMarkers.fix_run, lines = { "  local _, _ = Fs.stdout:write(42)" } } },
   }
   local edited = assert(TreeMarkers.applied(text, wrong))
   local build = build_of({ [path] = text })
   local after = added(build, path, text, edited)
-  assert(#after > 0, "an edit that gives Fs.put a number type-checked clean")
+  assert(#after > 0, "an edit that gives Fs.stdout:write a number type-checked clean")
   local bare = "local record fix\n  record Asked\n    argv: {string}\n  end\nend\n" .. TreeMarkers.fix_run.line ..
     "\n  return if checking then #asked.argv else 0 end\nend\nfunction fix.run(asked: fix.Asked): integer\n" ..
     "  return collected(asked, false)\nend\nreturn fix\n"

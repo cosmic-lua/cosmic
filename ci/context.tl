@@ -1,3 +1,4 @@
+local Descriptor = require("ci.descriptor")
 local Fs = require("cosmic.fs")
 local Seams = require("ci.seams")
 local StepEnv = require("ci.step_env")
@@ -125,7 +126,7 @@ function Context.summarize(text: string): boolean
   local env: {string:string} = { GITHUB_STEP_SUMMARY = seams.env_get("GITHUB_STEP_SUMMARY") or "" }
   assert(StepEnv.summary(env, text, function(unpaged: string)
     paged = false
-    assert(seams.fs_put(Fs.stdout, unpaged))
+    assert(seams.fs_put(Descriptor.stdout, unpaged))
   end))
   return paged
 end

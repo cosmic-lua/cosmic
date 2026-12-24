@@ -157,7 +157,7 @@ local function report(opts: ServeOptions?, trouble: string)
     on_error(trouble)
     return
   end
-  local _, _ = Fs.put(Fs.stderr, "passage: " .. trouble .. "\n")
+  local _, _ = Fs.stderr:write("passage: " .. trouble .. "\n")
 end
 
 --- The next `count` bytes of the opening line of `from`, or nil and why
