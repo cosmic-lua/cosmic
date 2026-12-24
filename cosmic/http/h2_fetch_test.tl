@@ -2,6 +2,7 @@
 --- [`Server.serve`], in the clear (prior knowledge) and over TLS that
 --- chose `h2` by ALPN.
 
+local Bench = require("cosmic.bench")
 local Clock = require("cosmic.clock")
 local Testing = require("cosmic.clock.testing")
 local Codec = require("cosmic.codec")
@@ -1007,3 +1008,24 @@ local function test_a_killed_request_holds_no_run()
   end)
   assert(n == 1, tostring(n))
 end
+
+--- One request after another on a kept HTTP/2 connection, each with `sent` bytes of body and an answer of `answered`,
+--- the server in the client's own process.
+local function exchanges(b: Bench.B, sent: integer, answered: integer)
+  local body, answer = ("s"):rep(sent), ("a"):rep(answered)
+  local n = b.n
+  b.bytes = sent + answered
+  local said = serving(function(req: Server.Request): Server.Reply
+    assert(#assert(Stream.read_all(req.body)) == sent)
+    return { status = 200, body = answer }
+  end, function(base: string)
+    for _ = 1, n do
+      assert(#assert(Http.request("POST", base .. "/", { body = body, timeout_ns = TIMEOUT, version = "2" })).body == answered)
+    end
+  end)
+  assert(#said == 0, table.concat(said, "\n"))
+end
+
+local function bench_send_1_mib(b: Bench.B) exchanges(b, 1 << 20, 0) end
+local function bench_receive_1_mib(b: Bench.B) exchanges(b, 0, 1 << 20) end
+local function bench_send_and_receive_100_bytes(b: Bench.B) exchanges(b, 100, 100) end
