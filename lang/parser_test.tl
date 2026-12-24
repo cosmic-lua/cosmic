@@ -336,8 +336,10 @@ end
 -- places where a token decides what follows
 
 local function test_a_call_opens_on_its_line()
-  -- A `(` that begins a line after what Lua would call is refused; after a keyword it begins a statement.
+  -- A `(` that begins a line after what Lua would call is refused (`call_on_new_line`); after a keyword or a `;` it begins a statement.
   same(tree("do\n(g)()\nend"), "(Do (Block [(CallStat (Call (Paren (Name \"g\"))))]))", "newline")
+  same(tree("local x = f();\n(g)()"),
+    "(Local \"local\" [(Binding \"x\")] _ [(Call (Name \"f\"))]) (CallStat (Call (Paren (Name \"g\"))))", "a semicolon")
   same(tree("local x = f()(g)"),
     "(Local \"local\" [(Binding \"x\")] _ [(Call (Call (Name \"f\")) [(Name \"g\")])])", "same line")
 end

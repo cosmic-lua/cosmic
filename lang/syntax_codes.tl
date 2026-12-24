@@ -380,8 +380,8 @@ SyntaxCodes.parser = {
   },
   {
     code = "call_on_new_line", rule = LEFT_OUT,
-    why = "after a name, a call or a `)`, Lua reads a `(` on the next line as a call of it, where the line looks like a statement",
-    fix = "for the call, write the `(` on the line where `<value>` ends; for a statement, give the value in the parentheses a name on the line above and begin with the name",
+    why = "Lua reads a `(` that begins a line after a name, a call or a `)` as a call of it, where the line looks like a statement of its own",
+    fix = "for the call, write the `(` on the line where `<value>` ends; for a statement of its own, end the one before it with `;`",
   },
   {
     code = "variadic_type", rule = LEFT_OUT,
