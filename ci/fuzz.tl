@@ -58,8 +58,8 @@ local chunk <const> = 65536
 local property_seconds <const> = "120"
 --- Seconds after which no property starts (COSMIC_TEST_DEADLINE): 334 properties of 120 seconds, four or
 --- five at a time, take about two and a half hours.
-local deadline_seconds <const> = "10200"
---- When the run is ended whatever it does. fuzz.yml's job has 200 min, of which the build takes 6 to 18.
+local deadline_seconds <const> = "9900"
+--- When the run is ended whatever it does. fuzz.yml's job has 210 min, of which the build takes 6 to 18.
 local limit_ns <const> = Clock.minutes(180)
 --- What the run then has to end its workers and say what failed until there.
 local grace_ns <const> = Clock.minutes(1)
@@ -165,8 +165,8 @@ local slow_prefix <const> = "test: slow: "
 local stopped_prefix <const> = "test: fuzz: "
 local slow_lines <const> = 60
 local running_prefix <const> = "test: running "
---- The longest a line is read here: one that names what stopped drawing is long.
-local scan_cut <const> = 1000
+--- The longest a line is read here: the one that says what each property drew names over 300.
+local scan_cut <const> = 65536
 
 --- The slow tests' lines, the one that names what stopped drawing and the last that said
 --- how far the run was, of the output that

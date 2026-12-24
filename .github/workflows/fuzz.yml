@@ -86,7 +86,7 @@
       # 46282733077) built for 18 min and were cancelled at 60 while still
       # fuzzing; the restored cache cuts the build to about 6. The fuzz step ends
       # by itself after 181 at most (ci/fuzz.tl), so its log and summary are kept.
-      "timeout-minutes": 200,
+      "timeout-minutes": 210,
       defaults: {
         run: {"working-directory": "ci", shell: "leg-shell {0}"},
       },
