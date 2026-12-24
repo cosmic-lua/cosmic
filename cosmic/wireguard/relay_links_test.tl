@@ -131,26 +131,42 @@ local function mute(listener: Net.Listener, count: function()): function(string,
   end
 end
 
---- Only a handshake that goes unanswered says that a WebSocket is dead: a keepalive is never answered.
+--- Only a handshake that goes unanswered says that a WebSocket is dead: a keepalive is never answered, and a
+--- handshake given up long ago says nothing.
 local function test_a_dead_web_socket_is_opened_again_and_a_quiet_one_is_kept()
+  local record Case
+    what: string
+    kind: integer
+    size: integer
+    --- How long after one datagram the next goes, and the longest between two tries of one handshake.
+    apart_ms: integer
+    tries_ms: integer
+    again: boolean
+  end
+  local cases: {Case} = {
+    { what = "keepalives", kind = 4, size = 32, apart_ms = 20, tries_ms = 60000, again = false },
+    { what = "handshakes far apart", kind = 1, size = 148, apart_ms = 100, tries_ms = 1, again = false },
+    { what = "tries of one handshake", kind = 1, size = 148, apart_ms = 20, tries_ms = 60000, again = true },
+  }
   Poll.run(function()
     local listener <close> = assert(Net.listen(Net.tcp("127.0.0.1", 0)))
-    for _, case in ipairs({ { kind = 4, size = 32, again = false }, { kind = 1, size = 148, again = true } }) do
+    for _, case in ipairs(cases) do
       local opened = 0
       local links = assert(RelayLinks.new({ url = "wss://relay.example/", token = TOKEN,
         web_socket = mute(listener, function() opened = opened + 1 end) }, function(_: string, _: string)
         end))
-      links.silence_ns = Clock.ms(50)
+      links.silence_ns, links.tries_ns = Clock.ms(50), Clock.ms(case.tries_ms)
       assert(links:open({ "192.0.2.1:1" }))
+      assert(not links:send("192.0.2.1:1", ("x"):rep(Relay.DATAGRAM_MOST + 1)))
       local task = Poll.spawn(function() links:keep(links.lines["192.0.2.1:1"]!) end)
       local datagram = string.pack("<I4", case.kind) .. ("x"):rep(case.size - 4)
       local until_ns = Clock.monotonic_ns() + (if case.again then WAIT else Clock.ms(1500) end)
       while opened < 2 and Clock.monotonic_ns() < until_ns do
         local _ = links:send("192.0.2.1:1", datagram)
-        local _, _ = Clock.sleep(Clock.ms(20))
+        local _, _ = Clock.sleep(Clock.ms(case.apart_ms))
       end
       task:cancel()
-      assert((opened > 1) == case.again, tostring(case.kind) .. ": opened " .. tostring(opened))
+      assert((opened > 1) == case.again, case.what .. ": opened " .. tostring(opened))
     end
   end)
 end
