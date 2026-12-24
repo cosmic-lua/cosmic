@@ -1,6 +1,6 @@
 --- `cosmic compile [--errors] [--root dir] [-o dir] file.tl...`: the Lua
 --- source of each `.tl` file, one text per file, written by this binary's
---- own new checker for the tree's Lua, as it writes the tree's own modules. It reads the files named and the
+--- own checker for the tree's Lua, as it writes the tree's own modules. It reads the files named and the
 --- `cosmic.*` modules the binary carries, never the tree around them, so
 --- any release runs it in any directory. One file's Lua goes to standard
 --- output; several need `-o dir`, which gets `<name>.lua` for each (two

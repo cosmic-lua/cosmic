@@ -2,7 +2,7 @@
 --- its markers and written as Lua and bytecode by [`internal.build.driver`] and [`lang.codegen`]. [`Pipeline.generate`] gives what
 --- [`internal.build.importer`] asks of a compile. The rows of a parse are [`internal.build.parse_derive`]'s.
 ---
---- THE PROGRAM is every module of the staged tree (the `inputs` of the working database), in the new grammar, set up as the
+--- THE PROGRAM is every module of the staged tree (the `inputs` of the working database), in cosmic's grammar, set up as the
 --- pins are measured ([`internal.build.tree_program`]); the `cosmic.*` modules the tree does
 --- not hold (a project's `require` of the standard library) are the binary's own, each its stub or its source, and the
 --- bindings of C are typed from the declarations the build writes of the headers ([`cosmic.sys`], the raw process and socket

@@ -1,6 +1,6 @@
 --- Tests of [`lang.check`]: a case for each code it reports, with the place, message and fix; programs that stand;
---- the types of names; and the programs the fork accepts that internal/build/teal_test.tl pins and the checker refuses, as
---- the questions of expressions they are.
+--- the types of names; and programs stock Teal accepts and the checker refuses, as the questions of expressions
+--- they are.
 local Array = require("cosmic.array")
 local Check = require("lang.check")
 local Codes = require("lang.check_codes")

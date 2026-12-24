@@ -215,7 +215,7 @@ end
   end
 end
 
---- A script in the new grammar (`mut`) is compiled by the checker, and the modules it requires are read from its syntax
+--- A script in cosmic's grammar (`mut`) is compiled by the checker, and the modules it requires are read from its syntax
 --- tree: the closure is sealed from them.
 local NEW_SCRIPT <const> = [[
 local Json = require("cosmic.json")
@@ -231,7 +231,7 @@ return function(args: {string}): integer
 end
 ]]
 
-local function test_closure_takes_the_requires_of_a_script_in_the_new_grammar_from_the_new_checker(tmp: string)
+local function test_closure_takes_the_requires_of_a_script_in_the_grammar_from_the_checker(tmp: string)
   assert(Fs.write(tmp .. "/new.tl", NEW_SCRIPT))
   searchable.share(tmp .. "/new.tl")
   local program = (assert(Proc.executable()))

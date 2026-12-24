@@ -176,6 +176,25 @@ local function test_boot_into_hands_on_the_lock_it_holds(tmp: string)
     assert(Fs.read(root .. "/bin/handed")))
 end
 
+--- A boot for a `cosmic test` of named files is told to leave the tests uncompiled; one for any other line, which may
+--- read the whole tree, is told nothing, whatever this process was told.
+local function test_a_boot_for_named_tests_leaves_the_tests_out(tmp: string)
+  local root = tmp .. "/tree"
+  assert(Fs.mkdirs(root .. "/bin"))
+  local probe = assert(Fake.build(tmp .. "/fake", "internal.build.tool_fake"))
+  assert(Fake.place(probe, root .. "/bin/zig", assert(Json.encode_any({ tests = root .. "/bin/told", code = 1 }))))
+  for line, told in pairs({ ["test cosmic/url_test.tl"] = "[0]\n", ["test --all ./cosmic/url_test.tl:test_x"] = "[0]\n",
+      ["test"] = "[]\n", ["test cosmic/"] = "[]\n", ["check cosmic/url_test.tl"] = "[]\n",
+      ["fix cosmic/url_test.tl"] = "[]\n" }) do
+    local argv: mut {string} = {}
+    for word in line:gmatch("%S+") do
+      argv[#argv + 1] = word
+    end
+    local _ = reboot.boot_into(root, argv, { COSMIC_BOOT_TESTS = "0" })
+    assert(assert(Fs.read(root .. "/bin/told")) == told, line)
+  end
+end
+
 --- After a boot, the tool it wrote is what runs the command again; one
 --- that is not there is reported rather than silently skipped.
 local function test_boot_into_enters_the_booted_tool(tmp: string)

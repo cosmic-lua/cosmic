@@ -49,7 +49,7 @@ local function test_the_globals_are_the_prelude_and_the_library_less_what_the_ru
   for _, name in ipairs(withheld.globals) do
     assert(globals[name] == nil, name .. " is a global")
   end
-  -- `userdata` marks a record in the new grammar and is no type, and the prelude declares no `interface`
+  -- `userdata` marks a record in cosmic's grammar and is no type, and the prelude declares no `interface`
   assert(globals["userdata"] == nil and globals["interface"] == nil)
 end
 

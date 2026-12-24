@@ -136,7 +136,7 @@ local class Ends is Stream.Duplex
       local data, why, errno = raw.recv(self.socket:fd(), math.min(max_bytes or CHUNK, CHUNK))
       if data == "" then return false end
       if data ~= nil then return data end
-      if errno ~= raw.EAGAIN then return nil, Failure.of_words(why) end
+      if errno ~= raw.EAGAIN then return nil, Failure.broken(errno, why) end
       local ready, failure = Poll.readable(self.socket:fd(), self.limit)
       if not ready then return nil, failure end
     end
@@ -153,7 +153,7 @@ local class Ends is Stream.Duplex
       if sent ~= nil then
         from = from + sent
       elseif errno ~= raw.EAGAIN then
-        return nil, Failure.of_words(why)
+        return nil, Failure.broken(errno, why)
       else
         local left: integer? = if deadline ~= nil then math.max(deadline - Clock.monotonic_ns(), 0) else nil end
         local ready, failure = Poll.writable(self.socket:fd(), left)

@@ -960,6 +960,21 @@ refusals and writes the tool. a run of a refused file fails. a boot
 under `COSMIC_BOOT_WHOLE=1`, as each CI job's is, writes no tool from a
 tree with any refused file.
 
+a run of named test files (`cosmic test x_test.tl`) compiles less of a
+tree whose compiler moved, since half of the tree is its tests. the boot
+leaves the tests out (`COSMIC_BOOT_TESTS=0`), and writes the tool a boot
+of the whole tree writes, byte for byte, since the tool carries no test.
+the run then compiles the tests it was named, and leaves the others out
+where more than [`internal.build.importer.few`] of them wait. it has
+every module that is no test, since what the tool carries and the tree
+lacks counts as a library's. both keep a test that a link names, so that
+the link is written as in the whole tree. nothing takes either for the
+whole tree. a part is written to `cosmic.part.db`, whose `meta` row
+`part` counts what it lacks, and the writer refuses it as `cosmic.db`.
+it leaves no run stamp. so the next run that needs the whole tree
+compiles the rest. `check` and `fix` always compile the whole tree,
+since they say which files the new checker refuses.
+
 semantic identities keep different kinds of reuse separate:
 
 - the compile identity ([`internal.build.code_identity`]) holds the
@@ -1435,7 +1450,7 @@ it:
 the Lua standard library's declarations are not in the checker. they
 are [`lang/stdlib.d.tl`], the typing the checker takes without proof.
 [`lang/prelude.d.tl`] holds the names of the language itself (`any`,
-`thread`, `userdata`). both are written in the new grammar from tl's
+`thread`, `userdata`). both are written in cosmic's grammar from tl's
 declarations. the tl license travels in the bill of materials, as
 [`internal/build/bom/tl.pin`]. auditing or changing one is an edit of that file
 and touches no checker logic. the binary carries both as rows of
@@ -2284,6 +2299,7 @@ with the status `proposed`.
 [`internal.build.compile_reads`]: ../internal/build/compile_reads.tl
 [`internal.build.computes`]: ../internal/build/computes.tl
 [`internal.build.identity.apart_from_tool`]: ../internal/build/identity.tl
+[`internal.build.importer.few`]: ../internal/build/importer.tl
 [`internal.build.pipeline`]: ../internal/build/pipeline.tl
 [`internal.build.refusals.uncarried_only`]: ../internal/build/refusals.tl
 [`internal.cosmic.compiled`]: ../internal/cosmic/compiled.d.tl

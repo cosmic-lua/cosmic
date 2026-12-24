@@ -1,5 +1,6 @@
 --- The lookup of what a query names: exact names, near names and the words of a search of [`cosmic.doc`]. Use [`cosmic.doc`]; apart from it only to keep that module smaller.
 
+local type Failure = require("cosmic.failure")
 local Sqlite = require("cosmic.sqlite")
 local String = require("cosmic.string")
 local Distance = require("internal.cosmic.distance")
@@ -77,14 +78,14 @@ end
 --- of the rows. A usage or example line is matched without the program's name it opens with, which every one
 --- holds. A command `found` already holds is not repeated.
 local function by_help(view: View, query: string,
-                       found: {Entry}): {Entry}?, string
+                       found: {Entry}): ({Entry}) | (nil, Failure)
   local wanted: mut {string} = {}
   for quoted in (fts_query(query) .. " "):gmatch('"([^"]*)" ') do
     local phrase = tokens_of(quoted)
     if phrase ~= "  " then wanted[#wanted + 1] = phrase end
   end
   if #wanted == 0 then
-    return {}, ""
+    return {}
   end
   local commands: mut {string: Command} = {}
   local names: mut {string} = {}
@@ -96,7 +97,7 @@ local function by_help(view: View, query: string,
   end
   table.sort(names)
   local fields, trouble = across(view,
-    function(db: Sqlite.Handle, public: boolean): {Entry}?, string
+    function(db: Sqlite.Handle, public: boolean): ({Entry}) | (nil, Failure)
       return named_all(db, public, names)
     end, entry_module)
   if fields == nil then
@@ -158,11 +159,11 @@ local function by_help(view: View, query: string,
   for _, entry in ipairs(after) do
     first[#first + 1] = entry
   end
-  return first, ""
+  return first
 end
 
 --- Whether some database of `view` documents `word`, in any form the index stems alike ("reads" for "reading").
-local function documented_word(view: View, word: string): boolean?, string
+local function documented_word(view: View, word: string): (boolean) | (nil, Failure)
   for _, db in ipairs(view.databases) do
     local documented, documented_trouble = has_docs(db)
     if documented == nil then
@@ -172,14 +173,14 @@ local function documented_word(view: View, word: string): boolean?, string
       local rows, trouble = db:rows("SELECT 1 FROM docs_fts WHERE docs_fts MATCH ?1 LIMIT 1",
         { text('"' .. word .. '"') })
       if rows == nil then
-        return nil, tostring(trouble)
+        return nil, trouble
       end
       if #rows > 0 then
-        return true, ""
+        return true
       end
     end
   end
-  return false, ""
+  return false
 end
 
 --- The word of the documentation a mistyped `word` most likely meant, or "" when none is within reach
@@ -189,26 +190,26 @@ end
 --- requires ([`STOP_WORDS`]) is never returned, and a database written before it listed its words offers none. The
 --- words are those of every row, a public source's private rows among them: a word only those hold is searched
 --- for and finds nothing, and none of them is shown.
-local function nearest_word(view: View, word: string): string?, string
+local function nearest_word(view: View, word: string): (string) | (nil, Failure)
   local lower = word:lower()
   local reach = Distance.reach(lower)
   -- A word of three letters is one edit from too many others for the nearest to be the one meant.
   if reach == 0 or #lower < 4 then
-    return "", ""
+    return ""
   end
   local carried: mut {string: integer} = {}
   for _, db in ipairs(view.databases) do
     local listed, listed_trouble = db:rows(
       "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'docs_words'")
     if listed == nil then
-      return nil, tostring(listed_trouble)
+      return nil, listed_trouble
     end
     if #listed > 0 then
       local rows, trouble = db:rows(
         "SELECT word, rows FROM docs_words WHERE length(word) BETWEEN ?1 AND ?2",
         { { integer = #lower - reach }, { integer = #lower + reach } })
       if rows == nil then
-        return nil, tostring(trouble)
+        return nil, trouble
       end
       for _, row in ipairs(rows) do
         local listed_word = row:text(1)
@@ -226,13 +227,13 @@ local function nearest_word(view: View, word: string): string?, string
       end
     end
   end
-  return best, ""
+  return best
 end
 
 --- `query` with each word no documentation holds taken for the nearest word one does ([`nearest_word`]), or ""
 --- when no word of it changes. Only a word of letters is respelled: a name with a digit or an underscore is
 --- code, which is looked up as written.
-local function respelled(view: View, query: string): string?, string
+local function respelled(view: View, query: string): (string) | (nil, Failure)
   local words: mut {string} = {}
   local changed = false
   for _, word in ipairs(query_words(query)) do
@@ -255,7 +256,7 @@ local function respelled(view: View, query: string): string?, string
     end
     words[#words + 1] = kept
   end
-  return if changed then table.concat(words, " ") else "" end, ""
+  return if changed then table.concat(words, " ") else "" end
 end
 
 --- What `query` names, across `databases`, by the first rule that
@@ -276,7 +277,7 @@ end
 --- - Where nothing carries them, what the words a misspelling of them meant
 ---   name or are documented by (see [`respelled`]), then the rows that carry
 ---   some of them.
-function Resolve.lookup_names(view: View, query: string, as_respelled?: boolean): Lookup?, string
+function Resolve.lookup_names(view: View, query: string, as_respelled?: boolean): (Lookup) | (nil, Failure)
   -- A bare lowercase name (`command-line` for a guide) that ends a public module's name is that
   -- module (`json` is `cosmic.json`, not the internal record `json`);
   -- the symbols it names exactly follow the module (`string` is
@@ -284,7 +285,7 @@ function Resolve.lookup_names(view: View, query: string, as_respelled?: boolean)
   local modules: {Entry} = {}
   if query:match("^%l[%w_%-]*$") ~= nil then
     local found_modules, modules_trouble = across(view,
-      function(db: Sqlite.Handle, public: boolean): {Entry}?, string
+      function(db: Sqlite.Handle, public: boolean): ({Entry}) | (nil, Failure)
         return modules_ending(db, public, query)
       end, entry_module)
     if found_modules == nil then
@@ -293,7 +294,7 @@ function Resolve.lookup_names(view: View, query: string, as_respelled?: boolean)
     modules = found_modules
   end
   local exact, exact_trouble = across(view,
-    function(db: Sqlite.Handle, public: boolean): {Entry}?, string
+    function(db: Sqlite.Handle, public: boolean): ({Entry}) | (nil, Failure)
       return named(db, public, query)
     end, entry_module)
   if exact == nil then
@@ -358,7 +359,7 @@ function Resolve.lookup_names(view: View, query: string, as_respelled?: boolean)
     local found = lookup(answers, true, #answers)
     found.verb = verb
     found.modules = module_count
-    return found, ""
+    return found
   end
   if #exact > 0 then
     local named_count = #exact
@@ -372,7 +373,7 @@ function Resolve.lookup_names(view: View, query: string, as_respelled?: boolean)
     end
     if raw then
       local wrapping, wrapping_trouble = across(view,
-        function(db: Sqlite.Handle, public: boolean): {Entry}?, string
+        function(db: Sqlite.Handle, public: boolean): ({Entry}) | (nil, Failure)
           return stand_ins(db, public, query)
         end, entry_module)
       if wrapping == nil then
@@ -402,12 +403,12 @@ function Resolve.lookup_names(view: View, query: string, as_respelled?: boolean)
     if not counted then
       return nil, count_trouble
     end
-    return lookup(answers, true, named_count), ""
+    return lookup(answers, true, named_count)
   end
   -- A field of a withheld global resolves to what replaces it, before a search offers another module's member of the same name.
   local gone = Members.removed_by(query)
   if gone ~= nil then
-    return lookup({ gone }, true, 1), ""
+    return lookup({ gone }, true, 1)
   end
   -- A module the index lists is always found, though it has no row
   -- of its own to name it.
@@ -422,7 +423,7 @@ function Resolve.lookup_names(view: View, query: string, as_respelled?: boolean)
       if not counted then
         return nil, count_trouble
       end
-      return lookup(held, true, #held), ""
+      return lookup(held, true, #held)
     end
   end
   local through, through_trouble = Members.in_full(view, query)
@@ -441,13 +442,13 @@ function Resolve.lookup_names(view: View, query: string, as_respelled?: boolean)
     if not counted then
       return nil, count_trouble
     end
-    return lookup(through, true, #through), ""
+    return lookup(through, true, #through)
   end
   local found: mut {Entry} = {}
   local qualifier, name = query:match("^([%w_]+)[.:]([%w_]+)$")
   if qualifier ~= nil and name ~= nil then
     local near, near_trouble = across(view,
-      function(db: Sqlite.Handle, public: boolean): {Entry}?, string
+      function(db: Sqlite.Handle, public: boolean): ({Entry}) | (nil, Failure)
         return scoped(db, public, qualifier, name)
       end, entry_module)
     if near == nil then
@@ -457,7 +458,7 @@ function Resolve.lookup_names(view: View, query: string, as_respelled?: boolean)
   end
   if #found == 0 then
     local searched_found, search_trouble = across(view,
-      function(db: Sqlite.Handle, public: boolean): {Entry}?, string
+      function(db: Sqlite.Handle, public: boolean): ({Entry}) | (nil, Failure)
         return searched(db, public, query)
       end, entry_module)
     if searched_found == nil then
@@ -496,13 +497,13 @@ function Resolve.lookup_names(view: View, query: string, as_respelled?: boolean)
         end
         if #meant > 0 then
           meant.respelled = again
-          return meant, ""
+          return meant
         end
       end
     end
     if #found == 0 then
       local near, near_trouble = across(view,
-        function(db: Sqlite.Handle, public: boolean): {Entry}?, string
+        function(db: Sqlite.Handle, public: boolean): ({Entry}) | (nil, Failure)
           return closest(db, public, query)
         end, entry_module)
       if near == nil then
@@ -517,14 +518,14 @@ function Resolve.lookup_names(view: View, query: string, as_respelled?: boolean)
       if not counted then
         return nil, count_trouble
       end
-      return lookup(nearest, false, 0, #nearest > 0), ""
+      return lookup(nearest, false, 0, #nearest > 0)
     end
   end
   local counted, count_trouble = effective_counts(view, found)
   if not counted then
     return nil, count_trouble
   end
-  return lookup(found, false, 0), ""
+  return lookup(found, false, 0)
 end
 
 return Resolve

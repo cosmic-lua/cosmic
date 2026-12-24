@@ -315,7 +315,7 @@ function cache_places.list(root: string, environment?: {string:string}): Found
   if own ~= nil and (there(own) or has_aside(own)) then
     local layout = build_paths.under(own)
     local files: mut {string} = {}
-    for _, path in ipairs({ layout.working, layout.projection, layout.carried, layout.docs_check, layout.translate_check,
+    for _, path in ipairs({ layout.working, layout.projection, layout.part, layout.carried, layout.docs_check, layout.translate_check,
         layout.uses }) do
       if there(path) then files[#files + 1] = path end
     end

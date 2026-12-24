@@ -535,7 +535,7 @@ local class FdReader is Stream.Reader
       end
       if not (opts.nonblocking == true and (errno == sys.EAGAIN or errno == sys.EINTR)) then
         local why = if trouble ~= "" then trouble else "stream: read failed" end
-        local failure = Failure.of_words(why)
+        local failure = Failure.broken(errno, why)
         self.failed = failure
         return nil, failure
       end
@@ -569,9 +569,9 @@ local function file_skip(self: FdReader, n: integer): (true) | (nil, Failure)
     self.failed = failure
     return nil, failure
   end
-  local at, trouble = sys.lseek(self.fd, n, sys.SEEK_CUR)
+  local at, trouble, errno = sys.lseek(self.fd, n, sys.SEEK_CUR)
   if at == nil then
-    local failure = Failure.of_words(trouble)
+    local failure = Failure.broken(errno, trouble)
     self.failed = failure
     return nil, failure
   end
@@ -1222,9 +1222,9 @@ local class ToFdWriter is Stream.FdWriter
       elseif errno == sys.EAGAIN then
         -- A descriptor the caller made non-blocking without saying so:
         -- no room now, which a later write may find.
-        return nil, Failure.of_words(trouble)
+        return nil, Failure.broken(errno, trouble)
       else
-        local failure = Failure.of_words(trouble)
+        local failure = Failure.broken(errno, trouble)
         self.failed = failure
         return nil, failure
       end

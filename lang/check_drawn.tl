@@ -1,9 +1,9 @@
 --- The programs the fork's narrowing fuzz test draws ([`internal.build.check_draws`]), put where the checker can take
---- them: its header and shapes are Teal, and the new grammar has no `goto` label, no `metamethod` keyword, no `T | nil` (it
+--- them: its header and shapes are Teal, and the grammar has no `goto` label, no `metamethod` keyword, no `T | nil` (it
 --- is `T?`), a record whose fields the programs change must declare them `mut`, and it has no record literal that leaves a
 --- field out. The properties that draw them ([`lang.check_flow_fuzz_test`], [`lang.check_total_fuzz_test`]) share this.
 local record Drawn
-  --- The drawn program as the new grammar takes it: the labels `continue`, an array of integers, every field of a record
+  --- The drawn program as the grammar takes it: the labels `continue`, an array of integers, every field of a record
   --- literal given, and the body in a function so that its `return`s are a function's. Nil where the program has not the
   --- header (a cut that took part of it away).
   adapted: function(source: string): string?

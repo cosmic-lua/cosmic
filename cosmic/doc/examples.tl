@@ -1,5 +1,6 @@
 --- The examples a page shows: those a database holds for a symbol, ranked, and their shown source of [`cosmic.doc`]. Use [`cosmic.doc`]; apart from it only to keep that module smaller.
 
+local type Failure = require("cosmic.failure")
 local Sqlite = require("cosmic.sqlite")
 local String = require("cosmic.string")
 local symbols = require("internal.cosmic.symbols")
@@ -102,9 +103,9 @@ end
 --- ranking. `""` finds nothing, since a module's own row has no code of
 --- its own to match.
 function Examples.examples_for(db: Sqlite.Handle, public: boolean, module: string,
-                               symbol: string): {Example}?, string
+                               symbol: string): ({Example}) | (nil, Failure)
   if symbol == "" then
-    return {}, ""
+    return {}
   end
   local rows, trouble = db:rows(
     "SELECT e.name, e.text, e.file, e.line, e.source FROM examples_fts " ..
@@ -115,14 +116,14 @@ function Examples.examples_for(db: Sqlite.Handle, public: boolean, module: strin
       "ORDER BY e.file, e.line",
     { text(module), text(example_phrase(symbol)), text(example_boundary(symbol)) })
   if rows == nil then
-    return nil, tostring(trouble)
+    return nil, trouble
   end
   local out: mut {Example} = {}
   for _, row in ipairs(rows) do
     out[#out + 1] = { name = row:text(1), text = row:text(2), file = row:text(3),
       line = row:integer(4), source = row:text(5) }
   end
-  return out, ""
+  return out
 end
 
 --- How many worked examples a symbol's page shows in full; the rest are

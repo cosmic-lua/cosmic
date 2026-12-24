@@ -130,6 +130,20 @@ local function test_a_system_timeout_is_a_timeout()
   assert(late.kind == "timeout" and late.errno == errno)
 end
 
+--- What ended a stream is no "timeout", whatever its errno: a caller that
+--- reads again after one would read a dead connection for ever.
+local function test_a_broken_stream_is_no_timeout()
+  local errno = 0
+  for n = 1, 200 do
+    if sys.errno_name(n) == "ETIMEDOUT" then errno = n end
+  end
+  assert(errno ~= 0, "no ETIMEDOUT")
+  local dead = Failure.broken(errno, "tls: gone")
+  assert(dead.kind == "system" and dead.errno == errno and tostring(dead) == "tls: gone", dead.kind)
+  local worded = Failure.broken(0, "timed out")
+  assert(worded.kind == "other" and worded.errno == 0, worded.kind)
+end
+
 local function test_within_adds_what_was_being_done_and_keeps_the_cause()
   local timeout = Failure.timeout()
   local within = Failure.within(timeout, "tar: add_file")

@@ -172,7 +172,7 @@ stands on another checkout's pass.
   found. A failure to read, stage or write is status 5. It outranks the
   refusal, which is named all the same.
 
-  The Teal a template compiles to is written in the new grammar
+  The Teal a template compiles to is written in cosmic's grammar
   ([`cosmic.template`]'s `Options`). The examples `cosmic check` compiles
   as shown are compiled as files alone ([`internal.build.example_checks`]).
   `cosmic sandbox --closure` takes a script's requires from its syntax
@@ -1141,7 +1141,7 @@ the full contract.
 - `FUZZ_SECONDS` bounds the seconds a property spends drawing (none by
   default): past them, with 64 inputs drawn, it stops, says how many it
   drew and is held to those. The weekly `fuzz.yml` sets 120, and 60 in its
-  second job, for the properties whose every input costs a tenth of a second or more.
+  second job, and no count: each property draws as many inputs as fit.
   Prefer it to a `max_iters` guessed from a measurement. Where it is set,
   a test's deadline is ten times it (10 s at least) unless `--timeout` or
   `COSMIC_TEST_TIMEOUT` names one, and a deadline named no longer than

@@ -510,17 +510,18 @@ local class Client
     return made
   end
 
-  --- Internal: `trouble`, a failed handshake's why, with what to do
-  --- where it is that the chain leads to no root this client trusts.
-  function explained(self, trouble: string): string
+  --- Internal: what to do about `trouble`, a failed handshake's words,
+  --- where they are that the chain leads to no root this client trusts;
+  --- "" where they are not.
+  function advice(self, trouble: string): string
     if not self.verify or trouble:find("not correctly signed by the trusted CA", 1, true) == nil then
-      return trouble
+      return ""
     end
     if self.every then
-      return trouble .. "; the CA roots this binary carries may not include this peer's: opts.ca or $SSL_CERT_FILE names more " ..
+      return "the CA roots this binary carries may not include this peer's: opts.ca or $SSL_CERT_FILE names more " ..
         "to trust, and `cosmic pack <this program> -o <copy> --refresh cacert` writes a copy with newer ones"
     end
-    return trouble .. "; the roots this client trusts do not include this peer's: COSMIC_CA_ROOTS=mozilla or opts.roots = \"mozilla\" " ..
+    return "the roots this client trusts do not include this peer's: COSMIC_CA_ROOTS=mozilla or opts.roots = \"mozilla\" " ..
       "trusts every root this binary carries, and opts.ca or $SSL_CERT_FILE one more"
   end
 

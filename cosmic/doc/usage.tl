@@ -1,5 +1,6 @@
 --- The uses and links of a view's databases, counted and read of [`cosmic.doc`]. Use [`cosmic.doc`]; apart from it only to keep that module smaller.
 
+local type Failure = require("cosmic.failure")
 local Sqlite = require("cosmic.sqlite")
 local String = require("cosmic.string")
 local alias_members = require("internal.cosmic.alias_members")
@@ -29,15 +30,15 @@ end
 
 --- Whether `db` holds the `catalog` and the index over it: a database built before the codes of the checker were written to
 --- it lacks them.
-local function has_catalog(db: Sqlite.Handle): boolean?, string
+local function has_catalog(db: Sqlite.Handle): (boolean) | (nil, Failure)
   local rows, trouble = db:rows(
     "SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name IN ('catalog', 'catalog_fts')")
-  if rows == nil then return nil, tostring(trouble) end
+  if rows == nil then return nil, trouble end
   local held = false
   for _, row in ipairs(rows) do
     held = row:integer(1) == 2
   end
-  return held, ""
+  return held
 end
 
 --- The entries of the catalog rows of kind `code` ([`internal.build.error_catalog`]) that `where` selects, from the first database
@@ -45,9 +46,9 @@ end
 --- program's own view ([`Doc.program`]): its users are asked about the program, not the checker the tool documents,
 --- so it finds no code, built or run from its source.
 local function coded_entries(view: View, join: string, where: string, binds: {Sqlite.Value},
-                             limit: integer): mut {Entry}?, string
+                             limit: integer): (mut {Entry}) | (nil, Failure)
   if view.program ~= nil then
-    return {}, ""
+    return {}
   end
   for _, db in ipairs(view.databases) do
     local held, held_trouble = has_catalog(db)
@@ -61,29 +62,29 @@ local function coded_entries(view: View, join: string, where: string, binds: {Sq
           " WHERE c.kind = 'code' AND " .. where .. " ORDER BY c.id LIMIT " .. tostring(limit),
         binds)
       if rows == nil then
-        return nil, tostring(trouble)
+        return nil, trouble
       end
       if #rows > 0 then
-        return entries_of(rows), ""
+        return entries_of(rows)
       end
     end
   end
-  return {}, ""
+  return {}
 end
 
 --- The code `query` names exactly (`not_assignable`): its row of the catalog.
-function Usage.coded(view: View, query: string): {Entry}?, string
+function Usage.coded(view: View, query: string): ({Entry}) | (nil, Failure)
   if query:match("^%l[%l%d_]*$") == nil then
-    return {}, ""
+    return {}
   end
   return coded_entries(view, "", "c.symbol = ?1", { text(query) }, 1)
 end
 
 --- The rows of codes whose rule, reason or fix carries every word of `query`, best match first.
-function Usage.coded_words(view: View, query: string): mut {Entry}?, string
+function Usage.coded_words(view: View, query: string): (mut {Entry}) | (nil, Failure)
   local fts = fts_query(query)
   if fts == "" then
-    return {}, ""
+    return {}
   end
   return coded_entries(view, "JOIN catalog_fts ON catalog_fts.rowid = c.id", "catalog_fts MATCH ?1", { text(fts) }, 10)
 end
@@ -97,7 +98,7 @@ end
 --- `#` and a heading's anchor (`doc/writing.md#every-example-runs`). A
 --- path alone finds the links to its headings too. A public source has no link to a file of its own
 --- tree.
-function Usage.uses_of(db: Sqlite.Handle, public: boolean, query: string): {Use}?, string
+function Usage.uses_of(db: Sqlite.Handle, public: boolean, query: string): ({Use}) | (nil, Failure)
   local bare: Sqlite.Value = { integer = if query:match("^%l[%w_]*$") ~= nil then 1 else 0 end }
   local rows, trouble = db:rows(
     "SELECT module, symbol, from_module, from_file, line FROM uses u WHERE (" ..
@@ -107,7 +108,7 @@ function Usage.uses_of(db: Sqlite.Handle, public: boolean, query: string): {Use}
       symbols.public_callers("from_module", public) ..
       " ORDER BY module, symbol, from_file, line", { text(query), bare })
   if rows == nil then
-    return nil, tostring(trouble)
+    return nil, trouble
   end
   local out: mut {Use} = {}
   for _, row in ipairs(rows) do
@@ -120,7 +121,7 @@ function Usage.uses_of(db: Sqlite.Handle, public: boolean, query: string): {Use}
     return nil, linked_trouble
   end
   if not linked then
-    return out, ""
+    return out
   end
   local path = query:gsub("^%./", ""):gsub("/$", "")
   local anchor: string? = nil
@@ -139,14 +140,14 @@ function Usage.uses_of(db: Sqlite.Handle, public: boolean, query: string): {Use}
     { text(query), text(path), text(anchor or ""),
       { integer = if public then 1 else 0 end }, bare })
   if link_rows == nil then
-    return nil, tostring(link_trouble)
+    return nil, link_trouble
   end
   for _, row in ipairs(link_rows) do
     out[#out + 1] = { module = row:text(1), symbol = row:text(2), from_module = row:text(3),
       from_file = row:text(4), line = row:integer(5),
       link = true, path = row:text(6), anchor = row:text(7) }
   end
-  return out, ""
+  return out
 end
 
 --- A function no code outside its file uses, and the name `uses` and `docs` have for it (`format`), where
@@ -160,8 +161,8 @@ end
 --- whose name ends in `_test`. A link is no use. None of a public source, whose callers are elsewhere, no `main`,
 --- which the launcher calls, and none whose doc has a line `@entry <who calls it>`: a function called from outside the
 --- tree's typed code (by name from an agent's snippet, from code the build emits, or from Lua that loads it).
-local function unused_of(db: Sqlite.Handle, public: boolean): {Candidate}?, string
-  if public then return {}, "" end
+local function unused_of(db: Sqlite.Handle, public: boolean): ({Candidate}) | (nil, Failure)
+  if public then return {} end
   local rows, trouble = db:rows(
     "SELECT d.module, d.source_symbol, d.file, d.line, " ..
       "EXISTS (SELECT 1 FROM uses u WHERE u.module = d.module AND u.symbol = d.symbol AND u.from_file = d.file), " ..
@@ -173,14 +174,14 @@ local function unused_of(db: Sqlite.Handle, public: boolean): {Candidate}?, stri
       "u.symbol = d.symbol AND u.from_file <> d.file AND u.from_module NOT GLOB '*_test') " ..
       "ORDER BY d.file, d.line", {})
   if rows == nil then
-    return nil, tostring(trouble)
+    return nil, trouble
   end
   local out: mut {Candidate} = {}
   for _, row in ipairs(rows) do
     out[#out + 1] = { name = row:text(7), unused = { module = row:text(1), symbol = row:text(2), file = row:text(3),
       line = row:integer(4), own_file = row:integer(5) == 1, tests = row:integer(6) == 1 } }
   end
-  return out, ""
+  return out
 end
 
 --- Whether the database at `index` of `view` covers `module`: the
@@ -210,9 +211,9 @@ end
 --- earlier database hiding it in every later one. `linked_module` is the module an
 --- item links to, "" for an item that is no link.
 function Usage.across<T>(view: View,
-                         look: function(Sqlite.Handle, boolean): {T}?, string,
+                         look: function(Sqlite.Handle, boolean): ({T}) | (nil, Failure),
                          module_of: function(T): string,
-                         linked_module?: function(T): string): mut {T}?, string
+                         linked_module?: function(T): string): (mut {T}) | (nil, Failure)
   local out: mut {T} = {}
   for index, db in ipairs(view.databases) do
     local documented, documented_trouble = has_docs(db)
@@ -232,7 +233,7 @@ function Usage.across<T>(view: View,
       end
     end
   end
-  return out, ""
+  return out
 end
 
 function Usage.entry_module(entry: Entry): string
@@ -250,7 +251,7 @@ end
 
 --- The functions [`unused_of`] finds in each database of `view`, less those that a module of another uses: one
 --- the build lacks, whose last good rows are in a database of their own ([`View.kept`]).
-function Usage.unused_across(view: View): {Unused}?, string
+function Usage.unused_across(view: View): ({Unused}) | (nil, Failure)
   local found, trouble = Usage.across(view, unused_of, function(c: Candidate): string
     return c.unused.module
   end)
@@ -260,7 +261,7 @@ function Usage.unused_across(view: View): {Unused}?, string
   for index, db in ipairs(view.databases) do
     if view.kept ~= nil and view.kept[index] == true then
       local rows, rows_trouble = db:rows("SELECT DISTINCT module, symbol, from_module FROM uses WHERE module <> from_module")
-      if rows == nil then return nil, tostring(rows_trouble) end
+      if rows == nil then return nil, rows_trouble end
       for _, row in ipairs(rows) do
         local from = row:text(3)
         if view.owners[from] == index then
@@ -279,7 +280,7 @@ function Usage.unused_across(view: View): {Unused}?, string
         own_file = one.own_file, tests = one.tests or by == false }
     end
   end
-  return out, ""
+  return out
 end
 
 --- The database `owner` stands for: an owner is the index of a database
@@ -317,45 +318,47 @@ end
 
 --- The record `module`'s value is typed as when the module returns a
 --- name that is not that record (`local module: Module`), as its own
---- row records it ([`alias_members.value_record`]); nil when it returns
+--- row records it ([`alias_members.value_record`]); false when it returns
 --- its record by name, or has no row of its own.
-function Usage.value_record(db: Sqlite.Handle, module: string): string?, string
+function Usage.value_record(db: Sqlite.Handle, module: string): (string | false) | (nil, Failure)
   local rows, trouble = db:rows(
     "SELECT signature FROM docs WHERE module = ?1 AND symbol = '' AND kind = 'module' " ..
       "ORDER BY id LIMIT 1", { text(module) })
   if rows == nil then
-    return nil, tostring(trouble)
+    return nil, trouble
   end
   if #rows == 0 then
-    return nil, ""
+    return false
   end
-  return alias_members.value_record(rows[1]:text(1)), ""
+  local record = alias_members.value_record(rows[1]:text(1))
+  if record == nil then return false end
+  return record
 end
 local value_record = Usage.value_record
 
 --- The name `entry` is used by, as a use of it is recorded, when that
 --- differs from its symbol: `order` for cmd.cosmic.cli's `Module.order`,
---- a member of the record the module's value is typed as. Nil when the
+--- a member of the record the module's value is typed as. False when the
 --- two are one, or nil and why when the owning database cannot be read.
-function Usage.used_as(view: View, entry: Entry): string?, string
+function Usage.used_as(view: View, entry: Entry): (string | false) | (nil, Failure)
   local owner = view.owners[entry.module]
   if owner == nil or entry.symbol == "" then
-    return nil, ""
+    return false
   end
   local cached = view.value_records[entry.module]
   if cached == nil then
     local record, trouble = value_record(database_of(view, owner), entry.module)
-    if record == nil and trouble ~= "" then
+    if record == nil then
       return nil, trouble
     end
-    cached = record or ""
+    cached = if record ~= false then record else "" end
     view.value_records[entry.module] = cached
   end
   local prefix = cached .. "."
   if cached ~= "" and String.starts_with(entry.source_symbol, prefix) then
-    return (entry.source_symbol:sub(#prefix + 1):gsub(":", ".")), ""
+    return (entry.source_symbol:sub(#prefix + 1):gsub(":", "."))
   end
-  return nil, ""
+  return false
 end
 local used_as = Usage.used_as
 
@@ -370,11 +373,11 @@ end
 --- `across`. Each pair is computed once and cached on `view`, since both a
 --- module listing and symbol rendering can request it in one command.
 local function count_uses(view: View, module: string,
-                          symbol: string): integer?, string
+                          symbol: string): (integer) | (nil, Failure)
   local key = use_key(module, symbol)
   local cached = view.use_counts[key]
   if cached ~= nil then
-    return cached, ""
+    return cached
   end
   local seen: mut {string: boolean} = {}
   local total = 0
@@ -389,7 +392,7 @@ local function count_uses(view: View, module: string,
           "WHERE module = ?1 AND symbol = ?2",
         { text(module), text(symbol) })
       if rows == nil then
-        return nil, tostring(trouble)
+        return nil, trouble
       end
       for _, row in ipairs(rows) do
         local from_module = row:text(1)
@@ -407,18 +410,18 @@ local function count_uses(view: View, module: string,
     end
   end
   view.use_counts[key] = total
-  return total, ""
+  return total
 end
 
 --- How many links name `module`/`symbol`, across `view.databases`,
 --- counted as [`count_uses`] counts uses, and cached on `view` the same
 --- way.
 local function count_links(view: View, module: string,
-                           symbol: string): integer?, string
+                           symbol: string): (integer) | (nil, Failure)
   local key = use_key(module, symbol)
   local cached = view.link_counts[key]
   if cached ~= nil then
-    return cached, ""
+    return cached
   end
   local seen: mut {string: boolean} = {}
   local total = 0
@@ -433,7 +436,7 @@ local function count_links(view: View, module: string,
           "WHERE kind = 'symbol' AND module = ?1 AND symbol = ?2",
         { text(module), text(symbol) })
       if rows == nil then
-        return nil, tostring(trouble)
+        return nil, trouble
       end
       for _, row in ipairs(rows) do
         local from_module = row:text(1)
@@ -449,10 +452,10 @@ local function count_links(view: View, module: string,
     end
   end
   view.link_counts[key] = total
-  return total, ""
+  return total
 end
 
-function Usage.effective_counts(view: View, entries: {Entry}): boolean, string
+function Usage.effective_counts(view: View, entries: {Entry}): (true) | (nil, Failure)
   for _, entry in ipairs(entries) do
     if view.program ~= nil then
       -- A program's user has no `uses` to follow a count with, so its pages give none.
@@ -460,25 +463,25 @@ function Usage.effective_counts(view: View, entries: {Entry}): boolean, string
     end
   end
   if view.program ~= nil then
-    return true, ""
+    return true
   end
   for _, entry in ipairs(entries) do
     local used, used_trouble = used_as(view, entry)
-    if used == nil and used_trouble ~= "" then
-      return false, used_trouble
+    if used == nil then
+      return nil, used_trouble
     end
-    local uses, trouble = count_uses(view, entry.module, used or entry.symbol)
+    local uses, trouble = count_uses(view, entry.module, if used ~= false then used else entry.symbol end)
     if uses == nil then
-      return false, trouble
+      return nil, trouble
     end
     entry.uses = uses
     local linked, link_trouble = count_links(view, entry.module, entry.symbol)
     if linked == nil then
-      return false, link_trouble
+      return nil, link_trouble
     end
     entry.links = linked
   end
-  return true, ""
+  return true
 end
 
 --- What a reader types to ask `view`'s documentation: the tool's `cosmic docs`, or the program's own.

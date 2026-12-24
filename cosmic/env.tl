@@ -14,6 +14,8 @@ local record Env
     "COSMIC_BOOT_WHOLE"
     --- The files a `cosmic fix` that started a boot names, a line each, whose refused ones the boot rewrites.
     "COSMIC_BOOT_MENDS"
+    --- "0" has a boot leave the tests uncompiled: the `cosmic test` of named files that started it compiles those it runs.
+    "COSMIC_BOOT_TESTS"
     --- The path of the session file a replaced `cosmic lsp` hands its successor.
     "COSMIC_LSP_HANDOFF"
     --- The process id of a `cosmic lsp` that listened and was replaced, whose place its successor takes, and the files it

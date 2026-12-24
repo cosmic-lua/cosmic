@@ -146,16 +146,26 @@ end
 
 --- A failure other than a deadline ends the Writer for good, every
 --- later write returning it, and a closed one says so. The failure here
---- is a descriptor that is not one.
+--- is a descriptor that is not one, and its errno says so.
 local function test_a_failed_write_is_sticky()
   local w = Stream.to_fd(1 << 20)
   local ok, why = w:write("x")
   assert(not ok and tostring(why) ~= "", tostring(why))
   local again, again_why = w:write("y")
-  assert(not again and tostring(again_why) == tostring(why), tostring(again_why))
+  assert(not again and again_why == why, tostring(again_why))
+  assert(why.kind == "system" and why.errno == sys.EBADF and why.message == sys.errno_message(sys.EBADF), tostring(why))
   assert(w:close())
   local late, late_why = w:write("z")
   assert(not late and tostring(late_why):find("closed", 1, true) ~= nil, tostring(late_why))
+end
+
+--- A Reader that fails keeps the errno of its read, at every later one.
+local function test_a_failed_read_keeps_its_errno()
+  local r = Stream.from_fd(1 << 20)
+  local data, why = r:read()
+  assert(data == nil and why.kind == "system" and why.errno == sys.EBADF, tostring(why))
+  local again, again_why = r:read()
+  assert(again == nil and again_why == why, tostring(again_why))
 end
 
 --- A `wait` the caller gives is asked for the descriptor and the events

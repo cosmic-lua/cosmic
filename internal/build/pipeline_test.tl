@@ -1,5 +1,5 @@
 --- The tests of [`internal.build.pipeline`]: a module read, checked against its markers and written as Lua and bytecode by the
---- new checker. The Lua is run, and compared with what the generator writes alone ([`lang.codegen`]) over the files of the tree.
+--- checker. The Lua is run, and compared with what the generator writes alone ([`lang.codegen`]) over the files of the tree.
 local ShapeStub = require("internal.build.shape_stub")
 local type Ast = require("lang.ast")
 local Codegen = require("lang.codegen")

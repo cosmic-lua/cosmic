@@ -6,10 +6,8 @@
 --- must refuse the program exactly when it is bad, and with the one code `not_assigned`.
 ---
 --- Loops and blocks that declare a local of their own, unassigned on each pass, are drawn under names of their own, since
---- the new grammar refuses a declaration that hides another: the statements that follow read the innermost.
+--- the grammar refuses a declaration that hides another: the statements that follow read the innermost.
 ---
---- This is the oracle of internal/build/checker_assigned_fuzz_test.tl against the checker, which keeps it when the fork
---- goes; the fork's reads a function where it is called, and so its oracle ran the functions it had made at each call.
 --- `FUZZ_SEED` and `FUZZ_ITERS` pick the inputs (cosmic/fuzz.tl).
 --- A few draws run by default so that the test fits a few seconds; the nightly fuzz workflow draws many from a seed of its own.
 ---
@@ -44,7 +42,7 @@ local function draw(r: Recipe, n: integer): integer
   return (r.bytes:byte(r.at) or 0) % n
 end
 
---- The two texts of one program: the new grammar the checker is asked about and the Lua that is run, in which the
+--- The two texts of one program: the grammar the checker is asked about and the Lua that is run, in which the
 --- `continue` is the `goto` of the fork's Teal.
 local record Program
   teal: mut {string}
@@ -341,7 +339,7 @@ local head <const> = "local function use(_: integer) end\n" ..
   "local function stop(): never error(\"stop\") end\n" ..
   "local function run(_: function()) end\n"
 
---- The program `input` draws: the text of the new grammar and the Lua body.
+--- The program `input` draws: the text of the grammar and the Lua body.
 local function program_of(input: string): string, string
   local r: Recipe = {
     bytes = input, at = 0, left = 24, labels = 0, locals = 0, current = "x", jumped = {}, broke = {},
@@ -403,7 +401,7 @@ end
 
 local function fuzz_the_checker_refuses_exactly_the_programs_that_read_before_they_assign(): Fuzz.Target
   return Fuzz.target({
-    name = "new checker definite assignment",
+    name = "checker definite assignment",
     iters = iterations(),
     gen = draw_bytes,
     check = check,

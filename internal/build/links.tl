@@ -140,7 +140,7 @@ local record links
 
   --- How [`links.check`] and [`links.rewrite`] read a file named `name`, of `kind`
   --- ([`internal.build.link_files.kind_of`]): its comments in blocks, and what it
-  --- declares. Teal is read off the new grammar's tree
+  --- declares. Teal is read off the grammar's tree
   --- ([`internal.build.syntax_links`]).
   record Reader
     blocks: function(kind: string, source: string, name: string): {link_text.Block}
@@ -551,7 +551,7 @@ local function index_of(view: Doc.View): symbol_index.Index?, string
   end
   for _, db in ipairs(view.databases) do
     local bound, bound_trouble = symbol_index.add_bound(index, db, "")
-    if not bound then return nil, bound_trouble end
+    if not bound then return nil, tostring(bound_trouble) end
   end
   return index, ""
 end

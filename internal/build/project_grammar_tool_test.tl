@@ -1,7 +1,7 @@
 --- A project outside cosmic's tree, built and tested as the tool runs it: its
 --- globals are the declarations of the standard library the tool carries ([`internal.build.checker_declarations`]), since the project has
---- no `checker/` to read them from. The project of testdata/projects/project is written in the grammar and passes; the one of
---- testdata/projects/fork_only is written in forms the new grammar refuses, and is refused with the checker's words and fix.
+--- no `checker/` to read them from. The project of testdata/projects/project is written in cosmic's grammar and passes; the one of
+--- testdata/projects/removed_forms is written in forms the grammar refuses, and is refused with the checker's words and fix.
 local Child = require("cosmic.child")
 local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
@@ -30,14 +30,14 @@ local function tested(root: string, tmp: string): Child.Result, string
   return ran.result, ran.text
 end
 
-local function test_a_project_outside_the_tree_is_built_and_tested_with_the_new_checker(tmp: string)
+local function test_a_project_outside_the_tree_is_built_and_tested_with_the_checker(tmp: string)
   local root = copy_of(tmp, "project")
   local result, text = tested(root, tmp)
   assert(result.ok and text:find("test: 3 tests passed in 2 modules", 1, true) ~= nil, text)
 end
 
-local function test_a_project_written_in_forms_the_new_grammar_refuses_is_refused_with_the_fix(tmp: string)
-  local root = copy_of(tmp, "fork_only")
+local function test_a_project_written_in_forms_the_grammar_refuses_is_refused_with_the_fix(tmp: string)
+  local root = copy_of(tmp, "removed_forms")
   local result, text = tested(root, tmp)
   assert(not result.ok and result.code == 4, text)
   -- nil for a type that does not hold it: the error says what to write
@@ -68,7 +68,7 @@ end
 
 --- A project is judged by the standard library the tool carries ([`lang/stdlib.d.tl`]): `tonumber` returns nil for text that
 --- is no number, which a sum does not take.
-local function test_a_project_is_judged_by_the_new_checkers_standard_library(tmp: string)
+local function test_a_project_is_judged_by_the_checkers_standard_library(tmp: string)
   local files: {string: string} = {
     ["inc.tl"] = "local function inc(s: string): number\n  return tonumber(s) + 1\nend\nreturn inc\n",
     ["inc_test.tl"] = "local inc = require(\"inc\")\n\nlocal function test_inc()\n  assert(inc(\"1\") == 2)\nend\n",

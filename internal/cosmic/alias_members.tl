@@ -7,6 +7,8 @@
 --- ([`internal.build.symbol_index`]), which read it off rows held in memory: each
 --- gives the rule its rows through a [`Source`].
 
+local type Failure = require("cosmic.failure")
+
 local record alias_members
   --- What the rule reads of a row of `docs` ([`internal.build.schema`]).
   interface Declared
@@ -18,21 +20,21 @@ local record alias_members
   end
 
   --- Where the rule finds the rows it follows a declaration through.
-  --- Each returns nil and why only when its rows cannot be read; nil beside an empty reason is none.
-  record Source<T>
+  --- Each returns nil and why only when its rows cannot be read.
+  record Source<T is Declared>
     --- The first record, interface, enum or `type X = Y` of `module`
-    --- that its source spells `name`, or nil for none.
-    declared: function(module: string, name: string): T?, string
+    --- that its source spells `name`, or false for none.
+    declared: function(module: string, name: string): (T | false) | (nil, Failure)
     --- The first record, interface, enum or `type X = Y` that `module`
-    --- exports as `name`, or nil for none.
-    exported: function(module: string, name: string): T?, string
+    --- exports as `name`, or false for none.
+    exported: function(module: string, name: string): (T | false) | (nil, Failure)
     --- The module that `module`'s own block binds `name` to
-    --- ([`internal.build.syntax_analyzer`]'s `Bound`), or nil for none.
-    bound: function(module: string, name: string): string?, string
+    --- ([`internal.build.syntax_analyzer`]'s `Bound`), or false for none.
+    bound: function(module: string, name: string): (string | false) | (nil, Failure)
     --- What is declared directly under `target`, its nested types among
     --- them, less any named `_...` that is no metamethod: what it hands to
     --- a declaration that stands for it.
-    under: function(target: T): {T}?, string
+    under: function(target: T): ({T}) | (nil, Failure)
     --- `member`, a member of the type `owner` stands for, as `owner`'s
     --- own member named `name`. `alias` is set for a type nested in the
     --- one `owner` stands for: the signature of the alias `owner` hands it
@@ -93,19 +95,17 @@ end
 
 --- The type `reference`, written in `module` as `name.Member`, names
 --- through the module `module` binds `name` to: the one that module
---- exports as `Member`. Nil and "" when it names none, or nil and why.
+--- exports as `Member`. False when it names none, or nil and why.
 local function bound_type<T is alias_members.Declared>(source: alias_members.Source<T>,
                                                        module: string,
-                                                       reference: string): T?, string
+                                                       reference: string): (T | false) | (nil, Failure)
   local stem, rest = reference:match("^([%w_]+)%.([%w_%.]+)$")
   if stem == nil or rest == nil then
-    return nil, ""
+    return false
   end
   local other, other_trouble = source.bound(module, stem)
-  if other == nil then
-    -- Nil beside an empty reason: the module binds the name to none.
-    return nil, other_trouble
-  end
+  if other == nil then return nil, other_trouble end
+  if other == false then return false end
   return source.exported(other, rest)
 end
 
@@ -124,24 +124,22 @@ end
 --- own: of `items.Item.Tag`, where the module bound to `items` exports `Item` as another name for a type, that
 --- `Item`, and `.Tag` under it. No `holder` for none; nil and why when `source` cannot be read.
 local function bound_holder<T is alias_members.Declared>(source: alias_members.Source<T>, module: string,
-                                                         reference: string): Held<T>?, string
+                                                         reference: string): (Held<T>) | (nil, Failure)
   local stem, path = reference:match("^([%w_]+)%.([%w_%.]+)$")
-  if stem == nil or path == nil then return { rest = "" }, "" end
+  if stem == nil or path == nil then return { rest = "" } end
   local other, other_trouble = source.bound(module, stem)
-  if other == nil then
-    if other_trouble ~= "" then return nil, other_trouble end
-    return { rest = "" }, ""
-  end
+  if other == nil then return nil, other_trouble end
+  if other == false then return { rest = "" } end
   local prefix, rest = path:match("^(.*)(%.[^.]*)$")
   while prefix ~= nil and rest ~= nil do
     local held, held_trouble = source.exported(other, prefix)
-    if held ~= nil then return { holder = held, rest = rest }, "" end
-    if held_trouble ~= "" then return nil, held_trouble end
+    if held == nil then return nil, held_trouble end
+    if held ~= false then return { holder = held, rest = rest } end
     local shorter, last = prefix:match("^(.*)(%.[^.]*)$")
     if shorter == nil or last == nil then break end
     prefix, rest = shorter, last .. rest
   end
-  return { rest = "" }, ""
+  return { rest = "" }
 end
 
 --- What a reference names of the types its module declares
@@ -159,31 +157,31 @@ end
 --- none; nil and why when `source` cannot be read.
 local function scoped<T is alias_members.Declared>(source: alias_members.Source<T>,
                                                    module: string, written: string,
-                                                   reference: string): Scoped<T>?, string
+                                                   reference: string): (Scoped<T>) | (nil, Failure)
   local stem = reference:match("^([%w_]+)%.")
   local scope = written:match("^(.*)%.[^.]*$") or ""
   while true do
     local prefix = if scope ~= "" then scope .. "." else "" end
     local found, trouble = source.declared(module, prefix .. reference)
-    if found == nil and trouble ~= "" then
+    if found == nil then
       return nil, trouble
     end
     -- A declaration does not name itself: `type Options = Options` in a
     -- record names the `Options` outside it.
-    if found ~= nil and found.source_symbol ~= written then
-      return { found = found }, ""
+    if found ~= false and found.source_symbol ~= written then
+      return { found = found }
     end
     if stem ~= nil then
       local holder, holder_trouble = source.declared(module, prefix .. stem)
-      if holder_trouble ~= "" then
+      if holder == nil then
         return nil, holder_trouble
       end
-      if holder ~= nil and holder.source_symbol ~= written then
-        return { holder = holder }, ""
+      if holder ~= false and holder.source_symbol ~= written then
+        return { holder = holder }
       end
     end
     if scope == "" then
-      return {}, ""
+      return {}
     end
     scope = scope:match("^(.*)%.[^.]*$") or ""
   end
@@ -196,48 +194,49 @@ end
 --- [`cosmic.archive`], where `local Stream = require("cosmic.stream")`;
 --- `raw_sqlite.Handle`, [`sqlite.Handle`] of [`internal.cosmic.sqlite`]),
 --- followed on through each alias it meets ([`Compress.Stream`]), in any
---- module. Nil and "" when it names none, or past `DEPTH` aliases, which a
+--- module. False when it names none, or past `DEPTH` aliases, which a
 --- cycle of them reaches; nil and why when `source` cannot be read.
 function alias_members.resolved<T is alias_members.Declared>(source: alias_members.Source<T>,
                                                              from: T,
-                                                             reference: string): T?, string
+                                                             reference: string): (T | false) | (nil, Failure)
   local depth = 0
   while true do
     local named, named_trouble = scoped(source, from.module, from.source_symbol, reference)
     if named == nil then
       return nil, named_trouble
     end
-    local found, found_trouble, holder = named.found, "", named.holder
+    local found, holder = named.found, named.holder
     if holder ~= nil then
       -- The first name is a type of the module's own: `Stream.X` under
       -- `type Stream = Y` is `Y.X`.
       local onward = if not concrete(holder) then alias_members.references(holder)[1] else nil end
       local tail = reference:match("%..*$")
       if onward == nil or tail == nil or depth >= DEPTH then
-        return nil, ""
+        return false
       end
       from, reference, depth = holder, onward .. tail, depth + 1
     else
       if found == nil then
-        found, found_trouble = bound_type(source, from.module, reference)
+        local other, other_trouble = bound_type(source, from.module, reference)
+        if other == nil then return nil, other_trouble end
+        if other ~= false then found = other end
       end
       local rest = ""
       if found == nil then
-        if found_trouble ~= "" then return nil, found_trouble end
         local held, held_trouble = bound_holder(source, from.module, reference)
         if held == nil then return nil, held_trouble end
         found, rest = held.holder, held.rest
       end
       if found == nil then
-        -- Nil beside an empty reason: the reference names none.
-        return nil, ""
+        return false
       end
       if concrete(found) then
-        return if rest == "" then found else nil end, ""
+        if rest ~= "" then return false end
+        return found
       end
       local onward = alias_members.references(found)[1]
       if onward == nil or depth >= DEPTH then
-        return nil, ""
+        return false
       end
       from, reference, depth = found, onward .. rest, depth + 1
     end
@@ -247,57 +246,55 @@ end
 --- Whether `row` is a field that is called: its type a function, a generic or an optional one too (`into: function<T>(...)`,
 --- `f?: function()`), or a name, of its module or another's, for one (`f: Fn` of `type Fn = function()`). Nil and why
 --- when `source` cannot be read.
-function alias_members.is_call<T is alias_members.Declared>(source: alias_members.Source<T>, row: T): boolean?, string
-  if row.kind ~= "field" then return false, "" end
+function alias_members.is_call<T is alias_members.Declared>(source: alias_members.Source<T>, row: T): (boolean) | (nil, Failure)
+  if row.kind ~= "field" then return false end
   local signature = row.signature:gsub("^mut ", "")
-  if signature:match("^[%w_]+%??: function[<(]") ~= nil then return true, "" end
+  if signature:match("^[%w_]+%??: function[<(]") ~= nil then return true end
   local from = row
   local reference = signature:match("^[%w_]+%??: ([%w_%.]+)%??$")
   for _ = 1, DEPTH do
-    if reference == nil then return false, "" end
+    if reference == nil then return false end
     local named, trouble = scoped(source, from.module, from.source_symbol, reference)
     if named == nil then return nil, trouble end
     local found = named.found
     if found == nil and named.holder == nil then
       local other, other_trouble = bound_type(source, from.module, reference)
-      if other == nil and other_trouble ~= "" then return nil, other_trouble end
-      found = other
+      if other == nil then return nil, other_trouble end
+      if other ~= false then found = other end
     end
-    if found == nil or concrete(found) then return false, "" end
-    if found.signature:match("^type [%w_]+ = function[<(]") ~= nil then return true, "" end
+    if found == nil or concrete(found) then return false end
+    if found.signature:match("^type [%w_]+ = function[<(]") ~= nil then return true end
     from, reference = found, alias_members.references(found)[1]
   end
-  return false, ""
+  return false
 end
 
 --- The types whose members `reference`, written in the declaration `from`, hands to it: the one it names
 --- ([`alias_members.resolved`]) and, after each, its bases. A member of an earlier one stands for one of the same
 --- name in a later. Empty when it names none; nil and why when `source` cannot be read.
 function alias_members.handed<T is alias_members.Declared>(source: alias_members.Source<T>, from: T,
-                                                           reference: string): {alias_members.Handed<T>}?, string
+                                                           reference: string): ({alias_members.Handed<T>}) | (nil, Failure)
   local out: mut {alias_members.Handed<T>} = {}
   local seen: mut {string: boolean} = {}
-  local function add(declaring: T, named: string): boolean, string
+  local function add(declaring: T, named: string): (true) | (nil, Failure)
     local target, target_trouble = alias_members.resolved(source, declaring, named)
-    if target == nil then
-      if target_trouble ~= "" then return false, target_trouble end
-      return true, ""
-    end
+    if target == nil then return nil, target_trouble end
+    if target == false then return true end
     local key = target.module .. "\n" .. target.source_symbol
-    if seen[key] == true then return true, "" end
+    if seen[key] == true then return true end
     seen[key] = true
     local members, members_trouble = source.under(target)
-    if members == nil then return false, members_trouble end
+    if members == nil then return nil, members_trouble end
     out[#out + 1] = { target = target, members = members }
     for _, base in ipairs(alias_members.references(target)) do
       local ok, trouble = add(target, base)
-      if not ok then return false, trouble end
+      if not ok then return nil, trouble end
     end
-    return true, ""
+    return true
   end
   local ok, trouble = add(from, reference)
   if not ok then return nil, trouble end
-  return out, ""
+  return out
 end
 
 --- The members named `name` of the types `owners` stand for, or of their
@@ -307,7 +304,7 @@ end
 --- them does: each base in the order written, with its own bases before
 --- the next.
 function alias_members.named<T is alias_members.Declared>(source: alias_members.Source<T>,
-                                                          owners: {T}, name: string): {T}?, string
+                                                          owners: {T}, name: string): ({T}) | (nil, Failure)
   local out: mut {T} = {}
   for _, owner in ipairs(owners) do
     local found = false
@@ -329,7 +326,7 @@ function alias_members.named<T is alias_members.Declared>(source: alias_members.
       end
     end
   end
-  return out, ""
+  return out
 end
 
 return alias_members
