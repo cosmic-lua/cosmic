@@ -175,6 +175,25 @@ local function test_a_pure_stores_instruction_ordinals_are_placed_at_this_runs_l
   assert(assert(run.hits["m"])[base + 1] == true)
 end
 
+--- A module run from its text and from a pure store in one worker reports source lines beside ordinals: the row
+--- names the text for the lines and the bytecode for the ordinals, so a run that stands on it places both.
+local function test_lines_beside_ordinals_are_named_by_the_text()
+  local base = lua_tail.ordinal_base
+  local text, code = string.rep("d", 16), string.rep("c", 16)
+  local codes = { ["internal.build.lib"] = code }
+  local function lines_of(_: string): {integer}?, string return { 4, 9 }, "" end
+  local run = run_of({ ["internal.build.lib"] = text })
+  local row = table.concat(TestHits.take(run,
+    read({ ["internal.build.lib"] = "1+1," .. tostring(base + 1) .. "+1" }), lines_of, codes).rows)
+  assert(row == "internal.build.lib " .. text .. "\t1+1\n" ..
+      "internal.build.lib " .. code .. "\t" .. tostring(base + 1) .. "+1\n", row)
+  local credited: mut {string:mut {integer:boolean}} = {}
+  local stale: mut {string:string} = {}
+  local _ = TestHits.decode_hits(row, credited, run.identities, stale, nil, lines_of, codes)
+  assert(next(stale) == nil, stale["internal.build.lib"])
+  assert(lines_in(credited, "internal.build.lib") == "1+1,4,9", lines_in(credited, "internal.build.lib"))
+end
+
 --- A row as the shared verdicts keep it, each module's lines as distances, is read as the row of its lines in
 --- full is, whichever of its lines an earlier row held: the same lines credited, and a module whose lines an
 --- earlier row dropped named stale again by a later one, since a run reads `stale` after every row. What comes back

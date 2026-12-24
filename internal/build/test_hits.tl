@@ -116,6 +116,19 @@ local function number_of(digits: string): integer
   return number
 end
 
+--- `runs` ([`line_runs`]' text, ascending) cut before its first instruction's ordinal: the lines at or under
+--- [`lua_tail.ordinal_base`], then the ordinals past it, each "" where there are none.
+local function split_runs(runs: string): string, string
+  local at = 1
+  for first, ends in runs:gmatch("(%d+)%+?%d*()") do
+    if number_of(first) > lua_tail.ordinal_base then
+      return runs:sub(1, math.max(at - 2, 0)), runs:sub(at)
+    end
+    at = math.tointeger(ends)! + 1
+  end
+  return runs, ""
+end
+
 --- The first line of a row whose modules' lines are written as distances, each from the one before it, as the
 --- shared verdicts keep them ([`internal.build.shared_verdicts`]): a row this checkout took from there is kept as it
 --- came, under this line, and is never written out in full. No module's line is read as it, since it holds no tab.
@@ -426,7 +439,9 @@ end
 --- each past [`lua_tail.ordinal_base`]. They are folded at the source lines `lines_of` says those instructions are
 --- on: those of this run's text, whose bytecode the store was numbered from. Its row keeps the ordinals, named by the
 --- bytecode `code` says the module is: the test's key holds that bytecode, so [`TestHits.decode_hits`] places each at
---- the line of the text of the run that stands on it, where a line placed here could have moved. With no `code` the
+--- the line of the text of the run that stands on it, where a line placed here could have moved. Source lines the
+--- worker reported beside the ordinals, the module having run from its text too, are a line of the row of their own,
+--- named by the text. With no `code` the
 --- row names the lines placed. An ordinal that has no line is dropped, never put on a wrong one: the module is named
 --- in the run's `unplaced`, with why, and the lines are not `whole`. Only a module of the run is placed: a chunk a
 --- test numbers itself names none, and its lines are kept as no module's are.
@@ -453,7 +468,11 @@ local function fold(run: State.Taking, path: string, lines: worker.Lines,
       end
     end
     if code ~= nil then
-      row = runs_line(code, path, lines.runs)
+      -- The same module run from its text reports source lines beside the store's ordinals: they are numbered in
+      -- that text, so their line of the row names it, and only the ordinals the bytecode.
+      local plain, ordinals = split_runs(lines.runs)
+      row = if plain == "" then runs_line(code, path, ordinals)
+        else runs_line(named, path, plain) .. runs_line(code, path, ordinals) end
     else
       local placed: mut {integer:boolean} = {}
       local _ = raw_text.add_runs(placed, lines.runs, base, at)
@@ -465,8 +484,8 @@ end
 
 --- Takes one half of a finished worker's hits, those its load made or those its test did (`reported`, as
 --- [`worker.decode`] read them, never changed here), into `run`'s, but for the modules its `unowned` names (the
---- core's), and returns that half of the test's own `hits_by_test` row, a [`row_line`] a module in the order of
---- their paths, each naming the text its lines are numbered in. A test's row is its load's half, then its test's: a
+--- core's), and returns that half of the test's own `hits_by_test` row, a [`row_line`] a module (two for one
+--- with source lines beside ordinals) in the order of their paths, each naming the text its lines are numbered in. A test's row is its load's half, then its test's: a
 --- module the load and the test both hit has a line in each.
 ---
 --- The workers of a module report the same lines of most modules, which [`worker.decode`] returns as one table, so

@@ -284,6 +284,23 @@ local function test_a_rename_tells_types_of_one_name_apart(tmp: string)
   assert(result.code ~= 0 and said:find("c.tl:", 1, true) ~= nil, said)
 end
 
+--- A link with no module names the member of the file's own type, where it has one of the renamed one's name.
+local function test_a_link_to_a_files_own_type_of_the_renamed_ones_name_stays(tmp: string)
+  local project = project_in(tmp)
+  assert(Fs.write(project .. "/a.tl",
+    "--- A.\nlocal record A\n  --- Named.\n  record Named\n    name: string\n  end\nend\n\n" ..
+      "--- Reads it.\nfunction A.read(n: A.Named): string\n  return n.name\nend\n\nreturn A\n"))
+  assert(Fs.write(project .. "/c.tl",
+    "--- [`a.Named.name`] and its own [`Named.name`].\nlocal A = require(\"a\")\n\n" ..
+      "--- Named.\nlocal record Named\n  name: string\nend\n\n--- Reads either.\n" ..
+      "local function read(d: A.Named, own: Named): string\n  return A.read(d) .. own.name\nend\n\nreturn read\n"))
+  local result = cosmic(project, { "fix", "--rename", "a.A.Named.name=label" })
+  local said = result.stdout .. result.stderr
+  assert(result.code == 0, said)
+  local c = read(project .. "/c.tl")
+  assert(c:find("--- [`a.Named.label`] and its own [`Named.name`].", 1, true), c .. said)
+end
+
 --- A class writes the method an interface declares: both are renamed, and the calls on either. Where a type has the
 --- name from another interface as well, the rename is refused and nothing is written.
 local function test_a_method_an_interface_declares_is_renamed_in_its_classes(tmp: string)

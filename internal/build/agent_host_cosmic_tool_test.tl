@@ -76,7 +76,8 @@ print(empty_why)
   Worker.close(w)
 end
 
---- Host.docs of a module is its short page, so that every module a snippet may require fits one tool result.
+--- Host.docs of a module is its short page, so that every module a snippet may require fits one tool result. So does the
+--- guide `lua`.
 local function test_every_modules_docs_fit_one_result(dir: string)
   local w = set_of_worker()
   local ran = tools_run("run", { code = [[
@@ -86,6 +87,9 @@ for name in Host.modules():gmatch("(cosmic[%w_.]*): ") do
   count = count + 1
   if #Host.docs(name) > 4096 then over[#over + 1] = name end
 end
+-- The guide the prompt names is its page alone.
+local lua = Host.docs("lua")
+if #lua > 4096 or not lua:find("^cosmic reads Lua") then over[#over + 1] = "lua" end
 print(count > 20, "over: " .. table.concat(over, " "))
 print(Host.docs("cosmic.shape"))
 ]] }, { cwd = dir, worker = w })
