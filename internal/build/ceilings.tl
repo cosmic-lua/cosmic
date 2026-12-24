@@ -28,6 +28,8 @@ local record Ceilings
     x: integer
     msg: string
     fix: string
+    --- What the fix changes, where that puts right each finding of the code with this text ([`Problem.cause`](internal.build.source_parse)).
+    cause?: string
   end
 
   --- The pseudo code of a call the checker gave no function ([`internal.build.syntax_contracts`]'s `untyped`), the one finding of the
@@ -93,7 +95,8 @@ local record Ceilings
   --- The errors of the file `file` whose text is `text`, held by its markers of `stage`: the errors of a code on a line that
   --- the markers of that line do not hold, listed. `codes` are the codes of the stage, and a marker of another code or
   --- another stage is none of its business. `what` says where the errors are (`bodies`). With `markerless` (a project's, which
-  --- no marker holds) no line counts them: the errors themselves say it all.
+  --- no marker holds) no line counts them: the errors themselves say it all, and of those with one `cause` the first is
+  --- listed, with the lines of the others.
   marked: function(stage: Stage, file: string, text: string, errors: {Finding}, codes: {string}, what: string,
                    markerless?: boolean): Judged
 
@@ -137,6 +140,12 @@ function Ceilings.holds(stage: Ceilings.Stage, file: string, text: string, codes
   return held
 end
 
+--- `lines`, one or more, in words: `line 3`, `lines 3, 4 and 9`.
+local function listed_lines(lines: {integer}): string
+  if #lines == 1 then return "line " .. tostring(lines[1]) end
+  return "lines " .. table.concat(lines, ", ", 1, #lines - 1) .. " and " .. tostring(lines[#lines])
+end
+
 function Ceilings.marked(stage: Ceilings.Stage, file: string, text: string, errors: {Ceilings.Finding}, codes: {string},
                          what: string, markerless?: boolean): Ceilings.Judged
   local out: mut {Ceilings.Line} = {}
@@ -164,6 +173,33 @@ function Ceilings.marked(stage: Ceilings.Stage, file: string, text: string, erro
     end
   end
   table.sort(lines)
+  -- Without markers: the lines of the findings that each finding listed stands for, by its place in `errors`, and which
+  -- are not listed.
+  local more: mut {integer: mut {integer}} = {}
+  local told: mut {integer: boolean} = {}
+  if markerless == true then
+    local firsts: mut {string: integer} = {}
+    for _, line in ipairs(lines) do
+      for code, list in pairs(found[line]!) do
+        for _, i in ipairs(list) do
+          local cause = errors[i]!.cause
+          if cause ~= nil then
+            local first = firsts[code .. ":" .. cause]
+            if first == nil then
+              firsts[code .. ":" .. cause] = i
+            else
+              told[i] = true
+              local others = more[first] or {}
+              more[first] = others
+              if line ~= errors[first]!.y and others[#others] ~= line then
+                others[#others + 1] = line
+              end
+            end
+          end
+        end
+      end
+    end
+  end
   for _, line in ipairs(lines) do
     local on = assert(found[line])
     for _, code in ipairs(codes) do
@@ -173,9 +209,12 @@ function Ceilings.marked(stage: Ceilings.Stage, file: string, text: string, erro
         local allowed = marked_n
         if #list > allowed then
           for _, i in ipairs(list) do
+            if told[i] == true then continue end
             local e = assert(errors[i])
+            local others = more[i] or {}
+            local too = if #others == 0 then "" else "; the same change mends " .. listed_lines(others) end
             out[#out + 1] = { error = i, text = file .. ":" .. tostring(e.y) .. ":" .. tostring(e.x) .. ": " .. e.msg ..
-                " (" .. code .. "): " .. e.fix }
+                " (" .. code .. "): " .. e.fix .. too }
           end
           if markerless ~= true then
             local count: Ceilings.Count = { file = file, line = line, code = code, what = what, count = #list, marked = allowed }

@@ -494,7 +494,7 @@ end
 --- ([`internal.build.removed_fix`]), else the fix the checker wrote.
 local function error_of(result: Driver.Outcome, stage: string, code: string, msg: string, fix: string, y: integer, x: integer,
                         offset: integer, length: integer, argument?: Check.Argument,
-                        other?: Scopes.Place, rewrite?: Check.Rewrite): Driver.Problem
+                        other?: Scopes.Place, rewrite?: Check.Rewrite, cause?: string): Driver.Problem
   local instead = RemovedFix.fix({ tokens = result.chunk.tokens, scoped = result.scoped }, code, offset, length)
   local tree_offset: integer? = nil
   if moved(result) then
@@ -523,7 +523,7 @@ local function error_of(result: Driver.Outcome, stage: string, code: string, msg
   end
   return {
     kind = "error", stage = stage, code = code, msg = msg, fix = instead or fix, y = y, x = x, offset = offset,
-    length = length, other = other, removed = instead ~= nil, argument = argument, rewrite = rewrite,
+    length = length, other = other, removed = instead ~= nil, argument = argument, rewrite = rewrite, cause = cause,
     tree_offset = tree_offset,
   }
 end
@@ -1432,7 +1432,7 @@ function Driver.new(options: Driver.Options): Driver.Build
             msg = msg .. meant(result, e.offset)
           end
           table.insert(result.bodies, error_of(result, "checked", code, msg, e.fix, e.y, e.x, e.offset, e.length,
-            e.argument, e.other, e.rewrite))
+            e.argument, e.other, e.rewrite, e.cause))
         end
         local exempt: {integer: boolean} = {}
         if source.tests then
@@ -1524,7 +1524,7 @@ function Driver.new(options: Driver.Options): Driver.Build
       for _, p in ipairs(list) do
         if exempt[p.code] ~= true then
           problems[#problems + 1] = p
-          findings[#findings + 1] = { code = p.code, y = p.y, x = p.x, msg = p.msg, fix = p.fix }
+          findings[#findings + 1] = { code = p.code, y = p.y, x = p.x, msg = p.msg, fix = p.fix, cause = p.cause }
         end
       end
       -- The markers are comments of the text itself; a text the build writes from another file has none, and a project's

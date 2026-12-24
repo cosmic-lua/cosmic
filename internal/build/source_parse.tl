@@ -94,6 +94,8 @@ local record SourceParse
     argument?: Codes.Argument
     --- The checker's rewrite of the place that puts the error right ([`Codes.Rewrite`]), where it has one.
     rewrite?: Codes.Rewrite
+    --- What the fix changes, where that puts right other errors too ([`Codes.Error`]).
+    cause?: string
     --- The byte of the text the tree was read from ([`Driver.Outcome.text`]) that the place begins at, where that text is
     --- not the one the place is told in: for a reader that looks the place up in the tree. A syntax error has none, since
     --- its text has no tree.

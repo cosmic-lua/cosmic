@@ -1113,11 +1113,14 @@ function Pipeline.edits(result: Driver.Outcome): {Rewrite.Edit}
     end
   end
   local out: mut {Rewrite.Edit} = {}
+  -- Errors of one cause have one rewrite, which is one edit.
+  local caused: mut {string: boolean} = {}
   for _, p in ipairs(result.bodies) do
-    local r = p.rewrite
+    local r, cause = p.rewrite, p.cause
     local codes = held[p.y]
-    if r ~= nil and not (codes ~= nil and codes[p.code] == true) then
+    if r ~= nil and not (codes ~= nil and codes[p.code] == true) and not (cause ~= nil and caused[p.code .. ":" .. cause] == true) then
       out[#out + 1] = Rewrite.edit(p.code, p.y, p.x, p.offset, p.length, r)
+      if cause ~= nil then caused[p.code .. ":" .. cause] = true end
     end
   end
   return out

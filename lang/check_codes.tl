@@ -227,6 +227,9 @@ local record Codes
     argument?: Argument
     --- Set where the error has one rewrite that puts it right with the meaning kept; nil where a fix needs a choice.
     rewrite?: Rewrite
+    --- What the fix changes, where one change puts right each error of the code with this text: each write to one view
+    --- names the view's declaration.
+    cause?: string
   end
 
   --- The rule behind a code.
