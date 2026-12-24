@@ -635,6 +635,26 @@ local CASES <const>: {Case} = {
     msg = "`xs` is `{string}`, and a `for` calls what follows `in`", fix = "write `for _, s in ipairs(xs) do`, as `cosmic fix` does",
   },
   {
+    code = "condition_repeated", at = { line = 2, column = 36 },
+    source = "local function f(a: integer): string\n  if a == 1 then return \"x\" elseif a == 1 then return \"y\" end\n" ..
+      "  return \"z\"\nend\n",
+    msg = "`a == 1` is a condition of this `if` already, and this one is asked only where that is false",
+    fix = "remove this branch, or write the test you mean in its place",
+  },
+  {
+    code = "condition_repeated", at = { line = 2, column = 20 },
+    source = "local function f(a: integer): boolean\n  return a == 1 or a == 1\nend\n",
+    msg = "`a == 1` is an operand of this `or` already, so here it is always false",
+    fix = "remove it, or write the test you mean in its place",
+  },
+  {
+    code = "condition_repeated", at = { line = 4, column = 10 },
+    source = "local function f(v: \"a\" | \"b\"): integer\n  if v == \"a\" then return 1\n  elseif v == \"b\" then return 2\n" ..
+      "  elseif v == \"c\" then return 3 end\nend\n",
+    msg = "the branches before this one take every value there is, so `v == \"c\"` is never asked",
+    fix = "remove this branch, or write the test you mean in its place",
+  },
+  {
     code = "not_callable", at = { line = 2, column = 10 },
     source = "local m: {string: integer} = {}\nfor k in m do\n  print(k)\nend\n",
     msg = "`m` is `{string: integer}`, which is no iterator function", fix = "iterate a list with `ipairs(...)`",
@@ -1827,7 +1847,7 @@ end
 local function test_the_arms_of_an_if_expression_are_held_to_the_type_the_position_wants_when_they_have_no_join()
   local head = "local b: boolean = true\nlocal enum Color \"red\" \"green\" end\n"
   expect_codes(head .. "local x: string = if b then 1 else \"a\" end\n", "not_assignable")
-  expect_codes(head .. "local x: string = if b then \"a\" elseif b then 2 else 3 end\n", "not_assignable not_assignable")
+  expect_codes(head .. "local x: string = if b then \"a\" elseif tostring(b) == \"x\" then 2 else 3 end\n", "not_assignable not_assignable")
   expect_codes(head .. "local x: integer? = if b then 1 else nil end\n", "")
   -- the position's type reaches the arms: a string is a member of the enum or it is not
   expect_codes(head .. "local c: Color = if b then \"red\" else \"blue\" end\n", "enum_member")
@@ -2145,7 +2165,7 @@ local function test_a_write_inside_a_range_test_of_its_index_overwrites_only_whi
   assert(guarded("i >= 1 and i <= #xs", "    xs[i] = v") == "")
   assert(guarded("1 <= i and i <= #xs", "    xs[i] = v") == "")
   assert(guarded("#xs >= i and i >= 1", "    xs[i] = v") == "")
-  assert(guarded("c and (i >= 1) and (i <= #xs) and c", "    xs[i] = v") == "")
+  assert(guarded("c and (i >= 1) and (i <= #xs) and v > 1", "    xs[i] = v") == "")
   -- `i > 0` is `i >= 1` for an integer, and `i < #xs` is inside the array too
   assert(guarded("i > 0 and i <= #xs", "    xs[i] = v") == "")
   assert(guarded("i >= 1 and i < #xs", "    xs[i] = v") == "")
@@ -3048,7 +3068,7 @@ local function test_a_read_inside_a_range_test_of_its_index_is_not_optional_whil
   assert(guarded("i >= 1 and i <= #xs", "    return xs[i]") == "")
   assert(guarded("1 <= i and #xs >= i", "    return xs[i]") == "")
   assert(guarded("i > 0 and i < #xs", "    return xs[i]") == "")
-  assert(guarded("c and (i >= 1) and (i <= #xs) and c", "    return xs[i]") == "")
+  assert(guarded("c and (i >= 1) and (i <= #xs) and #ys > 0", "    return xs[i]") == "")
   -- an operand, a declared local, a write at the index, a loop in the block and a call of `math` on the index
   assert(guarded("i >= 1 and i <= #xs", "    local a: integer = xs[i]\n    xs[i] = a + 1\n    return xs[i] * 2 + math.max(i, 2)") == "")
   assert(guarded("i >= 1 and i <= #xs", "    local s = 0\n    while s < 9 do\n      s = s + xs[i]\n    end\n    return s") == "")
