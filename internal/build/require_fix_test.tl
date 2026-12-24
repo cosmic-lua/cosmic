@@ -23,6 +23,10 @@ local function test_where_the_line_goes()
       "local A = require(\"a\")\nlocal type B = require('b') -- why\n" .. LINE .. "\n\nprint(1)" },
     { "local A = require(\"a\")", "local A = require(\"a\")\n" .. LINE },
     { "local a = require(\"a\").b\nprint(a)", LINE .. "\n\nlocal a = require(\"a\").b\nprint(a)" },
+    { "--- The first statement's, or the file's.\nprint(1)\n" },
+    { "local A = require(\"a\") --[[ why\n more ]]\nprint(A)" },
+    { "print(1) --[[ a\n-- b\n]]\n", LINE .. "\n\nprint(1) --[[ a\n-- b\n]]\n" },
+    { "--[[\na\n-- b ]]\nprint(1)\n" },
     -- another statement on the line, or none at all
     { "local A = require(\"a\") print(A)" },
     { "-- nothing\n" },

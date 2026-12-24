@@ -54,8 +54,18 @@ local function line_end(text: string, from: integer): integer
   return text:find("\n", from, true) or (#text + 1)
 end
 
+--- Whether the byte `at` lies within one of the comments before the token `index`, as in a long comment, which is no
+--- grammar but may stand in a file.
+local function in_comment(tokens: Lexer.Tokens, index: integer, at: integer): boolean
+  for _, comment in ipairs(tokens.comments[index] or {}) do
+    if comment.offset < at and at < comment.offset + comment.length then return true end
+  end
+  return false
+end
+
 --- The rewrite that adds [`RequireFix.line`] to `chunk`, whose text is `text`: under the requires it begins with, or
---- before its first statement and the comment that stands on that. Nil for a chunk that has no statement.
+--- before its first statement and the comment that stands on that. Nil for a chunk that has no statement, and where the
+--- place lies in a comment or before the `---` lines that begin the file, which are its own.
 function RequireFix.rewrite(chunk: Ast.Chunk, text: string, name: string, module: string): Codes.Rewrite?
   local tokens = chunk.tokens
   local line = RequireFix.line(name, module)
@@ -71,7 +81,9 @@ function RequireFix.rewrite(chunk: Ast.Chunk, text: string, name: string, module
     -- After what else stands on its line, as a comment does.
     local at = line_end(text, place.offset + place.length)
     local ends = Lexer.place(tokens, last.last + 1)
-    if ends.offset < at and ends.length > 0 then return nil end
+    if (ends.offset < at and ends.length > 0) or in_comment(tokens, last.last + 1, at) then
+      return nil
+    end
     return { before = "", after = "", text = "\n" .. line,
       place = { y = place.y, x = at - place.offset + place.x, offset = at, length = 0 } }
   end
@@ -83,6 +95,9 @@ function RequireFix.rewrite(chunk: Ast.Chunk, text: string, name: string, module
     while before >= 1 and text:sub(before, before) ~= "\n" do before = before - 1 end
     if text:find("^[ \t]*%-%-", before + 1) == nil then break end
     at, y = before + 1, y - 1
+  end
+  if in_comment(tokens, first.first, at) or (at == 1 and text:find("^%-%-%-") ~= nil) then
+    return nil
   end
   return { before = "", after = "", text = line .. "\n\n", place = { y = y, x = 1, offset = at, length = 0 } }
 end

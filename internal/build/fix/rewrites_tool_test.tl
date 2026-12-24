@@ -104,6 +104,13 @@ local function test_a_missing_require_is_added_and_a_modules_other_name_is_writt
   local adds, other = assert(Fs.read(root .. "/adds.tl")), assert(Fs.read(root .. "/other.tl"))
   assert(adds == "--- Prints a number.\n\nlocal Json = require(\"cosmic.json\")\n\nprint(Json.encode(1))\n", adds)
   assert(other == "local J = require(\"cosmic.json\")\n\nprint(J.encode(1), J.encode(2))\n", other)
+  local many = "print(Json.encode(1), Codec.hex(\"a\"), Hash.hex_sha256(\"a\"), Clock.seconds(1), Url.escape(\"a\"))\n"
+  assert(Fs.write(root .. "/many.tl", many))
+  out = fix(root, { "many.tl" })
+  local all = assert(Fs.read(root .. "/many.tl"))
+  assert(all == "local Clock = require(\"cosmic.clock\")\nlocal Codec = require(\"cosmic.codec\")\n" ..
+      "local Hash = require(\"cosmic.hash\")\nlocal Json = require(\"cosmic.json\")\nlocal Url = require(\"cosmic.url\")\n\n" .. many,
+    out .. "\n" .. all)
 end
 
 --- The run tells each rewrite and writes it; a finding a marker holds is left. `cosmic check` writes nothing.

@@ -835,8 +835,13 @@ function Driver.new(options: Driver.Options): Driver.Build
   local function required_fix(result: Driver.Outcome, name: string, module: string, e: Scopes.Error): string, Check.Rewrite?
     local held = RequireFix.name_of(result.chunk, module, e.offset, e.code == "unknown_type")
     if held ~= nil then
-      return "this file has `" .. module .. "` as `" .. held .. "`: write `" .. held .. "`",
-        { before = "", after = "", text = held }
+      local given = 0
+      for _, var in ipairs(result.scoped.list) do
+        if var.name == held then given = given + 1 end
+      end
+      -- Where another binding has the name too, it may be the one in scope here.
+      local rewrite: Check.Rewrite? = if given == 1 then { before = "", after = "", text = held } else nil end
+      return "this file has `" .. module .. "` as `" .. held .. "`: write `" .. held .. "`", rewrite
     end
     return "require its module above this use: `" .. RequireFix.line(name, module) .. "`",
       RequireFix.rewrite(result.chunk, result.source.text, name, module)
