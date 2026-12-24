@@ -522,7 +522,9 @@ end
 --- anything else ("none"), not at all. Where `http`, it is dialed in
 --- the clear, and its cert name is not looked at.
 local function node_target(node: DerpMap.Node, http: boolean): (Target) | (nil, Failure)
-  if node.host_name == "" then return nil, Failure.new("derp: node " .. node.name .. " names no host") end
+  if node.host_name == "" then
+    return nil, Failure.new("derp: node " .. node.name .. " names no host")
+  end
   local t: Target = {
     host = node.host_name, path = "/derp", secure = not http,
     port = if node.derp_port ~= 0 then node.derp_port elseif http then HTTP_PORT else 443 end,
