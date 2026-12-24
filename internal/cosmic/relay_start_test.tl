@@ -3,6 +3,7 @@
 
 local RelayStart = require("internal.cosmic.relay_start")
 local Sandbox = require("cosmic.sandbox")
+local sys = require("cosmic.sys")
 local type Config = require("internal.cosmic.relay_config")
 
 local DIGEST <const> = string.rep("0", 64)
@@ -36,4 +37,18 @@ local function test_a_numeric_upstream_is_its_own_address_in_canonical_text()
     local addresses = assert(RelayStart.resolved_upstream(up))
     assert(#addresses == 1 and addresses[1] == want, host .. ": " .. tostring(addresses[1]))
   end
+end
+
+--- Two secrets of one host where one holds the other are refused, by name
+--- alone. The test's own environment gives them.
+local function test_a_secret_that_holds_another_is_refused_for_one_host()
+  local short = "0123456789abcdef"
+  assert(sys.setenv("COSMIC_T_SHORT", short))
+  assert(sys.setenv("COSMIC_T_LONG", short .. "-more"))
+  local function of(host: string): {Config.Credential}?, string
+    return RelayStart.credentials({ grants = { { credential = "COSMIC_T_SHORT", host = "h.test" }, { credential = "COSMIC_T_LONG", host = host } } })
+  end
+  local both, why = of("h.test")
+  assert(both == nil and why:find("holds the other", 1, true) ~= nil and why:find(short, 1, true) == nil, why)
+  assert(#assert(of("g.test")) == 2, "each host has one")
 end
