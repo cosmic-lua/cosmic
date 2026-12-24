@@ -1,7 +1,7 @@
 # a shell in cosmic
 
 `cosmic sh` is a shell with its commands in it. `ls`, `grep`, `sed`,
-`awk`, `find` and about 80 others are part of cosmic, so a script that
+`awk`, `tar` and about 120 others are part of cosmic, so a script that
 uses them runs the same on every machine, also where none of them is
 installed.
 
@@ -68,6 +68,7 @@ A command refuses an option that it does not have, and `help NAME` lists
 those that it has. Some faces differ from the GNU ones:
 
 - `find -execdir` takes one file at a time, not `+`;
+- `tar` packs a file with two names twice;
 - `read` has no time limit;
 - `touch -h` does not reach a link.
 
