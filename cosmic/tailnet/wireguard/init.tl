@@ -325,6 +325,9 @@ local record Peer
   mut need_another_keepalive: boolean
   --- Whether it began a handshake as its session neared REJECT_AFTER_TIME.
   mut sent_last_minute_handshake: boolean
+  --- How much longer than REKEY_TIMEOUT the next initiation to it waits,
+  --- where the last crossed one of its own.
+  mut held_ns: integer
   --- When its last handshake completed, on the wall clock.
   mut last_handshake_ns?: integer
   --- Bytes of datagrams received from it.
@@ -664,6 +667,7 @@ local class Device
     peer.timers["retransmit_handshake"] = nil
     peer.attempts = 0
     peer.sent_last_minute_handshake = false
+    peer.held_ns = 0
     peer.last_handshake_ns = self.wall_clock()
   end
 
@@ -688,16 +692,16 @@ local class Device
   end
 
   --- Internal: sets the next try of a handshake with `peer` for after the
-  --- last message sent, this side's answer. Where two initiations crossed,
-  --- both sides are here: one waits two seconds more, so that the next do not
-  --- cross on a path that takes less than that to and fro.
+  --- last message sent, this side's answer.
   function retry_after_answer(self, peer: Peer)
-    local more = if self.public < peer.public then 2 * SECOND else 0 end
-    self:arm(peer, "retransmit_handshake", peer.last_sent_handshake! + REKEY_TIMEOUT + self:jitter() + more)
+    self:arm(peer, "retransmit_handshake",
+      peer.last_sent_handshake! + REKEY_TIMEOUT + self:jitter() + peer.held_ns)
   end
 
   --- Internal: sends a handshake initiation to `peer`, at most one each
-  --- REKEY_TIMEOUT. A hybrid one sets the retry bit where `retry`, or,
+  --- REKEY_TIMEOUT and `held_ns`: where both sides send all the time, each
+  --- packet given comes here, and without the second the initiations would
+  --- cross for good. A hybrid one sets the retry bit where `retry`, or,
   --- as wireguard-go does, where a handshake went out in the last
   --- REKEY_AFTER_TIME: then it may race the retry timer's, and the bit
   --- has the socket send it over DERP too.
@@ -705,7 +709,7 @@ local class Device
     if not retry then peer.attempts = 0 end
     local now = self.clock()
     local last = peer.last_sent_handshake
-    if last ~= nil and now - last < REKEY_TIMEOUT then
+    if last ~= nil and now - last < REKEY_TIMEOUT + peer.held_ns then
       -- The last may be this side's answer, never confirmed. With no try set for later, as in
       -- wireguard-go, what waits to go would wait for the next packet given to send.
       if retry or (#peer.staged > 0 and peer.timers["retransmit_handshake"] == nil) then
@@ -714,6 +718,7 @@ local class Device
       return
     end
     if retry then peer.attempts = peer.attempts + 1 end
+    peer.held_ns = 0
     local marked = retry or (last ~= nil and now - last < REKEY_AFTER_TIME)
     peer.last_sent_handshake = now
     local static_static = peer.static_static
@@ -744,8 +749,9 @@ local class Device
     self:handshake_initiated(peer)
   end
 
-  --- Internal: answers the initiation `peer` sent.
-  function send_response(self, peer: Peer)
+  --- Internal: answers the initiation `peer` sent; `crossed` where one of
+  --- this side was under way, whose answer it now drops, as the peer does.
+  function send_response(self, peer: Peer, crossed: boolean)
     peer.last_sent_handshake = self.clock()
     local state = peer.handshake
     if peer.state ~= "initiation_consumed" or state == nil then return end
@@ -765,7 +771,15 @@ local class Device
     self:traversal(peer)
     self:any_sent(peer)
     self:emit(peer, sealed)
-    -- An initiation of this side is under way too, whose answer it now drops.
+    peer.held_ns = 0
+    if crossed then
+      -- One side waits two seconds more, the other none or four, so that
+      -- the next do not cross on a path that takes less than that, but for
+      -- the jitter, to and fro. None or four, by chance, is for a peer that
+      -- never waits more, as another implementation's: in the end this side
+      -- does.
+      peer.held_ns = if self.public < peer.public then 2 * SECOND else self.draw:int(0, 1) * 4 * SECOND end
+    end
     if peer.timers["retransmit_handshake"] ~= nil then self:retry_after_answer(peer) end
   end
 
@@ -1018,6 +1032,7 @@ local class Device
     end
     local last = peer.last_initiation
     if last ~= nil and now - last <= HANDSHAKE_INITIATION_RATE then return "an initiation flood" end
+    local crossed = peer.state == "initiation_created"
     peer.handshake = state
     peer.last_timestamp = timestamp
     peer.last_initiation = now
@@ -1026,7 +1041,7 @@ local class Device
     peer.received = peer.received + #message
     self:traversal(peer)
     self:any_received(peer)
-    self:send_response(peer)
+    self:send_response(peer, crossed)
     return ""
   end
 
@@ -1245,7 +1260,7 @@ local class Device
         public = public, static_static = Noise.static_static(self.secret, public), psk = ZERO_KEY, hybrid = false,
         mac1_key = Noise.mac1_key(public), cookie_key = Noise.cookie_key(public), prefixes = {},
         keepalive_seconds = 0, state = "zeroed", last_timestamp = ZERO_TIMESTAMP, staged = {}, timers = {}, wake = nil, attempts = 0,
-        need_another_keepalive = false, sent_last_minute_handshake = false, received = 0, sent = 0,
+        need_another_keepalive = false, sent_last_minute_handshake = false, held_ns = 0, received = 0, sent = 0,
       }
       self.peers[public] = peer
       local forgotten = self.forgotten[public]

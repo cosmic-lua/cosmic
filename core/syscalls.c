@@ -11,7 +11,6 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <limits.h>
-#include <math.h>
 #include <poll.h>
 /* Only Linux says a peer's end of what it sends apart from a hang-up;
  * elsewhere the constant is 0, an event no poll reports. */
@@ -77,7 +76,6 @@ extern int clone (int (*)(void *), void *, int, void *, ...);
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
-#include <sys/utsname.h>
 
 #include "check.h"
 #include "coverage.h"
@@ -90,11 +88,9 @@ extern int clone (int (*)(void *), void *, int, void *, ...);
 #include "memory.h"
 #include "surface.h"
 #include "crypto.h"
-#include "environment.h"
 #include "syscalls.h"
 #include "portable.h"
 #include "process.h"
-#include "rand.h"
 #include "read.h"
 #include "retry.h"
 #include "startup.h"
@@ -102,13 +98,6 @@ extern int clone (int (*)(void *), void *, int, void *, ...);
 #include "store.h"
 #include "sandbox.h"
 #include "testing.h"
-
-const char *cosmic_path (lua_State *L, int index) {
-  size_t length;
-  const char *value = luaL_checklstring(L, index, &length);
-  if (memchr(value, '\0', length) != NULL) return NULL;
-  return value;
-}
 
 COSMIC_SYSCALL(executable, 0) {
   lua_getfield(L, LUA_REGISTRYINDEX, COSMIC_LOGICAL_EXECUTABLE);
@@ -205,36 +194,10 @@ COSMIC_SYSCALL(user, 1) {
   return 1;
 }
 
-COSMIC_SYSCALL(getenv, 1) {
-  const char *name = luaL_checkstring(L, 1);
-  const char *value = getenv(name);
-  if (value == NULL) {
-    lua_pushnil(L);
-  } else {
-    lua_pushstring(L, value);
-  }
-  return 1;
-}
-
-/* Overwrites in place the value of each entry of the environment that
- * names `name`. Linux's /proc/<pid>/environ and macOS's KERN_PROCARGS2
- * read the environment a process started with from its memory, which
- * unsetenv and setenv leave as it was: a secret unset or replaced is
- * read there until its bytes are written over (D077: any same-user
- * program that no sandbox holds reads KERN_PROCARGS2). */
-static void scrub_env (const char *name, size_t length) {
-  for (char **at = COSMIC_ENVIRON; at != NULL && *at != NULL; at++) {
-    if (strncmp(*at, name, length) == 0 && (*at)[length] == '=') {
-      volatile char *value = *at + length + 1;
-      while (*value != '\0') *value++ = '\0';
-    }
-  }
-}
-
 /* The bytes another process reads of this one's start: Linux's
  * /proc/self/environ, macOS's KERN_PROCARGS2 of its own pid (its
  * arguments, then its environment, NUL-separated). A test of
- * [`scrub_env`] searches them for a secret. Nil, a message and the errno
+ * core/syscalls_basic.c's `scrub_env` searches them for a secret. Nil, a message and the errno
  * where they cannot be read. The block they are copied from is held by a
  * guard, which the copy's push may raise past. */
 static void release_block (void *block) {
@@ -447,70 +410,6 @@ void cosmic_add_start_memory (lua_State *L) {
   lua_setfield(L, -2, "process_seen");
 }
 
-/* setenv and unsetenv copy what they are given, so the value Lua owns
- * may be collected after. A name that is empty, or holds "=" or a NUL,
- * names no variable: EINVAL, before anything is changed. The old value's
- * bytes are written over first ([`scrub_env`]): after, libc may have
- * freed a string it made. A setenv that then fails (ENOMEM) leaves the
- * variable set to "". A getenv pointer held across the call reads "". */
-COSMIC_SYSCALL(setenv, 2) {
-  size_t length;
-  const char *name = luaL_checklstring(L, 1, &length);
-  if (length == 0 || memchr(name, '=', length) != NULL || strlen(name) != length)
-    return cosmic_fail_effect(L, EINVAL);
-  if (lua_isnoneornil(L, 2)) {
-    scrub_env(name, length);
-    if (unsetenv(name) != 0) return cosmic_fail_effect(L, errno);
-    return cosmic_ok(L);
-  }
-  size_t value_length;
-  const char *value = luaL_checklstring(L, 2, &value_length);
-  if (strlen(value) != value_length) return cosmic_fail_effect(L, EINVAL);
-  scrub_env(name, length);
-  if (setenv(name, value, 1) != 0) return cosmic_fail_effect(L, errno);
-  return cosmic_ok(L);
-}
-
-COSMIC_SYSCALL(environ, 0) {
-  lua_newtable(L);
-  char **at = COSMIC_ENVIRON;
-  for (; at != NULL && *at != NULL; at++) {
-    const char *entry = *at;
-    const char *split = entry;
-    while (*split != '\0' && *split != '=') {
-      split++;
-    }
-    if (*split != '=') {
-      continue;
-    }
-    lua_pushlstring(L, entry, (size_t)(split - entry));
-    lua_pushstring(L, split + 1);
-    lua_settable(L, -3);
-  }
-  return 1;
-}
-
-COSMIC_SYSCALL(exit, 1) {
-  int status = cosmic_optint(L, 1, 0);
-  cosmic_coverage_report(); /* _exit runs no atexit handler */
-  cosmic_profile_report();
-  _exit(status); /* exits: the process boundary has no caller to return to */
-}
-
-/* The process's id, asked of the kernel once: Poll asks it at each
- * wait, to leave a parent's epoll set alone in a forked child. `fork`
- * (core/spawn.c), the one fork after which Lua runs, forgets it in the
- * child; the core's raw clones exec or exit without running Lua. */
-COSMIC_SYSCALL(getpid, 0) {
-  pid_t pid = atomic_load(&cosmic_own_pid);
-  if (pid == 0) {
-    pid = getpid();
-    atomic_store(&cosmic_own_pid, pid);
-  }
-  lua_pushinteger(L, (lua_Integer)pid);
-  return 1;
-}
-
 COSMIC_SYSCALL(getpgid, 1) {
   int pid = cosmic_checkint(L, 1);
   if (pid < 0) return luaL_argerror(L, 1, "pid is out of range");
@@ -583,58 +482,6 @@ COSMIC_SYSCALL(dumpable, 1) {
   if (!lua_isnoneornil(L, 1)) (void)cosmic_checkint(L, 1);
   return cosmic_fail(L, ENOSYS);
 #endif
-}
-
-COSMIC_SYSCALL(clock_gettime, 1) {
-  int which = cosmic_checkint(L, 1);
-  struct timespec now;
-  if (clock_gettime((clockid_t)which, &now) != 0) {
-    return cosmic_fail(L, errno);
-  }
-  lua_pushinteger(L, (lua_Integer)now.tv_sec * 1000000000 +
-                         (lua_Integer)now.tv_nsec);
-  return 1;
-}
-
-COSMIC_SYSCALL(nanosleep, 1) {
-  lua_Integer nanoseconds = luaL_checkinteger(L, 1);
-  if (nanoseconds < 0) {
-    return luaL_argerror(L, 1, "the duration is negative");
-  }
-  struct timespec want = {
-    .tv_sec = (time_t)(nanoseconds / 1000000000),
-    .tv_nsec = (long)(nanoseconds % 1000000000),
-  };
-  struct timespec left;
-  while (nanosleep(&want, &left) != 0) {
-    if (errno != EINTR) {
-      return cosmic_fail_effect(L, errno);
-    }
-    want = left;
-  }
-  return cosmic_ok(L);
-}
-
-COSMIC_SYSCALL(errno_name, 1) {
-  const char *name = NULL;
-  (void)cosmic_errno_describe(cosmic_checkint(L, 1), &name);
-  if (name == NULL) {
-    lua_pushnil(L);
-  } else {
-    lua_pushstring(L, name);
-  }
-  return 1;
-}
-
-COSMIC_SYSCALL(errno_message, 1) {
-  lua_pushstring(L, cosmic_errno_describe(cosmic_checkint(L, 1), NULL));
-  return 1;
-}
-
-COSMIC_SYSCALL(isatty, 1) {
-  int fd = cosmic_checkfd(L, 1);
-  lua_pushboolean(L, isatty(fd) == 1);
-  return 1;
 }
 
 COSMIC_SYSCALL(ttyname, 1) {
@@ -760,89 +607,6 @@ COSMIC_SYSCALL(controlling_terminal, 1) {
   if (setsid() < 0) return cosmic_fail_effect(L, errno);
   if (ioctl(fd, TIOCSCTTY, 0) != 0) return cosmic_fail_effect(L, errno);
   return cosmic_ok(L);
-}
-
-COSMIC_SYSCALL(entropy, 1) {
-  lua_Integer count = luaL_checkinteger(L, 1);
-  luaL_argcheck(L, count >= 0 && count <= COSMIC_ENTROPY_MAX, 1,
-                "the count is negative or past 1 MiB");
-  luaL_Buffer buffer;
-  char *out = luaL_buffinitsize(L, &buffer, (size_t)count);
-  int number = cosmic_entropy(out, (size_t)count);
-  if (number != 0) {
-    luaL_pushresultsize(&buffer, 0);
-    lua_pop(L, 1);
-    return cosmic_fail(L, number);
-  }
-  luaL_pushresultsize(&buffer, (size_t)count);
-  return 1;
-}
-
-/* The generator whose four state words are the array at 1. */
-static struct cosmic_rand rand_state (lua_State *L) {
-  luaL_checktype(L, 1, LUA_TTABLE);
-  struct cosmic_rand generator;
-  for (int word = 0; word < 4; word++) {
-    if (lua_rawgeti(L, 1, word + 1) != LUA_TNUMBER || !lua_isinteger(L, -1))
-      luaL_argerror(L, 1, "the state is not four integers");
-    generator.s[word] = (uint64_t)lua_tointeger(L, -1);
-    lua_pop(L, 1);
-  }
-  return generator;
-}
-
-/* Writes `generator` back to the array at 1. [`rand_state`] read its four
- * slots, so they exist and storing cannot allocate. */
-static void keep_rand_state (lua_State *L, const struct cosmic_rand *generator) {
-  for (int word = 0; word < 4; word++) {
-    lua_pushinteger(L, (lua_Integer)generator->s[word]);
-    lua_rawseti(L, 1, word + 1);
-  }
-}
-
-COSMIC_SYSCALL(rand_seed, 1) {
-  struct cosmic_rand generator = cosmic_rand_seed((uint64_t)luaL_checkinteger(L, 1));
-  lua_createtable(L, 4, 0);
-  for (int word = 0; word < 4; word++) {
-    lua_pushinteger(L, (lua_Integer)generator.s[word]);
-    lua_rawseti(L, -2, word + 1);
-  }
-  return 1;
-}
-
-COSMIC_SYSCALL(rand_bits, 1) {
-  struct cosmic_rand generator = rand_state(L);
-  uint64_t bits = cosmic_rand_bits(&generator);
-  keep_rand_state(L, &generator);
-  lua_pushinteger(L, (lua_Integer)bits);
-  return 1;
-}
-
-COSMIC_SYSCALL(rand_draw, 5) {
-  luaL_checktype(L, 1, LUA_TTABLE);
-  lua_Integer kind = luaL_checkinteger(L, 2);
-  luaL_argcheck(L, kind >= COSMIC_RAND_FLOAT && kind <= COSMIC_RAND_GAMMA, 2, "the kind is not 0, 1 or 2");
-  lua_Integer count = luaL_checkinteger(L, 3);
-  luaL_argcheck(L, count >= 0 && count <= COSMIC_RAND_BULK_MAX, 3,
-                "the count is negative or past 1048576");
-  double first = (double)luaL_checknumber(L, 4), second = (double)luaL_checknumber(L, 5);
-  if (kind == COSMIC_RAND_NORMAL) {
-    luaL_argcheck(L, isfinite(first) && isfinite(second) && second >= 0.0, 4,
-                  "a normal's mean and stddev must be finite, stddev not negative");
-  } else if (kind == COSMIC_RAND_GAMMA) {
-    luaL_argcheck(L, isfinite(first) && isfinite(second) && first > 0.0 && second > 0.0, 4,
-                  "a gamma's shape and scale must be finite and positive");
-  }
-  struct cosmic_rand generator = rand_state(L);
-  /* The table is made at its size before the first draw, so storing a
-   * value cannot allocate or raise with the generator half advanced. */
-  lua_createtable(L, (int)count, 0);
-  for (lua_Integer i = 1; i <= count; i++) {
-    lua_pushnumber(L, cosmic_rand_next(&generator, (enum cosmic_rand_kind)kind, first, second));
-    lua_rawseti(L, -2, i);
-  }
-  keep_rand_state(L, &generator);
-  return 1;
 }
 
 COSMIC_SYSCALL(umask, 1) {
@@ -1129,14 +893,6 @@ COSMIC_SYSCALL(dup, 1) {
   return 1;
 }
 
-COSMIC_SYSCALL(fd_flags, 1) {
-  int fd = cosmic_checkfd(L, 1);
-  int flags = fcntl(fd, F_GETFD);
-  if (flags < 0) return cosmic_fail(L, errno);
-  lua_pushinteger(L, flags);
-  return 1;
-}
-
 COSMIC_SYSCALL(dup2, 2) {
   int fd = cosmic_checkfd(L, 1);
   int to = cosmic_checkfd(L, 2);
@@ -1148,16 +904,6 @@ COSMIC_SYSCALL(dup2, 2) {
   COSMIC_RETRY(made, dup2(fd, to));
   if (made < 0) return cosmic_fail_effect(L, errno);
   cosmic_fd_closed(to);
-  return cosmic_ok(L);
-}
-
-COSMIC_SYSCALL(set_nonblocking, 2) {
-  int fd = cosmic_checkfd(L, 1);
-  int on = lua_toboolean(L, 2);
-  int flags = fcntl(fd, F_GETFL);
-  if (flags < 0) return cosmic_fail_effect(L, errno);
-  flags = on ? (flags | O_NONBLOCK) : (flags & ~O_NONBLOCK);
-  if (fcntl(fd, F_SETFL, flags) != 0) return cosmic_fail_effect(L, errno);
   return cosmic_ok(L);
 }
 
@@ -1847,23 +1593,6 @@ COSMIC_SYSCALL(flock_kind, 1) {
 #endif
 }
 
-COSMIC_SYSCALL(uname, 0) {
-  struct utsname info;
-  if (uname(&info) != 0) {
-    return cosmic_fail(L, errno);
-  }
-  lua_createtable(L, 0, 4);
-  lua_pushstring(L, info.sysname);
-  lua_setfield(L, -2, "sysname");
-  lua_pushstring(L, info.release);
-  lua_setfield(L, -2, "release");
-  lua_pushstring(L, info.version);
-  lua_setfield(L, -2, "version");
-  lua_pushstring(L, info.machine);
-  lua_setfield(L, -2, "machine");
-  return 1;
-}
-
 #if defined(__APPLE__)
 static void ifaddrs_release (void *resource) {
   freeifaddrs(resource);
@@ -1961,19 +1690,6 @@ COSMIC_SYSCALL(getifaddrs, 0) {
 int cosmic_open_process (lua_State *L) {
   lua_newtable(L);
 #include "process.h"
-  return 1;
-}
-
-/* What an errno is called and says, apart from the calls that give one:
- * [`cosmic.failure`] reads both, and most modules require it, so with these
- * in the table of every system call no decoder could be shown to reach none. */
-int cosmic_open_errnos (lua_State *L) {
-  static const luaL_Reg module[] = {
-    {"name", cosmic_sys_errno_name},
-    {"message", cosmic_sys_errno_message},
-    {NULL, NULL},
-  };
-  luaL_newlib(L, module);
   return 1;
 }
 
