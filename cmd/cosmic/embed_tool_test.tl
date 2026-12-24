@@ -30,6 +30,7 @@ local source_run = require("internal.cosmic.source_run")
 local String = require("cosmic.string")
 local Clock = require("cosmic.clock")
 local support = require("internal.build.test_support_fixture")
+local LibraryNames = require("internal.cosmic.library_names")
 local verbs_fixture = require("cmd.cosmic.verbs_fixture")
 local ToolFixture = require("internal.build.tool_fixture")
 
@@ -173,9 +174,10 @@ local function test_the_carried_database_holds_what_a_program_needs(tmp: string)
   end
   assert(modules["cmd.hello.main"] == "main", "the project's main is in")
   assert(modules["greet"] == "module", "the project's own module is in")
-  assert(modules["cosmic.fs"] == "module", "the standard library is in")
-  assert(modules["cosmic.sqlite"] == "module")
-  assert(modules["cosmic.coverage_test"] == nil, "a stdlib test is not")
+  assert(modules["cosmic.fs"] == "module", "the standard library's module main requires is in")
+  assert(modules["cosmic.errors"] == "module", "what says more of an uncaught error is in")
+  assert(modules["cosmic.web"] == nil and modules["cosmic.coverage"] == nil, "a module nothing requires is not")
+  assert(modules["cosmic.fs_test"] == nil, "a stdlib test is not")
   assert(modules["internal.build.importer"] == nil, "the build is not")
   assert(modules["vendor.tl"] == nil, "the compiler is not")
   assert(#rows_of(path, "SELECT path FROM modules WHERE length(key) > 0") == 0,
@@ -187,11 +189,11 @@ local function test_the_carried_database_holds_what_a_program_needs(tmp: string)
     "SELECT count(*) FROM sqlite_schema WHERE name = 'images'")
   assert(support.nth(images, 1):integer(1) == 0, "portable databases have no images table")
   local guidance = rows_of(path,
-    "SELECT count(*) FROM catalog_fts WHERE catalog_fts MATCH 'coverage'")
+    "SELECT count(*) FROM catalog_fts WHERE catalog_fts MATCH 'directory'")
   assert(support.nth(guidance, 1):integer(1) > 0, "the error catalog is in, and indexed")
   local text = rows_of(path,
     "SELECT text IS NULL, length(file) > 0, line > 0 FROM catalog " ..
-      "WHERE symbol = 'Coverage.start'")
+      "WHERE symbol = 'Dir:rmdir'")
   assert(#text == 1 and support.nth(text, 1):integer(1) == 1 and
       support.nth(text, 1):integer(2) == 1 and support.nth(text, 1):integer(3) == 1,
     "a row with no text of its own carries none, nor the doc comment: " ..
@@ -199,6 +201,10 @@ local function test_the_carried_database_holds_what_a_program_needs(tmp: string)
   local about_build = rows_of(path,
     "SELECT count(*) FROM catalog WHERE module LIKE 'internal.build.%'")
   assert(support.nth(about_build, 1):integer(1) == 0, "guidance about the build is not")
+  for _, rows in ipairs({ "SELECT path FROM imports", "SELECT path FROM decl_imports", "SELECT module FROM catalog" }) do
+    local left = rows_of(path, rows .. " EXCEPT SELECT path FROM modules EXCEPT SELECT path FROM decls")
+    assert(#left == 0, rows .. ": of a module that is not in: " .. (if #left > 0 then left[1]:text(1) else "" end))
+  end
   local databases = Store.databases()
   local own = assert(databases[#databases], "this program has a database")
   local carried = assert(own:rows("SELECT count(*) FROM zoneinfo"))
@@ -214,6 +220,70 @@ local function test_the_carried_database_holds_what_a_program_needs(tmp: string)
     "the program carries the bill of materials its cores ship under")
   local trusted = rows_of(path, "SELECT count(*) FROM ca_roots")
   assert(support.nth(trusted, 1):integer(1) > 100, "the program carries the CA roots its requests trust")
+end
+
+--- What a program's modules require of the standard library is in, whole: no `imports` row names a module that is not,
+--- through a `pcall(require, ...)` of the project's too. So are the programs a policy's network relay starts by their
+--- names, which no module requires.
+local function test_a_program_carries_the_library_it_requires(tmp: string)
+  write_project(tmp)
+  assert(Fs.mkdirs(tmp .. "/cmd/runs"))
+  assert(Fs.write(tmp .. "/cmd/runs/main.tl", 'local _child = require("cosmic.child")\n' ..
+    'local _found, _mdns = pcall(require, "cosmic.mdns")\nreturn function(): integer return 0 end\n'))
+  assert(embed.tree(tmp, true))
+  local path = tmp .. "/carried.db"
+  for _, main in ipairs({ "cmd.hello.main", "cmd.runs.main" }) do
+    assert(Fs.write(path, (assert(embed.database(support.build_dir(tmp) .. "/cosmic.db", main)))))
+    local missing = rows_of(path, "SELECT requires FROM imports EXCEPT SELECT path FROM modules")
+    assert(#missing == 0, main .. " lacks " .. (if #missing > 0 then missing[1]:text(1) else "" end))
+  end
+  for _, name in ipairs({ "cosmic.mdns", "internal.cosmic.relay_main", "internal.cosmic.relay_credential_main" }) do
+    assert(#rows_of(path, "SELECT 1 FROM modules WHERE path = " .. Sqlite.literal(name)) == 1, name .. " is not in")
+  end
+end
+
+--- A module of the standard library that another names in a string alone, and so may start by it, is known here:
+--- where it is started, [`embed.database`] must be told of it (internal/build/embed.tl's `started_by_name`), or a
+--- built program lacks it.
+local function test_each_library_module_named_by_a_string_is_known()
+  local known: {string: string} = {
+    ["cosmic.child.hold internal.cosmic.relay_credential_main"] = "started",
+    ["cosmic.child.hold internal.cosmic.relay_main"] = "started",
+    -- Compared with the names of what is sealed.
+    ["cosmic.store cosmic.http"] = "compared",
+    ["cosmic.store cosmic.time"] = "compared",
+    ["cosmic.store cosmic.web.htmx"] = "compared",
+    ["cosmic.store internal.cosmic.trust"] = "compared",
+    -- Written into the module a template becomes, whose own `imports` rows name them.
+    ["cosmic.template.codegen cosmic.html"] = "written",
+    ["cosmic.template.codegen cosmic.template.slots"] = "written",
+  }
+  local databases = Store.databases()
+  local own = assert(databases[#databases], "this program has a database")
+  local library: mut {string: boolean} = {}
+  for _, row in ipairs(assert(own:rows("SELECT path FROM modules WHERE kind = 'module'"))) do
+    library[row:text(1)] = true
+  end
+  local requires: mut {string: boolean} = {}
+  for _, row in ipairs(assert(own:rows("SELECT path, requires FROM imports"))) do
+    requires[row:text(1) .. " " .. row:text(2)] = true
+  end
+  local found: mut {string} = {}
+  local started = 0
+  for _, row in ipairs(assert(own:rows("SELECT path, chunk(bytecode) FROM modules WHERE kind = 'module' AND " ..
+      LibraryNames.where("path") .. " ORDER BY path"))) do
+    local by = row:text(1)
+    -- A string of a chunk is its length, its bytes and a zero, so a name inside a longer text is not one.
+    for length, name in row:blob(2):gmatch("(.)([%l%d_]+%.[%l%d_.]+)\0") do
+      local edge = by .. " " .. name
+      if length:byte() == #name + 1 and library[name] == true and LibraryNames.has(name) and
+        name ~= by and requires[edge] == nil then
+        if known[edge] == nil then found[#found + 1] = edge elseif known[edge] == "started" then started = started + 1 end
+      end
+    end
+  end
+  assert(#found == 0, "named by a string: " .. table.concat(found, ", "))
+  assert(started >= 2, "the names of a chunk are not read")
 end
 
 --- A program whose closure requires [`cosmic.web.htmx`] carries every web
@@ -992,12 +1062,13 @@ end
 
 --- An error a program's main module does not catch ends it through the
 --- core's own report: the message, then the guidance the carried error
---- catalog holds for the one it matches -- a line naming its function and
+--- catalog holds of its modules for the one it matches -- a line naming its function and
 --- `cosmic docs`, since the docs themselves are not carried. Before it
 --- fails, the program reads a time zone from the copy it carries.
 local function test_an_uncaught_error_is_reported_with_its_guidance(tmp: string)
   assert(Fs.mkdirs(tmp .. "/cmd/boom"))
   assert(Fs.write(tmp .. "/cmd/boom/main.tl", [[
+local _coverage = require("cosmic.coverage")
 local Time = require("cosmic.time")
 
 return function(): integer

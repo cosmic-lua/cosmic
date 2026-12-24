@@ -1,7 +1,8 @@
 --- Building a project into portable executables: one file each, the retained
 --- multi-core prefix with a database behind it, so it runs on its own with no
---- `cosmic` beside it. The database holds the standard library, the error
---- catalog, the bill of materials and the name of the main module, and of the
+--- `cosmic` beside it. The database holds the standard library's modules the
+--- program requires, with their error catalog, the bill of materials and the
+--- name of the main module, and of the
 --- project's modules those its main requires, directly or through another
 --- module, those under its own `cmd/<name>/`, a test or an example aside, and
 --- the module it names as its pages ([`PagesNamed.of`]): no other program's
@@ -429,6 +430,44 @@ local function copy_library(binary: Sqlite.Handle, out: Sqlite.Handle, names: {s
   return true, ""
 end
 
+--- A module of the standard library that `by`, another, starts as a program of its own by its name: `by` cannot require
+--- it, so no `imports` row holds the edge, and a program that carries `by` carries `module` too.
+local record StartedByName
+  by: string
+  module: string
+end
+
+local started_by_name: {StartedByName} = {
+  { by = "cosmic.child.hold", module = "internal.cosmic.relay_main" },
+  { by = "cosmic.child.hold", module = "internal.cosmic.relay_credential_main" },
+}
+
+--- The statements that leave in a program's database, once it holds its project's modules and every `imports` row, only
+--- the modules of the standard library those require, directly or not, with their rows of `imports`, `decl_imports` and
+--- `catalog`. The parser refuses a computed name, so what a program loads is among them ([`embed.database`]), with
+--- [`started_by_name`] and [`cosmic.errors`], which the core asks of any program (core/main.c). The declarations,
+--- which are small and which `imports` does not name, all stay.
+local function keep_required_library(): {string}
+  local started: mut {string} = {}
+  for index, one in ipairs(started_by_name) do
+    started[index] = "(" .. Sqlite.literal(one.by) .. ", " .. Sqlite.literal(one.module) .. ")"
+  end
+  return {
+    "CREATE TEMP TABLE unrequired (path TEXT PRIMARY KEY) WITHOUT ROWID",
+    "WITH RECURSIVE started(path, requires) AS (VALUES " .. table.concat(started, ", ") .. "), " ..
+      "required(path) AS (SELECT path FROM main.modules WHERE NOT " .. LibraryNames.where("path") ..
+      " UNION SELECT 'cosmic.errors'" ..
+      " UNION SELECT i.requires FROM main.imports i JOIN required r ON i.path = r.path" ..
+      " UNION SELECT s.requires FROM started s JOIN required r ON s.path = r.path) " ..
+      "INSERT INTO temp.unrequired SELECT path FROM main.modules WHERE path NOT IN (SELECT path FROM required)",
+    "DELETE FROM main.modules WHERE path IN (SELECT path FROM temp.unrequired)",
+    "DELETE FROM main.imports WHERE path IN (SELECT path FROM temp.unrequired)",
+    "DELETE FROM main.decl_imports WHERE path IN (SELECT path FROM temp.unrequired)",
+    "DELETE FROM main.catalog WHERE module IN (SELECT path FROM temp.unrequired)",
+    "DROP TABLE temp.unrequired",
+  }
+end
+
 --- A table every program carries whole or by a fixed choice of rows, and how they are read.
 local record CommonTable
   name: string
@@ -574,8 +613,9 @@ end
 
 --- The database one executable carries, as bytes: the project's own
 --- projection at `project` joined with what the running binary holds
---- that a program needs at run time -- every `cosmic.*` module, every
---- declaration, the error catalog, the time zones -- the project's
+--- that a program needs at run time -- the `cosmic.*` modules it requires,
+--- directly or not ([`keep_required_library`]), every declaration, the
+--- error catalog of those modules, the time zones -- the project's
 --- documentation that its users read ([`documented_modules`]), the bill of
 --- materials it ships under, and `main` naming the module the
 --- executable runs. Written beside the projection, then vacuumed, so
@@ -746,6 +786,9 @@ function embed.database(project: string, main: string, roots?: string, stamp?: s
       "SELECT '', path, data, sha256, type, gzip, zstd FROM project.payload p WHERE p.program = " .. program ..
       " OR (p.program = '' AND NOT EXISTS (SELECT 1 FROM project.payload o WHERE o.program = " .. program ..
       " AND o.path = p.path)) ORDER BY path"
+    for _, statement in ipairs(keep_required_library()) do
+      project_rows[#project_rows + 1] = statement
+    end
     for _, rebuild in ipairs(schema.rebuild("")) do
       project_rows[#project_rows + 1] = rebuild
     end
@@ -755,16 +798,11 @@ function embed.database(project: string, main: string, roots?: string, stamp?: s
         return nil, Failure.new(tostring(failure))
       end
     end
-    -- The browser-side files [`cosmic.web`] serves under /_web/, only for a program whose closure requires
-    -- [`cosmic.web.htmx`], as [`Store.seal`] carries them: the edges, the project's and the standard library's,
-    -- every one now in `imports`, from each project module it carries (main, those under its own `cmd/<name>/`
-    -- and the pages it names).
+    -- The browser-side files [`cosmic.web`] serves under /_web/, only for a program that carries
+    -- [`cosmic.web.htmx`], as [`Store.seal`] carries them.
     -- A binary written before `web_assets` existed has no such table:
     -- the program then carries none, and cosmic.web.htmx says to rebuild.
-    local wants_web, wants_trouble = out:rows(
-      "WITH RECURSIVE reached(path) AS (SELECT path FROM main.modules WHERE NOT " .. LibraryNames.where("path") .. " " ..
-        "UNION SELECT i.requires FROM main.imports i JOIN reached r ON i.path = r.path) " ..
-        "SELECT 1 FROM reached WHERE path = 'cosmic.web.htmx' LIMIT 1")
+    local wants_web, wants_trouble = out:rows("SELECT 1 FROM main.modules WHERE path = 'cosmic.web.htmx'")
     if wants_web == nil then
       return nil, wants_trouble
     end
