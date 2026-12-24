@@ -4,9 +4,9 @@ local Json = require("cosmic.json")
 local Test = require("cosmic.test")
 local Yaml = require("cosmic.yaml")
 
-local DIRECTORY <const> = "vendor/yaml-test-suite/src"
+local DIRECTORY <const> = "vendor/yaml-tests/src"
 
-Test.policy{ grants = { { path = "vendor/yaml-test-suite/src", letters = "r" } } }
+Test.policy{ grants = { { path = "vendor/yaml-tests/src", letters = "r" } } }
 
 --- The bytes the cases write as marks, so that a reader of the file sees them.
 local function unmarked(text: string): string

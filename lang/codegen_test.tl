@@ -195,6 +195,34 @@ local g = type(a) == "string";
 (a).x = g]])
 end
 
+--- The erased type is all that stands between the two on their line of the source.
+local function test_a_parenthesis_after_an_erased_type_ends_the_statement_before_with_a_semicolon()
+  emits(program(
+    "local a = b",
+    "as string (c).x = a"), [[
+local a = b;
+(c).x = a]])
+end
+
+local function test_a_parenthesis_after_a_call_closed_on_its_own_line_ends_the_statement_before_with_a_semicolon()
+  emits(program(
+    "a = f(",
+    "  1",
+    "); (c).x = 2"), [[
+a = f(
+1);
+(c).x = 2]])
+end
+
+local function test_an_integer_enum_ends_in_a_call_that_a_parenthesis_would_continue()
+  local written = generated(program(
+    "local enum E: integer",
+    "  A = 0",
+    "end",
+    "(E.of)(1)"))
+  assert(written.text:find(");\n", 1, true) ~= nil, written.text)
+end
+
 local function test_a_repeat_until_condition_ends_in_an_expression_that_a_parenthesis_would_continue()
   emits(program(
     "local a: any = {}",
@@ -2292,19 +2320,16 @@ local u = 0
 return { State.ON, State.LOST, M.Code.OK, u }]])
 end
 
---- A `for x in list do` that the checker marked is a numeric loop, on the lines it has.
+--- A loop over `ipairs` is a numeric loop, on the lines it has.
 local function test_a_for_over_a_list_is_written_as_a_numeric_loop()
-  local source = "local xs: {string} = {\"a\", \"b\"}\nfor s in xs do\n  print(s)\nend\nlocal ys: {{integer}} = {{1}}\n" ..
-    "for row in ys do for v in row do print(v) end end\n"
+  local source = "local xs: {string} = {\"a\", \"b\"}\nfor _, s in ipairs(xs) do\n  print(s)\nend\nlocal ys: {{integer}} = {{1}}\n" ..
+    "for _, row in ipairs(ys) do for _, v in ipairs(row) do print(v) end end\n"
   local checked = Programs.run(source)
   assert(#checked.before == 0 and Programs.codes(checked) == "", Programs.codes(checked))
-  local lists = checked.result.lists
-  local written = Codegen.generate(checked.chunk, checked.scoped, { lists = lists }).text
-  assert(written:find("\ndo local __cosmic_list = xs for __cosmic_i = 1, 9223372036854775807 do " ..
-      "local s = __cosmic_list[__cosmic_i] if s == nil then break end\n   print(s)\nend end\n", 1, true) ~= nil, written)
+  local written = Codegen.generate(checked.chunk, checked.scoped).text
+  assert(written:find("\ndo local __cosmic_list = xs for _ = 1, 9223372036854775807 do " ..
+      "local s = __cosmic_list[_] if s == nil then break end\n   print(s)\nend end\n", 1, true) ~= nil, written)
   assert(written:find("__cosmic_list = ys .* __cosmic_list = row .* print%(v%) end end end end") ~= nil, written)
-  local plain = Codegen.generate(checked.chunk, checked.scoped).text
-  assert(plain:find("for s in xs do", 1, true) ~= nil, plain)
 end
 
 --- Each way a loop over `ipairs` can end, nest, shadow and hold its array, with no `ipairs` left in the Lua.
