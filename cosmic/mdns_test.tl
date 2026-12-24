@@ -11,6 +11,7 @@ local Mdns = require("cosmic.mdns")
 local Net = require("cosmic.net")
 local Poll = require("cosmic.poll")
 local Test = require("cosmic.test")
+local sys = require("cosmic.sys")
 
 --- Every search asks a responder bound on the worker's own loopback.
 Test.policy{ loopback = { "127.0.0.1" } }
@@ -2026,6 +2027,14 @@ local function test_what_a_responder_cannot_publish_is_refused_with_the_reason()
   Test.raises(function() local _, _ = Mdns.responder({ good }, { port = -1 }) end, "mdns: port must be")
   Test.raises(function() local _, _ = Mdns.responder({ good }, { port = 65536 }) end, "mdns: port must be")
   Test.raises(function() local _, _ = Mdns.responder({ good }, { address = LOOPBACK }) end, "mdns: address must be")
+end
+
+--- A responder that cannot bind its port says so with the errno, as [`Net.datagram`] does.
+local function test_a_responder_refused_its_port_keeps_the_errno()
+  local held <close> = assert(Net.datagram(Net.udp("0.0.0.0", 0)))
+  local good: Mdns.Published = { service = "_http._tcp", name = "Printer", host = "printer.local", port = 631 }
+  local responder, why = Mdns.responder({ good }, { address = PUBLISHED_AT, port = held.address.port, via = { LOOPBACK } })
+  assert(responder == nil and why.kind == "system" and sys.errno_name(why.errno) == "EADDRINUSE", tostring(why))
 end
 
 --- The port is free, so the socket is bound and it is the join that fails, with the group first

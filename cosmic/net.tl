@@ -127,6 +127,34 @@ local function named(address: raw_socket.Address): string
   return Ip.authority(assert(address.host), address.port)
 end
 
+--- What a failed call says: its own words for a deadline or a signal, the
+--- bound a name too long ran past, what a host must be, and why a
+--- connect to a unix listener failed with EAGAIN (its backlog is full),
+--- which errno's words leave unsaid.
+local function said(trouble: string, errno: integer, address?: raw_socket.Address): string
+  if errno == raw.ETIMEDOUT then return Poll.TIMEOUT end
+  if errno == raw.EINTR then return Poll.INTERRUPTED end
+  if errno == raw.ENAMETOOLONG then
+    return trouble .. " (a socket file's own name may be at most " ..
+      tostring(raw.SOCKET_NAME_MAX) .. " bytes here)"
+  end
+  if errno == raw.EAGAIN and address ~= nil and address.kind == "unix" then
+    return trouble .. " (the listener is busy: its backlog is full)"
+  end
+  if errno == raw.EINVAL and address ~= nil and address.kind ~= "unix" then
+    return trouble .. " (not a numeric IPv4 or IPv6 address: a name is not looked up, " ..
+      "nor an IPv6 scope read)"
+  end
+  return trouble
+end
+
+--- The failure of a call that failed with `errno`, 0 where no system call
+--- did, worded `text`.
+local function refusal(errno: integer, text: string): Failure
+  -- An interrupted call was stopped, as `said` words it.
+  return if errno ~= 0 and errno ~= raw.EINTR then Failure.system(errno, nil, text) else Failure.of_words(text) end
+end
+
 --- A socket listening at an address, returned by [`Net.listen`].
 local class SocketListener
   --- Where it listens.
@@ -155,7 +183,7 @@ local class SocketListener
   --- comes: of kind "timeout" when the wait ends, "cancelled" in a task of
   --- [`Poll.run`] that is cancelled or for a signal a [`Signal.guard`]
   --- caught (message "interrupted"), "closed" for a closed listener, else
-  --- "other" (the system's words). A cancelled task's call fails so even
+  --- "system", with the errno and the system's words. A cancelled task's call fails so even
   --- where a connection is there to take, and leaves it to the next call.
   function accept(self, timeout_ns?: integer): (Connection.Conn) | (nil, Failure)
     Poll.checked_ns(timeout_ns, "net", "timeout_ns", 2)
@@ -167,7 +195,7 @@ local class SocketListener
       if not self.open then return nil, Failure.closed("net: the listener is closed") end
       local connection, why, errno = raw.accept(fd)
       if connection ~= nil then return Connection.new(connection, self.limit) end
-      if errno ~= raw.EAGAIN then return nil, Failure.of_words(why) end
+      if errno ~= raw.EAGAIN then return nil, refusal(errno, said(why, errno)) end
       local ready, waiting = waited(fd, false, timeout_ns)
       if not ready then return nil, Failure.of_words(waiting) end
     end
@@ -180,8 +208,8 @@ local class SocketListener
     if not self.open then return true end
     self.open = false
     Poll.closing(self.fd)
-    local ok, why = self.socket:close()
-    if not ok then return nil, Failure.of_words(named(self.address) .. ": " .. why) end
+    local ok, why, errno = self.socket:close()
+    if not ok then return nil, refusal(errno, named(self.address) .. ": " .. why) end
     return true
   end
 
@@ -264,8 +292,10 @@ local class UdpSocket
   --- [`Net.udp`] address: true once the system has taken it whole, which
   --- says nothing of its arrival. Nil and a [`Failure`] sends none of
   --- it: of kind "timeout" when the wait ends, "cancelled" in a task of
-  --- [`Poll.run`] that is cancelled or for a caught signal, else "other". Raises on `data` over 65535 bytes and on an
-  --- address of another kind or with a port past 65535.
+  --- [`Poll.run`] that is cancelled or for a caught signal, "closed" for
+  --- a closed socket, else "system", with the errno. Raises on `data` over
+  --- 65535 bytes and on an address of another kind or with a port past
+  --- 65535.
   function send(self, data: string, to: raw_socket.Address): (true) | (nil, Failure)
     -- mutation: redundant: raw.sendto (core/socket.c) raises on a datagram over 65535 bytes too
     if #data > DATAGRAM_MAX then
@@ -277,19 +307,15 @@ local class UdpSocket
       error("net: a datagram is sent to a udp address, from Net.udp, whose host is a string and " ..
           "port an integer from 0 to 65535", 2)
     end
-    if not self.open then return nil, Failure.of_words("net: the socket is closed") end
+    if not self.open then return nil, Failure.closed("net: the socket is closed") end
     local fd = self.fd
     while true do
       local ok, why, errno = raw.sendto(fd, data, to)
       if ok then return true end
-      if errno == raw.EINVAL then
-        return nil, Failure.of_words(why .. " (not a numeric IPv4 or IPv6 address: a name is not looked up, " ..
-            "nor an IPv6 scope read)")
-      end
-      if errno ~= raw.EAGAIN then return nil, Failure.of_words(why) end
+      if errno ~= raw.EAGAIN then return nil, refusal(errno, said(why, errno, to)) end
       local ready, waiting = waited(fd, true, self.limit)
       if not ready then return nil, Failure.of_words(waiting) end
-      if not self.open then return nil, Failure.of_words("net: the socket is closed") end
+      if not self.open then return nil, Failure.closed("net: the socket is closed") end
     end
   end
 
@@ -297,7 +323,8 @@ local class UdpSocket
   --- one as long as `timeout_ns` (this call's, or the socket's). Nil and a
   --- [`Failure`] where none comes: of kind "timeout" when the wait ends,
   --- "cancelled" in a task of [`Poll.run`] that is cancelled or for a
-  --- caught signal, else "other". A cancelled task's call fails so even
+  --- caught signal, "closed" for a closed socket, else "system", with
+  --- the errno. A cancelled task's call fails so even
   --- where a datagram is there to take, and leaves it to the next call.
   --- Datagrams arrive in no promised order, and one the network or a full
   --- buffer dropped never does. With `into`, a packet an earlier call
@@ -311,10 +338,10 @@ local class UdpSocket
     local fd = self.fd
     while true do
       if task_cancelled() then return nil, Failure.cancelled(Poll.CANCELLED) end
-      if not self.open then return nil, Failure.of_words("net: the socket is closed") end
+      if not self.open then return nil, Failure.closed("net: the socket is closed") end
       local packet, why, errno = raw.recvfrom(fd, DATAGRAM_MAX, into)
       if packet ~= nil then return packet end
-      if errno ~= raw.EAGAIN then return nil, Failure.of_words(why) end
+      if errno ~= raw.EAGAIN then return nil, refusal(errno, said(why, errno)) end
       local ready, waiting = waited(fd, false, timeout_ns)
       if not ready then return nil, Failure.of_words(waiting) end
     end
@@ -332,9 +359,9 @@ local class UdpSocket
   --- `via` of the wrong form for the group's family.
   function join(self, group: string, via?: string | integer): (true) | (nil, Failure)
     checked_via(via, group:find(":", 1, true) ~= nil, 2)
-    if not self.open then return nil, Failure.of_words("net: the socket is closed") end
+    if not self.open then return nil, Failure.closed("net: the socket is closed") end
     local ok, why, errno = raw.membership(self.fd, group, via, true)
-    if not ok then return nil, Failure.of_words(membership_trouble(group, why, errno)) end
+    if not ok then return nil, refusal(errno, membership_trouble(group, why, errno)) end
     return true
   end
 
@@ -344,9 +371,9 @@ local class UdpSocket
   --- Raises as `join` does.
   function leave(self, group: string, via?: string | integer): (true) | (nil, Failure)
     checked_via(via, group:find(":", 1, true) ~= nil, 2)
-    if not self.open then return nil, Failure.of_words("net: the socket is closed") end
+    if not self.open then return nil, Failure.closed("net: the socket is closed") end
     local ok, why, errno = raw.membership(self.fd, group, via, false)
-    if not ok then return nil, Failure.of_words(membership_trouble(group, why, errno)) end
+    if not ok then return nil, refusal(errno, membership_trouble(group, why, errno)) end
     return true
   end
 
@@ -360,18 +387,18 @@ local class UdpSocket
     local via, hops, loop = opts.via, opts.hops, opts.loop
     checked_via(via, assert(self.address.host):find(":", 1, true) ~= nil, 2)
     if hops ~= nil and (hops < 0 or hops > 255) then error("net: hops must be from 0 to 255", 2) end
-    if not self.open then return nil, Failure.of_words("net: the socket is closed") end
+    if not self.open then return nil, Failure.closed("net: the socket is closed") end
     if via ~= nil then
-      local ok, why = raw.multicast_interface(self.fd, via)
-      if not ok then return nil, Failure.of_words("via " .. tostring(via) .. ": " .. why) end
+      local ok, why, errno = raw.multicast_interface(self.fd, via)
+      if not ok then return nil, refusal(errno, "via " .. tostring(via) .. ": " .. why) end
     end
     if hops ~= nil then
-      local ok, why = raw.multicast_hops(self.fd, hops)
-      if not ok then return nil, Failure.of_words("hops: " .. why) end
+      local ok, why, errno = raw.multicast_hops(self.fd, hops)
+      if not ok then return nil, refusal(errno, "hops: " .. why) end
     end
     if loop ~= nil then
-      local ok, why = raw.multicast_loop(self.fd, loop)
-      if not ok then return nil, Failure.of_words("loop: " .. why) end
+      local ok, why, errno = raw.multicast_loop(self.fd, loop)
+      if not ok then return nil, refusal(errno, "loop: " .. why) end
     end
     return true
   end
@@ -382,8 +409,8 @@ local class UdpSocket
     if not self.open then return true end
     self.open = false
     Poll.closing(self.fd)
-    local ok, why = self.socket:close()
-    if not ok then return nil, Failure.of_words(named(self.address) .. ": " .. why) end
+    local ok, why, errno = self.socket:close()
+    if not ok then return nil, refusal(errno, named(self.address) .. ": " .. why) end
     return true
   end
 
@@ -573,8 +600,7 @@ local record Net
     --- A and AAAA are then asked apart, and the name as written, under
     --- no `search` domain of resolv.conf, as each family would walk them
     --- on its own and could answer under another. The failure's message
-    --- names the family: "the IPv6 lookup: name server failed" (of kind
-    --- "other", a timeout too). A name the hosts file holds is answered
+    --- names the family: "the IPv6 lookup: name server failed". A name the hosts file holds is answered
     --- by the file for both families.
     complete?: boolean
   end
@@ -839,27 +865,6 @@ function Net.loopback(address: Net.Address | string): boolean
   return Ip.loopback(host)
 end
 
---- What a failed call says: its own words for a deadline or a signal, the
---- bound a name too long ran past, what a host must be, and why a
---- connect to a unix listener failed with EAGAIN (its backlog is full),
---- which errno's words leave unsaid.
-local function said(trouble: string, errno: integer, address?: Net.Address): string
-  if errno == raw.ETIMEDOUT then return Poll.TIMEOUT end
-  if errno == raw.EINTR then return "interrupted" end
-  if errno == raw.ENAMETOOLONG then
-    return trouble .. " (a socket file's own name may be at most " ..
-      tostring(raw.SOCKET_NAME_MAX) .. " bytes here)"
-  end
-  if errno == raw.EAGAIN and address ~= nil and address.kind == "unix" then
-    return trouble .. " (the listener is busy: its backlog is full)"
-  end
-  if errno == raw.EINVAL and address ~= nil and address.kind ~= "unix" then
-    return trouble .. " (not a numeric IPv4 or IPv6 address: a name is not looked up, " ..
-      "nor an IPv6 scope read)"
-  end
-  return trouble
-end
-
 --- A listener and its descriptor, which [`Net.serve`] waits on itself
 --- so as to take a connection only while under its limit.
 local record Opened
@@ -874,13 +879,6 @@ local function new_listener(socket: raw_socket.Socket, address: Net.Address,
   local listener: SocketListener = {
     address = address, socket = socket, fd = fd, open = true, limit = timeout_ns }
   return { listener = listener, fd = fd }
-end
-
---- The failure of a call that failed with `errno`, 0 where no system call
---- did, worded `text`.
-local function refusal(errno: integer, text: string): Failure
-  -- An interrupted call was stopped, as `said` words it.
-  return if errno ~= 0 and errno ~= raw.EINTR then Failure.system(errno, nil, text) else Failure.of_words(text) end
 end
 
 --- What [`connection`] made: the socket, or, where there is none, what
@@ -930,11 +928,11 @@ local function datagram_trouble(address: Net.Address): string
   return "a udp address, from Net.udp, whose host is a string and port an integer from 0 to 65535"
 end
 
--- The server list c-ares takes for `listed`, nil for the system's; or
--- nil and false where the resolver refuses a host. Raises at `level`
+-- The server list c-ares takes for `listed`, false for nil, the system's;
+-- or nil and a Failure where the resolver refuses a host. Raises at `level`
 -- (counted from the caller) for a list no lookup takes.
-local function servers_text(listed: {Net.Endpoint}?, level: integer): string?, boolean
-  if listed == nil then return nil, true end
+local function server_list(listed: {Net.Endpoint}?, level: integer): (string | false) | (nil, Failure)
+  if listed == nil then return false end
   if #listed == 0 then
     error("net: servers must be a list of endpoints", level + 1)
   end
@@ -947,7 +945,7 @@ local function servers_text(listed: {Net.Endpoint}?, level: integer): string?, b
     -- Only a host that holds none of the list's own punctuation may
     -- reach it, so one server cannot name another; the resolver
     -- refuses what is not an address.
-    if host:find("[^%x:.]") then return nil, false end
+    if host:find("[^%x:.]") then return nil, Failure.system(raw.EINVAL) end
     local interface = endpoint.interface
     local link_local = Resolv.link_local(host)
     if interface ~= nil and not link_local then
@@ -958,17 +956,7 @@ local function servers_text(listed: {Net.Endpoint}?, level: integer): string?, b
     end
     parts[#parts + 1] = Resolv.server_entry({ host = host, port = port, interface = interface })
   end
-  return table.concat(parts, ","), true
-end
-
--- Net.resolve, its failure in words.
-local function resolve_text(name: string, opts?: Net.ResolveOptions): {Net.Resolved}?, string
-  opts = opts or {}
-  Poll.checked_ns(opts.timeout_ns, "net", "timeout_ns", 3)
-  local servers, taken = servers_text(opts.servers, 3)
-  if not taken then return nil, "Invalid argument" end
-  return Resolv.lookup(name, { timeout_ns = opts.timeout_ns, servers = servers, hosts = opts.hosts_file,
-    complete = opts.complete })
+  return table.concat(parts, ",")
 end
 
 --- Resolves `name` with c-ares and returns every address it has, IPv4
@@ -1010,10 +998,15 @@ end
 --- no interface name or is on any other server raise. A link-local server whose interface the host does not have,
 --- or cannot name (a process held to a promises filter cannot ask), is
 --- left out, as c-ares does: with no other server the lookup fails.
+--- The [`Failure`]'s kind is "timeout" or "cancelled" for those, "system"
+--- with the errno for the system's words, and else "other".
 function Net.resolve(name: string, opts?: Net.ResolveOptions): ({Net.Resolved}) | (nil, Failure)
-  local value, why = resolve_text(name, opts)
-  if value == nil then return nil, Failure.of_words(why) end
-  return value
+  opts = opts or {}
+  Poll.checked_ns(opts.timeout_ns, "net", "timeout_ns", 2)
+  local servers, refused = server_list(opts.servers, 2)
+  if servers == nil then return nil, refused end
+  return Resolv.lookup(name, { timeout_ns = opts.timeout_ns, servers = if servers ~= false then servers else nil end, hosts = opts.hosts_file,
+    complete = opts.complete })
 end
 
 --- Looks up the records of type `record_type` that `name` has, as
@@ -1047,31 +1040,20 @@ function Net.lookup(name: string, record_type: integer, opts?: Net.LookupOptions
   end
   opts = opts or {}
   Poll.checked_ns(opts.timeout_ns, "net", "timeout_ns", 2)
-  local servers, taken = servers_text(opts.servers, 2)
-  if not taken then return nil, Failure.of_words("Invalid argument") end
-  local answer, why = Resolv.records(name, record_type, { timeout_ns = opts.timeout_ns, servers = servers })
-  if answer == nil then return nil, Failure.of_words(why) end
+  local servers, refused = server_list(opts.servers, 2)
+  if servers == nil then return nil, refused end
+  local answer, why = Resolv.records(name, record_type, { timeout_ns = opts.timeout_ns, servers = if servers ~= false then servers else nil end })
+  if answer == nil then return nil, why end
   local message = dns.decode(answer)
-  if message == nil then return nil, Failure.of_words("name server failed") end
+  if message == nil then return nil, Failure.new("name server failed") end
   local found: mut {Dns.Record} = {}
   for _, record in ipairs(message.answers) do
     if record.class == dns.IN and (record.type == record_type or record_type == dns.ANY) then
       found[#found + 1] = record
     end
   end
-  if #found == 0 then return nil, Failure.of_words("name has no record of that type") end
+  if #found == 0 then return nil, Failure.new("name has no record of that type") end
   return found
-end
-
--- Net.nameservers, its failure in words.
-local function nameservers_text(): {Net.Endpoint}?, string
-  local listed, why = Resolv.nameservers()
-  if listed == nil then return nil, why end
-  local out: mut {Net.Endpoint} = {}
-  for i, server in ipairs(listed) do
-    out[i] = { host = server.host, port = server.port, interface = server.interface }
-  end
-  return out, ""
 end
 
 --- The system's DNS servers, each at port 53, as [`ResolveOptions.servers`]
@@ -1085,9 +1067,13 @@ end
 ---     local servers = assert(Net.nameservers())
 ---     local found = assert(Net.resolve("localhost", { servers = servers }))
 function Net.nameservers(): ({Net.Endpoint}) | (nil, Failure)
-  local value, why = nameservers_text()
-  if value == nil then return nil, Failure.new(why) end
-  return value
+  local listed, why = Resolv.nameservers()
+  if listed == nil then return nil, why end
+  local out: mut {Net.Endpoint} = {}
+  for i, server in ipairs(listed) do
+    out[i] = { host = server.host, port = server.port, interface = server.interface }
+  end
+  return out
 end
 
 --- The seconds of keepalive `ns` asks for, rounded up; nil for nil.
@@ -1215,17 +1201,7 @@ local function listening(address: Net.Address, opts: Net.ListenOptions,
   local socket, trouble, errno = raw.listen(address, backlog, opts.mode, replace)
   if socket == nil then
     local hint = if address.kind == "unix" then taken_hint(errno, replace) else "" end
-    if hint ~= "" then
-      return nil, Failure.system(errno, nil, named(address) .. ": " .. trouble .. hint)
-    end
-    -- Where `said` adds to the errno's words, they are kept, and the
-    -- errno lost; elsewhere the failure keeps it.
-    local hinted = errno == 0 or errno == raw.ENAMETOOLONG or errno == raw.EINVAL or errno == raw.EAGAIN or
-      errno == raw.EINTR or errno == raw.ETIMEDOUT
-    if hinted then
-      return nil, Failure.new(named(address) .. ": " .. said(trouble, errno, address))
-    end
-    return nil, Failure.within(Failure.system(errno), named(address))
+    return nil, Failure.within(refusal(errno, said(trouble, errno, address) .. hint), named(address))
   end
   if address.kind ~= "tcp" then
     return new_listener(socket, Net.unix(assert(address.path)), opts.timeout_ns)
@@ -1237,10 +1213,10 @@ local function listening(address: Net.Address, opts: Net.ListenOptions,
       return nil, Failure.within(Failure.system(number, nil, refused), named(address))
     end
   end
-  local bound, why = raw.bound(socket:fd())
+  local bound, why, number = raw.bound(socket:fd())
   if bound == nil then
     local _, _ = socket:close()
-    return nil, Failure.new(named(address) .. ": " .. why)
+    return nil, Failure.within(refusal(number, why), named(address))
   end
   return new_listener(socket, Net.tcp(assert(bound.host), assert(bound.port)), opts.timeout_ns)
 end
@@ -1268,24 +1244,6 @@ function Net.listen(address: Net.Address, opts?: Net.ListenOptions): (Net.Listen
   return opened.listener
 end
 
--- Net.datagram, its failure in words.
-local function datagram_text(address: Net.Address, opts?: Net.DatagramOptions): Net.Datagram?, string
-  local trouble = datagram_trouble(address)
-  if trouble ~= "" then error("net: address must be " .. trouble, 3) end
-  local timeout_ns = if opts ~= nil then opts.timeout_ns else nil end
-  Poll.checked_ns(timeout_ns, "net", "timeout_ns", 3)
-  local socket, why, errno = raw.datagram(address, opts ~= nil and opts.shared == true)
-  if socket == nil then return nil, named(address) .. ": " .. said(why, errno, address) end
-  local fd = socket:fd()
-  local bound, bound_trouble = raw.bound(fd)
-  if bound == nil then
-    local _, _ = socket:close()
-    return nil, named(address) .. ": " .. bound_trouble
-  end
-  local made: UdpSocket = { address = bound, socket = socket, fd = fd, open = true, limit = timeout_ns }
-  return made, ""
-end
-
 --- Binds a UDP socket at `address`, a [`Net.udp`] one: port 0 takes a
 --- port the kernel chooses, which the socket's `address` then names, and
 --- the host "0.0.0.0" or "::" takes datagrams at every address of the
@@ -1295,15 +1253,35 @@ end
 --- ([`DatagramOptions.shared`]). Raises on an address of another
 --- kind or with a port past 65535, and on a `timeout_ns` no wait can last.
 function Net.datagram(address: Net.Address, opts?: Net.DatagramOptions): (Net.Datagram) | (nil, Failure)
-  local value, why = datagram_text(address, opts)
-  if value == nil then return nil, Failure.new(why) end
-  return value
+  local trouble = datagram_trouble(address)
+  if trouble ~= "" then error("net: address must be " .. trouble, 2) end
+  local timeout_ns = if opts ~= nil then opts.timeout_ns else nil end
+  Poll.checked_ns(timeout_ns, "net", "timeout_ns", 2)
+  local socket, why, errno = raw.datagram(address, opts ~= nil and opts.shared == true)
+  if socket == nil then
+    return nil, Failure.within(refusal(errno, said(why, errno, address)), named(address))
+  end
+  local fd = socket:fd()
+  local bound, unbound, number = raw.bound(fd)
+  if bound == nil then
+    local _, _ = socket:close()
+    return nil, Failure.within(refusal(number, unbound), named(address))
+  end
+  local made: UdpSocket = { address = bound, socket = socket, fd = fd, open = true, limit = timeout_ns }
+  return made
 end
 
--- Net.interfaces, its failure in words.
-local function interfaces_text(): {Net.Interface}?, string
-  local entries, why = raw.interfaces()
-  if entries == nil then return nil, "net: interfaces: " .. why end
+--- The machine's network interfaces, each once with every IPv4 and IPv6
+--- address it has, in the system's order: what a caller picks the `via`
+--- of a multicast call from. An interface with no address is listed with
+--- none. Nil and a Failure where the system does not say. On Linux it is asked
+--- over a netlink socket, which a sandbox ([`cosmic.sandbox`]) allows only
+--- where it allows IPv4 and IPv6 sockets, so the call fails in one that
+--- has none. A sandbox that has them is in a network namespace of its
+--- own, and lists that namespace's interfaces, not the machine's.
+function Net.interfaces(): ({Net.Interface}) | (nil, Failure)
+  local entries, why, errno = raw.interfaces()
+  if entries == nil then return nil, Failure.within(refusal(errno, why), "net: interfaces") end
   local listed: mut {Net.Interface} = {}
   local by_name: mut {string: mut {Net.Resolved}} = {}
   for _, entry in ipairs(entries) do
@@ -1321,50 +1299,7 @@ local function interfaces_text(): {Net.Interface}?, string
       addresses[#addresses + 1] = { address = address, family = family }
     end
   end
-  return listed, ""
-end
-
---- The machine's network interfaces, each once with every IPv4 and IPv6
---- address it has, in the system's order: what a caller picks the `via`
---- of a multicast call from. An interface with no address is listed with
---- none. Nil and a Failure where the system does not say. On Linux it is asked
---- over a netlink socket, which a sandbox ([`cosmic.sandbox`]) allows only
---- where it allows IPv4 and IPv6 sockets, so the call fails in one that
---- has none. A sandbox that has them is in a network namespace of its
---- own, and lists that namespace's interfaces, not the machine's.
-function Net.interfaces(): ({Net.Interface}) | (nil, Failure)
-  local value, why = interfaces_text()
-  if value == nil then return nil, Failure.new(why) end
-  return value
-end
-
--- Net.listener_from, its failure in words.
-local function listener_from_text(fd: integer, opts?: Net.ListenOptions): Net.Listener?, string
-  if math.type(fd) ~= "integer" or fd < 0 then
-    error("net: fd must be an integer from 0", 3)
-  end
-  Poll.checked_ns(if opts ~= nil then opts.timeout_ns else nil end, "net", "timeout_ns", 3)
-  local keepalive = keepalive_seconds(if opts ~= nil then opts.keepalive_ns else nil end, "keepalive_ns", 3)
-  local socket, why, errno = raw.adopt(fd)
-  if socket == nil then
-    local reason = why
-    if errno == raw.EINVAL then reason = "it is not listening" end
-    return nil, "net: descriptor " .. tostring(fd) .. " is no listening TCP socket: " .. reason
-  end
-  if keepalive ~= nil then
-    local set, refused = raw.keepalive(socket:fd(), keepalive)
-    if not set then
-      local _, _ = socket:close()
-      return nil, "net: descriptor " .. tostring(fd) .. ": " .. refused
-    end
-  end
-  local bound, trouble = raw.bound(socket:fd())
-  if bound == nil then
-    local _, _ = socket:close()
-    return nil, "net: descriptor " .. tostring(fd) .. ": " .. trouble
-  end
-  return new_listener(socket, Net.tcp(assert(bound.host), assert(bound.port)),
-    if opts ~= nil then opts.timeout_ns else nil end).listener, ""
+  return listed
 end
 
 --- The listener over a listening TCP socket this process already holds:
@@ -1381,9 +1316,31 @@ end
 --- anywhere; so does an `fd` that is no integer from 0, or a
 --- `timeout_ns` no wait can last.
 function Net.listener_from(fd: integer, opts?: Net.ListenOptions): (Net.Listener) | (nil, Failure)
-  local value, why = listener_from_text(fd, opts)
-  if value == nil then return nil, Failure.new(why) end
-  return value
+  if math.type(fd) ~= "integer" or fd < 0 then
+    error("net: fd must be an integer from 0", 2)
+  end
+  Poll.checked_ns(if opts ~= nil then opts.timeout_ns else nil end, "net", "timeout_ns", 2)
+  local keepalive = keepalive_seconds(if opts ~= nil then opts.keepalive_ns else nil end, "keepalive_ns", 2)
+  local socket, why, errno = raw.adopt(fd)
+  if socket == nil then
+    local reason = why
+    if errno == raw.EINVAL then reason = "it is not listening" end
+    return nil, Failure.within(refusal(errno, reason), "net: descriptor " .. tostring(fd) .. " is no listening TCP socket")
+  end
+  if keepalive ~= nil then
+    local set, refused, number = raw.keepalive(socket:fd(), keepalive)
+    if not set then
+      local _, _ = socket:close()
+      return nil, Failure.within(refusal(number, refused), "net: descriptor " .. tostring(fd))
+    end
+  end
+  local bound, unbound, number = raw.bound(socket:fd())
+  if bound == nil then
+    local _, _ = socket:close()
+    return nil, Failure.within(refusal(number, unbound), "net: descriptor " .. tostring(fd))
+  end
+  return new_listener(socket, Net.tcp(assert(bound.host), assert(bound.port)),
+    if opts ~= nil then opts.timeout_ns else nil end).listener
 end
 
 --- The two listeners a sandbox's relay channel carries: the TCP sockets a
@@ -1395,21 +1352,25 @@ end
 --- to close. The child sends both in one message before it runs its
 --- program, so a channel whose start has returned holds them already and
 --- this does not wait; a `timeout_ns` no wait can last raises.
---
--- Net.receive_listeners, its failure in words.
-local function receive_listeners_text(channel: integer, opts?: Net.ListenOptions): {Net.Listener}?, string
+---
+--- `channel` is the descriptor of the channel's receiving end. `opts`
+--- are the listeners' options. Returns the listeners, or nil and why
+--- there are none.
+function Net.receive_listeners(channel: integer, opts?: Net.ListenOptions): ({Net.Listener}) | (nil, Failure)
   if math.type(channel) ~= "integer" or channel < 0 then
-    error("net: channel must be an integer from 0", 3)
+    error("net: channel must be an integer from 0", 2)
   end
-  Poll.checked_ns(if opts ~= nil then opts.timeout_ns else nil end, "net", "timeout_ns", 3)
-  local _ = keepalive_seconds(if opts ~= nil then opts.keepalive_ns else nil end, "keepalive_ns", 3)
-  local received, why = raw.recvfds(channel, 2)
-  if received == nil then return nil, "net: descriptor " .. tostring(channel) .. ": " .. why end
+  Poll.checked_ns(if opts ~= nil then opts.timeout_ns else nil end, "net", "timeout_ns", 2)
+  local _ = keepalive_seconds(if opts ~= nil then opts.keepalive_ns else nil end, "keepalive_ns", 2)
+  local received, why, errno = raw.recvfds(channel, 2)
+  if received == nil then
+    return nil, Failure.within(refusal(errno, why), "net: descriptor " .. tostring(channel))
+  end
   local listeners: mut {Net.Listener} = {}
-  local failure = ""
+  local failure: Failure? = nil
   for _, owned in ipairs(received) do
-    if failure == "" then
-      local listener, trouble = listener_from_text(owned:fd(), opts)
+    if failure == nil then
+      local listener, trouble = Net.listener_from(owned:fd(), opts)
       if listener == nil then
         failure = trouble
       else
@@ -1418,22 +1379,13 @@ local function receive_listeners_text(channel: integer, opts?: Net.ListenOptions
     end
     local _, _ = owned:close()
   end
-  if failure ~= "" then
+  if failure ~= nil then
     for _, listener in ipairs(listeners) do
       local _, _ = listener:close()
     end
     return nil, failure
   end
-  return listeners, ""
-end
-
---- `channel` is the descriptor of the channel's receiving end. `opts`
---- are the listeners' options. Returns the listeners, or nil and why
---- there are none.
-function Net.receive_listeners(channel: integer, opts?: Net.ListenOptions): ({Net.Listener}) | (nil, Failure)
-  local value, why = receive_listeners_text(channel, opts)
-  if value == nil then return nil, Failure.new(why) end
-  return value
+  return listeners
 end
 
 -- Net.connect, a frame below it.
@@ -1608,10 +1560,11 @@ local record Raced
   --- Why there is no socket; with one, why the other addresses that
   --- failed did, "" where none did, or none was left to try.
   trouble: string
-  --- "timeout", "cancelled" or "other", where there is no socket.
+  --- The kind of the last failure, where there is no socket.
   kind?: Failure.Kind
   --- The errno of the last address that failed, 0 where no system call
-  --- refused it; with a kind of "other" alone.
+  --- refused it or the lookup failed; with a kind of neither "timeout"
+  --- nor "cancelled" alone.
   errno?: integer
 end
 
@@ -1676,8 +1629,9 @@ local function race(left: Untried, port: integer, deadline: integer?, delay_ns: 
       asking:step(asked_fds, asked_events)
       asked_fds, asked_events = nil, nil
       left:learn()
-      if left.asking == nil and left.taken == 0 and left:count() == 0 then
-        return { trouble = asking.trouble, kind = Failure.of_words(asking.trouble).kind }
+      local why = asking.trouble
+      if why ~= nil and left.asking == nil and left.taken == 0 and left:count() == 0 then
+        return { trouble = why.message, kind = why.kind }
       end
     end
     -- Where every address has failed that is the reason, however late, and
@@ -1833,8 +1787,8 @@ local function targets(host: string, opts: Net.DialOptions, budget: integer?): (
   local own = asked.timeout_ns
   Poll.checked_ns(own, "net", "opts.resolve.timeout_ns", 3)
   if own ~= nil and (lookup_ns == nil or own < lookup_ns) then lookup_ns = own end
-  local servers, taken = servers_text(asked.servers, 3)
-  if not taken then return nil, Failure.new("Invalid argument") end
+  local servers, refused = server_list(asked.servers, 3)
+  if servers == nil then return nil, refused end
   if asked.complete == true then
     local found, why = Net.resolve(host, {
       timeout_ns = lookup_ns, servers = asked.servers, hosts_file = asked.hosts_file, complete = true })
@@ -1849,7 +1803,7 @@ local function targets(host: string, opts: Net.DialOptions, budget: integer?): (
   end
   return {
     four = {}, six = {}, six_next = true, taken = 0, four_at = 0, barred = nil,
-    asking = Resolv.ask(host, { timeout_ns = lookup_ns, servers = servers, hosts = asked.hosts_file }),
+    asking = Resolv.ask(host, { timeout_ns = lookup_ns, servers = if servers ~= false then servers else nil end, hosts = asked.hosts_file }),
   }
 end
 
@@ -1894,7 +1848,11 @@ local function dialing(host: string, port: integer, opts: Net.DialOptions): (Net
   local deadline = Clock.deadline(budget)
   local where = Ip.authority(host, port)
   local found, unfound = targets(host, opts, budget)
-  if found == nil then return nil, Failure.within(unfound, where) end
+  if found == nil then
+    -- An errno would read as the answer of the host, which nothing reached.
+    if unfound.errno ~= 0 then unfound = Failure.new(unfound.message) end
+    return nil, Failure.within(unfound, where)
+  end
   local left <close> = found
   if opts.public_only == true then
     local barred, unlisted = public_alone()
@@ -1980,7 +1938,8 @@ end
 --- [`Signal.guard`] catches a signal ("interrupted"), and otherwise
 --- naming why each address failed, in the order they were tried, its
 --- errno the last one's ([`sys.ECONNREFUSED`]; [`sys.ETIMEDOUT`], of kind
---- "timeout" too; 0 where no system call refused that one). A
+--- "timeout" too; 0 where no system call refused that one, and where
+--- the lookup failed, which reached no address). A
 --- `host` that is no string or empty, a port out of 1 to 65535, an
 --- `attempt_delay_ns` out of range or an address in `opts.addresses`
 --- that is not numeric raises.

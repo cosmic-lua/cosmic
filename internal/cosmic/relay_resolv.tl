@@ -14,12 +14,13 @@ local type raw_socket = require("internal.cosmic.socket")
 
 local raw = require("internal.cosmic.socket")
 
---- What a lookup that failed with `errno` says, `trouble` being the
---- core's words.
-local function said(trouble: string, errno: integer): string
-  if errno == raw.ETIMEDOUT then return Poll.TIMEOUT end
-  if errno == raw.EINTR then return "interrupted" end
-  return trouble
+--- Why a lookup failed with `errno`, `trouble` being the core's words: an
+--- errno, or one of the core's own codes, which are below 0.
+local function refused(trouble: string, errno: integer): Failure
+  if errno == raw.ETIMEDOUT then return Failure.timeout(Poll.TIMEOUT) end
+  if errno == raw.EINTR then return Failure.cancelled(Poll.INTERRUPTED) end
+  if errno > 0 then return Failure.system(errno, nil, trouble) end
+  return Failure.new(trouble)
 end
 
 --- A lookup of a name's addresses that its caller runs, taking those of
@@ -39,8 +40,8 @@ local class Asking
   --- Whether the lookup of each family has ended.
   mut four: boolean
   mut six: boolean
-  --- Why it ended with no address, "" where it found one or goes on.
-  mut trouble: string
+  --- Why it ended with no address, nil where it found one or goes on.
+  mut trouble?: Failure
   --- The descriptors to wait on, the events of each, and the most a wait
   --- for them may take, of a lookup that goes on.
   mut fds: {integer}
@@ -59,7 +60,7 @@ local class Asking
   end
 
   --- Ends the lookup, `trouble` being why where it found nothing.
-  function finish(self, trouble: string)
+  function finish(self, trouble?: Failure)
     self.four, self.six = true, true
     self.fds, self.events = {}, {}
     self.trouble = trouble
@@ -82,20 +83,20 @@ local class Asking
     if done then
       local whole, why, errno = lookup:result()
       if whole ~= nil then
-        self:finish("")
+        self:finish(nil)
       elseif lookup:searches() and errno ~= raw.ETIMEDOUT and Clock.left(self.deadline) ~= 0 then
         -- The search domains are left, and which failure goes on to them is
         -- c-ares's to say: a lookup in one piece, which asks the name as
         -- written once more, does.
         self:start(false)
       else
-        self:finish(said(why, errno))
+        self:finish(refused(why, errno))
       end
       return
     end
     local left = Clock.left(self.deadline)
     if left == 0 then
-      self:finish(Poll.TIMEOUT)
+      self:finish(Failure.timeout(Poll.TIMEOUT))
       return
     end
     self.fds, self.events = watched, wanted
@@ -111,7 +112,7 @@ local class Asking
     local lookup, why, errno = raw.lookup(self.name, Poll.milliseconds(Clock.left(self.deadline)), self.servers,
       self.hosts, false, nil, apart)
     if lookup == nil then
-      self:finish(said(why, errno))
+      self:finish(refused(why, errno))
       return
     end
     self.lookup = lookup
@@ -124,7 +125,7 @@ local class Asking
     local lookup = self.lookup
     if Poll.in_task() or lookup == nil then return Clock.sleep(ns) end
     local waited, why, errno = lookup:wait(Poll.milliseconds(ns))
-    if not waited then return nil, Failure.of_words(said(why, errno)) end
+    if not waited then return nil, refused(why, errno) end
     return true
   end
 
@@ -236,53 +237,53 @@ end
 --- one with the interface it is reached on. With none configured, the
 --- resolver's default, 127.0.0.1 at 53. Nil and why where they cannot be
 --- listed: the system's words where the configuration cannot be read.
-function resolv.nameservers(resolv_conf?: string): {resolv.Endpoint}?, string
-  local listed, trouble = raw.nameservers(resolv_conf)
-  if listed == nil then return nil, trouble end
+function resolv.nameservers(resolv_conf?: string): ({resolv.Endpoint}) | (nil, Failure)
+  local listed, trouble, errno = raw.nameservers(resolv_conf)
+  if listed == nil then return nil, refused(trouble, errno) end
   local servers: mut {resolv.Endpoint} = {}
   for entry in listed:gmatch("[^,]+") do
     local server = resolv.nameserver_of(entry)
     if server == nil then
-      return nil, "net: the resolver lists a server as " .. entry
+      return nil, Failure.new("net: the resolver lists a server as " .. entry)
     end
     servers[#servers + 1] = server
   end
   if #servers == 0 then
-    return nil, "net: the resolver lists no name server"
+    return nil, Failure.new("net: the resolver lists no name server")
   end
-  return servers, ""
+  return servers
 end
 
 --- Runs `lookup` until it is done, up to `timeout_ns` from now: true, or
 --- nil and why it ended first.
-local function run(lookup: raw_socket.Lookup, timeout_ns?: integer): true?, string
+local function run(lookup: raw_socket.Lookup, timeout_ns?: integer): (true) | (nil, Failure)
   local deadline = Clock.deadline(timeout_ns)
   local in_task = Poll.in_task()
   local ready_fds, ready_events: {integer}?, {integer}?
   while true do
     local done, fds, events, timer_ms = lookup:step(ready_fds, ready_events)
     ready_fds, ready_events = nil, nil
-    if done then return true, "" end
+    if done then return true end
     local left = if deadline ~= nil then deadline - Clock.monotonic_ns() else nil end
-    if left ~= nil and left <= 0 then return nil, Poll.TIMEOUT end
+    if left ~= nil and left <= 0 then return nil, Failure.timeout(Poll.TIMEOUT) end
     local timer_ns = if timer_ms >= 0 then Clock.ms(timer_ms) else Clock.ms(100) end
     local wait_ns = timer_ns
     if left ~= nil and left <= timer_ns then wait_ns = left end
     if in_task then
       if #fds == 0 then
         local waited, because = Clock.sleep(wait_ns)
-        if not waited then return nil, because.message end
+        if not waited then return nil, because end
       else
         local answers, because = Poll.ready(fds, events, wait_ns)
         if answers ~= nil then
           ready_fds, ready_events = fds, answers
         elseif because.kind == "cancelled" then
-          return nil, because.message
+          return nil, because
         end
       end
     else
       local waited, because, number = lookup:wait(Poll.milliseconds(wait_ns))
-      if not waited then return nil, said(because, number) end
+      if not waited then return nil, refused(because, number) end
     end
   end
 end
@@ -300,24 +301,24 @@ end
 --- "name has no address", "name server failed", "Invalid argument", or the system's
 --- words ("Connection refused" where every server refuses); a `complete` lookup
 --- that one family failed says which first: "the IPv6 lookup: name server failed".
-function resolv.lookup(name: string, request: resolv.Request): {raw_socket.Resolved}?, string
+function resolv.lookup(name: string, request: resolv.Request): ({raw_socket.Resolved}) | (nil, Failure)
   local timeout_ns = request.timeout_ns
   local lookup, why, errno = raw.lookup(name, Poll.milliseconds(timeout_ns), request.servers, request.hosts,
     request.complete)
-  if lookup == nil then return nil, said(why, errno) end
+  if lookup == nil then return nil, refused(why, errno) end
   local _closing <close> = lookup
   local ran, because = run(lookup, timeout_ns)
   if ran == nil then return nil, because end
   if request.complete == true then
     local family, failed, failed_number = lookup:incomplete()
     if family ~= nil then
-      return nil, "the " .. (if family == "ipv4" then "IPv4" else "IPv6" end) .. " lookup: " ..
-        said(failed, failed_number)
+      return nil, Failure.within(refused(failed, failed_number),
+        "the " .. (if family == "ipv4" then "IPv4" else "IPv6" end) .. " lookup")
     end
   end
   local found, trouble, number = lookup:result()
-  if found == nil then return nil, said(trouble, number) end
-  return found, ""
+  if found == nil then return nil, refused(trouble, number) end
+  return found
 end
 
 --- Starts looking `name` up as [`resolv.lookup`] does (`request.complete`
@@ -327,7 +328,7 @@ function resolv.ask(name: string, request: resolv.Request): resolv.Asking
   local timeout_ns = request.timeout_ns
   local asking: resolv.Asking = {
     name = name, servers = request.servers, hosts = request.hosts, deadline = Clock.deadline(timeout_ns),
-    lookup = nil, found = {}, four = false, six = false, trouble = "", fds = {}, events = {}, wait_ns = 0,
+    lookup = nil, found = {}, four = false, six = false, trouble = nil, fds = {}, events = {}, wait_ns = 0,
   }
   asking:start(true)
   return asking
@@ -340,17 +341,17 @@ end
 --- response, or nil and what went wrong, when there is none, as
 --- [`resolv.lookup`] says it; "name has no record of that type" in place
 --- of "name has no address".
-function resolv.records(name: string, record_type: integer, request: resolv.Request): string?, string
+function resolv.records(name: string, record_type: integer, request: resolv.Request): (string) | (nil, Failure)
   local timeout_ns = request.timeout_ns
   local lookup, why, errno = raw.lookup(name, Poll.milliseconds(timeout_ns), request.servers, nil, nil,
     record_type)
-  if lookup == nil then return nil, said(why, errno) end
+  if lookup == nil then return nil, refused(why, errno) end
   local _closing <close> = lookup
   local ran, because = run(lookup, timeout_ns)
   if ran == nil then return nil, because end
   local answer, trouble, number = lookup:answer()
-  if answer == nil then return nil, said(trouble, number) end
-  return answer, ""
+  if answer == nil then return nil, refused(trouble, number) end
+  return answer
 end
 
 return resolv
