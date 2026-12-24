@@ -332,8 +332,8 @@ function Fixture.synthetic(scratch: string, built_from: string?, boot?: string):
   local head = "the launcher and the manifest"
   local database = Fixture.read(scratch)
   assert(Fs.remove(scratch))
-  local trailer = "CosmicT1" .. string.pack(">I4I4I8I8I8I8", 2, 48, 3, 4, #head, #database)
-  return head .. database .. trailer
+  local trailer = "CosmicT1" .. string.pack(">I4I4I8I8I8I8", 3, 48, 3, 4, #head, #database)
+  return head .. database .. Hash.sha256(head .. database) .. trailer
 end
 
 --- Writes `source`, an artifact, to `destination` as a tool built from the tree at `built_from`, or from none where

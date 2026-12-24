@@ -9,6 +9,7 @@ local Hash = require("cosmic.hash")
 local Stream = require("cosmic.stream")
 local artifact = require("internal.build.artifact")
 local fixture = require("internal.build.core_image_fixture")
+local layout = require("internal.cosmic.artifact_layout")
 local String = require("cosmic.string")
 
 local records = table.concat({
@@ -70,7 +71,7 @@ local function manifest_of(prefix: string): {Entry}
   assert(prefix:sub(manifest_at, manifest_at + 7) == "CosmicM1")
   local version, encoded, prefix_length, count, entry_size, at =
     string.unpack(">I4I4I8I4I4", prefix, manifest_at + 8)
-  assert(version == 2 and encoded == 4096 and prefix_length == #prefix)
+  assert(version == 3 and encoded == 4096 and prefix_length == #prefix)
   assert(entry_size == 104)
   local entries: mut {Entry} = {}
   for _ = 1, count do
@@ -186,7 +187,7 @@ local function test_a_packed_writer_refuses_what_it_cannot_store()
   local big: artifact.Packing = { stubs = { x86 = "a", arm = "b", mac = "c", four = "d", five = "e" },
     compress = packing().compress }
   local too_many, bound = artifact.prefix(many, images, nil, big)
-  assert(too_many == nil and bound:find("outside the v2 bound", 1, true) ~= nil, bound)
+  assert(too_many == nil and bound:find("outside the format's bound", 1, true) ~= nil, bound)
   assert(artifact.prefix(many, images) ~= nil, "five raw cores fit")
 end
 
@@ -218,7 +219,8 @@ local function test_programs_share_the_prefix_and_have_distinct_suffixes()
   assert(one:sub(-48, -41) == "CosmicT1")
   local version, length, manifest_offset, manifest_length,
     database_offset, database_length = string.unpack(">I4I4I8I8I8I8", one, #one - 39)
-  assert(version == 2 and length == 48)
+  assert(version == 3 and length == 48)
+  assert(one:sub(-80, -49) == Hash.sha256(one:sub(1, -81)), "the digest is not that of every byte ahead of it")
   assert(manifest_offset == #prefix - 4096 and manifest_length == 4096)
   assert(database_offset == #prefix and database_length == #db_one)
 end
@@ -313,6 +315,34 @@ local function test_split_finds_the_database_either_writer_appended()
     assert(again.database == two and again.head == parts.head and again.host == is_host)
   end
   assert(artifact.rejoin(assert(artifact.split(portable)), two) == artifact.program(prefix, two))
+end
+
+--- A changed byte is found wherever it is: the launcher, the padding, this
+--- system's core and another's, a stub, the manifest, the database and the
+--- digest itself, in a portable program and in a host program that keeps
+--- the rest.
+local function test_a_changed_byte_anywhere_is_damage()
+  local frames: artifact.Packing = { stubs = { arm = "the arm stub" },
+    compress = function(raw: string): string?, string return "frame:" .. raw, "" end }
+  local prefix = assert(artifact.prefix(records, cores, nil, frames))
+  local database = "SQLite format 3\0" .. string.rep("row", 100)
+  local portable = assert(artifact.program(prefix, database))
+  local x86 = core_named("x86")
+  local host = assert(layout.host_program({ bytes = x86, digest = Hash.sha256(x86), target_id = 1,
+    configuration_id = 1 }, database, Hash.sha256, prefix))
+  for _, program in ipairs({ portable, host }) do
+    assert(assert(artifact.intact(program)).database == database)
+    -- Past the shell's or the core's first bytes, then at steps that meet every range, then the database and the digest.
+    local places: mut {integer} = { 100, #program - 48, #program - 80, #program - 81, #program - 90 }
+    for at = 1, #program - 80, 509 do
+      places[#places + 1] = at
+    end
+    for _, at in ipairs(places) do
+      local changed = program:sub(1, at - 1) .. string.char(string.byte(program, at)! ~ 1) .. program:sub(at + 1)
+      local parts, trouble = artifact.intact(changed)
+      assert(parts == nil and trouble ~= "", "a changed byte at " .. tostring(at) .. " was not found")
+    end
+  end
 end
 
 --- The database is taken by its range: of an artifact whose cores are
@@ -492,22 +522,22 @@ local function test_a_raw_entry_whose_digest_disagrees_keys_the_head_whole()
   assert(artifact.keyed_head(damaged) == damaged, "a raw entry was keyed by a digest it does not have")
 end
 
---- Version 1 is what a release before this one wrote. A reader names both
+--- Version 2 is what a release before this one wrote. A reader names both
 --- versions rather than calling the file damaged.
-local function test_a_version_1_artifact_is_refused_naming_both_versions()
+local function test_an_older_artifact_is_refused_naming_both_versions()
   local prefix = assert(artifact.prefix(records, cores))
   local program = assert(artifact.program(prefix, "SQLite format 3\0db"))
-  local old_trailer = program:sub(1, -41) .. string.pack(">I4", 1) .. program:sub(-36)
+  local old_trailer = program:sub(1, -41) .. string.pack(">I4", 2) .. program:sub(-36)
   local parts, trouble = artifact.split(old_trailer)
-  assert(parts == nil and trouble == "artifact format version 1; this release reads version 2", trouble)
+  assert(parts == nil and trouble == "artifact format version 2; this release reads version 3", trouble)
   local manifest_at = #prefix - 4096 + 1
-  local old_prefix = prefix:sub(1, manifest_at + 7) .. string.pack(">I4", 1) .. prefix:sub(manifest_at + 12)
+  local old_prefix = prefix:sub(1, manifest_at + 7) .. string.pack(">I4", 2) .. prefix:sub(manifest_at + 12)
   local joined, why = artifact.program(old_prefix, "SQLite format 3\0db")
-  assert(joined == nil and why == "artifact format version 1; this release reads version 2", why)
+  assert(joined == nil and why == "artifact format version 2; this release reads version 3", why)
   -- A version no release wrote is named as well.
   local future = program:sub(1, -41) .. string.pack(">I4", 9) .. program:sub(-36)
   local none, future_trouble = artifact.split(future)
-  assert(none == nil and future_trouble == "artifact format version 9; this release reads version 2",
+  assert(none == nil and future_trouble == "artifact format version 9; this release reads version 3",
     future_trouble)
 end
 

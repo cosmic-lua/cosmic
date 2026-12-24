@@ -373,6 +373,9 @@ local makers: {string: function(raw: {string: any}): Made} = {
       SafeTrigger = call(raw["trust_trigger"], "click") },
       release = nothing }
   end,
+  image = function(raw: {string: any}): Made
+    return { instances = { Frames = assert(call(raw["canvas"], 1, 1)) }, release = nothing }
+  end,
   json = function(raw: {string: any}): Made
     return { instances = { Null = raw["null"], Number = call(raw["number"], "1") }, release = nothing }
   end,
