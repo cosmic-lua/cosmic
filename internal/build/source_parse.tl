@@ -455,7 +455,7 @@ local function tightened(text: string, repair: Parser.Repair): string
 end
 
 --- The most times a text is parsed again with one more fix: a parse of a long file takes some milliseconds.
-local MOST_MENDS <const> = 16
+local MOST_MENDS <const> = 64
 
 --- `text` with the fixes of `errors` written in, and what they put right; nil where one has none that is an edit, or two
 --- overlap.
@@ -504,7 +504,7 @@ function SourceParse.mended(source: SourceParse.Source): SourceParse.Mended?
     read = reparsed(source, one)
     local left = read.syntax[1]
     -- A fix that leaves an error where it was, or shows one before it, put nothing right.
-    if left ~= nil and (left.y < first.y or (left.y == first.y and left.x <= first.x)) then
+    if left ~= nil and (left.y < first.y or (left.y == first.y and (left.x < first.x or (left.x == first.x and left.code == first.code)))) then
       return nil
     end
     made[#made + 1] = only[1]!
