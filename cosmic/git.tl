@@ -2706,6 +2706,27 @@ end
 
 --- The most bytes of a pack `fetch` reads.
 local MAX_FETCH <const> = 1 << 30
+--- The new objects of one `add` or one tree that wait to be put in the store together.
+local record Batch
+  record Held
+    oid: string
+    kind: Git.Kind
+    data: string
+  end
+  mut objects: mut {Held}
+  --- The names of `objects`.
+  mut held: mut {string:boolean}
+  --- The bytes of data in `objects`.
+  mut bytes: integer
+end
+
+--- The fewest objects of a batch that go in a pack: fewer are loose, two syncs each.
+local PACK_FROM <const> = 32
+--- The most bytes a batch holds before it is put in the store.
+local BATCH_BYTES <const> = 32 << 20
+--- The most bytes of an object that waits in a batch: the write of a larger one costs more than its syncs.
+local BATCH_OBJECT <const> = 512 << 10
+
 --- The most bytes the entries of a pack [`index_pack`] keeps expand to.
 local MAX_INFLATED <const> = 1 << 31
 --- The most objects a pack [`index_pack`] keeps may hold.
@@ -3330,25 +3351,82 @@ local class Repository is Git.Repo
     return parse_tree(oid, object.data)
   end
 
-  --- Writes an object to the store as a loose object, unless it is
-  --- there already, and returns its oid.
-  function write_object(self, kind: Git.Kind, data: string): (string) | (nil, Failure)
+  --- Writes an object to the store, unless it is there already, and
+  --- returns its oid. With `batch` it may wait there: it is in the store
+  --- once [`keep_batch`] returns true.
+  function write_object(self, kind: Git.Kind, data: string, batch?: Batch): (string) | (nil, Failure)
     local oid, ntrouble = name_of(kind, data)
     if oid == nil then return nil, ntrouble end
-    if self:has(oid) then return oid end
+    if (batch ~= nil and batch.held[oid] ~= nil) or self:has(oid) then return oid end
+    if batch == nil or #data > BATCH_OBJECT then
+      local ok, trouble = self:write_loose(oid, kind, data)
+      if not ok then return nil, trouble end
+      return oid
+    end
+    batch.objects[#batch.objects + 1] = { oid = oid, kind = kind, data = data }
+    batch.held[oid] = true
+    batch.bytes = batch.bytes + #data
+    if batch.bytes >= BATCH_BYTES then
+      local ok, trouble = self:keep_batch(batch)
+      if not ok then return nil, trouble end
+    end
+    return oid
+  end
+
+  --- Puts what waits in `batch` in the store and empties it: many objects as one pack, which costs the syncs of two
+  --- files, and a few as loose objects, so that small commits do not fill the store with packs.
+  function keep_batch(self, batch: Batch): (true) | (nil, Failure)
+    local objects = batch.objects
+    batch.objects, batch.held, batch.bytes = {}, {}, 0
+    if #objects < PACK_FROM then
+      for _, object in ipairs(objects) do
+        local ok, trouble = self:write_loose(object.oid, object.kind, object.data)
+        if not ok then return nil, trouble end
+      end
+      return true
+    end
+    local hasher, htrouble = Hash.hasher("unsafe-sha1")
+    if hasher == nil then return nil, htrouble end
+    local h <close> = hasher
+    local head = "PACK" .. string.pack(">I4I4", 2, #objects)
+    h:update(head)
+    local parts: mut {string} = { head }
+    local offset = #head
+    local indexed: mut {PackIndex.Object} = {}
+    for _, object in ipairs(objects) do
+      local packed, ctrouble = Compress.encode("zlib", object.data)
+      if packed == nil then return nil, ctrouble end
+      local entry = pack_entry_header(KIND_CODES[object.kind]!, #object.data) .. packed
+      h:update(entry)
+      parts[#parts + 1] = entry
+      indexed[#indexed + 1] = { raw = raw_of(object.oid), offset = offset, crc = sums.crc32(entry) }
+      offset = offset + #entry
+    end
+    local checksum, strouble = h:digest()
+    if checksum == nil then return nil, Failure.within(strouble, "git") end
+    parts[#parts + 1] = checksum
+    local stored, trouble = self:store_pack(checksum, indexed, function(file: Fs.Staged): (true) | (nil, Failure)
+      for _, part in ipairs(parts) do
+        local wrote, wtrouble = file:write(part)
+        if not wrote then return nil, wtrouble end
+      end
+      return true
+    end)
+    if stored == nil then return nil, trouble end
+    return true
+  end
+
+  function write_loose(self, oid: string, kind: Git.Kind, data: string): (true) | (nil, Failure)
     local dir = self.object_dirs[1]! .. "/" .. oid:sub(1, 2)
     local made, mtrouble = shared_dirs(self.config, dir)
     if not made then return nil, mtrouble end
     local packed, ctrouble = Compress.encode("zlib", kind .. " " .. tostring(#data) .. "\0" .. data)
     if packed == nil then return nil, ctrouble end
     local path = dir .. "/" .. oid:sub(3)
-    local ok, trouble = store_file(self.config, path, function(at: string): (true) | (nil, Failure)
+    return store_file(self.config, path, function(at: string): (true) | (nil, Failure)
       -- Saved: an object that a loss of power cut short would be taken for one already there.
-      -- TODO: sync the objects of one `add` together, before the index names them: two syncs each make a large add slow.
       return Fs.save(at, packed, 0x124)
     end)
-    if not ok then return nil, trouble end
-    return oid
   end
 
   ----------------------------------------------------------------
@@ -4472,6 +4550,7 @@ local class Repository is Git.Repo
     local put: mut {string:Entry} = {}
     local known: {string:Entry} = written or {}
     local dirs: RealDirs = { top = self.worktree, known = {} }
+    local batch: Batch = { objects = {}, held = {}, bytes = 0 }
     local function indexed(path: string): boolean
       return by_path[path] ~= nil or unmerged[path] ~= nil
     end
@@ -4509,7 +4588,7 @@ local class Repository is Git.Repo
         if why ~= false then
           return nil, Failure.new("git: not added: " .. path .. " needs " .. why, path)
         end
-        local oid, wtrouble = self:write_object("blob", blob)
+        local oid, wtrouble = self:write_object("blob", blob, batch)
         if oid == nil then return nil, wtrouble end
         put[path] = {
           ctime = st.ctime, ctime_ns = st.ctime_ns, mtime = st.mtime, mtime_ns = st.mtime_ns,
@@ -4525,6 +4604,9 @@ local class Repository is Git.Repo
         return nil, Failure.new("git: no such file, and none in the index", path)
       end
     end
+    -- Before the index names them.
+    local settled, btrouble = self:keep_batch(batch)
+    if not settled then return nil, btrouble end
     -- The directories a put file is in.
     local put_dirs: mut {string:boolean} = {}
     for path in pairs(put) do
@@ -4629,6 +4711,7 @@ local class Repository is Git.Repo
         node.files[leaf] = { mode = mode, oid = e.oid }
       end
     end
+    local batch: Batch = { objects = {}, held = {}, bytes = 0 }
     local function write(node: Node): (string) | (nil, Failure)
       local keys: mut {string} = {}
       local bytes: mut {string:string} = {}
@@ -4648,9 +4731,13 @@ local class Repository is Git.Repo
       for _, key in ipairs(keys) do
         body[#body + 1] = bytes[key]!
       end
-      return self:write_object("tree", table.concat(body))
+      return self:write_object("tree", table.concat(body), batch)
     end
-    return write(top)
+    local tree, trouble = write(top)
+    if tree == nil then return nil, trouble end
+    local stored, ktrouble = self:keep_batch(batch)
+    if not stored then return nil, ktrouble end
+    return tree
   end
 
   --- Who did something, from the environment or the config.
@@ -5590,50 +5677,54 @@ local class Repository is Git.Repo
       end, stored(roots), stored(trees))
       if not settled then return nil, strouble end
     end
-    local dir = self.object_dirs[1]! .. "/pack"
-    local made, mtrouble = shared_dirs(self.config, dir)
-    if not made then return nil, mtrouble end
-    local name = dir .. "/pack-" .. Codec.hex(checksum)
-    local present, _ = sys.lstat(name .. ".idx")
-    if present == nil then
-      local index = PackIndex.write(objects, checksum)
-      local packed, ptrouble = store_file(self.config, name .. ".pack", function(target: string): (true) | (nil, Failure)
-        local file, ftrouble = Fs.create(target, 0x124)
-        if file == nil then return nil, ftrouble end
-        local wrote, wtrouble = pieces(function(piece: string): (true) | (nil, Failure)
-          return file:write(piece)
-        end, pack.size)
-        if not wrote then
-          local _, _ = file:abort()
-          return nil, wtrouble
-        end
-        if steps ~= nil then
-          local landing, ltrouble = steps.land()
-          if not landing then
-            local _, _ = file:abort()
-            return nil, ltrouble
-          end
-        end
-        local synced, strouble = file:sync()
-        if not synced then
-          local _, _ = file:abort()
-          return nil, strouble
-        end
-        return file:close()
-      end)
-      if not packed then return nil, ptrouble end
-      local indexed, itrouble = store_file(self.config, name .. ".idx", function(target: string): (true) | (nil, Failure)
-        return Fs.save(target, index, 0x124)
-      end)
-      -- The pack stays without an index, unread until one is written: another process may be about to index the same one.
-      if not indexed then return nil, itrouble end
-    elseif steps ~= nil then
+    local stored, ptrouble = self:store_pack(checksum, objects, function(file: Fs.Staged): (true) | (nil, Failure)
+      local wrote, wtrouble = pieces(function(piece: string): (true) | (nil, Failure)
+        return file:write(piece)
+      end, pack.size)
+      if not wrote then return nil, wtrouble end
+      if steps == nil then return true end
+      return steps.land()
+    end)
+    if stored == nil then return nil, ptrouble end
+    if stored == false and steps ~= nil then
       local landing, ltrouble = steps.land()
       if not landing then return nil, ltrouble end
     end
+    return #entries
+  end
+
+  --- Puts the pack that `fill` writes in the store, then its index, which says where its `objects` are: both are on
+  --- storage once this returns. False, and nothing written, where the store holds the pack with this checksum.
+  function store_pack(self, checksum: string, objects: {PackIndex.Object},
+                      fill: function(Fs.Staged): (true) | (nil, Failure)): (boolean) | (nil, Failure)
+    local dir = self.object_dirs[1]! .. "/pack"
+    local made, mtrouble = shared_dirs(self.config, dir)
+    if not made then return nil, mtrouble end
+    -- Listed again at the next look: the pack may be another program's, kept since the last.
     self.packs = nil
     self.pack_trouble = nil
-    return #entries
+    local name = dir .. "/pack-" .. Codec.hex(checksum)
+    local present, _ = sys.lstat(name .. ".idx")
+    if present ~= nil then return false end
+    local packed, ptrouble = store_file(self.config, name .. ".pack", function(target: string): (true) | (nil, Failure)
+      local file, ftrouble = Fs.create(target, 0x124)
+      if file == nil then return nil, ftrouble end
+      local ok, trouble = fill(file)
+      if ok ~= nil then ok, trouble = file:sync() end
+      if ok == nil then
+        local _, _ = file:abort()
+        return nil, trouble!
+      end
+      return file:close()
+    end)
+    if not packed then return nil, ptrouble end
+    local index = PackIndex.write(objects, checksum)
+    local indexed, itrouble = store_file(self.config, name .. ".idx", function(target: string): (true) | (nil, Failure)
+      return Fs.save(target, index, 0x124)
+    end)
+    -- The pack stays without an index, unread until one is written: another process may be about to index the same one.
+    if not indexed then return nil, itrouble end
+    return true
   end
 
   --- The full names of the refs beneath `prefix` (`refs/remotes/origin/`),

@@ -182,6 +182,51 @@ local function test_an_added_file_keeps_its_stat_data(tmp: string)
   assert(fields[10] == 6, "size " .. tostring(fields[10]))
 end
 
+--- The new objects of a large `add` and a large tree go in the store as one pack each, and those of a small one as loose
+--- objects; what is there already is not stored again.
+local function test_a_large_add_makes_one_pack(tmp: string)
+  local root = tmp .. "/repo"
+  empty(root, "main")
+  local names: mut {string} = {}
+  for i = 1, 40 do
+    names[i] = ("d%d/f"):format(i)
+    -- Two files of one text are one object.
+    put(root, names[i]!, "text " .. tostring(i // 2) .. "\n")
+  end
+  put(root, "large", ("x"):rep(600000))
+  names[#names + 1] = "large"
+  local repo = assert(Git.open(root))
+  local function stored(): integer, integer
+    local packs, loose = 0, 0
+    for _, path in ipairs(assert(Fs.walk(root .. "/.git/objects"))) do
+      if path:find("%.pack$") ~= nil then packs = packs + 1 end
+      if path:find("^%x%x/") ~= nil then loose = loose + 1 end
+    end
+    return packs, loose
+  end
+  assert(repo:add(names))
+  local packs, loose = stored()
+  assert(packs == 0 and loose == 22, ("%d packs, %d loose"):format(packs, loose))
+  for i = 1, 40 do
+    put(root, names[i]!, "other " .. tostring(i) .. "\n")
+  end
+  assert(repo:add(names))
+  packs, loose = stored()
+  assert(packs == 1 and loose == 22, ("%d packs, %d loose"):format(packs, loose))
+  local who: Git.Person = { name = "A", email = "a@b", time = 1700000000, tz = "+0000" }
+  local commit = assert(repo:commit({ message = "m", author = who, committer = who }))
+  packs, loose = stored()
+  -- The top tree waits with the forty; the commit is loose.
+  assert(packs == 2 and loose == 23, ("%d packs, %d loose"):format(packs, loose))
+  assert(repo:add(names))
+  packs, loose = stored()
+  assert(packs == 2 and loose == 23, ("%d packs, %d loose"):format(packs, loose))
+  local files = assert(assert(Git.open(root)):files(commit))
+  for i = 1, 40 do
+    assert(assert(repo:read(files[names[i]!]!.oid)).data == "other " .. tostring(i) .. "\n")
+  end
+end
+
 --- Status writes back the stat data of a file it found holds what the index records, as git status does, so the next
 --- status does not read it again; a file it found changed stays one whose content is read.
 local function test_status_writes_back_stale_stat_data_and_keeps_a_racy_change_seen(tmp: string)

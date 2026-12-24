@@ -101,6 +101,63 @@ local function fuzz_git_commit(tmp: string): Fuzz.Target
   })
 end
 
+--- An `add` of enough files, in directories enough, that their blobs go in one pack and their trees in another: each
+--- object the index or a commit names is in the store.
+local function fuzz_git_large_add(tmp: string): Fuzz.Target
+  return Fuzz.target({
+    name = "git large add power loss", gen = gen,
+    check = function(input: string): boolean, string
+      return lose(tmp, input, function(live: string)
+        git_fixture.empty(live)
+        for i = 1, 33 do
+          assert(Fs.mkdirs(("%s/d%d"):format(live, i)))
+        end
+      end, function(live: string, kept: function())
+        local repo = assert(Git.open(live))
+        local names: mut {string} = {}
+        for i = 1, 33 do
+          names[i] = ("d%d/f"):format(i)
+          assert(Fs.write(live .. "/" .. names[i]!, ("text %d\n"):format(i)))
+        end
+        assert(repo:add(names))
+        kept()
+        assert(repo:commit({ message = "all", author = PERSON, committer = PERSON }))
+        kept()
+      end, function(left: string, told: integer): boolean, string
+        local repo, why = Git.open(left)
+        if repo == nil then return false, "open: " .. tostring(why) end
+        local log, why2 = repo:log()
+        if log == nil then
+          if told >= 2 then return false, "log: " .. tostring(why2) end
+          log = {}
+        end
+        if #log < told // 2 then return false, ("%d commits after %d"):format(#log, told) end
+        for _, commit in ipairs(log) do
+          local files, why3 = repo:files(commit.oid)
+          if files == nil then return false, "files: " .. tostring(why3) end
+          for name, file in pairs(files) do
+            if repo:read(file.oid) == nil then return false, "committed " .. name end
+          end
+        end
+        -- A commit of what the index names has each tree and blob. A lock in the way is one the power went in.
+        local _, _ = Fs.remove(left .. "/.git/index.lock")
+        local _, _ = Fs.remove(left .. "/.git/HEAD.lock")
+        local _, _ = Fs.remove(left .. "/.git/refs/heads/main.lock")
+        local tree, why4 = repo:commit({ message = "after", author = PERSON, committer = PERSON, allow_empty = true })
+        if tree == nil then return false, "commit: " .. tostring(why4) end
+        local files, why5 = repo:files(tree)
+        if files == nil then return false, "files of the index: " .. tostring(why5) end
+        local count = 0
+        for name, file in pairs(files) do
+          count = count + 1
+          if repo:read(file.oid) == nil then return false, "indexed " .. name end
+        end
+        return count == 33 or (count == 0 and told == 0), ("%d files after %d"):format(count, told)
+      end)
+    end,
+  })
+end
+
 --- Asks for a certificate in `dir` from a CA that is not there: why it came to nothing.
 local function unanswered(dir: string): string
   local auto = Acme.auto({
