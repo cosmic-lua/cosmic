@@ -283,7 +283,8 @@ async function readEvents() {
   const headers = { "x-agent-token": token };
   if (last) headers["last-event-id"] = last;
   const res = await fetch("/events", { headers, cache: "no-store" });
-  if (res.status === 401) { add("bad", (await res.text()).trim()); return false; }
+  // Another ask would get the same refusal; a server with too many pages open answers 503.
+  if (res.status >= 400 && res.status < 500) { add("bad", (await res.text()).trim()); return false; }
   if (!res.ok) return true;
   const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
   let text = "";

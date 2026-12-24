@@ -690,8 +690,8 @@ container run -d --name cosmic-agent -c 2 -m 3G \
 ```
 
 4. Read the sign-in URL from the container's log, and open it on the
-   Mac: `container logs cosmic-agent`. The session's events
-   without the token give 401:
+   Mac: `container logs cosmic-agent`. The session's
+   events without the token give 401:
    `curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8765/events`.
 
 `--bind 0.0.0.0` is needed because a published port reaches the
