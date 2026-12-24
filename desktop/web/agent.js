@@ -28,23 +28,30 @@ export class Asker {
   pressed(event, yes) { if (this.ready && event.isTrusted && event.detail < 2) this.answer(yes); else this.settle(); }
   /** Asks `text`, with `why` it is asked, about the window `about` where there is one: what the person said, or null where
    *  there is no answer. */
-  ask(text, why, {signal, about} = {}) {
+  ask(text, why, {signal, about, by} = {}) {
     if (signal?.aborted || this.waiting.length >= WAITING_MOST) return Promise.resolve(null);
     return new Promise(done => {
-      const one = {text, why, about, done};
+      const one = {text, why, about, by, done};
       signal?.addEventListener('abort', () => this.drop(one), {once: true});
       this.waiting.push(one);
       if (this.waiting.length === 1) this.show();
     });
+  }
+  /** Puts the question where it is asked: into the talk with the agent that asks, as long as it is seen whole there, or over
+   *  the windows. */
+  place(front = false) {
+    const one = this.waiting[0], {node} = this, talk = one?.by?.talk;
+    if (talk?.takes(node, front)) return;
+    if (node.parentNode !== document.body) document.body.append(node);
   }
   show() {
     const one = this.waiting[0];
     clearTimeout(this.settling); clearTimeout(this.late);
     this.node.hidden = !one; document.body.classList.toggle('asking', !!one);
     for (const node of document.querySelectorAll('.window.asked')) node.classList.remove('asked');
-    if (!one) return;
+    if (!one) return this.place();
     this.text.textContent = plainly(one.text); this.why.textContent = one.why; one.about?.classList.add('asked');
-    this.settle();
+    this.place(true); this.settle();
     this.late = setTimeout(() => this.drop(one), WAIT);
   }
   answer(yes) { const one = this.waiting.shift(); this.show(); one?.done(yes); }
@@ -75,9 +82,10 @@ export const kept_from_agents = path => /^(\.?\/)*\./.test(path);
 
 export class Agent {
   /** `desk` is what the page does for it: windows, open, browse, draw, shell, files, machines, state. `terminal` is the one it
-   *  was started in, whose last lines it may read. */
-  constructor(id, desk, asker, terminal = null) {
-    Object.assign(this, {id, desk, asker, terminal, said: new Map(), noes: 0, over: new AbortController(), program: null});
+   *  was started in, whose last lines it may read, and `talk`
+   *  the window (chat.js) where the person writes to it. */
+  constructor(id, desk, asker, terminal = null, talk = null) {
+    Object.assign(this, {id, desk, asker, terminal, talk, said: new Map(), noes: 0, over: new AbortController(), program: null});
   }
   /** Resolves once the person says yes to `text`, which they are asked once for each `key` while the agent lives, and fails
    *  with `refused` where they say no. */
@@ -85,7 +93,7 @@ export class Agent {
     if (this.over.signal.aborted) throw new Error('the agent has ended');
     if (!this.said.has(key)) {
       if (this.noes >= NOES_MOST) throw new Error(`${refused}: they said no ${NOES_MOST} times, and are asked nothing more until the next run`);
-      const asked = this.asker.ask(text, why, {...more, signal: AbortSignal.any([this.over.signal, ...(more.signal ? [more.signal] : [])])});
+      const asked = this.asker.ask(text, why, {...more, by: this, signal: AbortSignal.any([this.over.signal, ...(more.signal ? [more.signal] : [])])});
       this.said.set(key, asked);
       asked.then(yes => { if (yes === null) this.said.delete(key); else this.said.set(key, yes); if (yes === false) this.noes++; });
     }
@@ -111,7 +119,7 @@ export class Agent {
   /** Asks for a page of this agent's, which may outlive it, as `Asker.ask` does. */
   async leave(text, why, about) {
     if (this.noes >= NOES_MOST) return false;
-    const yes = await this.asker.ask(text, why, {about, signal: this.over.signal.aborted ? undefined : this.over.signal});
+    const yes = await this.asker.ask(text, why, {about, by: this, signal: this.over.signal.aborted ? undefined : this.over.signal});
     if (yes === false) this.noes++;
     return yes;
   }
@@ -123,7 +131,8 @@ export class Agent {
   /** What the model is told of the desktop before it asks. `files` are the names of all. A session that `goes_on` is told what
    *  stays the same alone: another text there would have the provider read the whole session anew. */
   async about(files, goes_on) {
-    const always = `the desktop that the person sees, a page of use.cosmic.as in their browser, in which this session runs, on a machine called cosmic. Use it for anything about windows, the screen or the desktop. What they ask you to see is this desktop: its windows, what they hold, and the files. ${CALLS} ${RULES} `;
+    let always = `the desktop that the person sees, a page of use.cosmic.as in their browser, in which this session runs, on a machine called cosmic. Use it for anything about windows, the screen or the desktop. What they ask you to see is this desktop: its windows, what they hold, and the files. ${CALLS} ${RULES} `;
+    if (this.talk) always += `The person writes to you in the chat in window ${this.talk.window}, where one to three short sentences are read well. What is longer, a table, a program or a picture goes in a file or a drawing that you open beside it: name it in your answer. `;
     if (goes_on) return always + 'look() tells what is there now.';
     try { return always + await this.scene(files); } catch (error) { this.desk.did(this, `was not told of the desktop: ${error.message}`); return always; }
   }
@@ -151,7 +160,7 @@ export class Agent {
   row(w) {
     const {node} = w, kind = w.kind();
     return {id: w.id, kind, title: kind === 'site' && this.said.get(this.key(w)) !== true ? 'a site; ask to read it' : w.name ?? w.heading(),
-      ...(this.desk.stacked() ? {} : {x: node.offsetLeft, y: node.offsetTop, width: node.offsetWidth, height: node.offsetHeight}), front: node.classList.contains('front'), yours: !!w.agent};
+      ...(this.desk.stacked() ? {} : {x: node.offsetLeft, y: node.offsetTop, width: node.offsetWidth, height: node.offsetHeight}), front: node.classList.contains('front'), yours: !!w.agent, ...(w.file ? {file: w.file} : {})};
   }
   /** What a yes to read `w` is for: a site's window is another thing once it shows another site. */
   key(w) { return `read ${w.id} ${w.site?.() ?? ''}`; }
@@ -193,6 +202,7 @@ export class Agent {
   }
   /** Puts `w` at `place`, where it says one: what it is not told stays. */
   put(w, {x, y, width, height}) {
+    this.free(w);
     const {node} = w, {style} = node, room = this.desk.size();
     if (this.desk.stacked() || [x, y, width, height].every(value => value === undefined)) return;
     const at = [node.offsetLeft, node.offsetTop, node.offsetWidth, node.offsetHeight];
@@ -202,25 +212,30 @@ export class Agent {
     if (x !== undefined) style.left = whole(x, 0, Math.max(0, room.width - 80)) + 'px';
     if (y !== undefined) style.top = whole(y, 0, Math.max(0, room.height - 36)) + 'px';
   }
+  /** Fails where a question to the person is in `w`, which stays as it is until they have answered. */
+  free(w) { if (w.node.contains(this.asker.node)) throw new Error('the person is asked something in that window: wait for the answer'); }
   async open({what, ...place}) {
     this.room();
     const {desk} = this, placed = w => { this.put(w, place); return this.row(w); };
     if (/^(terminal|files|machines|guide|log)$/.test(what)) {
-      desk.did(this, `opened ${what}`);
-      return placed(what === 'terminal' ? desk.shell(this) : desk.open(what));
+      const w = what === 'terminal' ? desk.shell(this) : desk.open(what);
+      desk.did(this, `opened ${what}`, w);
+      return placed(w);
     }
     const path = what.replace(/^(\.?\/)+/, '');
     if (!/^\w+:/.test(what)) {
       if (!(await desk.files()).includes(path)) throw new Error(`there is no file ${path}; a site is named http://…`);
       if (!/\.(tl|txt|md|csv|json|png|jpe?g|gif|webp|svg)$/i.test(path)) await this.page();
-      desk.did(this, `opened ${path}`);
-      return placed(await desk.view(path, this));
+      const w = await desk.view(path, this);
+      desk.did(this, `opened ${path}`, w);
+      return placed(w);
     }
     const url = URL.canParse(what) ? new URL(what) : null;
     if (!url || !/^https?:$/.test(url.protocol) || url.username || url.password || url.href.length > URL_MOST) throw new Error('want the address of a site, http://name/path, with no password in it');
     await this.must('open ' + url.href, `Let the agent open ${url.href} ?`, 'The site takes the request for yours. You are asked again before the agent reads the page.', 'the person did not let you open it');
-    desk.did(this, `opened ${url.href}`);
-    return placed(desk.browse(url.href, this));
+    const w = desk.browse(url.href, this);
+    desk.did(this, `opened ${url.href}`, w);
+    return placed(w);
   }
   /** Fails where the agent has too many windows. */
   room() { if (this.desk.windows().filter(w => w.agent).length >= WINDOWS_MOST) throw new Error('too many windows of yours are open: close() some'); }
@@ -231,8 +246,8 @@ export class Agent {
     title = title.replace(/\s+/g, ' ').trim().slice(0, 100) || 'a drawing';
     const w = window === undefined ? null : this.window(window);
     if (w && !(w.agent && w.kind() === 'drawing')) throw new Error(`window ${window} is no drawing of yours`);
-    this.desk.did(this, `drew “${title}”`);
-    const drawn = this.desk.draw(w, title, html, this);
+    const drawn = await this.desk.draw(w, title, html, this);
+    this.desk.did(this, `drew “${title}”`, drawn);
     this.put(drawn, place);
     return this.row(drawn);
   }
@@ -247,6 +262,7 @@ export class Agent {
     const all = windows.map(id => this.window(id)), others = all.filter(w => !w.agent);
     if (all.some(w => w.main)) throw new Error('the first terminal stays: it cannot close');
     if (others.length) await this.must('close ' + others.map(w => w.id), `Let the agent close ${others.map(named).join(', ')}?`, 'What runs there ends, and a text that is not saved is lost.', 'the person did not let you close them', {about: others[0].node});
+    all.forEach(w => this.free(w));
     for (const w of all) if (w.node.isConnected) w.shut();
     this.desk.did(this, `closed ${all.length === 1 ? 'a window' : all.length + ' windows'}`);
     return this.look();
@@ -254,7 +270,7 @@ export class Agent {
   async shell({line, seconds = 30}) {
     if (/[\n\r]/.test(line)) throw new Error('one line at a time');
     const w = this.desk.shell(this);
-    this.desk.did(this, `ran ${line}`);
+    this.desk.did(this, `ran ${line}`, w);
     if (w.terminal.watching || (w.terminal.began && !w.terminal.idle)) throw new Error(`a line still runs in your terminal, window ${w.id}: read() shows what it prints, and close() of the window ends it`);
     const {output, ended, status} = await w.terminal.watched(line, whole(seconds, 1, 100) * 1000, this.over.signal);
     return {window: w.id, output: output.slice(-OUTPUT_MOST), ended, ...(ended ? {status} : {})};

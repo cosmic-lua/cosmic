@@ -4,6 +4,7 @@ import {invitation, invitations, waiting as invited} from './invite.js';
 import {Kernel, from64, plain, to64} from './kernel.js';
 import {Agent, Asker, kept_from_agents, named} from './agent.js';
 import {Shell} from './shell.js';
+import {Chat} from './chat.js';
 import {Terminal} from './terminal.js';
 import {SAMPLES} from './samples.js';
 import {Hints, MOTD} from './hints.js';
@@ -187,7 +188,7 @@ const tab = {
   /** Whether messages may come to the terminals; `on` sets it. */
   async messages(on) { if (on !== undefined) { hints.seen[on ? 'delete' : 'add']('mute'); await told(); } return !hints.seen.has('mute'); },
   install: () => install(), edit: path => edit(path), window: name => open(name),
-  agent: terminal => { const agent = new Agent(++agent_count, desk, asker, terminal); agents.set(agent.id, agent); return agent; },
+  agent: (terminal, talk) => { const agent = new Agent(++agent_count, desk, asker, terminal, talk); agents.set(agent.id, agent); return agent; },
 };
 /** What the shell of `agent`'s terminal may ask of the tab: no more than the agent itself. */
 function lent(agent) {
@@ -196,6 +197,7 @@ function lent(agent) {
 }
 
 const kernel = new Kernel(cosmic, COSMIC);
+kernel.changed = (path, from) => { changed(path, from).catch(error => note(error.message)); };
 
 
 // --- the store, and the passkey that may lock it ------------------------------------------------
@@ -506,7 +508,7 @@ function again(one) {
   if (one.key.startsWith('terminal ')) return placedAs(shellWindow(true, one), one);
   if (/^(picture|text) /.test(one.key)) { const path = one.key.replace(/^\w+ /, ''); view(path).then(() => { const w = windows.get(one.key), top = [...windows.values()].filter(other => other !== w).sort((a, b) => b.node.style.zIndex - a.node.style.zIndex)[0]; if (w) placedAs(w, one).node.style.zIndex = Math.max(0, height - 1); if (top) front(top); }).catch(error => note(error.message)); return null; }
   if (one.key.startsWith('edit ')) { edit(one.key.slice(5), one.draft).catch(error => note(error.message)); }
-  else if (['machines', 'files', 'log', 'guide'].includes(one.key)) open(one.key); else return null;
+  else if (['machines', 'files', 'log', 'guide', 'chat'].includes(one.key)) open(one.key); else return null;
   return placedAs(windows.get(one.key), one);
 }
 /** Counts the starts that did not last. */
@@ -544,7 +546,17 @@ const desk = {
   size: () => ({width: $('desk').clientWidth, height: $('desk').clientHeight}), stacked: () => PHONE.matches, front,
   open: name => { open(name); return windows.get(name); },
   browse: (url, agent) => browse(url, 'null', {agent}),
-  draw(w, title, html, agent) { if (w) { w.draws(title, html); front(w); return w; } return browse('', undefined, {agent, title, html}); },
+  /** Shows the page `html`, which is kept as a file too: whoever changes the file sees the page change. */
+  async draw(w, title, html, agent) {
+    const names = new Set((await tab.files()).map(file => file.path)), leaf = title.toLowerCase().normalize('NFKD').replace(/[^a-z\d]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'drawing';
+    let file = w?.file;
+    for (let i = 1; !file; i++) { const name = `${leaf}${i > 1 ? '-' + i : ''}.html`; if (!names.has(name) || (kernel.made.has(name) && ![...windows.values()].some(one => one.file === name))) file = name; }
+    if (w && !w.node.isConnected) throw new Error('that window is closed');
+    if (w) { w.draws(title, html); front(w); } else w = browse('', undefined, {agent, title, html});
+    w.file = file; w.html = html;
+    await kernel.drawn(file, encoder.encode(html)).catch(error => { w.file = undefined; note(`${file} was not kept: ${error.message}`); });
+    return w;
+  },
   shell(agent) {
     const theirs = [...windows.values()].filter(w => w.terminal && w.agent), mine = theirs.find(w => w.agent === agent);
     if (mine) return mine;
@@ -557,17 +569,20 @@ const desk = {
   machines: async () => (await cosmic('status')).peers.map(({name, dns, address, os, user, online}) => ({name: dns.split('.')[0] || name, address, os, user, online})),
   state: async () => ({joined: (await cosmic('hello')).up, locked: tab.locked(), github: !!(await cosmic('secret', {name: 'github'})).value}),
   view,
-  began() { working(); },
+  began(agent) { working(); if (agent.talks) talk()?.leave(); },
   /** Tells the person what an agent did. */
-  did(agent, text) { note('agent: ' + text); $('working').firstElementChild.textContent = 'Agent: ' + text; },
+  did(agent, text, w) { note('agent: ' + text); agent.talk?.did(text, w); $('working').firstElementChild.textContent = 'Agent: ' + text; },
   ended(agent) {
     agents.delete(agent.id); working();
+    if (agent.terminal && agent.talks) talk()?.follow();
     for (const w of windows.values()) if (w.terminal && w.agent === agent) w.terminal.shell.interrupt();
     cosmic('desktop', {agent: agent.id}).catch(() => {});
   },
 };
-function working() { $('working').hidden = !agents.size; $('working').firstElementChild.textContent = 'Agent at work'; }
-$('stop').onclick = () => { for (const agent of [...agents.values()]) agent.stop(); };
+/** The talk that is open. */
+const talk = () => windows.get('chat')?.chat;
+function working() { $('working').hidden = ![...agents.values()].some(agent => !agent.talk || agent.talk.chat.busy); $('working').firstElementChild.textContent = 'Agent at work'; }
+$('stop').onclick = () => { for (const agent of [...agents.values()]) if (agent.talk) agent.talk.chat.stop(); else agent.stop(); };
 
 // --- windows ----------------------------------------------------------------------------------
 const windows = new Map();
@@ -577,6 +592,7 @@ function front(w) {
   w.node.style.zIndex = ++height;
   for (const {node} of windows.values()) node.classList.toggle('front', node === w.node);
   // On a phone the others fold, so what is typed goes to this one, or nowhere.
+  asker.place();
   if (!PHONE.matches || w.node.contains(document.activeElement)) return;
   if (w.terminal) { w.terminal.down(); if (document.body.classList.contains('typing')) return w.terminal.input.focus(); }
   if (document.activeElement?.closest('.window')) document.activeElement.blur();
@@ -628,7 +644,7 @@ document.addEventListener('fullscreenchange', () => { if (document.fullscreenEle
 addEventListener('beforeunload', event => {
   if (!leaving && ([...kernel.live].some(program => !program.shell) || [...windows.values()].some(w => w.unsaved || (w.terminal ? !w.main : w.key.startsWith('site '))))) event.preventDefault();
 });
-const apps = {machines, files, log, guide, terminal: () => shellWindow(), another: () => shellWindow(true)};
+const apps = {machines, files, log, guide, chat, terminal: () => shellWindow(), another: () => shellWindow(true)};
 function open(name) { apps[name]()?.catch?.(error => note(error.message)); }
 function refresh(name) { const w = windows.get(name); if (w) w.draw?.(); }
 
@@ -809,6 +825,78 @@ async function guide() {
     }});
     button.append(el('span', says), el('code', line));
     does.remove(); block.replaceWith(button);
+  }
+}
+/** The talk with the agent: chat.js. */
+function chat() {
+  const w = show('chat', 'Chat', 380, 560, true);
+  if (w.chat) { w.chat.text.focus(); return; }
+  w.name = 'Chat';
+  const seen = {
+    window: w.id, did: (text, about) => w.chat.did(text, about),
+    /** Takes the question `node` in, and says whether it is seen whole. */
+    takes(node, forward) {
+      if (!w.node.isConnected || !w.chat.busy) return false;
+      if (forward && !w.node.classList.contains('front')) front(w);
+      if (node.parentNode !== w.chat.log) w.chat.add(node);
+      w.chat.down();
+      const at = node.getBoundingClientRect(), log = w.chat.log.getBoundingClientRect(), desk = $('desk').getBoundingClientRect();
+      return at.height > 0 && getComputedStyle(node).visibility === 'visible' && [log, desk].every(room => at.left >= room.left - 1 && at.right <= room.right + 1 && at.top >= room.top - 1 && at.bottom <= room.bottom + 1);
+    },
+  };
+  Object.defineProperty(seen, 'chat', {get: () => w.chat});
+  w.chat = new Chat(w.body, {
+    models: async () => (await cosmic('hello')).models, key: name => type(`cosmic key ${name}`), front, working, title: model => w.title(`Chat · ${model.replace(/^[^/]*\//, '')}`),
+    remember: id => tab.secret('chat', String(id)).catch(error => note(error.message)),
+    elsewhere: () => [...agents.values()].some(agent => agent.terminal && agent.talks),
+    render: async (text, agent) => page_of(await rendered(text), await names(), agent),
+    start(words, out) {
+      const agent = tab.agent(null, seen), program = kernel.start(['agent', 'rpc', '--sandbox', 'off', ...words], {agent, out, env: {COLUMNS: '80'}});
+      agent.begin(program);
+      return {agent, program};
+    },
+  });
+  const fresh = el('button', 'New', {className: 'fresh', ariaLabel: 'New chat', onclick: () => { w.title('Chat'); w.chat.fresh(); }});
+  w.node.querySelector('.close').before(fresh);
+  w.gone = () => { document.body.append(asker.node); w.chat.shut(); };
+  tab.secret('chat').then(({value}) => { w.chat.id = /^\d+$/.test(value ?? '') ? Number(value) : null; return w.chat.open(); }).catch(error => note(error.message));
+  w.chat.text.focus();
+}
+/** What an agent said, from `html` that cosmic made of it: the names of files open them. */
+function page_of(html, files, agent) {
+  const page = new DOMParser().parseFromString(html, 'text/html').body;
+  const walk = document.createTreeWalker(page, NodeFilter.SHOW_TEXT), texts = [];
+  while (walk.nextNode()) if (!walk.currentNode.parentElement.closest('a, pre')) texts.push(walk.currentNode);
+  for (const node of texts) {
+    const parts = node.data.split(/((?:\/home\/tab\/)?[\w][\w.\/-]*\.\w+)/);
+    if (parts.length < 3) continue;
+    node.replaceWith(...parts.map((part, i) => { const path = part.replace(/^\/home\/tab\//, ''); return i % 2 && files.has(path) ? el('button', part, {className: 'name', onclick: () => shown_file(path).catch(error => note(error.message))}) : part; }));
+  }
+  page.onclick = null;
+  const nodes = [...page.childNodes];
+  for (const link of page.querySelectorAll('a')) link.onclick = event => {
+    event.preventDefault();
+    const to = link.getAttribute('href') ?? '';
+    // What an agent wrote may tell the site what the agent read.
+    if (/^https?:/.test(to)) asker.ask(`Go to ${to.slice(0, 1000)} ?`, 'The agent wrote this link.').then(yes => { if (yes) return browseOut(to); }).catch(error => note(error.message));
+    else if (!/^(\w+:|#)/.test(to)) shown_file(decodeURIComponent(to.replace(/^(\.?\/)+/, ''))).catch(error => note(error.message));
+  };
+  return nodes;
+}
+/** Brings the file `path` to the front: the drawing that it is, or a window that shows it. */
+async function shown_file(path) { const w = [...windows.values()].find(w => w.file === path); if (w) front(w); else await view(path); }
+/** Shows a file that changed anew in the windows where it is. */
+async function changed(path, from) {
+  for (const w of [...windows.values()]) {
+    if (w.file === path) {
+      const {body} = await cosmic('read', {path}), html = decoder.decode(from64(body));
+      // A page that an agent changed waits for a yes, where the agent read what is private: draw() asks for it.
+      if (html !== w.html && !(from?.inside && desk.read_theirs)) { w.html = html; w.draws(w.name, html); }
+    } else if ((w.key === 'text ' + path || w.key === 'picture ' + path) && w.node.isConnected) {
+      const top = desk.windows()[0], z = w.node.style.zIndex;
+      await view(path, w.agent);
+      if (top !== w) { w.node.style.zIndex = z; front(top); }
+    }
   }
 }
 function log() {

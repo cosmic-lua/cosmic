@@ -51,6 +51,8 @@ export class Verbs {
     if (verb === 'agent' && rest[0] === 'chat' && io.terminal) io.err('A line is a prompt; /exit ends the conversation.\n', 'soft');
     this.terminal.named?.(['cosmic', ...words].join(' '));
     const own = verb === 'agent' && /^(ask|chat|resume|rpc)$/.test(rest[0] ?? '') ? tab.agent(this.terminal) : null;
+    // The window of the chat goes on where this session ends.
+    if (own) own.talks = /^(chat|resume)$/.test(rest[0]) || rest.some(word => /^--(continue|session)(=|$)/.test(word));
     const program = this.kernel.start(verb === undefined ? [] : [verb, ...rest], {agent: this.agent ?? own, inside: !!this.agent, typed: true, draws: io.draws, env: {...io.env, PWD: io.cwd, ...(io.draws ? {} : {TERM: 'dumb'})}, out: (bytes, fd) => fd === 2 ? io.err(bytes) : io.out(bytes)});
     io.begun(program); own?.begin(program);
     const typed = verb === 'repl' && io.terminal;
