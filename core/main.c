@@ -335,27 +335,12 @@ static struct {
   int status;
 } entry;
 
-/* The main function has returned: its result is on top. */
-static int main_returned (lua_State *L, int status, lua_KContext context) {
-  (void)status;
-  (void)context;
-  int asked = cosmic_tostatus(L, -1);
-  if (asked < 0) {
-    complain("the main function returned no exit status from 0 to 255",
-             entry.name);
-    asked = 2;
-  }
-  entry.status = asked;
-  return 0;
-}
-
 /* Requires the main module, whose top level gets the words after the
- * program's name as its `...`, calls what it returns with the command line
- * as a table whose slot 0 is the program's own name, and stores the
- * exit status that call returned (`cosmic_tostatus`) in `entry`,
- * refusing one that is not. Every step here can raise -- building the
- * command line on memory, if on nothing else -- so it runs under
- * lua_pcallk, and a raise is an uncaught error like any other. */
+ * program's name as its `...`, and returns what it returns, a function, with
+ * the command line as a table whose slot 0 is the program's own name. It
+ * returns nothing for a module that is no function. Every step here can
+ * raise -- building the command line on memory, if on nothing else -- so it
+ * runs under lua_pcall, and a raise is an uncaught error like any other. */
 static int enter_main (lua_State *L) {
   lua_createtable(L, entry.argc, 1);
   for (int i = 0; i < entry.argc; i++) {
@@ -374,20 +359,35 @@ static int enter_main (lua_State *L) {
     return 0;
   }
   lua_insert(L, -2);
-  lua_callk(L, 1, 1, 0, main_returned);
-  return main_returned(L, LUA_OK, 0);
+  return 2;
 }
 
+/* The main function has ended, with its result or its error on top: stores
+ * the exit status (`cosmic_tostatus`) in `entry`, refusing one that is not. */
 static int main_ended (lua_State *L, int status, lua_KContext context) {
   (void)context;
-  if (status != LUA_OK && status != LUA_YIELD) entry.status = failed(L);
+  if (status != LUA_OK && status != LUA_YIELD) {
+    entry.status = failed(L);
+    return 0;
+  }
+  entry.status = cosmic_tostatus(L, -1);
+  if (entry.status < 0) {
+    complain("the main function returned no exit status from 0 to 255",
+             entry.name);
+    entry.status = 2;
+  }
   return 0;
 }
 
 int cosmic_call_main (lua_State *L) {
   lua_pushcfunction(L, note_raised);
   lua_pushcfunction(L, enter_main);
-  return main_ended(L, lua_pcallk(L, 0, 0, -2, 0, main_ended), 0);
+  int status = lua_pcall(L, 0, 2, -2);
+  if (status == LUA_OK) {
+    if (lua_isnil(L, -2)) return 0;
+    status = lua_pcallk(L, 1, 1, -3, 0, main_ended);
+  }
+  return main_ended(L, status, 0);
 }
 
 bool cosmic_prepare_main (lua_State *L, int argc, char **argv) {
