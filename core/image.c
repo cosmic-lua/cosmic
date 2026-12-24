@@ -577,11 +577,26 @@ static int turn (lua_State *L) {
   return 1;
 }
 
+/* resize(rgba, width, height, new_width, new_height): the pixels at another
+ * size; or nil and a Failure where memory runs out. */
+static int resize (lua_State *L) {
+  int width, height;
+  const unsigned char *rgba = check_pixels(L, &width, &height);
+  int new_width = cosmic_checkint(L, 4), new_height = cosmic_checkint(L, 5);
+  luaL_argcheck(L, new_width > 0, 4, "the new width must be positive");
+  luaL_argcheck(L, new_height > 0, 5, "the new height must be positive");
+  unsigned char *resized = cosmic_resized(rgba, (size_t)width, (size_t)height, (size_t)new_width, (size_t)new_height);
+  if (resized == NULL) return cosmic_failure(L, "image: out of memory");
+  push_block(L, resized, (size_t)new_width * (size_t)new_height * 4);
+  return 1;
+}
+
 static const luaL_Reg module[] = {
   {"canvas", canvas},
   {"decode", decode},
   {"filter", filter},
   {"frames", frames},
+  {"resize", resize},
   {"turn", turn},
   {NULL, NULL},
 };

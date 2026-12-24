@@ -1,7 +1,8 @@
 --- Raster images: [`Image.info`] reads the format and the size out of a
 --- PNG's, JPEG's, GIF's or WebP's header, [`Image.decode`] gives its
---- pixels, [`Image.frames`] those of each frame of an animation, and
---- [`Image.encode`] writes pixels as a PNG.
+--- pixels, [`Image.frames`] those of each frame of an animation,
+--- [`Image.resize`] makes them larger or smaller, and [`Image.encode`] writes
+--- them as a PNG.
 ---
 ---     local bytes = assert(Fs.read("photo.jpg"))
 ---     local info = assert(Image.info(bytes))
@@ -543,6 +544,38 @@ function Image.frames(bytes: string, opts?: Image.DecodeOptions): (Image.Frames)
   return frames
 end
 
+local SIDE <const> = "image: a side must be from 1 to 2147483647 pixels"
+
+--- Raises, at the caller of the public function, on pixels that are no image.
+local function check_pixels(pixels: Image.Pixels)
+  local width, height = pixels.width, pixels.height
+  if width < 1 or width > MAX_SIDE or height < 1 or height > MAX_SIDE then error(SIDE, 3) end
+  if #pixels.rgba % 4 ~= 0 or #pixels.rgba // 4 ~= width * height then
+    error(("image: %d x %d pixels take 4 bytes each, and rgba has %d"):format(width, height, #pixels.rgba), 3)
+  end
+end
+
+--- `pixels` as a picture of `width` by `height`, larger or smaller, by a
+--- bicubic filter in which every pixel has its part, so that text and thin
+--- lines do not break up as they shrink. The two sides need not keep their
+--- proportion. A pixel counts by its alpha, so a transparent one leaves no
+--- rim of its colour. Nil and a Failure where memory runs out. Raises where
+--- a side is less than 1 or more than 2147483647, or `pixels.rgba` is not of
+--- its size.
+---
+---     -- At most 1024 pixels a side, and no larger than it is.
+---     local photo = assert(Image.decode(bytes))
+---     local scale = math.min(1.0, 1024 / math.max(photo.width, photo.height))
+---     local small = assert(Image.resize(photo, math.max(1, math.floor(photo.width * scale)),
+---       math.max(1, math.floor(photo.height * scale))))
+function Image.resize(pixels: Image.Pixels, width: integer, height: integer): (Image.Pixels) | (nil, Failure)
+  check_pixels(pixels)
+  if width < 1 or width > MAX_SIDE or height < 1 or height > MAX_SIDE then error(SIDE, 2) end
+  local rgba, why = raw.resize(pixels.rgba, pixels.width, pixels.height, width, height)
+  if rgba == nil then return nil, why end
+  return { width = width, height = height, rgba = rgba }
+end
+
 --- One of a PNG's chunks.
 local function chunk(kind: string, data: string): string
   return string.pack(">I4", #data) .. kind .. data .. string.pack(">I4", raw_compress.crc32(kind .. data))
@@ -557,13 +590,8 @@ end
 ---     local red = { width = 2, height = 1, rgba = string.rep("\255\0\0\255", 2) }
 ---     local bytes = assert(Image.encode(red))
 function Image.encode(pixels: Image.Pixels, opts?: Image.EncodeOptions): (string) | (nil, Failure)
+  check_pixels(pixels)
   local width, height = pixels.width, pixels.height
-  if width < 1 or width > MAX_SIDE or height < 1 or height > MAX_SIDE then
-    error("image: a side must be from 1 to 2147483647 pixels", 2)
-  end
-  if #pixels.rgba % 4 ~= 0 or #pixels.rgba // 4 ~= width * height then
-    error(("image: %d x %d pixels take 4 bytes each, and rgba has %d"):format(width, height, #pixels.rgba), 2)
-  end
   local level = if opts ~= nil then opts.level else nil end
   if level ~= nil and (level < 1 or level > 9) then error("image: level must be 1 to 9", 2) end
   local rows, opaque = raw.filter(pixels.rgba, width, height)
