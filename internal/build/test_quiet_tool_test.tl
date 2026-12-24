@@ -6,21 +6,15 @@ local Clock = require("cosmic.clock")
 local Fs = require("cosmic.fs")
 local Test = require("cosmic.test")
 local sys = require("cosmic.sys")
+local nested = require("internal.build.nested_test_fixture")
 
 --- The program itself, which the tests start.
 Test.policy{ profiles = { "cosmic" }, grants = { { path = "o/bin", letters = "rx" } }, timeout = 120 }
 
 --- Runs `cosmic test --quiet` with `words` in `root`, unsandboxed: this test's own sandbox holds it.
 local function quiet(root: string, tmp: string, words: {string}): Child.Result
-  local env = Test.environment()
-  env["COSMIC_TEST_SANDBOX"] = "0"
-  env["TMPDIR"] = tmp
-  local started = Test.cosmic({ "test", "--quiet", table.unpack(words) }, {
-    cwd = root, env = env, stdout = "capture", stderr = "capture",
-    process_group = true, timeout_ns = Clock.seconds(110),
-  })
-  local result, trouble = Child.run(started.argv, started.options)
-  return (assert(result, trouble))
+  return nested.run({ "--quiet", table.unpack(words) }, { cwd = root, set = { TMPDIR = tmp }, apart = true,
+    timeout_ns = Clock.seconds(110) }).result
 end
 
 local function test_a_pass_is_one_line_and_a_failure_is_told_whole_on_stderr(tmp: string)
@@ -75,12 +69,9 @@ local function test_a_cancelled_run_tells_what_failed(tmp: string)
     { timeout_ns = Child.FOREVER, cwd = root, env = env, stdout = "null", stderr = out.fd })
   local handle <close> = assert(Child.start(start.argv, start.options))
   assert(out:close())
-  local deadline = Clock.monotonic_ns() + Clock.seconds(60)
-  while not assert(Fs.status(marker)).exists do
-    assert(Clock.monotonic_ns() < deadline, assert(Fs.read(output)))
-    local done, _ = Child.wait_any({ handle }, Clock.ms(10))
-    assert(done == nil, assert(Fs.read(output)))
-  end
+  nested.await(handle, output, function(): boolean
+    return assert(Fs.status(marker)).exists
+  end)
   assert(handle:stop(sys.SIGTERM))
   local result = assert(handle:wait(Clock.seconds(5)))
   local told = assert(Fs.read(output))

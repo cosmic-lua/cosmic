@@ -25,6 +25,8 @@ local record nested_test_fixture
     --- A file its stdout and stderr are written to in place of a capture, kept for the test to read again after;
     --- `text` is what it holds once the run has ended.
     output?: string
+    --- Captures its stdout and its stderr each by itself, in `result`; `text` is the one after the other.
+    apart?: boolean
   end
 
   --- How a nested run ended and what it said.
@@ -35,9 +37,8 @@ local record nested_test_fixture
   end
 end
 
---- Runs `cosmic test` with `words` after it as `opts` says, and returns how it ended and what it said. A run that
---- could not be started or supervised raises, saying why.
-function nested_test_fixture.run(words: {string}, opts: nested_test_fixture.Options): nested_test_fixture.Ran
+--- The words of `cosmic test` with `words` after it, and the environment `opts` gives it.
+local function prepared(words: {string}, opts: nested_test_fixture.Options): {string}, {string:string}
   local env: mut {string:string} = {}
   if opts.env ~= nil then
     for name, value in pairs(opts.env) do
@@ -57,15 +58,23 @@ function nested_test_fixture.run(words: {string}, opts: nested_test_fixture.Opti
   for _, word in ipairs(words) do
     argv[#argv + 1] = word
   end
+  return argv, env
+end
+
+--- Runs `cosmic test` with `words` after it as `opts` says, and returns how it ended and what it said. A run that
+--- could not be started or supervised raises, saying why.
+function nested_test_fixture.run(words: {string}, opts: nested_test_fixture.Options): nested_test_fixture.Ran
+  local argv, env = prepared(words, opts)
   local timeout_ns = opts.timeout_ns or Clock.seconds(120)
   local output = opts.output
   if output == nil then
     local started = Test.cosmic(argv, {
-      cwd = opts.cwd, env = env, stdout = "capture", stderr = "stdout", process_group = true, timeout_ns = timeout_ns,
+      cwd = opts.cwd, env = env, stdout = "capture",
+      stderr = if opts.apart == true then "capture" else "stdout" end, process_group = true, timeout_ns = timeout_ns,
     })
     local result, trouble = Child.run(started.argv, started.options)
     if result == nil then error("nested cosmic test: " .. tostring(trouble), 2) end
-    return { result = result, text = result.stdout or "" }
+    return { result = result, text = (result.stdout or "") .. (result.stderr or "") }
   end
   local out = assert(Fs.open_write(output))
   local started = Test.cosmic(argv, {
@@ -81,6 +90,43 @@ end
 --- [`nested_test_fixture.run`] of `words` in `root`, with `tmp` as its temporary directory.
 function nested_test_fixture.run_in(root: string, tmp: string, words: {string}): nested_test_fixture.Ran
   return nested_test_fixture.run(words, { cwd = root, set = { TMPDIR = tmp } })
+end
+
+--- Starts `cosmic test` with `words` after it in `root`, its whole environment `env` and its stdout and stderr written
+--- to the file `output`, for a test that ends it before it ends itself. `process_group`: whether it leads a process group
+--- of its own, which a signal to it then reaches whole.
+function nested_test_fixture.start(words: {string}, root: string, env: {string:string}, output: string,
+                                   process_group?: boolean): Child.Handle
+  local argv, given = prepared(words, { cwd = root, env = env })
+  local out = assert(Fs.open_write(output))
+  local started = Test.cosmic(argv, { cwd = root, env = given, stdout = out.fd, stderr = out.fd,
+    process_group = process_group == true, timeout_ns = Child.FOREVER })
+  local handle, trouble = Child.start(started.argv, started.options)
+  assert(out:close())
+  return (assert(handle, trouble))
+end
+
+--- Waits until `begun` holds of the run `handle`, which it leaves running. A run that ends before, or takes over 30 s,
+--- fails the test with what it wrote to `output`.
+function nested_test_fixture.await(handle: Child.Handle, output: string, begun: function(): boolean)
+  local deadline = Clock.monotonic_ns() + Clock.seconds(30)
+  while not begun() do
+    assert(Clock.monotonic_ns() < deadline, assert(Fs.read(output)))
+    -- Leaves the runner running, as a timed `wait` would not.
+    local done, _ = Child.wait_any({ handle }, Clock.ms(10))
+    assert(done == nil, "the runner ended before its tests started\n" .. assert(Fs.read(output)))
+  end
+end
+
+--- Sends `signal` to the run `handle`, checks that it ended by it as a cancelled run does, and returns what it wrote to
+--- `output`.
+function nested_test_fixture.cancel(handle: Child.Handle, output: string, signal: integer): string
+  assert(handle:stop(signal))
+  local result = assert(handle:wait(Clock.seconds(30)))
+  local text = assert(Fs.read(output))
+  assert(not result.timed_out and result.signal == signal, text)
+  assert(text:find("test: cancelled; every running test was ended", 1, true), text)
+  return text
 end
 
 return nested_test_fixture

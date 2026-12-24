@@ -27,6 +27,7 @@ local harness_epoch = require("internal.build.harness_epoch")
 local Test = require("cosmic.test")
 local support = require("internal.build.test_support_fixture")
 local await = require("internal.build.await_fixture").await
+local nested = require("internal.build.nested_test_fixture")
 local SandboxedFixture = require("internal.build.sandboxed_fixture")
 
 --- What a sandboxed run of `cosmic test` needs of the host, the
@@ -105,20 +106,9 @@ end
 --- nothing ([`skip_if_unsandboxed`]).
 local function run(root: string, output: string, env: {string:string}, words?: {string},
                    unchecked?: boolean): string
-  local out = assert(Fs.open_write(output))
-  local args: mut {string} = { "test" }
-  for _, word in ipairs(words or {}) do
-    args[#args + 1] = word
-  end
-  local started = Test.cosmic(args, {
-    cwd = root, env = env, stdout = out.fd, stderr = out.fd, process_group = true, timeout_ns = Clock.seconds(60),
-  })
-  local result, trouble = Child.run(started.argv, started.options)
-  assert(out:close())
-  local text = assert(Fs.read(output))
-  assert(result ~= nil, tostring(trouble) .. text)
-  assert(unchecked == true or result.ok, tostring(trouble) .. text)
-  return text
+  local ran = nested.run(words or {}, { cwd = root, env = env, output = output, timeout_ns = Clock.seconds(60) })
+  assert(unchecked == true or ran.result.ok, ran.text)
+  return ran.text
 end
 
 local type Said = function(string, arg2?: {string}): string

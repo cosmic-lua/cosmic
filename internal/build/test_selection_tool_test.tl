@@ -408,15 +408,7 @@ end
 
 --- What a run of `cosmic test` with `words` in `root` exited with, and what it wrote to each stream.
 local function streams(root: string, words: {string}): integer?, string, string
-  local env = Test.environment()
-  env["COSMIC_TEST_SANDBOX"] = "0"
-  local argv: mut {string} = { "test" }
-  for _, word in ipairs(words) do
-    argv[#argv + 1] = word
-  end
-  local started = Test.cosmic(argv, { cwd = root, env = env, stdout = "capture", stderr = "capture",
-    process_group = true, timeout_ns = Clock.seconds(30) })
-  local result = assert(Child.run(started.argv, started.options))
+  local result = nested.run(words, { cwd = root, apart = true, timeout_ns = Clock.seconds(30) }).result
   return result.code, result.stdout or "", result.stderr or ""
 end
 
