@@ -2276,7 +2276,9 @@ function Magicsock.new(opts: Options): (Socket) | (nil, Failure)
   local udp: mut {Udp} = {}
   local last: Failure? = nil
   if not relayed then udp, last = bind_udp(opts, opts.port or 0) end
-  if #udp == 0 and not relayed then return nil, Failure.within(last!, "magicsock: no UDP socket binds") end
+  if #udp == 0 and not relayed then
+    return nil, Failure.within(last!, "magicsock: no UDP socket binds")
+  end
   local interfaces = opts.interfaces or (if relayed then function(): {Net.Interface} return {} end else Net.interfaces end)
   local listed, _ = interfaces()
   local seed = opts.seed
